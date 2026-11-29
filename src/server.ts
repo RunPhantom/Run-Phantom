@@ -425,9 +425,9 @@ function demoChatHtml(): string {
       --muted: #6C616C;
       --border: #9C8870;
       --accent: #B83C24;
-      --mark-accent: #C7462D;
-      --mark-shield: #EEE7DE;
-      --mark-shield-edge: #D8D0C7;
+      --mark-accent: #0021CC;
+      --mark-shield: #EEF2FF;
+      --mark-shield-edge: #D9DEEA;
       --accent-strong: #9F301D;
       --focus: #9F301D;
       --info: #275EA8;

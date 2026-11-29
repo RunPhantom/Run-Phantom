@@ -12,6 +12,7 @@
   <a href="#a-tour-of-the-app">Tour</a> ·
   <a href="#shared-projects">Team setup</a> ·
   <a href="#documentation">Documentation</a> ·
+  <a href="#contributing">Contributing</a> ·
   <a href="./LICENSE">MIT license</a>
 </p>
 
@@ -479,6 +480,15 @@ and verification requirements.
 | [Environment reference](./.env.example) | Local configuration and optional provider features. |
 | [Changelog](./CHANGELOG.md) | Unreleased changes, with links to each pull request. |
 | [Research and source audit](./RESEARCH.md) | Inspected architecture references and the limits of the comparison evidence. |
+
+## Contributing
+
+Contributions are welcome. Read the [contributing guide](./CONTRIBUTING.md) to set
+up a development environment and run the checks, then pick an issue labelled
+[`good first issue`](https://github.com/RunPhantom/Run-Phantom/labels/good%20first%20issue)
+or ask in [Discussions](https://github.com/RunPhantom/Run-Phantom/discussions).
+Everyone taking part follows the [Code of Conduct](./CODE_OF_CONDUCT.md). Report
+security problems privately as described in [SECURITY.md](./SECURITY.md).
 
 ## Credits
 
