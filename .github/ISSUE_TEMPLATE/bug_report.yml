@@ -1,0 +1,76 @@
+name: Bug report
+description: Something in Run Phantom does not work the way it should.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: Thanks for taking the time to report this. Please remove API keys, prompts and other private data from anything you paste.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you saw, including any error message shown in the app or the terminal.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Start Run Phantom with `bun run dev`
+        2. Send a run from ...
+        3. Open ...
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Capture / OpenTelemetry ingest
+        - Home
+        - Runs
+        - Run detail
+        - Search
+        - Playground
+        - Cost & usage
+        - Evaluations
+        - Review queues or Prompts
+        - Verification
+        - Settings / provider keys
+        - CLI, MCP tools or coding-agent hooks
+        - Team service
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: Output of `git rev-parse --short HEAD`, or the release you installed.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Environment
+      description: Operating system, Bun version (`bun --version`), and browser.
+      placeholder: macOS 26.1, Bun 1.4.0, Chrome 142
+    validations:
+      required: true
+  - type: textarea
+    id: instrumentation
+    attributes:
+      label: How the agent is instrumented
+      description: SDK, framework or exporter and the model provider, if the bug involves captured runs.
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
+      description: Daemon output, browser console errors or screenshots. Redact anything private.
