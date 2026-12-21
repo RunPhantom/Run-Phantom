@@ -231,3 +231,31 @@ test("a dataset creation response delivered after clear cannot restore old data"
   await expect(page).toHaveURL(`${url}/evaluations`);
   await expect(page.locator("body")).not.toContainText("Cleared before delivery");
 });
+
+for (const width of [1440, 390]) {
+  test(`section jumps keep the workspace header in place at ${width} px`, async ({ page, request, runPhantom }) => {
+    const url = runPhantom.url;
+    await seedEvaluationRuns(request, url);
+    const revision = await createEvaluationDataset(request, url, [{ kind: "json" }]);
+    await startEvaluation(request, url, revision, EVALUATION_RUNS.baseline, "First run");
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`${url}/evaluations`);
+    const header = page.locator("[data-workspace-header]");
+    await expect(page.getByRole("button", { name: "Open experiment First run" })).toBeVisible();
+    const top = await header.evaluate(element => element.getBoundingClientRect().top);
+    const sections = page.getByRole("navigation", { name: "Evaluation sections" });
+    for (const [section, target] of [
+      ["Dataset", page.getByRole("region", { name: "Selected dataset", exact: true })],
+      ["Compare", page.getByRole("region", { name: "Experiment comparison", exact: true })],
+      ["Analysis", page.getByRole("region", { name: "Score distribution analysis", exact: true })],
+      ["Overview", page.getByRole("heading", { name: "Evaluations", exact: true })],
+    ] as const) {
+      if (width === 390) await sections.getByRole("combobox", { name: "Jump to section" }).selectOption({ label: section });
+      else await sections.getByRole("link", { name: section }).click();
+      await expect(target).toBeFocused();
+      await expect(target).toBeInViewport();
+      expect(await header.evaluate(element => element.getBoundingClientRect().top), `${section} moved the header`).toBe(top);
+    }
+    await expect(header.getByRole("button", { name: "Toggle Sidebar" }).first()).toBeInViewport({ ratio: 1 });
+  });
+}
