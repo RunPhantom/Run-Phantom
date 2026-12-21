@@ -6,8 +6,11 @@ import { compileChangeGitFixture } from "./fixtures/change-context-git";
 let native: ReturnType<typeof compileChangeGitFixture>;
 const sleepers: ReturnType<typeof Bun.spawn>[] = [];
 beforeAll(() => { native = compileChangeGitFixture(); }, 60_000);
-afterAll(() => {
-  for (const sleeper of sleepers) sleeper.kill();
+afterAll(async () => {
+  for (const sleeper of sleepers) {
+    if (sleeper.exitCode === null && sleeper.signalCode === null) sleeper.kill();
+    await sleeper.exited;
+  }
   if (native) rmSync(native.directory, { recursive: true, force: true });
 });
 
@@ -16,8 +19,11 @@ const started = (pid: number) =>
 
 test("child-close confirmation waits for a Git child that is still exiting", async () => {
   const exiting = Bun.spawn([process.execPath, "-e", "await Bun.sleep(300)"]);
+  sleepers.push(exiting);
   started(exiting.pid);
   await native.assertClosed();
+  // The kernel can report the PID gone before Bun delivers the exit event.
+  expect(await exiting.exited).toBe(0);
   expect(exiting.exitCode).toBe(0);
 });
 
