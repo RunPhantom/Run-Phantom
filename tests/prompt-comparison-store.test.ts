@@ -253,18 +253,38 @@ function nearCapacity(freeBytes: number, runningPosition = 0) {
   };
   const need = COMPARISON_LIMITS.retainedBytes - freeBytes - retainedBytes(), first = plan(0), count = Math.ceil(need / first.size);
   expect(count).toBeLessThan(998); let shaving = count * first.size - need;
+  const fixtures = Array.from({ length: count }, (_, index) => {
+    const item = index === 0 ? first : plan(index);
+    const payloads = rows.map(row => {
+      if (!shaving) return row.payload;
+      const body = JSON.parse(row.payload) as { output: string };
+      const take = Math.min(shaving, body.output.length);
+      body.output = body.output.slice(take);
+      shaving -= take;
+      return JSON.stringify(body);
+    });
+    return { ...item, payloads };
+  });
+  function insert(item: typeof fixtures[number]) {
+    db.query("INSERT INTO prompt_comparisons(scope_key,id,operation_key,request_digest,prompt_id,frozen_request,prompt_generation,evidence_generation,comparison_generation,target_count,created_at) VALUES(?,?,?,?,?,?,1,1,1,4,?)").run(item.group.scope, item.id, item.key, item.digest, item.group.source.id, item.serialized, prototype.createdAt);
+    for (const row of rows) {
+      db.query("INSERT INTO prompt_comparison_attempts(scope_key,comparison_id,position,provider,model,status,reason,payload,reserve_microusd,hold_microusd,charge_microusd,accounting_state,observed_estimate_usd,budget_breach,deadline_at,started_at,finished_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(item.group.scope, item.id, row.position, row.provider, row.model, row.status, row.reason, item.payloads[row.position], row.reserve_microusd, row.hold_microusd, row.charge_microusd, row.accounting_state, row.observed_estimate_usd, row.budget_breach, row.deadline_at, row.started_at, row.finished_at);
+    }
+  }
   db.transaction(() => {
-    for (let index = 0; index < count; index++) {
-      const item = index === 0 ? first : plan(index);
-      db.query("INSERT INTO prompt_comparisons(scope_key,id,operation_key,request_digest,prompt_id,frozen_request,prompt_generation,evidence_generation,comparison_generation,target_count,created_at) VALUES(?,?,?,?,?,?,1,1,1,4,?)").run(item.group.scope, item.id, item.key, item.digest, item.group.source.id, item.serialized, prototype.createdAt);
-      for (const row of rows) {
-        const body = JSON.parse(row.payload) as { output: string }; const take = Math.min(shaving, body.output.length); body.output = body.output.slice(take); shaving -= take;
-        db.query("INSERT INTO prompt_comparison_attempts(scope_key,comparison_id,position,provider,model,status,reason,payload,reserve_microusd,hold_microusd,charge_microusd,accounting_state,observed_estimate_usd,budget_breach,deadline_at,started_at,finished_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)").run(item.group.scope, item.id, row.position, row.provider, row.model, row.status, row.reason, JSON.stringify(body), row.reserve_microusd, row.hold_microusd, row.charge_microusd, row.accounting_state, row.observed_estimate_usd, row.budget_breach, row.deadline_at, row.started_at, row.finished_at);
-      }
+    // A receipt read checks the entire store. Validate each exact fixture in
+    // isolation before loading the whole history to avoid quadratic scans.
+    db.exec("SAVEPOINT validate_receipt");
+    for (const item of fixtures) {
+      insert(item);
       const validating = new ComparisonStore(item.group.projectOwner, lease, { budgets, availability: { openai: true, anthropic: true } });
       expect(validating.get(item.id, validating.capture("read")).attempts).toHaveLength(4);
+      db.exec("ROLLBACK TO validate_receipt");
     }
+    db.exec("RELEASE validate_receipt");
+    for (const item of fixtures) insert(item);
   }).immediate();
+  expect(db.query("SELECT count(*) n FROM prompt_comparison_attempts").get()).toEqual({ n: (count + 2) * rows.length });
   expect(shaving).toBe(0); expect(retainedBytes()).toBe(COMPARISON_LIMITS.retainedBytes - freeBytes);
   expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
   return target;
