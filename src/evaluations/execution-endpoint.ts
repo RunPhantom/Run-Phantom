@@ -12,6 +12,8 @@ export interface NativeExecutionEndpointPolicy {
   maximumAttemptMicrousd: number; maximumTotalMicrousd: number; maximumOutputTokens: number; maximumIterations: number;
 }
 export interface NativeExecutionPolicy { version: 1; enabled: boolean; endpoints: NativeExecutionEndpointPolicy[] }
+// POSIX mode bits and a non-following open must both be enforceable by the host.
+export const nativeExecutionSupported = process.platform !== "win32" && typeof process.getuid === "function" && !!fs.constants.O_NOFOLLOW;
 const disabled = (): NativeExecutionPolicy => ({ version: 1, enabled: false, endpoints: [] });
 function finite(value: unknown, maximum: number): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 0 || value > maximum) throw new EvaluationError("Native execution policy limit is invalid");
@@ -37,6 +39,7 @@ export function parseExecutionPolicy(body: unknown): NativeExecutionPolicy {
 /** Path is native owner construction / private test plumbing, never an HTTP request field. */
 export function readExecutionPolicyFile(file: string): { policy: NativeExecutionPolicy; digest: string } {
   if (!fs.existsSync(file)) { const policy=disabled(); return { policy,digest:createHash("sha256").update(JSON.stringify(policy)).digest("hex") }; }
+  if (!nativeExecutionSupported) throw new EvaluationError("Native execution policy file is unavailable",403);
   const uid=process.getuid?.(), parent=fs.lstatSync(path.dirname(file)), before=fs.lstatSync(file);
   if (!parent.isDirectory() || parent.isSymbolicLink() || !before.isFile() || before.isSymbolicLink() || uid===undefined || before.uid!==uid || parent.uid!==uid ||
     (before.mode & 0o077)!==0 || (parent.mode & 0o022)!==0 || before.size>L.MAX_RESPONSE_BYTES) throw new EvaluationError("Native execution policy file is unavailable",403);
