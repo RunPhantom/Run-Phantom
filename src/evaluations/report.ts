@@ -27,6 +27,11 @@ function label(value: string, max: number = L.MAX_NAME): string {
   return redactText(value).slice(0, max);
 }
 
+/** Gate reasons that the individual case results already show. */
+function caseReasons({ fail, inconclusive }: EvaluationReport["summary"]): string[] {
+  return [...(fail ? [`${fail} case(s) failed.`] : []), ...(inconclusive ? [`${inconclusive} case(s) have inconclusive evidence.`] : [])];
+}
+
 /** Project frozen results; raw inputs, outputs, expectations and model explanations stay out of CI artifacts. */
 export function createEvaluationReport(experiment: Experiment, comparison?: Comparison, baseline?: Experiment): EvaluationReport {
   if (experiment.results.length > L.MAX_CASES || experiment.results.some(result => result.checks.length > L.MAX_RULES)) {
@@ -61,8 +66,7 @@ export function createEvaluationReport(experiment: Experiment, comparison?: Comp
   const reasons: string[] = [];
   if (experiment.status !== "completed") reasons.push("Experiment has not completed.");
   if (!summary.total) reasons.push("Experiment has no evaluated cases.");
-  if (summary.fail) reasons.push(`${summary.fail} case(s) failed.`);
-  if (summary.inconclusive) reasons.push(`${summary.inconclusive} case(s) have inconclusive evidence.`);
+  reasons.push(...caseReasons(summary));
   if (summary.total !== experiment.summary.total) reasons.push("Stored case count does not match the frozen results.");
   if (experiment.error) reasons.push("Experiment records an execution error; inspect it in the local workspace.");
   if (experiment.verdict !== "pass" && !summary.fail && !summary.inconclusive) reasons.push("Experiment does not have a passing machine verdict.");
@@ -107,7 +111,9 @@ function xml(value: string): string {
 }
 
 export function evaluationReportJUnit(report: EvaluationReport): string {
-  const extraGate = !report.gate.pass && (!report.summary.fail && !report.summary.inconclusive || report.experiment.status !== "completed");
+  const shown = caseReasons(report.summary);
+  const gateReasons = report.gate.reasons.filter(reason => !shown.includes(reason));
+  const extraGate = !report.gate.pass && gateReasons.length > 0;
   const tests = report.summary.total + Number(extraGate);
   const errors = report.summary.inconclusive + Number(extraGate);
   const body = report.cases.map(result => {
@@ -118,7 +124,7 @@ export function evaluationReportJUnit(report: EvaluationReport): string {
     const provenance = result.agentDefinitions === undefined ? "" : `<properties><property name="runphantom.agent-definitions" value="${xml(JSON.stringify(parseCapturedAgentDefinitions(result.agentDefinitions)))}"/></properties>`;
     return `    <testcase name="${xml(result.name)}" classname="${xml(report.dataset.name)}">${provenance}${problem}</testcase>`;
   });
-  if (extraGate) body.push(`    <testcase name="Experiment quality gate" classname="Run Phantom"><error message="Quality gate incomplete">${xml(report.gate.reasons.join("\n"))}</error></testcase>`);
+  if (extraGate) body.push(`    <testcase name="Experiment quality gate" classname="Run Phantom"><error message="Quality gate incomplete">${xml(gateReasons.join("\n"))}</error></testcase>`);
   const attributes = `tests="${tests}" failures="${report.summary.fail}" errors="${errors}" skipped="0"`;
   const result = [
     '<?xml version="1.0" encoding="UTF-8"?>',

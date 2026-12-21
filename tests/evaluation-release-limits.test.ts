@@ -87,6 +87,21 @@ test("the same generation costs in another span order are not an increase", asyn
   expect(failed.stdout).toContain("+1e-15 | 0 | Fail |");
 });
 
+test("JUnit reports a failed limit beside a failing case", async () => {
+  const [baseline, candidate] = await experiments([[{}, {}], [{ output: "Wrong" }, { durationMs: 9000 }]]);
+  const args = ["--format", "junit", "--max-duration-increase-ms", "250"];
+  const limited = await gate(baseline, candidate, ...args);
+  expect(limited.code, limited.stderr).toBe(1);
+  expect(limited.stdout).toContain('tests="3" failures="1" errors="1"');
+  const entry = limited.stdout.split("Experiment quality gate")[1];
+  expect(entry).toContain("Duration (ms) exceeded the per-case increase limit of 250.");
+  expect(entry).toContain("1 regression(s) against the baseline.");
+  expect(entry).not.toContain("case(s) failed");
+  const unmeasured = await gate(baseline, candidate, "--format", "junit", "--max-cost-increase-usd", "1");
+  expect(unmeasured.code).toBe(1);
+  expect(unmeasured.stdout).toContain("Reported cost (USD) lacks complete paired measurements.");
+});
+
 test("decimal sums ignore order and keep differences too small for a tolerance", () => {
   expect(decimalSum([0.1, 0.2, 0.3])).toBe(0.6);
   expect(decimalSum([0.3, 0.2, 0.1])).toBe(0.6);
