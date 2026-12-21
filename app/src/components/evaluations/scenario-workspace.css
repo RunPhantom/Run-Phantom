@@ -1,0 +1,131 @@
+.scenario-workspace {
+  container: scenario / inline-size;
+  overflow-wrap: anywhere;
+}
+.scenario-toolbar {
+  display: grid;
+  gap: 10px;
+  padding: 16px 20px;
+  border: 1px solid var(--rp-line);
+  border-radius: var(--rp-radius-lg);
+  background: var(--rp-surface);
+}
+.scenario-line, .scenario-actions, .scenario-source, .scenario-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.scenario-line { justify-content: space-between; }
+.scenario-actions { gap: 4px; }
+.scenario-actions > h2 { margin-right: 6px; }
+.scenario-source { align-items: end; gap: 16px; }
+.scenario-workspace .scenario-check-edits { display: none; }
+.scenario-workspace .evaluation-alert { scroll-margin-block: 24px; }
+.scenario-source > :first-child { min-width: 0; flex: 1 1 200px; }
+.scenario-capture {
+  display: grid;
+  min-width: 0;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--rp-line-muted);
+}
+.scenario-summary {
+  padding: 14px 18px;
+  border-block: 1px solid var(--rp-line);
+  font-size: 13px;
+  scroll-margin-block: 24px;
+}
+.scenario-summary:focus { outline: 2px solid var(--rp-wash-border); outline-offset: 2px; }
+.scenario-summary > .evaluation-meta { margin-left: auto; }
+.scenario-grid {
+  display: grid;
+  grid-template-columns: minmax(210px, 25%) minmax(0, 1fr);
+  align-items: start;
+  gap: 24px;
+}
+.scenario-rail { display: grid; gap: 12px; min-width: 0; }
+.scenario-rail > .scenario-line { min-height: 40px; }
+.scenario-rail ol { display: grid; gap: 4px; min-width: 0; }
+.scenario-rail li { min-width: 0; }
+.scenario-rail li button {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  min-width: 0;
+  padding: 12px;
+  text-align: left;
+  border: 1px solid transparent;
+  border-radius: var(--rp-radius-md);
+  font-size: 13px;
+  color: var(--rp-ink-soft);
+  transition: background-color var(--rp-dur-standard) var(--rp-ease-standard), border-color var(--rp-dur-standard) var(--rp-ease-standard);
+}
+.scenario-rail li button:hover { background: var(--rp-row-hover); }
+.scenario-rail li [aria-current="step"] { color: var(--rp-ink); background: var(--rp-wash); border-color: var(--rp-wash-border); }
+.scenario-number { flex: none; font-family: var(--font-mono); font-size: 12px; color: var(--rp-ink-muted); }
+.scenario-rail [aria-current] .scenario-number { color: var(--rp-blue); }
+.scenario-snippet { display: grid; min-width: 0; gap: 5px; justify-items: start; }
+.scenario-snippet > span:nth-child(2) { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.scenario-draft { display: grid; gap: 8px; justify-items: start; border-top: 1px solid var(--rp-line-muted); margin-top: 4px; padding-top: 16px; }
+.scenario-main { display: grid; gap: 16px; min-width: 0; padding-top: 16px; scroll-margin-block: 20px; }
+.scenario-main, .scenario-content, .scenario-mock, .scenario-section, .scenario-pair, .scenario-toolbar, .scenario-rail {
+  grid-template-columns: minmax(0, 1fr);
+}
+.scenario-content { display: grid; gap: 20px; }
+.scenario-section { display: grid; gap: 14px; padding-top: 18px; border-top: 1px solid var(--rp-line-muted); }
+.scenario-pair { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 16px; align-items: start; }
+.scenario-mock {
+  min-width: 0;
+  display: grid;
+  gap: 6px;
+  background: var(--rp-canvas-grey);
+  border: 1px solid var(--rp-line-muted);
+  padding: 12px 14px 4px;
+  border-radius: var(--rp-radius-md);
+}
+.scenario-main textarea { min-height: 60px; line-height: 20px; font-size: 13px; }
+.scenario-mock textarea { min-height: 40px; }
+.scenario-main code, .scenario-main .font-mono { font-size: 12px; }
+.scenario-error-toggle { display: inline-flex; align-items: center; gap: 8px; min-height: 40px; cursor: pointer; font-size: 12px; color: var(--rp-ink-soft); }
+.scenario-issues { display: grid; gap: 5px; padding: 12px 16px; background: var(--rp-danger-soft); border-radius: var(--rp-radius-sm); font-size: 13px; color: var(--rp-danger); }
+.scenario-issues[data-outcome="inconclusive"] { background: var(--rp-warning-soft); color: var(--rp-warning); }
+.scenario-message, .scenario-main dd { white-space: pre-wrap; word-break: break-word; font-size: 13px; }
+.scenario-message { margin-top: -12px; }
+.scenario-main dt { font-size: 12px; color: var(--rp-ink-muted); }
+.scenario-main dd { margin-top: 6px; }
+.scenario-main dd ol { display: grid; gap: 8px; list-style: decimal; padding-left: 18px; }
+.scenario-main dd li::marker { color: var(--rp-ink-muted); font-size: 11px; }
+@media (prefers-reduced-motion: no-preference) {
+  .scenario-content, .scenario-summary { animation: rp-fade-rise var(--rp-dur-rise) var(--rp-ease-standard) both; }
+}
+@container scenario (max-width: 780px) {
+  .scenario-workspace .scenario-check-edits { display: inline-flex; }
+  .scenario-workspace > header { flex-direction: column; gap: 14px; }
+  .scenario-source > :first-child { flex-basis: 100%; }
+  .scenario-grid { grid-template-columns: minmax(0, 1fr); gap: 18px; }
+  .scenario-rail { grid-template-columns: minmax(0, 1fr) auto; gap: 8px; }
+  .scenario-rail > button { grid-column: 2; grid-row: 1; }
+  .scenario-rail ol, .scenario-draft { grid-column: 1 / -1; }
+  .scenario-rail ol { max-height: min(192px, 26vh); overflow-y: auto; padding: 2px; }
+  .scenario-rail li button { padding: 8px 10px; }
+  .scenario-snippet { display: flex; align-items: center; justify-content: space-between; flex: 1; gap: 10px; }
+  .scenario-snippet > .evaluation-outcome { flex: none; }
+  .scenario-draft { display: flex; flex-wrap: wrap; align-items: center; padding-top: 8px; }
+  .scenario-summary > .evaluation-meta { width: 100%; }
+}
+@container scenario (max-width: 520px) {
+  .scenario-toolbar, .scenario-main { padding: 14px; }
+  .scenario-source { gap: 10px; }
+  .scenario-toolbar > .scenario-source > * { width: 100%; }
+  .scenario-capture .scenario-source > button:last-child { width: 100%; }
+  .scenario-toolbar [role="radio"] { flex: 1; }
+  .scenario-pair { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .scenario-rail > .scenario-line { gap: 2px 12px; }
+  .scenario-rail > .scenario-line .evaluation-meta { font-size: 11px; }
+  .scenario-main .scenario-actions button[aria-label] { min-width: 44px; min-height: 44px; }
+  .scenario-main .scenario-actions { gap: 2px; }
+  .scenario-error-toggle { min-height: 44px; }
+  .scenario-mock textarea { min-height: 44px; }
+}

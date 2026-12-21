@@ -15,6 +15,7 @@ import { evaluationsApi, type DatasetRevision, type Experiment } from "../api/ev
 import { LossyJsonNumberError, parseJsonEvidence } from "../../../src/evaluations/json-evidence";
 import { ExternalEvidencePanel } from "../components/ExternalEvidencePanel";
 import { FindingComparison } from "../components/evaluations/FindingComparison";
+import { ScenarioWorkspace } from "../components/evaluations/ScenarioWorkspace";
 import { EvaluationNavigation } from "../components/evaluations/EvaluationNavigation";
 import { ExperimentIndex, type ComparisonRequest } from "../components/evaluations/ExperimentIndex";
 import { DatasetsTable, EvaluationKpis, PassRateHistogram, runOutcome } from "../components/evaluations/EvaluationOverview";
@@ -94,7 +95,8 @@ export function EvaluationsPage() {
   const queryError = datasets.error ?? revision.error ?? experiments.error;
   const evidence = params.get("view") === "evidence";
   const findings = params.get("view") === "findings";
-  const tabs = <EvaluationNavigation active={findings ? "findings" : evidence ? "evidence" : "regression"} onView={view => setParams(previous => { const next = new URLSearchParams(previous); if (view === "regression") next.delete("view"); else next.set("view", view); return next; })} />;
+  const scenarios = params.get("view") === "scenarios";
+  const tabs = <EvaluationNavigation active={scenarios ? "scenarios" : findings ? "findings" : evidence ? "evidence" : "regression"} onView={view => setParams(previous => { const next = new URLSearchParams(previous); if (view === "regression") next.delete("view"); else next.set("view", view); return next; })} />;
   const upstreamError = (datasets.error || experiments.error) && <p role="alert" className="evaluation-upstream-error">{datasets.error?.message || experiments.error?.message}. Some evaluation context is unavailable. Refresh this page to try again.</p>;
   const caseForm = useRef("");
   const historicalSelection = !!visibleRevision && !!dataset && visibleRevision.version < dataset.latestVersion;
@@ -104,6 +106,7 @@ export function EvaluationsPage() {
     caseForm.current = linkedRunId;
     requestAnimationFrame(() => document.getElementById("new-case")?.scrollIntoView({ block: "start" }));
   }, [linkedRunId, visibleRevision, historicalSelection]);
+  if (scenarios) return <>{tabs}<ScenarioWorkspace /></>;
   if (findings) return <>{tabs}{upstreamError}<FindingComparison experiments={experiments.isError ? [] : experiments.data ?? []} /></>;
   if (evidence) return <>{tabs}{upstreamError}<ExternalEvidencePanel datasets={datasets.isError ? [] : datasets.data ?? []} experiments={experiments.isError ? [] : experiments.data ?? []} /></>;
 

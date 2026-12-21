@@ -1,4 +1,5 @@
 import { apiJson, jsonInit } from "./request";
+import type { CapturedTurn } from "../../../src/evaluations/scenario";
 import type { Dataset, DatasetRevision, DatasetCaseDraft, DatasetExport, Snapshot, Experiment, ExperimentSummary, ExperimentDraft, Comparison, Review, JudgeSpend } from "../../../src/evaluations/protocol";
 export interface JudgeSpendTotals { experiments: number; experimentsWithJudgeCalls: number; experimentsWithoutUsageRecord: number; spend: JudgeSpend | null }
 export type { Rule, RuleResult, Snapshot, Dataset, DatasetRevision, DatasetCase, DatasetCaseDraft, DatasetExport, Assignment, Experiment, ExperimentSummary, ExperimentDraft, Review, Comparison, Status } from "../../../src/evaluations/protocol";
@@ -22,6 +23,7 @@ export const evaluationsApi = {
   },
   exportDataset: (id: string, version?: number) => apiJson<DatasetExport>(`${datasetPath(id)}/export${versionQuery(version)}`),
   importDataset: (value: unknown) => apiJson<DatasetRevision>(`${root}/datasets/import`, jsonInit("POST", value)),
+  scenarioTurns: (id: string, signal: AbortSignal) => apiJson<CapturedTurn[]>(`${root}/runs/${encodeURIComponent(id)}/scenario-turns`, { signal, cache: "no-store" }),
   snapshot: (id: string, outputSpanId?: string) => apiJson<Snapshot>(`${root}/runs/${encodeURIComponent(id)}/snapshot${outputSpanId ? `?outputSpanId=${encodeURIComponent(outputSpanId)}` : ""}`),
   responseSpans: (runId: string) => apiJson<{ spans: Array<{ id: string; name: string; spanType: string }>; truncated: boolean }>(`${root}/runs/${encodeURIComponent(runId)}/response-spans`),
   analyzeTrials: (experimentIds: string[], signal?: AbortSignal) => apiJson<TrialAnalysis>(`${root}/analyses/repeated-trials`, jsonInit("POST", { experimentIds }, { signal })),
