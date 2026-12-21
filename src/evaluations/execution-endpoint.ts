@@ -199,7 +199,7 @@ export function registeredExecutionDispatcher(endpointName: string, executionId:
     if (notSent !== null) return { ...unavailable, notSent };
     return postLocal(policy.url, JSON.stringify({
       replayRunId: attempt.id, executionId, caseId: item.case.id, userMessage: item.case.input,
-      messages: [{ role: "user", content: item.case.input }], datasetExecution: {
+      messages: [{ role: "user", content: item.case.input }], context: {}, datasetExecution: {
         version: 1, caseId: item.case.id, attemptId: attempt.id, attemptIndex: attempt.index,
         maximumOutputTokens: policy.maximumOutputTokens, maximumIterations: policy.maximumIterations, maximumCostMicrousd: 0,
       },

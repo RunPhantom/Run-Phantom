@@ -137,6 +137,34 @@ const scenarios: Record<string, () => Promise<void>> = {
     assert.equal(completed.cases.every(item => item.attempts[0].status === "transport_success"), true);
   },
 
+  /** An agent built to the replay contract echoes only replayRunId and reads request.context. */
+  async replay() {
+    reply = body => {
+      assert.deepEqual(body.context, {});
+      return capture(trace(), body.userMessage, { "runphantom.replay.run_id": body.replayRunId });
+    };
+    const revision = await dataset(2), graded = await run(revision);
+    assert.deepEqual(grades(graded), ["pass", "pass"]);
+    assert.equal(graded.cases.every(item => item.grading.runId === item.attempts[0].runId && !!item.grading.runId), true);
+
+    // The map keeps the last writer, so two traces for one attempt must not certify either.
+    reply = async body => {
+      for (let index = 0; index < 2; index++) await capture(trace(), body.userMessage, { "runphantom.replay.run_id": body.replayRunId });
+    };
+    const ambiguous = await run(revision);
+    assert.deepEqual(grades(ambiguous), ["inconclusive", "inconclusive"]);
+    assert.match(ambiguous.cases[0].grading.reason, /more than one/);
+
+    const shared = trace();
+    reply = body => capture(shared, body.userMessage, { "runphantom.replay.run_id": body.replayRunId });
+    assert.deepEqual(grades(await run(revision)), ["inconclusive", "inconclusive"]);
+
+    reply = body => capture(trace(), body.userMessage, {});
+    const missing = await run(revision);
+    assert.deepEqual(grades(missing), ["inconclusive", "inconclusive"]);
+    assert.match(missing.cases[0].grading.reason, /runphantom\.replay\.run_id/);
+  },
+
   /** One damaged optional record must not keep the user out of every other trace. */
   async recovery() {
     const revision = await dataset(1), damaged = admit(await draft(revision), revision).id, intact = admit(await draft(revision), revision).id;

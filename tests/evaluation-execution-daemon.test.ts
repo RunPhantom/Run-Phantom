@@ -7,6 +7,7 @@ import path from "node:path";
 
 const scenarios = {
   policy: "attempts withheld by a local policy change are recorded as never sent",
+  replay: "a replay agent that echoes only replayRunId receives a grade",
   recovery: "one unreadable execution does not stop the daemon from starting",
 };
 for (const [scenario, title] of Object.entries(scenarios)) test.skipIf(process.platform === "win32")(title, async () => {

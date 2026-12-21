@@ -1,5 +1,5 @@
-import { findRunByEventId, getDrizzleDb } from "../db";
-import { getReplayTrace } from "../replay-map";
+import { getDrizzleDb } from "../db";
+import { getReplayTraces } from "../replay-map";
 import { loadSnapshot } from "./loader";
 import { boundRuleResult, evaluateRule, CODE_EVALUATOR_VERSION, RUBRIC_EVALUATOR_VERSION, TOOL_ARGUMENT_EVALUATOR_VERSION } from "./rules";
 import { executeFrozen, type EndpointDispatch } from "./executor";
@@ -33,13 +33,17 @@ export async function coordinateExecution(id: string, token: string, store: Exec
   const controller = new AbortController(), abort = () => controller.abort();
   options.signal?.addEventListener("abort", abort, { once: true }); if (options.signal?.aborted) abort();
   const preexisting = new Set<string>();
-  const candidates = (eventId: string) => db.query("SELECT id,started_at FROM runs WHERE event_id=? LIMIT 2").all(eventId) as Array<{ id: string; started_at: number | null }>;
+  // An agent may echo the identity as its event ID, its replay ID, or both. Two claims are enough to prove a conflict.
+  const claims = (attemptId: string) => new Set([
+    ...(db.query("SELECT id FROM runs WHERE event_id=? LIMIT 2").all(attemptId) as Array<{ id: string }>).map(row => row.id),
+    ...getReplayTraces(attemptId),
+  ]);
   const observedClaims = new Map<string, Set<string>>();
   const originals = new Set(frozen.cases.flatMap(item => item.case.sourceRunId === null ? [] : [item.case.sourceRunId]));
   const guarded: EndpointDispatch = async (...args) => {
     current();
     const attempt = args[2];
-    if (getReplayTrace(attempt.id) !== undefined || candidates(attempt.id).length) preexisting.add(attempt.id);
+    if (claims(attempt.id).size) preexisting.add(attempt.id);
     const unsent = (notSent: string) => ({ status: "unavailable" as const, runId: null, actualCostUsd: null, notSent });
     // The ledger must not record a dispatch that the operator has already withdrawn.
     const refused = refusal?.() ?? null;
@@ -47,8 +51,7 @@ export async function coordinateExecution(id: string, token: string, store: Exec
     if (!store.begin(frozen.id, attempt.id, token)) return unsent("The execution stopped or reached its time limit before this request was sent");
     const result = await endpoint(...args);
     current();
-    const mapped = getReplayTrace(attempt.id);
-    observedClaims.set(attempt.id, new Set([...candidates(attempt.id).map(row => row.id), ...(mapped === undefined ? [] : [mapped])]));
+    observedClaims.set(attempt.id, claims(attempt.id));
     // The endpoint response cannot authorize a capture identity or a provider cost.
     return { ...result, runId: null };
   };
@@ -60,14 +63,13 @@ export async function coordinateExecution(id: string, token: string, store: Exec
     } });
     current();
     const captures = new Map<string, Capture>(), counts = new Map<string, number>();
-    const identities = new Map<string, { rows: ReturnType<typeof candidates>; mapped: string | undefined }>();
+    const finalClaims = new Map<string, Set<string>>();
     // Count every exact claim before grading. A last-writer run event or replay map
     // must not leave a later case passing while an earlier conflicting case fails closed.
     for (const item of result.cases) for (const attempt of item.attempts) if (attempt.status === "transport_success") {
       current();
-      const rows = candidates(attempt.id), mapped = getReplayTrace(attempt.id);
-      identities.set(attempt.id, { rows, mapped });
-      for (const runId of new Set([...rows.map(row => row.id), ...(mapped === undefined ? [] : [mapped]), ...observedClaims.get(attempt.id) ?? []])) counts.set(runId, (counts.get(runId) ?? 0) + 1);
+      finalClaims.set(attempt.id, claims(attempt.id));
+      for (const runId of new Set([...finalClaims.get(attempt.id)!, ...observedClaims.get(attempt.id) ?? []])) counts.set(runId, (counts.get(runId) ?? 0) + 1);
     }
     for (const item of result.cases) for (const attempt of item.attempts) {
       const capture: Capture = { attempt, runId: null, snapshot: null, reason: "Dispatch did not supply a complete attributed capture" };
@@ -75,13 +77,15 @@ export async function coordinateExecution(id: string, token: string, store: Exec
       if (attempt.status !== "transport_success" || result.status !== "completed" || controller.signal.aborted) continue;
       current();
       try {
-        const { rows, mapped } = identities.get(attempt.id)!;
+        const final = finalClaims.get(attempt.id)!, observed = observedClaims.get(attempt.id)!;
         if (preexisting.has(attempt.id)) { capture.reason = "Capture identity existed before dispatch"; continue; }
-        if (rows.length !== 1 || observedClaims.get(attempt.id)?.size !== 1 || !observedClaims.get(attempt.id)?.has(rows[0].id) ||
-          findRunByEventId(attempt.id)?.id !== rows[0].id || mapped !== undefined && mapped !== rows[0].id) {
-          capture.reason = "Exact persistent event attribution is missing, duplicated, or contradictory"; continue;
-        }
-        const row = rows[0]; capture.runId = row.id;
+        if (!final.size) { capture.reason = "No captured trace carries this attempt's replayRunId in runphantom.replay.run_id or runphantom.event.id"; continue; }
+        if (final.size > 1 || observed.size > 1) { capture.reason = "This attempt's replayRunId appears in more than one captured trace"; continue; }
+        const [runId] = final;
+        if (!observed.size) { capture.reason = "The captured trace arrived after the agent responded"; continue; }
+        const row = db.query("SELECT id,started_at FROM runs WHERE id=?").get(runId) as { id: string; started_at: number | null } | null;
+        if (!row || !observed.has(runId)) { capture.reason = "The captured trace attribution changed after the agent responded"; continue; }
+        capture.runId = row.id;
         if (originals.has(row.id)) { capture.reason = "Original dataset source cannot certify a new dispatch"; continue; }
         const timing = db.query("SELECT count(*) n,min(start_time_ms) started,max(end_time_ms) ended FROM spans WHERE run_id=?").get(row.id) as { n: number; started: number | null; ended: number | null };
         if (attempt.startedAt === null || !Number.isSafeInteger(row.started_at) || row.started_at! < attempt.startedAt || !timing.n ||
