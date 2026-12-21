@@ -7,6 +7,7 @@ import { redactText, sanitizeWithReport } from "../verification/serialization";
 import { isSensitiveKey } from "../verification/redaction";
 import { EVALUATION_LIMITS as L, SNAPSHOT_VERSION, UNAVAILABLE_EVIDENCE, type Snapshot, type SnapshotRun, type SnapshotSpan, type ToolArgumentEvidence } from "./protocol";
 import { EvaluationError, parseId } from "./validation";
+import { decimalSum } from "./decimal";
 import { LossyJsonNumberError, parseJsonEvidence } from "./json-evidence";
 
 export const REPORTED_COST_ALIASES = ["gen_ai.usage.cost_usd", "gen_ai.usage.cost", "runphantom.cost.usd", "llm.cost.total", "llm.usage.cost", "ai.usage.cost"] as const;
@@ -47,7 +48,7 @@ function finite(value: unknown, integer = false): number | null {
 }
 function sum(values: Array<number | null>): number | null {
   if (!values.length || values.some((value) => value === null)) return null;
-  const total = values.reduce<number>((acc, value) => acc + (value ?? 0), 0);
+  const total = decimalSum(values as number[]);
   return Number.isFinite(total) && total <= Number.MAX_SAFE_INTEGER ? total : null;
 }
 interface SpanView {
