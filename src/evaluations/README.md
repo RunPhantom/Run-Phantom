@@ -100,3 +100,16 @@ The existing MCP server includes `eval_dataset`, `eval_run`, `eval_compare` and 
 From the repository, `bun scripts/check-evaluation.ts --experiment ID --format junit --output results.junit.xml` writes a new report file and returns 0 only for a complete passing experiment. Failed/inconclusive/nonterminal outcomes return 1; operational errors or incompatible comparisons return 2. An existing output file is not overwritten. JUnit uses failures for contradicted checks and errors for inconclusive evidence or an unfinished experiment gate. All cases remain in the denominator. Optional baseline comparison does not excuse preexisting candidate failures.
 
 Dataset and experiment sizes, input acquisition, retained evidence, job count and provider responses are bounded. Redacted or truncated evidence is identified explicitly. The original trace replay and the application verification tools keep their existing roles.
+
+## Inspect a change
+
+Select a regression or improvement count in the experiment list. Focus a case
+and use the arrow keys or J and K to move through the filtered group. Changed
+verdicts show the candidate reason. A word diff is available only for complete
+responses with matching inputs. Tool links open the original span when it is
+still available. A changed answer or tool path does not establish causality.
+
+The list uses `POST /api/evaluations/compare-summaries` with one to eight
+`{baseline, candidate}` ID pairs inside `pairs`. Counts follow request order.
+A missing or incompatible pair returns null in its slot. Malformed requests
+fail as a whole. The response contains no case names or trace contents.

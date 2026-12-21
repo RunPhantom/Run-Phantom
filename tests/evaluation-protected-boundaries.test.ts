@@ -149,6 +149,14 @@ test("R03: captured numeric text and exact string IDs stay distinct through API 
       const compared = await request(`/api/evaluations/compare?baseline=${historical.id}&candidate=${lossy.id}`);
       expect(compared.status).toBe(409);
       expect(await compared.json()).toEqual({ error: "Comparison requires completed experiments with identical dataset revisions and evaluator versions" });
+      const batch = (pairs: unknown) => request("/api/evaluations/compare-summaries", { pairs });
+      const pair = { baseline: historical.id, candidate: lossy.id };
+      const mixed = await batch([pair, { ...pair, baseline: "absent" }, { ...pair, baseline: lossy.id }]);
+      expect(mixed.status).toBe(200);
+      expect(await mixed.json()).toEqual([null, null, { regressions: 0, improvements: 0, unchanged: 0, inconclusive: 1 }]);
+      for (const invalid of [[], Array(9).fill(pair), [{ ...pair, extra: 1 }], [{ ...pair, candidate: 0 }]]) {
+        expect((await batch(invalid)).status).toBe(400);
+      }
       expect(digest(JSON.stringify(await report(historical)))).toBe(oldDigest);
       expect((await report(lossy)).cases[0].checks[0].evaluatorVersion).toBe("code:2");
     }
