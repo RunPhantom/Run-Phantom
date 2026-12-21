@@ -1,3 +1,4 @@
+import { startEvaluation } from "./evaluation-fixture";
 import { readFileSync } from "node:fs";
 import type { APIRequestContext } from "@playwright/test";
 import { test, expect } from "./fixtures";
@@ -116,4 +117,30 @@ test("tool arguments: user declares every/any, detects wrong calls and downloads
   expect(await (await request.get(`${runPhantom.url}/api/evaluations/datasets`)).json()).toEqual(datasetsBefore);
   await page.keyboard.press("Escape");
   await expect(dataset).toHaveValue(datasetId);
+});
+
+test("tool limits survive save, capture grading and portable export", async ({ page, request, runPhantom }) => {
+  await seed(request, runPhantom.url);
+  await page.goto(`${runPhantom.url}/evaluations`);
+  await page.getByRole("button", { name: "Create a dataset", exact: true }).click();
+  await page.getByLabel("Dataset name", { exact: true }).fill("Refund attempts");
+  await page.getByRole("button", { name: "Create dataset", exact: true }).click();
+  await page.getByRole("combobox", { name: "Source run", exact: true }).selectOption(runs.good);
+  await page.getByRole("textbox", { name: "Case name", exact: true }).fill("Refund once per customer");
+  await page.getByRole("combobox", { name: "Rule type", exact: true }).selectOption("toolCount");
+  await page.getByRole("textbox", { name: "Tool name", exact: true }).fill("refund");
+  await page.getByLabel(/^Group by argument/).fill("customer.id");
+  await expect(page.getByLabel(/^Maximum attempts/)).toHaveValue("1");
+  await page.getByRole("button", { name: "Add case", exact: true }).click();
+  await page.getByRole("button", { name: "Save new revision", exact: true }).click();
+  await expect(page.getByRole("combobox", { name: "Revision", exact: true })).toHaveValue("2");
+  const id = await page.getByRole("combobox", { name: "Dataset", exact: true }).inputValue();
+  const url = runPhantom.url + "/api/evaluations/datasets/" + id;
+  const revision: DatasetRevision = await (await request.get(url)).json();
+  const exported = await (await request.get(url + "/export?version=2")).json();
+  expect(exported.cases[0].rules).toEqual([{ kind: "toolCount", name: "refund", groupBy: "customer.id", max: 1 }]);
+  const graded = await startEvaluation(request, runPhantom.url, revision, runs.mixed, "Different customers");
+  expect(graded.verdict).toBe("pass");
+  expect(graded.results[0].checks[0].evaluatorVersion).toBe("toolcount:1");
+  expect((await startEvaluation(request, runPhantom.url, revision, runs.missing, "No identifier")).verdict).toBe("inconclusive");
 });

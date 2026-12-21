@@ -65,3 +65,21 @@ The existing MCP server includes `eval_dataset`, `eval_run`, `eval_compare` and 
 From the repository, `bun scripts/check-evaluation.ts --experiment ID --format junit --output results.junit.xml` writes a new report file and returns 0 only for a complete passing experiment. Failed/inconclusive/nonterminal outcomes return 1; operational errors or incompatible comparisons return 2. An existing output file is not overwritten. JUnit uses failures for contradicted checks and errors for inconclusive evidence or an unfinished experiment gate. All cases remain in the denominator. Optional baseline comparison does not excuse preexisting candidate failures.
 
 Dataset and experiment sizes, input acquisition, retained evidence, job count and provider responses are bounded. Redacted or truncated evidence is identified explicitly. The original trace replay and the application verification tools keep their existing roles.
+
+## Tool policies
+
+Choose **Tool attempt limit** to count one named tool, including attempts that returned errors.
+For instance, set the tool to `refund`, the limit to `1`, and the grouping argument to
+`refundRequest.id`. Use a stable string shared by retries. A different ID on every attempt
+will hide duplicates. Leave the argument blank to limit the tool across the whole run.
+A maximum permits zero calls. Pair with **Required** if at least one must occur.
+
+A missing, redacted or non-string grouping value makes the check inconclusive unless a
+known group already exceeds the limit. The group values stay out of check results.
+This checks captured attempts. Confirm durable writes separately with a server receipt.
+
+**Exact order and counts** requires the entire named sequence without extra calls.
+Overlapping intervals cannot establish exact order. **Same calls in any order** allows
+parallel calls and preserves repeated names. **Allowed tools only** permits any number of
+calls from a closed list. Existing ordered subsequences still allow extra calls.
+Older installations may reject datasets containing these newer rules.

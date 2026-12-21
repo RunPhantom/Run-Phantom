@@ -18,7 +18,8 @@ export type Rule =
   | { kind: "output"; operation: "equals" | "contains" | "notContains"; value: string }
   | { kind: "json" }
   | { kind: "jsonPath"; path: string; equals: unknown }
-  | { kind: "tools"; operation: "required" | "forbidden" | "sequence"; names: string[] }
+  | { kind: "tools"; operation: "required" | "forbidden" | "sequence" | "allowed" | "unordered" | "exact"; names: string[] }
+  | { kind: "toolCount"; name: string; groupBy: string; max: number }
   | { kind: "toolArgument"; name: string; path: string; equals: unknown; match: "any" | "all" }
   | { kind: "budget"; metric: BudgetMetric; max: number }
   | { kind: "errors"; max: number }

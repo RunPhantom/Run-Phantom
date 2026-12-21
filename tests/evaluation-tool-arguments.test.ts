@@ -9,7 +9,7 @@ import type { SnapshotSpan } from "../src/evaluations/protocol";
 import { closeDb, getDrizzleDb } from "../src/db";
 import { createEvaluationService, type EvaluationService } from "../src/evaluations/service";
 import { EVALUATION_TOOLS, callEvaluationTool } from "../src/mcp/evaluation-tools";
-import { buildRule, emptyRule } from "../app/src/components/evaluations/RuleEditor";
+import { buildRule, emptyRule, ruleDraft } from "../app/src/components/evaluations/RuleEditor";
 
 const run = { id: "argument-run", name: "Tool argument fixture" };
 const root: SnapshotSpan = { id: "root", run_id: run.id, parent_span_id: null, name: "agent", span_type: "AGENT_ROOT",
@@ -214,5 +214,52 @@ describe("frozen tool argument experiments", () => {
     expect(result.status).toBe("completed");
     expect(result.results[0]).toMatchObject({ inputMatch: "mismatch", status: "inconclusive" });
     expect(result.results[0].checks[0].evaluatorVersion).toBe("toolargs:1");
+  });
+});
+
+describe("attempt limits and complete tool paths", () => {
+  const policy = { kind: "toolCount", name: "refund", groupBy: "customer.id", max: 1 } as const;
+  const one = call("one", '{"customer":{"id":"private-id-1"}}');
+  const two = call("two", '{"customer":{"id":"private-id-1"}}', { start_time_ms: 21, end_time_ms: 30, status: "ERROR" });
+  const other = call("other", '{"customer":{"id":"private-id-2"}}');
+  const missing = call("missing", null);
+  const lookup = call("lookup", null, { name: "lookup", start_time_ms: 3, end_time_ms: 7 });
+  const capture = (...spans: SnapshotSpan[]) => snapshotRun(run, [root, ...spans]);
+  test("groups by stable string key and retains only span IDs and counts as evidence", () => {
+    const observed = evaluateRule(policy, capture(one, two, missing));
+    expect(observed).toMatchObject({ status: "fail", spanIds: ["one", "two"], actual: { observedMax: 2, missingKeys: 1 }, evaluatorVersion: "toolcount:1" });
+    expect(JSON.stringify(observed)).not.toContain("private-id-1");
+    expect(evaluateRule(policy, capture(one, other, lookup)).status).toBe("pass");
+    expect(evaluateRule(policy, capture(lookup)).status).toBe("pass");
+    expect(evaluateRule({ ...policy, groupBy: "" }, capture(one, other)).status).toBe("fail");
+    expect(evaluateRule({ ...policy, groupBy: "", max: 0 }, capture(missing)).status).toBe("fail");
+  });
+  test("partial identities, missing keys, numbers and redactions cannot prove a pass", () => {
+    for (const input of [null, "{}", '{"customer":{"id":7}}', '{"customer":{"id":"[REDACTED]"}}', '{"customer":{"id":""}}']) {
+      expect(evaluateRule(policy, capture(one, call("unknown", input))).status).toBe("inconclusive");
+    }
+    const sample = capture(one);
+    expect(evaluateRule(policy, { ...sample, toolsComplete: false }).status).toBe("inconclusive");
+    expect(evaluateRule(policy, { ...sample, complete: false }).status).toBe("inconclusive");
+  });
+  test("refuses unsafe or unbounded configuration and round-trips editor drafts", () => {
+    for (const change of [{ groupBy: "__proto__.id" }, { groupBy: "credentials.apiKey" }, { groupBy: "a..b" }, { max: 0.1 }, { max: -1 }, { max: 201 }, { other: 1 }]) {
+      expect(() => parseRule({ ...policy, ...change })).toThrow();
+    }
+    expect(parseRule(buildRule(ruleDraft(policy)))).toEqual(policy);
+    expect(JSON.stringify(EVALUATION_TOOLS)).toContain('"toolCount"');
+  });
+  test("checks exact, unordered and allowed tools independently of argument availability", () => {
+    const check = (operation: string, names: string[], ...spans: SnapshotSpan[]) =>
+      evaluateRule(parseRule({ kind: "tools", operation, names }), capture(...spans));
+    expect(check("exact", ["lookup", "refund"], one, lookup)).toMatchObject({ status: "pass", evaluatorVersion: "trajectory:1" });
+    expect(check("exact", ["refund", "lookup"], one, lookup).status).toBe("fail");
+    expect(check("exact", ["refund", "refund"], one, other).status).toBe("inconclusive");
+    expect(check("unordered", ["refund", "lookup"], lookup, one).status).toBe("pass");
+    expect(check("unordered", ["refund", "refund"], lookup, one).status).toBe("fail");
+    expect(check("unordered", ["refund", "refund"], one, other).status).toBe("pass");
+    expect(check("allowed", ["refund"], one, two).status).toBe("pass");
+    expect(check("allowed", ["refund"], one, lookup).status).toBe("fail");
+    expect(check("sequence", ["refund"], one, lookup).evaluatorVersion).toBe("code:2");
   });
 });

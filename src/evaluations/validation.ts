@@ -94,13 +94,27 @@ export function parseRule(value: unknown): Rule {
       }
       return { kind: "jsonPath", path, equals: obj.equals };
     }
+    case "toolCount": {
+      fields(obj, ["kind", "name", "groupBy", "max"], "tool count rule");
+      const name = boundedText(obj.name, "tool name");
+      const groupBy = boundedText(obj.groupBy, "grouping path", 1024, true);
+      expectation(name);
+      expectation(groupBy);
+      const parts = groupBy === "" ? [] : groupBy.split(".");
+      if (parts.length > 32 || parts.some(part => !part.trim() || unsafe.has(part) || isSensitiveKey(part))) {
+        error("Grouping path contains an unsupported or credential-bearing segment");
+      }
+      const max = number(obj.max, "maximum attempts", true);
+      if (max > 200) error("Maximum attempts cannot exceed the captured tool limit of 200");
+      return { kind: "toolCount", name, groupBy, max };
+    }
     case "tools": {
       fields(obj, ["kind", "operation", "names"], "tool rule");
-      if (typeof obj.operation !== "string" || !["required", "forbidden", "sequence"].includes(obj.operation)) error("unsupported tool operation");
+      if (typeof obj.operation !== "string" || !["required", "forbidden", "sequence", "allowed", "unordered", "exact"].includes(obj.operation)) error("unsupported tool operation");
       const names = array(obj.names, "tool names", 20, 1).map((name) => boundedText(name, "tool name"));
       names.forEach(expectation);
-      if (obj.operation !== "sequence" && new Set(names).size !== names.length) error("required/forbidden tool names must be unique");
-      return { kind: "tools", operation: obj.operation as "required" | "forbidden" | "sequence", names };
+      if (["required", "forbidden", "allowed"].includes(obj.operation) && new Set(names).size !== names.length) error("required/forbidden tool names must be unique");
+      return { kind: "tools", operation: obj.operation as Extract<Rule, { kind: "tools" }>["operation"], names };
     }
     case "budget": {
       fields(obj, ["kind", "metric", "max"], "budget rule");
