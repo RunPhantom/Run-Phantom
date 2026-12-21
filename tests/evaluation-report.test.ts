@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createEvaluationReport, evaluationReportJUnit } from "../src/evaluations/report";
 import { snapshotRun } from "../src/evaluations/snapshot";
-import type { Experiment, RuleResult, Status } from "../src/evaluations/protocol";
+import type { Comparison, Experiment, RuleResult, Status } from "../src/evaluations/protocol";
 
 function experiment(status: Status = "pass"): Experiment {
   const snapshot = snapshotRun({ id: "run" }, [{
@@ -77,6 +77,30 @@ describe("portable evaluation reports", () => {
       const report = createEvaluationReport(source);
       expect(report.gate.pass).toBe(false);
       expect(JSON.stringify(report)).not.toContain("private execution error");
+    }
+  });
+  test("detailed comparisons require intact, distinct and compatible frozen baseline evidence", () => {
+    const comparison = {
+      baselineId: "baseline", candidateId: "experiment", datasetHash: "hash",
+      summary: { regressions: 0, improvements: 0, unchanged: 1, inconclusive: 0 },
+      cases: [{ caseId: "case", caseName: "private label", baseline: "pass", candidate: "pass", change: "unchanged",
+        deltas: { durationMs: 2, totalTokens: 0, costUsd: null } }],
+    } satisfies Comparison;
+    const baseline = { ...experiment(), id: "baseline" };
+    expect(createEvaluationReport(experiment(), comparison, baseline).comparison?.metrics).toEqual([
+      { caseId: "case", baseline: "pass", deltas: { durationMs: 2, totalTokens: 0, costUsd: null } },
+    ]);
+    for (const change of [
+      (source: Experiment) => { source.id = "experiment"; },
+      (source: Experiment) => { source.datasetHash = "other"; },
+      (source: Experiment) => { source.completedAt = null; },
+      (source: Experiment) => { source.error = "private execution error"; },
+      (source: Experiment) => { source.summary.total++; },
+      (source: Experiment) => { source.results[0].checks = []; },
+    ]) {
+      const invalid = { ...experiment(), id: "baseline" };
+      change(invalid);
+      expect(() => createEvaluationReport(experiment(), comparison, invalid)).toThrow();
     }
   });
   test("baseline uncertainty blocks success and incompatible report identity is rejected", () => {
