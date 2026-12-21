@@ -19,7 +19,7 @@ Two additional filters can overlap these groups. **Repeated failures** identifie
 
 The review summary counts individual case and experiment pairs. A false pass means the automatic verdict passed and the latest retained human rating failed. A false fail means the reverse. Inconclusive outcomes, cancelled experiments and experiments with execution errors remain in the matrix. Their reviews are excluded from agreement. Unreviewed outcomes contribute no rating. These comparisons apply to the whole case, which may have several checks.
 
-Run the analysis again to pick up new reviews. No experiment, evaluator, tool or provider is run again. Reviews leave the machine verdict and the all-trial gate unchanged. The displayed pass fraction describes the selected captures. It makes no assumption that the trials were independent.
+Run the analysis again to pick up new reviews. Clearing the workspace, from any tab, removes the analysis and its selection. No experiment, evaluator, tool or provider is run again. Reviews leave the machine verdict and the all-trial gate unchanged. The displayed pass fraction describes the selected captures. It makes no assumption that the trials were independent.
 
 ## Read the export
 
