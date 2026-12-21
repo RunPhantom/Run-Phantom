@@ -63,7 +63,15 @@ test.each(["code:2", "toolargs:1", "toolargs:2", "toolcount:1", "trajectory:1", 
   expect(JSON.parse(result.stdout).cases[0].checks[0].evaluatorVersion).toBe(version);
 });
 
-test.each([["code", "code:999"], ["code", "toolcount:2"], ["llm", "trajectory:1"], ["llm", "code:2"], ["code", "rubric:1"]])("CLI refuses unsupported evaluator provenance %s / %s", async (source, evaluatorVersion) => {
+test.each(["rubric:1", "rubric:2"])("CLI reads model results without reinterpreting %s", async evaluatorVersion => {
+  const report = valid();
+  Object.assign(report.cases[0].checks[0], { source: "llm", evaluatorVersion });
+  const result = await cli(JSON.stringify(report));
+  expect(result.code, result.stderr).toBe(0);
+  expect(JSON.parse(result.stdout).cases[0].checks[0]).toMatchObject({ source: "llm", evaluatorVersion });
+});
+
+test.each([["code", "code:999"], ["code", "toolcount:2"], ["llm", "trajectory:1"], ["llm", "code:2"], ["code", "rubric:1"], ["llm", "rubric:3"]])("CLI refuses unsupported evaluator provenance %s / %s", async (source, evaluatorVersion) => {
   const report = valid(); Object.assign(report.cases[0].checks[0], { source, evaluatorVersion });
   const result = await cli(JSON.stringify(report));
   expect(result.code).toBe(2);

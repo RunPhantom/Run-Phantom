@@ -60,8 +60,10 @@ Experiments freeze the selected revision, every candidate snapshot and the evalu
 Tool arguments use `toolargs:2`, tool names and sequences use `trajectory:1`,
 attempt limits use `toolcount:1`, and JSON-path checks use `jsonpath:1`.
 Text, JSON syntax, budgets and recorded error checks retain `code:2`. Model
-rubrics retain `rubric:1`. The CLI still reads historical `code:1`, `code:2`
-and `toolargs:1` results. Comparisons and repeated trials require the same
+rubrics use `rubric:2` so that stricter handling of duplicate fields, rounded
+scores and contradictory completion markers stays visible in the evidence.
+The CLI still reads historical `code:1`, `code:2`, `rubric:1` and `toolargs:1`
+results. Comparisons and repeated trials require the same
 evaluator version for each corresponding rule. Re-evaluate both sides of a
 comparison when a rule version has changed.
 

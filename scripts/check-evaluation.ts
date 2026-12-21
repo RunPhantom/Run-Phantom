@@ -58,7 +58,7 @@ function validReport(value: unknown, id: string, baseline?: string): value is Ev
     for (const check of result.checks) {
       if (!keys(check, ["status", "source", "evaluatorVersion", "reason"]) || !status(check.status)
         || !(check.source === "code" && ["code:1", "code:2", "toolargs:1", "toolargs:2", "toolcount:1", "trajectory:1", "jsonpath:1"].includes(check.evaluatorVersion)
-          || check.source === "llm" && check.evaluatorVersion === "rubric:1")
+          || check.source === "llm" && ["rubric:1", "rubric:2"].includes(check.evaluatorVersion))
         || !text(check.reason, L.MAX_REASON)) return false;
     }
     if (result.status === "pass" && (!result.checks.length || !result.checks.every(check => check.status === "pass"))) return false;
