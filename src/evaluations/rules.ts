@@ -2,20 +2,21 @@ import { EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type Rule, type RuleResul
 import { redactText, sanitizeWithReport } from "../verification/serialization";
 import { selectPath } from "../verification/state-select";
 import { structurallyEqual } from "../verification/predicates";
-import { parseId } from "./validation";
+import { isToolName, parseId } from "./validation";
 import { boundJudgeUsage } from "./judge-usage";
-import { LossyJsonNumberError, parseJsonEvidence } from "./json-evidence";
+import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 
 import { countAttempts, sameCalls } from "./tool-policy";
 
 export const CODE_EVALUATOR_VERSION = "code:2";
 export const RUBRIC_EVALUATOR_VERSION = "rubric:1";
-export const TOOL_ARGUMENT_EVALUATOR_VERSION = "toolargs:1";
+export const TOOL_ARGUMENT_EVALUATOR_VERSION = "toolargs:2";
 export function evaluatorVersion(rule: Rule): string {
   if (rule.kind === "rubric") return RUBRIC_EVALUATOR_VERSION;
   if (rule.kind === "toolArgument") return TOOL_ARGUMENT_EVALUATOR_VERSION;
   if (rule.kind === "toolCount") return "toolcount:1";
-  if (rule.kind === "tools" && ["exact", "allowed", "unordered"].includes(rule.operation)) return "trajectory:1";
+  if (rule.kind === "tools") return "trajectory:1";
+  if (rule.kind === "jsonPath") return "jsonpath:1";
   return CODE_EVALUATOR_VERSION;
 }
 
@@ -70,6 +71,14 @@ export function evaluateRule(rule: Rule, snapshot: Snapshot): RuleResult {
     const actual = snapshot.metrics.errorSpans;
     if (actual === null) return unknown("Recorded error count is unavailable");
     return make(actual <= rule.max ? "pass" : "fail", "Compared recorded error spans with the declared maximum", actual, rule.max);
+  }
+  // Historical revisions and snapshots can predate tool name validation.
+  if (rule.kind === "tools" || rule.kind === "toolCount" || rule.kind === "toolArgument") {
+    const names = rule.kind === "tools" ? rule.names : [rule.name];
+    if (!names.every(isToolName)) return unknown("A declared tool name is invalid. Save a corrected dataset revision.");
+    if (snapshot.toolsComplete && (snapshot.metrics.toolCalls !== snapshot.tools.length || snapshot.tools.some(tool => !isToolName(tool.name)))) {
+      return unknown("Recorded tool identities are incomplete");
+    }
   }
   if (rule.kind === "toolCount") {
     const result = countAttempts(rule, snapshot);
@@ -153,7 +162,10 @@ export function evaluateRule(rule: Rule, snapshot: Snapshot): RuleResult {
     return make(pass ? "pass" : "fail", `Applied ${rule.operation} to the selected captured response`, output.value, rule.value, spanIds);
   }
   let json: unknown;
-  try { json = parseJsonEvidence(output.value); } catch (error) {
+  try { json = parseUniqueJsonEvidence(output.value); } catch (error) {
+    if (error instanceof DuplicateJsonKeyError) return rule.kind === "json"
+      ? make("pass", "Selected response is valid JSON with duplicate keys. The original text is retained.", output.value, "valid JSON", spanIds)
+      : unknown("Duplicate keys make the captured JSON value ambiguous");
     if (error instanceof LossyJsonNumberError) return rule.kind === "json"
       ? make("pass", "Selected response is valid JSON; numeric evidence is retained as captured text", output.value, "valid JSON", spanIds)
       : unknown("Captured JSON numeric values cannot be compared without rounding, overflow or underflow");

@@ -24,13 +24,46 @@ Every check is **pass**, **fail** or **inconclusive**, with its expected and obs
 
 Unknown usage is displayed as **Unavailable**. Cache and reasoning details are not added to totals a second time. Ambiguous nested usage is withheld instead of double-counted. Duration is the wall-time window of captured completed spans. Cost budgets use instrumentation-reported USD cost, with no assumption that an unpriced call was free. These are measurements of captured spans, not a guarantee of complete instrumentation or task correctness.
 
+## Tool policies
+
+Choose **Tool attempt limit** to count one named tool, including attempts that returned errors.
+For instance, set the tool to `refund`, the limit to `1`, and the grouping argument to
+`refundRequest.id`. Use a stable string shared by retries. A different ID on every attempt
+will hide duplicates. Leave the argument blank to limit the tool across the whole run.
+A maximum permits zero calls. Pair with **Required** if at least one must occur.
+
+A missing, redacted or non-string grouping value makes the check inconclusive unless a
+known group already exceeds the limit. The group values stay out of check results.
+This checks captured attempts. Confirm durable writes separately with a server receipt.
+
+**Exact order and counts** requires the entire named sequence without extra calls.
+Overlapping intervals cannot establish exact order. **Same calls in any order** allows
+parallel calls and preserves repeated names. **Allowed tools only** permits any number of
+calls from a closed list. Existing ordered subsequences still allow extra calls.
+Older installations may reject datasets containing these newer rules.
+
+Tool names must fit in 128 UTF-8 bytes on a single line with no leading or
+trailing whitespace. Missing or conflicting identities and repeated JSON keys
+cannot establish that a tool was absent or that only allowed tools ran.
+Snapshots still count these spans toward the overall tool-call budget.
+
+JSON expectations and dataset imports reject duplicate object keys, including
+escaped aliases. Captured arguments or responses with duplicate keys cannot
+prove a JSON-path match. A syntax-only check still accepts valid JSON.
+
 ## Versioning and comparison
 
 Saving a dataset edit appends a new revision; concurrent edits use an expected-version check. Each revision retains its source links, source snapshots, rules and content hash. Exported JSON contains portable definitions and can be imported as a new dataset without executing code.
 
 Experiments freeze the selected revision, every candidate snapshot and the evaluator versions before scoring. Completed machine scores remain unchanged. Comparisons require compatible evaluator/snapshot versions and identical dataset revisions and case membership. Every case contributes to the denominator, including inconclusive results. A missing measurement yields an unavailable delta.
 
-New deterministic checks record `code:2`, which withholds JSON-path comparisons when parsing captured numbers would round, underflow or overflow. Syntax-only JSON checks still validate the captured syntax. Historical `code:1` results remain frozen and cannot be combined with the corrected evaluator in a comparison or repeated-trial analysis. Tool-argument and model-rubric versions remain `toolargs:1` and `rubric:1`.
+Tool arguments use `toolargs:2`, tool names and sequences use `trajectory:1`,
+attempt limits use `toolcount:1`, and JSON-path checks use `jsonpath:1`.
+Text, JSON syntax, budgets and recorded error checks retain `code:2`. Model
+rubrics retain `rubric:1`. The CLI still reads historical `code:1`, `code:2`
+and `toolargs:1` results. Comparisons and repeated trials require the same
+evaluator version for each corresponding rule. Re-evaluate both sides of a
+comparison when a rule version has changed.
 
 Human pass/fail reviews and notes are separate, append-only decisions. They do not rewrite automatic scores. Deleting a source run or dataset preserves frozen experiment history. Clearing all local data removes evaluation history and cancels active jobs.
 
@@ -65,21 +98,3 @@ The existing MCP server includes `eval_dataset`, `eval_run`, `eval_compare` and 
 From the repository, `bun scripts/check-evaluation.ts --experiment ID --format junit --output results.junit.xml` writes a new report file and returns 0 only for a complete passing experiment. Failed/inconclusive/nonterminal outcomes return 1; operational errors or incompatible comparisons return 2. An existing output file is not overwritten. JUnit uses failures for contradicted checks and errors for inconclusive evidence or an unfinished experiment gate. All cases remain in the denominator. Optional baseline comparison does not excuse preexisting candidate failures.
 
 Dataset and experiment sizes, input acquisition, retained evidence, job count and provider responses are bounded. Redacted or truncated evidence is identified explicitly. The original trace replay and the application verification tools keep their existing roles.
-
-## Tool policies
-
-Choose **Tool attempt limit** to count one named tool, including attempts that returned errors.
-For instance, set the tool to `refund`, the limit to `1`, and the grouping argument to
-`refundRequest.id`. Use a stable string shared by retries. A different ID on every attempt
-will hide duplicates. Leave the argument blank to limit the tool across the whole run.
-A maximum permits zero calls. Pair with **Required** if at least one must occur.
-
-A missing, redacted or non-string grouping value makes the check inconclusive unless a
-known group already exceeds the limit. The group values stay out of check results.
-This checks captured attempts. Confirm durable writes separately with a server receipt.
-
-**Exact order and counts** requires the entire named sequence without extra calls.
-Overlapping intervals cannot establish exact order. **Same calls in any order** allows
-parallel calls and preserves repeated names. **Allowed tools only** permits any number of
-calls from a closed list. Existing ordered subsequences still allow extra calls.
-Older installations may reject datasets containing these newer rules.

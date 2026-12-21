@@ -6,7 +6,7 @@ import { once } from "node:events";
 let server: Server | undefined;
 afterEach(async () => { if (server) { server.closeAllConnections(); await new Promise<void>(resolve => server!.close(() => resolve())); server = undefined; } });
 
-async function cli(response: string, status = 200, args: string[] = []) {
+async function cli(response: string | Buffer, status = 200, args: string[] = []) {
   server = createServer((_request, reply) => { reply.writeHead(status, { "Content-Type": "application/json" }); reply.end(response); });
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
@@ -56,7 +56,7 @@ test("CLI passes a complete versioned report", async () => {
   expect(JSON.parse(result.stdout).gate.pass).toBe(true);
 });
 
-test.each(["code:2", "toolargs:1", "toolcount:1", "trajectory:1"])("CLI accepts supported code evaluator %s", async version => {
+test.each(["code:2", "toolargs:1", "toolargs:2", "toolcount:1", "trajectory:1", "jsonpath:1"])("CLI accepts supported code evaluator %s", async version => {
   const report = valid(); report.cases[0].checks[0].evaluatorVersion = version;
   const result = await cli(JSON.stringify(report));
   expect(result.code, result.stderr).toBe(0);
@@ -82,6 +82,18 @@ test("CLI operational errors never echo daemon response content", async () => {
   expect(result.code).toBe(2);
   expect(result.stderr).toContain("invalid JSON");
   expect(result.stderr).not.toContain("private response fragment");
+});
+
+const raw = JSON.stringify(valid());
+test.each([
+  ["ambiguous gate", raw.replace('"pass":true', '"pass":false,"\\u0070ass":true')],
+  ["rounded pass rate", raw.replace('"passRate":1', '"passRate":1.00000000000000001')],
+  ["invalid UTF-8", Buffer.concat([Buffer.from(raw.split("Fixture")[0]), Buffer.from([0xff]), Buffer.from(raw.split("Fixture")[1])])],
+] as const)("CLI refuses an otherwise passing report with %s", async (_reason, payload) => {
+  const result = await cli(payload);
+  expect(result.code).toBe(2);
+  expect(result.stdout).toBe("");
+  expect(result.stderr).toContain("invalid JSON");
 });
 
 test("CLI reports incompatible comparisons as operational failure without exposing error bodies", async () => {

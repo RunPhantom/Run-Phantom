@@ -6,6 +6,11 @@ import type { DatasetRevision, Experiment } from "../../src/evaluations/protocol
 
 const runs = { good: "0000000000000000000000000000a101", wrong: "0000000000000000000000000000a102", missing: "0000000000000000000000000000a103", mixed: "0000000000000000000000000000a104" };
 const input = "Refund order 7 to customer-1.";
+const numericError = "JSON numbers must be representable without rounding, underflow or overflow.";
+const invalidExpectations = [
+  ["1e400", numericError], ["9007199254740993", numericError], ["1e-400", numericError],
+  ['{"amount":1,"amount":2}', "JSON objects must not contain duplicate keys."],
+] as const;
 async function seed(request: APIRequestContext, daemon: string) {
   const attribute = (key: string, value: string) => ({ key, value: { stringValue: value } });
   const time = (offset: number) => String(BigInt(1_780_000_000_000 + offset) * 1_000_000n);
@@ -42,10 +47,10 @@ test("tool arguments: user declares every/any, detects wrong calls and downloads
   await rule.getByRole("textbox", { name: "Tool name", exact: true }).fill("refund");
   await expect(rule.getByRole("combobox", { name: /^Matching calls/ })).toHaveValue("all");
   await rule.getByRole("textbox", { name: /^JSON property path/ }).fill("customer.id");
-  for (const invalid of ["1e400", "9007199254740993", "1e-400"]) {
+  for (const [invalid, reason] of invalidExpectations) {
     await rule.getByRole("textbox", { name: /^Expected JSON value/ }).fill(invalid);
     await page.getByRole("button", { name: "Add case", exact: true }).click();
-    await expect(page.getByRole("alert").filter({ hasText: "JSON numbers must be representable without rounding, underflow or overflow." })).toBeVisible();
+    await expect(page.getByRole("alert").filter({ hasText: reason })).toBeVisible();
   }
   await rule.getByRole("textbox", { name: /^Expected JSON value/ }).fill('"customer-1"');
   await rule.screenshot({ path: testInfo.outputPath("tool-argument-editor.png") });
@@ -66,7 +71,7 @@ test("tool arguments: user declares every/any, detects wrong calls and downloads
     await expect(results.getByRole("article", { name: `Correct refund recipient: ${outcome}`, exact: true })).toBeVisible();
     const id = await page.getByRole("combobox", { name: "View experiment", exact: true }).inputValue();
     const experiment = await (await request.get(`${runPhantom.url}/api/evaluations/experiments/${id}`)).json() as Experiment;
-    expect(experiment.results[0].checks[0].evaluatorVersion).toBe("toolargs:1");
+    expect(experiment.results[0].checks[0].evaluatorVersion).toBe("toolargs:2");
     return experiment;
   };
   await start("good", "pass");
@@ -109,10 +114,10 @@ test("tool arguments: user declares every/any, detects wrong calls and downloads
   const datasetsBefore = await (await request.get(`${runPhantom.url}/api/evaluations/datasets`)).json();
   await page.getByRole("button", { name: "New dataset", exact: true }).click();
   await page.getByText("Import a dataset file instead", { exact: true }).click();
-  for (const invalid of ["1e400", "9007199254740993", "1e-400"]) {
+  for (const [invalid, reason] of invalidExpectations) {
     await page.getByRole("textbox", { name: "Dataset JSON", exact: true }).fill(`{"format":"runphantom-evaluations/v1","name":"Lossy import","cases":[{"name":"Refund","input":"Refund","rules":[{"kind":"toolArgument","name":"refund","path":"amount","equals":${invalid},"match":"all"}]}]}`);
     await page.getByRole("button", { name: "Import JSON", exact: true }).click();
-    await expect(page.getByRole("alert").filter({ hasText: "JSON numbers must be representable without rounding, underflow or overflow." })).toBeVisible();
+    await expect(page.getByRole("alert").filter({ hasText: reason })).toBeVisible();
   }
   expect(await (await request.get(`${runPhantom.url}/api/evaluations/datasets`)).json()).toEqual(datasetsBefore);
   await page.keyboard.press("Escape");

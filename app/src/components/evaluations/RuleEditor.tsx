@@ -3,7 +3,7 @@ import { Button } from "../ui/button";
 import { Input, fieldClassName } from "../ui/input";
 import { Field, Select } from "./field";
 import type { Rule } from "../../api/evaluations";
-import { LossyJsonNumberError, parseJsonEvidence } from "../../../../src/evaluations/json-evidence";
+import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "../../../../src/evaluations/json-evidence";
 import { COMPARISON_MODELS } from "../../../../src/prompts/comparison-types";
 
 export const textareaClass = `${fieldClassName} min-h-20 resize-y py-2 leading-5`;
@@ -26,8 +26,11 @@ export function ruleDraft(rule: Rule): RuleDraft {
 export function buildRule(draft: RuleDraft): Rule {
   const number = (text: string, label: string) => { const value = Number(text); if (!text.trim() || !Number.isFinite(value) || value < 0) throw new Error(`${label} must be a non-negative number.`); return value; };
   const expected = () => {
-    try { return parseJsonEvidence(draft.expected); }
-    catch (error) { throw new Error(error instanceof LossyJsonNumberError ? error.message : "Expected JSON value is invalid."); }
+    try { return parseUniqueJsonEvidence(draft.expected); }
+    catch (error) {
+      if (error instanceof LossyJsonNumberError || error instanceof DuplicateJsonKeyError) throw error;
+      throw new Error("Expected JSON value is invalid.");
+    }
   };
   switch (draft.kind) {
     case "output": if (draft.operation !== "equals" && !draft.value) throw new Error("Contains checks require nonempty expected text."); return { kind: "output", operation: draft.operation as "equals" | "contains" | "notContains", value: draft.value };

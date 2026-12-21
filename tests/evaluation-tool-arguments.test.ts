@@ -8,6 +8,8 @@ import { parseRule, parseDatasetExport } from "../src/evaluations/validation";
 import type { SnapshotSpan } from "../src/evaluations/protocol";
 import { closeDb, getDrizzleDb } from "../src/db";
 import { createEvaluationService, type EvaluationService } from "../src/evaluations/service";
+import { insertExperiment } from "../src/evaluations/store";
+import { createEvaluationReport } from "../src/evaluations/report";
 import { EVALUATION_TOOLS, callEvaluationTool } from "../src/mcp/evaluation-tools";
 import { buildRule, emptyRule, ruleDraft } from "../app/src/components/evaluations/RuleEditor";
 
@@ -38,12 +40,38 @@ const check = (calls: SnapshotSpan[], match: "any" | "all" = "all") => evaluateR
 const good = '{"customer":{"id":"customer-1"},"amount":10}';
 const bad = '{"customer":{"id":"other-customer"},"amount":10}';
 
+test("discarded duplicate values cannot hide secrets in frozen input or syntax-only evidence", () => {
+  for (const key of ["password", "pass\\u0077ord"]) {
+    const payload = '{"entry":{"' + key + '":"hidden-credential"},"entry":{"id":"visible"}}';
+    const snapshot = snapshotRun(run, [{ ...root, input_payload: payload, output_payload: payload }]);
+    expect(snapshot.input).toBeNull();
+    expect(snapshot.redacted).toBe(true);
+    expect(JSON.stringify(snapshot)).not.toContain("hidden-credential");
+    expect(evaluateRule({ kind: "json" }, snapshot).status).toBe("inconclusive");
+  }
+});
+
+test("duplicate output keys cannot prove a JSON path even when syntax is valid", () => {
+  for (const key of ["id", "\\u0069d"]) {
+    const output = '{"customer":{"id":"other","' + key + '":"customer-1"}}';
+    const snapshot = snapshotRun(run, [{ ...root, output_payload: output }]);
+    expect(evaluateRule({ kind: "jsonPath", path: "customer.id", equals: "customer-1" }, snapshot))
+      .toMatchObject({ status: "inconclusive", score: null, evaluatorVersion: "jsonpath:1" });
+    expect(evaluateRule({ kind: "json" }, snapshot)).toMatchObject({ status: "pass", actual: output, evaluatorVersion: "code:2" });
+    for (const kind of ["jsonPath", "toolArgument"] as const) {
+      expect(() => buildRule({ ...emptyRule(), kind, name: "refund", expected: output })).toThrow(/duplicate keys/i);
+    }
+  }
+  const siblings = snapshotRun(run, [{ ...root, output_payload: '[{"id":"other"},{"id":"customer-1"}]' }]);
+  expect(evaluateRule({ kind: "jsonPath", path: "1.id", equals: "customer-1" }, siblings).status).toBe("pass");
+});
+
 describe("deterministic tool argument expectations", () => {
   test("right tool with wrong arguments fails while existing name checks retain their behavior", () => {
     const snapshot = snapshotRun(run, [root, call("wrong", bad)]);
-    expect(evaluateRule({ kind: "tools", operation: "required", names: ["refund"] }, snapshot)).toMatchObject({ status: "pass", evaluatorVersion: "code:2" });
-    expect(evaluateRule(args(), snapshot)).toMatchObject({ status: "fail", evaluatorVersion: "toolargs:1", spanIds: ["wrong"] });
-    expect(check([call("correct", good)])).toMatchObject({ status: "pass", evaluatorVersion: "toolargs:1", spanIds: ["correct"] });
+    expect(evaluateRule({ kind: "tools", operation: "required", names: ["refund"] }, snapshot)).toMatchObject({ status: "pass", evaluatorVersion: "trajectory:1" });
+    expect(evaluateRule(args(), snapshot)).toMatchObject({ status: "fail", evaluatorVersion: "toolargs:2", spanIds: ["wrong"] });
+    expect(check([call("correct", good)])).toMatchObject({ status: "pass", evaluatorVersion: "toolargs:2", spanIds: ["correct"] });
   });
   test("any/all truth tables retain decisive evidence and never pass an empty call set", () => {
     for (const match of ["any", "all"] as const) expect(check([], match).status).toBe("fail");
@@ -208,12 +236,19 @@ describe("frozen tool argument experiments", () => {
     const created = service.createDataset({ name: "Argument checks" });
     const revision = service.updateDataset(created.datasetId, { expectedVersion: 1, cases: [{ name: "Refund", input: "Refund this order", rules: [args()] }] });
     const started = service.start({ datasetId: revision.datasetId, name: "Different input", assignments: [{ caseId: revision.cases[0].id, runId: "mismatch" }] });
-    expect(started.results[0].checks[0].evaluatorVersion).toBe("toolargs:1");
+    expect(started.results[0].checks[0].evaluatorVersion).toBe("toolargs:2");
     let result = started;
     for (let i = 0; i < 100 && result.status !== "completed"; i++) { await new Promise(resolve => setTimeout(resolve, 5)); result = service.getExperiment(started.id); }
     expect(result.status).toBe("completed");
     expect(result.results[0]).toMatchObject({ inputMatch: "mismatch", status: "inconclusive" });
-    expect(result.results[0].checks[0].evaluatorVersion).toBe("toolargs:1");
+    expect(result.results[0].checks[0].evaluatorVersion).toBe("toolargs:2");
+    const old = structuredClone(result);
+    old.id = "legacy-arguments";
+    old.results[0].checks[0].evaluatorVersion = "toolargs:1";
+    insertExperiment(old, "historical");
+    expect(() => service!.compare(old.id, result.id)).toThrow("evaluator versions");
+    expect(createEvaluationReport(service.getExperiment(old.id)).cases[0].checks[0].evaluatorVersion).toBe("toolargs:1");
+    expect(service.getExperiment(old.id)).toEqual(old);
   });
 });
 
@@ -225,6 +260,42 @@ describe("attempt limits and complete tool paths", () => {
   const missing = call("missing", null);
   const lookup = call("lookup", null, { name: "lookup", start_time_ms: 3, end_time_ms: 7 });
   const capture = (...spans: SnapshotSpan[]) => snapshotRun(run, [root, ...spans]);
+  test("ambiguously named calls cannot certify absence, allowed tools or a matching argument", () => {
+    for (const change of [
+      { name: "" }, { name: "   " }, { name: "refund " }, { name: "re\nfund" }, { name: "re\0fund" },
+      { attributes: '{"ai.toolCall.name":"refund","ai.toolCall.name":"lookup"}' },
+      { attributes: '{"ai.toolCall.name":"refund","ai.toolCall.\\u006eame":"lookup"}' },
+      { attributes: '{"ai.toolCall.name":"lookup","ai.toolCall.name":"refund"}' },
+      { attributes: '{"ai.toolCall.name":""}' }, { attributes: '{"ai.toolCall.name":" "}' },
+      { attributes: '{"ai.toolCall.name":"lookup","tool.name":"refund"}' },
+      { attributes: '{"openinference.span.kind":"TOOL","tool.name":""}' },
+      { attributes: '{"gen_ai.operation.name":"execute_tool","gen_ai.tool.name":false}' },
+    ]) {
+      const snapshot = capture(call("ambiguous", good, change));
+      expect(snapshot.toolsComplete).toBe(false);
+      expect(snapshot.tools[0].arguments).toMatchObject({ status: "withheld", value: null });
+      expect(evaluateRule({ ...policy, groupBy: "", max: 0 }, snapshot).status).toBe("inconclusive");
+      expect(evaluateRule(args("any"), snapshot).status).toBe("inconclusive");
+      for (const operation of ["allowed", "required", "forbidden", "exact", "unordered", "sequence"] as const) {
+        expect(evaluateRule({ kind: "tools", operation, names: ["lookup"] }, snapshot))
+          .toMatchObject({ status: "inconclusive", score: null, evaluatorVersion: "trajectory:1" });
+      }
+      expect(evaluateRule({ kind: "budget", metric: "toolCalls", max: 0 }, snapshot).status).toBe("fail");
+    }
+    const adapter = capture(call("sdk", good, { name: "tool call", attributes: '{"ai.toolCall.name":"refund"}' }));
+    expect(evaluateRule({ ...policy, max: 0 }, adapter).status).toBe("fail");
+  });
+  test("every tool policy rejects names that cannot identify a captured tool", () => {
+    for (const name of ["", "  ", " refund", "refund ", "re\nfund", "re\0fund", "re\tfund", "é".repeat(65)]) {
+      expect(() => parseRule({ ...policy, name })).toThrow();
+      expect(() => args("all", { name })).toThrow();
+      expect(() => parseRule({ kind: "tools", operation: "forbidden", names: [name] })).toThrow();
+    }
+    expect(parseRule({ ...policy, name: "issue refund" })).toMatchObject({ name: "issue refund" });
+    // A saved revision may predate validation and still be selected for a new experiment.
+    expect(evaluateRule({ ...policy, name: "refund ", max: 0 }, capture(one)).status).toBe("inconclusive");
+    expect(evaluateRule({ kind: "tools", operation: "forbidden", names: ["refund "] }, capture(one)).status).toBe("inconclusive");
+  });
   test("ambiguous duplicate keys never establish a per-customer limit", () => {
     for (const key of ["id", "\\u0069d"]) {
       const snapshot = capture(one, call("ambiguous", `{"customer":{"id":"private-id-1","${key}":"other"}}`));
@@ -246,6 +317,9 @@ describe("attempt limits and complete tool paths", () => {
       expect(evaluateRule(policy, capture(one, call("unknown", input))).status).toBe("inconclusive");
     }
     const sample = capture(one);
+    const legacy = { ...sample, tools: [{ ...sample.tools[0], name: "" }] };
+    expect(evaluateRule({ ...policy, max: 0 }, legacy).status).toBe("inconclusive");
+    expect(evaluateRule({ kind: "tools", operation: "forbidden", names: ["refund"] }, legacy).status).toBe("inconclusive");
     expect(evaluateRule(policy, { ...sample, toolsComplete: false }).status).toBe("inconclusive");
     expect(evaluateRule(policy, { ...sample, complete: false }).status).toBe("inconclusive");
   });
@@ -267,6 +341,6 @@ describe("attempt limits and complete tool paths", () => {
     expect(check("unordered", ["refund", "refund"], one, other).status).toBe("pass");
     expect(check("allowed", ["refund"], one, two).status).toBe("pass");
     expect(check("allowed", ["refund"], one, lookup).status).toBe("fail");
-    expect(check("sequence", ["refund"], one, lookup).evaluatorVersion).toBe("code:2");
+    expect(check("sequence", ["refund"], one, lookup).evaluatorVersion).toBe("trajectory:1");
   });
 });

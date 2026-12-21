@@ -120,8 +120,13 @@ test("team HTTP bounds raw numbers and gzip before persistence",async()=>{
     const project=(await f.call("POST","/api/team/projects",{name:"team"},owner)).json;
     const p=`/api/team/projects/${project.id}`;
     const raw='{"name":"rounded","referenceRunId":"'+'a'.repeat(32)+'","candidateRunIds":["'+'b'.repeat(32)+'"],"rules":[{"kind":"jsonPath","path":"id","equals":9007199254740993}]}';
-    const rejected=await fetch(f.url+`${p}/checks`,{method:"POST",headers:{Host:new URL(f.config.publicOrigin).host,Origin:f.config.publicOrigin,Cookie:owner.cookie,"X-RunPhantom-CSRF":owner.csrf,"Content-Type":"application/json"},body:raw});
-    expect(rejected.status).toBe(400);expect(await rejected.text()).not.toContain("9007199254740993");
+    for (const body of [raw,raw.replace("9007199254740993",'{"id":"private","\\u0069d":"other"}')]) {
+      const rejected=await fetch(f.url+`${p}/checks`,{method:"POST",headers:{Host:new URL(f.config.publicOrigin).host,Origin:f.config.publicOrigin,Cookie:owner.cookie,"X-RunPhantom-CSRF":owner.csrf,"Content-Type":"application/json"},body});
+      expect(rejected.status).toBe(400);
+      const response=await rejected.text();
+      expect(response).not.toContain("9007199254740993");
+      expect(response).not.toContain("private");
+    }
     const key=(await f.call("POST",`${p}/keys`,{label:"SDK"},owner)).json.token;
     const ingest=(body:Uint8Array,extra:Record<string,string>={})=>fetch(f.url+"/api/team/ingest/v1/traces",{method:"POST",headers:{Host:new URL(f.config.publicOrigin).host,Authorization:`Bearer ${key}`,"Content-Type":"application/json","Content-Encoding":"gzip",...extra},body});
     const bomb=await ingest(gzipSync(Buffer.from("x".repeat(L.INGEST_EXPANDED_BYTES+1))));expect(bomb.status).toBe(413);await bomb.text();

@@ -1,5 +1,7 @@
 #!/usr/bin/env bun
 import { writeFile } from "node:fs/promises";
+import { strictEvidenceJson } from "../src/evaluations/evidence-reader/json";
+import { readerLimits } from "../src/evaluations/evidence-reader/limits";
 import { EVALUATION_VERSION, SNAPSHOT_VERSION, EVALUATION_LIMITS as L } from "../src/evaluations/protocol";
 import { REPORT_FORMAT, MAX_REPORT_BYTES, evaluationReportJUnit, type EvaluationReport } from "../src/evaluations/report";
 
@@ -22,7 +24,7 @@ async function readReport(response: Response): Promise<unknown> {
       if (bytes > MAX_REPORT_BYTES) throw new Error("Report exceeds 1 MiB");
       chunks.push(value);
     }
-    try { return JSON.parse(Buffer.concat(chunks).toString("utf8")); }
+    try { return strictEvidenceJson(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)), readerLimits({ maxDepth: 16 })); }
     catch { throw new Error("Daemon returned invalid JSON"); }
   } finally { await reader.cancel().catch(() => {}); }
 }
@@ -55,7 +57,7 @@ function validReport(value: unknown, id: string, baseline?: string): value is Ev
     ids.add(result.id); observed[result.status]++;
     for (const check of result.checks) {
       if (!keys(check, ["status", "source", "evaluatorVersion", "reason"]) || !status(check.status)
-        || !(check.source === "code" && ["code:1", "code:2", "toolargs:1", "toolcount:1", "trajectory:1"].includes(check.evaluatorVersion)
+        || !(check.source === "code" && ["code:1", "code:2", "toolargs:1", "toolargs:2", "toolcount:1", "trajectory:1", "jsonpath:1"].includes(check.evaluatorVersion)
           || check.source === "llm" && check.evaluatorVersion === "rubric:1")
         || !text(check.reason, L.MAX_REASON)) return false;
     }
