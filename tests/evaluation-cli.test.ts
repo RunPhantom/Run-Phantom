@@ -56,14 +56,14 @@ test("CLI passes a complete versioned report", async () => {
   expect(JSON.parse(result.stdout).gate.pass).toBe(true);
 });
 
-test("CLI accepts the current lossless code evaluator while preserving historical reports", async () => {
-  const report = valid(); report.cases[0].checks[0].evaluatorVersion = "code:2";
+test.each(["code:2", "toolargs:1", "toolcount:1", "trajectory:1"])("CLI accepts supported code evaluator %s", async version => {
+  const report = valid(); report.cases[0].checks[0].evaluatorVersion = version;
   const result = await cli(JSON.stringify(report));
   expect(result.code, result.stderr).toBe(0);
-  expect(JSON.parse(result.stdout).cases[0].checks[0].evaluatorVersion).toBe("code:2");
+  expect(JSON.parse(result.stdout).cases[0].checks[0].evaluatorVersion).toBe(version);
 });
 
-test.each([["code", "code:999"], ["llm", "code:2"], ["code", "rubric:1"]])("CLI refuses unsupported evaluator provenance %s / %s", async (source, evaluatorVersion) => {
+test.each([["code", "code:999"], ["code", "toolcount:2"], ["llm", "trajectory:1"], ["llm", "code:2"], ["code", "rubric:1"]])("CLI refuses unsupported evaluator provenance %s / %s", async (source, evaluatorVersion) => {
   const report = valid(); Object.assign(report.cases[0].checks[0], { source, evaluatorVersion });
   const result = await cli(JSON.stringify(report));
   expect(result.code).toBe(2);

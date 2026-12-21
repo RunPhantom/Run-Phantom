@@ -55,7 +55,7 @@ function validReport(value: unknown, id: string, baseline?: string): value is Ev
     ids.add(result.id); observed[result.status]++;
     for (const check of result.checks) {
       if (!keys(check, ["status", "source", "evaluatorVersion", "reason"]) || !status(check.status)
-        || !(check.source === "code" && ["code:1", "code:2", "toolargs:1"].includes(check.evaluatorVersion)
+        || !(check.source === "code" && ["code:1", "code:2", "toolargs:1", "toolcount:1", "trajectory:1"].includes(check.evaluatorVersion)
           || check.source === "llm" && check.evaluatorVersion === "rubric:1")
         || !text(check.reason, L.MAX_REASON)) return false;
     }
