@@ -72,11 +72,13 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
   const explicitSelection = params.has("datasetId") || params.has("version");
   const datasetValues = params.getAll("datasetId"), versionValues = params.getAll("version");
   const linkedDataset = datasetValues[0] ?? "", linkedVersion = versionValues[0] ?? "";
+  // The dataset picker follows new saves on reload. Numeric links always pin an immutable revision.
+  const followLatest = linkedVersion === "latest";
   const validSelection = datasetValues.length === 1 && versionValues.length === 1
     && linkedDataset.length > 0 && linkedDataset.length <= 128 && !linkedDataset.includes(String.fromCharCode(0))
-    && /^[1-9]\d*$/.test(linkedVersion) && Number.isSafeInteger(Number(linkedVersion));
+    && (followLatest || /^[1-9]\d*$/.test(linkedVersion) && Number.isSafeInteger(Number(linkedVersion)));
   const datasetId = explicitSelection ? validSelection ? linkedDataset : "" : datasets.data?.[0]?.id ?? "";
-  const selectedVersion = validSelection ? Number(linkedVersion) : undefined;
+  const selectedVersion = validSelection && !followLatest ? Number(linkedVersion) : undefined;
   const dataset = datasets.data?.find(item => item.id === datasetId);
   const revision = useQuery({
     queryKey: ["evaluations", "revision", datasetId, selectedVersion],
@@ -86,11 +88,11 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
   const selectionError = explicitSelection && !validSelection ? "Invalid dataset revision link. Choose a dataset and revision to continue."
     : explicitSelection && !datasets.isFetching && !datasets.error && !dataset ? "Selected dataset is unavailable or was deleted. Choose another dataset to continue."
       : explicitSelection && revision.isError ? "Selected dataset revision is unavailable. Choose an existing revision to continue." : "";
-  const visibleRevision = !selectionError && !datasets.isError && !revision.isError ? revision.data : undefined;
+  const visibleRevision = dataset && !selectionError && !datasets.isError && !revision.isError ? revision.data : undefined;
   function selectRevision(id: string, nextVersion?: number, move = false) {
     const next = new URLSearchParams(params);
     next.set("datasetId", id);
-    next.set("version", String(nextVersion ?? datasets.data?.find(item => item.id === id)?.latestVersion ?? 1));
+    next.set("version", String(nextVersion ?? "latest"));
     next.delete("caseId");
     if (move && linkedRunId && !hasDatasets) next.delete("section");
     else next.set("section", "dataset");

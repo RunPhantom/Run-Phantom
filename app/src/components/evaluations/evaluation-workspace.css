@@ -326,6 +326,8 @@
   .evaluation-dialog-body :is(button, select, input:not([type="checkbox"]), summary),
   .evaluation-sections a { min-height: 44px; }
   .evaluation-workspace :is(.evaluation-response a, .evaluation-linked-run-copy a) { display: inline-flex; align-items: center; min-height: 44px; }
+  .evaluation-workspace .evaluation-next-step button { min-height: 44px; }
+  .evaluation-kpi:has(button) + .evaluation-kpi .evaluation-kpi-value { display: flex; align-items: center; min-height: 44px; }
 }
 @media (max-width: 1080px) {
   .evaluation-case-review { grid-template-columns: minmax(0, 1fr); gap: 12px; }

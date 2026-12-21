@@ -111,6 +111,32 @@ test("narrow screens expose every workspace, touch targets and linked-run instru
   await page.screenshot({ path: testInfo.outputPath("experiments-mobile-dark.png"), animations: "disabled" });
 });
 
+test("dataset choices follow new revisions on reload while a numbered link stays pinned", async ({ page, request, runPhantom }) => {
+  const url = runPhantom.url;
+  await seedEvaluationRuns(request, url);
+  const revision = await createEvaluationDataset(request, url, [{ kind: "json" }]);
+  await request.post(`${url}/api/evaluations/datasets`, { data: { name: "Other dataset" } });
+  await page.goto(`${url}/evaluations`);
+  const dataset = page.getByRole("combobox", { name: "Dataset", exact: true });
+  const version = page.getByRole("combobox", { name: "Revision", exact: true });
+  await dataset.selectOption(revision.datasetId);
+  await expect(page).toHaveURL(/version=latest/);
+  await expect(version).toHaveValue("2");
+  const save = await request.put(`${url}/api/evaluations/datasets/${revision.datasetId}`, { data: { expectedVersion: 2, cases: [] } });
+  expect(save.status()).toBe(201);
+  await page.reload();
+  await expect(dataset).toHaveValue(revision.datasetId);
+  await expect(version).toHaveValue("3");
+  await version.selectOption("2");
+  await expect(page).toHaveURL(/version=2/);
+  await page.reload();
+  await expect(dataset).toHaveValue(revision.datasetId);
+  await expect(version).toHaveValue("2");
+  await expect(page.getByRole("button", { name: "New experiment", exact: true })).toBeDisabled();
+  await page.getByRole("button", { name: "Use latest revision" }).click();
+  await expect(version).toHaveValue("3");
+});
+
 test("a failed experiment list leaves datasets usable and does not claim a false zero", async ({ page, request, runPhantom }) => {
   const url = runPhantom.url;
   await seedEvaluationRuns(request, url);

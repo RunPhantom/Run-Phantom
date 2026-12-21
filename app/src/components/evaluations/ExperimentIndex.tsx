@@ -42,7 +42,7 @@ export function ExperimentIndex({ experiments, selectedId, onOpen, onCompare }: 
     </div>
     <div className="evaluation-index-count evaluation-meta">
       <p role="status">{filtered.length > PAGE_SIZE ? `${start + 1}–${start + visible.length} of ` : ""}{filtered.length}
-        {filtered.length === experiments.length ? "" : ` of ${experiments.length}`} {experiments.length === 1 ? "experiment" : "experiments"}
+        {filtered.length === experiments.length ? "" : " matching"} {filtered.length === 1 ? "experiment" : "experiments"}
         {experiments.length >= EXPERIMENT_LIST_LIMIT && ` · Newest ${EXPERIMENT_LIST_LIMIT} only`}</p>
       {!!visible.length && <span>Scroll across for changes →</span>}
     </div>
