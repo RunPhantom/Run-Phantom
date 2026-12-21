@@ -7,14 +7,15 @@ const baseline = EVALUATION_RUNS.baseline;
 const rejected = EVALUATION_RUNS.rejected;
 const monitorPath = "/api/evaluations/monitor";
 
-async function capture(request: APIRequestContext, url: string, traceId: string, failed = false) {
+async function capture(request: APIRequestContext, url: string, traceId: string, failed = false, crashed = false) {
   const at = BigInt(Date.now() - 1_000) * 1_000_000n;
   const timestamp = (offset: number) => String(at + BigInt(offset) * 1_000_000n);
   const text = (key: string, value: string) => ({ key, value: { stringValue: value } });
   const root = traceId.slice(-8) + "00000001";
   const spans = [
     { traceId, spanId: root, name: "Checkout", kind: 1, startTimeUnixNano: timestamp(0), endTimeUnixNano: timestamp(200),
-      status: { code: 1 }, attributes: [text("runphantom.span.kind", "agent_root"), text("runphantom.input", EVALUATION_INPUT), text("runphantom.output", "Order received.")] },
+      status: { code: crashed ? 2 : 1 }, attributes: [text("runphantom.span.kind", "agent_root"), text("runphantom.input", EVALUATION_INPUT),
+        ...(crashed ? [] : [text("runphantom.output", "Order received.")])] },
     { traceId, spanId: traceId.slice(-8) + "00000002", parentSpanId: root, name: "submit_order", kind: 1,
       startTimeUnixNano: timestamp(20), endTimeUnixNano: timestamp(100), status: { code: failed ? 2 : 1 },
       attributes: [text("ai.operationId", "ai.toolCall"), text("ai.toolCall.name", "submit_order")] },
@@ -138,4 +139,25 @@ test("a daemon disconnect and live data clear do not silently resume the watch",
   expect((await request.post(url + "/api/clear")).ok()).toBe(true);
   await expect(panel.getByRole("listitem")).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Stop watching" })).toHaveCount(0);
+});
+
+test("a run that crashes without a response fails its case and arrives selected in the review queue", async ({ page, request, runPhantom }, info) => {
+  const { url } = runPhantom;
+  expect((await request.post(url + "/api/review-queues", { data: { name: "Checkout failures" } })).status()).toBe(201);
+  await openDataset(page, request, url);
+  await capture(request, url, rejected, true, true);
+  await page.getByRole("button", { name: "Regression monitor", exact: true }).click();
+  const monitor = page.getByRole("region", { name: "Regression monitor", exact: true });
+  await monitor.getByRole("button", { name: "Preview recent runs" }).click();
+  const failure = monitor.getByRole("listitem").filter({ hasText: "Fail" });
+  await expect(failure).toContainText("Checkout result");
+  await expect(failure).toContainText("1/1 checked · Check 1 failed.");
+  await monitor.screenshot({ path: info.outputPath("monitor-crashed-run.png") });
+  await failure.getByRole("link", { name: /Review/ }).click();
+  await expect(page).toHaveURL(`${url}/review-queues?runId=${rejected}`);
+  await expect(page.getByText(/Choose or create a queue to review the linked run/)).toBeVisible();
+  await page.getByRole("button", { name: "Open queue Checkout failures" }).click();
+  await expect(page.getByRole("combobox", { name: "Source run", exact: true })).toHaveValue(rejected);
+  await page.getByRole("button", { name: "Add to queue", exact: true }).click();
+  await expect(page.getByRole("region", { name: "Captured run" })).toContainText("Response unavailable");
 });
