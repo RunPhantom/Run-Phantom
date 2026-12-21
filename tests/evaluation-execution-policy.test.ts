@@ -18,13 +18,17 @@ test("a free_local endpoint policy cannot authorize any paid attempt or total", 
 test("a missing policy file disables execution and a group-readable file is refused", () => {
   const directory = realpathSync(mkdtempSync(join(tmpdir(), "rp-execution-policy-")));
   try {
-    chmodSync(directory, 0o700);
+    if (process.platform !== "win32") chmodSync(directory, 0o700);
     expect(readExecutionPolicyFile(join(directory, "absent.json")).policy).toEqual({ version: 1, enabled: false, endpoints: [] });
     const file = join(directory, "policy.json");
-    writeFileSync(file, JSON.stringify({ version: 1, enabled: true, endpoints: [endpoint({ costMode: "guarded_paid", maximumAttemptMicrousd: 1000, maximumTotalMicrousd: 1000 })] }), { mode: 0o644 });
-    chmodSync(file, 0o644);
+    const policy = { version: 1, enabled: true, endpoints: [endpoint({ costMode: "guarded_paid", maximumAttemptMicrousd: 1000, maximumTotalMicrousd: 1000 })] };
+    expect(parseExecutionPolicy(policy).endpoints[0].costMode).toBe("guarded_paid");
+    writeFileSync(file, JSON.stringify(policy), { mode: 0o644 });
+    if (process.platform !== "win32") chmodSync(file, 0o644);
     expect(() => readExecutionPolicyFile(file)).toThrow("Native execution policy file is unavailable");
-    chmodSync(file, 0o600);
-    expect(readExecutionPolicyFile(file).policy.endpoints[0].costMode).toBe("guarded_paid");
+    if (process.platform !== "win32") {
+      chmodSync(file, 0o600);
+      expect(readExecutionPolicyFile(file).policy.endpoints[0].costMode).toBe("guarded_paid");
+    }
   } finally { rmSync(directory, { recursive: true, force: true }); }
 });
