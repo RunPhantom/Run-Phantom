@@ -104,7 +104,8 @@ export const RUN_FACT_LIMITS = Object.freeze({
   previewChars: 140,
   errorMessageChars: 200,
   errorsPerRun: 20,
-  cacheEntries: 50_000,
+  windowRows: 10_000,
+  windowMetadataChars: 4_000_000,
   idsPerQuery: 400,
   ancestryDepth: 256,
   /** pricing/analytics.ts treats attributes longer than this many UTF-16 units as unavailable. */
@@ -118,8 +119,6 @@ interface Aggregate {
   span_count: number; error_count: number; tool_error_count: number; tool_count: number; root_count: number; ended_root_count: number; root_error_count: number;
   agent_root_count: number; agent_root_error_count: number;
   min_start: number | null; max_end: number | null;
-  fp_attributes: number; fp_input: number; fp_output: number; fp_duration: number; fp_tokens: number; fp_ok: number;
-  fp_names: number; fp_generations: number; fp_model: number; fp_start: number; fp_end: number; fp_parent: number; fp_rowid: number | null; fp_model_min: string | null; fp_model_max: string | null;
 }
 
 interface SpanRow {
@@ -140,35 +139,9 @@ const AGGREGATE_COLUMNS = `
   COALESCE(SUM(s.parent_span_id IS NULL AND s.span_type = 'AGENT_ROOT'), 0) AS agent_root_count,
   COALESCE(SUM(s.parent_span_id IS NULL AND s.span_type = 'AGENT_ROOT' AND s.status = 'ERROR'), 0) AS agent_root_error_count,
   MIN(s.start_time_ms) AS min_start,
-  MAX(s.end_time_ms) AS max_end,
-  TOTAL(octet_length(s.attributes)) AS fp_attributes,
-  TOTAL(octet_length(s.input_payload)) AS fp_input,
-  TOTAL(octet_length(s.output_payload)) AS fp_output,
-  TOTAL(s.duration_ms) AS fp_duration,
-  TOTAL(s.input_tokens) + TOTAL(s.output_tokens) * 65536 AS fp_tokens,
-  COALESCE(SUM(s.status = 'OK'), 0) AS fp_ok,
-  TOTAL(length(s.name)) + TOTAL(length(s.span_type)) * 4096 AS fp_names,
-  COALESCE(SUM(s.span_type = 'LLM_GENERATION'), 0) AS fp_generations,
-  TOTAL(length(s.model)) + TOTAL(length(s.provider)) * 4096 AS fp_model,
-  TOTAL(s.start_time_ms) AS fp_start,
-  TOTAL(s.end_time_ms) AS fp_end,
-  TOTAL(length(s.parent_span_id)) AS fp_parent,
-  MAX(s.rowid) AS fp_rowid,
-  MIN(s.model) AS fp_model_min,
-  MAX(s.model) AS fp_model_max`;
+  MAX(s.end_time_ms) AS max_end`;
 
-/**
- * One grouped pass over the selected runs' spans. Its totals double as the
- * cache fingerprint, so a new, removed, re-inserted, ended or failed span, a
- * re-typed or re-parented span, a moved start or end time, a changed model, or
- * any change in a name, provider, attribute, payload or token size recomputes
- * that run. Several ingest paths write spans with raw SQL (coding hooks, trace
- * import), so there is no single write hook to invalidate from. An in-place
- * rewrite that keeps every one of these lengths and totals equal, such as a
- * reported cost of 0.0012 becoming 0.0034, is not detected until the run
- * changes again or the daemon restarts.
- */
-export function selectRunAggregates(db: Database, where: string, params: readonly (string | number)[]): Aggregate[] {
+function selectRunAggregates(db: Database, where: string, params: readonly (string | number)[]): Aggregate[] {
   return db.query(`SELECT r.id, r.event_id, r.name, r.event_name, r.display_name, r.user_id, r.convo_id, r.started_at, r.last_updated_at, r.metadata,
       (SELECT COUNT(*) FROM live_events e WHERE e.trace_id = r.id) AS live_event_count,
       (SELECT s2.model FROM spans s2 WHERE s2.run_id = r.id AND s2.model IS NOT NULL LIMIT 1) AS legacy_model, ${AGGREGATE_COLUMNS}
@@ -176,10 +149,9 @@ export function selectRunAggregates(db: Database, where: string, params: readonl
     WHERE ${where} GROUP BY r.id`).all(...params) as Aggregate[];
 }
 
-const cache = new Map<string, { fingerprint: string; facts: RunFacts }>();
-
 interface ReadWindow {
   key: string;
+  path: string;
   revision: string;
   rows: readonly RunRow[];
 }
@@ -193,44 +165,46 @@ function revision(db: Database): string {
 
 /** Reuse just the raw rows. Status, live cutoffs, sorting and totals are time-dependent. */
 export function readRunWindow(db: Database, path: string, where: string, params: readonly (number | string)[]): readonly RunRow[] {
-  const read = () => loadRunRows(db, path, selectRunAggregates(db, where, params));
-  if (db.inTransaction) return read();
-  const before = revision(db);
-  const key = JSON.stringify([path, where, params]);
-  const candidates = (windows.get(db) ?? []).filter(item => item.revision === before);
-  const hit = candidates.find(item => item.key === key);
-  if (hit) return hit.rows;
-  const rows = read();
-  // Keep at most two bounded selections per connection, and never retain a
-  // read across a concurrent commit or a large set of source metadata.
-  if (rows.length <= 10_000 && revision(db) === before) {
+  const read = (reuse: readonly ReadWindow[]) => loadRunRows(db, selectRunAggregates(db, where, params), reuse);
+  // A caller's uncommitted state must neither reuse nor populate a shared window.
+  if (db.inTransaction) return read([]);
+  const key = JSON.stringify([where, params]);
+  // Pin the revision, aggregates, spans and agent hints to one SQLite snapshot.
+  // Lengths and totals cannot distinguish same-size edits or reused trace IDs.
+  const { before, candidates, hit, rows } = db.transaction(() => {
+    const before = revision(db);
+    const candidates = (windows.get(db) ?? []).filter(item => item.path === path && item.revision === before);
+    if (!candidates.length) windows.delete(db);
+    const hit = candidates.find(item => item.key === key);
+    return { before, candidates, hit, rows: hit?.rows ?? read(candidates) };
+  })();
+  if (hit) return rows;
+  if (revision(db) !== before) {
+    windows.delete(db);
+    return rows;
+  }
+  // Keep at most two bounded selections per connection.
+  if (rows.length <= RUN_FACT_LIMITS.windowRows) {
     let chars = 0;
     for (const row of rows) {
       chars += row.id.length + (row.metadata?.length ?? 0) + (row.name?.length ?? 0) + (row.display_name?.length ?? 0)
         + (row.event_name?.length ?? 0) + (row.user_id?.length ?? 0) + (row.convo_id?.length ?? 0)
         + (row.event_id?.length ?? 0) + (row.legacy_model?.length ?? 0);
-      if (chars > 4_000_000) return rows;
+      if (chars > RUN_FACT_LIMITS.windowMetadataChars) return rows;
     }
-    windows.set(db, [{ key, revision: before, rows }, ...candidates.slice(0, 1)]);
+    windows.set(db, [{ key, path, revision: before, rows }, ...candidates.slice(0, 1)]);
   }
   return rows;
 }
 
 export function clearRunFactsCache(): void {
   windows = new WeakMap();
-  cache.clear();
 }
 
-export function loadRunRows(db: Database, dbPath: string, aggregates: readonly Aggregate[]): RunRow[] {
+function loadRunRows(db: Database, aggregates: readonly Aggregate[], reuse: readonly ReadWindow[]): RunRow[] {
   const facts = new Map<string, RunFacts>();
-  const missing: Aggregate[] = [];
-  for (const aggregate of aggregates) {
-    const hit = cache.get(cacheKey(dbPath, aggregate.id));
-    if (hit && hit.fingerprint === fingerprint(aggregate)) {
-      facts.set(aggregate.id, hit.facts);
-      remember(cacheKey(dbPath, aggregate.id), hit.fingerprint, hit.facts);
-    } else missing.push(aggregate);
-  }
+  for (const window of reuse) for (const row of window.rows) facts.set(row.id, row.facts);
+  const missing = facts.size ? aggregates.filter(item => !facts.has(item.id)) : aggregates;
   for (let offset = 0; offset < missing.length; offset += RUN_FACT_LIMITS.idsPerQuery) {
     const batch = missing.slice(offset, offset + RUN_FACT_LIMITS.idsPerQuery);
     const ids = batch.map(item => item.id);
@@ -239,7 +213,6 @@ export function loadRunRows(db: Database, dbPath: string, aggregates: readonly A
     for (const aggregate of batch) {
       const computed = computeRunFacts(aggregate, spans.get(aggregate.id) ?? [], hints.get(aggregate.id)!);
       facts.set(aggregate.id, computed);
-      remember(cacheKey(dbPath, aggregate.id), fingerprint(aggregate), computed);
     }
   }
   return aggregates.map(aggregate => ({
@@ -247,19 +220,6 @@ export function loadRunRows(db: Database, dbPath: string, aggregates: readonly A
     user_id: aggregate.user_id, convo_id: aggregate.convo_id, started_at: aggregate.started_at, last_updated_at: aggregate.last_updated_at,
     metadata: aggregate.metadata, live_event_count: aggregate.live_event_count, legacy_model: aggregate.legacy_model, facts: facts.get(aggregate.id)!,
   }));
-}
-
-const cacheKey = (dbPath: string, runId: string) => `${dbPath}\u0000${runId}`;
-const fingerprint = (aggregate: Aggregate) => JSON.stringify([aggregate.span_count, aggregate.error_count, aggregate.tool_count, aggregate.root_count,
-  aggregate.ended_root_count, aggregate.root_error_count, aggregate.tool_error_count, aggregate.agent_root_count, aggregate.agent_root_error_count, aggregate.min_start, aggregate.max_end, aggregate.fp_attributes, aggregate.fp_input,
-  aggregate.fp_output, aggregate.fp_duration, aggregate.fp_tokens, aggregate.fp_ok, aggregate.fp_names, aggregate.fp_generations, aggregate.fp_model,
-  aggregate.fp_start, aggregate.fp_end, aggregate.fp_parent, aggregate.fp_rowid, aggregate.fp_model_min, aggregate.fp_model_max]);
-
-/** Least-recently-used: a hit is re-inserted, so the oldest key in Map order is the coldest entry. */
-function remember(key: string, value: string, facts: RunFacts): void {
-  cache.delete(key);
-  cache.set(key, { fingerprint: value, facts });
-  if (cache.size > RUN_FACT_LIMITS.cacheEntries) cache.delete(cache.keys().next().value!);
 }
 
 function selectSpans(db: Database, runIds: readonly string[]): Map<string, SpanRow[]> {
