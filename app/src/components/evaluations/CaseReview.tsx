@@ -1,10 +1,13 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
+import { ArrowUpRight, Split } from "lucide-react";
 import { evaluationsApi, type Comparison, type Experiment } from "../../api/evaluations";
 import { wordDiff, type DiffPart } from "../playground/word-diff";
 import { ruleLabel } from "./RuleEditor";
 import { measurement, Verdict } from "./SnapshotPreview";
+import { compareToolPaths, MAX_TOOL_STEPS, type ToolPathReview } from "./tool-divergence";
+import "./tool-divergence.css";
 
 type Result = Experiment["results"][number];
 type Row = Comparison["cases"][number];
@@ -17,8 +20,58 @@ function useFrozen(id: string) {
   });
 }
 
-function Response({ result, side, name, parts }: {
-  result: Result; side: "Baseline" | "Candidate"; name: string; parts: DiffPart[] | null;
+const explanations = {
+  name: "The candidate called a different tool.",
+  extra: "The candidate made an extra call.",
+  ended: "The candidate stopped calling tools here.",
+  error: "The candidate recorded a new tool error.",
+  recovery: "The candidate no longer recorded a tool error.",
+  arguments: "The candidate passed different arguments.",
+};
+const unavailable = {
+  input: "Both runs need a verified match to the case input.",
+  capture: "The recorded tool paths are incomplete.",
+  timing: "Missing, tied or overlapping timestamps make the order uncertain.",
+};
+
+function stepPath(result: Result, index: number) {
+  return `/runs/${encodeURIComponent(result.runId)}/span/${encodeURIComponent(result.snapshot.tools[index].spanId)}`;
+}
+
+function ToolComparison({ review, left, right }: { review: ToolPathReview; left: Result; right: Result }) {
+  if (review.kind === "inconclusive") return <p className="evaluation-meta">
+    <strong>Tool comparison inconclusive.</strong> {unavailable[review.reason]}
+  </p>;
+  const gaps = [review.argumentsUnknown && "arguments", review.errorsUnknown && "error states"].filter(Boolean).join(" and ");
+  const note = gaps && `Some ${gaps} are unavailable.`;
+  if (review.kind === "same") return <p className="evaluation-meta">
+    {!review.count ? "Neither run called a tool." : <>
+      {review.count === 1 ? "Both runs called the same tool." : `Same sequence of ${review.count} tool calls.`} {note || "Arguments and error states match."}
+    </>}
+  </p>;
+  const { index } = review;
+  return <div className="evaluation-tool-change">
+    <div className="evaluation-tool-reason">
+      <Split aria-hidden="true" size={16} />
+      <div>
+        <strong>First observed change at step {index + 1}</strong>
+        <p>{explanations[review.change]} {note}</p>
+      </div>
+    </div>
+    <div className="evaluation-tool-jumps">
+      {([["Baseline", left], ["Candidate", right]] as const).map(([side, result]) => {
+        const tool = result.snapshot.tools[index];
+        return tool && <Link key={side} to={stepPath(result, index)} aria-label={`${side} step ${index + 1}, ${tool.name}`}>
+          <span>{side}<ArrowUpRight aria-hidden="true" size={13} /></span>
+          <code>{tool.name}</code>
+        </Link>;
+      })}
+    </div>
+  </div>;
+}
+
+function Response({ result, side, name, parts, changedStep }: {
+  result: Result; side: "Baseline" | "Candidate"; name: string; parts: DiffPart[] | null; changedStep?: number;
 }) {
   const { snapshot } = result;
   const skip = side === "Baseline" ? "added" : "removed";
@@ -30,8 +83,8 @@ function Response({ result, side, name, parts }: {
       parts ? parts.map((part, index) => part.kind === skip ? null : part.kind === "same" ? part.text :
         part.kind === "added" ? <ins key={index}>{part.text}</ins> : <del key={index}>{part.text}</del>) : snapshot.output.value}</pre>
     <div className="evaluation-meta">Tool path{!snapshot.toolsComplete && " · partial capture"}</div>
-    <div className="evaluation-tool-path">{snapshot.tools.length ? snapshot.tools.map((tool, index) =>
-      <Link key={tool.spanId} data-error={tool.error} to={`/runs/${encodeURIComponent(result.runId)}/span/${encodeURIComponent(tool.spanId)}`}>
+    <div className="evaluation-tool-path">{snapshot.tools.length ? snapshot.tools.slice(0, MAX_TOOL_STEPS).map((tool, index) =>
+      <Link key={tool.spanId} data-error={tool.error} aria-current={changedStep === index ? "step" : undefined} to={stepPath(result, index)}>
         {index + 1}. {tool.name}{tool.error && " · error"}
       </Link>) : snapshot.toolsComplete ? "No tool calls" : "Unavailable"}</div>
     <Link to={`/runs/${encodeURIComponent(result.runId)}`}>Open {side.toLowerCase()} run ↗</Link>
@@ -40,20 +93,26 @@ function Response({ result, side, name, parts }: {
 
 function Evidence({ left, right, names }: { left: Result; right: Result; names: [string, string] }) {
   const a = left.snapshot.output, b = right.snapshot.output;
+  const review = useMemo(() => compareToolPaths(left, right), [left, right]);
+  const changedStep = review.kind === "different" ? review.index : undefined;
   const parts = useMemo(() => a.complete && b.complete && a.value !== null && b.value !== null
     && left.inputMatch === "match" && right.inputMatch === "match" ? wordDiff(a.value, b.value) : null, [a, b, left.inputMatch, right.inputMatch]);
   const changed = left.checks.flatMap((check, index) => check.status !== right.checks[index]?.status ? [index] : []);
   return <>
     <div className="evaluation-rule-deltas">
-      {changed.length === 0 ? <span className="evaluation-meta">No rule verdict changed.</span> : changed.map(index =>
-        <div key={index}><strong>{left.case.rules[index] ? ruleLabel(left.case.rules[index]) : "Retained check"}</strong>
+      {changed.length === 0 ? <span className="evaluation-meta">No rule verdict changed.</span> : changed.map(index => {
+        const rule = left.case.rules[index];
+        const label = !rule ? "Retained check" : rule.kind === "toolArgument" ? `${rule.name} argument check` : ruleLabel(rule);
+        return <div key={index}><strong>{label}</strong>
           <span><Verdict status={left.checks[index].status} /> → <Verdict status={right.checks[index].status} /></span>
           <p>{right.checks[index].reason}</p>
-        </div>)}
+        </div>;
+      })}
     </div>
+    <section aria-label="Tool path comparison"><ToolComparison review={review} left={left} right={right} /></section>
     <div className="evaluation-evidence-pair">
-      <Response side="Baseline" name={names[0]} result={left} parts={parts} />
-      <Response side="Candidate" name={names[1]} result={right} parts={parts} />
+      <Response side="Baseline" name={names[0]} result={left} parts={parts} changedStep={changedStep} />
+      <Response side="Candidate" name={names[1]} result={right} parts={parts} changedStep={changedStep} />
     </div>
   </>;
 }
