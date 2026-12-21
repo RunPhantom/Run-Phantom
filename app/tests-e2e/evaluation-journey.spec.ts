@@ -233,3 +233,108 @@ test("a dataset creation response delivered after clear cannot restore old data"
   await expect(page).toHaveURL(`${url}/evaluations`);
   await expect(page.locator("body")).not.toContainText("Cleared before delivery");
 });
+
+for (const width of [1440, 390]) {
+  test(`section jumps keep the workspace header in place at ${width} px`, async ({ page, request, runPhantom }) => {
+    const url = runPhantom.url;
+    await seedEvaluationRuns(request, url);
+    const revision = await createEvaluationDataset(request, url, [{ kind: "json" }]);
+    await startEvaluation(request, url, revision, EVALUATION_RUNS.baseline, "First run");
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`${url}/evaluations`);
+    const header = page.locator("[data-workspace-header]");
+    await expect(page.getByRole("button", { name: "Open experiment First run" })).toBeVisible();
+    const top = await header.evaluate(element => element.getBoundingClientRect().top);
+    const sections = page.getByRole("navigation", { name: "Evaluation sections" });
+    for (const [section, target] of [
+      ["Dataset", page.getByRole("region", { name: "Selected dataset", exact: true })],
+      ["Compare", page.getByRole("region", { name: "Experiment comparison", exact: true })],
+      ["Analysis", page.getByRole("region", { name: "Score distribution analysis", exact: true })],
+      ["Overview", page.getByRole("heading", { name: "Evaluations", exact: true })],
+    ] as const) {
+      if (width === 390) await sections.getByRole("combobox", { name: "Jump to section" }).selectOption({ label: section });
+      else await sections.getByRole("link", { name: section }).click();
+      await expect(target).toBeFocused();
+      await expect(target).toBeInViewport();
+      expect(await header.evaluate(element => element.getBoundingClientRect().top), `${section} moved the header`).toBe(top);
+    }
+    await expect(header.getByRole("button", { name: "Toggle Sidebar" }).first()).toBeInViewport({ ratio: 1 });
+  });
+
+  test(`a revision saved elsewhere opens as the editable latest at ${width} px`, async ({ page, request, runPhantom }) => {
+    const url = runPhantom.url;
+    await seedEvaluationRuns(request, url);
+    const first = await createEvaluationDataset(request, url, [{ kind: "json" }], "First");
+    const second = await createEvaluationDataset(request, url, [{ kind: "json" }], "Second");
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`${url}/evaluations`);
+    const dataset = page.getByRole("combobox", { name: "Dataset", exact: true });
+    const version = page.getByRole("combobox", { name: "Revision", exact: true });
+    const edit = page.getByRole("button", { name: "Edit case Checkout result" });
+    await dataset.selectOption(first.datasetId);
+    await expect(edit).toBeEnabled();
+    await dataset.selectOption(second.datasetId);
+    await expect(page.getByLabel("Selected dataset revision")).toContainText("Second");
+    const saved = await request.put(`${url}/api/evaluations/datasets/${first.datasetId}`, { data: { expectedVersion: 2, cases: first.cases.map(item => ({
+      id: item.id, name: item.name, sourceRunId: EVALUATION_RUNS.baseline, tags: [], rules: item.rules,
+    })) } });
+    expect(saved.status(), await saved.text()).toBe(201);
+    // Cached revisions stay fresh for two seconds; only a later visit reads the new one.
+    await page.waitForTimeout(2_100);
+    await dataset.selectOption(first.datasetId);
+    await expect(page.getByRole("heading", { name: "Cases · revision 3" })).toBeVisible();
+    await expect(page.getByText(/immutable historical revision/)).toHaveCount(0);
+    await expect(edit).toBeEnabled();
+    await expect(version).toHaveValue("3");
+    await expect(version.getByRole("option", { name: "Revision 3 (latest)" })).toHaveCount(1);
+    await expect(page.getByLabel("Selected dataset revision")).toContainText("Revision 3 · Latest");
+    await expect(page.getByRole("button", { name: "New experiment", exact: true })).toBeEnabled();
+    await expect(page.getByRole("region", { name: "Dataset list", exact: true }).getByRole("row").filter({ hasText: "First" })).toContainText("Revision 3");
+  });
+
+  test(`experiments started by other clients appear while the page is idle at ${width} px`, async ({ page, request, runPhantom }) => {
+    const url = runPhantom.url;
+    await seedEvaluationRuns(request, url);
+    const revision = await createEvaluationDataset(request, url, [{ kind: "json" }]);
+    await startEvaluation(request, url, revision, EVALUATION_RUNS.baseline, "First run");
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`${url}/evaluations`);
+    await expect(page.getByRole("button", { name: "Open experiment First run" })).toBeVisible();
+    await startEvaluation(request, url, revision, EVALUATION_RUNS.repaired, "Started from the CLI");
+    await expect(page.getByRole("button", { name: "Open experiment Started from the CLI" })).toBeVisible({ timeout: 15_000 });
+  });
+
+  test(`a failed experiment refresh keeps results and the review note, then recovers at ${width} px`, async ({ page, request, runPhantom }) => {
+    const url = runPhantom.url;
+    await seedEvaluationRuns(request, url);
+    const revision = await createEvaluationDataset(request, url, [{ kind: "json" }]);
+    const opened = await startEvaluation(request, url, revision, EVALUATION_RUNS.baseline, "First run");
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`${url}/evaluations?experimentId=${opened.id}`);
+    const note = page.getByRole("group", { name: "Selected experiment", exact: true }).getByRole("textbox", { name: "Review note" });
+    await note.fill("Refund wording needs a second look.");
+    await page.route("**/api/evaluations/experiments", route => route.fulfill({ status: 503, json: { error: "Experiment storage unavailable" } }));
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    const failure = page.getByRole("alert").filter({ hasText: "Experiment storage unavailable" });
+    await expect(failure).toBeVisible();
+    await expect(note).toHaveValue("Refund wording needs a second look.");
+    await expect(page.getByRole("button", { name: "Open experiment First run" })).toBeVisible();
+    await expect(page.getByText("Showing the experiments loaded before this error.")).toBeVisible();
+    await page.unroute("**/api/evaluations/experiments");
+    await expect(failure).toHaveCount(0, { timeout: 15_000 });
+    await expect(note).toHaveValue("Refund wording needs a second look.");
+  });
+
+  test(`a case link opens its experiment results at ${width} px`, async ({ page, request, runPhantom }) => {
+    const url = runPhantom.url;
+    await seedEvaluationRuns(request, url);
+    const revision = await createEvaluationDataset(request, url, [{ kind: "json" }]);
+    const experiment = await startEvaluation(request, url, revision, EVALUATION_RUNS.baseline, "Linked run");
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`${url}/evaluations?experimentId=${experiment.id}&caseId=${revision.cases[0].id}`);
+    const result = page.getByRole("group", { name: "Selected experiment", exact: true });
+    await expect(result.getByRole("article", { name: "Checkout result: pass" })).toBeVisible();
+    await expect.poll(() => result.evaluate(element => element.contains(document.activeElement))).toBe(true);
+    await expect(result.getByRole("heading", { name: "Linked run", exact: true })).toBeInViewport({ ratio: 1 });
+  });
+}

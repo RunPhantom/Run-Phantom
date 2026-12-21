@@ -66,10 +66,11 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
   const datasets = useQuery({ queryKey: ["evaluations", "datasets"], queryFn: evaluationsApi.datasets });
   const experiments = useQuery({
     queryKey: ["evaluations", "experiments"], queryFn: evaluationsApi.experiments,
-    refetchInterval: query => query.state.error ? false : experimentRefreshInterval(query.state.data),
+    refetchInterval: query => experimentRefreshInterval(query.state.data, !!query.state.error),
     refetchOnWindowFocus: true,
   });
-  const experimentList = experiments.isError ? [] : experiments.data ?? [];
+  // A failed poll keeps the last loaded list, so open results and unsaved review notes stay mounted.
+  const experimentList = experiments.data ?? [];
   const hasDatasets = !!datasets.data?.length;
   const section = requestedSection(params);
   const focusedLocation = useRef("");
@@ -94,6 +95,12 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
     : explicitSelection && !datasets.isFetching && !datasets.error && !dataset ? "Selected dataset is unavailable or was deleted. Choose another dataset to continue."
       : explicitSelection && revision.isError ? "Selected dataset revision is unavailable. Choose an existing revision to continue." : "";
   const visibleRevision = dataset && !selectionError && !datasets.isError && !revision.isError ? revision.data : undefined;
+  // Another client can save between the two reads. The dataset list may then trail the revision that was just loaded.
+  const latestVersion = Math.max(dataset?.latestVersion ?? 1, visibleRevision?.version ?? 1);
+  const listIsBehind = !!dataset && dataset.latestVersion < latestVersion;
+  useEffect(() => {
+    if (listIsBehind) void queryClient.invalidateQueries({ queryKey: ["evaluations", "datasets"] });
+  }, [listIsBehind, latestVersion, queryClient]);
   const draftGuard = useRef<BeforeDatasetChange>(null);
   // Selections are links, so the editor's router guard covers them. Actions that replace the editor in place ask here.
   function beforeDatasetChange(action: () => void) {
@@ -131,7 +138,7 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
   const retained = useQuery({
     queryKey: ["evaluations", "experiment", selectedExperiment],
     queryFn: ({ signal }) => evaluationsApi.experiment(selectedExperiment, signal),
-    enabled: local && !!selectedExperiment && experiments.isSuccess && !inList, retry: false,
+    enabled: local && !!selectedExperiment && !!experiments.data && !inList, retry: false,
   });
   const invalidExperiment = params.has("experimentId") && !selectedExperiment;
   const validCaseLink = !!selectedExperiment && params.getAll("caseId").length === 1 && !!params.get("caseId");
@@ -199,22 +206,24 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
   const scenarios = params.get("view") === "scenarios";
   const tabs = <EvaluationNavigation active={scenarios ? "scenarios" : findings ? "findings" : evidence ? "evidence" : "regression"} onView={view => setParams(previous => { const next = new URLSearchParams(previous); if (view === "regression") next.delete("view"); else next.set("view", view); return next; })} />;
   const upstreamError = (datasets.error || experiments.error) && <p role="alert" className="evaluation-upstream-error">{datasets.error?.message || experiments.error?.message}. Some evaluation context is unavailable. Refresh this page to try again.</p>;
-  const historicalSelection = !!visibleRevision && !!dataset && visibleRevision.version < dataset.latestVersion;
+  const historicalSelection = !!visibleRevision && visibleRevision.version < latestVersion;
   const showExperiments = hasDatasets || experimentList.length > 0 || !!selectedExperiment;
   const ready = !datasets.isLoading && !experiments.isLoading;
   const linkedCaseReady = !!linkedRunId && !!visibleRevision && !historicalSelection;
   const showResult = selectedExperiment && (!section || section === "experiments" && !location.state?.focusList);
   const target: EvaluationTarget | undefined = !section && linkedCaseReady && !selectedExperiment ? "case"
-    : showResult ? (validCaseLink && !retained.isError ? undefined : "results") : section;
+    : showResult ? "results" : section;
   useEffect(() => {
     if (!local || !ready || !target || focusedLocation.current === location.key || location.state?.keepControlFocus) return;
     if (target === "dataset" && !hasDatasets || target === "results" && !showExperiments) return;
     const frame = requestAnimationFrame(() => {
       focusedLocation.current = location.key;
+      // Results that already moved focus to the linked case keep it.
+      if (target === "results" && validCaseLink && document.getElementById("evaluation-results")?.contains(document.activeElement)) return;
       focusEvaluationTarget(target);
     });
     return () => cancelAnimationFrame(frame);
-  }, [local, ready, target, location.key, location.state, hasDatasets, showExperiments]);
+  }, [local, ready, target, validCaseLink, location.key, location.state, hasDatasets, showExperiments]);
   function closeFocus(event: Event, restore: (event: Event) => void) {
     if (!focusAfterDialog.current) return restore(event);
     event.preventDefault();
@@ -222,10 +231,10 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
     focusAfterDialog.current = null;
   }
   if (scenarios) return <>{tabs}<ScenarioWorkspace /></>;
-  if (findings) return <>{tabs}{upstreamError}<FindingComparison experiments={experiments.isError ? [] : experiments.data ?? []} /></>;
-  if (evidence) return <>{tabs}{upstreamError}<ExternalEvidencePanel datasets={datasets.isError ? [] : datasets.data ?? []} experiments={experiments.isError ? [] : experiments.data ?? []} /></>;
+  if (findings) return <>{tabs}{upstreamError}<FindingComparison experiments={experimentList} /></>;
+  if (evidence) return <>{tabs}{upstreamError}<ExternalEvidencePanel datasets={datasets.isError ? [] : datasets.data ?? []} experiments={experimentList} /></>;
 
-  const emptyWorkspace = datasets.isSuccess && experiments.isSuccess && !showExperiments && !linkedRunId;
+  const emptyWorkspace = datasets.isSuccess && !!experiments.data && !showExperiments && !linkedRunId;
   const createBlocker = !datasetName.trim() ? "Name the dataset to create it." : null;
   const experimentBlocker = revision.isLoading ? "Loading the selected revision…"
     : !visibleRevision ? "Choose a dataset first."
@@ -292,7 +301,7 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
         : emptyWorkspace ? <EvaluationsEmptyState onCreate={openCreate} />
           : !hasDatasets && !experimentList.length ? null
           : <>
-            {experiments.isSuccess && <>
+            {experiments.data && <>
               {experimentList.length >= EXPERIMENT_LIST_LIMIT && <p className="evaluation-meta">All experiment totals, pass rates and comparisons here cover the newest {EXPERIMENT_LIST_LIMIT} experiments.</p>}
               <EvaluationKpis datasets={datasets.data ?? []} experiments={experimentList} onOpen={openExperiment} />
             </>}
@@ -303,11 +312,11 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
                   <span className="evaluation-meta">{plural(datasets.data?.length ?? 0, "dataset")}</span>
                 </div>
                 {hasDatasets ? <DatasetsTable datasets={datasets.data ?? []} experiments={experimentList}
-                  unavailable={experiments.isError ? "Unavailable" : experiments.isLoading ? "Loading…" : undefined}
+                  unavailable={experiments.isLoadingError ? "Unavailable" : experiments.isLoading ? "Loading…" : undefined}
                   selectedId={selectionError ? "" : datasetId} onOpen={openDataset} />
                   : <p className="evaluation-empty-note">No datasets remain. You can still inspect results from deleted datasets.</p>}
               </section>
-              {experiments.isSuccess && <PassRateHistogram experiments={experimentList} />}
+              {experiments.data && <PassRateHistogram experiments={experimentList} />}
             </div>
           </>}
     {showExperiments && <section id="evaluation-experiments" aria-label="Saved experiments" className="evaluation-panel space-y-4">
@@ -315,8 +324,9 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
         <h2>Experiments</h2>
         {!!experimentList.length && <span className="evaluation-meta">Changes compare finished experiments on the same dataset revision.</span>}
       </div>
+      {experiments.isRefetchError && <p className="evaluation-meta">Showing the experiments loaded before this error. Run Phantom will keep trying.</p>}
       {experiments.isLoading ? <p role="status" className="evaluation-meta">Loading experiments…</p>
-        : experiments.isError ? <p className="evaluation-meta">Experiments are unavailable. Refresh evaluations to try again.</p>
+        : experiments.isLoadingError ? <p className="evaluation-meta">Experiments are unavailable. Refresh evaluations to try again.</p>
           : !experimentList.length ? <p className="evaluation-empty-note">{visibleRevision?.cases.length
             ? "No experiments yet. Choose New experiment to grade captured runs against your saved cases."
             : "No experiments yet. Add a case and save the revision to grade captured runs."}</p>
@@ -328,14 +338,14 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
                 next.set("section", "compare");
                 setParams(next, { preventScrollReset: true });
               }} />}
-      {!experiments.isError && (!!experimentList.length || selectedExperiment) && <Field label="View experiment">
+      {!experiments.isLoadingError && (!!experimentList.length || selectedExperiment) && <Field label="View experiment">
         <Select value={selectedExperiment} onChange={event => openExperiment(event.target.value)}>
           <option value="">Choose an experiment</option>
           {selectedExperiment && !inList && <option value={selectedExperiment}>{retained.data?.name ?? "Linked experiment"}</option>}
           {experimentList.map(item => <option key={item.id} value={item.id}>{item.name} · {item.status} · r{item.datasetVersion}</option>)}
         </Select>
       </Field>}
-      {selectedExperiment && !experiments.isError && <div id="evaluation-results" role="group" aria-label="Selected experiment">
+      {selectedExperiment && !experiments.isLoadingError && <div id="evaluation-results" role="group" aria-label="Selected experiment">
         {!inList && retained.isError ? <div role="alert" className="evaluation-alert">
           This experiment is unavailable. Choose a saved experiment or try again.
           <Button variant="outline" onClick={() => void retained.refetch()}>Retry experiment</Button>
@@ -350,13 +360,13 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
         <div className="evaluation-panel-actions"><Button variant="outline" disabled={busy || !visibleRevision} onClick={() => void perform(async () => { const exported = await evaluationsApi.exportDataset(datasetId, visibleRevision!.version); if (!isCurrent()) return; const url = URL.createObjectURL(new Blob([JSON.stringify(exported, null, 2)], { type: "application/json" })); const anchor = document.createElement("a"); anchor.href = url; anchor.download = `runphantom-dataset-r${visibleRevision!.version}.json`; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); setNotice("Dataset exported. Source run links are left out so the file works in another workspace."); })}>Export selected revision</Button>
         </div>
       </div>
-      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_200px]"><Field label="Dataset"><Select value={selectionError ? "" : datasetId} onChange={event => selectRevision(event.target.value)} disabled={busy}>{selectionError && <option value="">Choose an available dataset</option>}{datasets.data?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</Select></Field><Field label="Revision"><Select value={selectionError ? "" : selectedVersion ?? dataset?.latestVersion ?? 1} onChange={event => selectRevision(datasetId, Number(event.target.value))} disabled={busy || !dataset}>{selectionError && <option value="">Choose an available revision</option>}{Array.from({ length: dataset?.latestVersion ?? revision.data?.version ?? 1 }, (_, index) => index + 1).map(item => <option value={item} key={item}>Revision {item}{item === dataset?.latestVersion ? " (latest)" : ""}</option>)}</Select></Field></div>
-      {visibleRevision && <div className="evaluation-revision-context" aria-label="Selected dataset revision"><strong>{visibleRevision.datasetName}</strong><span>Revision {visibleRevision.version}{visibleRevision.version === dataset?.latestVersion ? " · Latest" : dataset && visibleRevision.version < dataset.latestVersion ? " · Historical" : ""}</span><span className="evaluation-meta">{plural(visibleRevision.cases.length, "saved case")}</span></div>}
+      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_200px]"><Field label="Dataset"><Select value={selectionError ? "" : datasetId} onChange={event => selectRevision(event.target.value)} disabled={busy}>{selectionError && <option value="">Choose an available dataset</option>}{datasets.data?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</Select></Field><Field label="Revision"><Select value={selectionError ? "" : selectedVersion ?? latestVersion} onChange={event => selectRevision(datasetId, Number(event.target.value))} disabled={busy || !dataset}>{selectionError && <option value="">Choose an available revision</option>}{Array.from({ length: latestVersion }, (_, index) => index + 1).map(item => <option value={item} key={item}>Revision {item}{item === latestVersion ? " (latest)" : ""}</option>)}</Select></Field></div>
+      {visibleRevision && <div className="evaluation-revision-context" aria-label="Selected dataset revision"><strong>{visibleRevision.datasetName}</strong><span>Revision {visibleRevision.version}{historicalSelection ? " · Historical" : " · Latest"}</span><span className="evaluation-meta">{plural(visibleRevision.cases.length, "saved case")}</span></div>}
       {revision.isLoading && datasetId && !selectionError && <p role="status" className="evaluation-meta">Loading dataset revision…</p>}
       {!!visibleRevision?.cases.length && <DatasetExecution revision={visibleRevision}
         onUseCaptures={experimentBlocker ? undefined : openExperimentDialog} />}
       {!!visibleRevision?.cases.length && <RegressionMonitor key={`${visibleRevision.datasetId}:${visibleRevision.version}`} revision={visibleRevision} />}
-      {visibleRevision && <div className="evaluation-cases"><DatasetEditor guardRef={draftGuard} key={`${visibleRevision.datasetId}:${visibleRevision.version}`} revision={visibleRevision} latestVersion={dataset?.latestVersion ?? visibleRevision.version} initialRunId={linkedRunId} onSaved={saved} /></div>}
+      {visibleRevision && <div className="evaluation-cases"><DatasetEditor guardRef={draftGuard} key={`${visibleRevision.datasetId}:${visibleRevision.version}`} revision={visibleRevision} latestVersion={latestVersion} initialRunId={linkedRunId} onSaved={saved} /></div>}
       {datasetId && !selectionError && <details className="evaluation-management"><summary>Delete this dataset</summary><div className="mt-2 space-y-3"><p className="evaluation-meta">Deleting removes every revision and its execution results. Wait for active executions to finish or cancel them first. Experiments and their human reviews stay available.</p><Button variant="destructive-outline" disabled={busy} onClick={() => beforeDatasetChange(() => void perform(async () => { await evaluationsApi.deleteDataset(datasetId); if (!isCurrent()) return; const next = new URLSearchParams(params); next.delete("datasetId"); next.delete("version"); next.set("section", "overview"); setParams(next, { replace: true }); await queryClient.invalidateQueries({ queryKey: ["evaluations"] }); setNotice("Dataset deleted. Its experiments are still listed."); }))}>Delete selected dataset</Button></div></details>}
     </section>}
     {showExperiments && <div className="evaluation-analysis-grid"><CompareExperiments experiments={experimentList} request={compareRequest} /><RepeatedTrials experiments={experimentList} onOpen={openExperiment} /></div>}

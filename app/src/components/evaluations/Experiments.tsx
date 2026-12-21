@@ -56,9 +56,8 @@ export function ExperimentResults({ experimentId }: { experimentId: string }) {
   const [notice, setNotice] = useState("");
   async function perform(work: () => Promise<void>) { setBusy(true); setError(""); try { await work(); } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not update experiment."); } finally { setBusy(false); } }
   if (experiment.isLoading) return <p role="status" className="text-13">Loading experiment results…</p>;
-  if (experiment.error) return <p role="alert" className="text-13 text-rp-danger">{experiment.error.message}</p>;
   const data = experiment.data;
-  if (!data) return null;
+  if (!data) return experiment.error ? <p role="alert" className="text-13 text-rp-danger">{experiment.error.message}</p> : null;
   const active = data.status === "queued" || data.status === "running";
   const summary = reviewBreakdown(data.id, data.results, reviews.data ?? [], sample);
   const ready = data.status === "completed" && !!reviews.data && !reviews.error;
@@ -75,7 +74,7 @@ export function ExperimentResults({ experimentId }: { experimentId: string }) {
     <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-base font-semibold">{data.name}</h2><div className="flex items-center gap-3"><span role="status" className="rp-meta capitalize">{statusWords[data.status]}</span><Verdict status={data.verdict} /></div></div>
     <p className="text-13 text-rp-ink-muted">{data.datasetName} · revision {data.datasetVersion} · {data.summary.pass} / {plural(data.summary.total, "case")} passed ({percent(data.summary.passRate)}) · {data.summary.fail} failed · {data.summary.inconclusive} could not be graded.</p>
     {data.results.some(result => result.checks.some(check => check.source === "llm")) && <JudgeSpendSummary spend={data.summary.judgeSpend} />}
-    {(error || data.error) && <p role="alert" className="text-13 text-rp-danger">{error || data.error}</p>}
+    {(error || experiment.error || data.error) && <p role="alert" className="text-13 text-rp-danger">{error || experiment.error?.message || data.error}</p>}
     {notice && <p role="status" className="text-13">{notice}</p>}
     <div className="flex flex-wrap gap-2">
       {(["json", "junit"] as const).map(format => <Button key={format} size="sm" variant="outline" disabled={busy} title="Lists each case result. The report fails unless every case passed. Prompts, responses and grader explanations stay on this machine." onClick={() => void perform(async () => {
