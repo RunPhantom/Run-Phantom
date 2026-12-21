@@ -225,6 +225,13 @@ describe("attempt limits and complete tool paths", () => {
   const missing = call("missing", null);
   const lookup = call("lookup", null, { name: "lookup", start_time_ms: 3, end_time_ms: 7 });
   const capture = (...spans: SnapshotSpan[]) => snapshotRun(run, [root, ...spans]);
+  test("ambiguous duplicate keys never establish a per-customer limit", () => {
+    for (const key of ["id", "\\u0069d"]) {
+      const snapshot = capture(one, call("ambiguous", `{"customer":{"id":"private-id-1","${key}":"other"}}`));
+      expect(evaluateRule(policy, snapshot).status).toBe("inconclusive");
+      expect(evaluateRule({ ...policy, groupBy: "" }, snapshot).status).toBe("fail");
+    }
+  });
   test("groups by stable string key and retains only span IDs and counts as evidence", () => {
     const observed = evaluateRule(policy, capture(one, two, missing));
     expect(observed).toMatchObject({ status: "fail", spanIds: ["one", "two"], actual: { observedMax: 2, missingKeys: 1 }, evaluatorVersion: "toolcount:1" });

@@ -7,6 +7,7 @@ import { redactText, sanitizeWithReport } from "../verification/serialization";
 import { isSensitiveKey } from "../verification/redaction";
 import { EVALUATION_LIMITS as L, SNAPSHOT_VERSION, UNAVAILABLE_EVIDENCE, type Snapshot, type SnapshotRun, type SnapshotSpan, type ToolArgumentEvidence } from "./protocol";
 import { EvaluationError, parseId } from "./validation";
+import { hasDuplicateJsonKeys } from "../json-keys";
 import { LossyJsonNumberError, parseJsonEvidence } from "./json-evidence";
 
 export const REPORTED_COST_ALIASES = ["gen_ai.usage.cost_usd", "gen_ai.usage.cost", "runphantom.cost.usd", "llm.cost.total", "llm.usage.cost", "ai.usage.cost"] as const;
@@ -69,7 +70,9 @@ function toolArguments(view: SpanView, identityAvailable: boolean): ToolArgument
   if (safe.redacted) return unavailable("redacted");
   if (safe.truncated || safe.value === null) return unavailable("truncated");
   try {
-    const bounded = sanitizeWithReport(parseJsonEvidence(safe.value));
+    const parsed = parseJsonEvidence(safe.value);
+    if (hasDuplicateJsonKeys(safe.value)) return unavailable("invalid");
+    const bounded = sanitizeWithReport(parsed);
     if (bounded.redacted) return unavailable("redacted");
     if (bounded.truncation) return unavailable("truncated");
     return { status: "available", source: view.inputSource, value: bounded.value };
