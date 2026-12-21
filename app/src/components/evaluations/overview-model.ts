@@ -4,8 +4,9 @@ import type { HistogramBin } from "../charts/scale";
 /** Matches the newest-first window returned by listExperiments. */
 export const EXPERIMENT_LIST_LIMIT = 50;
 
-export function experimentRefreshInterval(experiments: readonly ExperimentSummary[] | undefined) {
-  return experiments?.some(item => item.status === "queued" || item.status === "running") ? 1500 : false;
+/** Milliseconds until the next list read. MCP and CLI clients start experiments too, so an idle or failing list slows down but never stops. */
+export function experimentRefreshInterval(experiments: readonly ExperimentSummary[] | undefined, failed = false) {
+  return !failed && experiments?.some(item => item.status === "queued" || item.status === "running") ? 1500 : 5000;
 }
 
 export interface DatasetRow {

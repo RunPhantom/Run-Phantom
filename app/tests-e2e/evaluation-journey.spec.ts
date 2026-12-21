@@ -289,4 +289,37 @@ for (const width of [1440, 390]) {
     await expect(page.getByRole("button", { name: "New experiment", exact: true })).toBeEnabled();
     await expect(page.getByRole("region", { name: "Dataset list", exact: true }).getByRole("row").filter({ hasText: "First" })).toContainText("Revision 3");
   });
+
+  test(`experiments started by other clients appear while the page is idle at ${width} px`, async ({ page, request, runPhantom }) => {
+    const url = runPhantom.url;
+    await seedEvaluationRuns(request, url);
+    const revision = await createEvaluationDataset(request, url, [{ kind: "json" }]);
+    await startEvaluation(request, url, revision, EVALUATION_RUNS.baseline, "First run");
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`${url}/evaluations`);
+    await expect(page.getByRole("button", { name: "Open experiment First run" })).toBeVisible();
+    await startEvaluation(request, url, revision, EVALUATION_RUNS.repaired, "Started from the CLI");
+    await expect(page.getByRole("button", { name: "Open experiment Started from the CLI" })).toBeVisible({ timeout: 15_000 });
+  });
+
+  test(`a failed experiment refresh keeps results and the review note, then recovers at ${width} px`, async ({ page, request, runPhantom }) => {
+    const url = runPhantom.url;
+    await seedEvaluationRuns(request, url);
+    const revision = await createEvaluationDataset(request, url, [{ kind: "json" }]);
+    const opened = await startEvaluation(request, url, revision, EVALUATION_RUNS.baseline, "First run");
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`${url}/evaluations?experimentId=${opened.id}`);
+    const note = page.getByRole("group", { name: "Selected experiment", exact: true }).getByRole("textbox", { name: "Review note" });
+    await note.fill("Refund wording needs a second look.");
+    await page.route("**/api/evaluations/experiments", route => route.fulfill({ status: 503, json: { error: "Experiment storage unavailable" } }));
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    const failure = page.getByRole("alert").filter({ hasText: "Experiment storage unavailable" });
+    await expect(failure).toBeVisible();
+    await expect(note).toHaveValue("Refund wording needs a second look.");
+    await expect(page.getByRole("button", { name: "Open experiment First run" })).toBeVisible();
+    await expect(page.getByText("Showing the experiments loaded before this error.")).toBeVisible();
+    await page.unroute("**/api/evaluations/experiments");
+    await expect(failure).toHaveCount(0, { timeout: 15_000 });
+    await expect(note).toHaveValue("Refund wording needs a second look.");
+  });
 }

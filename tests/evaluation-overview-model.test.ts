@@ -83,12 +83,13 @@ describe("evaluation overview model", () => {
     expect(html).toContain("3 finished experiments. 1 passed every case.");
   });
 
-  test("only outstanding work keeps the experiment list polling", () => {
-    expect(experimentRefreshInterval(undefined)).toBe(false);
-    expect(experimentRefreshInterval([])).toBe(false);
-    expect(experimentRefreshInterval([experiment("score"), experiment("stop", { status: "cancelled" })])).toBe(false);
+  test("the experiment list polls fast for outstanding work, slowly when idle or failing, and never stops", () => {
+    expect(experimentRefreshInterval(undefined)).toBe(5000);
+    expect(experimentRefreshInterval([])).toBe(5000);
+    expect(experimentRefreshInterval([experiment("score"), experiment("stop", { status: "cancelled" })])).toBe(5000);
     for (const status of ["queued", "running"] as const) {
       expect(experimentRefreshInterval([experiment("score"), experiment("busy", { status })])).toBe(1500);
+      expect(experimentRefreshInterval([experiment("busy", { status })], true)).toBe(5000);
     }
   });
 

@@ -61,10 +61,11 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
   const datasets = useQuery({ queryKey: ["evaluations", "datasets"], queryFn: evaluationsApi.datasets });
   const experiments = useQuery({
     queryKey: ["evaluations", "experiments"], queryFn: evaluationsApi.experiments,
-    refetchInterval: query => query.state.error ? false : experimentRefreshInterval(query.state.data),
+    refetchInterval: query => experimentRefreshInterval(query.state.data, !!query.state.error),
     refetchOnWindowFocus: true,
   });
-  const experimentList = experiments.isError ? [] : experiments.data ?? [];
+  // A failed poll keeps the last loaded list, so open results and unsaved review notes stay mounted.
+  const experimentList = experiments.data ?? [];
   const hasDatasets = !!datasets.data?.length;
   const section = requestedSection(params);
   const focusedLocation = useRef("");
@@ -126,7 +127,7 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
   const retained = useQuery({
     queryKey: ["evaluations", "experiment", selectedExperiment],
     queryFn: ({ signal }) => evaluationsApi.experiment(selectedExperiment, signal),
-    enabled: local && !!selectedExperiment && experiments.isSuccess && !inList, retry: false,
+    enabled: local && !!selectedExperiment && !!experiments.data && !inList, retry: false,
   });
   const invalidExperiment = params.has("experimentId") && !selectedExperiment;
   const validCaseLink = !!selectedExperiment && params.getAll("caseId").length === 1 && !!params.get("caseId");
@@ -197,10 +198,10 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
     focusEvaluationTarget(focusAfterDialog.current);
     focusAfterDialog.current = null;
   }
-  if (findings) return <>{tabs}{upstreamError}<FindingComparison experiments={experiments.isError ? [] : experiments.data ?? []} /></>;
-  if (evidence) return <>{tabs}{upstreamError}<ExternalEvidencePanel datasets={datasets.isError ? [] : datasets.data ?? []} experiments={experiments.isError ? [] : experiments.data ?? []} /></>;
+  if (findings) return <>{tabs}{upstreamError}<FindingComparison experiments={experimentList} /></>;
+  if (evidence) return <>{tabs}{upstreamError}<ExternalEvidencePanel datasets={datasets.isError ? [] : datasets.data ?? []} experiments={experimentList} /></>;
 
-  const emptyWorkspace = datasets.isSuccess && experiments.isSuccess && !showExperiments && !linkedRunId;
+  const emptyWorkspace = datasets.isSuccess && !!experiments.data && !showExperiments && !linkedRunId;
   const createBlocker = !datasetName.trim() ? "Name the dataset to create it." : null;
   const experimentBlocker = revision.isLoading ? "Loading the selected revision…"
     : !visibleRevision ? "Choose a dataset first."
@@ -267,7 +268,7 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
         : emptyWorkspace ? <EvaluationsEmptyState onCreate={openCreate} />
           : !hasDatasets && !experimentList.length ? null
           : <>
-            {experiments.isSuccess && <>
+            {experiments.data && <>
               {experimentList.length >= EXPERIMENT_LIST_LIMIT && <p className="evaluation-meta">All experiment totals, pass rates and comparisons here cover the newest {EXPERIMENT_LIST_LIMIT} experiments.</p>}
               <EvaluationKpis datasets={datasets.data ?? []} experiments={experimentList} onOpen={openExperiment} />
             </>}
@@ -278,11 +279,11 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
                   <span className="evaluation-meta">{plural(datasets.data?.length ?? 0, "dataset")}</span>
                 </div>
                 {hasDatasets ? <DatasetsTable datasets={datasets.data ?? []} experiments={experimentList}
-                  unavailable={experiments.isError ? "Unavailable" : experiments.isLoading ? "Loading…" : undefined}
+                  unavailable={experiments.isLoadingError ? "Unavailable" : experiments.isLoading ? "Loading…" : undefined}
                   selectedId={selectionError ? "" : datasetId} onOpen={openDataset} />
                   : <p className="evaluation-empty-note">No datasets remain. You can still inspect results from deleted datasets.</p>}
               </section>
-              {experiments.isSuccess && <PassRateHistogram experiments={experimentList} />}
+              {experiments.data && <PassRateHistogram experiments={experimentList} />}
             </div>
           </>}
     {showExperiments && <section id="evaluation-experiments" aria-label="Saved experiments" className="evaluation-panel space-y-4">
@@ -290,8 +291,9 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
         <h2>Experiments</h2>
         {!!experimentList.length && <span className="evaluation-meta">Changes compare finished experiments on the same dataset revision.</span>}
       </div>
+      {experiments.isRefetchError && <p className="evaluation-meta">Showing the experiments loaded before this error. Run Phantom will keep trying.</p>}
       {experiments.isLoading ? <p role="status" className="evaluation-meta">Loading experiments…</p>
-        : experiments.isError ? <p className="evaluation-meta">Experiments are unavailable. Refresh evaluations to try again.</p>
+        : experiments.isLoadingError ? <p className="evaluation-meta">Experiments are unavailable. Refresh evaluations to try again.</p>
           : !experimentList.length ? <p className="evaluation-empty-note">{visibleRevision?.cases.length
             ? "No experiments yet. Choose New experiment to grade captured runs against your saved cases."
             : "No experiments yet. Add a case and save the revision to grade captured runs."}</p>
@@ -303,14 +305,14 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
                 next.set("section", "compare");
                 setParams(next, { preventScrollReset: true });
               }} />}
-      {!experiments.isError && (!!experimentList.length || selectedExperiment) && <Field label="View experiment">
+      {!experiments.isLoadingError && (!!experimentList.length || selectedExperiment) && <Field label="View experiment">
         <Select value={selectedExperiment} onChange={event => openExperiment(event.target.value)}>
           <option value="">Choose an experiment</option>
           {selectedExperiment && !inList && <option value={selectedExperiment}>{retained.data?.name ?? "Linked experiment"}</option>}
           {experimentList.map(item => <option key={item.id} value={item.id}>{item.name} · {item.status} · r{item.datasetVersion}</option>)}
         </Select>
       </Field>}
-      {selectedExperiment && !experiments.isError && <div id="evaluation-results" role="group" aria-label="Selected experiment">
+      {selectedExperiment && !experiments.isLoadingError && <div id="evaluation-results" role="group" aria-label="Selected experiment">
         {!inList && retained.isError ? <div role="alert" className="evaluation-alert">
           This experiment is unavailable. Choose a saved experiment or try again.
           <Button variant="outline" onClick={() => void retained.refetch()}>Retry experiment</Button>
