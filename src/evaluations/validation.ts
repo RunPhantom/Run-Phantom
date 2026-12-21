@@ -41,6 +41,15 @@ export function parseId(value: unknown): string {
   if (redactText(id) !== id || UNAVAILABLE_EVIDENCE.test(id)) error("ID contains credentials or unavailable data");
   return id;
 }
+export function parseComparisonPairs(value: unknown) {
+  const body = object(value, "Comparison request");
+  fields(body, ["pairs"]);
+  return array(body.pairs, "Comparison pairs", 8, 1).map(item => {
+    const pair = object(item, "Comparison pair");
+    fields(pair, ["baseline", "candidate"]);
+    return { baseline: parseId(pair.baseline), candidate: parseId(pair.candidate) };
+  });
+}
 export function parseVersion(value: unknown): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) return error("version must be a positive integer");
   return value;

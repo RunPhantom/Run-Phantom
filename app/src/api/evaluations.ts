@@ -36,6 +36,8 @@ export const evaluationsApi = {
     return response.blob();
   },
   cancel: (id: string) => apiJson<Experiment>(`${experimentPath(id)}/cancel`, { method: "POST" }),
+  compareSummaries: (pairs: Array<{ baseline: string; candidate: string }>, signal?: AbortSignal) =>
+    apiJson<Array<Comparison["summary"] | null>>(`${root}/compare-summaries`, { ...jsonInit("POST", { pairs }), signal }),
   compare: (baseline: string, candidate: string) => apiJson<Comparison>(`${root}/compare?${new URLSearchParams({ baseline, candidate })}`),
   reviews: (id: string) => apiJson<Review[]>(`${experimentPath(id)}/reviews`),
   review: (id: string, caseId: string, rating: "pass" | "fail", note: string) => apiJson<Review>(`${experimentPath(id)}/reviews`, jsonInit("POST", { caseId, rating, note })),
