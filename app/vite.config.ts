@@ -21,9 +21,6 @@ export default defineConfig({
       "@": path.resolve(__dirname, "./src"),
     },
   },
-  optimizeDeps: {
-    exclude: ["lucide-react"],
-  },
   build: {
     outDir: "dist",
     emptyOutDir: true,
@@ -33,6 +30,7 @@ export default defineConfig({
     proxy: {
       "/api": backendUrl,
       "/v1": backendUrl,
+      "/health": backendUrl,
       "/ws": { target: backendUrl.replace(/^http/, "ws"), ws: true },
     },
   },

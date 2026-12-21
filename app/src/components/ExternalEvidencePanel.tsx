@@ -6,6 +6,7 @@ import { verificationApi } from "../api/verification";
 import { useRuns } from "../hooks/use-runs";
 import { Button } from "./ui/button";
 import { Input } from "./ui/input";
+import { PageHeader } from "./ui/typography";
 import { Field, Select } from "./evaluations/field";
 import { checkEvidenceFiles, prepareEvidenceUpload, type EvidenceFileDraft } from "./evaluations/evidence-upload";
 import { EvidenceInventoryEditor } from "./evaluations/EvidenceInventoryEditor";
@@ -60,7 +61,7 @@ export function ExternalEvidencePanel({ datasets, experiments }: { datasets: Dat
   const runs = useRuns(), checks = useQuery({ queryKey: ["evidence", "checks"], queryFn: () => verificationApi.reports(), refetchInterval: 5_000 });
   const capabilities = useQuery({ queryKey: ["evidence", "capabilities"], queryFn: evidenceApi.capabilities, staleTime: 0 });
   const roster = useQuery({ queryKey: ["evidence", "inventory", rosterKey, contextKey, authorityKey], enabled: !!rosterAnchor && !refused, gcTime: 0, retry: false, refetchInterval: 3_000,
-    queryFn: ({ signal }) => authorizedRead(async () => { try { return await evidenceApi.inventory(rosterAnchor!, signal); } catch (cause) { if (cause instanceof Error && cause.message === "Inventory revision not found") return null; throw cause; } }, signal) });
+    queryFn: ({ signal }) => authorizedRead(() => evidenceApi.inventory(rosterAnchor!, signal), signal) });
   const history = useQuery({ queryKey: ["evidence", "history", contextKey, authorityKey], enabled: !!attachment && !refused, gcTime: 0, retry: false, refetchInterval: 5_000, queryFn: ({ signal }) => authorizedRead(() => evidenceApi.sets(attachment!, signal), signal) });
   const setId = params.get("evidenceSet") ?? "", requestedRevision = params.get("evidenceRevision"), selectedRevision = requestedRevision && /^[1-9][0-9]*$/.test(requestedRevision) ? Number(requestedRevision) : undefined;
   const report = useQuery({ queryKey: ["evidence", "set", contextKey, authorityKey, setId, selectedRevision], enabled: !!attachment && !!setId && !refused, gcTime: 0, retry: false, refetchInterval: 5_000, queryFn: ({ signal }) => authorizedRead(() => evidenceApi.set(setId, selectedRevision, signal), signal) });
@@ -79,6 +80,7 @@ export function ExternalEvidencePanel({ datasets, experiments }: { datasets: Dat
       if (job.setId !== setId) patch({ evidenceSet: job.setId, evidenceRevision: null });
       void client.invalidateQueries({ queryKey: ["evidence", "history", contextKey] });
       void client.invalidateQueries({ queryKey: ["evidence", "set", contextKey] });
+      void client.invalidateQueries({ queryKey: ["evidence", "run-reports"] });
     }
   }, [job?.id, job?.status, job?.setId, setId, contextKey, client, patch]);
   async function perform(action: (key: string) => Promise<void>): Promise<boolean> {
@@ -110,7 +112,7 @@ export function ExternalEvidencePanel({ datasets, experiments }: { datasets: Dat
   const active = !!job && !terminal(job.status), blocked = busy || active || !knownAnchor || roster.isFetching || !attachmentAuthorized;
   const latest = history.isError ? undefined : history.data?.items.find(item => item.id === setId)?.revision;
   return <div className="evidence-workspace" data-testid="evidence-workspace">
-    <header className="evidence-intro"><p className="evidence-eyebrow">Evaluations / Evidence</p><h1>External reports</h1><p>Bring test reports into captured work. See the observations, the missing sources, and the limits of what they prove.</p></header>
+    <PageHeader className="evidence-intro" eyebrow="Evaluations" title="External reports" description="Bring test reports into captured work. See the observations, the missing sources, and the limits of what they prove." />
     {(error || authority.current.refusal || queryError || incompatible) && <div role="alert" className="evidence-alert"><p>{error || authority.current.refusal || queryError?.message || "This report belongs to another attachment. Choose its current context to review it."}</p><Button variant="outline" onClick={() => { setError(""); if (refused) advanceAuthority(); else void client.invalidateQueries({ predicate: query => query.queryKey[0] === "evidence" && query.queryKey.includes(contextKey) }); void runs.refetch(); void checks.refetch(); void capabilities.refetch(); }}>Refresh evidence</Button></div>}
     {notice && <p role="status" className="evidence-notice">{notice}</p>}
     <section className="evidence-panel" aria-label="Evidence context"><div className="evidence-section-heading"><h2>Attach to existing work</h2><p>Report imports never replace the original machine verdict.</p></div><div className="evidence-grid"><Field label="Context type"><Select value={kind} disabled={busy || active} onChange={event => changeContext(event.target.value as typeof kind)}><option value="run">Captured run</option><option value="inspection">Run inspection</option><option value="check">Saved check</option><option value="experiment">Frozen experiment</option><option value="dataset_revision">Plan a dataset roster</option></Select></Field><Field label={kind === "dataset_revision" ? "Roster dataset" : "Evidence attachment"}><Select value={id} disabled={busy || active} onChange={event => changeContext(kind, event.target.value)}><option value="">Choose existing {kind === "dataset_revision" ? "dataset" : "work"}</option>{choices.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</Select></Field>{kind === "dataset_revision" && <Field label="Roster dataset revision"><Input type="number" min={1} max={datasets.find(item => item.id === id)?.latestVersion ?? 1} value={datasetVersion} disabled={busy} onChange={event => patch({ datasetVersion: event.target.value })} /></Field>}</div>

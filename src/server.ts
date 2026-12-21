@@ -9,6 +9,8 @@ import path from "path";
 import { randomUUID } from "crypto";
 import { normalizeOtelId } from "./ids";
 import { searchRuns, RunSearchError } from "./run-search";
+import { hasProviderSummaryConsent, PROVIDER_SUMMARY } from "./summary-protocol";
+import { scrubSecretText } from "./verification/redaction";
 import { searchSpanHits, searchSuggestions, localSearchScope, SearchResourceError } from "./local-search-resources";
 import { getRunComparison, RunComparisonError } from "./run-comparison";
 import { publicCaptureMetadata } from "./spans/adapters/capture-visibility";
@@ -16,11 +18,14 @@ import { normalizeStoredSpan } from "./spans/normalize";
 import { withholdAgentDefinitionCapture } from "./agent-definitions";
 import { guardSpanForPersistence, projectCapturedGuardSpan } from "./guard-evidence";
 import { parseOtlpRequest } from "./parse";
+import { createPlaygroundRouter } from "./playground/router";
+import type { PlaygroundFetch } from "./playground/execute";
 import { observeOtlpTagSource, ambiguousOtlpTagSpans, unavailableOtlpTagSource, type OtlpTagSourceEvidence } from "./otlp-tag-source";
 import { decodeOtlpProtobuf } from "./otlp-protobuf";
 import {
   upsertRun,
   insertSpan,
+  getDbPath,
   getRuns,
   getDrizzleDb,
   closeDb,
@@ -35,9 +40,11 @@ import {
   deleteCachedRun,
   deleteRun,
   getSpanMeta,
+  getSpanById,
   getSpanPayloadColumn,
   getSpanContext,
   getMostRecentlyTouchedRun,
+  runAgentFor,
   getRunById,
   getRunOutline,
   listSpansFiltered,
@@ -57,6 +64,11 @@ import {
   runInTransaction,
   queryTracesBounded,
 } from "./db";
+import { StatsRequestError } from "./stats/common";
+import { computeOverview } from "./stats/overview";
+import { countRuns, listRuns, runFacets } from "./stats/runs-list";
+import { createSavedView, deleteSavedView, listSavedViews, savedViewsWithCounts, updateSavedView } from "./saved-views";
+import { RunsViewError, parseSavedViewCreate, parseSavedViewUpdate } from "./saved-views-protocol";
 import { sliceSpanPayload } from "./payload-slice";
 import { startCodingHookOwner } from "./coding-hooks/owner";
 import { CodingHookController } from "./coding-hooks/service";
@@ -116,6 +128,7 @@ import {
   type AnnotationSource,
 } from "./annotations";
 import { replayDefaultDemoTraces } from "./demo-traces";
+import { IS_PACKAGED_RUNTIME } from "./version";
 import { createVerificationService } from "./verification/service";
 import { createVerificationRouter, verifyVerificationChangeRequest } from "./verification/router";
 import { ChangeContextReader } from "./verification/change-context";
@@ -154,6 +167,9 @@ import {
   setStoredSecret,
   deleteStoredSecret,
 } from "./secret-store";
+import { maskSecret } from "./provider-connection-protocol";
+import { createProviderChecker, type ProviderCheckFetch } from "./provider-connection";
+import { getDataSummary, writeDatabaseBackup } from "./data-admin";
 
 function parseAnnotationSource(value: unknown): AnnotationSource | null {
   return value === "user" || value === "claude-code" || value === "codex" || value === "opencode" ? value : null;
@@ -409,9 +425,9 @@ function demoChatHtml(): string {
       --muted: #6C616C;
       --border: #9C8870;
       --accent: #B83C24;
-      --mark-accent: #C7462D;
-      --mark-shield: #EEE7DE;
-      --mark-shield-edge: #D8D0C7;
+      --mark-accent: #0021CC;
+      --mark-shield: #EEF2FF;
+      --mark-shield-edge: #D9DEEA;
       --accent-strong: #9F301D;
       --focus: #9F301D;
       --info: #275EA8;
@@ -627,7 +643,7 @@ function demoChatHtml(): string {
     <form id="form">
       <div class="composer-copy">
         <label for="input">Prompt</label>
-        <span class="hint">This standalone provider demo does not create a trace. Load demo traces in the main workspace to explore the debugger.</span>
+        <span class="hint">This standalone provider demo does not create a trace. Load sample runs in the main workspace to explore the debugger.</span>
       </div>
       <textarea id="input" placeholder="Ask the demo bot..." autofocus></textarea>
       <div class="actions">
@@ -722,7 +738,7 @@ function demoChatHtml(): string {
 </html>`;
 }
 
-export async function createServer(port: number, options: { comparisons?: ComparisonRuntimeOptions } = {}) {
+export async function createServer(port: number, options: { comparisons?: ComparisonRuntimeOptions; playgroundFetch?: PlaygroundFetch; providerCheckFetch?: ProviderCheckFetch } = {}) {
   const app = express();
   // Express 4 ignores a rejected async handler, so the request was never
   // answered (seen with /api/models/anthropic when the secret store threw).
@@ -1124,6 +1140,15 @@ export async function createServer(port: number, options: { comparisons?: Compar
     next();
   });
 
+  // Fetch metadata closes the originless-request gap the Origin/Referer guard leaves open: a cross-site navigation or
+  // no-cors fetch sends neither header, but browsers always label it here. The UI (built or through the Vite proxy) is
+  // same-origin; CLI, MCP and SDK callers send no Sec-Fetch-Site; OTLP ingest lives outside /api.
+  app.use("/api", (req, res, next) => {
+    const site = firstHeader(req.headers["sec-fetch-site"]);
+    if (site === "cross-site" || site === "same-site") return res.status(403).json({ error: "forbidden" });
+    next();
+  });
+
   app.use("/api", (req, res, next) => {
     if (req.method === "POST" || req.method === "PUT" || req.method === "PATCH" || req.method === "DELETE") {
       return localOriginGuard(req, res, next);
@@ -1138,6 +1163,21 @@ export async function createServer(port: number, options: { comparisons?: Compar
 
   // Keep the bounded review parser behind local access guards and ahead of the global JSON parser.
   app.use("/api/review-queues", createReviewQueueRouter());
+  app.use("/api/playground", createPlaygroundRouter({
+    resolveKey: provider => getEffectiveSecret(provider),
+    keyStatus: provider => { const status = getSecretStatus(provider); return { source: status.source, envVar: status.env_var }; },
+    recordOtlp: body => {
+      const spans = parseOtlpRequest(body);
+      const { updatedRunIds, spansPersisted } = persistParsedSpans(spans);
+      broadcast("spans", { runIds: updatedRunIds, count: spansPersisted });
+    },
+    getSpan: (spanId, runId) => getSpanById(spanId, runId),
+    getRunName: runId => {
+      const run = getRunById(runId) as { display_name?: string | null; name?: string | null } | null | undefined;
+      return run?.display_name ?? run?.name ?? null;
+    },
+    fetch: options.playgroundFetch,
+  }));
   app.post(["/api/coding-hooks/claude/admission", "/api/coding-hooks/claude/publication", "/api/coding-hooks/claude/transport"], (req, res) => { void hookController.handle(req, res); });
   app.post("/api/coding-hooks/claude/manage", express.raw({ type: "application/json", limit: 16384 }), (req, res) => {
     if (clearingHooks || !hookOwner.store.isOwnerActive() || hookManagementWork.size >= 2) { res.status(503).json({ status: "unavailable", reason: "unavailable" }); return; }
@@ -1236,7 +1276,7 @@ export async function createServer(port: number, options: { comparisons?: Compar
 
   // Health check endpoint — used by SDKs to auto-detect a running debugger
   app.get("/health", (_req, res) => {
-    res.json({ ok: true, service: "runphantom", port: currentServerPort() ?? port, pid: process.pid });
+    res.json({ ok: true, service: "runphantom", port: currentServerPort() ?? port, pid: process.pid, runtime: IS_PACKAGED_RUNTIME ? "binary" : "source" });
   });
 
   app.get("/demo-chat", (_req, res) => {
@@ -1265,6 +1305,72 @@ export async function createServer(port: number, options: { comparisons?: Compar
       res.status(500).json({ error: (err as Error).message || "Failed to replay demo traces." });
     }
   });
+
+  // Shared by OTLP ingest and Playground recording so both persist spans identically.
+  function persistParsedSpans(spans: ReturnType<typeof parseOtlpRequest>): { updatedRunIds: string[]; spansPersisted: number } {
+    // Deduplicated per trace before insert. A batch that repeats a span id
+    // upserts the same row twice, so counting parsed spans reported more
+    // ingested than were stored and an exporter had no way to notice it had
+    // sent a duplicate.
+    const byTrace = new Map<string, typeof spans>();
+    for (const s of spans) { const a = byTrace.get(s.traceId) ?? []; a.push(s); byTrace.set(s.traceId, a); }
+
+    const updatedRunIds: string[] = [];
+    let spansPersisted = 0;
+    // All-or-nothing: a throw here rolls the whole batch back, so a retry cannot
+    // duplicate the traces that had already been written.
+    runInTransaction(() => {
+    for (const [traceId, traceSpans] of byTrace) {
+      const now = Date.now();
+      const minStart = Math.min(...traceSpans.map(s => s.startTimeMs));
+      const maxEnd = Math.max(...traceSpans.map(s => s.endTimeMs));
+      // Only a genuine root names the run. Falling back to traceSpans[0] meant a
+      // later batch carrying just child spans renamed the run after whichever
+      // leaf happened to be first — a run called "code_review_agent" would
+      // silently become "read_file" as more spans arrived.
+      const root = traceSpans.find(s => !s.parentSpanId);
+
+      // Record mapping if this trace carries a replayRunId so the
+      // replay system can find this run by its replayRunId
+      const replayRunId = traceSpans.find(s => s.replayRunId)?.replayRunId;
+      if (replayRunId) {
+        setReplayTrace(replayRunId, traceId);
+      }
+
+      const eventId = traceSpans.find(s => s.eventId)?.eventId;
+
+      upsertRun({
+        id: traceId, event_id: eventId,
+        // undefined leaves the stored name alone (upsertRun COALESCEs it); the
+        // short-id fallback is only for a run that does not exist yet.
+        name: root?.name ?? (getRunById(traceId) ? undefined : traceId.slice(0, 8)),
+        event_name: traceSpans.find(s => s.eventName)?.eventName,
+        user_id: traceSpans.find(s => s.userId)?.userId,
+        convo_id: traceSpans.find(s => s.convoId)?.convoId,
+        started_at: minStart || now, last_updated_at: maxEnd || now,
+      });
+      const seenSpanIds = new Set<string>();
+      for (const s of traceSpans) {
+        if (seenSpanIds.has(s.spanId)) continue;
+        seenSpanIds.add(s.spanId);
+        spansPersisted++;
+        insertSpan({
+          id: s.spanId, run_id: traceId, parent_span_id: s.parentSpanId,
+          name: s.name, span_type: s.spanType, status: s.status,
+          input_payload: s.inputPayload, output_payload: s.outputPayload,
+          start_time_ms: s.startTimeMs, end_time_ms: s.endTimeMs, duration_ms: s.durationMs,
+          model: s.model, provider: s.provider,
+          input_tokens: s.inputTokens, output_tokens: s.outputTokens,
+          attributes: JSON.stringify(s.attributes),
+          otlp_evidence: JSON.stringify(s.otlpEvidence),
+        });
+      }
+
+      updatedRunIds.push(traceId);
+    }
+    });
+    return { updatedRunIds, spansPersisted };
+  }
 
   // Shared OTLP trace ingestion handler
   function ingestTraces(req: any, res: any) {
@@ -1325,68 +1431,7 @@ export async function createServer(port: number, options: { comparisons?: Compar
         return;
       }
 
-      // Deduplicated per trace before insert. A batch that repeats a span id
-      // upserts the same row twice, so counting parsed spans reported more
-      // ingested than were stored and an exporter had no way to notice it had
-      // sent a duplicate.
-      const byTrace = new Map<string, typeof spans>();
-      for (const s of spans) { const a = byTrace.get(s.traceId) ?? []; a.push(s); byTrace.set(s.traceId, a); }
-
-      const updatedRunIds: string[] = [];
-      let spansPersisted = 0;
-      // All-or-nothing: a throw here rolls the whole batch back, so a retry cannot
-      // duplicate the traces that had already been written.
-      runInTransaction(() => {
-      for (const [traceId, traceSpans] of byTrace) {
-        const now = Date.now();
-        const minStart = Math.min(...traceSpans.map(s => s.startTimeMs));
-        const maxEnd = Math.max(...traceSpans.map(s => s.endTimeMs));
-        // Only a genuine root names the run. Falling back to traceSpans[0] meant a
-        // later batch carrying just child spans renamed the run after whichever
-        // leaf happened to be first — a run called "code_review_agent" would
-        // silently become "read_file" as more spans arrived.
-        const root = traceSpans.find(s => !s.parentSpanId);
-
-        // Record mapping if this trace carries a replayRunId so the
-        // replay system can find this run by its replayRunId
-        const replayRunId = traceSpans.find(s => s.replayRunId)?.replayRunId;
-        if (replayRunId) {
-          setReplayTrace(replayRunId, traceId);
-        }
-
-        const eventId = traceSpans.find(s => s.eventId)?.eventId;
-
-        upsertRun({
-          id: traceId, event_id: eventId,
-          // undefined leaves the stored name alone (upsertRun COALESCEs it); the
-          // short-id fallback is only for a run that does not exist yet.
-          name: root?.name ?? (getRunById(traceId) ? undefined : traceId.slice(0, 8)),
-          event_name: traceSpans.find(s => s.eventName)?.eventName,
-          user_id: traceSpans.find(s => s.userId)?.userId,
-          convo_id: traceSpans.find(s => s.convoId)?.convoId,
-          started_at: minStart || now, last_updated_at: maxEnd || now,
-        });
-        const seenSpanIds = new Set<string>();
-        for (const s of traceSpans) {
-          if (seenSpanIds.has(s.spanId)) continue;
-          seenSpanIds.add(s.spanId);
-          spansPersisted++;
-          insertSpan({
-            id: s.spanId, run_id: traceId, parent_span_id: s.parentSpanId,
-            name: s.name, span_type: s.spanType, status: s.status,
-            input_payload: s.inputPayload, output_payload: s.outputPayload,
-            start_time_ms: s.startTimeMs, end_time_ms: s.endTimeMs, duration_ms: s.durationMs,
-            model: s.model, provider: s.provider,
-            input_tokens: s.inputTokens, output_tokens: s.outputTokens,
-            attributes: JSON.stringify(s.attributes),
-            otlp_evidence: JSON.stringify(s.otlpEvidence),
-          });
-        }
-
-        updatedRunIds.push(traceId);
-      }
-      });
-
+      const { updatedRunIds, spansPersisted } = persistParsedSpans(spans);
       broadcast("spans", { runIds: updatedRunIds, count: spansPersisted });
       ok({
         ok: true,
@@ -1477,9 +1522,27 @@ export async function createServer(port: number, options: { comparisons?: Compar
   });
 
   app.get("/api/runs", (req, res) => {
-    const raw = Number(req.query.limit);
-    const limit = Number.isFinite(raw) && raw > 0 ? Math.min(Math.floor(raw), 5000) : 5000;
-    res.json(getRuns(limit));
+    try {
+      const page = listRuns(getDrizzleDb().$client, getDbPath(), req.query as Record<string, unknown>);
+      res.setHeader("Cache-Control", "no-store");
+      res.setHeader("X-Total-Count", String(page.total));
+      if (page.nextCursor) res.setHeader("X-Next-Cursor", page.nextCursor);
+      res.json(page.envelope ? { runs: page.runs, total: page.total, nextCursor: page.nextCursor, hasMore: page.hasMore } : page.runs);
+    } catch (error) {
+      if (error instanceof StatsRequestError) { res.status(error.status).json({ error: error.message }); return; }
+      console.error("[runphantom] Run list failed:", error);
+      res.status(500).json({ error: "Run list unavailable" });
+    }
+  });
+  app.get("/api/overview", (req, res) => {
+    try {
+      res.setHeader("Cache-Control", "no-store");
+      res.json(computeOverview(getDrizzleDb().$client, getDbPath(), req.query as Record<string, unknown>));
+    } catch (error) {
+      if (error instanceof StatsRequestError) { res.status(error.status).json({ error: error.message }); return; }
+      console.error("[runphantom] Overview failed:", error);
+      res.status(500).json({ error: "Overview unavailable" });
+    }
   });
   for (const [resource, read] of [["search-hits", searchSpanHits], ["search-suggestions", searchSuggestions]] as const) app.get(`/api/runs/${resource}`, async (req, res) => {
     const cancellation = new AbortController();
@@ -1488,6 +1551,15 @@ export async function createServer(port: number, options: { comparisons?: Compar
     try { const result = await read(req.query, { signal: cancellation.signal }); if (!res.destroyed) { res.setHeader("Cache-Control", "no-store"); res.json(result); } }
     catch (error) { if (!res.destroyed) { const status = error instanceof SearchResourceError ? error.status : 500; if (status === 503) res.setHeader("Retry-After", "1"); res.status(status).json({ error: error instanceof SearchResourceError ? error.message : "Search could not complete" }); } }
     finally { res.removeListener("close",close); }
+  });
+  app.get("/api/runs/facets", (_req, res) => {
+    try {
+      res.setHeader("Cache-Control", "no-store");
+      res.json(runFacets(getDrizzleDb().$client, getDbPath()));
+    } catch (error) {
+      console.error("[runphantom] Run facets failed:", error);
+      res.status(500).json({ error: "Run facets unavailable" });
+    }
   });
   app.get("/api/runs/search-scope", (req,res) => {
     const keys = Object.keys(req.query), resource = req.query.resource;
@@ -1538,7 +1610,7 @@ export async function createServer(port: number, options: { comparisons?: Compar
   app.get("/api/runs/active", (_req, res) => {
     const run = getMostRecentlyTouchedRun();
     if (!run) { res.status(404).json({ error: "No runs yet" }); return; }
-    res.json(run);
+    res.json({ ...run, agent: runAgentFor(run) });
   });
   app.post("/api/traces/query", async (req, res) => {
     const body = req.body && typeof req.body === "object" ? req.body as Record<string, unknown> : {};
@@ -1581,12 +1653,74 @@ export async function createServer(port: number, options: { comparisons?: Compar
     const selected_span = selectedSpan?.run_id === view.run_id
       ? { ...selectedSpan, attributes: undefined, attributes_chars: selectedSpan.attributes?.length ?? 0 }
       : null;
-    if (run) { res.json({ ...run, run_id: view.run_id, selected_span_id: view.selected_span_id, selected_span, ts: view.ts }); return; }
+    if (run) { res.json({ ...run, agent: runAgentFor(run), run_id: view.run_id, selected_span_id: view.selected_span_id, selected_span, ts: view.ts }); return; }
     res.json({ run_id: view.run_id, selected_span_id: view.selected_span_id, selected_span, ts: view.ts });
   });
 
   app.get("/api/secrets", localOriginGuard, (_req, res) => {
-    res.json({ keys: getSecretStatuses() });
+    const keys = getSecretStatuses();
+    const hints = Object.fromEntries(Object.keys(keys).map(key => {
+      const value = getEffectiveSecret(key as keyof typeof keys);
+      return [key, value ? maskSecret(value) : null];
+    }));
+    res.json({ keys, hints });
+  });
+
+  const providerChecker = createProviderChecker({ fetch: options.providerCheckFetch });
+  app.post("/api/secrets/:key/test", localOriginGuard, (req, res) => {
+    const key = parseSecretKey(req.params.key);
+    if (!key) {
+      res.status(404).json({ error: "unknown secret key" });
+      return;
+    }
+    void providerChecker.check(key).then(result => {
+      if (result.reusedUntil) res.set("Retry-After", String(Math.max(1, Math.ceil((result.reusedUntil - Date.now()) / 1000))));
+      res.json(result);
+    }, () => res.status(500).json({ error: "Connection check failed." }));
+  });
+
+  app.get("/api/data", localOriginGuard, (_req, res) => {
+    try {
+      res.set("Cache-Control", "no-store").json(getDataSummary());
+    } catch (err) {
+      console.error("[runphantom] data summary failed:", err);
+      res.status(500).json({ error: "Local data details are unavailable." });
+    }
+  });
+
+  // POST so the Origin guard always applies, and one at a time because VACUUM INTO blocks the event loop.
+  let backupInFlight = false;
+  app.post("/api/data/backup", localOriginGuard, (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const site = firstHeader(req.headers["sec-fetch-site"]);
+    if (site && site !== "same-origin" && site !== "none") {
+      res.status(403).json({ error: "forbidden" });
+      return;
+    }
+    if (backupInFlight) {
+      res.status(429).json({ error: "A backup is already being written. Try again when it finishes." });
+      return;
+    }
+    backupInFlight = true;
+    let backup: ReturnType<typeof writeDatabaseBackup>;
+    try {
+      backup = writeDatabaseBackup();
+    } catch (err) {
+      backupInFlight = false;
+      console.error("[runphantom] database backup failed:", err);
+      res.status(500).json({ error: "The database copy could not be written." });
+      return;
+    }
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, "-");
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      backupInFlight = false;
+      fs.rmSync(backup.directory, { recursive: true, force: true });
+    };
+    res.once("close", finish);
+    res.download(backup.file, `runphantom-backup-${stamp}.db`, finish);
   });
 
   app.put("/api/secrets/:key", localOriginGuard, (req, res) => {
@@ -1603,11 +1737,13 @@ export async function createServer(port: number, options: { comparisons?: Compar
     const value = input.value;
     if (!value) {
       deleteStoredSecret(key);
+      providerChecker.forget(key);
       broadcast("secrets_updated", { key, status: getSecretStatus(key) });
       res.json({ key, status: getSecretStatus(key) });
       return;
     }
     setStoredSecret(key, value);
+    providerChecker.forget(key);
     broadcast("secrets_updated", { key, status: getSecretStatus(key) });
     res.json({ key, status: getSecretStatus(key) });
   });
@@ -1619,6 +1755,7 @@ export async function createServer(port: number, options: { comparisons?: Compar
       return;
     }
     deleteStoredSecret(key);
+    providerChecker.forget(key);
     broadcast("secrets_updated", { key, status: getSecretStatus(key) });
     res.json({ key, status: getSecretStatus(key) });
   });
@@ -2624,6 +2761,40 @@ export async function createServer(port: number, options: { comparisons?: Compar
     res.json({ ok: true });
   });
 
+  const savedViewError = (res: Response, error: unknown) => {
+    if (error instanceof RunsViewError) { res.status(error.status).json({ error: error.message }); return; }
+    console.error("[runphantom] Saved views failed:", error);
+    res.status(500).json({ error: "Saved views unavailable" });
+  };
+  app.get("/api/saved-views", (_req, res) => {
+    try {
+      res.setHeader("Cache-Control", "no-store");
+      const views = savedViewsWithCounts(listSavedViews(getDbPath()), queries => countRuns(getDrizzleDb().$client, getDbPath(), queries));
+      res.json({ views });
+    } catch (error) { savedViewError(res, error); }
+  });
+  app.post("/api/saved-views", (req, res) => {
+    try {
+      const view = createSavedView(getDbPath(), parseSavedViewCreate(req.body));
+      broadcast("saved_views", { id: view.id });
+      res.status(201).json({ view });
+    } catch (error) { savedViewError(res, error); }
+  });
+  app.patch("/api/saved-views/:id", (req, res) => {
+    try {
+      const view = updateSavedView(getDbPath(), req.params.id, parseSavedViewUpdate(req.body));
+      broadcast("saved_views", { id: view.id });
+      res.json({ view });
+    } catch (error) { savedViewError(res, error); }
+  });
+  app.delete("/api/saved-views/:id", (req, res) => {
+    try {
+      deleteSavedView(getDbPath(), req.params.id);
+      broadcast("saved_views", { id: req.params.id });
+      res.json({ ok: true });
+    } catch (error) { savedViewError(res, error); }
+  });
+
   // Saved events index + folders — server-side store so saves are visible
   // across browsers (Cursor, Chrome, …) hitting the same Run Phantom instance.
   app.get("/api/saved-runs", (_req, res) => {
@@ -2754,11 +2925,16 @@ export async function createServer(port: number, options: { comparisons?: Compar
     }
   });
 
-  // Summarize an event using Haiku (server-side to avoid CORS)
+  // Provider summaries are opt-in per request: the UI names the provider and
+  // model and sends this consent only after the user confirms.
   app.post("/api/summarize", async (req, res) => {
-    const { content } = req.body;
+    const { content, consent } = req.body ?? {};
     if (typeof content !== "string" || content.trim().length === 0) {
       res.json({ summary: null, available: false, reason: "empty_content" });
+      return;
+    }
+    if (!hasProviderSummaryConsent(consent)) {
+      res.status(400).json({ summary: null, available: false, reason: "consent_required" });
       return;
     }
     const key = getEffectiveSecret("anthropic");
@@ -2771,10 +2947,10 @@ export async function createServer(port: number, options: { comparisons?: Compar
         method: "POST",
         headers: { "Content-Type": "application/json", "x-api-key": key, "anthropic-version": "2023-06-01" },
         body: JSON.stringify({
-          model: "claude-haiku-4-5-20251001",
+          model: PROVIDER_SUMMARY.model,
           max_tokens: 200,
           system: "Summarize this AI agent interaction in 1-2 sentences. Focus on what user asked and what happened (tools used, outcome). Be specific and brief. Avoid unnecessary articles like 'the', 'a', 'an' — write in a terse, telegraphic style. If the trace is sparse or incomplete, summarize whatever is present in one short phrase; NEVER ask for more information or reply with a request for clarification.",
-          messages: [{ role: "user", content }],
+          messages: [{ role: "user", content: scrubSecretText(content).slice(0, PROVIDER_SUMMARY.maxContentChars) }],
         }),
       });
       if (!r.ok) {

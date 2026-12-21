@@ -3,19 +3,17 @@ import { useBlocker, useSearchParams } from "react-router-dom";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Button } from "../ui/button";
 import { ReviewQueues } from "./ReviewQueues";
-import { EvaluationNavigation } from "../evaluations/EvaluationNavigation";
 
 export function ReviewQueuesRoute() {
   const [params] = useSearchParams();
   const [pending, setPending] = useState({ retained: 0, inFlight: 0 });
   const blocker = useBlocker(pending.retained > 0 || pending.inFlight > 0);
   return <>
-    <EvaluationNavigation active="queues" />
     <ReviewQueues initialQueueId={params.get("queueId") ?? ""} initialItemId={params.get("itemId") ?? ""} onRetainedChange={setPending} />
     <Dialog.Root open={blocker.state === "blocked"} onOpenChange={open => { if (!open && blocker.state === "blocked") blocker.reset(); }}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-[rgb(14_18_27/0.32)] data-[state=open]:animate-in data-[state=open]:fade-in-0 motion-reduce:animate-none" />
-        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-32px)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border border-rp-line bg-white p-6 shadow-e4 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.98] motion-reduce:animate-none">
+        <Dialog.Content className="fixed left-1/2 top-1/2 z-50 w-[calc(100%-32px)] max-w-md -translate-x-1/2 -translate-y-1/2 rounded-xl border border-rp-line bg-rp-surface p-6 shadow-e4 data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-[0.98] motion-reduce:animate-none">
           <Dialog.Title className="font-display text-[17px] font-semibold leading-6 tracking-[-0.02em] text-rp-ink">Retained drafts on this page</Dialog.Title>
           <Dialog.Description className="mt-3 text-sm leading-6 text-rp-ink-muted">Stay to save, retry or discard your drafts. Leaving discards local drafts; saved server edits remain. Wait for current save acknowledgments before leaving.</Dialog.Description>
           <div className="mt-6 flex flex-wrap justify-end gap-2">

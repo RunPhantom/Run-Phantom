@@ -147,9 +147,9 @@ describe("Run Phantom product identity contract", () => {
     expect(css).toContain("color-scheme: light");
     expect(css).toContain("--rp-canvas:");
     expect(`${navigation}\n${emptyState}`).toContain("See the run. Find the reason.");
-    // The shield-and-refresh mark carries its own warm shield instead of a cream tile.
-    expect(favicon).toContain("#EEE7DE");
-    expect(favicon).toContain("#C7462D");
+    // The favicon is the same blue shield-and-refresh mark the app renders, not a separate colourway.
+    expect(favicon).toContain("#EEF2FF");
+    expect(favicon).toContain("#0021CC");
     expect(favicon).not.toContain("linearGradient");
     expect(favicon).not.toContain("<image");
   });
@@ -166,6 +166,7 @@ describe("Run Phantom product identity contract", () => {
     expect(health.body?.ok).toBe(true);
     expect(health.body?.service).toBe("runphantom");
     expect(health.body?.port).toBeGreaterThan(0);
+    expect(health.body?.runtime).toBe("source");
 
     const forbidden = await request(server).get("/health").set("Host", "evil.example");
     expect(forbidden.status).toBe(403);

@@ -107,11 +107,14 @@ test("release audit: visible save and delete stay local and error-free", async (
 
 test("release audit: status is explicit without relying on color", async ({ page, runPhantom }) => {
   await seedRunPhantomFixtures(runPhantom.url);
+  // A run whose root span has ended is complete even while live events still
+  // arrive, so the live run here is one that has streamed events but no spans.
+  const liveRunId = "0000000000000000000000000000003a";
   const liveResponse = await fetch(`${runPhantom.url}/v1/live`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      traceId: FIXTURE_LIVE_RUN_ID,
+      traceId: liveRunId,
       type: "message",
       content: "Still working",
       timestamp: Date.now(),
@@ -119,8 +122,8 @@ test("release audit: status is explicit without relying on color", async ({ page
   });
   expect(liveResponse.ok).toBe(true);
 
-  await page.goto(`${runPhantom.url}/runs/${FIXTURE_LIVE_RUN_ID}`);
-  const liveRow = page.locator(`[data-run-id="${FIXTURE_LIVE_RUN_ID}"]`);
+  await page.goto(`${runPhantom.url}/runs/${liveRunId}`);
+  const liveRow = page.locator(`[data-run-id="${liveRunId}"]`);
   await expect(liveRow.getByText("Run live", { exact: true })).toBeAttached();
   await expect(page.getByText("Run live", { exact: true }).last()).toBeVisible();
 
@@ -145,7 +148,7 @@ test("release audit: run detail is usable at a 390px viewport", async ({ page, r
     || backLabelBox!.x >= sidebarToggleBox!.x + sidebarToggleBox!.width + 4;
   expect(clearsToggle, "the back label must not sit under the sidebar trigger").toBe(true);
 
-  for (const name of ["Annotate", "Debug", "Download", "Save", "Replay", "More actions"]) {
+  for (const name of ["Save", "Debug", "Replay", "More actions"]) {
     const button = page.getByRole("button", { name, exact: true });
     await expect(button).toBeVisible();
     const box = await button.boundingBox();
@@ -250,7 +253,7 @@ test("release audit: mobile search uses a list-to-detail flow", async ({ page, r
   await seedRunPhantomFixtures(runPhantom.url);
 
   await page.goto(`${runPhantom.url}/search`);
-  const searchField = page.getByPlaceholder("Title, user or run ID");
+  const searchField = page.getByPlaceholder("Errors, tools or any text");
   await expect(searchField).toBeVisible({ timeout: 10_000 });
   await page.locator(`[data-run-id="${FIXTURE_PRIMARY_RUN_ID}"]`).click();
   await expect(page.getByRole("button", { name: "Back to search" })).toBeVisible();
@@ -308,10 +311,17 @@ test("release audit: optional provider routes degrade cleanly without API keys",
     configured: false,
   });
 
-  const summaryResponse = await fetch(`${runPhantom.url}/api/summarize`, {
+  const withoutConsent = await fetch(`${runPhantom.url}/api/summarize`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ content: "A local trace that needs a title." }),
+  });
+  expect(withoutConsent.status).toBe(400);
+  expect(await withoutConsent.json()).toMatchObject({ summary: null, available: false, reason: "consent_required" });
+  const summaryResponse = await fetch(`${runPhantom.url}/api/summarize`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ content: "A local trace that needs a title.", consent: { provider: "anthropic", model: "claude-haiku-4-5-20251001" } }),
   });
   expect(summaryResponse.status).toBe(200);
   expect(await summaryResponse.json()).toMatchObject({
@@ -498,6 +508,8 @@ test("release audit: timeline labels remain readable and replay options are name
   const moreActions = page.getByRole("button", { name: "More actions" });
   await moreActions.click();
   await expect(page.getByRole("menu", { name: "Run actions" })).toBeVisible();
+  await expect(page.getByRole("menuitem", { name: "Annotate" })).toBeFocused();
+  await page.keyboard.press("End");
   await expect(page.getByRole("menuitem", { name: "Delete run" })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu", { name: "Run actions" })).toHaveCount(0);

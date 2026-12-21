@@ -2,6 +2,7 @@ import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { callVerificationTool, VERIFICATION_TOOLS } from "./verification-tools";
 import { callEvaluationTool, EVALUATION_TOOLS } from "./evaluation-tools";
 import { parseSearchFilter, SearchFilterError } from "../search-filter";
+import { RUN_STATUS_FILTER_VALUES } from "../run-status-sql";
 import { callPermissionPromptTool, permissionPromptTools } from "./permission-prompt-tool";
 import { callBrowserTool, BROWSER_TOOLS } from "./browser-tools";
 import {
@@ -18,16 +19,16 @@ import {
 } from "../agent-chat";
 
 const TOOLS = [
-  { name: "search_span_hits", description: "Search captured spans using literal text and closed typed predicates on the same occurrence. Returns separately bounded, redacted snippets and UTF16 highlights; absent or oversized complete fields are unavailable. At most50 hits per page. Follow the resource-bound nextCursor.", inputSchema: { type: "object", additionalProperties: false, properties: { q: {type:"string",maxLength:256}, model:{type:"string",maxLength:256},provider:{type:"string",maxLength:256},status:{type:"string",enum:["all","running","completed","failed"]},filter:{type:"object"},limit:{type:"integer",minimum:1,maximum:50},cursor:{type:"string",maxLength:4096} } } },
+  { name: "search_span_hits", description: "Search captured spans using literal text and closed typed predicates on the same occurrence. Returns separately bounded, redacted snippets and UTF16 highlights; absent or oversized complete fields are unavailable. At most50 hits per page. Follow the resource-bound nextCursor.", inputSchema: { type: "object", additionalProperties: false, properties: { q: {type:"string",maxLength:256}, model:{type:"string",maxLength:256},provider:{type:"string",maxLength:256},status:{type:"string",enum:["all",...RUN_STATUS_FILTER_VALUES]},filter:{type:"object"},limit:{type:"integer",minimum:1,maximum:50},cursor:{type:"string",maxLength:4096} } } },
   { name: "search_suggestions", description: "List at most20 captured local model, provider or valid tag suggestions for a literal prefix. Contains no payloads and makes no remote provider calls.", inputSchema: {type:"object",additionalProperties:false,required:["field"],properties:{field:{type:"string",enum:["model","provider","tag"]},prefix:{type:"string",maxLength:256},limit:{type:"integer",minimum:1,maximum:20}}} },
   {
     name: "search_runs",
-    description: "Search all local run history with literal text across run metadata and span names, inputs and outputs. Returns bounded run summaries without payloads, newest started_at first. Text matching folds ASCII case and treats other Unicode literally. Filter model/provider exactly on the same span. Follow nextCursor while hasMore; refresh after runs change. Use get_run_outline or get_span_payload to inspect evidence.",
+    description: "Search all local run history with literal text across run metadata, agent names, span (tool) names, models, providers, inputs, outputs and reported error messages. The words error, failed or exception also match spans whose status is ERROR. Returns bounded run summaries newest first; with q, failed matches rank first and each run carries one scrubbed match snippet (at most 240 characters) with highlight ranges. Text matching folds ASCII case and treats other Unicode literally. Filter model/provider exactly on the same span. Follow nextCursor while hasMore; refresh after runs change. Use get_run_outline or get_span_payload to inspect evidence.",
     inputSchema: {
       type: "object",
       properties: {
         q: { type: "string", maxLength: 256, description: "Literal substring; empty browses all runs. %, _ and quotes are literal." },
-        status: { type: "string", enum: ["all", "running", "completed", "failed"] },
+        status: { type: "string", enum: ["all", ...RUN_STATUS_FILTER_VALUES], description: "A run status (live, quiet, complete, completed_with_errors, failed, cancelled, interrupted, unknown), or running (live or quiet) and completed (complete with no errors), the buckets the Runs page filters by." },
         model: { type: "string", maxLength: 256 },
         provider: { type: "string", maxLength: 256 },
         filter: {

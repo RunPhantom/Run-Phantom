@@ -29,7 +29,7 @@ export function RunPhantomMark({
       fill="none"
       xmlns="http://www.w3.org/2000/svg"
       className={className}
-      style={{ color: "var(--rp-mark-accent, #A94304)", ...style }}
+      style={{ color: "var(--rp-mark-accent, #0021CC)", ...style }}
       data-runphantom-mark
       role={decorative ? undefined : "img"}
       aria-label={decorative ? undefined : "Run Phantom"}
@@ -37,8 +37,8 @@ export function RunPhantomMark({
     >
       <path
         d="M15.05 1.95Q16 1.6 16.95 1.95L26.75 6.2Q27.85 6.65 27.85 7.85V19.2Q27.85 22.6 17.1 29.9Q16 30.6 14.9 29.9Q4.15 22.6 4.15 19.2V7.85Q4.15 6.65 5.25 6.2Z"
-        fill="var(--rp-mark-shield, #EEE7DE)"
-        stroke="var(--rp-mark-shield-edge, #D8D0C7)"
+        fill="var(--rp-mark-shield, #EEF2FF)"
+        stroke="var(--rp-mark-shield-edge, #D9DEEA)"
         strokeWidth="0.5"
         strokeLinejoin="round"
       />

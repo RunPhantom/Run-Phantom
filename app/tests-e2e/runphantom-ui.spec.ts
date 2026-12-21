@@ -25,7 +25,7 @@ test.beforeEach(async ({ runPhantom }) => {
 test("Run Phantom UI: clean-break branding and setup state use Run Phantom keys", async ({ page, runPhantom }) => {
   await seedRunPhantomFixtures(runPhantom.url);
 
-  await page.goto(runPhantom.url);
+  await page.goto(`${runPhantom.url}/runs`);
   await expectRunPhantomBranding(page);
   await expect
     .poll(async () => page.evaluate(() => localStorage.getItem("runphantom:firstTimeSetupDismissed")), {
@@ -88,12 +88,16 @@ test("Run Phantom UI: clear button empties runs list and database", async ({ pag
   const before = await listRunPhantomRuns(runPhantom.url);
   expect(before.length).toBeGreaterThanOrEqual(3);
 
-  await page.goto(runPhantom.url);
-  page.on("dialog", (dialog) => dialog.accept());
+  await page.goto(`${runPhantom.url}/runs`);
 
   const clearButton = page.getByRole("button", { name: /^clear all runs$/i });
   await expect(clearButton).toBeVisible({ timeout: 10_000 });
   await clearButton.click();
+  const confirm = page.getByRole("alertdialog", { name: "Clear all runs?" });
+  await expect(confirm.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await confirm.getByRole("button", { name: /^clear all runs$/i }).click();
+  await expect(confirm).toHaveCount(0);
+  await expect(page.getByText(/no runs/i).first()).toBeVisible();
 
   await expect.poll(async () => (await listRunPhantomRuns(runPhantom.url)).length, {
     timeout: 10_000,
@@ -101,7 +105,7 @@ test("Run Phantom UI: clear button empties runs list and database", async ({ pag
 });
 
 test("Run Phantom UI: seeded runs appear live without a reload", async ({ page, runPhantom }) => {
-  await page.goto(runPhantom.url);
+  await page.goto(`${runPhantom.url}/runs`);
   await expect(page.getByText(/no runs/i).first()).toBeVisible({ timeout: 10_000 });
 
   await seedRunPhantomFixtures(runPhantom.url);
@@ -116,7 +120,7 @@ test("Run Phantom UI: local search filters seeded runs", async ({ page, runPhant
   await page.goto(`${runPhantom.url}/search`);
   await expectRunPhantomBranding(page);
 
-  const searchField = page.getByPlaceholder("Title, user or run ID");
+  const searchField = page.getByPlaceholder("Errors, tools or any text");
   await expect(page.locator(`[data-run-id="${FIXTURE_PRIMARY_RUN_ID}"]`)).toBeVisible({ timeout: 10_000 });
 
   await searchField.fill("definitely-not-a-real-event-name-xyz");
@@ -255,7 +259,7 @@ test("Run Phantom UI: run header actions never cover the run title or status", a
     const status = header.locator("[data-run-status]");
     await expect(status).toHaveText(/^Run (?:live|failed|complete)$/, { timeout: 10_000 });
     const actions = header.locator("[data-run-actions]");
-    await expect(actions.getByRole("button", { name: "Annotate" })).toBeVisible();
+    await expect(actions.getByRole("button", { name: "Save", exact: true })).toBeVisible();
 
     const title = status.locator("xpath=preceding-sibling::*[1]");
     const titleWidth = await title.evaluate((element) => element.getBoundingClientRect().width);
@@ -380,7 +384,7 @@ test("Run Phantom UI: a trajectory tooltip never covers the bar it describes", a
   for (const viewport of [{ width: 1280, height: 720 }, { width: 1024, height: 640 }, { width: 1920, height: 1080 }]) {
     await page.setViewportSize(viewport);
     await page.goto(`${runPhantom.url}/runs/demo_review`);
-    await expect(page.locator("[data-run-status]")).toHaveText(/^Run (?:live|failed)$/, { timeout: 20_000 });
+    await expect(page.locator("[data-run-status]")).toHaveText("Completed · 1 tool error", { timeout: 20_000 });
 
     // Retain the exact bar-count check on the completed snapshot. Narrow error
     // spans render as a triangle button instead of a labelled bar.
@@ -428,8 +432,9 @@ test("Run Phantom UI: download exports the selected trace as JSON", async ({ pag
   }
 
   await page.goto(`${runPhantom.url}/runs/${FIXTURE_PRIMARY_RUN_ID}`);
-  const downloadButton = page.getByRole("button", { name: /^download$/i });
-  await expect(downloadButton).toBeVisible({ timeout: 10_000 });
+  await page.getByRole("button", { name: "More actions", exact: true }).click({ timeout: 10_000 });
+  const downloadButton = page.getByRole("menuitem", { name: /^download$/i });
+  await expect(downloadButton).toBeVisible();
 
   const downloadPromise = page.waitForEvent("download");
   await downloadButton.click();
@@ -470,7 +475,7 @@ test("Run Phantom UI: saved conversation routes stay scoped to saved and live tr
 test("Run Phantom UI: deleting a trace via the API removes only that sidebar row", async ({ page, runPhantom }) => {
   await seedRunPhantomFixtures(runPhantom.url);
 
-  await page.goto(runPhantom.url);
+  await page.goto(`${runPhantom.url}/runs`);
   const targetRow = page.locator(`[data-run-id="${FIXTURE_PRIMARY_RUN_ID}"]`);
   await expect(targetRow).toBeVisible({ timeout: 10_000 });
 
@@ -580,7 +585,7 @@ test("Run Phantom UI: the header duration agrees with the span tree root", async
   // the tree root read "6.2s" for the same trace.
   await page.setViewportSize({ width: 1280, height: 720 });
   await page.goto(`${runPhantom.url}/runs/demo_review/spans`);
-  const rootDuration = page.locator('[data-span-row="demo_review_root"] .font-mono').last();
+  const rootDuration = page.locator('[data-span-row="demo_review_root"] [data-span-duration]');
   await expect(rootDuration).toHaveText("6.2s");
   const headerDuration = page.locator(".rp-meta-metrics").getByText("duration", { exact: true }).locator("xpath=following-sibling::span[1]");
   await expect(headerDuration).toHaveText("6.2s", { timeout: 10_000 });
@@ -611,7 +616,7 @@ test("Run Phantom UI: run ids stay distinguishable in the sidebar and whole in t
     await expect.soft(shortIdText).toHaveAttribute("title", runId);
     expect.soft(await nameText.evaluate(fitsItsBox), `${name} is shown whole at 1280px`).toBe(true);
     expect.soft(await shortIdText.evaluate(fitsItsBox), `${shortId} is shown whole at 1280px`).toBe(true);
-    await expect.soft(row.getByRole("button")).toHaveAccessibleName(new RegExp(`^${name} Run \\w+ ${shortId} `));
+    await expect.soft(row.getByRole("button")).toHaveAccessibleName(new RegExp(`^${name} (?:Run \\w+|Completed · \\d+ (?:tool )?errors?) ${shortId} `));
   }
 
   const traceId = page.locator(".rp-meta-ids span[title='demo_review']");

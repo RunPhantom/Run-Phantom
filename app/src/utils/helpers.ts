@@ -1,9 +1,5 @@
+import { deriveRunStatus, runInProgress, type RunStatusEvidence, type RunStatusSummary } from "../../../src/run-status";
 import type { Span } from "./types";
-
-const INACTIVE_MS = 30_000;
-// Short post-finish window where the activity pulse is still shown, so a
-// run that completes between sidebar glances doesn't appear inert.
-const AFTERGLOW_MS = 3_000;
 
 export function fmt(ms: number | null | undefined): string {
   if (ms == null || !Number.isFinite(ms) || ms < 0) return "—";
@@ -34,6 +30,13 @@ export function plural(count: number, singular: string, pluralForm = `${singular
   return `${count} ${count === 1 ? singular : pluralForm}`;
 }
 
+/** 950 -> "950", 1234 -> "1.2k", 45_000 -> "45k", 2_300_000 -> "2.3M". */
+export function compactTokens(value: number): string {
+  if (value < 1000) return String(value);
+  if (value < 1_000_000) return `${(value / 1000).toFixed(value < 10_000 ? 1 : 0).replace(/\.0$/, "")}k`;
+  return `${(value / 1_000_000).toFixed(1).replace(/\.0$/, "")}M`;
+}
+
 export function ago(t: number): string {
   const d = Date.now() - t;
   // A clock-skewed exporter can stamp a run in the future, which made every
@@ -48,59 +51,16 @@ export function ago(t: number): string {
   return `${Math.floor(d / 31536000000)}y ago`;
 }
 
-type RunActivity = {
-  last_updated_at: number;
-  finished?: number | null;
-  live_event_count?: number | null;
-  metadata?: string | null;
-  capture_completion?: "unavailable" | null;
-};
+export { replayOutcome, runStatusTone } from "../../../src/run-status";
+export type { RunStatus, RunStatusSummary } from "../../../src/run-status";
 
-// A replay placeholder that failed or was cancelled never gets spans, an ERROR
-// status or a finish flag; the daemon records the outcome only as `replay.error`
-// in its metadata (src/replay.ts recordPlaceholderError). Without reading it the
-// placeholder showed "Run live" for 30 s and then "Run complete".
-export function replayOutcome(run: { metadata?: string | null }): "failed" | "cancelled" | null {
-  if (!run.metadata) return null;
-  try {
-    const error = JSON.parse(run.metadata)?.replay?.error;
-    if (!error) return null;
-    return error.code === "replay_cancelled" ? "cancelled" : "failed";
-  } catch {
-    return null;
-  }
+/** The single status derivation shared with the daemon (src/run-status.ts). */
+export function runStatus(run: RunStatusEvidence, now: number = Date.now()): RunStatusSummary {
+  return deriveRunStatus(run, now);
 }
 
-export function isActive(run: RunActivity): boolean {
-  if (run.capture_completion === "unavailable") return false;
-  if (replayOutcome(run)) return false;
-  const recencyMs = Date.now() - run.last_updated_at;
-  if (recencyMs < AFTERGLOW_MS) return true;
-  if ((run.live_event_count ?? 0) > 0) return recencyMs < INACTIVE_MS;
-  if (run.finished) return false;
-  // Time-based fallback for SDKs that never emit a finish() / root-span close.
-  return recencyMs < INACTIVE_MS;
-}
-
-export type RunStatus = "live" | "failed" | "cancelled" | "complete";
-
-export function runStatus(run: RunActivity, errorCount: number): RunStatus {
-  const outcome = replayOutcome(run);
-  if (outcome) return outcome;
-  if (isActive(run)) return "live";
-  return errorCount > 0 ? "failed" : "complete";
-}
-
-/**
- * The agent a run belongs to, for grouping and filtering. Instrumentations
- * without a Run Phantom event name (OpenInference, OpenTelemetry GenAI) name
- * the agent through their root span, which only counts once that root has
- * been captured; before then the stored name is a trace id placeholder.
- */
-export function runAgentName(run: { event_name: string | null; name: string | null; finished?: number | null }): string | null {
-  const eventName = run.event_name?.replace(/^replay:/i, "").trim();
-  if (eventName) return eventName;
-  return run.finished ? run.name?.trim() || null : null;
+export function isActive(run: RunStatusEvidence, now: number = Date.now()): boolean {
+  return runInProgress(deriveRunStatus(run, now).status);
 }
 
 export function runDisplayName(

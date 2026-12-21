@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from "react";
 import { z } from "zod";
 import { apiJson, apiJsonOrNull, jsonInit } from "./request";
+import { PROVIDER_SUMMARY, type ProviderSummaryConsent, type ProviderSummaryResult } from "../../../src/summary-protocol";
+import { scrubSecretText } from "../../../src/verification/redaction";
 import type { LiveEvent, Run, Span, SubAgent } from "../utils/types";
 export const SAVED_RUNS_REFRESH_EVENT = "runphantom:saved-runs:updated";
 
@@ -238,7 +240,6 @@ export function saveEvent(event: SavedEvent) {
   apiJsonOrNull(`/api/saved-runs/events/${encodeURIComponent(event.id)}`, jsonInit("PUT", event))
     .then(() => loadFromServer().then(emitSavedRunsChanged))
     .catch(() => {});
-  summarizeAndUpdate(event).catch(() => {});
 }
 
 export function removeSavedEvent(id: string) {
@@ -246,6 +247,36 @@ export function removeSavedEvent(id: string) {
   emitSavedRunsChanged();
   apiJsonOrNull(`/api/saved-runs/events/${encodeURIComponent(id)}`, jsonInit("DELETE")).catch(() => {});
   apiJsonOrNull(`/api/saved-runs/cache/${encodeURIComponent(id)}`, jsonInit("DELETE")).catch(() => {});
+}
+
+/** Runs `work` over `items` with at most `limit` in flight, keeping results in input order. */
+export async function mapLimited<T, R>(items: readonly T[], limit: number, work: (item: T, index: number) => Promise<R>, signal?: AbortSignal): Promise<R[]> {
+  const results = new Array<R>(items.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < items.length) {
+      signal?.throwIfAborted();
+      const index = next++;
+      results[index] = await work(items[index]!, index);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
+/** Removes each bookmark on the server and only then locally; throws with a count when any removal fails. */
+export async function removeSavedEvents(ids: readonly string[]): Promise<void> {
+  const outcomes = await mapLimited(ids, 4, id =>
+    apiJson(`/api/saved-runs/events/${encodeURIComponent(id)}`, jsonInit("DELETE")).then(() => true, () => false));
+  const removed = new Set(ids.filter((_, index) => outcomes[index]));
+  state.events = state.events.filter(event => !removed.has(event.id));
+  emitSavedRunsChanged();
+  await loadFromServer();
+  emitSavedRunsChanged();
+  const failed = ids.length - removed.size;
+  if (failed > 0) {
+    throw new Error(`${failed} of ${ids.length} saved ${ids.length === 1 ? "run" : "runs"} could not be removed. They are still saved; try again.`);
+  }
 }
 
 export function updateSavedEvent(id: string, patch: Partial<SavedEvent>) {
@@ -269,33 +300,48 @@ export function moveSavedEventToFolder(id: string, folder: string | undefined) {
   updateSavedEvent(id, { folder });
 }
 
-export function setSavedEventSummary(id: string, summary: string) {
-  updateSavedEvent(id, { summary });
-}
-
 export function isEventSaved(id: string): boolean {
   if (!state.loaded) ensureSavedRunsLoaded().catch(() => {});
   return state.events.some(e => e.id === id);
 }
 
-async function summarizeAndUpdate(event: SavedEvent): Promise<void> {
-  try {
-    const content = [
-      `Event: ${event.event_name}`,
-      event.user_input ? `User: ${event.user_input.slice(0, 1500)}` : null,
-      event.assistant_output ? `Assistant: ${event.assistant_output.slice(0, 1500)}` : null,
-      event.signals?.length ? `Signals: ${event.signals.map(s => s.name).join(", ")}` : null,
-    ].filter(Boolean).join("\n\n");
-    if (!content.trim()) return;
+export type SummarySource = "local" | "provider";
+export function savedSummarySource(event: SavedEvent): SummarySource | null {
+  const source = event.properties?.summary_source;
+  return source === "local" || source === "provider" ? source : null;
+}
 
-    const data = await apiJsonOrNull<{ summary?: string }>("/api/summarize", jsonInit("POST", { content }));
-    if (data?.summary) {
-      setSavedEventSummary(event.id, data.summary);
-      emitSavedRunsChanged();
-    }
-  } catch {
-    // Summary is non-critical.
+/** The deterministic summary written on this machine, kept after a provider summary replaces it. */
+export function savedLocalSummary(event: SavedEvent): string | null {
+  const kept = event.properties?.local_summary;
+  if (typeof kept === "string" && kept.trim()) return kept;
+  return savedSummarySource(event) === "local" && event.summary ? event.summary : null;
+}
+
+/** Exactly what a provider summary sends, after the same scrub and cap the daemon applies; shown before the user confirms. */
+export function providerSummaryContent(event: SavedEvent): string {
+  const max = PROVIDER_SUMMARY.maxFieldChars;
+  const steps = savedLocalSummary(event);
+  const content = [
+    `Event: ${event.event_name}`,
+    steps ? `Recorded steps: ${steps}` : null,
+    event.user_input ? `User: ${event.user_input.slice(0, max)}` : null,
+    event.assistant_output ? `Assistant: ${event.assistant_output.slice(0, max)}` : null,
+    event.signals?.length ? `Signals: ${event.signals.map(s => s.name).join(", ")}` : null,
+  ].filter(Boolean).join("\n\n");
+  return scrubSecretText(content).slice(0, PROVIDER_SUMMARY.maxContentChars);
+}
+
+/** Sends the run excerpt to the provider only after the user confirmed in the UI. */
+export async function requestProviderSummary(event: SavedEvent): Promise<ProviderSummaryResult> {
+  const content = providerSummaryContent(event);
+  const consent: ProviderSummaryConsent = { provider: PROVIDER_SUMMARY.provider, model: PROVIDER_SUMMARY.model };
+  const result = await apiJson<ProviderSummaryResult>("/api/summarize", jsonInit("POST", { content, consent }));
+  if (result.summary) {
+    const localSummary = savedLocalSummary(event);
+    updateSavedEvent(event.id, { summary: result.summary, properties: { ...event.properties, summary_source: "provider", ...(localSummary ? { local_summary: localSummary } : {}) } });
   }
+  return result;
 }
 
 export async function setLocalRunCache(id: string, data: {

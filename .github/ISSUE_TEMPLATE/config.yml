@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and ideas
+    url: https://github.com/RunPhantom/Run-Phantom/discussions
+    about: Ask how to do something, share what you built, or float an idea before opening a feature request.
+  - name: Report a security vulnerability
+    url: https://github.com/RunPhantom/Run-Phantom/security/advisories/new
+    about: Report security problems privately. Please do not open a public issue.
