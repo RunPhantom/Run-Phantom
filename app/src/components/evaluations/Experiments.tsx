@@ -1,10 +1,10 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { Button } from "../ui/button";
 import { DisabledReason, Field, Select } from "./field";
 import { SnapshotPreview, Verdict, measurement } from "./SnapshotPreview";
-import { textareaClass, ruleLabel } from "./RuleEditor";
+import { ruleLabel } from "./RuleEditor";
 import { evaluationsApi, type Experiment, type Comparison, type ExperimentSummary } from "../../api/evaluations";
 import { plural } from "../../utils/helpers";
 import { CaseReview } from "./CaseReview";
@@ -12,6 +12,9 @@ import { CaseOutcomes } from "../verification/RunOutcomes";
 import { ScoreDistribution } from "./ScoreDistribution";
 import { JudgeSpendSummary, JudgeUsageLine } from "./JudgeCost";
 import type { ComparisonRequest } from "./ExperimentIndex";
+import { ReviewFilters } from "./ReviewFilters";
+import { judgeCalibration, reviewBreakdown, type SamplePercent } from "./review-model";
+import { HumanReview } from "./HumanReview";
 import { percent } from "./overview-model";
 
 function downloadReport(blob: Blob, filename: string) {
@@ -30,10 +33,24 @@ const statusWords = { queued: "queued", running: "running", completed: "complete
 export function ExperimentResults({ experimentId }: { experimentId: string }) {
   const experiment = useQuery({ queryKey: ["evaluations", "experiment", experimentId], queryFn: () => evaluationsApi.experiment(experimentId), refetchInterval: query => !query.state.data || ["queued", "running"].includes(query.state.data.status) ? 1000 : false });
   const reviews = useQuery({ queryKey: ["evaluations", "reviews", experimentId], queryFn: () => evaluationsApi.reviews(experimentId) });
-  const reviewReason = useId();
+  const [params] = useSearchParams();
+  const requested = params.getAll("experimentId").length === 1 && params.get("experimentId") === experimentId &&
+    params.getAll("caseId").length === 1 ? params.get("caseId") : null;
+  const linkedCase = useRef<HTMLElement>(null);
+  const ratingField = useRef<HTMLSelectElement>(null);
+  const [sample, setSample] = useState<SamplePercent>(20);
+  const [filter, setFilter] = useState("All cases");
   const [caseId, setCaseId] = useState("");
-  const [rating, setRating] = useState<"pass" | "fail">("pass");
-  const [note, setNote] = useState("");
+  const found = !!requested && experiment.data?.results.some(row => row.caseId === requested);
+  useEffect(() => {
+    if (!found) return;
+    setFilter("All cases");
+    const frame = requestAnimationFrame(() => {
+      linkedCase.current?.focus({ preventScroll: true });
+      linkedCase.current?.scrollIntoView({ block: "center" });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [found, requested]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -43,8 +60,17 @@ export function ExperimentResults({ experimentId }: { experimentId: string }) {
   const data = experiment.data;
   if (!data) return null;
   const active = data.status === "queued" || data.status === "running";
-  const orderedReviews = [...(reviews.data ?? [])].sort((a, b) => b.createdAt - a.createdAt);
-  const reviewBlocker = active ? "Wait for the experiment to finish before reviewing it." : !caseId ? "Choose the case you reviewed." : null;
+  const summary = reviewBreakdown(data.id, data.results, reviews.data ?? [], sample);
+  const ready = data.status === "completed" && !!reviews.data && !reviews.error;
+  const group = ready ? summary.groups.get(filter) : undefined;
+  const visible = group ? data.results.filter(row => group.has(row.caseId)) : data.results;
+  function reviewCase(id: string) {
+    setCaseId(id);
+    requestAnimationFrame(() => {
+      ratingField.current?.focus({ preventScroll: true });
+      ratingField.current?.scrollIntoView({ block: "center" });
+    });
+  }
   return <section aria-label="Experiment results" className="rp-fade-rise space-y-4 border-t border-rp-line-muted pt-6">
     <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-base font-semibold">{data.name}</h2><div className="flex items-center gap-3"><span role="status" className="rp-meta capitalize">{statusWords[data.status]}</span><Verdict status={data.verdict} /></div></div>
     <p className="text-13 text-rp-ink-muted">{data.datasetName} · revision {data.datasetVersion} · {data.summary.pass} / {plural(data.summary.total, "case")} passed ({percent(data.summary.passRate)}) · {data.summary.fail} failed · {data.summary.inconclusive} could not be graded.</p>
@@ -59,18 +85,41 @@ export function ExperimentResults({ experimentId }: { experimentId: string }) {
       })}>Download {format === "junit" ? "JUnit" : "JSON"} report</Button>)}
       {active && <Button size="sm" variant="outline" disabled={busy} onClick={() => void perform(async () => { await evaluationsApi.cancel(data.id); await experiment.refetch(); setNotice("Cancelling. Checks that already finished keep their result; the rest are marked inconclusive."); })}>Cancel experiment</Button>}
     </div>
-    {data.results.map(result => { const latestReview = orderedReviews.find(review => review.caseId === result.caseId); return <article key={result.caseId} aria-label={`${result.caseName}: ${result.status}`} className="space-y-3 border-t border-rp-line pt-4"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-semibold">{result.caseName}</h3><Verdict status={result.status} /></div>
+    {requested && !found && !active && <p role="alert" className="evaluation-alert">The linked case is unavailable in this experiment.</p>}
+    {ready && <ReviewFilters summary={summary} calibration={judgeCalibration(data.results, summary.latest)}
+      total={data.results.length} filter={group ? filter : "All cases"} onFilter={setFilter}
+      sample={sample} disabled={busy} onSample={next => { setSample(next); setFilter(`${next}% sample`); }} />}
+    {visible.map(result => {
+      const latestReview = summary.latest.get(result.caseId);
+      const linked = result.caseId === requested;
+      return <article key={result.caseId} ref={linked ? linkedCase : undefined} tabIndex={-1}
+        aria-label={`${result.caseName}: ${result.status}`} className="space-y-3 border-t border-rp-line pt-4 focus-visible:outline-rp-blue">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="break-words text-sm font-semibold">{result.caseName}</h3>
+          <div className="flex flex-wrap items-center gap-3">
+            <Verdict status={result.status} />
+            {ready && <Button size="sm" variant="outline" disabled={busy} aria-label={`Review case ${result.caseName}`}
+              onClick={() => reviewCase(result.caseId)}>Review</Button>}
+          </div>
+        </div>
       {result.inputMatch !== "match" && <p className="text-13 text-rp-warning">{result.inputMatch === "mismatch" ? "Input mismatch: candidate and reference inputs differ. No model judge was called for this case." : "Input unavailable: exact comparison is impossible. No model judge was called for this case."}</p>}
       {result.inputMatch !== "match" && <details><summary className="rp-disclosure cursor-pointer text-13">Compare the case input with the run input</summary><dl className="mt-2 space-y-2 text-13"><div><dt className="font-medium">Case input</dt><dd className="whitespace-pre-wrap break-words">{result.case.input ?? "Unavailable"}</dd></div><div><dt className="font-medium">Run input</dt><dd className="whitespace-pre-wrap break-words">{result.snapshot.input ?? "Unavailable"}</dd></div></dl></details>}
       <ol className="space-y-3">{result.checks.map((check, index) => <li key={index} className="space-y-2 rounded-md border border-rp-line p-3 text-13"><div className="flex flex-wrap items-center justify-between gap-2"><span className="font-medium" title={`Evaluator ${check.evaluatorVersion}`}>{check.source === "llm" ? "Model grader" : "Code check"}</span><span className={`font-mono text-11 uppercase tracking-[0.08em] ${check.status === "pass" ? "text-rp-success" : check.status === "fail" ? "text-rp-danger" : "text-rp-warning"}`}>{check.status}</span></div><p className="break-words">{result.case.rules[index] ? ruleLabel(result.case.rules[index]) : "Retained check"}</p><p className="break-words text-rp-ink-muted">{check.reason}</p><p aria-label={check.source === "llm" ? "Model judge score" : "Code check score"}>Score: {measurement(check.score)}</p>{check.source === "llm" && <JudgeUsageLine usage={check.usage} />}{(check.redacted || check.truncated) && <p className="text-rp-warning">{check.redacted ? "Sensitive values were redacted. " : ""}{check.truncated ? "Some expected or actual text was cut short." : ""}</p>}<details><summary className="cursor-pointer">Expected and actual values</summary><dl className="mt-2 space-y-2"><div><dt className="font-medium">Expected</dt><dd className="whitespace-pre-wrap break-words">{evidenceValue(check.expected)}</dd></div><div><dt className="font-medium">Actual</dt><dd className="whitespace-pre-wrap break-words">{evidenceValue(check.actual)}</dd></div></dl></details>{check.spanIds.map((spanId, at) => <Link key={spanId} className="mr-3 inline-block" to={`/runs/${encodeURIComponent(result.runId)}/span/${encodeURIComponent(spanId)}`}>Open step {at + 1}</Link>)}</li>)}</ol>
       {result.inputMatch === "match" && result.snapshot.runId === result.runId && <CaseOutcomes runId={result.runId} capturedAt={result.snapshot.capturedAt} />}
       <details><summary className="rp-disclosure cursor-pointer text-13">Candidate run details</summary><div className="mt-3"><SnapshotPreview snapshot={result.snapshot} title="Candidate run details" /></div></details>
-      <p className="text-13 text-rp-ink-muted">Latest human review: {latestReview ? `${latestReview.rating === "pass" ? "Pass" : "Fail"}${latestReview.note ? ` — ${latestReview.note}` : ""}` : "Not reviewed"}. A human review is kept beside the automatic result and never changes it.</p>
+      <p className="break-words text-13 text-rp-ink-muted">Latest human review: {reviews.error ? "Unavailable"
+        : !reviews.data ? "Loading…" : latestReview
+          ? `${latestReview.rating === "pass" ? "Pass" : "Fail"}${latestReview.note ? ` — ${latestReview.note}` : ""}` : "Not reviewed"}</p>
     </article>; })}
-    <section aria-label="Human review" className="space-y-3 border-t border-rp-line pt-4"><h3 className="text-sm font-semibold">Human review</h3><p className="text-13 text-rp-ink-muted">Record your own pass or fail with a note. Earlier reviews and automatic results stay as they are.</p><Field label="Review case"><Select value={caseId} onChange={event => setCaseId(event.target.value)}><option value="">Choose a case</option>{data.results.map(result => <option key={result.caseId} value={result.caseId}>{result.caseName}</option>)}</Select></Field><Field label="Human rating"><Select value={rating} onChange={event => setRating(event.target.value as "pass" | "fail")}><option value="pass">Pass</option><option value="fail">Fail</option></Select></Field><Field label="Review note"><textarea className={textareaClass} maxLength={2000} value={note} onChange={event => setNote(event.target.value)} /></Field><div className="space-y-2"><Button disabled={busy || !!reviewBlocker} aria-describedby={reviewBlocker ? reviewReason : undefined} onClick={() => void perform(async () => { await evaluationsApi.review(data.id, caseId, rating, note); setNote(""); await reviews.refetch(); setNotice("Human review saved. The automatic result is unchanged."); })}>Save human review</Button><DisabledReason id={reviewReason} reason={reviewBlocker} /></div>
-      {reviews.error && <p role="alert" className="text-13 text-rp-danger">{reviews.error.message}</p>}
-      <details><summary className="rp-disclosure cursor-pointer text-13">Review history ({orderedReviews.length})</summary><ol className="mt-2 space-y-2 text-13">{orderedReviews.map(review => <li key={review.id}><strong>{data.results.find(result => result.caseId === review.caseId)?.caseName ?? "Case"}: {review.rating}</strong> · {new Date(review.createdAt).toLocaleString()}<p className="break-words">{review.note || "No note"}</p></li>)}</ol></details>
-    </section>
+    <HumanReview cases={data.results} visible={visible} selected={caseId} onSelect={setCaseId} ratingRef={ratingField}
+      busy={busy} active={active} reviews={reviews.data} error={reviews.error} onRetry={() => void reviews.refetch()}
+      onSave={async (id, draft) => {
+        setBusy(true); setNotice(""); setError("");
+        try {
+          await evaluationsApi.review(data.id, id, draft.rating, draft.note);
+          await reviews.refetch();
+        } finally { setBusy(false); }
+      }} />
   </section>;
 }
 

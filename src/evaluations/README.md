@@ -4,6 +4,31 @@ The Evaluations workspace turns captured agent runs into repeatable quality chec
 
 For a conversation that spans several runs, [check a scenario](../../docs/evaluation-scenarios.md) against scripted mock calls or a captured conversation. Each turn can require an exact reply and tool order.
 
+## Review a sample
+
+Open a completed experiment to filter by failed check type, missing inputs,
+ungraded cases, review status or disagreement. Each failure group counts
+distinct cases. One case may belong to multiple groups. Choose a 10%, 20%
+or 50% sample. The sample size rounds up. Cases are ranked by experiment
+and case IDs, so increasing the sample keeps all the cases already selected.
+Adding ratings leaves the sample unchanged.
+
+Agreement compares the most recent human rating per case with the overall
+automatic verdict, excluding ungraded cases. Reviews never change a verdict.
+Downloads still include the full experiment. Rubric templates are editable
+starting points. Applying one makes no network request and never grants
+permission to run a model.
+
+Choose **Review** on a result to focus its rating. Filtering or switching
+cases keeps unfinished notes separate until you leave the experiment.
+After rating a case with one model rubric, expand **Compare model scores
+with human ratings**. A false pass means the model passed a case that a
+person failed. A false failure means the reverse. Each preview groups
+matching inputs by provider, model, rubric, threshold and grader version.
+Missing scores, contradictory evidence and cases with other checks are
+excluded. Changing the passing score recalculates agreement locally,
+without sending any requests or changing the frozen experiment.
+
 ## From a trace to a regression check
 
 1. Open an agent run and choose **More actions** > **Evaluate run**, or open **Evaluations** in the sidebar.

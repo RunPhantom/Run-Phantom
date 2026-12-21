@@ -34,6 +34,7 @@ test("section links, saved experiments and comparisons move keyboard focus and s
   await expect(result).toBeFocused();
   await expect(result.getByRole("article", { name: "Checkout result: fail" })).toBeVisible();
   await expect(launch).toBeInViewport({ ratio: 1 });
+  await result.getByRole("combobox", { name: "Review case", exact: true }).selectOption({ label: "Checkout result" });
   const note = result.getByRole("textbox", { name: "Review note" });
   await note.fill("Keep the review draft when jumping between sections.");
   await sections.getByRole("link", { name: "Experiments" }).press("Enter");
@@ -185,6 +186,7 @@ test("clearing the workspace removes linked evidence, result notes, draft inputs
   await expect(page.getByRole("region", { name: "Source snapshot" })).toContainText('{"status":"paid"}');
   await page.getByRole("textbox", { name: "Case name", exact: true }).fill("Private case");
   await page.getByRole("combobox", { name: "View experiment" }).selectOption(experiment.id);
+  await page.getByRole("combobox", { name: "Review case", exact: true }).selectOption({ label: "Checkout result" });
   await page.getByRole("textbox", { name: "Review note" }).fill("Private note");
   await page.getByRole("button", { name: "New dataset", exact: true }).click();
   await page.getByRole("textbox", { name: "Dataset name", exact: true }).fill("Private draft");
