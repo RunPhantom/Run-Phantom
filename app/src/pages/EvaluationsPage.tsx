@@ -11,6 +11,7 @@ import { DatasetEditor } from "../components/evaluations/DatasetEditor";
 import { DatasetExecution } from "../components/evaluations/DatasetExecution";
 import type { BeforeDatasetChange } from "../components/evaluations/use-dataset-draft-guard";
 import type { ExperimentCandidates } from "../components/evaluations/experiment-candidates";
+import { RegressionMonitor } from "../components/evaluations/RegressionMonitor";
 import { RepeatedTrials } from "../components/evaluations/RepeatedTrials";
 import { StartExperiment, ExperimentResults, CompareExperiments } from "../components/evaluations/Experiments";
 import { textareaClass } from "../components/evaluations/RuleEditor";
@@ -354,6 +355,7 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
       {revision.isLoading && datasetId && !selectionError && <p role="status" className="evaluation-meta">Loading dataset revision…</p>}
       {!!visibleRevision?.cases.length && <DatasetExecution revision={visibleRevision}
         onUseCaptures={experimentBlocker ? undefined : openExperimentDialog} />}
+      {!!visibleRevision?.cases.length && <RegressionMonitor key={`${visibleRevision.datasetId}:${visibleRevision.version}`} revision={visibleRevision} />}
       {visibleRevision && <div className="evaluation-cases"><DatasetEditor guardRef={draftGuard} key={`${visibleRevision.datasetId}:${visibleRevision.version}`} revision={visibleRevision} latestVersion={dataset?.latestVersion ?? visibleRevision.version} initialRunId={linkedRunId} onSaved={saved} /></div>}
       {datasetId && !selectionError && <details className="evaluation-management"><summary>Delete this dataset</summary><div className="mt-2 space-y-3"><p className="evaluation-meta">Deleting removes every revision and its execution results. Wait for active executions to finish or cancel them first. Experiments and their human reviews stay available.</p><Button variant="destructive-outline" disabled={busy} onClick={() => beforeDatasetChange(() => void perform(async () => { await evaluationsApi.deleteDataset(datasetId); if (!isCurrent()) return; const next = new URLSearchParams(params); next.delete("datasetId"); next.delete("version"); next.set("section", "overview"); setParams(next, { replace: true }); await queryClient.invalidateQueries({ queryKey: ["evaluations"] }); setNotice("Dataset deleted. Its experiments are still listed."); }))}>Delete selected dataset</Button></div></details>}
     </section>}
