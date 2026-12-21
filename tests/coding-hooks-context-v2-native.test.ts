@@ -1,5 +1,6 @@
 import { beforeEach, afterEach, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, mkdirSync, realpathSync, rmSync, writeFileSync, readFileSync, appendFileSync, symlinkSync, chmodSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync, appendFileSync, symlinkSync, chmodSync } from "node:fs";
+import { realpath } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createServer, request as httpRequest, type Server } from "node:http";
@@ -21,13 +22,17 @@ import { captureClaudeContextHook } from "../src/coding-hooks/context-client";
 import { normalizeStoredSpan } from "../src/spans/normalize";
 import { snapshotRun } from "../src/evaluations/snapshot";
 import type { SnapshotSpan, SnapshotRun } from "../src/evaluations/protocol";
-import { hookFixture, hookSession, seedHookInstallation, transcriptRecord } from "./fixtures/coding-hooks-claude";
+import { hookFixture, hookSession, transcriptRecord } from "./fixtures/coding-hooks-claude";
+import { seedHookInstallation } from "./fixtures/coding-hooks-store";
 
 let directory:string,previous:string|undefined,lease:CodingHookOwnerLease,store:CodingHookStore,contexts:ContextHookStore,controller:CodingHookController,manager:ClaudeHookManagement,binding:InstallationBinding,server:Server,origin:string,capFile:string;
 const identity=hookDigest(JSON.stringify(["runphantom.claude.session-identity/v1",hookSession]));
 const sourceBytes=()=>JSON.stringify(["coding_hook_sessions","coding_hook_entities","runs","spans"].map(table=>store.db.query(`SELECT * FROM ${table} ORDER BY rowid`).all()));
 beforeEach(async()=>{
- closeDb();previous=process.env.RUNPHANTOM_DB_PATH;directory=realpathSync(mkdtempSync(path.join(tmpdir(),"runphantom-f11-v2-native-")));for(const dir of ["workspace/.claude","projects/project","home"])mkdirSync(path.join(directory,dir),{recursive:true});process.env.RUNPHANTOM_DB_PATH=path.join(directory,"owner.sqlite");const db=getDrizzleDb().$client;lease=await acquireCodingHookOwner(db.filename);const ownerLease=lease;store=new CodingHookStore(db,{},()=>ownerLease.isActive(),{contextTransport:true});store.beginOwner();contexts=new ContextHookStore(store);controller=new CodingHookController(store);server=createServer((request,response)=>{void controller.handle(request,response);});await new Promise<void>(resolve=>server.listen(0,"127.0.0.1",resolve));const address=server.address();if(!address||typeof address==="string")throw new Error("listener");origin="http://127.0.0.1:"+address.port;
+ closeDb();previous=process.env.RUNPHANTOM_DB_PATH;
+ // Match the transcript reader's native path spelling, including expanded Windows temp aliases.
+ directory = await realpath(mkdtempSync(path.join(tmpdir(), "runphantom-f11-v2-native-")));
+ for(const dir of ["workspace/.claude","projects/project","home"])mkdirSync(path.join(directory,dir),{recursive:true});process.env.RUNPHANTOM_DB_PATH=path.join(directory,"owner.sqlite");const db=getDrizzleDb().$client;lease=await acquireCodingHookOwner(db.filename);const ownerLease=lease;store=new CodingHookStore(db,{},()=>ownerLease.isActive(),{contextTransport:true});store.beginOwner();contexts=new ContextHookStore(store);controller=new CodingHookController(store);server=createServer((request,response)=>{void controller.handle(request,response);});await new Promise<void>(resolve=>server.listen(0,"127.0.0.1",resolve));const address=server.address();if(!address||typeof address==="string")throw new Error("listener");origin="http://127.0.0.1:"+address.port;
  const workspace=path.join(directory,"workspace"),settingsPath=path.join(workspace,".claude/settings.local.json");binding={installationId:installationIdForSettings("local",settingsPath),scope:"local",captureMode:"full",workspace,registeredWorkspace:workspace,transcriptRoot:path.join(directory,"projects"),projectDirectory:path.join(directory,"projects/project"),homeDirectory:path.join(directory,"home"),settingsPath,executable:process.execPath};capFile=path.join(directory,"coding-hooks/claude",binding.installationId+".json");writeFileSync(settingsPath,'{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"echo unknown"}]}]}}');manager=new ClaudeHookManagement(store,origin,true);await installFixture();
 });
 afterEach(async()=>{await controller.close();server.closeAllConnections();await new Promise<void>(resolve=>server.close(()=>resolve()));await lease.release();closeDb();if(previous===undefined)delete process.env.RUNPHANTOM_DB_PATH;else process.env.RUNPHANTOM_DB_PATH=previous;rmSync(directory,{recursive:true,force:true});});

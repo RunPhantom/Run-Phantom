@@ -5,6 +5,7 @@ import { existsSync, mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { removeOwnedDirectory } from "./owned-directory";
 
 export async function startRecordingPlayerHost() {
   const repo = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
@@ -17,32 +18,41 @@ export async function startRecordingPlayerHost() {
   const style = spawnSync("node", [appRequire.resolve("tailwindcss/lib/cli.js"), "--config", "tailwind.config.js", "--input", "src/index.css", "--output", join(assets, "theme.css")], { cwd: join(repo, "app"), env, encoding: "utf8" });
   if (style.status !== 0) { rmSync(scratch, { recursive: true, force: true }); throw new Error(`Actual theme compilation failed: ${style.stderr}`); }
   const secret = randomBytes(32).toString("hex");
-  const child = spawn("bun", ["--no-env-file", "tests/fixtures/recording-player-daemon.ts"], { cwd: repo, env: { ...env, RUNPHANTOM_RECORDING_FIXTURE_ASSETS: assets, RUNPHANTOM_RECORDING_FIXTURE_TOKEN: secret }, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn("bun", ["--no-env-file", "tests/fixtures/recording-player-daemon.ts"], {
+    cwd: repo, stdio: ["pipe", "pipe", "pipe"],
+    env: { ...env, TMPDIR: scratch, TEMP: scratch, TMP: scratch, RUNPHANTOM_RECORDING_FIXTURE_ASSETS: assets, RUNPHANTOM_RECORDING_FIXTURE_TOKEN: secret },
+  });
   const exited = new Promise<void>(resolveExit => child.once("close", () => resolveExit()));
   let diagnostic = "", ready = "";
   child.stderr.on("data", (data: Buffer) => { if (diagnostic.length < 4096) diagnostic += data.toString(); });
   let receipt: { origin: string; pid: number; profile: string; database: string };
   async function stop() {
-    if (child.exitCode === null && child.signalCode === null) {
-      child.kill("SIGTERM"); const force = setTimeout(() => child.kill("SIGKILL"), 5000); await exited; clearTimeout(force);
-    }
+    // EOF reaches the owner on Windows, where SIGTERM would skip SQLite cleanup.
+    if (child.exitCode === null && child.signalCode === null) child.stdin.end();
+    const force = setTimeout(() => {
+      if (child.exitCode === null && child.signalCode === null) child.kill("SIGKILL");
+    }, 5000);
+    try { await exited; } finally { clearTimeout(force); }
   }
   try {
     receipt = await new Promise((resolveReady, reject) => {
       const timeout = setTimeout(() => reject(new Error(`Private recording fixture did not start: ${diagnostic}`)), 10000);
+      child.once("error", error => { clearTimeout(timeout); reject(error); });
       child.once("exit", () => { clearTimeout(timeout); reject(new Error(`Private recording fixture exited: ${diagnostic}`)); });
       child.stdout.on("data", (data: Buffer) => {
         if (ready.length > 4096) { clearTimeout(timeout); reject(new Error("Private fixture readiness exceeded its bound")); return; }
         ready += data.toString(); if (ready.includes("\n")) { clearTimeout(timeout); try { resolveReady(JSON.parse(ready.split("\n")[0])); } catch { reject(new Error("Invalid private fixture readiness")); } }
       });
     });
-  } catch (cause) { await stop(); rmSync(scratch, { recursive: true, force: true }); throw cause; }
+    if (receipt.pid !== child.pid) throw new Error("Recording fixture process identity mismatch");
+  } catch (cause) { await stop(); await removeOwnedDirectory(scratch); throw cause; }
   return { ...receipt, headers: { "x-recording-fixture-token": secret },
     async close(proofFile: string) {
       await stop(); let reaped = false; try { process.kill(receipt.pid, 0); } catch { reaped = true; }
-      const profileGone = !existsSync(receipt.profile); rmSync(scratch, { recursive: true, force: true });
+      const profileGone = !existsSync(receipt.profile);
+      await removeOwnedDirectory(scratch);
       writeFileSync(proofFile, JSON.stringify({ execution: "inactive recording component fixture", pid: receipt.pid, reaped, profileGone, assetsGone: !existsSync(scratch), providers: "blank", exitCode: child.exitCode, signal: child.signalCode }, null, 2));
-      if (!reaped || !profileGone) throw new Error("Owned recording fixture cleanup was incomplete");
+      if (!reaped || !profileGone || child.exitCode !== 0) throw new Error("Owned recording fixture cleanup was incomplete");
     },
   };
 }

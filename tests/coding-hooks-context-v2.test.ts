@@ -6,7 +6,8 @@ import { closeDb, getDrizzleDb } from "../src/db";
 import { CodingHookStore } from "../src/coding-hooks/store";
 import { claimsForRegistration } from "../src/coding-hooks/catalog";
 import { normalizeClaudeHook } from "../src/coding-hooks/claude";
-import { hookFixture, storeFixtureBinding as binding } from "./fixtures/coding-hooks-claude";
+import { hookFixture } from "./fixtures/coding-hooks-claude";
+import { storeFixtureBinding as binding } from "./fixtures/coding-hooks-store";
 import { HookRefusal } from "../src/coding-hooks/protocol";
 
 let directory: string, previous: string | undefined, store: CodingHookStore, db: ReturnType<typeof getDrizzleDb>["$client"];

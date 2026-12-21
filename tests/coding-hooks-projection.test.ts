@@ -15,7 +15,8 @@ import { normalizeClaudeHook } from "../src/coding-hooks/claude";
 import { hookDigest, HookRefusal } from "../src/coding-hooks/protocol";
 import { normalizeStoredSpan } from "../src/spans/normalize";
 import { snapshotRun } from "../src/evaluations/snapshot";
-import { hookFixture, hookSession, seedHookInstallation, transcriptRecord, transcriptSnapshot } from "./fixtures/coding-hooks-claude";
+import { hookFixture, hookSession, transcriptRecord, transcriptSnapshot } from "./fixtures/coding-hooks-claude";
+import { seedHookInstallation } from "./fixtures/coding-hooks-store";
 let dir: string, runtime: Awaited<ReturnType<typeof createServer>>, prior: string | undefined;
 interface Row extends SnapshotSpan { attributes: string; model: string|null; input_tokens: number|null; output_tokens: number|null; }
 let rows: Row[], run: SnapshotRun, admission: HookAdmission, token: string, publishedBatch: NormalizedClaudeBatch;

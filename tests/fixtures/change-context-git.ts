@@ -91,14 +91,16 @@ async function main() {
   const code = await new Promise<number | null>((resolve, reject) => { child.on("error", reject); child.on("close", resolve); });
   appendFileSync(config.receipts, JSON.stringify({ id, phase: "closed", pid: child.pid, exit: code, signal: child.signalCode }) + "\n");
   archiveReceipt(config.archive, { id, phase: "git-closed", at: Date.now(), pid: child.pid, exit: code, signal: child.signalCode, stdoutBytes: outBytes, stderrBytes: errBytes });
-  await Bun.write(Bun.stdout, Buffer.concat(out)); await Bun.write(Bun.stderr, Buffer.concat(err));
-  // The native Git child has closed before the response is held or delayed.
+  // The marker records native child close, independently of pipe writes or backpressure.
   if (mode === "held" && process.argv.includes("--show-toplevel")) {
+    if (code !== 0 || outBytes === 0) throw new Error("Native Git fixture root read failed");
     writeFileSync("held", "native Git child closed\n");
     const until = performance.now() + 2000;
     while (!existsSync("release")) { if (performance.now() >= until) throw new Error("Native Git fixture release unavailable"); await Bun.sleep(10); }
   }
   if (mode === "slow") await Bun.sleep(300);
+  if (outBytes) await Bun.write(Bun.stdout, Buffer.concat(out));
+  if (errBytes) await Bun.write(Bun.stderr, Buffer.concat(err));
   process.exitCode = code ?? 1;
 }
 
