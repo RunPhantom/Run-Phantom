@@ -16,6 +16,7 @@ import { IS_PACKAGED_RUNTIME, VERSION } from "./version";
 import { withholdAgentDefinitionCapture } from "./agent-definitions";
 import { OTLP_EVIDENCE_LIMITS } from "./spans/otlp-evidence";
 import { activeLocalEvidenceAttachmentIds } from "./evaluations/evidence-inventory";
+import { clearExecutionContent } from "./evaluations/execution-store";
 import { EvidenceError } from "./evaluations/evidence-protocol";
 import { bridgeLegacyFindingMigration } from "./db/legacy-finding-migration";
 import { migrateDatabase } from "./db/migrate";
@@ -1092,7 +1093,9 @@ export function getRunsByConvoId(convoId: string) {
 }
 
 export function clearAll() {
-  getDrizzleDb().transaction((tx) => {
+  const database = getDrizzleDb();
+  database.transaction((tx) => {
+    clearExecutionContent(database.$client);
     // Keep source epochs and suppression tombstones while fencing every old callback.
     tx.update(schema.coding_hook_owner).set({ generation: drizzleSql`lower(hex(randomblob(16)))`, updated_at: Date.now() }).where(eq(schema.coding_hook_owner.id, 1)).run();
     tx.delete(schema.review_queues).run();
