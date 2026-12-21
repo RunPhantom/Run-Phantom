@@ -171,7 +171,7 @@ async function darwinRows(pid: number | "all"): Promise<ProcessRow[]> {
   if (!Array.isArray(rows) || rows.length > 8192 || rows.some(row => !Number.isSafeInteger(row.pid) || row.pid < 1 || row.pid > 2147483647 || !Number.isSafeInteger(row.parent) || row.parent < 0 || row.parent > 2147483647 || !/^[0-9]{1,10}:[0-9]{1,20}:[0-9]{1,6}$/.test(row.identity) || Number(row.identity.split(":")[0]) !== row.pid)) throw refusal("fixture_process_birth");
   return rows;
 }
-async function processIdentity(pid: number, firstBirth = false): Promise<string | null> {
+export async function processIdentity(pid: number, firstBirth = false): Promise<string | null> {
   if (process.platform === "win32") return windowsProcessBirth(await command("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", windowsOwnershipQuery(pid)], 64 * 1024, firstBirth), pid);
   try {
     if (process.platform === "linux") {
