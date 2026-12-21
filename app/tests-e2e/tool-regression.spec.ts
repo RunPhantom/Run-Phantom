@@ -171,3 +171,45 @@ test("a long tool name never makes the regression case scroll sideways", async (
     expect(await added.evaluate(element => element.getBoundingClientRect().right), `${width} px`).toBeLessThanOrEqual(width);
   }
 });
+
+for (const width of [1440, 390]) {
+  test(`cancelling an edit returns to the linked tool regression at ${width} px`, async ({ page, request, runPhantom }) => {
+    const { url } = runPhantom;
+    await seed(request, url);
+    const created = await request.post(url + "/api/evaluations/datasets", { data: { name: "Release gate" } });
+    const dataset: DatasetRevision = await created.json();
+    const revised = await request.put(`${url}/api/evaluations/datasets/${dataset.datasetId}`, { data: {
+      expectedVersion: 1, cases: [{ name: "Refund accepted", sourceRunId: "refund-repaired", rules: [{ kind: "json" }] }],
+    } });
+    expect(revised.status()).toBe(201);
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(url + draftPath);
+    const draft = page.getByRole("region", { name: "Tool regression draft" });
+    const name = page.getByRole("textbox", { name: "Case name", exact: true });
+    const source = page.getByRole("combobox", { name: "Source run", exact: true });
+    const edit = page.getByRole("button", { name: "Edit case Refund accepted" });
+    const linked = async () => {
+      await expect(page.getByRole("region", { name: "Run to evaluate" })).toContainText("preselected as the source run");
+      await expect(source).toHaveValue(runId);
+      await expect(draft).toContainText("issue_refund");
+      await expect(name).toHaveValue("Require issue_refund");
+    };
+    await linked();
+    await edit.click();
+    await expect(source).toHaveValue("refund-repaired");
+    await expect(draft).toHaveCount(0);
+    await page.getByRole("button", { name: "Cancel edit" }).click();
+    await linked();
+    await edit.click();
+    await name.fill("Refund accepted twice");
+    await page.getByRole("button", { name: "Update case draft" }).click();
+    await linked();
+
+    await page.getByRole("region", { name: "Run to evaluate" }).getByRole("button", { name: "Dismiss" }).click();
+    await expect(page).not.toHaveURL(/runId=|toolSpanId=/);
+    await page.getByRole("button", { name: "Edit case Refund accepted twice" }).click();
+    await page.getByRole("button", { name: "Cancel edit" }).click();
+    await expect(source).toHaveValue("");
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  });
+}

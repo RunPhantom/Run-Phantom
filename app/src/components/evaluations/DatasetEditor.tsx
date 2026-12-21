@@ -58,6 +58,11 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, onSaved, 
     return () => onDraft(null);
   }, [unsaved, revision, onDraft]);
   function resetForm() {
+    if (editing !== null) {
+      // Editing a saved case borrows the source picker. Return it to the linked run that the page still offers.
+      if (sourceRunId !== initialRunId || sourceSpanId) setSnapshot(null);
+      setSourceRunId(initialRunId); setSourceSpanId("");
+    }
     setEditing(null); setCaseName(null); setTags(""); setRules(null); setOverrideInput(false); setInput("");
     setError(""); setNotice("");
   }

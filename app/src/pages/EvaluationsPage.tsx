@@ -152,7 +152,7 @@ export function EvaluationsPage() {
       <div className="min-w-0 flex-1"><Eyebrow marker tone="accent">Evaluate run</Eyebrow><h2 className="mt-2">Add <span title={linkedRunId}>{linkedRunName}</span> to a dataset as a test case</h2>
         {linkedRun && <p className="evaluation-meta">{[linkedRun.model, runOutcome(linkedRun), `started ${ago(linkedRun.started_at)}`].filter(Boolean).join(" · ")} · <Link to={`/runs/${encodeURIComponent(linkedRunId)}`}>Open run</Link></p>}
         <p>{hasDatasets ? `It is preselected as the source run of a new case in ${visibleRevision?.datasetName ?? "the dataset below"}. Add what a good result looks like, then save a new revision.` : "Create a dataset first. The case form then opens with this run already chosen as its source."}</p></div>
-      <Button variant="ghost" size="icon-sm" className="evaluation-linked-run-dismiss" aria-label="Dismiss" onClick={() => setParams(previous => { const next = new URLSearchParams(previous); next.delete("runId"); return next; })}><X aria-hidden="true" /></Button>
+      <Button variant="ghost" size="icon-sm" className="evaluation-linked-run-dismiss" aria-label="Dismiss" onClick={() => setParams(previous => { const next = new URLSearchParams(previous); next.delete("runId"); next.delete("toolSpanId"); return next; })}><X aria-hidden="true" /></Button>
       {hasDatasets ? <a className="evaluation-linked-run-action" href="#new-case">Go to the case form</a>
         : !datasets.isLoading && !datasets.isError && <div className="evaluation-linked-run-form">{nameField}{createButton(createReason)}</div>}
     </section>}
