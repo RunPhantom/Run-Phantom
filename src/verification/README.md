@@ -57,6 +57,8 @@ Every result is one of:
 
 Action checks use fresh observation boundaries. A network response retains the action identity from when its request started, so a previous action's delayed response cannot satisfy a newer one. Absence checks wait for a bounded quiet interval with continuous coverage. A pass describes that interval; it cannot establish that an error will never occur later.
 
+To compare an evaluation with a linked app response, follow the [refund example](run-outcomes.md).
+
 ## Save and replay flows
 
 A flow stores a sequence of actions and expected outcomes. Replay runs against a connected application of the same origin and produces a durable report. Selectors must still identify the intended elements; Verification does not silently repair a selector that no longer matches.
