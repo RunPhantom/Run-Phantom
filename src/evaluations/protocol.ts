@@ -54,6 +54,8 @@ export interface SnapshotRun {
 export interface CandidatePreview {
   datasetId: string; version: number; hash: string;
   inspected: number; hasMore: boolean; unavailable: number; samples: number;
+  /** Latest update among runs whose input a scan limit left unread. Matches no newer than this may not be the only ones. */
+  uncheckedAt: number | null;
   /** newerCaseIndexes is the subset of caseIndexes with no source run, or whose source finished before this run started. */
   matches: Array<{ runId: string; updatedAt: number; caseIndexes: number[]; newerCaseIndexes: number[]; responseBytes: number | null; snapshotTag: string }>;
 }

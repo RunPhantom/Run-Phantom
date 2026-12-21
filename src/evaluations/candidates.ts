@@ -62,11 +62,15 @@ export function previewCandidates(datasetId: string, version: number, selection?
     const budget = { remainingSpans: 2048, remainingBytes: 4 * 1024 * 1024 - metadataBytes };
     const result: CandidatePreview = {
       datasetId, version, hash: revision.hash, inspected: Math.min(recent.length, MAX_RECENT_RUNS),
-      hasMore: recent.length > MAX_RECENT_RUNS, unavailable: 0, samples: 0, matches: [],
+      hasMore: recent.length > MAX_RECENT_RUNS, unavailable: 0, samples: 0, uncheckedAt: null, matches: [],
     };
     const sources = sourceTimes(revision.cases);
+    const unchecked = (updatedAt: number) => {
+      result.unavailable++;
+      result.uncheckedAt = Math.max(result.uncheckedAt ?? updatedAt, updatedAt);
+    };
     for (const { id, startedAt, updatedAt, metadata, withheld } of recent.slice(0, MAX_RECENT_RUNS)) {
-      if (id === null || !Number.isSafeInteger(updatedAt) || withheld) { result.unavailable++; continue; }
+      if (id === null || !Number.isSafeInteger(updatedAt) || withheld) { unchecked(updatedAt); continue; }
       if (isSampleRun({ id, metadata })) { result.samples++; continue; }
       try {
         const snapshot = loadSnapshot(id, undefined, budget);
@@ -77,7 +81,7 @@ export function previewCandidates(datasetId: string, version: number, selection?
           responseBytes: judgeResponseBytes(snapshot), snapshotTag: snapshotTag(snapshot) });
       } catch (error) {
         if (!(error instanceof EvaluationError)) throw error;
-        result.unavailable++;
+        unchecked(updatedAt);
       }
     }
     return result;

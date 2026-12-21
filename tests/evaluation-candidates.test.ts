@@ -86,8 +86,8 @@ test("sample-only inputs never produce an automatic candidate, including metadat
   run("large", "same");
   db.query("UPDATE runs SET metadata = ? WHERE id = 'large'").run(JSON.stringify({ padding: "x".repeat(30000), demo: true, default: true }));
   expect(read()).toMatchObject({ unavailable: 1, matches: [] });
-  run("real", "same");
-  const choices = candidateChoices(revision, read(), new Map([["real", 10]]));
+  run("real", "same", "private answer", 20);
+  const choices = candidateChoices(revision, read(), new Map([["real", 20]]));
   expect(choices[0].suggestion?.runId).toBe("real");
 });
 
@@ -159,6 +159,35 @@ test("a deleted source falls back to the time its case was saved", () => {
   expect(suggested(revision)[0].alternatives).toHaveLength(1);
   run("fix", "refund please", "approved", revision.cases[0].sourceCapturedAt! + 60_000);
   expect(suggested(revision)[0].suggestion?.runId).toBe("fix");
+});
+
+test("a newer run that exceeded a scan limit prevents a claim of uniqueness", () => {
+  run("older", "refund please", "approved", 100);
+  const revision = dataset("refund please");
+  expect(suggested(revision)[0].suggestion?.runId).toBe("older");
+  run("newest", "refund please", "declined", 200);
+  const db = getDrizzleDb().$client;
+  db.exec(`WITH RECURSIVE indexes(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM indexes WHERE n < 2100)
+    INSERT INTO spans(run_id,id,name,parent_span_id,start_time_ms,end_time_ms) SELECT 'newest', 'span-' || n, 'step', 'root', 2, 3 FROM indexes;`);
+  const blocked = suggested(revision)[0];
+  expect(blocked.suggestion).toBeUndefined();
+  expect(blocked.unchecked).toBe(true);
+  expect(blocked.alternatives.map(match => match.runId)).toEqual(["older"]);
+  // Once a readable run is the newest, the oversized one no longer hides a later answer.
+  run("fresh", "refund please", "approved", 300);
+  expect(suggested(revision)[0].alternatives).toHaveLength(2);
+  deleteRun("older");
+  expect(suggested(revision)[0].suggestion?.runId).toBe("fresh");
+});
+
+test("oversized metadata on a newer run blocks a suggestion, while a run without usable input does not", () => {
+  run("older", "refund please", "approved", 100);
+  const revision = dataset("refund please");
+  run("no-input", null, "approved", 200);
+  expect(suggested(revision)[0].suggestion?.runId).toBe("older");
+  run("withheld", "refund please", "declined", 300);
+  getDrizzleDb().$client.query("UPDATE runs SET metadata = ? WHERE id = 'withheld'").run(JSON.stringify({ padding: "x".repeat(9000) }));
+  expect(suggested(revision)[0].suggestion).toBeUndefined();
 });
 
 test("candidate scan has a deterministic recent window and rejects oversized traces without exposing partial matches", () => {
