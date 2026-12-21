@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import path from "node:path";
 import type { APIRequestContext, Page } from "@playwright/test";
 import type { DatasetExecution } from "../../src/evaluations/execution-protocol";
+import { executionCandidates } from "../src/components/evaluations/execution-candidates";
 import { createEvaluationDataset, EVALUATION_INPUT, seedEvaluationRuns } from "./evaluation-fixture";
 import { expect, test } from "./fixtures";
 
@@ -19,9 +20,10 @@ async function inspect(page: Page, request: APIRequestContext, daemon: string) {
   const revision = await createEvaluationDataset(request, daemon, [{ kind: "jsonPath", path: "status", equals: "paid" }]);
   await page.goto(`${daemon}/evaluations?datasetId=${revision.datasetId}&version=${revision.version}`);
   await expect(optIn(page)).toBeVisible();
+  return revision;
 }
 
-test("a saved dataset makes no execution requests until the user asks, and a disabled policy never dispatches", async ({ page, request, runPhantom }) => {
+test("a saved dataset makes no execution requests until the user asks, and a disabled policy never dispatches", async ({ page, request, runPhantom }, testInfo) => {
   const calls: string[] = [];
   page.on("request", item => {
     if (new URL(item.url()).pathname.startsWith(executionPath)) calls.push(item.method());
@@ -30,7 +32,18 @@ test("a saved dataset makes no execution requests until the user asks, and a dis
   expect(calls).toEqual([]);
   await optIn(page).check();
   await expect(panel(page)).toContainText("Dataset execution is disabled in this daemon.");
+  await expect(panel(page)).not.toContainText("Dataset execution is disabled by the local policy.");
   await expect(start(page)).toHaveCount(0);
+  await panel(page).getByText("Set up a free local test agent", { exact: true }).click();
+  await expect(panel(page).getByText("~/.runphantom/dataset-execution-policy.json", { exact: true })).toBeVisible();
+  await expect(panel(page).getByRole("link", { name: /View the policy example/ })).toHaveAttribute("href", /docs\/dataset-execution\.md#/);
+  for (const width of [1440, 320]) {
+    await page.setViewportSize({ width, height: 1200 });
+    expect(await panel(page).evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+    await panel(page).screenshot({ path: testInfo.outputPath(`execution-setup-${width}.png`) });
+  }
+  await panel(page).getByRole("button", { name: "Check local policy again" }).click();
+  await expect(panel(page)).toContainText("Dataset execution is disabled in this daemon.");
   await panel(page).getByRole("button", { name: "Execution history" }).click();
   await expect(panel(page)).toContainText("No executions for this revision yet.");
   expect(calls.length).toBeGreaterThan(0);
@@ -97,7 +110,7 @@ test.describe("registered agents on a private local profile", () => {
 
   test("run a frozen revision with consent, inspect fresh evidence and recover it after reload", async ({ page, request, runPhantom }, testInfo) => {
     await withEndpoint(runPhantom.runtime.profile, runPhantom.url, "retry", async calls => {
-      await inspect(page, request, runPhantom.url);
+      const revision = await inspect(page, request, runPhantom.url);
       await optIn(page).check();
       await panel(page).getByLabel("Registered execution endpoint").selectOption("checkout");
       await consent(page).check();
@@ -134,6 +147,10 @@ test.describe("registered agents on a private local profile", () => {
       expect(record.id).toBe(calls[0].executionId);
       expect(record.cases[0].grading).toMatchObject({ status: "pass", runId: freshId });
       expect(record.cases[0].attempts.map(item => item.status)).toEqual(["failed", "transport_success"]);
+      expect(executionCandidates(record, revision)).toEqual({
+        datasetId: revision.datasetId, version: revision.version, datasetHash: revision.hash,
+        assignments: [{ caseId: revision.cases[0].id, runId: freshId }],
+      });
       await panel(page).getByRole("button", { name: "Hide results" }).click();
       await expect(panel(page).getByRole("button", { name: "Execution history" })).toBeFocused();
       await expect(results(page)).toHaveCount(0);

@@ -7,26 +7,35 @@ import { plural } from "../../utils/helpers";
 import { Button } from "../ui/button";
 import { DisabledReason, Field, Select } from "./field";
 import { ExecutionResults } from "./ExecutionResults";
+import type { ExperimentCandidates } from "./experiment-candidates";
+import { executionCandidates, matchesRevision } from "./execution-candidates";
 
 export type DatasetExecutionClient = typeof datasetExecutionApi;
+type ExecutionProps = {
+  revision: DatasetRevision;
+  client?: DatasetExecutionClient;
+  onUseCaptures?: (candidates: ExperimentCandidates) => void;
+};
 type Setup = Omit<ExecutionRequest, "operationKey">;
-type Action = "setup" | "history" | "start" | "refresh" | "cancel" | "download";
+type ReadAction = "refresh" | "cancel" | "download" | "propose";
+type Action = "setup" | "history" | "start" | ReadAction;
 type View = { kind: "setup"; capabilities: ExecutionCapabilities } | { kind: "history"; history: ExecutionHistory };
 const active = (item: Pick<Execution, "status">) => item.status === "queued" || item.status === "running";
 const historyTime = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 
 function checkIdentity(item: Execution, revision: DatasetRevision, id: string) {
-  if (item.id !== id || item.dataset.id !== revision.datasetId || item.dataset.version !== revision.version || item.dataset.hash !== revision.hash) {
+  if (item.id !== id || !matchesRevision(item, revision)) {
     throw new Error("This execution belongs to a different revision.");
   }
   return item;
 }
 
-export function DatasetExecution({ revision, client = datasetExecutionApi }: { revision: DatasetRevision; client?: DatasetExecutionClient }) {
-  return <DatasetExecutionForm key={`${revision.datasetId}:${revision.version}:${revision.hash}`} revision={revision} client={client} />;
+export function DatasetExecution(props: ExecutionProps) {
+  const { revision } = props;
+  return <DatasetExecutionForm key={`${revision.datasetId}:${revision.version}:${revision.hash}`} {...props} />;
 }
 
-function DatasetExecutionForm({ revision, client }: { revision: DatasetRevision; client: DatasetExecutionClient }) {
+function DatasetExecutionForm({ revision, client = datasetExecutionApi, onUseCaptures }: ExecutionProps) {
   const [view, setView] = useState<View | null>(null);
   const [execution, setExecution] = useState<Execution | null>(null);
   const [error, setError] = useState("");
@@ -36,6 +45,7 @@ function DatasetExecutionForm({ revision, client }: { revision: DatasetRevision;
   const identity = useRef<{ signature: string; key: string } | null>(null);
   const busy = pending !== null;
   const running = !!execution && active(execution);
+  const proposal = onUseCaptures && execution ? executionCandidates(execution, revision) : null;
   const configuring = view?.kind === "setup" || pending === "setup";
   useEffect(() => () => request.current?.abort(), []);
 
@@ -112,10 +122,18 @@ function DatasetExecutionForm({ revision, client }: { revision: DatasetRevision;
     });
   }
 
-  function read(id: string, action: "refresh" | "cancel" | "download" = "refresh") {
+  function read(id: string, action: ReadAction = "refresh") {
     void perform(action, signal => action === "cancel" ? client.cancel(id, signal) : client.get(id, signal), value => {
       const current = checkIdentity(value, revision, id);
       setExecution(current);
+      if (action === "propose") {
+        const refreshed = executionCandidates(current, revision);
+        if (!refreshed || !proposal || refreshed.assignments.some((item, index) => item.runId !== proposal.assignments[index]?.runId)) {
+          throw new Error("The captures changed. Open execution history to review them again.");
+        }
+        onUseCaptures?.(refreshed);
+        return;
+      }
       if (action !== "download") return;
       const url = URL.createObjectURL(new Blob([JSON.stringify(current, null, 2)], { type: "application/json" }));
       const anchor = document.createElement("a");
@@ -143,7 +161,7 @@ function DatasetExecutionForm({ revision, client }: { revision: DatasetRevision;
       Enable explicit execution for this dataset
     </label>
     {pending === "setup" && <p className="evaluation-meta" role="status">Checking local agents and recent executions…</p>}
-    {view?.kind === "setup" && <ExecutionSetup revision={revision} capabilities={view.capabilities} busy={busy} onStart={start} />}
+    {view?.kind === "setup" && <ExecutionSetup revision={revision} capabilities={view.capabilities} busy={busy} onStart={start} onRecheck={() => open("setup")} />}
     {view?.kind === "history" && (view.history.items.length === 0
       ? <p role="status" className="evaluation-empty-note">No executions for this revision yet.</p>
       : <Field label="Saved execution" hint={view.history.truncated ? "Showing the latest executions for this revision." : undefined}>
@@ -155,12 +173,13 @@ function DatasetExecutionForm({ revision, client }: { revision: DatasetRevision;
       </Field>)}
     {error && <p role="alert" className="evaluation-alert">{error}</p>}
     {execution && <ExecutionResults key={execution.id} execution={execution} running={running} busy={busy} focusOnStart={!view}
+      onUseCaptures={proposal ? () => read(execution.id, "propose") : undefined}
       onAction={action => read(execution.id, action)} />}
   </section>;
 }
 
-function ExecutionSetup({ revision, capabilities, busy, onStart }: {
-  revision: DatasetRevision; capabilities: ExecutionCapabilities; busy: boolean; onStart: (options: Setup) => void;
+function ExecutionSetup({ revision, capabilities, busy, onStart, onRecheck }: {
+  revision: DatasetRevision; capabilities: ExecutionCapabilities; busy: boolean; onStart: (options: Setup) => void; onRecheck: () => void;
 }) {
   const [endpoint, setEndpoint] = useState("");
   const [concurrency, setConcurrency] = useState(1);
@@ -181,10 +200,20 @@ function ExecutionSetup({ revision, capabilities, busy, onStart }: {
 
   if (!capabilities.enabled || !capabilities.endpoints.some(item => item.available && item.maximumAttemptCostUsd === 0)) return <div className="evaluation-empty-note space-y-1">
     <p role="status" className="font-medium text-rp-ink">{capabilities.enabled ? "No local agent is available for this revision." : "Dataset execution is disabled in this daemon."}</p>
-    <p>{capabilities.reason} You can still grade captured runs in a new experiment.</p>
+    {capabilities.reason && capabilities.reason !== "Dataset execution is disabled by the local policy." && <p>{capabilities.reason}</p>}
+    <p>You can still grade captured runs in a new experiment.</p>
     {capabilities.endpoints.map(item => <p key={item.name}>{item.name} · {item.reason}</p>)}
-    <details><summary>Local execution requirements</summary>
-      <p>Register a local agent and pin its exact URL in the owner-only <code>~/.runphantom/dataset-execution-policy.json</code> file. This feature requires private file ownership and an agent configured for zero provider spend.</p>
+    <details><summary>Set up a free local test agent</summary>
+      <ol className="list-decimal space-y-2 pl-5">
+        <li>On a POSIX host, start a test agent you control on <code>127.0.0.1</code> or <code>[::1]</code>. Use an isolated environment with free tools.</li>
+        <li>Add the agent name and local URL to <code>~/.runphantom/<wbr />agents.json</code>. Keep credentials out of both files.</li>
+        <li>As the daemon user, create <code>~/.runphantom/<wbr />dataset-execution-policy.json</code> with mode <code>0600</code>. Enable the same name and URL with <code>free_local</code> and both budgets set to zero.</li>
+      </ol>
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <Button size="sm" variant="outline" disabled={busy} onClick={onRecheck}>Check local policy again</Button>
+        <a className="inline-flex min-h-10 items-center font-medium text-rp-blue hover:underline" target="_blank" rel="noopener noreferrer"
+          href="https://github.com/RunPhantom/Run-Phantom/blob/main/docs/dataset-execution.md#register-a-test-endpoint">View the policy example and trace requirements</a>
+      </div>
     </details>
   </div>;
 

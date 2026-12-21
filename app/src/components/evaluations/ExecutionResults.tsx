@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 import { Link } from "react-router-dom";
 import { Download, RefreshCw, Square } from "lucide-react";
 import type { DatasetExecution, AttemptStatus } from "../../../../src/evaluations/execution-protocol";
@@ -12,10 +12,12 @@ const attemptLabels: Record<AttemptStatus, string> = {
   failed: "Request failed", timed_out: "Timed out", cancelled: "Cancelled", interrupted: "Interrupted", unavailable: "Unavailable",
 };
 
-export function ExecutionResults({ execution, running, busy, focusOnStart, onAction }: {
+export function ExecutionResults({ execution, running, busy, focusOnStart, onAction, onUseCaptures }: {
   execution: DatasetExecution; running: boolean; busy: boolean; focusOnStart: boolean; onAction: (action: "refresh" | "cancel" | "download") => void;
+  onUseCaptures?: () => void;
 }) {
   const progress = useRef<HTMLParagraphElement>(null);
+  const reviewHint = useId();
   useEffect(() => { if (focusOnStart) progress.current?.focus(); }, [focusOnStart]);
   const { cases, dataset, request, status, createdAt, completedAt } = execution;
   const responses = cases.filter(item => item.attempts.some(attempt => attempt.status === "transport_success")).length;
@@ -26,7 +28,7 @@ export function ExecutionResults({ execution, running, busy, focusOnStart, onAct
     <div className="space-y-1">
       <p role="status" ref={progress} tabIndex={-1} className="scroll-mt-12 font-semibold">Execution {status} · {request.endpointName} · {plural(cases.length, "case")} · revision {dataset.version}</p>
       <p className="evaluation-meta">{new Date(createdAt).toLocaleString()}{completedAt !== null && ` · ${fmt(completedAt - createdAt)}`} · {execution.id}</p>
-      {running ? <p>{responses} of {cases.length} cases received a response. Checks finish after all requests settle.</p>
+      {running ? <p aria-live="polite">{responses} of {cases.length} cases received a response. Checks finish after all requests settle.</p>
         : <p className="flex flex-wrap gap-2">
           <span className="evaluation-outcome" data-outcome="pass">{passed} passed</span>
           <span className="evaluation-outcome" data-outcome="fail">{failed} failed</span>
@@ -34,11 +36,14 @@ export function ExecutionResults({ execution, running, busy, focusOnStart, onAct
         </p>}
     </div>
     <div className="flex flex-wrap gap-2">
+      {/* Keep keyboard focus on the dialog trigger while rechecking the proposed captures. */}
+      {onUseCaptures && <Button size="sm" aria-describedby={reviewHint} aria-disabled={busy} className="aria-disabled:opacity-50"
+        onClick={() => { if (!busy) onUseCaptures(); }}>Use captures in experiment</Button>}
       <Button size="sm" variant="outline" disabled={busy} onClick={() => onAction("refresh")}><RefreshCw aria-hidden="true" />Refresh execution</Button>
       {running && <Button size="sm" variant="destructive-outline" disabled={busy} onClick={() => onAction("cancel")}><Square aria-hidden="true" />Cancel remaining work</Button>}
       <Button size="sm" variant="outline" disabled={busy} onClick={() => onAction("download")}><Download aria-hidden="true" />Download execution JSON</Button>
     </div>
-    <p className="evaluation-meta">The download includes saved case inputs, checks and attempt details.{running && " Cancelling cannot undo actions already taken."}</p>
+    <p className="evaluation-meta">{onUseCaptures && <span id={reviewHint}>Review each candidate before you start the experiment. </span>}The download includes saved case inputs, checks and attempt details.{running && " Cancelling cannot undo actions already taken."}</p>
     <ol className="space-y-4">
       {cases.map(item => <li key={item.case.id} className="space-y-2 border-t border-rp-line-muted pt-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
