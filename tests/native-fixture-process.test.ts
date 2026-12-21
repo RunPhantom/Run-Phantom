@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
@@ -63,15 +63,20 @@ test("test-only diagnostic spawn errors expose a closed category rather than arb
   expect(diagnosticSpawnError("fixture-private-error-data")).toBe("other");
 });
 
-const probeBirth = (pid: number) => {
-  const result = process.platform === "win32" ? spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", `$p=Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}";if($p){$p.CreationDate.ToUniversalTime().ToString("o")}`], { encoding: "utf8", timeout: 3000 }) :
-    spawnSync("ps", ["-p", String(pid), "-o", "lstart=,command="], { encoding: "utf8", timeout: 3000 });
-  return result.stdout?.trim() ?? "";
+const probeBirth = async (pid: number) => {
+  // A synchronous PowerShell query starves the supervisor's concurrent birth and pipe events.
+  const windows = process.platform === "win32";
+  const args = windows ? ["-NoProfile", "-NonInteractive", "-Command", `$p=Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}";if($p){$p.CreationDate.ToUniversalTime().ToString("o")}`] :
+    ["-p", String(pid), "-o", "lstart=,command="];
+  return new Promise<string>((resolve, reject) => {
+    execFile(windows ? "powershell.exe" : "ps", args, { encoding: "utf8", timeout: 3000, windowsHide: true },
+      (error, stdout) => error ? reject(new Error("probe_birth_unavailable")) : resolve(stdout.trim()));
+  });
 };
 const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
-function terminateRecorded(pid: number, identity: string, birth: (pid: number) => string): void {
+async function terminateRecorded(pid: number, identity: string): Promise<void> {
   if (!alive(pid)) return;
-  if (!identity || birth(pid) !== identity) throw new Error("probe_child_identity_changed");
+  if (!identity || await probeBirth(pid) !== identity) throw new Error("probe_child_identity_changed");
   process.kill(pid, "SIGKILL");
 }
 async function expectFailure(operation: Promise<unknown>, code: string): Promise<void> {
@@ -160,7 +165,7 @@ test("a live registered process acquires an exact native birth before cleanup au
     expect(alive(owned.child.pid!)).toBe(false);
   } finally {
     if (independentBirth && alive(owned.child.pid!)) {
-      terminateRecorded(owned.child.pid!, independentBirth, probeBirth);
+      await terminateRecorded(owned.child.pid!, independentBirth);
       await Promise.race([owned.closed, Bun.sleep(3000).then(() => { throw new Error("probe_pipe_not_closed"); })]);
     } else await stopOwnedProcess(owned);
   }
@@ -212,7 +217,7 @@ test("forced teardown closes a real owned descendant tree", async () => {
   const parentScript = `require("node:child_process").spawn(process.execPath,["-e",${JSON.stringify(childScript)}],{stdio:["ignore","inherit","inherit"]});process.on("SIGTERM",()=>{});setInterval(()=>{},1000);`;
   const owned = launchOwnedProcess(process.execPath, ["-e", parentScript], root, process.env);
   let childPid = 0, childBirth = "";
-  const birth = probeBirth;
+  let stopped = false;
   try {
     childPid = await new Promise<number>((resolve, reject) => {
       let text = "";
@@ -222,13 +227,15 @@ test("forced teardown closes a real owned descendant tree", async () => {
         if (match) { clearTimeout(timer); resolve(Number(match[1])); }
       });
     });
-    childBirth = birth(childPid); console.log(JSON.stringify({ probe: "surviving-parent", parentPid: owned.child.pid, childPid, childBirth }));
+    await owned.identity;
+    childBirth = await probeBirth(childPid); console.log(JSON.stringify({ probe: "surviving-parent", parentPid: owned.child.pid, childPid, childBirth }));
+    expect(childBirth.length).toBeGreaterThan(0);
     expect(alive(childPid)).toBe(true);
-    const stopped = await stopOwnedProcess(owned);
-    expect(stopped.closeObserved).toBe(true); expect(alive(owned.child.pid!)).toBe(false); expect(alive(childPid)).toBe(false);
+    const result = await stopOwnedProcess(owned); stopped = true;
+    expect(result.closeObserved).toBe(true); expect(alive(owned.child.pid!)).toBe(false); expect(alive(childPid)).toBe(false);
   } finally {
-    if (childPid) terminateRecorded(childPid, childBirth, birth);
-    await stopOwnedProcess(owned);
+    try { if (childPid && childBirth) await terminateRecorded(childPid, childBirth); }
+    finally { if (!stopped) await stopOwnedProcess(owned); }
   }
 }, 12_000);
 
@@ -251,14 +258,13 @@ test.skipIf(process.platform === "win32")("an exited parent cannot abandon its r
   const owned = launchOwnedProcess(process.execPath, ["-e", parentScript], root, process.env);
   const unrelated = launchOwnedProcess(process.execPath, ["-e", 'console.log("ready");setInterval(()=>{},1000)'], root, process.env);
   let childPid = 0, childBirth = "";
-  const birth = probeBirth;
   try {
     await ready(unrelated);
     childPid = await new Promise<number>((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("descendant_not_ready")), 5000);
       owned.child.stdout!.on("data", data => { const match = /child:(\d+)/.exec(String(data)); if (match) { clearTimeout(timer); resolve(Number(match[1])); } });
     });
-    childBirth = birth(childPid); expect(childBirth.length).toBeGreaterThan(0);
+    childBirth = await probeBirth(childPid); expect(childBirth.length).toBeGreaterThan(0);
     await Bun.sleep(500); // The live parent/child relationship is observable before exit.
     const exited = new Promise<void>(resolve => owned.child.once("exit", () => resolve()));
     await writeFile(signal, "exit"); await exited;
@@ -268,7 +274,7 @@ test.skipIf(process.platform === "win32")("an exited parent cannot abandon its r
     console.log(JSON.stringify({ probe: "exited-parent", parentPid: owned.child.pid, childPid, childBirth, failure: failure instanceof Error ? failure.message : null, childAlive: alive(childPid), closeObserved: owned.closeObserved }));
     expect(failure).toBeUndefined(); expect(alive(childPid)).toBe(false); expect(owned.closeObserved).toBe(true); expect(alive(unrelated.child.pid!)).toBe(true);
   } finally {
-    if (childPid) terminateRecorded(childPid, childBirth, birth);
+    if (childPid) await terminateRecorded(childPid, childBirth);
     if (alive(owned.child.pid!)) await stopOwnedProcess(owned);
     await Promise.race([owned.closed, Bun.sleep(3000).then(() => { throw new Error("probe_pipe_not_closed"); })]);
     await stopOwnedProcess(unrelated); await rm(directory, { recursive: true, force: true });
@@ -287,7 +293,7 @@ test("the qualifier-owned source supervisor closes normal and interrupted fixtur
   const supervisor = await startFixtureSupervisor(root, { ...process.env, RUNPHANTOM_E2E_RUNTIME: "source", RUNPHANTOM_E2E_BINARY: undefined, RUNPHANTOM_E2E_SHA256: undefined });
   let runner: ReturnType<typeof launchOwnedProcess> | undefined;
   const unrelated = launchOwnedProcess(process.execPath, ["-e", 'console.log("ready");setInterval(()=>{},1000)'], root, process.env);
-  let closed = false;
+  let closed = false, runnerStopped = false;
   try {
     await ready(unrelated);
     const environment = { ...process.env, ...supervisor.environment };
@@ -313,13 +319,13 @@ test("the qualifier-owned source supervisor closes normal and interrupted fixtur
     for (let i = 0; i < 200; i++) { try { daemon = JSON.parse(await readFile(receipt, "utf8")) as typeof daemon; break; } catch { await Bun.sleep(50); } }
     if (!daemon) throw new Error("source_supervisor_probe_missing");
     expect(daemon.runtime.mode).toBe("source"); expect((await fetch(`${daemon.url}/health`)).ok).toBe(true);
-    await stopOwnedProcess(runner); expect(alive(daemon.runtime.pid)).toBe(true);
+    await stopOwnedProcess(runner); runnerStopped = true; expect(alive(daemon.runtime.pid)).toBe(true);
     const jobs = await supervisor.close(); closed = true;
     expect(jobs).toHaveLength(2); expect(alive(daemon.runtime.pid)).toBe(false);
     expect((await readdir(path.dirname(daemon.runtime.stateDirectory))).includes(path.basename(daemon.runtime.stateDirectory))).toBe(false);
     expect(alive(unrelated.child.pid!)).toBe(true);
     console.log(JSON.stringify({ probe: "source-supervisor-interruption", runnerPid: runner.child.pid, daemonPid: daemon.runtime.pid, jobs: jobs.map(job => ({pid:job.runtime.pid,closeObserved:job.cleanup.process.closeObserved,directoryRemoved:job.cleanup.directoryRemoved})) }));
-  } finally { if (runner) await stopOwnedProcess(runner); if (!closed) await supervisor.close(); await stopOwnedProcess(unrelated); await rm(directory, { recursive: true, force: true }); }
+  } finally { if (runner && !runnerStopped) await stopOwnedProcess(runner); if (!closed) await supervisor.close(); await stopOwnedProcess(unrelated); await rm(directory, { recursive: true, force: true }); }
 }, 25_000);
 
 
@@ -327,10 +333,10 @@ test.skipIf(process.platform === "win32")("changing an owned process title does 
   const owned = launchOwnedProcess("node", ["-e", 'console.log("ready");setTimeout(()=>{process.title="runphantom-owned-title-change";console.log("changed")},200);setInterval(()=>{},1000);'], root, process.env);
   let current = "";
   try {
-    await ready(owned); const original = probeBirth(owned.child.pid!); await Bun.sleep(500); current = probeBirth(owned.child.pid!);
+    await ready(owned); const original = await probeBirth(owned.child.pid!); await Bun.sleep(500); current = await probeBirth(owned.child.pid!);
     expect(original).not.toBe(current); expect(current).toContain("runphantom-owned-title-change");
     let failure: unknown; try { await stopOwnedProcess(owned); } catch (error) { failure = error; }
     console.log(JSON.stringify({probe:"mutable-title",pid:owned.child.pid,original,current,failure:failure instanceof Error ? failure.message : null,closeObserved:owned.closeObserved}));
     expect(failure).toBeUndefined(); expect(owned.closeObserved).toBe(true); expect(alive(owned.child.pid!)).toBe(false);
-  } finally { if (current) terminateRecorded(owned.child.pid!, current, probeBirth); await owned.closed; }
+  } finally { if (current) await terminateRecorded(owned.child.pid!, current); await owned.closed; }
 }, 8000);
