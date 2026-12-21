@@ -1,0 +1,146 @@
+import assert from "node:assert/strict";
+import { createHash, randomUUID } from "node:crypto";
+import { once } from "node:events";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { createServer } from "../../src/server";
+import { getDrizzleDb } from "../../src/db";
+import type { DatasetRevision, Rule } from "../../src/evaluations/protocol";
+import type { DatasetExecution, ExecutionCapabilities } from "../../src/evaluations/execution-protocol";
+import { ExecutionStore } from "../../src/evaluations/execution-store";
+import { freezeExecution, parseExecutionRequest } from "../../src/evaluations/executor";
+
+type Dispatch = { replayRunId: string; executionId: string; caseId: string; userMessage: string; context?: unknown };
+type Reply = (body: Dispatch, count: number) => unknown;
+const root = "/api/evaluations/executions";
+const state = path.join(os.homedir(), ".runphantom");
+fs.mkdirSync(state, { recursive: true, mode: 0o700 });
+const db = () => getDrizzleDb().$client;
+
+async function boot() {
+  const instance = await createServer(0);
+  instance.server.listen(0, "127.0.0.1");
+  await once(instance.server, "listening");
+  return instance;
+}
+let daemon = await boot();
+
+const calls: Dispatch[] = [];
+let reply: Reply = () => {};
+const agent = http.createServer((req, res) => {
+  void (async () => {
+    let raw = "";
+    for await (const chunk of req) raw += chunk;
+    const body: Dispatch = JSON.parse(raw);
+    calls.push(body);
+    await reply(body, calls.length);
+    res.end('{"status":"completed"}');
+  })().catch(error => { console.error(error); res.writeHead(500).end(); });
+});
+agent.listen(0, "127.0.0.1");
+await once(agent, "listening");
+const url = `http://127.0.0.1:${(agent.address() as { port: number }).port}/replay`;
+
+async function request<T>(route: string, status: number, method = "GET", body?: unknown): Promise<T> {
+  const response = await fetch(`http://127.0.0.1:${daemon.port}${route}`, body === undefined ? { method }
+    : { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const text = await response.text();
+  assert.equal(response.status, status, `${method} ${route} ${response.status} ${text.slice(0, 300)}`);
+  return (text ? JSON.parse(text) : undefined) as T;
+}
+
+/** The minimum an exporter must send for a complete, gradable capture. */
+async function capture(trace: string, input: string, attributes: Record<string, string>) {
+  const time = String(BigInt(Date.now()) * 1_000_000n);
+  const values = { "ai.operationId": "ai.generateText.doGenerate", "ai.model.id": "controlled", "ai.response.text": "ok",
+    "ai.prompt.messages": JSON.stringify([{ role: "user", content: input }]), ...attributes };
+  const span = { traceId: trace, spanId: trace.slice(16), name: "Controlled run", status: { code: 1 }, startTimeUnixNano: time, endTimeUnixNano: time,
+    attributes: Object.entries(values).map(([key, value]) => ({ key, value: { stringValue: value } })) };
+  await request("/v1/traces", 200, "POST", { resourceSpans: [{ scopeSpans: [{ spans: [span] }] }] });
+}
+const trace = () => randomUUID().replaceAll("-", "");
+const attributed: Reply = body => capture(trace(), body.userMessage, { "runphantom.event.id": body.replayRunId, "runphantom.replay.run_id": body.replayRunId });
+
+const endpoint = (overrides = {}) => ({ endpointName: "local", url, revision: "r1", enabled: true, costAccount: "a", costMode: "free_local",
+  maximumAttemptMicrousd: 0, maximumTotalMicrousd: 0, maximumOutputTokens: 256, maximumIterations: 1, ...overrides });
+const policyFile = path.join(state, "dataset-execution-policy.json");
+function policy(endpoints = [endpoint()], enabled = true) {
+  fs.writeFileSync(policyFile, JSON.stringify({ version: 1, enabled, endpoints }), { mode: 0o600 });
+}
+function register(target: string) {
+  fs.writeFileSync(path.join(state, "agents.json"), JSON.stringify({ local: { url: target } }), { mode: 0o600 });
+}
+
+const equalsOk: Rule = { kind: "output", operation: "equals", value: "ok" };
+const dataset = (count: number, rules: Rule[] = [equalsOk]) => request<DatasetRevision>("/api/evaluations/datasets/import", 201, "POST", {
+  format: "runphantom-evaluations/v1", name: "Controlled dataset",
+  cases: Array.from({ length: count }, (_, index) => ({ name: `Case ${index + 1}`, input: `Confirm order ${index + 1}`, tags: [], rules })),
+});
+const capabilities = () => request<ExecutionCapabilities>(root + "/capabilities", 200);
+async function draft(revision: DatasetRevision, overrides = {}) {
+  const [selected] = (await capabilities()).endpoints;
+  return { datasetId: revision.datasetId, version: revision.version, datasetHash: revision.hash, endpointName: "local", operationKey: randomUUID(),
+    policyDigest: selected.policyDigest, concurrency: 1, timeoutMs: 60_000, maxAttempts: 1, maxCostPerAttemptUsd: 0, maxTotalCostUsd: 0,
+    allowSideEffects: true, ...overrides };
+}
+async function run(revision: DatasetRevision, overrides = {}): Promise<DatasetExecution> {
+  const { id } = await request<DatasetExecution>(root, 202, "POST", await draft(revision, overrides));
+  const deadline = Date.now() + 40_000;
+  while (Date.now() < deadline) {
+    const value = await request<DatasetExecution>(`${root}/${id}`, 200);
+    if (!["queued", "running"].includes(value.status)) return value;
+    await Bun.sleep(20);
+  }
+  throw new Error("Execution did not finish");
+}
+/** Admit without a coordinator, as left by a daemon that stopped before its first dispatch. */
+function admit(body: Awaited<ReturnType<typeof draft>>, revision: DatasetRevision) {
+  const store = new ExecutionStore(db(), { assertCurrent() {} });
+  const frozen = freezeExecution(revision, parseExecutionRequest(body));
+  store.admit(frozen, { costAccount: "a", policyDigest: body.policyDigest, maximumAttemptMicrousd: 0, maximumTotalMicrousd: 0 });
+  return { store, id: frozen.id };
+}
+const grades = (value: DatasetExecution) => value.cases.map(item => item.grading.status);
+const attempts = (value: DatasetExecution) => value.cases.flatMap(item => item.attempts);
+const unsent = { status: "unavailable", sideEffects: "not_dispatched", startedAt: null };
+
+const scenarios: Record<string, () => Promise<void>> = {
+  /** One damaged optional record must not keep the user out of every other trace. */
+  async recovery() {
+    const revision = await dataset(1), damaged = admit(await draft(revision), revision).id, intact = admit(await draft(revision), revision).id;
+    db().query("UPDATE dataset_execution_content SET digest=? WHERE execution_id=?").run("0".repeat(64), damaged);
+    const token = () => (db().query("SELECT job_token FROM dataset_execution_receipts WHERE execution_id=?").get(damaged) as { job_token: string }).job_token;
+    const before = token();
+    await daemon.close();
+    daemon = await boot();
+    assert.equal((await request<DatasetExecution>(`${root}/${intact}`, 200)).status, "interrupted");
+    await request(`${root}/${damaged}`, 409);
+    assert.deepEqual(db().query("SELECT status FROM dataset_execution_receipts WHERE execution_id=?").get(damaged), { status: "interrupted" });
+    assert.deepEqual(db().query("SELECT status FROM dataset_execution_attempts WHERE execution_id=?").get(damaged), { status: "interrupted" });
+    assert.notEqual(token(), before);
+    assert.equal(calls.length, 0);
+    assert.equal((await run(revision)).status, "completed");
+
+    // A record that cannot store its stop stays unfinished, but still blocks neither startup nor its neighbour.
+    const stuck = admit(await draft(revision), revision).id, neighbour = admit(await draft(revision), revision).id;
+    db().exec(`CREATE TRIGGER fixture_stuck BEFORE UPDATE ON dataset_execution_content WHEN OLD.execution_id='${stuck}' BEGIN SELECT RAISE(ABORT,'fixture'); END`);
+    await daemon.close();
+    daemon = await boot();
+    assert.equal((await request<DatasetExecution>(`${root}/${neighbour}`, 200)).status, "interrupted");
+    assert.equal((await request<DatasetExecution>(`${root}/${stuck}`, 200)).status, "queued");
+    assert.equal(calls.length, 1);
+    await request("/api/clear", 200, "POST", {});
+    await request(`${root}/${stuck}`, 410);
+  },
+};
+
+try {
+  policy(); register(url);
+  await scenarios[Bun.argv[2]]();
+  console.log("passed " + Bun.argv[2]);
+} finally {
+  agent.closeAllConnections();
+  await Promise.all([daemon.close(), new Promise<void>(resolve => agent.close(() => resolve()))]);
+}

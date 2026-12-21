@@ -43,7 +43,11 @@ export class ExecutionRuntime {
 
   constructor(private readonly db: Database, private readonly lease: CodingHookOwnerLease) {
     this.#store = new ExecutionStore(db, { assertCurrent: () => this.#assertOwner() });
-    this.#store.recover();
+    try { this.#store.recover(); } catch (error) {
+      // Saved traces must stay reachable when an old execution cannot record that it stopped.
+      this.#assertOwner();
+      console.error("[runphantom] An unfinished dataset execution could not be recovered. It will not run again. Clear the workspace to remove it.", error);
+    }
   }
 
   #assertOwner() {

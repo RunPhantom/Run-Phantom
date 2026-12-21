@@ -164,14 +164,32 @@ export class ExecutionStore {
       data = JSON.stringify(execution);
       if (!this.fitsRetention(execution,data,false)) throw new EvaluationError("Execution retention cannot represent its stop metadata",409);
     }
-    this.#db.query("UPDATE dataset_execution_attempts SET status=?,hold_microusd=0 WHERE execution_id=? AND status IN ('not_started','running')").run(status,id);
     this.#db.query("UPDATE dataset_execution_content SET data=?,digest=?,completed_at=? WHERE execution_id=?").run(data,digest(data),execution.completedAt,id);
-    this.#db.query("UPDATE dataset_execution_receipts SET status=?,job_token=? WHERE execution_id=?").run(status,randomUUID(),id); return execution;
+    this.revoke(id,status); return execution;
+  }
+  private revoke(id: string, status: "cancelled" | "interrupted"): void {
+    this.#db.query("UPDATE dataset_execution_attempts SET status=?,hold_microusd=0 WHERE execution_id=? AND status IN ('not_started','running')").run(status,id);
+    this.#db.query("UPDATE dataset_execution_receipts SET status=?,job_token=? WHERE execution_id=?").run(status,randomUUID(),id);
   }
   cancel(id: string): DatasetExecution { return this.transaction(() => this.stop(id,"cancelled")); }
   interrupt(id: string): DatasetExecution { return this.transaction(() => this.stop(id,"interrupted")); }
   /** Authority closure must already hold the exclusive kernel owner lease. Never called by construction. */
-  recover(): void { this.transaction(() => { for (const row of this.#db.query("SELECT execution_id id FROM dataset_execution_receipts WHERE status IN ('queued','running')").all() as Array<{id:string}>) this.stop(row.id,"interrupted"); }); }
+  recover(): void {
+    const unfinished = this.transaction(() => this.#db.query("SELECT execution_id id FROM dataset_execution_receipts WHERE status IN ('queued','running')").all() as Array<{id:string}>);
+    const failures: unknown[] = [];
+    // One transaction per record: a record that cannot stop must not undo the recovery of the others.
+    for (const { id } of unfinished) try {
+      this.transaction(() => {
+        try { this.read(id); } catch (error) {
+          if (!(error instanceof EvaluationError)) throw error;
+          // Unreadable content keeps reporting its own integrity error; only its authority to run ends here.
+          this.revoke(id,"interrupted"); return;
+        }
+        this.stop(id,"interrupted");
+      });
+    } catch (error) { failures.push(error); }
+    if (failures.length) throw failures[0];
+  }
   clear(): void { this.transaction(() => clearExecutionContent(this.#db)); }
 }
 
