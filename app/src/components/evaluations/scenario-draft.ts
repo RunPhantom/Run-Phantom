@@ -43,8 +43,8 @@ export function emptyTurn(user = ""): ScenarioTurn {
 
 export function draftFromCapture(captures: CapturedTurn[]): Scenario {
   if (!captures.length || captures.length > SCENARIO_LIMITS.turns) throw new Error("Choose a conversation with 1 to 12 turns.");
-  const turns = captures.map(({ input, unavailable }, index) => {
-    if (unavailable || !input?.trim() || input.length > SCENARIO_LIMITS.text || input.includes("{{previousReply}}")) {
+  const turns = captures.map(({ input }, index) => {
+    if (!input?.trim() || input.length > SCENARIO_LIMITS.text || input.includes("{{previousReply}}")) {
       throw new Error(`Turn ${index + 1} has no usable message or exceeds the script limits. Your current draft is unchanged.`);
     }
     return emptyTurn(input);

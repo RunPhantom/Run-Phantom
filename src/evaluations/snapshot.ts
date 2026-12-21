@@ -5,6 +5,7 @@ import type { NormalizedSpan } from "../spans/normalized";
 import { outputCompletionEvidence, type OutputCompletion } from "../spans/completion";
 import { redactText, sanitizeWithReport } from "../verification/serialization";
 import { isSensitiveKey } from "../verification/redaction";
+import { toolCoverageGap } from "./requested-tools";
 import { EVALUATION_LIMITS as L, SNAPSHOT_VERSION, UNAVAILABLE_EVIDENCE, type Snapshot, type SnapshotRun, type SnapshotSpan, type ToolArgumentEvidence } from "./protocol";
 import { EvaluationError, parseId } from "./validation";
 import { LossyJsonNumberError, parseJsonEvidence } from "./json-evidence";
@@ -296,6 +297,17 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     return { spanId: view.row.id, name: name ?? "Unavailable", startedAt: view.started, endedAt: view.ended, error: view.error, arguments: argumentsEvidence };
   }).sort((a, b) => (a.startedAt ?? Infinity) - (b.startedAt ?? Infinity));
   if (tools.length !== toolRows.length) { toolsComplete = false; truncated = true; warn("Tool evidence list was bounded; name/order assertions are unavailable."); }
+  const coverageGap = toolCoverageGap(views.map((view) => {
+    const ancestors = ancestry.get(view.row.id)!, tool = ancestors.findIndex((ancestor) => ancestor.row.span_type === "TOOL_CALL");
+    return { id: view.row.id, type: view.row.span_type, attributes: view.attrsAvailable ? view.attrs : null,
+      toolName: view.normalized.kind === "tool" ? view.normalized.name : view.row.name,
+      enclosing: (tool < 0 ? ancestors : ancestors.slice(0, tool)).map((ancestor) => ancestor.row.id) };
+  }));
+  if (coverageGap) {
+    toolsComplete = false;
+    warn(coverageGap === "unrecorded" ? "The model requested a tool that has no recorded execution. Tool checks are unavailable."
+      : "A model response is unreadable and no tool executions are recorded. Tool checks are unavailable.");
+  }
   const groups = new Map<string, SpanView[]>();
   for (const view of generations) {
     const key = JSON.stringify([view.provider, view.model]);
@@ -311,7 +323,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
       complete: complete && !!selected?.complete && selected.outputCompletion !== "unconfirmed" && safeOutput.value !== null && !safeOutput.redacted && !safeOutput.truncated },
     tools, toolsComplete, metrics: { inputTokens: metric(generations, "inputTokens"), outputTokens: metric(generations, "outputTokens"), totalTokens: metric(generations, "totalTokens"),
       durationMs: complete ? Math.max(...views.map((view) => view.ended!)) - Math.min(...views.map((view) => view.started!)) : null,
-      costUsd: metric(generations, "cost"), toolCalls: toolRows.length,
+      costUsd: metric(generations, "cost"), toolCalls: coverageGap ? null : toolRows.length,
       errorSpans: views.every((view) => view.statusKnown) ? views.filter((view) => view.error).length : null },
     models, redacted, truncated,
   };
