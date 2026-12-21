@@ -36,10 +36,25 @@ function safePath(value: string): boolean {
       || /^\.env(?:\.|$)|^(?:id_rsa|id_ed25519)(?:\.|$)|\.(?:pem|key|p12|pfx)$/i.test(part))
     && scrubKnownSecrets(value) === value && Buffer.byteLength(value) <= CHANGE_CONTEXT_LIMITS.pathBytes;
 }
-function directoryIdentity(cwd: string): string {
+function observeDirectory(cwd: string) {
   const canonical = fs.realpathSync(cwd); const stat = fs.statSync(canonical, { bigint: true });
   if (canonical !== cwd || !stat.isDirectory()) throw new VerificationHttpError(409, "Selected workspace changed");
-  return `${canonical}\0${stat.dev}:${stat.ino}`;
+  return { canonical, dev: stat.dev, ino: stat.ino, birthtimeNs: stat.birthtimeNs };
+}
+type ObservedDirectory = ReturnType<typeof observeDirectory>;
+function directoryKey(directory: ObservedDirectory): string {
+  return `${directory.canonical}\0${directory.dev}:${directory.ino}`;
+}
+function directoryIdentity(cwd: string): string {
+  return directoryKey(observeDirectory(cwd));
+}
+
+// Git expands a Windows short name such as RUNNER~1 that Bun's realpath may retain.
+export function sameWindowsGitDirectory(selected: ObservedDirectory, reported: ObservedDirectory): boolean {
+  const volume = path.win32.parse(selected.canonical).root;
+  return /^[a-z]:\\$/i.test(volume) && volume.toLowerCase() === path.win32.parse(reported.canonical).root.toLowerCase()
+    && selected.dev > 0n && selected.dev === reported.dev && selected.ino > 0n && selected.ino === reported.ino
+    && selected.birthtimeNs > 0n && selected.birthtimeNs === reported.birthtimeNs;
 }
 
 /** Git for Windows needs the system loader paths even in an isolated environment. */
@@ -197,7 +212,15 @@ export class ChangeContextReader {
       if (root.code !== 0) throw new MetadataUnavailable(decode(root.stderr).startsWith("fatal: not a git repository") ? "not-git" : "git-read-failed");
       const roots = decode(root.stdout).trimEnd().split(/\r?\n/);
       if (roots.length !== 3 || roots.some(name => !path.isAbsolute(name) || invalidText(name))) throw new MetadataUnavailable("git-metadata-unavailable");
-      if (fs.realpathSync(roots[0]) !== lease.workspace.cwd) throw new MetadataUnavailable("workspace-is-not-git-root");
+      const gitRoot = fs.realpathSync(roots[0]);
+      if (gitRoot !== lease.workspace.cwd) {
+        if (process.platform !== "win32") throw new MetadataUnavailable("workspace-is-not-git-root");
+        const selected = observeDirectory(lease.workspace.cwd), reported = observeDirectory(gitRoot);
+        if (directoryKey(selected) !== lease.directory || !sameWindowsGitDirectory(selected, reported))
+          throw new MetadataUnavailable("workspace-is-not-git-root");
+        // The selected path remains the authority. Recheck the reported name at every read as well.
+        metadataIdentities.set(gitRoot, directoryKey(reported));
+      }
       const originalGit = fs.realpathSync(roots[1]); const commonGit = fs.realpathSync(roots[2]);
       for (const name of new Set([originalGit, commonGit])) metadataIdentities.set(name, directoryIdentity(name));
       const configuration = decode(metadataFile(path.join(commonGit, "config"), CHANGE_CONTEXT_LIMITS.metadataBytes)!);
