@@ -208,6 +208,22 @@ describe("captured conversation scoring", () => {
     db.query(`INSERT INTO spans(run_id,id,name,span_type,status,parent_span_id,start_time_ms,end_time_ms,attributes) VALUES('quote','tool','issue_refund','TOOL_CALL','OK','root',121,130,'{}')`).run();
     expect(runScenario(script, loadScenarioTurns(owner(), "quote")).turns[0].reasons).toEqual(["Unexpected call to issue_refund."]);
   });
+  test("Windows line endings in a capture match text typed in the editor", () => {
+    seed("crlf-1", 100, "First\r\nquestion", "Line1\r\nLine2", []);
+    seed("crlf-2", 300, "You said Line1\nLine2", "Done\r\n", []);
+    const turn = (user: string, expectedReply: string) => ({ user, expectedReply, expectedTools: [], mock: { calls: [], reply: "" } });
+    const script: Scenario = { ...fixture(), turns: [turn("First\nquestion", "Line1\nLine2"), turn("You said {{previousReply}}", "Done\n")] };
+    const captures = loadScenarioTurns(owner(), "crlf-1");
+    const result = runScenario(script, captures);
+    expect(result.turns.map(item => [item.status, item.reasons])).toEqual([["pass", []], ["pass", []]]);
+    expect(result.turns[0].actual.reply).toBe("Line1\r\nLine2");
+    // Imported scripts can keep the original line endings on the expected side.
+    const imported = parseScenario(JSON.stringify({ ...script, turns: [turn("First\r\nquestion", "Line1\r\nLine2"), turn("You said Line1\r\nLine2", "Done\r\n")] }));
+    expect(runScenario(imported, captures).status).toBe("pass");
+    for (const reply of ["Line1 \nLine2", "Line1\n\nLine2", "Line1Line2"]) {
+      expect(runScenario({ ...script, turns: [{ ...script.turns[0], expectedReply: reply }, script.turns[1]] }, captures).turns[0].status).toBe("fail");
+    }
+  });
   test("rejects missing, ungrouped, too long, overlapping, mixed-user and unauthorized conversations", () => {
     expect(() => loadScenarioTurns(owner(), "missing")).toThrow(/not found/);
     expect(() => loadScenarioTurns({ ...owner(), scope: { kind: "project", id: "other" } }, "missing")).toThrow(/local workspace/);

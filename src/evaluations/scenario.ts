@@ -48,6 +48,10 @@ function safeText(value: unknown, label: string, max: number = SCENARIO_LIMITS.t
   }
   return text;
 }
+/** Editor fields cannot hold a carriage return, so exact text is compared after converting Windows line endings. */
+export function sameText(left: string | null, right: string | null): boolean {
+  return left?.replace(/\r\n/g, "\n") === right?.replace(/\r\n/g, "\n");
+}
 function toolName(value: unknown, label: string): string {
   const name = safeText(value, label, EVALUATION_LIMITS.MAX_NAME);
   if (name !== name.trim() || /[\r\n]/.test(name)) throw new EvaluationError(`${label} must be one name without surrounding spaces.`);
@@ -142,10 +146,10 @@ export function runScenario(scenario: Scenario, captures?: readonly CapturedTurn
     }
     const issue: string | null = mismatch ?? actual.unavailable ?? (expectedInput === null || actual.input === null || actual.reply === null || actual.errors === null
       ? "The input, completed reply or error count is unavailable."
-      : actual.input !== expectedInput ? "The captured input differs from the scripted user message." : null);
+      : !sameText(actual.input, expectedInput) ? "The captured input differs from the scripted user message." : null);
     previous = issue ? null : actual.reply;
     const reasons = issue ? [issue] : checkTools(scenario, index, actual, seen);
-    if (!issue && actual.reply !== turn.expectedReply) reasons.push("The reply differs from the expected text.");
+    if (!issue && !sameText(actual.reply, turn.expectedReply)) reasons.push("The reply differs from the expected text.");
     turns.push({ expectedInput, actual, status: issue ? "inconclusive" : reasons.length ? "fail" : "pass", reasons });
   }
   const status = turns.some(turn => turn.status === "fail") ? "fail"

@@ -155,6 +155,42 @@ test("captured turns come from a complete real conversation and ignore the simul
   await expect(page.getByText(/captured input differs/)).toHaveCount(0);
 });
 
+test("a model-only capture that asked for a refund stays inconclusive, and Windows line endings still match", async ({ page, request, runPhantom }, testInfo) => {
+  const attr = (key: string, stringValue: string) => ({ key, value: { stringValue } });
+  const clock = (ms: number) => String(BigInt(1_780_000_000_000 + ms) * 1_000_000n);
+  const spans = [
+    [first, 0, "Can I return this?", "Yes.\r\nIt is within 30 days.", null],
+    [last, 1000, "Wait, how much would I get back?", "You would get $249 back.", "issue_refund"],
+  ].flatMap(([id, offset, input, output, tool]) => {
+    const traceId = id as string, root = traceId.slice(-8) + "00000001", at = offset as number;
+    const shared = [attr("runphantom.conversation.id", "refund"), attr("ai.telemetry.metadata.runphantom.eventName", "Refund support")];
+    const generation = (slot: string, from: number, attributes: ReturnType<typeof attr>[]) => ({ traceId, spanId: traceId.slice(-8) + slot, parentSpanId: root, name: "ChatCompletion",
+      kind: 1, startTimeUnixNano: clock(at + from), endTimeUnixNano: clock(at + from + 50), status: { code: 1 },
+      attributes: [...shared, attr("openinference.span.kind", "LLM"), attr("llm.output_messages.0.message.role", "assistant"), ...attributes] });
+    return [
+      { traceId, spanId: root, name: "Support", kind: 1, startTimeUnixNano: clock(at), endTimeUnixNano: clock(at + 300), status: { code: 1 },
+        attributes: [...shared, attr("runphantom.span.kind", "agent_root"), attr("runphantom.input", input as string), attr("runphantom.output", output as string)] },
+      ...(tool ? [generation("00000002", 20, [attr("llm.output_messages.0.message.tool_calls.0.tool_call.function.name", tool as string)])] : []),
+      generation("00000003", 100, [attr("llm.output_messages.0.message.content", output as string)]),
+    ];
+  });
+  expect((await request.post(`${runPhantom.url}/v1/traces`, { data: { resourceSpans: [{ scopeSpans: [{ spans }] }] } })).ok()).toBe(true);
+  await page.goto(`${runPhantom.url}/evaluations?view=scenarios&runId=${last}`);
+  await page.getByRole("button", { name: "Start from messages" }).click();
+  await page.getByRole("button", { name: "Copy messages" }).click();
+  await expect(page.getByLabel("User message", { exact: true })).toHaveValue("Can I return this?");
+  await page.getByLabel("Expected reply", { exact: true }).fill("Yes.\nIt is within 30 days.");
+  await page.getByRole("button", { name: /Turn 2\. Wait, how much/ }).click();
+  await page.getByLabel("Expected reply", { exact: true }).fill("You would get $249 back.");
+  await page.getByRole("button", { name: "Check capture" }).click();
+  const summary = page.getByRole("status").filter({ hasText: "Captured conversation" });
+  await expect(summary).toContainText("1 of 2 turns passed");
+  await expect(summary).toContainText("inconclusive");
+  await expect(page.getByRole("heading", { name: "Turn 2", exact: true })).toBeVisible();
+  await expect(page.getByText("The capture does not show whether every tool the model requested ran.")).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("scenario-unrecorded-tool.png"), fullPage: true, animations: "disabled" });
+});
+
 test("scenario controls work on a narrow screen and protect edited turns on navigation", async ({ page, runPhantom }, testInfo) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 390, height: 844 });
