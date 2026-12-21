@@ -245,9 +245,12 @@ try{
 }finally{try{[Console]::Error.WriteLine('rp-first:before-disposal')}finally{if($null -ne $results){$results.Dispose()};if($null -ne $searcher){$searcher.Dispose()}};[Console]::Error.WriteLine('rp-first:after-disposal')};
 [Console]::Error.WriteLine('rp-first:before-output');[Console]::Out.Write($wire);[Console]::Error.WriteLine('rp-first:after-output');`;
 }
-type Ownership = { root: ChildProcess; pid: number | undefined; identity: Promise<string | null>; descendants: Map<number, string>; pending: Promise<void>; running?: boolean; timer?: ReturnType<typeof setInterval>; failure?: Error };
+type Ownership = { root: ChildProcess; pid: number | undefined; identity: Promise<string | null>; descendants: Map<number, string>; pending: Promise<void>; running?: boolean; timer?: ReturnType<typeof setInterval>; failure?: Error; missed?: Error };
 const ownership = new WeakMap<OwnedProcess, Ownership>();
 const MAX_DESCENDANTS = 64;
+// Each Windows snapshot starts PowerShell and WMI. At 100 ms a new one began as soon as the last ended, for every owned
+// process, competing with the birth and listener queries that must answer within command()'s 3 s limit.
+const OWNERSHIP_POLL_MS = process.platform === "win32" ? 2000 : 100;
 async function processRows(): Promise<ProcessRow[]> {
   if (process.platform === "darwin") return await darwinRows("all");
   if (process.platform === "win32") {
@@ -303,7 +306,12 @@ async function refreshOwnership(owned: OwnedProcess, lease: Ownership): Promise<
 function scheduleOwnership(owned: OwnedProcess, lease: Ownership): Promise<void> {
   if (lease.running) return lease.pending;
   lease.running = true;
-  lease.pending = refreshOwnership(owned, lease).catch(error => { lease.failure = error instanceof Error ? error : refusal("fixture_process_snapshot_failed"); }).finally(() => { lease.running = false; });
+  lease.pending = refreshOwnership(owned, lease).then(() => { lease.missed = undefined; }, error => {
+    const failure = error instanceof Error ? error : refusal("fixture_process_snapshot_failed");
+    // A query that never answered contradicts nothing, so the next complete snapshot replaces it. Every other refusal
+    // is evidence about identity and stays for the life of the lease.
+    if (failure.message === "native_observation_failed") lease.missed = failure; else lease.failure = failure;
+  }).finally(() => { lease.running = false; });
   return lease.pending;
 }
 export async function ownedProcessMatches(owned: OwnedProcess): Promise<boolean> {
@@ -316,7 +324,7 @@ export function launchOwnedProcess(file: string, args: string[], cwd: string, en
   const child = spawn(file, args, { cwd, env, detached: process.platform !== "win32", windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
   const owned: OwnedProcess = { child, closed: Promise.resolve(), closeObserved: false, error: null, identity: child.pid ? processIdentity(child.pid, true) : Promise.resolve(null) };
   const lease: Ownership = { root: child, pid: child.pid, identity: owned.identity, descendants: new Map(), pending: Promise.resolve() }; ownership.set(owned, lease);
-  lease.timer = setInterval(() => { void scheduleOwnership(owned, lease); }, 100); lease.timer.unref();
+  lease.timer = setInterval(() => { void scheduleOwnership(owned, lease); }, OWNERSHIP_POLL_MS); lease.timer.unref();
   void scheduleOwnership(owned, lease);
   owned.closed = new Promise(resolve => child.once("close", () => { owned.closeObserved = true; clearInterval(lease.timer); resolve(); }));
   child.once("error", error => { owned.error = error; });
@@ -333,7 +341,7 @@ export async function stopOwnedProcess(owned: OwnedProcess): Promise<{ pid: numb
   const lease = ownership.get(owned); if (!lease) throw refusal("fixture_process_unknown_owner");
   if (owned.child !== lease.root || owned.child.pid !== lease.pid || await owned.identity !== await lease.identity) throw refusal("fixture_process_identity_lost");
   clearInterval(lease.timer); await lease.pending; await scheduleOwnership(owned, lease);
-  let identityFailure = lease.failure;
+  let identityFailure = lease.failure ?? lease.missed;
   const pid = owned.child.pid, expected = await owned.identity; let forced = false;
   const rootIdentity = pid ? await processIdentity(pid) : null;
   if (rootIdentity && rootIdentity !== expected) identityFailure ??= refusal("fixture_process_identity_lost");

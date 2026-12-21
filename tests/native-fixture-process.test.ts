@@ -282,6 +282,23 @@ test.skipIf(process.platform === "win32")("an exited parent cannot abandon its r
 }, 15_000);
 
 
+test("a missed ownership poll does not fail teardown once a later observation succeeds", async () => {
+  const empty = await mkdtemp(path.join(tmpdir(), "runphantom-missed-poll-"));
+  const owned = launchOwnedProcess(process.execPath, ["-e", 'console.log("ready");setInterval(()=>{},1000)'], root, process.env);
+  const searchPath = process.env.PATH;
+  try {
+    await ready(owned); expect(await owned.identity).toBeTruthy();
+    // The poller finds ps, bun or powershell.exe through PATH, so every poll in this window fails to observe anything.
+    process.env.PATH = empty;
+    await Bun.sleep(process.platform === "win32" ? 5000 : 1000);
+  } finally {
+    process.env.PATH = searchPath;
+    const stopped = await stopOwnedProcess(owned).finally(() => rm(empty, { recursive: true, force: true }));
+    expect(stopped.closeObserved).toBe(true);
+  }
+  expect(alive(owned.child.pid!)).toBe(false);
+}, 20_000);
+
 test("a counterfeit owned handle cannot terminate a genuine live process", async () => {
   const owned = launchOwnedProcess(process.execPath, ["-e", 'console.log("ready");setInterval(()=>{},1000)'], root, process.env);
   try { await ready(owned); await expectFailure(stopOwnedProcess({ ...owned }), "fixture_process_unknown_owner"); expect(alive(owned.child.pid!)).toBe(true); }
