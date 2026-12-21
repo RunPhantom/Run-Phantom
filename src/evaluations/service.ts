@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { summarizeJudgeSpend } from "./judge-usage";
-import { EVALUATION_VERSION, SNAPSHOT_VERSION, EVALUATION_LIMITS as L, type Rule, type RuleResult, type Status, type DatasetCase, type DatasetCaseDraft, type DatasetExport, type Experiment, type Comparison } from "./protocol";
+import { normalizeEvaluationInput, EVALUATION_VERSION, SNAPSHOT_VERSION, EVALUATION_LIMITS as L, type Rule, type RuleResult, type Status, type DatasetCase, type DatasetCaseDraft, type DatasetExport, type Experiment, type Comparison } from "./protocol";
 import { parseDatasetCreate, parseDatasetUpdate, parseDatasetExport, parseExperimentDraft, parseReviewDraft, parseComparisonPairs, parseId, EvaluationError } from "./validation";
 import { sanitizeInput, sanitizeSnapshotText } from "./snapshot";
 import { evaluateRule, boundRuleResult, evaluatorVersion } from "./rules";
 import { evaluateRubric } from "./judge";
+import { snapshotTag } from "./candidates";
 import { loadSnapshot } from "./loader";
 import * as store from "./store";
 
@@ -116,9 +117,12 @@ export class EvaluationService {
     if (store.activeExperiments().length >= L.MAX_ACTIVE_JOBS) throw new EvaluationError("Two experiments are already queued or running", 409);
     const results = revision.cases.map((item) => {
       const assignment = draft.assignments.find((candidate) => candidate.caseId === item.id)!;
-      const snapshot = loadSnapshot(assignment.runId, assignment.outputSpanId);
+      const snapshot = loadSnapshot(assignment.runId, assignment.outputSpanId, undefined, assignment.expectedUpdatedAt);
+      if (assignment.expectedSnapshotTag !== undefined && snapshotTag(snapshot) !== assignment.expectedSnapshotTag) {
+        throw new EvaluationError("Selected evidence changed. Preview the run again before starting.", 409);
+      }
       const inputMatch = item.input === null || snapshot.input === null ? "unavailable" as const :
-        item.input.replace(/\r\n/g, "\n") === snapshot.input.replace(/\r\n/g, "\n") ? "match" as const : "mismatch" as const;
+        normalizeEvaluationInput(item.input) === normalizeEvaluationInput(snapshot.input) ? "match" as const : "mismatch" as const;
       return { caseId: item.id, caseName: item.name, runId: assignment.runId, inputMatch, status: "inconclusive" as const,
         checks: item.rules.map((rule) => pending(rule)), snapshot, case: item };
     });

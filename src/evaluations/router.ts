@@ -2,6 +2,7 @@ import express, { type Request, type Response, type NextFunction } from "express
 import type { EvaluationService } from "./service";
 import { parseId, parseVersion, EvaluationError } from "./validation";
 import { loadSnapshot, listResponseSpans } from "./loader";
+import { previewCandidates, snapshotTag } from "./candidates";
 import * as store from "./store";
 import { redactText } from "../verification/serialization";
 import { createEvaluationReport, evaluationReportJUnit } from "./report";
@@ -31,11 +32,23 @@ export function createEvaluationRouter(service: EvaluationService, evidence?: { 
   router.get("/datasets", route((_req, res) => res.json(store.listDatasets())));
   router.post("/datasets", route((req, res) => res.status(201).json(service.createDataset(req.body))));
   router.post("/datasets/import", route((req, res) => res.status(201).json(service.importDataset(req.body))));
+  const candidates = route((req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const selected = version(req.query.version);
+    if (!selected) throw new EvaluationError("Candidate matching requires a dataset version");
+    res.json(previewCandidates(parseId(req.params.id), selected, req.method === "POST" ? req.body ?? null : undefined));
+  });
+  router.get("/datasets/:id/candidates", candidates);
+  router.post("/datasets/:id/candidates", candidates);
   router.get("/datasets/:id/export", route((req, res) => res.json(service.exportDataset(parseId(req.params.id), version(req.query.version)))));
   router.get("/datasets/:id", route((req, res) => res.json(store.getRevision(parseId(req.params.id), version(req.query.version)))));
   router.put("/datasets/:id", route((req, res) => res.status(201).json(service.updateDataset(parseId(req.params.id), req.body))));
   router.delete("/datasets/:id", route((req, res) => { store.deleteDataset(parseId(req.params.id)); res.status(204).end(); }));
-  router.get("/runs/:id/snapshot", route((req, res) => res.json(loadSnapshot(parseId(req.params.id), req.query.outputSpanId === undefined ? undefined : parseId(req.query.outputSpanId)))));
+  router.get("/runs/:id/snapshot", route((req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const snapshot = loadSnapshot(parseId(req.params.id), req.query.outputSpanId === undefined ? undefined : parseId(req.query.outputSpanId));
+    res.json({ ...snapshot, snapshotTag: snapshotTag(snapshot) });
+  }));
   router.get("/runs/:id/response-spans", route((req, res) => res.json(listResponseSpans(parseId(req.params.id)))));
   router.get("/experiments", route((_req, res) => res.json(store.listExperiments())));
   router.get("/judge-spend", route((_req, res) => res.json(store.judgeSpendTotals())));

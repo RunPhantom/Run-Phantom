@@ -2,55 +2,20 @@ import { useEffect, useId, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
 import { DisabledReason, Field, Select } from "./field";
-import { ResponseSpanSelect, SnapshotPreview, Verdict, measurement } from "./SnapshotPreview";
+import { SnapshotPreview, Verdict, measurement } from "./SnapshotPreview";
 import { textareaClass, ruleLabel } from "./RuleEditor";
-import { evaluationsApi, type DatasetRevision, type Experiment, type Snapshot, type Comparison, type ExperimentSummary } from "../../api/evaluations";
-import { useRuns } from "../../hooks/use-runs";
+import { evaluationsApi, type Experiment, type Comparison, type ExperimentSummary } from "../../api/evaluations";
 import { plural } from "../../utils/helpers";
 import { CaseReview } from "./CaseReview";
 import { ScoreDistribution } from "./ScoreDistribution";
 import { JudgeSpendSummary, JudgeUsageLine } from "./JudgeCost";
-import { runOptionLabel } from "./EvaluationOverview";
 import type { ComparisonRequest } from "./ExperimentIndex";
 import { percent } from "./overview-model";
 
 function evidenceValue(value: unknown): string { if (value === null || value === undefined) return "Unavailable"; if (typeof value === "string") return value === "" ? "(Empty text)" : value; return JSON.stringify(value); }
 
-export function startBlocker(revision: DatasetRevision, name: string, assigned: (caseId: string) => boolean, needsConsent: boolean): string | null {
-  if (!revision.cases.length) return "Add a case and save a new revision first.";
-  const missing = revision.cases.filter(item => !assigned(item.id)).length;
-  if (missing) return `Choose a run for ${plural(missing, "more case")}.`;
-  if (!name.trim()) return "Name the experiment to start it.";
-  if (needsConsent) return "Allow the model grader to receive the run data, or remove the model rubric rule from the dataset.";
-  return null;
-}
-
-export function StartExperiment({ revision, onStarted }: { revision: DatasetRevision; onStarted: (experiment: Experiment) => void }) {
-  const runs = useRuns();
-  const reasonId = useId();
-  const [name, setName] = useState("");
-  const [assignments, setAssignments] = useState<Record<string, { runId: string; outputSpanId: string }>>({});
-  const [preview, setPreview] = useState<{ caseId: string; snapshot: Snapshot } | null>(null);
-  const [allowModelJudges, setAllowModelJudges] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-  const hasRubric = revision.cases.some(item => item.rules.some(rule => rule.kind === "rubric"));
-  const blocker = startBlocker(revision, name, caseId => !!assignments[caseId]?.runId, hasRubric && !allowModelJudges);
-  async function perform(work: () => Promise<void>) { if (busy) return; setBusy(true); setError(""); try { await work(); } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not start experiment."); } finally { setBusy(false); } }
-  return <section aria-label="Start experiment" className="space-y-4">
-    <p className="text-13 leading-relaxed text-rp-ink-muted">Pick a captured run for each case in revision {revision.version}. Run Phantom grades what each run already recorded and does not rerun your agent. A run is graded only when its input matches the case input.</p>
-    {error && <p role="alert" className="text-13 text-rp-danger">{error}</p>}
-    <fieldset className="space-y-4" disabled={busy}>
-      <Field label="Experiment name"><Input value={name} onChange={event => setName(event.target.value)} maxLength={128} placeholder="Baseline checkout" /></Field>
-      {revision.cases.map(item => { const assignment = assignments[item.id] ?? { runId: "", outputSpanId: "" }; return <div key={item.id} className="space-y-3 rounded-md border border-rp-line p-3"><h3 className="text-13 font-semibold">{item.name}</h3><Field label={`Candidate run for ${item.name}`}><Select value={assignment.runId} onChange={event => { setAssignments(previous => ({ ...previous, [item.id]: { runId: event.target.value, outputSpanId: "" } })); setPreview(null); }}><option value="">Choose a captured run</option>{runs.data?.map(run => <option key={run.id} value={run.id}>{runOptionLabel(run)}</option>)}</Select></Field>{assignment.runId && <><ResponseSpanSelect runId={assignment.runId} value={assignment.outputSpanId} label={`Response span for ${item.name}`} onChange={value => { setAssignments(previous => ({ ...previous, [item.id]: { ...assignment, outputSpanId: value } })); setPreview(null); }} /><Button variant="ghost" size="sm" aria-label={`Preview candidate for ${item.name}`} onClick={() => void perform(async () => setPreview({ caseId: item.id, snapshot: await evaluationsApi.snapshot(assignment.runId, assignment.outputSpanId || undefined) }))}>Preview candidate</Button></>}{preview?.caseId === item.id && <SnapshotPreview snapshot={preview.snapshot} title="Candidate snapshot" />}</div>; })}
-      {hasRubric && <label className="flex items-start gap-2 text-13 leading-relaxed"><input type="checkbox" className="mt-0.5" checked={allowModelJudges} onChange={event => setAllowModelJudges(event.target.checked)} /><span>Allow model judges to send selected trace data to the chosen providers<span className="mt-1 block text-rp-ink-muted">A model rubric rule sends each run's input and response to OpenAI or Anthropic with your saved key, and you pay for those calls. A model rubric rule counts like any other rule: it passes when the score reaches your passing score, a lower score fails the case, and an unanswered call leaves the case ungraded. You are asked again for every experiment.</span></span></label>}
-      <div className="space-y-2"><Button disabled={!!blocker} aria-describedby={blocker ? reasonId : undefined} onClick={() => void perform(async () => { const consent = allowModelJudges; setAllowModelJudges(false); const started = await evaluationsApi.start({ datasetId: revision.datasetId, version: revision.version, name: name.trim(), assignments: revision.cases.map(item => ({ caseId: item.id, runId: assignments[item.id].runId, ...(assignments[item.id].outputSpanId ? { outputSpanId: assignments[item.id].outputSpanId } : {}) })), ...(hasRubric ? { allowModelJudges: consent } : {}) }); onStarted(started); })}>Start experiment</Button><DisabledReason id={reasonId} reason={!busy && blocker} /></div>
-    </fieldset>
-    {busy && <p role="status" className="text-13">Reading the chosen runs…</p>}
-  </section>;
-}
+export { StartExperiment, startBlocker } from "./StartExperiment";
 
 const statusWords = { queued: "queued", running: "running", completed: "completed", cancelled: "cancelled" } as const;
 

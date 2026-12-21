@@ -3,10 +3,14 @@ import { EVALUATION_LIMITS as L, type SnapshotRun, type SnapshotSpan } from "./p
 import { snapshotRun, sanitizeSnapshotText } from "./snapshot";
 import { parseId, EvaluationError } from "./validation";
 
-function assertSpanBounds(runId: string): void {
+export interface SnapshotBudget { remainingSpans: number; remainingBytes: number }
+
+function assertSpanBounds(runId: string, budget?: SnapshotBudget): void {
   const db = getDrizzleDb().$client;
-  const count = db.query("SELECT COUNT(*) AS n FROM spans WHERE run_id = ?").get(runId) as { n: number };
-  if (count.n > L.MAX_SPANS) throw new EvaluationError("Trace exceeds the evaluation span limit", 413);
+  const limit = Math.min(L.MAX_SPANS, budget?.remainingSpans ?? L.MAX_SPANS);
+  const count = db.query("SELECT COUNT(*) AS n FROM (SELECT 1 FROM spans WHERE run_id = ? LIMIT ?)").get(runId, limit + 1) as { n: number };
+  if (count.n > limit) throw new EvaluationError("Trace exceeds the evaluation span limit", 413);
+  if (budget) budget.remainingSpans -= count.n;
   const oversizedIds = db.query(`SELECT COUNT(*) AS n FROM spans WHERE run_id = ? AND
     (length(id) > 128 OR length(parent_span_id) > 128 OR length(CAST(id AS BLOB)) > 512 OR length(CAST(parent_span_id AS BLOB)) > 512)`).get(runId) as { n: number };
   if (oversizedIds.n) throw new EvaluationError("Trace identity exceeds the evaluation acquisition limit", 413);
@@ -35,7 +39,7 @@ export function listResponseSpans(runId: string): { spans: Array<{ id: string; n
 }
 
 /** Withhold oversized payloads in SQLite before any JavaScript string or normalizer sees them. */
-export function loadSnapshot(runId: string, outputSpanId?: string) {
+export function loadSnapshot(runId: string, outputSpanId?: string, budget?: SnapshotBudget, expectedUpdatedAt?: number) {
   parseId(runId); if (outputSpanId !== undefined) parseId(outputSpanId);
   const db = getDrizzleDb();
   return db.transaction(() => {
@@ -45,7 +49,10 @@ export function loadSnapshot(runId: string, outputSpanId?: string) {
       CASE WHEN length(CAST(event_name AS BLOB)) <= 4096 THEN event_name ELSE NULL END AS event_name,
       started_at, last_updated_at FROM runs WHERE id = ?`).get(runId) as SnapshotRun | null;
     if (!run) throw new EvaluationError("Run not found", 404);
-    assertSpanBounds(runId);
+    if (expectedUpdatedAt !== undefined && run.last_updated_at !== expectedUpdatedAt) {
+      throw new EvaluationError("A selected run changed. Refresh matches and preview the run again.", 409);
+    }
+    assertSpanBounds(runId, budget);
     const size = db.$client.query(`SELECT COALESCE(SUM(
       CASE WHEN length(CAST(input_payload AS BLOB)) <= ? THEN length(CAST(input_payload AS BLOB)) ELSE 0 END +
       CASE WHEN length(CAST(output_payload AS BLOB)) <= ? THEN length(CAST(output_payload AS BLOB)) ELSE 0 END +
@@ -59,6 +66,13 @@ export function loadSnapshot(runId: string, outputSpanId?: string) {
       CASE WHEN length(CAST(span_type AS BLOB)) <= 128 THEN length(CAST(span_type AS BLOB)) ELSE 0 END), 0) AS bytes
       FROM spans WHERE run_id = ?`).get(L.MAX_PAYLOAD_BYTES, L.MAX_PAYLOAD_BYTES, L.MAX_PAYLOAD_BYTES, L.MAX_PAYLOAD_BYTES, runId) as { bytes: number };
     if (size.bytes > L.MAX_ACQUIRED_PAYLOAD_BYTES) throw new EvaluationError("Trace payloads exceed the bounded evaluation acquisition limit", 413);
+    // Multiple reads share one allowance. A later normalization failure cannot refund an acquired payload.
+    if (budget) {
+      const bytes = size.bytes + [run.id, run.name, run.display_name, run.event_name]
+        .reduce<number>((total, value) => total + Buffer.byteLength(value ?? ""), 0);
+      if (bytes > budget.remainingBytes) throw new EvaluationError("Trace selection exceeds the evaluation acquisition limit", 413);
+      budget.remainingBytes -= bytes;
+    }
     const rows = db.$client.query(`SELECT id, run_id, parent_span_id,
       CASE WHEN length(CAST(name AS BLOB)) <= 4096 THEN name ELSE '[TRUNCATED]' END AS name,
       CASE WHEN length(CAST(span_type AS BLOB)) <= 128 THEN span_type ELSE NULL END AS span_type,
