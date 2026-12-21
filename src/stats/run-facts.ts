@@ -178,7 +178,46 @@ export function selectRunAggregates(db: Database, where: string, params: readonl
 
 const cache = new Map<string, { fingerprint: string; facts: RunFacts }>();
 
+interface ReadWindow {
+  key: string;
+  revision: string;
+  rows: readonly RunRow[];
+}
+let windows = new WeakMap<Database, ReadWindow[]>();
+
+function revision(db: Database): string {
+  // total_changes covers writes on this connection. data_version covers
+  // commits by other connections, including the ingest process.
+  return (db.query("SELECT total_changes() || ':' || data_version || ':' || schema_version AS version FROM pragma_data_version, pragma_schema_version").get() as { version: string }).version;
+}
+
+/** Reuse just the raw rows. Status, live cutoffs, sorting and totals are time-dependent. */
+export function readRunWindow(db: Database, path: string, where: string, params: readonly (number | string)[]): readonly RunRow[] {
+  const read = () => loadRunRows(db, path, selectRunAggregates(db, where, params));
+  if (db.inTransaction) return read();
+  const before = revision(db);
+  const key = JSON.stringify([path, where, params]);
+  const candidates = (windows.get(db) ?? []).filter(item => item.revision === before);
+  const hit = candidates.find(item => item.key === key);
+  if (hit) return hit.rows;
+  const rows = read();
+  // Keep at most two bounded selections per connection, and never retain a
+  // read across a concurrent commit or a large set of source metadata.
+  if (rows.length <= 10_000 && revision(db) === before) {
+    let chars = 0;
+    for (const row of rows) {
+      chars += row.id.length + (row.metadata?.length ?? 0) + (row.name?.length ?? 0) + (row.display_name?.length ?? 0)
+        + (row.event_name?.length ?? 0) + (row.user_id?.length ?? 0) + (row.convo_id?.length ?? 0)
+        + (row.event_id?.length ?? 0) + (row.legacy_model?.length ?? 0);
+      if (chars > 4_000_000) return rows;
+    }
+    windows.set(db, [{ key, revision: before, rows }, ...candidates.slice(0, 1)]);
+  }
+  return rows;
+}
+
 export function clearRunFactsCache(): void {
+  windows = new WeakMap();
   cache.clear();
 }
 
