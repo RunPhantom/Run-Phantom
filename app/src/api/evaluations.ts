@@ -1,4 +1,5 @@
 import { apiJson, jsonInit } from "./request";
+import type { CandidatePreview } from "../../../src/evaluations/protocol";
 import type { Dataset, DatasetRevision, DatasetCaseDraft, DatasetExport, Snapshot, Experiment, ExperimentSummary, ExperimentDraft, Comparison, Review, JudgeSpend } from "../../../src/evaluations/protocol";
 export interface JudgeSpendTotals { experiments: number; experimentsWithJudgeCalls: number; experimentsWithoutUsageRecord: number; spend: JudgeSpend | null }
 export type { Rule, RuleResult, Snapshot, Dataset, DatasetRevision, DatasetCase, DatasetCaseDraft, DatasetExport, Assignment, Experiment, ExperimentSummary, ExperimentDraft, Review, Comparison, Status } from "../../../src/evaluations/protocol";
@@ -14,6 +15,7 @@ const versionQuery = (version?: number) => version === undefined ? "" : `?versio
 export const evaluationsApi = {
   datasets: () => apiJson<Dataset[]>(`${root}/datasets`),
   createDataset: (name: string) => apiJson<DatasetRevision>(`${root}/datasets`, jsonInit("POST", { name })),
+  candidates: (id: string, version: number, signal?: AbortSignal) => apiJson<CandidatePreview>(datasetPath(id) + "/candidates" + versionQuery(version), { signal, cache: "no-store" }),
   revision: (id: string, version?: number) => apiJson<DatasetRevision>(datasetPath(id) + versionQuery(version)),
   saveRevision: (id: string, expectedVersion: number, cases: DatasetCaseDraft[]) => apiJson<DatasetRevision>(datasetPath(id), jsonInit("PUT", { expectedVersion, cases })),
   deleteDataset: async (id: string) => {
@@ -22,13 +24,13 @@ export const evaluationsApi = {
   },
   exportDataset: (id: string, version?: number) => apiJson<DatasetExport>(`${datasetPath(id)}/export${versionQuery(version)}`),
   importDataset: (value: unknown) => apiJson<DatasetRevision>(`${root}/datasets/import`, jsonInit("POST", value)),
-  snapshot: (id: string, outputSpanId?: string) => apiJson<Snapshot>(`${root}/runs/${encodeURIComponent(id)}/snapshot${outputSpanId ? `?outputSpanId=${encodeURIComponent(outputSpanId)}` : ""}`),
-  responseSpans: (runId: string) => apiJson<{ spans: Array<{ id: string; name: string; spanType: string }>; truncated: boolean }>(`${root}/runs/${encodeURIComponent(runId)}/response-spans`),
+  snapshot: (id: string, outputSpanId?: string, signal?: AbortSignal) => apiJson<Snapshot & { snapshotTag: string }>(`${root}/runs/${encodeURIComponent(id)}/snapshot${outputSpanId ? `?outputSpanId=${encodeURIComponent(outputSpanId)}` : ""}`, { signal, cache: "no-store" }),
+  responseSpans: (runId: string, signal?: AbortSignal) => apiJson<{ spans: Array<{ id: string; name: string; spanType: string | null }>; truncated: boolean }>(`${root}/runs/${encodeURIComponent(runId)}/response-spans`, { signal, cache: "no-store" }),
   analyzeTrials: (experimentIds: string[], signal?: AbortSignal) => apiJson<TrialAnalysis>(`${root}/analyses/repeated-trials`, jsonInit("POST", { experimentIds }, { signal })),
   analyzeDistribution: (selection: DistributionRequest, signal?: AbortSignal) => apiJson<ScoreDistributionAnalysis>(`${root}/analyses/score-distributions`, jsonInit("POST", selection, { signal })),
   experiments: () => apiJson<ExperimentSummary[]>(`${root}/experiments`),
   judgeSpend: (signal?: AbortSignal) => apiJson<JudgeSpendTotals>(`${root}/judge-spend`, { signal, cache: "no-store" }),
-  start: (draft: ExperimentDraft) => apiJson<Experiment>(`${root}/experiments`, jsonInit("POST", draft)),
+  start: (draft: ExperimentDraft, signal?: AbortSignal) => apiJson<Experiment>(`${root}/experiments`, jsonInit("POST", draft, { signal })),
   experiment: (id: string, signal?: AbortSignal) => apiJson<Experiment>(experimentPath(id), { signal }),
   report: async (id: string, format: "json" | "junit") => {
     const response = await fetch(`${experimentPath(id)}/report?${new URLSearchParams({ format })}`);
