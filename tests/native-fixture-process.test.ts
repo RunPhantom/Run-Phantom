@@ -169,7 +169,7 @@ test("a live registered process acquires an exact native birth before cleanup au
       await Promise.race([owned.closed, Bun.sleep(3000).then(() => { throw new Error("probe_pipe_not_closed"); })]);
     } else await stopOwnedProcess(owned);
   }
-}, 40_000); // Eight finite 3s probes; the native observation deadline itself remains unchanged.
+}, 55_000); // One 15 s first observation, then eight finite 3 s probes when it fails.
 
 test("a native digest mismatch and a script artifact refuse before a daemon or private store exists", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "runphantom-native-refusal-"));

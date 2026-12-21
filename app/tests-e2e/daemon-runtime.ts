@@ -113,11 +113,14 @@ export function makeNativeCommandFailure(error: unknown, child: unknown, stdout:
 export function nativeCommandFailure(error: unknown): NativeCommandFailureRecord | null {
   return error && typeof error === "object" ? commandFailures.get(error as Error) ?? null : null;
 }
+// The first PowerShell on a hosted Windows runner can need more than 3 s just to start: runs 50901496433 and 50918378594
+// were killed at 3.1 s before the script's first line, while later launches took about 350 ms.
+const FIRST_WINDOWS_BIRTH_MS = 15_000;
 function command(file: string, args: string[], maxBuffer = 64 * 1024, firstWindowsBirth = false): Promise<string> {
   const env = process.platform === "win32" ? windowsNativeEnvironment(process.env) : { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, LANG: "C", TZ: "UTC" };
   return new Promise((resolve, reject) => {
     const began = performance.now();
-    const child = execFile(file, args, { timeout: 3000, maxBuffer, windowsHide: true, env },
+    const child = execFile(file, args, { timeout: firstWindowsBirth ? FIRST_WINDOWS_BIRTH_MS : 3000, maxBuffer, windowsHide: true, env },
       (error, stdout, stderr) => error ? reject(firstWindowsBirth
         ? makeNativeCommandFailure(error, child, stdout, stderr, performance.now() - began)
         : refusal("native_observation_failed")) : resolve(stdout));
