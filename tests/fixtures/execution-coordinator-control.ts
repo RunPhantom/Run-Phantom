@@ -76,7 +76,8 @@ try {
       userMessage: item.case.input, messages: [{ role: "user", content: item.case.input }] }),
   }));
   if (process.platform === "win32") assert.throws(() => registeredExecutionDispatcher("native", frozen.id), /policy file is unavailable/);
-  const native = process.platform === "win32" || Bun.argv[3] === "controlled"
+  const useControlled = process.platform === "win32" || Bun.argv[3] === "controlled";
+  const native = useControlled
     ? { dispatch: controlled, policy: { costAccount: "controlled" }, policyDigest: sha("controlled") }
     : registeredExecutionDispatcher("native", frozen.id);
   db.exec(EXECUTION_STORAGE_SQL);
@@ -92,7 +93,9 @@ try {
   if (scenario === "population") await ingest(30, frozen.cases.find(item => item.case.id === "15-preexisting")!.attempts[0].id);
   const admitted = store.admit(frozen, { costAccount: native.policy.costAccount, policyDigest: native.policyDigest, maximumAttemptMicrousd: 0, maximumTotalMicrousd: 0 });
   const controller = new AbortController();
-  const running = coordinateExecution(frozen.id, admitted.token, store, authority, { signal: controller.signal, dispatch: native.dispatch });
+  const running = coordinateExecution(frozen.id, admitted.token, store, authority, {
+    signal: controller.signal, ...(useControlled ? { dispatch: native.dispatch } : {}),
+  });
   if (scenario !== "population") {
     await received;
     if (scenario === "stale-owner") current = false; else { store.cancel(frozen.id); controller.abort(); }
