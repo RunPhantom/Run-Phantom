@@ -90,7 +90,7 @@ export function CaseReview({ cases, baseline, candidate }: { cases: Row[]; basel
         <span>Reported cost <b>{measurement(costUsd, " USD")}</b></span>
       </div>
       {a.isError || b.isError ? <p role="alert">Could not load the frozen evidence. <button type="button" onClick={() => { void a.refetch(); void b.refetch(); }}>Retry</button></p>
-        : !a.data || !b.data ? <p>Loading frozen evidence…</p>
+        : a.data?.status !== "completed" || b.data?.status !== "completed" ? <p>Loading frozen evidence…</p>
         : !left || !right ? <p>Case evidence unavailable.</p>
         : <Evidence left={left} right={right} names={[a.data.name, b.data.name]} />}
     </div>
