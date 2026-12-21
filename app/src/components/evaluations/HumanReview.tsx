@@ -93,7 +93,7 @@ export function HumanReview({ cases, visible, selected, onSelect, ratingRef, bus
         <Button ref={saveButton} disabled={!!blocker} aria-describedby={blocker ? reasonId : undefined} onClick={() => void save()}>Save human review</Button>
         <DisabledReason id={reasonId} reason={blocker} />
         {feedback && <p role={feedback.role}
-          className={feedback.role === "alert" ? "text-13 text-rp-danger" : "text-13"}>{feedback.message}</p>}
+          className={`min-w-0 text-13 [overflow-wrap:anywhere] ${feedback.role === "alert" ? "text-rp-danger" : ""}`}>{feedback.message}</p>}
       </div>
     </fieldset>
     {error ? <div role="alert" className="evaluation-alert">
@@ -101,9 +101,9 @@ export function HumanReview({ cases, visible, selected, onSelect, ratingRef, bus
       <Button ref={retryButton} size="sm" variant="outline" onClick={onRetry}>Retry reviews</Button>
     </div> : reviews && <details>
       <summary className="rp-disclosure cursor-pointer text-13">Review history ({reviews.length})</summary>
-      <ol className="mt-2 space-y-2 text-13">{reviews.map(review => <li key={review.id}>
+      <ol className="mt-2 space-y-2 text-13">{reviews.map(review => <li key={review.id} className="[overflow-wrap:anywhere]">
         <strong>{names.get(review.caseId) ?? "Case"}: {review.rating}</strong> · {new Date(review.createdAt).toLocaleString()}
-        <p className="whitespace-pre-wrap break-words">{review.note || "No note"}</p>
+        <p className="whitespace-pre-wrap">{review.note || "No note"}</p>
       </li>)}</ol>
     </details>}
   </section>;

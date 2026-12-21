@@ -176,3 +176,32 @@ test("a workspace clear missed during an outage erases unfinished review notes o
   await expect(form).toHaveCount(0, { timeout: 15_000 });
   await expect(page.getByText("Experiment not found")).toBeVisible();
 });
+
+test("long case and experiment names wrap inside a narrow screen", async ({ page, request, runPhantom }) => {
+  const caseName = "mcp__linear_server__update_pull_request_review_finding_status".repeat(2).slice(0, 100);
+  const experimentName = `nightly_${"checkout_regression_".repeat(5)}`.slice(0, 100);
+  await startCases(request, runPhantom.url, [caseName], experimentName);
+  const { form, reviewCase, save } = await openExperiment(page, runPhantom.url, experimentName);
+  await reviewCase.selectOption({ label: caseName });
+  await save.click();
+  await expect(form.getByRole("status")).toBeVisible();
+  await form.getByText("Review history (1)").click();
+  const results = page.getByRole("region", { name: "Experiment results" });
+  for (const width of [390, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    const overflowing = await results.evaluate(section => {
+      const edge = section.getBoundingClientRect().right + 0.5;
+      const texts = document.createTreeWalker(section, NodeFilter.SHOW_TEXT);
+      const found: string[] = [];
+      while (texts.nextNode()) {
+        const parent = texts.currentNode.parentElement!;
+        if (parent.closest("select, details:not([open])")) continue;
+        const range = document.createRange();
+        range.selectNodeContents(texts.currentNode);
+        if ([...range.getClientRects()].some(box => box.width && box.right > edge)) found.push(`${parent.tagName}: ${texts.currentNode.textContent}`);
+      }
+      return found;
+    });
+    expect(overflowing, `text past the results edge at ${width}px`).toEqual([]);
+  }
+});

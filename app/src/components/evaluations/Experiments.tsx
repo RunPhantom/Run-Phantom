@@ -120,7 +120,7 @@ export function ExperimentResults({ experimentId }: { experimentId: string }) {
     });
   }
   return <section aria-label="Experiment results" className="rp-fade-rise space-y-4 border-t border-rp-line-muted pt-6">
-    <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-base font-semibold">{data.name}</h2><div className="flex items-center gap-3"><span role="status" className="rp-meta capitalize">{statusWords[data.status]}</span><Verdict status={data.verdict} /></div></div>
+    <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="min-w-0 text-base font-semibold [overflow-wrap:anywhere]">{data.name}</h2><div className="flex items-center gap-3"><span role="status" className="rp-meta capitalize">{statusWords[data.status]}</span><Verdict status={data.verdict} /></div></div>
     <p className="text-13 text-rp-ink-muted">{data.datasetName} · revision {data.datasetVersion} · {data.summary.pass} / {plural(data.summary.total, "case")} passed ({percent(data.summary.passRate)}) · {data.summary.fail} failed · {data.summary.inconclusive} could not be graded.</p>
     {data.results.some(result => result.checks.some(check => check.source === "llm")) && <JudgeSpendSummary spend={data.summary.judgeSpend} />}
     {experiment.error && <p role="alert" className="text-13 text-rp-danger">These results could not be refreshed. {experiment.error.message}</p>}
@@ -147,7 +147,7 @@ export function ExperimentResults({ experimentId }: { experimentId: string }) {
       return <article key={result.caseId} ref={linked ? linkedCase : undefined} tabIndex={-1}
         aria-label={`${result.caseName}: ${result.status}`} className="space-y-3 border-t border-rp-line pt-4 focus-visible:outline-rp-blue">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="break-words text-sm font-semibold">{result.caseName}</h3>
+          <h3 className="min-w-0 text-sm font-semibold [overflow-wrap:anywhere]">{result.caseName}</h3>
           <div className="flex flex-wrap items-center gap-3">
             <Verdict status={result.status} />
             {ready && <Button size="sm" variant="outline" disabled={busy} aria-label={`Review case ${result.caseName}`}
