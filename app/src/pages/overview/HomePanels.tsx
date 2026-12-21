@@ -1,10 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { ArrowRight, FlaskConical, ListChecks } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { LatestRunRow, Overview, OverviewLiveRun, OverviewWindow } from "../../api/overview";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { BarList, ChartFrame, StackedBars, compact, relativeTimeLabel, type StackSeries } from "../../components/charts";
-import { ago, fmt, runDisplayName, runStatus, runStatusTone } from "../../utils/helpers";
+import { ago, fmt, plural, runDisplayName, runStatus, runStatusTone, uniqueRunIdPrefixes } from "../../utils/helpers";
 import { fmtCost } from "../../utils/costs";
 import { runPath, traceSpanPath } from "../../utils/navigation";
 import { useRunStatus } from "../../hooks/use-run-status";
@@ -111,9 +113,28 @@ function Dot({ tone, pulse }: { tone: "danger" | "warning" | "success" | "neutra
   return <span aria-hidden="true" className={cn("mt-1.5 size-2 shrink-0 rounded-full", color, pulse && "pulse-dot")} />;
 }
 
+function duplicateLabels(rows: { id: string; name: string }[]) {
+  const repeated = rows.filter(row => rows.some(other => other.name === row.name && other.id !== row.id));
+  const labels = uniqueRunIdPrefixes(repeated.map(row => row.id));
+  for (const [id, prefix] of labels) {
+    if (prefix.length > 10) labels.set(id, `…${prefix.slice(-8)}`);
+  }
+  return labels;
+}
+
+function RunName({ name, id, label }: { name: string; id: string; label?: string }) {
+  return (
+    <span className="flex min-w-0 items-baseline gap-2">
+      <span className="truncate text-13 font-medium text-rp-ink">{name}</span>
+      {label && <span className="shrink-0 font-mono text-12 text-rp-ink-subtle" title={id}>{label}</span>}
+    </span>
+  );
+}
+
 export function NeedsALookPanel({ overview }: { overview: Overview }) {
   const tools = overview.topFailingTools.slice(0, 2);
   const failures = overview.recentFailures.slice(0, tools.length ? 2 : 4);
+  const labels = duplicateLabels(failures.map(({ runId, name }) => ({ id: runId, name })));
   const failed = overview.kpis.failed.value ?? 0;
   const withErrors = overview.kpis.completedWithErrors.value ?? 0;
   const window = overview.window.selection;
@@ -126,11 +147,14 @@ export function NeedsALookPanel({ overview }: { overview: Overview }) {
       {failures.length === 0 ? (
         <p className="flex items-start gap-2 py-2 text-13 text-rp-ink-muted"><Dot tone="success" />Nothing needs a look. No run failed or hit an error {WINDOW_COPY[window].phrase}.</p>
       ) : (
-        <ul className="-mx-2 flex flex-col">
+        <ul className="-mx-2 flex flex-col gap-2">
           {failures.map(failure => {
             const target = failure.error ? traceSpanPath("/runs", failure.runId, failure.error.spanId) : runPath(failure.runId);
             const step = failure.error?.step;
             const message = failure.error?.message;
+            const runId = encodeURIComponent(failure.runId);
+            const label = labels.get(failure.runId);
+            const subject = label ? `${failure.name} ${label}` : failure.name;
             return (
               <li key={failure.runId}>
                 <Link
@@ -141,7 +165,7 @@ export function NeedsALookPanel({ overview }: { overview: Overview }) {
                   <Dot tone={failure.status === "failed" ? "danger" : "warning"} />
                   <span className="min-w-0 flex-1">
                     <span className="flex items-baseline justify-between gap-3">
-                      <span className="truncate text-13 font-medium text-rp-ink">{failure.name}</span>
+                      <RunName name={failure.name} id={failure.runId} label={label} />
                       <span className="shrink-0 font-mono text-12 text-rp-ink-subtle">{ago(failure.startedAt)}</span>
                     </span>
                     <span className="block truncate text-12 text-rp-ink-subtle" title={message ?? undefined}>
@@ -152,6 +176,18 @@ export function NeedsALookPanel({ overview }: { overview: Overview }) {
                     </span>
                   </span>
                 </Link>
+                <div className="ml-[26px] flex flex-wrap items-center gap-x-4">
+                  <Button asChild variant="link" size="sm" className="rp-touch-target min-h-7 gap-1.5">
+                    <Link to={`/evaluations?runId=${runId}`} aria-label={`Evaluate ${subject}`}>
+                      <FlaskConical aria-hidden="true" />Evaluate
+                    </Link>
+                  </Button>
+                  <Button asChild variant="link" size="sm" className="rp-touch-target min-h-7 gap-1.5">
+                    <Link to={`/review-queues?runId=${runId}`} aria-label={`Review ${subject} in a queue`}>
+                      <ListChecks aria-hidden="true" />Review
+                    </Link>
+                  </Button>
+                </div>
               </li>
             );
           })}
@@ -259,7 +295,7 @@ export function ModelsPanel({ overview }: { overview: Overview }) {
 const TONE_DOT = { success: "success", warning: "warning", danger: "danger", neutral: "neutral" } as const;
 const NO_FRESH: ReadonlySet<string> = new Set();
 
-function ActivityLine({ id, href, status, statusLabel, tone, live, name, meta, at, fresh }: {
+function ActivityLine({ id, href, status, statusLabel, tone, live, name, label, meta, at, fresh }: {
   id: string;
   href: string;
   status: string;
@@ -267,6 +303,7 @@ function ActivityLine({ id, href, status, statusLabel, tone, live, name, meta, a
   tone: keyof typeof TONE_DOT;
   live: boolean;
   name: string;
+  label?: string;
   meta: readonly (string | null | undefined)[];
   at: number;
   fresh: boolean;
@@ -281,15 +318,13 @@ function ActivityLine({ id, href, status, statusLabel, tone, live, name, meta, a
         data-activity-status={status}
       >
         <Dot tone={TONE_DOT[tone]} pulse={live} />
-        <span className="min-w-0 flex-1">
-          <span className="flex items-baseline justify-between gap-3">
-            <span className="truncate text-13 font-medium text-rp-ink">{name}</span>
-            <span className="shrink-0 font-mono text-12 text-rp-ink-subtle">{ago(at)}</span>
-          </span>
-          <span className="block truncate text-12 text-rp-ink-subtle">
+        <span className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] items-baseline gap-x-3 md:group-data-[history]:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_auto]">
+          <RunName name={name} id={id} label={label} />
+          <span className="order-last col-span-full truncate text-12 text-rp-ink-subtle md:group-data-[history]:order-none md:group-data-[history]:col-span-1">
             <span className={tone === "danger" ? "text-rp-danger" : tone === "warning" ? "text-rp-warning" : live ? "text-rp-success" : undefined}>{statusLabel}</span>
             {parts.length ? ` · ${parts.join(" · ")}` : ""}
           </span>
+          <span className="font-mono text-12 text-rp-ink-subtle" title={new Date(at).toLocaleString()}>{ago(at)}</span>
         </span>
       </Link>
     </li>
@@ -298,7 +333,7 @@ function ActivityLine({ id, href, status, statusLabel, tone, live, name, meta, a
 
 const stepCount = (count: number) => `${count} ${count === 1 ? "step" : "steps"}`;
 
-function ActivityRow({ run, fresh }: { run: LatestRunRow; fresh: boolean }) {
+function ActivityRow({ run, fresh, label }: { run: LatestRunRow; fresh: boolean; label?: string }) {
   const status = useRunStatus(run) ?? runStatus(run);
   const live = status.status === "live";
   return (
@@ -310,6 +345,7 @@ function ActivityRow({ run, fresh }: { run: LatestRunRow; fresh: boolean }) {
       tone={runStatusTone(status.status)}
       live={live}
       name={runDisplayName(run)}
+      label={label}
       meta={[stepCount(run.span_count ?? 0), run.duration_ms !== null && !live ? fmt(run.duration_ms) : null, run.primary_model]}
       at={run.last_updated_at}
       fresh={fresh}
@@ -354,24 +390,38 @@ function useFreshIds(ids: readonly string[] | null): ReadonlySet<string> {
   return fresh;
 }
 
-export function ActivityPanel({ runs, liveRuns, limit = 8 }: { runs: readonly LatestRunRow[] | undefined; liveRuns: readonly OverviewLiveRun[]; limit?: number }) {
+export function ActivityPanel({ runs, liveRuns, limit = 8, history }: {
+  runs: readonly LatestRunRow[] | undefined;
+  liveRuns: readonly OverviewLiveRun[];
+  limit?: number;
+  history?: { total: number; wider?: OverviewWindow; onChange: (window: OverviewWindow) => void };
+}) {
   const items = runs ? activityItems(runs, liveRuns, limit) : null;
+  const labels = duplicateLabels((items ?? []).map(item => ({ id: item.id, name: item.run ? runDisplayName(item.run) : item.live.name })));
   const fresh = useFreshIds(items ? items.map(item => item.id) : null);
+  const wider = history?.wider;
   return (
     <Panel
       id="home-activity"
       title="Latest activity"
-      meta={liveRuns.length ? <span className="flex items-center gap-1.5"><span aria-hidden="true" className="pulse-dot size-1.5 rounded-full bg-rp-mark-success" />{liveRuns.length} running</span> : "Nothing running"}
-      footer={<Link className="rp-touch-target text-rp-blue underline-offset-4 hover:underline" to="/runs">Open Runs</Link>}
+      meta={liveRuns.length ? <span className="flex items-center gap-1.5"><span aria-hidden="true" className="pulse-dot size-1.5 rounded-full bg-rp-mark-success" />{liveRuns.length} running</span> : history ? "All time" : "Nothing running"}
+      footer={history ? (
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-2 sm:gap-x-5">
+          {wider && <Button size="sm" onClick={() => history.onChange(wider)}>Show {WINDOW_COPY[wider].option.toLowerCase()}</Button>}
+          <Button asChild size="sm" variant="link" className="rp-touch-target">
+            <Link to="/runs">{history.total === 1 ? "Browse 1 run" : `Browse all ${plural(history.total, "run")}`}<ArrowRight aria-hidden="true" /></Link>
+          </Button>
+        </div>
+      ) : <Link className="rp-touch-target text-rp-blue underline-offset-4 hover:underline" to="/runs">Open Runs</Link>}
     >
       {items === null
         ? <div role="status" aria-label="Loading latest runs">{Array.from({ length: 4 }, (_, index) => <Skeleton key={index} className="mt-2 h-8 w-full first:mt-0" />)}</div>
         : items.length === 0
           ? <p className="py-2 text-13 text-rp-ink-subtle">New runs appear here as their steps arrive.</p>
           : (
-            <ul className="-mx-2 flex flex-col">
+            <ul className={cn("group -mx-2 flex flex-col", history && "divide-y divide-rp-line-muted [&_a]:py-2.5")} data-history={history ? "" : undefined}>
               {items.map(item => item.run
-                ? <ActivityRow key={item.id} run={item.run} fresh={fresh.has(item.id)} />
+                ? <ActivityRow key={item.id} run={item.run} fresh={fresh.has(item.id)} label={labels.get(item.id)} />
                 : (
                   <ActivityLine
                     key={item.id}
@@ -382,6 +432,7 @@ export function ActivityPanel({ runs, liveRuns, limit = 8 }: { runs: readonly La
                     tone="success"
                     live
                     name={item.live.name}
+                    label={labels.get(item.id)}
                     meta={[stepCount(item.live.spanCount), item.live.model]}
                     at={item.live.lastUpdatedAt}
                     fresh={fresh.has(item.id)}

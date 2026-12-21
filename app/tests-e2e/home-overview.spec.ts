@@ -116,6 +116,60 @@ test("Home: running runs lead the activity list and nothing flashes on first loa
   await expect(activity).toContainText("Nothing running");
 });
 
+test("Home: a quiet window surfaces distinct older runs and a wider window that includes them", async ({ page, request, runPhantom }) => {
+  const started = Date.now() - 36 * 3_600_000;
+  const spans = [1, 2].map(id => ({
+    traceId: String(id).padStart(32, "0"), spanId: String(id).padStart(16, "0"), name: "Order sync", kind: 1,
+    startTimeUnixNano: `${started}000000`, endTimeUnixNano: `${started + 50}000000`, status: { code: 1 },
+  }));
+  const captured = await request.post(`${runPhantom.url}/v1/traces`, { data: { resourceSpans: [{ scopeSpans: [{ spans }] }] } });
+  expect(captured.ok()).toBe(true);
+  await page.setViewportSize({ width: 320, height: 844 });
+  await page.goto(runPhantom.url);
+
+  const activity = page.getByRole("region", { name: "Latest activity" });
+  await expect(activity.getByRole("link", { name: "Browse all 2 runs" })).toHaveAttribute("href", "/runs");
+  const rows = activity.locator("[data-activity-run]");
+  await expect(rows).toHaveCount(2);
+  await expect(rows.last()).toBeInViewport();
+  await expect(kpi(page, "runs")).toHaveCount(0);
+  await expect(page.getByText(/Nothing needs a look/)).toHaveCount(0);
+  const names = await rows.allTextContents();
+  expect(new Set(names).size).toBe(2);
+  for (const { traceId } of spans) {
+    const row = activity.locator(`[data-activity-run="${traceId}"]`);
+    await expect(row).toHaveAttribute("href", `/runs/${traceId}`);
+    await expect(row.locator(`[title="${traceId}"]`)).toBeVisible();
+  }
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0);
+  const previous = page.getByRole("link", { name: "2 runs in the previous 24h" });
+  await expect(previous).toHaveAttribute("href", /^\/runs\?since=\d+&until=\d+$/);
+  await previous.click();
+  await expect(page.getByRole("list", { name: "Runs" }).locator("[data-run-id]")).toHaveCount(2);
+  await page.goBack();
+
+  await activity.getByRole("button", { name: "Show last 7 days" }).press("Enter");
+  await expect(page).toHaveURL(/\/\?window=7d$/);
+  await expect(kpi(page, "runs").locator("[data-kpi-value]")).toHaveText("2");
+  await expect(page.getByRole("button", { name: "Last 7 days", exact: true })).toBeFocused();
+  await expect(activity.getByRole("button", { name: "Show last 7 days" })).toHaveCount(0);
+});
+
+test("Home: a failure opens evaluation or review with the exact run, using the keyboard", async ({ page, runPhantom }) => {
+  await replaySamples(runPhantom.url);
+  await page.goto(runPhantom.url);
+  const failure = page.getByRole("listitem").filter({ has: page.locator('[data-needs-a-look="demo_review"]') });
+  await failure.locator("[data-needs-a-look]").focus();
+  await page.keyboard.press("Tab");
+  await expect(failure.getByRole("link", { name: /^Evaluate / })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/evaluations\?runId=demo_review$/);
+  await expect(page.getByRole("region", { name: "Run to evaluate" })).toBeVisible();
+  await page.goBack();
+  await failure.getByRole("link", { name: /^Review / }).press("Enter");
+  await expect(page).toHaveURL(/\/review-queues\?runId=demo_review$/);
+});
+
 test("Home: the window selector is kept in the URL and drives the numbers", async ({ page, runPhantom }) => {
   await replaySamples(runPhantom.url);
   await page.goto(runPhantom.url);

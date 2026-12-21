@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Overview, OverviewBucket } from "../app/src/api/overview";
 import {
-  bucketClock, failureOnset, formatRate, headlineParts, headlineText, isWorkspaceEmpty, kpiDelta, kpiSeries, runsLink, sumKnown,
+  bucketClock, failureOnset, formatRate, headlineParts, headlineText, isWorkspaceEmpty, kpiDelta, kpiSeries, runsLink, sumKnown, widerWindowForRuns,
 } from "../app/src/pages/overview/home-model";
 import { splitUnit } from "../app/src/pages/overview/HomeKpis";
 import { ModelsPanel, activityItems } from "../app/src/pages/overview/HomePanels";
@@ -140,6 +140,18 @@ describe("drill-down links and empty state", () => {
     expect(isWorkspaceEmpty(none, null)).toBe(false);
     expect(isWorkspaceEmpty(undefined, 0)).toBe(false);
     expect(isWorkspaceEmpty(overview({ runs: 3 }), 0)).toBe(false);
+  });
+
+  test("offers the narrowest wider window with a known start, regardless of last activity order", () => {
+    const run = (hoursAgo: number) => ({ started_at: NOW - hoursAgo * HOUR });
+    const window = overview({ runs: 0 }).window;
+    expect(widerWindowForRuns(window, [run(200), run(48)])).toBe("7d");
+    expect(widerWindowForRuns(window, [run(24 * 7)])).toBe("7d");
+    expect(widerWindowForRuns(window, [run(24 * 7 + 1)])).toBe("30d");
+    expect(widerWindowForRuns(window, [run(40 * 24), run(-1), run(0), run(2)])).toBeUndefined();
+    expect(widerWindowForRuns(window, [])).toBeUndefined();
+    expect(widerWindowForRuns({ from: NOW - 30 * 24 * HOUR, to: NOW }, [run(31 * 24)])).toBeUndefined();
+    expect(widerWindowForRuns({ from: NOW - HOUR, to: NOW }, [run(2)])).toBe("24h");
   });
 });
 
