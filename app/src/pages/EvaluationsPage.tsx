@@ -54,16 +54,28 @@ export function EvaluationsPage() {
     setParams(view ? { view } : {}, { replace: true });
     setWorkspace({ key: generation.current, clearedAt: location.key });
   });
-  // Router replacements can lag a render. Never seed a fresh form from the old URL.
-  if (location.key === workspace.clearedAt) return null;
-  return <EvaluationWorkspace key={workspace.key} isCurrent={() => mounted.current && generation.current === workspace.key} />;
+  const view = params.get("view");
+  const active = view === "scenarios" || view === "findings" || view === "evidence" ? view : "regression";
+  return <>
+    <EvaluationNavigation active={active} onView={next => setParams(previous => {
+      const target = new URLSearchParams(previous);
+      if (next === "regression") target.delete("view");
+      else target.set("view", next);
+      return target;
+    })} />
+    {/* A scenario script is the user's own work, so a clear must not remount it. It drops its captured data itself. */}
+    {active === "scenarios" ? <ScenarioWorkspace />
+      // Router replacements can lag a render. Never seed a fresh form from the old URL.
+      : location.key !== workspace.clearedAt &&
+        <EvaluationWorkspace key={workspace.key} isCurrent={() => mounted.current && generation.current === workspace.key} />}
+  </>;
 }
 
 function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const queryClient = useQueryClient();
-  const local = !["evidence", "findings", "scenarios"].includes(params.get("view") ?? "");
+  const local = !["evidence", "findings"].includes(params.get("view") ?? "");
   const datasets = useQuery({ queryKey: ["evaluations", "datasets"], queryFn: evaluationsApi.datasets });
   const experiments = useQuery({
     queryKey: ["evaluations", "experiments"], queryFn: evaluationsApi.experiments,
@@ -211,8 +223,6 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
   const queryError = datasets.error ?? revision.error ?? experiments.error;
   const evidence = params.get("view") === "evidence";
   const findings = params.get("view") === "findings";
-  const scenarios = params.get("view") === "scenarios";
-  const tabs = <EvaluationNavigation active={scenarios ? "scenarios" : findings ? "findings" : evidence ? "evidence" : "regression"} onView={view => setParams(previous => { const next = new URLSearchParams(previous); if (view === "regression") next.delete("view"); else next.set("view", view); return next; })} />;
   const upstreamError = (datasets.error || experiments.error) && <p role="alert" className="evaluation-upstream-error">{datasets.error?.message || experiments.error?.message}. Some evaluation context is unavailable. Refresh this page to try again.</p>;
   const showExperiments = hasDatasets || experimentList.length > 0 || !!selectedExperiment;
   const ready = !datasets.isLoading && !experiments.isLoading;
@@ -237,9 +247,8 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
     focusEvaluationTarget(focusAfterDialog.current);
     focusAfterDialog.current = null;
   }
-  if (scenarios) return <>{tabs}<ScenarioWorkspace /></>;
-  if (findings) return <>{tabs}{upstreamError}<FindingComparison experiments={experimentList} /></>;
-  if (evidence) return <>{tabs}{upstreamError}<ExternalEvidencePanel datasets={datasets.isError ? [] : datasets.data ?? []} experiments={experimentList} /></>;
+  if (findings) return <>{upstreamError}<FindingComparison experiments={experimentList} /></>;
+  if (evidence) return <>{upstreamError}<ExternalEvidencePanel datasets={datasets.isError ? [] : datasets.data ?? []} experiments={experimentList} /></>;
 
   const emptyWorkspace = datasets.isSuccess && !!experiments.data && !showExperiments && !linkedRunId;
   const createBlocker = !datasetName.trim() ? "Name the dataset to create it." : null;
@@ -251,7 +260,7 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
   const nameField = <Field label="Dataset name"><Input value={datasetName} onChange={event => { setNameTouched(true); setDatasetName(event.target.value); }} placeholder="Checkout regression cases" maxLength={128} /></Field>;
   const createButton = (reasonId: string) => <div className="space-y-2"><Button disabled={busy || !!createBlocker} aria-describedby={createBlocker ? reasonId : undefined} onClick={() => beforeDatasetChange(() => void perform(createDataset))}>Create dataset</Button><DisabledReason id={reasonId} reason={!busy && createBlocker} /></div>;
 
-  return <>{tabs}<div className="evaluation-workspace">
+  return <><div className="evaluation-workspace">
     <PageHeader title="Evaluations" className="evaluation-header"
       description={hasDatasets || experimentList.length ? undefined : "Turn a captured run into a test case. Grade new runs against it and see what changed."}
       actions={<>
