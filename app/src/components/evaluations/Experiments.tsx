@@ -1,11 +1,13 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { Button } from "../ui/button";
 import { DisabledReason, Field, Select } from "./field";
 import { SnapshotPreview, Verdict, measurement } from "./SnapshotPreview";
 import { ruleLabel } from "./RuleEditor";
 import { evaluationsApi, type Experiment, type Comparison, type ExperimentSummary } from "../../api/evaluations";
+import { ApiError } from "../../api/request";
+import { useRunPhantomConnected } from "../../hooks/use-runphantom-ws";
 import { plural } from "../../utils/helpers";
 import { CaseReview } from "./CaseReview";
 import { CaseOutcomes } from "../verification/RunOutcomes";
@@ -13,7 +15,7 @@ import { ScoreDistribution } from "./ScoreDistribution";
 import { JudgeSpendSummary, JudgeUsageLine } from "./JudgeCost";
 import type { ComparisonRequest } from "./ExperimentIndex";
 import { ReviewFilters } from "./ReviewFilters";
-import { judgeCalibration, reviewBreakdown, type SamplePercent } from "./review-model";
+import { caseAfterReview, judgeCalibration, reviewBreakdown, type SamplePercent } from "./review-model";
 import { HumanReview } from "./HumanReview";
 import { percent } from "./overview-model";
 
@@ -30,9 +32,26 @@ export { StartExperiment, startBlocker } from "./StartExperiment";
 
 const statusWords = { queued: "queued", running: "running", completed: "completed", cancelled: "cancelled" } as const;
 
+const deleted = (error: Error | null) => error instanceof ApiError && error.status === 404;
+
 export function ExperimentResults({ experimentId }: { experimentId: string }) {
-  const experiment = useQuery({ queryKey: ["evaluations", "experiment", experimentId], queryFn: () => evaluationsApi.experiment(experimentId), refetchInterval: query => !query.state.data || ["queued", "running"].includes(query.state.data.status) ? 1000 : false });
+  const queryClient = useQueryClient();
+  const experiment = useQuery({
+    queryKey: ["evaluations", "experiment", experimentId], queryFn: () => evaluationsApi.experiment(experimentId),
+    retry: (failures, cause) => failures < 1 && !deleted(cause),
+    refetchInterval: ({ state }) => !deleted(state.error) && (!state.data || state.error || ["queued", "running"].includes(state.data.status)) ? 1000 : false,
+  });
   const reviews = useQuery({ queryKey: ["evaluations", "reviews", experimentId], queryFn: () => evaluationsApi.reviews(experimentId) });
+  const connected = useRunPhantomConnected();
+  const wasConnected = useRef(connected);
+  useEffect(() => {
+    // A workspace clear broadcast while disconnected is never replayed, so ask whether the experiment still exists.
+    if (connected && !wasConnected.current) {
+      void queryClient.invalidateQueries({ queryKey: ["evaluations", "experiment", experimentId] });
+      void queryClient.invalidateQueries({ queryKey: ["evaluations", "reviews", experimentId] });
+    }
+    wasConnected.current = connected;
+  }, [connected, experimentId, queryClient]);
   const [params] = useSearchParams();
   const requested = params.getAll("experimentId").length === 1 && params.get("experimentId") === experimentId &&
     params.getAll("caseId").length === 1 ? params.get("caseId") : null;
@@ -57,12 +76,16 @@ export function ExperimentResults({ experimentId }: { experimentId: string }) {
   async function perform(work: () => Promise<void>) { setBusy(true); setError(""); try { await work(); } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not update experiment."); } finally { setBusy(false); } }
   if (experiment.isLoading) return <p role="status" className="text-13">Loading experiment results…</p>;
   const data = experiment.data;
-  if (!data) return experiment.error ? <p role="alert" className="text-13 text-rp-danger">{experiment.error.message}</p> : null;
+  // Unmounting the review form discards unfinished notes: right for a deleted experiment, wrong for a failed refresh.
+  if (experiment.error && (!data || deleted(experiment.error))) return <p role="alert" className="text-13 text-rp-danger">{experiment.error.message}</p>;
+  if (!data) return null;
   const active = data.status === "queued" || data.status === "running";
   const summary = reviewBreakdown(data.id, data.results, reviews.data ?? [], sample);
   const ready = data.status === "completed" && !!reviews.data && !reviews.error;
   const group = ready ? summary.groups.get(filter) : undefined;
   const visible = group ? data.results.filter(row => group.has(row.caseId)) : data.results;
+  // Forget an emptied group, or it would hide the other cases again the moment one case rejoins it.
+  if (ready && !group && filter !== "All cases") setFilter("All cases");
   function reviewCase(id: string) {
     setCaseId(id);
     requestAnimationFrame(() => {
@@ -71,10 +94,11 @@ export function ExperimentResults({ experimentId }: { experimentId: string }) {
     });
   }
   return <section aria-label="Experiment results" className="rp-fade-rise space-y-4 border-t border-rp-line-muted pt-6">
-    <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="text-base font-semibold">{data.name}</h2><div className="flex items-center gap-3"><span role="status" className="rp-meta capitalize">{statusWords[data.status]}</span><Verdict status={data.verdict} /></div></div>
+    <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="min-w-0 text-base font-semibold [overflow-wrap:anywhere]">{data.name}</h2><div className="flex items-center gap-3"><span role="status" className="rp-meta capitalize">{statusWords[data.status]}</span><Verdict status={data.verdict} /></div></div>
     <p className="text-13 text-rp-ink-muted">{data.datasetName} · revision {data.datasetVersion} · {data.summary.pass} / {plural(data.summary.total, "case")} passed ({percent(data.summary.passRate)}) · {data.summary.fail} failed · {data.summary.inconclusive} could not be graded.</p>
     {data.results.some(result => result.checks.some(check => check.source === "llm")) && <JudgeSpendSummary spend={data.summary.judgeSpend} />}
-    {(error || experiment.error || data.error) && <p role="alert" className="text-13 text-rp-danger">{error || experiment.error?.message || data.error}</p>}
+    {experiment.error && <p role="alert" className="text-13 text-rp-danger">These results could not be refreshed. {experiment.error.message}</p>}
+    {(error || data.error) && <p role="alert" className="text-13 text-rp-danger">{error || data.error}</p>}
     {notice && <p role="status" className="text-13">{notice}</p>}
     <div className="flex flex-wrap gap-2">
       {(["json", "junit"] as const).map(format => <Button key={format} size="sm" variant="outline" disabled={busy} title="Lists each case result. The report fails unless every case passed. Prompts, responses and grader explanations stay on this machine." onClick={() => void perform(async () => {
@@ -94,7 +118,7 @@ export function ExperimentResults({ experimentId }: { experimentId: string }) {
       return <article key={result.caseId} ref={linked ? linkedCase : undefined} tabIndex={-1}
         aria-label={`${result.caseName}: ${result.status}`} className="space-y-3 border-t border-rp-line pt-4 focus-visible:outline-rp-blue">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="break-words text-sm font-semibold">{result.caseName}</h3>
+          <h3 className="min-w-0 text-sm font-semibold [overflow-wrap:anywhere]">{result.caseName}</h3>
           <div className="flex flex-wrap items-center gap-3">
             <Verdict status={result.status} />
             {ready && <Button size="sm" variant="outline" disabled={busy} aria-label={`Review case ${result.caseName}`}
@@ -116,7 +140,12 @@ export function ExperimentResults({ experimentId }: { experimentId: string }) {
         setBusy(true); setNotice(""); setError("");
         try {
           await evaluationsApi.review(data.id, id, draft.rating, draft.note);
-          await reviews.refetch();
+          const { data: latest = [] } = await reviews.refetch();
+          if (!group) return id;
+          const remaining = reviewBreakdown(data.id, data.results, latest, sample).groups.get(filter);
+          const next = caseAfterReview(visible.map(row => row.caseId), remaining, id);
+          if (next) setCaseId(next);
+          return next;
         } finally { setBusy(false); }
       }} />
   </section>;

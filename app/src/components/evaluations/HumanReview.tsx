@@ -1,4 +1,4 @@
-import { useId, useState, type Ref } from "react";
+import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import type { Experiment, Review } from "../../api/evaluations";
 import { Button } from "../ui/button";
 import { DisabledReason, Field, Select } from "./field";
@@ -12,17 +12,30 @@ export function HumanReview({ cases, visible, selected, onSelect, ratingRef, bus
   visible: Experiment["results"];
   selected: string;
   onSelect: (id: string) => void;
-  ratingRef: Ref<HTMLSelectElement>;
+  ratingRef: RefObject<HTMLSelectElement | null>;
   busy: boolean;
   active: boolean;
   reviews: Review[] | undefined;
   error: Error | null;
-  onSave: (caseId: string, draft: Draft) => Promise<void>;
+  /** Resolves to the case to review next: the same case while it stays listed, or "" when none are left. */
+  onSave: (caseId: string, draft: Draft) => Promise<string>;
   onRetry: () => void;
 }) {
   const reasonId = useId();
   const [drafts, setDrafts] = useState(new Map<string, Draft>());
-  const [feedback, setFeedback] = useState<{ caseId: string; role: "alert" | "status"; message: string } | null>(null);
+  const [feedback, setFeedback] = useState<{ role: "alert" | "status"; message: string } | null>(null);
+  const caseField = useRef<HTMLSelectElement>(null);
+  const saveButton = useRef<HTMLButtonElement>(null);
+  const retryButton = useRef<HTMLButtonElement>(null);
+  const focusAfterSave = useRef<RefObject<HTMLElement | null> | null>(null);
+  useEffect(() => {
+    if (busy || !focusAfterSave.current) return;
+    const target = error ? retryButton : focusAfterSave.current;
+    focusAfterSave.current = null;
+    // Saving disables the form, which drops focus to the page. Leave focus the reviewer has since moved.
+    const focused = document.activeElement;
+    if (!focused || focused === document.body || focused === saveButton.current) target.current?.focus();
+  }, [busy, error, feedback]);
   const names = new Map(cases.map(row => [row.caseId, row.caseName]));
   const caseId = visible.some(row => row.caseId === selected) ? selected : "";
   const draft = drafts.get(caseId) ?? empty;
@@ -37,14 +50,18 @@ export function HumanReview({ cases, visible, selected, onSelect, ratingRef, bus
 
   async function save() {
     if (busy || blocker) return;
+    const name = names.get(caseId);
+    let next: string;
     setFeedback(null);
     try {
-      await onSave(caseId, draft);
+      next = await onSave(caseId, draft);
     } catch (cause) {
-      setFeedback({ caseId, role: "alert", message: cause instanceof Error ? cause.message : "Could not save this review." });
+      focusAfterSave.current = saveButton;
+      setFeedback({ role: "alert", message: `The review for ${name} was not saved. ${cause instanceof Error ? cause.message : ""}` });
       return;
     }
-    setFeedback({ caseId, role: "status", message: "Human review saved. The automatic result is unchanged." });
+    focusAfterSave.current = next && next !== caseId ? ratingRef : caseField;
+    setFeedback({ role: "status", message: `Human review saved for ${name}. The automatic result is unchanged.` });
     setDrafts(previous => {
       const next = new Map(previous);
       next.delete(caseId);
@@ -58,7 +75,7 @@ export function HumanReview({ cases, visible, selected, onSelect, ratingRef, bus
     <fieldset className="min-w-0 space-y-3" disabled={busy || active || !!error || !reviews}>
       <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_180px]">
         <Field label="Review case">
-          <Select value={caseId} onChange={event => onSelect(event.target.value)}>
+          <Select ref={caseField} value={caseId} onChange={event => onSelect(event.target.value)}>
             <option value="">Choose a case</option>
             {visible.map(row => <option key={row.caseId} value={row.caseId}>{row.caseName}</option>)}
           </Select>
@@ -73,20 +90,20 @@ export function HumanReview({ cases, visible, selected, onSelect, ratingRef, bus
         <textarea className={textareaClass} disabled={!caseId} maxLength={2000} value={draft.note} onChange={event => change({ note: event.target.value })} />
       </Field>
       <div className="flex flex-wrap items-center gap-3">
-        <Button disabled={!!blocker} aria-describedby={blocker ? reasonId : undefined} onClick={() => void save()}>Save human review</Button>
+        <Button ref={saveButton} disabled={!!blocker} aria-describedby={blocker ? reasonId : undefined} onClick={() => void save()}>Save human review</Button>
         <DisabledReason id={reasonId} reason={blocker} />
-        {feedback?.caseId === caseId && <p role={feedback.role}
-          className={feedback.role === "alert" ? "text-13 text-rp-danger" : "text-13"}>{feedback.message}</p>}
+        {feedback && <p role={feedback.role}
+          className={`min-w-0 text-13 [overflow-wrap:anywhere] ${feedback.role === "alert" ? "text-rp-danger" : ""}`}>{feedback.message}</p>}
       </div>
     </fieldset>
     {error ? <div role="alert" className="evaluation-alert">
       <span>Review history is unavailable. {error.message}</span>
-      <Button size="sm" variant="outline" onClick={onRetry}>Retry reviews</Button>
+      <Button ref={retryButton} size="sm" variant="outline" onClick={onRetry}>Retry reviews</Button>
     </div> : reviews && <details>
       <summary className="rp-disclosure cursor-pointer text-13">Review history ({reviews.length})</summary>
-      <ol className="mt-2 space-y-2 text-13">{reviews.map(review => <li key={review.id}>
+      <ol className="mt-2 space-y-2 text-13">{reviews.map(review => <li key={review.id} className="[overflow-wrap:anywhere]">
         <strong>{names.get(review.caseId) ?? "Case"}: {review.rating}</strong> · {new Date(review.createdAt).toLocaleString()}
-        <p className="whitespace-pre-wrap break-words">{review.note || "No note"}</p>
+        <p className="whitespace-pre-wrap">{review.note || "No note"}</p>
       </li>)}</ol>
     </details>}
   </section>;
