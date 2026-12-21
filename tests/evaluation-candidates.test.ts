@@ -116,6 +116,23 @@ test("one new match is eligible, duplicate inputs, stale selections and incomple
   expect(choose()[0].suggestion).toBeUndefined();
 });
 
+/** What Fill would assign for each case, using the same roster the dialog builds from the run list. */
+function suggested(revision: DatasetRevision) {
+  const roster = new Map((getDrizzleDb().$client.query("SELECT id, last_updated_at updated FROM runs").all() as { id: string; updated: number }[]).map(row => [row.id, row.updated]));
+  return candidateChoices(revision, previewCandidates(revision.datasetId, revision.version), roster);
+}
+
+test("one case's source run is never suggested as the candidate for another case", () => {
+  const revision = dataset({ sourceRunId: run("source-a", "refund please", "approved", 10) }, { sourceRunId: run("source-b", "refund please", "approved", 30) }, "refund please");
+  const before = suggested(revision);
+  expect(before.map(choice => choice.suggestion)).toEqual([undefined, undefined, undefined]);
+  expect(before.map(choice => choice.alternatives)).toEqual([[], [], []]);
+  // Both stay listed as matches, so a baseline can still be checked by hand.
+  expect(before[0].matches.map(match => match.runId).sort()).toEqual(["source-a", "source-b"]);
+  run("fresh", "refund please", "approved", 50);
+  expect(suggested(revision).map(choice => choice.suggestion?.runId)).toEqual(["fresh", "fresh", "fresh"]);
+});
+
 test("candidate scan has a deterministic recent window and rejects oversized traces without exposing partial matches", () => {
   const revision = dataset("target");
   run("too-old", "target", "A", 1);

@@ -5,6 +5,11 @@ import { estimateListPriceCost } from "../../../../src/pricing/list-prices";
 
 type Match = CandidatePreview["matches"][number];
 
+/** Source runs are the recorded baseline of some case. Grading one shows nothing about a change. */
+export function sourceRuns(revision: DatasetRevision): ReadonlySet<string> {
+  return new Set(revision.cases.flatMap(item => item.sourceRunId ?? []));
+}
+
 export function candidateChoices(revision: DatasetRevision, preview: CandidatePreview | undefined, updated: ReadonlyMap<string, number>) {
   const compatible = preview?.datasetId === revision.datasetId && preview.version === revision.version && preview.hash === revision.hash;
   const matches = revision.cases.map((): Match[] => []);
@@ -13,9 +18,10 @@ export function candidateChoices(revision: DatasetRevision, preview: CandidatePr
       for (const index of match.caseIndexes) matches[index]?.push(match);
     }
   }
-  return revision.cases.map((item, index) => {
+  const sources = sourceRuns(revision);
+  return revision.cases.map((_item, index) => {
+    const alternatives = matches[index].filter(match => !sources.has(match.runId));
     // Count every competing match before checking freshness. A stale alternative cannot establish uniqueness.
-    const alternatives = matches[index].filter(match => match.runId !== item.sourceRunId);
     const single = alternatives.length === 1 ? alternatives[0] : undefined;
     const suggestion = single && single.responseBytes !== null && updated.get(single.runId) === single.updatedAt ? single : undefined;
     return { matches: matches[index], alternatives, suggestion };
@@ -58,7 +64,7 @@ export function judgePlan(revision: DatasetRevision, responseBytes: readonly (nu
 export function registeredRunIds(revision: DatasetRevision, draft?: ExperimentCandidates): string[] | null {
   if (!draft || draft.datasetId !== revision.datasetId || draft.version !== revision.version || draft.datasetHash !== revision.hash ||
     !Array.isArray(draft.assignments) || !revision.cases.length || draft.assignments.length !== revision.cases.length) return null;
-  const sources = new Set(revision.cases.map(item => item.sourceRunId));
+  const sources = sourceRuns(revision);
   const byCase = new Map<string, string>();
   const runs = new Set<string>();
   for (const item of draft.assignments) {
