@@ -2,27 +2,28 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useLocation } from "react-router-dom";
 import { useRunPhantomMessage } from "../../hooks/use-runphantom-ws";
-import type { Dataset } from "../../api/evaluations";
+import type { DatasetRevision } from "../../api/evaluations";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 
 export type BeforeDatasetChange = (action: () => void) => void;
 
-export function useDatasetDraftGuard(dirty: boolean, saving: boolean, returnFocus: () => HTMLElement | null) {
+export function useDatasetDraftGuard(open: DatasetRevision, dirty: boolean, saving: boolean, returnFocus: () => HTMLElement | null) {
   const { key } = useLocation();
   const cache = useQueryClient();
   const [pending, setPending] = useState<{ action: () => void; caseOnly: boolean } | null>(null);
   // A successful save or privacy clear may navigate in the same tick, before guard effects run again.
-  const released = useRef(false);
+  const released = useRef<"confirmed" | "left" | "cleared" | null>(null);
   // Refresh may keep the same editor mounted after a pending save settles.
   useLayoutEffect(() => {
-    released.current = false;
-    return () => { released.current = true; };
+    if (released.current !== "cleared") released.current = null;
+    return () => { if (released.current !== "cleared") released.current = "left"; };
   }, [key, saving]);
-  // Without a selection the page follows the first dataset, so naming it keeps the same live revision open.
+  // Unsaved edits hold their revision open for links that name it, follow its latest version or name no dataset.
   function selection(params: URLSearchParams) {
     const ids = params.getAll("datasetId"), versions = params.getAll("version");
-    if (ids.length || versions.length) return JSON.stringify([ids, versions]);
-    return JSON.stringify([[cache.getQueryData<Dataset[]>(["evaluations", "datasets"])?.[0]?.id], ["latest"]]);
+    if (!ids.length && !versions.length) return JSON.stringify([[open.datasetId], [String(open.version)]]);
+    const latest = ids.length === 1 && ids[0] === open.datasetId && versions.length === 1 && versions[0] === "latest";
+    return JSON.stringify([ids, latest ? [String(open.version)] : versions]);
   }
   const blocker = useBlocker(({ currentLocation, nextLocation }) => {
     if (released.current || !dirty) return false;
@@ -35,7 +36,7 @@ export function useDatasetDraftGuard(dirty: boolean, saving: boolean, returnFocu
   // The broker dispatches raw messages before event listeners, including the workspace URL reset.
   useRunPhantomMessage<{ event?: string }>(message => {
     if (message?.event !== "clear") return;
-    released.current = true;
+    released.current = "cleared";
     setPending(null);
     if (blocker.state === "blocked") blocker.reset();
     cache.setQueryData(["evaluations", "datasets"], []);
@@ -55,9 +56,15 @@ export function useDatasetDraftGuard(dirty: boolean, saving: boolean, returnFocu
     if (dirty) setPending({ action, caseOnly });
     else action();
   }
-  function saved(action: () => void) {
-    if (released.current) return;
-    released.current = true;
+  function saved(datasetId: string, action: () => void) {
+    if (released.current === "cleared") return;
+    if (released.current === "left") {
+      // Read the revision again instead of caching the response: this editor no longer hears a privacy clear.
+      void cache.invalidateQueries({ queryKey: ["evaluations", "datasets"] });
+      void cache.resetQueries({ queryKey: ["evaluations", "revision", datasetId] });
+      return;
+    }
+    released.current = "confirmed";
     action();
   }
   const leaving = blocker.state === "blocked";
@@ -77,10 +84,10 @@ export function useDatasetDraftGuard(dirty: boolean, saving: boolean, returnFocu
     }}
     onConfirm={() => {
       if (leaving) {
-        released.current = true;
+        released.current = "left";
         blocker.proceed();
       } else {
-        if (saving) released.current = true;
+        if (saving) released.current = "confirmed";
         pending?.action();
       }
     }}

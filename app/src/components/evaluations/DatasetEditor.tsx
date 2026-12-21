@@ -1,4 +1,4 @@
-import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { replaceEqualDeep } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { ArrowUpRight, ListChecks } from "lucide-react";
@@ -13,7 +13,12 @@ import { runOptionLabel } from "./EvaluationOverview";
 import { toolRegression } from "./tool-regression";
 import { useDatasetDraftGuard, type BeforeDatasetChange } from "./use-dataset-draft-guard";
 
-export function DatasetEditor({ revision, latestVersion, initialRunId, onSaved, guardRef }: { guardRef: Ref<BeforeDatasetChange>; revision: DatasetRevision; latestVersion: number; initialRunId: string; onSaved: (revision: DatasetRevision) => void }) {
+export function DatasetEditor({ revision, latestVersion, initialRunId, onSaved, onDraft, guardRef }: {
+  guardRef: Ref<BeforeDatasetChange>; revision: DatasetRevision; latestVersion: number; initialRunId: string;
+  onSaved: (revision: DatasetRevision) => void;
+  /** Receives the revision that unsaved edits started from, then null once they are saved, discarded or unmounted. */
+  onDraft: (revision: DatasetRevision | null) => void;
+}) {
   const runs = useRuns();
   const [params, setParams] = useSearchParams();
   const saveButton = useRef<HTMLButtonElement>(null);
@@ -33,7 +38,7 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, onSaved, 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const historical = revision.version !== latestVersion;
+  const historical = revision.version < latestVersion;
   const linkedTool = !historical && editing === null && params.has("toolSpanId") && sourceRunId === initialRunId;
   const draft = linkedTool && snapshot?.runId === sourceRunId ? toolRegression(params, snapshot) : null;
   // Late reads may provide defaults, but never replace a field the user has changed.
@@ -45,13 +50,24 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, onSaved, 
     || overrideInput !== (original?.input !== undefined) || input !== (original?.input ?? "")
     || (!!original && (sourceRunId !== (original.sourceRunId ?? "") || sourceSpanId !== (original.sourceSpanId ?? "")))
     || (editedRules !== null && replaceEqualDeep(originalRules, editedRules) !== originalRules);
-  const guard = useDatasetDraftGuard(changed || staged || busy, busy, () => caseInput.current);
+  const unsaved = changed || staged || busy;
+  const guard = useDatasetDraftGuard(revision, unsaved, busy, () => caseInput.current);
+  useLayoutEffect(() => {
+    if (!unsaved) return;
+    onDraft(revision);
+    return () => onDraft(null);
+  }, [unsaved, revision, onDraft]);
   function resetForm() {
+    if (editing !== null) {
+      // Editing a saved case borrows the source picker. Return it to the linked run that the page still offers.
+      if (sourceRunId !== initialRunId || sourceSpanId) setSnapshot(null);
+      setSourceRunId(initialRunId); setSourceSpanId("");
+    }
     setEditing(null); setCaseName(null); setTags(""); setRules(null); setOverrideInput(false); setInput("");
     setError(""); setNotice("");
   }
   useImperativeHandle(guardRef, (): BeforeDatasetChange => action => {
-    if (!changed && !staged && !busy) return action();
+    if (!unsaved) return action();
     guard.confirm(() => {
       setCases(savedCases);
       resetForm();
@@ -128,7 +144,7 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, onSaved, 
     {error && <p role="alert" className="text-xs text-[color:var(--rp-danger)]">{error}</p>}
     {notice && <p role="status" className="text-xs text-[color:var(--rp-ink-soft)]">{notice}</p>}
     {!cases.length && <p className="text-13 text-rp-ink-muted">No cases yet. Pick a captured run below, describe what a good result looks like, then save a new revision.</p>}
-    <ol className="space-y-3">{cases.map((item, index) => <li key={item.id ?? index} className="space-y-2 border-b border-[color:var(--rp-border)] pb-3"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-medium">{item.name}</h3><div className="flex gap-1"><Button variant="ghost" size="sm" disabled={historical || busy} aria-label={`Edit case ${item.name}`} onClick={() => editCase(item, index)}>Edit</Button><Button variant="ghost" size="sm" disabled={historical || busy} aria-label={`Remove case ${item.name}`} onClick={() => removeCase(index)}>Remove</Button></div></div><ul className="space-y-1 text-xs text-[color:var(--rp-ink-soft)]">{item.rules.map((rule, at) => <li className="break-words" key={at}>{ruleLabel(rule)}</li>)}</ul></li>)}</ol>
+    <ol className="space-y-3">{cases.map((item, index) => <li key={item.id ?? index} className="space-y-2 border-b border-[color:var(--rp-border)] pb-3"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">{item.name}</h3><div className="flex gap-1"><Button variant="ghost" size="sm" disabled={historical || busy} aria-label={`Edit case ${item.name}`} onClick={() => editCase(item, index)}>Edit</Button><Button variant="ghost" size="sm" disabled={historical || busy} aria-label={`Remove case ${item.name}`} onClick={() => removeCase(index)}>Remove</Button></div></div><ul className="space-y-1 text-xs text-[color:var(--rp-ink-soft)]">{item.rules.map((rule, at) => <li className="break-words" key={at}>{ruleLabel(rule)}</li>)}</ul></li>)}</ol>
     <fieldset id="new-case" disabled={busy || historical} className="min-w-0 scroll-mt-6 space-y-4">
       <h3 className="text-sm font-medium">{editing === null ? "Add a case" : "Edit case"}</h3>
       {draft && <section aria-label="Tool regression draft" className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-md border border-rp-wash-border bg-rp-wash px-4 py-3 text-13">
@@ -170,7 +186,7 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, onSaved, 
     </fieldset>
     <div className="space-y-2"><Button ref={saveButton} disabled={busy || historical || !!saveBlocker} aria-describedby={!busy && !historical && saveBlocker ? saveReason : undefined} onClick={() => void perform(async () => {
       const next = await evaluationsApi.saveRevision(revision.datasetId, revision.version, cases);
-      guard.saved(() => onSaved(next));
+      guard.saved(revision.datasetId, () => onSaved(next));
     })}>Save new revision</Button><DisabledReason id={saveReason} reason={!busy && !historical && saveBlocker} /></div>
     {guard.dialog}
     {busy && <p role="status" className="text-13">Updating dataset…</p>}

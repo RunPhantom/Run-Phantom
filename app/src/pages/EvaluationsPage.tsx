@@ -75,6 +75,7 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
   const section = requestedSection(params);
   const focusedLocation = useRef("");
   const focusAfterDialog = useRef<EvaluationTarget | null>(null);
+  const [openDraft, setOpenDraft] = useState<DatasetRevision | null>(null);
   const explicitSelection = params.has("datasetId") || params.has("version");
   const datasetValues = params.getAll("datasetId"), versionValues = params.getAll("version");
   const linkedDataset = datasetValues[0] ?? "", linkedVersion = versionValues[0] ?? "";
@@ -83,8 +84,11 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
   const validSelection = datasetValues.length === 1 && versionValues.length === 1
     && linkedDataset.length > 0 && linkedDataset.length <= 128 && !linkedDataset.includes(String.fromCharCode(0))
     && (followLatest || /^[1-9]\d*$/.test(linkedVersion) && Number.isSafeInteger(Number(linkedVersion)));
-  const datasetId = explicitSelection ? validSelection ? linkedDataset : "" : datasets.data?.[0]?.id ?? "";
   const selectedVersion = validSelection && !followLatest ? Number(linkedVersion) : undefined;
+  const chosenDataset = explicitSelection ? validSelection ? linkedDataset : "" : openDraft?.datasetId;
+  // Unsaved edits keep the revision they started from. A background refetch can bring a newer one, a new default dataset or an error.
+  const draft = openDraft && openDraft.datasetId === chosenDataset && openDraft.version === (selectedVersion ?? openDraft.version) ? openDraft : null;
+  const datasetId = chosenDataset ?? datasets.data?.[0]?.id ?? "";
   const dataset = datasets.data?.find(item => item.id === datasetId);
   const revision = useQuery({
     queryKey: ["evaluations", "revision", datasetId, selectedVersion],
@@ -92,15 +96,16 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
     enabled: local && !!dataset, refetchOnMount: explicitSelection ? "always" : true,
   });
   const selectionError = explicitSelection && !validSelection ? "Invalid dataset revision link. Choose a dataset and revision to continue."
-    : explicitSelection && !datasets.isFetching && !datasets.error && !dataset ? "Selected dataset is unavailable or was deleted. Choose another dataset to continue."
-      : explicitSelection && revision.isError ? "Selected dataset revision is unavailable. Choose an existing revision to continue." : "";
-  const visibleRevision = dataset && !selectionError && !datasets.isError && !revision.isError ? revision.data : undefined;
+    : (explicitSelection || draft) && !datasets.isFetching && !datasets.error && !dataset ? "Selected dataset is unavailable or was deleted. Choose another dataset to continue."
+      : explicitSelection && !draft && revision.isError ? "Selected dataset revision is unavailable. Choose an existing revision to continue." : "";
+  const visibleRevision = draft ?? (dataset && !selectionError && !datasets.isError && !revision.isError ? revision.data : undefined);
   // Another client can save between the two reads. The dataset list may then trail the revision that was just loaded.
-  const latestVersion = Math.max(dataset?.latestVersion ?? 1, visibleRevision?.version ?? 1);
+  const latestVersion = Math.max(dataset?.latestVersion ?? 1, revision.data?.version ?? 1);
   const listIsBehind = !!dataset && dataset.latestVersion < latestVersion;
   useEffect(() => {
     if (listIsBehind) void queryClient.invalidateQueries({ queryKey: ["evaluations", "datasets"] });
   }, [listIsBehind, latestVersion, queryClient]);
+  const historicalSelection = !!visibleRevision && visibleRevision.version < latestVersion;
   const draftGuard = useRef<BeforeDatasetChange>(null);
   // Selections are links, so the editor's router guard covers them. Actions that replace the editor in place ask here.
   function beforeDatasetChange(action: () => void) {
@@ -108,6 +113,8 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
     else action();
   }
   function selectRevision(id: string, nextVersion?: number, move = false) {
+    // Unsaved edits stay on "latest" after a newer save elsewhere, so name the revision to leave them.
+    if (historicalSelection && id === draft?.datasetId) nextVersion ??= latestVersion;
     const next = new URLSearchParams(params);
     next.set("datasetId", id);
     next.set("version", String(nextVersion ?? "latest"));
@@ -206,7 +213,6 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
   const scenarios = params.get("view") === "scenarios";
   const tabs = <EvaluationNavigation active={scenarios ? "scenarios" : findings ? "findings" : evidence ? "evidence" : "regression"} onView={view => setParams(previous => { const next = new URLSearchParams(previous); if (view === "regression") next.delete("view"); else next.set("view", view); return next; })} />;
   const upstreamError = (datasets.error || experiments.error) && <p role="alert" className="evaluation-upstream-error">{datasets.error?.message || experiments.error?.message}. Some evaluation context is unavailable. Refresh this page to try again.</p>;
-  const historicalSelection = !!visibleRevision && visibleRevision.version < latestVersion;
   const showExperiments = hasDatasets || experimentList.length > 0 || !!selectedExperiment;
   const ready = !datasets.isLoading && !experiments.isLoading;
   const linkedCaseReady = !!linkedRunId && !!visibleRevision && !historicalSelection;
@@ -360,13 +366,14 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
         <div className="evaluation-panel-actions"><Button variant="outline" disabled={busy || !visibleRevision} onClick={() => void perform(async () => { const exported = await evaluationsApi.exportDataset(datasetId, visibleRevision!.version); if (!isCurrent()) return; const url = URL.createObjectURL(new Blob([JSON.stringify(exported, null, 2)], { type: "application/json" })); const anchor = document.createElement("a"); anchor.href = url; anchor.download = `runphantom-dataset-r${visibleRevision!.version}.json`; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); setNotice("Dataset exported. Source run links are left out so the file works in another workspace."); })}>Export selected revision</Button>
         </div>
       </div>
-      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_200px]"><Field label="Dataset"><Select value={selectionError ? "" : datasetId} onChange={event => selectRevision(event.target.value)} disabled={busy}>{selectionError && <option value="">Choose an available dataset</option>}{datasets.data?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</Select></Field><Field label="Revision"><Select value={selectionError ? "" : selectedVersion ?? latestVersion} onChange={event => selectRevision(datasetId, Number(event.target.value))} disabled={busy || !dataset}>{selectionError && <option value="">Choose an available revision</option>}{Array.from({ length: latestVersion }, (_, index) => index + 1).map(item => <option value={item} key={item}>Revision {item}{item === latestVersion ? " (latest)" : ""}</option>)}</Select></Field></div>
+      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_200px]"><Field label="Dataset"><Select value={selectionError ? "" : datasetId} onChange={event => selectRevision(event.target.value)} disabled={busy}>{selectionError && <option value="">Choose an available dataset</option>}{datasets.data?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</Select></Field><Field label="Revision"><Select value={selectionError ? "" : selectedVersion ?? draft?.version ?? latestVersion} onChange={event => selectRevision(datasetId, Number(event.target.value))} disabled={busy || !dataset}>{selectionError && <option value="">Choose an available revision</option>}{Array.from({ length: latestVersion }, (_, index) => index + 1).map(item => <option value={item} key={item}>Revision {item}{item === latestVersion ? " (latest)" : ""}</option>)}</Select></Field></div>
       {visibleRevision && <div className="evaluation-revision-context" aria-label="Selected dataset revision"><strong>{visibleRevision.datasetName}</strong><span>Revision {visibleRevision.version}{historicalSelection ? " · Historical" : " · Latest"}</span><span className="evaluation-meta">{plural(visibleRevision.cases.length, "saved case")}</span></div>}
       {revision.isLoading && datasetId && !selectionError && <p role="status" className="evaluation-meta">Loading dataset revision…</p>}
+      {draft && historicalSelection && <p role="status" className="evaluation-notice">Revision {latestVersion} was saved elsewhere. Your unsaved edits started from revision {draft.version} and can’t be saved over it. Copy what you need, then choose revision {latestVersion}.</p>}
       {!!visibleRevision?.cases.length && <DatasetExecution revision={visibleRevision}
         onUseCaptures={experimentBlocker ? undefined : openExperimentDialog} />}
       {!!visibleRevision?.cases.length && <RegressionMonitor key={`${visibleRevision.datasetId}:${visibleRevision.version}`} revision={visibleRevision} />}
-      {visibleRevision && <div className="evaluation-cases"><DatasetEditor guardRef={draftGuard} key={`${visibleRevision.datasetId}:${visibleRevision.version}`} revision={visibleRevision} latestVersion={latestVersion} initialRunId={linkedRunId} onSaved={saved} /></div>}
+      {visibleRevision && <div className="evaluation-cases"><DatasetEditor guardRef={draftGuard} key={`${visibleRevision.datasetId}:${visibleRevision.version}`} revision={visibleRevision} latestVersion={draft ? draft.version : latestVersion} initialRunId={linkedRunId} onSaved={saved} onDraft={setOpenDraft} /></div>}
       {datasetId && !selectionError && <details className="evaluation-management"><summary>Delete this dataset</summary><div className="mt-2 space-y-3"><p className="evaluation-meta">Deleting removes every revision and its execution results. Wait for active executions to finish or cancel them first. Experiments and their human reviews stay available.</p><Button variant="destructive-outline" disabled={busy} onClick={() => beforeDatasetChange(() => void perform(async () => { await evaluationsApi.deleteDataset(datasetId); if (!isCurrent()) return; const next = new URLSearchParams(params); next.delete("datasetId"); next.delete("version"); next.set("section", "overview"); setParams(next, { replace: true }); await queryClient.invalidateQueries({ queryKey: ["evaluations"] }); setNotice("Dataset deleted. Its experiments are still listed."); }))}>Delete selected dataset</Button></div></details>}
     </section>}
     {showExperiments && <div className="evaluation-analysis-grid"><CompareExperiments experiments={experimentList} request={compareRequest} /><RepeatedTrials experiments={experimentList} onOpen={openExperiment} /></div>}

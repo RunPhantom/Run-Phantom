@@ -8,7 +8,7 @@ const toolSpanId = "refund-attempt";
 const sourcePath = `/runs/${runId}/span/${toolSpanId}`;
 const draftPath = `/evaluations?runId=${runId}&toolSpanId=${toolSpanId}`;
 
-async function seed(request: APIRequestContext, url: string, ids = [runId, "refund-repaired"]) {
+async function seed(request: APIRequestContext, url: string, ids = [runId, "refund-repaired"], toolName = "issue_refund") {
   const at = 1_795_000_000_000;
   for (const id of ids) {
     const failed = id === runId;
@@ -17,7 +17,7 @@ async function seed(request: APIRequestContext, url: string, ids = [runId, "refu
       spans: [
         { id: "root", run_id: id, parent_span_id: null, name: "Refund assistant", span_type: "AGENT_ROOT", status: "OK",
           start_time_ms: at, end_time_ms: at + 500, duration_ms: 500, input_payload: "Refund the last order.", output_payload: "Request received." },
-        { id: toolSpanId, run_id: id, parent_span_id: "root", name: "issue_refund", span_type: "TOOL_CALL", status: failed ? "ERROR" : "OK",
+        { id: toolSpanId, run_id: id, parent_span_id: "root", name: toolName, span_type: "TOOL_CALL", status: failed ? "ERROR" : "OK",
           start_time_ms: at + 50, end_time_ms: at + 380, duration_ms: 330,
           input_payload: id === "refund-withheld" ? '{"order":"[REDACTED]"}' : '{"order":"order-174"}',
           output_payload: failed ? '{"error":"Customer ledger unavailable"}' : '{"accepted":true}' },
@@ -151,3 +151,65 @@ test("loading a linked tool in an existing dataset preserves checks already in p
   const saved: DatasetRevision = await (await request.get(`${url}/api/evaluations/datasets/${dataset.datasetId}`)).json();
   expect(saved.cases[0]).toMatchObject({ name: "Keep this manually written check", rules: [{ kind: "json" }] });
 });
+
+test("a long tool name never makes the regression case scroll sideways", async ({ page, request, runPhantom }, info) => {
+  const { url } = runPhantom;
+  const toolName = "mcp__linear_server__update_pull_request_review_finding";
+  await seed(request, url, [runId], toolName);
+  expect((await request.post(url + "/api/evaluations/datasets", { data: { name: "Release gate" } })).status()).toBe(201);
+  const route = page.locator("[data-workspace-route]");
+  for (const width of [1440, 390, 320]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(url + draftPath);
+    await expect(page.getByRole("region", { name: "Tool regression draft" })).toContainText(toolName);
+    await page.getByRole("button", { name: "Add case", exact: true }).click();
+    const added = page.getByRole("heading", { name: `Require ${toolName}`, exact: true });
+    await expect(added).toBeVisible();
+    await added.scrollIntoViewIfNeeded();
+    await page.screenshot({ path: info.outputPath(`added-case-${width}.png`), animations: "disabled" });
+    expect(await route.evaluate(element => element.scrollWidth - element.clientWidth), `${width} px`).toBe(0);
+    expect(await added.evaluate(element => element.getBoundingClientRect().right), `${width} px`).toBeLessThanOrEqual(width);
+  }
+});
+
+for (const width of [1440, 390]) {
+  test(`cancelling an edit returns to the linked tool regression at ${width} px`, async ({ page, request, runPhantom }) => {
+    const { url } = runPhantom;
+    await seed(request, url);
+    const created = await request.post(url + "/api/evaluations/datasets", { data: { name: "Release gate" } });
+    const dataset: DatasetRevision = await created.json();
+    const revised = await request.put(`${url}/api/evaluations/datasets/${dataset.datasetId}`, { data: {
+      expectedVersion: 1, cases: [{ name: "Refund accepted", sourceRunId: "refund-repaired", rules: [{ kind: "json" }] }],
+    } });
+    expect(revised.status()).toBe(201);
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(url + draftPath);
+    const draft = page.getByRole("region", { name: "Tool regression draft" });
+    const name = page.getByRole("textbox", { name: "Case name", exact: true });
+    const source = page.getByRole("combobox", { name: "Source run", exact: true });
+    const edit = page.getByRole("button", { name: "Edit case Refund accepted" });
+    const linked = async () => {
+      await expect(page.getByRole("region", { name: "Run to evaluate" })).toContainText("preselected as the source run");
+      await expect(source).toHaveValue(runId);
+      await expect(draft).toContainText("issue_refund");
+      await expect(name).toHaveValue("Require issue_refund");
+    };
+    await linked();
+    await edit.click();
+    await expect(source).toHaveValue("refund-repaired");
+    await expect(draft).toHaveCount(0);
+    await page.getByRole("button", { name: "Cancel edit" }).click();
+    await linked();
+    await edit.click();
+    await name.fill("Refund accepted twice");
+    await page.getByRole("button", { name: "Update case draft" }).click();
+    await linked();
+
+    await page.getByRole("region", { name: "Run to evaluate" }).getByRole("button", { name: "Dismiss" }).click();
+    await expect(page).not.toHaveURL(/runId=|toolSpanId=/);
+    await page.getByRole("button", { name: "Edit case Refund accepted twice" }).click();
+    await page.getByRole("button", { name: "Cancel edit" }).click();
+    await expect(source).toHaveValue("");
+    await expect(page.getByRole("alert")).toHaveCount(0);
+  });
+}
