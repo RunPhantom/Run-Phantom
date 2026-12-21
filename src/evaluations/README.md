@@ -20,7 +20,9 @@ permission to run a model.
 Choose **Review** on a result to focus its rating. Saving a case that leaves
 the chosen filter moves on to the next case in it. Once a filter is empty,
 all cases are shown again. Filtering or switching cases keeps unfinished
-notes separate until you leave the experiment.
+notes separate until you leave the experiment. They also stay in place while
+the daemon is briefly unavailable. Clearing the workspace erases them, even
+if this page was disconnected when it happened.
 After rating a case with one model rubric, expand **Compare model scores
 with human ratings**. A false pass means the model passed a case that a
 person failed. A false failure means the reverse. Each preview groups

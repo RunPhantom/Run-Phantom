@@ -86,3 +86,93 @@ test("a filter that empties out stays off until it is chosen again", async ({ pa
   await expect(coverage.getByRole("button", { name: "All cases 3" })).toHaveAttribute("aria-pressed", "true");
   await expect(results).toHaveCount(3);
 });
+
+test("unfinished review notes survive a short daemon outage", async ({ page, request, runPhantom }) => {
+  await startCases(request, runPhantom.url, ["Shape", "Value"]);
+  const { form, reviewCase, rating, note } = await openExperiment(page, runPhantom.url);
+  await reviewCase.selectOption({ label: "Shape" });
+  await rating.selectOption("fail");
+  await note.fill("Shape is missing the refund line.");
+  await reviewCase.selectOption({ label: "Value" });
+  await note.fill("Value looks rounded.");
+
+  const list = "**/api/evaluations/experiments";
+  await page.route(list, route => route.fulfill(UNAVAILABLE));
+  await expect(page.getByText("Experiments are unavailable.")).toBeVisible({ timeout: 15_000 });
+  await expect(form).toBeVisible();
+  await page.unroute(list);
+  await expect(page.getByRole("button", { name: "Open experiment Release check" })).toBeVisible({ timeout: 15_000 });
+
+  await expect(note).toHaveValue("Value looks rounded.");
+  await reviewCase.selectOption({ label: "Shape" });
+  await expect(rating).toHaveValue("fail");
+  await expect(note).toHaveValue("Shape is missing the refund line.");
+});
+
+test("refreshing during an outage keeps the last results and unfinished notes", async ({ page, request, runPhantom }) => {
+  const { datasetId } = await startCases(request, runPhantom.url, ["Shape"]);
+  const { reviewCase, note, save } = await openExperiment(page, runPhantom.url);
+  const results = page.getByRole("region", { name: "Experiment results" });
+  const refresh = page.getByRole("button", { name: "Refresh", exact: true });
+  await reviewCase.selectOption({ label: "Shape" });
+  await note.fill("Shape is missing the refund line.");
+  // With every dataset deleted, only the experiment list keeps this panel open.
+  expect((await request.delete(`${runPhantom.url}/api/evaluations/datasets/${datasetId}`)).ok()).toBe(true);
+  await refresh.click();
+  await expect(page.getByText("Every dataset was deleted.")).toBeVisible();
+
+  await page.route("**/api/evaluations/**", route => route.fulfill(UNAVAILABLE));
+  await refresh.click();
+  await expect(page.getByText("Experiments are unavailable.")).toBeVisible({ timeout: 15_000 });
+  await expect(results).toContainText("These results could not be refreshed. Run Phantom is restarting", { timeout: 15_000 });
+  const retry = results.getByRole("button", { name: "Retry reviews" });
+  await expect(retry).toBeVisible({ timeout: 15_000 });
+  await expect(note).toHaveValue("Shape is missing the refund line.");
+
+  await page.unroute("**/api/evaluations/**");
+  await expect(results).not.toContainText("could not be refreshed", { timeout: 15_000 });
+  await retry.click();
+  await expect(save).toBeEnabled();
+  await expect(note).toHaveValue("Shape is missing the refund line.");
+});
+
+test("clearing the workspace erases unfinished review notes", async ({ page, request, runPhantom }) => {
+  await startCases(request, runPhantom.url, ["Shape"]);
+  const { form, reviewCase, note } = await openExperiment(page, runPhantom.url);
+  await expect(page.locator("[data-connection-status]")).toHaveAttribute("data-connection-status", "connected");
+  await reviewCase.selectOption({ label: "Shape" });
+  await note.fill("Private customer detail");
+  expect((await request.post(`${runPhantom.url}/api/clear`)).ok()).toBe(true);
+  await expect(form).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Experiment results" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Create a dataset", exact: true })).toBeVisible();
+});
+
+test("a workspace clear missed during an outage erases unfinished review notes on reconnect", async ({ page, request, runPhantom }) => {
+  let online = true;
+  const sockets: Array<{ close(): Promise<void> }> = [];
+  await page.routeWebSocket(/\/ws$/, socket => {
+    if (!online) { void socket.close(); return; }
+    socket.connectToServer();
+    sockets.push(socket);
+  });
+  await startCases(request, runPhantom.url, ["Shape"]);
+  const { form, reviewCase, note } = await openExperiment(page, runPhantom.url);
+  const connection = page.locator("[data-connection-status]");
+  await expect(connection).toHaveAttribute("data-connection-status", "connected");
+  await reviewCase.selectOption({ label: "Shape" });
+  await note.fill("Private customer detail");
+
+  online = false;
+  await page.route("**/api/evaluations/**", route => route.fulfill(UNAVAILABLE));
+  await Promise.all(sockets.map(socket => socket.close()));
+  await expect(connection).toHaveAttribute("data-connection-status", "disconnected");
+  expect((await request.post(`${runPhantom.url}/api/clear`)).ok()).toBe(true);
+  await expect(note).toHaveValue("Private customer detail");
+
+  online = true;
+  await page.unroute("**/api/evaluations/**");
+  await expect(connection).toHaveAttribute("data-connection-status", "connected", { timeout: 15_000 });
+  await expect(form).toHaveCount(0, { timeout: 15_000 });
+  await expect(page.getByText("Experiment not found")).toBeVisible();
+});

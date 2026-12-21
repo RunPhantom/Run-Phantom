@@ -23,6 +23,7 @@ import { useRuns } from "../hooks/use-runs";
 import { ago, plural, runDisplayName } from "../utils/helpers";
 import { getRunRow } from "../api/runs";
 import { useReturnFocus } from "../hooks/use-return-focus";
+import { useRunPhantomEvent } from "../hooks/use-runphantom-ws";
 
 const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
 
@@ -75,6 +76,10 @@ export function EvaluationsPage() {
     setDatasetName(defaultName);
   }, [defaultName, linkedRunId, nameTouched]);
   const [selectedExperiment, setSelectedExperiment] = useState("");
+  useRunPhantomEvent("clear", () => {
+    setSelectedExperiment("");
+    void queryClient.resetQueries({ queryKey: ["evaluations"] });
+  });
   const [portableJson, setPortableJson] = useState("");
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -144,10 +149,10 @@ export function EvaluationsPage() {
             </section>
             <PassRateHistogram experiments={experimentList} />
           </div></>}
-    {(hasDatasets || experimentList.length > 0) && <section aria-label="Saved experiments" className="evaluation-panel space-y-4">
+    {(hasDatasets || experimentList.length > 0 || experiments.isError && !!selectedExperiment) && <section aria-label="Saved experiments" className="evaluation-panel space-y-4">
       <div className="evaluation-panel-head"><h2>Experiments</h2>{experiments.data && <span className="evaluation-meta">Each row compares with the previous finished experiment on the same revision.</span>}</div>
       {experiments.isLoading ? <p role="status" className="evaluation-meta">Loading experiments…</p> : experiments.isError ? <p className="evaluation-meta">Experiments are unavailable. Refresh evaluations to try again.</p> : !experimentList.length ? <p className="evaluation-empty-note">No experiments yet. Add cases to a dataset, then choose New experiment to grade captured runs against them.</p> : <><ExperimentIndex experiments={experimentList} selectedId={selectedExperiment} onOpen={setSelectedExperiment} onCompare={(baseline, candidate, filter) => setCompareRequest({ baseline, candidate, filter, nonce: Date.now() })} /><Field label="View experiment"><Select value={selectedExperiment} onChange={event => setSelectedExperiment(event.target.value)}><option value="">Choose an experiment</option>{experimentList.map(item => <option key={item.id} value={item.id}>{item.name} · {item.status} · r{item.datasetVersion}</option>)}</Select></Field></>}
-      {selectedExperiment && !experiments.isError && <ExperimentResults key={selectedExperiment} experimentId={selectedExperiment} />}
+      {selectedExperiment && <ExperimentResults key={selectedExperiment} experimentId={selectedExperiment} />}
     </section>}
     {hasDatasets && <section ref={datasetSection} aria-label="Selected dataset" className="evaluation-panel scroll-mt-6 space-y-4">
       <div className="evaluation-panel-head"><h2>{visibleRevision ? visibleRevision.datasetName : "Dataset"}</h2>
