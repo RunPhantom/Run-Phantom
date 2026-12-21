@@ -61,6 +61,24 @@ describe("palette sections", () => {
     expect(buildSections(commands, "dark")[0]!.rows[0]!.command.id).toBe("action:theme");
   });
 
+  test("scopes combine trace filters and saved views while retaining page-specific actions", () => {
+    const all = [...commands, command("current:eval", "Evaluate this run", "Current run"),
+      command("view:1", "Failed payments", "Saved views"), command("filter:failed", "Failed runs", "Run filters"),
+      command("home:range", "Show last hour", "Home")];
+    const ids = (scope: "Pages" | "Runs" | "Actions") => buildSections(all, "", scope).flatMap(section => section.rows.map(row => row.command.id));
+    expect(ids("Pages")).toEqual(["go:runs", "go:costs"]);
+    expect(ids("Runs")).toEqual(["filter:failed", "view:1", "run:1", "search:runs"]);
+    expect(ids("Actions")).toEqual(["current:eval", "action:theme", "home:range"]);
+    expect(buildSections(all, "nonsense", "Pages")).toHaveLength(0);
+  });
+
+  test("a workspace full of matching views and traces still offers search handoffs", () => {
+    const many = Array.from({ length: 70 }, (_, i) => command(`view:${i}`, `Cost ${i}`, "Saved views"));
+    const rows = buildSections([...commands, ...many], "cost", "Runs").flatMap(section => section.rows);
+    expect(rows).toHaveLength(60);
+    expect(rows.at(-1)!.command.id).toBe("search:runs");
+  });
+
   test("a detail function is read on every build so relative times stay current and matchable", () => {
     let age = "2m ago";
     const aging = [command("run:2", "planner", "Recent runs", { detail: () => age })];
@@ -284,6 +302,13 @@ describe("run matching beyond the recent list", () => {
     expect(matchingRunCommands(runs, "order lookup")).toHaveLength(22 - RECENT_RUN_LIMIT);
     expect(matchingRunCommands(runs, "   ")).toEqual([]);
     expect(matchingRunCommands(Array.from({ length: 60 }, (_, index) => run(index, "Same name")), "same").length).toBe(20);
+  });
+
+  test("a cached full list and a live recent page can disagree about the newest rows", () => {
+    const visible = new Set(["run-001", "run-002", "run-100"]);
+    expect(matchingRunCommands(runs, "ledger", visible)).toHaveLength(0);
+    expect(matchingRunCommands(runs, "Order lookup 21", visible).map(item => item.runId)).toEqual(["run-121"]);
+    expect(matchingRunCommands(runs, "run-100", visible)).toHaveLength(0);
   });
 });
 
