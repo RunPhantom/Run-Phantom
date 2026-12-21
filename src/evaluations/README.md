@@ -45,6 +45,9 @@ Older installations may reject datasets containing these newer rules.
 Tool names must fit in 128 UTF-8 bytes on a single line with no leading or
 trailing whitespace. Missing or conflicting identities and repeated JSON keys
 cannot establish that a tool was absent or that only allowed tools ran.
+OpenTelemetry `execute_tool`, AI SDK `ai.toolCall` and OpenInference `TOOL` spans
+need `gen_ai.tool.name`, `ai.toolCall.name` or `tool.name`. Their span labels
+describe the operation and are never read as a tool name.
 Snapshots still count these spans toward the overall tool-call budget.
 
 JSON expectations and dataset imports reject duplicate object keys, including
