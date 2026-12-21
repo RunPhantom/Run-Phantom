@@ -39,8 +39,10 @@ export const evaluationsApi = {
   judgeSpend: (signal?: AbortSignal) => apiJson<JudgeSpendTotals>(`${root}/judge-spend`, { signal, cache: "no-store" }),
   start: (draft: ExperimentDraft, signal?: AbortSignal) => apiJson<Experiment>(`${root}/experiments`, jsonInit("POST", draft, { signal })),
   experiment: (id: string, signal?: AbortSignal) => apiJson<Experiment>(experimentPath(id), { signal }),
-  report: async (id: string, format: "json" | "junit") => {
-    const response = await fetch(`${experimentPath(id)}/report?${new URLSearchParams({ format })}`);
+  report: async (id: string, format: "json" | "junit" | "markdown", baseline?: string) => {
+    const query = new URLSearchParams({ format });
+    if (baseline) query.set("baseline", baseline);
+    const response = await fetch(`${experimentPath(id)}/report?${query}`, { cache: "no-store" });
     if (!response.ok) { const body = await response.json().catch(() => null); throw new Error(typeof body?.error === "string" ? body.error : "Could not export evaluation report."); }
     return response.blob();
   },
