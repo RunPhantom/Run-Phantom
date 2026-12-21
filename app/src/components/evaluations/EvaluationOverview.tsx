@@ -45,8 +45,9 @@ export function DatasetsTable({ datasets, experiments, selectedId, onOpen }: { d
 export function PassRateHistogram({ experiments }: { experiments: readonly ExperimentSummary[] }) {
   const bins = passRateBins(experiments);
   const finished = bins.reduce((sum, bin) => sum + bin.count, 0);
-  const allPassed = bins.length ? bins[9].count : 0;
-  const summary = finished ? `${plural(finished, "finished experiment")}; ${allPassed} passed every case.` : "No finished experiments yet.";
+  const allPassed = experiments.filter(({ status, summary }) =>
+    status === "completed" && summary.total > 0 && summary.pass === summary.total && summary.passRate === 1).length;
+  const summary = finished ? `${plural(finished, "finished experiment")}. ${allPassed} passed every case.` : "No finished experiments yet.";
   const label = (from: number, to: number) => to === 100 ? `${from}–100%` : `${from}–${to - 1}%`;
   return <section aria-labelledby="evaluation-pass-rate-title" className="evaluation-panel evaluation-chart-panel">
     <ChartFrame

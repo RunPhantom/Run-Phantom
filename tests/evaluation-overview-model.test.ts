@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { createRequire } from "node:module";
+import { PassRateHistogram } from "../app/src/components/evaluations/EvaluationOverview";
 import { datasetRows, passRateBins, percent, previousComparable } from "../app/src/components/evaluations/overview-model";
 import type { Dataset, ExperimentSummary } from "../src/evaluations/protocol";
 
@@ -63,5 +65,21 @@ describe("evaluation overview model", () => {
   test("formats pass rates to one decimal place", () => {
     expect(percent(1 / 3)).toBe("33.3%");
     expect(percent(1)).toBe("100%");
+  });
+
+  test("the perfect count excludes 90% and 98% results in the same chart bin as 100%", () => {
+    const appRequire = createRequire(new URL("../app/package.json", import.meta.url));
+    const { renderToStaticMarkup } = appRequire("react-dom/server");
+    const { createElement } = appRequire("react");
+    const experiments = [
+      experiment("perfect"),
+      experiment("one failed", { verdict: "fail", summary: { total: 10, pass: 9, fail: 1, inconclusive: 0, passRate: 0.9 } }),
+      experiment("one ungraded", { verdict: "inconclusive", summary: { total: 50, pass: 49, fail: 0, inconclusive: 1, passRate: 0.98 } }),
+      experiment("cancelled", { status: "cancelled" }),
+      experiment("empty", { summary: { total: 0, pass: 0, fail: 0, inconclusive: 0, passRate: 0 } }),
+    ];
+    expect(passRateBins(experiments)[9].count).toBe(3);
+    const html = renderToStaticMarkup(createElement(PassRateHistogram, { experiments }));
+    expect(html).toContain("3 finished experiments. 1 passed every case.");
   });
 });
