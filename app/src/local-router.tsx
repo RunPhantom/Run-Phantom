@@ -23,6 +23,7 @@ import { PromptsPage } from "./pages/PromptsPage";
 import { PlaygroundPage } from "./pages/PlaygroundPage";
 import { ConnectPage } from "./pages/ConnectPage";
 import { openInPlaygroundAction } from "./components/playground/open-in-playground";
+import { toolRegressionAction } from "./components/evaluations/tool-regression";
 import { registerSpanAction } from "./components/run-detail/span-actions";
 import { RouteError } from "./components/RouteError";
 import { sendRunPhantomMessage, useRunPhantomConnectionStatus } from "./hooks/use-runphantom-ws";
@@ -37,6 +38,7 @@ import { ShellCommands } from "./shell/ShellCommands";
 import { CommandPaletteTrigger, ThemeToggle } from "./shell/HeaderActions";
 
 registerSpanAction(openInPlaygroundAction);
+registerSpanAction(toolRegressionAction);
 
 const DISCONNECTED_NOTICE_DELAY_MS = 100;
 
