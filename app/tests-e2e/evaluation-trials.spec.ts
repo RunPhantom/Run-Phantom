@@ -102,15 +102,19 @@ test("trial matrix isolates repeated check failures and reviewed disagreements a
   await expect(details).toContainText("3 of 3 trials failed");
   await expect(details.getByRole("link", { name: "Open run" }).first()).toHaveAttribute("href", `/runs/${runs[0]}`);
   await expect(details.getByRole("link", { name: "Review in queue" }).first()).toHaveAttribute("href", `/review-queues?runId=${runs[0]}`);
-  const destination = new URL(await details.getByRole("link", { name: "Before update" }).getAttribute("href") ?? "", url);
-  expect(destination.searchParams.get("experimentId")).toBe(trials[0].id);
-  expect(destination.searchParams.get("caseId")).toBe(revision.cases[1].id);
-  expect(destination.searchParams.get("section")).toBe("experiments");
   await page.setViewportSize({ width: 390, height: 844 });
   await details.screenshot({ path: testInfo.outputPath("trial-evidence-mobile.png") });
   expect(await details.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
   await page.keyboard.press("Escape");
   await expect(inspect).toBeFocused();
+  for (const trial of trials.slice(0, 2)) {
+    await inspect.press("Enter");
+    await details.getByRole("button", { name: `Open experiment ${trial.name}`, exact: true }).press("Enter");
+    await expect(details).toHaveCount(0);
+    await expect(page.getByRole("combobox", { name: "View experiment", exact: true })).toHaveValue(trial.id);
+    await expect(page.getByRole("region", { name: "Experiment results", exact: true }).getByRole("heading", { name: trial.name, exact: true })).toBeVisible();
+    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false);
+  }
   await result.getByRole("button", { name: "All cases 4" }).click();
   await expect(matrix.getByRole("row")).toHaveCount(5);
   await page.setViewportSize({ width: 390, height: 1200 });
@@ -195,4 +199,35 @@ test("trial pagination resets when filtering and the picker guards against a dif
   await expect(result).toHaveCount(0);
   await panel.getByRole("button", { name: "Clear selection" }).click();
   await expect(old).toBeEnabled();
+});
+
+test("review links keep the source run and a workspace clear removes every retained result", async ({ page, request, runPhantom }) => {
+  const { url } = runPhantom;
+  await seedEvaluationRuns(request, url);
+  const revision = await createEvaluationDataset(request, url, [{ kind: "jsonPath", path: "status", equals: "paid" }]);
+  await startEvaluation(request, url, revision, EVALUATION_RUNS.baseline, "Before update");
+  await startEvaluation(request, url, revision, EVALUATION_RUNS.rejected, "After update");
+  expect((await request.post(`${url}/api/review-queues`, { data: { name: "Checkout failures" } })).status()).toBe(201);
+  const panel = page.getByRole("region", { name: "Repeated trial analysis" });
+  const result = page.getByLabel("Repeated trial results");
+  const analyze = async () => {
+    await page.goto(url + "/evaluations");
+    for (const name of ["Before update", "After update"]) await panel.getByRole("checkbox", { name: new RegExp(`^${name} ·`) }).check();
+    await panel.getByRole("button", { name: "Analyze selected trials" }).click();
+  };
+  await analyze();
+  await result.getByRole("button", { name: "Inspect Checkout result" }).click();
+  await page.getByRole("dialog").getByRole("listitem").filter({ hasText: "After update" }).getByRole("link", { name: "Review in queue" }).click();
+  await page.getByRole("button", { name: "Open queue Checkout failures" }).click();
+  await expect(page.getByRole("combobox", { name: "Source run", exact: true })).toHaveValue(EVALUATION_RUNS.rejected);
+
+  await analyze();
+  await expect(result).toContainText("Checkout result");
+  await result.getByRole("button", { name: "Inspect Checkout result" }).click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  expect((await request.post(url + "/api/clear")).ok()).toBe(true);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(result).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Download trial analysis JSON" })).toHaveCount(0);
+  await expect(page.getByRole("checkbox", { name: /update/ })).toHaveCount(0);
 });

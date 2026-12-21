@@ -3,6 +3,7 @@ import { DisabledReason } from "./field";
 import { Button } from "../ui/button";
 import { evaluationsApi, type ExperimentSummary, type TrialAnalysis } from "../../api/evaluations";
 import { MAX_TRIALS } from "../../../../src/evaluations/trials-protocol";
+import { useRunPhantomEvent } from "../../hooks/use-runphantom-ws";
 import { plural } from "../../utils/helpers";
 import { TrialMatrix } from "./TrialMatrix";
 
@@ -15,6 +16,7 @@ export function RepeatedTrials({ experiments, onOpen }: { experiments: Experimen
   const generation = useRef(0);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => { generation.current++; request.current?.abort(); }, []);
+  useRunPhantomEvent("clear", () => select());
   function select(id?: string) {
     generation.current++; request.current?.abort(); setBusy(false); setAnalysis(null); setError("");
     setSelected(current => !id ? [] : current.includes(id) ? current.filter(value => value !== id) : [...current, id]);
