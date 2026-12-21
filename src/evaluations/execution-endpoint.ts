@@ -68,17 +68,14 @@ export function parseExecutionPolicy(body: unknown): NativeExecutionPolicy {
   return { version: 1, enabled: input.enabled, endpoints };
 }
 
-function identified(policy: NativeExecutionPolicy) {
-  return { policy, digest: createHash("sha256").update(JSON.stringify(policy)).digest("hex") };
-}
-
-function endpointDigest(digest: string, name: string): string {
-  return createHash("sha256").update(JSON.stringify([digest, name])).digest("hex");
+/** Consent covers one reviewed endpoint, so an edit to another entry must not withdraw it. */
+function endpointDigest(endpoint: NativeExecutionEndpointPolicy): string {
+  return createHash("sha256").update(JSON.stringify([1, endpoint])).digest("hex");
 }
 
 /** The owner supplies this path. Requests cannot select another profile or policy. */
-export function readExecutionPolicyFile(file: string): { policy: NativeExecutionPolicy; digest: string } {
-  if (!fs.existsSync(file)) return identified(disabled());
+export function readExecutionPolicyFile(file: string): { policy: NativeExecutionPolicy } {
+  if (!fs.existsSync(file)) return { policy: disabled() };
   const refused = () => new EvaluationError("Native execution policy file is unavailable", 403);
   if (!nativeExecutionSupported) throw refused();
   const uid = process.getuid?.(), directory = path.dirname(file), parent = fs.lstatSync(directory), before = fs.lstatSync(file);
@@ -92,7 +89,7 @@ export function readExecutionPolicyFile(file: string): { policy: NativeExecution
     const after = fs.lstatSync(directory);
     if (count !== before.size || !trusted(fs.fstatSync(fd)) || !trusted(fs.lstatSync(file)) ||
       parent.dev !== after.dev || parent.ino !== after.ino || parent.mode !== after.mode || parent.uid !== after.uid) throw refused();
-    return identified(parseExecutionPolicy(decodeExecutionJson(bytes)));
+    return { policy: parseExecutionPolicy(decodeExecutionJson(bytes)) };
   } finally { fs.closeSync(fd); }
 }
 
@@ -100,17 +97,17 @@ export function nativeExecutionPolicy() {
   return readExecutionPolicyFile(path.join(os.homedir(), ".runphantom", "dataset-execution-policy.json"));
 }
 
-export function executionCapabilities(): ExecutionCapabilities {
+export function executionCapabilities(): Omit<ExecutionCapabilities, "retained"> {
   const off = (reason: string) => ({ enabled: false, reason, endpoints: [] });
   if (!nativeExecutionSupported) return off("This host cannot verify the native policy file owner and permissions.");
   try {
-    const { policy, digest } = nativeExecutionPolicy();
+    const { policy } = nativeExecutionPolicy();
     if (!policy.enabled) return off("Dataset execution is disabled by the local policy.");
     const registered = loadAgentsConfig();
     const endpoints = policy.endpoints.filter(item => item.enabled).map(item => {
       const reason = item.costMode !== "free_local" ? "Paid endpoints are unsupported." :
         agentConfig.normalizeLoopbackHttpUrl(registered[item.endpointName]?.url) !== item.url ? "The registration does not match the local policy." : "";
-      return { name: item.endpointName, available: !reason, reason, maximumAttemptCostUsd: 0, policyDigest: endpointDigest(digest, item.endpointName) };
+      return { name: item.endpointName, available: !reason, reason, maximumAttemptCostUsd: 0, policyDigest: endpointDigest(item) };
     });
     const enabled = endpoints.some(item => item.available);
     return { enabled, reason: enabled ? "" : "No free local endpoint matches the local policy.", endpoints };
@@ -170,22 +167,43 @@ function postLocal(url: string, body: string, signal: AbortSignal): Promise<Disp
   });
 }
 
+export interface RegisteredDispatcher {
+  dispatch: EndpointDispatch;
+  /** Why the operator no longer permits a request, or null. Check it before recording a dispatch. */
+  refusal: () => string | null;
+  policy: NativeExecutionEndpointPolicy;
+  policyDigest: string;
+}
+
 /** Production resolution neither discovers nor launches commands. */
-export function registeredExecutionDispatcher(endpointName: string, executionId: string): { dispatch: EndpointDispatch; policy: NativeExecutionEndpointPolicy; policyDigest: string } {
+export function registeredExecutionDispatcher(endpointName: string, executionId: string): RegisteredDispatcher {
   parseId(executionId);
-  const admission = nativeExecutionPolicy(), policy = admission.policy.endpoints.find(item => item.endpointName === endpointName);
+  const selected = () => {
+    const { policy } = nativeExecutionPolicy(), endpoint = policy.endpoints.find(item => item.endpointName === endpointName);
+    return policy.enabled && endpoint?.enabled ? endpoint : null;
+  };
   const registered = () => agentConfig.normalizeLoopbackHttpUrl(getAgentEndpoint(endpointName)?.url);
-  if (!admission.policy.enabled || !policy?.enabled || registered() !== policy.url) throw new EvaluationError("Registered execution endpoint is unavailable", 409);
+  const policy = selected();
+  if (!policy || registered() !== policy.url) throw new EvaluationError("Registered execution endpoint is unavailable", 409);
   if (policy.costMode !== "free_local") throw new EvaluationError("Paid endpoint budget enforcement is unavailable", 409);
+  const policyDigest = endpointDigest(policy);
+  const refusal = () => {
+    try {
+      const current = selected();
+      if (!current || endpointDigest(current) !== policyDigest) return "The local policy changed before this request was sent";
+      return registered() === policy.url ? null : "The endpoint registration changed before this request was sent";
+    } catch { return "The local policy could not be verified before this request was sent"; }
+  };
   const dispatch: EndpointDispatch = async (request, item, attempt, signal) => {
-    if (signal.aborted || nativeExecutionPolicy().digest !== admission.digest || registered() !== policy.url || request.endpointName !== endpointName) return { ...unavailable };
+    const notSent = signal.aborted || request.endpointName !== endpointName ? "Stopped before this request was sent" : refusal();
+    if (notSent !== null) return { ...unavailable, notSent };
     return postLocal(policy.url, JSON.stringify({
       replayRunId: attempt.id, executionId, caseId: item.case.id, userMessage: item.case.input,
-      messages: [{ role: "user", content: item.case.input }], datasetExecution: {
+      messages: [{ role: "user", content: item.case.input }], context: {}, datasetExecution: {
         version: 1, caseId: item.case.id, attemptId: attempt.id, attemptIndex: attempt.index,
         maximumOutputTokens: policy.maximumOutputTokens, maximumIterations: policy.maximumIterations, maximumCostMicrousd: 0,
       },
     }), signal);
   };
-  return { dispatch, policy: { ...policy }, policyDigest: endpointDigest(admission.digest, endpointName) };
+  return { dispatch, refusal, policy: { ...policy }, policyDigest };
 }

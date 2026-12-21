@@ -71,3 +71,20 @@ test("a complete set proposes exactly one ordered draft and never starts grading
   await expect(page.locator("html")).toHaveAttribute("data-fixture-starts", "1");
   expect(page.url()).toBe(prior);
 });
+
+test("a full profile explains the limit before asking for consent to run", async ({ page }) => {
+  const run = page.getByRole("button", { name: "Run frozen revision 2" });
+  await page.goto(route + "?retained=attempts");
+  await enable(page);
+  await page.getByLabel("I allow new endpoint and tool side effects for every case.").check();
+  await expect(run).toBeEnabled();
+  await page.getByLabel("Maximum attempts per case").selectOption("2");
+  await expect(run).toBeDisabled();
+  await expect(run).toHaveAccessibleDescription(/Only 5 more attempts can be saved/);
+
+  await page.goto(route + "?retained=executions");
+  await enable(page);
+  await expect(run).toBeDisabled();
+  await expect(run).toHaveAccessibleDescription(/already keeps 200 saved executions/);
+  await expect(page.locator("html")).not.toHaveAttribute("data-fixture-starts");
+});

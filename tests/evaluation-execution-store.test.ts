@@ -73,6 +73,20 @@ test("policy revision cannot remap an endpoint to a fresh account or rewrite ter
   expect(() => db.exec("UPDATE dataset_execution_receipts SET status='queued'")).toThrow();
 });
 
+test("a free endpoint may rename its cost account, but not to restart recorded or newly authorized spending", () => {
+  const free = { ...policy, maximumAttemptMicrousd: 0, maximumTotalMicrousd: 0 }, renamed = { ...free, costAccount: "renamed" };
+  const costless = (key: string) => freezeExecution(source(), parseExecutionDraft({ ...frozen(key).request, maxCostPerAttemptUsd: 0, maxTotalCostUsd: 0 }));
+  const { store } = fixture(), first = costless("first"), second = costless("second");
+  store.admit(first, free); store.cancel(first.id);
+  store.admit(second, renamed); store.cancel(second.id);
+  expect(() => store.admit(frozen("paid"), policy)).toThrow("lifetime accounting");
+  expect(() => store.admit(frozen("paid"), { ...policy, costAccount: "renamed" })).toThrow("lifetime accounting");
+
+  const charged = fixture().store, paid = frozen("charged"), { token } = charged.admit(paid, policy);
+  charged.begin(paid.id, paid.cases[0].attempts[0].id, token); charged.cancel(paid.id);
+  expect(() => charged.admit(costless("later"), renamed)).toThrow("lifetime accounting");
+});
+
 const RETAINED_CAP = 32 * 1024 * 1024;
 const retainedBytes = (db: Database) => (db.query("SELECT coalesce(sum(length(cast(data AS BLOB))),0) bytes FROM dataset_execution_content").get() as { bytes: number }).bytes;
 const accounting = (db: Database, id: string) => db.query("SELECT attempt_id,case_index,position,status,hold_microusd,charged_or_uncertain_microusd FROM dataset_execution_attempts WHERE execution_id=? ORDER BY position").all(id);
@@ -130,6 +144,45 @@ test("native admission reserves future dispatch and terminal metadata before acc
   // An existing active record already consumes the remaining lifecycle capacity.
   expect(() => store.admit(candidate, policy)).toThrow("retention");
   expect(retainedBytes(db)).toBe(before); expect(db.query("SELECT count(*) n FROM dataset_execution_receipts").get()).toEqual(receipts);
+});
+
+test("admission reserves room for grading, not only for stopping", () => {
+  const candidate = retainedFrozen("ungradable"), bytes = Buffer.byteLength(JSON.stringify(candidate));
+  // Enough to dispatch and stop, but not to keep one full check result.
+  const { db, store, execution } = legacyAtCap(true, 16 * 1024);
+  store.cancel(execution.id);
+  const free = () => RETAINED_CAP - retainedBytes(db);
+  const filler = store.get(execution.id);
+  filler.cases[0].grading.reason += "x".repeat(free() - bytes - 1500);
+  const data = JSON.stringify(filler);
+  db.query("UPDATE dataset_execution_content SET data=?,digest=? WHERE execution_id=?").run(data, createHash("sha256").update(data).digest("hex"), execution.id);
+  expect(free()).toBe(bytes + 1500);
+  expect(() => store.admit(candidate, policy)).toThrow("32 MiB retention limit");
+  expect(db.query("SELECT count(*) n FROM dataset_execution_receipts WHERE operation_key='ungradable'").get()).toEqual({ n: 0 });
+});
+
+test("a completed record too large for its checks keeps every outcome and says what was omitted", () => {
+  const { store } = fixture(), revision = source();
+  const rule = { kind: "output" as const, operation: "equals" as const, value: "x".repeat(4000) }, text = "\"".repeat(4000) + "x".repeat(12_000);
+  revision.cases = Array.from({ length: 50 }, (_, index) => ({ ...structuredClone(revision.cases[0]), id: `case-${index}`,
+    input: text, sourceOutput: text, rules: Array(8).fill(rule) }));
+  const item = freezeExecution(revision, parseExecutionDraft({ ...frozen("large").request, maxCostPerAttemptUsd: 0, maxTotalCostUsd: 0 }));
+  const { token } = store.admit(item, { ...policy, maximumAttemptMicrousd: 0, maximumTotalMicrousd: 0 });
+  const completed = store.get(item.id);
+  completed.status = "completed"; completed.completedAt = Date.now();
+  for (const [index, entry] of completed.cases.entries()) {
+    const status = index % 2 ? "fail" as const : "pass" as const, runId = `run-${index}`;
+    Object.assign(entry.attempts[0], { status: "transport_success", runId });
+    entry.grading = { status, runId, reason: "Graded", checks: entry.case.rules.map(() => ({ status, source: "code", evaluatorVersion: "code:2", score: 1,
+      reason: "x".repeat(500), actual: "x".repeat(600), expected: "x".repeat(600), spanIds: [], redacted: false, truncated: false })) };
+  }
+  expect(Buffer.byteLength(JSON.stringify(completed))).toBeGreaterThan(4 * 1024 * 1024);
+  expect(store.publish(completed, token)).toBe(true);
+  const kept = store.get(item.id);
+  expect(kept.status).toBe("completed");
+  expect(kept.cases.map(entry => [entry.grading.status, entry.grading.runId])).toEqual(completed.cases.map(entry => [entry.grading.status, entry.grading.runId]));
+  expect(kept.cases.every(entry => !entry.grading.checks.length && entry.grading.reason.includes("omitted"))).toBe(true);
+  expect(completed.cases[0].grading.checks).toHaveLength(8);
 });
 
 test("native begin refuses before dispatch charge when an old record cannot retain terminal metadata", () => {
@@ -292,4 +345,37 @@ test("a shared permit never outruns the preceding attempt's SQLite completion", 
   const statuses = results.flatMap(result => result.cases.map(item => item.attempts[0].status));
   expect(statuses).toEqual(Array(4).fill("transport_success"));
   expect(slots.counts()).toEqual({ active: 0, queued: 0 });
+});
+
+test("removing a free execution keeps its operation key and drops its attempts, which nothing else may delete", () => {
+  const free = { ...policy, maximumAttemptMicrousd: 0, maximumTotalMicrousd: 0 };
+  const costless = () => freezeExecution(source(), parseExecutionDraft({ ...frozen("free").request, maxAttempts: 3, maxCostPerAttemptUsd: 0, maxTotalCostUsd: 0 }));
+  const { db, store } = fixture(), item = costless(), { token } = store.admit(item, free), paid = frozen("paid");
+  expect(store.retained().attempts.used).toBe(3);
+  store.begin(item.id, item.cases[0].attempts[0].id, token);
+  const completed = store.get(item.id);
+  completed.status = "completed"; completed.cases[0].attempts[0].status = "transport_success";
+  expect(store.publish(completed, token)).toBe(true);
+  // The two retries were never needed, so they do not use capacity.
+  expect(store.retained()).toEqual({ executions: { used: 1, limit: 200 }, attempts: { used: 1, limit: 5000 } });
+  store.admit(paid, policy); store.cancel(paid.id);
+  expect(() => db.exec("DELETE FROM dataset_execution_attempts WHERE reserve_microusd=0")).toThrow("retained");
+
+  store.clear();
+  expect(store.retained()).toEqual({ executions: { used: 0, limit: 200 }, attempts: { used: 0, limit: 5000 } });
+  expect(accounting(db, item.id)).toEqual([]);
+  expect(accounting(db, paid.id)).toHaveLength(1);
+  expect(() => db.exec("DELETE FROM dataset_execution_attempts")).toThrow("retained");
+  expect(() => db.exec("DELETE FROM dataset_execution_receipts")).toThrow("retained");
+  expect(() => store.admit(costless(), free)).toThrow("removed");
+});
+
+test("the saved execution limit applies to what is kept now", () => {
+  const { store } = fixture();
+  const save = (key: string) => { const item = frozen(key); store.admit(item, { ...policy, costAccount: "a" }); store.cancel(item.id); };
+  for (let round = 0; round < 6; round++) {
+    for (let index = 0; index < 200; index++) save(`${round}-${index}`);
+    expect(() => save(`${round}-over`)).toThrow("limit of 200 saved executions");
+    store.clear();
+  }
 });

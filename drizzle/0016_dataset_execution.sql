@@ -74,7 +74,9 @@ CREATE INDEX `dataset_execution_history` ON `dataset_execution_content` (`datase
 --> statement-breakpoint
 CREATE TRIGGER dataset_execution_receipt_no_delete BEFORE DELETE ON dataset_execution_receipts BEGIN SELECT RAISE(ABORT,'Execution receipt retained'); END;
 --> statement-breakpoint
-CREATE TRIGGER dataset_execution_attempt_no_delete BEFORE DELETE ON dataset_execution_attempts BEGIN SELECT RAISE(ABORT,'Execution charge retained'); END;
+CREATE TRIGGER dataset_execution_attempt_no_delete BEFORE DELETE ON dataset_execution_attempts
+ WHEN OLD.reserve_microusd<>0 OR NOT EXISTS (SELECT 1 FROM dataset_execution_receipts WHERE execution_id=OLD.execution_id AND status='deleted')
+ BEGIN SELECT RAISE(ABORT,'Execution charge retained'); END;
 --> statement-breakpoint
 CREATE TRIGGER dataset_execution_receipt_identity BEFORE UPDATE ON dataset_execution_receipts
  WHEN NEW.scope_key<>OLD.scope_key OR NEW.operation_key<>OLD.operation_key OR NEW.execution_id<>OLD.execution_id OR NEW.request_digest<>OLD.request_digest

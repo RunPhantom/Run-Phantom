@@ -6,7 +6,7 @@ import { strictEvidenceJson } from "./evidence-reader/json";
 import { readerLimits } from "./evidence-reader/limits";
 import { coordinateExecution } from "./execution-coordinator";
 import { executionCapabilities, registeredExecutionDispatcher } from "./execution-endpoint";
-import { EXECUTION_LIMITS, type DatasetExecution, type DispatchResult, type ExecutionRequest } from "./execution-protocol";
+import { EXECUTION_LIMITS, type DatasetExecution, type DispatchResult, type ExecutionCapabilities, type ExecutionRequest } from "./execution-protocol";
 import { ExecutionStore } from "./execution-store";
 import { freezeExecution, parseExecutionRequest, type EndpointDispatch } from "./executor";
 import type { DatasetCase, DatasetRevision } from "./protocol";
@@ -43,7 +43,11 @@ export class ExecutionRuntime {
 
   constructor(private readonly db: Database, private readonly lease: CodingHookOwnerLease) {
     this.#store = new ExecutionStore(db, { assertCurrent: () => this.#assertOwner() });
-    this.#store.recover();
+    try { this.#store.recover(); } catch (error) {
+      // Saved traces must stay reachable when an old execution cannot record that it stopped.
+      this.#assertOwner();
+      console.error("[runphantom] An unfinished dataset execution could not be recovered. It will not run again. Clear the workspace to remove it.", error);
+    }
   }
 
   #assertOwner() {
@@ -62,7 +66,7 @@ export class ExecutionRuntime {
     if (generation !== this.capture()) throw new EvaluationError("Workspace changed. Reload before executing.", 409);
   }
 
-  capabilities() { this.capture(); return executionCapabilities(); }
+  capabilities(): ExecutionCapabilities { this.capture(); return { ...executionCapabilities(), retained: this.#store.retained() }; }
   history(datasetId: string, version: number, hash: string) { this.capture(); return this.#store.history(datasetId, version, hash); }
   get(id: string) { this.capture(); return this.#store.get(id); }
 
@@ -89,7 +93,7 @@ export class ExecutionRuntime {
       this.#dispatches.add(pending);
       try { return await pending; } finally { this.#dispatches.delete(pending); }
     };
-    const done = coordinateExecution(id, receipt.token, this.#store, authority, { signal: controller.signal, dispatch })
+    const done = coordinateExecution(id, receipt.token, this.#store, authority, { signal: controller.signal, dispatch, refusal: endpoint.refusal })
       .then(() => {}, () => {
         controller.abort();
         // Recovery under a future lease handles authority loss. Never replay a failed job.

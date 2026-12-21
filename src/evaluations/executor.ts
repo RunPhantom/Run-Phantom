@@ -109,8 +109,13 @@ export async function executeFrozen(frozen: DatasetExecution, dispatch: Endpoint
   let failed = false, failure: unknown;
   const publish = () => { if (!failed) options.publish?.(structuredClone(result)); };
   let cursor = 0;
+  let withheld: string | undefined;
   const finish = (attempt: ExecutionAttempt, status: ExecutionAttempt["status"], reason: string) => {
     attempt.status = status; attempt.reason = reason; attempt.completedAt = Date.now();
+  };
+  // The attempt is published as a possible side effect before dispatch. Take that back only when nothing was sent.
+  const finishUnsent = (attempt: ExecutionAttempt, status: ExecutionAttempt["status"], reason: string) => {
+    finish(attempt, status, reason); attempt.startedAt = null; attempt.sideEffects = "not_dispatched";
   };
   const worker = async () => {
     try {
@@ -118,6 +123,7 @@ export async function executeFrozen(frozen: DatasetExecution, dispatch: Endpoint
         const item = result.cases[cursor++];
         for (const attempt of item.attempts) {
           if (controller.signal.aborted) { finish(attempt, options.signal?.aborted ? "cancelled" : "timed_out", "Stopped before completion"); continue; }
+          if (withheld !== undefined) { finish(attempt, "unavailable", withheld); continue; }
           const input = item.case.input, safe = input === null ? null : sanitizeSnapshotText(input);
           if (input === null || item.case.sourceRedacted || item.case.sourceTruncated || !safe || safe.redacted || safe.truncated || safe.value !== input) {
             finish(attempt, "unavailable", "Frozen input is missing or withheld"); continue;
@@ -127,7 +133,7 @@ export async function executeFrozen(frozen: DatasetExecution, dispatch: Endpoint
           let handedOff = false, stopped: (() => void) | undefined;
           try {
             attempt.status = "running"; attempt.startedAt = Date.now(); attempt.sideEffects = "may_have_occurred"; publish();
-            if (controller.signal.aborted) { finish(attempt, options.signal?.aborted ? "cancelled" : "timed_out", "Stopped before endpoint callback"); continue; }
+            if (controller.signal.aborted) { finishUnsent(attempt, options.signal?.aborted ? "cancelled" : "timed_out", "Stopped before endpoint callback"); continue; }
             // Prepare arguments while the worker still owns the permit: publication or cloning may throw.
             const capturedItem = structuredClone(item), capturedAttempt = structuredClone(attempt);
             let settle!: (value: DispatchResult | null) => void;
@@ -142,7 +148,10 @@ export async function executeFrozen(frozen: DatasetExecution, dispatch: Endpoint
             callback.then(value => { settle(value); release(); }, () => { settle({ status: "failed", runId: null, actualCostUsd: null }); release(); });
             const value = await observed;
             if (!value || controller.signal.aborted) { finish(attempt, options.signal?.aborted ? "cancelled" : "timed_out", "Dispatch stopped; external side effects may have occurred"); }
-            else {
+            else if (value.notSent !== undefined) {
+              // Requests already in flight may finish, but the rest of the roster has lost its permission.
+              withheld = value.notSent; finishUnsent(attempt, "unavailable", withheld);
+            } else {
               if (!["transport_success", "failed", "unavailable"].includes(value.status) || (value.actualCostUsd !== null && (!Number.isFinite(value.actualCostUsd) || value.actualCostUsd < 0 || dollars(value.actualCostUsd) > dollars(result.request.maxCostPerAttemptUsd)))) {
                 finish(attempt, "unavailable", "Endpoint completion or usage is outside the frozen contract"); controller.abort();
               } else {
