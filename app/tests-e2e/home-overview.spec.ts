@@ -155,8 +155,9 @@ test("Home: a quiet window surfaces distinct older runs and a wider window that 
   await expect(activity.getByRole("button", { name: "Show last 7 days" })).toHaveCount(0);
 });
 
-test("Home: a failure opens evaluation or review with the exact run, using the keyboard", async ({ page, runPhantom }) => {
+test("Home: a failure opens evaluation or review with the exact run, using the keyboard", async ({ page, request, runPhantom }) => {
   await replaySamples(runPhantom.url);
+  expect((await request.post(`${runPhantom.url}/api/review-queues`, { data: { name: "Failed runs" } })).status()).toBe(201);
   await page.goto(runPhantom.url);
   const failure = page.getByRole("listitem").filter({ has: page.locator('[data-needs-a-look="demo_review"]') });
   await failure.locator("[data-needs-a-look]").focus();
@@ -168,6 +169,9 @@ test("Home: a failure opens evaluation or review with the exact run, using the k
   await page.goBack();
   await failure.getByRole("link", { name: /^Review / }).press("Enter");
   await expect(page).toHaveURL(/\/review-queues\?runId=demo_review$/);
+  await page.getByRole("button", { name: "Open queue Failed runs" }).press("Enter");
+  await expect(page.getByRole("combobox", { name: "Source run", exact: true })).toHaveValue("demo_review");
+  await expect(page.getByRole("button", { name: "Add to queue", exact: true })).toBeEnabled();
 });
 
 test("Home: the window selector is kept in the URL and drives the numbers", async ({ page, runPhantom }) => {
