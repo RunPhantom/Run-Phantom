@@ -98,7 +98,7 @@ test("unfinished review notes survive a short daemon outage", async ({ page, req
 
   const list = "**/api/evaluations/experiments";
   await page.route(list, route => route.fulfill(UNAVAILABLE));
-  await expect(page.getByText("Experiments are unavailable.")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("Showing the experiments loaded before this error.")).toBeVisible({ timeout: 15_000 });
   await expect(form).toBeVisible();
   await page.unroute(list);
   await expect(page.getByRole("button", { name: "Open experiment Release check" })).toBeVisible({ timeout: 15_000 });
@@ -119,11 +119,11 @@ test("refreshing during an outage keeps the last results and unfinished notes", 
   // With every dataset deleted, only the experiment list keeps this panel open.
   expect((await request.delete(`${runPhantom.url}/api/evaluations/datasets/${datasetId}`)).ok()).toBe(true);
   await refresh.click();
-  await expect(page.getByText("Every dataset was deleted.")).toBeVisible();
+  await expect(page.getByText("No datasets remain.")).toBeVisible();
 
   await page.route("**/api/evaluations/**", route => route.fulfill(UNAVAILABLE));
   await refresh.click();
-  await expect(page.getByText("Experiments are unavailable.")).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("Showing the experiments loaded before this error.")).toBeVisible({ timeout: 15_000 });
   await expect(results).toContainText("These results could not be refreshed. Run Phantom is restarting", { timeout: 15_000 });
   const retry = results.getByRole("button", { name: "Retry reviews" });
   await expect(retry).toBeVisible({ timeout: 15_000 });
