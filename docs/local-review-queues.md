@@ -22,7 +22,7 @@ The counts show how many runs were checked, matched the scope, passed the sampli
 
 After a preview, choose **Watch updates** to add matching drafts automatically while this queue stays visible. The watch applies the selected filters to local run updates received from the daemon. It can include older runs that receive new updates. It does not import the preview or use its checkboxes. Preview and watch both operate within the latest 100 runs.
 
-Each watch stops at the chosen draft limit, when the queue fills, on disconnect or error, or when you close the panel, switch queues, hide the tab or leave the page. **Stop watching** cancels pending previews. A batch already submitted can finish saving. Previously saved drafts remain in the queue and can be deleted individually. A burst of more than 100 distinct pending run IDs stops the watch. Preview recent runs to catch up after any interruption.
+Each watch stops at the chosen draft limit, when the queue fills, on disconnect or error, or when you close the panel, switch queues, hide the tab or leave the page. **Stop watching** cancels pending previews. A batch already submitted can finish saving. Previously saved drafts remain in the queue and can be deleted individually. If a run changes between the check and the save, nothing from that batch is saved and the watch checks the same runs again. It stops after four refused saves in a row. Updates whose run ID contains a credential or unavailable data are skipped. A burst of more than 100 distinct pending run IDs stops the watch. Preview recent runs to catch up after any interruption.
 
 The watch needs no scheduler, model credentials or external service. It never assigns grades, approves drafts or changes datasets. Refreshing the page leaves it off.
 
