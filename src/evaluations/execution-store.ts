@@ -1,15 +1,18 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import { EvaluationError } from "./validation";
+import { EVALUATION_LIMITS } from "./protocol";
 import { EXECUTION_LIMITS as L, type DatasetExecution, type ExecutionHistory, type ExecutionSummary } from "./execution-protocol";
 
 export interface ExecutionAuthority { assertCurrent(): void }
 export interface ExecutionAccountingPolicy { costAccount: string; policyDigest: string; maximumAttemptMicrousd: number; maximumTotalMicrousd: number }
 interface Receipt { scope_key: string; operation_key: string; execution_id: string; request_digest: string; cost_account: string; endpoint_name: string;
   endpoint_policy_digest: string; job_token: string; status: string; created_at: number }
+const { MAX_RESULT_BYTES } = EVALUATION_LIMITS;
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const RETAINED_CAP = 32 * 1024 * 1024;
 const HISTORY_LIMIT = 20;
+const FREE_SPACE = "Delete a dataset that has saved executions, or clear all runs, and try again.";
 function encoded(value: DatasetExecution): string {
   const data = JSON.stringify(value);
   if (Buffer.byteLength(data) > L.MAX_RECORD_BYTES) throw new EvaluationError("Execution exceeds its retained bound", 413);
@@ -35,15 +38,24 @@ export class ExecutionStore {
     if (row.data === null || digest(row.data) !== row.digest) throw new EvaluationError("Execution integrity is unavailable", 409);
     return JSON.parse(row.data) as DatasetExecution;
   }
-  private stopReserve(execution: DatasetExecution): number {
-    const terminal = structuredClone(execution);
-    terminal.status = "interrupted"; terminal.completedAt = Number.MAX_SAFE_INTEGER;
-    for (const item of terminal.cases) for (const attempt of item.attempts) if (["not_started","running"].includes(attempt.status)) {
-      // Reserve future dispatch and the larger stop fields without changing retained observations.
-      attempt.status = "interrupted"; attempt.startedAt = Number.MAX_SAFE_INTEGER; attempt.completedAt = Number.MAX_SAFE_INTEGER;
-      attempt.sideEffects = "may_have_occurred"; attempt.reason = "Cancelled; possible external side effects are retained";
+  /** The most this active execution can still grow to, so that finishing it never depends on space another run took. */
+  private finalReserve(execution: DatasetExecution): number {
+    const final = structuredClone(execution);
+    // Longer than any status reason the daemon writes, and as long as the longest valid run ID.
+    const text = "x".repeat(128), time = Number.MAX_SAFE_INTEGER;
+    final.status = "interrupted"; final.completedAt = time;
+    let checks = 0;
+    for (const item of final.cases) {
+      checks += item.case.rules.length * (MAX_RESULT_BYTES + 16);
+      item.grading = { status: "inconclusive", checks: [], runId: text, reason: text };
+      for (const attempt of item.attempts) {
+        attempt.runId = text;
+        if (["not_started","running"].includes(attempt.status)) Object.assign(attempt, { status: "transport_success", startedAt: time, completedAt: time, sideEffects: "may_have_occurred", reason: text });
+      }
     }
-    return Buffer.byteLength(JSON.stringify(terminal));
+    const outcome = Buffer.byteLength(JSON.stringify(final));
+    // A record near its own limit may lose check details when it finishes, but never its outcomes.
+    return Math.max(outcome, Math.min(outcome + checks, L.MAX_RECORD_BYTES));
   }
   private fitsRetention(execution: DatasetExecution, data: string, reserveActive = true): boolean {
     const bytes = Buffer.byteLength(data); if (bytes > L.MAX_RECORD_BYTES) return false;
@@ -54,19 +66,19 @@ export class ExecutionStore {
       const pending = this.#db.query("SELECT r.execution_id id,length(cast(c.data AS BLOB)) bytes FROM dataset_execution_receipts r JOIN dataset_execution_content c ON c.execution_id=r.execution_id WHERE r.status IN ('queued','running') AND r.execution_id<>? LIMIT 3").all(execution.id) as Array<{id:string;bytes:number}>;
       if (pending.length > L.MAX_ACTIVE) throw new EvaluationError("Execution active capacity is unavailable",409);
       for (const row of pending) {
-        const value = this.read(row.id), reserve = this.stopReserve(value);
+        const value = this.read(row.id), reserve = this.finalReserve(value);
         if (reserve > L.MAX_RECORD_BYTES) return false;
         projected += Math.max(0,reserve-row.bytes);
       }
       if (["queued","running"].includes(execution.status)) {
-        const reserve = this.stopReserve(execution); if (reserve > L.MAX_RECORD_BYTES) return false;
+        const reserve = this.finalReserve(execution); if (reserve > L.MAX_RECORD_BYTES) return false;
         projected += Math.max(0,reserve-bytes);
       }
     }
     return Number.isSafeInteger(projected) && projected <= RETAINED_CAP;
   }
   private assertRetention(execution: DatasetExecution, data: string): void {
-    if (!this.fitsRetention(execution,data)) throw new EvaluationError("Execution retention capacity is full",409);
+    if (!this.fitsRetention(execution,data)) throw new EvaluationError(`This run could exceed the 32 MiB retention limit for saved executions. ${FREE_SPACE}`,409);
   }
   get(id: string): DatasetExecution { return this.transaction(() => { this.receipt(id); return this.read(id); }); }
   history(datasetId: string, version: number, hash: string): ExecutionHistory {
@@ -93,6 +105,7 @@ export class ExecutionStore {
       const content = this.#db.query("SELECT count(*) n,coalesce(sum(length(cast(data AS BLOB))),0) bytes FROM dataset_execution_content").get() as { n: number; bytes: number };
       const planned = execution.cases.flatMap(item => item.attempts), totalAttempts = (this.#db.query("SELECT count(*) n FROM dataset_execution_attempts").get() as { n: number }).n;
       if (counts.n >= 1000 || (counts.active ?? 0) >= L.MAX_ACTIVE || content.n >= L.MAX_OPERATIONS || content.bytes + Buffer.byteLength(data) > RETAINED_CAP || totalAttempts + planned.length > 5000) throw new EvaluationError("Execution retention or active capacity is full", 409);
+      if (this.finalReserve(execution) > L.MAX_RECORD_BYTES) throw new EvaluationError("This dataset leaves no room for results within the 4 MiB limit for one execution. Use fewer or smaller cases.", 413);
       this.assertRetention(execution,data);
       const reserve = Math.ceil(execution.request.maxCostPerAttemptUsd * 1_000_000);
       if (!policy.costAccount || Buffer.byteLength(policy.costAccount) > 128 || !/^[a-f0-9]{64}$/.test(policy.policyDigest) || reserve !== policy.maximumAttemptMicrousd ||
@@ -126,13 +139,19 @@ export class ExecutionStore {
       return changed === 1;
     });
   }
+  /** Terminal check details may be dropped to fit retention. Read the record back for what was kept. */
   publish(execution: DatasetExecution, token: string): boolean {
-    const data = encoded(execution);
     return this.transaction(() => {
       const receipt = this.receipt(execution.id); if (receipt.job_token !== token || !["queued", "running"].includes(receipt.status)) return false;
       const prior = this.read(execution.id);
       const identity = (value: DatasetExecution) => JSON.stringify([value.id,value.requestDigest,value.request,value.dataset,value.createdAt,value.cases.map(item => [item.case,item.attempts.map(attempt => [attempt.id,attempt.index])])]);
       if (identity(prior) !== identity(execution)) throw new EvaluationError("Execution frozen identity changed", 409);
+      if (!["queued","running"].includes(execution.status) && !this.fitsRetention(execution,JSON.stringify(execution))) {
+        // The agent has already acted, so a grade cannot be earned again. Keep every outcome without its evidence.
+        execution = { ...execution, cases: execution.cases.map(item => item.grading.checks.length
+          ? { ...item, grading: { ...item.grading, checks: [], reason: "Check details were omitted to stay within the retention limit" } } : item) };
+      }
+      const data = encoded(execution);
       this.assertRetention(execution,data);
       for (const item of execution.cases) for (const attempt of item.attempts) {
         if (attempt.status === "running" || attempt.status === "not_started") continue; // Only begin() authorizes dispatch; queued work retains its hold.

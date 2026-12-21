@@ -106,4 +106,7 @@ policy and request digests, endpoint and cost-account labels, timestamps
 and accounting so old operations cannot be replayed. Captured traces follow
 the normal trace retention rules. The profile holds up to 200 results
 (4 MiB per result, 32 MiB total), 1,000 receipts and 5,000 attempt records.
-The daemon rejects new work at capacity.
+The daemon rejects new work at capacity. It reserves room for every check
+result before it sends a request, so a run that might not fit is refused while
+no agent has acted. If a very large result still exceeds its own limit, the
+outcome and captured run of each case are kept without the check details.

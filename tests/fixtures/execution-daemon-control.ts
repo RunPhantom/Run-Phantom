@@ -107,6 +107,29 @@ const attempts = (value: DatasetExecution) => value.cases.flatMap(item => item.a
 const unsent = { status: "unavailable", sideEffects: "not_dispatched", startedAt: null };
 
 const scenarios: Record<string, () => Promise<void>> = {
+  /** A run that cannot keep its grades must be refused while no agent has acted. */
+  async retention() {
+    reply = attributed;
+    const revision = await dataset(20, ["o", "k", "ok", "o"].map(value => ({ kind: "output", operation: "contains", value })));
+    const control = await run(revision);
+    assert.deepEqual(new Set(grades(control)), new Set(["pass"]));
+    assert.equal(calls.length, 20);
+    const used = (db().query("SELECT sum(length(cast(data AS BLOB))) bytes FROM dataset_execution_content").get() as { bytes: number }).bytes;
+    let remaining = 32 * 1024 * 1024 - used - 23_000;
+    while (remaining > 0) {
+      const data = JSON.stringify("x".repeat(Math.min(remaining, 4 * 1024 * 1024) - 2)), id = randomUUID();
+      db().query("INSERT INTO dataset_execution_receipts VALUES('local:local',?,?,?,'a','local',?,?,'completed',1)").run(id, id, "0".repeat(64), "0".repeat(64), id);
+      db().query("INSERT INTO dataset_execution_content VALUES(?,'filler',1,?,?,?,1)").run(id, "0".repeat(64), data, createHash("sha256").update(data).digest("hex"));
+      remaining -= data.length;
+    }
+    const refused = await request<{ error: string }>(root, 409, "POST", await draft(revision));
+    assert.match(refused.error, /32 MiB/);
+    assert.match(refused.error, /[Dd]elete/);
+    assert.equal(calls.length, 20);
+    db().exec("DELETE FROM dataset_execution_content WHERE dataset_id='filler'");
+    assert.deepEqual(new Set(grades(await run(revision))), new Set(["pass"]));
+  },
+
   /** Work withheld by the operator is not a possible side effect or an endpoint failure. */
   async policy() {
     const revision = await dataset(6), limits = { maxAttempts: 2, allowRetrySideEffects: true };

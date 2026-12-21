@@ -146,6 +146,45 @@ test("native admission reserves future dispatch and terminal metadata before acc
   expect(retainedBytes(db)).toBe(before); expect(db.query("SELECT count(*) n FROM dataset_execution_receipts").get()).toEqual(receipts);
 });
 
+test("admission reserves room for grading, not only for stopping", () => {
+  const candidate = retainedFrozen("ungradable"), bytes = Buffer.byteLength(JSON.stringify(candidate));
+  // Enough to dispatch and stop, but not to keep one full check result.
+  const { db, store, execution } = legacyAtCap(true, 16 * 1024);
+  store.cancel(execution.id);
+  const free = () => RETAINED_CAP - retainedBytes(db);
+  const filler = store.get(execution.id);
+  filler.cases[0].grading.reason += "x".repeat(free() - bytes - 1500);
+  const data = JSON.stringify(filler);
+  db.query("UPDATE dataset_execution_content SET data=?,digest=? WHERE execution_id=?").run(data, createHash("sha256").update(data).digest("hex"), execution.id);
+  expect(free()).toBe(bytes + 1500);
+  expect(() => store.admit(candidate, policy)).toThrow("32 MiB retention limit");
+  expect(db.query("SELECT count(*) n FROM dataset_execution_receipts WHERE operation_key='ungradable'").get()).toEqual({ n: 0 });
+});
+
+test("a completed record too large for its checks keeps every outcome and says what was omitted", () => {
+  const { store } = fixture(), revision = source();
+  const rule = { kind: "output" as const, operation: "equals" as const, value: "x".repeat(4000) }, text = "\"".repeat(4000) + "x".repeat(12_000);
+  revision.cases = Array.from({ length: 50 }, (_, index) => ({ ...structuredClone(revision.cases[0]), id: `case-${index}`,
+    input: text, sourceOutput: text, rules: Array(8).fill(rule) }));
+  const item = freezeExecution(revision, parseExecutionDraft({ ...frozen("large").request, maxCostPerAttemptUsd: 0, maxTotalCostUsd: 0 }));
+  const { token } = store.admit(item, { ...policy, maximumAttemptMicrousd: 0, maximumTotalMicrousd: 0 });
+  const completed = store.get(item.id);
+  completed.status = "completed"; completed.completedAt = Date.now();
+  for (const [index, entry] of completed.cases.entries()) {
+    const status = index % 2 ? "fail" as const : "pass" as const, runId = `run-${index}`;
+    Object.assign(entry.attempts[0], { status: "transport_success", runId });
+    entry.grading = { status, runId, reason: "Graded", checks: entry.case.rules.map(() => ({ status, source: "code", evaluatorVersion: "code:2", score: 1,
+      reason: "x".repeat(500), actual: "x".repeat(600), expected: "x".repeat(600), spanIds: [], redacted: false, truncated: false })) };
+  }
+  expect(Buffer.byteLength(JSON.stringify(completed))).toBeGreaterThan(4 * 1024 * 1024);
+  expect(store.publish(completed, token)).toBe(true);
+  const kept = store.get(item.id);
+  expect(kept.status).toBe("completed");
+  expect(kept.cases.map(entry => [entry.grading.status, entry.grading.runId])).toEqual(completed.cases.map(entry => [entry.grading.status, entry.grading.runId]));
+  expect(kept.cases.every(entry => !entry.grading.checks.length && entry.grading.reason.includes("omitted"))).toBe(true);
+  expect(completed.cases[0].grading.checks).toHaveLength(8);
+});
+
 test("native begin refuses before dispatch charge when an old record cannot retain terminal metadata", () => {
   const { db, store, execution, token } = legacyAtCap();
   const before = accounting(db, execution.id), identity = frozenIdentity(execution);

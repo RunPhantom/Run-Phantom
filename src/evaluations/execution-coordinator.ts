@@ -114,7 +114,7 @@ export async function coordinateExecution(id: string, token: string, store: Exec
       successful!.runId = capture.runId;
     }
     current();
-    if (!store.publish(result, token)) return store.get(id);
-    return result;
+    store.publish(result, token);
+    return store.get(id);
   } finally { options.signal?.removeEventListener("abort", abort); }
 }
