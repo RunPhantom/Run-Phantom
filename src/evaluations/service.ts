@@ -215,12 +215,12 @@ export class EvaluationService {
     });
   }
   compare(baselineId: string, candidateId: string): Comparison {
+    // An experiment always matches itself, so a mistyped baseline would read as a clean regression check.
+    if (baselineId === candidateId) throw new EvaluationError("Choose two different experiments to compare", 409);
     return this.compareResults(store.getExperiment(parseId(baselineId)), store.getExperiment(parseId(candidateId)));
   }
   private compareResults(baseline: Experiment, candidate: Experiment): Comparison {
     const baselineId = baseline.id, candidateId = candidate.id;
-    // An experiment always matches itself, so a mistyped baseline would read as a clean regression check.
-    if (baselineId === candidateId) throw new EvaluationError("Choose two different experiments to compare", 409);
     const byCase = new Map(candidate.results.map(result => [result.caseId, result]));
     const compatible = baseline.status === "completed" && candidate.status === "completed" &&
       baseline.evaluationVersion === candidate.evaluationVersion && baseline.snapshotVersion === candidate.snapshotVersion &&
