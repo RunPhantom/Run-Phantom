@@ -6,12 +6,11 @@ import { Dialog as UiDialog, DialogContent } from "../ui/dialog";
 import { Eyebrow, PageHeader } from "../ui/typography";
 import { ago, plural } from "../../utils/helpers";
 import { useReturnFocus } from "../../hooks/use-return-focus";
-import { runOptionLabel } from "../evaluations/EvaluationOverview";
+import { SourcePicker } from "./SourcePicker";
 import { Button } from "../ui/button";
 import { Input, Select } from "../ui/input";
 import { Field } from "./fields";
 import { evaluationsApi, type Dataset } from "../../api/evaluations";
-import { searchRuns } from "../../api/runs";
 import { reviewQueuesApi as api, ReviewRequestError, type ReviewQueue, type ReviewCounts, type ReviewItem, type ReviewDraft, type ReviewSchema, type PromotionReceipt, type ReviewPage } from "./client";
 import { ReviewDrafts, allowsReviewShortcut } from "./drafts";
 import { ReviewTargetEditor, reviewTextarea } from "./ReviewTargetEditor";
@@ -40,7 +39,7 @@ function ConfirmationDialog({ value, close }: { value: Confirmation | null; clos
     </Dialog.Root>;
 }
 
-export function ReviewQueues({ initialQueueId = "", initialItemId = "", onRetainedChange }: { initialQueueId?: string; initialItemId?: string; onRetainedChange?: (value: { retained: number; inFlight: number }) => void }) {
+export function ReviewQueues({ initialQueueId = "", initialItemId = "", linkedRunId = "", onRetainedChange }: { initialQueueId?: string; initialItemId?: string; linkedRunId?: string; onRetainedChange?: (value: { retained: number; inFlight: number }) => void }) {
   const [queues, setQueues] = useState<Array<ReviewQueue & { counts: ReviewCounts }>>([]), [selected, setSelected] = useState(initialQueueId), [name, setName] = useState("");
   const [schema, setSchema] = useState<ReviewSchema>(defaultQueueSchema), [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const dirty = useRef(0), [workspaceBusy, setWorkspaceBusy] = useState(false), [confirmation, setConfirmation] = useState<Confirmation | null>(null);
@@ -60,6 +59,7 @@ export function ReviewQueues({ initialQueueId = "", initialItemId = "", onRetain
       {!empty && <Button disabled={loading} onClick={openCreate}><Plus aria-hidden="true" />New queue</Button>}
     </>} />
     {error && <p role="alert" className={alertBox}>{error}</p>}
+    {linkedRunId && !queue && <p role="status" className="text-sm text-rp-ink-muted">Choose or create a queue to review the linked run. You can check the selection before adding it.</p>}
     {loading ? <p className="text-sm" role="status">Loading queues…</p>
       : empty ? <ReviewQueuesEmptyState onCreate={openCreate} />
         : <section className={panel} aria-labelledby="review-queue-list-title">
@@ -67,7 +67,7 @@ export function ReviewQueues({ initialQueueId = "", initialItemId = "", onRetain
           <QueueTable queues={queues} selected={selected} disabled={workspaceBusy} onOpen={openQueue} />
           {selected && !queue && <p className="mt-3 text-sm" role="alert">This queue is unavailable or was deleted. Refresh queues to continue.</p>}
         </section>}
-    {queue && <QueueWorkspace key={queue.id} queue={queue} initialItemId={queue.id === initialQueueId ? initialItemId : ""} onDirty={reportDirty} onBusy={setWorkspaceBusy} onChanged={refresh} onConfirm={setConfirmation} />}
+    {queue && <QueueWorkspace key={queue.id} queue={queue} linkedRunId={linkedRunId} initialItemId={queue.id === initialQueueId ? initialItemId : ""} onDirty={reportDirty} onBusy={setWorkspaceBusy} onChanged={refresh} onConfirm={setConfirmation} />}
     {queue && <details className={`${panel} group`} aria-label="Review retention">
       <summary className="rp-disclosure cursor-pointer text-[13px] font-medium text-rp-ink">Storage and deletion</summary>
       <div className="mt-3 space-y-3">
@@ -131,12 +131,10 @@ function ReviewQueuesEmptyState({ onCreate }: { onCreate: () => void }) {
   </div>;
 }
 
-function QueueWorkspace({ queue, initialItemId, onDirty, onBusy, onChanged, onConfirm }: { queue: ReviewQueue; initialItemId: string; onDirty: (count: number, inFlight: number) => void; onBusy: (value: boolean) => void; onChanged: () => Promise<void>; onConfirm: (value: Confirmation) => void }) {
+function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, onChanged, onConfirm }: { queue: ReviewQueue; linkedRunId: string; initialItemId: string; onDirty: (count: number, inFlight: number) => void; onBusy: (value: boolean) => void; onChanged: () => Promise<void>; onConfirm: (value: Confirmation) => void }) {
   const [pages, setPages] = useState<Array<{ cursor: ReviewCursor; data: ReviewPage }>>([]), [cursor, setCursor] = useState<ReviewCursor>({ limit: 50 });
   const [history, setHistory] = useState<ReviewCursor[]>([]), [windowItems, setWindow] = useState<ReviewItem[]>([]), [centerId, setCenter] = useState(initialItemId);
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState(""), [refreshTick, setRefreshTick] = useState(0);
-  const runSearchId = useId();
-  const [runs, setRuns] = useState<Array<{ id: string; name: string }>>([]), [runQuery, setRunQuery] = useState(""), [runId, setRunId] = useState(""), [spans, setSpans] = useState<Array<{ id: string; name: string }>>([]), [spanId, setSpanId] = useState("");
   const [datasets, setDatasets] = useState<Dataset[]>([]), [datasetId, setDataset] = useState(""), [selection, setSelection] = useState<Map<string, number>>(new Map()), [receipt, setReceipt] = useState<PromotionReceipt | null>(null);
   const pendingPromotion = useRef<PromotionRequest | null>(null), windowRequest = useRef(0), [, forceRender] = useState(0);
   const drafts = useRef<ReviewDrafts | null>(null);
@@ -146,8 +144,12 @@ function QueueWorkspace({ queue, initialItemId, onDirty, onBusy, onChanged, onCo
   useEffect(() => { const report = () => { forceRender(tick => tick + 1); onDirty(state.dirtyCount, Math.max(busy ? 1 : 0, [...state.entries.values()].filter(value => value.busy || value.approving).length)); }; report(); return state.subscribe(report); }, [state, onDirty, busy]);
   useEffect(() => { const unload = (event: BeforeUnloadEvent) => { if (state.dirtyCount) { event.preventDefault(); event.returnValue = ""; } }; window.addEventListener("beforeunload", unload); return () => { window.removeEventListener("beforeunload", unload); state.dispose(); onDirty(0, 0); }; }, [state, onDirty]);
   useEffect(() => { let active = true; setLoading(true); api.page(queue.id, cursor).then(data => { if (!active) return; setPages(prior => [...prior.filter(page => JSON.stringify(page.cursor) !== JSON.stringify(cursor)), { cursor, data }].slice(-2)); }).catch(failure => { if (active) setError(errorText(failure)); }).finally(() => { if (active) setLoading(false); }); return () => { active = false; }; }, [queue.id, cursor, refreshTick]);
-  useEffect(() => { let active = true; Promise.all([searchRuns({ limit: 50 }), evaluationsApi.datasets()]).then(([result, available]) => { if (!active) return; setRuns(result.runs.slice(0,50).map(run => ({ id: run.id, name: runOptionLabel(run) }))); setDatasets(available.slice(0,50)); }).catch(failure => { if (active) setError(errorText(failure)); }); return () => { active = false; }; }, []);
-  useEffect(() => { let active = true; setSpans([]); setSpanId(""); if (runId) evaluationsApi.responseSpans(runId).then(result => { if (active) setSpans(result.spans); }).catch(failure => { if (active) setError(errorText(failure)); }); return () => { active = false; }; }, [runId]);
+  useEffect(() => {
+    let active = true;
+    evaluationsApi.datasets().then(available => { if (active) setDatasets(available.slice(0, 50)); })
+      .catch(failure => { if (active) setError(errorText(failure)); });
+    return () => { active = false; };
+  }, []);
   const loadWindow = useCallback(async (id: string) => {
     const token = ++windowRequest.current; setCenter(id);
     try {
@@ -172,24 +174,13 @@ function QueueWorkspace({ queue, initialItemId, onDirty, onBusy, onChanged, onCo
   return <div className="space-y-5">
     <section className={panel} aria-label="Add captured source">
     <h2 className="mb-3 text-14 font-semibold text-rp-ink">Add a run to {queue.name}</h2>
-    <div className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-4">
-    <Field label="Find a source run" htmlFor={runSearchId}>
-    <div className="flex gap-2">
-    <Input id={runSearchId} className="min-h-10" value={runQuery} maxLength={128} onChange={event => setRunQuery(event.target.value)} placeholder="Search captured runs" />
-    <Button className="min-h-10" variant="outline" disabled={busy} onClick={() => void perform(async () => { const result = await searchRuns({ q: runQuery, limit: 50 }); setRuns(result.runs.slice(0,50).map(run => ({ id: run.id, name: runOptionLabel(run) }))); })}>Search</Button>
-    </div>
-    </Field>
-    <Field label="Source run">
-    <Select className="min-h-10" value={runId} onChange={event => setRunId(event.target.value)}>
-    <option value="">Choose a captured run</option>{runs.map(run => <option key={run.id} value={run.id}>{run.name}</option>)}</Select>
-    </Field>
-    <Field label="Response span">
-    <Select className="min-h-10" value={spanId} onChange={event => setSpanId(event.target.value)}>
-    <option value="">Use the run response</option>{spans.map(span => <option key={span.id} value={span.id}>{span.name} · {span.id}</option>)}</Select>
-    </Field>
-    <Button className="min-h-10" disabled={busy || !runId} onClick={() => void perform(async () => { const inserted = await api.insert(queue.id, runId, spanId || undefined); await loadWindow(inserted.id); setRefreshTick(tick => tick + 1); await onChanged(); setNotice("Added to the queue."); })}>Add to queue</Button>
-    </div>
-    {!runId && <p className="mt-2 text-12 text-rp-ink-muted">Choose a source run to add it.</p>}
+    <SourcePicker busy={busy} linkedRunId={linkedRunId} onAdd={(runId, spanId) => void perform(async () => {
+      const inserted = await api.insert(queue.id, runId, spanId);
+      await loadWindow(inserted.id);
+      setRefreshTick(tick => tick + 1);
+      await onChanged();
+      setNotice("Added to the queue.");
+    })} />
     </section>
     {error && <p role="alert" className={alertBox}>{error}</p>}
     <p role="status" aria-live="polite" className="text-sm text-rp-ink-muted">{state.dirtyCount ? `${state.dirtyCount} unsaved ${state.dirtyCount === 1 ? "draft" : "drafts"} on this page${pending?.busy ? " · saving…" : ""}` : notice || "All changes saved"}</p>
