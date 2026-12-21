@@ -192,6 +192,16 @@ const scenarios: Record<string, () => Promise<void>> = {
     await request("/api/clear", 200, "POST", {});
     await request(`${root}/${stuck}`, 410);
   },
+
+  /** A free label carries no spend, so capabilities and admission must agree after a rename. */
+  async rename() {
+    const revision = await dataset(1);
+    await run(revision);
+    policy([endpoint({ costAccount: "renamed" })]);
+    assert.equal((await capabilities()).endpoints[0].available, true);
+    await run(revision);
+    assert.equal(calls.length, 2);
+  },
 };
 
 try {

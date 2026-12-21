@@ -73,6 +73,20 @@ test("policy revision cannot remap an endpoint to a fresh account or rewrite ter
   expect(() => db.exec("UPDATE dataset_execution_receipts SET status='queued'")).toThrow();
 });
 
+test("a free endpoint may rename its cost account, but not to restart recorded or newly authorized spending", () => {
+  const free = { ...policy, maximumAttemptMicrousd: 0, maximumTotalMicrousd: 0 }, renamed = { ...free, costAccount: "renamed" };
+  const costless = (key: string) => freezeExecution(source(), parseExecutionDraft({ ...frozen(key).request, maxCostPerAttemptUsd: 0, maxTotalCostUsd: 0 }));
+  const { store } = fixture(), first = costless("first"), second = costless("second");
+  store.admit(first, free); store.cancel(first.id);
+  store.admit(second, renamed); store.cancel(second.id);
+  expect(() => store.admit(frozen("paid"), policy)).toThrow("lifetime accounting");
+  expect(() => store.admit(frozen("paid"), { ...policy, costAccount: "renamed" })).toThrow("lifetime accounting");
+
+  const charged = fixture().store, paid = frozen("charged"), { token } = charged.admit(paid, policy);
+  charged.begin(paid.id, paid.cases[0].attempts[0].id, token); charged.cancel(paid.id);
+  expect(() => charged.admit(costless("later"), renamed)).toThrow("lifetime accounting");
+});
+
 const RETAINED_CAP = 32 * 1024 * 1024;
 const retainedBytes = (db: Database) => (db.query("SELECT coalesce(sum(length(cast(data AS BLOB))),0) bytes FROM dataset_execution_content").get() as { bytes: number }).bytes;
 const accounting = (db: Database, id: string) => db.query("SELECT attempt_id,case_index,position,status,hold_microusd,charged_or_uncertain_microusd FROM dataset_execution_attempts WHERE execution_id=? ORDER BY position").all(id);

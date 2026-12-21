@@ -97,8 +97,9 @@ export class ExecutionStore {
       const reserve = Math.ceil(execution.request.maxCostPerAttemptUsd * 1_000_000);
       if (!policy.costAccount || Buffer.byteLength(policy.costAccount) > 128 || !/^[a-f0-9]{64}$/.test(policy.policyDigest) || reserve !== policy.maximumAttemptMicrousd ||
         !Number.isSafeInteger(policy.maximumTotalMicrousd) || policy.maximumTotalMicrousd < 0 || policy.maximumTotalMicrousd > 30_000_000) throw new EvaluationError("Native cost authority is unavailable", 409);
-      const existingAccount = this.#db.query("SELECT cost_account FROM dataset_execution_receipts WHERE endpoint_name=? LIMIT 1").get(execution.request.endpointName) as { cost_account: string } | null;
-      if (existingAccount && existingAccount.cost_account !== policy.costAccount) throw new EvaluationError("Native endpoint cost account cannot reset lifetime accounting", 409);
+      const renamed = this.#db.query("SELECT count(*) n,coalesce(sum(a.hold_microusd+a.charged_or_uncertain_microusd),0) amount FROM dataset_execution_receipts r LEFT JOIN dataset_execution_attempts a USING(execution_id) WHERE r.endpoint_name=? AND r.cost_account<>?").get(execution.request.endpointName, policy.costAccount) as { n: number; amount: number };
+      // A new label must not restart a spending limit. An endpoint that never cost anything has no limit to restart.
+      if (renamed.amount > 0 || renamed.n > 0 && policy.maximumTotalMicrousd > 0) throw new EvaluationError("Native endpoint cost account cannot reset lifetime accounting", 409);
       const used = (this.#db.query("SELECT coalesce(sum(a.hold_microusd+a.charged_or_uncertain_microusd),0) amount FROM dataset_execution_attempts a JOIN dataset_execution_receipts r ON r.execution_id=a.execution_id WHERE r.cost_account=?").get(policy.costAccount) as { amount: number }).amount;
       if (!Number.isSafeInteger(used) || used + reserve * planned.length > policy.maximumTotalMicrousd) throw new EvaluationError("Native cost account admission ceiling reached", 409);
       const token = randomUUID();
