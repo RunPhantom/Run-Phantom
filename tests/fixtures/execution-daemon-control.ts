@@ -107,6 +107,36 @@ const attempts = (value: DatasetExecution) => value.cases.flatMap(item => item.a
 const unsent = { status: "unavailable", sideEffects: "not_dispatched", startedAt: null };
 
 const scenarios: Record<string, () => Promise<void>> = {
+  /** Work withheld by the operator is not a possible side effect or an endpoint failure. */
+  async policy() {
+    const revision = await dataset(6), limits = { maxAttempts: 2, allowRetrySideEffects: true };
+    const stops: Array<[RegExp, () => void]> = [
+      [/policy/i, () => policy([endpoint()], false)],
+      [/policy/i, () => fs.writeFileSync(policyFile, "{")],
+      [/registration/i, () => register(url + "-moved")],
+    ];
+    for (const [reason, stop] of stops) {
+      policy(); register(url);
+      const before = calls.length;
+      reply = (_body, count) => { if (count === before + 2) stop(); };
+      const stopped = await run(revision, limits);
+      assert.equal(calls.length, before + 2);
+      assert.deepEqual(attempts(stopped).slice(0, 4).map(item => item.status), ["transport_success", "not_started", "transport_success", "not_started"]);
+      assert.equal(attempts(stopped).length, 12);
+      for (const attempt of attempts(stopped).slice(4)) {
+        assert.partialDeepStrictEqual(attempt, unsent);
+        assert.match(attempt.reason, reason);
+      }
+    }
+    // An edit that leaves the reviewed endpoint alone does not withdraw its approval.
+    policy(); register(url);
+    const before = calls.length;
+    reply = (_body, count) => { if (count === before + 2) policy([endpoint(), endpoint({ endpointName: "other", enabled: false })]); };
+    const completed = await run(revision, limits);
+    assert.equal(calls.length, before + 6);
+    assert.equal(completed.cases.every(item => item.attempts[0].status === "transport_success"), true);
+  },
+
   /** One damaged optional record must not keep the user out of every other trace. */
   async recovery() {
     const revision = await dataset(1), damaged = admit(await draft(revision), revision).id, intact = admit(await draft(revision), revision).id;

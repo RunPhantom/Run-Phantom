@@ -40,4 +40,8 @@ export interface DatasetExecution {
   createdAt: number; completedAt: number | null; status: "queued" | "running" | "completed" | "cancelled" | "interrupted";
   reservedCostUsd: number; cases: ExecutionCase[];
 }
-export interface DispatchResult { status: "transport_success" | "failed" | "unavailable"; runId: string | null; actualCostUsd: number | null }
+export interface DispatchResult {
+  status: "transport_success" | "failed" | "unavailable"; runId: string | null; actualCostUsd: number | null;
+  /** Why no request left the daemon. Absent whenever the agent may have received one. */
+  notSent?: string;
+}

@@ -20,7 +20,7 @@ type Capture = { attempt: ExecutionAttempt; runId: string | null; snapshot: Snap
 
 /** The native runtime owns admission, the database lease and dispatch permissions. */
 export async function coordinateExecution(id: string, token: string, store: ExecutionStore, authority: ExecutionAuthority,
-  options: { signal?: AbortSignal; dispatch?: EndpointDispatch } = {}): Promise<DatasetExecution> {
+  options: { signal?: AbortSignal; dispatch?: EndpointDispatch; refusal?: () => string | null } = {}): Promise<DatasetExecution> {
   const db = getDrizzleDb().$client;
   const current = () => { authority.assertCurrent(); store.assertDatabase(getDrizzleDb().$client); };
   current();
@@ -28,7 +28,8 @@ export async function coordinateExecution(id: string, token: string, store: Exec
   if (!["queued", "running"].includes(frozen.status)) return frozen;
   if (frozen.status !== "queued") throw new EvaluationError("Execution is already owned by an active coordinator", 409);
   if (!frozen.cases.length || frozen.cases.length > L.MAX_CASES || frozen.cases.some(item => item.attempts.length < 1 || item.attempts.length > L.MAX_ATTEMPTS || item.case.rules.length < 1 || item.case.rules.length > 8)) throw new EvaluationError("Execution population is unavailable", 409);
-  const endpoint = options.dispatch ?? registeredExecutionDispatcher(frozen.request.endpointName, frozen.id).dispatch;
+  const { dispatch: endpoint, refusal } = options.dispatch ? { dispatch: options.dispatch, refusal: options.refusal }
+    : registeredExecutionDispatcher(frozen.request.endpointName, frozen.id);
   const controller = new AbortController(), abort = () => controller.abort();
   options.signal?.addEventListener("abort", abort, { once: true }); if (options.signal?.aborted) abort();
   const preexisting = new Set<string>();
@@ -39,7 +40,11 @@ export async function coordinateExecution(id: string, token: string, store: Exec
     current();
     const attempt = args[2];
     if (getReplayTrace(attempt.id) !== undefined || candidates(attempt.id).length) preexisting.add(attempt.id);
-    if (!store.begin(frozen.id, attempt.id, token)) return { status: "unavailable", runId: null, actualCostUsd: null };
+    const unsent = (notSent: string) => ({ status: "unavailable" as const, runId: null, actualCostUsd: null, notSent });
+    // The ledger must not record a dispatch that the operator has already withdrawn.
+    const refused = refusal?.() ?? null;
+    if (refused !== null) return unsent(refused);
+    if (!store.begin(frozen.id, attempt.id, token)) return unsent("The execution stopped or reached its time limit before this request was sent");
     const result = await endpoint(...args);
     current();
     const mapped = getReplayTrace(attempt.id);

@@ -50,10 +50,12 @@ Only register agents you control. The operator must ensure the endpoint and
 its tools are free, enforce their own limits and keep control of the listening
 port. The daemon only permits zero budgets. It cannot inspect the agent's
 billing or authenticate a different process that takes over the same port.
-It rechecks the policy and exact normalized registration before each dispatch.
+It rechecks the selected endpoint's policy and exact normalized registration
+before each dispatch. Edits to other endpoints do not affect a run.
 An endpoint must use HTTP or HTTPS on `127.0.0.1` or `[::1]` without credentials,
 query or fragment. The transport bypasses environment proxies and follows no
-redirects. Turn off `enabled` to prevent further dispatches.
+redirects. Turn off `enabled` to prevent further dispatches. Requests already
+sent may finish. The rest are recorded as not dispatched, with the reason.
 
 ## Run and inspect
 

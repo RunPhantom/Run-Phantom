@@ -93,7 +93,7 @@ export class ExecutionRuntime {
       this.#dispatches.add(pending);
       try { return await pending; } finally { this.#dispatches.delete(pending); }
     };
-    const done = coordinateExecution(id, receipt.token, this.#store, authority, { signal: controller.signal, dispatch })
+    const done = coordinateExecution(id, receipt.token, this.#store, authority, { signal: controller.signal, dispatch, refusal: endpoint.refusal })
       .then(() => {}, () => {
         controller.abort();
         // Recovery under a future lease handles authority loss. Never replay a failed job.
