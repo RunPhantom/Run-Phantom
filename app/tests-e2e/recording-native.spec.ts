@@ -1,4 +1,4 @@
-import { test, expect, type BrowserType, type JSHandle } from "@playwright/test";
+import { chromium, firefox, webkit, test, expect, type BrowserType, type JSHandle } from "@playwright/test";
 import { createHash, randomBytes } from "node:crypto";
 import { createServer } from "node:http";
 import { pathToFileURL } from "node:url";
@@ -9,22 +9,31 @@ import { startRecordingPlayerHost } from "./recording-player-host";
 import type { RecordingLease } from "../../src/verification/recording-types";
 import { recordingSourcePins } from "./recording-source-pins";
 
+// The default project installs Chromium. An explicit runtime qualifies all three engines.
+const moduleEntry = process.env.RUNPHANTOM_TEST_BROWSER_MODULE;
+const engines = moduleEntry ? ["chromium", "firefox", "webkit"] as const : ["chromium"] as const;
+const launchOptions = !moduleEntry && process.env.PLAYWRIGHT_USE_SYSTEM_CHROME === "1"
+  ? { headless: true, channel: "chrome" } : { headless: true };
+async function recordingRuntime(): Promise<Record<"chromium" | "firefox" | "webkit", BrowserType>> {
+  return moduleEntry ? import(pathToFileURL(moduleEntry).href) : { chromium, firefox, webkit };
+}
+
 const privateToken = "SYNTHETIC_RECORDING_SECRET_3917";
 const html = `<!doctype html><meta charset="utf-8"><style>body{margin:0;background:#f9fafc}#box{width:120px;height:45px;background:rgb(0, 33, 204)}input{margin:15px;width:200px;height:30px}</style><div id="box" data-private="${privateToken}">${privateToken}</div><input id="field" type="password" value="${privateToken}"><a href="https://example.invalid/${privateToken}">${privateToken}</a>`;
 
-test("actual three-engine producer masks before retention and survives later page method poisoning", async ({}, info) => {
+test(`actual ${moduleEntry ? "three-engine" : "Chromium"} producer masks before retention and survives later page method poisoning`, async ({}, info) => {
   const pins = recordingSourcePins(); await writeFile(info.outputPath("source-pins-before.json"), JSON.stringify(pins, null, 2));
-  const moduleEntry = process.env.RUNPHANTOM_TEST_BROWSER_MODULE;
-  if (!moduleEntry) throw new Error("An explicit installed native browser package is required");
-  const runtime = await import(pathToFileURL(moduleEntry).href) as Record<"chromium" | "firefox" | "webkit", BrowserType>;
+  const runtime = await recordingRuntime();
   const server = createServer((_request, response) => { response.writeHead(200, { "content-type": "text/html", "cache-control": "no-store" }); response.end(html); });
   await new Promise<void>(resolve => server.listen(0, "127.0.0.1", resolve));
   const address = server.address(); if (!address || typeof address === "string") throw new Error("Private fixture listener missing");
   const results: { engine: string; version: string; batch: RecordingBatch }[] = [];
-  const player = await startRecordingPlayerHost();
+  let closePlayer: (() => Promise<void>) | undefined;
   try {
-    for (const engine of ["chromium", "firefox", "webkit"] as const) {
-      const browser = await runtime[engine].launch({ headless: true });
+    const player = await startRecordingPlayerHost();
+    closePlayer = () => player.close(info.outputPath("owned-fixture-cleanup.json"));
+    for (const engine of engines) {
+      const browser = await runtime[engine].launch(launchOptions);
       try {
         const context = await browser.newContext({ viewport: { width: 800, height: 600 } });
         const config = { key: `__rp_${randomBytes(16).toString("hex")}`, secret: randomBytes(32).toString("hex") };
@@ -144,23 +153,27 @@ test("actual three-engine producer masks before retention and survives later pag
     await writeFile(proof, JSON.stringify(results, null, 2));
     await info.attach("native-masked-recordings.json", { path: proof, contentType: "application/json" });
     const receipt = await fetch(`${player.origin}/fixture/receipt`, { headers: player.headers }); expect(receipt.status).toBe(200);
-    const readonly = await receipt.json(); expect(readonly.batches).toEqual({ n: 0, bytes: 0 }); expect(readonly.population).toEqual({ lifetimes: 3, retained: 0 });
+    const readonly = await receipt.json(); expect(readonly.batches).toEqual({ n: 0, bytes: 0 }); expect(readonly.population).toEqual({ lifetimes: engines.length, retained: 0 });
     await writeFile(info.outputPath("native-readonly-store-receipt.json"), JSON.stringify(readonly, null, 2));
-  } finally { await player.close(info.outputPath("owned-fixture-cleanup.json")); await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); const after = recordingSourcePins(); await writeFile(info.outputPath("source-pins-after.json"), JSON.stringify(after, null, 2)); expect(after).toEqual(pins); }
+  } finally {
+    try { await closePlayer?.(); }
+    finally { await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve())); }
+    const after = recordingSourcePins();
+    await writeFile(info.outputPath("source-pins-after.json"), JSON.stringify(after, null, 2));
+    expect(after).toEqual(pins);
+  }
 });
 
 test("native traversal, queue pressure and root replacement remain bounded and visibly partial", async ({}, info) => {
   const pins = recordingSourcePins(); await writeFile(info.outputPath("source-pins-before.json"), JSON.stringify(pins, null, 2));
-  const moduleEntry = process.env.RUNPHANTOM_TEST_BROWSER_MODULE;
-  if (!moduleEntry) throw new Error("Explicit installed native package required");
-  const runtime = await import(pathToFileURL(moduleEntry).href) as Record<"chromium" | "firefox" | "webkit", BrowserType>;
+  const runtime = await recordingRuntime();
   const populationHtml = '<!doctype html><style>body{margin:0}div{height:1px;background:rgb(0,33,204)}</style><input id="entry">' + `<div>${privateToken}</div>`.repeat(4000);
   const target = createServer((_request, response) => { response.writeHead(200, { "content-type": "text/html" }); response.end(populationHtml); });
   await new Promise<void>(resolve => target.listen(0, "127.0.0.1", resolve)); const address = target.address(); if (!address || typeof address === "string") throw new Error("Fixture listener missing");
   const receipts: unknown[] = [];
   try {
-    for (const engine of ["chromium", "firefox", "webkit"] as const) {
-      const owned = await runtime[engine].launchServer({ headless: true }), process = owned.process();
+    for (const engine of engines) {
+      const owned = await runtime[engine].launchServer(launchOptions), process = owned.process();
       const browser = await runtime[engine].connect(owned.wsEndpoint());
       try {
         const context = await browser.newContext({ viewport: { width: 800, height: 600 } }), page = await context.newPage();
@@ -200,11 +213,10 @@ test("native traversal, queue pressure and root replacement remain bounded and v
 
 test("selected Chromium uses an isolated native realm and closes only its own observer", async ({}, info) => {
   const pins = recordingSourcePins(); await writeFile(info.outputPath("source-pins-before.json"), JSON.stringify(pins, null, 2));
-  const moduleEntry = process.env.RUNPHANTOM_TEST_BROWSER_MODULE; if (!moduleEntry) throw new Error("Explicit native package required");
-  const runtime = await import(pathToFileURL(moduleEntry).href) as { chromium: BrowserType };
+  const runtime = await recordingRuntime();
   const target = createServer((_request, response) => { response.writeHead(200, { "content-type": "text/html" }); response.end(html); });
   await new Promise<void>(resolve => target.listen(0, "127.0.0.1", resolve)); const address = target.address(); if (!address || typeof address === "string") throw new Error("Private target missing");
-  const owned = await runtime.chromium.launchServer({ headless: true }), nativeProcess = owned.process(), browser = await runtime.chromium.connect(owned.wsEndpoint());
+  const owned = await runtime.chromium.launchServer(launchOptions), nativeProcess = owned.process(), browser = await runtime.chromium.connect(owned.wsEndpoint());
   try {
     const context = await browser.newContext(), page = await context.newPage(); await page.goto(`http://127.0.0.1:${address.port}`);
     await page.locator("#field").focus();

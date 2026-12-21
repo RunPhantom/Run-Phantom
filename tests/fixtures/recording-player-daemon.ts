@@ -50,6 +50,13 @@ const server = Bun.serve({ hostname: "127.0.0.1", port: 0, maxRequestBodySize: 1
     } catch (cause) { return Response.json({ error: cause instanceof RecordingInputError ? cause.message : "Private recording fixture unavailable" }, { status: cause instanceof RecordingInputError ? cause.status : 500 }); }
   },
 });
-process.stdout.write(JSON.stringify({ origin: `http://127.0.0.1:${server.port}`, pid: process.pid, profile: fixture.profile, database: fixture.path }) + "\n");
 let closing = false;
-process.on("SIGTERM", () => { if (closing) return; closing = true; void server.stop(true).then(() => { fixture.close(); process.exit(0); }); });
+function shutdown() {
+  if (closing) return;
+  closing = true;
+  void server.stop(true).then(() => { fixture.close(); process.exit(0); });
+}
+process.stdin.once("end", shutdown);
+process.stdin.resume();
+process.on("SIGTERM", shutdown);
+process.stdout.write(JSON.stringify({ origin: `http://127.0.0.1:${server.port}`, pid: process.pid, profile: fixture.profile, database: fixture.path }) + "\n");
