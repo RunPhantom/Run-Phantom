@@ -6,6 +6,7 @@ export class EvaluationError extends Error {
   constructor(message: string, public readonly status = 400) { super(message.slice(0, L.MAX_REASON)); this.name = "EvaluationError"; }
 }
 const unsafe = new Set(["__proto__", "constructor", "prototype"]);
+const encoder = new TextEncoder();
 function error(message: string): never { throw new EvaluationError(message); }
 function array(value: unknown, label: string, max: number, min = 0): unknown[] {
   if (!Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype || value.length < min || value.length > max) error(`${label} requires ${min} to ${max} entries`);
@@ -76,6 +77,15 @@ function expectation(value: unknown): void {
   const safe = sanitizeWithReport(value);
   if (safe.redacted || safe.truncation || UNAVAILABLE_EVIDENCE.test(JSON.stringify(value))) error("expected values cannot contain credentials or unavailable data");
 }
+export function isToolName(value: unknown): value is string {
+  return typeof value === "string" && value.length > 0 && value.length <= L.MAX_NAME && value === value.trim()
+    && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(value) && encoder.encode(value).byteLength <= L.MAX_NAME;
+}
+function toolName(value: unknown): string {
+  if (!isToolName(value)) return error("Tool names must be nonempty, unpadded single lines of at most 128 UTF-8 bytes");
+  expectation(value);
+  return value;
+}
 export function parseRule(value: unknown): Rule {
   const obj = object(value, "rule");
   switch (obj.kind) {
@@ -96,20 +106,31 @@ export function parseRule(value: unknown): Rule {
       if (!Object.hasOwn(obj, "equals")) error("JSON path rule requires equals");
       expectation(obj.equals);
       if (obj.kind === "toolArgument") {
-        const name = boundedText(obj.name, "tool name");
-        expectation(name);
+        const name = toolName(obj.name);
         if (obj.match !== "any" && obj.match !== "all") error("tool argument matching must be any or all");
         return { kind: "toolArgument", name, path, equals: obj.equals, match: obj.match };
       }
       return { kind: "jsonPath", path, equals: obj.equals };
     }
+    case "toolCount": {
+      fields(obj, ["kind", "name", "groupBy", "max"], "tool count rule");
+      const name = toolName(obj.name);
+      const groupBy = boundedText(obj.groupBy, "grouping path", 1024, true);
+      expectation(groupBy);
+      const parts = groupBy === "" ? [] : groupBy.split(".");
+      if (parts.length > 32 || parts.some(part => !part.trim() || unsafe.has(part) || isSensitiveKey(part))) {
+        error("Grouping path contains an unsupported or credential-bearing segment");
+      }
+      const max = number(obj.max, "maximum attempts", true);
+      if (max > 200) error("Maximum attempts cannot exceed the captured tool limit of 200");
+      return { kind: "toolCount", name, groupBy, max };
+    }
     case "tools": {
       fields(obj, ["kind", "operation", "names"], "tool rule");
-      if (typeof obj.operation !== "string" || !["required", "forbidden", "sequence"].includes(obj.operation)) error("unsupported tool operation");
-      const names = array(obj.names, "tool names", 20, 1).map((name) => boundedText(name, "tool name"));
-      names.forEach(expectation);
-      if (obj.operation !== "sequence" && new Set(names).size !== names.length) error("required/forbidden tool names must be unique");
-      return { kind: "tools", operation: obj.operation as "required" | "forbidden" | "sequence", names };
+      if (typeof obj.operation !== "string" || !["required", "forbidden", "sequence", "allowed", "unordered", "exact"].includes(obj.operation)) error("unsupported tool operation");
+      const names = array(obj.names, "tool names", 20, 1).map(toolName);
+      if (["required", "forbidden", "allowed"].includes(obj.operation) && new Set(names).size !== names.length) error("Required, forbidden and allowed tool names must be unique");
+      return { kind: "tools", operation: obj.operation as Extract<Rule, { kind: "tools" }>["operation"], names };
     }
     case "budget": {
       fields(obj, ["kind", "metric", "max"], "budget rule");

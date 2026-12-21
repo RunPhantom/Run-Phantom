@@ -1,7 +1,7 @@
 import { findRunByEventId, getDrizzleDb } from "../db";
 import { getReplayTrace } from "../replay-map";
 import { loadSnapshot } from "./loader";
-import { boundRuleResult, evaluateRule, CODE_EVALUATOR_VERSION, TOOL_ARGUMENT_EVALUATOR_VERSION } from "./rules";
+import { boundRuleResult, evaluateRule, evaluatorVersion } from "./rules";
 import { executeFrozen, type EndpointDispatch } from "./executor";
 import { registeredExecutionDispatcher } from "./execution-endpoint";
 import { type ExecutionStore, type ExecutionAuthority } from "./execution-store";
@@ -11,7 +11,7 @@ import { EvaluationError } from "./validation";
 
 function unavailable(item: ExecutionCase, reason: string): ExecutionCase["grading"] {
   return { status: "inconclusive", runId: null, reason, checks: item.case.rules.map(rule => boundRuleResult({
-    status: "inconclusive", source: "code", evaluatorVersion: rule.kind === "toolArgument" ? TOOL_ARGUMENT_EVALUATOR_VERSION : CODE_EVALUATOR_VERSION,
+    status: "inconclusive", source: "code", evaluatorVersion: evaluatorVersion(rule),
     score: null, reason, actual: null, expected: rule, spanIds: [], redacted: false, truncated: false,
   })) };
 }
