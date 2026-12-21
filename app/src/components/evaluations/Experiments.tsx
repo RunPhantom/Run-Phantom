@@ -90,6 +90,8 @@ export function ExperimentResults({ experimentId }: { experimentId: string }) {
   const ready = data.status === "completed" && !!reviews.data && !reviews.error;
   const group = ready ? summary.groups.get(filter) : undefined;
   const visible = group ? data.results.filter(row => group.has(row.caseId)) : data.results;
+  // Forget an emptied group, or it would hide the other cases again the moment one case rejoins it.
+  if (ready && !group && filter !== "All cases") setFilter("All cases");
   function reviewCase(id: string) {
     setCaseId(id);
     requestAnimationFrame(() => {
