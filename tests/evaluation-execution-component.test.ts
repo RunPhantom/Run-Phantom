@@ -9,7 +9,7 @@ import type { DatasetRevision } from "../src/evaluations/protocol";
 test("dataset inspection renders the explicit opt-in with zero transport processing", () => {
   let requests = 0;
   const forbidden = async () => { requests++; throw new Error("Inspection must not request execution capability or work"); };
-  const client: DatasetExecutionClient = { capabilities: forbidden, start: forbidden, get: forbidden, cancel: forbidden };
+  const client: DatasetExecutionClient = { capabilities: forbidden, history: forbidden, start: forbidden, get: forbidden, cancel: forbidden };
   const revision: DatasetRevision = { datasetId: "literal", datasetName: "<img src=x onerror=alert(1)>", version: 1, hash: "a".repeat(64), cases: [], createdAt: 1 };
   const html = renderToStaticMarkup(createElement(DatasetExecution, { revision, client }));
   expect(requests).toBe(0);

@@ -644,3 +644,71 @@ export const prompt_comparison_attempts = sqliteTable("prompt_comparison_attempt
   check("prompt_comparison_attempts_queued_charge", sql`${t.status}<>'queued' OR ${t.charge_microusd}=0`),
   check("prompt_comparison_attempts_queued_hold", sql`${t.status}='queued' OR ${t.hold_microusd}=0`),
 ]);
+
+export const dataset_execution_receipts = sqliteTable("dataset_execution_receipts", {
+  scope_key: text("scope_key").notNull(),
+  operation_key: text("operation_key").notNull(),
+  execution_id: text("execution_id").notNull(),
+  request_digest: text("request_digest").notNull(),
+  cost_account: text("cost_account").notNull(),
+  endpoint_name: text("endpoint_name").notNull(),
+  endpoint_policy_digest: text("endpoint_policy_digest").notNull(),
+  job_token: text("job_token").notNull(),
+  status: text("status").notNull(),
+  created_at: integer("created_at").notNull(),
+}, t => [
+  primaryKey({ columns: [t.scope_key, t.operation_key] }),
+  uniqueIndex("dataset_execution_identity").on(t.execution_id),
+  index("dataset_execution_window").on(desc(t.created_at), t.execution_id),
+  index("dataset_execution_account").on(t.cost_account),
+  check("dataset_execution_local", sql`${t.scope_key}='local:local'`),
+  check("dataset_execution_operation", sql`length(cast(${t.operation_key} AS BLOB)) BETWEEN 1 AND 128`),
+  check("dataset_execution_ids", sql`length(${t.execution_id})=36 AND length(${t.job_token})=36`),
+  check("dataset_execution_digests", sql`length(${t.request_digest})=64 AND length(${t.endpoint_policy_digest})=64`),
+  check("dataset_execution_target", sql`length(cast(${t.cost_account} AS BLOB)) BETWEEN 1 AND 128 AND length(cast(${t.endpoint_name} AS BLOB)) BETWEEN 1 AND 128`),
+  check("dataset_execution_status", sql`${t.status} IN ('queued','running','completed','cancelled','interrupted','deleted')`),
+  check("dataset_execution_created", sql`typeof(${t.created_at})='integer' AND ${t.created_at} BETWEEN 0 AND 9007199254740991`),
+]);
+
+export const dataset_execution_attempts = sqliteTable("dataset_execution_attempts", {
+  execution_id: text("execution_id").notNull().references(() => dataset_execution_receipts.execution_id, { onDelete: "restrict" }),
+  attempt_id: text("attempt_id").notNull(),
+  case_index: integer("case_index").notNull(),
+  position: integer("position").notNull(),
+  status: text("status").notNull(),
+  reserve_microusd: integer("reserve_microusd").notNull(),
+  hold_microusd: integer("hold_microusd").notNull(),
+  charged_or_uncertain_microusd: integer("charged_or_uncertain_microusd").notNull(),
+  deadline_at: integer("deadline_at").notNull(),
+}, t => [
+  primaryKey({ columns: [t.execution_id, t.attempt_id] }),
+  uniqueIndex("dataset_execution_attempt_identity").on(t.attempt_id),
+  uniqueIndex("dataset_execution_attempt_position").on(t.execution_id, t.case_index, t.position),
+  index("dataset_execution_running").on(t.status),
+  check("dataset_execution_attempt_id", sql`length(${t.attempt_id})=36`),
+  check("dataset_execution_attempt_case", sql`typeof(${t.case_index})='integer' AND ${t.case_index} BETWEEN 0 AND 49`),
+  check("dataset_execution_attempt_index", sql`typeof(${t.position})='integer' AND ${t.position} BETWEEN 0 AND 2`),
+  check("dataset_execution_attempt_status", sql`${t.status} IN ('not_started','running','transport_success','failed','timed_out','cancelled','interrupted','unavailable')`),
+  check("dataset_execution_attempt_reserve", sql`typeof(${t.reserve_microusd})='integer' AND ${t.reserve_microusd} BETWEEN 0 AND 30000000`),
+  check("dataset_execution_attempt_hold", sql`typeof(${t.hold_microusd})='integer' AND ${t.hold_microusd} BETWEEN 0 AND 30000000`),
+  check("dataset_execution_attempt_charge", sql`typeof(${t.charged_or_uncertain_microusd})='integer' AND ${t.charged_or_uncertain_microusd} BETWEEN 0 AND 30000000`),
+  check("dataset_execution_attempt_budget", sql`${t.hold_microusd}+${t.charged_or_uncertain_microusd}<=${t.reserve_microusd}`),
+  check("dataset_execution_attempt_deadline", sql`typeof(${t.deadline_at})='integer' AND ${t.deadline_at} BETWEEN 0 AND 9007199254740991`),
+]);
+
+export const dataset_execution_content = sqliteTable("dataset_execution_content", {
+  execution_id: text("execution_id").primaryKey().notNull().references(() => dataset_execution_receipts.execution_id, { onDelete: "restrict" }),
+  dataset_id: text("dataset_id").notNull(),
+  dataset_version: integer("dataset_version").notNull(),
+  dataset_hash: text("dataset_hash").notNull(),
+  data: text("data").notNull(),
+  digest: text("digest").notNull(),
+  completed_at: integer("completed_at"),
+}, t => [
+  index("dataset_execution_history").on(t.dataset_id, t.dataset_version, t.dataset_hash),
+  check("dataset_execution_dataset_id", sql`length(cast(${t.dataset_id} AS BLOB)) BETWEEN 1 AND 128`),
+  check("dataset_execution_version", sql`typeof(${t.dataset_version})='integer' AND ${t.dataset_version} BETWEEN 1 AND 9007199254740991`),
+  check("dataset_execution_hashes", sql`length(${t.dataset_hash})=64 AND length(${t.digest})=64`),
+  check("dataset_execution_size", sql`json_valid(${t.data}) AND length(cast(${t.data} AS BLOB))<=4194304`),
+  check("dataset_execution_completed", sql`${t.completed_at} IS NULL OR (typeof(${t.completed_at})='integer' AND ${t.completed_at} BETWEEN 0 AND 9007199254740991)`),
+]);

@@ -2,7 +2,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { fields, object, boundedText, parseId, parseVersion, canonicalCaseDefinitions, parseRule, EvaluationError } from "./validation";
 import { sanitizeSnapshotText } from "./snapshot";
 import type { DatasetRevision, DatasetCase } from "./protocol";
-import { EXECUTION_FORMAT, EXECUTION_LIMITS as L, type ExecutionDraft, type DatasetExecution, type ExecutionCase, type ExecutionAttempt, type DispatchResult } from "./execution-protocol";
+import { EXECUTION_FORMAT, EXECUTION_LIMITS as L, type ExecutionDraft, type ExecutionRequest, type DatasetExecution, type ExecutionCase, type ExecutionAttempt, type DispatchResult } from "./execution-protocol";
 
 const dollars = (value: number) => Math.ceil(value * 1_000_000);
 function integer(value: unknown, label: string, min: number, max: number): number {
@@ -24,6 +24,22 @@ export function parseExecutionDraft(body: unknown): ExecutionDraft {
     maxAttempts: integer(value.maxAttempts ?? 1, "Attempts per case", 1, L.MAX_ATTEMPTS), maxTotalCostUsd: budget(value.maxTotalCostUsd ?? 0, "Operation budget"),
     maxCostPerAttemptUsd: budget(value.maxCostPerAttemptUsd ?? 0, "Maximum attempt cost"), allowSideEffects: true };
 }
+
+/** The HTTP contract additionally binds consent to one operation and the reviewed policy. */
+export function parseExecutionRequest(body: unknown): ExecutionRequest {
+  const { policyDigest, allowRetrySideEffects, ...raw } = object(body);
+  if (Object.values(raw).some(value => value === null)) throw new EvaluationError("Execution settings cannot be null");
+  const draft = parseExecutionDraft(raw);
+  if (typeof policyDigest !== "string" || !/^[a-f0-9]{64}$/.test(policyDigest)) throw new EvaluationError("Review the current endpoint policy before executing");
+  if (!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(draft.operationKey)) throw new EvaluationError("A random UUID operation key is required");
+  if (Buffer.byteLength(draft.datasetId) > 128 || Buffer.byteLength(draft.endpointName) > 128) throw new EvaluationError("Execution identifier is too long");
+  if (draft.maxTotalCostUsd !== 0 || draft.maxCostPerAttemptUsd !== 0) throw new EvaluationError("Only free local execution is available");
+  if (draft.maxAttempts > 1 ? allowRetrySideEffects !== true : allowRetrySideEffects !== undefined) {
+    throw new EvaluationError("Separate permission to repeat endpoint and tool side effects is required for retries");
+  }
+  return { ...draft, policyDigest, ...(allowRetrySideEffects === true ? { allowRetrySideEffects } : {}) };
+}
+
 export function freezeExecution(revision: DatasetRevision, request: ExecutionDraft): DatasetExecution {
   if (revision.datasetId !== request.datasetId || revision.version !== request.version || revision.hash !== request.datasetHash) throw new EvaluationError("Dataset revision changed", 409);
   if (!revision.cases.length || revision.cases.length > L.MAX_CASES || new Set(revision.cases.map(item => item.id)).size !== revision.cases.length) throw new EvaluationError("Dataset case population is invalid");
@@ -121,8 +137,9 @@ export async function executeFrozen(frozen: DatasetExecution, dispatch: Endpoint
             handedOff = true;
             try { callback = Promise.resolve(dispatch(result.request, capturedItem, capturedAttempt, controller.signal)); }
             catch { callback = Promise.resolve({ status: "failed", runId: null, actualCostUsd: null }); }
-            // After handoff only actual callback settlement releases the permit, even if it ignores abort.
-            callback.then(value => { release(); settle(value); }, () => { release(); settle({ status: "failed", runId: null, actualCostUsd: null }); });
+            // Queue this worker's synchronous ledger update before waking the next slot holder.
+            // Only callback settlement releases the permit, even when an abort wins observation.
+            callback.then(value => { settle(value); release(); }, () => { settle({ status: "failed", runId: null, actualCostUsd: null }); release(); });
             const value = await observed;
             if (!value || controller.signal.aborted) { finish(attempt, options.signal?.aborted ? "cancelled" : "timed_out", "Dispatch stopped; external side effects may have occurred"); }
             else {

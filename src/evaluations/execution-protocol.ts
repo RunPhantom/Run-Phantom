@@ -8,6 +8,23 @@ export interface ExecutionDraft {
   datasetId: string; version: number; datasetHash: string; endpointName: string; operationKey: string;
   concurrency: number; timeoutMs: number; maxAttempts: number; maxTotalCostUsd: number; maxCostPerAttemptUsd: number; allowSideEffects: true;
 }
+export interface ExecutionRequest extends ExecutionDraft {
+  policyDigest: string;
+  allowRetrySideEffects?: true;
+}
+export interface ExecutionCapabilities {
+  enabled: boolean;
+  reason: string;
+  endpoints: Array<{ name: string; available: boolean; reason: string; maximumAttemptCostUsd: number; policyDigest: string }>;
+}
+export interface ExecutionSummary {
+  id: string;
+  endpointName: string;
+  createdAt: number;
+  completedAt: number | null;
+  status: DatasetExecution["status"];
+}
+export interface ExecutionHistory { items: ExecutionSummary[]; truncated: boolean }
 export type AttemptStatus = "not_started" | "running" | "transport_success" | "failed" | "timed_out" | "cancelled" | "interrupted" | "unavailable";
 export interface ExecutionAttempt {
   id: string; index: number; status: AttemptStatus; startedAt: number | null; completedAt: number | null;

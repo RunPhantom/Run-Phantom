@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parseExecutionPolicy, readExecutionPolicyFile } from "../src/evaluations/execution-endpoint";
 
-const endpoint = (overrides: Record<string, unknown> = {}) => ({ endpointName: "local-agent", revision: "r1", enabled: true, costAccount: "local", costMode: "free_local",
+const endpoint = (overrides: Record<string, unknown> = {}) => ({ endpointName: "local-agent", url: "http://127.0.0.1:5050/replay", revision: "r1", enabled: true, costAccount: "local", costMode: "free_local",
   maximumAttemptMicrousd: 0, maximumTotalMicrousd: 0, maximumOutputTokens: 256, maximumIterations: 2, ...overrides });
 
 test("a free_local endpoint policy cannot authorize any paid attempt or total", () => {

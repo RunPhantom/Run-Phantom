@@ -1,11 +1,12 @@
+import { EXECUTION_STORAGE_SQL } from "./helpers/execution-storage";
 import { afterEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ExecutionStore, EXECUTION_STORAGE_SQL } from "../src/evaluations/execution-store";
-import { freezeExecution, parseExecutionDraft } from "../src/evaluations/executor";
+import { ExecutionStore } from "../src/evaluations/execution-store";
+import { DispatchSlots, executeFrozen, freezeExecution, parseExecutionDraft } from "../src/evaluations/executor";
 import type { DatasetRevision } from "../src/evaluations/protocol";
 import type { DatasetExecution } from "../src/evaluations/execution-protocol";
 import { canonicalCaseDefinitions } from "../src/evaluations/validation";
@@ -74,7 +75,7 @@ test("policy revision cannot remap an endpoint to a fresh account or rewrite ter
 
 const RETAINED_CAP = 32 * 1024 * 1024;
 const retainedBytes = (db: Database) => (db.query("SELECT coalesce(sum(length(cast(data AS BLOB))),0) bytes FROM dataset_execution_content").get() as { bytes: number }).bytes;
-const accounting = (db: Database, id: string) => db.query("SELECT attempt_id,case_id,position,status,hold_microusd,charged_or_uncertain_microusd FROM dataset_execution_attempts WHERE execution_id=? ORDER BY position").all(id);
+const accounting = (db: Database, id: string) => db.query("SELECT attempt_id,case_index,position,status,hold_microusd,charged_or_uncertain_microusd FROM dataset_execution_attempts WHERE execution_id=? ORDER BY position").all(id);
 const frozenIdentity = (value: DatasetExecution) => JSON.stringify([value.request,value.requestDigest,value.dataset,value.cases.map(item => [item.case,item.attempts.map(attempt => [attempt.id,attempt.index])])]);
 function retainedFrozen(key: string, caseCount = 1) {
   const revision = source();
@@ -231,4 +232,64 @@ test("native legacy minimum shape refuses unrepresentable stop metadata atomical
   expect(retainedBytes(db)).toBe(RETAINED_CAP-1);
   store.clear(); expect(retainedBytes(db)).toBe(0);
   expect(accounting(db,execution.id)).toMatchObject([{status:"cancelled",hold_microusd:0,charged_or_uncertain_microusd:1_000_000}]);
+});
+
+test("revision history is compact and retains older active work through a large newer population", () => {
+  const { store } = fixture();
+  const first = frozen("active");
+  first.createdAt = 100;
+  store.admit(first, policy);
+  for (let index = 1; index <= 23; index++) {
+    const item = frozen("recent-" + index);
+    item.createdAt = 100 + index;
+    store.admit(item, policy);
+    store.cancel(item.id);
+  }
+  const history = store.history("dataset", 1, first.dataset.hash);
+  expect(history.truncated).toBe(true);
+  expect(history.items).toHaveLength(20);
+  expect(history.items[0].createdAt).toBe(123);
+  expect(history.items.at(-1)).toEqual({ id: first.id, createdAt: 100, completedAt: null, status: "queued", endpointName: "native" });
+  expect(JSON.stringify(history)).not.toContain("literal");
+  expect(store.history("dataset", 2, first.dataset.hash).items).toEqual([]);
+  expect(store.history("other", 1, first.dataset.hash).items).toEqual([]);
+  expect(store.history("dataset", 1, "b".repeat(64)).items).toEqual([]);
+  expect(() => store.admit(frozen("active"), { ...policy, policyDigest: "c".repeat(64) })).toThrow("conflicts");
+  store.clear();
+  expect(store.history("dataset", 1, first.dataset.hash)).toEqual({ items: [], truncated: false });
+});
+
+test("completed jobs release unused retry reservations and preserve actually dispatched debits", () => {
+  const { db, store } = fixture();
+  const item = freezeExecution(source(), parseExecutionDraft({
+    ...frozen().request, maxAttempts: 2, maxTotalCostUsd: 2,
+  }));
+  const receipt = store.admit(item, policy);
+  expect(store.begin(item.id, item.cases[0].attempts[0].id, receipt.token)).toBe(true);
+  const completed = store.get(item.id);
+  completed.status = "completed";
+  completed.cases[0].attempts[0].status = "transport_success";
+  expect(store.publish(completed, receipt.token)).toBe(true);
+  expect(accounting(db, item.id)).toMatchObject([
+    { status: "transport_success", hold_microusd: 0, charged_or_uncertain_microusd: 1_000_000 },
+    { status: "not_started", hold_microusd: 0, charged_or_uncertain_microusd: 0 },
+  ]);
+});
+
+test("a shared permit never outruns the preceding attempt's SQLite completion", async () => {
+  const { store } = fixture(), slots = new DispatchSlots();
+  const revision = source();
+  revision.cases.push({ ...revision.cases[0], id: "second" });
+  const run = (key: string) => {
+    const item = freezeExecution(revision, parseExecutionDraft({ ...frozen(key).request, concurrency: 2, maxTotalCostUsd: 2 }));
+    const { token } = store.admit(item, policy);
+    return executeFrozen(item, (_request, _item, attempt) => {
+      const started = store.begin(item.id, attempt.id, token);
+      return Promise.resolve({ status: started ? "transport_success" : "unavailable", runId: null, actualCostUsd: null });
+    }, { slots, publish: state => { store.publish(state, token); } });
+  };
+  const results = await Promise.all([run("first"), run("second")]);
+  const statuses = results.flatMap(result => result.cases.map(item => item.attempts[0].status));
+  expect(statuses).toEqual(Array(4).fill("transport_success"));
+  expect(slots.counts()).toEqual({ active: 0, queued: 0 });
 });

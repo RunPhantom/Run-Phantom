@@ -1,3 +1,4 @@
+import { EXECUTION_STORAGE_SQL } from "../helpers/execution-storage";
 import fs from "node:fs";
 import assert from "node:assert/strict";
 import os from "node:os";
@@ -5,12 +6,13 @@ import path from "node:path";
 import { Database } from "bun:sqlite";
 import { freezeExecution, parseExecutionDraft, executeFrozen, DispatchSlots } from "../../src/evaluations/executor";
 import { registeredExecutionDispatcher } from "../../src/evaluations/execution-endpoint";
-import { ExecutionStore, EXECUTION_STORAGE_SQL } from "../../src/evaluations/execution-store";
+import { ExecutionStore } from "../../src/evaluations/execution-store";
 
 // Controlled synthetic private native registration. No provider or host profile is consulted.
 const state=path.join(os.homedir(),".runphantom");fs.mkdirSync(state,{mode:0o700});
-fs.writeFileSync(path.join(state,"agents.json"),JSON.stringify({native:{url:`http://127.0.0.1:${Number(Bun.argv[2])}/replay`}}),{mode:0o600});
-const policy={version:1,enabled:true,endpoints:[{endpointName:"native",revision:"1",enabled:true,costAccount:"free-fixture",costMode:"free_local",maximumAttemptMicrousd:0,maximumTotalMicrousd:0,maximumOutputTokens:256,maximumIterations:1}]};
+const url=`http://127.0.0.1:${Number(Bun.argv[2])}/replay`;
+fs.writeFileSync(path.join(state,"agents.json"),JSON.stringify({native:{url}}),{mode:0o600});
+const policy={version:1,enabled:true,endpoints:[{endpointName:"native",url,revision:"1",enabled:true,costAccount:"free-fixture",costMode:"free_local",maximumAttemptMicrousd:0,maximumTotalMicrousd:0,maximumOutputTokens:256,maximumIterations:1}]};
 const policyPath=path.join(state,"dataset-execution-policy.json");fs.writeFileSync(policyPath,JSON.stringify(policy),{mode:0o600});
 const execution=freezeExecution({datasetId:"dataset",datasetName:"Synthetic controlled execution",version:1,hash:"a".repeat(64),createdAt:1,cases:[{id:"case",name:"Literal",input:"$& ${literal} <img src=x>",sourceRunId:null,sourceSpanId:null,sourceOutput:null,tags:[],rules:[{kind:"output",operation:"equals",value:"ok"}],sourceCapturedAt:null,sourceRedacted:false,sourceTruncated:false,sourceSnapshotVersion:null}]},parseExecutionDraft({datasetId:"dataset",version:1,datasetHash:"a".repeat(64),endpointName:"native",operationKey:"private-native-control",allowSideEffects:true}));
 if (process.platform === "win32") {
