@@ -2,6 +2,8 @@ import express, { type Request, type Response, type NextFunction } from "express
 import type { EvaluationService } from "./service";
 import { parseId, parseVersion, EvaluationError } from "./validation";
 import { loadSnapshot, listResponseSpans } from "./loader";
+import { loadScenarioTurns } from "./scenario-capture";
+import { isLoopbackRemoteAddress } from "../local-access";
 import * as store from "./store";
 import { redactText } from "../verification/serialization";
 import { createEvaluationReport, evaluationReportJUnit } from "./report";
@@ -37,6 +39,12 @@ export function createEvaluationRouter(service: EvaluationService, evidence?: { 
   router.delete("/datasets/:id", route((req, res) => { store.deleteDataset(parseId(req.params.id)); res.status(204).end(); }));
   router.get("/runs/:id/snapshot", route((req, res) => res.json(loadSnapshot(parseId(req.params.id), req.query.outputSpanId === undefined ? undefined : parseId(req.query.outputSpanId)))));
   router.get("/runs/:id/response-spans", route((req, res) => res.json(listResponseSpans(parseId(req.params.id)))));
+  router.get("/runs/:id/scenario-turns", route((req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    if (!evidence || !isLoopbackRemoteAddress(req.socket.remoteAddress)) throw new EvaluationError("A local workspace is required.", 403);
+    if (Object.keys(req.query).length) throw new EvaluationError("Scenario captures do not accept query parameters.");
+    res.json(loadScenarioTurns(evidence.owner, parseId(req.params.id)));
+  }));
   router.get("/experiments", route((_req, res) => res.json(store.listExperiments())));
   router.get("/judge-spend", route((_req, res) => res.json(store.judgeSpendTotals())));
   router.post("/analyses/repeated-trials", route((req, res) => {

@@ -2,6 +2,8 @@
 
 The Evaluations workspace turns captured agent runs into repeatable quality checks. It uses the existing local Run Phantom daemon and SQLite database.
 
+For a conversation that spans several runs, [check a scenario](../../docs/evaluation-scenarios.md) against scripted mock calls or a captured conversation. Each turn can require an exact reply and tool order.
+
 ## From a trace to a regression check
 
 1. Open an agent run and choose **More actions** > **Evaluate run**, or open **Evaluations** in the sidebar.
