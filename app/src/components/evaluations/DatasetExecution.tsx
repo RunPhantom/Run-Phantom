@@ -196,7 +196,7 @@ function ExecutionSetup({ revision, capabilities, busy, onStart, onRecheck }: {
     : withheld === revision.cases.length ? "None of the saved inputs can be sent."
     : executions.used >= executions.limit ? `This profile already keeps ${executions.limit} saved executions. Delete a dataset that has some first.`
     : saved.used + revision.cases.length * attempts > saved.limit
-      ? `Only ${plural(Math.max(0, saved.limit - saved.used), "more attempt")} can be saved. Allow fewer attempts or delete a dataset with saved executions.`
+      ? `Only ${plural(Math.max(0, saved.limit - saved.used), "more attempt")} can be saved. ${attempts > 1 ? "Allow fewer attempts or delete" : "Delete"} a dataset with saved executions.`
     : !selected?.available || selected.maximumAttemptCostUsd !== 0 ? "Choose an available local agent."
     : !permission ? "Confirm that the agent can act on the saved inputs."
     : attempts > 1 && !retryPermission ? "Confirm repeated actions or choose one attempt." : null;

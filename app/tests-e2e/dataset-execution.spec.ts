@@ -80,7 +80,7 @@ test("a full profile explains the limit before asking for consent to run", async
   await expect(run).toBeEnabled();
   await page.getByLabel("Maximum attempts per case").selectOption("2");
   await expect(run).toBeDisabled();
-  await expect(run).toHaveAccessibleDescription(/Only 5 more attempts can be saved/);
+  await expect(run).toHaveAccessibleDescription(/Only 5 more attempts can be saved\. Allow fewer attempts or delete/);
 
   await page.goto(route + "?retained=executions");
   await enable(page);
