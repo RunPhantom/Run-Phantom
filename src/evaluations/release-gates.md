@@ -20,7 +20,7 @@ The CLI uses `http://127.0.0.1:5947` by default. Set `RUNPHANTOM_URL` or supply 
 | --- | --- |
 | 0 | Every candidate case passed, all comparisons were conclusive and all configured limits passed. |
 | 1 | The evidence gate or a configured limit failed. The report is still available for review. |
-| 2 | No decision was possible. Check arguments, daemon availability, report integrity, compatibility and the output path. |
+| 2 | No decision was possible. Check arguments, daemon availability, report integrity, compatibility and the output path. Using one experiment as both sides is an argument error in every format. |
 
 Improvements cannot offset a regression or an existing failure. A passing experiment still fails the comparison gate if the baseline contains an inconclusive case. To check one experiment without comparing it, omit `--baseline` and the increase limits.
 
@@ -39,7 +39,9 @@ bun scripts/check-evaluation.ts \
 
 Each limit is inclusive and applies independently to every case. A reduction in one case never offsets an overrun in another. Use a nonnegative decimal number and whole tokens. A limit of 0 blocks any increase. All three limits work with `json`, `junit` and `markdown`.
 
-For each metric, the comparison subtracts the baseline value from the candidate value. Duration measures the captured wall-time window in milliseconds. Tokens include input and output. Reported cost comes from captured instrumentation. It excludes separate grader spend. Measured coverage tells you how many pairs supplied both observations. Unavailable values stay outside the mean and maximum. The report rounds means to six significant digits and applies limits to unrounded changes. Genuine zero counts as measured. When a limit is set, **any missing pair for that metric blocks release**. With no limit, the metric is informational.
+For each metric, the comparison subtracts the baseline value from the candidate value. Duration measures the captured wall-time window in milliseconds. Tokens include input and output. Reported cost comes from captured instrumentation. It excludes separate grader spend. Measured coverage tells you how many pairs supplied both observations. Unavailable values stay outside the mean and maximum. The report rounds means to six significant digits and applies limits to unrounded changes. Costs are added and subtracted as the decimal values that were recorded, so a change equal to the limit passes whatever the order of the calls. A cost total frozen by an older version can still include a binary rounding error. Start a new experiment from the same runs to freeze an exact total. Genuine zero counts as measured. When a limit is set, **any missing pair for that metric blocks release**. With no limit, the metric is informational.
+
+JUnit adds an **Experiment quality gate** entry for every reason that no case result shows, including a failed limit, a missing measurement or a regression. It appears beside any failing cases.
 
 ## Read a report over HTTP
 

@@ -65,6 +65,24 @@ describe("portable evaluation reports", () => {
     expect(report.gate.pass).toBe(false);
     expect(evaluationReportJUnit(report)).toContain('tests="1" failures="0" errors="1"');
   });
+  test("JUnit keeps gate reasons that no case result carries, and adds none when the cases explain the failure", () => {
+    const comparison = (changes: Partial<Comparison["summary"]>): Comparison => ({ baselineId: "baseline", candidateId: "experiment", datasetHash: "hash",
+      summary: { regressions: 0, improvements: 0, unchanged: 0, inconclusive: 0, ...changes }, cases: [] });
+    for (const status of ["fail", "inconclusive"] as const) {
+      const counts = `failures="${Number(status === "fail")}" errors="${Number(status === "inconclusive")}"`;
+      expect(evaluationReportJUnit(createEvaluationReport(experiment(status)))).toContain(`tests="1" ${counts}`);
+      for (const [report, reason] of [
+        [createEvaluationReport(experiment(status), comparison({ inconclusive: 1 })), "Baseline comparison contains inconclusive cases."],
+        [createEvaluationReport({ ...experiment(status), error: "private execution error" }), "Experiment records an execution error"],
+        [createEvaluationReport(experiment(status), comparison({ regressions: 1 })), "1 regression(s) against the baseline."],
+      ] as const) {
+        const xml = evaluationReportJUnit(report);
+        expect(xml).toContain('tests="2"');
+        expect(xml.split("Experiment quality gate")[1]).toContain(reason);
+        expect(xml).not.toContain("private execution error");
+      }
+    }
+  });
   test("missing checks, mismatched case counts, execution errors and input mismatch cannot be hidden by a passing summary", () => {
     for (const change of [
       (source: Experiment) => { source.results[0].checks = []; },
