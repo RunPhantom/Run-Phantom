@@ -11,7 +11,7 @@ import { ago, plural, runDisplayName } from "../../utils/helpers";
 import type { Run } from "../../utils/types";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { candidateChoices, judgePlan, registeredRunIds, verifiedCaptures } from "./candidate-model";
+import { candidateChoices, judgePlan, registeredRunIds, sourceRuns, verifiedCaptures } from "./candidate-model";
 import type { ExperimentCandidates } from "./experiment-candidates";
 import { runOutcome } from "./EvaluationOverview";
 import { DisabledReason, Field, Select } from "./field";
@@ -57,10 +57,10 @@ function selectionStatus(item: DatasetCase, choice: Choices, selection: Selectio
   if (item.input === null) return "Case input unavailable";
   if (!ready) return "Choose manually";
   if (choice.suggestion) return "1 exact match";
+  if (choice.single) return updated.get(choice.single.runId) === choice.single.updatedAt ? "Check response manually" : "Run changed · refresh";
   if (choice.alternatives.length > 1) return `${choice.alternatives.length} exact matches · choose one`;
-  const only = choice.alternatives[0];
-  if (only) return updated.get(only.runId) === only.updatedAt ? "Check response manually" : "Run changed · refresh";
-  return choice.matches.length ? "Only the source matches" : "No recent match";
+  if (choice.alternatives.length) return "Only an earlier run matches · choose manually";
+  return choice.matches.length ? "Only source runs match" : "No recent match";
 }
 
 function rosterFor(runs: readonly Run[]) {
@@ -76,8 +76,8 @@ function rosterFor(runs: readonly Run[]) {
 }
 type Roster = ReturnType<typeof rosterFor>;
 
-function CandidateSelect({ item, choice, selection, roster, visible, ready, onChange }: {
-  item: DatasetCase; choice: Choices; selection?: Selection; roster: Roster; visible: Roster["rows"];
+function CandidateSelect({ item, choice, sources, selection, roster, visible, ready, onChange }: {
+  item: DatasetCase; choice: Choices; sources: ReadonlySet<string>; selection?: Selection; roster: Roster; visible: Roster["rows"];
   ready: boolean; onChange: (id: string) => void;
 }) {
   const id = useId();
@@ -98,7 +98,7 @@ function CandidateSelect({ item, choice, selection, roster, visible, ready, onCh
       <option value="">{visible.length ? "Choose a captured run" : "No matching runs"}</option>
       {selection && !chosen && <option value={selection.runId}>Unavailable · {selection.runId}</option>}
       {options.map(row => <option key={row.id} value={row.id}>
-        {row.sample ? "Sample · " : row.id === item.sourceRunId ? "Source · " : exact.has(row.id) ? "Exact · " : ""}{row.label}
+        {row.sample ? "Sample · " : sources.has(row.id) ? "Source · " : exact.has(row.id) ? "Exact · " : ""}{row.label}
       </option>)}
     </Select>
   </div>;
@@ -154,6 +154,7 @@ export function StartExperiment({ revision, candidates: proposed, onStarted }: {
     return query ? roster.rows.filter(row => row.search.includes(query)) : roster.rows;
   }, [roster, search]);
   const choices = useMemo(() => candidateChoices(revision, report, roster.eligible), [revision, report, roster]);
+  const sources = useMemo(() => sourceRuns(revision), [revision]);
   const verified = useMemo(() => verifiedCaptures(revision, requested, report, roster.eligible), [revision, requested, report, roster]);
   // A manual edit, even clearing a field, always wins over a late handoff.
   const assignments = useMemo<Map<string, Selection>>(() => manual ?? verified ?? new Map<string, Selection>(), [manual, verified]);
@@ -243,7 +244,7 @@ export function StartExperiment({ revision, candidates: proposed, onStarted }: {
   else {
     const samples = report.samples ? ` · ${plural(report.samples, "sample")} skipped` : "";
     const unavailable = report.unavailable ? ` · ${report.unavailable} unavailable` : "";
-    matchStatus = `Checked ${report.hasMore ? "the latest " : ""}${plural(report.inspected, "run")}${samples}${unavailable}. Fill skips source runs and cases with multiple matches.`;
+    matchStatus = `Checked ${report.hasMore ? "the latest " : ""}${plural(report.inspected, "run")}${samples}${unavailable}. Fill skips source runs, runs that started before the source finished and cases with multiple matches.`;
   }
   return <section aria-label="Start experiment" className="space-y-4 [overflow-wrap:anywhere]">
     <fieldset className="min-w-0 space-y-4" disabled={busy}>
@@ -270,7 +271,7 @@ export function StartExperiment({ revision, candidates: proposed, onStarted }: {
         {revision.cases.map((item, index) => {
           const selection = assignments.get(item.id);
           return <div key={item.id} className="space-y-3 py-4">
-            <CandidateSelect item={item} choice={choices[index]} selection={selection} roster={roster} visible={visible} ready={!!report}
+            <CandidateSelect item={item} choice={choices[index]} sources={sources} selection={selection} roster={roster} visible={visible} ready={!!report}
               onChange={runId => {
                 const next = new Map(assignments);
                 if (runId) next.set(item.id, { runId, outputSpanId: "", updatedAt: roster.updated.get(runId)! });

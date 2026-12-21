@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import express from "express";
 import request from "supertest";
-import { clearAll, closeDb, getDrizzleDb } from "../src/db";
+import { clearAll, closeDb, deleteRun, getDrizzleDb } from "../src/db";
 import { createEvaluationRouter } from "../src/evaluations/router";
 import { createEvaluationService, type EvaluationService } from "../src/evaluations/service";
 import type { DatasetRevision } from "../src/evaluations/protocol";
@@ -30,7 +30,7 @@ afterAll(() => {
 
 function run(id: string, input: string | null, output: string | null = "private answer", updatedAt = 10) {
   const db = getDrizzleDb().$client;
-  db.query("INSERT INTO runs(id,name,started_at,last_updated_at) VALUES(?,'private title',1,?)").run(id, updatedAt);
+  db.query("INSERT INTO runs(id,name,started_at,last_updated_at) VALUES(?,'private title',?,?)").run(id, updatedAt - 9, updatedAt);
   db.query(`INSERT INTO spans(run_id,id,name,span_type,status,input_payload,output_payload,start_time_ms,end_time_ms,attributes)
     VALUES(?,'root','agent','AGENT_ROOT','OK',?,?,1,10,'{}')`).run(id, input, output);
   return id;
@@ -93,27 +93,72 @@ test("sample-only inputs never produce an automatic candidate, including metadat
 
 test("one new match is eligible, duplicate inputs, stale selections and incomplete responses require review", () => {
   run("source", "checkout");
-  run("fresh", "checkout");
+  run("fresh", "checkout", "private answer", 20);
   run("incomplete", "cancel", null);
   run("omitted", null);
   const revision = dataset({ sourceRunId: "source" }, "cancel", { sourceRunId: "omitted" });
   const read = () => previewCandidates(revision.datasetId, revision.version);
-  const roster = new Map([["source", 10], ["fresh", 10], ["incomplete", 10], ["second", 10]]);
+  const roster = new Map([["source", 10], ["fresh", 20], ["incomplete", 10], ["second", 20]]);
   const choose = (preview = read()) => candidateChoices(revision, preview, roster);
   expect(choose()[0].suggestion?.runId).toBe("fresh");
   expect(choose()[1].suggestion).toBeUndefined();
   expect(choose()[1].alternatives).toHaveLength(1);
   expect(choose()[2].suggestion).toBeUndefined();
   expect(choose({ ...read(), hash: "changed" })[0].suggestion).toBeUndefined();
-  roster.set("fresh", 20);
+  roster.set("fresh", 30);
   expect(choose()[0].suggestion).toBeUndefined();
   roster.delete("fresh");
   expect(choose()[0].suggestion).toBeUndefined();
-  run("second", "checkout");
+  run("second", "checkout", "private answer", 20);
   expect(choose()[0].suggestion).toBeUndefined();
-  roster.set("fresh", 10);
+  roster.set("fresh", 20);
   expect(choose()[0].alternatives).toHaveLength(2);
   expect(choose()[0].suggestion).toBeUndefined();
+});
+
+/** What Fill would assign for each case, using the same roster the dialog builds from the run list. */
+function suggested(revision: DatasetRevision) {
+  const roster = new Map((getDrizzleDb().$client.query("SELECT id, last_updated_at updated FROM runs").all() as { id: string; updated: number }[]).map(row => [row.id, row.updated]));
+  return candidateChoices(revision, previewCandidates(revision.datasetId, revision.version), roster);
+}
+
+test("one case's source run is never suggested as the candidate for another case", () => {
+  const revision = dataset({ sourceRunId: run("source-a", "refund please", "approved", 10) }, { sourceRunId: run("source-b", "refund please", "approved", 30) }, "refund please");
+  const before = suggested(revision);
+  expect(before.map(choice => choice.suggestion)).toEqual([undefined, undefined, undefined]);
+  expect(before.map(choice => choice.alternatives)).toEqual([[], [], []]);
+  // Both stay listed as matches, so a baseline can still be checked by hand.
+  expect(before[0].matches.map(match => match.runId).sort()).toEqual(["source-a", "source-b"]);
+  run("fresh", "refund please", "approved", 50);
+  expect(suggested(revision).map(choice => choice.suggestion?.runId)).toEqual(["fresh", "fresh", "fresh"]);
+});
+
+test("a run that did not start after the source finished cannot be suggested as its fix", () => {
+  run("old-good", "refund please", "approved", 1000);
+  run("regressed", "refund please", "declined", 5000);
+  const revision = dataset({ sourceRunId: "regressed" });
+  expect(suggested(revision)[0].suggestion).toBeUndefined();
+  expect(suggested(revision)[0].alternatives.map(match => match.runId)).toEqual(["old-good"]);
+  // A run already in flight when the source finished used the same build.
+  const db = getDrizzleDb().$client;
+  db.query("UPDATE runs SET last_updated_at = 6000 WHERE id = 'old-good'").run();
+  expect(suggested(revision)[0].suggestion).toBeUndefined();
+  run("fix", "refund please", "approved", 7000);
+  expect(suggested(revision)[0].suggestion?.runId).toBe("fix");
+  expect(suggested(revision)[0].alternatives).toHaveLength(2);
+  run("second-fix", "refund please", "approved", 8000);
+  expect(suggested(revision)[0].suggestion).toBeUndefined();
+});
+
+test("a deleted source falls back to the time its case was saved", () => {
+  run("regressed", "refund please", "declined", 5000);
+  const revision = dataset({ sourceRunId: "regressed" });
+  deleteRun("regressed");
+  run("unknown-age", "refund please", "approved", 7000);
+  expect(suggested(revision)[0].suggestion).toBeUndefined();
+  expect(suggested(revision)[0].alternatives).toHaveLength(1);
+  run("fix", "refund please", "approved", revision.cases[0].sourceCapturedAt! + 60_000);
+  expect(suggested(revision)[0].suggestion?.runId).toBe("fix");
 });
 
 test("candidate scan has a deterministic recent window and rejects oversized traces without exposing partial matches", () => {
