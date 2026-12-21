@@ -84,7 +84,12 @@ export function createRunListSync(queryClient: QueryClient, options: RunListSync
     clear() {
       generation += 1;
       pending = new Set();
-      void queryClient.invalidateQueries({ queryKey: RUNS_KEY });
+      // Invalidating alone would still display erased rows until the next request completed.
+      void queryClient.resetQueries({ queryKey: RUNS_KEY });
+      void queryClient.resetQueries({ queryKey: ["home"] });
+      for (const key of ["evaluations", "evaluation-response-spans", "evidence"]) {
+        queryClient.removeQueries({ queryKey: [key], type: "inactive" });
+      }
     },
     dispose() {
       if (timer !== null) clearTimeout(timer);
