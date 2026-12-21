@@ -7,6 +7,7 @@ import path from "node:path";
 import { closeDb, getDrizzleDb, upsertRun } from "../src/db";
 import { createServer } from "../src/server";
 import { removeOwnedDirectory } from "../app/tests-e2e/owned-directory";
+import { closeLocalDaemon, type LocalDaemon } from "./helpers/local-daemon";
 
 test("trace-query HTTP boundary preserves literal values and rejects private-table syntax", async () => {
   const directory = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "runphantom-query-http-")));
@@ -14,14 +15,16 @@ test("trace-query HTTP boundary preserves literal values and rejects private-tab
   const previous = keys.map(key => process.env[key]);
   closeDb();
   process.env.RUNPHANTOM_AGENT_PROVIDER = "claude";
-  process.env.RUNPHANTOM_DB_PATH = path.join(directory, "traces.db");
+  const databasePath = path.join(directory, "traces.db");
+  process.env.RUNPHANTOM_DB_PATH = databasePath;
   process.env.RUNPHANTOM_SECRET_STORE_PATH = path.join(directory, "secrets.json");
-  let server: Awaited<ReturnType<typeof createServer>>["server"] | undefined;
+  let daemon: LocalDaemon | undefined;
   try {
     const db = getDrizzleDb().$client;
     db.exec("CREATE TABLE audit_private (content TEXT); INSERT INTO audit_private VALUES ('synthetic private chat')");
     upsertRun({ id: "fixture-run", started_at: 1, last_updated_at: 1 });
-    ({ server } = await createServer(0));
+    daemon = await createServer(0);
+    const { server } = daemon;
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
     const base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -44,11 +47,8 @@ test("trace-query HTTP boundary preserves literal values and rejects private-tab
     expect(traces.status).toBe(200);
     expect((await traces.json() as { rows: unknown[] }).rows).toEqual([{ id: "fixture-run" }]);
   } finally {
-    server?.closeAllConnections();
-    try {
-      if (server?.listening) await new Promise<void>((resolve, reject) => server!.close(error => error ? reject(error) : resolve()));
-    } finally {
-      closeDb();
+    try { await closeLocalDaemon(daemon, databasePath); }
+    finally {
       keys.forEach((key, index) => { if (previous[index] === undefined) delete process.env[key]; else process.env[key] = previous[index]; });
     }
     await removeOwnedDirectory(directory);

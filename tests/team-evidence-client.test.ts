@@ -75,7 +75,8 @@ describe("bounded authenticated Team evidence bodies", () => {
       expect(await rejected(client.request("/projects", { method: "POST", body }))).toMatchObject({ status: 413, code: "too_large" });
       expect(await client.request<{ items: unknown[] }>("/projects")).toMatchObject({ items: [] });
     } finally { await team.close(); }
-  });
+    // The fixture alone may wait 10 s for readiness; Bun's 5 s default killed the server before it could report why.
+  }, 30_000);
   test("URL normalization cannot move evidence requests outside their admitted path", async () => {
     let fetched = 0; const client = new TeamClient(() => {}); responses(() => { fetched++; return Response.json({}); });
     for (const tail of ["../runs", "%2e%2e/runs", ".%2e/runs", "sets\\..\\runs", "sets#private"]) {
