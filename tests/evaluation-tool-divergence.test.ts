@@ -44,6 +44,23 @@ describe("first observed change in a frozen tool path", () => {
     good.snapshot.metrics.errorSpans = null;
     expect(compareToolPaths(good, bad)).toMatchObject({ kind: "same", errorsUnknown: true });
   });
+  test("reports changed arguments beside a changed error state at the same step", () => {
+    const step = (orderId: string, error: boolean) => {
+      const row = path("refund");
+      row.snapshot.tools[0].arguments!.value = { orderId }; row.snapshot.tools[0].error = error;
+      row.snapshot.metrics.errorSpans = Number(error);
+      return row;
+    };
+    for (const [change, before, after] of [["error", false, true], ["recovery", true, false]] as const) {
+      expect(compareToolPaths(step("A", before), step("private-wrong", after))).toMatchObject({ kind: "different", index: 0, change, argumentsChanged: true });
+      expect(compareToolPaths(step("A", before), step("A", after))).toMatchObject({ kind: "different", index: 0, change, argumentsChanged: false });
+      const unknown = step("A", after);
+      delete unknown.snapshot.tools[0].arguments;
+      expect(compareToolPaths(step("A", before), unknown)).toMatchObject({ change, argumentsChanged: false, argumentsUnknown: true });
+    }
+    expect(compareToolPaths(step("A", false), step("B", false))).toMatchObject({ change: "arguments", argumentsChanged: true });
+    expect(JSON.stringify(compareToolPaths(step("A", false), step("private-wrong", true)))).not.toContain("private-wrong");
+  });
   test("retains later name differences when earlier arguments are unavailable", () => {
     const left = path("pay", "submit"), right = path("pay", "retry");
     delete left.snapshot.tools[0].arguments;

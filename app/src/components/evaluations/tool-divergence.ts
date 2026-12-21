@@ -7,7 +7,7 @@ type Change = "name" | "extra" | "ended" | "error" | "recovery" | "arguments";
 export type ToolPathReview =
   | { kind: "inconclusive"; reason: "input" | "capture" | "timing" }
   | ({ kind: "same"; count: number } & Coverage)
-  | ({ kind: "different"; index: number; change: Change } & Coverage);
+  | ({ kind: "different"; index: number; change: Change; argumentsChanged: boolean } & Coverage);
 
 // snapshotRun retains at most 200 tool identities, even for a much longer trace.
 export const MAX_TOOL_STEPS = 200;
@@ -57,15 +57,17 @@ export function compareToolPaths(left: Frozen, right: Frozen): ToolPathReview {
   let argumentsUnknown = false;
   for (let index = 0; index < Math.max(a.length, b.length); index++) {
     const before = a[index], after = b[index];
-    const difference = (change: Change): ToolPathReview => ({ kind: "different", index, change, argumentsUnknown, errorsUnknown });
+    const difference = (change: Change, argumentsChanged = false): ToolPathReview =>
+      ({ kind: "different", index, change, argumentsChanged, argumentsUnknown, errorsUnknown });
     if (!before) return difference("extra");
     if (!after) return difference("ended");
     if (before.name !== after.name) return difference("name");
     const oldArgs = capturedArguments(before), newArgs = capturedArguments(after);
     const available = oldArgs !== undefined && newArgs !== undefined;
     if (!available) argumentsUnknown = true;
-    if (!errorsUnknown && before.error !== after.error) return difference(after.error ? "error" : "recovery");
-    if (available && oldArgs !== newArgs) return difference("arguments");
+    const argumentsChanged = available && oldArgs !== newArgs;
+    if (!errorsUnknown && before.error !== after.error) return difference(after.error ? "error" : "recovery", argumentsChanged);
+    if (argumentsChanged) return difference("arguments", true);
   }
   return { kind: "same", count: a.length, argumentsUnknown, errorsUnknown };
 }

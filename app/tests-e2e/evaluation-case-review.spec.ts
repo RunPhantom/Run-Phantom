@@ -107,3 +107,28 @@ test("compare repeated tool calls without revealing arguments and jump to the ex
   await jump.press("Enter");
   await expect.poll(() => new URL(page.url()).pathname).toBe(expectedPath(changed));
 });
+
+test("a changed input stays visible when the same step also records a new error", async ({ page, request, runPhantom }, testInfo) => {
+  const { url } = runPhantom;
+  for (const kind of ["baseline", "rejected"] as const) {
+    const trace = traceFixture(kind);
+    const span = trace.resourceSpans[0].scopeSpans[0].spans[2];
+    const order = kind === "baseline" ? "private-control" : "private-wrong";
+    span.attributes.push({ key: "ai.toolCall.args", value: { stringValue: JSON.stringify({ order }) } });
+    if (kind === "rejected") span.status = { code: 2 };
+    expect((await request.post(url + "/v1/traces", { data: trace })).ok()).toBe(true);
+  }
+  const revision = await createEvaluationDataset(request, url, [
+    { kind: "toolArgument", name: "submit_order", path: "order", match: "all", equals: "private-control" },
+  ]);
+  await startEvaluation(request, url, revision, EVALUATION_RUNS.baseline, "Approved");
+  await startEvaluation(request, url, revision, EVALUATION_RUNS.rejected, "Wrong order");
+  await page.goto(url + "/evaluations");
+  await page.getByRole("button", { name: "Show 1 regression against Approved" }).click();
+  const pane = page.getByRole("region", { name: "Experiment comparison", exact: true });
+  const review = pane.getByRole("region", { name: "Tool path comparison" });
+  await expect(review).toContainText("First observed change at step 2");
+  await expect(review).toContainText("The candidate passed different arguments and recorded a new tool error.");
+  await expect(pane.locator(".evaluation-review-focus")).not.toContainText(/private-control|private-wrong/);
+  await pane.locator(".evaluation-review-focus").screenshot({ path: testInfo.outputPath("arguments-and-error.png") });
+});
