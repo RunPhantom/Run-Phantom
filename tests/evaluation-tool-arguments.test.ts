@@ -5,6 +5,7 @@ import path from "node:path";
 import { snapshotRun } from "../src/evaluations/snapshot";
 import { evaluateRule } from "../src/evaluations/rules";
 import { parseRule, parseDatasetExport } from "../src/evaluations/validation";
+import { parseOtlpRequest } from "../src/parse";
 import type { SnapshotSpan } from "../src/evaluations/protocol";
 import { closeDb, getDrizzleDb } from "../src/db";
 import { createEvaluationService, type EvaluationService } from "../src/evaluations/service";
@@ -270,6 +271,9 @@ describe("attempt limits and complete tool paths", () => {
       { attributes: '{"ai.toolCall.name":"lookup","tool.name":"refund"}' },
       { attributes: '{"openinference.span.kind":"TOOL","tool.name":""}' },
       { attributes: '{"gen_ai.operation.name":"execute_tool","gen_ai.tool.name":false}' },
+      { name: "execute_tool refund", attributes: '{"gen_ai.operation.name":"execute_tool"}' },
+      { name: "ai.toolCall", attributes: '{"ai.operationId":"ai.toolCall"}' },
+      { name: "ToolRunner", attributes: '{"openinference.span.kind":"TOOL"}' },
     ]) {
       const snapshot = capture(call("ambiguous", good, change));
       expect(snapshot.toolsComplete).toBe(false);
@@ -284,6 +288,38 @@ describe("attempt limits and complete tool paths", () => {
     }
     const adapter = capture(call("sdk", good, { name: "tool call", attributes: '{"ai.toolCall.name":"refund"}' }));
     expect(evaluateRule({ ...policy, max: 0 }, adapter).status).toBe("fail");
+  });
+  test("an ingested span label never stands in for a tool name its convention left out", () => {
+    const ingest = (name: string, attributes: Record<string, string>) => {
+      const [span] = parseOtlpRequest({ resourceSpans: [{ scopeSpans: [{ spans: [{
+        traceId: "1".repeat(32), spanId: "2".repeat(16), name, startTimeUnixNano: "10000000", endTimeUnixNano: "20000000", status: { code: 1 },
+        attributes: Object.entries(attributes).map(([key, value]) => ({ key, value: { stringValue: value } })),
+      }] }] }] });
+      return capture(call("otlp", span.inputPayload ?? null, { name: span.name, span_type: span.spanType, attributes: JSON.stringify(span.attributes) }));
+    };
+    const absent = [parseRule({ kind: "tools", operation: "forbidden", names: ["refund"] }), parseRule({ ...policy, groupBy: "", max: 0 })];
+    const verdicts = (snapshot: ReturnType<typeof capture>) => absent.map(rule => evaluateRule(rule, snapshot).status);
+    const genAi = { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.call.id": "call-1", "gen_ai.tool.call.arguments": good };
+    const aiSdk = { "ai.operationId": "ai.toolCall", "ai.toolCall.args": good };
+    const openInference = { "openinference.span.kind": "TOOL", "input.value": good };
+    for (const [label, attributes, key] of [
+      ["execute_tool refund", genAi, "gen_ai.tool.name"], ["ai.toolCall", aiSdk, "ai.toolCall.name"], ["ToolRunner", openInference, "tool.name"],
+    ] as const) {
+      const unnamed = ingest(label, attributes);
+      expect(unnamed).toMatchObject({ toolsComplete: false, tools: [{ name: "Unavailable" }], metrics: { toolCalls: 1 } });
+      expect(unnamed.warnings.join()).toContain("tool name is missing");
+      expect(verdicts(unnamed)).toEqual(["inconclusive", "inconclusive"]);
+      const named = ingest(label, { ...attributes, [key]: "refund" });
+      expect(named).toMatchObject({ toolsComplete: true, tools: [{ name: "refund" }] });
+      expect(verdicts(named)).toEqual(["fail", "fail"]);
+    }
+    // These sources document the span label itself as the tool name.
+    for (const [label, attributes] of [
+      ["refund", { "runphantom.span.kind": "tool_call" }], ["refund.tool", { "traceloop.span.kind": "tool" }],
+      ["wrapper", { "traceloop.span.kind": "tool", "traceloop.entity.name": "refund", "gen_ai.operation.name": "execute_tool" }],
+    ] as const) {
+      expect(ingest(label, attributes)).toMatchObject({ toolsComplete: true, tools: [{ name: "refund" }] });
+    }
   });
   test("every tool policy rejects names that cannot identify a captured tool", () => {
     for (const name of ["", "  ", " refund", "refund ", "re\nfund", "re\0fund", "re\tfund", "é".repeat(65)]) {

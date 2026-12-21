@@ -16,6 +16,8 @@ const INPUT_ALIASES = ["gen_ai.usage.input_tokens", "ai.usage.inputTokens", "gen
 const OUTPUT_ALIASES = ["gen_ai.usage.output_tokens", "ai.usage.outputTokens", "gen_ai.usage.completion_tokens", "ai.usage.completionTokens", "ai.usage.completion_tokens", "llm.token_count.completion"];
 const TOTAL_ALIASES = ["gen_ai.usage.total_tokens", "ai.usage.totalTokens", "llm.token_count.total"];
 const TOOL_NAME_ALIASES = ["ai.toolCall.name", "gen_ai.tool.name", "tool.name", "lk.function_tool.name"];
+// These conventions label the span by operation and record the tool name in a separate attribute.
+const NAMED_TOOL_CONVENTIONS = [["gen_ai.operation.name", "execute_tool"], ["ai.operationId", "ai.toolCall"], ["openinference.span.kind", "TOOL"]] as const;
 const encoder = new TextEncoder();
 function bytes(value: string): number { return encoder.encode(value).byteLength; }
 function clipped(value: string, max: number): string {
@@ -300,9 +302,11 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
   const tools = toolRows.slice(0, 200).map((view) => {
     const rawName = view.normalized.kind === "tool" ? view.normalized.name : view.row.name;
     let name = view.attrsAvailable ? text(rawName) : null;
-    // Some adapters fall back to the span label when an explicit identity is empty.
-    const conflicts = (key: string) => Object.hasOwn(view.attrs, key) && view.attrs[key] !== name;
-    if (!isToolName(name) || TOOL_NAME_ALIASES.some(conflicts) || view.attrs["traceloop.span.kind"] === "tool" && conflicts("traceloop.entity.name")) {
+    // Some adapters fall back to the span label when an explicit identity is empty or absent.
+    const recorded = [...TOOL_NAME_ALIASES, ...(view.attrs["traceloop.span.kind"] === "tool" ? ["traceloop.entity.name"] : [])]
+      .filter((key) => Object.hasOwn(view.attrs, key));
+    const unnamed = !recorded.length && NAMED_TOOL_CONVENTIONS.some(([key, value]) => view.attrs[key] === value);
+    if (!isToolName(name) || unnamed || recorded.some((key) => view.attrs[key] !== name)) {
       name = null; truncated = true;
       warn("A tool name is missing, invalid or ambiguous. Checks that depend on it may be inconclusive.");
     }
