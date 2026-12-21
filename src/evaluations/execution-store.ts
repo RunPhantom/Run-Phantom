@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import { EvaluationError } from "./validation";
 import { EVALUATION_LIMITS } from "./protocol";
-import { EXECUTION_LIMITS as L, type DatasetExecution, type ExecutionHistory, type ExecutionSummary } from "./execution-protocol";
+import { EXECUTION_LIMITS as L, type DatasetExecution, type ExecutionHistory, type ExecutionSummary, type RetainedExecutions } from "./execution-protocol";
 
 export interface ExecutionAuthority { assertCurrent(): void }
 export interface ExecutionAccountingPolicy { costAccount: string; policyDigest: string; maximumAttemptMicrousd: number; maximumTotalMicrousd: number }
@@ -93,6 +93,15 @@ export class ExecutionStore {
       LIMIT ?`).all(datasetId, version, hash, HISTORY_LIMIT + 1) as ExecutionSummary[];
     return { items: rows.slice(0, HISTORY_LIMIT).sort((a, b) => b.createdAt - a.createdAt), truncated: rows.length > HISTORY_LIMIT };
   }
+  /** Receipts of removed executions stay to block a repeated operation key, so counting them would make each limit permanent. */
+  retained(): RetainedExecutions {
+    this.#authority.assertCurrent();
+    const executions = this.#db.query("SELECT count(*) used FROM dataset_execution_content").get() as { used: number };
+    // A finished execution can no longer send the retries that it did not need.
+    const attempts = this.#db.query(`SELECT count(*) used FROM dataset_execution_attempts a JOIN dataset_execution_receipts r USING(execution_id)
+      WHERE r.status IN ('queued','running') OR r.status<>'deleted' AND a.status<>'not_started'`).get() as { used: number };
+    return { executions: { ...executions, limit: L.MAX_OPERATIONS }, attempts: { ...attempts, limit: L.MAX_RETAINED_ATTEMPTS } };
+  }
   admit(execution: DatasetExecution, policy: ExecutionAccountingPolicy): { execution: DatasetExecution; token: string; reused: boolean } {
     const data = encoded(execution);
     return this.transaction(() => {
@@ -101,10 +110,11 @@ export class ExecutionStore {
         if (prior.request_digest !== execution.requestDigest || prior.endpoint_policy_digest !== policy.policyDigest) throw new EvaluationError("Operation key conflicts with a frozen request", 409);
         return { execution: this.read(prior.execution_id), token: prior.job_token, reused: true };
       }
-      const counts = this.#db.query("SELECT count(*) n,sum(status IN ('queued','running')) active FROM dataset_execution_receipts").get() as { n: number; active: number | null };
-      const content = this.#db.query("SELECT count(*) n,coalesce(sum(length(cast(data AS BLOB))),0) bytes FROM dataset_execution_content").get() as { n: number; bytes: number };
-      const planned = execution.cases.flatMap(item => item.attempts), totalAttempts = (this.#db.query("SELECT count(*) n FROM dataset_execution_attempts").get() as { n: number }).n;
-      if (counts.n >= 1000 || (counts.active ?? 0) >= L.MAX_ACTIVE || content.n >= L.MAX_OPERATIONS || content.bytes + Buffer.byteLength(data) > RETAINED_CAP || totalAttempts + planned.length > 5000) throw new EvaluationError("Execution retention or active capacity is full", 409);
+      const { active } = this.#db.query("SELECT count(*) active FROM dataset_execution_receipts WHERE status IN ('queued','running')").get() as { active: number };
+      if (active >= L.MAX_ACTIVE) throw new EvaluationError("Two executions are already active. Wait for one to finish or cancel it.", 409);
+      const { executions, attempts } = this.retained(), planned = execution.cases.flatMap(item => item.attempts);
+      if (executions.used >= executions.limit) throw new EvaluationError(`This profile already keeps its limit of ${executions.limit} saved executions. ${FREE_SPACE}`, 409);
+      if (attempts.used + planned.length > attempts.limit) throw new EvaluationError(`This run could exceed the limit of ${attempts.limit.toLocaleString("en-US")} saved attempts. ${FREE_SPACE}`, 409);
       if (this.finalReserve(execution) > L.MAX_RECORD_BYTES) throw new EvaluationError("This dataset leaves no room for results within the 4 MiB limit for one execution. Use fewer or smaller cases.", 413);
       this.assertRetention(execution,data);
       const reserve = Math.ceil(execution.request.maxCostPerAttemptUsd * 1_000_000);
@@ -222,6 +232,13 @@ export function removeDatasetExecutions(db: Database, datasetId: string): void {
   db.query(`UPDATE dataset_execution_receipts SET status='deleted'
     WHERE execution_id IN (SELECT execution_id FROM dataset_execution_content WHERE dataset_id=?)`).run(datasetId);
   db.query("DELETE FROM dataset_execution_content WHERE dataset_id=?").run(datasetId);
+  releaseFreeAttempts(db);
+}
+
+/** Attempts that reserved money remain as the spending record. The receipt alone keeps a free operation from running twice. */
+function releaseFreeAttempts(db: Database): void {
+  db.exec(`DELETE FROM dataset_execution_attempts WHERE reserve_microusd=0
+    AND execution_id IN (SELECT execution_id FROM dataset_execution_receipts WHERE status='deleted')`);
 }
 
 /** Run inside the same transaction as the rest of a privacy clear, retaining only the accounting ledger. */
@@ -233,4 +250,5 @@ export function clearExecutionContent(db: Database): void {
   }
   db.exec("DELETE FROM dataset_execution_content");
   db.exec("UPDATE dataset_execution_receipts SET status='deleted' WHERE status<>'deleted'");
+  releaseFreeAttempts(db);
 }
