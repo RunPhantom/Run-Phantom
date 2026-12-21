@@ -5,6 +5,7 @@ import { loadSnapshot, listResponseSpans } from "./loader";
 import * as store from "./store";
 import { redactText } from "../verification/serialization";
 import { createEvaluationReport, evaluationReportJUnit } from "./report";
+import { previewMonitor } from "./monitor";
 import { analyzeTrials, parseTrialSelection } from "./trials";
 import { analyzeScoreDistribution, parseDistributionRequest } from "./distributions";
 import { createEvidenceRouter } from "./evidence-router";
@@ -35,6 +36,10 @@ export function createEvaluationRouter(service: EvaluationService, evidence?: { 
   router.get("/datasets/:id", route((req, res) => res.json(store.getRevision(parseId(req.params.id), version(req.query.version)))));
   router.put("/datasets/:id", route((req, res) => res.status(201).json(service.updateDataset(parseId(req.params.id), req.body))));
   router.delete("/datasets/:id", route((req, res) => { store.deleteDataset(parseId(req.params.id)); res.status(204).end(); }));
+  router.post("/monitor", route((req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.json(previewMonitor(req.body));
+  }));
   router.get("/runs/:id/snapshot", route((req, res) => res.json(loadSnapshot(parseId(req.params.id), req.query.outputSpanId === undefined ? undefined : parseId(req.query.outputSpanId)))));
   router.get("/runs/:id/response-spans", route((req, res) => res.json(listResponseSpans(parseId(req.params.id)))));
   router.get("/experiments", route((_req, res) => res.json(store.listExperiments())));
