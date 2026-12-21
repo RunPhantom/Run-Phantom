@@ -40,7 +40,7 @@ export function readerLimits(overrides: Partial<ReaderLimits> = {}): ReaderLimit
   const result = { ...DEFAULT_READER_LIMITS };
   for (const key of Reflect.ownKeys(overrides)) {
     const descriptor = Object.getOwnPropertyDescriptor(overrides, key)!;
-    if (typeof key !== "string" || !Object.hasOwn(DEFAULT_READER_LIMITS, key) || !Object.hasOwn(descriptor, "value")) throw invalid();
+    if (typeof key !== "string" || !Object.prototype.hasOwnProperty.call(DEFAULT_READER_LIMITS, key) || !Object.prototype.hasOwnProperty.call(descriptor, "value")) throw invalid();
     const value = descriptor.value;
     if (!Number.isSafeInteger(value) || value < 1 || value > DEFAULT_READER_LIMITS[key as keyof ReaderLimits]) throw invalid();
     result[key as keyof ReaderLimits] = value;

@@ -84,7 +84,7 @@ export function parseRule(value: unknown): Rule {
       expectation(path);
       const parts = path === "" ? [] : path.split(".");
       if (parts.length > 32 || parts.some((part) => !part || unsafe.has(part) || isSensitiveKey(part))) error("JSON path contains an unsupported or credential-bearing segment");
-      if (!Object.hasOwn(obj, "equals")) error("JSON path rule requires equals");
+      if (!Object.prototype.hasOwnProperty.call(obj, "equals")) error("JSON path rule requires equals");
       expectation(obj.equals);
       if (obj.kind === "toolArgument") {
         const name = boundedText(obj.name, "tool name");
@@ -127,15 +127,15 @@ export function parseCaseDrafts(value: unknown): DatasetCaseDraft[] {
     const obj = object(raw, "case");
     fields(obj, ["id", "name", "input", "sourceRunId", "sourceSpanId", "tags", "rules"], "case");
     const rules = array(obj.rules, "case rules", L.MAX_RULES, 1).map(parseRule);
-    const id = Object.hasOwn(obj, "id") ? parseId(obj.id) : undefined;
+    const id = Object.prototype.hasOwnProperty.call(obj, "id") ? parseId(obj.id) : undefined;
     if (id && ids.has(id)) error("duplicate case ID");
     if (id) ids.add(id);
     const tags = array(obj.tags === undefined ? [] : obj.tags, "tags", L.MAX_TAGS);
-    const sourceRunId = Object.hasOwn(obj, "sourceRunId") ? parseId(obj.sourceRunId) : undefined;
-    const sourceSpanId = Object.hasOwn(obj, "sourceSpanId") ? parseId(obj.sourceSpanId) : undefined;
+    const sourceRunId = Object.prototype.hasOwnProperty.call(obj, "sourceRunId") ? parseId(obj.sourceRunId) : undefined;
+    const sourceSpanId = Object.prototype.hasOwnProperty.call(obj, "sourceSpanId") ? parseId(obj.sourceSpanId) : undefined;
     if (sourceSpanId && !sourceRunId) error("sourceSpanId requires sourceRunId");
     return { ...(id ? { id } : {}), name: boundedText(obj.name, "case name"),
-      ...(Object.hasOwn(obj, "input") ? { input: boundedText(obj.input, "case input", L.MAX_TEXT_BYTES, true) } : {}),
+      ...(Object.prototype.hasOwnProperty.call(obj, "input") ? { input: boundedText(obj.input, "case input", L.MAX_TEXT_BYTES, true) } : {}),
       ...(sourceRunId ? { sourceRunId } : {}), ...(sourceSpanId ? { sourceSpanId } : {}),
       tags: tags.map((tag) => boundedText(tag, "tag", 64)), rules };
   });
@@ -160,9 +160,9 @@ export function parseExperimentDraft(value: unknown): ExperimentDraft {
     const assignment = object(raw, "assignment"); fields(assignment, ["caseId", "runId", "outputSpanId"], "assignment");
     const caseId = parseId(assignment.caseId);
     if (seen.has(caseId)) error("duplicate case assignment"); seen.add(caseId);
-    return { caseId, runId: parseId(assignment.runId), ...(Object.hasOwn(assignment, "outputSpanId") ? { outputSpanId: parseId(assignment.outputSpanId) } : {}) };
+    return { caseId, runId: parseId(assignment.runId), ...(Object.prototype.hasOwnProperty.call(assignment, "outputSpanId") ? { outputSpanId: parseId(assignment.outputSpanId) } : {}) };
   });
-  if (Object.hasOwn(obj, "allowModelJudges") && typeof obj.allowModelJudges !== "boolean") error("allowModelJudges must be boolean");
+  if (Object.prototype.hasOwnProperty.call(obj, "allowModelJudges") && typeof obj.allowModelJudges !== "boolean") error("allowModelJudges must be boolean");
   return { datasetId: parseId(obj.datasetId), name: boundedText(obj.name, "experiment name"), assignments,
     ...(obj.version === undefined ? {} : { version: parseVersion(obj.version) }),
     ...(obj.allowModelJudges === undefined ? {} : { allowModelJudges: obj.allowModelJudges as boolean }) };
