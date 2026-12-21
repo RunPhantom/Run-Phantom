@@ -1,10 +1,11 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { clearAll, closeDb, getDbPath, getDrizzleDb } from "../src/db";
 import { aggregateCostAnalytics, type AnalyticsSpan } from "../src/pricing/analytics";
-import { clearRunFactsCache, clip, firstSentence, loadRunRows, RUN_FACT_LIMITS, selectRunAggregates } from "../src/stats/run-facts";
+import { clearRunFactsCache, clip, firstSentence, readRunWindow, RUN_FACT_LIMITS } from "../src/stats/run-facts";
 import { RUN_STATUSES, runOutcome } from "../src/run-status";
 import { seedMetricsRuns } from "./fixtures/metrics-seed";
 import { getRunCostRows, summarizeRunCost } from "../app/src/utils/costs";
@@ -28,7 +29,7 @@ afterAll(() => {
 });
 
 const db = () => getDrizzleDb().$client;
-const rows = () => loadRunRows(db(), getDbPath(), selectRunAggregates(db(), "1 = 1", []));
+const rows = (client = db()) => readRunWindow(client, getDbPath(), "1 = 1", []);
 const facts = (id: string) => rows().find(row => row.id === id)!.facts;
 function span(runId: string, id: string, options: { parent?: string; type?: string; status?: string; attributes?: string | null; model?: string; provider?: string | null; input?: number; output?: number; payload?: string; start?: number } = {}) {
   const start = options.start ?? 10;
@@ -174,6 +175,83 @@ describe("run header agrees with the run list", () => {
 });
 
 describe("run facts cache", () => {
+  test("reuses unchanged selections but refreshes same-size edits to prompts, prices and tool names", () => {
+    run("cached");
+    span("cached", "llm", { payload: "first", attributes: '{"gen_ai.usage.cost_usd":0.0012}' });
+    span("cached", "send", { type: "TOOL_CALL", parent: "llm" });
+    const initial = rows();
+    expect(initial[0].facts).toMatchObject({ inputPreview: "first", costUsd: 0.0012, toolCalls: { send: 1 } });
+    expect(rows()).toBe(initial);
+    const subset = readRunWindow(db(), getDbPath(), "r.id = ?", ["cached"]);
+    expect(subset[0].facts).toBe(initial[0].facts);
+    db().run(`UPDATE spans SET input_payload='other', attributes='{"gen_ai.usage.cost_usd":0.0034}' WHERE id='llm'`);
+    db().run("UPDATE spans SET name='read' WHERE id='send'");
+    const updated = rows()[0].facts;
+    expect(updated).toMatchObject({ inputPreview: "other", costUsd: 0.0034, toolCalls: { read: 1 } });
+    expect(readRunWindow(db(), getDbPath(), "r.id = ?", ["cached"])[0].facts).toBe(updated);
+  });
+
+  test("keeps only two small selections per connection", () => {
+    run("cached"); span("cached", "llm", { payload: "first" });
+    const initial = rows();
+    const other = new Database(getDbPath());
+    try { expect(rows(other)[0].facts).not.toBe(initial[0].facts); }
+    finally { other.close(true); }
+    readRunWindow(db(), getDbPath(), "r.id = ?", ["cached"]);
+    readRunWindow(db(), getDbPath(), "r.id = ?", ["absent"]);
+    expect(rows()).not.toBe(initial);
+
+    db().run("UPDATE runs SET metadata=printf('%.*c', ?, 'x')", [RUN_FACT_LIMITS.windowMetadataChars]);
+    const large = rows();
+    expect(large[0].metadata).toHaveLength(RUN_FACT_LIMITS.windowMetadataChars);
+    expect(rows()).not.toBe(large);
+  });
+
+  test("clearing history then importing the same IDs cannot recover a deleted preview", () => {
+    run("same"); span("same", "llm", { payload: "private" });
+    expect(rows()[0].facts.inputPreview).toBe("private");
+    clearAll();
+    run("same"); span("same", "llm", { payload: "current" });
+    expect(rows()[0].facts.inputPreview).toBe("current");
+  });
+
+  test("uncommitted data stays private to its transaction, including across rollback", () => {
+    run("version"); span("version", "llm", { payload: "first" });
+    const reader = new Database(getDbPath());
+    try {
+      expect(rows()[0].facts.inputPreview).toBe("first");
+      db().run("BEGIN");
+      try {
+        db().run("UPDATE spans SET input_payload='draft'");
+        expect(rows()[0].facts.inputPreview).toBe("draft");
+        expect(rows(reader)[0].facts.inputPreview).toBe("first");
+      } finally { db().run("ROLLBACK"); }
+      expect(rows()[0].facts.inputPreview).toBe("first");
+      reader.run("UPDATE spans SET input_payload='other'");
+      expect(rows()[0].facts.inputPreview).toBe("other");
+    } finally { reader.close(true); }
+  });
+
+  test("a concurrent commit between the aggregate and span reads never mixes two snapshots", () => {
+    run("race"); span("race", "llm", { payload: "first" });
+    const writer = new Database(getDbPath());
+    const client = db(), query = client.query.bind(client);
+    let changed = false;
+    const monitor = spyOn(client, "query").mockImplementation(sql => {
+      if (!changed && sql.includes("FROM spans WHERE run_id IN")) {
+        writer.run("UPDATE spans SET input_payload='other', status='ERROR'");
+        changed = true;
+      }
+      return query(sql);
+    });
+    try {
+      const initial = rows();
+      expect(changed).toBe(true);
+      expect(initial[0].facts).toMatchObject({ inputPreview: "first", errorCount: 0 });
+      expect(rows()[0].facts).toMatchObject({ inputPreview: "other", errorCount: 1 });
+    } finally { monitor.mockRestore(); writer.close(true); }
+  });
+
   test("recomputes when a run's spans change", () => {
     run("cached"); span("cached", "root", { type: "AGENT_ROOT" });
     span("cached", "llm", { parent: "root", attributes: JSON.stringify({ "gen_ai.response.model": "gemini-2.5-flash", "gen_ai.usage.input_tokens": 10, "gen_ai.usage.output_tokens": 2, "gen_ai.usage.cost_usd": 0.5 }) });
