@@ -177,6 +177,7 @@ describe.serial("bounded optional model judges", () => {
       { complete: false }, { input: null },
       { output: { ...snapshot().output, value: null } }, { output: { ...snapshot().output, complete: false } },
       { output: { ...snapshot().output, value: "[TRUNCATED]" } },
+      { output: { ...snapshot().output, value: "__REDACTED__" } },
       { output: { ...snapshot().output, value: "X".repeat(L.MAX_TEXT_BYTES + 1) } },
     ]) expect((await evaluateRubric(openaiRule, { ...snapshot(), ...change }, snapshot().input, { fetch: mocked })).status).toBe("inconclusive");
     expect(calls).toBe(0);
@@ -250,12 +251,80 @@ describe.serial("bounded optional model judges", () => {
     }
   });
 
+  test("neither provider can certify duplicate fields or a score rounded across the threshold", async () => {
+    const ambiguous = [
+      '{"score":0,"sc\\u006fre":1,"reason":"contradictory"}',
+      '{"score":1,"reason":"no","reason":"yes"}',
+      '{"score":0.79999999999999999,"reason":"below threshold"}',
+      '{"score":1.00000000000000001,"reason":"out of range"}',
+      '{"score":-1e-400,"reason":"negative"}',
+    ];
+    for (const rule of [openaiRule, anthropicRule]) {
+      for (const content of ambiguous) {
+        const result = await evaluateRubric(rule, snapshot(), snapshot().input, { fetch: fetchStub(() => reply(rule.provider, content)) });
+        expect(result).toMatchObject({ status: "inconclusive", score: null, actual: null });
+      }
+      const exact = await evaluateRubric(rule, snapshot(), snapshot().input, {
+        fetch: fetchStub(() => reply(rule.provider, '{"score":8.00e-1,"reason":"score: 1 is not required."}')),
+      });
+      expect(exact).toMatchObject({ status: "pass", score: 0.8 });
+    }
+  });
+
+  test("duplicate provider metadata and contradictory completion signals cannot certify a grade", async () => {
+    const text = '{"score":1,"reason":"yes"}';
+    const message = { role: "assistant", content: text };
+    const choice = { message, finish_reason: "stop" };
+    const envelopes = [
+      `{"choices":[],"cho\\u0069ces":[${JSON.stringify(choice)}]}`,
+      `{"choices":[{"message":${JSON.stringify(message)},"finish_reason":"length","finish_reason":"stop"}]}`,
+      JSON.stringify({ error: { message: "private" }, choices: [choice] }),
+      JSON.stringify({ choices: [{ ...choice, message: { ...message, role: "user" } }] }),
+      JSON.stringify({ choices: [{ ...choice, message: { ...message, refusal: false } }] }),
+    ];
+    for (const body of envelopes) {
+      const result = await evaluateRubric(openaiRule, snapshot(), snapshot().input, { fetch: fetchStub(() => new Response(body)) });
+      expect(result).toMatchObject({ status: "inconclusive", score: null });
+      expect(JSON.stringify(result)).not.toContain("private");
+    }
+    for (const metadata of [{ type: "error" }, { role: "user" }, { error: { message: "private" } }]) {
+      const result = await evaluateRubric(anthropicRule, snapshot(), snapshot().input, {
+        fetch: fetchStub(() => Response.json({ ...metadata, stop_reason: "end_turn", content: [{ type: "text", text }] })),
+      });
+      expect(result).toMatchObject({ status: "inconclusive", score: null });
+    }
+  });
+
+  test("invalid content keeps readable usage, while ambiguous usage stays unpriced", async () => {
+    const body = {
+      model: openaiRule.model, usage: { prompt_tokens: 50, completion_tokens: 5 },
+      choices: [{ finish_reason: "stop", message: { role: "assistant", content: '{"score":0,"score":1,"reason":"yes"}' } }],
+    };
+    const invalid = await evaluateRubric(openaiRule, snapshot(), snapshot().input, { fetch: fetchStub(() => Response.json(body)) });
+    expect(invalid).toMatchObject({ status: "inconclusive", usage: { inputTokens: 50, outputTokens: 5 } });
+    expect(invalid.usage?.costUsd).toBeGreaterThan(0);
+    body.choices[0].message.content = '{"score":1,"reason":"yes"}';
+    const raw = JSON.stringify(body).replace('"prompt_tokens":50', '"prompt_tokens":20,"prompt_tokens":50');
+    const duplicate = await evaluateRubric(openaiRule, snapshot(), snapshot().input, { fetch: fetchStub(() => new Response(raw)) });
+    expect(duplicate).toMatchObject({ status: "inconclusive", usage: { inputTokens: null, costUsd: null } });
+    expect(duplicate.usage?.costUnavailableReason).toContain("invalid");
+  });
+
+  test("provider credentials echoed as response model names stay out of retained usage", async () => {
+    const result = await evaluateRubric(openaiRule, snapshot(), snapshot().input, { fetch: fetchStub(() => Response.json({
+      model: fakeKey, usage: { prompt_tokens: 50, completion_tokens: 5 },
+      choices: [{ finish_reason: "stop", message: { role: "assistant", content: '{"score":1,"reason":"yes"}' } }],
+    })) });
+    expect(JSON.stringify(result)).not.toContain(fakeKey);
+    expect(result).toMatchObject({ redacted: true, usage: { responseModel: null, inputTokens: 50, outputTokens: 5, costUsd: null } });
+  });
+
   test("incomplete, refused or tool-call provider envelopes never count as a score", async () => {
     const text = '{"score":1,"reason":"yes"}';
     const envelopes = [
-      { choices: [] }, { choices: [{ message: { content: text }, finish_reason: "length" }] },
-      { choices: [{ message: { content: text, refusal: "refused" }, finish_reason: "stop" }] },
-      { choices: [{ message: { content: text, tool_calls: [{ id: "x" }] }, finish_reason: "stop" }] },
+      { choices: [] }, { choices: [{ message: { role: "assistant", content: text }, finish_reason: "length" }] },
+      { choices: [{ message: { role: "assistant", content: text, refusal: "refused" }, finish_reason: "stop" }] },
+      { choices: [{ message: { role: "assistant", content: text, tool_calls: [{ id: "x" }] }, finish_reason: "stop" }] },
     ];
     for (const body of envelopes) expect((await evaluateRubric(openaiRule, snapshot(), snapshot().input, { fetch: fetchStub(() => Response.json(body)) })).status).toBe("inconclusive");
     const anthropic = await evaluateRubric(anthropicRule, snapshot(), snapshot().input, { fetch: fetchStub(() => Response.json({ content: [{ type: "text", text }], stop_reason: "max_tokens" })) });
