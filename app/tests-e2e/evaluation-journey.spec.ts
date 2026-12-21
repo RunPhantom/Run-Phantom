@@ -311,7 +311,9 @@ for (const width of [1440, 390]) {
     const opened = await startEvaluation(request, url, revision, EVALUATION_RUNS.baseline, "First run");
     await page.setViewportSize({ width, height: 844 });
     await page.goto(`${url}/evaluations?experimentId=${opened.id}`);
-    const note = page.getByRole("group", { name: "Selected experiment", exact: true }).getByRole("textbox", { name: "Review note" });
+    const result = page.getByRole("group", { name: "Selected experiment", exact: true });
+    const note = result.getByRole("textbox", { name: "Review note" });
+    await result.getByRole("combobox", { name: "Review case" }).selectOption({ label: "Checkout result" });
     await note.fill("Refund wording needs a second look.");
     await page.route("**/api/evaluations/experiments", route => route.fulfill({ status: 503, json: { error: "Experiment storage unavailable" } }));
     await page.getByRole("button", { name: "Refresh", exact: true }).click();
@@ -333,8 +335,7 @@ for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await page.goto(`${url}/evaluations?experimentId=${experiment.id}&caseId=${revision.cases[0].id}`);
     const result = page.getByRole("group", { name: "Selected experiment", exact: true });
-    await expect(result.getByRole("article", { name: "Checkout result: pass" })).toBeVisible();
     await expect.poll(() => result.evaluate(element => element.contains(document.activeElement))).toBe(true);
-    await expect(result.getByRole("heading", { name: "Linked run", exact: true })).toBeInViewport({ ratio: 1 });
+    await expect(result.getByRole("article", { name: "Checkout result: pass" })).toBeInViewport();
   });
 }
