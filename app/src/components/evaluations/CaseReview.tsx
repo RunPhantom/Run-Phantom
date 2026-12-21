@@ -20,13 +20,13 @@ function useFrozen(id: string) {
   });
 }
 
-const explanations = {
-  name: "The candidate called a different tool.",
-  extra: "The candidate made an extra call.",
-  ended: "The candidate stopped calling tools here.",
-  error: "The candidate recorded a new tool error.",
-  recovery: "The candidate no longer recorded a tool error.",
-  arguments: "The candidate passed different arguments.",
+const observed = {
+  name: "called a different tool",
+  extra: "made an extra call",
+  ended: "stopped calling tools here",
+  error: "recorded a new tool error",
+  recovery: "no longer recorded a tool error",
+  arguments: "passed different arguments",
 };
 const unavailable = {
   input: "Both runs need a verified match to the case input.",
@@ -49,13 +49,14 @@ function ToolComparison({ review, left, right }: { review: ToolPathReview; left:
       {review.count === 1 ? "Both runs called the same tool." : `Same sequence of ${review.count} tool calls.`} {note || "Arguments and error states match."}
     </>}
   </p>;
-  const { index } = review;
+  const { index, change } = review;
+  const input = review.argumentsChanged && change !== "arguments" ? `${observed.arguments} and ` : "";
   return <div className="evaluation-tool-change">
     <div className="evaluation-tool-reason">
       <Split aria-hidden="true" size={16} />
       <div>
         <strong>First observed change at step {index + 1}</strong>
-        <p>{explanations[review.change]} {note}</p>
+        <p>The candidate {input}{observed[change]}. {note}</p>
       </div>
     </div>
     <div className="evaluation-tool-jumps">
