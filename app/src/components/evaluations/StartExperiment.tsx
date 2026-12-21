@@ -57,6 +57,7 @@ function selectionStatus(item: DatasetCase, choice: Choices, selection: Selectio
   if (item.input === null) return "Case input unavailable";
   if (!ready) return "Choose manually";
   if (choice.suggestion) return "1 exact match";
+  if (choice.unchecked) return "A newer run could not be checked · choose one";
   if (choice.single) return updated.get(choice.single.runId) === choice.single.updatedAt ? "Check response manually" : "Run changed · refresh";
   if (choice.alternatives.length > 1) return `${choice.alternatives.length} exact matches · choose one`;
   if (choice.alternatives.length) return "Only an earlier run matches · choose manually";

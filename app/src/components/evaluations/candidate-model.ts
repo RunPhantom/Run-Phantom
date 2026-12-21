@@ -24,8 +24,9 @@ export function candidateChoices(revision: DatasetRevision, preview: CandidatePr
     // Count every competing match before checking freshness. A stale alternative cannot establish uniqueness.
     const newer = alternatives.filter(match => match.newerCaseIndexes.includes(index));
     const single = newer.length === 1 ? newer[0] : undefined;
-    const suggestion = single && single.responseBytes !== null && updated.get(single.runId) === single.updatedAt ? single : undefined;
-    return { matches: matches[index], alternatives, single, suggestion };
+    const unchecked = !!single && preview!.uncheckedAt !== null && preview!.uncheckedAt >= single.updatedAt;
+    const suggestion = single && !unchecked && single.responseBytes !== null && updated.get(single.runId) === single.updatedAt ? single : undefined;
+    return { matches: matches[index], alternatives, single, unchecked, suggestion };
   });
 }
 
