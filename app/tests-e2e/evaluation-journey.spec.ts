@@ -322,4 +322,17 @@ for (const width of [1440, 390]) {
     await expect(failure).toHaveCount(0, { timeout: 15_000 });
     await expect(note).toHaveValue("Refund wording needs a second look.");
   });
+
+  test(`a case link opens its experiment results at ${width} px`, async ({ page, request, runPhantom }) => {
+    const url = runPhantom.url;
+    await seedEvaluationRuns(request, url);
+    const revision = await createEvaluationDataset(request, url, [{ kind: "json" }]);
+    const experiment = await startEvaluation(request, url, revision, EVALUATION_RUNS.baseline, "Linked run");
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`${url}/evaluations?experimentId=${experiment.id}&caseId=${revision.cases[0].id}`);
+    const result = page.getByRole("group", { name: "Selected experiment", exact: true });
+    await expect(result.getByRole("article", { name: "Checkout result: pass" })).toBeVisible();
+    await expect.poll(() => result.evaluate(element => element.contains(document.activeElement))).toBe(true);
+    await expect(result.getByRole("heading", { name: "Linked run", exact: true })).toBeInViewport({ ratio: 1 });
+  });
 }

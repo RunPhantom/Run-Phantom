@@ -182,16 +182,18 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
   const linkedCaseReady = !!linkedRunId && !!visibleRevision && !historicalSelection;
   const showResult = selectedExperiment && (!section || section === "experiments" && !location.state?.focusList);
   const target: EvaluationTarget | undefined = !section && linkedCaseReady && !selectedExperiment ? "case"
-    : showResult ? (validCaseLink && !retained.isError ? undefined : "results") : section;
+    : showResult ? "results" : section;
   useEffect(() => {
     if (!local || !ready || !target || focusedLocation.current === location.key || location.state?.keepControlFocus) return;
     if (target === "dataset" && !hasDatasets || target === "results" && !showExperiments) return;
     const frame = requestAnimationFrame(() => {
       focusedLocation.current = location.key;
+      // Results that already moved focus to the linked case keep it.
+      if (target === "results" && validCaseLink && document.getElementById("evaluation-results")?.contains(document.activeElement)) return;
       focusEvaluationTarget(target);
     });
     return () => cancelAnimationFrame(frame);
-  }, [local, ready, target, location.key, location.state, hasDatasets, showExperiments]);
+  }, [local, ready, target, validCaseLink, location.key, location.state, hasDatasets, showExperiments]);
   function closeFocus(event: Event, restore: (event: Event) => void) {
     if (!focusAfterDialog.current) return restore(event);
     event.preventDefault();
