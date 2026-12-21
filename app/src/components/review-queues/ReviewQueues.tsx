@@ -7,6 +7,7 @@ import { Eyebrow, PageHeader } from "../ui/typography";
 import { ago, plural } from "../../utils/helpers";
 import { useReturnFocus } from "../../hooks/use-return-focus";
 import { SourcePicker } from "./SourcePicker";
+import { ReviewIntake } from "./ReviewIntake";
 import { Button } from "../ui/button";
 import { Input, Select } from "../ui/input";
 import { Field } from "./fields";
@@ -181,6 +182,11 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, on
       await onChanged();
       setNotice("Added to the queue.");
     })} />
+    <ReviewIntake queueId={queue.id} busy={busy} onStored={async firstId => {
+      setRefreshTick(tick => tick + 1);
+      if (firstId && !centerId && !windowRequest.current && !state.dirtyCount) await loadWindow(firstId);
+      await onChanged();
+    }} />
     </section>
     {error && <p role="alert" className={alertBox}>{error}</p>}
     <p role="status" aria-live="polite" className="text-sm text-rp-ink-muted">{state.dirtyCount ? `${state.dirtyCount} unsaved ${state.dirtyCount === 1 ? "draft" : "drafts"} on this page${pending?.busy ? " · saving…" : ""}` : notice || "All changes saved"}</p>
