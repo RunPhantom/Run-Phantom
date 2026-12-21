@@ -227,3 +227,21 @@ test("a stale preview never swaps in a different draft", async ({ page, request,
   await add.click();
   await expect(pane).toContainText("Added 1 draft.");
 });
+
+test("the narrow queue picker shows every count and keeps keyboard selection available", async ({ page, request, runPhantom: { url } }, testInfo) => {
+  const id = await queue(request, url);
+  await capture(request, url, "held", "Refund on hold");
+  expect((await request.post(`${url}/api/review-queues/${id}/items`, { data: { runId: "held" } })).status()).toBe(201);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(`${url}/review-queues`);
+  const list = page.getByRole("region", { name: "Queue list" });
+  await expect(list.getByText("1 item · 1 to review · 0 approved · 0 added to a dataset")).toBeVisible();
+  await expect.poll(() => list.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+  const open = list.getByRole("button", { name: "Open queue Refund audit" });
+  await open.focus();
+  await open.press("Enter");
+  await expect(open).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByRole("heading", { name: "Add a run to Refund audit" })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("queue-narrow.png"), animations: "disabled" });
+});

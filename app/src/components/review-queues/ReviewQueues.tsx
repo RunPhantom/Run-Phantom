@@ -92,13 +92,25 @@ export function ReviewQueues({ initialQueueId = "", initialItemId = "", linkedRu
   </main>;
 }
 
+function queueSummary(counts: ReviewCounts) {
+  return `${plural(counts.total, "item")} · ${counts.draft} to review · ${counts.approved} approved · ${counts.promoted} added to a dataset`;
+}
+
 function QueueTable({ queues, selected, disabled, onOpen }: { queues: Array<ReviewQueue & { counts: ReviewCounts }>; selected: string; disabled: boolean; onOpen: (id: string) => void }) {
   return <div className="mt-3 max-h-[320px] overflow-auto rounded-md border border-rp-line" role="region" aria-label="Queue list" tabIndex={0}>
-    <table className="w-full min-w-[560px] border-collapse text-[13px]">
+    <table className="w-full table-fixed border-collapse text-[13px] lg:min-w-[560px] lg:table-auto">
       <caption className="sr-only">Review queues with how many items wait for review, are approved and were added to a dataset.</caption>
-      <thead className="sticky top-0 bg-rp-canvas-grey"><tr className="text-left">{["Queue", "Items", "To review", "Approved", "Added to a dataset", "Created"].map((label, index) => <th key={label} scope="col" className={`border-b border-rp-line px-3.5 py-2 font-mono text-11 font-medium uppercase tracking-[0.08em] text-rp-ink-muted ${index > 0 && index < 5 ? "text-right" : ""}`}>{label}</th>)}</tr></thead>
-      <tbody>{queues.map(value => <tr key={value.id} data-selected={selected === value.id} className="border-t border-rp-line-muted first:border-t-0 hover:bg-rp-row-hover data-[selected=true]:bg-rp-wash data-[selected=true]:shadow-[inset_2px_0_0_var(--rp-blue)]">
-        <th scope="row" className="px-3.5 py-2 text-left font-medium"><button type="button" disabled={disabled} aria-pressed={selected === value.id} aria-label={`Open queue ${value.name}`} className="max-w-[40ch] truncate rounded-control text-left font-semibold text-rp-blue underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--rp-focus)] disabled:text-rp-ink-muted" onClick={() => onOpen(value.id)}>{value.name}</button></th>
+      <thead className="sticky top-0 hidden bg-rp-canvas-grey lg:table-header-group"><tr className="text-left">{["Queue", "Items", "To review", "Approved", "Added to a dataset", "Created"].map((label, index) => <th key={label} scope="col" className={`border-b border-rp-line px-3.5 py-2 font-mono text-11 font-medium uppercase tracking-[0.08em] text-rp-ink-muted ${index > 0 && index < 5 ? "text-right" : ""}`}>{label}</th>)}</tr></thead>
+      <tbody>{queues.map(value => <tr key={value.id} data-selected={selected === value.id} className="[&>td]:hidden lg:[&>td]:table-cell border-t border-rp-line-muted first:border-t-0 hover:bg-rp-row-hover data-[selected=true]:bg-rp-wash data-[selected=true]:shadow-[inset_2px_0_0_var(--rp-blue)]">
+        <th scope="row" className="px-3.5 py-2 text-left font-medium">
+          <div className="flex items-center justify-between gap-2">
+            <button type="button" disabled={disabled} aria-pressed={selected === value.id} aria-label={`Open queue ${value.name}`}
+              className="min-h-10 min-w-0 max-w-[40ch] truncate rounded-control text-left font-semibold text-rp-blue underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--rp-focus)] disabled:text-rp-ink-muted lg:min-h-0"
+              onClick={() => onOpen(value.id)}>{value.name}</button>
+            <span className="shrink-0 text-xs font-normal text-rp-ink-muted lg:hidden"><span className="sr-only">Created </span>{ago(value.createdAt)}</span>
+          </div>
+          <p className="mb-1 text-xs font-normal leading-5 text-rp-ink-muted lg:hidden">{queueSummary(value.counts)}</p>
+        </th>
         <td className="px-3.5 py-2 text-right font-mono text-12 tabular-nums">{value.counts.total}</td>
         <td className={`px-3.5 py-2 text-right font-mono text-12 tabular-nums ${value.counts.draft ? "font-semibold text-rp-ink" : "text-rp-ink-muted"}`}>{value.counts.draft}</td>
         <td className="px-3.5 py-2 text-right font-mono text-12 tabular-nums">{value.counts.approved}</td>
@@ -197,7 +209,7 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, on
     </div>)}</section>}
     <div className="grid items-start gap-5 lg:grid-cols-[260px_minmax(0,1fr)]">
       <section aria-label="Queue items" className={panel}>
-    <h2 className={heading}>{queue.name}</h2>{page && <p className="mt-2 text-xs leading-5 text-rp-ink-muted">{plural(page.counts.total, "item")} · {page.counts.draft} to review · {page.counts.approved} approved · {page.counts.promoted} added to a dataset</p>}{loading && <p role="status" className="mt-4 text-sm">Loading items…</p>}{page && !page.items.length && <p className="mt-4 text-sm text-rp-ink-muted">This page has no items. Add a captured source to start reviewing.</p>}<ol className="mt-4 space-y-2">{page?.items.map(row => <li key={row.id} className={`flex items-start gap-2 rounded-md border transition-[background-color,border-color] duration-250 ease-standard ${centerId === row.id ? "border-rp-wash-border bg-rp-wash shadow-[inset_2px_0_0_var(--rp-blue)] [&_.rq-row-name]:text-rp-blue" : "border-rp-line bg-rp-surface hover:border-rp-wash-border hover:bg-rp-row-hover"}`}>
+    <h2 className={heading}>{queue.name}</h2>{page && <p className="mt-2 text-xs leading-5 text-rp-ink-muted">{queueSummary(page.counts)}</p>}{loading && <p role="status" className="mt-4 text-sm">Loading items…</p>}{page && !page.items.length && <p className="mt-4 text-sm text-rp-ink-muted">This page has no items. Add a captured source to start reviewing.</p>}<ol className="mt-4 space-y-2">{page?.items.map(row => <li key={row.id} className={`flex items-start gap-2 rounded-md border transition-[background-color,border-color] duration-250 ease-standard ${centerId === row.id ? "border-rp-wash-border bg-rp-wash shadow-[inset_2px_0_0_var(--rp-blue)] [&_.rq-row-name]:text-rp-blue" : "border-rp-line bg-rp-surface hover:border-rp-wash-border hover:bg-rp-row-hover"}`}>
         {row.state === "approved" && <input className="ml-3 mt-4 size-4 accent-rp-blue" type="checkbox" aria-label={`Select ${row.name} to add to a dataset`} checked={selection.has(row.id)} onChange={event => updateSelection(row.id,row.revision,event.target.checked)} />}<button type="button" disabled={busy} aria-current={centerId === row.id ? "true" : undefined} className="min-h-10 min-w-0 flex-1 rounded-md p-3 text-left text-[13px]" onClick={() => void choose(row.id)}>
     <span className="rq-row-name block break-words font-semibold">{row.name}</span>
     <span className="mt-1 block text-xs text-rp-ink-muted">{row.state === "approved" ? "Approved" : row.state === "promoted" ? "Added to a dataset" : "Draft"} · revision {row.revision}{state.entries.has(row.id) ? " · unsaved draft" : ""}</span>
