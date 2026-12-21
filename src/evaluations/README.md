@@ -10,6 +10,8 @@ The Evaluations workspace turns captured agent runs into repeatable quality chec
 4. Choose a captured candidate run for every case and start an experiment. A later replay can supply another candidate run after its trace finishes.
 5. Inspect each result and its evidence. Compare a baseline and candidate experiment against the same dataset revision, then add a separate human review where useful.
 
+To start from a tool call, open the span and choose **Create regression case**. Select a dataset or create one. The link carries only the run and span IDs. When the capture supports it, the editor suggests two checks that require the tool and allow zero recorded errors across the run. The response stays on automatic agent selection. Review the input, response and checks, then choose **Add case** and **Save new revision**. If the tool cannot be verified or the capture is incomplete, redacted or truncated, write your own checks or choose a different source.
+
 Evaluation scores captured evidence. Starting an experiment does not automatically rerun registered agents or reproduce their environment. The recorded candidate input must match the frozen case input; missing, redacted or different inputs make the case inconclusive. This prevents unrelated tasks from appearing to prove an improvement.
 
 Input matching and response checks operate on captured text. Prompts whose normalization would discard images, audio or files are unavailable for matching; identical text alone does not establish that two multimodal requests are the same.
