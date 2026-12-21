@@ -104,6 +104,7 @@ export const RUN_FACT_LIMITS = Object.freeze({
   previewChars: 140,
   errorMessageChars: 200,
   errorsPerRun: 20,
+  cacheEntries: 50_000,
   windowRows: 10_000,
   windowMetadataChars: 4_000_000,
   idsPerQuery: 400,
@@ -150,61 +151,114 @@ function selectRunAggregates(db: Database, where: string, params: readonly (stri
 }
 
 interface ReadWindow {
-  key: string;
-  path: string;
-  revision: string;
-  rows: readonly RunRow[];
+  readonly key: string;
+  readonly rows: readonly RunRow[];
 }
-let windows = new WeakMap<Database, ReadWindow[]>();
 
-function revision(db: Database): string {
+interface ConnectionCache {
+  readonly path: string;
+  /** Changes when another connection commits or the schema changes; neither can be attributed to a run. */
+  readonly epoch: string;
+  /** total_changes() of this connection when the cache was last brought up to date. */
+  changes: number;
+  /** Least recently used first. */
+  readonly facts: Map<string, RunFacts>;
+  windows: readonly ReadWindow[];
+}
+let caches = new WeakMap<Database, ConnectionCache>();
+
+// Not OR IGNORE: an ingest upsert overrides a trigger's conflict clause with ABORT, so the write itself would fail.
+const noteRun = (row: "OLD" | "NEW") => `INSERT INTO run_fact_changes SELECT ${row}.run_id WHERE NOT EXISTS (SELECT 1 FROM run_fact_changes WHERE run_id = ${row}.run_id);`;
+
+/**
+ * Logs the runs whose spans this connection changed. Several ingest paths write
+ * spans with raw SQL, so there is no single write hook to invalidate from.
+ * Lengths and totals cannot replace the log: same-size edits and reused trace
+ * IDs leave them equal and would show a deleted prompt or a stale price.
+ * TEMP objects need no migration, live as long as the cache they serve, and a
+ * rolled-back write also rolls back its log entry. Bun includes these trigger
+ * rows in `run().changes`, so do not rely on that count for span writes.
+ */
+const TRACK_SPAN_CHANGES = `
+  CREATE TEMP TABLE IF NOT EXISTS run_fact_changes(run_id TEXT PRIMARY KEY) WITHOUT ROWID;
+  CREATE TEMP TRIGGER IF NOT EXISTS run_fact_span_insert AFTER INSERT ON main.spans BEGIN ${noteRun("NEW")} END;
+  CREATE TEMP TRIGGER IF NOT EXISTS run_fact_span_update AFTER UPDATE ON main.spans BEGIN ${noteRun("OLD")} ${noteRun("NEW")} END;
+  CREATE TEMP TRIGGER IF NOT EXISTS run_fact_span_delete AFTER DELETE ON main.spans BEGIN ${noteRun("OLD")} END;`;
+
+function revision(db: Database): { changes: number; epoch: string } {
   // total_changes covers writes on this connection. data_version covers
-  // commits by other connections, including the ingest process.
-  return (db.query("SELECT total_changes() || ':' || data_version || ':' || schema_version AS version FROM pragma_data_version, pragma_schema_version").get() as { version: string }).version;
+  // commits by other connections, such as the coding hook commands.
+  return db.query("SELECT total_changes() AS changes, data_version || ':' || schema_version AS epoch FROM pragma_data_version, pragma_schema_version").get() as { changes: number; epoch: string };
 }
 
-/** Reuse just the raw rows. Status, live cutoffs, sorting and totals are time-dependent. */
+/** Must run inside the transaction that reads the rows, so the epoch and the change log describe the same snapshot. */
+function currentCache(db: Database, path: string): ConnectionCache {
+  const { changes, epoch } = revision(db);
+  let cache = caches.get(db);
+  if (cache?.path !== path || cache.epoch !== epoch) {
+    db.run(TRACK_SPAN_CHANGES);
+    cache = { path, epoch, changes: -1, facts: new Map(), windows: [] };
+  }
+  if (cache.changes !== changes) {
+    const changed = db.query("SELECT run_id FROM temp.run_fact_changes").all() as { run_id: string }[];
+    for (const { run_id } of changed) cache.facts.delete(run_id);
+    if (changed.length) db.run("DELETE FROM temp.run_fact_changes");
+    cache.windows = [];
+    cache.changes = revision(db).changes;
+  }
+  return cache;
+}
+
+/**
+ * Rows for the selected runs. Unchanged selections are returned as they are;
+ * after a write, only the runs whose spans changed are computed again. Status,
+ * live cutoffs, sorting and totals are time-dependent, so callers derive them.
+ */
 export function readRunWindow(db: Database, path: string, where: string, params: readonly (number | string)[]): readonly RunRow[] {
-  const read = (reuse: readonly ReadWindow[]) => loadRunRows(db, selectRunAggregates(db, where, params), reuse);
-  // A caller's uncommitted state must neither reuse nor populate a shared window.
-  if (db.inTransaction) return read([]);
+  // A caller's uncommitted state must neither reuse nor populate shared facts.
+  if (db.inTransaction) return loadRunRows(db, selectRunAggregates(db, where, params), new Map());
   const key = JSON.stringify([where, params]);
-  // Pin the revision, aggregates, spans and agent hints to one SQLite snapshot.
-  // Lengths and totals cannot distinguish same-size edits or reused trace IDs.
-  const { before, candidates, hit, rows } = db.transaction(() => {
-    const before = revision(db);
-    const candidates = (windows.get(db) ?? []).filter(item => item.path === path && item.revision === before);
-    if (!candidates.length) windows.delete(db);
-    const hit = candidates.find(item => item.key === key);
-    return { before, candidates, hit, rows: hit?.rows ?? read(candidates) };
+  // One SQLite snapshot for the epoch, aggregates, spans and agent hints.
+  const { cache, rows } = db.transaction(() => {
+    const cache = currentCache(db, path);
+    const hit = cache.windows.find(item => item.key === key);
+    if (hit) return { cache, rows: hit.rows };
+    const rows = loadRunRows(db, selectRunAggregates(db, where, params), cache.facts);
+    // Raw row text is unbounded, so keep at most two small selections; larger ones still reuse their facts.
+    if (fitsWindow(rows)) cache.windows = [{ key, rows }, ...cache.windows.slice(0, 1)];
+    return { cache, rows };
   })();
-  if (hit) return rows;
-  if (revision(db) !== before) {
-    windows.delete(db);
-    return rows;
-  }
-  // Keep at most two bounded selections per connection.
-  if (rows.length <= RUN_FACT_LIMITS.windowRows) {
-    let chars = 0;
-    for (const row of rows) {
-      chars += row.id.length + (row.metadata?.length ?? 0) + (row.name?.length ?? 0) + (row.display_name?.length ?? 0)
-        + (row.event_name?.length ?? 0) + (row.user_id?.length ?? 0) + (row.convo_id?.length ?? 0)
-        + (row.event_id?.length ?? 0) + (row.legacy_model?.length ?? 0);
-      if (chars > RUN_FACT_LIMITS.windowMetadataChars) return rows;
-    }
-    windows.set(db, [{ key, path, revision: before, rows }, ...candidates.slice(0, 1)]);
-  }
+  // Only after the commit: a rolled-back read also rolls back the triggers a new cache depends on.
+  caches.set(db, cache);
   return rows;
 }
 
-export function clearRunFactsCache(): void {
-  windows = new WeakMap();
+function fitsWindow(rows: readonly RunRow[]): boolean {
+  if (rows.length > RUN_FACT_LIMITS.windowRows) return false;
+  let chars = 0;
+  for (const row of rows) {
+    chars += row.id.length + (row.metadata?.length ?? 0) + (row.name?.length ?? 0) + (row.display_name?.length ?? 0)
+      + (row.event_name?.length ?? 0) + (row.user_id?.length ?? 0) + (row.convo_id?.length ?? 0)
+      + (row.event_id?.length ?? 0) + (row.legacy_model?.length ?? 0);
+    if (chars > RUN_FACT_LIMITS.windowMetadataChars) return false;
+  }
+  return true;
 }
 
-function loadRunRows(db: Database, aggregates: readonly Aggregate[], reuse: readonly ReadWindow[]): RunRow[] {
+export function clearRunFactsCache(): void {
+  caches = new WeakMap();
+}
+
+function loadRunRows(db: Database, aggregates: readonly Aggregate[], cached: Map<string, RunFacts>): RunRow[] {
   const facts = new Map<string, RunFacts>();
-  for (const window of reuse) for (const row of window.rows) facts.set(row.id, row.facts);
-  const missing = facts.size ? aggregates.filter(item => !facts.has(item.id)) : aggregates;
+  const missing: Aggregate[] = [];
+  for (const aggregate of aggregates) {
+    const hit = cached.get(aggregate.id);
+    if (!hit) { missing.push(aggregate); continue; }
+    cached.delete(aggregate.id);
+    cached.set(aggregate.id, hit);
+    facts.set(aggregate.id, hit);
+  }
   for (let offset = 0; offset < missing.length; offset += RUN_FACT_LIMITS.idsPerQuery) {
     const batch = missing.slice(offset, offset + RUN_FACT_LIMITS.idsPerQuery);
     const ids = batch.map(item => item.id);
@@ -213,6 +267,7 @@ function loadRunRows(db: Database, aggregates: readonly Aggregate[], reuse: read
     for (const aggregate of batch) {
       const computed = computeRunFacts(aggregate, spans.get(aggregate.id) ?? [], hints.get(aggregate.id)!);
       facts.set(aggregate.id, computed);
+      remember(cached, aggregate.id, computed, facts);
     }
   }
   return aggregates.map(aggregate => ({
@@ -220,6 +275,16 @@ function loadRunRows(db: Database, aggregates: readonly Aggregate[], reuse: read
     user_id: aggregate.user_id, convo_id: aggregate.convo_id, started_at: aggregate.started_at, last_updated_at: aggregate.last_updated_at,
     metadata: aggregate.metadata, live_event_count: aggregate.live_event_count, legacy_model: aggregate.legacy_model, facts: facts.get(aggregate.id)!,
   }));
+}
+
+/** A full cache never evicts a run the same read uses: a store above the limit would otherwise displace its own rows on every full read and reuse none. */
+function remember(cached: Map<string, RunFacts>, runId: string, computed: RunFacts, inUse: ReadonlyMap<string, RunFacts>): void {
+  if (cached.size >= RUN_FACT_LIMITS.cacheEntries) {
+    const oldest = cached.keys().next().value!;
+    if (inUse.has(oldest)) return;
+    cached.delete(oldest);
+  }
+  cached.set(runId, computed);
 }
 
 function selectSpans(db: Database, runIds: readonly string[]): Map<string, SpanRow[]> {
