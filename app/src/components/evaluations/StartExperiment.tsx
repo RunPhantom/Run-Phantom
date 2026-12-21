@@ -11,7 +11,8 @@ import { ago, plural, runDisplayName } from "../../utils/helpers";
 import type { Run } from "../../utils/types";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { candidateChoices, judgePlan } from "./candidate-model";
+import { candidateChoices, judgePlan, registeredRunIds, verifiedCaptures } from "./candidate-model";
+import type { ExperimentCandidates } from "./experiment-candidates";
 import { runOutcome } from "./EvaluationOverview";
 import { DisabledReason, Field, Select } from "./field";
 import { judgeUsd } from "./JudgeCost";
@@ -118,12 +119,14 @@ function JudgePreview({ plan }: { plan: ReturnType<typeof judgePlan> }) {
   </section>;
 }
 
-export function StartExperiment({ revision, onStarted }: { revision: DatasetRevision; onStarted: (experiment: Experiment) => void }) {
+export function StartExperiment({ revision, candidates: proposed, onStarted }: {
+  revision: DatasetRevision; candidates?: ExperimentCandidates; onStarted: (experiment: Experiment) => void;
+}) {
   const runs = useRuns();
   const reasonId = useId();
   const [name, setName] = useState("");
   const [search, setSearch] = useState("");
-  const [assignments, setAssignments] = useState(new Map<string, Selection>());
+  const [manual, setAssignments] = useState<Map<string, Selection> | null>(null);
   const [preview, setPreview] = useState<{ caseId: string; snapshot: Snapshot } | null>(null);
   const [approval, setApproval] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -131,19 +134,30 @@ export function StartExperiment({ revision, onStarted }: { revision: DatasetRevi
   const pending = useRef<AbortController | null>(null);
   useEffect(() => () => pending.current?.abort(), []);
 
+  const requested = useMemo(() => registeredRunIds(revision, proposed), [revision, proposed]);
   const candidates = useQuery({
-    queryKey: ["evaluations", "candidates", revision.datasetId, revision.version, revision.hash],
-    queryFn: ({ signal }) => evaluationsApi.candidates(revision.datasetId, revision.version, signal),
-    retry: false, gcTime: 0, staleTime: Infinity, enabled: !!revision.cases.length,
+    queryKey: ["evaluations", "candidates", revision.datasetId, revision.version, revision.hash, requested],
+    queryFn: async ({ signal }) => {
+      if (!requested) return evaluationsApi.candidates(revision.datasetId, revision.version, signal);
+      const [verified, current] = await Promise.all([
+        evaluationsApi.verifyCaptures(revision, requested, signal), runs.refetch({ cancelRefetch: false }),
+      ]);
+      if (current.isError) throw current.error;
+      return verified;
+    },
+    retry: false, gcTime: 0, staleTime: Infinity, refetchOnMount: requested ? "always" : true, enabled: !!revision.cases.length,
   });
-  const report = candidates.isSuccess && candidates.data.hash === revision.hash ? candidates.data : undefined;
+  const report = candidates.isSuccess && (!requested || candidates.isFetchedAfterMount) && candidates.data.hash === revision.hash ? candidates.data : undefined;
   const roster = useMemo(() => rosterFor(runs.data ?? []), [runs.data]);
   const visible = useMemo(() => {
     const query = search.trim().toLowerCase();
     return query ? roster.rows.filter(row => row.search.includes(query)) : roster.rows;
   }, [roster, search]);
   const choices = useMemo(() => candidateChoices(revision, report, roster.eligible), [revision, report, roster]);
-  const fillable = choices.filter((choice, index) => choice.suggestion && !assignments.has(revision.cases[index].id)).length;
+  const verified = useMemo(() => verifiedCaptures(revision, requested, report, roster.eligible), [revision, requested, report, roster]);
+  // A manual edit, even clearing a field, always wins over a late handoff.
+  const assignments = useMemo<Map<string, Selection>>(() => manual ?? verified ?? new Map<string, Selection>(), [manual, verified]);
+  const fillable = proposed && !verified ? 0 : choices.filter((choice, index) => choice.suggestion && !assignments.has(revision.cases[index].id)).length;
   const stale = Array.from(assignments.values()).some(row => roster.updated.get(row.runId) !== row.updatedAt);
   const evidence = useMemo(() => revision.cases.map((item, index) => {
     const selection = assignments.get(item.id);
@@ -219,7 +233,19 @@ export function StartExperiment({ revision, onStarted }: { revision: DatasetRevi
   }
 
   const loading = candidates.isFetching || runs.isFetching;
-  return <section aria-label="Start experiment" className="space-y-4">
+  let matchStatus: string;
+  if (loading) matchStatus = requested ? "Checking selected captures…" : "Checking recent runs…";
+  else if (runs.isError) matchStatus = "Could not load runs. Refresh to try again.";
+  else if (requested && candidates.isError) matchStatus = "Could not verify the selected captures. Refresh or choose runs manually.";
+  else if (proposed && !verified) matchStatus = "The captured runs no longer match this revision. Refresh or choose runs manually.";
+  else if (verified) matchStatus = manual ? "Your manual selections take priority." : "Verified the captured runs for this revision. Review the selections before starting.";
+  else if (!report) matchStatus = "Matching unavailable. Choose runs manually or refresh.";
+  else {
+    const samples = report.samples ? ` · ${plural(report.samples, "sample")} skipped` : "";
+    const unavailable = report.unavailable ? ` · ${report.unavailable} unavailable` : "";
+    matchStatus = `Checked ${report.hasMore ? "the latest " : ""}${plural(report.inspected, "run")}${samples}${unavailable}. Fill skips source runs and cases with multiple matches.`;
+  }
+  return <section aria-label="Start experiment" className="space-y-4 [overflow-wrap:anywhere]">
     <fieldset className="min-w-0 space-y-4" disabled={busy}>
       <Field label="Experiment name"><Input value={name} onChange={event => setName(event.target.value)} maxLength={128} placeholder="Baseline checkout" /></Field>
       <div className="space-y-2">
@@ -228,15 +254,13 @@ export function StartExperiment({ revision, onStarted }: { revision: DatasetRevi
           <div className="flex items-center gap-1">
             <Button size="sm" variant="outline" disabled={loading || !fillable} onClick={fill}>Fill exact matches{fillable > 0 && <span aria-hidden="true" className="text-rp-blue">({fillable})</span>}</Button>
             <Button size="icon" variant="ghost" aria-label="Refresh matches" title="Refresh matches" disabled={loading}
-              onClick={() => { setApproval(null); void runs.refetch(); void candidates.refetch(); }}>
+              onClick={() => { setApproval(null); if (!requested) void runs.refetch(); void candidates.refetch(); }}>
               <RefreshCw aria-hidden="true" className={loading ? "animate-spin motion-reduce:animate-none" : ""} />
             </Button>
           </div>
         </div>
         <p className="text-xs leading-relaxed text-rp-ink-muted" aria-live="polite">
-          {loading ? "Checking recent runs…" : runs.isError ? "Could not load runs. Refresh to try again." : !report ? "Matching unavailable. Choose runs manually or refresh."
-            : `Checked ${report.hasMore ? "the latest " : ""}${plural(report.inspected, "run")}${report.samples ? ` · ${plural(report.samples, "sample")} skipped` : ""}${report.unavailable ? ` · ${report.unavailable} unavailable` : ""}. Fill skips source runs and cases with multiple matches.`}
-          {" "}Grading uses recorded responses without rerunning your agent.
+          {matchStatus} Grading uses recorded responses without rerunning your agent.
         </p>
       </div>
       {roster.rows.length > OPTION_LIMIT && <Field label="Search captured runs" hint={`Showing ${Math.min(OPTION_LIMIT, visible.length)} of ${visible.length} results per case. Your selections stay visible.`}>

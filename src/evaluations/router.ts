@@ -32,12 +32,14 @@ export function createEvaluationRouter(service: EvaluationService, evidence?: { 
   router.get("/datasets", route((_req, res) => res.json(store.listDatasets())));
   router.post("/datasets", route((req, res) => res.status(201).json(service.createDataset(req.body))));
   router.post("/datasets/import", route((req, res) => res.status(201).json(service.importDataset(req.body))));
-  router.get("/datasets/:id/candidates", route((req, res) => {
+  const candidates = route((req, res) => {
     res.setHeader("Cache-Control", "no-store");
     const selected = version(req.query.version);
     if (!selected) throw new EvaluationError("Candidate matching requires a dataset version");
-    res.json(previewCandidates(parseId(req.params.id), selected));
-  }));
+    res.json(previewCandidates(parseId(req.params.id), selected, req.method === "POST" ? req.body ?? null : undefined));
+  });
+  router.get("/datasets/:id/candidates", candidates);
+  router.post("/datasets/:id/candidates", candidates);
   router.get("/datasets/:id/export", route((req, res) => res.json(service.exportDataset(parseId(req.params.id), version(req.query.version)))));
   router.get("/datasets/:id", route((req, res) => res.json(store.getRevision(parseId(req.params.id), version(req.query.version)))));
   router.put("/datasets/:id", route((req, res) => res.status(201).json(service.updateDataset(parseId(req.params.id), req.body))));

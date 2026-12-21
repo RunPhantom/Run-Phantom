@@ -25,3 +25,9 @@ The scan uses one SQLite read transaction and caps snapshot acquisition at 2,048
 The dialog submits the selected run’s `expectedUpdatedAt` and, when available, its `expectedSnapshotTag` on the assignment. Recent exact matches and explicit snapshot previews include this opaque tag. A tag represents the captured evidence, including which output was selected. Tags expire when the local daemon restarts. A changed timestamp or tag returns HTTP 409 before experiment storage or judge dispatch. Refresh the matches and preview any affected response again.
 
 The timestamp and tag are optional for existing API clients. Send both to detect later edits, including new evidence with an unchanged trace timestamp. The dialog requires a tag for every case that can issue a judge request.
+
+## Using a completed registered execution
+
+The execution panel can propose one captured run per saved case. The form checks the exact dataset ID, revision number, content hash, case IDs and unique run IDs. It then sends a read-only `POST` to the candidates path with `datasetHash` and `runIds`. This checks the requested runs directly, including captures older than the latest 64, under the same acquisition limits. The returned matches must agree with the current run list. Source runs, sample data, incomplete responses and stale or duplicate assignments prevent preselection for the entire draft.
+
+Any manual edit takes precedence over pending checks. Name the experiment and review the selections before starting. This step never grants approval or reruns the registered endpoint.

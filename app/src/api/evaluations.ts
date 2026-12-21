@@ -16,6 +16,9 @@ export const evaluationsApi = {
   datasets: () => apiJson<Dataset[]>(`${root}/datasets`),
   createDataset: (name: string) => apiJson<DatasetRevision>(`${root}/datasets`, jsonInit("POST", { name })),
   candidates: (id: string, version: number, signal?: AbortSignal) => apiJson<CandidatePreview>(datasetPath(id) + "/candidates" + versionQuery(version), { signal, cache: "no-store" }),
+  verifyCaptures: (revision: DatasetRevision, runIds: string[], signal: AbortSignal) =>
+    apiJson<CandidatePreview>(datasetPath(revision.datasetId) + "/candidates" + versionQuery(revision.version),
+      jsonInit("POST", { datasetHash: revision.hash, runIds }, { signal, cache: "no-store" })),
   revision: (id: string, version?: number) => apiJson<DatasetRevision>(datasetPath(id) + versionQuery(version)),
   saveRevision: (id: string, expectedVersion: number, cases: DatasetCaseDraft[]) => apiJson<DatasetRevision>(datasetPath(id), jsonInit("PUT", { expectedVersion, cases })),
   deleteDataset: async (id: string) => {

@@ -9,7 +9,7 @@ import { createEvaluationRouter } from "../src/evaluations/router";
 import { createEvaluationService, type EvaluationService } from "../src/evaluations/service";
 import type { DatasetRevision } from "../src/evaluations/protocol";
 import { previewCandidates } from "../src/evaluations/candidates";
-import { candidateChoices, judgePlan } from "../app/src/components/evaluations/candidate-model";
+import { candidateChoices, judgePlan, registeredRunIds, verifiedCaptures } from "../app/src/components/evaluations/candidate-model";
 
 let directory: string, oldDb: string | undefined, service: EvaluationService;
 beforeAll(() => {
@@ -196,4 +196,68 @@ test("offline judge preview groups provider and model, preserves unknown estimat
   expect(judgePlan(revision, [0, 11]).totalUsd).toBeGreaterThan(0);
   expect(judgePlan(revision, [11, 11]).totalUsd).toBeGreaterThan(0);
   expect(judgePlan(revision, [9999, 11]).totalUsd!).toBeGreaterThan(judgePlan(revision, [11, 11]).totalUsd!);
+});
+
+test("registered captures revalidate the exact case mapping even outside the recent window", async () => {
+  const source = run("source", "checkout", "source");
+  const refund = run("registered-refund", "refund", "ok");
+  const checkout = run("registered-checkout", "checkout", "ok");
+  const frozen = dataset({ sourceRunId: source }, "refund");
+  for (let i = 0; i < 65; i++) run("recent-" + i, "unrelated", "ignored", 200 + i);
+  expect(previewCandidates(frozen.datasetId, frozen.version).matches).toHaveLength(0);
+  const draft = { datasetId: frozen.datasetId, version: frozen.version, datasetHash: frozen.hash,
+    assignments: [{ caseId: frozen.cases[1].id, runId: refund }, { caseId: frozen.cases[0].id, runId: checkout }] };
+  const ids = registeredRunIds(frozen, draft);
+  expect(ids).toEqual([checkout, refund]);
+  for (const invalid of [{ datasetId: "old" }, { version: 1 }, { datasetHash: "old" },
+    { assignments: [] }, { assignments: [draft.assignments[0], draft.assignments[0]] },
+    { assignments: [draft.assignments[0], { caseId: "unknown", runId: checkout }] },
+    { assignments: [draft.assignments[0], { ...draft.assignments[1], runId: source }] },
+    { assignments: [draft.assignments[0], { ...draft.assignments[1], runId: refund }] }]) {
+    expect(registeredRunIds(frozen, { ...draft, ...invalid })).toBeNull();
+  }
+  const app = express().use(express.json()).use("/evaluations", createEvaluationRouter(service));
+  const path = `/evaluations/datasets/${frozen.datasetId}/candidates?version=${frozen.version}`;
+  const body = { datasetHash: frozen.hash, runIds: ids };
+  for (const invalid of [{}, { ...body, unknown: true }, { ...body, runIds: [] }, { ...body, runIds: [checkout] },
+    { ...body, runIds: [checkout, checkout] }, { ...body, runIds: Array(51).fill(refund) }]) {
+    await request(app).post(path).send(invalid).expect(400);
+  }
+  await request(app).post(path).send({ ...body, datasetHash: "old" }).expect(409);
+  const response = await request(app).post(path).send(body).expect(200).expect("Cache-Control", "no-store");
+  expect(response.text).not.toMatch(/unrelated|ignored|source|recent-/);
+  const preview = response.body;
+  const eligible = new Map([[checkout, 10], [refund, 10]]);
+  const select = () => verifiedCaptures(frozen, ids, preview, eligible);
+  expect(Array.from(select()!.values()).map(row => row.runId)).toEqual([checkout, refund]);
+  expect(verifiedCaptures(frozen, [refund, checkout], preview, eligible)).toBeNull();
+  expect(verifiedCaptures(frozen, ids, { ...preview, hash: "old" }, eligible)).toBeNull();
+  eligible.set(checkout, 11);
+  expect(select()).toBeNull();
+  eligible.delete(checkout);
+  expect(select()).toBeNull();
+  eligible.set(checkout, 10);
+  const db = getDrizzleDb().$client;
+  db.query("UPDATE spans SET output_payload = NULL WHERE run_id = ?").run(checkout);
+  const incomplete = await request(app).post(path).send(body).expect(200);
+  expect(verifiedCaptures(frozen, ids, incomplete.body, eligible)).toBeNull();
+  db.query("UPDATE runs SET metadata = ? WHERE id = ?").run(JSON.stringify({ demo: true, default: true }), checkout);
+  const sample = await request(app).post(path).send(body).expect(200);
+  expect(sample.body.samples).toBe(1);
+  expect(verifiedCaptures(frozen, ids, sample.body, eligible)).toBeNull();
+  expect((await request(app).get("/evaluations/experiments").expect(200)).body).toEqual([]);
+});
+
+test("distinct attributed runs can resolve repeated case inputs without weakening ordinary matching", () => {
+  const revision = dataset("same input", "same input");
+  const ids = [run("first", "same input"), run("second", "same input")];
+  const updated = new Map(ids.map(id => [id, 10]));
+  const selected = { datasetHash: revision.hash, runIds: ids };
+  const report = previewCandidates(revision.datasetId, revision.version, selected);
+  expect(candidateChoices(revision, report, updated).every(row => !row.suggestion)).toBe(true);
+  const verified = verifiedCaptures(revision, ids, report, updated);
+  expect(verified?.get(revision.cases[0].id)?.runId).toBe("first");
+  expect(verified?.get(revision.cases[1].id)?.runId).toBe("second");
+  const missing = previewCandidates(revision.datasetId, revision.version, { ...selected, runIds: ["first", "missing"] });
+  expect(verifiedCaptures(revision, ids, missing, updated)).toBeNull();
 });
