@@ -57,9 +57,9 @@ function selectionStatus(item: DatasetCase, choice: Choices, selection: Selectio
   if (item.input === null) return "Case input unavailable";
   if (!ready) return "Choose manually";
   if (choice.suggestion) return "1 exact match";
+  if (choice.single) return updated.get(choice.single.runId) === choice.single.updatedAt ? "Check response manually" : "Run changed · refresh";
   if (choice.alternatives.length > 1) return `${choice.alternatives.length} exact matches · choose one`;
-  const only = choice.alternatives[0];
-  if (only) return updated.get(only.runId) === only.updatedAt ? "Check response manually" : "Run changed · refresh";
+  if (choice.alternatives.length) return "Only an earlier run matches · choose manually";
   return choice.matches.length ? "Only source runs match" : "No recent match";
 }
 
@@ -244,7 +244,7 @@ export function StartExperiment({ revision, candidates: proposed, onStarted }: {
   else {
     const samples = report.samples ? ` · ${plural(report.samples, "sample")} skipped` : "";
     const unavailable = report.unavailable ? ` · ${report.unavailable} unavailable` : "";
-    matchStatus = `Checked ${report.hasMore ? "the latest " : ""}${plural(report.inspected, "run")}${samples}${unavailable}. Fill skips source runs and cases with multiple matches.`;
+    matchStatus = `Checked ${report.hasMore ? "the latest " : ""}${plural(report.inspected, "run")}${samples}${unavailable}. Fill skips source runs, runs that started before the source finished and cases with multiple matches.`;
   }
   return <section aria-label="Start experiment" className="space-y-4 [overflow-wrap:anywhere]">
     <fieldset className="min-w-0 space-y-4" disabled={busy}>

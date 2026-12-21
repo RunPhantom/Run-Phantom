@@ -54,6 +54,52 @@ test("candidate matching preserves a chosen response, leaves ambiguous cases ope
   await expect(results.getByRole("article", { name: "No capture: inconclusive" })).toBeVisible();
 });
 
+test("source runs and earlier runs are labelled for manual use and never filled as a fix", async ({ page, request, runPhantom }, testInfo) => {
+  const { url } = runPhantom;
+  await seedEvaluationRuns(request, url);
+  const input = "Describe a different customer refund.";
+  const capture = async (traceId: string, offset: number) => {
+    const clock = (ms: number) => String(BigInt(1_780_000_000_000 + offset + ms) * 1_000_000n);
+    const attributes = Object.entries({ "runphantom.span.kind": "agent_root", "runphantom.input": input, "runphantom.output": '{"status":"paid"}', "ai.telemetry.metadata.runphantom.eventName": "Refund agent" })
+      .map(([key, stringValue]) => ({ key, value: { stringValue } }));
+    const span = { traceId, spanId: traceId.slice(-16), name: "Refund agent", kind: 1, startTimeUnixNano: clock(0), endTimeUnixNano: clock(1000), status: { code: 1 }, attributes };
+    expect((await request.post(`${url}/v1/traces`, { data: { resourceSpans: [{ scopeSpans: [{ spans: [span] }] }] } })).ok()).toBe(true);
+  };
+  const revision = await createEvaluationDataset(request, url, [{ kind: "json" }]);
+  const response = await request.put(`${url}/api/evaluations/datasets/${revision.datasetId}`, { data: { expectedVersion: revision.version, cases: [
+    { name: "Refund regression", sourceRunId: EVALUATION_RUNS.mismatch, rules: [{ kind: "json" }] },
+    { name: "Refund wording", input, rules: [{ kind: "json" }] },
+  ] } });
+  const frozen = await response.json() as DatasetRevision;
+  await page.goto(`${url}/evaluations?datasetId=${frozen.datasetId}&version=${frozen.version}`);
+  await page.getByRole("button", { name: "New experiment", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New experiment" });
+  const pick = (name: string) => dialog.getByRole("combobox", { name: `Candidate run for ${name}`, exact: true });
+  const fill = dialog.getByRole("button", { name: "Fill exact matches" });
+  for (const name of ["Refund regression", "Refund wording"]) {
+    await expect(pick(name)).toHaveAccessibleDescription("Only source runs match");
+    await expect(pick(name).locator(`option[value="${EVALUATION_RUNS.mismatch}"]`)).toHaveText(/^Source ·/);
+  }
+  await expect(fill).toBeDisabled();
+  await page.screenshot({ path: testInfo.outputPath("candidates-only-sources.png"), animations: "disabled" });
+
+  await capture("0000000000000000000000000000f001", -60_000);
+  await dialog.getByRole("button", { name: "Refresh matches" }).click();
+  await expect(pick("Refund regression")).toHaveAccessibleDescription("Only an earlier run matches · choose manually");
+  await expect(pick("Refund wording")).toHaveAccessibleDescription("1 exact match");
+  await page.screenshot({ path: testInfo.outputPath("candidates-earlier-run.png"), animations: "disabled" });
+
+  const fix = "0000000000000000000000000000f002";
+  await capture(fix, 60_000);
+  await dialog.getByRole("button", { name: "Refresh matches" }).click();
+  await expect(pick("Refund regression")).toHaveAccessibleDescription("1 exact match");
+  await expect(pick("Refund wording")).toHaveAccessibleDescription("2 exact matches · choose one");
+  await fill.click();
+  await expect(pick("Refund regression")).toHaveValue(fix);
+  await expect(pick("Refund wording")).toHaveValue("");
+  await page.screenshot({ path: testInfo.outputPath("candidates-fix-filled.png"), animations: "disabled" });
+});
+
 test("ambiguous inputs stay manual and model costs follow explicit response choices without dispatch", async ({ page, request, runPhantom }, testInfo) => {
   const { url } = runPhantom;
   await seedEvaluationRuns(request, url);
