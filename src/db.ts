@@ -505,7 +505,8 @@ export function closeDb(): void {
   const hadConnection = _sqliteDb !== null;
   _drizzleDb = null;
   if (_sqliteDb) {
-    _sqliteDb.close();
+    // Plain close() leaves prepared statements usable and can keep the profile locked.
+    _sqliteDb.close(true);
     _sqliteDb = null;
   }
   _dbPath = null;

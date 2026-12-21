@@ -20,9 +20,11 @@ process.env.RUNPHANTOM_DB_PATH = path.join(directory, "perf.db");
 const { closeDb, getDrizzleDb } = await import("../../src/db");
 const { createServer } = await import("../../src/server");
 const { seedMetricsRuns } = await import("./metrics-seed");
+let daemon: Awaited<ReturnType<typeof createServer>> | undefined;
 try {
   seedMetricsRuns(getDrizzleDb().$client, { runs: RUNS, now: Date.now() });
-  const { server } = await createServer(0);
+  daemon = await createServer(0);
+  const { server } = daemon;
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -46,10 +48,10 @@ try {
     }
     result.routes.push({ route, rounds });
   }
-  server.close();
   console.log(JSON.stringify(result));
 } finally {
-  closeDb();
+  if (daemon) await daemon.close();
+  else closeDb();
   rmSync(directory, { recursive: true, force: true });
 }
 process.exit(0);
