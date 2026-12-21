@@ -196,6 +196,8 @@ export class EvaluationService {
     return store.addReview(parseId(id), { ...draft, note: safeText(draft.note) });
   }
   compare(baselineId: string, candidateId: string): Comparison {
+    // An experiment always matches itself, so a mistyped baseline would read as a clean regression check.
+    if (baselineId === candidateId) throw new EvaluationError("Choose two different experiments to compare", 409);
     const baseline = store.getExperiment(parseId(baselineId)), candidate = store.getExperiment(parseId(candidateId));
     const compatible = baseline.status === "completed" && candidate.status === "completed" &&
       baseline.evaluationVersion === candidate.evaluationVersion && baseline.snapshotVersion === candidate.snapshotVersion &&

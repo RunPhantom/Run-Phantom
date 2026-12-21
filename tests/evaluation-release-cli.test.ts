@@ -124,6 +124,16 @@ test("limits require a baseline", async () => {
   expect(result.requests).toHaveLength(0);
 });
 
+test.each([["JSON", []], ["JUnit", ["--format", "junit"]], ["Markdown", ["--format", "markdown"]], ["a limit", ["--max-token-increase", "0"]]] as Array<[string, string[]]>)(
+  "refuses an experiment as its own baseline before network access: %s", async (_name, args) => {
+    const result = await cli(fixture(), [...args, "--baseline", "candidate"], false);
+    expect(result.code).toBe(2);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toContain("Choose two different experiments");
+    expect(result.requests).toHaveLength(0);
+  },
+);
+
 test.each(['"durationMs":20,"durationMs":0', '"durationMs":1e-500', '"durationMs":0.10000000000000001'])(
   "does not let duplicate or lossy JSON hide over-budget evidence: %s", async fragment => {
     const raw = JSON.stringify(fixture()).replace('"durationMs":15', fragment);

@@ -115,7 +115,7 @@ export async function checkEvaluation(args: string[]): Promise<number> {
     const baseline = values["--baseline"], hasLimits = Object.keys(limits).length > 0;
     if (hasLimits && !baseline) throw new Error("Metric limits require --baseline");
     const metrics = !!baseline && (format === "markdown" || hasLimits);
-    if (metrics && baseline === id) throw new Error("Choose two different experiments for release comparisons");
+    if (baseline === id) throw new Error("Choose two different experiments for release comparisons");
     const base = new URL(values["--url"] ?? process.env.RUNPHANTOM_URL ?? "http://127.0.0.1:5947");
     if (!["http:", "https:"].includes(base.protocol) || base.username || base.password || base.search || base.hash || base.pathname !== "/") throw new Error("--url must be an HTTP origin without credentials, path, query or fragment");
     const url = new URL(`/api/evaluations/experiments/${encodeURIComponent(id)}/report`, base);

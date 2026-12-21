@@ -20,7 +20,7 @@ The CLI uses `http://127.0.0.1:5947` by default. Set `RUNPHANTOM_URL` or supply 
 | --- | --- |
 | 0 | Every candidate case passed, all comparisons were conclusive and all configured limits passed. |
 | 1 | The evidence gate or a configured limit failed. The report is still available for review. |
-| 2 | No decision was possible. Check arguments, daemon availability, report integrity, compatibility and the output path. |
+| 2 | No decision was possible. Check arguments, daemon availability, report integrity, compatibility and the output path. Using one experiment as both sides is an argument error in every format. |
 
 Improvements cannot offset a regression or an existing failure. A passing experiment still fails the comparison gate if the baseline contains an inconclusive case. To check one experiment without comparing it, omit `--baseline` and the increase limits.
 

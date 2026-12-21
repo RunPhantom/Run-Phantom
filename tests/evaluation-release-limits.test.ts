@@ -102,6 +102,16 @@ test("JUnit reports a failed limit beside a failing case", async () => {
   expect(unmeasured.stdout).toContain("Reported cost (USD) lacks complete paired measurements.");
 });
 
+test("the service and every report format refuse an experiment as its own baseline", async () => {
+  const [id] = await experiments([[{}]]);
+  expect(() => service.compare(id, id)).toThrow("Choose two different experiments to compare");
+  for (const route of [`compare?baseline=${id}&candidate=${id}`, ...["json", "junit", "markdown"].map(format => `experiments/${id}/report?format=${format}&baseline=${id}`)]) {
+    const response = await fetch(`${url}/api/evaluations/${route}`);
+    expect(response.status, route).toBe(409);
+    expect(await response.json()).toEqual({ error: "Choose two different experiments to compare" });
+  }
+});
+
 test("decimal sums ignore order and keep differences too small for a tolerance", () => {
   expect(decimalSum([0.1, 0.2, 0.3])).toBe(0.6);
   expect(decimalSum([0.3, 0.2, 0.1])).toBe(0.6);
