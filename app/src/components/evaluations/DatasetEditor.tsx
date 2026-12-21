@@ -181,7 +181,7 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, onSaved, 
     </fieldset>
     <div className="space-y-2"><Button ref={saveButton} disabled={busy || historical || !!saveBlocker} aria-describedby={!busy && !historical && saveBlocker ? saveReason : undefined} onClick={() => void perform(async () => {
       const next = await evaluationsApi.saveRevision(revision.datasetId, revision.version, cases);
-      guard.saved(() => onSaved(next));
+      guard.saved(revision.datasetId, () => onSaved(next));
     })}>Save new revision</Button><DisabledReason id={saveReason} reason={!busy && !historical && saveBlocker} /></div>
     {guard.dialog}
     {busy && <p role="status" className="text-13">Updating dataset…</p>}

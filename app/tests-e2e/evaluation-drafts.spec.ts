@@ -290,4 +290,65 @@ for (const width of [1440, 390]) {
     await expect(revision(page)).toHaveValue("3");
     await expect(page.getByRole("combobox", { name: "Dataset", exact: true })).toHaveValue(dataset.datasetId);
   });
+
+  test(`dataset drafts: a save that finishes after leaving opens as the latest revision at ${width} px`, async ({ page, request, runPhantom }) => {
+    const { url } = runPhantom;
+    await seedEvaluationRuns(request, url);
+    const first = await createEvaluationDataset(request, url, [{ kind: "json" }], "First");
+    const second = await createEvaluationDataset(request, url, [{ kind: "json" }], "Second");
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(url + "/evaluations");
+    const selector = page.getByRole("combobox", { name: "Dataset", exact: true });
+    await selector.selectOption(first.datasetId);
+    await expect(page.getByLabel("Selected dataset revision")).toContainText("First");
+    await page.getByRole("button", { name: "Edit case Checkout result" }).click();
+    await name(page).fill("Reviewed");
+    await page.getByRole("button", { name: "Update case draft" }).click();
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    const endpoint = `${url}/api/evaluations/datasets/${first.datasetId}`;
+    await page.route(endpoint, async route => {
+      if (route.request().method() !== "PUT") return route.continue();
+      await held;
+      await route.continue();
+    });
+    const response = page.waitForResponse(item => item.request().method() === "PUT" && item.url() === endpoint);
+    await save(page).click();
+    try {
+      await selector.selectOption(second.datasetId);
+      await dialog(page).getByRole("button", { name: "Leave anyway" }).click();
+      await expect(page.getByLabel("Selected dataset revision")).toContainText("Second");
+    } finally { release(); }
+    expect((await response).status()).toBe(201);
+    await expect(page.getByRole("region", { name: "Dataset list" }).getByRole("row").filter({ hasText: "First" })).toContainText("Revision 3");
+    await expect(page.getByLabel("Selected dataset revision")).toContainText("Second");
+    await selector.selectOption(first.datasetId);
+    await expect(page.getByRole("button", { name: "Edit case Reviewed" })).toBeEnabled();
+    await expect(revision(page)).toHaveValue("3");
+    await expect(page.getByText(/immutable historical revision/)).toHaveCount(0);
+  });
 }
+
+test("dataset drafts: refreshing during a save still opens the saved revision", async ({ page, request, runPhantom }) => {
+  const { url } = runPhantom;
+  await seedEvaluationRuns(request, url);
+  const dataset = await createEvaluationDataset(request, url, [{ kind: "json" }]);
+  await page.goto(url + "/evaluations");
+  await page.getByRole("button", { name: "Edit case Checkout result" }).click();
+  await name(page).fill("Reviewed");
+  await page.getByRole("button", { name: "Update case draft" }).click();
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route(`${url}/api/evaluations/datasets/${dataset.datasetId}`, async route => {
+    if (route.request().method() === "PUT") await held;
+    await route.continue();
+  });
+  await save(page).click();
+  try {
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await dialog(page).getByRole("button", { name: "Leave anyway" }).click();
+  } finally { release(); }
+  await expect(revision(page)).toHaveValue("3");
+  await expect(page.getByRole("button", { name: "Edit case Reviewed" })).toBeEnabled();
+  expect(await unloadBlocked(page)).toBe(false);
+});

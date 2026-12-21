@@ -11,11 +11,11 @@ export function useDatasetDraftGuard(dirty: boolean, saving: boolean, returnFocu
   const cache = useQueryClient();
   const [pending, setPending] = useState<{ action: () => void; caseOnly: boolean } | null>(null);
   // A successful save or privacy clear may navigate in the same tick, before guard effects run again.
-  const released = useRef(false);
+  const released = useRef<"confirmed" | "left" | "cleared" | null>(null);
   // Refresh may keep the same editor mounted after a pending save settles.
   useLayoutEffect(() => {
-    released.current = false;
-    return () => { released.current = true; };
+    if (released.current !== "cleared") released.current = null;
+    return () => { if (released.current !== "cleared") released.current = "left"; };
   }, [key, saving]);
   const blocker = useBlocker(({ currentLocation, nextLocation }) => {
     if (released.current || !dirty) return false;
@@ -28,7 +28,7 @@ export function useDatasetDraftGuard(dirty: boolean, saving: boolean, returnFocu
   // The broker dispatches raw messages before event listeners, including the workspace URL reset.
   useRunPhantomMessage<{ event?: string }>(message => {
     if (message?.event !== "clear") return;
-    released.current = true;
+    released.current = "cleared";
     setPending(null);
     if (blocker.state === "blocked") blocker.reset();
     cache.setQueryData(["evaluations", "datasets"], []);
@@ -48,9 +48,15 @@ export function useDatasetDraftGuard(dirty: boolean, saving: boolean, returnFocu
     if (dirty) setPending({ action, caseOnly });
     else action();
   }
-  function saved(action: () => void) {
-    if (released.current) return;
-    released.current = true;
+  function saved(datasetId: string, action: () => void) {
+    if (released.current === "cleared") return;
+    if (released.current === "left") {
+      // Read the revision again instead of caching the response: this editor no longer hears a privacy clear.
+      void cache.invalidateQueries({ queryKey: ["evaluations", "datasets"] });
+      void cache.resetQueries({ queryKey: ["evaluations", "revision", datasetId] });
+      return;
+    }
+    released.current = "confirmed";
     action();
   }
   const leaving = blocker.state === "blocked";
@@ -70,10 +76,10 @@ export function useDatasetDraftGuard(dirty: boolean, saving: boolean, returnFocu
     }}
     onConfirm={() => {
       if (leaving) {
-        released.current = true;
+        released.current = "left";
         blocker.proceed();
       } else {
-        if (saving) released.current = true;
+        if (saving) released.current = "confirmed";
         pending?.action();
       }
     }}
