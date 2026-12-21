@@ -1,0 +1,93 @@
+import { useId, useState, type Ref } from "react";
+import type { Experiment, Review } from "../../api/evaluations";
+import { Button } from "../ui/button";
+import { DisabledReason, Field, Select } from "./field";
+import { textareaClass } from "./RuleEditor";
+
+type Draft = Pick<Review, "rating" | "note">;
+const empty: Draft = { rating: "pass", note: "" };
+
+export function HumanReview({ cases, visible, selected, onSelect, ratingRef, busy, active, reviews, error, onSave, onRetry }: {
+  cases: Experiment["results"];
+  visible: Experiment["results"];
+  selected: string;
+  onSelect: (id: string) => void;
+  ratingRef: Ref<HTMLSelectElement>;
+  busy: boolean;
+  active: boolean;
+  reviews: Review[] | undefined;
+  error: Error | null;
+  onSave: (caseId: string, draft: Draft) => Promise<void>;
+  onRetry: () => void;
+}) {
+  const reasonId = useId();
+  const [drafts, setDrafts] = useState(new Map<string, Draft>());
+  const [feedback, setFeedback] = useState<{ caseId: string; role: "alert" | "status"; message: string } | null>(null);
+  const names = new Map(cases.map(row => [row.caseId, row.caseName]));
+  const caseId = visible.some(row => row.caseId === selected) ? selected : "";
+  const draft = drafts.get(caseId) ?? empty;
+  const blocker = active ? "Wait for the experiment to finish before reviewing it."
+    : error ? "Refresh the review history before saving."
+      : !reviews ? "Loading reviews…" : !caseId ? "Choose the case you reviewed." : null;
+
+  function change(patch: Partial<Draft>) {
+    setFeedback(null);
+    setDrafts(previous => new Map(previous).set(caseId, { ...draft, ...patch }));
+  }
+
+  async function save() {
+    if (busy || blocker) return;
+    setFeedback(null);
+    try {
+      await onSave(caseId, draft);
+    } catch (cause) {
+      setFeedback({ caseId, role: "alert", message: cause instanceof Error ? cause.message : "Could not save this review." });
+      return;
+    }
+    setFeedback({ caseId, role: "status", message: "Human review saved. The automatic result is unchanged." });
+    setDrafts(previous => {
+      const next = new Map(previous);
+      next.delete(caseId);
+      return next;
+    });
+  }
+
+  return <section aria-label="Human review" className="space-y-3 border-t border-rp-line pt-4">
+    <h3>Human review</h3>
+    <p className="text-13 text-rp-ink-muted">Your rating stays separate from the automatic result. Each save adds a review to the history.</p>
+    <fieldset className="min-w-0 space-y-3" disabled={busy || active || !!error || !reviews}>
+      <div className="grid min-w-0 gap-3 sm:grid-cols-[minmax(0,1fr)_180px]">
+        <Field label="Review case">
+          <Select value={caseId} onChange={event => onSelect(event.target.value)}>
+            <option value="">Choose a case</option>
+            {visible.map(row => <option key={row.caseId} value={row.caseId}>{row.caseName}</option>)}
+          </Select>
+        </Field>
+        <Field label="Human rating">
+          <Select ref={ratingRef} disabled={!caseId} value={draft.rating} onChange={event => change({ rating: event.target.value as Draft["rating"] })}>
+            <option value="pass">Pass</option><option value="fail">Fail</option>
+          </Select>
+        </Field>
+      </div>
+      <Field label="Review note">
+        <textarea className={textareaClass} disabled={!caseId} maxLength={2000} value={draft.note} onChange={event => change({ note: event.target.value })} />
+      </Field>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button disabled={!!blocker} aria-describedby={blocker ? reasonId : undefined} onClick={() => void save()}>Save human review</Button>
+        <DisabledReason id={reasonId} reason={blocker} />
+        {feedback?.caseId === caseId && <p role={feedback.role}
+          className={feedback.role === "alert" ? "text-13 text-rp-danger" : "text-13"}>{feedback.message}</p>}
+      </div>
+    </fieldset>
+    {error ? <div role="alert" className="evaluation-alert">
+      <span>Review history is unavailable. {error.message}</span>
+      <Button size="sm" variant="outline" onClick={onRetry}>Retry reviews</Button>
+    </div> : reviews && <details>
+      <summary className="rp-disclosure cursor-pointer text-13">Review history ({reviews.length})</summary>
+      <ol className="mt-2 space-y-2 text-13">{reviews.map(review => <li key={review.id}>
+        <strong>{names.get(review.caseId) ?? "Case"}: {review.rating}</strong> · {new Date(review.createdAt).toLocaleString()}
+        <p className="whitespace-pre-wrap break-words">{review.note || "No note"}</p>
+      </li>)}</ol>
+    </details>}
+  </section>;
+}
