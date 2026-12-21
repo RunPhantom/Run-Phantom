@@ -22,9 +22,10 @@ export function candidateChoices(revision: DatasetRevision, preview: CandidatePr
   return revision.cases.map((_item, index) => {
     const alternatives = matches[index].filter(match => !sources.has(match.runId));
     // Count every competing match before checking freshness. A stale alternative cannot establish uniqueness.
-    const single = alternatives.length === 1 ? alternatives[0] : undefined;
+    const newer = alternatives.filter(match => match.newerCaseIndexes.includes(index));
+    const single = newer.length === 1 ? newer[0] : undefined;
     const suggestion = single && single.responseBytes !== null && updated.get(single.runId) === single.updatedAt ? single : undefined;
-    return { matches: matches[index], alternatives, suggestion };
+    return { matches: matches[index], alternatives, single, suggestion };
   });
 }
 

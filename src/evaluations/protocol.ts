@@ -53,7 +53,8 @@ export interface SnapshotRun {
 export interface CandidatePreview {
   datasetId: string; version: number; hash: string;
   inspected: number; hasMore: boolean; unavailable: number; samples: number;
-  matches: Array<{ runId: string; updatedAt: number; caseIndexes: number[]; responseBytes: number | null; snapshotTag: string }>;
+  /** newerCaseIndexes is the subset of caseIndexes with no source run, or whose source finished before this run started. */
+  matches: Array<{ runId: string; updatedAt: number; caseIndexes: number[]; newerCaseIndexes: number[]; responseBytes: number | null; snapshotTag: string }>;
 }
 export const normalizeEvaluationInput = (input: string) => input.replace(/\r\n/g, "\n");
 

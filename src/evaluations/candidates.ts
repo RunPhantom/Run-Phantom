@@ -3,7 +3,7 @@ import { getDrizzleDb } from "../db";
 import { isSampleRun } from "../sample-runs";
 import { judgeResponseBytes } from "./judge-request";
 import { loadSnapshot } from "./loader";
-import { normalizeEvaluationInput, type CandidatePreview, type Snapshot } from "./protocol";
+import { normalizeEvaluationInput, type CandidatePreview, type DatasetCase, type Snapshot } from "./protocol";
 import { getRevision } from "./store";
 import { EvaluationError, fields, object, parseId } from "./validation";
 
@@ -27,6 +27,16 @@ function requestedRuns(raw: unknown, hash: string, caseCount: number): string[] 
   return ids;
 }
 
+/** The time after which a run can show a change from each case's source. */
+function sourceTimes(cases: readonly DatasetCase[]): number[] {
+  const ids = [...new Set(cases.flatMap(item => item.sourceRunId ?? []))];
+  const rows = getDrizzleDb().$client.query(`SELECT id, last_updated_at updatedAt FROM runs WHERE id IN (${ids.map(() => "?").join(",")})`)
+    .all(...ids) as Array<{ id: string; updatedAt: number }>;
+  const finished = new Map(rows.map(row => [row.id, row.updatedAt]));
+  // sourceCapturedAt is when the case was saved. It is later than a deleted source, so it can only withhold a suggestion.
+  return cases.map(item => item.sourceRunId === null ? -Infinity : finished.get(item.sourceRunId) ?? item.sourceCapturedAt ?? Infinity);
+}
+
 /** One consistent read. Never send the inputs, answers or unrelated run IDs back to the caller. */
 export function previewCandidates(datasetId: string, version: number, selection?: unknown): CandidatePreview {
   const db = getDrizzleDb();
@@ -44,17 +54,18 @@ export function previewCandidates(datasetId: string, version: number, selection?
     const ids = selection === undefined ? null : requestedRuns(selection, revision.hash, revision.cases.length);
     const scope = ids ? `WHERE id IN (${ids.map(() => "?").join(",")})` : "ORDER BY last_updated_at DESC, rowid DESC LIMIT ?";
     const recent = db.$client.query(`SELECT CASE WHEN length(CAST(id AS BLOB)) <= 512 THEN id END id,
-      last_updated_at updatedAt, CASE WHEN length(CAST(metadata AS BLOB)) <= 8192 THEN metadata END metadata,
+      started_at startedAt, last_updated_at updatedAt, CASE WHEN length(CAST(metadata AS BLOB)) <= 8192 THEN metadata END metadata,
       COALESCE(length(CAST(metadata AS BLOB)) > 8192, 0) withheld
       FROM runs ${scope}`)
-      .all(...(ids ?? [MAX_RECENT_RUNS + 1])) as Array<{ id: string | null; updatedAt: number; metadata: string | null; withheld: number }>;
+      .all(...(ids ?? [MAX_RECENT_RUNS + 1])) as Array<{ id: string | null; startedAt: number; updatedAt: number; metadata: string | null; withheld: number }>;
     const metadataBytes = recent.reduce((sum, row) => sum + Buffer.byteLength(row.metadata ?? ""), 0);
     const budget = { remainingSpans: 2048, remainingBytes: 4 * 1024 * 1024 - metadataBytes };
     const result: CandidatePreview = {
       datasetId, version, hash: revision.hash, inspected: Math.min(recent.length, MAX_RECENT_RUNS),
       hasMore: recent.length > MAX_RECENT_RUNS, unavailable: 0, samples: 0, matches: [],
     };
-    for (const { id, updatedAt, metadata, withheld } of recent.slice(0, MAX_RECENT_RUNS)) {
+    const sources = sourceTimes(revision.cases);
+    for (const { id, startedAt, updatedAt, metadata, withheld } of recent.slice(0, MAX_RECENT_RUNS)) {
       if (id === null || !Number.isSafeInteger(updatedAt) || withheld) { result.unavailable++; continue; }
       if (isSampleRun({ id, metadata })) { result.samples++; continue; }
       try {
@@ -62,7 +73,8 @@ export function previewCandidates(datasetId: string, version: number, selection?
         if (snapshot.input === null) { result.unavailable++; continue; }
         const caseIndexes = casesByInput.get(normalizeEvaluationInput(snapshot.input));
         if (!caseIndexes) continue;
-        result.matches.push({ runId: id, updatedAt, caseIndexes, responseBytes: judgeResponseBytes(snapshot), snapshotTag: snapshotTag(snapshot) });
+        result.matches.push({ runId: id, updatedAt, caseIndexes, newerCaseIndexes: caseIndexes.filter(index => startedAt > sources[index]),
+          responseBytes: judgeResponseBytes(snapshot), snapshotTag: snapshotTag(snapshot) });
       } catch (error) {
         if (!(error instanceof EvaluationError)) throw error;
         result.unavailable++;
