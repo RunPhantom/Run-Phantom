@@ -207,6 +207,80 @@ describe("run facts cache", () => {
     expect(rows()).not.toBe(large);
   });
 
+  test("a live write recomputes only the runs whose spans changed", () => {
+    for (const id of ["streaming", "target", "quiet"]) { run(id); span(id, "llm", { payload: `prompt ${id}` }); }
+    const factsById = () => Object.fromEntries(rows().map(row => [row.id, row.facts]));
+    const initial = factsById();
+
+    db().run("INSERT INTO live_events(trace_id,type,content,timestamp) VALUES('streaming','token','x',1)");
+    db().run("UPDATE runs SET name='renamed' WHERE id='quiet'");
+    expect(rows().find(row => row.id === "streaming")!.live_event_count).toBe(1);
+    expect(rows().find(row => row.id === "quiet")!.name).toBe("renamed");
+    for (const id of ["streaming", "target", "quiet"]) expect(factsById()[id]).toBe(initial[id]);
+
+    // Ingest upserts the same span repeatedly while it streams.
+    for (const name of ["search", "read"]) db().run(`INSERT INTO spans(run_id,id,parent_span_id,name,span_type,status) VALUES('streaming','tool','llm',?,'TOOL_CALL','OK')
+      ON CONFLICT(run_id,id) DO UPDATE SET name=excluded.name`, [name]);
+    const streamed = factsById();
+    expect(streamed.streaming.toolCalls).toEqual({ read: 1 });
+    expect(streamed.target).toBe(initial.target);
+    expect(streamed.quiet).toBe(initial.quiet);
+
+    db().run("UPDATE spans SET run_id='target' WHERE run_id='streaming' AND id='tool'");
+    const moved = factsById();
+    expect(moved.streaming.toolCalls).toEqual({});
+    expect(moved.target.toolCalls).toEqual({ read: 1 });
+    expect(moved.quiet).toBe(initial.quiet);
+  });
+
+  test("reuses facts when a selection is too large to keep as a window", () => {
+    run("cached"); span("cached", "llm", { payload: "first" });
+    db().run("UPDATE runs SET metadata=printf('%.*c', ?, 'x')", [RUN_FACT_LIMITS.windowMetadataChars]);
+    const largeMetadata = facts("cached");
+    expect(facts("cached")).toBe(largeMetadata);
+    db().run("UPDATE runs SET metadata=NULL");
+    db().run("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < ?) INSERT INTO runs(id,name,started_at,last_updated_at) SELECT 'bulk-'||i,'bulk',1,1 FROM n", [RUN_FACT_LIMITS.windowRows]);
+    expect(rows()).toHaveLength(RUN_FACT_LIMITS.windowRows + 1);
+    expect(facts("cached")).toBe(largeMetadata);
+  });
+
+  test("a store with more runs than the cache holds still reuses the facts that fit", () => {
+    run("a"); span("a", "llm", { payload: "first" });
+    db().run("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i < ?) INSERT INTO runs(id,name,started_at,last_updated_at) SELECT 'bulk-'||i,'bulk',1,1 FROM n", [RUN_FACT_LIMITS.cacheEntries]);
+    const first = facts("a");
+    expect(facts("a")).toBe(first);
+    // A later selection takes the least recently used place.
+    run("z"); span("z", "llm", { payload: "last" });
+    const only = (id: string) => readRunWindow(db(), getDbPath(), "r.id = ?", [id])[0].facts;
+    const last = only("z");
+    db().run("INSERT INTO live_events(trace_id,type,content,timestamp) VALUES('z','token','x',1)");
+    expect(only("z")).toBe(last);
+  });
+
+  test("cached facts equal a fresh computation after any mix of writes", () => {
+    let state = 11;
+    const pick = (count: number) => { state = Math.imul(state, 1103515245) + 12345 >>> 0; return (state >>> 16) % count; };
+    const ids = ["a", "b", "c", "d"];
+    for (const id of ids) run(id);
+    const writes: Array<(id: string, spanId: string, value: string) => void> = [
+      (id, spanId, value) => db().run(`INSERT INTO spans(run_id,id,name,span_type,status,input_payload,start_time_ms) VALUES(?,?,'chat','LLM_GENERATION','OK',?,1)
+        ON CONFLICT(run_id,id) DO UPDATE SET input_payload=excluded.input_payload`, [id, spanId, value]),
+      (id, spanId, value) => db().run("INSERT OR REPLACE INTO spans(run_id,id,name,span_type,status) VALUES(?,?,?,'TOOL_CALL','ERROR')", [id, spanId, value]),
+      (id, _spanId, value) => db().run("UPDATE spans SET input_payload=? WHERE run_id=?", [value, id]),
+      (id, spanId) => db().run("DELETE FROM spans WHERE run_id=? AND id=?", [id, spanId]),
+      (id, spanId) => db().run("UPDATE OR REPLACE spans SET run_id=? WHERE id=?", [id, spanId]),
+      (id) => { db().run("DELETE FROM spans WHERE run_id=?", [id]); db().run("DELETE FROM runs WHERE id=?", [id]); run(id); },
+    ];
+    for (let step = 0; step < 300; step++) {
+      const write = () => writes[pick(writes.length)](ids[pick(ids.length)], `s${pick(3)}`, `text ${pick(10)}`);
+      if (pick(5)) write();
+      else { db().run("BEGIN"); write(); write(); db().run(pick(2) ? "COMMIT" : "ROLLBACK"); }
+      if (pick(3)) continue;
+      // Reads inside a caller's transaction never use the cache.
+      expect({ step, rows: rows() }).toEqual({ step, rows: db().transaction(() => rows())() });
+    }
+  });
+
   test("clearing history then importing the same IDs cannot recover a deleted preview", () => {
     run("same"); span("same", "llm", { payload: "private" });
     expect(rows()[0].facts.inputPreview).toBe("private");
