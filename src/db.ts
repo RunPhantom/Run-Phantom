@@ -772,7 +772,7 @@ export function upsertEventSpan(span: { id: string; run_id: string; name: string
     .run();
 }
 
-function runCaptureCompletion(attributes: string | null) {
+export function runCaptureCompletion(attributes: string | null) {
   if (!attributes || Buffer.byteLength(attributes) > 16384) return null;
   try {
     return captureCompletion(normalizeStoredSpan({ name: "", span_type: "AGENT_ROOT", input_payload: null, output_payload: null, attributes }).normalized.capture);

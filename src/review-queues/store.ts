@@ -6,6 +6,8 @@ import { parseId, parseVersion } from "../evaluations/validation";
 import { REVIEW_LIMITS as L, type ReviewItem, type ReviewQueue, type ReviewCounts, type ReviewItemSummary, type ReviewCursor } from "./protocol";
 import { parseQueueCreate, parseQueueInsert, parseReviewSchema, parseReviewJson, parseReviewDraft,
   freezeReviewSource, reviewHash, reviewItemId, reviewCaseId, parsePromotionRequest, parsePromotionReceipt, canonicalReviewJson, ReviewQueueError } from "./validation";
+import { parseIntakeOptions, parseIntakeConfirmation, scanReviewIntake } from "./intake";
+import type { IntakeReceipt, IntakePreview, ReviewSource } from "./protocol";
 import { applyReviewMutation, assertReviewItemIntegrity } from "./state";
 
 function missing(label: string): never { throw new ReviewQueueError("not_found", `${label} not found`, 404); }
@@ -95,26 +97,70 @@ export function readReviewItem(queueId: string, itemId: string, schema = readRev
     return item;
   } catch { return integrity(); }
 }
+function nextOrdinal(queueId: string) {
+  return parseVersion(getDrizzleDb().all<{ next_ordinal: number }>(sql`SELECT next_ordinal FROM review_queues WHERE id=${queueId}`)[0]!.next_ordinal);
+}
+
+/** Call inside the immediate transaction that selected these sources. */
+function appendDrafts(queue: ReviewQueue, sources: ReviewSource[], first: number): string[] {
+  if (!sources.length) return [];
+  if (reviewCounts(queue.id).total + sources.length > L.MAX_ITEMS_PER_QUEUE) throw new ReviewQueueError("retention_full", "Queue item limit reached", 409);
+  if (!Number.isSafeInteger(first + sources.length)) throw new ReviewQueueError("retention_full", "Queue ordering limit reached", 409);
+  const rows = sources.map((source, index) => {
+    const id = reviewItemId(queue.id, source.runId, source.requestedOutputSpanId);
+    const draft = parseReviewDraft({ name: source.runName, input: source.input, tags: [], target: {}, note: "" }, queue.schema);
+    return { id, source, draft, ordinal: first + index, sourceJson: canonicalReviewJson(source), draftJson: canonicalReviewJson(draft) };
+  });
+  const bytes = rows.reduce((sum, row) => sum + Buffer.byteLength(row.sourceJson) + Buffer.byteLength(row.draftJson), 0);
+  assertReviewRetention(bytes, rows.length);
+  const now = Date.now(), db = getDrizzleDb();
+  for (const { id, source, draft, ordinal, sourceJson, draftJson } of rows) {
+    db.run(sql`INSERT INTO review_queue_items(id,queue_id,ordinal,source_run_id,source_span_key,source_json,source_hash,draft_json,draft_hash,revision,state,created_at,updated_at)
+      VALUES(${id},${queue.id},${ordinal},${source.runId},${source.requestedOutputSpanId ?? ""},${sourceJson},${reviewHash({ schemaHash: queue.schemaHash, source })},${draftJson},${reviewHash(draft)},${ordinal},'draft',${now},${now})`);
+  }
+  db.run(sql`UPDATE review_queues SET next_ordinal=${first + rows.length} WHERE id=${queue.id}`);
+  return rows.map(row => row.id);
+}
+
 export function insertReviewItem(queueId: string, body: unknown): ReviewItem {
   const selection = parseQueueInsert(body);
   return getDrizzleDb().transaction(tx => {
     const queue = readReviewQueue(queueId), id = reviewItemId(queueId, selection.runId, selection.outputSpanId);
     if (tx.all(sql`SELECT id FROM review_queue_items WHERE id=${id} AND queue_id=${queueId}`)[0]) return readReviewItem(queueId, id, queue.schema);
     assertReviewRetention(0, 1);
-    if (reviewCounts(queueId).total >= L.MAX_ITEMS_PER_QUEUE) throw new ReviewQueueError("retention_full", "Queue item limit reached", 409);
     const source = freezeReviewSource(loadSnapshot(selection.runId, selection.outputSpanId ?? undefined), selection.outputSpanId);
-    const draft = parseReviewDraft({ name: source.runName, input: source.input, tags: [], target: {}, note: "" }, queue.schema);
-    const sourceJson = canonicalReviewJson(source), draftJson = canonicalReviewJson(draft);
-    assertReviewRetention(Buffer.byteLength(sourceJson) + Buffer.byteLength(draftJson), 1);
-    const ordinal = parseVersion(tx.all<{ next_ordinal: number }>(sql`SELECT next_ordinal FROM review_queues WHERE id=${queueId}`)[0]!.next_ordinal);
-    if (ordinal === Number.MAX_SAFE_INTEGER) throw new ReviewQueueError("retention_full", "Queue ordering limit reached", 409);
-    const now = Date.now();
-    tx.run(sql`INSERT INTO review_queue_items(id,queue_id,ordinal,source_run_id,source_span_key,source_json,source_hash,draft_json,draft_hash,revision,state,created_at,updated_at)
-      VALUES(${id},${queueId},${ordinal},${source.runId},${selection.outputSpanId ?? ""},${sourceJson},${reviewHash({ schemaHash: queue.schemaHash, source })},${draftJson},${reviewHash(draft)},${ordinal},'draft',${now},${now})`);
-    tx.run(sql`UPDATE review_queues SET next_ordinal=${ordinal + 1} WHERE id=${queueId}`);
+    appendDrafts(queue, [source], nextOrdinal(queueId));
     return readReviewItem(queueId, id, queue.schema);
   }, { behavior: "immediate" });
 }
+
+export function previewReviewIntake(queueId: string, body: unknown): IntakePreview {
+  const options = parseIntakeOptions(body);
+  return getDrizzleDb().transaction(() => {
+    readReviewQueue(queueId);
+    const slots = L.MAX_ITEMS_PER_QUEUE - reviewCounts(queueId).total;
+    return scanReviewIntake(queueId, options, slots, nextOrdinal(queueId)).preview;
+  });
+}
+
+export function applyReviewIntake(queueId: string, body: unknown): IntakeReceipt {
+  const { options, selected } = parseIntakeConfirmation(body);
+  return getDrizzleDb().transaction(tx => {
+    const queue = readReviewQueue(queueId), first = nextOrdinal(queueId);
+    const slots = L.MAX_ITEMS_PER_QUEUE - reviewCounts(queueId).total;
+    const { sources, preview } = scanReviewIntake(queueId, options, slots, first);
+    const chosen: ReviewSource[] = [];
+    for (const { runId, fingerprint } of selected) {
+      if (tx.all(sql`SELECT 1 FROM review_queue_items WHERE queue_id=${queueId} AND source_run_id=${runId} LIMIT 1`)[0]) continue;
+      if (!preview.candidates.some(c => c.runId === runId && c.fingerprint === fingerprint)) {
+        throw new ReviewQueueError("stale_preview", "The sample changed. Preview again before adding drafts.", 409);
+      }
+      chosen.push(sources.get(runId)!);
+    }
+    return { itemIds: appendDrafts(queue, chosen, first), alreadyQueued: selected.length - chosen.length };
+  }, { behavior: "immediate" });
+}
+
 export function persistReviewMutation(item: ReviewItem, expectedRevision: number): void {
   if (!Number.isSafeInteger(item.revision) || item.revision >= Number.MAX_SAFE_INTEGER) throw new ReviewQueueError("retention_full", "Review revision allocator limit reached", 409);
   const counter = parseVersion(getDrizzleDb().all<{ next_ordinal: number }>(sql`SELECT next_ordinal FROM review_queues WHERE id=${item.queueId}`)[0]?.next_ordinal);
