@@ -11,7 +11,8 @@ import { parseAdmissionV2 } from "../src/coding-hooks/context-v2";
 import { CANONICAL_COLUMNS } from "../src/coding-hooks/retained-version";
 import { HookRefusal } from "../src/coding-hooks/protocol";
 import { normalizeClaudeHook } from "../src/coding-hooks/claude";
-import { hookFixture, storeFixtureBinding as binding } from "./fixtures/coding-hooks-claude";
+import { hookFixture } from "./fixtures/coding-hooks-claude";
+import { storeFixtureBinding as binding } from "./fixtures/coding-hooks-store";
 
 // Actual migrated SQLite and exclusive kernel ownership; finite producer fixtures, no FD/capture claim.
 let directory: string, previous: string | undefined, lease: CodingHookOwnerLease, store: CodingHookStore;

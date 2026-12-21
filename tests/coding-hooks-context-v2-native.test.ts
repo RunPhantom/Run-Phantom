@@ -21,7 +21,8 @@ import { captureClaudeContextHook } from "../src/coding-hooks/context-client";
 import { normalizeStoredSpan } from "../src/spans/normalize";
 import { snapshotRun } from "../src/evaluations/snapshot";
 import type { SnapshotSpan, SnapshotRun } from "../src/evaluations/protocol";
-import { hookFixture, hookSession, seedHookInstallation, transcriptRecord } from "./fixtures/coding-hooks-claude";
+import { hookFixture, hookSession, transcriptRecord } from "./fixtures/coding-hooks-claude";
+import { seedHookInstallation } from "./fixtures/coding-hooks-store";
 
 let directory:string,previous:string|undefined,lease:CodingHookOwnerLease,store:CodingHookStore,contexts:ContextHookStore,controller:CodingHookController,manager:ClaudeHookManagement,binding:InstallationBinding,server:Server,origin:string,capFile:string;
 const identity=hookDigest(JSON.stringify(["runphantom.claude.session-identity/v1",hookSession]));
