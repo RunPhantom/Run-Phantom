@@ -12,10 +12,11 @@ export function useDatasetDraftGuard(dirty: boolean, saving: boolean, returnFocu
   const [pending, setPending] = useState<{ action: () => void; caseOnly: boolean } | null>(null);
   // A successful save or privacy clear may navigate in the same tick, before guard effects run again.
   const released = useRef(false);
+  // Refresh may keep the same editor mounted after a pending save settles.
   useLayoutEffect(() => {
     released.current = false;
     return () => { released.current = true; };
-  }, [key]);
+  }, [key, saving]);
   const blocker = useBlocker(({ currentLocation, nextLocation }) => {
     if (released.current || !dirty) return false;
     if (currentLocation.pathname !== nextLocation.pathname) return true;

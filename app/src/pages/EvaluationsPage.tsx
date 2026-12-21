@@ -103,6 +103,12 @@ export function EvaluationsPage() {
   function started(next: Experiment) { queryClient.setQueryData(["evaluations", "experiment", next.id], next); setSelectedExperiment(next.id); setExperimentOpen(false); void queryClient.invalidateQueries({ queryKey: ["evaluations", "experiments"] }); setNotice(`Experiment ${next.name} started. Results fill in as each check finishes.`); }
   async function importJson(value: string) { if (new TextEncoder().encode(value).byteLength > MAX_IMPORT_BYTES) throw new Error("Dataset import exceeds 2 MiB."); let parsed: unknown; try { parsed = parseJsonEvidence(value); } catch (cause) { if (cause instanceof LossyJsonNumberError) throw cause; throw new Error("Dataset import is not valid JSON."); } saved(await evaluationsApi.importDataset(parsed)); setPortableJson(""); setCreateOpen(false); setNotice("Portable dataset imported. Local source identities were not imported."); }
   async function createDataset() { saved(await evaluationsApi.createDataset(datasetName.trim())); setDatasetName(""); setCreateOpen(false); }
+  function refreshEvaluations() {
+    beforeDatasetChange(() => {
+      setError("");
+      void queryClient.invalidateQueries({ queryKey: ["evaluations"] });
+    });
+  }
   const queryError = datasets.error ?? revision.error ?? experiments.error;
   const evidence = params.get("view") === "evidence";
   const findings = params.get("view") === "findings";
@@ -132,10 +138,10 @@ export function EvaluationsPage() {
 
   return <>{tabs}<div className="evaluation-workspace">
     <PageHeader eyebrow="Evaluations" title="Evaluations" description={hasDatasets || experimentList.length ? undefined : "Turn captured runs into test cases, grade new runs against them and see what changed."} actions={<>
-      <Button variant="outline" disabled={datasets.isFetching || experiments.isFetching} onClick={() => void queryClient.invalidateQueries({ queryKey: ["evaluations"] })}>Refresh</Button>
+      <Button variant="outline" disabled={datasets.isFetching || experiments.isFetching} onClick={refreshEvaluations}>Refresh</Button>
       {!emptyWorkspace && <Button onClick={openCreate}><Plus aria-hidden="true" />New dataset</Button>}
     </>} />
-    {((error && !createOpen) || selectionError || queryError) && <div role="alert" className="evaluation-alert"><span>{(!createOpen && error) || selectionError || queryError?.message}</span><Button variant="destructive-outline" size="sm" onClick={() => { setError(""); void queryClient.invalidateQueries({ queryKey: ["evaluations"] }); }}>Refresh evaluations</Button></div>}
+    {((error && !createOpen) || selectionError || queryError) && <div role="alert" className="evaluation-alert"><span>{(!createOpen && error) || selectionError || queryError?.message}</span><Button variant="destructive-outline" size="sm" onClick={refreshEvaluations}>Refresh evaluations</Button></div>}
     {notice && <p role="status" className="evaluation-notice">{notice}</p>}
     {linkedRunId && <section aria-label="Run to evaluate" className="evaluation-linked-run">
       <div className="min-w-0 flex-1"><Eyebrow marker tone="accent">Evaluate run</Eyebrow><h2 className="mt-2">Add <span title={linkedRunId}>{linkedRunName}</span> to a dataset as a test case</h2>

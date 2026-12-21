@@ -170,3 +170,52 @@ test("dataset drafts: creation submission and deletion wait for explicit discard
   const remaining = await request.get(url + "/api/evaluations/datasets");
   expect(await remaining.json()).toMatchObject([{ id: dataset.datasetId }]);
 });
+
+test("dataset drafts: refreshing after another client saves waits for a decision", async ({ page, request, runPhantom }) => {
+  const { url } = runPhantom;
+  await seedEvaluationRuns(request, url);
+  const dataset = await createEvaluationDataset(request, url, [{ kind: "json" }]);
+  await page.goto(url + "/evaluations");
+  await name(page).fill("My unfinished case");
+  const update = await request.put(`${url}/api/evaluations/datasets/${dataset.datasetId}`, { data: {
+    expectedVersion: dataset.version,
+    cases: [{ name: "Other client", sourceRunId: EVALUATION_RUNS.baseline, rules: [{ kind: "json" }] }],
+  } });
+  expect(update.status()).toBe(201);
+
+  const refresh = page.getByRole("button", { name: "Refresh", exact: true });
+  await refresh.click();
+  await dialog(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(name(page)).toHaveValue("My unfinished case");
+  await expect(revision(page)).toHaveValue("2");
+  await refresh.click();
+  await dialog(page).getByRole("button", { name: "Discard changes" }).click();
+  await expect(page.getByRole("button", { name: "Edit case Other client" })).toBeVisible();
+  await expect(revision(page)).toHaveValue("3");
+  expect(await unloadBlocked(page)).toBe(false);
+});
+
+test("dataset drafts: refresh during a save cannot disable protection for subsequent edits", async ({ page, request, runPhantom }) => {
+  const { url } = runPhantom;
+  await seedEvaluationRuns(request, url);
+  const dataset = await createEvaluationDataset(request, url, [{ kind: "json" }]);
+  await page.goto(`${url}/evaluations?datasetId=${dataset.datasetId}&version=2`);
+  await page.getByRole("button", { name: "Remove case Checkout result" }).click();
+  let release!: () => void;
+  const pending = new Promise<void>(resolve => { release = resolve; });
+  await page.route(`${url}/api/evaluations/datasets/${dataset.datasetId}`, async route => {
+    await pending;
+    await route.fulfill({ status: 409, json: { error: "Dataset changed" } });
+  }, { times: 1 });
+  await save(page).click();
+  await expect(page.getByText("Updating dataset…")).toBeVisible();
+  try {
+    await page.getByRole("button", { name: "Refresh", exact: true }).click();
+    await dialog(page).getByRole("button", { name: "Leave anyway" }).click();
+  } finally { release(); }
+  await expect(page.getByText("Updating dataset…")).toHaveCount(0);
+  await name(page).fill("Next session");
+  expect(await unloadBlocked(page)).toBe(true);
+  await reports(page).click();
+  await expect(dialog(page).getByRole("button", { name: "Cancel" })).toBeFocused();
+});
