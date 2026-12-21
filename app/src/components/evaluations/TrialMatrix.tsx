@@ -22,20 +22,24 @@ const disagreed = (row: TrialCase) => row.outcomes.some(outcome => outcome.revie
 type Filter = TrialPattern | "all" | "repeated" | "disagreed";
 type OpenCase = (experimentId: string, caseId: string) => void;
 
-function CaseEvidence({ row, trials }: { row: TrialCase; trials: TrialAnalysis["trials"] }) {
+function CaseEvidence({ row, trials, onOpen }: { row: TrialCase; trials: TrialAnalysis["trials"]; onOpen: OpenCase }) {
   const [open, setOpen] = useState(false);
-  const navigating = useRef(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const opening = useRef(false);
   return <Dialog open={open} onOpenChange={setOpen}>
     <DialogTrigger asChild>
-      <button type="button" className="trial-case" aria-label={`Inspect ${row.name}`}>
+      <button ref={trigger} type="button" className="trial-case" aria-label={`Inspect ${row.name}`}>
         <span className="flex items-start gap-1">{row.name}<ArrowUpRight className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" /></span>
         <span className="evaluation-meta">{row.counts.pass}/{row.counts.total} passed{repeated(row) && " · Repeated failures"}</span>
       </button>
     </DialogTrigger>
     <DialogContent className="max-w-2xl [overflow-wrap:anywhere]" title={row.name}
       onCloseAutoFocus={event => {
-        if (navigating.current) event.preventDefault();
-        navigating.current = false;
+        if (!opening.current) return;
+        opening.current = false;
+        event.preventDefault();
+        // Opening an experiment may move focus to its results. Otherwise keep the reader's place in the table.
+        if (document.activeElement === document.body) trigger.current?.focus({ preventScroll: true });
       }}
       description={`${row.counts.pass} passed · ${row.counts.fail} failed · ${row.counts.inconclusive} inconclusive`}>
       <div className="mt-5 space-y-4 text-13">
@@ -48,15 +52,14 @@ function CaseEvidence({ row, trials }: { row: TrialCase; trials: TrialAnalysis["
         <ul className="divide-y divide-rp-line-muted">
           {row.outcomes.map((outcome, i) => {
             const failed = row.checks.flatMap((check, index) => check.failedTrials.includes(i) ? [index + 1] : []);
-            const params = new URLSearchParams({ experimentId: outcome.experimentId, caseId: row.caseId, section: "experiments" });
             return <li key={outcome.experimentId} className="flex flex-wrap items-center justify-between gap-x-4 py-2">
               <div className="min-w-0 flex-[1_1_240px]">
-                <Link className="inline-flex min-h-11 items-center font-semibold text-rp-blue hover:underline" to={`/evaluations?${params}`}
-                  onClick={event => {
-                    if (event.button || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-                    navigating.current = true;
+                <button type="button" aria-label={`Open experiment ${trials[i].name}`} className="inline-flex min-h-11 items-center text-left font-semibold text-rp-blue hover:underline"
+                  onClick={() => {
+                    opening.current = true;
                     setOpen(false);
-                  }}>{trials[i].name}</Link>
+                    onOpen(outcome.experimentId, row.caseId);
+                  }}>{trials[i].name}</button>
                 <p className="flex flex-wrap items-center gap-2 text-xs text-rp-ink-muted">
                   <span className="evaluation-outcome" data-outcome={outcome.status}>{outcome.status}</span>
                   {!!failed.length && <span>Failed {failed.length === 1 ? "check" : "checks"} {failed.join(", ")}</span>}
@@ -123,7 +126,7 @@ export function TrialMatrix({ analysis, onOpen }: { analysis: TrialAnalysis; onO
           </th>)}
         </tr></thead>
         <tbody>{filtered.slice(start, start + pageSize).map(row => <tr key={row.caseId}>
-          <th scope="row"><CaseEvidence row={row} trials={trials} /></th>
+          <th scope="row"><CaseEvidence row={row} trials={trials} onOpen={onOpen} /></th>
           {row.outcomes.map((outcome, index) => {
             const Icon = icons[outcome.status];
             return <td key={outcome.experimentId}>

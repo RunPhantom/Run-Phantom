@@ -2,7 +2,7 @@
 
 In **Evaluations → Repeated trials**, choose two to twenty finished experiments and select **Analyze selected trials**. The picker shows up to fifty recent experiments. The first selection sets the dataset revision. Each case needs a distinct capture in every selected experiment. Regrading one capture cannot demonstrate repeatability.
 
-The matrix follows selection order. Choose a verdict to open its experiment. Choose a case name to see which checks failed in each attempt, open the source run or send it to the review queue for inspection. Opening a link never adds an item to a queue. Frozen experiment evidence survives deletion of the source run.
+The matrix follows selection order. Choose a verdict, or a trial name in the case details, to open its experiment. Choose a case name to see which checks failed in each attempt, open the source run or send it to the review queue for inspection. Opening a link never adds an item to a queue. Frozen experiment evidence survives deletion of the source run.
 
 ## Interpret the counts
 
