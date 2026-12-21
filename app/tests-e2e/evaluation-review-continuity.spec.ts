@@ -35,6 +35,7 @@ test("saving from a filter names the reviewed case and moves on to the next one 
   const { form, coverage, reviewCase, rating, note, save } = await openExperiment(page, runPhantom.url);
   await coverage.getByRole("button", { name: "Unreviewed 3" }).click();
   await page.getByRole("button", { name: "Review case Value" }).click();
+  await expect(rating).toBeFocused();
   for (const [reviewed, next] of [["Value", "Total"], ["Total", "Shape"]]) {
     await note.fill(`Checked ${reviewed}`);
     await save.press("Enter");
@@ -157,7 +158,9 @@ test("a workspace clear missed during an outage erases unfinished review notes o
     sockets.push(socket);
   });
   await startCases(request, runPhantom.url, ["Shape"]);
-  const { form, reviewCase, note } = await openExperiment(page, runPhantom.url);
+  const { reviewCase, note } = await openExperiment(page, runPhantom.url);
+  // The offline notice makes the page inert, which hides it from role locators.
+  const form = page.locator('section[aria-label="Human review"]');
   const connection = page.locator("[data-connection-status]");
   await expect(connection).toHaveAttribute("data-connection-status", "connected");
   await reviewCase.selectOption({ label: "Shape" });
@@ -168,7 +171,7 @@ test("a workspace clear missed during an outage erases unfinished review notes o
   await Promise.all(sockets.map(socket => socket.close()));
   await expect(connection).toHaveAttribute("data-connection-status", "disconnected");
   expect((await request.post(`${runPhantom.url}/api/clear`)).ok()).toBe(true);
-  await expect(note).toHaveValue("Private customer detail");
+  await expect(form.locator("textarea")).toHaveValue("Private customer detail");
 
   online = true;
   await page.unroute("**/api/evaluations/**");
