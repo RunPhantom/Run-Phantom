@@ -1,0 +1,172 @@
+import { expect, test } from "./fixtures";
+import { createEvaluationDataset, EVALUATION_RUNS, seedEvaluationRuns } from "./evaluation-fixture";
+import type { Page } from "@playwright/test";
+
+const dialog = (page: Page) => page.getByRole("alertdialog");
+const name = (page: Page) => page.getByRole("textbox", { name: "Case name", exact: true });
+const reports = (page: Page) => page.getByRole("button", { name: "External reports", exact: true });
+const revision = (page: Page) => page.getByRole("combobox", { name: "Revision", exact: true });
+const save = (page: Page) => page.getByRole("button", { name: "Save new revision", exact: true });
+const unloadBlocked = (page: Page) => page.evaluate(() => !window.dispatchEvent(new Event("beforeunload", { cancelable: true })));
+
+test("dataset drafts: protect typed fields and rules across revision, history and workspace navigation", async ({ page, request, runPhantom }, info) => {
+  const { url } = runPhantom;
+  await seedEvaluationRuns(request, url);
+  const dataset = await createEvaluationDataset(request, url, [{ kind: "json" }]);
+  await page.goto(`${url}/evaluations?datasetId=${dataset.datasetId}&version=2`);
+  await revision(page).selectOption("1");
+  await expect(page.getByText(/immutable historical revision/)).toBeVisible();
+  await revision(page).selectOption("2");
+  await page.getByRole("button", { name: "Edit case Checkout result" }).click();
+  expect(await unloadBlocked(page)).toBe(false);
+  await page.getByRole("button", { name: "Update case draft" }).click();
+  await expect(save(page)).toBeDisabled();
+  expect(await unloadBlocked(page)).toBe(false);
+  await page.getByRole("button", { name: "Edit case Checkout result" }).click();
+  await name(page).fill("Handle the second charge");
+  await revision(page).focus();
+  await revision(page).selectOption("1");
+  await expect(dialog(page).getByRole("button", { name: "Cancel" })).toBeFocused();
+  for (const width of [1280, 320]) {
+    await page.setViewportSize({ width, height: 800 });
+    await expect(dialog(page)).toBeInViewport({ ratio: 1 });
+    await page.screenshot({ animations: "disabled", path: info.outputPath(`discard-dataset-${width}.png`) });
+  }
+  await page.keyboard.press("Escape");
+  await expect(revision(page)).toBeFocused();
+  await expect(revision(page)).toHaveValue("2");
+  await expect(name(page)).toHaveValue("Handle the second charge");
+  await name(page).fill("Checkout result");
+  expect(await unloadBlocked(page)).toBe(false);
+  await page.getByRole("button", { name: "Add rule", exact: true }).click();
+  expect(await unloadBlocked(page)).toBe(true);
+  await page.goBack();
+  await dialog(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(revision(page)).toHaveValue("2");
+  await expect(page.getByRole("group", { name: "Rule 2" })).toBeVisible();
+  await reports(page).click();
+  await dialog(page).getByRole("button", { name: "Discard changes" }).click();
+  await expect(page.getByRole("heading", { name: "External reports", exact: true })).toBeVisible();
+  expect(await unloadBlocked(page)).toBe(false);
+});
+
+test("dataset drafts: staged cases survive switching datasets and editing a second unfinished case", async ({ page, request, runPhantom }) => {
+  const { url } = runPhantom;
+  await seedEvaluationRuns(request, url);
+  const first = await createEvaluationDataset(request, url, [{ kind: "json" }], "First");
+  const second = await createEvaluationDataset(request, url, [{ kind: "json" }], "Second");
+  await page.goto(url + "/evaluations");
+  const selector = page.getByRole("combobox", { name: "Dataset", exact: true });
+  await expect(name(page)).toBeVisible();
+  const selected = await selector.inputValue();
+  const alternative = selected === first.datasetId ? second : first;
+  await page.getByRole("button", { name: "Remove case Checkout result" }).click();
+  await selector.selectOption(alternative.datasetId);
+  await dialog(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(selector).toHaveValue(selected);
+  await expect(save(page)).toBeEnabled();
+  await name(page).fill("Pending case");
+  await expect(save(page)).toBeDisabled();
+  await page.getByRole("checkbox", { name: /Use my own input/ }).check();
+  await page.getByRole("textbox", { name: /^Reference input/ }).fill("A private test input");
+  await page.getByRole("button", { name: "Add case", exact: true }).click();
+  await expect(save(page)).toBeEnabled();
+  await name(page).fill("Unfinished");
+  await page.getByRole("button", { name: "Edit case Pending case" }).click();
+  await dialog(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(name(page)).toHaveValue("Unfinished");
+  await page.getByRole("button", { name: "Discard case edits" }).click();
+  await dialog(page).getByRole("button", { name: "Discard changes" }).click();
+  await expect(name(page)).toHaveValue("");
+  await expect(name(page)).toBeFocused();
+  await expect(save(page)).toBeEnabled();
+  await expect(page.getByRole("button", { name: "Edit case Pending case" })).toBeVisible();
+  await page.getByRole("button", { name: `Open dataset ${alternative.datasetName}` }).click();
+  await dialog(page).getByRole("button", { name: "Discard changes" }).click();
+  await expect(selector).toHaveValue(alternative.datasetId);
+  await expect(page.getByRole("button", { name: "Edit case Checkout result" })).toBeVisible();
+  expect(await unloadBlocked(page)).toBe(false);
+});
+
+test("dataset drafts: keep a failed save guarded, then navigate to the saved revision without prompting", async ({ page, request, runPhantom }) => {
+  const { url } = runPhantom;
+  await seedEvaluationRuns(request, url);
+  const dataset = await createEvaluationDataset(request, url, [{ kind: "json" }]);
+  await page.goto(`${url}/evaluations?datasetId=${dataset.datasetId}&version=2`);
+  await page.getByRole("button", { name: "Edit case Checkout result" }).click();
+  await name(page).fill("Reviewed");
+  await page.getByRole("button", { name: "Update case draft" }).click();
+  let release!: () => void;
+  const saving = new Promise<void>(resolve => { release = resolve; });
+  const endpoint = `${url}/api/evaluations/datasets/${dataset.datasetId}`;
+  await page.route(endpoint, async route => {
+    await saving;
+    await route.fulfill({ status: 409, json: { error: "Dataset changed" } });
+  }, { times: 1 });
+  await save(page).click();
+  await expect(page.getByText("Updating dataset…")).toBeVisible();
+  try {
+    await reports(page).click();
+    await expect(dialog(page)).toContainText(/saving|save in progress/i);
+    await dialog(page).getByRole("button", { name: "Cancel" }).click();
+  } finally { release(); }
+  await expect(page.getByRole("region", { name: "Dataset cases" }).getByRole("alert")).toBeVisible();
+  expect(await unloadBlocked(page)).toBe(true);
+  await save(page).click();
+  await expect(revision(page)).toHaveValue("3");
+  await expect(page.getByRole("button", { name: "Edit case Reviewed" })).toBeVisible();
+  expect(await unloadBlocked(page)).toBe(false);
+  await reports(page).click();
+  await expect(page.getByRole("heading", { name: "External reports", exact: true })).toBeVisible();
+});
+
+test("dataset drafts: reject a browser reload, leave inspection alone and allow a privacy clear", async ({ page, request, runPhantom }) => {
+  const { url } = runPhantom;
+  await seedEvaluationRuns(request, url);
+  const dataset = await createEvaluationDataset(request, url, [{ kind: "json" }]);
+  await page.goto(`${url}/evaluations?datasetId=${dataset.datasetId}&version=2&runId=${EVALUATION_RUNS.baseline}`);
+  await expect(page.locator("[data-connection-status]")).toHaveAttribute("data-connection-status", "connected");
+  await expect(page.getByRole("region", { name: "Source snapshot" })).toBeVisible();
+  expect(await unloadBlocked(page)).toBe(false);
+  await name(page).click();
+  await name(page).fill("Private unfinished data");
+  await page.getByRole("region", { name: "Run to evaluate" }).getByRole("button", { name: "Dismiss" }).click();
+  await expect(page).not.toHaveURL(/runId=/);
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(name(page)).toHaveValue("Private unfinished data");
+  const [prompt] = await Promise.all([
+    page.waitForEvent("dialog"),
+    page.evaluate(() => { setTimeout(() => window.location.reload(), 0); }),
+  ]);
+  expect(prompt.type()).toBe("beforeunload");
+  await prompt.dismiss();
+  await expect(name(page)).toHaveValue("Private unfinished data");
+  await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("link", { name: "Runs", exact: true }).click();
+  await expect(dialog(page)).toBeVisible();
+  expect((await request.post(url + "/api/clear")).ok()).toBe(true);
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(name(page)).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Source snapshot" })).toHaveCount(0);
+  expect(await unloadBlocked(page)).toBe(false);
+});
+
+test("dataset drafts: creation submission and deletion wait for explicit discard", async ({ page, request, runPhantom }) => {
+  const { url } = runPhantom;
+  await seedEvaluationRuns(request, url);
+  const dataset = await createEvaluationDataset(request, url, [{ kind: "json" }]);
+  await page.goto(`${url}/evaluations?datasetId=${dataset.datasetId}&version=2`);
+  await name(page).fill("Not ready yet");
+  await page.getByRole("button", { name: "New dataset", exact: true }).click();
+  await page.getByRole("textbox", { name: "Dataset name", exact: true }).fill("New reference");
+  await page.getByRole("button", { name: "Create dataset", exact: true }).click();
+  await dialog(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(page.getByRole("textbox", { name: "Dataset name", exact: true })).toHaveValue("New reference");
+  await page.keyboard.press("Escape");
+  await expect(name(page)).toHaveValue("Not ready yet");
+  await page.getByText("Delete this dataset", { exact: true }).click();
+  await page.getByRole("button", { name: "Delete selected dataset", exact: true }).click();
+  await dialog(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(name(page)).toHaveValue("Not ready yet");
+  const remaining = await request.get(url + "/api/evaluations/datasets");
+  expect(await remaining.json()).toMatchObject([{ id: dataset.datasetId }]);
+});

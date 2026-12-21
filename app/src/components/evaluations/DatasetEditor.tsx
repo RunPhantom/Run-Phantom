@@ -1,4 +1,5 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { replaceEqualDeep } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { ArrowUpRight, ListChecks } from "lucide-react";
 import { Button } from "../ui/button";
@@ -10,12 +11,15 @@ import { evaluationsApi, type DatasetRevision, type DatasetCaseDraft, type Snaps
 import { useRuns } from "../../hooks/use-runs";
 import { runOptionLabel } from "./EvaluationOverview";
 import { toolRegression } from "./tool-regression";
+import { useDatasetDraftGuard, type BeforeDatasetChange } from "./use-dataset-draft-guard";
 
-export function DatasetEditor({ revision, latestVersion, initialRunId, onSaved }: { revision: DatasetRevision; latestVersion: number; initialRunId: string; onSaved: (revision: DatasetRevision) => void }) {
+export function DatasetEditor({ revision, latestVersion, initialRunId, onSaved, guardRef }: { guardRef: Ref<BeforeDatasetChange>; revision: DatasetRevision; latestVersion: number; initialRunId: string; onSaved: (revision: DatasetRevision) => void }) {
   const runs = useRuns();
   const [params, setParams] = useSearchParams();
   const saveButton = useRef<HTMLButtonElement>(null);
-  const [cases, setCases] = useState<DatasetCaseDraft[]>(() => revision.cases.map(item => ({ id: item.id, name: item.name, ...(item.input === null ? {} : { input: item.input }), ...(item.sourceRunId ? { sourceRunId: item.sourceRunId } : {}), ...(item.sourceSpanId ? { sourceSpanId: item.sourceSpanId } : {}), tags: item.tags, rules: item.rules })));
+  const caseInput = useRef<HTMLInputElement>(null);
+  const [savedCases] = useState<DatasetCaseDraft[]>(() => revision.cases.map(item => ({ id: item.id, name: item.name, ...(item.input === null ? {} : { input: item.input }), ...(item.sourceRunId ? { sourceRunId: item.sourceRunId } : {}), ...(item.sourceSpanId ? { sourceSpanId: item.sourceSpanId } : {}), tags: item.tags, rules: item.rules })));
+  const [cases, setCases] = useState(savedCases);
   const [sourceRunId, setSourceRunId] = useState(initialRunId);
   const [sourceSpanId, setSourceSpanId] = useState("");
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
@@ -25,7 +29,7 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, onSaved }
   const [input, setInput] = useState("");
   const [editedRules, setRules] = useState<RuleDraft[] | null>(null);
   const [editing, setEditing] = useState<number | null>(null);
-  const [dirty, setDirty] = useState(false);
+  const staged = cases !== savedCases;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
@@ -34,7 +38,45 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, onSaved }
   const draft = linkedTool && snapshot?.runId === sourceRunId ? toolRegression(params, snapshot) : null;
   // Late reads may provide defaults, but never replace a field the user has changed.
   const caseName = editedName ?? draft?.caseName ?? "";
-  const rules = editedRules ?? draft?.rules.map(ruleDraft) ?? [emptyRule()];
+  const original = editing === null ? undefined : cases[editing];
+  const originalRules = (original ?? draft)?.rules.map(ruleDraft) ?? [emptyRule()];
+  const rules = editedRules ?? originalRules;
+  const changed = caseName !== (original?.name ?? draft?.caseName ?? "") || tags !== (original?.tags?.join(", ") ?? "")
+    || overrideInput !== (original?.input !== undefined) || input !== (original?.input ?? "")
+    || (!!original && (sourceRunId !== (original.sourceRunId ?? "") || sourceSpanId !== (original.sourceSpanId ?? "")))
+    || (editedRules !== null && replaceEqualDeep(originalRules, editedRules) !== originalRules);
+  const guard = useDatasetDraftGuard(changed || staged || busy, busy, () => caseInput.current);
+  function resetForm() {
+    setEditing(null); setCaseName(null); setTags(""); setRules(null); setOverrideInput(false); setInput("");
+    setError(""); setNotice("");
+  }
+  useImperativeHandle(guardRef, (): BeforeDatasetChange => action => {
+    if (!changed && !staged && !busy) return action();
+    guard.confirm(() => {
+      setCases(savedCases);
+      resetForm();
+      action();
+    });
+  });
+  function editCase(item: DatasetCaseDraft, index: number) {
+    const edit = () => {
+      setEditing(index); setCaseName(item.name); setTags(item.tags?.join(", ") ?? ""); setRules(item.rules.map(ruleDraft));
+      if (sourceRunId !== (item.sourceRunId ?? "") || sourceSpanId !== (item.sourceSpanId ?? "")) setSnapshot(null);
+      setSourceRunId(item.sourceRunId ?? ""); setSourceSpanId(item.sourceSpanId ?? "");
+      setOverrideInput(item.input !== undefined); setInput(item.input ?? ""); setError(""); setNotice("");
+    };
+    if (changed) guard.confirm(edit, true);
+    else edit();
+  }
+  function removeCase(index: number) {
+    const remove = () => {
+      setCases(replaceEqualDeep(savedCases, cases.filter((_, at) => at !== index)));
+      if (editing === index) resetForm();
+      else if (editing !== null && editing > index) setEditing(editing - 1);
+    };
+    if (changed && editing === index) guard.confirm(remove, true);
+    else remove();
+  }
   const addReason = useId(), ruleReason = useId(), saveReason = useId();
   const [sourceState, setSourceState] = useState<"idle" | "loading" | "error">("idle");
   const [refresh, setRefresh] = useState(0);
@@ -59,8 +101,10 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, onSaved }
       if (!caseName.trim()) throw new Error("Case name is required.");
       if (!sourceRunId && !overrideInput) throw new Error("Choose a source run or explicitly provide reference input.");
       const next: DatasetCaseDraft = { ...(editing !== null && cases[editing].id ? { id: cases[editing].id } : {}), name: caseName.trim(), ...(sourceRunId ? { sourceRunId } : {}), ...(sourceSpanId ? { sourceSpanId } : {}), ...(overrideInput ? { input } : {}), tags: tags.split(",").map(value => value.trim()).filter(Boolean), rules: rules.map(buildRule) };
-      setCases(previous => editing === null ? [...previous, next] : previous.map((item, index) => index === editing ? next : item));
-      setDirty(true); setEditing(null); setCaseName(""); setTags(""); setRules([emptyRule()]); setNotice("Case added. Save a new revision to use it in an experiment.");
+      const updated = replaceEqualDeep(savedCases, editing === null ? [...cases, next] : cases.map((item, index) => index === editing ? next : item));
+      setCases(updated);
+      resetForm();
+      if (updated !== savedCases) setNotice(editing === null ? "Case added. Save a new revision to use it in an experiment." : "Case updated. Save a new revision to use it in an experiment.");
       if (editing === null && params.has("toolSpanId")) {
         setParams(previous => {
           const next = new URLSearchParams(previous);
@@ -76,13 +120,15 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, onSaved }
     : cases.length >= 50 ? "A dataset holds up to 50 cases. Remove one to add another."
       : sourceRunId && !snapshot ? sourceState === "loading" ? "Loading the source run…" : "Use Preview source to load the run first."
         : null;
+  const saveBlocker = changed ? (editing === null ? "Add the case or discard its edits before saving." : "Update the case draft or discard its edits before saving.")
+    : !staged ? "Add, edit or remove a case first." : null;
   return <section aria-label="Dataset cases" className="space-y-5">
-    <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-sm font-semibold">Cases · revision {revision.version}</h2><span className="text-xs text-[color:var(--rp-ink-muted)]">{cases.length} of 50 cases{dirty ? " · Unsaved changes" : ""}</span></div>
+    <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-sm font-semibold">Cases · revision {revision.version}</h2><span className="text-xs text-[color:var(--rp-ink-muted)]">{cases.length} of 50 cases{staged || changed ? " · Unsaved changes" : ""}</span></div>
     {historical && <p className="text-xs text-[color:var(--rp-warning)]">This is an immutable historical revision. Select the latest revision to make changes.</p>}
     {error && <p role="alert" className="text-xs text-[color:var(--rp-danger)]">{error}</p>}
     {notice && <p role="status" className="text-xs text-[color:var(--rp-ink-soft)]">{notice}</p>}
     {!cases.length && <p className="text-13 text-rp-ink-muted">No cases yet. Pick a captured run below, describe what a good result looks like, then save a new revision.</p>}
-    <ol className="space-y-3">{cases.map((item, index) => <li key={item.id ?? index} className="space-y-2 border-b border-[color:var(--rp-border)] pb-3"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-medium">{item.name}</h3><div className="flex gap-1"><Button variant="ghost" size="sm" disabled={historical || busy} aria-label={`Edit case ${item.name}`} onClick={() => { setEditing(index); setCaseName(item.name); setSourceRunId(item.sourceRunId ?? ""); setSourceSpanId(item.sourceSpanId ?? ""); setSnapshot(null); setOverrideInput(item.input !== undefined); setInput(item.input ?? ""); setTags(item.tags?.join(", ") ?? ""); setRules(item.rules.map(ruleDraft)); }}>Edit</Button><Button variant="ghost" size="sm" disabled={historical || busy} aria-label={`Remove case ${item.name}`} onClick={() => { setCases(previous => previous.filter((_, at) => at !== index)); setDirty(true); setEditing(null); }}>Remove</Button></div></div><ul className="space-y-1 text-xs text-[color:var(--rp-ink-soft)]">{item.rules.map((rule, at) => <li className="break-words" key={at}>{ruleLabel(rule)}</li>)}</ul></li>)}</ol>
+    <ol className="space-y-3">{cases.map((item, index) => <li key={item.id ?? index} className="space-y-2 border-b border-[color:var(--rp-border)] pb-3"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="text-sm font-medium">{item.name}</h3><div className="flex gap-1"><Button variant="ghost" size="sm" disabled={historical || busy} aria-label={`Edit case ${item.name}`} onClick={() => editCase(item, index)}>Edit</Button><Button variant="ghost" size="sm" disabled={historical || busy} aria-label={`Remove case ${item.name}`} onClick={() => removeCase(index)}>Remove</Button></div></div><ul className="space-y-1 text-xs text-[color:var(--rp-ink-soft)]">{item.rules.map((rule, at) => <li className="break-words" key={at}>{ruleLabel(rule)}</li>)}</ul></li>)}</ol>
     <fieldset id="new-case" disabled={busy || historical} className="min-w-0 scroll-mt-6 space-y-4">
       <h3 className="text-sm font-medium">{editing === null ? "Add a case" : "Edit case"}</h3>
       {draft && <section aria-label="Tool regression draft" className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-md border border-rp-wash-border bg-rp-wash px-4 py-3 text-13">
@@ -111,7 +157,7 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, onSaved }
         <SnapshotPreview snapshot={snapshot} />
       </details> : <SnapshotPreview snapshot={snapshot} />)}
       <div className="evaluation-editor-grid">
-        <Field label="Case name"><Input value={caseName} onChange={event => setCaseName(event.target.value)} maxLength={128} placeholder="Checkout result" /></Field>
+        <Field label="Case name"><Input ref={caseInput} value={caseName} onChange={event => setCaseName(event.target.value)} maxLength={128} placeholder="Checkout result" /></Field>
         <Field label="Tags (optional)" hint="Up to eight comma-separated tags."><Input value={tags} onChange={event => setTags(event.target.value)} /></Field>
       </div>
       <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={overrideInput} onChange={event => setOverrideInput(event.target.checked)} />Use my own input instead of the run’s input</label>
@@ -119,10 +165,14 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, onSaved }
       <div className="evaluation-editor-grid">
         {rules.map((draft, index) => <RuleEditor key={index} index={index} draft={draft} onChange={value => setRules(rules.map((item, at) => at === index ? value : item))} onRemove={rules.length > 1 ? () => setRules(rules.filter((_, at) => at !== index)) : undefined} />)}
       </div>
-      <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={rules.length >= 8} aria-describedby={rules.length >= 8 ? ruleReason : undefined} onClick={() => setRules([...rules, emptyRule()])}>Add rule</Button><Button disabled={!!addBlocker} aria-describedby={addBlocker ? addReason : undefined} onClick={addCase}>{editing === null ? "Add case" : "Update case draft"}</Button></div>
+      <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={rules.length >= 8} aria-describedby={rules.length >= 8 ? ruleReason : undefined} onClick={() => setRules([...rules, emptyRule()])}>Add rule</Button><Button disabled={!!addBlocker} aria-describedby={addBlocker ? addReason : undefined} onClick={addCase}>{editing === null ? "Add case" : "Update case draft"}</Button>{(changed || editing !== null) && <Button variant="ghost" onClick={() => changed ? guard.confirm(resetForm, true) : resetForm()}>{changed ? "Discard case edits" : "Cancel edit"}</Button>}</div>
       <DisabledReason id={ruleReason} reason={rules.length >= 8 && "A case holds up to 8 rules."} /><DisabledReason id={addReason} reason={addBlocker} />
     </fieldset>
-    <div className="space-y-2"><Button ref={saveButton} disabled={busy || historical || !dirty} aria-describedby={!busy && !historical && !dirty ? saveReason : undefined} onClick={() => void perform(async () => { const next = await evaluationsApi.saveRevision(revision.datasetId, revision.version, cases); onSaved(next); })}>Save new revision</Button><DisabledReason id={saveReason} reason={!busy && !historical && !dirty && "Add, edit or remove a case first."} /></div>
+    <div className="space-y-2"><Button ref={saveButton} disabled={busy || historical || !!saveBlocker} aria-describedby={!busy && !historical && saveBlocker ? saveReason : undefined} onClick={() => void perform(async () => {
+      const next = await evaluationsApi.saveRevision(revision.datasetId, revision.version, cases);
+      guard.saved(() => onSaved(next));
+    })}>Save new revision</Button><DisabledReason id={saveReason} reason={!busy && !historical && saveBlocker} /></div>
+    {guard.dialog}
     {busy && <p role="status" className="text-13">Updating dataset…</p>}
   </section>;
 }

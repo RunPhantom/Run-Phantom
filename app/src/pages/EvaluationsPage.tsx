@@ -8,6 +8,7 @@ import { Eyebrow, PageHeader } from "../components/ui/typography";
 import { Input } from "../components/ui/input";
 import { DisabledReason, Field, Select } from "../components/evaluations/field";
 import { DatasetEditor } from "../components/evaluations/DatasetEditor";
+import type { BeforeDatasetChange } from "../components/evaluations/use-dataset-draft-guard";
 import { RepeatedTrials } from "../components/evaluations/RepeatedTrials";
 import { StartExperiment, ExperimentResults, CompareExperiments } from "../components/evaluations/Experiments";
 import { textareaClass } from "../components/evaluations/RuleEditor";
@@ -48,6 +49,17 @@ export function EvaluationsPage() {
       : explicitSelection && revision.isError ? "Selected dataset revision is unavailable. Choose an existing revision to continue." : "";
   const visibleRevision = !selectionError && !datasets.isError && !revision.isError ? revision.data : undefined;
   const datasetSection = useRef<HTMLElement>(null);
+  const draftGuard = useRef<BeforeDatasetChange>(null);
+  function beforeDatasetChange(action: () => void) {
+    if (draftGuard.current) draftGuard.current(action);
+    else action();
+  }
+  function chooseRevision(id: string, nextVersion?: number) {
+    if (explicitSelection) return selectRevision(id, nextVersion);
+    if (id !== datasetId || (nextVersion ?? dataset?.latestVersion) !== visibleRevision?.version) {
+      beforeDatasetChange(() => selectRevision(id, nextVersion));
+    }
+  }
   function selectRevision(id: string, nextVersion?: number) {
     setSelectedDataset(id); setVersion(nextVersion);
     if (explicitSelection) {
@@ -114,9 +126,9 @@ export function EvaluationsPage() {
   const experimentBlocker = !visibleRevision ? "Choose a dataset first."
     : historicalSelection ? "Select the latest revision to start an experiment."
       : !visibleRevision.cases.length ? "Add a case and save a new revision first." : null;
-  const openDataset = (id: string) => { selectRevision(id); datasetSection.current?.scrollIntoView({ block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); };
+  const openDataset = (id: string) => { chooseRevision(id); datasetSection.current?.scrollIntoView({ block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" }); };
   const nameField = <Field label="Dataset name"><Input value={datasetName} onChange={event => { setNameTouched(true); setDatasetName(event.target.value); }} placeholder="Checkout regression cases" maxLength={128} /></Field>;
-  const createButton = (reasonId: string) => <div className="space-y-2"><Button disabled={busy || !!createBlocker} aria-describedby={createBlocker ? reasonId : undefined} onClick={() => void perform(createDataset)}>Create dataset</Button><DisabledReason id={reasonId} reason={!busy && createBlocker} /></div>;
+  const createButton = (reasonId: string) => <div className="space-y-2"><Button disabled={busy || !!createBlocker} aria-describedby={createBlocker ? reasonId : undefined} onClick={() => beforeDatasetChange(() => void perform(createDataset))}>Create dataset</Button><DisabledReason id={reasonId} reason={!busy && createBlocker} /></div>;
 
   return <>{tabs}<div className="evaluation-workspace">
     <PageHeader eyebrow="Evaluations" title="Evaluations" description={hasDatasets || experimentList.length ? undefined : "Turn captured runs into test cases, grade new runs against them and see what changed."} actions={<>
@@ -155,11 +167,11 @@ export function EvaluationsPage() {
           <Button disabled={!!experimentBlocker} aria-describedby={experimentBlocker ? experimentReason : undefined} onClick={() => { experimentFocus.remember(); setExperimentOpen(true); }}>New experiment</Button></div>
       </div>
       <DisabledReason id={experimentReason} reason={experimentBlocker} />
-      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_200px]"><Field label="Dataset"><Select value={selectionError ? "" : datasetId} onChange={event => selectRevision(event.target.value)} disabled={busy}>{selectionError && <option value="">Choose an available dataset</option>}{datasets.data?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</Select></Field><Field label="Revision"><Select value={selectionError ? "" : selectedVersion ?? dataset?.latestVersion ?? 1} onChange={event => { if (explicitSelection) selectRevision(datasetId, Number(event.target.value)); else setVersion(Number(event.target.value)); }} disabled={busy || !dataset}>{selectionError && <option value="">Choose an available revision</option>}{Array.from({ length: dataset?.latestVersion ?? revision.data?.version ?? 1 }, (_, index) => index + 1).map(item => <option value={item} key={item}>Revision {item}{item === dataset?.latestVersion ? " (latest)" : ""}</option>)}</Select></Field></div>
+      <div className="grid gap-3 sm:grid-cols-[minmax(0,1fr)_200px]"><Field label="Dataset"><Select value={selectionError ? "" : datasetId} onChange={event => chooseRevision(event.target.value)} disabled={busy}>{selectionError && <option value="">Choose an available dataset</option>}{datasets.data?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</Select></Field><Field label="Revision"><Select value={selectionError ? "" : selectedVersion ?? dataset?.latestVersion ?? 1} onChange={event => chooseRevision(datasetId, Number(event.target.value))} disabled={busy || !dataset}>{selectionError && <option value="">Choose an available revision</option>}{Array.from({ length: dataset?.latestVersion ?? revision.data?.version ?? 1 }, (_, index) => index + 1).map(item => <option value={item} key={item}>Revision {item}{item === dataset?.latestVersion ? " (latest)" : ""}</option>)}</Select></Field></div>
       {visibleRevision && <div className="evaluation-revision-context" aria-label="Selected dataset revision"><strong>{visibleRevision.datasetName}</strong><span>Revision {visibleRevision.version}{visibleRevision.version === dataset?.latestVersion ? " · Latest" : dataset && visibleRevision.version < dataset.latestVersion ? " · Historical" : ""}</span><span className="evaluation-meta">{plural(visibleRevision.cases.length, "saved case")}</span></div>}
       {revision.isLoading && datasetId && !selectionError && <p role="status" className="evaluation-meta">Loading dataset revision…</p>}
-      {visibleRevision && <div className="evaluation-cases"><DatasetEditor key={`${visibleRevision.datasetId}:${visibleRevision.version}`} revision={visibleRevision} latestVersion={dataset?.latestVersion ?? visibleRevision.version} initialRunId={linkedRunId} onSaved={saved} /></div>}
-      {datasetId && !selectionError && <details className="evaluation-management"><summary>Delete this dataset</summary><div className="mt-2 space-y-3"><p className="evaluation-meta">Deleting removes every revision of this dataset. Experiments that used it, and their human reviews, stay available.</p><Button variant="destructive-outline" disabled={busy} onClick={() => void perform(async () => { await evaluationsApi.deleteDataset(datasetId); setSelectedDataset(""); setVersion(undefined); await queryClient.invalidateQueries({ queryKey: ["evaluations"] }); setNotice("Dataset deleted. Its experiments are still listed."); })}>Delete selected dataset</Button></div></details>}
+      {visibleRevision && <div className="evaluation-cases"><DatasetEditor guardRef={draftGuard} key={`${visibleRevision.datasetId}:${visibleRevision.version}`} revision={visibleRevision} latestVersion={dataset?.latestVersion ?? visibleRevision.version} initialRunId={linkedRunId} onSaved={saved} /></div>}
+      {datasetId && !selectionError && <details className="evaluation-management"><summary>Delete this dataset</summary><div className="mt-2 space-y-3"><p className="evaluation-meta">Deleting removes every revision of this dataset. Experiments that used it, and their human reviews, stay available.</p><Button variant="destructive-outline" disabled={busy} onClick={() => beforeDatasetChange(() => void perform(async () => { await evaluationsApi.deleteDataset(datasetId); setSelectedDataset(""); setVersion(undefined); await queryClient.invalidateQueries({ queryKey: ["evaluations"] }); setNotice("Dataset deleted. Its experiments are still listed."); }))}>Delete selected dataset</Button></div></details>}
     </section>}
     {(hasDatasets || experimentList.length > 0) && <div className="evaluation-analysis-grid"><CompareExperiments experiments={experimentList} request={compareRequest} /><RepeatedTrials experiments={experimentList} onOpen={setSelectedExperiment} /></div>}
   </div>
@@ -168,7 +180,7 @@ export function EvaluationsPage() {
         <div className="evaluation-dialog-body mt-5 space-y-4">
           {nameField}
           {createButton(createDialogReason)}
-          <details className="border-t border-rp-line-muted pt-2"><summary>Import a dataset file instead</summary><div className="mt-3 space-y-4"><p className="evaluation-meta">Use a JSON file exported from Run Phantom. It brings case names, inputs, tags and rules; links to runs in the other workspace are left out.</p><Field label="Import dataset file"><input type="file" accept=".json,application/json" className="text-xs" disabled={busy} onChange={event => { const file = event.target.files?.[0]; if (file) void perform(async () => { if (file.size > MAX_IMPORT_BYTES) throw new Error("Dataset import exceeds 2 MiB."); setPortableJson(await file.text()); }); event.target.value = ""; }} /></Field><Field label="Dataset JSON"><textarea className={`${textareaClass} min-h-36`} maxLength={MAX_IMPORT_BYTES} value={portableJson} onChange={event => setPortableJson(event.target.value)} /></Field><div className="space-y-2"><Button variant="outline" disabled={busy || !portableJson.trim()} aria-describedby={!portableJson.trim() ? importReason : undefined} onClick={() => void perform(() => importJson(portableJson))}>Import JSON</Button><DisabledReason id={importReason} reason={!busy && !portableJson.trim() && "Choose a file or paste the dataset JSON."} /></div></div></details>
+          <details className="border-t border-rp-line-muted pt-2"><summary>Import a dataset file instead</summary><div className="mt-3 space-y-4"><p className="evaluation-meta">Use a JSON file exported from Run Phantom. It brings case names, inputs, tags and rules; links to runs in the other workspace are left out.</p><Field label="Import dataset file"><input type="file" accept=".json,application/json" className="text-xs" disabled={busy} onChange={event => { const file = event.target.files?.[0]; if (file) void perform(async () => { if (file.size > MAX_IMPORT_BYTES) throw new Error("Dataset import exceeds 2 MiB."); setPortableJson(await file.text()); }); event.target.value = ""; }} /></Field><Field label="Dataset JSON"><textarea className={`${textareaClass} min-h-36`} maxLength={MAX_IMPORT_BYTES} value={portableJson} onChange={event => setPortableJson(event.target.value)} /></Field><div className="space-y-2"><Button variant="outline" disabled={busy || !portableJson.trim()} aria-describedby={!portableJson.trim() ? importReason : undefined} onClick={() => beforeDatasetChange(() => void perform(() => importJson(portableJson)))}>Import JSON</Button><DisabledReason id={importReason} reason={!busy && !portableJson.trim() && "Choose a file or paste the dataset JSON."} /></div></div></details>
           {error && <p role="alert" className="text-13 text-rp-danger">{error}</p>}
         </div>
       </DialogContent>
