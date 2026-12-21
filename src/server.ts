@@ -140,6 +140,8 @@ import { BrowserAutomation } from "./verification/automation";
 import { browserHostConfig } from "./verification/browser-provider";
 import { createBrowserRouter } from "./verification/browser-router";
 import { createEvaluationService } from "./evaluations/service";
+import { ExecutionRuntime } from "./evaluations/execution-runtime";
+import { createExecutionRouter } from "./evaluations/execution-router";
 import { createEvaluationRouter } from "./evaluations/router";
 import { createReviewQueueRouter } from "./review-queues/router";
 import { EvidenceImportService } from "./evaluations/evidence-import";
@@ -837,6 +839,7 @@ export async function createServer(port: number, options: { comparisons?: Compar
   const browserAutomation = new BrowserAutomation(browserHostConfig(), broadcast);
   const evaluations = createEvaluationService();
   const evidenceDatabase = getDrizzleDb().$client;
+  const executions = new ExecutionRuntime(evidenceDatabase, hookOwner.lease);
   evidenceDatabase.transaction(() => {
     evidenceDatabase.query("INSERT OR IGNORE INTO evaluation_evidence_scopes(scope_key,generation,active) VALUES('local:local',1,1)").run();
     evidenceDatabase.query("INSERT INTO prompt_scope_controls(scope_key,generation) SELECT scope_key,1 FROM evaluation_evidence_scopes WHERE scope_key='local:local' ON CONFLICT(scope_key) DO NOTHING").run();
@@ -871,6 +874,7 @@ export async function createServer(port: number, options: { comparisons?: Compar
   let acpTransitioning = false;
   const closeHttp = server.close.bind(server);
   let shutdownTask: Promise<void> | undefined;
+  let workspaceClear: Promise<void> | undefined;
   let httpCloseError: Error | undefined;
   function closeServer(): Promise<void> {
     if (shutdownTask) return shutdownTask;
@@ -878,6 +882,7 @@ export async function createServer(port: number, options: { comparisons?: Compar
     acpWorkspaceEpoch++;
     acpProviderEpoch++;
     changes.close();
+    const executionsClosed = executions.close();
     // Fence hook publication synchronously alongside the ACP authority transition.
     let revocationError: Error | undefined;
     try { hookOwner.store.rotateOwner(); } catch (error) { revocationError = error instanceof Error ? error : new Error("Hook revocation unavailable"); } finally { hookOwner.revoke(); }
@@ -897,7 +902,11 @@ export async function createServer(port: number, options: { comparisons?: Compar
         for (const socket of openSockets) socket.destroy();
         const error = await httpClosed;
         if (error && (error as NodeJS.ErrnoException).code !== "ERR_SERVER_NOT_RUNNING") throw error;
-      } finally { closeDb(); await hookOwner.close(); }
+      } finally {
+        await Promise.allSettled([executionsClosed, workspaceClear]);
+        closeDb();
+        await hookOwner.close();
+      }
       if (revocationError) throw revocationError;
     })();
     return shutdownTask;
@@ -1155,6 +1164,11 @@ export async function createServer(port: number, options: { comparisons?: Compar
     }
     next();
   });
+
+  // Remote allowlists do not grant execution authority, even for read-only result requests.
+  app.use("/api/evaluations/executions",
+    createLocalOriginGuard({ daemonPort: currentServerPort, uiPort: configuredUiPort }),
+    createExecutionRouter(executions));
 
   // This one identity binary transport remains behind every local-access guard.
   app.post("/api/evaluations/evidence/imports", evidenceBinaryHandler(evidenceImports, evidenceOwner));
@@ -2020,14 +2034,22 @@ export async function createServer(port: number, options: { comparisons?: Compar
     res.json(tailLiveEvents(req.params.id, opts));
   });
   app.post("/api/clear", (_req, res) => {
+    if (workspaceClear || shutdownTask) { res.status(409).json({ error: "Workspace transition in progress" }); return; }
     hookOwner.store.rotateOwner();
     clearingHooks = true;
+    const executionsDrained = executions.beginClear();
     const draining = hookController.close();
-    void Promise.all([draining, browserAutomation.reset(), evidenceImports.clear(evidenceOwner), ...hookManagementWork]).then(() => {
+    workspaceClear = Promise.allSettled([executionsDrained, draining, browserAutomation.reset(), evidenceImports.clear(evidenceOwner), ...hookManagementWork]).then(results => {
+      if (shutdownTask || results.some(result => result.status === "rejected")) throw new Error("Workspace clear interrupted");
       evaluations.reset();
       for (const id of verification.bridge.sessions.keys()) verification.bridge.remove(id);
-      clearAll(); hookController = new CodingHookController(hookOwner.store, runId => broadcast("spans", { runIds: [runId] })); clearingHooks = false; broadcast("clear", {}); res.json({ ok: true });
-    }).catch(() => res.status(500).json({ error: "Workspace clear failed" }));
+      executions.finishClear(clearAll);
+      hookController = new CodingHookController(hookOwner.store, runId => broadcast("spans", { runIds: [runId] }));
+      clearingHooks = false;
+      broadcast("clear", {});
+      res.json({ ok: true });
+    }).catch(() => { res.status(500).json({ error: "Workspace clear failed" }); })
+      .finally(() => { workspaceClear = undefined; });
   });
 
   app.get("/api/workspace/active", (_req, res) => {
