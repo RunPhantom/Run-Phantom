@@ -154,7 +154,12 @@ test("malformed or oversized evidence stays bounded per capture without exposing
   for (let i = 0; i < 256; i++) append.run("many", "span-" + i, "root");
   append.run("orphan", "child", "absent");
   const result = await preview(request(dataset(), "malformed", "huge-meta", "duplicate-meta", "redacted", "huge", "many", "orphan", "ok"));
-  for (const row of result.rows.slice(0, -1)) expect(row).toMatchObject({ status: "inconclusive", checked: 0 });
+  for (const row of result.rows.slice(0, -1)) {
+    // A withheld response still leaves an input to match, so its own check reports the gap.
+    expect(row).toMatchObject(row.runId === "redacted"
+      ? { status: "inconclusive", checked: 1, reason: "Check 1 lacks enough recorded evidence." }
+      : { status: "inconclusive", checked: 0 });
+  }
   expect(result.rows.at(-1)?.status).toBe("pass");
   expect(JSON.stringify(result)).not.toContain("Private");
 });
@@ -202,4 +207,27 @@ test("conflicting tool identities and oversized aggregate payloads cannot establ
   const revision = dataset([{ kind: "tools", operation: "forbidden", names: ["refund"] }]);
   const result = await preview(request(revision, "conflict", "oversized-total", "normal"));
   expect(result.rows.map(row => row.status)).toEqual(["inconclusive", "inconclusive", "pass"]);
+});
+
+test("a crashed run without a response still fails the checks its trace can prove", async () => {
+  capture("crash", input, null, "ERROR");
+  db().run("INSERT INTO spans(run_id,id,parent_span_id,name,span_type,status,input_payload,start_time_ms,end_time_ms,attributes) VALUES('crash','bad-tool','root','delete_account','TOOL_CALL','ERROR','{}',2,3,'{}')");
+  const errors: Rule = { kind: "errors", max: 0 }, forbidden: Rule = { kind: "tools", operation: "forbidden", names: ["delete_account"] };
+  for (const rule of [errors, forbidden, { kind: "budget", metric: "toolCalls", max: 0 }, { kind: "budget", metric: "durationMs", max: 5 }] as Rule[]) {
+    const revision = dataset([rule]);
+    expect((await preview(request(revision, "crash"))).rows[0]).toMatchObject({ status: "fail", caseId: revision.cases[0].id, checked: 1, total: 1 });
+  }
+  expect((await preview(request(dataset([equals, errors]), "crash"))).rows[0])
+    .toMatchObject({ status: "fail", reason: "Check 2 failed.", sourceSpanId: "bad-tool", checked: 2, total: 2 });
+  expect((await preview(request(dataset([forbidden]), "crash"))).rows[0].sourceSpanId).toBe("bad-tool");
+});
+
+test("missing, private or ambiguous responses never pass, even when every other check does", async () => {
+  capture("silent", input, null); capture("private", input, "Authorization: Bearer abcdefghijklmnopqrstuvwxyz");
+  capture("ambiguous", input, '{"id":"other","\\u0069d":"paid"}'); capture("answered");
+  const ids = ["silent", "private", "ambiguous", "answered"];
+  const statuses = async (...rules: Rule[]) => (await preview(request(dataset(rules), ...ids))).rows.map(row => row.status);
+  expect(await statuses({ kind: "errors", max: 0 })).toEqual(["inconclusive", "inconclusive", "inconclusive", "pass"]);
+  expect(await statuses({ kind: "jsonPath", path: "id", equals: "other" })).toEqual(["inconclusive", "inconclusive", "inconclusive", "fail"]);
+  expect(await statuses({ kind: "tools", operation: "required", names: ["lookup"] })).toEqual(["fail", "fail", "fail", "fail"]);
 });

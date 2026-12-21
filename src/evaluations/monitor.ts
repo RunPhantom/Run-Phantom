@@ -102,7 +102,7 @@ const payloadSizes = ["input_payload", "output_payload", "attributes", "otlp_evi
   .map(column => `coalesce(length(CAST(${column} AS BLOB)),0)`);
 const payloadSizeSql = `SELECT sum(${payloadSizes.join(" + ")}) AS bytes, max(max(${payloadSizes.join(", ")})) AS largest FROM spans WHERE run_id=?`;
 
-function completedSnapshot(runId: string): Snapshot | null {
+function readableSnapshot(runId: string): Snapshot | null {
   const size = db().query(payloadSizeSql).get(runId) as { bytes: number; largest: number };
   if (size.bytes > LIMIT.traceBytes || size.largest > L.MAX_PAYLOAD_BYTES) return null;
   const spans = db().query(`SELECT attributes,
@@ -123,22 +123,27 @@ function completedSnapshot(runId: string): Snapshot | null {
     } catch { return null; }
   }
   const snapshot = loadSnapshot(runId);
-  if (!snapshot.complete || !snapshot.output.complete || !snapshot.toolsComplete || snapshot.input === null
-    || snapshot.metrics.errorSpans === null || snapshot.redacted || snapshot.truncated
-    || ambiguousJson(snapshot.input) || ambiguousJson(snapshot.output.value)
+  if (!snapshot.complete || snapshot.input === null || ambiguousJson(snapshot.input)
     || snapshot.tools.some(tool => !tool.name || tool.name.trim() !== tool.name)) return null;
+  // Duplicate keys leave the response unreadable, but not the errors and tools around it.
+  if (ambiguousJson(snapshot.output.value)) snapshot.output.complete = false;
   return snapshot;
+}
+
+/** A failed check stands on its own evidence, even in a crashed run. A pass needs all of it. */
+function canPass({ output, toolsComplete, metrics, redacted, truncated }: Snapshot): boolean {
+  return output.complete && toolsComplete && metrics.errorSpans !== null && !redacted && !truncated;
 }
 
 function checkRun(runId: string, cases: DatasetCase[], eligible: boolean, request: MonitorRequest): MonitorRow {
   const row: MonitorRow = { runId, caseId: null, status: "inconclusive", sourceSpanId: null, checked: 0, total: 0,
-    reason: "A recent, complete capture with usable input and output is required." };
+    reason: "A recent, complete capture with a usable input is required." };
   if (!eligible) return row;
   if (!monitorSample(request.datasetId, runId, request.samplePercent)) {
     return { ...row, status: "sampled_out", reason: "Outside the selected sample." };
   }
   let snapshot: Snapshot | null;
-  try { snapshot = completedSnapshot(runId); }
+  try { snapshot = readableSnapshot(runId); }
   catch (error) { if (error instanceof EvaluationError) return row; throw error; }
   if (!snapshot || snapshot.input === null) return row;
   row.sourceSpanId = snapshot.output.spanId;
@@ -168,6 +173,7 @@ function checkRun(runId: string, cases: DatasetCase[], eligible: boolean, reques
   }
   if (unresolved) return { ...row, reason: "Check " + (unresolved.index + 1) + " lacks enough recorded evidence." };
   if (row.checked < row.total) return { ...row, reason: "Model checks were skipped. Run an experiment to grade them." };
+  if (!canPass(snapshot)) return { ...row, reason: "No check failed, but a pass needs the complete response and trace." };
   return { ...row, status: "pass", reason: "Every check passed." };
 }
 
