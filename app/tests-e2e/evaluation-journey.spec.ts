@@ -258,4 +258,35 @@ for (const width of [1440, 390]) {
     }
     await expect(header.getByRole("button", { name: "Toggle Sidebar" }).first()).toBeInViewport({ ratio: 1 });
   });
+
+  test(`a revision saved elsewhere opens as the editable latest at ${width} px`, async ({ page, request, runPhantom }) => {
+    const url = runPhantom.url;
+    await seedEvaluationRuns(request, url);
+    const first = await createEvaluationDataset(request, url, [{ kind: "json" }], "First");
+    const second = await createEvaluationDataset(request, url, [{ kind: "json" }], "Second");
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`${url}/evaluations`);
+    const dataset = page.getByRole("combobox", { name: "Dataset", exact: true });
+    const version = page.getByRole("combobox", { name: "Revision", exact: true });
+    const edit = page.getByRole("button", { name: "Edit case Checkout result" });
+    await dataset.selectOption(first.datasetId);
+    await expect(edit).toBeEnabled();
+    await dataset.selectOption(second.datasetId);
+    await expect(page.getByLabel("Selected dataset revision")).toContainText("Second");
+    const saved = await request.put(`${url}/api/evaluations/datasets/${first.datasetId}`, { data: { expectedVersion: 2, cases: first.cases.map(item => ({
+      id: item.id, name: item.name, sourceRunId: EVALUATION_RUNS.baseline, tags: [], rules: item.rules,
+    })) } });
+    expect(saved.status(), await saved.text()).toBe(201);
+    // Cached revisions stay fresh for two seconds; only a later visit reads the new one.
+    await page.waitForTimeout(2_100);
+    await dataset.selectOption(first.datasetId);
+    await expect(page.getByRole("heading", { name: "Cases · revision 3" })).toBeVisible();
+    await expect(page.getByText(/immutable historical revision/)).toHaveCount(0);
+    await expect(edit).toBeEnabled();
+    await expect(version).toHaveValue("3");
+    await expect(version.getByRole("option", { name: "Revision 3 (latest)" })).toHaveCount(1);
+    await expect(page.getByLabel("Selected dataset revision")).toContainText("Revision 3 · Latest");
+    await expect(page.getByRole("button", { name: "New experiment", exact: true })).toBeEnabled();
+    await expect(page.getByRole("region", { name: "Dataset list", exact: true }).getByRole("row").filter({ hasText: "First" })).toContainText("Revision 3");
+  });
 }
