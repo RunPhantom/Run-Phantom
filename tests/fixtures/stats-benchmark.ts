@@ -9,10 +9,11 @@ export interface StatsBenchmarkResult {
   routes: Array<{ route: string; rounds: Array<{ p50: number; p95: number }> }>;
 }
 
-const RUNS = Number(process.argv[2] ?? 5_000);
+const RUNS = Number(process.argv[2]);
+const BUDGET_MS = Number(process.argv[3]);
+if (!(RUNS > 0 && BUDGET_MS > 0)) throw new Error("usage: stats-benchmark.ts <runs> <p95 budget ms>");
 const SAMPLES = 30;
 const ROUNDS = 3;
-const BUDGET_MS = 150;
 const ROUTES = ["/api/overview?window=30d", "/api/overview?window=24h", "/api/runs?limit=100&sort=cost", "/api/runs?limit=100&status=failed", "/api/runs"];
 
 const directory = mkdtempSync(path.join(tmpdir(), "rp-stats-perf-"));
