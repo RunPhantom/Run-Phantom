@@ -2,7 +2,7 @@ import { useId, useRef } from "react";
 import { Link } from "react-router-dom";
 import { ArrowDown, ArrowUp, Plus, Trash2 } from "lucide-react";
 import { EVALUATION_LIMITS } from "../../../../src/evaluations/protocol";
-import { SCENARIO_LIMITS, type MockCall, type ScenarioTurn, type TurnResult } from "../../../../src/evaluations/scenario";
+import { SCENARIO_LIMITS, sameText, type MockCall, type ScenarioTurn, type TurnResult } from "../../../../src/evaluations/scenario";
 import { Button } from "../ui/button";
 import { Field, Input, Textarea } from "../ui/input";
 import { Eyebrow } from "../ui/typography";
@@ -107,7 +107,7 @@ export function TurnReport({ turn, result }: { turn: ScenarioTurn; result: TurnR
       <h3>User message</h3>
       {runPath && <Link to={runPath}>Open captured run</Link>}
     </div>
-    {actual.input !== expectedInput ? <dl className="scenario-pair">
+    {!sameText(actual.input, expectedInput) ? <dl className="scenario-pair">
       <div><dt>Expected</dt><dd>{displayed(expectedInput)}</dd></div>
       <div><dt>Captured</dt><dd>{displayed(actual.input)}</dd></div>
     </dl> : <p className="scenario-message">{displayed(expectedInput)}</p>}

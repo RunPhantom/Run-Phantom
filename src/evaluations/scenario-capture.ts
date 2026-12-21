@@ -13,6 +13,10 @@ function observation(snapshot: Snapshot, start: number, end: number): CapturedTu
       !snapshot.output.complete || snapshot.output.value === null || snapshot.metrics.errorSpans === null) {
     return unavailable("The capture is incomplete, redacted or missing a clear reply.");
   }
+  if (snapshot.metrics.toolCalls === null) {
+    // The messages are still certain, so a capture without tool spans can start a script.
+    return { ...unavailable("The capture does not show whether every tool the model requested ran."), input: snapshot.input, reply: snapshot.output.value };
+  }
   if (!snapshot.toolsComplete || snapshot.tools.some(tool => !tool.name.trim() || tool.name !== tool.name.trim() || /[\r\n]/.test(tool.name))) {
     return unavailable("The capture does not identify every tool.");
   }
