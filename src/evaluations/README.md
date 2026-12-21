@@ -75,6 +75,8 @@ Human pass/fail reviews and notes are separate, append-only decisions. They do n
 
 ## Repeated-trial evidence
 
+The [trial matrix guide](./trial-matrix.md) covers recurring checks, unresolved cases, review disagreements and links back to individual experiments.
+
 In the **Repeated trials** section of Evaluations, select 2–20 completed or cancelled experiments from one frozen dataset revision and choose **Analyze selected trials**. Every selected case and trial stays in the denominator. The same captured run cannot appear twice for a case, including when it was graded again under another experiment name. Distinct captures do not establish independent sampling or identical agent configuration.
 
 The analysis shows passing, failing and inconclusive outcomes, the observed pass fraction, and resolved coverage. Unresolved-outcome bounds range from the fraction already known to pass to the fraction that could pass if all inconclusive outcomes passed. This range reflects missing evidence; it is not a confidence interval. A cancelled or errored experiment keeps its available case results but prevents the all-trial gate from passing.
