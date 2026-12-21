@@ -1,6 +1,6 @@
-import { useEffect, useId, useRef, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useSearchParams } from "react-router-dom";
 import { Plus, X } from "lucide-react";
 import { Button } from "../components/ui/button";
 import { Dialog, DialogContent } from "../components/ui/dialog";
@@ -19,14 +19,40 @@ import { EvaluationNavigation } from "../components/evaluations/EvaluationNaviga
 import { ExperimentIndex, type ComparisonRequest } from "../components/evaluations/ExperimentIndex";
 import { DatasetsTable, EvaluationKpis, PassRateHistogram, runOutcome } from "../components/evaluations/EvaluationOverview";
 import { EvaluationsEmptyState } from "../components/evaluations/EvaluationsEmptyState";
-import { useRuns } from "../hooks/use-runs";
 import { ago, plural, runDisplayName } from "../utils/helpers";
 import { getRunRow } from "../api/runs";
 import { useReturnFocus } from "../hooks/use-return-focus";
+import { useRunPhantomEvent } from "../hooks/use-runphantom-ws";
 
 const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
 
 export function EvaluationsPage() {
+  const [params, setParams] = useSearchParams();
+  const queryClient = useQueryClient();
+  const location = useLocation();
+  const [workspace, setWorkspace] = useState({ key: 0, clearedAt: "" });
+  const generation = useRef(0);
+  const mounted = useRef(true);
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+  useRunPhantomEvent("clear", () => {
+    // Invalidate late mutation callbacks synchronously, before React resets every open draft.
+    generation.current++;
+    for (const scope of ["evaluations", "evaluation-response-spans", "evidence"]) {
+      queryClient.removeQueries({ queryKey: [scope] });
+    }
+    const view = params.get("view");
+    setParams(view ? { view } : {}, { replace: true });
+    setWorkspace({ key: generation.current, clearedAt: location.key });
+  });
+  // Router replacements can lag a render. Never seed a fresh form from the old URL.
+  if (location.key === workspace.clearedAt) return null;
+  return <EvaluationWorkspace key={workspace.key} isCurrent={() => mounted.current && generation.current === workspace.key} />;
+}
+
+function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
   const [params, setParams] = useSearchParams();
   const queryClient = useQueryClient();
   const datasets = useQuery({ queryKey: ["evaluations", "datasets"], queryFn: evaluationsApi.datasets });
@@ -59,11 +85,9 @@ export function EvaluationsPage() {
   }
   const [datasetName, setDatasetName] = useState("");
   const linkedRunId = params.get("runId") ?? "";
-  const runs = useRuns();
-  const listedRun = runs.data?.find(item => item.id === linkedRunId);
-  const fetchedRun = useQuery({ queryKey: ["evaluations", "linked-run", linkedRunId], enabled: !!linkedRunId && runs.isSuccess && !listedRun,
+  const fetchedRun = useQuery({ queryKey: ["evaluations", "linked-run", linkedRunId], enabled: !!linkedRunId,
     queryFn: ({ signal }) => getRunRow(linkedRunId, signal), staleTime: Infinity, retry: false });
-  const linkedRun = listedRun ?? fetchedRun.data ?? undefined;
+  const linkedRun = fetchedRun.data;
   const linkedRunName = linkedRun ? runDisplayName(linkedRun) : linkedRunId.slice(0, 12);
   const [nameTouched, setNameTouched] = useState(false);
   const seededName = useRef("");
@@ -87,8 +111,21 @@ export function EvaluationsPage() {
   const openCreate = () => { setError(""); createFocus.remember(); setCreateOpen(true); };
   const createReason = useId(), createDialogReason = useId(), experimentReason = useId(), importReason = useId();
   async function perform(work: () => Promise<void>) { if (busyRef.current) return; busyRef.current = true; setBusy(true); setError(""); try { await work(); } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not complete this operation."); } finally { busyRef.current = false; setBusy(false); } }
-  function saved(next: DatasetRevision) { queryClient.setQueryData(["evaluations", "revision", next.datasetId, next.version], next); selectRevision(next.datasetId, next.version); void queryClient.invalidateQueries({ queryKey: ["evaluations", "datasets"] }); setNotice(`Saved ${next.datasetName}, revision ${next.version}.`); }
-  function started(next: Experiment) { queryClient.setQueryData(["evaluations", "experiment", next.id], next); setSelectedExperiment(next.id); setExperimentOpen(false); void queryClient.invalidateQueries({ queryKey: ["evaluations", "experiments"] }); setNotice(`Experiment ${next.name} started. Results fill in as each check finishes.`); }
+  function saved(next: DatasetRevision) {
+    if (!isCurrent()) return;
+    queryClient.setQueryData(["evaluations", "revision", next.datasetId, next.version], next);
+    selectRevision(next.datasetId, next.version);
+    void queryClient.invalidateQueries({ queryKey: ["evaluations", "datasets"] });
+    setNotice(`Saved ${next.datasetName}, revision ${next.version}.`);
+  }
+  function started(next: Experiment) {
+    if (!isCurrent()) return;
+    queryClient.setQueryData(["evaluations", "experiment", next.id], next);
+    setSelectedExperiment(next.id);
+    setExperimentOpen(false);
+    void queryClient.invalidateQueries({ queryKey: ["evaluations", "experiments"] });
+    setNotice(`Experiment ${next.name} started. Results fill in as each check finishes.`);
+  }
   async function importJson(value: string) { if (new TextEncoder().encode(value).byteLength > MAX_IMPORT_BYTES) throw new Error("Dataset import exceeds 2 MiB."); let parsed: unknown; try { parsed = parseJsonEvidence(value); } catch (cause) { if (cause instanceof LossyJsonNumberError) throw cause; throw new Error("Dataset import is not valid JSON."); } saved(await evaluationsApi.importDataset(parsed)); setPortableJson(""); setCreateOpen(false); setNotice("Portable dataset imported. Local source identities were not imported."); }
   async function createDataset() { saved(await evaluationsApi.createDataset(datasetName.trim())); setDatasetName(""); setCreateOpen(false); }
   const queryError = datasets.error ?? revision.error ?? experiments.error;
@@ -151,7 +188,7 @@ export function EvaluationsPage() {
     </section>}
     {hasDatasets && <section ref={datasetSection} aria-label="Selected dataset" className="evaluation-panel scroll-mt-6 space-y-4">
       <div className="evaluation-panel-head"><h2>{visibleRevision ? visibleRevision.datasetName : "Dataset"}</h2>
-        <div className="evaluation-panel-actions"><Button variant="outline" disabled={busy || !visibleRevision} onClick={() => void perform(async () => { const exported = await evaluationsApi.exportDataset(datasetId, visibleRevision!.version); const url = URL.createObjectURL(new Blob([JSON.stringify(exported, null, 2)], { type: "application/json" })); const anchor = document.createElement("a"); anchor.href = url; anchor.download = `runphantom-dataset-r${visibleRevision!.version}.json`; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); setNotice("Dataset exported. Source run links are left out so the file works in another workspace."); })}>Export selected revision</Button>
+        <div className="evaluation-panel-actions"><Button variant="outline" disabled={busy || !visibleRevision} onClick={() => void perform(async () => { const exported = await evaluationsApi.exportDataset(datasetId, visibleRevision!.version); if (!isCurrent()) return; const url = URL.createObjectURL(new Blob([JSON.stringify(exported, null, 2)], { type: "application/json" })); const anchor = document.createElement("a"); anchor.href = url; anchor.download = `runphantom-dataset-r${visibleRevision!.version}.json`; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); setNotice("Dataset exported. Source run links are left out so the file works in another workspace."); })}>Export selected revision</Button>
           <Button disabled={!!experimentBlocker} aria-describedby={experimentBlocker ? experimentReason : undefined} onClick={() => { experimentFocus.remember(); setExperimentOpen(true); }}>New experiment</Button></div>
       </div>
       <DisabledReason id={experimentReason} reason={experimentBlocker} />
@@ -159,7 +196,7 @@ export function EvaluationsPage() {
       {visibleRevision && <div className="evaluation-revision-context" aria-label="Selected dataset revision"><strong>{visibleRevision.datasetName}</strong><span>Revision {visibleRevision.version}{visibleRevision.version === dataset?.latestVersion ? " · Latest" : dataset && visibleRevision.version < dataset.latestVersion ? " · Historical" : ""}</span><span className="evaluation-meta">{plural(visibleRevision.cases.length, "saved case")}</span></div>}
       {revision.isLoading && datasetId && !selectionError && <p role="status" className="evaluation-meta">Loading dataset revision…</p>}
       {visibleRevision && <div className="evaluation-cases"><DatasetEditor key={`${visibleRevision.datasetId}:${visibleRevision.version}`} revision={visibleRevision} latestVersion={dataset?.latestVersion ?? visibleRevision.version} initialRunId={linkedRunId} onSaved={saved} /></div>}
-      {datasetId && !selectionError && <details className="evaluation-management"><summary>Delete this dataset</summary><div className="mt-2 space-y-3"><p className="evaluation-meta">Deleting removes every revision of this dataset. Experiments that used it, and their human reviews, stay available.</p><Button variant="destructive-outline" disabled={busy} onClick={() => void perform(async () => { await evaluationsApi.deleteDataset(datasetId); setSelectedDataset(""); setVersion(undefined); await queryClient.invalidateQueries({ queryKey: ["evaluations"] }); setNotice("Dataset deleted. Its experiments are still listed."); })}>Delete selected dataset</Button></div></details>}
+      {datasetId && !selectionError && <details className="evaluation-management"><summary>Delete this dataset</summary><div className="mt-2 space-y-3"><p className="evaluation-meta">Deleting removes every revision of this dataset. Experiments that used it, and their human reviews, stay available.</p><Button variant="destructive-outline" disabled={busy} onClick={() => void perform(async () => { await evaluationsApi.deleteDataset(datasetId); if (!isCurrent()) return; setSelectedDataset(""); setVersion(undefined); await queryClient.invalidateQueries({ queryKey: ["evaluations"] }); setNotice("Dataset deleted. Its experiments are still listed."); })}>Delete selected dataset</Button></div></details>}
     </section>}
     {(hasDatasets || experimentList.length > 0) && <div className="evaluation-analysis-grid"><CompareExperiments experiments={experimentList} request={compareRequest} /><RepeatedTrials experiments={experimentList} onOpen={setSelectedExperiment} /></div>}
   </div>
