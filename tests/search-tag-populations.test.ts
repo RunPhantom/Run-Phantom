@@ -7,13 +7,14 @@ import {gzipSync} from "node:zlib";
 import * as protobuf from "protobufjs";
 import {createServer} from "../src/server";
 import {closeDb,getDrizzleDb} from "../src/db";
+import {closeLocalDaemon,type LocalDaemon} from "./helpers/local-daemon";
 import {startTeamFixture} from "./helpers/team-server";
 const secret="sk-proj-"+"Q7".repeat(35);
 const ast=(op:string,value:string)=>JSON.stringify({version:1,all:[{field:"tag",op,value}]});
 async function local(use:(url:string)=>Promise<void>){
- const dir=mkdtempSync(join(tmpdir(),"rp-F31-closure-"));const keys=["RUNPHANTOM_DB_PATH","RUNPHANTOM_SECRET_STORE_PATH"];const old=keys.map(k=>process.env[k]);closeDb();process.env.RUNPHANTOM_DB_PATH=join(dir,"review.db");process.env.RUNPHANTOM_SECRET_STORE_PATH=join(dir,"secrets.json");let server:any;
- try{getDrizzleDb();({server}=await createServer(0));server.listen(0,"127.0.0.1");await once(server,"listening");await use(`http://127.0.0.1:${server.address().port}`);}
- finally{server?.closeAllConnections();if(server?.listening)await new Promise<void>((resolve,reject)=>server.close((e:any)=>e?reject(e instanceof Error?e:new Error(String(e))):resolve()));closeDb();keys.forEach((k,i)=>{if(old[i]===undefined)delete process.env[k];else process.env[k]=old[i];});rmSync(dir,{recursive:true,force:true});console.log(JSON.stringify({reviewProfileRemoved:dir}));}
+ const dir=mkdtempSync(join(tmpdir(),"rp-F31-closure-"));const keys=["RUNPHANTOM_DB_PATH","RUNPHANTOM_SECRET_STORE_PATH"];const old=keys.map(k=>process.env[k]);closeDb();const databasePath=join(dir,"review.db");process.env.RUNPHANTOM_DB_PATH=databasePath;process.env.RUNPHANTOM_SECRET_STORE_PATH=join(dir,"secrets.json");let daemon:LocalDaemon|undefined;
+ try{getDrizzleDb();daemon=await createServer(0);const {server}=daemon;server.listen(0,"127.0.0.1");await once(server,"listening");await use(`http://127.0.0.1:${(server.address() as {port:number}).port}`);}
+ finally{await closeLocalDaemon(daemon,databasePath);keys.forEach((k,i)=>{if(old[i]===undefined)delete process.env[k];else process.env[k]=old[i];});rmSync(dir,{recursive:true,force:true});console.log(JSON.stringify({reviewProfileRemoved:dir}));}
 }
 async function matches(url:string,path:string,headers:Record<string,string>,op:string,value:string){const response=await fetch(url+path+"?"+new URLSearchParams({filter:ast(op,value)}).toString(),{headers});expect(response.status).toBe(200);const page:any=await response.json();return (page.runs??page.items).map((r:any)=>r.runId??r.id).sort();}
 const escapedKey=(key:string)=>key.split("").map(unit=>"\\u"+unit.charCodeAt(0).toString(16).padStart(4,"0")).join("");

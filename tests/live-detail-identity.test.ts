@@ -7,6 +7,7 @@ import path from "node:path";
 import WebSocket from "ws";
 import { closeDb, getLiveEvents, upsertLiveEvent } from "../src/db";
 import { createServer } from "../src/server";
+import { closeLocalDaemon, type LocalDaemon } from "./helpers/local-daemon";
 
 const runId = "00000000000000000000000000000001";
 const coverage = "x-runphantom-live-events";
@@ -23,14 +24,16 @@ async function withStore(body: (url: string, frames: Frame[]) => Promise<void>) 
   const directory = realpathSync(mkdtempSync(path.join(tmpdir(), "rp-live-identity-")));
   const keys = ["RUNPHANTOM_DB_PATH", "RUNPHANTOM_SECRET_STORE_PATH"] as const;
   const previous = keys.map(key => process.env[key]);
-  let server: Awaited<ReturnType<typeof createServer>>["server"] | undefined;
+  const databasePath = path.join(directory, "events.db");
+  let daemon: LocalDaemon | undefined;
   let socket: WebSocket | undefined;
   const errors: unknown[] = [];
   closeDb();
-  process.env.RUNPHANTOM_DB_PATH = path.join(directory, "events.db");
+  process.env.RUNPHANTOM_DB_PATH = databasePath;
   process.env.RUNPHANTOM_SECRET_STORE_PATH = path.join(directory, "secrets.json");
   try {
-    ({ server } = await createServer(0));
+    daemon = await createServer(0);
+    const { server } = daemon;
     server.listen(0, "127.0.0.1");
     await once(server, "listening");
     const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -48,11 +51,7 @@ async function withStore(body: (url: string, frames: Frame[]) => Promise<void>) 
         await closed;
       }
     } catch (error) { errors.push(error); }
-    try {
-      server?.closeAllConnections();
-      if (server?.listening) await new Promise<void>((resolve, reject) => server!.close(error => error ? reject(error) : resolve()));
-    } catch (error) { errors.push(error); }
-    try { closeDb(); } catch (error) { errors.push(error); }
+    try { await closeLocalDaemon(daemon, databasePath); } catch (error) { errors.push(error); }
     keys.forEach((key, i) => { if (previous[i] === undefined) delete process.env[key]; else process.env[key] = previous[i]; });
     try { rmSync(directory, { recursive: true, force: true }); } catch (error) { errors.push(error); }
   }
