@@ -97,7 +97,7 @@ export function nativeExecutionPolicy() {
   return readExecutionPolicyFile(path.join(os.homedir(), ".runphantom", "dataset-execution-policy.json"));
 }
 
-export function executionCapabilities(): ExecutionCapabilities {
+export function executionCapabilities(): Omit<ExecutionCapabilities, "retained"> {
   const off = (reason: string) => ({ enabled: false, reason, endpoints: [] });
   if (!nativeExecutionSupported) return off("This host cannot verify the native policy file owner and permissions.");
   try {

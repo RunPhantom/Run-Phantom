@@ -56,6 +56,10 @@ const client: DatasetExecutionClient = {
     return {
       enabled: query.get("disabled") !== "1", reason: "Controlled policy.",
       endpoints: [{ name: "Controlled local endpoint", available: true, reason: "Synthetic component transport.", maximumAttemptCostUsd: 0, policyDigest: "b".repeat(64) }],
+      retained: {
+        executions: { used: query.get("retained") === "executions" ? 200 : 3, limit: 200 },
+        attempts: { used: query.get("retained") === "attempts" ? 4995 : 9, limit: 5000 },
+      },
     };
   },
   async history() {

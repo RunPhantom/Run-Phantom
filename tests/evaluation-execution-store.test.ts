@@ -346,3 +346,36 @@ test("a shared permit never outruns the preceding attempt's SQLite completion", 
   expect(statuses).toEqual(Array(4).fill("transport_success"));
   expect(slots.counts()).toEqual({ active: 0, queued: 0 });
 });
+
+test("removing a free execution keeps its operation key and drops its attempts, which nothing else may delete", () => {
+  const free = { ...policy, maximumAttemptMicrousd: 0, maximumTotalMicrousd: 0 };
+  const costless = () => freezeExecution(source(), parseExecutionDraft({ ...frozen("free").request, maxAttempts: 3, maxCostPerAttemptUsd: 0, maxTotalCostUsd: 0 }));
+  const { db, store } = fixture(), item = costless(), { token } = store.admit(item, free), paid = frozen("paid");
+  expect(store.retained().attempts.used).toBe(3);
+  store.begin(item.id, item.cases[0].attempts[0].id, token);
+  const completed = store.get(item.id);
+  completed.status = "completed"; completed.cases[0].attempts[0].status = "transport_success";
+  expect(store.publish(completed, token)).toBe(true);
+  // The two retries were never needed, so they do not use capacity.
+  expect(store.retained()).toEqual({ executions: { used: 1, limit: 200 }, attempts: { used: 1, limit: 5000 } });
+  store.admit(paid, policy); store.cancel(paid.id);
+  expect(() => db.exec("DELETE FROM dataset_execution_attempts WHERE reserve_microusd=0")).toThrow("retained");
+
+  store.clear();
+  expect(store.retained()).toEqual({ executions: { used: 0, limit: 200 }, attempts: { used: 0, limit: 5000 } });
+  expect(accounting(db, item.id)).toEqual([]);
+  expect(accounting(db, paid.id)).toHaveLength(1);
+  expect(() => db.exec("DELETE FROM dataset_execution_attempts")).toThrow("retained");
+  expect(() => db.exec("DELETE FROM dataset_execution_receipts")).toThrow("retained");
+  expect(() => store.admit(costless(), free)).toThrow("removed");
+});
+
+test("the saved execution limit applies to what is kept now", () => {
+  const { store } = fixture();
+  const save = (key: string) => { const item = frozen(key); store.admit(item, { ...policy, costAccount: "a" }); store.cancel(item.id); };
+  for (let round = 0; round < 6; round++) {
+    for (let index = 0; index < 200; index++) save(`${round}-${index}`);
+    expect(() => save(`${round}-over`)).toThrow("limit of 200 saved executions");
+    store.clear();
+  }
+});

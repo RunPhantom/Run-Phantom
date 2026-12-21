@@ -130,6 +130,37 @@ const scenarios: Record<string, () => Promise<void>> = {
     assert.deepEqual(new Set(grades(await run(revision))), new Set(["pass"]));
   },
 
+  /** Limits apply to what the profile keeps now, and removal cannot revive an operation key. */
+  async capacity() {
+    const revision = await dataset(50), body = await draft(revision, { maxAttempts: 3, allowRetrySideEffects: true });
+    const first = await request<DatasetExecution>(root, 202, "POST", body);
+    await request(`${root}/${first.id}/cancel`, 200, "POST", {});
+    for (let index = 1; index < 33; index++) {
+      const { store, id } = admit({ ...body, operationKey: randomUUID() }, revision);
+      store.cancel(id);
+    }
+    const sent = calls.length;
+    const refused = await request<{ error: string }>(root, 409, "POST", { ...body, operationKey: randomUUID() });
+    assert.match(refused.error, /5,000/);
+    assert.match(refused.error, /[Dd]elete/);
+    assert.deepEqual((await capabilities()).retained, { executions: { used: 33, limit: 200 }, attempts: { used: 4950, limit: 5000 } });
+
+    await request(`/api/evaluations/datasets/${revision.datasetId}`, 204, "DELETE");
+    assert.deepEqual((await capabilities()).retained, { executions: { used: 0, limit: 200 }, attempts: { used: 0, limit: 5000 } });
+    assert.deepEqual(db().query("SELECT count(*) n FROM dataset_execution_attempts").get(), { n: 0 });
+    const next = await dataset(1);
+    assert.equal((await run(next)).status, "completed");
+    assert.equal(calls.length, sent + 1);
+    // The key still belongs to the removed operation, even for a request that is otherwise valid.
+    const reused = await draft(next, { operationKey: body.operationKey });
+    await request(root, 409, "POST", reused);
+    await request("/api/clear", 200, "POST", {});
+    const last = await dataset(1);
+    await request(root, 409, "POST", await draft(last, { operationKey: body.operationKey }));
+    assert.equal(calls.length, sent + 1);
+    assert.equal((await run(last)).status, "completed");
+  },
+
   /** Work withheld by the operator is not a possible side effect or an endpoint failure. */
   async policy() {
     const revision = await dataset(6), limits = { maxAttempts: 2, allowRetrySideEffects: true };

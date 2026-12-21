@@ -191,8 +191,12 @@ function ExecutionSetup({ revision, capabilities, busy, onStart, onRecheck }: {
   const selected = capabilities.endpoints.find(item => item.name === endpoint);
   const withheld = revision.cases.filter(item => item.input === null || item.sourceRedacted || item.sourceTruncated).length;
   const hasRubric = revision.cases.some(item => item.rules.some(rule => rule.kind === "rubric"));
+  const { executions, attempts: saved } = capabilities.retained;
   const blocker = !revision.cases.length ? "Save at least one case first."
     : withheld === revision.cases.length ? "None of the saved inputs can be sent."
+    : executions.used >= executions.limit ? `This profile already keeps ${executions.limit} saved executions. Delete a dataset that has some first.`
+    : saved.used + revision.cases.length * attempts > saved.limit
+      ? `Only ${plural(Math.max(0, saved.limit - saved.used), "more attempt")} can be saved. ${attempts > 1 ? "Allow fewer attempts or delete" : "Delete"} a dataset with saved executions.`
     : !selected?.available || selected.maximumAttemptCostUsd !== 0 ? "Choose an available local agent."
     : !permission ? "Confirm that the agent can act on the saved inputs."
     : attempts > 1 && !retryPermission ? "Confirm repeated actions or choose one attempt." : null;

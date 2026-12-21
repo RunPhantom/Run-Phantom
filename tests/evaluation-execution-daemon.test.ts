@@ -7,6 +7,7 @@ import path from "node:path";
 
 const scenarios = {
   retention: "a nearly full profile refuses a run before dispatch instead of losing its grades",
+  capacity: "removing executions frees their capacity without reviving an operation key",
   policy: "attempts withheld by a local policy change are recorded as never sent",
   replay: "a replay agent that echoes only replayRunId receives a grade",
   recovery: "one unreadable execution does not stop the daemon from starting",

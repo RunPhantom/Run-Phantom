@@ -6,7 +6,7 @@ import { strictEvidenceJson } from "./evidence-reader/json";
 import { readerLimits } from "./evidence-reader/limits";
 import { coordinateExecution } from "./execution-coordinator";
 import { executionCapabilities, registeredExecutionDispatcher } from "./execution-endpoint";
-import { EXECUTION_LIMITS, type DatasetExecution, type DispatchResult, type ExecutionRequest } from "./execution-protocol";
+import { EXECUTION_LIMITS, type DatasetExecution, type DispatchResult, type ExecutionCapabilities, type ExecutionRequest } from "./execution-protocol";
 import { ExecutionStore } from "./execution-store";
 import { freezeExecution, parseExecutionRequest, type EndpointDispatch } from "./executor";
 import type { DatasetCase, DatasetRevision } from "./protocol";
@@ -66,7 +66,7 @@ export class ExecutionRuntime {
     if (generation !== this.capture()) throw new EvaluationError("Workspace changed. Reload before executing.", 409);
   }
 
-  capabilities() { this.capture(); return executionCapabilities(); }
+  capabilities(): ExecutionCapabilities { this.capture(); return { ...executionCapabilities(), retained: this.#store.retained() }; }
   history(datasetId: string, version: number, hash: string) { this.capture(); return this.#store.history(datasetId, version, hash); }
   get(id: string) { this.capture(); return this.#store.get(id); }
 
