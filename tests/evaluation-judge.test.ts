@@ -63,7 +63,7 @@ describe.serial("bounded optional model judges", () => {
       return reply("openai");
     }) });
     expect(calls).toBe(1);
-    expect(result).toMatchObject({ status: "pass", source: "llm", evaluatorVersion: "rubric:1", score: 0.9, spanIds: ["answer-span"] });
+    expect(result).toMatchObject({ status: "pass", source: "llm", evaluatorVersion: "rubric:2", score: 0.9, spanIds: ["answer-span"] });
     expect(result.expected).toMatchObject({ provider: "openai", model: openaiRule.model, threshold: 0.8 });
     expect(new TextEncoder().encode(JSON.stringify(result)).byteLength).toBeLessThanOrEqual(L.MAX_RESULT_BYTES);
   });
@@ -104,7 +104,7 @@ describe.serial("bounded optional model judges", () => {
         return reply("openai", { score: 0.2, reason: "The candidate did not satisfy the rubric." });
       }) });
       expect(calls).toBe(1);
-      expect(result).toMatchObject({ status: "fail", score: 0.2, source: "llm", evaluatorVersion: "rubric:1" });
+      expect(result).toMatchObject({ status: "fail", score: 0.2, source: "llm", evaluatorVersion: "rubric:2" });
     }
   });
 
@@ -236,7 +236,7 @@ describe.serial("bounded optional model judges", () => {
 
   test("reserved reason words never rewrite typed outcome metadata", async () => {
     const result = await evaluateRubric(openaiRule, snapshot(), snapshot().input, { fetch: fetchStub(() => reply("openai", { score: 0.9, reason: "pass fail llm rubric:1 score" })) });
-    expect(result).toMatchObject({ status: "pass", source: "llm", evaluatorVersion: "rubric:1", score: 0.9 });
+    expect(result).toMatchObject({ status: "pass", source: "llm", evaluatorVersion: "rubric:2", score: 0.9 });
   });
 
   test("invalid score JSON, types, range, reason and extra fields produce inconclusive", async () => {

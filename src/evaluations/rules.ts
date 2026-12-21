@@ -9,7 +9,7 @@ import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } 
 import { countAttempts, sameCalls } from "./tool-policy";
 
 export const CODE_EVALUATOR_VERSION = "code:2";
-export const RUBRIC_EVALUATOR_VERSION = "rubric:1";
+export const RUBRIC_EVALUATOR_VERSION = "rubric:2";
 export const TOOL_ARGUMENT_EVALUATOR_VERSION = "toolargs:2";
 export function evaluatorVersion(rule: Rule): string {
   if (rule.kind === "rubric") return RUBRIC_EVALUATOR_VERSION;

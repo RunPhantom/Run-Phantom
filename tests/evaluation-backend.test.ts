@@ -54,7 +54,7 @@ function deferredJudge() {
   let calls = 0, resolve!: (result: RuleResult) => void;
   const value = new Promise<RuleResult>((done) => { resolve = done; });
   const judge: NonNullable<EvaluationServiceOptions["judge"]> = async () => { calls++; return value; };
-  const result: RuleResult = { status: "pass", source: "llm", evaluatorVersion: "rubric:1", score: 1,
+  const result: RuleResult = { status: "pass", source: "llm", evaluatorVersion: "rubric:2", score: 1,
     reason: "Judge passed", actual: 1, expected: .8, spanIds: [], redacted: false, truncated: false };
   return { judge, calls: () => calls, resolve: () => resolve(result) };
 }
