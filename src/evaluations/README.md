@@ -17,8 +17,10 @@ Downloads still include the full experiment. Rubric templates are editable
 starting points. Applying one makes no network request and never grants
 permission to run a model.
 
-Choose **Review** on a result to focus its rating. Filtering or switching
-cases keeps unfinished notes separate until you leave the experiment.
+Choose **Review** on a result to focus its rating. Saving a case that leaves
+the chosen filter moves on to the next case in it. Once a filter is empty,
+all cases are shown again. Filtering or switching cases keeps unfinished
+notes separate until you leave the experiment.
 After rating a case with one model rubric, expand **Compare model scores
 with human ratings**. A false pass means the model passed a case that a
 person failed. A false failure means the reverse. Each preview groups

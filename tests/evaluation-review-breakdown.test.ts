@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { judgeCalibration, previewThreshold, reviewBreakdown } from "../app/src/components/evaluations/review-model";
+import { caseAfterReview, judgeCalibration, previewThreshold, reviewBreakdown } from "../app/src/components/evaluations/review-model";
 import type { Review, Status } from "../src/evaluations/protocol";
 
 function result(caseId: string, status: Status = "pass") {
@@ -19,6 +19,14 @@ test("review agreement uses the latest rating and only graded pairs", () => {
   expect([...data.groups.get("Unreviewed")!]).toEqual(["four"]);
   expect([...data.groups.get("JSON syntax")!]).toEqual(["two"]);
   expect([...data.groups.get("Ungraded")!]).toEqual(["three"]);
+});
+
+test("saving a review moves to the next case still listed by the filter", () => {
+  const listed = ["one", "two", "three"];
+  expect(caseAfterReview(listed, new Set(["one", "two", "three"]), "two")).toBe("two");
+  expect(caseAfterReview(listed, new Set(["one", "three"]), "two")).toBe("three");
+  expect(caseAfterReview(listed, new Set(["one", "two"]), "three")).toBe("one");
+  expect(caseAfterReview(listed, undefined, "one")).toBe("");
 });
 
 test("review sample is repeatable across display order and rating changes", () => {

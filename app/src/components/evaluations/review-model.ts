@@ -58,6 +58,15 @@ export function reviewBreakdown(experimentId: string, cases: Entry[], reviews: R
   return { groups, agreements, compared, latest, falsePasses, falseFailures: compared - agreements - falsePasses };
 }
 
+/**
+ * The case to show after `reviewed` is saved: itself while the filter still lists it, then the
+ * next case in list order (wrapping), or "" once the filter is empty.
+ */
+export function caseAfterReview(listed: string[], remaining: ReadonlySet<string> | undefined, reviewed: string): string {
+  const at = Math.max(0, listed.indexOf(reviewed));
+  return [...listed.slice(at), ...listed.slice(0, at)].find(id => remaining?.has(id)) ?? "";
+}
+
 type Judgment = { score: number; rating: Review["rating"] };
 type Rubric = Extract<Rule, { kind: "rubric" }>;
 interface Calibration {

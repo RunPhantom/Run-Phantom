@@ -14,7 +14,7 @@ import { JudgeSpendSummary, JudgeUsageLine } from "./JudgeCost";
 import { runOptionLabel } from "./EvaluationOverview";
 import type { ComparisonRequest } from "./ExperimentIndex";
 import { ReviewFilters } from "./ReviewFilters";
-import { judgeCalibration, reviewBreakdown, type SamplePercent } from "./review-model";
+import { caseAfterReview, judgeCalibration, reviewBreakdown, type SamplePercent } from "./review-model";
 import { HumanReview } from "./HumanReview";
 import { percent } from "./overview-model";
 
@@ -147,7 +147,12 @@ export function ExperimentResults({ experimentId }: { experimentId: string }) {
         setBusy(true); setNotice(""); setError("");
         try {
           await evaluationsApi.review(data.id, id, draft.rating, draft.note);
-          await reviews.refetch();
+          const { data: latest = [] } = await reviews.refetch();
+          if (!group) return id;
+          const remaining = reviewBreakdown(data.id, data.results, latest, sample).groups.get(filter);
+          const next = caseAfterReview(visible.map(row => row.caseId), remaining, id);
+          if (next) setCaseId(next);
+          return next;
         } finally { setBusy(false); }
       }} />
   </section>;
