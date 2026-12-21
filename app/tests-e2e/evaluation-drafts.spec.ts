@@ -219,3 +219,75 @@ test("dataset drafts: refresh during a save cannot disable protection for subseq
   await reports(page).click();
   await expect(dialog(page).getByRole("button", { name: "Cancel" })).toBeFocused();
 });
+
+const DATASET_LIST = "**/api/evaluations/datasets";
+async function reconnect(page: Page) {
+  // Reconnecting rereads only data that is older than two seconds.
+  await page.waitForTimeout(2_100);
+  const reread = page.waitForResponse(DATASET_LIST);
+  await page.context().setOffline(true);
+  await page.context().setOffline(false);
+  await reread;
+}
+
+for (const width of [1440, 390]) {
+  test(`dataset drafts: reconnecting after another client saves keeps unsaved edits at ${width} px`, async ({ page, request, runPhantom }, info) => {
+    const { url } = runPhantom;
+    await seedEvaluationRuns(request, url);
+    const dataset = await createEvaluationDataset(request, url, [{ kind: "json" }]);
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(url + "/evaluations");
+    await name(page).fill("My unfinished case");
+    const update = await request.put(`${url}/api/evaluations/datasets/${dataset.datasetId}`, { data: {
+      expectedVersion: dataset.version,
+      cases: [{ name: "Other client", sourceRunId: EVALUATION_RUNS.baseline, rules: [{ kind: "json" }] }],
+    } });
+    expect(update.status()).toBe(201);
+    await reconnect(page);
+    await expect(page.getByRole("region", { name: "Dataset list" })).toContainText("Revision 3");
+    await expect(name(page)).toHaveValue("My unfinished case");
+    await expect(name(page)).toBeEnabled();
+    await expect(page.getByRole("heading", { name: "Cases · revision 2" })).toBeVisible();
+    await expect(revision(page)).toHaveValue("2");
+    const notice = page.getByRole("status").filter({ hasText: "Revision 3 was saved elsewhere" });
+    await expect(notice).toBeVisible();
+    expect(await unloadBlocked(page)).toBe(true);
+    await notice.scrollIntoViewIfNeeded();
+    await page.screenshot({ animations: "disabled", path: info.outputPath(`kept-draft-${width}.png`) });
+
+    await revision(page).selectOption("3");
+    await dialog(page).getByRole("button", { name: "Discard changes" }).click();
+    await expect(page.getByRole("button", { name: "Edit case Other client" })).toBeEnabled();
+    await expect(name(page)).toHaveValue("");
+    await expect(notice).toHaveCount(0);
+    expect(await unloadBlocked(page)).toBe(false);
+  });
+
+  test(`dataset drafts: a failed or changed dataset list keeps unsaved edits at ${width} px`, async ({ page, request, runPhantom }) => {
+    const { url } = runPhantom;
+    await seedEvaluationRuns(request, url);
+    const dataset = await createEvaluationDataset(request, url, [{ kind: "json" }]);
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(url + "/evaluations");
+    await name(page).fill("My unfinished case");
+    await page.route(DATASET_LIST, route => route.fulfill({ status: 503, json: { error: "Dataset storage unavailable" } }));
+    await reconnect(page);
+    await expect(page.getByRole("alert").filter({ hasText: "Dataset storage unavailable" })).toBeVisible();
+    await expect(name(page)).toHaveValue("My unfinished case");
+    await page.unroute(DATASET_LIST);
+
+    // The newest dataset is listed first, so it would otherwise become the default selection.
+    await createEvaluationDataset(request, url, [{ kind: "json" }], "Newer dataset");
+    await reconnect(page);
+    await expect(page.getByRole("button", { name: "Open dataset Newer dataset" })).toBeVisible();
+    await expect(name(page)).toHaveValue("My unfinished case");
+    await expect(page.getByRole("combobox", { name: "Dataset", exact: true })).toHaveValue(dataset.datasetId);
+
+    await page.getByRole("combobox", { name: "Source run", exact: true }).selectOption(EVALUATION_RUNS.baseline);
+    await page.getByRole("button", { name: "Add case", exact: true }).click();
+    await save(page).click();
+    await expect(page.getByRole("button", { name: "Edit case My unfinished case" })).toBeEnabled();
+    await expect(revision(page)).toHaveValue("3");
+    await expect(page.getByRole("combobox", { name: "Dataset", exact: true })).toHaveValue(dataset.datasetId);
+  });
+}

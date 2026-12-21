@@ -1,4 +1,4 @@
-import { useEffect, useId, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
 import { replaceEqualDeep } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { ArrowUpRight, ListChecks } from "lucide-react";
@@ -13,7 +13,12 @@ import { runOptionLabel } from "./EvaluationOverview";
 import { toolRegression } from "./tool-regression";
 import { useDatasetDraftGuard, type BeforeDatasetChange } from "./use-dataset-draft-guard";
 
-export function DatasetEditor({ revision, latestVersion, initialRunId, onSaved, guardRef }: { guardRef: Ref<BeforeDatasetChange>; revision: DatasetRevision; latestVersion: number; initialRunId: string; onSaved: (revision: DatasetRevision) => void }) {
+export function DatasetEditor({ revision, latestVersion, initialRunId, onSaved, onDraft, guardRef }: {
+  guardRef: Ref<BeforeDatasetChange>; revision: DatasetRevision; latestVersion: number; initialRunId: string;
+  onSaved: (revision: DatasetRevision) => void;
+  /** Receives the revision that unsaved edits started from, then null once they are saved, discarded or unmounted. */
+  onDraft: (revision: DatasetRevision | null) => void;
+}) {
   const runs = useRuns();
   const [params, setParams] = useSearchParams();
   const saveButton = useRef<HTMLButtonElement>(null);
@@ -33,7 +38,7 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, onSaved, 
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const historical = revision.version !== latestVersion;
+  const historical = revision.version < latestVersion;
   const linkedTool = !historical && editing === null && params.has("toolSpanId") && sourceRunId === initialRunId;
   const draft = linkedTool && snapshot?.runId === sourceRunId ? toolRegression(params, snapshot) : null;
   // Late reads may provide defaults, but never replace a field the user has changed.
@@ -45,13 +50,19 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, onSaved, 
     || overrideInput !== (original?.input !== undefined) || input !== (original?.input ?? "")
     || (!!original && (sourceRunId !== (original.sourceRunId ?? "") || sourceSpanId !== (original.sourceSpanId ?? "")))
     || (editedRules !== null && replaceEqualDeep(originalRules, editedRules) !== originalRules);
-  const guard = useDatasetDraftGuard(changed || staged || busy, busy, () => caseInput.current);
+  const unsaved = changed || staged || busy;
+  const guard = useDatasetDraftGuard(unsaved, busy, () => caseInput.current);
+  useLayoutEffect(() => {
+    if (!unsaved) return;
+    onDraft(revision);
+    return () => onDraft(null);
+  }, [unsaved, revision, onDraft]);
   function resetForm() {
     setEditing(null); setCaseName(null); setTags(""); setRules(null); setOverrideInput(false); setInput("");
     setError(""); setNotice("");
   }
   useImperativeHandle(guardRef, (): BeforeDatasetChange => action => {
-    if (!changed && !staged && !busy) return action();
+    if (!unsaved) return action();
     guard.confirm(() => {
       setCases(savedCases);
       resetForm();
