@@ -18,6 +18,7 @@ import { evaluationsApi, type DatasetRevision, type Experiment } from "../api/ev
 import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "../../../src/evaluations/json-evidence";
 import { ExternalEvidencePanel } from "../components/ExternalEvidencePanel";
 import { FindingComparison } from "../components/evaluations/FindingComparison";
+import { ScenarioWorkspace } from "../components/evaluations/ScenarioWorkspace";
 import { EvaluationNavigation, EvaluationSections, focusEvaluationTarget, requestedSection, type EvaluationTarget } from "../components/evaluations/EvaluationNavigation";
 import { EXPERIMENT_LIST_LIMIT, experimentRefreshInterval } from "../components/evaluations/overview-model";
 import { ExperimentIndex, type ComparisonRequest } from "../components/evaluations/ExperimentIndex";
@@ -60,7 +61,7 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
   const [params, setParams] = useSearchParams();
   const location = useLocation();
   const queryClient = useQueryClient();
-  const local = !["evidence", "findings"].includes(params.get("view") ?? "");
+  const local = !["evidence", "findings", "scenarios"].includes(params.get("view") ?? "");
   const datasets = useQuery({ queryKey: ["evaluations", "datasets"], queryFn: evaluationsApi.datasets });
   const experiments = useQuery({
     queryKey: ["evaluations", "experiments"], queryFn: evaluationsApi.experiments,
@@ -194,7 +195,8 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
   const queryError = datasets.error ?? revision.error ?? experiments.error;
   const evidence = params.get("view") === "evidence";
   const findings = params.get("view") === "findings";
-  const tabs = <EvaluationNavigation active={findings ? "findings" : evidence ? "evidence" : "regression"} onView={view => setParams(previous => { const next = new URLSearchParams(previous); if (view === "regression") next.delete("view"); else next.set("view", view); return next; })} />;
+  const scenarios = params.get("view") === "scenarios";
+  const tabs = <EvaluationNavigation active={scenarios ? "scenarios" : findings ? "findings" : evidence ? "evidence" : "regression"} onView={view => setParams(previous => { const next = new URLSearchParams(previous); if (view === "regression") next.delete("view"); else next.set("view", view); return next; })} />;
   const upstreamError = (datasets.error || experiments.error) && <p role="alert" className="evaluation-upstream-error">{datasets.error?.message || experiments.error?.message}. Some evaluation context is unavailable. Refresh this page to try again.</p>;
   const historicalSelection = !!visibleRevision && !!dataset && visibleRevision.version < dataset.latestVersion;
   const showExperiments = hasDatasets || experimentList.length > 0 || !!selectedExperiment;
@@ -218,6 +220,7 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
     focusEvaluationTarget(focusAfterDialog.current);
     focusAfterDialog.current = null;
   }
+  if (scenarios) return <>{tabs}<ScenarioWorkspace /></>;
   if (findings) return <>{tabs}{upstreamError}<FindingComparison experiments={experiments.isError ? [] : experiments.data ?? []} /></>;
   if (evidence) return <>{tabs}{upstreamError}<ExternalEvidencePanel datasets={datasets.isError ? [] : datasets.data ?? []} experiments={experiments.isError ? [] : experiments.data ?? []} /></>;
 

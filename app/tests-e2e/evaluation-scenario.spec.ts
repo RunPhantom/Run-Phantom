@@ -1,0 +1,256 @@
+import { readFile } from "node:fs/promises";
+import type { APIRequestContext, Page } from "@playwright/test";
+import type { CapturedTurn, Scenario } from "../../src/evaluations/scenario";
+import { expect, test } from "./fixtures";
+
+test.use({ viewport: { width: 1440, height: 980 } });
+
+const first = "0000000000000000000000000000aa01";
+const last = "0000000000000000000000000000aa02";
+
+async function conversation(request: APIRequestContext, daemon: string) {
+  for (const [traceId, offset, input, output, tool] of [
+    [last, 1000, "Please cancel.", "Order cancelled.", "cancel_order"],
+    [first, 0, "Can I cancel?", "Yes. Proceed?", "lookup_order"],
+  ] as const) {
+    const clock = (ms: number) => String(BigInt(1_780_000_000_000 + offset + ms) * 1_000_000n);
+    const attr = (key: string, stringValue: string) => ({ key, value: { stringValue } });
+    const root = traceId.slice(-8) + "00000001";
+    const shared = [attr("runphantom.conversation.id", "checkout"), attr("ai.telemetry.metadata.runphantom.eventName", "Scenario checkout")];
+    const spans = [
+      { traceId, spanId: root, name: "Support", kind: 1, startTimeUnixNano: clock(0), endTimeUnixNano: clock(300), status: { code: 1 },
+        attributes: [...shared, attr("runphantom.span.kind", "agent_root"), attr("runphantom.input", input), attr("runphantom.output", output)] },
+      { traceId, spanId: traceId.slice(-8) + "00000002", parentSpanId: root, name: tool, kind: 1,
+        startTimeUnixNano: clock(50), endTimeUnixNano: clock(110), status: { code: 1 },
+        attributes: [...shared, attr("ai.operationId", "ai.toolCall"), attr("ai.toolCall.name", tool), attr("ai.toolCall.args", '{"id":"private-argument"}')] },
+    ];
+    const response = await request.post(`${daemon}/v1/traces`, { data: { resourceSpans: [{ scopeSpans: [{ spans }] }] } });
+    expect(response.ok()).toBe(true);
+  }
+}
+
+async function fits(page: Page) {
+  expect(await page.evaluate(() => {
+    const root = document.querySelector(".scenario-workspace")!;
+    return document.documentElement.scrollWidth <= window.innerWidth && root.scrollWidth <= root.clientWidth + 1;
+  })).toBe(true);
+}
+
+test("scenarios detect early tools, invalidate stale results and round-trip the repaired script", async ({ page, runPhantom }, testInfo) => {
+  const writes: string[] = [];
+  page.on("request", request => {
+    if (request.method() !== "GET" && request.url().includes("/api/evaluations/")) writes.push(request.url());
+  });
+  await page.goto(`${runPhantom.url}/evaluations`);
+  await page.getByRole("button", { name: "Scenarios", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Scenarios", exact: true })).toBeVisible();
+  const execute = page.getByRole("button", { name: "Run scenario" });
+  await page.evaluate(() => document.fonts.ready);
+  await fits(page);
+  await page.screenshot({ path: testInfo.outputPath("scenario-editor.png"), fullPage: true, animations: "disabled" });
+  await execute.click();
+  await expect(page.getByText("issue_refund ran early. It first belongs on turn 3.")).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "2 of 3 turns passed" })).toContainText("fail");
+  await expect(page.getByRole("heading", { name: "Turn 2", exact: true })).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("scenario-diagnosis.png"), fullPage: true, animations: "disabled" });
+
+  await page.getByRole("button", { name: "Edit turn" }).click();
+  await page.getByRole("button", { name: "Add mock call" }).click();
+  await expect(page.getByLabel("Mock tool 2")).toBeFocused();
+  await page.getByLabel("Mock tool 2").fill("issue_refund");
+  await expect(page.getByText("2 of 3 turns passed")).toHaveCount(0);
+  await execute.click();
+  await expect(page.getByText("Duplicate call to issue_refund.")).toBeVisible();
+  await page.getByRole("button", { name: "Edit turn" }).click();
+  await page.getByRole("button", { name: "Remove mock call 2" }).click();
+  await page.getByRole("button", { name: "Remove mock call 1" }).click();
+  await execute.click();
+  await expect(page.getByText("3 of 3 turns passed")).toBeVisible();
+  await expect(page.getByText(/No transaction was verified/)).toBeVisible();
+  const file = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export JSON" }).click();
+  const download = await file;
+  expect(download.suggestedFilename()).toBe("runphantom-scenario.json");
+  const bytes = await readFile(await download.path());
+  const parsed = JSON.parse(bytes.toString()) as Scenario;
+  expect(parsed.turns[1].mock.calls).toHaveLength(0);
+  expect(parsed.format).toBe("runphantom-scenario/v1");
+
+  await page.getByRole("button", { name: "New", exact: true }).click();
+  await page.getByLabel("Scenario name").fill("Keep me");
+  const input = page.getByLabel("Scenario JSON file");
+  await input.setInputFiles({ name: "bad.json", mimeType: "application/json", buffer: Buffer.from('{"format":"unknown"}') });
+  await expect(page.getByRole("alert")).toContainText("runphantom-scenario/v1");
+  await expect(page.getByLabel("Scenario name")).toHaveValue("Keep me");
+  await input.setInputFiles({ name: "ok.json", mimeType: "application/json", buffer: bytes });
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog.getByRole("button", { name: "Cancel" })).toBeFocused();
+  await dialog.getByRole("button", { name: "Replace draft" }).click();
+  await execute.click();
+  await expect(page.getByText("3 of 3 turns passed")).toBeVisible();
+  expect(writes).toEqual([]);
+});
+
+test("captured turns come from a complete real conversation and ignore the simulated replies", async ({ page, request, runPhantom }, testInfo) => {
+  await conversation(request, runPhantom.url);
+  const path = `${runPhantom.url}/api/evaluations/runs/${last}/scenario-turns`;
+  const response = await request.get(path);
+  expect(response.status()).toBe(200);
+  expect(response.headers()["cache-control"]).toContain("no-store");
+  const captured = await response.json() as CapturedTurn[];
+  expect(captured.map(item => item.runId)).toEqual([first, last]);
+  expect(captured.map(item => item.unavailable)).toEqual([null, null]);
+  expect(JSON.stringify(captured)).not.toContain("private-argument");
+  expect((await request.get(path + "?conversation=other")).status()).toBe(400);
+  expect((await request.get(path.replace(last, "unknown"))).status()).toBe(404);
+
+  await page.goto(`${runPhantom.url}/evaluations?view=scenarios`);
+  await page.getByRole("radio", { name: "Captured runs" }).click();
+  const compare = page.getByRole("button", { name: "Check capture" });
+  await expect(compare).toBeDisabled();
+  await page.getByLabel("Run in conversation").selectOption(last);
+  await page.getByRole("button", { name: "Start from messages" }).click();
+  await page.getByRole("button", { name: "Copy messages" }).click();
+  await expect(page.getByLabel("User message", { exact: true })).toHaveValue("Can I cancel?");
+  await expect(page.getByLabel("Expected reply", { exact: true })).toHaveValue("");
+  await expect(page.getByLabel("Expected tools", { exact: true })).toHaveValue("");
+  await page.getByLabel("Expected reply", { exact: true }).fill("Yes. Proceed?");
+  await page.getByLabel("Expected tools", { exact: true }).fill("lookup_order");
+  await page.getByRole("button", { name: /Turn 2\. Please cancel/ }).click();
+  await page.getByLabel("Expected reply", { exact: true }).fill("Order cancelled.");
+  await page.getByLabel("Expected tools", { exact: true }).fill("cancel_order");
+  await compare.click();
+  await expect(page.getByText("2 of 2 turns passed")).toBeVisible();
+  await expect(page.getByRole("link", { name: "Open captured run" })).toHaveAttribute("href", "/runs/" + first);
+  await expect(page.getByRole("link", { name: "lookup_order" })).toHaveAttribute("href", "/runs/" + first + "/span/0000aa0100000002");
+  await page.screenshot({ path: testInfo.outputPath("scenario-capture.png"), fullPage: true, animations: "disabled" });
+  await page.setViewportSize({ width: 320, height: 800 });
+  await fits(page);
+  await page.getByRole("heading", { name: "Scenarios", exact: true }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath("scenario-capture-mobile.png"), animations: "disabled" });
+  await page.setViewportSize({ width: 1440, height: 980 });
+  const file = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export JSON" }).click();
+  const bytes = await readFile(await (await file).path());
+  expect(bytes.toString()).not.toContain(first);
+  expect(bytes.toString()).not.toContain(last);
+  expect((JSON.parse(bytes.toString()) as Scenario).turns[0].mock).toEqual({ calls: [], reply: "" });
+
+  await page.getByRole("radio", { name: "Simulation" }).click();
+  await page.getByRole("button", { name: "Run scenario" }).click();
+  await expect(page.getByText("0 of 2 turns passed")).toBeVisible();
+  await page.getByRole("button", { name: "Edit turn" }).click();
+  await page.getByRole("button", { name: "Add mock call" }).click();
+  await page.getByRole("radio", { name: "Captured runs" }).click();
+  await compare.click();
+  await expect(page.getByText("2 of 2 turns passed")).toBeVisible();
+  await page.getByRole("button", { name: "Edit turn" }).click();
+  await page.getByLabel("User message", { exact: true }).fill("Wrong starting input");
+  await compare.click();
+  await expect(page.getByText(/captured input differs/)).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Captured conversation" })).toContainText("inconclusive");
+  expect((await request.post(`${runPhantom.url}/api/clear`)).ok()).toBe(true);
+  await expect(page.getByText(/Local captures were cleared/)).toBeVisible();
+  await expect(page.getByLabel("Scenario name")).toHaveValue("Refund after confirmation");
+  await expect(page.getByText(/captured input differs/)).toHaveCount(0);
+});
+
+test("scenario controls work on a narrow screen and protect edited turns on navigation", async ({ page, runPhantom }, testInfo) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${runPhantom.url}/evaluations?view=scenarios`);
+  const turn = page.getByLabel("User message", { exact: true });
+  await expect(turn).toBeVisible();
+  await page.evaluate(() => document.fonts.ready);
+  await page.screenshot({ path: testInfo.outputPath("scenario-mobile.png"), fullPage: true, animations: "disabled" });
+  await turn.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath("scenario-mobile-turn.png"), animations: "disabled" });
+  await page.getByLabel("Scripted reply").scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath("scenario-mobile-mocks.png"), animations: "disabled" });
+  for (const width of [320, 390, 768, 1024, 1280]) {
+    await page.setViewportSize({ width, height: 900 });
+    await fits(page);
+  }
+  await page.evaluate(() => { document.documentElement.style.zoom = "2"; });
+  await fits(page);
+  await page.evaluate(() => { document.documentElement.style.zoom = ""; });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.getByRole("button", { name: "Run scenario" }).click();
+  await expect(page.getByText(/issue_refund ran early/)).toBeInViewport();
+  await expect(page.locator(".scenario-content")).toHaveCSS("animation-name", "none");
+  await page.screenshot({ path: testInfo.outputPath("scenario-mobile-diagnosis.png"), fullPage: true, animations: "disabled" });
+  await page.getByRole("button", { name: "Edit turn" }).click();
+  await page.getByRole("button", { name: "Add turn" }).click();
+  await turn.fill("Please confirm.");
+  await page.getByRole("button", { name: "Check changes" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: /Turn 4 expected reply/ })).toBeInViewport();
+  await page.getByRole("button", { name: "Move turn earlier" }).click();
+  await expect(page.getByRole("heading", { name: "Turn 3", exact: true })).toBeVisible();
+  await expect(turn).toHaveValue("Please confirm.");
+  await page.getByRole("button", { name: "Delete turn" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete turn" }).click();
+  await page.getByLabel("Scenario name").fill("Keep my draft");
+  const next = page.getByRole("button", { name: "Compare findings", exact: true });
+  await next.click();
+  await expect(page.getByRole("alertdialog")).toContainText("Leave this draft?");
+  await page.keyboard.press("Escape");
+  await expect(page.getByLabel("Scenario name")).toHaveValue("Keep my draft");
+  await next.click();
+  await page.getByRole("button", { name: "Discard changes" }).click();
+  await expect(page.getByRole("heading", { name: "Compare findings" })).toBeVisible();
+});
+
+test("scenario capture reads are cancellable and cannot outlive a change of source", async ({ page, request, runPhantom }) => {
+  await conversation(request, runPhantom.url);
+  const reads: string[] = [];
+  page.on("request", req => { if (req.url().endsWith("/scenario-turns")) reads.push(req.url()); });
+  await page.goto(`${runPhantom.url}/evaluations?view=scenarios&runId=${first}`);
+  await expect(page.getByRole("radio", { name: "Captured runs" })).toBeChecked();
+  await expect(page.getByLabel("Run in conversation")).toHaveValue(first);
+  expect(reads).toEqual([]);
+  let release!: () => void;
+  const delayed = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/scenario-turns", async route => {
+    const response = await route.fetch();
+    await delayed;
+    await route.fulfill({ response });
+  });
+  const started = page.waitForRequest("**/scenario-turns");
+  const aborted = page.waitForEvent("requestfailed", { predicate: req => req.url().endsWith("/scenario-turns") });
+  await page.getByRole("button", { name: "Check capture" }).click();
+  await started;
+  try {
+    await page.getByRole("radio", { name: "Simulation" }).click();
+    await page.getByRole("button", { name: "Run scenario" }).click();
+    await expect(page.getByText("2 of 3 turns passed")).toBeVisible();
+  } finally { release(); }
+  await aborted;
+  await expect(page.getByText(/issue_refund ran early/)).toBeVisible();
+  await expect(page.getByText(/Expected 3 turns but found 2/)).toHaveCount(0);
+});
+
+test("a long script remains editable on a phone with the dark theme", async ({ page, runPhantom }, testInfo) => {
+  await page.setViewportSize({ width: 320, height: 800 });
+  await page.addInitScript(() => localStorage.setItem("runphantom:theme", "dark"));
+  await page.goto(`${runPhantom.url}/evaluations?view=scenarios`);
+  const long = "x".repeat(128);
+  const file: Scenario = {
+    name: long, format: "runphantom-scenario/v1",
+    turns: Array.from({ length: 12 }, (_, i) => ({
+      user: `${i + 1}. ${long}`, expectedReply: long, expectedTools: [],
+      mock: { calls: i === 11 ? [{ name: long, result: long, error: false }] : [], reply: long },
+    })),
+  };
+  await page.getByLabel("Scenario JSON file").setInputFiles({ name: "long.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(file)) });
+  await expect(page.getByRole("button", { name: "Add turn" })).toBeDisabled();
+  await page.getByRole("button", { name: "Run scenario" }).click();
+  await expect(page.getByRole("heading", { name: "Turn 12" })).toBeInViewport();
+  await expect(page.getByRole("button", { name: /Turn 12\./ })).toBeInViewport();
+  await fits(page);
+  await page.screenshot({ path: testInfo.outputPath("scenario-mobile-dark.png"), animations: "disabled" });
+  await page.getByRole("button", { name: "Edit turn" }).click();
+  await fits(page);
+  await page.getByRole("button", { name: "Remove mock call 1" }).click();
+  await page.getByRole("button", { name: "Check changes" }).click();
+  await expect(page.getByText("12 of 12 turns passed")).toBeInViewport();
+});
