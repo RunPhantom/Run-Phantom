@@ -116,7 +116,7 @@ test("R01/R02: actual OTLP graphs and repeated tool intervals retain unknown den
       expect(done.results[0].checks.every(check => check.status === "inconclusive" && check.score === null)).toBe(true);
     }
     if (runId === overlap) expect(done.results[0].checks[1].reason).toContain("overlap");
-    expect(exported.cases[0].checks.every(check => check.evaluatorVersion === "code:2")).toBe(true);
+    expect(exported.cases[0].checks.map(check => check.evaluatorVersion)).toEqual(["code:2", "trajectory:1"]);
   }
 }, 15_000);
 
@@ -133,8 +133,8 @@ test("R03: captured numeric text and exact string IDs stay distinct through API 
     const lossy = await evaluate(textRule, numericId);
     expect(lossy.results[0].checks.map(check => check.status)).toEqual(["pass", "pass", "inconclusive"]);
     expect(lossy.results[0].snapshot.output.value).toBe(numericOutput);
-    expect(lossy.results[0].checks[2]).toMatchObject({ score: null, evaluatorVersion: "code:2" });
-    expect((await report(lossy)).cases[0].checks[2]).toMatchObject({ status: "inconclusive", evaluatorVersion: "code:2" });
+    expect(lossy.results[0].checks[2]).toMatchObject({ score: null, evaluatorVersion: "jsonpath:1" });
+    expect((await report(lossy)).cases[0].checks[2]).toMatchObject({ status: "inconclusive", evaluatorVersion: "jsonpath:1" });
     if (token === "9007199254740993") {
       const historical = await evaluate(textRule, numericId);
       await stopDaemon();

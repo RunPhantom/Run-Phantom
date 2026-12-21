@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import { EVALUATION_VERSION, SNAPSHOT_VERSION, type RuleResult, type Status } from "../evaluations/protocol";
 import { snapshotRun } from "../evaluations/snapshot";
-import { boundRuleResult, CODE_EVALUATOR_VERSION, TOOL_ARGUMENT_EVALUATOR_VERSION, evaluateRule } from "../evaluations/rules";
+import { boundRuleResult, evaluatorVersion, evaluateRule } from "../evaluations/rules";
 import { EvaluationError, fields, object, parseRule } from "../evaluations/validation";
 import { TEAM_CHECK_FORMAT, TEAM_LIMITS as L, type Check, type CheckCreate, type CheckReport, type CheckSummary, type PageQuery } from "./protocol";
 import { TeamError } from "./errors";
@@ -103,7 +103,7 @@ export class TeamCheckService {
         const inputMatch = !referenceSnapshot.complete || referenceSnapshot.input === null || snapshot.input === null ? "unavailable" as const
           : referenceSnapshot.input.replace(/\r\n/g, "\n") === snapshot.input.replace(/\r\n/g, "\n") ? "match" as const : "mismatch" as const;
         const ruleResults: RuleResult[] = definition.rules.map(rule => inputMatch === "match" ? evaluateRule(rule, snapshot) : boundRuleResult({
-          status: "inconclusive", source: "code", evaluatorVersion: rule.kind === "toolArgument" ? TOOL_ARGUMENT_EVALUATOR_VERSION : CODE_EVALUATOR_VERSION,
+          status: "inconclusive", source: "code", evaluatorVersion: evaluatorVersion(rule),
           score: null, reason: inputMatch === "mismatch" ? "Candidate input does not match the frozen reference input" : "Complete matching reference and candidate input is unavailable",
           actual: null, expected: null, spanIds: [], redacted: referenceSnapshot.redacted || snapshot.redacted, truncated: referenceSnapshot.truncated || snapshot.truncated,
         }));
