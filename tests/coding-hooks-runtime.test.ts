@@ -1,20 +1,21 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import path from "node:path";
 import { createServer as netServer } from "node:net";
 import { spawn } from "node:child_process";
-import { removeConfiguredClaudeHooks } from "../src/coding-hooks/commands";
+import { manageClaudeHooks, removeConfiguredClaudeHooks } from "../src/coding-hooks/commands";
 import { installationIdForSettings } from "../src/coding-hooks/management";
-import { hookFixture, hookSession, transcriptRecord } from "./fixtures/coding-hooks-claude";
+import { hookFixture, hookSession, seedHookInstallation, transcriptRecord } from "./fixtures/coding-hooks-claude";
 import { request, type Server } from "node:http";
 import { capabilityOwnerKey, readClaudeCapabilityDescriptor } from "../src/coding-hooks/capability";
-import { HOOK_PROTOCOL, hookDigest } from "../src/coding-hooks/protocol";
+import { HOOK_PROTOCOL, HookRefusal, hookDigest } from "../src/coding-hooks/protocol";
 import { claimsForRegistration } from "../src/coding-hooks/catalog";
 import { normalizeClaudeHook } from "../src/coding-hooks/claude";
 import type { InstallationBinding } from "../src/coding-hooks/store";
 import { createServer } from "../src/server";
 import { closeDb, getDrizzleDb } from "../src/db";
+const privateFilesystemTest = test.skipIf(process.platform === "win32");
 let directory: string, prior: string | undefined, server: Server | undefined;
 let configPrior: string | undefined, secretPrior: string | undefined, providerPrior: string | undefined;
 beforeEach(() => { closeDb(); prior = process.env.RUNPHANTOM_DB_PATH; directory = realpathSync(mkdtempSync(path.join(tmpdir(), "runphantom-f11-runtime-"))); mkdirSync(path.join(directory, "profile")); process.env.RUNPHANTOM_DB_PATH = path.join(directory, "profile/owner.sqlite"); configPrior = process.env.CLAUDE_CONFIG_DIR; secretPrior = process.env.RUNPHANTOM_SECRET_STORE_PATH; providerPrior = process.env.RUNPHANTOM_AGENT_PROVIDER; process.env.CLAUDE_CONFIG_DIR = path.join(directory, "claude-config"); process.env.RUNPHANTOM_SECRET_STORE_PATH = path.join(directory, "profile/secrets.json"); process.env.RUNPHANTOM_AGENT_PROVIDER = "claude"; });
@@ -35,6 +36,11 @@ function binding(scope: "global" | "local", name = "workspace", captureMode: "me
   return { installationId: installationIdForSettings(scope, settings), scope, captureMode, workspace: scope === "global" ? null : workspace, registeredWorkspace: workspace, transcriptRoot: root, projectDirectory: project, homeDirectory: directory, settingsPath: settings, executable: realpathSync(path.resolve(import.meta.dir, "../bin/runphantom-dev")) };
 }
 const capabilityPath = (b: InstallationBinding) => path.join(directory, "profile/coding-hooks/claude", b.installationId + ".json");
+async function transportFixture(runtime: Awaited<ReturnType<typeof start>>, b: InstallationBinding) {
+  if (process.platform === "win32") return seedHookInstallation(runtime.codingHooks.store, b);
+  await runtime.codingHooks.management().install(b, { fullConsent: b.captureMode === "full" });
+  return readClaudeCapabilityDescriptor(capabilityPath(b), b.installationId);
+}
 async function native(b: InstallationBinding, fields: Record<string, unknown> = {}, event = "Stop") {
   const vector = JSON.parse(readFileSync(b.settingsPath, "utf8")).hooks[event].flatMap((group: any) => group.hooks).find((handler: any) => Array.isArray(handler.args) && handler.args[4] === b.installationId);
   expect(vector).toBeDefined(); expect(vector.command).toBe(b.executable); expect(vector.args).toEqual(["hooks", "handle", "claude", "--installation-id", b.installationId, "--capability-file", capabilityPath(b)]);
@@ -49,12 +55,12 @@ async function native(b: InstallationBinding, fields: Record<string, unknown> = 
 }
 const source = (b: InstallationBinding, records = [transcriptRecord()]) => writeFileSync(path.join(b.projectDirectory, hookSession + ".jsonl"), records.map(x => JSON.stringify(x)).join("\n") + "\n");
 const spans = () => JSON.stringify(getDrizzleDb().$client.query("SELECT * FROM spans ORDER BY id").all());
-test("installed native argument callback uses only the private custom-profile descriptor and actual raw routes", async () => {
+privateFilesystemTest("installed native argument callback uses only the private custom-profile descriptor and actual raw routes", async () => {
   const runtime = await start(), b = binding("local", "workspace", "full"); await runtime.codingHooks.management().install(b, { fullConsent: true }); source(b);
   await native(b, { tool_response: { password: "PRIVATE_CALLBACK_SECRET" } }); expect(spans()).toContain("safe exact business result"); expect(spans()).not.toContain("PRIVATE_CALLBACK_SECRET");
   expect((await runtime.codingHooks.management().doctor(b.installationId)).transport).toBe("available"); expect((await runtime.codingHooks.management().doctor(b.installationId)).captureVerified).toBe(false);
 });
-test("two actual daemon DB boots preserve source epoch and once-only usage while old descriptors cannot acquire newer content", async () => {
+privateFilesystemTest("two actual daemon DB boots preserve source epoch and once-only usage while old descriptors cannot acquire newer content", async () => {
   let runtime = await start(); const b = binding("local", "workspace", "full"); await runtime.codingHooks.management().install(b, { fullConsent: true }); source(b); await native(b);
   const first = await readClaudeCapabilityDescriptor(capabilityPath(b), b.installationId), oldSession = getDrizzleDb().$client.query("SELECT source_key,run_id FROM coding_hook_sessions").get();
   const epoch = getDrizzleDb().$client.query("SELECT source_epoch FROM coding_hook_owner").get(); await new Promise<void>((resolve, reject) => server!.close(error => error ? reject(error) : resolve())); server = undefined;
@@ -66,7 +72,7 @@ test("two actual daemon DB boots preserve source epoch and once-only usage while
   await native(b); await native(b); expect(spans()).toContain("second boot content"); expect(getDrizzleDb().$client.query("SELECT source_key,run_id FROM coding_hook_sessions").get()).toEqual(oldSession);
   expect(getDrizzleDb().$client.query("SELECT input_tokens,output_tokens FROM spans WHERE span_type='LLM_GENERATION' ORDER BY input_tokens").all()).toEqual([{ input_tokens: 7, output_tokens: 3 }, { input_tokens: 10, output_tokens: 4 }]);
 });
-test("actual global metadata across two workspaces and local full share one project's identities without promoting the other", async () => {
+privateFilesystemTest("actual global metadata across two workspaces and local full share one project's identities without promoting the other", async () => {
   const runtime = await start(), first = binding("global", "one"), other = binding("global", "two"), full = binding("local", "one", "full");
   await runtime.codingHooks.management().install(first, { registrations: [first, other].map(b => ({ registrationId: hookDigest(JSON.stringify(["runphantom.claude.root/v1", b.registeredWorkspace, b.transcriptRoot, b.projectDirectory])), registeredWorkspace: b.registeredWorkspace, transcriptRoot: b.transcriptRoot, projectDirectory: b.projectDirectory, homeDirectory: b.homeDirectory })) });
   await runtime.codingHooks.management().install(full, { fullConsent: true }); source(full); source(other); await native(full); await native(first); await native(other);
@@ -77,8 +83,14 @@ test("actual global metadata across two workspaces and local full share one proj
   await native(full, { reason: "other" }, "SessionEnd"); expect(getDrizzleDb().$client.query("SELECT state FROM coding_hook_sessions WHERE source_root_key=?").get(hookDigest(JSON.stringify(["runphantom.claude.root/v1", full.registeredWorkspace, full.transcriptRoot, full.projectDirectory])))).toEqual({ state: "closed" });
 });
 test("actual clear rotates before paused publication, drains hooks, preserves tombstones and exposes no capability", async () => {
-  const runtime = await start(), b = binding("local", "workspace", "full"); await runtime.codingHooks.management().install(b, { fullConsent: true }); source(b); await native(b);
-  const cap = await readClaudeCapabilityDescriptor(capabilityPath(b), b.installationId), identity = hookDigest(JSON.stringify(["runphantom.claude.session-identity/v1", hookSession])), admission = runtime.codingHooks.store.admit(cap.token!, identity, claimsForRegistration(b));
+  const runtime = await start(), b = binding("local", "workspace", "full"), cap = await transportFixture(runtime, b);
+  if (process.platform !== "win32") { source(b); await native(b); }
+  const identity = hookDigest(JSON.stringify(["runphantom.claude.session-identity/v1", hookSession])), admission = runtime.codingHooks.store.admit(cap.token!, identity, claimsForRegistration(b));
+  if (process.platform === "win32") {
+    const initial = normalizeClaudeHook(hookFixture("Stop"), { sourceKey: admission.sourceKey, captureMode: "full" }, null);
+    if (initial.status !== "accepted") throw new Error("fixture batch");
+    expect(runtime.codingHooks.store.publish(cap.token!, admission, initial.value).status).toBe("accepted");
+  }
   const normalized = normalizeClaudeHook(hookFixture("PostToolUse", { tool_use_id: "late_tool", tool_name: "Bash", tool_response: "late publication" }), { sourceKey: admission.sourceKey, captureMode: "full" }, null); if (normalized.status !== "accepted") throw new Error("fixture batch");
   const body = JSON.stringify({ version: HOOK_PROTOCOL, ownerGeneration: admission.ownerGeneration, installationGeneration: admission.installationGeneration, sourceKey: admission.sourceKey, batch: normalized.value });
   const client = request(`http://127.0.0.1:${runtime.port}/api/coding-hooks/claude/publication`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + cap.token } }); client.on("error", () => {});
@@ -86,16 +98,29 @@ test("actual clear rotates before paused publication, drains hooks, preserves to
   const deadline = performance.now() + 500; while (!runtime.codingHooks.controller.stats().active) { if (performance.now() > deadline) throw new Error("fixture barrier"); await new Promise<void>(r => setImmediate(r)); }
   const clear = await fetch(`http://127.0.0.1:${runtime.port}/api/clear`, { method: "POST" }); expect(clear.status).toBe(200); expect(await clear.text()).not.toContain(cap.token!); expect(await response).toBe(503); client.destroy();
   expect(runtime.codingHooks.controller.stats()).toEqual({ active: 0, queued: 0, closed: false }); expect(getDrizzleDb().$client.query("SELECT id FROM runs").all()).toEqual([]); expect(getDrizzleDb().$client.query("SELECT state FROM coding_hook_sessions").all()).toEqual([{ state: "suppressed" }]);
-  await native(b); expect(spans()).toBe("[]"); expect((await runtime.codingHooks.management().doctor(b.installationId)).transport).toBe("unavailable");
+  if (process.platform !== "win32") await native(b);
+  expect(runtime.codingHooks.store.currentOwnerGeneration()).not.toBe(admission.ownerGeneration);
+  expect(() => runtime.codingHooks.store.publish(cap.token!, admission, normalized.value)).toThrow();
+  expect(spans()).toBe("[]"); expect((await runtime.codingHooks.management().doctor(b.installationId)).transport).toBe("unavailable");
 });
 test("native management CLI matches actual daemon owner and refuses global full or a different profile before registration", async () => {
   const runtime = await start(), workspace = path.join(directory, "managed workspace"); mkdirSync(workspace);
   const cmd = { action: "install", scope: "local", workspace, captureMode: "full", fullConsent: true };
   const denied = await fetch(`http://127.0.0.1:${runtime.port}/api/coding-hooks/claude/manage`, { method: "POST", headers: { "content-type": "application/json", "x-runphantom-hook-owner": "0".repeat(64) }, body: JSON.stringify(cmd) }); expect(denied.status).toBe(403); expect(existsSync(path.join(workspace, ".claude"))).toBe(false);
+  const refused = await activate(runtime, { ...cmd, scope: "global" }); expect(refused.status).toBe(400);
+  if (process.platform === "win32") {
+    const before = hookRows();
+    const result = await failingCli(["install", "claude", "--local", "--cwd", workspace, "--full", "--consent-full"], runtime.port);
+    expect(result.status).toBe(64); expect(result.output).toBe(""); expect(result.error.trim()).toBe("Hook management refused (503)");
+    const cursor = await activate(runtime, { ...cmd, vendor: "cursor" });
+    expect(cursor.status).toBe(503); expect(await cursor.json()).toEqual({ status: "unavailable", reason: "unavailable" });
+    expect(hookRows()).toBe(before);
+    for (const file of [path.join(workspace, ".claude"), path.join(workspace, ".cursor"), path.join(directory, "profile/coding-hooks"), process.env.CLAUDE_CONFIG_DIR!]) expect(existsSync(file)).toBe(false);
+    return;
+  }
   const executable = realpathSync(path.resolve(import.meta.dir, "../bin/runphantom-dev")), inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/(?:KEY|TOKEN|SECRET|PASSWORD|AUTH)/i.test(key)));
   const child = spawn(executable, ["hooks", "install", "claude", "--local", "--cwd", workspace, "--full", "--consent-full"], { env: { ...inherited, RUNPHANTOM_PORT: String(runtime.port), BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" }, stdio: "pipe" }); let output = "", error = ""; child.stdout.on("data", x => output += x); child.stderr.on("data", x => error += x); child.stdin.end();
-  expect(await new Promise(resolve => child.once("close", resolve))).toBe(0); expect(error).toBe(""); const result = JSON.parse(output); expect(result.policy).toBe("active"); expect(result.captureMode).toBe("full"); expect(result.transport).toBe("available"); expect(result.captureVerified).toBe(false); expect(output).not.toMatch(/token|ownerGeneration|Bearer/);
-  const refused = await fetch(`http://127.0.0.1:${runtime.port}/api/coding-hooks/claude/manage`, { method: "POST", headers: { "content-type": "application/json", "x-runphantom-hook-owner": capabilityOwnerKey(getDrizzleDb().$client.filename) }, body: JSON.stringify({ ...cmd, scope: "global" }) }); expect(refused.status).toBe(400);
+  expect(await new Promise<number | null>(resolve => child.once("close", resolve))).toBe(0); expect(error).toBe(""); const result = JSON.parse(output); expect(result.policy).toBe("active"); expect(result.captureMode).toBe("full"); expect(result.transport).toBe("available"); expect(result.captureVerified).toBe(false); expect(output).not.toMatch(/token|ownerGeneration|Bearer/);
 });
 test("a competing actual CLI daemon refuses before owner generation changes or the current listener is disturbed", async () => {
   const runtime = await start(), before = getDrizzleDb().$client.query("SELECT * FROM coding_hook_owner").all();
@@ -103,7 +128,7 @@ test("a competing actual CLI daemon refuses before owner generation changes or t
   let error = ""; child.stderr.on("data", x => error += x); child.stdout.resume(); child.stdin.end(); const timer = setTimeout(() => child.kill("SIGKILL"), 2000);
   const status = await new Promise(resolve => child.once("close", resolve)); clearTimeout(timer); expect(status).toBe(1); expect(error).toContain("occupied"); expect(getDrizzleDb().$client.query("SELECT * FROM coding_hook_owner").all()).toEqual(before); expect((await fetch(`http://127.0.0.1:${runtime.port}/health`)).status).toBe(200);
 });
-test("main to SubagentStop to main advances one descriptor while forged agent paths cannot grant another cursor", async () => {
+privateFilesystemTest("main to SubagentStop to main advances one descriptor while forged agent paths cannot grant another cursor", async () => {
   const runtime = await start(), b = binding("local", "workspace", "full"); await runtime.codingHooks.management().install(b, { fullConsent: true }); source(b); await native(b);
   const db = getDrizzleDb().$client, first = db.query("SELECT incarnation_key,source_cursor FROM coding_hook_sessions").get() as { incarnation_key: string; source_cursor: number };
   const agent = path.join(b.projectDirectory, hookSession, "subagents/agent-child_1.jsonl"); mkdirSync(path.dirname(agent), { recursive: true }); writeFileSync(agent, JSON.stringify(transcriptRecord({ uuid: "agent_private", message: { id: "agent_private", content: [{ type: "text", text: "INDEPENDENT_AGENT_BYTES_NOT_ACQUIRED" }] } })) + "\n");
@@ -119,26 +144,47 @@ async function closedPort(): Promise<number> {
 async function cli(args: string[], port: number) {
   const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/(?:KEY|TOKEN|SECRET|PASSWORD|AUTH)/i.test(key)));
   const child = spawn(realpathSync(path.resolve(import.meta.dir, "../bin/runphantom-dev")), ["hooks", ...args], { env: { ...inherited, RUNPHANTOM_PORT: String(port), RUNPHANTOM_SKIP_START: "1", BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" }, stdio: "pipe" }); let output = "", error = ""; child.stdout.on("data", x => output += x); child.stderr.on("data", x => error += x); child.stdin.end();
-  expect(await new Promise(resolve => child.once("close", resolve))).toBe(0); expect(error).toBe(""); return JSON.parse(output);
+  expect(await new Promise<number | null>(resolve => child.once("close", resolve))).toBe(0); expect(error).toBe(""); return JSON.parse(output);
 }
 function offlineBinding(name: string): InstallationBinding {
   const workspace = path.join(directory, name); mkdirSync(workspace);
   const settingsPath = path.join(workspace, ".claude/settings.local.json"), root = path.join(process.env.CLAUDE_CONFIG_DIR!, "projects");
-  return { installationId: installationIdForSettings("local", settingsPath), scope: "local", captureMode: "metadata", workspace, registeredWorkspace: workspace, transcriptRoot: root, projectDirectory: path.join(root, workspace.replace(/[^A-Za-z0-9.-]+/g, "-")), homeDirectory: realpathSync(process.env.HOME!), settingsPath, executable: realpathSync(path.resolve(import.meta.dir, "../bin/runphantom-dev")) };
+  return { installationId: installationIdForSettings("local", settingsPath), scope: "local", captureMode: "metadata", workspace, registeredWorkspace: workspace, transcriptRoot: root, projectDirectory: path.join(root, workspace.replace(/[^A-Za-z0-9.-]+/g, "-")), homeDirectory: realpathSync(homedir()), settingsPath, executable: realpathSync(path.resolve(import.meta.dir, "../bin/runphantom-dev")) };
 }
 async function stop() { await new Promise<void>((resolve, reject) => server!.close(error => error ? reject(error) : resolve())); server = undefined; }
 async function failingCli(args: string[], port: number) {
-  const child = spawn(realpathSync(path.resolve(import.meta.dir, "../bin/runphantom-dev")), ["hooks", ...args], { env: { ...process.env, RUNPHANTOM_PORT: String(port), RUNPHANTOM_SKIP_START: "1", BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0", OPENAI_API_KEY: "", RUNPHANTOM_OPENAI_API_KEY: "", ANTHROPIC_API_KEY: "" }, stdio: "pipe" }); let output = "", error = ""; child.stdout.on("data", x => output += x); child.stderr.on("data", x => error += x); child.stdin.end();
+  const child = spawn(process.execPath, ["--no-env-file", path.resolve(import.meta.dir, "../src/index.ts"), "hooks", ...args], { env: { ...process.env, RUNPHANTOM_PORT: String(port), RUNPHANTOM_SKIP_START: "1", BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0", OPENAI_API_KEY: "", RUNPHANTOM_OPENAI_API_KEY: "", ANTHROPIC_API_KEY: "" }, stdio: "pipe" }); let output = "", error = ""; child.stdout.on("data", x => output += x); child.stderr.on("data", x => error += x); child.stdin.end();
   return { status: await new Promise(resolve => child.once("close", resolve)), output, error };
 }
 test("offline installation on a profile no daemon has owned refuses before writing settings, a capability or an owner", async () => {
   const b = offlineBinding("offline-never-owned");
   const result = await failingCli(["install", "claude", "--local", "--cwd", b.registeredWorkspace, "--full", "--consent-full"], await closedPort());
-  expect(result.status).toBe(64); expect(result.output).toBe(""); expect(result.error).toContain("Run `runphantom start`, then retry");
+  expect(result.status).toBe(64); expect(result.output).toBe(""); expect(result.error).toContain(process.platform === "win32" ? "unavailable" : "Run `runphantom start`, then retry");
   expect(existsSync(b.settingsPath)).toBe(false); expect(existsSync(capabilityPath(b))).toBe(false);
   expect(getDrizzleDb().$client.query("SELECT * FROM coding_hook_owner").all()).toEqual([]); expect(getDrizzleDb().$client.query("SELECT * FROM coding_hook_installations").all()).toEqual([]);
 });
-test("first CLI hook install on a brand-new profile starts the daemon and activates capture", async () => {
+test.skipIf(process.platform !== "win32")("unsupported installs never auto-start a daemon on an unused Windows profile", async () => {
+  const b = offlineBinding("unsupported"), priorPort = process.env.RUNPHANTOM_PORT, priorSkip = process.env.RUNPHANTOM_SKIP_START;
+  let starts = 0;
+  try {
+    process.env.RUNPHANTOM_PORT = String(await closedPort());
+    delete process.env.RUNPHANTOM_SKIP_START;
+    const install = manageClaudeHooks({ action: "install", scope: "local", workspace: b.registeredWorkspace, captureMode: "metadata", fullConsent: false }, async () => {
+      starts++; throw new Error("unexpected daemon start");
+    });
+    const refusal = await install.catch((error: unknown) => error);
+    expect(refusal).toBeInstanceOf(HookRefusal);
+    expect(refusal).toMatchObject({ reason: "unavailable", status: 503 });
+    expect(starts).toBe(0); expect(existsSync(path.dirname(b.settingsPath))).toBe(false);
+    expect(existsSync(process.env.CLAUDE_CONFIG_DIR!)).toBe(false);
+    expect(getDrizzleDb().$client.query("SELECT * FROM coding_hook_owner").all()).toEqual([]);
+    expect(getDrizzleDb().$client.query("SELECT * FROM coding_hook_installations").all()).toEqual([]);
+  } finally {
+    if (priorPort === undefined) delete process.env.RUNPHANTOM_PORT; else process.env.RUNPHANTOM_PORT = priorPort;
+    if (priorSkip === undefined) delete process.env.RUNPHANTOM_SKIP_START; else process.env.RUNPHANTOM_SKIP_START = priorSkip;
+  }
+});
+privateFilesystemTest("first CLI hook install on a brand-new profile starts the daemon and activates capture", async () => {
   const b = offlineBinding("first-run"), home = path.join(directory, "fresh-home"), port = await closedPort(); mkdirSync(home);
   const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/(?:KEY|TOKEN|SECRET|PASSWORD|AUTH)/i.test(key) && key !== "RUNPHANTOM_SKIP_START"));
   const child = spawn(realpathSync(path.resolve(import.meta.dir, "../bin/runphantom-dev")), ["hooks", "install", "claude", "--local", "--cwd", b.registeredWorkspace, "--full", "--consent-full"], { env: { ...inherited, HOME: home, RUNPHANTOM_PORT: String(port), BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" }, stdio: "pipe" });
@@ -154,7 +200,7 @@ test("first CLI hook install on a brand-new profile starts the daemon and activa
   }
   expect(daemon).toBeGreaterThan(0);
 });
-test("an installation made while the daemon was stopped stays disabled, visible to the daemon and removed by product uninstall", async () => {
+privateFilesystemTest("an installation made while the daemon was stopped stays disabled, visible to the daemon and removed by product uninstall", async () => {
   const b = offlineBinding("offline-recorded"); await start(); await stop();
   const owner = JSON.stringify(getDrizzleDb().$client.query("SELECT * FROM coding_hook_owner").all());
   const result = await cli(["install", "claude", "--local", "--cwd", b.registeredWorkspace, "--full", "--consent-full"], await closedPort());
@@ -169,7 +215,7 @@ test("an installation made while the daemon was stopped stays disabled, visible 
   await stop(); expect(await removeConfiguredClaudeHooks(process.env.RUNPHANTOM_DB_PATH)).toBe(1);
   expect(readFileSync(b.settingsPath, "utf8")).not.toContain(b.installationId); expect(existsSync(capabilityPath(b))).toBe(false);
 });
-test("an installation made while the daemon was stopped activates on the next daemon install and uninstalls cleanly", async () => {
+privateFilesystemTest("an installation made while the daemon was stopped activates on the next daemon install and uninstalls cleanly", async () => {
   const b = offlineBinding("offline-activated"); await start(); await stop();
   await cli(["install", "claude", "--local", "--cwd", b.registeredWorkspace], await closedPort());
   const runtime = await start(); source(b); await native(b); expect(spans()).toBe("[]");
@@ -184,13 +230,24 @@ test("public management adds only registered global scopes and identical catalog
   const runtime = await start(), first = path.join(directory, "first-project"), second = path.join(directory, "second-project"); mkdirSync(first); mkdirSync(second);
   const manage = (value: unknown) => fetch(`http://127.0.0.1:${runtime.port}/api/coding-hooks/claude/manage`, { method: "POST", headers: { "content-type": "application/json", "x-runphantom-hook-owner": capabilityOwnerKey(getDrizzleDb().$client.filename) }, body: JSON.stringify(value) });
   const install = (workspace: string) => ({ action: "install", scope: "global", workspace, captureMode: "metadata", fullConsent: false });
+  if (process.platform === "win32") {
+    const before = hookRows();
+    for (const workspace of [first, second, first]) expect((await manage(install(workspace))).status).toBe(503);
+    expect((await manage({ ...install(first), captureMode: "full", fullConsent: true })).status).toBe(400);
+    expect((await manage({ ...install(first), databasePath: path.join(directory, "forged.sqlite") })).status).toBe(400);
+    expect(existsSync(path.join(directory, "forged.sqlite"))).toBe(false);
+    expect(existsSync(process.env.CLAUDE_CONFIG_DIR!)).toBe(false);
+    expect(existsSync(path.join(directory, "profile/coding-hooks"))).toBe(false);
+    expect(hookRows()).toBe(before);
+    return;
+  }
   expect((await manage(install(first))).status).toBe(200); const added = await manage(install(second)); expect(added.status).toBe(200); expect((await added.json() as any).registrationCount).toBe(2);
   const settings = path.join(process.env.CLAUDE_CONFIG_DIR!, "settings.json"), id = installationIdForSettings("global", settings), file = path.join(directory, "profile/coding-hooks/claude", id + ".json"), before = await readClaudeCapabilityDescriptor(file, id);
   expect((await manage(install(first))).status).toBe(200); expect(await readClaudeCapabilityDescriptor(file, id)).toEqual(before);
   const existing = readFileSync(settings, "utf8"); expect((await manage({ ...install(first), captureMode: "full", fullConsent: true })).status).toBe(400); expect((await manage({ ...install(first), databasePath: path.join(directory, "forged.sqlite") })).status).toBe(400); expect(readFileSync(settings, "utf8")).toBe(existing); expect(existsSync(path.join(directory, "forged.sqlite"))).toBe(false);
   const removed = await manage({ ...install(first), action: "unregister" }); expect(removed.status).toBe(200); const current = await readClaudeCapabilityDescriptor(file, id); expect(current.token).not.toBe(before.token); expect(current.installationGeneration).not.toBe(before.installationGeneration); expect((await runtime.codingHooks.management().doctor(id)).registrationCount).toBe(1);
 });
-test("existing uninstall revokes exact owned settings before binary cleanup and preserves unknown handlers and trace bytes", async () => {
+privateFilesystemTest("existing uninstall revokes exact owned settings before binary cleanup and preserves unknown handlers and trace bytes", async () => {
   const runtime = await start(), b = binding("local", "workspace", "full"); writeFileSync(b.settingsPath, '{"hooks":{"Stop":[{"matcher":"","hooks":[{"type":"command","command":"echo unknown"}]}]}}'); await runtime.codingHooks.management().install(b, { fullConsent: true }); source(b); await native(b);
   const before = spans(); await new Promise<void>((resolve, reject) => server!.close(error => error ? reject(error) : resolve())); server = undefined;
   const removed = await removeConfiguredClaudeHooks(process.env.RUNPHANTOM_DB_PATH); expect(removed).toBe(1); const settings = readFileSync(b.settingsPath, "utf8"); expect(settings).toContain("echo unknown"); expect(settings).not.toContain(b.installationId); expect(existsSync(capabilityPath(b))).toBe(false); expect(spans()).toBe(before); expect(getDrizzleDb().$client.query("SELECT state,capture_mode FROM coding_hook_installations").all()).toEqual([{ state: "disabled", capture_mode: "metadata" }]);
@@ -206,7 +263,7 @@ const hookRows = () => JSON.stringify(["coding_hook_owner", "coding_hook_install
 function activate(runtime: Awaited<ReturnType<typeof start>>, body: unknown) {
   return fetch(`http://127.0.0.1:${runtime.port}/api/coding-hooks/claude/manage`, { method: "POST", headers: { "content-type": "application/json", "x-runphantom-hook-owner": capabilityOwnerKey(getDrizzleDb().$client.filename) }, body: JSON.stringify(body) });
 }
-test("actual daemon supports manual context activation while new installations remain v1", async () => {
+privateFilesystemTest("actual daemon supports manual context activation while new installations remain v1", async () => {
   const runtime = await start(), b = binding("local", "workspace", "full");
   expect(runtime.codingHooks.store.contextOptions.contextTransport).toBe(true);
   await runtime.codingHooks.management().install(b, { fullConsent: true });
@@ -219,8 +276,8 @@ test("actual daemon supports manual context activation while new installations r
   expect(getDrizzleDb().$client.query("SELECT * FROM coding_hook_sessions").all()).toEqual([]);
 });
 test("actual transport selection is read-only closed and fenced by both installed generations", async () => {
-  const runtime = await start(), b = binding("local", "workspace"); await runtime.codingHooks.management().install(b);
-  const cap = await readClaudeCapabilityDescriptor(capabilityPath(b), b.installationId), before = hookRows();
+  const runtime = await start(), b = binding("local", "workspace");
+  const cap = await transportFixture(runtime, b), before = hookRows();
   const body = { version: HOOK_PROTOCOL, ownerGeneration: cap.ownerGeneration, installationGeneration: cap.installationGeneration };
   const select = (text: string, token = cap.token!) => fetch(`http://127.0.0.1:${runtime.port}/api/coding-hooks/claude/transport`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + token }, body: text });
   const response = await select(JSON.stringify(body)); expect(response.status).toBe(200); expect(await response.json()).toEqual({ ...body, transport: "main-v1" }); expect(hookRows()).toBe(before);
@@ -230,7 +287,7 @@ test("actual transport selection is read-only closed and fenced by both installe
   expect((await select(" ".repeat(16385))).status).toBe(413); expect(hookRows()).toBe(before);
   expect((await select(JSON.stringify(body), "0".repeat(64))).status).toBe(401); expect(hookRows()).toBe(before);
 });
-test("manually activated actual installed vector acquires main and two independent agents without moving main cursor", async () => {
+privateFilesystemTest("manually activated actual installed vector acquires main and two independent agents without moving main cursor", async () => {
   const runtime = await start(), b = binding("local", "workspace", "full"); await runtime.codingHooks.management().install(b, { fullConsent: true });
   const old = await readClaudeCapabilityDescriptor(capabilityPath(b), b.installationId);
   expect((await activate(runtime, activationBody(runtime, [b.installationId]))).status).toBe(200); source(b); await native(b);
@@ -246,14 +303,22 @@ test("manually activated actual installed vector acquires main and two independe
   const refused = await fetch(`http://127.0.0.1:${runtime.port}/api/coding-hooks/claude/transport`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + old.token }, body: JSON.stringify({ version: HOOK_PROTOCOL, ownerGeneration: old.ownerGeneration, installationGeneration: old.installationGeneration }) }); expect(refused.status).toBe(401); expect(spans()).toBe(before);
 });
 test("actual native explicit activation CLI submits only selected current CAS without printing private credentials", async () => {
-  const runtime = await start(), b = binding("local", "workspace"); await runtime.codingHooks.management().install(b);
+  const runtime = await start(), b = binding("local", "workspace");
+  await transportFixture(runtime, b);
+  if (process.platform === "win32") {
+    const result = await failingCli(["activate-context-v2", "claude", "--installation-id", b.installationId], runtime.port);
+    expect(result.status).toBe(64); expect(result.output).toBe(""); expect(result.error.trim()).toBe("Hook management refused (503)");
+    expect(runtime.codingHooks.store.readInstallation(b.installationId)!.row.state).toBe("disabled");
+    expect(existsSync(capabilityPath(b))).toBe(false);
+    return;
+  }
   const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/(?:KEY|TOKEN|SECRET|PASSWORD|AUTH)/i.test(key)));
   const child = spawn(realpathSync(path.resolve(import.meta.dir, "../bin/runphantom-dev")), ["hooks", "activate-context-v2", "claude", "--installation-id", b.installationId], { env: { ...inherited, RUNPHANTOM_PORT: String(runtime.port), BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0" }, stdio: "pipe" });
   let output = "", error = ""; child.stdout.on("data", value => output += value); child.stderr.on("data", value => error += value); child.stdin.end(); const timer = setTimeout(() => child.kill("SIGKILL"), 4000);
   const status = await new Promise(resolve => child.once("close", resolve)); clearTimeout(timer); expect(status).toBe(0); expect(error).toBe(""); expect(JSON.parse(output)).toEqual({ status: "configured", unchanged: false, captureVerified: false }); expect(output).not.toMatch(/token|ownerGeneration|Bearer|http:/); expect(runtime.codingHooks.store.readInstallation(b.installationId)!.catalogVersion).toBe("runphantom.claude-catalog/v2");
 });
 
-test("actual manual transition preserves existing v1 evidence and never upgrades its independent agent authority", async () => {
+privateFilesystemTest("actual manual transition preserves existing v1 evidence and never upgrades its independent agent authority", async () => {
   const runtime = await start(), b = binding("local", "workspace", "full"); await runtime.codingHooks.management().install(b, { fullConsent: true }); source(b); await native(b);
   const db = getDrizzleDb().$client, before = JSON.stringify(["coding_hook_sessions", "coding_hook_entities", "runs", "spans"].map(table => db.query(`SELECT * FROM ${table} ORDER BY rowid`).all()));
   expect((await activate(runtime, activationBody(runtime, [b.installationId]))).status).toBe(200);
@@ -264,13 +329,22 @@ test("actual manual transition preserves existing v1 evidence and never upgrades
   const session = db.query("SELECT data FROM coding_hook_sessions").get() as { data: string }; expect(JSON.parse(session.data).version).toBeUndefined();
 });
 test("actual activation rejects incomplete sharing closure and malformed owner action before any fence", async () => {
-  const runtime = await start(), local = binding("local", "workspace", "full"), global = binding("global", "workspace"); await runtime.codingHooks.management().install(local, { fullConsent: true }); await runtime.codingHooks.management().install(global);
+  const runtime = await start(), local = binding("local", "workspace", "full"), global = binding("global", "workspace");
+  await transportFixture(runtime, local); await transportFixture(runtime, global);
   const before = hookRows(), body = activationBody(runtime, [local.installationId]); expect((await activate(runtime, body)).status).toBe(409); expect(hookRows()).toBe(before);
   const unauthorized = await fetch(`http://127.0.0.1:${runtime.port}/api/coding-hooks/claude/manage`, { method: "POST", headers: { "content-type": "application/json", "x-runphantom-hook-owner": "0".repeat(64) }, body: JSON.stringify(activationBody(runtime, [local.installationId, global.installationId])) }); expect(unauthorized.status).toBe(403); expect(hookRows()).toBe(before);
   const duplicate = await fetch(`http://127.0.0.1:${runtime.port}/api/coding-hooks/claude/manage`, { method: "POST", headers: { "content-type": "application/json", "x-runphantom-hook-owner": capabilityOwnerKey(getDrizzleDb().$client.filename) }, body: JSON.stringify(activationBody(runtime, [local.installationId, global.installationId])).replace('"action":', '"action":"install","action":') }); expect(duplicate.status).toBe(400); expect(hookRows()).toBe(before);
-  expect((await activate(runtime, activationBody(runtime, [local.installationId, global.installationId]))).status).toBe(200); expect(runtime.codingHooks.store.readInstallation(local.installationId)!.row.capture_mode).toBe("full"); expect(runtime.codingHooks.store.readInstallation(global.installationId)!.row.capture_mode).toBe("metadata");
+  const complete = await activate(runtime, activationBody(runtime, [local.installationId, global.installationId]));
+  if (process.platform === "win32") {
+    expect(complete.status).toBe(503); expect(await complete.json()).toEqual({ status: "unavailable", reason: "unavailable" });
+    for (const b of [local, global]) {
+      expect(runtime.codingHooks.store.readInstallation(b.installationId)!.row.state).toBe("disabled");
+      expect(existsSync(capabilityPath(b))).toBe(false); expect(existsSync(b.settingsPath)).toBe(false);
+    }
+  } else expect(complete.status).toBe(200);
+  expect(runtime.codingHooks.store.readInstallation(local.installationId)!.row.capture_mode).toBe("full"); expect(runtime.codingHooks.store.readInstallation(global.installationId)!.row.capture_mode).toBe("metadata");
 });
-test("actual clear after installed v2 capture keeps suppression and never reacquires newly appended bodies", async () => {
+privateFilesystemTest("actual clear after installed v2 capture keeps suppression and never reacquires newly appended bodies", async () => {
   const runtime = await start(), b = binding("local", "workspace", "full"); await runtime.codingHooks.management().install(b, { fullConsent: true }); expect((await activate(runtime, activationBody(runtime, [b.installationId]))).status).toBe(200); source(b); await native(b);
   const db = getDrizzleDb().$client, epoch = db.query("SELECT source_epoch FROM coding_hook_owner").get(); expect((await fetch(`http://127.0.0.1:${runtime.port}/api/clear`, { method: "POST" })).status).toBe(200); expect(db.query("SELECT source_epoch FROM coding_hook_owner").get()).toEqual(epoch); expect(db.query("SELECT state FROM coding_hook_sessions").all()).toEqual([{ state: "suppressed" }]);
   source(b, [transcriptRecord(), transcriptRecord({ uuid: "cleared_append", message: { id: "cleared_append", content: [{ type: "text", text: "CLEARED_BODY_MUST_NOT_BE_ACQUIRED" }] } })]); await native(b); expect(spans()).toBe("[]");

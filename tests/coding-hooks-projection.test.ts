@@ -15,37 +15,44 @@ import { normalizeClaudeHook } from "../src/coding-hooks/claude";
 import { hookDigest, HookRefusal } from "../src/coding-hooks/protocol";
 import { normalizeStoredSpan } from "../src/spans/normalize";
 import { snapshotRun } from "../src/evaluations/snapshot";
-import { hookFixture, hookSession, transcriptRecord, transcriptSnapshot } from "./fixtures/coding-hooks-claude";
+import { hookFixture, hookSession, seedHookInstallation, transcriptRecord, transcriptSnapshot } from "./fixtures/coding-hooks-claude";
 let dir: string, runtime: Awaited<ReturnType<typeof createServer>>, prior: string | undefined;
-interface Row extends SnapshotSpan { model: string|null; input_tokens: number|null; output_tokens: number|null; }
+interface Row extends SnapshotSpan { attributes: string; model: string|null; input_tokens: number|null; output_tokens: number|null; }
 let rows: Row[], run: SnapshotRun, admission: HookAdmission, token: string, publishedBatch: NormalizedClaudeBatch;
 beforeEach(async () => {
  closeDb(); prior=process.env.RUNPHANTOM_DB_PATH; dir=realpathSync(mkdtempSync(path.join(tmpdir(),"runphantom-f11-projection-"))); mkdirSync(path.join(dir,"profile")); process.env.RUNPHANTOM_DB_PATH=path.join(dir,"profile/owner.sqlite");
  runtime=await createServer(0); await new Promise<void>(resolve=>runtime.server.listen(0,"127.0.0.1",resolve));
  for(const name of ["workspace/.claude","projects/project"])mkdirSync(path.join(dir,name),{recursive:true});
  const binding={installationId:installationIdForSettings("local",path.join(dir,"workspace/.claude/settings.local.json")),scope:"local" as const,captureMode:"full" as const,workspace:path.join(dir,"workspace"),registeredWorkspace:path.join(dir,"workspace"),transcriptRoot:path.join(dir,"projects"),projectDirectory:path.join(dir,"projects/project"),homeDirectory:dir,settingsPath:path.join(dir,"workspace/.claude/settings.local.json"),executable:realpathSync(path.resolve(import.meta.dir,"../bin/runphantom-dev"))};
- await runtime.codingHooks.management().install(binding,{fullConsent:true});
- const cap=await readClaudeCapabilityDescriptor(path.join(dir,"profile/coding-hooks/claude",binding.installationId+".json"),binding.installationId);
- token=cap.token!; admission=runtime.codingHooks.store.admit(token,"b".repeat(64),claimsForRegistration(binding));
+ if (process.platform === "win32") token = seedHookInstallation(runtime.codingHooks.store, binding).token;
+ else {
+   await runtime.codingHooks.management().install(binding, { fullConsent: true });
+   const cap = await readClaudeCapabilityDescriptor(path.join(dir, "profile/coding-hooks/claude", binding.installationId + ".json"), binding.installationId);
+   token = cap.token!;
+ }
+ admission=runtime.codingHooks.store.admit(token,"b".repeat(64),claimsForRegistration(binding));
  const record=transcriptRecord({message:{id:"projection_msg",model:"projection-model",content:[{type:"text",text:"Projection distinct assistant"},{type:"tool_use",id:"projection_tool",name:"lookup",input:{count:0,enabled:false}}],stop_reason:"end_turn",usage:{input_tokens:17,output_tokens:5,cache_creation_input_tokens:0,cache_read_input_tokens:0}}});
  const user={type:"user",uuid:"projection_user",sessionId:hookSession,version:"2.1.296",timestamp:"2026-10-12T02:59:00.000Z",message:{content:"Projection distinct user"}};
  const value=normalizeClaudeHook(hookFixture("PostToolUse",{tool_use_id:"projection_tool",tool_name:"lookup",tool_input:{count:0,enabled:false},tool_response:false}),{sourceKey:admission.sourceKey,captureMode:"full"},transcriptSnapshot([user,record]));
- if(value.status!=="accepted")throw Error(value.reason); publishedBatch=value.value; expect(runtime.codingHooks.store.publish(cap.token!,admission,value.value).entities).toBe(4);
+ if(value.status!=="accepted")throw Error(value.reason); publishedBatch=value.value; expect(runtime.codingHooks.store.publish(token,admission,value.value).entities).toBe(4);
  const db=getDrizzleDb().$client; rows=db.query("SELECT * FROM spans WHERE run_id=? ORDER BY id").all(admission.runId) as Row[];run=db.query("SELECT * FROM runs WHERE id=?").get(admission.runId) as SnapshotRun;
 });
 afterEach(async()=>{if(runtime)await new Promise<void>((resolve,reject)=>runtime.server.close(error=>error?reject(error):resolve()));closeDb();if(prior===undefined)delete process.env.RUNPHANTOM_DB_PATH;else process.env.RUNPHANTOM_DB_PATH=prior;if(dir)rmSync(dir,{recursive:true,force:true});});
-const kind=(row:Row)=>JSON.parse(row.attributes!).entityKind ?? (row.name==="lookup"?"tool":row.name==="Assistant"?"assistant":row.name==="User prompt observation"?"prompt":"session");
+const kind=(row:Row)=>JSON.parse(row.attributes).entityKind ?? (row.name==="lookup"?"tool":row.name==="Assistant"?"assistant":row.name==="User prompt observation"?"prompt":"session");
 test("published hook kinds use the existing canonical vocabulary without inventing prompt linkage",()=>{
  expect(Object.fromEntries(rows.map(row=>[kind(row),row.span_type]))).toEqual({tool:"TOOL_CALL",assistant:"LLM_GENERATION",prompt:"INTERNAL",session:"AGENT_ROOT"});
  const assistant=rows.find(row=>kind(row)==="assistant")!;expect(assistant.input_payload).toBeNull();expect(rows.every(row=>row.end_time_ms===null&&row.duration_ms===null)).toBe(true);
 });
 test("actual publisher reaches typed tool args/result preserving numeric zero and boolean false",()=>{
- const raw=rows.find(row=>kind(row)==="tool")!;expect(JSON.parse(raw.input_payload)).toEqual({count:0,enabled:false});expect(JSON.parse(raw.output_payload)).toBe(false);
+ const raw=rows.find(row=>kind(row)==="tool")!;
+ if (raw.input_payload === null || raw.output_payload === null) throw new Error("missing published tool payload");
+ expect(JSON.parse(raw.input_payload)).toEqual({count:0,enabled:false});expect(JSON.parse(raw.output_payload)).toBe(false);
  expect(normalizeStoredSpan(raw).normalized).toMatchObject({kind:"tool",name:"lookup",args:{count:0,enabled:false},result:false,resultIsError:false});
 });
 test("actual assistant read is typed with model but contains no invented input conversation",()=>{
  const raw=rows.find(row=>kind(row)==="assistant")!;expect(raw.input_tokens).toBe(17);expect(raw.output_tokens).toBe(5);
  expect(normalizeStoredSpan(raw).normalized).toMatchObject({kind:"llm",model:"projection-model",messages:[],userMessage:"",systemPrompt:""});
+ if (raw.output_payload === null) throw new Error("missing published assistant payload");
  expect(JSON.parse(raw.output_payload)[0]).toEqual({type:"text",text:"Projection distinct assistant"});
 });
 test("actual frozen snapshot includes observed tool/model metrics while execution remains incomplete",()=>{
@@ -54,7 +61,7 @@ test("actual frozen snapshot includes observed tool/model metrics while executio
 });
 test("actual public detail read exposes typed tool/assistant and keeps producer-only partial attributes",async()=>{
  const response=await fetch(`http://127.0.0.1:${runtime.port}/api/runs/detail/${admission.runId}`);expect(response.status).toBe(200);const detail=await response.json() as {spans:(Row & {normalized:NormalizedSpan})[]};
- expect(detail.spans.find((row)=>row.name==="lookup").normalized).toMatchObject({kind:"tool",args:{count:0,enabled:false},result:false});expect(detail.spans.find((row)=>row.name==="Assistant").normalized).toMatchObject({kind:"llm",messages:[],model:"projection-model"});
+ expect(detail.spans.find((row)=>row.name==="lookup")?.normalized).toMatchObject({kind:"tool",args:{count:0,enabled:false},result:false});expect(detail.spans.find((row)=>row.name==="Assistant")?.normalized).toMatchObject({kind:"llm",messages:[],model:"projection-model"});
  for(const row of detail.spans)expect(JSON.parse(row.attributes)).toMatchObject({producerVerified:false,runtimeVerified:false,coverage:"partial"});
 });
 test("ordinary recognized TOOL_CALL remains a genuine positive control",()=>{
@@ -141,7 +148,7 @@ test("active context capability admits exact coherent old projection read-only b
 for (const mutation of ["attribute", "type"] as const) {
   test(`active context capability rejects coherent-hash old projection with forged ${mutation} before acquisition`, () => {
     oldProjections(); const db = getDrizzleDb().$client, row = canonical().find(value => value.name === "Assistant")!;
-    if (mutation === "attribute") { const attributes = JSON.parse(row.attributes!); attributes.unlistedAuthority = true; db.query("UPDATE spans SET attributes=? WHERE id=? AND run_id=?").run(JSON.stringify(attributes), row.id, row.run_id); }
+    if (mutation === "attribute") { const attributes = JSON.parse(row.attributes); attributes.unlistedAuthority = true; db.query("UPDATE spans SET attributes=? WHERE id=? AND run_id=?").run(JSON.stringify(attributes), row.id, row.run_id); }
     else db.query("UPDATE spans SET span_type='INTERNAL' WHERE id=? AND run_id=?").run(row.id, row.run_id);
     const changed = db.query(`SELECT ${canonicalColumns} FROM spans WHERE id=? AND run_id=?`).get(row.id, row.run_id);
     db.query("UPDATE coding_hook_entities SET projection_sha256=? WHERE span_id=? AND source_key=?").run(hookDigest(JSON.stringify(changed)), row.id, admission.sourceKey);

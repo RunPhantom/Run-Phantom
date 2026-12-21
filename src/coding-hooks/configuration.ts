@@ -44,6 +44,8 @@ export async function configuredHookBinding(command: HookManagementCommand, crea
   return { installationId: installationIdForSettings(command.scope, settingsPath), scope: command.scope, captureMode: command.captureMode, workspace: command.scope === "global" ? null : workspace, registeredWorkspace: workspace, transcriptRoot: root, projectDirectory, homeDirectory: home, settingsPath, executable };
 }
 export async function executeHookManagement(manager: ClaudeHookManagement, command: HookManagementCommand): Promise<unknown> {
+  // Binding preparation creates settings and transcript directories before manager.install runs.
+  if (command.action === "install" && process.platform === "win32") refuse("unavailable", 503);
   let cursor: typeof import("./cursor-install") | undefined;
   if (command.vendor === "cursor") { cursor = await import("./cursor-install"); manager = manager.forPlatform(cursor.CURSOR_PLATFORM); }
   if (command.action === "unregister") {

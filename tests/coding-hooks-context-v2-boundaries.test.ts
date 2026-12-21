@@ -4,19 +4,18 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { closeDb, getDrizzleDb } from "../src/db";
 import { acquireCodingHookOwner, type CodingHookOwnerLease } from "../src/coding-hooks/owner";
-import { CodingHookStore, type InstallationBinding } from "../src/coding-hooks/store";
+import { CodingHookStore } from "../src/coding-hooks/store";
 import { ContextHookStore } from "../src/coding-hooks/context-store";
 import { CATALOG_CONTEXT_VERSION, claimsForRegistration, encodeInstallationCatalog } from "../src/coding-hooks/catalog";
 import { parseAdmissionV2 } from "../src/coding-hooks/context-v2";
 import { CANONICAL_COLUMNS } from "../src/coding-hooks/retained-version";
 import { HookRefusal } from "../src/coding-hooks/protocol";
 import { normalizeClaudeHook } from "../src/coding-hooks/claude";
-import { hookFixture } from "./fixtures/coding-hooks-claude";
+import { hookFixture, storeFixtureBinding as binding } from "./fixtures/coding-hooks-claude";
 
 // Actual migrated SQLite and exclusive kernel ownership; finite producer fixtures, no FD/capture claim.
 let directory: string, previous: string | undefined, lease: CodingHookOwnerLease, store: CodingHookStore;
 const token = "a".repeat(64), identity = "b".repeat(64);
-const binding: InstallationBinding = { installationId: "a".repeat(32), scope: "local", captureMode: "full", workspace: "/private/project", registeredWorkspace: "/private/project", transcriptRoot: "/private/projects", projectDirectory: "/private/projects/project", homeDirectory: "/private/home", settingsPath: "/private/project/.claude/settings.local.json", executable: "/private/bin/runphantom" };
 const claims = claimsForRegistration(binding);
 const snapshot = () => JSON.stringify(["coding_hook_owner", "coding_hook_installations", "coding_hook_sessions", "coding_hook_entities", "runs", "spans"].map(table => store.db.query(`SELECT * FROM ${table} ORDER BY rowid`).all()));
 const sourceRequest = (sourceIdentity = identity) => parseAdmissionV2(JSON.stringify({ version: 2, sourceSessionIdentity: sourceIdentity, claims, event: "Stop", selector: { kind: "main" } }));
@@ -70,10 +69,12 @@ for (const version of ["legacy", "context"] as const) {
     if (shouldRefuse) assertRefusal(read, "corrupt"); else { expect(read().sourceKey).toBe(admission.sourceKey); expect(snapshot()).toBe(before); }
   });
 }
+// Windows drive prefixes and escaped separators add 53 bytes to the stored catalog and paths.
+const expectedBase = path.sep === "\\" ? 2634 : 2581, expectedTotal = expectedBase + 884;
 for (const operation of ["admission", "publication"] as const) {
-  test(`native legacy ${operation} complete 3465-byte quota admits exact and refuses 3464 atomically`, () => {
-    const admission = legacyPublished(), measured = measuredBytes(); expect(measured).toEqual({ base: 2581, canonical: 884, total: 3465, projections: 1 });
-    const at = limited(3465), under = limited(3464), value = normalized(admission.sourceKey);
+  test(`native legacy ${operation} complete quota admits the exact byte count and refuses one byte less atomically`, () => {
+    const admission = legacyPublished(), measured = measuredBytes(); expect(measured).toEqual({ base: expectedBase, canonical: 884, total: expectedTotal, projections: 1 });
+    const at = limited(expectedTotal), under = limited(expectedTotal - 1), value = normalized(admission.sourceKey);
     if (operation === "admission") { const before = snapshot(); expect(at.admit(token, identity, claims)).toEqual(admission); expect(snapshot()).toBe(before); assertRefusal(() => under.admit(token, identity, claims), "quota"); }
     else { expect(at.publish(token, admission, value).status).toBe("accepted"); assertRefusal(() => under.publish(token, admission, value), "quota"); }
   });
@@ -93,7 +94,7 @@ test("native legacy transport charges mixed v1/v2 distinct canonical projections
   expect(limited(total.total).publish(token, legacy, normalized(legacy.sourceKey)).status).toBe("accepted"); expect(measuredBytes()).toEqual(total);
 });
 test("native default-false legacy quota behavior remains the original baseline accounting", () => {
-  const admission = legacyPublished(), before = snapshot(); expect(limited(3464, false).admit(token, identity, claims).sourceKey).toBe(admission.sourceKey); expect(snapshot()).toBe(before);
+  const admission = legacyPublished(), before = snapshot(); expect(limited(expectedTotal - 1, false).admit(token, identity, claims).sourceKey).toBe(admission.sourceKey); expect(snapshot()).toBe(before);
 });
 
 test("native active shared witness accepts the structurally unchanged metadata null-assertion floor", () => {
