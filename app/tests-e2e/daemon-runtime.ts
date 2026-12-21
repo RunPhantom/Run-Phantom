@@ -245,13 +245,13 @@ try{
 }finally{try{[Console]::Error.WriteLine('rp-first:before-disposal')}finally{if($null -ne $results){$results.Dispose()};if($null -ne $searcher){$searcher.Dispose()}};[Console]::Error.WriteLine('rp-first:after-disposal')};
 [Console]::Error.WriteLine('rp-first:before-output');[Console]::Out.Write($wire);[Console]::Error.WriteLine('rp-first:after-output');`;
 }
-type Ownership = { root: ChildProcess; pid: number | undefined; identity: Promise<string | null>; descendants: Map<number, string>; pending: Promise<void>; running?: boolean; timer?: ReturnType<typeof setInterval>; failure?: Error; missed?: Error };
+type Ownership = { root: ChildProcess; pid: number | undefined; identity: Promise<string | null>; descendants: Map<number, string>; observe: () => Promise<ProcessRow[]>; pending: Promise<void>; running?: boolean; timer?: ReturnType<typeof setInterval>; failure?: Error; missed?: Error };
 const ownership = new WeakMap<OwnedProcess, Ownership>();
 const MAX_DESCENDANTS = 64;
 // Each Windows snapshot starts PowerShell and WMI. At 100 ms a new one began as soon as the last ended, for every owned
 // process, competing with the birth and listener queries that must answer within command()'s 3 s limit.
 const OWNERSHIP_POLL_MS = process.platform === "win32" ? 2000 : 100;
-async function processRows(): Promise<ProcessRow[]> {
+export async function processRows(): Promise<ProcessRow[]> {
   if (process.platform === "darwin") return await darwinRows("all");
   if (process.platform === "win32") {
     return windowsProcessSnapshot(await command("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", windowsOwnershipQuery("all")], 512 * 1024));
@@ -273,7 +273,7 @@ async function linuxRow(row: ProcessRow): Promise<ProcessRow | null> {
 async function refreshOwnership(owned: OwnedProcess, lease: Ownership): Promise<void> {
   const expected = await lease.identity, pid = lease.pid;
   if (!expected || !pid) return;
-  const rows = await processRows();
+  const rows = await lease.observe();
   const byPid = new Map(rows.map(row => [row.pid, row]));
   const liveRow = async (id: number) => {
     const row = byPid.get(id);
@@ -320,10 +320,10 @@ export async function ownedProcessMatches(owned: OwnedProcess): Promise<boolean>
   const expected = await lease.identity;
   return !!expected && await owned.identity === expected && await processIdentity(lease.pid) === expected;
 }
-export function launchOwnedProcess(file: string, args: string[], cwd: string, env: NodeJS.ProcessEnv): OwnedProcess {
+export function launchOwnedProcess(file: string, args: string[], cwd: string, env: NodeJS.ProcessEnv, observe = processRows): OwnedProcess {
   const child = spawn(file, args, { cwd, env, detached: process.platform !== "win32", windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
   const owned: OwnedProcess = { child, closed: Promise.resolve(), closeObserved: false, error: null, identity: child.pid ? processIdentity(child.pid, true) : Promise.resolve(null) };
-  const lease: Ownership = { root: child, pid: child.pid, identity: owned.identity, descendants: new Map(), pending: Promise.resolve() }; ownership.set(owned, lease);
+  const lease: Ownership = { root: child, pid: child.pid, identity: owned.identity, descendants: new Map(), observe, pending: Promise.resolve() }; ownership.set(owned, lease);
   lease.timer = setInterval(() => { void scheduleOwnership(owned, lease); }, OWNERSHIP_POLL_MS); lease.timer.unref();
   void scheduleOwnership(owned, lease);
   owned.closed = new Promise(resolve => child.once("close", () => { owned.closeObserved = true; clearInterval(lease.timer); resolve(); }));

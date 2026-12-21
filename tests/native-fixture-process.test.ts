@@ -282,21 +282,28 @@ test.skipIf(process.platform === "win32")("an exited parent cannot abandon its r
 }, 15_000);
 
 
+const observedProcess = (observe: () => ReturnType<typeof runtime.processRows>) =>
+  launchOwnedProcess(process.execPath, ["-e", 'console.log("ready");setInterval(()=>{},1000)'], root, process.env, observe);
+
 test("a missed ownership poll does not fail teardown once a later observation succeeds", async () => {
-  const empty = await mkdtemp(path.join(tmpdir(), "runphantom-missed-poll-"));
-  const owned = launchOwnedProcess(process.execPath, ["-e", 'console.log("ready");setInterval(()=>{},1000)'], root, process.env);
-  const searchPath = process.env.PATH;
-  try {
-    await ready(owned); expect(await owned.identity).toBeTruthy();
-    // The poller finds ps, bun or powershell.exe through PATH, so every poll in this window fails to observe anything.
-    process.env.PATH = empty;
-    await Bun.sleep(process.platform === "win32" ? 5000 : 1000);
-  } finally {
-    process.env.PATH = searchPath;
-    const stopped = await stopOwnedProcess(owned).finally(() => rm(empty, { recursive: true, force: true }));
-    expect(stopped.closeObserved).toBe(true);
-  }
-  expect(alive(owned.child.pid!)).toBe(false);
+  let polls = 0;
+  const owned = observedProcess(async () => { if (++polls === 1) throw new Error("native_observation_failed"); return runtime.processRows(); });
+  let stopped: Awaited<ReturnType<typeof stopOwnedProcess>> | undefined;
+  try { await ready(owned); await owned.identity; }
+  finally { stopped = await stopOwnedProcess(owned); }
+  expect(polls).toBeGreaterThan(1);
+  expect(stopped.closeObserved).toBe(true); expect(alive(owned.child.pid!)).toBe(false);
+}, 20_000);
+
+test.each([
+  ["an unanswered final observation", "native_observation_failed", Infinity],
+  ["one malformed birth", "fixture_process_birth", 1],
+] as const)("%s still refuses teardown after the process is reaped", async (_name, code, failures) => {
+  let polls = 0;
+  const owned = observedProcess(async () => { if (++polls <= failures) throw new Error(code); return runtime.processRows(); });
+  try { await ready(owned); await owned.identity; }
+  finally { await expectFailure(stopOwnedProcess(owned), code); }
+  expect(polls).toBeGreaterThan(1); expect(alive(owned.child.pid!)).toBe(false);
 }, 20_000);
 
 test("a counterfeit owned handle cannot terminate a genuine live process", async () => {
