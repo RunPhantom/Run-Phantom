@@ -61,7 +61,7 @@ const recentSql = `WITH recent AS MATERIALIZED (
     END AS status
   FROM recent r ORDER BY r.last_updated_at DESC,r.tie DESC`;
 
-function safeSource(runId: string): ReviewSource | null {
+function safeSource(runId: string, status: IntakeCandidate["status"]): ReviewSource | null {
   const db = getDrizzleDb().$client;
   const size = db.query(`SELECT sum(coalesce(length(CAST(input_payload AS BLOB)),0)
     +coalesce(length(CAST(output_payload AS BLOB)),0)+coalesce(length(CAST(attributes AS BLOB)),0)
@@ -72,7 +72,9 @@ function safeSource(runId: string): ReviewSource | null {
     .all(runId) as { attributes: string | null }[];
   if (roots.some(({ attributes }) => attributes && (Buffer.byteLength(attributes) > 16384 || runCaptureCompletion(attributes)))) return null;
   const source = freezeReviewSource(loadSnapshot(runId), null);
-  return source.complete && source.outputComplete && !source.redacted && !source.truncated && source.input !== null && source.output !== null ? source : null;
+  if (!source.complete || source.redacted || source.truncated || source.input === null) return null;
+  // A crash often leaves no response, or part of one. The frozen source keeps that warning for the reviewer.
+  return status === "failed" || (source.outputComplete && source.output !== null) ? source : null;
 }
 
 export function scanReviewIntake(queueId: string, options: IntakeOptions, queueSlots: number, ordinal: number) {
@@ -97,7 +99,7 @@ export function scanReviewIntake(queueId: string, options: IntakeOptions, queueS
     if (row.queued) { preview.queued++; continue; }
     if (sources.size >= Math.min(queueSlots, options.limit)) { preview.deferred++; continue; }
     try {
-      const source = safeSource(row.id);
+      const source = safeSource(row.id, row.status);
       if (!source) { preview.unavailable++; continue; }
       // capturedAt is the snapshot's read time. Compare the actual frozen
       // evidence and queue generation so retries cannot resurrect a deletion.

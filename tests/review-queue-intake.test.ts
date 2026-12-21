@@ -49,19 +49,22 @@ test("only terminal, unambiguous, safe local evidence can become a draft", () =>
   source("demo_123");
   source("builtin", "ERROR", "Answer", '{"demo":true,"default":true}');
   source("cancelled", "ERROR", "Answer", '{"replay":{"error":{"code":"replay_cancelled"}}}');
-  source("missing", "ERROR", null);
+  source("crashed", "ERROR", null);
+  source("silent-success", "OK", null);
+  source("silent-child-failure", "OK", null);
+  db().run("INSERT INTO spans(run_id,id,parent_span_id,name,span_type,status,attributes,start_time_ms,end_time_ms) VALUES('silent-child-failure','child','root','lookup','TOOL_CALL','ERROR','{}',1,2)");
   source("secret", "ERROR", "Authorization: Bearer abcdefghijklmnopqrstuvwxyz");
   source("oversized", "ERROR", "x".repeat(L.TRACE_BYTES + 1));
   source("still-open");
   db().run("UPDATE spans SET end_time_ms=NULL WHERE run_id='still-open'");
   const result = preview();
-  expect(result.scanned).toBe(11);
+  expect(result.scanned).toBe(13);
   expect(result.candidates.map(({ runId, status }) => [runId, status])).toEqual([
-    ["child-failure", "completed_with_errors"], ["root-failure", "failed"],
+    ["crashed", "failed"], ["child-failure", "completed_with_errors"], ["root-failure", "failed"],
   ]);
-  expect(result.unavailable).toBeGreaterThanOrEqual(3);
+  expect(result.unavailable).toBeGreaterThanOrEqual(4);
   expect(JSON.stringify(result)).not.toMatch(/Private input|Unexpected refund|Bearer|abcdefghijklmnopqrstuvwxyz/);
-  expect(preview({ scope: "finished" }).candidates.map(c => c.runId)).toEqual(["success", "child-failure", "root-failure"]);
+  expect(preview({ scope: "finished" }).candidates.map(c => c.runId)).toEqual(["crashed", "success", "child-failure", "root-failure"]);
   expect(reviewCounts(queueId).total).toBe(0);
 });
 
@@ -176,4 +179,21 @@ test("ordering exhaustion and a failed second insert cannot leave a partial batc
   db().query("UPDATE review_queues SET next_ordinal=? WHERE id=?").run(Number.MAX_SAFE_INTEGER - 1, queueId);
   expect(() => applyReviewIntake(queueId, selection())).toThrow(/limit/i);
   expect(reviewCounts(queueId).total).toBe(0);
+});
+
+test("crashed runs reach the queue whether or not they answered, with the same evidence as a manual addition", () => {
+  for (let i = 0; i < 8; i++) source("crash-" + i, "ERROR", null);
+  source("cut-off", "ERROR", "Partial ans");
+  db().run(`UPDATE spans SET attributes='{"gen_ai.is_streaming":true}' WHERE run_id='cut-off'`);
+  source("answered", "ERROR", "Partial answer");
+  expect(preview()).toMatchObject({ inScope: 10, sampled: 10, unavailable: 0 });
+  const { itemIds } = applyReviewIntake(queueId, selection());
+  const items = itemIds.map(id => readReviewItem(queueId, id));
+  expect(items.map(item => item.source.output)).toEqual(["Partial answer", "Partial ans", ...Array(8).fill(null)]);
+  expect(items.map(item => item.source.outputComplete)).toEqual([true, false, ...Array(8).fill(false)]);
+  for (const item of items.slice(1)) expect(item.source.warnings.length).toBeGreaterThan(0);
+  const manual = insertReviewItem(createReviewQueue({ name: "Manual" }).id, { runId: "crash-0" });
+  const sampled = items.find(item => item.source.runId === "crash-0")!;
+  expect({ ...sampled.source, capturedAt: 0 }).toEqual({ ...manual.source, capturedAt: 0 });
+  expect(sampled.draft).toEqual(manual.draft);
 });
