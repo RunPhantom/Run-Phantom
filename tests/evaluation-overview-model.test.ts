@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { datasetRows, passRateBins, percent, previousComparable } from "../app/src/components/evaluations/overview-model";
+import { createRequire } from "node:module";
+import { DatasetsTable, PassRateHistogram } from "../app/src/components/evaluations/EvaluationOverview";
+import { datasetRows, experimentRefreshInterval, passRateBins, percent, previousComparable } from "../app/src/components/evaluations/overview-model";
 import type { Dataset, ExperimentSummary } from "../src/evaluations/protocol";
 
 function experiment(id: string, overrides: Partial<ExperimentSummary> = {}): ExperimentSummary {
@@ -10,6 +12,9 @@ function experiment(id: string, overrides: Partial<ExperimentSummary> = {}): Exp
   };
 }
 const dataset = (id: string): Dataset => ({ id, name: id, latestVersion: 2, caseCount: 4, createdAt: 0 });
+const appRequire = createRequire(new URL("../app/package.json", import.meta.url));
+const { renderToStaticMarkup } = appRequire("react-dom/server");
+const { createElement } = appRequire("react");
 
 describe("evaluation overview model", () => {
   test("joins each dataset with its newest experiment and newest finished experiment", () => {
@@ -63,5 +68,37 @@ describe("evaluation overview model", () => {
   test("formats pass rates to one decimal place", () => {
     expect(percent(1 / 3)).toBe("33.3%");
     expect(percent(1)).toBe("100%");
+  });
+
+  test("the perfect count excludes 90% and 98% results in the same chart bin as 100%", () => {
+    const experiments = [
+      experiment("perfect"),
+      experiment("one failed", { verdict: "fail", summary: { total: 10, pass: 9, fail: 1, inconclusive: 0, passRate: 0.9 } }),
+      experiment("one ungraded", { verdict: "inconclusive", summary: { total: 50, pass: 49, fail: 0, inconclusive: 1, passRate: 0.98 } }),
+      experiment("cancelled", { status: "cancelled" }),
+      experiment("empty", { summary: { total: 0, pass: 0, fail: 0, inconclusive: 0, passRate: 0 } }),
+    ];
+    expect(passRateBins(experiments)[9].count).toBe(3);
+    const html = renderToStaticMarkup(createElement(PassRateHistogram, { experiments }));
+    expect(html).toContain("3 finished experiments. 1 passed every case.");
+  });
+
+  test("only outstanding work keeps the experiment list polling", () => {
+    expect(experimentRefreshInterval(undefined)).toBe(false);
+    expect(experimentRefreshInterval([])).toBe(false);
+    expect(experimentRefreshInterval([experiment("score"), experiment("stop", { status: "cancelled" })])).toBe(false);
+    for (const status of ["queued", "running"] as const) {
+      expect(experimentRefreshInterval([experiment("score"), experiment("busy", { status })])).toBe(1500);
+    }
+  });
+
+  test("an absent dataset in a capped experiment list does not imply it was never run", () => {
+    const experiments = Array.from({ length: 50 }, (_, i) => experiment(String(i)));
+    const html = renderToStaticMarkup(createElement(DatasetsTable, {
+      datasets: [dataset("d2")], experiments, selectedId: "", onOpen() {},
+    }));
+    expect(html).toContain("None in newest 50");
+    expect(html).not.toContain("Not run yet");
+    expect(html).not.toContain("0 experiments");
   });
 });
