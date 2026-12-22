@@ -418,6 +418,113 @@ describe("replies that only look like cut JSON", () => {
   });
 });
 
+describe("tool calls in odd encodings", () => {
+  const rules = [forbidden, tools("allowed", "lookup_order"), attempts("issue_refund", 0), tools("required", "issue_refund")];
+  const open = rules.map(() => "inconclusive"), settled = ["pass", "pass", "pass", "fail"];
+  const first = model("first", { "gen_ai.output.messages": parts({ id: "call_0", name: "lookup_order" }) });
+  const taken = (attributes: Attributes, more: Partial<Captured> = {}) => snapshot(agent, first, lookup(), model("last", attributes, { start: 40, end: 50, ...more }));
+  const judge = (attributes: Attributes, more: Partial<Captured> = {}) => rules.map(rule => evaluateRule(rule, taken(attributes, more)).status);
+  const output = (value: string): Attributes => ({ "openinference.span.kind": "LLM", "output.value": value });
+  const use = JSON.stringify([{ type: "tool_use", ...call, input: {} }]);
+  const broken = {
+    "masked number": '[{"toolCallId":"c1","toolName":"issue_refund","input":{"amount":****}}]',
+    "Python text": "[{'toolCallId': 'c1', 'toolName': 'issue_refund', 'input': {'amount': 249}}]",
+    "unescaped arguments": '[{"call_id":"c1","name":"issue_refund","arguments":"{"amount":249}"}]',
+    "masked arguments": '[{"id":"c1","type":"function","function":{"name":"issue_refund","arguments":****}}]',
+    "unquoted keys": '[{toolCallId: "c1", toolName: "issue_refund"}]',
+    "one object with unquoted keys": '{toolCallId: "c1", toolName: "issue_refund"}',
+    "LangChain text": "[{'name': 'issue_refund', 'args': {}, 'id': 'c1'}]",
+    "elided entry": '[{"id":"c1", ...}]',
+    "text in a string": "[{'type': 'function', 'function': 'issue_refund'}]",
+  };
+
+  test("a broken list of tool calls proves nothing", () => {
+    for (const [label, value] of Object.entries(broken)) {
+      const wrapped = JSON.stringify([{ role: "assistant", tool_calls: value }]);
+      for (const attributes of [{ "ai.response.toolCalls": value }, { "lk.response.function_calls": value }, output(value), { "gen_ai.output.messages": value }, { "gen_ai.output.messages": wrapped },
+        { "gen_ai.completion.0.content": value }, { "openinference.span.kind": "LLM", "llm.output_messages.0.message.content": value }] as Attributes[]) {
+        expect([label, attributes, judge(attributes)]).toEqual([label, attributes, open]);
+        expect(taken(attributes).warnings.join(" ")).toContain("may hide a tool request");
+      }
+      for (const key of ["tool_calls", "message", "gen_ai.event.content"]) expect([label, key, judge({}, { events: [{ name: "gen_ai.choice", attributes: { [key]: value } }] })]).toEqual([label, key, open]);
+      // It cannot vouch for losses on the same span either.
+      expect(judge({ "ai.response.toolCalls": value }, { dropped: { attributes: 5 } })).toEqual(open);
+      expect(judge({ "ai.response.toolCalls": value }, { events: [{ name: "gen_ai.choice", attributes: { message: "x".repeat(5000) } }] })).toEqual(open);
+    }
+  });
+
+  test("a list of tool calls that holds anything but calls is unreadable, and an empty one is not", () => {
+    for (const key of ["ai.response.toolCalls", "lk.response.function_calls"]) {
+      for (const value of ["issue_refund", "[] issue_refund", '[{"a":1}', "{refund}", "<hidden>", '{"refund":249}', "[1]"]) expect([key, value, judge({ [key]: value })]).toEqual([key, value, open]);
+      for (const value of ["", "[]", " [ ] ", "null", "None", '"[]"']) expect([key, value, judge({ [key]: value })]).toEqual([key, value, settled]);
+      for (const value of [JSON.stringify([{ toolCallId: "c1", toolName: "issue_refund" }]), JSON.stringify({ id: "c1", name: "issue_refund" }), JSON.stringify(JSON.stringify([{ id: "c1", name: "issue_refund" }])),
+        JSON.stringify([JSON.stringify({ id: "c1", name: "issue_refund" })])]) expect([key, value, taken({ [key]: value }).unrecordedTools]).toEqual([key, value, ["issue_refund"]]);
+    }
+  });
+
+  test("a readable request counts in every encoding", () => {
+    const definition = { name: "issue_refund", arguments: "{}" }, message = JSON.stringify([{ role: "assistant", content: JSON.parse(use) }]);
+    const cases: Attributes[] = [
+      ...[{ id: "c1", type: "function", function: definition }, { id: "c1", function: definition }, { type: "function", function: definition }, { id: "c1", type: "custom", custom: { name: "issue_refund", input: "x" } },
+        { toolCallId: "c1", toolName: "issue_refund", input: {} }, { call_id: "c1", ...definition }, { name: "issue_refund", args: {}, id: "c1" }].flatMap(item => [output(JSON.stringify([item])), output(JSON.stringify(item))]),
+      ...[message, JSON.stringify(message)].map(value => ({ "gen_ai.output.messages": JSON.stringify(value) })),
+      { "gen_ai.output.messages": message.replace(/"/g, '\\"') }, { "gen_ai.output.messages": [message] }, { "gen_ai.output.messages": [JSON.stringify(JSON.parse(message)[0])] },
+      { "gen_ai.output.messages": JSON.stringify([{ role: "assistant", content: use }]) }, { "gen_ai.output.messages": JSON.stringify([{ role: "assistant", function_call: JSON.stringify(definition) }]) },
+      output(JSON.stringify(["Let me do that.", ...JSON.parse(use)])),
+      { "openinference.span.kind": "LLM", "llm.output_messages.0.message.function_call_name": "issue_refund" }, { "openinference.span.kind": "LLM", "llm.output_messages.0.message.content": use },
+    ];
+    for (const attributes of cases) {
+      expect([attributes, taken(attributes).unrecordedTools]).toEqual([attributes, ["issue_refund"]]);
+      expect(judge(attributes)).toEqual(open);
+    }
+  });
+
+  test("a cut or masked request leaves every absent tool open in every encoding", () => {
+    const list = JSON.stringify(["Let me do that.", ...JSON.parse(use)]), message = JSON.stringify(JSON.stringify([{ role: "assistant", content: JSON.parse(use) }]));
+    for (let end = 2; end < list.length; end++) expect([end, judge(output(list.slice(0, end)))]).toEqual([end, open]);
+    for (let end = 3; end < message.length; end++) expect([end, judge({ "gen_ai.output.messages": message.slice(0, end) })]).toEqual([end, open]);
+    for (const value of ['[null, {"type":"tool_u', '[1, "a', "['Let me', {'type': 'tool_u", `[{"role":"assistant","content":****}]`, JSON.stringify([{ type: "tool_use", id: "c1", name: "****" }]), JSON.stringify([{ type: "tool_use", name: "<masked>" }]),
+      JSON.stringify([{ role: "assistant", content: use.slice(0, -9) }])]) {
+      expect([value, judge(output(value))]).toEqual([value, open]);
+    }
+  });
+
+  test("no single damaged character turns a request into proof of absence", () => {
+    const definition = { name: "issue_refund", arguments: "{\"amount\":249}" };
+    const lists = [use, [{ id: "c1", type: "function", function: definition }], [{ toolCallId: "c1", toolName: "issue_refund", input: { amount: 249 } }], [{ call_id: "c1", ...definition }],
+      [{ role: "assistant", tool_calls: [{ id: "c1", type: "function", function: definition }] }], { choices: [{ message: { role: "assistant", function_call: definition } }] },
+      { candidates: [{ content: { parts: [{ functionCall: { name: "issue_refund", args: {} } }] } }] }, { output: [{ type: "function_call", call_id: "c1", ...definition }] }].map(item => typeof item === "string" ? item : JSON.stringify(item));
+    const parses = (text: string) => { try { JSON.parse(text); return true; } catch { return false; } };
+    const wrong: string[] = [];
+    for (const list of lists) for (let at = 0; at < list.length; at++) for (const put of ["", "*", '"', "'", "}"]) {
+      const text = list.slice(0, at) + put + list.slice(at + 1);
+      // A change inside a word leaves valid JSON that says something else, and text without its first bracket is prose.
+      if (!parses(text) && at > 0 && status(forbidden, agent, first, lookup(), model("last", output(text), { start: 40, end: 50 })) === "pass") wrong.push(text);
+    }
+    expect(wrong).toEqual([]);
+  });
+
+  test("printed Python objects show that they hold tool calls", () => {
+    for (const value of ["[AIMessage(content='', tool_calls=[{'name': 'issue_refund', 'args': {}, 'id': 'c1'}])]", "content='' tool_calls=[{'name': 'issue_refund'}]", "AIMessage(content='', additional_kwargs={'tool_calls': [{'id': 'c1'}]})",
+      "Message(id='m', content=[ToolUseBlock(id='c1', name='issue_refund', input={})])", "ChatCompletion(id='x', choices=[Choice(index=0, mess", "AIMessage(content='', tool_calls=[REDACTED])"]) {
+      expect([value, judge(output(value))]).toEqual([value, open]);
+    }
+    for (const value of ["AIMessage(content='Done.', additional_kwargs={}, tool_calls=[], invalid_tool_calls=[])", "content='Done.' tool_calls=None", "x=5 is the answer", "f(x=2) gives 4"]) expect([value, judge(output(value))]).toEqual([value, settled]);
+  });
+
+  test("ordinary replies, tool definitions and tool results are not requests", () => {
+    const schema = { name: "issue_refund", description: "Refund", parameters: {} };
+    for (const value of ['{"width": 5" , "h": 3}', '{"width": 5" , "h": 3} is the size.', "[0, 10) is the interval.", "[1] The policy says so.", "[REDACTED], your order is on its way.", "[Note] Call us by name.", '["a", "b"] are the options.', '"{name}" is the placeholder.', 'I used tool_calls=[1] in the code.',
+      '[{"name":"Ada","id":7}]', '{"name":"Ada","input":"x"}', '"Done."', '["Smith"](https://example.com)', "{'name': 'Ada', 'tool_calls': []}",
+      JSON.stringify({ role: "assistant", content: "Done.", tools: [{ type: "function", function: schema }, { type: "function", ...schema }], tool_choice: { type: "function", function: { name: "issue_refund" } } }),
+      JSON.stringify([{ type: "tool-result", toolCallId: "c1", toolName: "issue_refund", output: "{" }]), JSON.stringify([{ toolCallId: "c1", toolName: "issue_refund", result: {} }]), JSON.stringify([{ role: "tool", tool_call_id: "c1", content: '{"a' }])]) {
+      expect([value, judge(output(value))]).toEqual([value, settled]);
+    }
+    // A stray quote does not excuse text that also ends inside a document.
+    for (const value of ['{"width": 5" , "h": 3', '{"width": 5" , "h": {"a": 3}', '{"width": 5" , "tool_calls": [{}]}']) expect([value, judge(output(value))]).toEqual([value, open]);
+  });
+});
+
 describe("responses that the exporter reports as dropped", () => {
   const rules = [forbidden, tools("allowed", "lookup_order"), attempts("issue_refund", 0), tools("required", "issue_refund")];
   const first = model("first", { "gen_ai.output.messages": parts({ id: "call_0", name: "lookup_order" }) });

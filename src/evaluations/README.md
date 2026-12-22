@@ -72,7 +72,15 @@ Requests are read from model responses, from span events such as `gen_ai.choice`
 
 A request that is left over puts its tool in doubt. So does any tool it could mean under a namespace: `billing_issue_refund` leaves `issue_refund` unknown. A request without a name puts every tool in doubt, and so does a response that is redacted, cut off, dropped or withheld, even in a trace that records its tools. Requests written before a cut still count. A recorded run named `mcp__billing__issue_refund` leaves `issue_refund` unknown as well, but `bulk_issue_refund` is taken as a different tool. **Allowed**, **exact** and **same calls** lists compare recorded names as written.
 
-A reply is cut only if it ends inside a JSON document or carries a marker such as `[TRUNCATED]`. JSON followed by a sentence, several JSON documents and a trailing comma are ordinary replies. JSON that closes but cannot be parsed is unreadable only if it speaks of tool calls.
+A reply is cut only if it ends inside a JSON document or carries a marker such as `[TRUNCATED]`. JSON followed by a sentence, several JSON documents and a trailing comma are ordinary replies. JSON that was encoded twice is read as well.
+
+Text that opens like JSON, or like a printed object such as `AIMessage(content='')`, but cannot be parsed is unreadable if something in it looks like a tool call or a masked value: a key such as `tool_calls`, `toolName` or `call_id`, a type such as `function`, a name beside arguments, or `****`. An attribute that lists nothing but calls, such as `ai.response.toolCalls` or `lk.response.function_calls`, has to parse as calls or be empty. Anything else in it is unreadable and settles nothing about the rest of the span.
+
+Three readings are deliberate limits:
+
+- A complete reply that ends with the literal text `[TRUNCATED]` looks the same as a cut one, so it is unreadable.
+- A reply with a stray quote, such as `{"width": 5", "h": 3}`, is readable if its brackets close and only prose without quotes or brackets follows. Otherwise it counts as cut.
+- Prose is not searched for tool calls. A call that is only written after a sentence, or printed in a form that is not listed here, is not seen.
 
 Exporters report what they drop from a span:
 

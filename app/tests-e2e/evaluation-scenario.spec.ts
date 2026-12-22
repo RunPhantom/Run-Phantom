@@ -304,6 +304,48 @@ test("a reply that starts with JSON passes, and a response that the exporter dro
   }
 });
 
+test("a broken, bare or twice encoded request for another tool keeps the turn open", async ({ page, request, runPhantom }) => {
+  const attr = (key: string, stringValue: string) => ({ key, value: { stringValue } });
+  const user = "Wait, how much would I get back?", reply = "You would get $249 back.";
+  const message = JSON.stringify([{ role: "assistant", parts: [{ type: "tool_call", id: "c1", name: "issue_refund", arguments: {} }] }]);
+  const answers: [string, string][] = [
+    ["ai.response.toolCalls", '[{"toolCallId":"c1","toolName":"issue_refund","input":{"amount":****}}]'],
+    ["ai.response.toolCalls", "[{'toolCallId': 'c1', 'toolName': 'issue_refund', 'input': {'amount': 249}}]"],
+    ["lk.response.function_calls", '[{"call_id":"c1","name":"issue_refund","arguments":"{"amount":249}"}]'],
+    ["output.value", '[{"id":"c1","type":"function","function":{"name":"issue_refund","arguments":****}}]'],
+    ["output.value", '[{"id":"c1","type":"function","function":{"name":"issue_refund","arguments":"{}"}}]'],
+    ["gen_ai.output.messages", JSON.stringify(message)],
+    ["gen_ai.completion.0.content", '["Let me do that.", {"type":"tool_use","id":"c1","na'],
+  ];
+  const ids = answers.map((_, index) => `${"b".repeat(31)}${index}`);
+  for (const [index, [key, value]] of answers.entries()) {
+    const traceId = ids[index], start = 1_780_000_000_000 + index * 10_000, prefix = traceId.slice(-8) + "0000000";
+    const span = (slot: string, from: number, attributes: ReturnType<typeof attr>[]) => ({ traceId, spanId: prefix + slot, ...(from ? { parentSpanId: prefix + "1" } : {}), name: `step ${slot}`, kind: 1,
+      startTimeUnixNano: String(BigInt(start + from) * 1_000_000n), endTimeUnixNano: String(BigInt(start + (from ? from + 40 : 300)) * 1_000_000n), status: { code: 1 },
+      attributes: [attr("runphantom.conversation.id", traceId), attr("ai.telemetry.metadata.runphantom.eventName", "Refund support"), ...attributes] });
+    const spans = [
+      span("1", 0, [attr("runphantom.span.kind", "agent_root"), attr("runphantom.input", user), attr("runphantom.output", reply)]),
+      span("2", 10, [attr("gen_ai.operation.name", "chat"), attr("gen_ai.output.messages", message.replace("c1", "call_0").replace("issue_refund", "lookup_order"))]),
+      span("3", 60, [attr("gen_ai.operation.name", "execute_tool"), attr("gen_ai.tool.name", "lookup_order"), attr("gen_ai.tool.call.id", "call_0")]),
+      span("4", 120, [attr("gen_ai.operation.name", "chat"), attr("openinference.span.kind", "LLM"), attr(key, value)]),
+    ];
+    expect((await request.post(`${runPhantom.url}/v1/traces`, { data: { resourceSpans: [{ scopeSpans: [{ spans }] }] } })).ok()).toBe(true);
+    const snapshot = await (await request.get(`${runPhantom.url}/api/evaluations/runs/${traceId}/snapshot`)).json();
+    expect([value, snapshot.toolsComplete, snapshot.tools.map((tool: { name: string }) => tool.name)]).toEqual([value, false, ["lookup_order"]]);
+  }
+  page.on("dialog", dialog => void dialog.accept());
+  for (const runId of [ids[0], ids[4]]) {
+    await page.goto(`${runPhantom.url}/evaluations?view=scenarios&runId=${runId}`);
+    await page.getByRole("button", { name: "Start from messages" }).click();
+    await page.getByRole("button", { name: "Copy messages" }).click();
+    await expect(page.getByRole("button", { name: /Turn 1\. Wait, how much/ })).toBeVisible();
+    await page.getByLabel("Expected reply", { exact: true }).fill(reply);
+    await page.getByLabel("Expected tools", { exact: true }).fill("lookup_order");
+    await page.getByRole("button", { name: "Check capture" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Captured conversation" })).toContainText("inconclusive");
+  }
+});
+
 test("scenario controls work on a narrow screen and protect edited turns on navigation", async ({ page, runPhantom }, testInfo) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 390, height: 844 });

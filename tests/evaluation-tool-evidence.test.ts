@@ -15,7 +15,7 @@ interface Call { id: string | null; name: string | null }
 type Layout = "steps" | "one response" | "nested";
 interface World { requests: Call[]; runs: Call[]; layout: Layout; backwards: boolean; hosted?: boolean;
   /** One response is missing in whole, or cut after the requests it starts with. */
-  hidden?: { at: number; as: "redacted" | "cut" | "attributes" | "dropped" | "dropped events" };
+  hidden?: { at: number; as: "redacted" | "cut" | "attributes" | "dropped" | "dropped events" | "broken list" };
   /** Text of a last response that asks for nothing. */
   reply?: string }
 
@@ -56,6 +56,8 @@ function capture(world: World): Snapshot {
     // The exporter reports what it left out. Text that is still there does not show that nothing else was.
     if (hidden === "dropped") return { ...made, attributes: JSON.stringify({ "gen_ai.operation.name": "chat", "gen_ai.completion.0.content": "Let me check." }), otlp_evidence: JSON.stringify({ droppedAttributesCount: 2, events: [] }) };
     if (hidden === "dropped events") return { ...made, attributes: JSON.stringify({ "gen_ai.operation.name": "chat" }), otlp_evidence: JSON.stringify({ droppedEventsCount: 2, events: [] }) };
+    // Every name is masked, so the list shows that something was requested but not what.
+    if (hidden === "broken list") return { ...made, attributes: JSON.stringify({ "gen_ai.operation.name": "chat", "ai.response.toolCalls": `[${calls.map(({ id }) => `{'toolCallId': '${id}', 'toolName': ****}`).join() || "****"}]` }) };
     return hidden === "attributes" ? { ...made, attributes: null, unavailable: { input: false, output: false, attributes: true } } : made;
   });
   const runs = world.runs.map(({ id, name }, index) => span(`t${index}`, "TOOL_CALL", 10 + index * 10, 15 + index * 10,
@@ -197,7 +199,7 @@ describe("tool evidence against an independent oracle", () => {
     const worlds = function* () {
       for (const world of everyWorld(requestKinds, 2, multisets(runKinds, 2))) {
         for (let at = 0; at < (world.layout === "one response" ? 1 : world.requests.length); at++) {
-          for (const as of ["redacted", "cut", "attributes", "dropped", "dropped events"] as const) yield { ...world, hidden: { at, as } };
+          for (const as of ["redacted", "cut", "attributes", "dropped", "dropped events", "broken list"] as const) yield { ...world, hidden: { at, as } };
         }
       }
     };

@@ -30,9 +30,9 @@ export interface SpanRequests {
 export const MAX_REQUESTS = 201;
 const MAX_DEPTH = 12;
 const CALL_LISTS = new Set(["ai.response.toolCalls", "lk.response.function_calls"]);
-const RESPONSES = /^(?:output\.value|traceloop\.entity\.output|runphantom\.output|gen_ai\.completion(?:\.\d+\.content)?)$/;
+const RESPONSES = /^(?:output\.value|traceloop\.entity\.output|runphantom\.output|gen_ai\.completion(?:\.\d+\.content)?|llm\.output_messages\.\d+\.(?:message\.)?content)$/;
 const HISTORIES = /^(?:gen_ai\.(?:input\.messages|prompt)|ai\.prompt(?:\.messages)?|input\.value|traceloop\.entity\.input|lk\.chat_ctx|runphantom\.input)$/;
-const INDEXED_CALL = /^((llm\.output_messages)\.\d+\.(?:message\.)?tool_calls\.\d+|(gen_ai\.completion)\.\d+\.(?:tool_calls\.\d+|function_call))\.(?:.+\.)?(id|name|arguments)$/;
+const INDEXED_CALL = /^((llm\.output_messages)\.\d+\.(?:message\.)?(?:tool_calls\.\d+|function_call(?=_))|(gen_ai\.completion)\.\d+\.(?:tool_calls\.\d+|function_call))(?:\.(?:.+\.)?|_)(id|name|arguments)$/;
 const INPUT_EVENT = /^gen_ai\.(?:system|user|assistant|tool)\.message$/;
 const INDEXED_TEXT = /^(?:llm\.output_messages|gen_ai\.completion)\.\d+\..*content/;
 const REPLY = /^(?:ai\.response\.(?:text|object)|lk\.response\.text)$/;
@@ -43,10 +43,38 @@ const RESULT_TYPES = /(?:^|[-_])tool[-_]result$|^tool_call_response$|_call_outpu
 const CONTAINERS = new Set(["content", "parts", "message", "messages", "choices", "output", "candidates", "generations", "kwargs", "additional_kwargs", "function_call", "functionCall", "toolUse"]);
 const TEXT_TYPES = /^(?:text|output_text|summary_text|reasoning|reasoning_text|thinking|refusal)$/;
 const FINISH_KEY = /(?:^|[._])(?:finish_?reasons?|stop_?reason)$/i;
-/** The start of a JSON document that could list requests. Lists of plain values cannot. */
-const DOCUMENT = /^[\s,;]*(?:\{\s*(?:["']|$)|\[[\s[]*(?:\{|$))/;
-/** A quoted key or type of a tool call. A key that is written out as empty says that there is none. */
-const REQUEST_WORDS = /["'](?:(?:server_|mcp_)?tool[-_]?(?:calls?|use)|function_?call|\w+_call)["'](?!\s*:\s*(?:null|None|\[\s*\]))/i;
+const CALL_KEYS = new Set(["tool_calls", "toolCalls", "function_call", "functionCall", "toolUse"]);
+/** The start of a JSON document that could list requests. Citations and intervals such as `[1]` and `[0, 5)` cannot. */
+const DOCUMENT = /^[\s,;]*(?:\{\s*(?:["']|$)|\[[\s[]*(?:(?:null|true|false|-?\d[\d.eE+-]*)\s*(?:,\s*|$))*(?:[{"']|$))/;
+/** Brackets also open objects with unquoted keys, and prose such as `[Note] Done.` */
+const BRACKET = /^[\s,;]*[[{]/;
+/** JSON that was escaped once more, with or without the quotes around it. */
+const ENCODED = /^\s*(?:"(?:\s|\\[nrt])*[[{]|[[{][\s[{]*\\")/;
+/** Text that a program printed from an object, such as `AIMessage(content='')`. */
+const PRINTED = /^[\s[(]*(?:[A-Za-z_][\w.]*\(\s*)?[A-Za-z_]\w*=\S/;
+const PRINTED_RESPONSE = /^[\s[(]*(?:\w+\.)*(?=[A-Z])\w{0,40}(?:Message|Completion|Response|Generation|Block|Choice|Content|Output)\w{0,40}\(\s*\w+=/;
+/**
+ * Marks of a tool call in text that cannot be parsed: its keys, its types and its classes. Keys can be unquoted. A key
+ * that is written out as empty says that there is no call.
+ */
+const CALL_MARKS = [
+  /(?:tool[-_]?(?:calls?|use)|function[-_]?calls?)\\*["']?\s*[:=](?!\s*(?:\\*["']?(?:null|None|undefined|\[\s*\]|\(\s*\))|(\\*["'])\1))/i,
+  /\b(?:tool[-_]?(?:call|use)[-_]?id|call_?id|tool[-_]?name)\\*["']?\s*[:=](?!\s*(?:null|None))/i,
+  /["'](?:(?:server_|mcp_)?tool[-_](?:calls?|use)|\w+_call)\\*["'](?!\s*:)/i,
+  /\btype\\*["']?\s*[:=]\s*\\*["']function\b|\bfunction\\*["']?\s*[:=]\s*(?:\{|\w+\()/i,
+  /(?:ToolCall|ToolUse|FunctionCall)\w{0,40}\(/,
+];
+const NAME_KEY = /\bname\\*["']?\s*[:=]/i, ARGUMENTS_KEY = /\b(?:arguments|args|input|parameters)\\*["']?\s*[:=]/i;
+/** A value that was masked or left out without quotes. */
+const MASKED_VALUE = /[[{:=,]\s*(?:[*•█]{2,}|\.{3}|…|<[^<>]*>)/;
+/** A whole identity that only stands for a hidden one, such as `****` or `<masked>`. */
+const MASKED_IDENTITY = /^(?:[^\p{L}\p{N}]+|[^\p{L}\p{N}]+(?:redacted|masked|removed|hidden|filtered)[^\p{L}\p{N}]+)$/iu;
+function showsCall(text: string): boolean {
+  return CALL_MARKS.some(mark => mark.test(text)) || NAME_KEY.test(text) && ARGUMENTS_KEY.test(text);
+}
+function mayHoldCall(text: string): boolean {
+  return showsCall(text) || MASKED_VALUE.test(text) || UNAVAILABLE_EVIDENCE.test(text);
+}
 const TOOL_FINISH = /\b(?:tool[-_]?(?:calls?|use)|function[-_]?call)\b/i;
 
 type Entry = Record<string, unknown>;
@@ -62,7 +90,7 @@ export function firstText(...values: unknown[]): string | null {
 /** A redacted or cut identity is unknown. Reading it as a name would make it differ from every recorded run. */
 export function identity(...values: unknown[]): string | null {
   const text = firstText(...values);
-  return text === null || UNAVAILABLE_EVIDENCE.test(text) ? null : text;
+  return text === null || UNAVAILABLE_EVIDENCE.test(text) || MASKED_IDENTITY.test(text) ? null : text;
 }
 /** Whether a marker replaced the whole value. */
 export function isWithheld(value: unknown): boolean {
@@ -75,25 +103,55 @@ function request(value: unknown): ToolRequest {
     name: identity(definition.name, call.name, call.toolName, HOSTED_CALL.exec(String(call.type))?.[1]) };
 }
 
+/** Whether an entry is a call without a type of its own. Tool definitions and results have similar fields. */
+function isBareCall(item: Entry): boolean {
+  if (typeof item.type === "string" && RESULT_TYPES.test(item.type) || "output" in item || "result" in item) return false;
+  const definition = item.function ?? item.custom, has = (source: Entry, ...keys: string[]) => keys.some(key => key in source);
+  const identified = has(item, "id", "call_id", "tool_call_id", "toolCallId");
+  if (definition && typeof definition === "object") {
+    const call = definition as Entry;
+    return has(call, "arguments", "args", "input") || identified && typeof call.name === "string" && !has(call, "parameters", "description");
+  }
+  if (typeof item.toolName === "string") return identified || has(item, "input", "args", "arguments");
+  return typeof item.name === "string" && (has(item, "arguments", "call_id") || identified && has(item, "args"));
+}
+
 interface Reading { found: ToolRequest[]; finishes: unknown[]; unreadable: boolean }
+/** Read a value that holds nothing but calls. Whatever is left of it that is not a call may hide one. */
+function collectCalls(value: unknown, into: Reading): void {
+  const calls = decode(value), add = (list: unknown[]) => into.found.push(...list.slice(0, MAX_REQUESTS).map(item => request(decode(item).value)));
+  into.unreadable ||= calls.cut || calls.loose;
+  if (Array.isArray(calls.value)) add(calls.value.flat());
+  else if (calls.value && typeof calls.value === "object") {
+    const before = into.found.length;
+    if (!firstText(object(calls.value).name)) collect(calls.value, into);
+    if (into.found.length === before && Object.keys(calls.value).length) add([calls.value]);
+  } else if (typeof calls.value === "string" && !/^\s*(?:none|null|undefined)?\s*$/i.test(calls.value)) into.unreadable = true;
+}
 function collect(value: unknown, into: Reading, depth = 0): void {
   if (isWithheld(value)) into.unreadable = true;
+  if (typeof value === "string" && (BRACKET.test(value) || ENCODED.test(value) || PRINTED.test(value))) {
+    const text = decode(value);
+    into.unreadable ||= text.cut;
+    if (typeof text.value !== "string") collect(text.value, into, depth + 1);
+    return;
+  }
   if (!value || typeof value !== "object" || into.found.length >= MAX_REQUESTS) return;
   if (depth > MAX_DEPTH) { into.unreadable = true; return; }
   if (Array.isArray(value)) { for (const item of value) collect(item, into, depth + 1); return; }
   const item = value as Entry;
-  if (typeof item.type === "string" && (REQUEST_TYPES.test(item.type) || HOSTED_CALL.test(item.type))) { into.found.push(request(item)); return; }
+  if (typeof item.type === "string" && (REQUEST_TYPES.test(item.type) || HOSTED_CALL.test(item.type)) || isBareCall(item)) { into.found.push(request(item)); return; }
   if (isWithheld(item.type)) into.unreadable = true;
+  // The text of a tool result or of a user is no response.
+  const quoted = TEXT_TYPES.test(String(item.type)) || RESULT_TYPES.test(String(item.type)) || /^(?:tool|function|user|human)$/.test(String(item.role));
   for (const [key, child] of Object.entries(item)) {
-    if (key === "tool_calls" || key === "toolCalls") {
-      const calls = decode(child);
-      into.unreadable ||= calls.cut;
-      if (Array.isArray(calls.value)) into.found.push(...calls.value.slice(0, MAX_REQUESTS).map(request));
-      else collect(calls.value, into, depth + 1);
-    } else if ((key === "function_call" || key === "functionCall" || key === "toolUse") && child && typeof child === "object") into.found.push(request(child));
+    if (key === "tool_calls" || key === "toolCalls") collectCalls(child, into);
+    else if (CALL_KEYS.has(key)) {
+      if (child && typeof child === "object" && !Array.isArray(child)) into.found.push(request(child)); else collectCalls(child, into);
+    }
     else if (FINISH_KEY.test(key)) into.finishes.push(child);
     // A redacted sentence hides no request, but a redacted message or content list can.
-    else if (typeof child !== "string" || CONTAINERS.has(key) && !TEXT_TYPES.test(String(item.type))) collect(child, into, depth + 1);
+    else if (typeof child !== "string" || CONTAINERS.has(key) && (!quoted || isWithheld(child) && !TEXT_TYPES.test(String(item.type)))) collect(child, into, depth + 1);
   }
 }
 /**
@@ -112,20 +170,35 @@ function distinct(calls: ToolRequest[]): ToolRequest[] {
   });
 }
 
-/** Read one document at the start of the text. `end` is null if the text stops inside it. */
+/**
+ * Read one document at the start of the text. `end` is null if the text stops inside it. JSON that was only cut has no
+ * quote in an impossible place. A stray quote, as in `5" wide`, therefore shows a broken document. It ends where its
+ * brackets do, if nothing but prose follows.
+ */
 function scan(text: string): { end: number | null; whole: () => unknown } {
   const open: string[] = [];
-  let quoted = false, escaped = false, comma = 0, closers = "";
+  let quoted = false, escaped = false, comma = 0, closers = "", before = "", stray = false;
   for (let i = 0; i < text.length; i++) {
     const char = text[i];
     if (quoted) {
       if (escaped) escaped = false;
       else if (char === "\\") escaped = true;
       else if (char === '"') quoted = false;
-    } else if (char === '"') quoted = true;
+    } else if (char === '"') { quoted = true; stray ||= !"[{,:".includes(before); }
     else if (char === "{" || char === "[") { if (open.push(char === "{" ? "}" : "]") > 64) return { end: null, whole: () => null }; }
     else if (char === "}" || char === "]") { open.pop(); if (!open.length) return { end: i + 1, whole: () => parsed(text.slice(0, i + 1)) }; }
     else if (char === ",") { comma = i; closers = [...open].reverse().join(""); }
+    if (char.trim()) before = char;
+  }
+  if (stray) {
+    let depth = 0;
+    for (let i = 0; i < text.length; i++) {
+      if ("[{".includes(text[i])) depth++;
+      else if ("]}".includes(text[i]) && !--depth) {
+        if (!/["[\]{}]/.test(text.slice(i + 1))) return { end: i + 1, whole: () => null };
+        break;
+      }
+    }
   }
   // Close the JSON around the entries that were written in full before the cut.
   return { end: null, whole: () => parsed(text + [...open].reverse().join("")) ?? parsed(text.slice(0, comma) + closers) };
@@ -137,29 +210,46 @@ function parsed(text: string): unknown {
   }
   return null;
 }
+interface Decoded {
+  value: unknown;
+  /** The text may hide a request. */
+  cut: boolean;
+  /** The text holds more than the documents in `value`. In a list of calls, that rest may be a call. */
+  loose: boolean;
+}
 /**
  * Exporters cut long attributes, and half a JSON document can hide a request. Prose is a readable reply, also after JSON.
  * The text is therefore cut only if it ends inside a document or carries a marker. A document that closes but cannot be
- * parsed is just an odd reply, unless it speaks of tool calls.
+ * parsed is just an odd reply, unless something in it looks like a tool call or a masked value.
  */
-function decode(value: unknown): { value: unknown; cut: boolean } {
-  if (typeof value !== "string") return { value, cut: false };
-  try { return { value: JSON.parse(value), cut: false }; } catch { /* prose, several documents, or a broken one */ }
-  if (isWithheld(value)) return { value: null, cut: true };
+function decode(value: unknown, depth = 0): Decoded {
+  if (typeof value !== "string") return { value, cut: false, loose: false };
+  if (depth > MAX_DEPTH) return { value: null, cut: true, loose: true };
+  try {
+    const read: unknown = JSON.parse(value);
+    return typeof read === "string" ? decode(read, depth + 1) : { value: read, cut: false, loose: false };
+  } catch { /* prose, several documents, or a broken one */ }
+  if (isWithheld(value)) return { value: null, cut: true, loose: true };
+  if (ENCODED.test(value)) {
+    const start = value.trimStart(), bare = !start.startsWith('"');
+    // Without its closing quote the string was cut, perhaps in the middle of an escape.
+    const inner = bare ? start.replace(/\\(["\\])/g, "$1") : parsed(start.replace(/\\(?:u[\da-f]{0,3})?$/i, "") + '"');
+    if (typeof inner === "string" && inner !== value) { const read = decode(inner, depth + 1); return { ...read, cut: read.cut || !bare }; }
+    if (/\\"/.test(value)) return { value: null, cut: true, loose: true };
+  }
   const documents: unknown[] = [];
   let broken = false;
   let rest = value, cut = /\[TRUNCATED\]\s*$/i.test(value);
   while (DOCUMENT.test(rest)) {
     rest = rest.slice(rest.search(/[[{]/));
-    const { end, whole } = scan(rest), text = rest.slice(0, end ?? undefined), read = whole();
+    const { end, whole } = scan(rest), read = whole();
     if (read !== null) documents.push(read);
     broken ||= read === null;
-    cut ||= end === null || read === null && UNAVAILABLE_EVIDENCE.test(text);
-    if (end === null) break;
-    rest = rest.slice(end);
+    cut ||= end === null;
+    rest = end === null ? "" : rest.slice(end);
   }
-  cut ||= broken && REQUEST_WORDS.test(value);
-  return { value: documents.length > 1 ? documents : documents[0] ?? (cut ? null : value), cut };
+  cut ||= (broken || PRINTED.test(value)) && mayHoldCall(value) || BRACKET.test(rest) && showsCall(rest) || PRINTED_RESPONSE.test(value) && !/[)\]]\s*$/.test(value);
+  return { value: documents.length > 1 ? documents : documents[0] ?? (cut ? null : value), cut, loose: documents.length > 0 && (broken || /[^\s,;]/.test(rest)) };
 }
 /** Whether a value has the shape of a whole model response. A reply that is itself JSON shows only what the model said. */
 function isResponse(value: unknown, depth = 0): boolean {
@@ -310,7 +400,7 @@ export function readToolRequests(attributes: Entry, stored: ModelEvents | null, 
   let described = false, whole = false, replied = false, unreadable = false;
   const describe = (key: string, value: unknown, cut: boolean) => {
     const reading: Reading = { found: [], finishes, unreadable: cut };
-    if (CALL_LISTS.has(key) && Array.isArray(value)) reading.found.push(...value.slice(0, MAX_REQUESTS).map(request));
+    if (CALL_LISTS.has(key)) collectCalls(value, reading);
     else collect(value, reading);
     // Each completion choice holds its own part of the response. A call cut before its name says nothing useful.
     const part = key.replace(/\.\d+\./, "."), calls = distinct(reading.found).filter(call => !cut || call.name !== null);
@@ -323,7 +413,7 @@ export function readToolRequests(attributes: Entry, stored: ModelEvents | null, 
       const history = decode(raw);
       if (!history.cut) conversations.push(history.value);
     } else if (raw !== null && raw !== undefined && (key === "gen_ai.output.messages" || CALL_LISTS.has(key) || generation && RESPONSES.test(key))) {
-      const response = decode(raw), unread = describe(key, response.value, response.cut);
+      const response = decode(raw), unread = describe(key, CALL_LISTS.has(key) ? raw : response.value, response.cut);
       return unread ? "cut" : CALL_LISTS.has(key) || isResponse(response.value) ? "response" : "text";
     }
     return null;
@@ -355,6 +445,7 @@ export function readToolRequests(attributes: Entry, stored: ModelEvents | null, 
     const body: Entry = {};
     let cut = false;
     for (const [key, value] of Object.entries(event.attributes)) {
+      if (CALL_KEYS.has(key)) { body[key] = value; continue; }
       const field = decode(value);
       cut ||= field.cut;
       if (key === "gen_ai.event.content" && !Array.isArray(field.value)) Object.assign(body, object(field.value));
