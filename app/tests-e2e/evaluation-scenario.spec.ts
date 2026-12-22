@@ -317,9 +317,12 @@ test("a broken, bare, twice encoded or unknown request for another tool keeps th
     ["gen_ai.output.messages", JSON.stringify(message)],
     ["gen_ai.completion.0.content", '["Let me do that.", {"type":"tool_use","id":"c1","na'],
     ["output.value", JSON.stringify({ replies: [{ role: "assistant", content: [{ tool_call: { tool_name: "issue_refund", arguments: { amount: 249 }, id: "c1" } }] }] })],
+    ["events", JSON.stringify([{ "event.name": "gen_ai.user.message", role: "user", content: user }, { "event.name": "gen_ai.choice", index: 0, message: { role: "assistant", tool_calls: [{ id: "c1", type: "function", function: { name: "issue_refund", arguments: "{}" } }] } }])],
+    ["gen_ai.tool.name", "issue_refund"],
+    ["gen_ai.completion", ""],
     ["output.value", JSON.stringify({ steps: [{ go: "issue_refund", by: { amount: 249 } }] })],
   ];
-  const ids = answers.map((_, index) => `${"b".repeat(31)}${index}`);
+  const ids = answers.map((_, index) => `${"b".repeat(31)}${index.toString(16)}`);
   for (const [index, [key, value]] of answers.entries()) {
     const traceId = ids[index], start = 1_780_000_000_000 + index * 10_000, prefix = traceId.slice(-8) + "0000000";
     const span = (slot: string, from: number, attributes: ReturnType<typeof attr>[]) => ({ traceId, spanId: prefix + slot, ...(from ? { parentSpanId: prefix + "1" } : {}), name: `step ${slot}`, kind: 1,
@@ -336,7 +339,7 @@ test("a broken, bare, twice encoded or unknown request for another tool keeps th
     expect([value, snapshot.toolsComplete, snapshot.tools.map((tool: { name: string }) => tool.name)]).toEqual([value, false, ["lookup_order"]]);
   }
   page.on("dialog", dialog => void dialog.accept());
-  for (const runId of [ids[0], ids[4], ids[8]]) {
+  for (const runId of [ids[0], ids[4], ids[8], ids[11]]) {
     await page.goto(`${runPhantom.url}/evaluations?view=scenarios&runId=${runId}`);
     await page.getByRole("button", { name: "Start from messages" }).click();
     await page.getByRole("button", { name: "Copy messages" }).click();

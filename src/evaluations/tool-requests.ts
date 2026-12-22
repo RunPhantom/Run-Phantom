@@ -29,7 +29,7 @@ const CALL_LISTS = new Set(["ai.response.toolCalls", "lk.response.function_calls
 /** Attributes that hold the model's words, or its whole response. Unknown exporters are recognized by the last word of the key. */
 const REPLIES = /^(?:runphantom\.output|gen_ai\.completion\.\d+\.content|llm\.output_messages\.\d+\.(?:message\.)?content)$/;
 const RESPONSES = /^(?:output\.value|gen_ai\.completion)$|(?:^|[._])(?:outputs?|completions?|response|response_data|output_messages|spanOutputs)$/;
-const WRAPPED = /^(?:output\.value|traceloop\.entity\.output|runphantom\.output)$/;
+const WRAPPED = /^(?:output\.value|traceloop\.entity\.output|runphantom\.output|(?:pydantic_ai\.)?all_messages(?:_events)?)$/;
 const WORDS = /^(?:ai\.response\.(?:text|object)|lk\.response\.text)$|\.message_content\.text$/;
 const NOT_RESPONSE = /input|prompt|request|definition|usage|token|parameter|schema|metadata|choice\b/i;
 const HISTORIES = /^(?:gen_ai\.(?:input\.messages|prompt)|ai\.prompt(?:\.messages)?|input\.value|traceloop\.entity\.input|lk\.chat_ctx|runphantom\.input)$/;
@@ -187,6 +187,13 @@ export class ToolNames {
   }
 }
 
+/** Several calls share one attribute, with a comma between them. */
+function namedTools(attributes: Entry): ToolRequest[] {
+  const [names, ids] = ["gen_ai.tool.name", "gen_ai.tool.call.id"].map(key => [attributes[key]].flat().flatMap(value => typeof value === "string" ? value.split(",") : []).map(item => item.trim()).filter(Boolean));
+  if (names.length && ids.length && names.length !== ids.length) return names.map(name => ({ id: null, name: identity(name) }));
+  return Array.from({ length: Math.max(names.length, ids.length) }, (_, index) => ({ id: identity(ids[index]), name: identity(names[index]) }));
+}
+
 /** Calls that a span around the model lists, such as a chain with its messages or its steps. */
 function wrappedCalls(read: unknown, names: ToolNames): ToolRequest[] {
   if (!read || typeof read !== "object") return [];
@@ -196,19 +203,46 @@ function wrappedCalls(read: unknown, names: ToolNames): ToolRequest[] {
 }
 
 /**
+ * Pydantic AI and Logfire write the messages of a call and its reply to one attribute, in the form of span events. The
+ * reply is a `gen_ai.choice`, or what the assistant says after the last input.
+ */
+function exchange(value: unknown): { messages: Entry[]; reply: Entry[] } | null {
+  const list = typeof value === "string" ? parseWhole(value) : value;
+  if (!Array.isArray(list) || !list.every(item => typeof object(item)["event.name"] === "string")) return null;
+  const messages = list.map((item: Entry) => {
+    const { "event.name": name, message, ...fields } = item;
+    return { name, body: { role: "assistant", ...fields, ...(message === undefined ? {} : message && typeof message === "object" ? message : { content: message }) } as Entry };
+  });
+  const start = messages.map(({ name, body }) => name !== "gen_ai.choice" && ["user", "system", "developer", "tool"].includes(String(body.role))).lastIndexOf(true) + 1;
+  return { messages: messages.map(({ body }) => body), reply: messages.slice(start).map(({ body }) => body) };
+}
+
+/** Whether a span without a stated role still holds a model response, as those of Google ADK and older Logfire versions do. */
+export function holdsResponse(attributes: Entry): boolean {
+  const keys = Object.keys(attributes);
+  return keys.some(key => /(?:^|[._])llm_response$/.test(key))
+    || typeof attributes["gen_ai.request.model"] === "string" && !/embed/i.test(attributes["gen_ai.request.model"]) && keys.some(key => key === "events" || key === "response_data");
+}
+/** Whether the attributes of a failed call show that some of a response had arrived. */
+function answered(attributes: Entry): boolean {
+  return Object.entries(attributes).some(([key, value]) => FINISH_KEY.test(key) || /(?:output|completion)_?tokens$/i.test(key) && Number(value) > 0);
+}
+
+/**
  * Read the evidence one span holds about tool use. `stored` is null when the stored events were withheld. The `payload`
  * column is read only if no attribute holds any of the response, because it usually repeats one.
  */
-export function readToolRequests(attributes: Entry, stored: ModelEvents | null, generation: boolean, names: ToolNames, payload: string | null = null): SpanRequests {
+export function readToolRequests(attributes: Entry, stored: ModelEvents | null, generation: boolean, names: ToolNames, payload: string | null = null, failed = false): SpanRequests {
   const indexed = new Map<string, ToolRequest>(), descriptions = new Map<string, ToolRequest[]>(), mentions = new Set<string>(), repeated = new Set<string>(), possible = new Set<string>();
   const finishes: unknown[] = [], conversations: unknown[] = generation ? indexedMessages(attributes) : [], wrapped: ToolRequest[][] = [];
   // `described`: the attributes list the calls of the response. `whole`: a single one does, so none can be missing.
   // `replied`: the attributes hold at least some of the response.
-  let described = false, whole = false, replied = false, unreadable = false;
+  let described = false, whole = false, replied = false, unreadable = false, said = false;
   const replies = new Set(Object.entries(attributes).flatMap(([key, value]) => typeof value === "string" && (REPLIES.test(key) || WORDS.test(key)) ? [value.trim()] : []));
   const describe = (key: string, value: unknown): ResponseReader => {
     const reader = new ResponseReader(), reply = REPLIES.test(key) || typeof value === "string" && replies.has(value.trim());
     if (CALL_LISTS.has(key) || CALLISH_KEY.test(key)) { reader.calls(value); reader.recognized = true; } else reader.response(value, reply || key === "gen_ai.choice" ? "answer" : "raw");
+    said ||= reader.said;
     finishes.push(...reader.finishes);
     reader.mentions.forEach(name => mentions.add(name));
     reader.possible.forEach(name => possible.add(name));
@@ -219,12 +253,21 @@ export function readToolRequests(attributes: Entry, stored: ModelEvents | null, 
   const read = (key: string, raw: unknown): "response" | "text" | "cut" | null => {
     if (raw === null || raw === undefined) return null;
     if (generation && HISTORIES.test(key)) conversations.push(typeof raw === "string" ? parseWhole(raw) : raw);
-    else if (key === "gen_ai.output.messages" || CALL_LISTS.has(key) || generation && !NOT_RESPONSE.test(key) && (RESPONSES.test(key) || REPLIES.test(key) || CALLISH_KEY.test(key) && typeof raw !== "number")) {
+    else if (generation && key === "events") {
+      const read = exchange(raw);
+      if (!read) return "cut";
+      conversations.push(read.messages);
+      return describe(key, read.reply).unreadable ? "cut" : "response";
+    } else if (key === "gen_ai.output.messages" || CALL_LISTS.has(key) || generation && !NOT_RESPONSE.test(key) && (RESPONSES.test(key) || REPLIES.test(key) || CALLISH_KEY.test(key) && typeof raw !== "number")) {
       const reader = describe(key, raw);
+      // ADK writes a note in place of a response that it could not serialize.
+      if (/llm_response$/.test(key) && typeof raw === "string" && typeof parseWhole(raw) === "string") return "cut";
       return reader.unreadable ? "cut" : reader.recognized ? "response" : "text";
     } else if (generation && WORDS.test(key) && typeof raw === "string") {
       const reader = new ResponseReader();
       reader.quote(raw);
+      said ||= reader.said;
+      if (reader.found.length) append(descriptions, key, reader.found);
       reader.mentions.forEach(name => mentions.add(name));
       return reader.unreadable ? "cut" : "text";
     } else if (!generation && WRAPPED.test(key)) {
@@ -241,15 +284,18 @@ export function readToolRequests(attributes: Entry, stored: ModelEvents | null, 
       let call = indexed.get(part[1]);
       if (!call) { indexed.set(part[1], call = { id: null, name: null }); append(descriptions, part.length > 3 ? part[2] ?? part[3] : "listed calls", [call]); }
       if (field === "id" || field === "name") call[field] = identity(value);
-      described = replied = true;
+      described = replied = said = true;
     } else if (generation && FINISH_KEY.test(key)) finishes.push(value);
     else {
       const outcome = read(key, value);
       described ||= outcome === "response"; unreadable ||= outcome === "cut"; replied ||= outcome !== null || INDEXED_TEXT.test(key);
+      said ||= INDEXED_TEXT.test(key) && !REPLIES.test(key) && !WORDS.test(key) && !/\.type$/.test(key);
       whole ||= outcome === "response" && !INDEXED_TEXT.test(key);
     }
   }
-  if (generation && !replied && payload !== null) {
+  // OpenLIT names the calls of a response in the attributes that otherwise describe a tool run.
+  if (generation) append(descriptions, "named tools", namedTools(attributes));
+  if (generation && !said && payload !== null) {
     const outcome = read("runphantom.output", payload);
     described ||= outcome === "response"; unreadable ||= outcome === "cut"; replied = true;
   }
@@ -261,8 +307,7 @@ export function readToolRequests(attributes: Entry, stored: ModelEvents | null, 
     const role = /^gen_ai\.(system|user|assistant|tool)\.message$/.exec(event.name)?.[1];
     if (!role && event.name !== "gen_ai.choice") {
       for (const [key, value] of Object.entries(event.attributes)) cutEvent = read(key, value) === "cut" || cutEvent;
-      const { "gen_ai.tool.name": name, "gen_ai.tool.call.id": id } = event.attributes;
-      if (name !== undefined || id !== undefined) append(descriptions, event.name, [{ id: identity(id), name: identity(name) }]);
+      append(descriptions, event.name, namedTools(event.attributes));
       continue;
     }
     const { "gen_ai.event.content": content, ...fields } = event.attributes;
@@ -278,9 +323,11 @@ export function readToolRequests(attributes: Entry, stored: ModelEvents | null, 
     response = [{ id: null, name: null }];
   }
   names.learn(response);
+  // A model always answers something, so a span without a reply or a call left it out. A failed call may have had none.
+  const silent = generation && !said && !response.length && !(failed && !answered(attributes));
   // Stored event values are capped far below attributes. A cut event matters unless an attribute lists the whole
   // response. Plain text does not, because it can stand beside tool calls that only the event carries.
-  return { response, turns: [...conversations.map(conversation => turnCalls(conversation, names)), ...wrapped].filter(calls => calls.length), mentions, possible, repeated, unreadable: unreadable || cutEvent && !described };
+  return { response, turns: [...conversations.map(conversation => turnCalls(conversation, names)), ...wrapped].filter(calls => calls.length), mentions, possible, repeated, unreadable: unreadable || cutEvent && !described || silent };
 }
 
 function eventValue(value: unknown): unknown {

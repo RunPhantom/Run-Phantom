@@ -15,7 +15,7 @@ interface Call { id: string | null; name: string | null }
 type Layout = "steps" | "one response" | "nested";
 interface World { requests: Call[]; runs: Call[]; layout: Layout; backwards: boolean; hosted?: boolean;
   /** One response is missing in whole, or cut after the requests it starts with. */
-  hidden?: { at: number; as: "redacted" | "cut" | "attributes" | "dropped" | "dropped events" | "broken list" };
+  hidden?: { at: number; as: "redacted" | "cut" | "attributes" | "dropped" | "dropped events" | "broken list" | "empty" };
   /** One response lists its calls under invented field names. The number picks the shape. */
   invented?: { at: number; shape: number };
   /** Whether that shape keeps each name beside its arguments in one object. */
@@ -46,7 +46,7 @@ function span(id: string, type: string, start: number, end: number, attributes: 
     start_time_ms: start, end_time_ms: end, attributes: attributes && JSON.stringify(attributes) };
 }
 const chat = (calls: Call[]) => JSON.stringify([{ role: "assistant",
-  parts: calls.map(({ id, name }) => ({ type: "tool_call", ...(id ? { id } : {}), ...(name ? { name } : {}), arguments: {} })) }]);
+  parts: calls.length ? calls.map(({ id, name }) => ({ type: "tool_call", ...(id ? { id } : {}), ...(name ? { name } : {}), arguments: {} })) : [{ type: "text", content: "Hello." }] }]);
 /** The Responses API lists its own hosted search beside the functions that the application runs. */
 const responses = (calls: Call[]) => JSON.stringify({ output: calls.map(({ id, name }) => name === OTHER
   ? { type: "web_search_call", id, status: "completed" } : { type: "function_call", id: "item", call_id: id, name, arguments: "{}" }) });
@@ -80,6 +80,8 @@ function capture(world: World): Snapshot {
     // The exporter reports what it left out. Text that is still there does not show that nothing else was.
     if (hidden === "dropped") return { ...made, attributes: JSON.stringify({ "gen_ai.operation.name": "chat", "gen_ai.completion.0.content": "Let me check." }), otlp_evidence: JSON.stringify({ droppedAttributesCount: 2, events: [] }) };
     if (hidden === "dropped events") return { ...made, attributes: JSON.stringify({ "gen_ai.operation.name": "chat" }), otlp_evidence: JSON.stringify({ droppedEventsCount: 2, events: [] }) };
+    // The exporter recorded that a model answered, but not with what.
+    if (hidden === "empty") return { ...made, attributes: JSON.stringify({ "gen_ai.operation.name": "chat", "gen_ai.response.finish_reasons": ["stop"], "gen_ai.completion": "" }) };
     // Every name is masked, so the list shows that something was requested but not what.
     if (hidden === "broken list") return { ...made, attributes: JSON.stringify({ "gen_ai.operation.name": "chat", "ai.response.toolCalls": `[${calls.map(({ id }) => `{'toolCallId': '${id}', 'toolName': ****}`).join() || "****"}]` }) };
     return hidden === "attributes" ? { ...made, attributes: null, unavailable: { input: false, output: false, attributes: true } } : made;
@@ -224,7 +226,7 @@ describe("tool evidence against an independent oracle", () => {
     const worlds = function* () {
       for (const world of everyWorld(requestKinds, 2, multisets(runKinds, 2))) {
         for (let at = 0; at < (world.layout === "one response" ? 1 : world.requests.length); at++) {
-          for (const as of ["redacted", "cut", "attributes", "dropped", "dropped events", "broken list"] as const) yield { ...world, hidden: { at, as } };
+          for (const as of ["redacted", "cut", "attributes", "dropped", "dropped events", "broken list", "empty"] as const) yield { ...world, hidden: { at, as } };
         }
       }
     };

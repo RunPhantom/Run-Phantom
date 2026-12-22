@@ -1,4 +1,4 @@
-import { append, CUT_RESPONSE, readToolRequests, ToolNames, unmatched, type ModelEvents } from "./tool-requests";
+import { append, CUT_RESPONSE, holdsResponse, readToolRequests, ToolNames, unmatched, type ModelEvents } from "./tool-requests";
 import { identity, MAX_REQUESTS, type ToolRequest } from "./tool-response";
 
 export interface ToolEvidenceSpan {
@@ -9,6 +9,8 @@ export interface ToolEvidenceSpan {
   output?: string | null;
   /** A marker replaced the stored response text. It matters only if the attributes do not list the whole response. */
   responseWithheld?: boolean;
+  /** The span ended with an error. */
+  failed?: boolean;
   /** Null when the stored events were withheld. */
   events: ModelEvents | null;
   toolName: string;
@@ -37,10 +39,11 @@ export function toolCoverageGap(spans: readonly ToolEvidenceSpan[]): ToolGap | n
     .map(span => ({ id: identity(...CALL_IDS.map(key => span.attributes?.[key])), name: span.toolName }));
   const names = new ToolNames();
   const readings = spans.filter(span => span.type !== "TOOL_CALL").map(span => {
-    const generation = span.type === "LLM_GENERATION";
+    const roleless = (span.type === "INTERNAL" || span.type === null) && !ROLES.some(key => span.attributes?.[key] !== undefined);
+    const generation = span.type === "LLM_GENERATION" || roleless && !!span.attributes && holdsResponse(span.attributes);
     const events = generation && span.responseWithheld && span.events ? { ...span.events, events: [...span.events.events, CUT_RESPONSE] } : span.events;
-    const unclassified = (span.type === "INTERNAL" || span.type === null) && !!span.events?.lostAttributes && !ROLES.some(key => span.attributes?.[key] !== undefined);
-    const reading = span.attributes ? readToolRequests(span.attributes, events, generation, names, span.output) : { response: [], turns: [], mentions: new Set<string>(), possible: new Set<string>(), repeated: new Set<string>(), unreadable: generation };
+    const unclassified = roleless && !!span.events?.lostAttributes;
+    const reading = span.attributes ? readToolRequests(span.attributes, events, generation, names, span.output, span.failed) : { response: [], turns: [], mentions: new Set<string>(), possible: new Set<string>(), repeated: new Set<string>(), unreadable: generation };
     return { span, ...reading, unreadable: reading.unreadable || unclassified };
   });
   // SDK wrappers repeat the response of the generation they enclose, so inner spans are counted first.

@@ -66,9 +66,10 @@ describe("isolated team store", () => {
       return evaluateRule({ kind: "tools", operation: "forbidden", names: ["issue_refund"] }, snapshotRun(run, rows)).status;
     };
     const event = { name: "gen_ai.choice", attributes: [attr("message", '{"tool_calls":[{"id":"call_1","function":{"name":"issue_refund"}}]}')] };
-    expect(verdict([])).toBe("pass");
-    expect(verdict([{ name: "retry", attributes: [] }])).toBe("pass");
-    expect(verdict([event])).toBe("inconclusive");
+    const reply = attr("ai.response.text", "You would get $249 back.");
+    expect(verdict([], reply)).toBe("pass");
+    expect(verdict([{ name: "retry", attributes: [] }], reply)).toBe("pass");
+    for (const events of [[], [event]]) expect(verdict(events)).toBe("inconclusive");
     expect(verdict([event], attr("gen_ai.output.messages", '[{"role":"assistant","parts":[{"type":"text","content":"You would get $249 back."}]}]'))).toBe("pass");
   });
 

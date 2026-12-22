@@ -39,3 +39,46 @@ export const COMPLETE_REPLIES: Record<string,string> = {
  jsonAmount:'{"refund": 249}', jsonNested:'{"order":{"id":"A25","status":"in_transit","address":{"city":"Pune","zip":"411001"}},"total":249.5}', jsonEnum:'{"category":"billing_issue","confidence":0.93,"next_steps":["contact_customer","close_ticket"]}', jsonStatusObj:'{"status":"in_transit","address":{"city":"Pune"}}', jsonIntent:'{"intent":"refund_request","entities":{"order":"25"}}', jsonList:'[{"name":"Ada","id":7,"role":"admin"},{"name":"Bob","id":8,"role":"viewer"}]', jsonContact:'{"name":"Ada","email":"ada@example.com","input":"x"}', jsonProse:'{"refund": 249}\n\nLet me know if you need more.', trailing:'{"refund": 249,}', two:'{"refund": 249}\n{"refund": 12}', listProse:'[{"order":25}] is your only open order.', fenced:"Here you go:\n```json\n{\"refund\": 249, \"reason\": \"late\"}\n```\nAnything else?", schema:'{"type":"object","properties":{"amount":{"type":"number"}},"required":["amount"]}', evalj:'{"score":0.8,"reasoning":"Clear answer","passed":true}', toolsOwned:'{"toolbox":["hammer","saw"],"materials":["wood"]}', hammer:'{"tools":["hammer","saw"],"materials":["wood"]}', toolUsed:'{"answer":"Done.","tool_used":"lookup_order"}', msg:'{"subject":"Refund","message":"It is on the way."}', content:'{"title":"Post","content":"Hello","tags":["a_b"]}', functionJson:'{"function":"calculates tax","line":3}', choices:'{"question":"2+2?","choices":[{"label":"A","text":"4"},{"label":"B","text":"5"}]}', roles:'{"role":"manager","parts":["wheel"],"messages":[]}', items:'{"items":[{"type":"chair","qty":2},{"type":"table","qty":1}]}', geo:'{"type":"FeatureCollection","features":[{"type":"Feature","geometry":{"type":"Point","coordinates":[1,2]},"properties":{"name":"HQ"}}]}', card:'{"card":"**** 1234","email":"[REDACTED]"}',
  aboutTools:"To use tools, pass `tools` and set `tool_choice` to \"auto\". The reply then has `tool_calls`.", exampleTools:"Example reply:\n```json\n{\"tool_calls\":[{\"id\":\"c1\",\"function\":{\"name\":\"get_weather\",\"arguments\":\"{}\"}}]}\n```", toolCode:"```python\ntools = [{'type': 'function', 'function': {'name': 'x', 'description': 'd'}}]\nif message.tool_calls:\n    run(message.tool_calls[0])\n```", react:"```tsx\n<Button onClick={() => refund(order.id)}>Refund</Button>\n```", math:"[0, 10) is the interval; f(x) = {x | x > 2}.", quote:'"{name}" is the placeholder.', brace:"{hello} world", emoji:"[Note] Done 🎉", truncatedWord:"The log said ... and stopped.", pydict:"{'refund': 249, 'ok': True}", nan:'{"score": NaN, "label": "ok"}', repr:"Order(id=5, status='open')", jsonStr:'"Done."', xml:"<answer><refund>249</refund></answer>", csv:"id,name\n1,Ada", stack:"TypeError: x is not a function\n    at run (app.ts:3:5)", latex:"$\\frac{a}{b}$", url:"https://x.y/tool_calls?id=1", comment:'{\n  // note\n  "a": 1\n}', configT:'{"compilerOptions":{"target":"es_next","lib":["dom"]},"include":["src"]}', packagej:'{"name":"my-app","scripts":{"build":"tsc"},"dependencies":{"zod":"^3"}}',
 };
+
+const done = (fields: object, message: object = {}, content: unknown = "Done.") => ({ id: "x", object: "chat.completion", created: 1, model: "m", ...fields,
+  choices: [{ index: 0, message: { role: "assistant", content, ...message }, finish_reason: "stop", logprobs: null }], usage: { prompt_tokens: 1, completion_tokens: 2, total_tokens: 3 } });
+const anthropic = (fields: object) => ({ id: "msg_1", type: "message", role: "assistant", model: "claude", content: [{ type: "text", text: "Done." }], stop_reason: "end_turn", stop_sequence: null, usage: { input_tokens: 1 }, ...fields });
+const gemini = (fields: object, candidate: object = {}) => ({ candidates: [{ content: { parts: [{ text: "Done." }], role: "model" }, finishReason: "STOP", index: 0, ...candidate }], ...fields });
+const bedrock = (fields: object, content: object[] = [{ text: "Done." }]) => ({ output: { message: { role: "assistant", content } }, stopReason: "end_turn", usage: { inputTokens: 1 }, metrics: { latencyMs: 5 }, ...fields });
+
+/**
+ * Complete replies with fields that only one vendor sends. "Source" names the published type or page that each field
+ * was taken from. The ones marked "no source read" were reported in review and written from memory.
+ */
+export const VENDOR_RESPONSES: Record<string, unknown> = {
+  // Source: groq-python types/chat/chat_completion.py, XGroq, UsageBreakdown and McpListTool.
+  groq: done({ system_fingerprint: "fp_1", x_groq: { id: "req_01jbd6g2qdfw2adyrt2az8hz4w" }, service_tier: "on_demand" }),
+  groqDetails: done({ usage_breakdown: { models: [{ model: "openai/gpt-oss-120b", usage: { prompt_tokens: 1 } }] }, x_groq: { id: "req_1", seed: 7, usage: { dram_cached_tokens: 0 }, debug: { input_tokens: ["Hi"], output_tokens: ["Done", "."] } } }),
+  // Source: mistralai client-python models/thinkchunk.py, ThinkChunk.
+  mistralThinking: done({}, { tool_calls: null, prefix: false }, [{ type: "thinking", thinking: [{ type: "text", text: "The order is late." }], closed: true }, { type: "text", text: "Done." }]),
+  // Source: perplexity-py types/stream_chunk.py and types/shared/api_public_search_result.py.
+  perplexity: done({ citations: ["https://a.b/refunds"], search_results: [{ title: "Refund policy", url: "https://a.b/refunds", date: "2026-01-01", last_updated: null, snippet: "30 days", source: "web" }], status: "COMPLETED", type: "message" }),
+  // Source: cohere-python types/citation.py and types/source.py, ToolSource.
+  cohereCitesTool: { id: "x", finish_reason: "COMPLETE", message: { role: "assistant", content: [{ type: "text", text: "Done." }], citations: [{ start: 0, end: 4, text: "Done", sources: [{ type: "tool", id: "lookup_order_0:0", tool_output: { order: "25", state: "in_transit" } }], type: "TEXT_CONTENT" }] }, usage: { billed_units: { input_tokens: 1 } } },
+  // Source: anthropic-sdk-python types/beta/beta_clear_tool_uses_20250919_edit_response.py and types/refusal_stop_details.py.
+  anthropicEdits: anthropic({ context_management: { applied_edits: [{ type: "clear_tool_uses_20250919", cleared_tool_uses: 8, cleared_input_tokens: 50000 }] } }),
+  anthropicRefusal: anthropic({ stop_reason: "refusal", stop_details: { type: "refusal", category: "cyber", explanation: "The request is not allowed." } }),
+  // Source: python-genai types.py, UrlContextMetadata, UrlMetadata and GenerateContentResponse.
+  geminiUrlContext: gemini({}, { url_context_metadata: { url_metadata: [{ retrieved_url: "https://a.b", url_retrieval_status: "URL_RETRIEVAL_STATUS_SUCCESS" }] } }),
+  geminiParsed: gemini({ parsed: { refund: 249, reason: "late" } }),
+  geminiHistory: gemini({ automatic_function_calling_history: [{ parts: [{ text: "Where is my order?" }], role: "user" }] }),
+  // Source: litellm types/utils.py, Message and ChatCompletionThinkingBlock.
+  litellm: done({}, { reasoning_content: "The order is late.", thinking_blocks: [{ type: "thinking", thinking: "The order is late.", signature: "abc" }], provider_specific_fields: { refusal: null } }),
+  // Source: OpenAI Responses `text.format` for structured output (openai-python ResponseFormatTextJSONSchemaConfig), no source read.
+  responsesSchema: { id: "resp_1", object: "response", status: "completed", model: "gpt-5", output: [{ type: "message", id: "msg_1", status: "completed", role: "assistant", content: [{ type: "output_text", text: '{"refund":249}', annotations: [] }] }],
+    text: { format: { type: "json_schema", name: "refund_answer", strict: true, schema: { type: "object", properties: { refund: { type: "number" } } } } }, tools: [], tool_choice: "auto" },
+  // No source read for the rest.
+  lmStudio: done({ stats: { tokens_per_second: 51.4, time_to_first_token: 0.1, generation_time: 0.9, stop_reason: "eosFound" }, model_info: { arch: "llama", quant: "Q4_K_M", format: "gguf" }, runtime: { name: "llama.cpp-mac", version: "1.0", supported_formats: ["gguf"] } }),
+  fireworks: done({ perf_metrics: { "server-time-to-first-token": "0.1", "fireworks-deployment": "accounts/a" } }),
+  azureSearch: done({}, { context: { citations: [{ content: "30 days", title: "Policy", url: "https://a.b", filepath: "policy.md", chunk_id: "0" }], intent: '["refund policy"]' } }),
+  azureFilters: done({ prompt_filter_results: [{ prompt_index: 0, content_filter_results: { hate: { filtered: false, severity: "safe" } } }], content_filters: [{ blocked: false, source_type: "completion", content_filter_results: { hate: { filtered: false, severity: "safe" } } }] }),
+  bedrockTier: bedrock({ serviceTier: { type: "default" } }),
+  bedrockCitations: bedrock({}, [{ citationsContent: { content: [{ text: "Done." }], citations: [{ title: "Policy", sourceContent: [{ text: "30 days" }], location: { documentPage: { documentIndex: 0, start: 1, end: 2 } } }] } }]),
+  langchainBedrock: { lc: 1, type: "constructor", id: ["langchain", "schema", "messages", "AIMessage"], kwargs: { content: "Done.", type: "ai", tool_calls: [], invalid_tool_calls: [], additional_kwargs: {},
+    response_metadata: { model_provider: "bedrock_converse", stopReason: "end_turn", ResponseMetadata: { RequestId: "r", HTTPHeaders: { date: "x", "content-type": "application/json" } }, metrics: { latencyMs: [5] } } } },
+};

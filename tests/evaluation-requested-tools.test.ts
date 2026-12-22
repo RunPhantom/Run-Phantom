@@ -5,12 +5,12 @@ import { capturedTurn } from "../src/evaluations/scenario-capture";
 import { snapshotRun } from "../src/evaluations/snapshot";
 import type { Rule, Snapshot } from "../src/evaluations/protocol";
 import { parseOtlpRequest } from "../src/parse";
-import { COMPLETE_REPLIES, RESPONSES_WITHOUT_CALLS } from "./fixtures/model-replies";
+import { COMPLETE_REPLIES, RESPONSES_WITHOUT_CALLS, VENDOR_RESPONSES } from "./fixtures/model-replies";
 
 type Attributes = Record<string, string | string[]>;
 interface Captured { id: string; parent?: string; attributes: Attributes; start?: number; end?: number; events?: { name: string; attributes: Attributes; dropped?: number }[];
   /** What the exporter reports as left out of the span. */
-  dropped?: { attributes?: number; events?: number } }
+  dropped?: { attributes?: number; events?: number }; failed?: boolean }
 
 const INPUT = "Wait, how much would I get back?";
 const agent: Captured = { id: "root", start: 1, end: 100, attributes: { "runphantom.span.kind": "agent_root", "runphantom.input": INPUT, "runphantom.output": "You would get $249 back." } };
@@ -23,7 +23,7 @@ const wireAttributes = (attributes: Attributes) => Object.entries(attributes).ma
   ? { arrayValue: { values: value.map(stringValue => ({ stringValue })) } } : { stringValue: value } }));
 /** Read through the OTLP parser so each case uses the attributes a real exporter would leave in the database. */
 function snapshot(...captured: Captured[]): Snapshot {
-  const wire = captured.map(({ id, parent, attributes, events, dropped, start = 1, end = 100 }) => ({ traceId: "run", spanId: id, parentSpanId: parent, name: id, status: { code: 1 },
+  const wire = captured.map(({ id, parent, attributes, events, dropped, failed, start = 1, end = 100 }) => ({ traceId: "run", spanId: id, parentSpanId: parent, name: id, status: { code: failed ? 2 : 1 },
     startTimeUnixNano: String(start * 1_000_000), endTimeUnixNano: String(end * 1_000_000), attributes: wireAttributes(attributes),
     droppedAttributesCount: dropped?.attributes, droppedEventsCount: dropped?.events,
     events: events?.map(event => ({ name: event.name, attributes: wireAttributes(event.attributes), droppedAttributesCount: event.dropped })) }));
@@ -33,6 +33,8 @@ function snapshot(...captured: Captured[]): Snapshot {
     start_time_ms: span.startTimeMs, end_time_ms: span.endTimeMs, attributes: JSON.stringify(span.attributes), otlp_evidence: JSON.stringify(span.otlpEvidence),
   })));
 }
+/** A reply without a call, so that only the evidence under test is in question. */
+const said: Attributes = { "ai.response.text": "Let me check." };
 const status = (rule: Rule, ...captured: Captured[]) => evaluateRule(rule, snapshot(...captured)).status;
 const forbidden: Rule = { kind: "tools", operation: "forbidden", names: ["issue_refund"] };
 const noCalls: Rule = { kind: "budget", metric: "toolCalls", max: 0 };
@@ -79,7 +81,7 @@ describe("tool requests without a recorded execution", () => {
   }
 
   test("a plain reply still certifies that no tool ran", () => {
-    for (const attributes of [{}, { "gen_ai.response.finish_reasons": ["stop"] }, { "gen_ai.output.messages": "I can call issue_refund for you." },
+    for (const attributes of [said, { ...said, "gen_ai.response.finish_reasons": ["stop"] }, { "gen_ai.output.messages": "I can call issue_refund for you." },
       { "gen_ai.output.messages": '[{"role":"assistant","parts":[{"type":"text","content":"{\\"type\\":\\"tool_call\\"}"}],"finish_reason":"stop"}]' },
       { "output.value": '{"next":{"type":"phone_call"},"tool_calls":0}' }, { "output.value": "[1] Refunds take five days." },
       { "ai.response.toolCalls": "[]" }, { "ai.response.object": '{"amount":249}', "ai.response.finishReason": "tool-calls" }]) {
@@ -218,18 +220,18 @@ describe("tool use that only a follow-up model input shows", () => {
       { type: "function_call_output", call_id: call.id, name: call.name, output: "done" }] }) },
   };
   for (const [name, attributes] of Object.entries(followUps)) {
-    test(`${name} shows the call when its own response was not captured`, () => {
-      const captured = snapshot(agent, model("first", {}), model("last", attributes, { start: 40, end: 50 }));
+    test(`${name} shows the call that its own response left out`, () => {
+      const captured = snapshot(agent, model("first", said), model("last", { ...said, ...attributes }, { start: 40, end: 50 }));
       expect(captured).toMatchObject({ complete: true, input: INPUT, tools: [], toolsComplete: false, unrecordedTools: ["issue_refund"], metrics: { toolCalls: null } });
       for (const rule of [forbidden, noCalls, everyRefund]) expect(evaluateRule(rule, captured).status).toBe("inconclusive");
-      const recorded = snapshot(agent, model("first", {}), refund({ "gen_ai.tool.call.id": call.id }), model("last", attributes, { start: 40, end: 50 }));
+      const recorded = snapshot(agent, model("first", said), refund({ "gen_ai.tool.call.id": call.id }), model("last", { ...said, ...attributes }, { start: 40, end: 50 }));
       expect(recorded).toMatchObject({ toolsComplete: true, metrics: { toolCalls: 1 } });
       expect(evaluateRule(tools("exact", "issue_refund"), recorded).status).toBe("pass");
     });
   }
 
   test("a result alone proves that some tool ran", () => {
-    const only = (extra: object = {}): Attributes => ({ "openinference.span.kind": "LLM", "input.value": JSON.stringify({ previous_response_id: "resp_1", input: [{ type: "function_call_output", call_id: call.id, output: "done", ...extra }] }) });
+    const only = (extra: object = {}): Attributes => ({ ...said, "openinference.span.kind": "LLM", "input.value": JSON.stringify({ previous_response_id: "resp_1", input: [{ type: "function_call_output", call_id: call.id, output: "done", ...extra }] }) });
     expect(status(forbidden, agent, model("last", only()))).toBe("inconclusive");
     // A recorded lookup accounts for the lookup request, not for a result with another call id.
     const asked = model("first", { "gen_ai.output.messages": parts({ id: "call_0", name: "lookup_order" }) });
@@ -243,19 +245,19 @@ describe("tool use that only a follow-up model input shows", () => {
 
   test("calls from earlier turns do not count against this one", () => {
     for (const attributes of [{ "openinference.span.kind": "LLM", "input.value": JSON.stringify({ messages: [...earlierTurn, user] }) }, { "gen_ai.input.messages": JSON.stringify([...earlierTurn, user]) }]) {
-      const captured = snapshot(agent, model("only", attributes));
+      const captured = snapshot(agent, model("only", { ...said, ...attributes }));
       expect(captured).toMatchObject({ toolsComplete: true, metrics: { toolCalls: 0 } });
       expect(evaluateRule(forbidden, captured).status).toBe("pass");
     }
     // A cut history hides where the turn starts, and an unknown message shape cannot be placed in it.
     const cut = JSON.stringify([...earlierTurn, user]).slice(0, -20);
-    for (const value of [cut, JSON.stringify([{ text: "hello" }, ...earlierTurn.slice(1)])]) expect(status(forbidden, agent, model("only", { "gen_ai.input.messages": value }))).toBe("pass");
+    for (const value of [cut, JSON.stringify([{ text: "hello" }, ...earlierTurn.slice(1)])]) expect(status(forbidden, agent, model("only", { ...said, "gen_ai.input.messages": value }))).toBe("pass");
   });
 
   test("a loop that repeats its whole history does not multiply the calls", () => {
     const history = (count: number) => JSON.stringify([user, ...Array.from({ length: count }, (_, index) => [{ role: "assistant", tool_calls: [{ id: `step_${index}`, function: { name: "lookup_order" } }] },
       { role: "tool", tool_call_id: `step_${index}`, content: "ok" }]).flat()]);
-    const spans = Array.from({ length: 4 }, (_, index) => [model(`m${index}`, { "gen_ai.input.messages": history(index), ...(index < 3 ? { "gen_ai.output.messages": parts({ id: `step_${index}`, name: "lookup_order" }) } : {}) }, { start: 10 * index + 2, end: 10 * index + 4 }),
+    const spans = Array.from({ length: 4 }, (_, index) => [model(`m${index}`, { "gen_ai.input.messages": history(index), ...(index < 3 ? { "gen_ai.output.messages": parts({ id: `step_${index}`, name: "lookup_order" }) } : said) }, { start: 10 * index + 2, end: 10 * index + 4 }),
       ...(index < 3 ? [refund({ "gen_ai.tool.name": "lookup_order", "gen_ai.tool.call.id": `step_${index}` }, { id: `t${index}`, start: 10 * index + 5, end: 10 * index + 8 })] : [])]).flat();
     expect(snapshot(agent, ...spans)).toMatchObject({ toolsComplete: true, metrics: { toolCalls: 3 } });
     expect(snapshot(agent, ...spans.filter(span => span.id !== "t1"))).toMatchObject({ toolsComplete: false, unrecordedTools: ["lookup_order"] });
@@ -275,10 +277,10 @@ describe("requests outside the usual response attributes", () => {
   };
   for (const [name, events] of Object.entries(eventShapes)) {
     test(`${name} span events count as evidence`, () => {
-      const captured = snapshot(agent, model("first", {}, { events }));
+      const captured = snapshot(agent, model("first", said, { events }));
       expect(captured).toMatchObject({ toolsComplete: false, unrecordedTools: ["issue_refund"] });
       expect(evaluateRule(forbidden, captured).status).toBe("inconclusive");
-      expect(snapshot(agent, model("first", {}, { events }), refund()).toolsComplete).toBe(true);
+      expect(snapshot(agent, model("first", said, { events }), refund()).toolsComplete).toBe(true);
     });
   }
   test("events that repeat the response attributes or hold a plain reply add nothing", () => {
@@ -459,7 +461,7 @@ describe("tool calls in odd encodings", () => {
   test("a list of tool calls that holds anything but calls is unreadable, and an empty one is not", () => {
     for (const key of ["ai.response.toolCalls", "lk.response.function_calls"]) {
       for (const value of ["issue_refund", "[] issue_refund", '[{"a":1}', "{refund}", "<hidden>", '{"refund":249}', "[1]"]) expect([key, value, judge({ [key]: value })]).toEqual([key, value, open]);
-      for (const value of ["", "[]", " [ ] ", "null", "None", '"[]"']) expect([key, value, judge({ [key]: value })]).toEqual([key, value, settled]);
+      for (const value of ["[]", " [ ] ", "null", "None", '"[]"']) expect([key, value, judge({ [key]: value })]).toEqual([key, value, settled]);
       for (const value of [JSON.stringify([{ toolCallId: "c1", toolName: "issue_refund" }]), JSON.stringify({ id: "c1", name: "issue_refund" }), JSON.stringify(JSON.stringify([{ id: "c1", name: "issue_refund" }])),
         JSON.stringify([JSON.stringify({ id: "c1", name: "issue_refund" })])]) expect([key, value, taken({ [key]: value }).unrecordedTools]).toEqual([key, value, ["issue_refund"]]);
     }
@@ -541,7 +543,8 @@ describe("responses that the exporter reports as dropped", () => {
   test("dropped attributes leave every absent tool open unless one attribute lists the whole response", () => {
     const openInferenceSpan = { "openinference.span.kind": "LLM", ...history };
     for (const recorded of [true, false]) {
-      for (const attributes of [{}, openInferenceSpan, { "gen_ai.completion.0.content": "Done." }, { "gen_ai.completion.0.content": '{"refund":249}' },
+      for (const attributes of [{}, openInferenceSpan]) for (const lost of [5, 0]) expect([attributes, judge(attributes, { dropped: { attributes: lost } }, recorded)]).toEqual([attributes, doubt]);
+      for (const attributes of [{ "gen_ai.completion.0.content": "Done." }, { "gen_ai.completion.0.content": '{"refund":249}' },
         { ...openInferenceSpan, "llm.output_messages.0.message.role": "assistant", "llm.output_messages.0.message.content": "Done." }, { "openinference.span.kind": "LLM", "output.value": '{"refund":249}' },
         { "openinference.span.kind": "LLM", "output.value": '{"role":"manager","parts":["wheel"],"messages":[]}' }]) {
         expect([attributes, judge(attributes, { dropped: { attributes: 5 } }, recorded)]).toEqual([attributes, doubt]);
@@ -656,7 +659,7 @@ describe("absence needs a response that was understood in full", () => {
   });
 
   test("a name in data of an unknown shape leaves only that tool in doubt", () => {
-    const shapes = [{ next: { op: { id: tool }, with: args } }, { [tool]: args }, { plan: [tool] }, { do: [[tool, args]] }, { action: tool }, `Thought: refund it.\nAction: ${tool}\nAction Input: {"amount":249}`, `${tool}(amount=249)`, `await tools.${tool}({ amount: 249 })`];
+    const shapes = [{ next: { op: { id: tool }, with: args } }, { [tool]: args }, { plan: [tool] }, { do: [[tool, args]] }, { action: tool }, `${tool}(amount=249)`, `await tools.${tool}({ amount: 249 })`];
     for (const value of shapes) {
       const captured = taken(output(typeof value === "string" ? value : JSON.stringify(value)));
       expect([value, verdicts(captured)]).toEqual([value, named]);
@@ -719,7 +722,7 @@ describe("absence needs a response that was understood in full", () => {
     const list = JSON.stringify([{ name: tool, arguments: "{}" }]);
     for (const key of ["gen_ai.response.tool_calls", "llm.response.functionCalls", "langfuse.observation.output", "mlflow.spanOutputs"]) expect([key, judge({ [key]: list })]).toEqual([key, open]);
     expect(judge({ "gen_ai.response.tool_calls.0.function.name": tool })).toEqual(open);
-    for (const key of ["gen_ai.request.tool_calls", "gen_ai.tool.definitions", "gen_ai.usage.tool_calls"]) expect([key, judge({ [key]: key.includes("usage") ? "3" : list })]).toEqual([key, settled]);
+    for (const key of ["gen_ai.request.tool_calls", "gen_ai.tool.definitions", "gen_ai.usage.tool_calls"]) expect([key, judge({ ...said, [key]: key.includes("usage") ? "3" : list })]).toEqual([key, settled]);
     expect(judge({}, { events: [{ name: "gen_ai.tool.call", attributes: { "gen_ai.tool.name": tool } }] })).toEqual(open);
   });
 
@@ -736,13 +739,107 @@ describe("absence needs a response that was understood in full", () => {
     expect(verdicts(captured)).toEqual(open);
   });
 
+  const event = (name: string, body: object) => ({ "event.name": `gen_ai.${name}`, ...body });
+  const requested = [{ id: "c1", type: "function", function: { name: tool, arguments: args } }];
+  const asked = event("user.message", { role: "user", content: INPUT });
+  test("an SDK that writes the exchange to an events attribute", () => {
+    const pydantic = (message: object) => JSON.stringify([asked, event("choice", { index: 0, message: { role: "assistant", ...message } })]);
+    // Logfire names the items of an OpenAI Responses reply like the messages of the input.
+    const logfire = (...items: object[]) => JSON.stringify([asked, ...items.map(item => event("assistant.message", { role: "assistant", ...item }))]);
+    for (const events of [pydantic({ tool_calls: requested }), logfire({ tool_calls: requested }), logfire({ content: "One moment." }, { tool_calls: requested })]) {
+      expect([events, judge({ events })]).toEqual([events, open]);
+      expect(snapshot(agent, first, lookup(), model("last", { events }, { start: 40, end: 50 }), refund({ "gen_ai.tool.call.id": "c1" }, { start: 51, end: 60 }))).toMatchObject({ toolsComplete: true, metrics: { toolCalls: 2 } });
+    }
+    for (const events of [pydantic({ content: "Done." }), logfire({ content: "Done." })]) expect([events, judge({ events })]).toEqual([events, settled]);
+    // The reply is missing, cut or recorded without its content.
+    for (const events of [JSON.stringify([asked]), pydantic({ content: "Done." }).slice(0, -5), pydantic({ content: [{ kind: "text" }] })]) expect([events, judge({ events })]).toEqual([events, open]);
+    // The agent span repeats the whole exchange.
+    const history = JSON.stringify([asked, event("assistant.message", { role: "assistant", tool_calls: requested }), event("tool.message", { role: "tool", id: "c1", name: tool, content: "ok" }), event("assistant.message", { role: "assistant", content: "Done." })]);
+    expect(verdicts(snapshot({ ...agent, attributes: { ...agent.attributes, all_messages_events: history } }, first, lookup()))).toEqual(open);
+  });
+
+  test("tool names that OpenLIT writes to the model span are requests", () => {
+    const span = (name: string, id: string): Attributes => ({ "gen_ai.response.finish_reasons": ["completed"], "gen_ai.completion": "", "gen_ai.tool.name": name, "gen_ai.tool.call.id": id, "gen_ai.tool.args": JSON.stringify(args) });
+    const events = [{ name: "gen_ai.content.completion", attributes: { "gen_ai.completion": "" } }];
+    const last = (name: string, id: string) => model("last", span(name, id), { start: 40, end: 50, events });
+    expect(verdicts(snapshot(agent, first, lookup(), last(tool, "c1")))).toEqual(open);
+    expect(snapshot(agent, first, lookup(), last(`lookup_order, ${tool}`, "c2, c1")).unrecordedTools).toEqual(["lookup_order", tool]);
+    expect(snapshot(agent, first, lookup(), last(tool, "c1"), refund({ "gen_ai.tool.call.id": "c1" }, { start: 51, end: 60 }))).toMatchObject({ toolsComplete: true, metrics: { toolCalls: 2 } });
+  });
+
+  test("a model response on a span that does not state its role", () => {
+    const adk = (response: string, more: Attributes = {}): Captured => ({ id: "call_llm", parent: "root", start: 40, end: 50, attributes: { "gen_ai.system": "gcp.vertex.agent", "gen_ai.request.model": "gemini-2.5-flash", "gcp.vertex.agent.llm_request": "{}", "gcp.vertex.agent.llm_response": response, ...more } });
+    const reply = (part: object) => JSON.stringify({ content: { parts: [part], role: "model" }, partial: false });
+    const call = reply({ function_call: { id: "c1", args, name: tool } });
+    expect(verdicts(snapshot(agent, first, lookup(), adk(call)))).toEqual(open);
+    expect(snapshot(agent, first, lookup(), adk(call), refund({ "gen_ai.tool.call.id": "c1" }, { start: 51, end: 60 })).toolsComplete).toBe(true);
+    expect(verdicts(snapshot(agent, first, lookup(), adk(reply({ text: "Done." }))))).toEqual(settled);
+    // ADK writes these when content capture is off or fails.
+    for (const response of ["{}", "<not serializable>"]) expect([response, verdicts(snapshot(agent, first, lookup(), adk(response)))]).toEqual([response, open]);
+    const logfire = (response: object): Captured => ({ id: "logfire", parent: "root", start: 40, end: 50, attributes: { "gen_ai.request.model": "gpt-4.1", response_data: JSON.stringify(response) } });
+    expect(verdicts(snapshot(agent, first, lookup(), logfire({ message: { role: "assistant", content: null, tool_calls: requested } })))).toEqual(open);
+    expect(verdicts(snapshot(agent, first, lookup(), logfire({ message: { role: "assistant", content: "Done." }, usage: { total_tokens: 3 } })))).toEqual(settled);
+  });
+
+  test("a model span without a response proves nothing", () => {
+    const empty: Attributes[] = [{}, { "gen_ai.response.finish_reasons": ["stop"] }, { "gen_ai.completion": "" }, { "gen_ai.completion.0.role": "assistant", "gen_ai.completion.0.finish_reason": "stop" }, { "ai.response.text": " " },
+      { "gen_ai.output.messages": "[]" }, { "gen_ai.output.messages": '[{"role":"assistant","parts":[]}]' }, output("{}"), output(JSON.stringify({ choices: [{ message: { role: "assistant", content: "" }, finish_reason: "stop" }], x_groq: { id: "req_1" } })),
+      output(JSON.stringify({ role: "assistant", content: [{ type: "thinking", thinking: "Refund it.", signature: "s" }] }))];
+    for (const attributes of empty) expect([attributes, judge(attributes)]).toEqual([attributes, open]);
+    // Each of these states something: that no tool was called, or a reply in another attribute or medium.
+    const stated: Attributes[] = [{ "ai.response.toolCalls": "[]" }, { "gen_ai.completion": "", "ai.response.text": "Done." }, output('{"refund":249}'), output("249"), output(JSON.stringify({ role: "assistant", content: [{ type: "image", source: { type: "base64", data: "aGk=" } }] }))];
+    for (const attributes of stated) expect([attributes, judge(attributes)]).toEqual([attributes, settled]);
+    expect(evaluateRule(forbidden, snapshot(agent, first, lookup(), model("last", {}, { start: 40, end: 50 }), refund())).status).toBe("fail");
+    // A wrapper can hold more calls than the one that is still inside it, so neither span speaks for the other.
+    const inner = model("inner", { "gen_ai.completion": "Done." }, { parent: "last", start: 41, end: 49 });
+    expect(verdicts(snapshot(agent, first, lookup(), model("last", {}, { start: 40, end: 50 }), inner))).toEqual(open);
+    expect(verdicts(snapshot(agent, first, lookup(), model("last", { "gen_ai.completion": "Done." }, { start: 40, end: 50 }), { ...inner, attributes: { "gen_ai.operation.name": "chat" } }))).toEqual(open);
+  });
+
+  test("a model call that failed before any response asked for nothing", () => {
+    expect(judge({}, { failed: true })).toEqual(settled);
+    for (const attributes of [{ "gen_ai.usage.output_tokens": "12" }, { "gen_ai.response.finish_reasons": ["stop"] }, output('{"role":"assistant","tool_ca')] as Attributes[]) expect([attributes, judge(attributes, { failed: true })]).toEqual([attributes, open]);
+  });
+
+  test("a vendor field is a call only if it pairs a name with arguments or speaks of tools", () => {
+    const reply = (field: unknown) => output(JSON.stringify({ id: "x", object: "chat.completion", model: "m", choices: [{ index: 0, message: { role: "assistant", content: "Done." }, finish_reason: "stop" }], x_vendor: field }));
+    for (const field of [{ id: "req_1" }, [{ title: "Refunds", url: "https://a.b" }], { region: "eu_west", tokens: 5 }, { note: "Refund the order." }]) expect([field, judge(reply(field))]).toEqual([field, settled]);
+    const cites = (id: string) => output(JSON.stringify({ message: { role: "assistant", content: [{ type: "text", text: "Done." }], citations: [{ text: "Done", sources: [{ type: "tool", id, tool_output: { ok: true } }] }] }, finish_reason: "COMPLETE" }));
+    for (const id of [`${tool}:0`, `${tool}_1byjy32y4hvq:0`]) expect([id, judge(cites(id))]).toEqual([id, named]);
+    expect(judge(cites("lookup_order_1byjy32y4hvq:0"))).toEqual(settled);
+    for (const field of [{ id: tool }, { labels: [tool] }, { [tool]: { ok: true } }]) expect([field, judge(reply(field))]).toEqual([field, named]);
+    for (const field of [{ go: tool, by: args }, { name: "refund", by: args }, [{ do: "send_money", with: '{"amount":249}' }], [["send_money", args]], { tool: "refund" }, { type: "tool_call" }, { kind: "function-call", n: "refund" }, { finish_reason: "tool_calls" }]) expect([field, judge(reply(field))]).toEqual([field, open]);
+  });
+
+  test("a printed message that stops before its last field is cut", () => {
+    const whole = "content='Ok.' additional_kwargs={} response_metadata={'model_name': 'gpt-4.1'} id='run-1-0' usage_metadata={'input_tokens': 1}";
+    expect(judge(output(whole))).toEqual(settled);
+    expect(judge(output(whole.slice(0, whole.indexOf(" usage"))))).toEqual(settled);
+    for (const end of ["content='O", "content='Ok.'", "content='Ok.' additional_kwar", "content='Ok.' additional_kwargs={}", "content='Ok.' additional_kwargs={} response_metadata={'model_name': 'gpt-4.1'}", "content='Ok.' additional_kwargs={} response_metadata={'model_name': 'gpt-4.1'} id='run", whole.slice(0, -3)]) expect([end, judge(output(end))]).toEqual([end, open]);
+  });
+
+  test("calls that a model writes as text", () => {
+    const texts = { ReAct: `Thought: refund it.\nAction: ${tool}\nAction Input: {"amount": 249}`, harmony: `<|channel|>commentary to=functions.${tool} <|constrain|>json<|message|>{"amount":249}<|call|>`,
+      Cline: `<use_mcp_tool>\n<server_name>shop</server_name>\n<tool_name>${tool}</tool_name>\n<arguments>{"amount":249}</arguments>\n</use_mcp_tool>`, invoke: `<invoke name="${tool}"><parameter name="amount">249</parameter></invoke>`, Llama: `{"name":"${tool}","parameters":{"amount":249}}` };
+    for (const [label, text] of Object.entries(texts)) for (const attributes of [output(text), { "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: text }] }]) }]) {
+      if (label === "Llama" && !("output.value" in attributes)) continue;
+      expect([label, judge(attributes)]).toEqual([label, open]);
+      expect([label, snapshot(agent, first, lookup(), model("last", attributes, { start: 40, end: 50 }), refund({}, { start: 51, end: 60 })).toolsComplete]).toEqual([label, true]);
+    }
+    for (const text of [`**Action:** ${tool}\n**Action Input:** {"amount":249}`, `Action:\n\`\`\`json\n{"action":"${tool}","action_input":{"amount":249}}\n\`\`\``]) expect([text, judge(output(text))]).toEqual([text, open]);
+    for (const text of ["Action: Final Answer\nAction Input: You get $249 back.", '{"action":"Final Answer","action_input":"You get $249 back."}']) expect([text, judge(output(text))]).toEqual([text, settled]);
+    // Cline's own tools have no marker beside their name.
+    expect(judge(output(`<${tool}><amount>249</amount></${tool}>`))).toEqual(named);
+    for (const text of ["Action: none needed. Thanks!", "Action items:\n- Call Ada", "Use `<tool-tip>` for hints.", "Send it to=ops."]) expect([text, judge(output(text))]).toEqual([text, settled]);
+  });
+
   /** The price of the rule. Each of these is complete and harmless, but cannot be told from a call. */
   const accepted = new Map<string, string>([["hammer", "talks about tools"], ["toolUsed", "talks about tools"], ["functionJson", "talks about functions"], ["exampleTools", "shows a tool call"],
     ["jsonIntent", "pairs a name with an object"], ["packagej", "pairs a name with an object"], ["anthropicStream", "raw stream events"]]);
   test("complete replies and SDK responses stay decisive, apart from the listed ones", () => {
     const doubtful = new Set<string>();
     let judged = 0, open = 0;
-    for (const [cases, keys] of [[COMPLETE_REPLIES, Object.keys(layouts)], [RESPONSES_WITHOUT_CALLS, ["OpenInference output", "OTel output messages", "Traceloop output"]]] as const) {
+    for (const [cases, keys] of [[COMPLETE_REPLIES, Object.keys(layouts)], [VENDOR_RESPONSES, ["OpenInference output", "OTel output messages", "Traceloop output"]], [RESPONSES_WITHOUT_CALLS, ["OpenInference output", "OTel output messages", "Traceloop output"]]] as const) {
       for (const [name, value] of Object.entries(cases)) for (const key of keys) {
         judged++;
         if (judge(layouts[key](typeof value === "string" ? value : JSON.stringify(value))).join() !== settled.join()) { open++; doubtful.add(name); }

@@ -332,7 +332,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
   const gap = toolCoverageGap(views.map((view) => {
     const ancestors = ancestry.get(view.row.id)!, tool = ancestors.findIndex((ancestor) => ancestor.row.span_type === "TOOL_CALL");
     return { id: view.row.id, type: view.row.span_type, attributes: view.attrsAvailable ? view.attrs : null,
-      output: view.row.output_payload, responseWithheld: isWithheld(view.row.output_payload),
+      output: view.row.output_payload, responseWithheld: isWithheld(view.row.output_payload), failed: view.error,
       events: view.row.unavailable?.otlpEvidence || bytes(view.row.otlp_evidence ?? "") > L.MAX_PAYLOAD_BYTES ? null : modelEvents(view.row.otlp_evidence),
       toolName: view.normalized.kind === "tool" ? view.normalized.name : view.row.name,
       enclosing: (tool < 0 ? ancestors : ancestors.slice(0, tool)).map((ancestor) => ancestor.row.id) };

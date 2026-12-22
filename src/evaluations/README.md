@@ -58,7 +58,7 @@ One rule in `tool-evidence.ts` decides this for every check, including scenarios
 | State | Evidence |
 | --- | --- |
 | **Ran** | A recorded run states exactly this name. This stays certain whatever else is missing. |
-| **Absent** | No recorded run could be this tool, every model response was understood in full, every request that could be this tool has its own recorded run, and no response states its name elsewhere in its data. |
+| **Absent** | No recorded run could be this tool, every model span states a response that was understood in full, every request that could be this tool has its own recorded run, and no response states its name elsewhere in its data. |
 | **Unknown** | Anything else. |
 
 A recorded forbidden or unexpected call fails, even beside missing evidence. A pass, or a failure because a call is missing, also needs every tool that could change the answer to be settled. Otherwise the check is inconclusive. If only a hosted `web_search` or an output tool such as `final_result` has no recorded run, **required** `lookup_order` can still pass, while exact paths and tool-call budgets cannot.
@@ -76,27 +76,37 @@ A request that is left over puts its tool in doubt. So does any tool it could me
 
 Absence needs proof, so the reader does not look for known dangerous formats. Each part of a response ends as requests that were read, as proven free of requests, or as unreadable. Unreadable data leaves every absent tool in doubt.
 
-- **Provider and SDK responses.** Data that opens as a message, a part or a provider reply has to follow that shape to the end. A part of an unknown type, or an unknown field that holds a list or an object with text, makes the response unreadable.
+- **Empty responses.** A model span without a reply or a call proves nothing, whatever its finish reason says. That includes empty text, an empty message and reasoning without an answer. This holds for wrapper spans too, even if a model span inside them has a reply. Only a call that failed before it had a finish reason or output tokens is exempt. **If your exporter does not record response content, every check that needs an absent tool is inconclusive.** Turn on content capture to use such checks. An explicit empty list of calls, such as `ai.response.toolCalls` with `[]`, is enough.
+- **Provider and SDK responses.** Data that opens as a message, a part or a provider reply has to follow that shape. A part of an unknown type makes the response unreadable. An unknown field belongs to the vendor, as `x_groq` does, unless it could be a call: a name in program style beside an object, or a key, type or finish reason of tool use.
 - **JSON answers.** Other JSON is the model's own answer, such as `{"refund": 249}`. It is readable unless a key or a type speaks of tool use, as `tool_name`, `toolName` and `tool-name` do, and no request can be read there.
-- **Text.** Prose, markdown and code are readable. Text is unreadable if it stops inside a JSON document, ends with `[TRUNCATED]`, or shows a call, such as `<tool_call>`, a quoted `"tool_calls"` value or a printed `tool_calls=[...]`.
+- **Text.** Prose, markdown and code are readable. Text is unreadable if it stops inside a JSON document, ends with `[TRUNCATED]`, or shows a call, such as `<tool_call>`, a quoted `"tool_calls"` value or a printed `tool_calls=[...]`. A printed LangChain message has to reach its `id` or a later field. Calls that a prompt taught the model to write are read as requests: ReAct (`Action:` with `Action Input:`), LangChain JSON agents (`action` with `action_input`), harmony (`to=functions.name`), `<invoke name="...">` and Cline's `<use_mcp_tool>`.
 - **Tool names.** A name in the data of a response that was not read as a request leaves that tool in doubt, whatever its field is called: `{"action": "issue_refund"}` or `issue_refund(249)`. Prose such as "I can call issue_refund" does not count. In a dump of a whole response, a name in program style beside an object can be a call and its arguments, so **allowed**, **exact** and **same calls** lists and call budgets are in doubt too.
 - **Results.** A tool result shows that the tool ran. Without a recorded run it counts like a request.
 - **Masks.** A name with a mask, an ellipsis or a word such as `REDACTED` is unknown. A recorded run with a masked name counts only as written and can be any other tool.
 - **Lists of calls.** An attribute such as `ai.response.toolCalls` has to parse as calls or be empty. Anything else in it is unreadable and settles nothing about the rest of the span.
 - **Repeated keys.** Every value of a repeated JSON key is searched, and a repeated key of tool use makes the response unreadable.
-- **Spans around the model.** Calls and results that a chain or agent span lists in `output.value`, `traceloop.entity.output` or `runphantom.output` have to be covered by recorded runs as well.
+- **Exporters with their own attributes.** Pydantic AI and Logfire write the exchange to `events`, OpenLIT names requested tools in `gen_ai.tool.name` on the model span, and Google ADK writes `gcp.vertex.agent.llm_response` on a span without a stated role. All of these are read.
+- **Spans around the model.** Calls and results that a chain or agent span lists in `output.value`, `traceloop.entity.output`, `runphantom.output` or Pydantic AI's `all_messages` have to be covered by recorded runs as well.
 
 The price is doubt about some complete replies: JSON about tools or functions (`{"tools": ["hammer"]}`), examples of tool calls, raw lists of stream events, and, for closed lists only, JSON that pairs a name in program style with an object (`{"intent": "refund_request", "entities": {}}`).
 
 These limits can still hide a call:
 
 - A sentence is not searched for names. "Calling issue_refund now" is only text, and so is a call in Base64, percent encoding or another encoding that is not JSON.
+- Some models write calls as text in other forms: Cline's own tools (`<issue_refund><amount>`), pythonic calls (`[issue_refund(amount=249)]`), DSPy fields and printed Vertex objects. These put a named tool in doubt, but **allowed** and other closed lists do not see them.
 - Text that a response itself marks as text is what the model said. It can put a named tool in doubt, but **allowed** and other closed lists do not see it. The same holds for JSON answers in reply attributes, for a name without arguments, for a name used as a key, and for a one-word name such as `refund` in an unknown shape.
 - A span around the model counts only for calls in a known shape. Data there that is cut, unknown or only printed gives doubt about a tool only if its text names it as one.
+- Genkit spans (`genkit:output`) and Langfuse spans with only `langfuse.*` attributes are not recognized as model calls, so their tool requests are missed. Send the OpenTelemetry `gen_ai.*` attributes as well.
+- DSPy chain spans with `next_tool_name` or `tool_name_0` are not read. The model span below them usually is.
+- A field that labels a provider, a category, a reason or a format is not taken as the name of a call for closed lists, even beside an object.
 - Attributes and events under names that do not speak of a response, an output, a completion or tool calls are not read. Events are kept only if their name starts with `gen_ai.`.
 - A mask that looks like letters, such as `issue_xxxx`, reads as a name.
 
 One more reading is deliberate: a complete reply that ends with the literal text `[TRUNCATED]` looks the same as a cut one, so it is unreadable. A reply with a stray quote, such as `{"width": 5", "h": 3}`, is readable if its brackets close and only prose without quotes or brackets follows.
+
+One case costs more doubt than it should. A chain whose output keeps earlier turns under `chat_history` or a nested key such as `{"agent": {"messages": []}}`, or ends without a new user message, can count the calls of those turns again.
+
+Every model input that repeats the conversation is read again, so the time grows with its size. On an Apple laptop, a trace of 4,801 spans took roughly 0.1 s without recorded inputs, 0.3 s with 5 earlier steps in each input (6 MB) and 1.2 s with 30 (27 MB).
 
 Names are kept with the snapshot, up to 8 KiB. A trace whose responses state more than that leaves every absent tool in doubt.
 
@@ -106,7 +116,7 @@ Exporters report what they drop from a span:
 - **Dropped events** count if a model event is left, or if no attribute holds any of the response. Streaming SDKs drop chunk events and still write the reply to the attributes, so those traces stay decisive. A tool call that only a dropped event held is then missed.
 - **Long events** are stored up to 4,096 characters for each value. A longer response that is sent only as an event is unreadable, even with the finish reason `stop`, because some providers report `stop` for tool calls as well.
 
-Some gaps leave no trace and cannot be detected: a span that omits its response without a marker or a dropped count, a finish reason that stands for several calls, and a model input that was cut. Shared project checks do not store span events, so a response recorded only as events counts as unreadable there. Every tool check needs a finished trace; an unfinished one is inconclusive even if it already holds a violation. Instrument tool execution as well as model calls before relying on **forbidden** rules.
+Some gaps leave no trace and cannot be detected: a finish reason that stands for several calls, and a model input that was cut. Shared project checks do not store span events, so a response recorded only as events counts as unreadable there. Every tool check needs a finished trace; an unfinished one is inconclusive even if it already holds a violation. Instrument tool execution as well as model calls before relying on **forbidden** rules.
 
 Tool-argument rules compare a declared JSON path in the captured arguments of a named tool with an expected JSON value. Choose **at least one** or **every** matching call. No matching calls fail when identity coverage is complete. At least one proven match satisfies the first mode; one proven contradiction fails the second. Missing, malformed, redacted, or truncated arguments leave the remaining question inconclusive. JSON numbers that change during JavaScript parsing are rejected in expectations and unavailable in captured arguments; encode exact identifiers such as `9007199254740993` as strings. A completed tool call can have known arguments even if execution failed; use an error rule when execution success is required. Historical snapshots without argument evidence remain readable and unavailable for this check; they are never filled from later source edits.
 
