@@ -60,6 +60,25 @@ function deferredJudge() {
 }
 
 describe("evaluation workbench backend", () => {
+  test("a shared acquisition budget bounds combined span and text reads across snapshots", () => {
+    run("one"); run("two");
+    const limited = { remainingSpans: 1, remainingBytes: 1024 };
+    expect(loadSnapshot("one", undefined, limited).input).toBe("Question");
+    expect(limited.remainingSpans).toBe(0);
+    const used = 1024 - limited.remainingBytes;
+    expect(used).toBeGreaterThanOrEqual(Buffer.byteLength("oneoneagentQuestionAnswer"));
+    expect(() => loadSnapshot("two", undefined, limited)).toThrow(/span limit/);
+
+    const exact = { remainingSpans: 2, remainingBytes: used };
+    expect(loadSnapshot("two", undefined, exact).output.value).toBe("Answer");
+    expect(exact.remainingBytes).toBe(0);
+    expect(() => loadSnapshot("one", undefined, exact)).toThrow(/acquisition limit/);
+    const failing = { remainingSpans: 2, remainingBytes: used };
+    expect(() => loadSnapshot("one", "foreign", failing)).toThrow(/does not belong/);
+    expect(failing.remainingBytes).toBe(0);
+    expect(() => loadSnapshot("two", undefined, failing)).toThrow(/acquisition limit/);
+    expect(loadSnapshot("two").output.value).toBe("Answer");
+  });
   test("frozen definition metadata is validated on durable reads and selected report acquisition without touching legacy verdicts", async () => {
     const s = service(); run(); const raw = JSON.stringify(agentDefinition()), attributes = [{ key: definitionKey, value: { stringValue: raw } }];
     getDrizzleDb().$client.query("UPDATE spans SET attributes=?,otlp_evidence=? WHERE run_id='candidate'").run(JSON.stringify({ [definitionKey]: raw }), JSON.stringify(captureOtlpEvidence({ attributes }, {}, {})));

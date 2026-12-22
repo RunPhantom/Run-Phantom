@@ -187,10 +187,17 @@ export function parseExperimentDraft(value: unknown): ExperimentDraft {
   const obj = object(value); fields(obj, ["datasetId", "version", "name", "assignments", "allowModelJudges"]);
   const seen = new Set<string>();
   const assignments = array(obj.assignments, "candidate assignments", L.MAX_CASES, 1).map((raw) => {
-    const assignment = object(raw, "assignment"); fields(assignment, ["caseId", "runId", "outputSpanId"], "assignment");
+    const assignment = object(raw, "assignment"); fields(assignment, ["caseId", "runId", "outputSpanId", "expectedUpdatedAt", "expectedSnapshotTag"], "assignment");
     const caseId = parseId(assignment.caseId);
     if (seen.has(caseId)) error("duplicate case assignment"); seen.add(caseId);
-    return { caseId, runId: parseId(assignment.runId), ...(Object.hasOwn(assignment, "outputSpanId") ? { outputSpanId: parseId(assignment.outputSpanId) } : {}) };
+    const tag = assignment.expectedSnapshotTag;
+    if (Object.prototype.hasOwnProperty.call(assignment, "expectedSnapshotTag") && (typeof tag !== "string" || !/^[0-9a-f]{64}$/.test(tag))) {
+      error("expectedSnapshotTag must be a valid snapshot tag");
+    }
+    return { caseId, runId: parseId(assignment.runId),
+      ...(Object.prototype.hasOwnProperty.call(assignment, "outputSpanId") ? { outputSpanId: parseId(assignment.outputSpanId) } : {}),
+      ...(Object.prototype.hasOwnProperty.call(assignment, "expectedUpdatedAt") ? { expectedUpdatedAt: number(assignment.expectedUpdatedAt, "expectedUpdatedAt", true) } : {}),
+      ...(typeof tag === "string" ? { expectedSnapshotTag: tag } : {}) };
   });
   if (Object.hasOwn(obj, "allowModelJudges") && typeof obj.allowModelJudges !== "boolean") error("allowModelJudges must be boolean");
   return { datasetId: parseId(obj.datasetId), name: boundedText(obj.name, "experiment name"), assignments,

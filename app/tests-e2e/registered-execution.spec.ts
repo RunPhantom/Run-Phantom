@@ -168,6 +168,44 @@ test.describe("registered agents on a private local profile", () => {
     });
   });
 
+  test("captures from a finished execution prefill an experiment that only starts on request", async ({ page, request, runPhantom }) => {
+    await withEndpoint(runPhantom.runtime.profile, runPhantom.url, "retry", async () => {
+      const revision = await inspect(page, request, runPhantom.url);
+      await optIn(page).check();
+      await panel(page).getByLabel("Registered execution endpoint").selectOption("checkout");
+      await panel(page).getByLabel("Maximum attempts per case").selectOption("2");
+      await consent(page).check();
+      await panel(page).getByLabel("I allow repeated side effects when an attempt fails or times out.").check();
+      await start(page).click();
+      const propose = results(page).getByRole("button", { name: "Use captures in experiment" });
+      await expect(propose).toBeVisible({ timeout: 15_000 });
+
+      const dialog = page.getByRole("dialog");
+      const candidate = dialog.getByRole("combobox", { name: `Candidate run for ${revision.cases[0].name}`, exact: true });
+      await propose.press("Enter");
+      await expect(candidate).toHaveValue(freshId);
+      await expect(dialog).toContainText("Verified the captured runs for this revision.");
+      const experiments = `${runPhantom.url}/api/evaluations/experiments`;
+      expect(await (await request.get(experiments)).json()).toEqual([]);
+      await page.keyboard.press("Escape");
+      await expect(propose).toBeFocused();
+
+      await page.getByRole("button", { name: "New experiment", exact: true }).click();
+      await expect(dialog.getByRole("status").first()).toHaveText("0 of 1 assigned");
+      await expect(candidate).toHaveValue("");
+      await page.keyboard.press("Escape");
+
+      await propose.press("Enter");
+      await expect(candidate).toHaveValue(freshId);
+      await dialog.getByRole("textbox", { name: "Experiment name" }).fill("Fresh capture");
+      await dialog.getByRole("button", { name: "Start experiment", exact: true }).click();
+      await expect(page.getByRole("article", { name: `${revision.cases[0].name}: pass` })).toBeVisible({ timeout: 15_000 });
+      const [saved] = await (await request.get(experiments)).json();
+      const experiment = await (await request.get(`${experiments}/${saved.id}`)).json();
+      expect(experiment.results.map((row: { runId: string }) => row.runId)).toEqual([freshId]);
+    });
+  });
+
   test("a lost admission response can be recovered and cancelled without another dispatch", async ({ page, request, runPhantom }) => {
     await withEndpoint(runPhantom.runtime.profile, runPhantom.url, "hold", async calls => {
       await inspect(page, request, runPhantom.url);

@@ -10,6 +10,7 @@ import { DisabledReason, Field, Select } from "../components/evaluations/field";
 import { DatasetEditor } from "../components/evaluations/DatasetEditor";
 import { DatasetExecution } from "../components/evaluations/DatasetExecution";
 import type { BeforeDatasetChange } from "../components/evaluations/use-dataset-draft-guard";
+import type { ExperimentCandidates } from "../components/evaluations/experiment-candidates";
 import { RegressionMonitor } from "../components/evaluations/RegressionMonitor";
 import { RepeatedTrials } from "../components/evaluations/RepeatedTrials";
 import { StartExperiment, ExperimentResults, CompareExperiments } from "../components/evaluations/Experiments";
@@ -163,9 +164,12 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
   const [busy, setBusy] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [experimentOpen, setExperimentOpen] = useState(false);
+  const [proposed, setProposed] = useState<ExperimentCandidates>();
   const [compareRequest, setCompareRequest] = useState<ComparisonRequest | null>(null);
   const busyRef = useRef(false);
   const createFocus = useReturnFocus(), experimentFocus = useReturnFocus();
+  // Captures from a registered execution are only a proposal. The dialog verifies them again before grading.
+  const openExperimentDialog = (candidates?: ExperimentCandidates) => { experimentFocus.remember(); setProposed(candidates); setExperimentOpen(true); };
   const openCreate = () => { setError(""); createFocus.remember(); setCreateOpen(true); };
   const createReason = useId(), createDialogReason = useId(), experimentReason = useId(), importReason = useId();
   async function perform(work: () => Promise<void>) { if (busyRef.current) return; busyRef.current = true; setBusy(true); setError(""); try { await work(); } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not complete this operation."); } finally { busyRef.current = false; setBusy(false); } }
@@ -259,7 +263,7 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
     {showExperiments && <div className="evaluation-workflow">
       <EvaluationSections hasDatasets={hasDatasets} />
       {hasDatasets && <Button disabled={!!experimentBlocker} aria-describedby={experimentBlocker ? experimentReason : undefined}
-        onClick={() => { experimentFocus.remember(); setExperimentOpen(true); }}>
+        onClick={() => openExperimentDialog()}>
         <FlaskConical aria-hidden="true" />New experiment
       </Button>}
     </div>}
@@ -364,7 +368,8 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
       {visibleRevision && <div className="evaluation-revision-context" aria-label="Selected dataset revision"><strong>{visibleRevision.datasetName}</strong><span>Revision {visibleRevision.version}{historicalSelection ? " · Historical" : " · Latest"}</span><span className="evaluation-meta">{plural(visibleRevision.cases.length, "saved case")}</span></div>}
       {revision.isLoading && datasetId && !selectionError && <p role="status" className="evaluation-meta">Loading dataset revision…</p>}
       {draft && historicalSelection && <p role="status" className="evaluation-notice">Revision {latestVersion} was saved elsewhere. Your unsaved edits started from revision {draft.version} and can’t be saved over it. Copy what you need, then choose revision {latestVersion}.</p>}
-      {!!visibleRevision?.cases.length && <DatasetExecution revision={visibleRevision} />}
+      {!!visibleRevision?.cases.length && <DatasetExecution revision={visibleRevision}
+        onUseCaptures={experimentBlocker ? undefined : openExperimentDialog} />}
       {!!visibleRevision?.cases.length && <RegressionMonitor key={`${visibleRevision.datasetId}:${visibleRevision.version}`} revision={visibleRevision} />}
       {visibleRevision && <div className="evaluation-cases"><DatasetEditor guardRef={draftGuard} key={`${visibleRevision.datasetId}:${visibleRevision.version}`} revision={visibleRevision} latestVersion={draft ? draft.version : latestVersion} initialRunId={linkedRunId} onSaved={saved} onDraft={setOpenDraft} /></div>}
       {datasetId && !selectionError && <details className="evaluation-management"><summary>Delete this dataset</summary><div className="mt-2 space-y-3"><p className="evaluation-meta">Deleting removes every revision and its execution results. Wait for active executions to finish or cancel them first. Experiments and their human reviews stay available.</p><Button variant="destructive-outline" disabled={busy} onClick={() => beforeDatasetChange(() => void perform(async () => { await evaluationsApi.deleteDataset(datasetId); if (!isCurrent()) return; const next = new URLSearchParams(params); next.delete("datasetId"); next.delete("version"); next.set("section", "overview"); setParams(next, { replace: true }); await queryClient.invalidateQueries({ queryKey: ["evaluations"] }); setNotice("Dataset deleted. Its experiments are still listed."); }))}>Delete selected dataset</Button></div></details>}
@@ -383,7 +388,7 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
     </Dialog>
     <Dialog open={experimentOpen} onOpenChange={setExperimentOpen}>
       <DialogContent title="New experiment" description={visibleRevision ? `${visibleRevision.datasetName} · revision ${visibleRevision.version} · ${plural(visibleRevision.cases.length, "case")}` : undefined} className="max-w-2xl" onCloseAutoFocus={event => closeFocus(event, experimentFocus.onCloseAutoFocus)}>
-        <div className="evaluation-dialog-body mt-5">{visibleRevision && <StartExperiment key={`${visibleRevision.datasetId}:${visibleRevision.version}`} revision={visibleRevision} onStarted={started} />}</div>
+        <div className="evaluation-dialog-body mt-5">{visibleRevision && <StartExperiment key={`${visibleRevision.datasetId}:${visibleRevision.version}`} revision={visibleRevision} candidates={proposed} onStarted={started} />}</div>
       </DialogContent>
     </Dialog>
   </>;
