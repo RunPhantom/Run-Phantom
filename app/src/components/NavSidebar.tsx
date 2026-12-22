@@ -12,13 +12,15 @@ import {
   SidebarRail,
   useSidebar,
 } from "@/components/ui/sidebar";
-import { Cable, Settings } from "lucide-react";
+import { Cable, ListFilter, Settings } from "lucide-react";
 import { Link, NavLink, useLocation, useSearchParams } from "react-router-dom";
 import { useSavedViews } from "../api/saved-views";
 import { savedViewPath } from "../../../src/saved-views-protocol";
 import { RunPhantomMark } from "./RunPhantomMark";
 import { CONNECT_NAV, NAV_GROUPS, NAV_ITEMS, SETTINGS_NAV, isNavPathActive } from "../shell/navigation";
 import { useNavCounts } from "../shell/use-nav-counts";
+import { useRegisterCommands } from "../shell/commands";
+import { plural } from "../utils/helpers";
 
 export { NAV_ITEMS } from "../shell/navigation";
 
@@ -29,6 +31,12 @@ export function NavSidebar() {
   const { isMobile, setOpenMobile } = useSidebar();
   const counts = useNavCounts();
   const savedViews = useSavedViews();
+  useRegisterCommands((savedViews.data ?? []).map(view => ({
+    id: `view:${view.id}`, group: "Saved views", label: view.name, icon: ListFilter,
+    detail: view.count === null ? undefined : plural(view.count, "run"),
+    keywords: ["saved view"], searchText: view.name,
+    run: ({ navigate }) => navigate(savedViewPath(view)),
+  })), [savedViews.data]);
   const [searchParams] = useSearchParams();
   const viewParam = location.pathname === "/runs" ? searchParams.get("view") : null;
   const activeViewId = viewParam && savedViews.data?.some(view => view.id === viewParam) ? viewParam : null;

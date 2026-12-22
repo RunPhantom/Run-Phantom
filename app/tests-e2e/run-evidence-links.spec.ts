@@ -58,7 +58,9 @@ test("attaching a test report to a run links it from the run with the current co
   await page.getByRole("menuitem", { name: "Attach test report", exact: true }).click();
   await expect(page).toHaveURL(new RegExp(`anchorKind=run&anchorId=${EVALUATION_RUNS.baseline}`));
   const workspace = page.getByTestId("evidence-workspace");
-  await workspace.getByLabel("Report files", { exact: true }).setInputFiles({ name: "unit.xml", mimeType: "application/xml", buffer: Buffer.from('<testsuite tests="1"><testcase name="checkout total"/></testsuite>') });
+  const reportFiles = workspace.getByLabel("Report files", { exact: true });
+  await expect(reportFiles).toBeEnabled();
+  await reportFiles.setInputFiles({ name: "unit.xml", mimeType: "application/xml", buffer: Buffer.from('<testsuite tests="1"><testcase name="checkout total"/></testsuite>') });
   await workspace.getByRole("button", { name: "Import reports", exact: true }).click();
   await expect(workspace.getByRole("region", { name: "Persisted evidence report", exact: true })).toBeVisible();
 

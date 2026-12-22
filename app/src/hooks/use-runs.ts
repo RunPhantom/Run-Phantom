@@ -56,8 +56,9 @@ const RUNS_STALE_MS = 5 * 60_000;
  * Every run (up to the server's 5000-row cap). Only pages that list or look up arbitrary runs should use it; the shell
  * reads `useRecentRuns`, the Runs table `useRunFacets`, and run detail `useRunRows`.
  */
-export function useRuns() {
+export function useRuns(enabled = true) {
   return useQuery({
+    enabled,
     queryKey: RUNS_KEY,
     queryFn: listRuns,
     staleTime: RUNS_STALE_MS,
@@ -65,10 +66,11 @@ export function useRuns() {
 }
 
 /** The newest runs by last activity plus the total run count: one small page for the nav count and the palette. */
-export function useRecentRuns() {
+export function useRecentRuns(options: { staleTime?: number } = {}) {
   return useQuery({
     queryKey: RECENT_RUNS_KEY,
     queryFn: ({ signal }) => listRunsPage({ limit: String(RECENT_RUN_LIMIT) }, signal),
+    ...options,
   });
 }
 

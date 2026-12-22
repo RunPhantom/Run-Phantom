@@ -30,8 +30,10 @@ test("typed Team search isolates suggestions and histories and discards revoked 
   await page.getByLabel("Search traces",{exact:true}).fill("scope-A");await page.getByRole("button",{name:"Save search",exact:true}).click();
   await expect(page.getByLabel("Recent searches",{exact:true})).toContainText("scope-A");
   await page.goto(`${team.url}/team/projects/${other.id}/traces`);await page.getByRole("button",{name:"Advanced filters",exact:true}).click();
-  await expect(page.getByLabel("Recent searches",{exact:true})).not.toContainText("scope-A");await page.getByLabel("Filter value",{exact:true}).fill("scope");
+  await page.getByLabel("Filter value",{exact:true}).fill("scope");
   await expect(page.locator('datalist option[value="scope-model-B"]')).toHaveCount(1);await expect(page.locator('datalist option[value="scope-model-A"]')).toHaveCount(0);
+  // An empty history hides the whole list, so check only after this project's suggestions prove the panel has loaded.
+  await expect(page.getByLabel("Recent searches",{exact:true})).toHaveCount(0);
   const invitation=await mutate<{token:string}>(page.request,team.url,`${prefix}/invites`,{email:"typed-viewer@example.test",role:"viewer"});
   const context=await browser.newContext(), viewer=await context.newPage(), fallback:string[]=[];
   viewer.on("request",request=>{const pathname=new URL(request.url()).pathname;if(pathname.startsWith("/api/")&&!pathname.startsWith("/api/team/"))fallback.push(pathname);});
