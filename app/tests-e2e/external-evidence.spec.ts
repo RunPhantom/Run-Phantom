@@ -2,7 +2,7 @@ import { request as httpRequest } from "node:http";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { test, expect } from "./fixtures";
-import { seedEvaluationRuns, EVALUATION_RUNS, createEvaluationDataset, startEvaluation } from "./evaluation-fixture";
+import { seedEvaluationRuns, EVALUATION_RUNS, createEvaluationDataset, startEvaluation, chooseReportFiles } from "./evaluation-fixture";
 import type { EvidenceSetView } from "../../src/evaluations/evidence-protocol";
 
 const raw = Buffer.from('<testsuite tests="2" failures="1"><testcase name="observed pass"/><testcase name="&lt;img src=x onerror=alert(1)&gt;"><failure>Authorization: Bearer synthetic-token-value</failure></testcase></testsuite>');
@@ -25,7 +25,7 @@ test("evidence workspace: real files retain truthful observations, revisions and
   await expect(workspace.getByText("Revision 1 · retrospective", { exact: true })).toBeVisible();
   const retain = workspace.getByRole("checkbox", { name: "Retain raw bytes for separate download and reparse", exact: true });
   await expect(retain).not.toBeChecked();
-  await workspace.getByLabel("Report files", { exact: true }).setInputFiles([{ name: "unit.xml", mimeType: "application/xml", buffer: raw }, { name: "broken.xml", mimeType: "application/xml", buffer: malformed }]);
+  await chooseReportFiles(workspace, [{ name: "unit.xml", mimeType: "application/xml", buffer: raw }, { name: "broken.xml", mimeType: "application/xml", buffer: malformed }]);
   await workspace.getByRole("textbox", { name: "Shard claim 1", exact: true }).fill("unit");
   await workspace.getByRole("textbox", { name: "Shard claim 2", exact: true }).fill("integration");
   await retain.check();
@@ -114,7 +114,7 @@ test("evidence workspace: a prospective frozen roster separates fake attestation
   const pass = Buffer.from('<testsuite tests="1"><testcase name="only observed test"/></testsuite>');
   const statement = { _type: "https://in-toto.io/Statement/v1", predicateType: "https://in-toto.io/attestation/test-result/v0.1", subject: [{ name: "unit.xml", digest: { sha256: createHash("sha256").update(pass).digest("hex"), gitCommit: "a".repeat(40) } }], predicate: { result: "PASSED", passedTests: ["unexecuted declaration one", "unexecuted declaration two"] } };
   const attestation = Buffer.from(JSON.stringify({ payloadType: "application/vnd.in-toto+json", payload: Buffer.from(JSON.stringify(statement)).toString("base64"), signatures: [{ keyid: "fake", sig: "bm90LWE tc2lnbmF0dXJl" }] }));
-  await workspace.getByLabel("Report files", { exact: true }).setInputFiles([{ name: "unit.xml", mimeType: "application/xml", buffer: pass }, { name: "assertion.json", mimeType: "application/json", buffer: attestation }]);
+  await chooseReportFiles(workspace, [{ name: "unit.xml", mimeType: "application/xml", buffer: pass }, { name: "assertion.json", mimeType: "application/json", buffer: attestation }]);
   await workspace.getByRole("combobox", { name: "Report format 2", exact: true }).selectOption("dsse-envelope/v1");
   await workspace.getByRole("textbox", { name: "Shard claim 1", exact: true }).fill("unit");
   await workspace.getByRole("textbox", { name: "Shard claim 2", exact: true }).fill("attestation");
@@ -163,9 +163,9 @@ test("evidence workspace: real stale edits, admission refusal and lost anchors s
   await workspace.getByRole("button", { name: "Load current roster", exact: true }).click();
   await expect(workspace.getByRole("textbox", { name: "Expected shard 2", exact: true })).toHaveValue("integration");
   let imports = 0; page.on("request", incoming => { if (incoming.method() === "POST" && new URL(incoming.url()).pathname === "/api/evaluations/evidence/imports") imports++; });
-  await workspace.getByLabel("Report files", { exact: true }).setInputFiles({ name: "too-large.xml", mimeType: "application/xml", buffer: Buffer.alloc(2 * 1024 * 1024 + 1) });
+  await chooseReportFiles(workspace, { name: "too-large.xml", mimeType: "application/xml", buffer: Buffer.alloc(2 * 1024 * 1024 + 1) });
   await expect(workspace.getByRole("alert")).toContainText("at most 2 MiB"); expect(imports).toBe(0);
-  await workspace.getByLabel("Report files", { exact: true }).setInputFiles({ name: "empty-suite.xml", mimeType: "application/xml", buffer: Buffer.from("<testsuites/>") });
+  await chooseReportFiles(workspace, { name: "empty-suite.xml", mimeType: "application/xml", buffer: Buffer.from("<testsuites/>") });
   await workspace.getByRole("textbox", { name: "Shard claim 1", exact: true }).fill("unit");
   await expect(workspace.getByRole("checkbox", { name: "Retain raw bytes for separate download and reparse", exact: true })).not.toBeChecked();
   const action = workspace.getByRole("button", { name: "Import reports", exact: true });
@@ -187,7 +187,7 @@ test("evidence workspace: real stale edits, admission refusal and lost anchors s
   await expect(workspace.getByRole("alert")).toContainText("not found"); await expect(report).toHaveCount(0);
   await page.reload(); await expect(workspace.getByRole("region", { name: "Persisted evidence report", exact: true })).toHaveCount(0);
   await workspace.getByRole("combobox", { name: "Evidence attachment", exact: true }).selectOption(EVALUATION_RUNS.repaired);
-  await workspace.getByLabel("Report files", { exact: true }).setInputFiles({ name: "later.xml", mimeType: "application/xml", buffer: Buffer.from('<testsuite><testcase name="later control"/></testsuite>') });
+  await chooseReportFiles(workspace, { name: "later.xml", mimeType: "application/xml", buffer: Buffer.from('<testsuite><testcase name="later control"/></testsuite>') });
   await workspace.getByRole("button", { name: "Import reports", exact: true }).click();
   await expect(workspace.getByRole("region", { name: "Persisted evidence report", exact: true }).getByText("Reports pass", { exact: true })).toBeVisible();
   expect(imports).toBe(2);
@@ -216,7 +216,7 @@ test("evidence workspace: actual streaming cancellation is durable and a later J
     await workspace.getByRole("button", { name: "Recover operation", exact: true }).click(); await expect(workspace.getByRole("status").filter({ hasText: "Recovered the original durable operation." })).toBeVisible();
     await workspace.getByRole("button", { name: "Start new operation", exact: true }).click();
     const envelope = Buffer.from(JSON.stringify({ payloadType: "application/vnd.in-toto+json", payload: Buffer.from(JSON.stringify({ _type: "https://in-toto.io/Statement/v2", predicateType: "https://in-toto.io/attestation/test-result/v0.1", subject: [], predicate: { result: "PASSED" } })).toString("base64"), signatures: [] }) + "\n");
-    await workspace.getByLabel("Report files", { exact: true }).setInputFiles({ name: "unsupported.jsonl", mimeType: "application/json", buffer: envelope });
+    await chooseReportFiles(workspace, { name: "unsupported.jsonl", mimeType: "application/json", buffer: envelope });
     await expect(workspace.getByRole("combobox", { name: "Report format 1", exact: true })).toHaveValue("dsse-envelope-jsonl/v1");
     await workspace.getByRole("button", { name: "Import reports", exact: true }).click();
     const report = workspace.getByRole("region", { name: "Persisted evidence report", exact: true }); await expect(report.getByText("Unknown", { exact: true })).toBeVisible();

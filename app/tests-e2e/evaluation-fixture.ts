@@ -1,4 +1,4 @@
-import type { APIRequestContext } from "@playwright/test";
+import type { APIRequestContext, Locator, Page } from "@playwright/test";
 import { expect } from "./fixtures";
 import type { DatasetRevision, Experiment, Rule, Snapshot } from "../../src/evaluations/protocol";
 
@@ -98,4 +98,12 @@ export async function startEvaluation(request: APIRequestContext, daemon: string
     return completed.status;
   }, { timeout: 15_000 }).toBe("completed");
   return completed;
+}
+
+// setInputFiles() ignores `disabled`, and the panel drops files that arrive before its capabilities load, which left
+// "Import reports" disabled for good on hosted Windows runners.
+export async function chooseReportFiles(scope: Page | Locator, files: Parameters<Locator["setInputFiles"]>[0]): Promise<void> {
+  const input = scope.getByLabel("Report files", { exact: true });
+  await expect(input).toBeEnabled();
+  await input.setInputFiles(files);
 }
