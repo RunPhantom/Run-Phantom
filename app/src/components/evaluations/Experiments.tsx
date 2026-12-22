@@ -16,6 +16,13 @@ import { runOptionLabel } from "./EvaluationOverview";
 import type { ComparisonRequest } from "./ExperimentIndex";
 import { percent } from "./overview-model";
 
+function downloadReport(blob: Blob, filename: string) {
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url; anchor.download = filename; anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
 function evidenceValue(value: unknown): string { if (value === null || value === undefined) return "Unavailable"; if (typeof value === "string") return value === "" ? "(Empty text)" : value; return JSON.stringify(value); }
 
 export function startBlocker(revision: DatasetRevision, name: string, assigned: (caseId: string) => boolean, needsConsent: boolean): string | null {
@@ -80,10 +87,7 @@ export function ExperimentResults({ experimentId }: { experimentId: string }) {
     <div className="flex flex-wrap gap-2">
       {(["json", "junit"] as const).map(format => <Button key={format} size="sm" variant="outline" disabled={busy} title="Lists each case result. The report fails unless every case passed. Prompts, responses and grader explanations stay on this machine." onClick={() => void perform(async () => {
         const blob = await evaluationsApi.report(data.id, format);
-        const url = URL.createObjectURL(blob);
-        const anchor = document.createElement("a");
-        anchor.href = url; anchor.download = `evaluation-${data.id}.${format === "junit" ? "junit.xml" : "json"}`; anchor.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        downloadReport(blob, `evaluation-${data.id}.${format === "junit" ? "junit.xml" : "json"}`);
         setNotice("Report downloaded. It fails unless every case passed.");
       })}>Download {format === "junit" ? "JUnit" : "JSON"} report</Button>)}
       {active && <Button size="sm" variant="outline" disabled={busy} onClick={() => void perform(async () => { await evaluationsApi.cancel(data.id); await experiment.refetch(); setNotice("Cancelling. Checks that already finished keep their result; the rest are marked inconclusive."); })}>Cancel experiment</Button>}
@@ -122,6 +126,19 @@ export function CompareExperiments({ experiments, request }: { experiments: Expe
   const [busy, setBusy] = useState(false);
   const completed = experiments.filter(experiment => experiment.status === "completed");
   const generation = useRef(0);
+  useEffect(() => () => { generation.current++; }, []);
+  async function downloadComparison(result: Comparison) {
+    const current = ++generation.current;
+    setBusy(true); setError("");
+    try {
+      const blob = await evaluationsApi.report(result.candidateId, "markdown", result.baselineId);
+      if (current === generation.current) downloadReport(blob, "runphantom-comparison.md");
+    } catch (cause) {
+      if (current === generation.current) setError(cause instanceof Error ? cause.message : "Could not download this comparison.");
+    } finally {
+      if (current === generation.current) setBusy(false);
+    }
+  }
   async function compare(left: string, right: string) {
     const current = ++generation.current;
     setBusy(true); setError(""); setComparison(null);
@@ -138,8 +155,11 @@ export function CompareExperiments({ experiments, request }: { experiments: Expe
   const blocker = compareBlocker(baseline, candidate);
   const shown = comparison?.cases.filter(item => filter === "all" || item.change === filter) ?? [];
   const name = (id: string) => experiments.find(item => item.id === id)?.name ?? id;
-  return <><section ref={section} aria-label="Experiment comparison" className="scroll-mt-6 space-y-4"><h2 className="text-sm font-semibold">Compare experiments</h2><p className="text-13 text-rp-ink-muted">Choose two finished experiments with the same dataset revision and rule versions.</p><div className="grid gap-3 sm:grid-cols-2"><Field label="Compare baseline"><Select value={baseline} disabled={busy} onChange={event => { setBaseline(event.target.value); setComparison(null); setError(""); }}><option value="">Choose baseline</option>{completed.map(item => <option key={item.id} value={item.id}>{item.name} · r{item.datasetVersion}</option>)}</Select></Field><Field label="Compare candidate"><Select value={candidate} disabled={busy} onChange={event => { setCandidate(event.target.value); setComparison(null); setError(""); }}><option value="">Choose candidate</option>{completed.map(item => <option key={item.id} value={item.id}>{item.name} · r{item.datasetVersion}</option>)}</Select></Field></div><div className="space-y-2"><Button disabled={!!blocker || busy} aria-describedby={blocker ? reasonId : undefined} onClick={() => { setFilter("all"); void compare(baseline, candidate); }}>{busy ? "Comparing…" : "Compare experiments"}</Button><DisabledReason id={reasonId} reason={blocker} /></div>{error && <p role="alert" className="text-13 text-rp-danger">{error}</p>}{comparison && <div aria-label="Comparison results" className="space-y-3 text-13">
-    <p role="status">Regressions: {comparison.summary.regressions} · Improvements: {comparison.summary.improvements} · Unchanged: {comparison.summary.unchanged} · Inconclusive: {comparison.summary.inconclusive}</p>
+  return <><section ref={section} aria-label="Experiment comparison" className="scroll-mt-6 space-y-4"><h2 className="text-sm font-semibold">Compare experiments</h2><p className="text-13 text-rp-ink-muted">Choose two finished experiments with the same dataset revision and rule versions.</p><div className="grid gap-3 sm:grid-cols-2"><Field label="Compare baseline"><Select value={baseline} disabled={busy} onChange={event => { setBaseline(event.target.value); setComparison(null); setError(""); }}><option value="">Choose baseline</option>{completed.map(item => <option key={item.id} value={item.id}>{item.name} · r{item.datasetVersion}</option>)}</Select></Field><Field label="Compare candidate"><Select value={candidate} disabled={busy} onChange={event => { setCandidate(event.target.value); setComparison(null); setError(""); }}><option value="">Choose candidate</option>{completed.map(item => <option key={item.id} value={item.id}>{item.name} · r{item.datasetVersion}</option>)}</Select></Field></div><div className="space-y-2"><Button disabled={!!blocker || busy} aria-describedby={blocker ? reasonId : undefined} onClick={() => { setFilter("all"); void compare(baseline, candidate); }}>{busy && !comparison ? "Comparing…" : "Compare experiments"}</Button><DisabledReason id={reasonId} reason={blocker} /></div>{error && <p role="alert" className="text-13 text-rp-danger">{error}</p>}{comparison && <div aria-label="Comparison results" className="space-y-3 text-13">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <p role="status">Regressions: {comparison.summary.regressions} · Improvements: {comparison.summary.improvements} · Unchanged: {comparison.summary.unchanged} · Inconclusive: {comparison.summary.inconclusive}</p>
+      <Button size="sm" variant="outline" loading={busy} title="Export all cases and measured changes without names, prompts or responses." onClick={() => void downloadComparison(comparison)}>Download Markdown</Button>
+    </div>
     <div role="group" aria-label="Show cases" className="evaluation-filter-chips">{(["all", "regression", "improvement", "unchanged", "inconclusive"] as const).map(value => <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}>{value === "all" ? `All ${comparison.cases.length}` : `${changeLabel[value]} ${comparison.summary[value === "regression" ? "regressions" : value === "improvement" ? "improvements" : value]}`}</button>)}</div>
     <p className="evaluation-meta">{name(comparison.baselineId)} → {name(comparison.candidateId)}. Deltas are candidate minus baseline.</p>
     {!shown.length ? <p className="evaluation-meta">No cases in this group.</p> : <CaseReview cases={shown} baseline={comparison.baselineId} candidate={comparison.candidateId} />}
