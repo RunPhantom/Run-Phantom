@@ -15,7 +15,8 @@ export default defineConfig({
   // tests-e2e/dataset-execution-component.config.ts starts; run it there.
   testIgnore: ["dataset-execution.spec.ts"],
   fullyParallel: true,
-  workers: process.env.CI ? 2 : 1,
+  // A Windows runner has four cores and 35 minutes for its whole job, about 14 of them before this suite.
+  workers: process.env.CI ? (process.platform === "win32" ? 3 : 2) : 1,
   // One CI retry absorbs infrastructure startup jitter without hiding persistent regressions.
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI
