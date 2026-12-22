@@ -54,6 +54,28 @@ describe("run list sync", () => {
     sync.dispose();
   });
 
+  test("a privacy clear evicts inactive evidence and resets live run lists before a slow refresh", async () => {
+    const { client, sync } = setup(async () => new Map());
+    const staleKeys = [["evaluations", "experiment", "one"], ["evaluation-response-spans", "run"], ["evidence", "run-reports", "run"]];
+    for (const key of staleKeys) client.setQueryData(key, "private");
+    client.setQueryData(["settings"], "unrelated");
+    client.setQueryData(RUNS_KEY, [row("a", 10)]);
+    client.setQueryData(RECENT_RUNS_KEY, { runs: [row("a", 10)], total: 1 });
+    let finishRead!: (rows: RunListRow[]) => void;
+    const unsubscribe = new QueryObserver(client, { queryKey: RUNS_KEY, staleTime: Infinity,
+      queryFn: () => new Promise<RunListRow[]>(done => { finishRead = done; }) }).subscribe(() => undefined);
+    sync.clear();
+    expect(client.getQueryData(RUNS_KEY)).toBeUndefined();
+    expect(client.getQueryData(RECENT_RUNS_KEY)).toBeUndefined();
+    for (const key of staleKeys) expect(client.getQueryState(key)).toBeUndefined();
+    expect(client.getQueryData(["settings"])).toBe("unrelated");
+    finishRead([]);
+    await tick();
+    expect(client.getQueryData(RUNS_KEY)).toEqual([]);
+    unsubscribe();
+    sync.dispose();
+  });
+
   test("a failed lookup falls back to one full read", async () => {
     const { client, sync } = setup(() => Promise.reject(new Error("offline")));
     let reads = 0;

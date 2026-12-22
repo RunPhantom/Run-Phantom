@@ -256,8 +256,10 @@ export function VerificationPage() {
   const events = (observation.data?.events ?? []).slice(-60).reverse();
   const coverage = observation.data?.session.coverage ?? session?.coverage;
   const loadedReports = reports.data ?? [];
+  const selectedReportId = linkedRunId ? searchParams.get("reportId") : null;
   const reportTerm = reportSearch.trim().toLocaleLowerCase();
-  const filteredReports = loadedReports.filter(report => (reportStatus === "all" || report.status === reportStatus)
+  const filteredReports = selectedReportId ? loadedReports.filter(report => report.id === selectedReportId)
+    : loadedReports.filter(report => (reportStatus === "all" || report.status === reportStatus)
     && (!reportTerm || `${report.name} ${report.reason}`.toLocaleLowerCase().includes(reportTerm)));
   const verdictCount = (status: VerificationStatus) => loadedReports.filter(report => report.status === status).length;
   const connectedApps = sessions.data?.filter(item => item.connected).length ?? 0;
@@ -383,14 +385,16 @@ export function VerificationPage() {
     <section id="verification-reports" tabIndex={-1} aria-labelledby="reports-heading" className="min-w-0 scroll-mt-20 space-y-4">
       <SectionHead eyebrow="Library / Reports" title="Verification reports" id="reports-heading" aside={linkedRunId ? <Link to="/verification" className={cn(textLink, "min-h-9 text-[13px]")}>Show reports for all runs</Link> : undefined} />
       <p className={lede}>{linkedRunId ? "The latest 100 reports for the linked run." : "The latest 100 reports. They stay after an app disconnects."} Filters apply to these loaded reports.</p>
-      <div className="flex min-w-0 flex-wrap items-end gap-3 rounded-lg border border-rp-line bg-rp-surface p-4 sm:p-5">
+      {selectedReportId ? <Link className={cn(textLink, "min-h-11 text-[13px]")} to={`/verification?runId=${encodeURIComponent(linkedRunId)}&section=reports`}>
+        Show all reports for this run
+      </Link> : <div className="flex min-w-0 flex-wrap items-end gap-3 rounded-lg border border-rp-line bg-rp-surface p-4 sm:p-5">
         <div className="min-w-0 flex-[2_1_240px]"><Field label="Search reports"><Input type="search" value={reportSearch} onChange={event => setReportSearch(event.target.value)} placeholder="Name or observed reason" /></Field></div>
         <div className="min-w-0 flex-[1_1_180px]"><Field label="Report status"><Select value={reportStatus} onChange={event => setReportStatus(event.target.value as typeof reportStatus)}><option value="all">All outcomes{reports.isSuccess ? ` (${loadedReports.length})` : ""}</option><option value="pass">Pass{reports.isSuccess ? ` (${verdictCount("pass")})` : ""}</option><option value="fail">Fail{reports.isSuccess ? ` (${verdictCount("fail")})` : ""}</option><option value="inconclusive">Inconclusive{reports.isSuccess ? ` (${verdictCount("inconclusive")})` : ""}</option></Select></Field></div>
         {(reportStatus !== "all" || reportSearch) && <Button variant="ghost" onClick={() => { setReportStatus("all"); setReportSearch(""); }}>Reset report filters</Button>}
-      </div>
+      </div>}
       {reports.isLoading ? <p role="status" className="text-[13px] text-rp-ink-muted">Loading reports…</p> : reports.isError ? <p className="rounded-md border border-rp-danger-border bg-rp-danger-soft px-4 py-3 text-[13px] text-rp-danger">Reports unavailable. Refresh to read the saved outcomes; this is not an empty result.</p> : <>
         <p role="status" aria-live="polite" className="rp-meta">Showing {filteredReports.length} of {loadedReports.length} loaded reports.</p>
-        {!loadedReports.length ? <EmptyPanel compact titleAs="h3" title="No verification reports yet" description="Check an outcome or replay a saved flow to create one." /> : !filteredReports.length ? <p className={emptyNote}>No loaded reports match these filters. Reset the filters to see all loaded outcomes.</p> : <div className="space-y-3">{filteredReports.map(report => <Report key={report.id} report={report} />)}</div>}
+        {!loadedReports.length ? <EmptyPanel compact titleAs="h3" title="No verification reports yet" description="Check an outcome or replay a saved flow to create one." /> : !filteredReports.length ? <p className={emptyNote}>{selectedReportId ? "The selected report is outside the latest 100 reports or no longer available." : "No loaded reports match these filters. Reset the filters to see all loaded outcomes."}</p> : <div className="space-y-3">{filteredReports.map(report => <Report key={report.id} report={report} />)}</div>}
       </>}
     </section>
   </div>;

@@ -1,3 +1,4 @@
+import { startEvaluation } from "./evaluation-fixture";
 import { readFileSync } from "node:fs";
 import type { APIRequestContext } from "@playwright/test";
 import { test, expect } from "./fixtures";
@@ -5,6 +6,11 @@ import type { DatasetRevision, Experiment } from "../../src/evaluations/protocol
 
 const runs = { good: "0000000000000000000000000000a101", wrong: "0000000000000000000000000000a102", missing: "0000000000000000000000000000a103", mixed: "0000000000000000000000000000a104" };
 const input = "Refund order 7 to customer-1.";
+const numericError = "JSON numbers must be representable without rounding, underflow or overflow.";
+const invalidExpectations = [
+  ["1e400", numericError], ["9007199254740993", numericError], ["1e-400", numericError],
+  ['{"amount":1,"amount":2}', "JSON objects must not contain duplicate keys."],
+] as const;
 async function seed(request: APIRequestContext, daemon: string) {
   const attribute = (key: string, value: string) => ({ key, value: { stringValue: value } });
   const time = (offset: number) => String(BigInt(1_780_000_000_000 + offset) * 1_000_000n);
@@ -41,10 +47,10 @@ test("tool arguments: user declares every/any, detects wrong calls and downloads
   await rule.getByRole("textbox", { name: "Tool name", exact: true }).fill("refund");
   await expect(rule.getByRole("combobox", { name: /^Matching calls/ })).toHaveValue("all");
   await rule.getByRole("textbox", { name: /^JSON property path/ }).fill("customer.id");
-  for (const invalid of ["1e400", "9007199254740993", "1e-400"]) {
+  for (const [invalid, reason] of invalidExpectations) {
     await rule.getByRole("textbox", { name: /^Expected JSON value/ }).fill(invalid);
     await page.getByRole("button", { name: "Add case", exact: true }).click();
-    await expect(page.getByRole("alert").filter({ hasText: "JSON numbers must be representable without rounding, underflow or overflow." })).toBeVisible();
+    await expect(page.getByRole("alert").filter({ hasText: reason })).toBeVisible();
   }
   await rule.getByRole("textbox", { name: /^Expected JSON value/ }).fill('"customer-1"');
   await rule.screenshot({ path: testInfo.outputPath("tool-argument-editor.png") });
@@ -65,7 +71,7 @@ test("tool arguments: user declares every/any, detects wrong calls and downloads
     await expect(results.getByRole("article", { name: `Correct refund recipient: ${outcome}`, exact: true })).toBeVisible();
     const id = await page.getByRole("combobox", { name: "View experiment", exact: true }).inputValue();
     const experiment = await (await request.get(`${runPhantom.url}/api/evaluations/experiments/${id}`)).json() as Experiment;
-    expect(experiment.results[0].checks[0].evaluatorVersion).toBe("toolargs:1");
+    expect(experiment.results[0].checks[0].evaluatorVersion).toBe("toolargs:2");
     return experiment;
   };
   await start("good", "pass");
@@ -108,12 +114,38 @@ test("tool arguments: user declares every/any, detects wrong calls and downloads
   const datasetsBefore = await (await request.get(`${runPhantom.url}/api/evaluations/datasets`)).json();
   await page.getByRole("button", { name: "New dataset", exact: true }).click();
   await page.getByText("Import a dataset file instead", { exact: true }).click();
-  for (const invalid of ["1e400", "9007199254740993", "1e-400"]) {
+  for (const [invalid, reason] of invalidExpectations) {
     await page.getByRole("textbox", { name: "Dataset JSON", exact: true }).fill(`{"format":"runphantom-evaluations/v1","name":"Lossy import","cases":[{"name":"Refund","input":"Refund","rules":[{"kind":"toolArgument","name":"refund","path":"amount","equals":${invalid},"match":"all"}]}]}`);
     await page.getByRole("button", { name: "Import JSON", exact: true }).click();
-    await expect(page.getByRole("alert").filter({ hasText: "JSON numbers must be representable without rounding, underflow or overflow." })).toBeVisible();
+    await expect(page.getByRole("alert").filter({ hasText: reason })).toBeVisible();
   }
   expect(await (await request.get(`${runPhantom.url}/api/evaluations/datasets`)).json()).toEqual(datasetsBefore);
   await page.keyboard.press("Escape");
   await expect(dataset).toHaveValue(datasetId);
+});
+
+test("tool limits survive save, capture grading and portable export", async ({ page, request, runPhantom }) => {
+  await seed(request, runPhantom.url);
+  await page.goto(`${runPhantom.url}/evaluations`);
+  await page.getByRole("button", { name: "Create a dataset", exact: true }).click();
+  await page.getByLabel("Dataset name", { exact: true }).fill("Refund attempts");
+  await page.getByRole("button", { name: "Create dataset", exact: true }).click();
+  await page.getByRole("combobox", { name: "Source run", exact: true }).selectOption(runs.good);
+  await page.getByRole("textbox", { name: "Case name", exact: true }).fill("Refund once per customer");
+  await page.getByRole("combobox", { name: "Rule type", exact: true }).selectOption("toolCount");
+  await page.getByRole("textbox", { name: "Tool name", exact: true }).fill("refund");
+  await page.getByLabel(/^Group by argument/).fill("customer.id");
+  await expect(page.getByLabel(/^Maximum attempts/)).toHaveValue("1");
+  await page.getByRole("button", { name: "Add case", exact: true }).click();
+  await page.getByRole("button", { name: "Save new revision", exact: true }).click();
+  await expect(page.getByRole("combobox", { name: "Revision", exact: true })).toHaveValue("2");
+  const id = await page.getByRole("combobox", { name: "Dataset", exact: true }).inputValue();
+  const url = runPhantom.url + "/api/evaluations/datasets/" + id;
+  const revision: DatasetRevision = await (await request.get(url)).json();
+  const exported = await (await request.get(url + "/export?version=2")).json();
+  expect(exported.cases[0].rules).toEqual([{ kind: "toolCount", name: "refund", groupBy: "customer.id", max: 1 }]);
+  const graded = await startEvaluation(request, runPhantom.url, revision, runs.mixed, "Different customers");
+  expect(graded.verdict).toBe("pass");
+  expect(graded.results[0].checks[0].evaluatorVersion).toBe("toolcount:1");
+  expect((await startEvaluation(request, runPhantom.url, revision, runs.missing, "No identifier")).verdict).toBe("inconclusive");
 });

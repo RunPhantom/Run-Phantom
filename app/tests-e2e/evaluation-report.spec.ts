@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { test, expect, REPO_ROOT_PATH } from "./fixtures";
-import { seedEvaluationRuns, createEvaluationDataset, EVALUATION_RUNS } from "./evaluation-fixture";
+import { seedEvaluationRuns, createEvaluationDataset, startEvaluation, EVALUATION_RUNS } from "./evaluation-fixture";
 import type { Experiment } from "../../src/evaluations/protocol";
 
 async function gate(args: string[]) {
@@ -60,4 +60,69 @@ test("evaluation reports: user downloads JSON/JUnit and a real CLI gate distingu
   expect(badBaseline.exitCode).toBe(2);
   expect((await gate(["--experiment", passed, "--format", "bad"])).exitCode).toBe(2);
   expect((await request.get(`${runPhantom.url}/api/evaluations/experiments/${passed}/report?format=bad`)).status()).toBe(400);
+});
+
+test("a reviewer can download the full comparison and enforce per-case limits in CI", async ({ page, request, runPhantom }, testInfo) => {
+  await seedEvaluationRuns(request, runPhantom.url);
+  const revision = await createEvaluationDataset(request, runPhantom.url, [{ kind: "jsonPath", path: "status", equals: "paid" }]);
+  const start = async (runId: string) => (await startEvaluation(request, runPhantom.url, revision, runId, "Private experiment " + runId.slice(-3))).id;
+  const prior = await start(EVALUATION_RUNS.rejected);
+  const repaired = await start(EVALUATION_RUNS.repaired);
+  const unknown = await start(EVALUATION_RUNS.missing);
+  const slower = await start(EVALUATION_RUNS.baseline);
+  const compare = (candidate: string, baseline: string, ...args: string[]) => gate([
+    "--url", runPhantom.url, "--experiment", candidate, "--baseline", baseline, "--format", "markdown", ...args,
+  ]);
+  const passing = await compare(repaired, prior, "--max-token-increase", "0", "--max-duration-increase-ms", "0");
+  expect(passing.exitCode, passing.stderr).toBe(0);
+  expect(passing.stdout).toContain("| Improved cases | 1 |");
+  expect(passing.stdout).toContain("| Tokens | 1/1 | -25 | -25 | 0 | Pass |");
+  const over = await compare(slower, repaired, "--max-token-increase", "24");
+  expect(over.exitCode, over.stderr).toBe(1);
+  expect(over.stdout).toContain("| Tokens | 1/1 | +25 | +25 | 24 | Fail |");
+  const missing = await compare(unknown, repaired, "--max-cost-increase-usd", "1");
+  expect(missing.exitCode, missing.stderr).toBe(1);
+  expect(missing.stdout).toContain("| Reported cost (USD) | 0/1 | Unavailable | Unavailable | 1 | Incomplete |");
+  const regressed = await compare(prior, repaired);
+  expect(regressed.exitCode).toBe(1);
+  expect(regressed.stdout).toContain("| Regressed cases | 1 |");
+
+  const path = `${runPhantom.url}/api/evaluations/experiments/${prior}/report`;
+  const legacy = await request.get(`${path}?baseline=${repaired}`);
+  expect((await legacy.json()).comparison).not.toHaveProperty("metrics");
+  const response = await request.get(`${path}?format=markdown&baseline=${repaired}`);
+  expect(response.headers()["cache-control"]).toBe("no-store");
+  expect(response.headers()["content-type"]).toContain("text/markdown");
+  expect(await response.text()).toBe(regressed.stdout);
+  expect((await request.get(`${path}?include=metrics`)).status()).toBe(400);
+  expect((await request.get(`${path}?format=markdown&baseline=${prior}`)).status()).toBe(409);
+  await page.goto(`${runPhantom.url}/evaluations`);
+  const region = page.getByRole("region", { name: "Experiment comparison", exact: true });
+  await region.getByRole("combobox", { name: "Compare baseline" }).selectOption(repaired);
+  await region.getByRole("combobox", { name: "Compare candidate" }).selectOption(prior);
+  await region.getByRole("button", { name: "Compare experiments", exact: true }).click();
+  await region.getByRole("button", { name: "Improvements 0", exact: true }).click();
+  const download = region.getByRole("button", { name: "Download Markdown", exact: true });
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 920 });
+    await region.getByRole("button", { name: "Compare experiments", exact: true }).focus();
+    await page.keyboard.press("Tab");
+    await expect(download).toBeFocused();
+    await expect(download).toBeInViewport();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
+    await region.screenshot({ path: testInfo.outputPath(`report-${width}.png`) });
+  }
+  const file = page.waitForEvent("download");
+  await download.press("Enter");
+  const artifact = await file;
+  expect(artifact.suggestedFilename()).toBe("runphantom-comparison.md");
+  const markdown = await readFile(await artifact.path(), "utf8");
+  expect(markdown).toBe(regressed.stdout);
+  for (const hidden of [prior, repaired, "Private experiment", "Checkout result", EVALUATION_RUNS.rejected, "Describe the result", "declined"]) {
+    expect(markdown).not.toContain(hidden);
+  }
+  await page.route("**/report?**", route => route.fulfill({ status: 409, json: { error: "Comparison is unavailable" } }));
+  await download.click();
+  await expect(region.getByRole("alert")).toContainText("Comparison is unavailable");
+  await expect(download).toBeEnabled();
 });

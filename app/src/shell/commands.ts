@@ -44,6 +44,8 @@ export interface PaletteCommand {
    * Pass a function when the status depends on the clock, as run status does.
    */
   status?: PaletteStatus | (() => PaletteStatus);
+  /** Present for run results so equally named traces can be distinguished. */
+  runId?: string;
   /** Lower numbers sort first within a group when there is no query. Defaults to 0. */
   order?: number;
   /** Return false to hide the command right now (for example, when there is no open run). */

@@ -243,7 +243,7 @@ test("run header: secondary actions live in one overflow menu", async ({ page, r
   const more = page.getByRole("button", { name: "More actions", exact: true });
   await more.click();
   const menu = page.getByRole("menu", { name: "Run actions" });
-  await expect(menu.getByRole("menuitem")).toHaveText(["Annotate", "Download", "Verify app", "Evaluate run", "Attach test report", "Delete run"]);
+  await expect(menu.getByRole("menuitem")).toHaveText(["Annotate", "Download", "Verify app", "Outcome evidence", "Evaluate run", "Attach test report", "Delete run"]);
   await expect(menu.getByRole("menuitem", { name: "Annotate" })).toBeFocused();
   await page.keyboard.press("ArrowDown");
   await expect(menu.getByRole("menuitem", { name: "Download" })).toBeFocused();

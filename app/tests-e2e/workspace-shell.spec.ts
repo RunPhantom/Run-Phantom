@@ -10,6 +10,27 @@ async function modKey(page: Page): Promise<"Meta" | "Control"> {
   }) ? "Meta" : "Control";
 }
 
+for (const width of [390, 1440]) {
+  test(`centering a focused field scrolls the route and leaves the header reachable at ${width}px`, async ({ page, runPhantom }) => {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 990 });
+    await page.goto(runPhantom.url + "/verification");
+    const header = page.locator("[data-workspace-header]");
+    const trigger = header.locator("[data-command-palette-trigger]");
+    await expect(trigger).toBeVisible();
+    const top = (await header.boundingBox())!.y;
+    await page.getByRole("checkbox", { name: "Button names", exact: true }).focus();
+    await page.keyboard.press("Tab");
+    const field = page.getByRole("checkbox", { name: "Image alternatives", exact: true });
+    await expect(field).toBeFocused();
+    await field.evaluate(node => node.scrollIntoView({ block: "center", behavior: "instant" }));
+    await expect(field).toBeInViewport({ ratio: 1 });
+    expect(await page.locator("[data-workspace-route]").evaluate(node => node.scrollTop)).toBeGreaterThan(0);
+    expect((await header.boundingBox())!.y).toBe(top);
+    await trigger.click();
+    await expect(page.getByRole("dialog", { name: "Command palette" })).toBeVisible();
+  });
+}
+
 test("command palette opens from the keyboard, filters, navigates and restores focus", async ({ page, runPhantom }, testInfo) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await seedRunPhantomFixtures(runPhantom.url);
