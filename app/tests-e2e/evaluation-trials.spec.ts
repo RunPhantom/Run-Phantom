@@ -115,7 +115,7 @@ test("trial matrix isolates repeated check failures and reviewed disagreements a
     await expect(details).toHaveCount(0);
     await expect(page.getByRole("combobox", { name: "View experiment", exact: true })).toHaveValue(trial.id);
     await expect(page.getByRole("region", { name: "Experiment results", exact: true }).getByRole("heading", { name: trial.name, exact: true })).toBeVisible();
-    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false);
+    await expect(page.getByRole("article", { name: /^No submission before approval/ })).toBeFocused();
     await page.goBack();
     await expect(inspect).toBeVisible();
   }
