@@ -1,6 +1,18 @@
+import type { APIRequestContext } from "@playwright/test";
 import { test, expect } from "./fixtures";
 import { createEvaluationDataset, EVALUATION_INPUT, EVALUATION_RUNS, seedEvaluationRuns } from "./evaluation-fixture";
 import type { DatasetRevision } from "../../src/evaluations/protocol";
+
+const REFUND = "Describe a different customer refund.";
+
+/** A run that asks the same question as the mismatch fixture, started this many milliseconds from it. */
+async function captureRefund(request: APIRequestContext, url: string, traceId: string, offset: number) {
+  const clock = (ms: number) => String(BigInt(1_780_000_000_000 + offset + ms) * 1_000_000n);
+  const attributes = Object.entries({ "runphantom.span.kind": "agent_root", "runphantom.input": REFUND, "runphantom.output": '{"status":"paid"}', "ai.telemetry.metadata.runphantom.eventName": "Refund agent" })
+    .map(([key, stringValue]) => ({ key, value: { stringValue } }));
+  const span = { traceId, spanId: traceId.slice(-16), name: "Refund agent", kind: 1, startTimeUnixNano: clock(0), endTimeUnixNano: clock(1000), status: { code: 1 }, attributes };
+  expect((await request.post(`${url}/v1/traces`, { data: { resourceSpans: [{ scopeSpans: [{ spans: [span] }] }] } })).ok()).toBe(true);
+}
 
 test("candidate matching preserves a chosen response, leaves ambiguous cases open and grades the matched run", async ({ page, request, runPhantom }, testInfo) => {
   const url = runPhantom.url;
@@ -57,18 +69,10 @@ test("candidate matching preserves a chosen response, leaves ambiguous cases ope
 test("source runs and earlier runs are labelled for manual use and never filled as a fix", async ({ page, request, runPhantom }, testInfo) => {
   const { url } = runPhantom;
   await seedEvaluationRuns(request, url);
-  const input = "Describe a different customer refund.";
-  const capture = async (traceId: string, offset: number) => {
-    const clock = (ms: number) => String(BigInt(1_780_000_000_000 + offset + ms) * 1_000_000n);
-    const attributes = Object.entries({ "runphantom.span.kind": "agent_root", "runphantom.input": input, "runphantom.output": '{"status":"paid"}', "ai.telemetry.metadata.runphantom.eventName": "Refund agent" })
-      .map(([key, stringValue]) => ({ key, value: { stringValue } }));
-    const span = { traceId, spanId: traceId.slice(-16), name: "Refund agent", kind: 1, startTimeUnixNano: clock(0), endTimeUnixNano: clock(1000), status: { code: 1 }, attributes };
-    expect((await request.post(`${url}/v1/traces`, { data: { resourceSpans: [{ scopeSpans: [{ spans: [span] }] }] } })).ok()).toBe(true);
-  };
   const revision = await createEvaluationDataset(request, url, [{ kind: "json" }]);
   const response = await request.put(`${url}/api/evaluations/datasets/${revision.datasetId}`, { data: { expectedVersion: revision.version, cases: [
     { name: "Refund regression", sourceRunId: EVALUATION_RUNS.mismatch, rules: [{ kind: "json" }] },
-    { name: "Refund wording", input, rules: [{ kind: "json" }] },
+    { name: "Refund wording", input: REFUND, rules: [{ kind: "json" }] },
   ] } });
   const frozen = await response.json() as DatasetRevision;
   await page.goto(`${url}/evaluations?datasetId=${frozen.datasetId}&version=${frozen.version}`);
@@ -83,14 +87,14 @@ test("source runs and earlier runs are labelled for manual use and never filled 
   await expect(fill).toBeDisabled();
   await page.screenshot({ path: testInfo.outputPath("candidates-only-sources.png"), animations: "disabled" });
 
-  await capture("0000000000000000000000000000f001", -60_000);
+  await captureRefund(request, url, "0000000000000000000000000000f001", -60_000);
   await dialog.getByRole("button", { name: "Refresh matches" }).click();
   await expect(pick("Refund regression")).toHaveAccessibleDescription("Only an earlier run matches · choose manually");
   await expect(pick("Refund wording")).toHaveAccessibleDescription("1 exact match");
   await page.screenshot({ path: testInfo.outputPath("candidates-earlier-run.png"), animations: "disabled" });
 
   const fix = "0000000000000000000000000000f002";
-  await capture(fix, 60_000);
+  await captureRefund(request, url, fix, 60_000);
   await dialog.getByRole("button", { name: "Refresh matches" }).click();
   await expect(pick("Refund regression")).toHaveAccessibleDescription("1 exact match");
   await expect(pick("Refund wording")).toHaveAccessibleDescription("2 exact matches · choose one");
@@ -100,18 +104,62 @@ test("source runs and earlier runs are labelled for manual use and never filled 
   await page.screenshot({ path: testInfo.outputPath("candidates-fix-filled.png"), animations: "disabled" });
 });
 
+test("several earlier runs are not offered as exact matches", async ({ page, request, runPhantom }, testInfo) => {
+  const { url } = runPhantom;
+  await seedEvaluationRuns(request, url);
+  const earlier = ["0000000000000000000000000000d001", "0000000000000000000000000000d002"];
+  for (const [index, id] of earlier.entries()) await captureRefund(request, url, id, -120_000 + index * 30_000);
+  const revision = await createEvaluationDataset(request, url, [{ kind: "json" }]);
+  const response = await request.put(`${url}/api/evaluations/datasets/${revision.datasetId}`, { data: { expectedVersion: revision.version, cases: [
+    { name: "Refund regression", sourceRunId: EVALUATION_RUNS.mismatch, rules: [{ kind: "json" }] },
+  ] } });
+  const frozen = await response.json() as DatasetRevision;
+  await page.goto(`${url}/evaluations?datasetId=${frozen.datasetId}&version=${frozen.version}`);
+  await page.getByRole("button", { name: "New experiment", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New experiment" });
+  const choose = dialog.getByRole("combobox", { name: "Candidate run for Refund regression", exact: true });
+  const fill = dialog.getByRole("button", { name: "Fill exact matches" });
+  const refresh = dialog.getByRole("button", { name: "Refresh matches" });
+  await expect(choose).toHaveAccessibleDescription("Only earlier runs match · choose manually");
+  await expect(fill).toBeDisabled();
+  for (const id of earlier) await expect(choose.locator(`option[value="${id}"]`)).toHaveText(/^Earlier ·/);
+  await expect(choose.locator("option", { hasText: /^Exact ·/ })).toHaveCount(0);
+  await choose.selectOption(earlier[1]);
+  await expect(choose).toHaveAccessibleDescription("Exact input · earlier run cannot show a fix");
+  await page.screenshot({ path: testInfo.outputPath("candidates-two-earlier-picked.png"), animations: "disabled" });
+  await dialog.getByRole("button", { name: "Preview candidate for Refund regression" }).click();
+  await expect(dialog.getByRole("region", { name: "Candidate snapshot" })).toBeVisible();
+  await expect(choose).toHaveAccessibleDescription("Exact input · earlier run cannot show a fix");
+  await choose.selectOption("");
+
+  const fixes = ["0000000000000000000000000000d004", "0000000000000000000000000000d005"];
+  for (const [index, id] of fixes.entries()) await captureRefund(request, url, id, 120_000 + index * 30_000);
+  await refresh.click();
+  await expect(choose).toHaveAccessibleDescription("2 exact matches · choose one");
+  await expect(choose.locator("option", { hasText: /^Exact ·/ })).toHaveCount(2);
+  await expect(choose.locator("option", { hasText: /^Earlier ·/ })).toHaveCount(2);
+  await choose.selectOption(fixes[0]);
+  await expect(choose).toHaveAccessibleDescription("Exact input");
+});
+
 test("ambiguous inputs stay manual and model costs follow explicit response choices without dispatch", async ({ page, request, runPhantom }, testInfo) => {
   const { url } = runPhantom;
   await seedEvaluationRuns(request, url);
   const rubric = { kind: "rubric", provider: "openai", model: "gpt-4.1-mini", rubric: "Is the answer accurate?", threshold: .75 } as const;
-  const revision = await createEvaluationDataset(request, url, [rubric, { ...rubric, model: "gpt-5-nano" }]);
+  const rules = [rubric, { ...rubric, model: "gpt-5-nano" }];
+  const draft = await createEvaluationDataset(request, url, rules);
+  // Typed input has no source run, so every capture of this question competes.
+  const saved = await request.put(`${url}/api/evaluations/datasets/${draft.datasetId}`, { data: {
+    expectedVersion: draft.version, cases: [{ name: "Checkout result", input: EVALUATION_INPUT, rules }],
+  } });
+  const revision = await saved.json() as DatasetRevision;
   await page.goto(`${url}/evaluations?datasetId=${revision.datasetId}&version=${revision.version}`);
   const report = page.waitForResponse(response => response.url().includes("/candidates?"));
   await page.getByRole("button", { name: "New experiment", exact: true }).click();
   expect(await (await report).text()).not.toContain(EVALUATION_INPUT);
   const dialog = page.getByRole("dialog", { name: "New experiment" });
   const choose = dialog.getByRole("combobox", { name: "Candidate run for Checkout result", exact: true });
-  await expect(choose).toHaveAccessibleDescription("4 exact matches · choose one");
+  await expect(choose).toHaveAccessibleDescription("5 exact matches · choose one");
   await expect(choose).toHaveValue("");
   await expect(dialog.getByRole("button", { name: "Fill exact matches" })).toBeDisabled();
   const charges = dialog.getByRole("region", { name: "Model judge preview" });

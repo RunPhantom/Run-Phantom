@@ -9,7 +9,7 @@ import { createEvaluationRouter } from "../src/evaluations/router";
 import { createEvaluationService, type EvaluationService } from "../src/evaluations/service";
 import type { DatasetRevision } from "../src/evaluations/protocol";
 import { previewCandidates } from "../src/evaluations/candidates";
-import { candidateChoices, judgePlan, registeredRunIds, verifiedCaptures } from "../app/src/components/evaluations/candidate-model";
+import { candidateChoices, judgePlan, registeredRunIds, selectionStatus, verifiedCaptures, type Selection } from "../app/src/components/evaluations/candidate-model";
 
 let directory: string, oldDb: string | undefined, service: EvaluationService;
 beforeAll(() => {
@@ -148,6 +148,53 @@ test("a run that did not start after the source finished cannot be suggested as 
   expect(suggested(revision)[0].alternatives).toHaveLength(2);
   run("second-fix", "refund please", "approved", 8000);
   expect(suggested(revision)[0].suggestion).toBeUndefined();
+});
+
+/** The text beside each case, before or after a run is picked for the first one. */
+function statuses(revision: DatasetRevision, picked?: string, edit: Partial<Selection> = {}) {
+  const rows = getDrizzleDb().$client.query("SELECT id, started_at startedAt, last_updated_at updatedAt FROM runs").all() as { id: string; startedAt: number; updatedAt: number }[];
+  const runs = new Map(rows.map(row => [row.id, row]));
+  const choices = suggested(revision);
+  const selection = picked === undefined ? undefined : { runId: picked, updatedAt: runs.get(picked)!.updatedAt, outputSpanId: "", ...edit };
+  return revision.cases.map((item, index) => selectionStatus(item, choices[index], index ? undefined : selection, runs, true));
+}
+test("earlier runs are never counted or described as exact candidates", () => {
+  run("old-1", "refund please", "approved", 1000);
+  run("regressed", "refund please", "declined", 5000);
+  const revision = dataset({ sourceRunId: "regressed" });
+  expect(statuses(revision)).toEqual(["Only an earlier run matches · choose manually"]);
+  run("old-2", "refund please", "approved", 2000);
+  expect(statuses(revision)).toEqual(["Only earlier runs match · choose manually"]);
+  run("new-1", "refund please", "approved", 7000);
+  expect(statuses(revision)).toEqual(["1 exact match"]);
+  run("new-2", "refund please", "approved", 8000);
+  expect(statuses(revision)).toEqual(["2 exact matches · choose one"]);
+
+  const hint = " · earlier run cannot show a fix", checked = { input: "exact" as const, responseBytes: 8, snapshotTag: "tag" };
+  for (const id of ["old-1", "old-2"]) {
+    expect(statuses(revision, id)).toEqual(["Exact input" + hint]);
+    expect(statuses(revision, id, { outputSpanId: "root" })).toEqual(["Exact input · custom response" + hint]);
+    expect(statuses(revision, id, { checked })).toEqual(["Exact input" + hint]);
+    expect(statuses(revision, id, { checked: { ...checked, responseBytes: null } })).toEqual(["Check response" + hint]);
+    expect(statuses(revision, id, { checked: { ...checked, input: "different" } })).toEqual(["Input differs · grading will be inconclusive"]);
+  }
+  for (const id of ["new-1", "new-2", "regressed"]) {
+    expect(statuses(revision, id)).toEqual(["Exact input"]);
+    expect(statuses(revision, id, { checked })).toEqual(["Exact input"]);
+  }
+});
+
+test("a previewed run outside the scanned window still shows that it is earlier", () => {
+  run("old", "refund please", "approved", 1000);
+  run("regressed", "refund please", "declined", 5000);
+  const revision = dataset({ sourceRunId: "regressed" });
+  for (let i = 0; i < 65; i++) run("other-" + i, "different", "B", 6000 + i);
+  expect(suggested(revision)[0].matches).toEqual([]);
+  expect(statuses(revision, "old")).toEqual(["Preview to verify input"]);
+  const checked = { input: "exact" as const, responseBytes: 8, snapshotTag: "tag" };
+  expect(statuses(revision, "old", { checked })).toEqual(["Exact input · earlier run cannot show a fix"]);
+  expect(statuses(revision, "regressed", { checked })).toEqual(["Exact input"]);
+  expect(statuses(revision, "other-1", { checked })).toEqual(["Exact input"]);
 });
 
 test("a deleted source falls back to the time its case was saved", () => {
