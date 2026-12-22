@@ -19,12 +19,13 @@ export function candidateChoices(revision: DatasetRevision, preview: CandidatePr
     }
   }
   const sources = sourceRuns(revision);
+  const unread = new Set(compatible ? preview.uncheckedCaseIndexes : []);
   return revision.cases.map((_item, index) => {
     const alternatives = matches[index].filter(match => !sources.has(match.runId));
     // Count every competing match before checking freshness. A stale alternative cannot establish uniqueness.
     const newer = alternatives.filter(match => match.newerCaseIndexes.includes(index));
     const single = newer.length === 1 ? newer[0] : undefined;
-    const unchecked = !!single && preview!.uncheckedAt !== null && preview!.uncheckedAt >= single.updatedAt;
+    const unchecked = single ? preview!.uncheckedAt !== null && preview!.uncheckedAt >= single.updatedAt : !newer.length && unread.has(index);
     const suggestion = single && !unchecked && single.responseBytes !== null && updated.get(single.runId) === single.updatedAt ? single : undefined;
     return { matches: matches[index], alternatives, newer, earlier: alternatives.filter(match => !newer.includes(match)), single, unchecked, suggestion };
   });
@@ -66,7 +67,7 @@ export function selectionStatus(item: DatasetCase, choice: Choices, selection: S
   if (!ready) return "Choose manually";
   if (choice.suggestion) return "1 exact match";
   if (choice.newer.length > 1) return `${choice.newer.length} exact matches · choose one`;
-  if (choice.unchecked) return "A newer run could not be checked · choose one";
+  if (choice.unchecked) return `A ${choice.single || item.sourceRunId !== null ? "newer" : "recent"} run could not be checked · choose manually`;
   if (choice.single) return runs.get(choice.single.runId)?.updatedAt === choice.single.updatedAt ? "Check response manually" : "Run changed · refresh";
   if (choice.earlier.length) return `${choice.earlier.length > 1 ? "Only earlier runs match" : "Only an earlier run matches"} · choose manually`;
   return choice.matches.length ? "Only source runs match" : "No recent match";

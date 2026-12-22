@@ -62,15 +62,21 @@ export function previewCandidates(datasetId: string, version: number, selection?
     const budget = { remainingSpans: 2048, remainingBytes: 4 * 1024 * 1024 - metadataBytes };
     const result: CandidatePreview = {
       datasetId, version, hash: revision.hash, inspected: Math.min(recent.length, MAX_RECENT_RUNS),
-      hasMore: recent.length > MAX_RECENT_RUNS, unavailable: 0, samples: 0, uncheckedAt: null, matches: [],
+      hasMore: recent.length > MAX_RECENT_RUNS, unavailable: 0, samples: 0, uncheckedAt: null, uncheckedCaseIndexes: [], matches: [],
     };
     const sources = sourceTimes(revision.cases);
-    const unchecked = (updatedAt: number) => {
+    const sourceIds = new Set(revision.cases.map(item => item.sourceRunId));
+    let lastUnreadStart = -Infinity;
+    const unchecked = ({ id, startedAt, updatedAt }: (typeof recent)[number]) => {
       result.unavailable++;
+      // A source run is never a candidate, so leaving it unread hides nothing.
+      if (id !== null && sourceIds.has(id)) return;
       result.uncheckedAt = Math.max(result.uncheckedAt ?? updatedAt, updatedAt);
+      lastUnreadStart = Math.max(lastUnreadStart, startedAt);
     };
-    for (const { id, startedAt, updatedAt, metadata, withheld } of recent.slice(0, MAX_RECENT_RUNS)) {
-      if (id === null || !Number.isSafeInteger(updatedAt) || withheld) { unchecked(updatedAt); continue; }
+    for (const row of recent.slice(0, MAX_RECENT_RUNS)) {
+      const { id, startedAt, updatedAt, metadata, withheld } = row;
+      if (id === null || !Number.isSafeInteger(updatedAt) || withheld) { unchecked(row); continue; }
       if (isSampleRun({ id, metadata })) { result.samples++; continue; }
       try {
         const snapshot = loadSnapshot(id, undefined, budget);
@@ -81,9 +87,10 @@ export function previewCandidates(datasetId: string, version: number, selection?
           responseBytes: judgeResponseBytes(snapshot), snapshotTag: snapshotTag(snapshot) });
       } catch (error) {
         if (!(error instanceof EvaluationError)) throw error;
-        unchecked(updatedAt);
+        unchecked(row);
       }
     }
+    if (result.uncheckedAt !== null) result.uncheckedCaseIndexes = [...sources.keys()].filter(index => !(lastUnreadStart <= sources[index]));
     return result;
   });
 }

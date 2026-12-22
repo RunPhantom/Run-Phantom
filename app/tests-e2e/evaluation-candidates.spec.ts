@@ -6,12 +6,14 @@ import type { DatasetRevision } from "../../src/evaluations/protocol";
 const REFUND = "Describe a different customer refund.";
 
 /** A run that asks the same question as the mismatch fixture, started this many milliseconds from it. */
-async function captureRefund(request: APIRequestContext, url: string, traceId: string, offset: number) {
+async function captureRefund(request: APIRequestContext, url: string, traceId: string, offset: number, steps = 0) {
   const clock = (ms: number) => String(BigInt(1_780_000_000_000 + offset + ms) * 1_000_000n);
   const attributes = Object.entries({ "runphantom.span.kind": "agent_root", "runphantom.input": REFUND, "runphantom.output": '{"status":"paid"}', "ai.telemetry.metadata.runphantom.eventName": "Refund agent" })
     .map(([key, stringValue]) => ({ key, value: { stringValue } }));
   const span = { traceId, spanId: traceId.slice(-16), name: "Refund agent", kind: 1, startTimeUnixNano: clock(0), endTimeUnixNano: clock(1000), status: { code: 1 }, attributes };
-  expect((await request.post(`${url}/v1/traces`, { data: { resourceSpans: [{ scopeSpans: [{ spans: [span] }] }] } })).ok()).toBe(true);
+  const children = Array.from({ length: steps }, (_, index) => ({ traceId, spanId: traceId.slice(-8) + String(index + 1).padStart(8, "0"), parentSpanId: span.spanId, name: "step", kind: 1,
+    startTimeUnixNano: clock(1), endTimeUnixNano: clock(2), status: { code: 1 }, attributes: [] }));
+  expect((await request.post(`${url}/v1/traces`, { data: { resourceSpans: [{ scopeSpans: [{ spans: [span, ...children] }] }] } })).ok()).toBe(true);
 }
 
 test("candidate matching preserves a chosen response, leaves ambiguous cases open and grades the matched run", async ({ page, request, runPhantom }, testInfo) => {
@@ -104,7 +106,7 @@ test("source runs and earlier runs are labelled for manual use and never filled 
   await page.screenshot({ path: testInfo.outputPath("candidates-fix-filled.png"), animations: "disabled" });
 });
 
-test("several earlier runs are not offered as exact matches", async ({ page, request, runPhantom }, testInfo) => {
+test("several earlier runs are not offered as exact matches, and an unread newer run is reported", async ({ page, request, runPhantom }, testInfo) => {
   const { url } = runPhantom;
   await seedEvaluationRuns(request, url);
   const earlier = ["0000000000000000000000000000d001", "0000000000000000000000000000d002"];
@@ -131,6 +133,17 @@ test("several earlier runs are not offered as exact matches", async ({ page, req
   await expect(dialog.getByRole("region", { name: "Candidate snapshot" })).toBeVisible();
   await expect(choose).toHaveAccessibleDescription("Exact input · earlier run cannot show a fix");
   await choose.selectOption("");
+
+  const unread = "0000000000000000000000000000d003";
+  await captureRefund(request, url, unread, 60_000, 2100);
+  await refresh.click();
+  await expect(choose).toHaveAccessibleDescription("A newer run could not be checked · choose manually");
+  await expect(fill).toBeDisabled();
+  for (const width of [320, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  }
+  await page.screenshot({ path: testInfo.outputPath("candidates-newer-unread.png"), animations: "disabled" });
 
   const fixes = ["0000000000000000000000000000d004", "0000000000000000000000000000d005"];
   for (const [index, id] of fixes.entries()) await captureRefund(request, url, id, 120_000 + index * 30_000);

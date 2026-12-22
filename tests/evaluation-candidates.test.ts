@@ -158,6 +158,12 @@ function statuses(revision: DatasetRevision, picked?: string, edit: Partial<Sele
   const selection = picked === undefined ? undefined : { runId: picked, updatedAt: runs.get(picked)!.updatedAt, outputSpanId: "", ...edit };
   return revision.cases.map((item, index) => selectionStatus(item, choices[index], index ? undefined : selection, runs, true));
 }
+/** A run whose input the scan leaves unread. */
+function unread(id: string, updatedAt: number, startedAt = updatedAt - 9) {
+  run(id, "refund please", "declined", updatedAt);
+  getDrizzleDb().$client.query("UPDATE runs SET started_at = ?, metadata = ? WHERE id = ?").run(startedAt, JSON.stringify({ padding: "x".repeat(9000) }), id);
+}
+
 test("earlier runs are never counted or described as exact candidates", () => {
   run("old-1", "refund please", "approved", 1000);
   run("regressed", "refund please", "declined", 5000);
@@ -195,6 +201,44 @@ test("a previewed run outside the scanned window still shows that it is earlier"
   expect(statuses(revision, "old", { checked })).toEqual(["Exact input · earlier run cannot show a fix"]);
   expect(statuses(revision, "regressed", { checked })).toEqual(["Exact input"]);
   expect(statuses(revision, "other-1", { checked })).toEqual(["Exact input"]);
+});
+
+test("an unread newer run is reported when every readable match is older than the source", () => {
+  run("regressed", "refund please", "declined", 5000);
+  const revision = dataset({ sourceRunId: "regressed" }, "something else");
+  unread("unread-old", 3000);
+  unread("in-flight", 6000, 4000);
+  // Neither run could show a fix for the first case. The second case has no source, so either could match it.
+  expect(statuses(revision)).toEqual(["Only source runs match", "A recent run could not be checked · choose manually"]);
+  run("old-1", "refund please", "approved", 1000);
+  expect(statuses(revision)[0]).toBe("Only an earlier run matches · choose manually");
+  unread("unread-new", 9000);
+  const newer = "A newer run could not be checked · choose manually";
+  expect(statuses(revision)[0]).toBe(newer);
+  run("old-2", "refund please", "approved", 2000);
+  expect(statuses(revision)[0]).toBe(newer);
+  deleteRun("old-1");
+  deleteRun("old-2");
+  expect(statuses(revision)[0]).toBe(newer);
+  expect(suggested(revision).map(choice => choice.suggestion)).toEqual([undefined, undefined]);
+  run("new-1", "refund please", "approved", 7000);
+  expect(statuses(revision)[0]).toBe(newer);
+  run("new-2", "refund please", "approved", 8000);
+  expect(statuses(revision)[0]).toBe("2 exact matches · choose one");
+  deleteRun("new-1");
+  deleteRun("new-2");
+  run("new-3", "refund please", "approved", 10_000);
+  expect(statuses(revision)[0]).toBe("1 exact match");
+});
+
+test("an unread source run cannot hide a candidate, because it is never one itself", () => {
+  run("source-a", "refund please", "declined", 1000);
+  run("source-b", "something else", "declined", 5000);
+  const revision = dataset({ sourceRunId: "source-a" }, { sourceRunId: "source-b" });
+  getDrizzleDb().$client.query("UPDATE runs SET metadata = ? WHERE id = 'source-b'").run(JSON.stringify({ padding: "x".repeat(9000) }));
+  expect(statuses(revision)).toEqual(["Only source runs match", "No recent match"]);
+  run("fix", "refund please", "approved", 3000);
+  expect(statuses(revision)).toEqual(["1 exact match", "No recent match"]);
 });
 
 test("a deleted source falls back to the time its case was saved", () => {
