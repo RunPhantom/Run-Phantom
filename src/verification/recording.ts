@@ -164,8 +164,9 @@ export class RecordingStore {
       const last = this.#db.query("SELECT sequence,data,digest,event_count,first_epoch_ms,last_epoch_ms FROM browser_recording_batches WHERE scope_key=? AND recording_id=? ORDER BY sequence DESC LIMIT 1").get(this.#scope, id) as StoredBatch | null;
       const previous = last ? this.decode(last) : null, first = batch.events[0], final = batch.events[batch.events.length - 1];
       continuity(batch, previous, head.started_at);
-      const total = (this.#db.query("SELECT coalesce(sum(length(cast(data AS BLOB))),0) bytes FROM browser_recording_batches").get() as { bytes: number }).bytes;
-      const retained = (this.#db.query("SELECT count(*) n,coalesce(sum(event_count),0) events,coalesce(sum(length(cast(data AS BLOB))),0) bytes FROM browser_recording_batches WHERE scope_key=? AND recording_id=?").get(this.#scope, id) as { n: number; events: number; bytes: number });
+      // octet_length reads byte counts from SQLite metadata without loading every recorded payload.
+      const total = (this.#db.query("SELECT coalesce(sum(octet_length(data)),0) bytes FROM browser_recording_batches").get() as { bytes: number }).bytes;
+      const retained = (this.#db.query("SELECT count(*) n,coalesce(sum(event_count),0) events,coalesce(sum(octet_length(data)),0) bytes FROM browser_recording_batches WHERE scope_key=? AND recording_id=?").get(this.#scope, id) as { n: number; events: number; bytes: number });
       if (retained.n !== head.next_sequence || retained.events !== head.event_count || retained.bytes !== head.retained_bytes) throw new RecordingInputError("Recording accounting is inconsistent", 409);
       if (head.next_sequence >= L.batches || head.event_count + batch.events.length > L.events || retained.bytes + bytes > L.recordingBytes || total + bytes > L.aggregateBytes) {
         this.#db.query("UPDATE browser_recordings SET status='partial',loss=1,reason_code='capacity',job_token=? WHERE scope_key=? AND recording_id=?").run(token(), this.#scope, id);
@@ -182,7 +183,7 @@ export class RecordingStore {
   batches(id: string): { summary: RecordingSummary; entries: { batch: RecordingBatch; digest: string }[] } {
     return this.transaction("read", () => {
       const head = this.head(id); if (head.status === "deleted") throw new RecordingInputError("Masked recording content was deleted", 410);
-      const footprint = this.#db.query("SELECT count(*) n,coalesce(sum(event_count),0) events,coalesce(sum(length(cast(data AS BLOB))),0) bytes FROM browser_recording_batches WHERE scope_key=? AND recording_id=?").get(this.#scope, id) as { n: number; events: number; bytes: number };
+      const footprint = this.#db.query("SELECT count(*) n,coalesce(sum(event_count),0) events,coalesce(sum(octet_length(data)),0) bytes FROM browser_recording_batches WHERE scope_key=? AND recording_id=?").get(this.#scope, id) as { n: number; events: number; bytes: number };
       if (footprint.n > L.batches || footprint.events > L.events || footprint.bytes > L.recordingBytes || footprint.n !== head.next_sequence || footprint.events !== head.event_count || footprint.bytes !== head.retained_bytes) throw new RecordingInputError("Masked recording accounting is inconsistent", 409);
       const rows = this.rows(id); const entries = rows.map(row => ({ batch: this.decode(row), digest: row.digest }));
       if (rows.length !== head.next_sequence || rows.length > L.batches || rows.some((row, index) => row.sequence !== index) || rows.reduce((sum, row) => sum + Buffer.byteLength(row.data!), 0) !== head.retained_bytes || rows.reduce((sum, row) => sum + row.event_count, 0) !== head.event_count) throw new RecordingInputError("Masked recording accounting is inconsistent", 409);

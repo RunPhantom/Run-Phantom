@@ -10,6 +10,7 @@ import { CodingHookController, SERVICE_LIMITS } from "../src/coding-hooks/servic
 import { HOOK_PROTOCOL } from "../src/coding-hooks/protocol";
 import { normalizeClaudeHook } from "../src/coding-hooks/claude";
 import { hookFixture } from "./fixtures/coding-hooks-claude";
+import { stateWaitMs } from "./helpers/state-wait";
 
 // The actual source migration supplies schema; these store fixtures use a trusted test-only guard. Product startup uses the kernel lease.
 let directory: string, prior: string | undefined, server: Server, controller: CodingHookController, store: CodingHookStore, port: number;
@@ -35,7 +36,7 @@ const publicationBody = (admission: HookAdmission) => {
   if (result.status !== "accepted") throw new Error("fixture batch");
   return JSON.stringify({ version: HOOK_PROTOCOL, ownerGeneration: admission.ownerGeneration, installationGeneration: admission.installationGeneration, sourceKey: admission.sourceKey, batch: result.value });
 };
-async function waitFor(predicate: () => boolean) { const deadline = performance.now() + 800; while (!predicate()) { if (performance.now() > deadline) throw new Error("fixture barrier deadline"); await new Promise<void>(resolve => setImmediate(resolve)); } }
+async function waitFor(predicate: () => boolean) { const deadline = performance.now() + stateWaitMs(800); while (!predicate()) { if (performance.now() > deadline) throw new Error("fixture barrier deadline"); await new Promise<void>(resolve => setImmediate(resolve)); } }
 
 test("actual authenticated HTTP admission and publication persist only bounded producer evidence", async () => {
   const admissionRequest = open(); admissionRequest.client.end(admissionBody()); const admitted = await admissionRequest.result; expect(admitted.status).toBe(200);

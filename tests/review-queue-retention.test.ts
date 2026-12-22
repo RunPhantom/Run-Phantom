@@ -10,6 +10,7 @@ import { createReviewQueueRouter } from "../src/review-queues/router";
 import { ReviewDrafts } from "../app/src/components/review-queues/drafts";
 import { ReviewRequestError } from "../app/src/components/review-queues/client";
 import type { ReviewDraft, ReviewItem, ReviewMutation, ReviewQueue } from "../src/review-queues/protocol";
+import { stateWaitMs } from "./helpers/state-wait";
 
 let directory: string, priorDb: string | undefined, server: http.Server, base: string;
 beforeAll(async () => {
@@ -55,7 +56,7 @@ describe("source-free retained drafts against native SQLite and HTTP", () => {
       expect(sources([...state.entries.values()]).size).toBe(0);
       expect(Object.keys(state.entries.get(all[0].id)!.server).sort()).toEqual(["id","queueId","revision","state"]);
       for (const item of all.slice(0,6)) await api.mutate(queue.id,item.id,"save",{ expectedRevision:item.revision,mutationId:`independent-${item.ordinal}`,draft:changed(item,"Other writer") });
-      const deadline = Date.now()+3000;
+      const deadline = Date.now()+stateWaitMs(3000);
       while ([...state.entries.values()].some(entry=>!entry.conflict || entry.busy) && Date.now()<deadline) await new Promise(resolve=>setTimeout(resolve,10));
       expect(state.dirtyCount).toBe(6); expect([...state.entries.values()].every(entry=>entry.conflict && !entry.busy)).toBe(true);
       const displayed = await api.window(queue.id,all[8].id); displayed.forEach(item=>state.hydrate(item));

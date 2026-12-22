@@ -63,9 +63,26 @@ test("a second lease in the same process refuses, and release is idempotent and 
   const first = lease.release(); expect(lease.isActive()).toBe(false); expect(lease.release()).toBe(first); await first;
   const next = await acquireCodingHookOwner(file); expect(next.birth).not.toBe(lease.birth); await next.release();
 });
-test("replacing the lock file ends the current lease so a successor cannot share authority", async () => {
-  const lease = await acquireCodingHookOwner(file), lockPath = codingHookOwnerLockPath(file); renameSync(lockPath, lockPath + ".old"); writeFileSync(lockPath, "");
-  expect(lease.isActive()).toBe(false); await lease.release();
+test("the lock file cannot be replaced while its original lease remains active", async () => {
+  const lease = await acquireCodingHookOwner(file), lockPath = codingHookOwnerLockPath(file);
+  try {
+    let blocked = false;
+    try { renameSync(lockPath, lockPath + ".old"); }
+    catch (error) {
+      if (process.platform !== "win32" || (error as NodeJS.ErrnoException).code !== "EBUSY") throw error;
+      // SQLite can deny replacement at the Windows sharing boundary.
+      blocked = true;
+    }
+    if (blocked) {
+      expect(lease.isActive()).toBe(true);
+      const refusal = await acquireCodingHookOwner(file).catch((error: unknown) => error);
+      expect(refusal).toBeInstanceOf(CodingHookOwnerRefusal);
+      expect(refusal).toMatchObject({ reason: "occupied" });
+    } else {
+      writeFileSync(lockPath, "");
+      expect(lease.isActive()).toBe(false);
+    }
+  } finally { await lease.release(); }
   const symlink = path.join(directory, "elsewhere.lock"); rmSync(lockPath); writeFileSync(symlink, ""); symlinkSync(symlink, lockPath);
   let error: unknown; try { await acquireCodingHookOwner(file); } catch (caught) { error = caught; } expect((error as CodingHookOwnerRefusal).reason).toBe("invalid_owner_path");
 });

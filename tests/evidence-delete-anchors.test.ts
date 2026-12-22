@@ -33,6 +33,27 @@ afterEach(async () => {
   if (server) await new Promise<void>(done => server!.close(() => done())); server = undefined; closeDb();
   if (previous === undefined) delete process.env.RUNPHANTOM_DB_PATH; else process.env.RUNPHANTOM_DB_PATH = previous; rmSync(directory, { recursive: true, force: true });
 });
+const DEMO_QUIET_MS = 14_000;
+/**
+ * Waits for all three demo roots to complete, for as long as the stream keeps storing spans or live events. Hosted
+ * Windows runners stall for seconds: in Windows run 50938044085 a complete stream needed 15.8 s instead of about 9 s.
+ * A stream whose timers were cancelled stores nothing more and fails after DEMO_QUIET_MS. The test timeout bounds the total.
+ */
+async function untilDemoFinishes(onQuiet?: (elapsedMs: number) => void) {
+  const startedAt = performance.now();
+  let last = "", movedAt = startedAt;
+  for (;;) {
+    const { finished, stored, live } = getDrizzleDb().$client.query(`SELECT
+      (SELECT count(*) FROM spans WHERE run_id LIKE 'demo_%' AND span_type='AGENT_ROOT' AND status!='UNSET') AS finished,
+      (SELECT count(*)||':'||coalesce(sum(status!='UNSET'),0) FROM spans WHERE run_id LIKE 'demo_%') AS stored,
+      (SELECT count(*) FROM live_events WHERE trace_id LIKE 'demo_%') AS live`).get() as { finished: number; stored: string; live: number };
+    if (finished === 3) return;
+    const now = performance.now(), current = `${stored}:${live}`;
+    if (current !== last) { last = current; movedAt = now; }
+    else if (now - movedAt > DEMO_QUIET_MS) { onQuiet?.(now - startedAt); throw new Error("The demo stream stopped before every root completed"); }
+    await new Promise(resolve => setTimeout(resolve, 20));
+  }
+}
 function seed(id: string) {
   upsertRun({ id, name: `Original ${id}`, metadata: '{"original":true}', started_at: 1, last_updated_at: 1 });
   insertSpan({ id: `${id}-span`, run_id: id, name: "actual original", start_time_ms: 1, end_time_ms: 2, duration_ms: 1 });
@@ -81,10 +102,7 @@ test("public demo reset refuses atomically before success output, then actual fi
   expect(refused.status).toBe(409); expect(await refused.json()).not.toHaveProperty("ok", true); expect(snapshot()).toBe(before);
   store.cancel(admission.job.id); demoDrainUntil = performance.now() + 14_000; const response = await fetch(`${base}/api/demo-traces/replay`, { method: "POST" });
   expect(response.status).toBe(200); expect(await response.json()).toMatchObject({ ok: true, runIds: ["demo_triage", "demo_review", "demo_research"] });
-  const deadline = performance.now() + 14_000;
-  while ((getDrizzleDb().$client.query("SELECT count(*) AS n FROM spans WHERE run_id LIKE 'demo_%' AND span_type='AGENT_ROOT' AND status!='UNSET'").get() as { n: number }).n !== 3) {
-    if (performance.now() > deadline) throw new Error("Actual demo stream did not finish"); await new Promise(resolve => setTimeout(resolve, 20));
-  }
+  await untilDemoFinishes();
   expect((getDrizzleDb().$client.query("SELECT count(*) AS n FROM spans WHERE run_id LIKE 'demo_%'").get() as { n: number }).n).toBeGreaterThan(10);
 }, 20_000);
 
@@ -187,7 +205,7 @@ test("a refused public reset preserves the already streaming demo timers and liv
     expect(refused.status).toBe(409); expect(await Promise.race([refused.json(), uploadFailed])).not.toHaveProperty("ok", true);
     for (const original of originalRuns) expect(db.query("SELECT id,started_at FROM runs WHERE id=?").get(original.id)).toEqual(original);
     holdingUpload = false; upload.destroy();
-    await until(() => roots().length === 3 && roots().every(root => root.status === "OK"), 14_000, "original-live");
+    await untilDemoFinishes(elapsedMs => diagnosticState("until-timeout", { budgetMs: DEMO_QUIET_MS, elapsedMs }));
     expect(roots()).toEqual(finished);
     for (const original of originalRuns) expect(db.query("SELECT id,started_at FROM runs WHERE id=?").get(original.id)).toEqual(original);
     for (const original of originalLive) expect(db.query("SELECT * FROM live_events WHERE id=?").get(original.id)).toEqual(original);
@@ -197,7 +215,7 @@ test("a refused public reset preserves the already streaming demo timers and liv
     enterPhase("control");
     demoDrainUntil = performance.now() + 14_000;
     const control = await fetch(`${base}/api/demo-traces/replay`, { method: "POST" }); expect(control.status).toBe(200); await control.json();
-    await until(() => roots().length === 3 && roots().every(root => root.status === "OK"), 14_000, "control"); expect(roots()).toEqual(finished);
+    await untilDemoFinishes(elapsedMs => diagnosticState("until-timeout", { budgetMs: DEMO_QUIET_MS, elapsedMs })); expect(roots()).toEqual(finished);
     expect(db.query("SELECT status,reserved_raw_bytes,reserved_normalized_bytes FROM evaluation_evidence_jobs WHERE operation_key='live-demo-refusal'").get()).toMatchObject({ status: "failed", reserved_raw_bytes: 0, reserved_normalized_bytes: 0 });
   } finally { holdingUpload = false; clearTimeout(startTimer); restoreStart?.(); upload?.destroy(); socket.terminate(); }
 }, 35_000);

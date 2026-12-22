@@ -129,6 +129,29 @@ test("tree observations do not consume live-reference allowance over more than 1
   expect((await observe(request, runPhantom, session.id)).events.filter(event => event.type === "action.boundary")).toHaveLength(1);
 });
 
+test("an import finished after the session list loads still shows its snapshot", async ({ page, context, request, runPhantom, targetApp }) => {
+  const session = await connectTarget(page, request, runPhantom, targetApp.origin);
+  await page.evaluate(() => { document.body.innerHTML = '<button>Late session</button>'; });
+  const captured = await (await request.post(`${runPhantom.url}/api/verification/sessions/${session.id}/snapshots`, { data: { name: "Late session" } })).json() as SavedSemanticSnapshot;
+  const artifact = await (await request.post(`${runPhantom.url}/api/verification/snapshots/export`, { data: { ids: [captured.id] } })).json() as PortableSnapshots;
+  const ui = await context.newPage();
+  let releaseSessions!: () => void, releaseImport!: () => void;
+  const sessionsHeld = new Promise<void>(resolve => { releaseSessions = resolve; }), importHeld = new Promise<void>(resolve => { releaseImport = resolve; });
+  try {
+    await ui.route("**/api/verification/sessions", async route => { await sessionsHeld; await route.continue(); });
+    await ui.route("**/api/verification/snapshots/import", async route => { await importHeld; await route.continue(); });
+    await ui.goto(`${runPhantom.url}/verification`);
+    const panel = ui.getByRole("region", { name: "Semantic snapshots", exact: true });
+    const sent = ui.waitForRequest("**/api/verification/snapshots/import");
+    await panel.getByLabel("Snapshot transfer file", { exact: true }).setInputFiles({ name: "late.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(artifact)) });
+    await sent; releaseSessions();
+    await expect(ui.getByRole("region", { name: "Application session", exact: true }).getByRole("status")).toHaveText("Connected");
+    releaseImport();
+    await expect(panel.getByRole("article", { name: "Captured tree: Late session" })).toBeVisible();
+    await expect(panel.getByRole("status")).toContainText("Evidence imported with new local IDs.");
+  } finally { releaseSessions(); releaseImport(); await ui.unrouteAll({ behavior: "ignoreErrors" }); await ui.close(); }
+});
+
 test("valid integer provenance outside calendar display range cannot crash imported evidence", async ({ page, context, request, runPhantom, targetApp }, testInfo) => {
   const session = await connectTarget(page, request, runPhantom, targetApp.origin);
   await page.evaluate(() => { document.body.innerHTML = '<button>Time control</button>'; });

@@ -10,6 +10,7 @@ import { TeamStore, hashTeamToken } from "../src/team/store";
 import { normalizeTeamIngest } from "../src/team/ingest";
 import { importTrace } from "../src/trace-export";
 import { rateFixture } from "./fixtures/pricing";
+import { skipDiskFlushes } from "./helpers/skip-disk-flushes";
 
 const cleanup: Array<() => void> = [];
 const input = { from: 0, to: 86_400_000, bucket: "hour", estimateMode: "captured", rates: [rateFixture()] };
@@ -35,7 +36,7 @@ function local() {
   const directory = mkdtempSync(join(tmpdir(), "rp-pricing-local-"));
   const previous = process.env.RUNPHANTOM_DB_PATH;
   closeDb(); process.env.RUNPHANTOM_DB_PATH = join(directory, "local.sqlite");
-  const db = getDrizzleDb().$client;
+  const db = getDrizzleDb().$client; skipDiskFlushes(db);
   cleanup.push(() => { closeDb(); if (previous === undefined) delete process.env.RUNPHANTOM_DB_PATH; else process.env.RUNPHANTOM_DB_PATH = previous; rmSync(directory, { recursive: true, force: true }); });
   db.query("INSERT INTO runs(id,name,started_at,last_updated_at) VALUES('run','Synthetic',1,10)").run();
   const attrs = JSON.stringify({ "runphantom.usage.tier": "standard", "gen_ai.usage.cost_usd": .123 });

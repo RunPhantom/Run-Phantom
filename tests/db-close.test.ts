@@ -22,10 +22,13 @@ function withFixtureDb(check: (directory: string, dbPath: string) => void) {
 
 test("closing the database releases its files for profile cleanup", () => {
   withFixtureDb((directory, dbPath) => {
-    getDrizzleDb();
+    const statement = getDrizzleDb().$client.prepare("SELECT count(*) AS runs FROM runs");
+    expect(statement.get()).toEqual({ runs: 0 });
     expect(fs.statSync(dbPath).isFile()).toBe(true);
     expect(getDbPath()).toBe(dbPath);
     closeDb();
+    // A caller retaining a statement must not keep the native connection or files alive.
+    expect(() => statement.get()).toThrow("Database has closed");
     fs.rmSync(directory, { recursive: true });
     expect(fs.existsSync(directory)).toBe(false);
   });

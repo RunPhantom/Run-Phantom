@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawn } from "node:child_process";
-import { FILE_ALL_ACCESS, W0_LIMITS, checkedAddress, checkedRange, nativeSystemModuleMatches, ownerOnlyAcl, securityAttributes, sidText, wide } from "./fixtures/windows-private-files-w0-codec";
+import { FILE_ALL_ACCESS, W0_LIMITS, checkedAddress, checkedRange, nativeSystemModuleMatches, ownerOnlyAcl, securityAttributes, sidText, tokenUserSid, wide } from "./fixtures/windows-private-files-w0-codec";
 import { ownW0DiagnosticChild, type W0ChildClose } from "./fixtures/windows-private-files-w0-supervisor";
 
 const sid = Buffer.from("010100000000000520000000", "hex");
@@ -32,6 +32,27 @@ describe("Windows private-file W0 diagnostic controls", () => {
   test("decodes bounded SID bytes without a username or environment lookup", () => {
     expect(sidText(sid)).toBe("S-1-5-32");
     for (const invalid of [Buffer.alloc(7), Buffer.from([1, 16, 0, 0, 0, 0, 0, 5]), Buffer.concat([sid, Buffer.alloc(4)])]) expect(() => sidText(invalid)).toThrow();
+  });
+  test("extracts a Win64 TOKEN_USER SID within the returned buffer and owns the copy", () => {
+    const base = 0x1234567890n, bytes = Buffer.concat([Buffer.alloc(16), sid, Buffer.alloc(4)]);
+    bytes.writeBigUInt64LE(base + 16n);
+    const copy = tokenUserSid(bytes, base);
+    expect(copy).toEqual(sid);
+    bytes.fill(0);
+    expect(copy).toEqual(sid);
+  });
+  test("rejects TOKEN_USER pointers into the header, outside the buffer or with truncated SID data", () => {
+    const base = 0x1234567890n, bytes = Buffer.concat([Buffer.alloc(16), sid]);
+    for (const pointer of [0n, base - 1n, base, base + 8n, base + 15n, base + 21n, base + 28n, 0xffffffffffffffffn]) {
+      bytes.writeBigUInt64LE(pointer);
+      expect(() => tokenUserSid(bytes, base)).toThrow();
+    }
+    bytes.writeBigUInt64LE(base + 16n);
+    expect(() => tokenUserSid(bytes, 0n)).toThrow();
+    expect(() => tokenUserSid(bytes.subarray(0, 15), base)).toThrow();
+    expect(() => tokenUserSid(bytes.subarray(0, -1), base)).toThrow();
+    bytes[16] = 2; expect(() => tokenUserSid(bytes, base)).toThrow();
+    bytes[16] = 1; bytes[17] = 16; expect(() => tokenUserSid(bytes, base)).toThrow();
   });
   test("requires the closed policy's protected owner-only effective ACE", () => {
     expect(ownerOnlyAcl(true, true, false, true, [allowed], sid, false)).toBe(true);

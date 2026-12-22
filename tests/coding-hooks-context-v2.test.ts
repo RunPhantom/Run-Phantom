@@ -3,15 +3,15 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { closeDb, getDrizzleDb } from "../src/db";
-import { CodingHookStore, type InstallationBinding } from "../src/coding-hooks/store";
+import { CodingHookStore } from "../src/coding-hooks/store";
 import { claimsForRegistration } from "../src/coding-hooks/catalog";
 import { normalizeClaudeHook } from "../src/coding-hooks/claude";
 import { hookFixture } from "./fixtures/coding-hooks-claude";
+import { storeFixtureBinding as binding } from "./fixtures/coding-hooks-store";
 import { HookRefusal } from "../src/coding-hooks/protocol";
 
 let directory: string, previous: string | undefined, store: CodingHookStore, db: ReturnType<typeof getDrizzleDb>["$client"];
 const token = "a".repeat(64), identity = "b".repeat(64);
-const binding: InstallationBinding = { installationId: "a".repeat(32), scope: "local", captureMode: "full", workspace: "/private/project", registeredWorkspace: "/private/project", transcriptRoot: "/private/projects", projectDirectory: "/private/projects/project", homeDirectory: "/private/home", settingsPath: "/private/project/.claude/settings.local.json", executable: "/private/bin/runphantom" };
 const claims = claimsForRegistration(binding);
 const snapshot = () => JSON.stringify(["coding_hook_owner", "coding_hook_installations", "coding_hook_sessions", "coding_hook_entities", "runs", "spans"].map(table => db.query(`SELECT * FROM ${table} ORDER BY rowid`).all()));
 const admit = () => store.admit(token, identity, claims);

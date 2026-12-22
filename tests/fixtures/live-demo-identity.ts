@@ -1,10 +1,10 @@
 import { once } from "node:events";
 import WebSocket from "ws";
-import { closeDb, getLiveEvents } from "../../src/db";
+import { getLiveEvents } from "../../src/db";
 import { createServer } from "../../src/server";
 
 // A separate owned process contains the actual demo's remaining scheduled timers.
-const { server } = await createServer(0);
+const { server, close } = await createServer(0);
 server.listen(0, "127.0.0.1");
 await once(server, "listening");
 const url = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -22,9 +22,7 @@ if (process.argv.includes("history")) {
   const detail = await fetch(url + `/api/runs/detail/${id}`);
   if (!detail.ok) throw new Error(`Actual history read failed: ${detail.status}`);
   console.log("HISTORY_IDENTITY " + JSON.stringify(await detail.json()));
-  server.closeAllConnections();
-  if (server.listening) await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
-  closeDb();
+  await close();
   process.exit(0);
 }
 const socket = new WebSocket(url.replace("http:", "ws:") + "/ws");
@@ -44,8 +42,6 @@ console.log("DEMO_IDENTITY " + JSON.stringify({ persistedId: frame.persistedId, 
 const closed = once(socket, "close");
 socket.terminate();
 await closed;
-server.closeAllConnections();
-if (server.listening) await new Promise<void>((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
-closeDb();
+await close();
 // Fixture-only terminal: no outstanding demo timer can mutate the next test's DB.
 process.exit(0);

@@ -428,6 +428,10 @@ test.describe("compact timeline touch", () => {
         await expect(timeline.getByRole("button", { name: "Open selected span in tree", exact: true })).toBeVisible();
         expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
         await expect(page.locator("[data-span-tooltip]")).toContainText("Invocation B final output");
+        // The tap moves focus to the sub-agent's card. The details used to close 200 ms after that.
+        await expect(page.locator("[data-sub-agent] button[aria-expanded]:focus")).toBeVisible();
+        await page.waitForTimeout(500);
+        await expect(page.locator("[data-span-tooltip]")).toBeVisible();
         await screenshot(page, info, `compact-coarse-pointer-details-${width}`);
         const closeDetails = page.getByRole("button", { name: "Close span details", exact: true });
         const closeBox = (await closeDetails.boundingBox())!;
@@ -437,6 +441,10 @@ test.describe("compact timeline touch", () => {
         await expect(last).toBeFocused();
         expect(await last.evaluate(element => { const rect = element.getBoundingClientRect(); const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2); return hit !== null && element.contains(hit); })).toBe(true);
         await screenshot(page, info, `compact-coarse-pointer-${width}`);
+        await last.tap();
+        await expect(page.locator("[data-span-tooltip]")).toBeVisible();
+        await page.touchscreen.tap(1, 1);
+        await expect(page.locator("[data-span-tooltip]")).toBeHidden();
         await invocation.tap();
         await expect(page.getByText("Invocation A final output", { exact: true })).toBeVisible();
         await expect(page.getByText("Invocation B final output", { exact: true })).toHaveCount(0);

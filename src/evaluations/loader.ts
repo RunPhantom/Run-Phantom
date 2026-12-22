@@ -39,7 +39,7 @@ export function listResponseSpans(runId: string): { spans: Array<{ id: string; n
 }
 
 /** Withhold oversized payloads in SQLite before any JavaScript string or normalizer sees them. */
-export function loadSnapshot(runId: string, outputSpanId?: string, budget?: SnapshotBudget) {
+export function loadSnapshot(runId: string, outputSpanId?: string, budget?: SnapshotBudget, expectedUpdatedAt?: number) {
   parseId(runId); if (outputSpanId !== undefined) parseId(outputSpanId);
   const db = getDrizzleDb();
   return db.transaction(() => {
@@ -49,6 +49,9 @@ export function loadSnapshot(runId: string, outputSpanId?: string, budget?: Snap
       CASE WHEN length(CAST(event_name AS BLOB)) <= 4096 THEN event_name ELSE NULL END AS event_name,
       started_at, last_updated_at FROM runs WHERE id = ?`).get(runId) as SnapshotRun | null;
     if (!run) throw new EvaluationError("Run not found", 404);
+    if (expectedUpdatedAt !== undefined && run.last_updated_at !== expectedUpdatedAt) {
+      throw new EvaluationError("A selected run changed. Refresh matches and preview the run again.", 409);
+    }
     assertSpanBounds(runId, budget);
     const size = db.$client.query(`SELECT COALESCE(SUM(
       CASE WHEN length(CAST(input_payload AS BLOB)) <= ? THEN length(CAST(input_payload AS BLOB)) ELSE 0 END +

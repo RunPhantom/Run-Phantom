@@ -12,9 +12,12 @@ import { parseExternalEvidence } from "../src/evaluations/external-evidence";
 import { evidenceExportJUnit } from "../src/evaluations/evidence-export";
 import { TEAM_LIMITS } from "../src/team/protocol";
 import { EVIDENCE_LIMITS } from "../src/evaluations/evidence-protocol";
+import { stateWaitMs } from "./helpers/state-wait";
 
 // Eight serialized actual imports, each bounded only by MAX_IMPORT_MS; CI runners measured ~27s for the near4MiB proof.
-const SERIAL_IMPORT_PROOF_MS = 60_000;
+// Starting 256 isolated readers takes 20 to 27 s on most Windows runners, but 62 s in run 50954943928, where every import
+// still met MAX_IMPORT_MS. Windows therefore gets the time those product limits add up to.
+const SERIAL_IMPORT_PROOF_MS = process.platform === "win32" ? 8 * EVIDENCE_LIMITS.MAX_IMPORT_MS : 60_000;
 
 interface Identity { cookie: string; csrf: string; userId: string }
 const runId = "1".repeat(32), spanId = "2".repeat(16);
@@ -110,7 +113,7 @@ async function fixture() {
     return { upload, result, finish: () => upload.end(bytes.subarray(split)) };
   }
   async function admitted(operationKey: string) {
-    const deadline = Date.now() + 3000;
+    const deadline = Date.now() + stateWaitMs(3000);
     while (Date.now() < deadline) {
       const row = sql("SELECT id,status FROM evaluation_evidence_jobs WHERE operation_key=?", operationKey) as { id: string; status: string } | null;
       if (row) return row;
@@ -314,7 +317,7 @@ test("actual admin clear reaps a revoked editor held frame and preserves another
     });
     // Attach a handler immediately so refusal during clear is never unhandled.
     const result = response.then(status => status, () => 0);
-    const deadline = Date.now() + 1500;
+    const deadline = Date.now() + stateWaitMs(1500);
     while (Date.now() < deadline && !f.sql("SELECT id FROM evaluation_evidence_jobs WHERE operation_key='revoked-http-held'")) await Bun.sleep(5);
     expect(f.sql("SELECT status FROM evaluation_evidence_jobs WHERE operation_key='revoked-http-held'")).toEqual({ status: "running" });
     expect((await f.call("DELETE", `/api/team/projects/${f.project.id}/members/${editor.userId}`, undefined, f.owner)).status).toBe(204);

@@ -132,15 +132,15 @@ test("real SQLite file reopen preserves historical revisions, operation identity
   try {
     initialize(database); const initial = createLocalPromptRegistry(database), input = draft(), first = initial.create(input, initial.capture("edit"));
     const second = initial.append(first.id, { ...draft("Later"), expectedRevision: 1 }, initial.capture("edit"));
-    database.close(); database = new Database(filename); const reopened = createLocalPromptRegistry(database);
+    database.close(true); database = new Database(filename); const reopened = createLocalPromptRegistry(database);
     expect(reopened.get(first.id, 1)).toEqual(first);
     expect(reopened.get(first.id, 2)).toEqual(second);
     expect(reopened.create(input, reopened.capture("edit"))).toEqual(first);
     reopened.delete(first.id, 2, reopened.capture("delete"));
-    database.close(); database = new Database(filename);
+    database.close(true); database = new Database(filename);
     expect(() => createLocalPromptRegistry(database).create(input, createLocalPromptRegistry(database).capture("edit"))).toThrow("removed");
     expect(database.query("PRAGMA foreign_key_check").all()).toEqual([]);
-  } finally { database.close(); rmSync(directory, { recursive: true, force: true }); }
+  } finally { database.close(true); rmSync(directory, { recursive: true, force: true }); }
 });
 test("100 scoped heads including tombstones bound admission and prompt-only clear recovers capacity", () => {
   const first = registry.create(draft("small"), registry.capture("edit"));

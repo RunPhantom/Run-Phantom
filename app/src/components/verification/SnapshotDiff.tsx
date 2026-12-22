@@ -33,15 +33,17 @@ export function SnapshotDiff({ sessionId, connected, capable, disabled = false, 
   const snapshots = useQuery({ queryKey: ["verification", "snapshots", runId], queryFn: () => verificationApi.snapshots(runId) });
   const [name, setName] = useState(""); const [beforeId, setBeforeId] = useState(""); const [afterId, setAfterId] = useState("");
   const [result, setResult] = useState<SnapshotDiffResult | null>(null); const [busy, setBusy] = useState(""); const [notice, setNotice] = useState(""); const [error, setError] = useState("");
-  const sequence = useRef(0); const running = useRef(false); const fileInput = useRef<HTMLInputElement>(null);
+  const sequence = useRef(0); const running = useRef<false | "session" | "import">(false); const fileInput = useRef<HTMLInputElement>(null);
   useEffect(() => () => { sequence.current++; running.current = false; }, []);
   const scope = `${sessionId ?? ""}:${connected}:${capable}:${runId ?? ""}`; const currentScope = useRef(scope); currentScope.current = scope;
-  useEffect(() => { sequence.current++; running.current = false; setBusy(""); }, [scope]);
+  // An import needs no session, so one that appears or reconnects meanwhile must not discard its result. The page
+  // mounts a new component for each run.
+  useEffect(() => { if (running.current === "import") return; sequence.current++; running.current = false; setBusy(""); }, [scope]);
   const saved = snapshots.data ?? []; const before = saved.find(item => item.id === beforeId); const after = saved.find(item => item.id === afterId);
-  async function perform(label: string, operation: (current: () => boolean) => Promise<void>) {
+  async function perform(label: string, operation: (current: () => boolean) => Promise<void>, kind: "session" | "import" = "session") {
     if (running.current || disabled) return;
-    running.current = true; const ownedScope = currentScope.current; const ticket = ++sequence.current;
-    const current = () => sequence.current === ticket && currentScope.current === ownedScope;
+    running.current = kind; const ownedScope = currentScope.current; const ticket = ++sequence.current;
+    const current = () => sequence.current === ticket && (kind === "import" || currentScope.current === ownedScope);
     setBusy(label); setError(""); setNotice("");
     try { await operation(current); } catch (cause) { if (current()) setError(cause instanceof Error ? cause.message : "Snapshot operation failed."); }
     finally { if (current()) { running.current = false; setBusy(""); } }
@@ -64,7 +66,7 @@ export function SnapshotDiff({ sessionId, connected, capable, disabled = false, 
       const imported = await verificationApi.importSnapshots(JSON.parse(await file.text()), runId); if (!current()) return;
       await refresh(); if (!current()) return;
       setBeforeId(imported[0].id); setAfterId(imported[1]?.id ?? ""); setResult(null); setNotice("Evidence imported with new local IDs. No application session or live authority was created.");
-    });
+    }, "import");
   }
   async function exportSelected(current: () => boolean) {
     const ids = [...new Set([beforeId, afterId].filter(Boolean))]; const artifact = await verificationApi.exportSnapshots(ids); if (!current()) return;

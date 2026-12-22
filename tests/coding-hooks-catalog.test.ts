@@ -14,6 +14,7 @@ import { HOOK_PROTOCOL, hookDigest, parseHookAdmission } from "../src/coding-hoo
 import { CATALOG_VERSION, encodeInstallationCatalog, validateCatalog } from "../src/coding-hooks/catalog";
 import { normalizeClaudeHook } from "../src/coding-hooks/claude";
 import { hookFixture, transcriptRecord, transcriptSnapshot } from "./fixtures/coding-hooks-claude";
+import { stateWaitMs } from "./helpers/state-wait";
 
 interface Registration { registrationId: string; registeredWorkspace: string; transcriptRoot: string; projectDirectory: string; homeDirectory: string; }
 // The actual source migration supplies schema; these store fixtures use a trusted test-only guard. Product startup uses the kernel lease.
@@ -92,7 +93,7 @@ test("SQL catalog prepare revokes an actual paused HTTP publication before commi
   const response = new Promise<number>((resolve, reject) => { client.once("error", reject); client.once("response", res => { res.resume(); res.once("end", () => resolve(res.statusCode!)); }); }); void response.catch(() => undefined);
   try {
     const body = JSON.stringify({ version: HOOK_PROTOCOL, ownerGeneration: first.ownerGeneration, installationGeneration: first.installationGeneration, sourceKey: first.sourceKey, batch: batch(first) }); client.write(body.slice(0, -1));
-    const deadline = performance.now() + 500; while (controller.stats().active !== 1) { if (performance.now() > deadline) throw new Error("fixture barrier"); await new Promise<void>(resolve => setImmediate(resolve)); }
+    const deadline = performance.now() + stateWaitMs(500); while (controller.stats().active !== 1) { if (performance.now() > deadline) throw new Error("fixture barrier"); await new Promise<void>(resolve => setImmediate(resolve)); }
     const currentToken = "d".repeat(64), receipt = store.prepareInstallation(binding, currentToken, "c".repeat(64), [registrations[0]]);
     expect(receipt.installationGeneration).not.toBe(first.installationGeneration); expect(store.readInstallation(binding.installationId)!.row.state).toBe("disabled");
     expect(() => store.authenticate(oldToken)).toThrow(); expect(() => store.authenticate(currentToken)).toThrow();
@@ -147,7 +148,7 @@ privateFilesystemTest("actual streamed publication is fenced by unregister befor
   const client = request({ hostname: "127.0.0.1", port: address.port, path: "/api/coding-hooks/claude/publication", method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + oldToken } });
   const response = new Promise<number>((resolve, reject) => { client.once("error", reject); client.once("response", res => { res.resume(); res.once("end", () => resolve(res.statusCode!)); }); }); void response.catch(() => undefined);
   const body = JSON.stringify({ version: HOOK_PROTOCOL, ownerGeneration: first.ownerGeneration, installationGeneration: first.installationGeneration, sourceKey: first.sourceKey, batch: batch(first) }); client.write(body.slice(0, -1));
-  const deadline = performance.now() + 500; while (controller.stats().active !== 1) { if (performance.now() > deadline) throw new Error("fixture barrier"); await new Promise<void>(resolve => setImmediate(resolve)); }
+  const deadline = performance.now() + stateWaitMs(500); while (controller.stats().active !== 1) { if (performance.now() > deadline) throw new Error("fixture barrier"); await new Promise<void>(resolve => setImmediate(resolve)); }
   let revokedAtPrepare = false; const prepare = store.prepareInstallation.bind(store); store.prepareInstallation = (...args) => { const receipt = prepare(...args); try { store.authenticate(oldToken); } catch { revokedAtPrepare = true; } return receipt; };
   try { await manager.unregister(binding.installationId, registrations[1].registrationId); expect(revokedAtPrepare).toBe(true); client.end(body.slice(-1)); expect(await response).toBe(401); expect(JSON.stringify(store.db.query("SELECT * FROM spans ORDER BY id").all())).toBe(before); const currentToken = await token(); expect(currentToken).not.toBe(oldToken); expect(() => admit(currentToken, registrations[1])).toThrow(); expect(admit(currentToken, registrations[0]).sourceKey).toBe(first.sourceKey); }
   finally { client.destroy(); await controller.close(); await new Promise<void>(resolve => server.close(() => resolve())); }

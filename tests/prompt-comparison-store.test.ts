@@ -12,6 +12,7 @@ import { COMPARISON_MODELS, COMPARISON_LIMITS } from "../src/prompts/comparison-
 import { estimateComparisonUsage } from "../src/prompts/spend-ledger";
 import { createComparisonProviderClient } from "../src/prompts/providers";
 import { ComparisonCoordinator } from "../src/prompts/comparison";
+import { skipDiskFlushes } from "./helpers/skip-disk-flushes";
 
 let directory: string, file: string, db: Database, prompts: PromptRegistry, store: ComparisonStore;
 let lease: Awaited<ReturnType<typeof acquireComparisonOwner>>;
@@ -37,7 +38,7 @@ function initialize(database: Database) {
   database.exec("INSERT INTO evaluation_evidence_scopes VALUES('local:local',1,1); INSERT INTO prompt_scope_controls VALUES('local:local',1); INSERT INTO comparison_scope_controls VALUES('local:local',1)");
 }
 beforeEach(async () => {
-  allowed = true; directory = realpathSync(mkdtempSync(path.join(tmpdir(), "rp-comparison-store-"))); file = path.join(directory, "owner.sqlite"); db = new Database(file); initialize(db);
+  allowed = true; directory = realpathSync(mkdtempSync(path.join(tmpdir(), "rp-comparison-store-"))); file = path.join(directory, "owner.sqlite"); db = new Database(file); skipDiskFlushes(db); initialize(db);
   lease = await acquireComparisonOwner(file); prompts = new PromptRegistry(owner(db)); store = new ComparisonStore(owner(db), lease, { budgets, availability: { openai: true, anthropic: true } });
 });
 afterEach(async () => { await lease.close(); db.close(); rmSync(directory, { recursive: true, force: true }); });

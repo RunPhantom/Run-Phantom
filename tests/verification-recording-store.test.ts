@@ -104,7 +104,7 @@ describe("guarded native recording persistence (AC-4, AC-5, AC-8)", () => {
   test("real per-record/global bytes refuse growth and leave stop/delete usable", () => {
     const fixture = recordingStoreFixture();
     try {
-      const store = fixture.store(); let aggregateRefusal = false;
+      const store = fixture.store(); let aggregateRefusal = false, expectedBytes = 0;
       const retained: string[] = [];
       for (let recording = 0; recording < 12; recording++) {
         const lease = store.admit(admission(`fixture-run-cap-${recording}`)); retained.push(lease.summary.id);
@@ -117,7 +117,9 @@ describe("guarded native recording persistence (AC-4, AC-5, AC-8)", () => {
           for (let slot = 2; slot < 64; slot++) value.events.push({ ordinal: ordinal + slot + 1, epochMs: epoch, kind: 7, target: 1, x: null, y: null });
           const raw = JSON.stringify(value), before = store.get(lease.summary.id);
           const result = store.publish(lease.summary.id, lease.token, raw);
-          const total = (fixture.db.query("SELECT coalesce(sum(length(cast(data AS BLOB))),0) bytes FROM browser_recording_batches").get() as { bytes: number }).bytes;
+          if (result.accepted) expectedBytes += Buffer.byteLength(raw);
+          const total = (fixture.db.query("SELECT coalesce(sum(octet_length(data)),0) bytes FROM browser_recording_batches").get() as { bytes: number }).bytes;
+          expect(total).toBe(expectedBytes);
           expect(total).toBeLessThanOrEqual(L.aggregateBytes); expect(store.get(lease.summary.id).bytes).toBeLessThanOrEqual(L.recordingBytes);
           if (!result.accepted) {
             expect(result.reason).toBe("capacity"); expect(store.get(lease.summary.id)).toMatchObject({ status: "partial", reason: "capacity", bytes: before.bytes, batches: before.batches });
@@ -125,6 +127,8 @@ describe("guarded native recording persistence (AC-4, AC-5, AC-8)", () => {
           }
           accepted++;
         }
+        // Independently read the actual stored bytes once at each boundary.
+        expect(fixture.db.query("SELECT coalesce(sum(length(cast(data AS BLOB))),0) bytes FROM browser_recording_batches").get()).toEqual({ bytes: expectedBytes });
         if (!aggregateRefusal) expect(accepted).toBeGreaterThan(0);
         const head = store.get(lease.summary.id);
         if (head.status === "recording") expect(store.finish(head.id, lease.token, "complete", "none", 61_000)).toBe(true);

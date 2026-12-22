@@ -1,27 +1,38 @@
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { spawn, execFileSync, type ChildProcess } from "node:child_process";
+import { spawn, type ChildProcess } from "node:child_process";
 import { createServer } from "node:net";
 import { mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 import type { TeamReviewItem, TeamReviewReceipt } from "../src/team/review-queue-protocol";
+import { processIdentity } from "../app/tests-e2e/daemon-runtime";
+
+type Daemon = { child: ChildProcess; url: string; birth: string; closed: Promise<void> };
 
 test("two genuine Team daemon processes race receipts and survive killed ACK restart on one unchanged database", async () => {
   const profile = mkdtempSync(path.join(realpathSync(tmpdir()), "f30-team-process-")), dataDir = path.join(profile, "team"), bootstrap = randomBytes(32).toString("base64url");
-  const processes: Array<{ child: ChildProcess; url: string; birth: string }> = [];
+  const processes: Daemon[] = [];
   async function boot() {
     const socket = createServer(); await new Promise<void>(resolve => socket.listen(0, "127.0.0.1", resolve)); const address = socket.address(); if (!address || typeof address === "string") throw new Error("No private port"); await new Promise<void>(resolve => socket.close(() => resolve())); const url = `http://127.0.0.1:${address.port}`;
     const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith("RUNPHANTOM_") && !["OPENAI_API_KEY", "ANTHROPIC_API_KEY"].includes(key)));
     const child = spawn(process.execPath, [path.resolve(import.meta.dir, "../src/index.ts"), "team", "serve"], { cwd: profile, env: { ...inherited, RUNPHANTOM_TEAM_DATA_DIR: dataDir, RUNPHANTOM_TEAM_PORT: String(address.port), RUNPHANTOM_TEAM_BIND_HOST: "127.0.0.1", RUNPHANTOM_TEAM_PUBLIC_ORIGIN: url, RUNPHANTOM_TEAM_BOOTSTRAP_CODE: bootstrap }, stdio: ["ignore", "pipe", "pipe"] });
     let output = "", launchError: Error | null = null; child.on("error", cause => { launchError = cause; }); child.stdout?.on("data", bytes => { output = (output + bytes.toString()).slice(-8192); }); child.stderr?.on("data", bytes => { output = (output + bytes.toString()).slice(-8192); });
-    const row = { child, url, birth: child.pid ? execFileSync("ps", ["-p", String(child.pid), "-o", "lstart="], { encoding: "utf8" }).trim() : "unavailable" }; processes.push(row);
+    // Own the process even when its native birth query fails during setup.
+    const closed = new Promise<void>(resolve => child.once("close", () => resolve()));
+    const row = { child, url, birth: "unavailable", closed };
+    processes.push(row);
+    if (child.pid) row.birth = await processIdentity(child.pid, true) ?? "unavailable";
+    if (row.birth === "unavailable") throw new Error("Native daemon birth could not be confirmed");
     for (let attempt = 0; attempt < 400; attempt++) { if (launchError || child.exitCode !== null) throw new Error(`Owned native daemon failed: ${output}`); try { if ((await fetch(url + "/api/team/session", { signal: AbortSignal.timeout(500) })).status === 200) return row; } catch { /* bounded readiness */ } await new Promise(resolve => setTimeout(resolve, 25)); }
     throw new Error("Owned native daemon startup failed");
   }
-  async function stop(child: ChildProcess, signal: NodeJS.Signals = "SIGTERM") {
-    if (child.exitCode === null && child.signalCode === null) await new Promise<void>(resolve => { const timer = setTimeout(() => child.kill("SIGKILL"), 2000); child.once("exit", () => { clearTimeout(timer); resolve(); }); child.kill(signal); });
+  async function stop({ child, closed }: Daemon, signal: "SIGTERM" | "SIGKILL" = "SIGTERM") {
+    const active = () => !!child.pid && child.exitCode === null && child.signalCode === null;
+    if (active()) child.kill(signal);
+    const timer = setTimeout(() => { if (active()) child.kill("SIGKILL"); }, 2000);
+    try { await closed; } finally { clearTimeout(timer); }
   }
   let cookie = "", csrf = "";
   async function call(url: string, method: string, endpoint: string, body?: unknown) {
@@ -52,7 +63,11 @@ test("two genuine Team daemon processes race receipts and survive killed ACK res
     const crashItem = await call(first.url, "POST", at + "/items", { runId: crashRun }); expect(crashItem.response.status).toBe(201);
     const crashApproved = await call(first.url, "POST", at + `/items/${crashItem.data.id}/approve`, { expectedRevision: crashItem.data.revision, mutationId: randomUUID(), draft: { ...crashItem.data.draft, target: { expectedOutput: "Curated δ" } } }); expect(crashApproved.response.status).toBe(200);
     const crashRequest = { ...request, expectedDatasetVersion: 2, idempotencyKey: randomUUID(), items: [{ itemId: crashItem.data.id, expectedRevision: crashApproved.data.revision }] };
-    const lost = await fetch(second.url + "/api/team" + at + "/promotions", { method: "POST", headers: { Origin: second.url, Cookie: cookie, "X-RunPhantom-CSRF": csrf, "Content-Type": "application/json" }, body: JSON.stringify(crashRequest) }); expect(lost.status).toBe(201); await lost.body?.cancel(); await stop(second.child, "SIGKILL"); expect(second.child.signalCode).toBe("SIGKILL");
+    const lost = await fetch(second.url + "/api/team" + at + "/promotions", { method: "POST", headers: { Origin: second.url, Cookie: cookie, "X-RunPhantom-CSRF": csrf, "Content-Type": "application/json" }, body: JSON.stringify(crashRequest) }); expect(lost.status).toBe(201); await lost.body?.cancel();
+    await stop(second, "SIGKILL");
+    expect(second.child.killed).toBe(true);
+    if (process.platform === "win32") expect(() => process.kill(second.child.pid!, 0)).toThrow();
+    else expect(second.child.signalCode).toBe("SIGKILL");
     const crashReceipt = await call(first.url, "GET", at + `/promotions/${crashRequest.idempotencyKey}`); expect(crashReceipt.response.status).toBe(200);
     await capture("Live γ"); const restarted = await boot(); expect(restarted.child.pid).not.toBe(second.child.pid); expect(statSync(filename).ino).toBe(before.ino); expect(statSync(filename).dev).toBe(before.dev);
     const retry = await call(restarted.url, "POST", at + "/promotions", request); expect(retry.response.status).toBe(201); expect(retry.data).toEqual(receipt);
@@ -63,7 +78,7 @@ test("two genuine Team daemon processes race receipts and survive killed ACK res
     report = { boots: processes.map(row => ({ pid: row.child.pid, birth: row.birth, url: row.url })), sameDatabase: { inode: before.ino, device: before.dev }, noReseed: true, counters: counts(), receipt, portableHash, frozenOutput: revision.data.cases[0].sourceOutput, crashReceipt: crashRetry.data, canceledFirstReceiptBody: true, hostHomeOverridden: false };
   } finally {
     for (const row of processes) {
-      await stop(row.child); let listenerRefused = false;
+      await stop(row); let listenerRefused = false;
       try { await fetch(row.url + "/api/team/session", { signal: AbortSignal.timeout(300) }); } catch { listenerRefused = true; }
       reaping.push({ pid: row.child.pid, exitCode: row.child.exitCode, signalCode: row.child.signalCode, listenerRefused });
     }

@@ -50,6 +50,22 @@ export interface SnapshotRun {
   id: string; name?: string | null; display_name?: string | null; event_name?: string | null;
   started_at?: number | null; last_updated_at?: number | null;
 }
+/** Case indexes refer to the exact version and content hash in this preview. */
+export interface CandidatePreview {
+  datasetId: string; version: number; hash: string;
+  inspected: number; hasMore: boolean; unavailable: number; samples: number;
+  /**
+   * For each case, the latest update among unread runs that could be its candidate, or null. An unread run counts if it
+   * started after the case's source finished, or if that source is gone. Matches no newer than this may not be the only ones.
+   */
+  uncheckedAt: (number | null)[];
+  /** Cases whose source run no longer exists. Only a run that started after the case was saved is known to be newer. */
+  deletedSourceCaseIndexes: number[];
+  /** newerCaseIndexes is the subset of caseIndexes with no source run, or whose source is known to have finished before this run started. */
+  matches: Array<{ runId: string; updatedAt: number; caseIndexes: number[]; newerCaseIndexes: number[]; responseBytes: number | null; snapshotTag: string }>;
+}
+export const normalizeEvaluationInput = (input: string) => input.replace(/\r\n/g, "\n");
+
 export interface SnapshotSpan {
   id: string; run_id: string; parent_span_id?: string | null; name: string; span_type: string | null;
   status?: string | null; input_payload: string | null; output_payload: string | null;
@@ -93,7 +109,10 @@ export interface Dataset { id: string; name: string; latestVersion: number; case
 export type DatasetSummary = Dataset;
 export interface DatasetRevision { datasetId: string; datasetName: string; version: number; hash: string; cases: DatasetCase[]; createdAt: number }
 export interface DatasetExport { format: "runphantom-evaluations/v1"; name: string; cases: DatasetCaseDraft[] }
-export interface Assignment { caseId: string; runId: string; outputSpanId?: string }
+export interface Assignment {
+  caseId: string; runId: string; outputSpanId?: string;
+  expectedUpdatedAt?: number; expectedSnapshotTag?: string;
+}
 export interface CaseResult {
   caseId: string; caseName: string; runId: string; inputMatch: "match" | "mismatch" | "unavailable";
   status: Status; checks: RuleResult[]; snapshot: Snapshot; case: DatasetCase;
