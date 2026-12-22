@@ -25,6 +25,7 @@ import { DatasetsTable, EvaluationKpis, PassRateHistogram, runOutcome } from "..
 import { EvaluationsEmptyState } from "../components/evaluations/EvaluationsEmptyState";
 import { ago, plural, runDisplayName } from "../utils/helpers";
 import { getRunRow } from "../api/runs";
+import { ApiError } from "../api/request";
 import { useReturnFocus } from "../hooks/use-return-focus";
 import { useRunPhantomEvent } from "../hooks/use-runphantom-ws";
 
@@ -345,7 +346,7 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
         </Select>
       </Field>}
       {selectedExperiment && !experiments.isLoadingError && <div id="evaluation-results" role="group" aria-label="Selected experiment">
-        {!inList && retained.isError ? <div role="alert" className="evaluation-alert">
+        {!inList && retained.isError && (!retained.data || retained.error instanceof ApiError && retained.error.status === 404) ? <div role="alert" className="evaluation-alert">
           This experiment is unavailable. Choose a saved experiment or try again.
           <Button variant="outline" onClick={() => void retained.refetch()}>Retry experiment</Button>
           <Button variant="outline" onClick={() => openExperiment("")}>Clear selection</Button>
