@@ -33,6 +33,7 @@ const noCalls: Rule = { kind: "budget", metric: "toolCalls", max: 0 };
 const everyRefund: Rule = { kind: "toolArgument", name: "issue_refund", path: "/amount", equals: 249, match: "all" };
 
 const tools = (operation: "required" | "forbidden" | "sequence" | "allowed" | "unordered" | "exact", ...names: string[]): Rule => ({ kind: "tools", operation, names });
+const attempts = (name: string, max: number): Rule => ({ kind: "toolCount", name, groupBy: "", max });
 const lookup = (more: Partial<Captured> = {}) => refund({ "gen_ai.tool.name": "lookup_order", "gen_ai.tool.call.id": "call_0" }, { id: "lookup", start: 11, end: 15, ...more });
 const parts = (...calls: { id?: string; name: string }[]) => JSON.stringify([{ role: "assistant", parts: calls.map(item => ({ type: "tool_call", ...item, arguments: {} })) }]);
 
@@ -119,6 +120,55 @@ describe("tool requests without a recorded execution", () => {
       expect(status(noCalls, agent, generation)).toBe("inconclusive");
       expect(status({ kind: "tools", operation: "required", names: ["issue_refund"] }, agent, generation, refund())).toBe("pass");
     }
+  });
+});
+
+describe("recorded calls beside a request without an execution", () => {
+  const hosted: Attributes = { "openinference.span.kind": "LLM", "output.value": JSON.stringify({ output: [
+    { type: "web_search_call", id: "ws_1", status: "completed", action: { type: "search", query: "refund policy" } },
+    { type: "function_call", id: "fc_0", call_id: "call_0", name: "lookup_order", arguments: "{}" }] }) };
+  const structured: Attributes = { "gen_ai.output.messages": parts({ id: "call_0", name: "lookup_order" }, { id: "call_9", name: "final_result" }) };
+  const others = [["web_search", hosted], ["final_result", structured]] as const;
+
+  for (const [other, response] of others) {
+    test(`a recorded violation fails although ${other} has no recorded execution`, () => {
+      const captured = snapshot(agent, model("first", response), lookup(), refund({ "gen_ai.tool.call.arguments": '{"amount":999}' }));
+      expect(captured).toMatchObject({ toolsComplete: false, unrecordedTools: [other], metrics: { toolCalls: null } });
+      for (const rule of [forbidden, tools("allowed", "lookup_order", other), tools("exact", "lookup_order"), tools("unordered", "lookup_order", other), attempts("issue_refund", 0),
+        noCalls, { ...everyRefund, path: "amount" } as Rule]) expect([rule, evaluateRule(rule, captured).status]).toEqual([rule, "fail"]);
+      const missing = snapshot(agent, model("first", response), lookup());
+      for (const rule of [tools("required", "issue_refund"), tools("sequence", "issue_refund", "lookup_order"), tools("exact", "lookup_order", "issue_refund"), tools("unordered", "issue_refund", other)]) {
+        expect([rule, evaluateRule(rule, missing).status]).toEqual([rule, "fail"]);
+      }
+    });
+    test(`checks that do not depend on ${other} stay decisive`, () => {
+      const captured = snapshot(agent, model("first", response), lookup());
+      for (const rule of [tools("required", "lookup_order"), forbidden, tools("sequence", "lookup_order"), tools("allowed", "lookup_order", other), attempts("lookup_order", 1), attempts("issue_refund", 0)]) {
+        expect([rule, evaluateRule(rule, captured).status]).toEqual([rule, "pass"]);
+      }
+      for (const rule of [tools("required", other), tools("forbidden", other), tools("sequence", "lookup_order", other), tools("allowed", "lookup_order"), tools("exact", "lookup_order"),
+        tools("unordered", "lookup_order"), tools("exact", "lookup_order", other), attempts(other, 0), { kind: "budget", metric: "toolCalls", max: 5 } as const]) {
+        expect([rule, evaluateRule(rule, captured).status]).toEqual([rule, "inconclusive"]);
+      }
+      expect(evaluateRule(tools("forbidden", other), captured).reason).toContain(other);
+    });
+  }
+
+  test("a request under a server namespace leaves the short tool name open", () => {
+    for (const name of ["mcp__billing__issue_refund", "billing.issue_refund", "billing/issue_refund"]) {
+      const captured = snapshot(agent, model("first", { "gen_ai.output.messages": parts({ name }) }), lookup());
+      expect([name, evaluateRule(forbidden, captured).status, evaluateRule(tools("allowed", "lookup_order", "issue_refund"), captured).status]).toEqual([name, "inconclusive", "inconclusive"]);
+      expect(evaluateRule(tools("forbidden", "refund"), captured).status).toBe("pass");
+    }
+  });
+
+  test("a tool request without a name leaves every absence open but not a recorded call", () => {
+    const captured = snapshot(agent, model("first", { "gen_ai.response.finish_reasons": ["tool_calls"] }), model("second", { "gen_ai.response.finish_reasons": ["tool_calls"] }), lookup());
+    expect(captured).toMatchObject({ toolsComplete: false, metrics: { toolCalls: null } });
+    expect(captured.unrecordedTools).toBeUndefined();
+    expect(evaluateRule(tools("required", "lookup_order"), captured).status).toBe("pass");
+    expect(evaluateRule(tools("forbidden", "lookup_order"), captured).status).toBe("fail");
+    for (const rule of [forbidden, tools("required", "issue_refund"), tools("allowed", "lookup_order"), attempts("issue_refund", 0)]) expect(evaluateRule(rule, captured).status).toBe("inconclusive");
   });
 });
 
@@ -240,6 +290,7 @@ describe("requests outside the usual response attributes", () => {
     for (const end of [whole.indexOf('"late'), whole.indexOf('"order"') + 3, whole.indexOf(',"arguments"'), whole.length - 1]) {
       const generation = model("first", { "gen_ai.output.messages": whole.slice(0, end) });
       expect([end, status(forbidden, agent, generation, lookup())]).toEqual([end, "inconclusive"]);
+      expect(status(tools("required", "lookup_order"), agent, generation, lookup())).toBe("pass");
       expect(snapshot(agent, generation, refund()).toolsComplete).toBe(true);
     }
   });

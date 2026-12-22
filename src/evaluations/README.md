@@ -20,7 +20,16 @@ Input matching and response checks operate on captured text. Prompts whose norma
 
 Deterministic checks support output equality and containment, valid JSON and safe JSON-path equality, required/forbidden tools, ordered tool sequences, recorded errors, and token/duration/reported-cost budgets. Tool order uses completed-call intervals; overlapping or unrecorded intervals cannot establish a strict sequence.
 
-A trace without tool spans shows that no tool ran only if the model never asked for one. When a captured model response requests a tool, each request needs its own recorded execution. Otherwise tool rules and tool-call budgets are inconclusive. A response too damaged to read has the same effect in a trace that records no executions. Instrument tool execution as well as model calls before relying on **forbidden** rules.
+A trace without tool spans shows that no tool ran only if the model never asked for one. Each tool request needs its own recorded execution. Requests are read from model responses, from span events such as `gen_ai.choice`, and from the messages after the last user message in a later model input.
+
+A request without a recorded execution withholds only the answers that depend on it:
+
+- Recorded calls stay certain. A recorded forbidden or unexpected call fails even if another request has no execution.
+- A rule about other tools keeps its verdict. If only a hosted `web_search` or an output tool such as `final_result` is unrecorded, **required** `lookup_order` can still pass.
+- A rule that needs the unrecorded tool to be absent, present or counted is inconclusive. So are exact paths, and tool-call budgets that recorded calls do not already exceed.
+- If the capture does not name the requested tool, every tool that has no recorded call is in doubt.
+
+A cut-off response counts the requests written before the cut. The part after the cut is unknown. It makes absent tools inconclusive only in a trace that records no executions, so a long trace that records its tools stays gradable. A request hidden by the cut in such a trace is not detected. Shared project checks do not store span events, so a response recorded only as events counts as unreadable there. Instrument tool execution as well as model calls before relying on **forbidden** rules.
 
 Tool-argument rules compare a declared JSON path in the captured arguments of a named tool with an expected JSON value. Choose **at least one** or **every** matching call. No matching calls fail when identity coverage is complete. At least one proven match satisfies the first mode; one proven contradiction fails the second. Missing, malformed, redacted, or truncated arguments leave the remaining question inconclusive. JSON numbers that change during JavaScript parsing are rejected in expectations and unavailable in captured arguments; encode exact identifiers such as `9007199254740993` as strings. A completed tool call can have known arguments even if execution failed; use an error rule when execution success is required. Historical snapshots without argument evidence remain readable and unavailable for this check; they are never filled from later source edits.
 
