@@ -4,6 +4,35 @@ The Evaluations workspace turns captured agent runs into repeatable quality chec
 
 For a conversation that spans several runs, [check a scenario](../../docs/evaluation-scenarios.md) against scripted mock calls or a captured conversation. Each turn can require an exact reply and tool order.
 
+## Review a sample
+
+Open a completed experiment to filter by failed check type, missing inputs,
+ungraded cases, review status or disagreement. Each failure group counts
+distinct cases. One case may belong to multiple groups. Choose a 10%, 20%
+or 50% sample. The sample size rounds up. Cases are ranked by experiment
+and case IDs, so increasing the sample keeps all the cases already selected.
+Adding ratings leaves the sample unchanged.
+
+Agreement compares the most recent human rating per case with the overall
+automatic verdict, excluding ungraded cases. Reviews never change a verdict.
+Downloads still include the full experiment. Rubric templates are editable
+starting points. Applying one makes no network request and never grants
+permission to run a model.
+
+Choose **Review** on a result to focus its rating. Saving a case that leaves
+the chosen filter moves on to the next case in it. Once a filter is empty,
+all cases are shown again. Filtering or switching cases keeps unfinished
+notes separate until you leave the experiment. They also stay in place while
+the daemon is briefly unavailable. Clearing the workspace erases them, even
+if this page was disconnected when it happened.
+After rating a case with one model rubric, expand **Compare model scores
+with human ratings**. A false pass means the model passed a case that a
+person failed. A false failure means the reverse. Each preview groups
+matching inputs by provider, model, rubric, threshold and grader version.
+Missing scores, contradictory evidence and cases with other checks are
+excluded. Changing the passing score recalculates agreement locally,
+without sending any requests or changing the frozen experiment.
+
 ## From a trace to a regression check
 
 1. Open an agent run and choose **More actions** > **Evaluate run**, or open **Evaluations** in the sidebar.
@@ -11,6 +40,8 @@ For a conversation that spans several runs, [check a scenario](../../docs/evalua
 3. Create a dataset and add a named case. Declare the expected output, JSON value, tool behavior or resource limit; review the expectation before saving.
 4. Choose a captured candidate run for every case and start an experiment. A later replay can supply another candidate run after its trace finishes.
 5. Inspect each result and its evidence. Compare a baseline and candidate experiment against the same dataset revision, then add a separate human review where useful.
+
+To start from a tool call, open the span and choose **Create regression case**. Select a dataset or create one. The link carries only the run and span IDs. When the capture supports it, the editor suggests two checks that require the tool and allow zero recorded errors across the run. The response stays on automatic agent selection. Review the input, response and checks, then choose **Add case** and **Save new revision**. If the tool cannot be verified or the capture is incomplete, redacted or truncated, write your own checks or choose a different source.
 
 Evaluation scores captured evidence. Starting an experiment does not automatically rerun registered agents or reproduce their environment. The recorded candidate input must match the frozen case input; missing, redacted or different inputs make the case inconclusive. This prevents unrelated tasks from appearing to prove an improvement.
 
@@ -98,6 +129,8 @@ comparison when a rule version has changed.
 Human pass/fail reviews and notes are separate, append-only decisions. They do not rewrite automatic scores. Deleting a source run or dataset preserves frozen experiment history. Clearing all local data removes evaluation history and cancels active jobs.
 
 ## Repeated-trial evidence
+
+The [trial matrix guide](./trial-matrix.md) covers recurring checks, unresolved cases, review disagreements and links back to individual experiments.
 
 In the **Repeated trials** section of Evaluations, select 2–20 completed or cancelled experiments from one frozen dataset revision and choose **Analyze selected trials**. Every selected case and trial stays in the denominator. The same captured run cannot appear twice for a case, including when it was graded again under another experiment name. Distinct captures do not establish independent sampling or identical agent configuration.
 

@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
 import { queryString, queryTime, roundUsd, runAgent, runUsesModel, StatsRequestError } from "./common";
-import { loadRunRows, runRowStatus, selectRunAggregates, type CostSource, type RunRow } from "./run-facts";
+import { readRunWindow, runRowStatus, type CostSource, type RunRow } from "./run-facts";
 import { AGENT_FILTER_CHARS } from "../run-agent";
 import { RUN_STATUS_FILTER_VALUES, runOutcome, runStatusFilterMembers, type RunOutcome, type RunStatus } from "../run-status";
 import { isSampleRun } from "../sample-runs";
@@ -215,7 +215,7 @@ export function countRuns(db: Database, dbPath: string, rawQueries: readonly Rec
   const params: number[] = [];
   if (queries.every(query => query.since !== undefined)) { where.push("r.started_at >= ?"); params.push(Math.min(...queries.map(query => query.since!))); }
   if (queries.every(query => query.until !== undefined)) { where.push("r.started_at < ?"); params.push(Math.max(...queries.map(query => query.until!))); }
-  const rows = loadRunRows(db, dbPath, selectRunAggregates(db, where.join(" AND "), params));
+  const rows = readRunWindow(db, dbPath, where.join(" AND "), params);
   const statusOf = statusCache(Date.now());
   return queries.map(query => rows.reduce((count, row) => count + (runMatchesQuery(row, query, statusOf) ? 1 : 0), 0));
 }
@@ -232,7 +232,7 @@ export function listRuns(db: Database, dbPath: string, rawQuery: Record<string, 
   }
   if (query.since !== undefined) { where.push("r.started_at >= ?"); params.push(query.since); }
   if (query.until !== undefined) { where.push("r.started_at < ?"); params.push(query.until); }
-  const matching = loadRunRows(db, dbPath, selectRunAggregates(db, where.join(" AND "), params)).filter(row => runMatchesQuery(row, query, statusOf));
+  const matching = readRunWindow(db, dbPath, where.join(" AND "), params).filter(row => runMatchesQuery(row, query, statusOf));
   const keyed = matching.map(row => ({ row, value: sortValue(row, query.sort), id: row.id }));
   keyed.sort((a, b) => compare(a, b, query.order));
   const start = query.cursor ? keyed.findIndex(item => compare(item, query.cursor!, query.order) > 0) : 0;
@@ -262,7 +262,7 @@ export interface RunFacets {
 export function runFacets(db: Database, dbPath: string): RunFacets {
   const agents = new Set<string>(), models = new Set<string>();
   let hasOwnRuns = false;
-  for (const row of loadRunRows(db, dbPath, selectRunAggregates(db, "1 = 1", []))) {
+  for (const row of readRunWindow(db, dbPath, "1 = 1", [])) {
     const agent = runAgent(row);
     if (agent) agents.add(agent);
     for (const model of row.facts.models) models.add(model);

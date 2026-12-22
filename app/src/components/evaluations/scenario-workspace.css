@@ -1,5 +1,5 @@
-.scenario-workspace {
-  container: scenario / inline-size;
+.evaluation-workspace.scenario-workspace {
+  container: scenario evaluations / inline-size;
   overflow-wrap: anywhere;
 }
 .scenario-toolbar {

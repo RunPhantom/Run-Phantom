@@ -133,11 +133,12 @@ export function evaluatePredicate(predicate: Predicate, context: EvaluationConte
     const response = responses.find(event => event.data.requestId === body.data.requestId)!;
     const selected = selectPath(body.data.body, predicate.path);
     if (!selected.found || hasUnavailableValue(selected.value)) return unknown("The declared response path was missing or unavailable.", [body]);
-    if (!structurallyEqual(selected.value, predicate.equals)) return verdict("fail", "The complete SDK-reported response differs from the declared business value.", [body]);
+    // Keep the matched start so saved business checks can be rechecked without synthesizing a request.
+    const evidence = [start, response, body];
+    if (!structurallyEqual(selected.value, predicate.equals)) return verdict("fail", "The complete SDK-reported response differs from the declared business value.", evidence);
     if (predicate.phase === "acceptance" && !(typeof response.data.status === "number" && response.data.status >= 200 && response.data.status < 300)) {
-      return verdict("fail", "The declared acceptance response did not have a successful HTTP status.", [response, body]);
+      return verdict("fail", "The declared acceptance response did not have a successful HTTP status.", evidence);
     }
-    const evidence = [response, body];
     if (predicate.witness) {
       const witness = predicate.witness;
       const observed = relevant.filter(event => witness.kind === "state" ? event.type === "state" && event.data.store === witness.store

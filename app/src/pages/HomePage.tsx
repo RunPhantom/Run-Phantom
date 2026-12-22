@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Clock3, RefreshCw } from "lucide-react";
+import { ArrowRight, Clock3, RefreshCw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Eyebrow } from "@/components/ui/typography";
@@ -14,10 +14,11 @@ import type { RunListPage } from "../api/runs";
 import { RECENT_RUN_LIMIT, RECENT_RUNS_KEY, RUNS_KEY, useRecentRuns } from "../hooks/use-runs";
 import { useRunPhantomConnectionStatus, useRunPhantomEvent } from "../hooks/use-runphantom-ws";
 import { useRegisterCommands } from "../shell/commands";
+import { plural } from "../utils/helpers";
 import { KpiStrip } from "./overview/HomeKpis";
 import { ActivityPanel, AgentsPanel, ModelsPanel, NeedsALookPanel, RunsOverTimePanel } from "./overview/HomePanels";
 import { HomeEmptyState } from "./overview/HomeEmptyState";
-import { WINDOW_COPY, headlineParts, headlineText, isWorkspaceEmpty } from "./overview/home-model";
+import { WINDOW_COPY, headlineParts, headlineText, isWorkspaceEmpty, runsLink, widerWindowForRuns } from "./overview/home-model";
 
 // /api/overview aggregates every run in the window (p95 ~50 ms at 5,000 runs over 30d), and a streaming
 // agent emits a WebSocket frame per token, so live refreshes are throttled harder than the Runs list's 400 ms.
@@ -90,7 +91,7 @@ export function HomePage() {
   const scheduleRefresh = useThrottledRefresh(refresh, live);
   useRunPhantomEvent("spans", scheduleRefresh);
   useRunPhantomEvent("live", scheduleRefresh);
-  useRunPhantomEvent("clear", scheduleRefresh);
+  useRunPhantomEvent("clear", () => setPausedRuns(undefined));
 
   const setWindow = useCallback((next: OverviewWindow) => {
     setParams(current => {
@@ -99,6 +100,12 @@ export function HomePage() {
       return updated;
     }, { replace: true });
   }, [setParams]);
+
+  const showEarlierRuns = (next: OverviewWindow) => {
+    // The shortcut disappears once runs load. Leave focus on the matching persistent control.
+    document.getElementById(`home-window-${next}`)?.focus();
+    setWindow(next);
+  };
 
   useRegisterCommands(OVERVIEW_WINDOW_OPTIONS.map((option, index) => ({
     id: `home:window-${option}`,
@@ -129,6 +136,8 @@ export function HomePage() {
   // Both queries decide emptiness; rendering on the overview alone flashed a dashboard of zeros first.
   const settled = !!data && !latest.isPending;
   const empty = settled && isWorkspaceEmpty(data, latest.data?.total ?? null);
+  const history = data?.kpis.runs.value === 0 && latest.data?.total ? latest.data : undefined;
+  const previous = history ? data?.kpis.runs.previous ?? 0 : 0;
   const copy = WINDOW_COPY[selection];
   const stale = overview.isPlaceholderData;
 
@@ -140,6 +149,13 @@ export function HomePage() {
           <h1 className="rp-type-headline mt-2 text-rp-ink" data-home-headline>
             {settled && !empty ? <Headline overview={data} /> : empty ? "Nothing captured yet." : "Overview"}
           </h1>
+          {settled && previous > 0 && (
+            <Button asChild variant="link" size="sm" className="rp-touch-target mt-1">
+              <Link to={runsLink({ since: data.window.previousFrom, until: data.window.previousTo })}>
+                {plural(previous, "run")} in the previous {WINDOW_COPY[data.window.selection].short}<ArrowRight aria-hidden="true" />
+              </Link>
+            </Button>
+          )}
         </div>
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           <WindowSelector value={selection} onChange={setWindow} />
@@ -172,16 +188,24 @@ export function HomePage() {
                 <Button type="button" variant="link" size="sm" onClick={() => void overview.refetch()}>Retry</Button>
               </p>
             )}
-            <KpiStrip overview={data} />
-            <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-12">
-              <div className="min-w-0 lg:col-span-7 2xl:col-span-8"><RunsOverTimePanel overview={data} /></div>
-              <div className="min-w-0 lg:col-span-5 2xl:col-span-4"><NeedsALookPanel overview={data} /></div>
-            </div>
+            {!history && (
+              <>
+                <KpiStrip overview={data} />
+                <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-12">
+                  <div className="min-w-0 lg:col-span-7 2xl:col-span-8"><RunsOverTimePanel overview={data} /></div>
+                  <div className="min-w-0 lg:col-span-5 2xl:col-span-4"><NeedsALookPanel overview={data} /></div>
+                </div>
+              </>
+            )}
             <div className="grid grid-cols-[minmax(0,1fr)] gap-4 md:grid-cols-2 xl:grid-cols-3">
-              <AgentsPanel overview={data} />
-              <ModelsPanel overview={data} />
-              <div className="md:col-span-2 xl:col-span-1">
-                <ActivityPanel runs={latest.data?.runs} liveRuns={data.liveRuns} limit={RECENT_RUN_LIMIT} />
+              {!history && <><AgentsPanel overview={data} /><ModelsPanel overview={data} /></>}
+              <div className={history ? "col-span-full" : "md:col-span-2 xl:col-span-1"}>
+                <ActivityPanel
+                  runs={latest.data?.runs}
+                  liveRuns={data.liveRuns}
+                  limit={RECENT_RUN_LIMIT}
+                  history={history && { total: history.total, wider: widerWindowForRuns(data.window, history.runs), onChange: showEarlierRuns }}
+                />
               </div>
             </div>
             <p className="flex items-center gap-1.5 text-12 text-rp-ink-subtle">
@@ -218,6 +242,7 @@ function WindowSelector({ value, onChange }: { value: OverviewWindow; onChange: 
       {OVERVIEW_WINDOW_OPTIONS.map(option => (
         <button
           key={option}
+          id={`home-window-${option}`}
           type="button"
           aria-pressed={option === value}
           aria-label={WINDOW_COPY[option].option}

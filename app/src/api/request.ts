@@ -1,3 +1,5 @@
+export class ApiError extends Error { constructor(message: string, readonly status: number) { super(message); } }
+
 function isJson(res: Response): boolean {
   return (res.headers.get("content-type") ?? "").includes("application/json");
 }
@@ -11,7 +13,7 @@ export async function apiJson<T>(path: string, init?: RequestInit): Promise<T> {
       : typeof body?.error?.message === "string"
         ? body.error.message
         : `API error ${res.status}`;
-    throw new Error(message);
+    throw new ApiError(message, res.status);
   }
   // A 200 that isn't JSON (e.g. the SPA index.html served for an unknown /api
   // route) must not reach res.json() and reject with an opaque SyntaxError.
