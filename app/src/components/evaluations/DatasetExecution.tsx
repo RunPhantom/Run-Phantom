@@ -1,90 +1,270 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
+import { History, Play } from "lucide-react";
 import type { DatasetRevision } from "../../../../src/evaluations/protocol";
-import type { DatasetExecution as Execution, ExecutionDraft, AttemptStatus } from "../../../../src/evaluations/execution-protocol";
+import type { DatasetExecution as Execution, ExecutionCapabilities, ExecutionHistory, ExecutionRequest } from "../../../../src/evaluations/execution-protocol";
+import { datasetExecutionApi } from "../../api/dataset-execution";
+import { plural } from "../../utils/helpers";
 import { Button } from "../ui/button";
-import { Field, Select } from "./field";
+import { DisabledReason, Field, Select } from "./field";
+import { ExecutionResults } from "./ExecutionResults";
+import type { ExperimentCandidates } from "./experiment-candidates";
+import { executionCandidates, matchesRevision } from "./execution-candidates";
 
-export interface ExecutionCapabilities {
-  enabled: boolean;
-  endpoints: Array<{ name: string; available: boolean; reason: string; maximumAttemptCostUsd: number }>;
+export type DatasetExecutionClient = typeof datasetExecutionApi;
+type ExecutionProps = {
+  revision: DatasetRevision;
+  client?: DatasetExecutionClient;
+  onUseCaptures?: (candidates: ExperimentCandidates) => void;
+};
+type Setup = Omit<ExecutionRequest, "operationKey">;
+type ReadAction = "refresh" | "cancel" | "download" | "propose";
+type Action = "setup" | "history" | "start" | ReadAction;
+type View = { kind: "setup"; capabilities: ExecutionCapabilities } | { kind: "history"; history: ExecutionHistory };
+const active = (item: Pick<Execution, "status">) => item.status === "queued" || item.status === "running";
+const historyTime = new Intl.DateTimeFormat(undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+
+function checkIdentity(item: Execution, revision: DatasetRevision, id: string) {
+  if (item.id !== id || !matchesRevision(item, revision)) {
+    throw new Error("This execution belongs to a different revision.");
+  }
+  return item;
 }
-export interface DatasetExecutionClient {
-  capabilities(signal: AbortSignal): Promise<ExecutionCapabilities>;
-  start(draft: ExecutionDraft, signal: AbortSignal): Promise<Execution>;
-  get(id: string, signal: AbortSignal): Promise<Execution>;
-  cancel(id: string, signal: AbortSignal): Promise<Execution>;
+
+export function DatasetExecution(props: ExecutionProps) {
+  const { revision } = props;
+  return <DatasetExecutionForm key={`${revision.datasetId}:${revision.version}:${revision.hash}`} {...props} />;
 }
 
-const attemptLabels: Record<AttemptStatus, string> = { not_started: "Not started", running: "Request running", transport_success: "Response received", failed: "Request failed", timed_out: "Timed out", cancelled: "Cancelled", interrupted: "Interrupted", unavailable: "Unavailable" };
-
-/** Unmounted until the native coordinator and durable admission routes are qualified. */
-export function DatasetExecution(props: { revision: DatasetRevision; client: DatasetExecutionClient }) {
-  return <DatasetExecutionForm key={`${props.revision.datasetId}:${props.revision.version}:${props.revision.hash}`} {...props} />;
-}
-
-function DatasetExecutionForm({ revision, client }: { revision: DatasetRevision; client: DatasetExecutionClient }) {
-  const [enabled, setEnabled] = useState(false), [capabilities, setCapabilities] = useState<ExecutionCapabilities | null>(null);
-  const [endpoint, setEndpoint] = useState(""), [concurrency, setConcurrency] = useState(1), [attempts, setAttempts] = useState(1), [deadline, setDeadline] = useState(30_000);
-  const [permission, setPermission] = useState(false), [retryPermission, setRetryPermission] = useState(false);
-  const [execution, setExecution] = useState<Execution | null>(null), [error, setError] = useState(""), [busy, setBusy] = useState(false);
-  const generation = useRef(0), request = useRef<AbortController | null>(null);
+function DatasetExecutionForm({ revision, client = datasetExecutionApi, onUseCaptures }: ExecutionProps) {
+  const [view, setView] = useState<View | null>(null);
+  const [execution, setExecution] = useState<Execution | null>(null);
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState<Action | null>(null);
+  const request = useRef<AbortController | null>(null);
+  const historyButton = useRef<HTMLButtonElement>(null);
   const identity = useRef<{ signature: string; key: string } | null>(null);
-  useEffect(() => () => { generation.current++; request.current?.abort(); }, [revision.datasetId, revision.version]);
-  const selected = capabilities?.endpoints.find(item => item.name === endpoint);
-  const active = execution?.status === "queued" || execution?.status === "running";
-  async function perform<T>(work: (signal: AbortSignal) => Promise<T>, consume: (value: T) => void) {
-    const current = ++generation.current; request.current?.abort(); const controller = new AbortController(); request.current = controller;
-    setBusy(true); setError("");
-    try { const value = await work(controller.signal); if (generation.current === current) consume(value); }
-    catch (cause) { if (generation.current === current) setError(cause instanceof Error ? cause.message : "Execution request could not finish."); }
-    finally { if (generation.current === current) setBusy(false); }
+  const busy = pending !== null;
+  const running = !!execution && active(execution);
+  const proposal = onUseCaptures && execution ? executionCandidates(execution, revision) : null;
+  const configuring = view?.kind === "setup" || pending === "setup";
+  useEffect(() => () => request.current?.abort(), []);
+
+  // A poll must never replace a cancellation or another selection, even if its response arrives last.
+  useEffect(() => {
+    if (busy || !execution || !active(execution)) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const next = await client.get(execution.id, controller.signal);
+        if (!controller.signal.aborted && !request.current) setExecution(checkIdentity(next, revision, execution.id));
+      } catch {
+        if (!controller.signal.aborted && !request.current) {
+          setExecution(null);
+          setView(null);
+          setError("Could not refresh the execution. Check execution history for its latest status.");
+        }
+      }
+    }, 1500);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [busy, client, execution, revision]);
+
+  async function perform<T>(action: Action, work: (signal: AbortSignal) => Promise<T>, consume: (value: T) => void) {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setPending(action);
+    setError("");
+    try {
+      const value = await work(controller.signal);
+      if (!controller.signal.aborted) consume(value);
+    } catch (cause) {
+      if (controller.signal.aborted) return;
+      setView(null);
+      setExecution(null);
+      const message = cause instanceof Error ? cause.message : "Execution request failed.";
+      setError(action === "start" || action === "cancel" ? `${message} Check execution history before starting again. The agent may have received the request.` : message);
+    } finally {
+      request.current = null;
+      if (!controller.signal.aborted) setPending(null);
+    }
   }
-  function optIn(checked: boolean) {
-    generation.current++; request.current?.abort(); setBusy(false); setEnabled(checked); setPermission(false); setRetryPermission(false); setEndpoint(""); setCapabilities(null); setError("");
-    if (checked) void perform(signal => client.capabilities(signal), setCapabilities);
+
+  function open(mode: "setup" | "history") {
+    setView(null);
+    setExecution(null);
+    void perform(mode, async (signal): Promise<{ view: View; record: Execution | null }> => {
+      const history = await client.history(revision, signal);
+      const existing = history.items.find(active);
+      // Opening the form recovers work already under way before asking for fresh consent.
+      if (mode === "setup" && !existing) {
+        return { view: { kind: "setup", capabilities: await client.capabilities(signal) }, record: null };
+      }
+      const latest = existing ?? history.items[0];
+      const record = latest ? checkIdentity(await client.get(latest.id, signal), revision, latest.id) : null;
+      return { view: { kind: "history", history }, record };
+    }, value => {
+      setView(value.view);
+      setExecution(value.record);
+      if (value.record && value.record.request.operationKey === identity.current?.key) identity.current = null;
+    });
   }
-  function start() {
-    if (!selected?.available || !permission || (attempts > 1 && !retryPermission)) return;
-    const fields = { datasetId: revision.datasetId, version: revision.version, datasetHash: revision.hash, endpointName: endpoint,
-      concurrency, timeoutMs: deadline, maxAttempts: attempts, maxCostPerAttemptUsd: selected.maximumAttemptCostUsd,
-      maxTotalCostUsd: selected.maximumAttemptCostUsd * revision.cases.length * attempts, allowSideEffects: true as const };
-    const signature = JSON.stringify(fields);
+
+  function start(options: Setup) {
+    // A dropped acknowledgement can be retried with the same key without dispatching twice.
+    const signature = JSON.stringify(options);
     if (identity.current?.signature !== signature) identity.current = { signature, key: crypto.randomUUID() };
-    const draft = { ...fields, operationKey: identity.current.key };
-    void perform(signal => client.start(draft, signal), value => { setExecution(value); identity.current = null; });
+    const draft = { ...options, operationKey: identity.current.key };
+    void perform("start", signal => client.start(draft, signal), value => {
+      if (value.request.operationKey !== draft.operationKey) throw new Error("The execution identity changed.");
+      setExecution(checkIdentity(value, revision, value.id));
+      identity.current = null;
+      setView(null);
+    });
   }
-  function download() {
-    if (!execution) return;
-    const url = URL.createObjectURL(new Blob([JSON.stringify(execution, null, 2)], { type: "application/json" }));
-    const anchor = document.createElement("a"); anchor.href = url; anchor.download = `dataset-execution-${execution.id}.json`; anchor.click(); setTimeout(() => URL.revokeObjectURL(url), 0);
+
+  function read(id: string, action: ReadAction = "refresh") {
+    void perform(action, signal => action === "cancel" ? client.cancel(id, signal) : client.get(id, signal), value => {
+      const current = checkIdentity(value, revision, id);
+      setExecution(current);
+      if (action === "propose") {
+        const refreshed = executionCandidates(current, revision);
+        if (!refreshed || !proposal || refreshed.assignments.some((item, index) => item.runId !== proposal.assignments[index]?.runId)) {
+          throw new Error("The captures changed. Open execution history to review them again.");
+        }
+        onUseCaptures?.(refreshed);
+        return;
+      }
+      if (action !== "download") return;
+      const url = URL.createObjectURL(new Blob([JSON.stringify(current, null, 2)], { type: "application/json" }));
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `dataset-execution-${id}.json`;
+      anchor.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
   }
-  return <section aria-label="Explicit dataset execution" className="space-y-4 border-t border-rp-line-muted pt-5">
-    <h2 className="text-sm font-semibold">Run the frozen dataset</h2>
-    <p className="max-w-2xl text-xs leading-relaxed text-[color:var(--rp-ink-soft)]">Execute revision {revision.version} of {revision.datasetName} through a locally registered agent endpoint. This starts new agent work and may invoke tools. Grading existing captured runs remains a separate action.</p>
-    <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={enabled} disabled={busy || active} onChange={event => optIn(event.target.checked)} /><span>Enable explicit execution for this dataset</span></label>
-    {enabled && <div className="space-y-4">
-      {!capabilities && !error && <p role="status" className="text-xs">Checking registered execution capability…</p>}
-      {capabilities && !capabilities.enabled && <p className="text-xs">Dataset execution is disabled in this daemon. Your captured evaluations remain available.</p>}
-      {capabilities?.enabled && <>
-        <Field label="Registered execution endpoint"><Select value={endpoint} disabled={busy || active} onChange={event => { setEndpoint(event.target.value); setPermission(false); }}><option value="">Choose a registered endpoint</option>{capabilities.endpoints.map(item => <option key={item.name} value={item.name} disabled={!item.available}>{item.name}{item.available ? "" : " (unavailable)"}</option>)}</Select></Field>
-        {selected && <p className="text-xs">{selected.reason} Maximum admitted cost: ${(selected.maximumAttemptCostUsd * revision.cases.length * attempts).toFixed(6)} USD. Actual provider cost may be unavailable.</p>}
-        <div className="grid gap-3 sm:grid-cols-3">
-          <Field label="Concurrent cases"><Select value={concurrency} disabled={busy || active} onChange={event => setConcurrency(Number(event.target.value))}><option value={1}>1 case</option><option value={2}>2 cases, shared global limit</option></Select></Field>
-          <Field label="Maximum attempts per case"><Select value={attempts} disabled={busy || active} onChange={event => { setAttempts(Number(event.target.value)); setRetryPermission(false); }}><option value={1}>1 — no retry</option><option value={2}>2 — retry on failure</option><option value={3}>3 — retry on failure</option></Select></Field>
-          <Field label="Total admission deadline"><Select value={deadline} disabled={busy || active} onChange={event => setDeadline(Number(event.target.value))}><option value={10_000}>10 seconds</option><option value={30_000}>30 seconds</option><option value={120_000}>120 seconds</option></Select></Field>
-        </div>
-        <p className="text-xs">{revision.cases.length} frozen cases · {revision.cases.length * attempts} planned attempt slots. Failures, timeouts and cancellations remain in the result. Endpoint acceptance does not prove completed capture or final server persistence.</p>
-        <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={permission} disabled={busy || active} onChange={event => setPermission(event.target.checked)} /><span>I allow new endpoint and tool side effects for every case.</span></label>
-        {attempts > 1 && <label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={retryPermission} disabled={busy || active} onChange={event => setRetryPermission(event.target.checked)} /><span>I allow repeated side effects when an attempt fails or times out.</span></label>}
-        <Button disabled={busy || active || !revision.cases.length || !selected?.available || !permission || (attempts > 1 && !retryPermission)} onClick={start}>Run frozen revision {revision.version}</Button>
-      </>}
-    </div>}
-    {error && <p role="alert" className="break-words text-xs text-[color:var(--rp-danger)]">{error}</p>}
-    {execution && <div aria-label="Dataset execution results" className="space-y-3 text-xs">
-      <p role="status">Execution {execution.status} · {execution.cases.length} frozen cases · revision {execution.dataset.version}</p>
-      <p className="break-all">Execution identity: {execution.id}</p>
-      <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={busy} onClick={() => void perform(signal => client.get(execution.id, signal), setExecution)}>Refresh execution</Button>{active && <Button variant="outline" disabled={busy} onClick={() => void perform(signal => client.cancel(execution.id, signal), setExecution)}>Cancel remaining work</Button>}<Button variant="outline" onClick={download}>Download execution JSON</Button></div>
-      <ol className="space-y-4">{execution.cases.map(item => <li key={item.case.id} className="space-y-2 border-b border-[color:var(--rp-border)] pb-3"><h3 className="font-semibold">{item.case.name}</h3><details><summary className="cursor-pointer">Frozen case input</summary><pre className="mt-2 whitespace-pre-wrap break-words">{item.case.input ?? "Unavailable"}</pre></details><p>Captured grading: {item.grading.status}. {item.grading.reason}</p><ol className="space-y-2">{item.attempts.map(attempt => <li key={attempt.id} className="space-y-1"><p>Attempt {attempt.index + 1}: {attemptLabels[attempt.status]} · {attempt.sideEffects === "not_dispatched" ? "No dispatch" : "External side effects may have occurred"}</p><p className="break-words">{attempt.reason}</p><p className="break-all">Attempt identity: {attempt.id}</p><p>Actual cost: {attempt.actualCostUsd === null ? "Unavailable" : `${attempt.actualCostUsd} USD`}</p>{attempt.runId && <a className="break-all" href={`/runs/${encodeURIComponent(attempt.runId)}`}>Open newly captured run</a>}</li>)}</ol></li>)}</ol>
-    </div>}
+
+  return <section aria-label="Explicit dataset execution" className="min-w-0 space-y-3 border-y border-rp-line-muted py-4 text-13 leading-5 [overflow-wrap:anywhere]">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h2 className="text-sm font-semibold">Run the frozen dataset</h2>
+      <div className="flex flex-wrap gap-2">
+        <Button ref={historyButton} variant="outline" size="sm" disabled={busy} loading={pending === "history"} onClick={() => open("history")}>
+          <History aria-hidden="true" />Execution history
+        </Button>
+        {!running && (execution || view?.kind === "history") && <Button variant="ghost" size="sm" className="px-1 sm:px-3" disabled={busy}
+          onClick={() => { setExecution(null); setView(null); historyButton.current?.focus(); }}>Hide results</Button>}
+      </div>
+    </div>
+    <p className="max-w-3xl text-rp-ink-soft">Send the saved inputs from {revision.datasetName}, revision {revision.version}, to a local agent. The agent may use tools. Grading existing captured runs remains a separate action.</p>
+    <label className="flex min-h-10 items-center gap-2 font-medium">
+      <input type="checkbox" checked={configuring} disabled={busy || running} onChange={event => event.target.checked ? open("setup") : setView(null)} />
+      Enable explicit execution for this dataset
+    </label>
+    {pending === "setup" && <p className="evaluation-meta" role="status">Checking local agents and recent executions…</p>}
+    {view?.kind === "setup" && <ExecutionSetup revision={revision} capabilities={view.capabilities} busy={busy} onStart={start} onRecheck={() => open("setup")} />}
+    {view?.kind === "history" && (view.history.items.length === 0
+      ? <p role="status" className="evaluation-empty-note">No executions for this revision yet.</p>
+      : <Field label="Saved execution" hint={view.history.truncated ? "Showing the latest executions for this revision." : undefined}>
+        <Select className="truncate" disabled={busy} value={execution?.id ?? ""} onChange={event => read(event.target.value)}>
+          {view.history.items.map(item => <option key={item.id} value={item.id}>
+            {item.id.slice(0, 8)} · {historyTime.format(item.createdAt)} · {item.endpointName} · {item.id === execution?.id ? execution.status : item.status}
+          </option>)}
+        </Select>
+      </Field>)}
+    {error && <p role="alert" className="evaluation-alert">{error}</p>}
+    {execution && <ExecutionResults key={execution.id} execution={execution} running={running} busy={busy} focusOnStart={!view}
+      onUseCaptures={proposal ? () => read(execution.id, "propose") : undefined}
+      onAction={action => read(execution.id, action)} />}
   </section>;
+}
+
+function ExecutionSetup({ revision, capabilities, busy, onStart, onRecheck }: {
+  revision: DatasetRevision; capabilities: ExecutionCapabilities; busy: boolean; onStart: (options: Setup) => void; onRecheck: () => void;
+}) {
+  const [endpoint, setEndpoint] = useState("");
+  const [concurrency, setConcurrency] = useState(1);
+  const [attempts, setAttempts] = useState(1);
+  const [deadline, setDeadline] = useState(30_000);
+  const [permission, setPermission] = useState(false);
+  const [retryPermission, setRetryPermission] = useState(false);
+  const reasonId = useId();
+  const selected = capabilities.endpoints.find(item => item.name === endpoint);
+  const withheld = revision.cases.filter(item => item.input === null || item.sourceRedacted || item.sourceTruncated).length;
+  const hasRubric = revision.cases.some(item => item.rules.some(rule => rule.kind === "rubric"));
+  const { executions, attempts: saved } = capabilities.retained;
+  const blocker = !revision.cases.length ? "Save at least one case first."
+    : withheld === revision.cases.length ? "None of the saved inputs can be sent."
+    : executions.used >= executions.limit ? `This profile already keeps ${executions.limit} saved executions. Delete a dataset that has some first.`
+    : saved.used + revision.cases.length * attempts > saved.limit
+      ? `Only ${plural(Math.max(0, saved.limit - saved.used), "more attempt")} can be saved. ${attempts > 1 ? "Allow fewer attempts or delete" : "Delete"} a dataset with saved executions.`
+    : !selected?.available || selected.maximumAttemptCostUsd !== 0 ? "Choose an available local agent."
+    : !permission ? "Confirm that the agent can act on the saved inputs."
+    : attempts > 1 && !retryPermission ? "Confirm repeated actions or choose one attempt." : null;
+  function resetConsent() { setPermission(false); setRetryPermission(false); }
+
+  if (!capabilities.enabled || !capabilities.endpoints.some(item => item.available && item.maximumAttemptCostUsd === 0)) return <div className="evaluation-empty-note space-y-1">
+    <p role="status" className="font-medium text-rp-ink">{capabilities.enabled ? "No local agent is available for this revision." : "Dataset execution is disabled in this daemon."}</p>
+    {capabilities.reason && capabilities.reason !== "Dataset execution is disabled by the local policy." && <p>{capabilities.reason}</p>}
+    <p>You can still grade captured runs in a new experiment.</p>
+    {capabilities.endpoints.map(item => <p key={item.name}>{item.name} · {item.reason}</p>)}
+    <details><summary>Set up a free local test agent</summary>
+      <ol className="list-decimal space-y-2 pl-5">
+        <li>On a POSIX host, start a test agent you control on <code>127.0.0.1</code> or <code>[::1]</code>. Use an isolated environment with free tools.</li>
+        <li>Add the agent name and local URL to <code>~/.runphantom/<wbr />agents.json</code>. Keep credentials out of both files.</li>
+        <li>As the daemon user, create <code>~/.runphantom/<wbr />dataset-execution-policy.json</code> with mode <code>0600</code>. Enable the same name and URL with <code>free_local</code> and both budgets set to zero.</li>
+      </ol>
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <Button size="sm" variant="outline" disabled={busy} onClick={onRecheck}>Check local policy again</Button>
+        <a className="inline-flex min-h-10 items-center font-medium text-rp-blue hover:underline" target="_blank" rel="noopener noreferrer"
+          href="https://github.com/RunPhantom/Run-Phantom/blob/main/docs/dataset-execution.md#register-a-test-endpoint">View the policy example and trace requirements</a>
+      </div>
+    </details>
+  </div>;
+
+  return <div className="space-y-4 motion-safe:animate-fade-rise">
+    <Field label="Registered execution endpoint">
+      <Select value={endpoint} disabled={busy} onChange={event => { setEndpoint(event.target.value); resetConsent(); }}>
+        <option value="">Choose a registered endpoint</option>
+        {capabilities.endpoints.map(item => <option key={item.name} value={item.name} disabled={!item.available || item.maximumAttemptCostUsd !== 0}>
+          {item.name}{item.available ? "" : " (unavailable)"}
+        </option>)}
+      </Select>
+    </Field>
+    {capabilities.endpoints.filter(item => !item.available).map(item => <p key={item.name} className="evaluation-meta">{item.name} · {item.reason}</p>)}
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,196px),1fr))] gap-3">
+      <Field label="Concurrent cases"><Select value={concurrency} disabled={busy} onChange={event => { setConcurrency(Number(event.target.value)); resetConsent(); }}>
+        <option value={1}>1 case</option><option value={2}>2 cases</option>
+      </Select></Field>
+      <Field label="Maximum attempts per case"><Select value={attempts} disabled={busy} onChange={event => { setAttempts(Number(event.target.value)); resetConsent(); }}>
+        <option value={1}>1 · No retry</option><option value={2}>2 · Retry once</option><option value={3}>3 · Retry twice</option>
+      </Select></Field>
+      <Field label="Total time limit"><Select value={deadline} disabled={busy} onChange={event => { setDeadline(Number(event.target.value)); resetConsent(); }}>
+        <option value={10_000}>10 seconds</option><option value={30_000}>30 seconds</option><option value={120_000}>120 seconds</option>
+      </Select></Field>
+    </div>
+    <div className="rounded-md border border-rp-wash-border bg-rp-wash px-4 py-3">
+      <p className="font-medium">{plural(revision.cases.length, "saved case")} · Up to {plural((revision.cases.length - withheld) * attempts, "request")} · $0 authorized provider spend</p>
+      <p className="mb-1 text-rp-ink-soft">The time limit includes queue time. Only a fresh matching trace can verify the result.</p>
+      {withheld > 0 && <p>{plural(withheld, "case")} with missing or withheld input will remain inconclusive.</p>}
+      {hasRubric && <p>Model rubrics stay inconclusive here. Run an experiment to use a model judge.</p>}
+      <label className="flex min-h-10 items-center gap-2 py-2"><input type="checkbox" checked={permission} disabled={busy || !selected?.available} onChange={event => setPermission(event.target.checked)} />
+        I allow new endpoint and tool side effects for every case.
+      </label>
+      {attempts > 1 && <label className="flex min-h-10 items-center gap-2 py-2"><input type="checkbox" checked={retryPermission} disabled={busy || !selected?.available} onChange={event => setRetryPermission(event.target.checked)} />
+        I allow repeated side effects when an attempt fails or times out.
+      </label>}
+    </div>
+    <div className="flex flex-wrap items-center gap-3">
+      <Button loading={busy} disabled={!!blocker} aria-describedby={blocker ? reasonId : undefined} onClick={() => {
+        if (busy || blocker || !selected) return;
+        onStart({
+          datasetId: revision.datasetId, version: revision.version, datasetHash: revision.hash, endpointName: endpoint,
+          policyDigest: selected.policyDigest, concurrency, timeoutMs: deadline, maxAttempts: attempts,
+          maxCostPerAttemptUsd: 0, maxTotalCostUsd: 0, allowSideEffects: true,
+          ...(attempts > 1 ? { allowRetrySideEffects: true } : {}),
+        });
+      }}><Play aria-hidden="true" />Run frozen revision {revision.version}</Button>
+      <DisabledReason id={reasonId} reason={blocker} />
+    </div>
+  </div>;
 }

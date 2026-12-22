@@ -259,17 +259,6 @@ export function SpanDrawer({ span, spans, agentRootIds, traceStart, mode, onClos
           <h3 className="mt-1 break-words font-display text-17 font-semibold leading-6 tracking-[-0.01em] text-rp-ink">{span.name}</h3>
         </div>
         <div className="flex flex-shrink-0 items-center gap-0.5">
-          {actions.map(action => {
-            const Icon = action.icon;
-            return (
-              <button key={action.id} type="button" data-span-action={action.id}
-                onClick={() => runAction(action)}
-                className="inline-flex h-7 items-center gap-1 rounded-control border border-rp-line px-2 text-12 font-medium text-rp-ink hover:bg-rp-row-hover">
-                {Icon && <Icon aria-hidden="true" className="size-3.5" />}
-                {action.label}
-              </button>
-            );
-          })}
           <CopyButton value={() => stepAsJson(span)} label="Copy step as JSON" />
           <CopyButton value={() => stepLink(window.location.origin, location.pathname, location.search, span.id)} label="Copy link to step" icon={Link2} />
           {mode !== "sheet" && (
@@ -280,8 +269,21 @@ export function SpanDrawer({ span, spans, agentRootIds, traceStart, mode, onClos
           )}
         </div>
       </div>
-      <div className="mt-1 flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-12 text-rp-ink-subtle">
-        {metaParts.map((part, index) => <span key={index} className="inline-flex min-w-0 items-center">{part}</span>)}
+      <div className="mt-1 flex flex-wrap items-center justify-between gap-2">
+        <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-12 text-rp-ink-subtle">
+          {metaParts.map((part, index) => <span key={index} className="inline-flex min-w-0 items-center">{part}</span>)}
+        </div>
+        {actions.map(action => {
+          const Icon = action.icon;
+          return (
+            <button key={action.id} type="button" data-span-action={action.id}
+              onClick={() => runAction(action)}
+              className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-control border border-rp-wash-border bg-rp-wash px-2.5 text-12 font-medium text-rp-blue transition-colors duration-fast hover:border-rp-blue focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-rp-blue motion-reduce:transition-none sm:min-h-8">
+              {Icon && <Icon aria-hidden="true" className="size-3.5 shrink-0" />}
+              {action.label}
+            </button>
+          );
+        })}
       </div>
       {actionError && <p role="alert" data-span-action-error className="mt-1.5 break-words text-12 text-rp-danger">{actionError}</p>}
     </div>

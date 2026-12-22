@@ -23,6 +23,7 @@ import { PromptsPage } from "./pages/PromptsPage";
 import { PlaygroundPage } from "./pages/PlaygroundPage";
 import { ConnectPage } from "./pages/ConnectPage";
 import { openInPlaygroundAction } from "./components/playground/open-in-playground";
+import { toolRegressionAction } from "./components/evaluations/tool-regression";
 import { registerSpanAction } from "./components/run-detail/span-actions";
 import { RouteError } from "./components/RouteError";
 import { sendRunPhantomMessage, useRunPhantomConnectionStatus } from "./hooks/use-runphantom-ws";
@@ -37,6 +38,7 @@ import { ShellCommands } from "./shell/ShellCommands";
 import { CommandPaletteTrigger, ThemeToggle } from "./shell/HeaderActions";
 
 registerSpanAction(openInPlaygroundAction);
+registerSpanAction(toolRegressionAction);
 
 const DISCONNECTED_NOTICE_DELAY_MS = 100;
 
@@ -78,7 +80,8 @@ function AppLayout() {
         <ShellCommands />
         <NavSidebar />
         <SidebarInset id="runphantom-main" tabIndex={-1}>
-          <div className="relative flex h-full flex-col overflow-hidden">
+          {/* Keep scrollIntoView inside the route. An overflow-hidden wrapper can also scroll the header away. */}
+          <div className="relative flex h-full min-h-0 flex-col overflow-clip">
             <header data-workspace-header className="flex h-16 shrink-0 items-center justify-between gap-2 border-b border-rp-line bg-rp-surface px-3 sm:gap-3 sm:px-4 lg:px-6">
               <div className="flex min-w-0 items-center gap-4">
                 <SidebarTrigger className="size-11 shrink-0 rounded-control border border-rp-line text-rp-ink hover:bg-rp-row-hover hover:text-rp-ink lg:size-9" />
