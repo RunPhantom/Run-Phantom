@@ -91,7 +91,7 @@ export function HomePage() {
   const scheduleRefresh = useThrottledRefresh(refresh, live);
   useRunPhantomEvent("spans", scheduleRefresh);
   useRunPhantomEvent("live", scheduleRefresh);
-  useRunPhantomEvent("clear", scheduleRefresh);
+  useRunPhantomEvent("clear", () => setPausedRuns(undefined));
 
   const setWindow = useCallback((next: OverviewWindow) => {
     setParams(current => {

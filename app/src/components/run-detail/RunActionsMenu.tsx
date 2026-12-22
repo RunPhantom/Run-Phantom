@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { flushSync } from "react-dom";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, ClipboardCheck, Download, FlaskConical, MoreHorizontal, Paperclip, Pencil, ShieldCheck, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -10,6 +10,8 @@ import { Dialog } from "../ui/dialog";
 import { OutcomeDialogContent } from "../verification/RunOutcomes";
 import { deleteRun } from "../../api/runs";
 import { evidenceApi } from "../../api/evaluations";
+import { useRegisterCommands } from "../../shell/commands";
+import { safeDecodeParam } from "../../utils/helpers";
 import type { Run } from "../../utils/types";
 
 export const HEADER_ACTION = cn(buttonVariants({ variant: "secondary", size: "sm" }), "gap-1.5 px-2.5 [&_svg]:size-3.5 md:h-7 [@media(pointer:coarse)]:min-w-11");
@@ -32,6 +34,17 @@ export function MoreMenu({ runId, onAnnotate, onDownload, triggerRef: externalTr
   const deletingRuns = useRunDeletions();
   const deleteError = useRunDeletionError(runId);
   const deleting = !!runId && deletingRuns.has(runId);
+  const { runId: routeId } = useParams();
+  // Replay can mount two run headers. Only offer actions for the trace the URL identifies.
+  const current = !!runId && !!routeId && safeDecodeParam(routeId) === runId && !deleting;
+  useRegisterCommands(current ? [
+    { id: `evaluate:${runId}`, group: "Current run", label: "Evaluate this run", icon: FlaskConical,
+      keywords: ["test case", "regression", "eval"], run: () => navigate(evaluationPath(runId)) },
+    { id: `verify:${runId}`, group: "Current run", label: "Verify app for this run", icon: ShieldCheck,
+      keywords: ["verification", "browser"], run: () => navigate(verificationPath(runId)) },
+    { id: `report:${runId}`, group: "Current run", label: "Attach test report", icon: Paperclip,
+      keywords: ["evidence", "import"], run: () => navigate(runEvidencePath(runId)) },
+  ] : [], [current, runId]);
 
   useEffect(() => {
     if (!open) return;
@@ -124,9 +137,9 @@ export function MoreMenu({ runId, onAnnotate, onDownload, triggerRef: externalTr
         <div ref={menuRef} id={menuId} role="menu" aria-label="Run actions" onKeyDown={onMenuKeyDown} className="rp-pop absolute right-0 top-full z-50 mt-1 min-w-[200px] overflow-hidden rounded-md border border-rp-line bg-rp-surface p-1 shadow-e3">
           {onAnnotate && <button type="button" role="menuitem" className={item} onClick={() => { close(); onAnnotate(); }}><Pencil aria-hidden="true" />Annotate</button>}
           {onDownload && <button type="button" role="menuitem" className={item} onClick={() => { close(); onDownload(); }}><Download aria-hidden="true" />Download</button>}
-          {runId && <Link role="menuitem" className={item} to={`/verification?runId=${encodeURIComponent(runId)}`} onClick={close}><ShieldCheck aria-hidden="true" />Verify app</Link>}
+          {runId && <Link role="menuitem" className={item} to={verificationPath(runId)} onClick={close}><ShieldCheck aria-hidden="true" />Verify app</Link>}
           {runId && <button type="button" role="menuitem" className={cn(item, "[@media(pointer:coarse)]:min-h-11")} onClick={() => { close(); setOutcomeRun(runId); }}><ClipboardCheck aria-hidden="true" />Outcome evidence</button>}
-          {runId && <Link role="menuitem" className={item} to={`/evaluations?runId=${encodeURIComponent(runId)}`} onClick={close}><FlaskConical aria-hidden="true" />Evaluate run</Link>}
+          {runId && <Link role="menuitem" className={item} to={evaluationPath(runId)} onClick={close}><FlaskConical aria-hidden="true" />Evaluate run</Link>}
           {runId && <button
             type="button"
             role="menuitem"
@@ -153,6 +166,8 @@ export function MoreMenu({ runId, onAnnotate, onDownload, triggerRef: externalTr
   );
 }
 
+const evaluationPath = (runId: string) => `/evaluations?runId=${encodeURIComponent(runId)}`;
+const verificationPath = (runId: string) => `/verification?runId=${encodeURIComponent(runId)}`;
 const runEvidencePath = (runId: string) => `/evaluations?view=evidence&anchorKind=run&anchorId=${encodeURIComponent(runId)}`;
 
 /** Links to imported test reports only when at least one is attached to this run. */
