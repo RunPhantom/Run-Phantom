@@ -13,7 +13,7 @@ import { RepeatedTrials } from "../components/evaluations/RepeatedTrials";
 import { StartExperiment, ExperimentResults, CompareExperiments } from "../components/evaluations/Experiments";
 import { textareaClass } from "../components/evaluations/RuleEditor";
 import { evaluationsApi, type DatasetRevision, type Experiment } from "../api/evaluations";
-import { LossyJsonNumberError, parseJsonEvidence } from "../../../src/evaluations/json-evidence";
+import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "../../../src/evaluations/json-evidence";
 import { ExternalEvidencePanel } from "../components/ExternalEvidencePanel";
 import { FindingComparison } from "../components/evaluations/FindingComparison";
 import { EvaluationNavigation } from "../components/evaluations/EvaluationNavigation";
@@ -90,7 +90,16 @@ export function EvaluationsPage() {
   async function perform(work: () => Promise<void>) { if (busyRef.current) return; busyRef.current = true; setBusy(true); setError(""); try { await work(); } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not complete this operation."); } finally { busyRef.current = false; setBusy(false); } }
   function saved(next: DatasetRevision) { queryClient.setQueryData(["evaluations", "revision", next.datasetId, next.version], next); selectRevision(next.datasetId, next.version); void queryClient.invalidateQueries({ queryKey: ["evaluations", "datasets"] }); setNotice(`Saved ${next.datasetName}, revision ${next.version}.`); }
   function started(next: Experiment) { queryClient.setQueryData(["evaluations", "experiment", next.id], next); setSelectedExperiment(next.id); setExperimentOpen(false); void queryClient.invalidateQueries({ queryKey: ["evaluations", "experiments"] }); setNotice(`Experiment ${next.name} started. Results fill in as each check finishes.`); }
-  async function importJson(value: string) { if (new TextEncoder().encode(value).byteLength > MAX_IMPORT_BYTES) throw new Error("Dataset import exceeds 2 MiB."); let parsed: unknown; try { parsed = parseJsonEvidence(value); } catch (cause) { if (cause instanceof LossyJsonNumberError) throw cause; throw new Error("Dataset import is not valid JSON."); } saved(await evaluationsApi.importDataset(parsed)); setPortableJson(""); setCreateOpen(false); setNotice("Portable dataset imported. Local source identities were not imported."); }
+  async function importJson(value: string) {
+    if (new TextEncoder().encode(value).byteLength > MAX_IMPORT_BYTES) throw new Error("Dataset import exceeds 2 MiB.");
+    let parsed: unknown;
+    try { parsed = parseUniqueJsonEvidence(value); } catch (cause) {
+      if (cause instanceof LossyJsonNumberError || cause instanceof DuplicateJsonKeyError) throw cause;
+      throw new Error("Dataset import is not valid JSON.");
+    }
+    saved(await evaluationsApi.importDataset(parsed)); setPortableJson(""); setCreateOpen(false);
+    setNotice("Portable dataset imported. Local source identities were not imported.");
+  }
   async function createDataset() { saved(await evaluationsApi.createDataset(datasetName.trim())); setDatasetName(""); setCreateOpen(false); }
   const queryError = datasets.error ?? revision.error ?? experiments.error;
   const evidence = params.get("view") === "evidence";

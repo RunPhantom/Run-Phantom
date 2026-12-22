@@ -1,7 +1,7 @@
 import { getDrizzleDb } from "../db";
 import { getReplayTraces } from "../replay-map";
 import { loadSnapshot } from "./loader";
-import { boundRuleResult, evaluateRule, CODE_EVALUATOR_VERSION, RUBRIC_EVALUATOR_VERSION, TOOL_ARGUMENT_EVALUATOR_VERSION } from "./rules";
+import { boundRuleResult, evaluateRule, evaluatorVersion } from "./rules";
 import { executeFrozen, type EndpointDispatch } from "./executor";
 import { registeredExecutionDispatcher } from "./execution-endpoint";
 import { type ExecutionStore, type ExecutionAuthority } from "./execution-store";
@@ -11,8 +11,7 @@ import { EvaluationError } from "./validation";
 
 function unavailable(item: ExecutionCase, reason: string): ExecutionCase["grading"] {
   return { status: "inconclusive", runId: null, reason, checks: item.case.rules.map(rule => boundRuleResult({
-    status: "inconclusive", source: rule.kind === "rubric" ? "llm" : "code",
-    evaluatorVersion: rule.kind === "rubric" ? RUBRIC_EVALUATOR_VERSION : rule.kind === "toolArgument" ? TOOL_ARGUMENT_EVALUATOR_VERSION : CODE_EVALUATOR_VERSION,
+    status: "inconclusive", source: rule.kind === "rubric" ? "llm" : "code", evaluatorVersion: evaluatorVersion(rule),
     score: null, reason, actual: null, expected: rule, spanIds: [], redacted: false, truncated: false,
   })) };
 }
@@ -107,7 +106,7 @@ export async function coordinateExecution(id: string, token: string, store: Exec
       if (counts.get(capture.runId) !== 1) { item.grading = unavailable(item, "One captured run is attributed to multiple planned attempts"); continue; }
       const checks = item.case.rules.map(rule => {
         const result = evaluateRule(rule, capture.snapshot!);
-        return rule.kind === "rubric" ? { ...result, source: "llm" as const, evaluatorVersion: RUBRIC_EVALUATOR_VERSION } : result;
+        return rule.kind === "rubric" ? { ...result, source: "llm" as const, evaluatorVersion: evaluatorVersion(rule) } : result;
       });
       const status = checks.some(check => check.status === "fail") ? "fail" : checks.some(check => check.status === "inconclusive") ? "inconclusive" : "pass";
       item.grading = { status, checks, runId: capture.runId, reason: "Graded the complete fresh capture against frozen case rules" };

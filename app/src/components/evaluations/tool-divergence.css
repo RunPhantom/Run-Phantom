@@ -1,0 +1,37 @@
+.evaluation-tool-change {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  padding: 12px 14px;
+  background: var(--rp-canvas-blue);
+  border-inline-start: 3px solid var(--rp-accent);
+  border-radius: var(--rp-radius-sm);
+}
+.evaluation-tool-reason {
+  display: flex;
+  gap: 8px;
+  flex: 1 1 254px;
+  min-width: 0;
+}
+.evaluation-tool-reason > svg { flex: none; margin-top: 2px; color: var(--rp-accent); }
+.evaluation-tool-reason p { color: var(--rp-ink-muted); margin-top: 2px; }
+.evaluation-tool-jumps { display: flex; flex: 1 1 232px; justify-content: flex-end; min-width: 0; gap: 8px; }
+.evaluation-tool-jumps a {
+  display: grid;
+  min-width: 0;
+  min-height: 44px;
+  padding: 5px 10px;
+  border: 1px solid var(--rp-line);
+  border-radius: var(--rp-radius-sm);
+  background: var(--rp-surface);
+  scroll-margin-top: 76px;
+}
+.evaluation-tool-jumps span { display: flex; align-items: center; gap: 3px; font-weight: 500; }
+.evaluation-tool-jumps code { color: var(--rp-ink); font-size: 12px; }
+.evaluation-tool-jumps a:focus-visible { outline: 2px solid var(--rp-focus); outline-offset: 2px; }
+.evaluation-tool-path a[aria-current="step"] { background: var(--rp-canvas-blue); border-color: var(--rp-accent); }
+@media (max-width: 660px) {
+  .evaluation-tool-jumps a { flex: 1; }
+}

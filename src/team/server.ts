@@ -469,7 +469,7 @@ export async function createTeamServer(input: TeamConfig = loadTeamConfig(), opt
   }));
   app.get(`${p}/audit`, wrap((req, res) => send(res, store.listAudit(scope(req, "admin"), pageQuery(req)))));
   app.get(`${p}/checks`, wrap((req, res) => send(res, checks.list(scope(req), pageQuery(req)))));
-  app.post(`${p}/checks`, wrap(async (req, res) => { const ctx = scope(req, "editor"); send(res, await checks.create(ctx, await jsonBody(req, L.CHECK_REQUEST_BYTES), states.get(req)!.signal), 201, L.CHECK_BYTES); }));
+  app.post(`${p}/checks`, wrap(async (req, res) => { const ctx = scope(req, "editor"); send(res, await checks.create(ctx, await jsonBody(req, L.CHECK_REQUEST_BYTES, true), states.get(req)!.signal), 201, L.CHECK_BYTES); }));
   app.get(`${p}/checks/:checkId`, wrap((req, res) => send(res, checks.get(scope(req), req.params.checkId), 200, L.CHECK_BYTES)));
   app.get(`${p}/checks/:checkId/report`, wrap((req, res) => { const report = checks.report(scope(req), req.params.checkId); res.setHeader("Content-Disposition", `attachment; filename="runphantom-check-${req.params.checkId}.json"`); send(res, report, 200, L.CHECK_BYTES); }));
 

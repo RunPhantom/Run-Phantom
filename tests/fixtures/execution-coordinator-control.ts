@@ -110,7 +110,7 @@ try {
     assert.equal(result.cases[0].attempts[0].status, "transport_success"); assert.equal(result.cases[0].grading.status, "pass");
     assert.equal(result.cases[1].grading.status, "fail");
     assert.equal(result.cases[11].grading.checks[0].source, "llm");
-    assert.equal(result.cases[11].grading.checks[0].evaluatorVersion, "rubric:1");
+    assert.equal(result.cases[11].grading.checks[0].evaluatorVersion, "rubric:2");
     for (const item of result.cases.slice(2, -1)) { assert.equal(item.grading.status, "inconclusive", item.case.id); assert.equal(item.grading.checks.length, 1, item.case.id); }
     assert.equal(result.cases.at(-1)!.grading.status, "pass", "Unique persisted event survives bounded replay-map eviction");
     assert.equal(result.cases[0].grading.runId, traceId(1));
