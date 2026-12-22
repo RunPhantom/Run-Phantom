@@ -10,6 +10,8 @@ The Evaluations workspace turns captured agent runs into repeatable quality chec
 4. Choose a captured candidate run for every case and start an experiment. A later replay can supply another candidate run after its trace finishes.
 5. Inspect each result and its evidence. Compare a baseline and candidate experiment against the same dataset revision, then add a separate human review where useful.
 
+To start from a tool call, open the span and choose **Create regression case**. Select a dataset or create one. The link carries only the run and span IDs. When the capture supports it, the editor suggests two checks that require the tool and allow zero recorded errors across the run. The response stays on automatic agent selection. Review the input, response and checks, then choose **Add case** and **Save new revision**. If the tool cannot be verified or the capture is incomplete, redacted or truncated, write your own checks or choose a different source.
+
 Evaluation scores captured evidence. Starting an experiment does not automatically rerun registered agents or reproduce their environment. The recorded candidate input must match the frozen case input; missing, redacted or different inputs make the case inconclusive. This prevents unrelated tasks from appearing to prove an improvement.
 
 Input matching and response checks operate on captured text. Prompts whose normalization would discard images, audio or files are unavailable for matching; identical text alone does not establish that two multimodal requests are the same.
@@ -24,17 +26,57 @@ Every check is **pass**, **fail** or **inconclusive**, with its expected and obs
 
 Unknown usage is displayed as **Unavailable**. Cache and reasoning details are not added to totals a second time. Ambiguous nested usage is withheld instead of double-counted. Duration is the wall-time window of captured completed spans. Cost budgets use instrumentation-reported USD cost, with no assumption that an unpriced call was free. These are measurements of captured spans, not a guarantee of complete instrumentation or task correctness.
 
+## Tool policies
+
+Choose **Tool attempt limit** to count one named tool, including attempts that returned errors.
+For instance, set the tool to `refund`, the limit to `1`, and the grouping argument to
+`refundRequest.id`. Use a stable string shared by retries. A different ID on every attempt
+will hide duplicates. Leave the argument blank to limit the tool across the whole run.
+A maximum permits zero calls. Pair with **Required** if at least one must occur.
+
+A missing, redacted or non-string grouping value makes the check inconclusive unless a
+known group already exceeds the limit. The group values stay out of check results.
+This checks captured attempts. Confirm durable writes separately with a server receipt.
+
+**Exact order and counts** requires the entire named sequence without extra calls.
+Overlapping intervals cannot establish exact order. **Same calls in any order** allows
+parallel calls and preserves repeated names. **Allowed tools only** permits any number of
+calls from a closed list. Existing ordered subsequences still allow extra calls.
+Older installations may reject datasets containing these newer rules.
+
+Tool names must fit in 128 UTF-8 bytes on a single line with no leading or
+trailing whitespace. Missing or conflicting identities and repeated JSON keys
+cannot establish that a tool was absent or that only allowed tools ran.
+OpenTelemetry `execute_tool`, AI SDK `ai.toolCall` and OpenInference `TOOL` spans
+need `gen_ai.tool.name`, `ai.toolCall.name` or `tool.name`. Their span labels
+describe the operation and are never read as a tool name.
+Snapshots still count these spans toward the overall tool-call budget.
+
+JSON expectations and dataset imports reject duplicate object keys, including
+escaped aliases. Captured arguments or responses with duplicate keys cannot
+prove a JSON-path match. A syntax-only check still accepts valid JSON.
+
 ## Versioning and comparison
 
 Saving a dataset edit appends a new revision; concurrent edits use an expected-version check. Each revision retains its source links, source snapshots, rules and content hash. Exported JSON contains portable definitions and can be imported as a new dataset without executing code.
 
 Experiments freeze the selected revision, every candidate snapshot and the evaluator versions before scoring. Completed machine scores remain unchanged. Comparisons require compatible evaluator/snapshot versions and identical dataset revisions and case membership. Every case contributes to the denominator, including inconclusive results. A missing measurement yields an unavailable delta.
 
-New deterministic checks record `code:2`, which withholds JSON-path comparisons when parsing captured numbers would round, underflow or overflow. Syntax-only JSON checks still validate the captured syntax. Historical `code:1` results remain frozen and cannot be combined with the corrected evaluator in a comparison or repeated-trial analysis. Tool-argument and model-rubric versions remain `toolargs:1` and `rubric:1`.
+Tool arguments use `toolargs:2`, tool names and sequences use `trajectory:1`,
+attempt limits use `toolcount:1`, and JSON-path checks use `jsonpath:1`.
+Text, JSON syntax, budgets and recorded error checks retain `code:2`. Model
+rubrics use `rubric:2` so that stricter handling of duplicate fields, rounded
+scores and contradictory completion markers stays visible in the evidence.
+The CLI still reads historical `code:1`, `code:2`, `rubric:1` and `toolargs:1`
+results. Comparisons and repeated trials require the same
+evaluator version for each corresponding rule. Re-evaluate both sides of a
+comparison when a rule version has changed.
 
 Human pass/fail reviews and notes are separate, append-only decisions. They do not rewrite automatic scores. Deleting a source run or dataset preserves frozen experiment history. Clearing all local data removes evaluation history and cancels active jobs.
 
 ## Repeated-trial evidence
+
+The [trial matrix guide](./trial-matrix.md) covers recurring checks, unresolved cases, review disagreements and links back to individual experiments.
 
 In the **Repeated trials** section of Evaluations, select 2–20 completed or cancelled experiments from one frozen dataset revision and choose **Analyze selected trials**. Every selected case and trial stays in the denominator. The same captured run cannot appear twice for a case, including when it was graded again under another experiment name. Distinct captures do not establish independent sampling or identical agent configuration.
 
@@ -65,3 +107,16 @@ The existing MCP server includes `eval_dataset`, `eval_run`, `eval_compare` and 
 From the repository, `bun scripts/check-evaluation.ts --experiment ID --format junit --output results.junit.xml` writes a new report file and returns 0 only for a complete passing experiment. Failed/inconclusive/nonterminal outcomes return 1; operational errors or incompatible comparisons return 2. An existing output file is not overwritten. JUnit uses failures for contradicted checks and errors for inconclusive evidence or an unfinished experiment gate. All cases remain in the denominator. Optional baseline comparison does not excuse preexisting candidate failures.
 
 Dataset and experiment sizes, input acquisition, retained evidence, job count and provider responses are bounded. Redacted or truncated evidence is identified explicitly. The original trace replay and the application verification tools keep their existing roles.
+
+## Inspect a change
+
+Select a regression or improvement count in the experiment list. Focus a case
+and use the arrow keys or J and K to move through the filtered group. Changed
+verdicts show the candidate reason. A word diff is available only for complete
+responses with matching inputs. Tool links open the original span when it is
+still available. A changed answer or tool path does not establish causality.
+
+The list uses `POST /api/evaluations/compare-summaries` with one to eight
+`{baseline, candidate}` ID pairs inside `pairs`. Counts follow request order.
+A missing or incompatible pair returns null in its slot. Malformed requests
+fail as a whole. The response contains no case names or trace contents.

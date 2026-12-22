@@ -23,7 +23,7 @@ export const evaluationsApi = {
   },
   exportDataset: (id: string, version?: number) => apiJson<DatasetExport>(`${datasetPath(id)}/export${versionQuery(version)}`),
   importDataset: (value: unknown) => apiJson<DatasetRevision>(`${root}/datasets/import`, jsonInit("POST", value)),
-  snapshot: (id: string, outputSpanId?: string) => apiJson<Snapshot>(`${root}/runs/${encodeURIComponent(id)}/snapshot${outputSpanId ? `?outputSpanId=${encodeURIComponent(outputSpanId)}` : ""}`),
+  snapshot: (id: string, outputSpanId?: string, signal?: AbortSignal) => apiJson<Snapshot>(`${root}/runs/${encodeURIComponent(id)}/snapshot${outputSpanId ? `?outputSpanId=${encodeURIComponent(outputSpanId)}` : ""}`, { signal, cache: "no-store" }),
   responseSpans: (runId: string) => apiJson<{ spans: Array<{ id: string; name: string; spanType: string }>; truncated: boolean }>(`${root}/runs/${encodeURIComponent(runId)}/response-spans`),
   analyzeTrials: (experimentIds: string[], signal?: AbortSignal) => apiJson<TrialAnalysis>(`${root}/analyses/repeated-trials`, jsonInit("POST", { experimentIds }, { signal })),
   monitor: (request: MonitorRequest, signal: AbortSignal) => apiJson<MonitorPreview>(`${root}/monitor`, jsonInit("POST", request, { signal, cache: "no-store" })),
@@ -32,12 +32,16 @@ export const evaluationsApi = {
   judgeSpend: (signal?: AbortSignal) => apiJson<JudgeSpendTotals>(`${root}/judge-spend`, { signal, cache: "no-store" }),
   start: (draft: ExperimentDraft) => apiJson<Experiment>(`${root}/experiments`, jsonInit("POST", draft)),
   experiment: (id: string, signal?: AbortSignal) => apiJson<Experiment>(experimentPath(id), { signal }),
-  report: async (id: string, format: "json" | "junit") => {
-    const response = await fetch(`${experimentPath(id)}/report?${new URLSearchParams({ format })}`);
+  report: async (id: string, format: "json" | "junit" | "markdown", baseline?: string) => {
+    const query = new URLSearchParams({ format });
+    if (baseline) query.set("baseline", baseline);
+    const response = await fetch(`${experimentPath(id)}/report?${query}`, { cache: "no-store" });
     if (!response.ok) { const body = await response.json().catch(() => null); throw new Error(typeof body?.error === "string" ? body.error : "Could not export evaluation report."); }
     return response.blob();
   },
   cancel: (id: string) => apiJson<Experiment>(`${experimentPath(id)}/cancel`, { method: "POST" }),
+  compareSummaries: (pairs: Array<{ baseline: string; candidate: string }>, signal?: AbortSignal) =>
+    apiJson<Array<Comparison["summary"] | null>>(`${root}/compare-summaries`, { ...jsonInit("POST", { pairs }), signal }),
   compare: (baseline: string, candidate: string) => apiJson<Comparison>(`${root}/compare?${new URLSearchParams({ baseline, candidate })}`),
   reviews: (id: string) => apiJson<Review[]>(`${experimentPath(id)}/reviews`),
   review: (id: string, caseId: string, rating: "pass" | "fail", note: string) => apiJson<Review>(`${experimentPath(id)}/reviews`, jsonInit("POST", { caseId, rating, note })),

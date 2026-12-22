@@ -1,3 +1,4 @@
+import { EXECUTION_STORAGE_SQL } from "../helpers/execution-storage";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { once } from "node:events";
@@ -10,9 +11,9 @@ import { createServer } from "../../src/server";
 import { closeDb, getDrizzleDb } from "../../src/db";
 import { setReplayTrace } from "../../src/replay-map";
 import { loadSnapshot } from "../../src/evaluations/loader";
-import { freezeExecution, parseExecutionDraft } from "../../src/evaluations/executor";
-import { registeredExecutionDispatcher } from "../../src/evaluations/execution-endpoint";
-import { EXECUTION_STORAGE_SQL, ExecutionStore } from "../../src/evaluations/execution-store";
+import { freezeExecution, parseExecutionDraft, type EndpointDispatch } from "../../src/evaluations/executor";
+import { registeredExecutionDispatcher, readExecutionResponse } from "../../src/evaluations/execution-endpoint";
+import { ExecutionStore } from "../../src/evaluations/execution-store";
 import type { DatasetCase } from "../../src/evaluations/protocol";
 
 const scenario = Bun.argv[2], literal = "$& ${literal} <img src=x>";
@@ -62,16 +63,27 @@ try {
   console.log(JSON.stringify({ baseline: "actual OTLP/SQLite and original export acquired before coordinator import", scenario }));
   const { coordinateExecution } = await import("../../src/evaluations/execution-coordinator");
   const state = path.join(os.homedir(), ".runphantom"); fs.mkdirSync(state, { mode: 0o700, recursive: true });
-  fs.writeFileSync(path.join(state, "agents.json"), JSON.stringify({ native: { url: `http://127.0.0.1:${(endpoint.address() as { port: number }).port}/replay` } }), { mode: 0o600 });
-  fs.writeFileSync(path.join(state, "dataset-execution-policy.json"), JSON.stringify({ version: 1, enabled: true, endpoints: [{ endpointName: "native", revision: "1", enabled: true, costAccount: "free-fixture", costMode: "free_local", maximumAttemptMicrousd: 0, maximumTotalMicrousd: 0, maximumOutputTokens: 256, maximumIterations: 1 }] }), { mode: 0o600 });
+  const url = `http://127.0.0.1:${(endpoint.address() as { port: number }).port}/replay`;
+  fs.writeFileSync(path.join(state, "agents.json"), JSON.stringify({ native: { url } }), { mode: 0o600 });
+  fs.writeFileSync(path.join(state, "dataset-execution-policy.json"), JSON.stringify({ version: 1, enabled: true, endpoints: [{ endpointName: "native", url, revision: "1", enabled: true, costAccount: "free-fixture", costMode: "free_local", maximumAttemptMicrousd: 0, maximumTotalMicrousd: 0, maximumOutputTokens: 256, maximumIterations: 1 }] }), { mode: 0o600 });
   const names = scenario === "population" ? ["1-pass", "2-fail", "3-missing", "4-partial", "5-mismatch", "6-duplicate", "7-reused", "8-oversize", "9-stale", "10-future", "11-stream-open", "12-rubric", "13-shared", "14-shared", "15-preexisting", "16-fallback"] : ["1-pass", "2-missing"];
   const cases: DatasetCase[] = names.map(id => ({ id, name: id, input: literal, sourceRunId: id.endsWith("reused") ? traceId(99) : null,
     sourceSpanId: null, sourceOutput: null, tags: [], rules: id.endsWith("rubric") ? [{ kind: "rubric", provider: "openai", model: "unavailable-model", rubric: "Correct answer", threshold: 1 }] : [{ kind: "output", operation: "equals", value: "ok" }], sourceCapturedAt: null, sourceRedacted: false, sourceTruncated: false, sourceSnapshotVersion: null }));
   const frozen = freezeExecution({ datasetId: "fixture", datasetName: "Native fixture only", version: 1, hash: "a".repeat(64), createdAt: 1, cases }, parseExecutionDraft({ datasetId: "fixture", version: 1, datasetHash: "a".repeat(64), endpointName: "native", operationKey: scenario, allowSideEffects: true, timeoutMs: 5000, maxAttempts: scenario === "population" ? 1 : 2 }));
-  const native = registeredExecutionDispatcher("native", frozen.id);
-  db.exec(EXECUTION_STORAGE_SQL);
+  // Exercise actual HTTP and OTLP on hosts where the owner-only policy file cannot be verified.
+  const controlled: EndpointDispatch = async (_request, item, attempt, signal) => readExecutionResponse(await fetch(url, {
+    method: "POST", signal, redirect: "error", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ replayRunId: attempt.id, executionId: frozen.id, caseId: item.case.id,
+      userMessage: item.case.input, messages: [{ role: "user", content: item.case.input }] }),
+  }));
+  if (process.platform === "win32") assert.throws(() => registeredExecutionDispatcher("native", frozen.id), /policy file is unavailable/);
+  const useControlled = process.platform === "win32" || Bun.argv[3] === "controlled";
+  const native = useControlled
+    ? { dispatch: controlled, policy: { costAccount: "controlled" }, policyDigest: sha("controlled") }
+    : registeredExecutionDispatcher("native", frozen.id);
+  assert.ok(db.query("SELECT 1 FROM sqlite_master WHERE name='dataset_execution_receipts'").get());
   let current = true;
-  // Isolated authority control, not a qualified production kernel owner or migration.
+  // The fixture can revoke its own authority without closing the daemon.
   const authority = { assertCurrent() { if (!current) throw new Error("Fixture owner revoked"); } }, store = new ExecutionStore(db, authority);
   const foreignDb = new Database(path.join(os.homedir(), "foreign.db")); foreignDb.exec(EXECUTION_STORAGE_SQL);
   const foreign = new ExecutionStore(foreignDb, authority);
@@ -82,7 +94,7 @@ try {
   if (scenario === "population") await ingest(30, frozen.cases.find(item => item.case.id === "15-preexisting")!.attempts[0].id);
   const admitted = store.admit(frozen, { costAccount: native.policy.costAccount, policyDigest: native.policyDigest, maximumAttemptMicrousd: 0, maximumTotalMicrousd: 0 });
   const controller = new AbortController();
-  const running = coordinateExecution(frozen.id, admitted.token, store, authority, { signal: controller.signal });
+  const running = coordinateExecution(frozen.id, admitted.token, store, authority, { signal: controller.signal, ...(useControlled ? { dispatch: native.dispatch } : {}) });
   if (scenario !== "population") {
     await received;
     if (scenario === "stale-owner") current = false; else { store.cancel(frozen.id); controller.abort(); }
@@ -97,6 +109,8 @@ try {
   if (scenario === "population") {
     assert.equal(result.cases[0].attempts[0].status, "transport_success"); assert.equal(result.cases[0].grading.status, "pass");
     assert.equal(result.cases[1].grading.status, "fail");
+    assert.equal(result.cases[11].grading.checks[0].source, "llm");
+    assert.equal(result.cases[11].grading.checks[0].evaluatorVersion, "rubric:2");
     for (const item of result.cases.slice(2, -1)) { assert.equal(item.grading.status, "inconclusive", item.case.id); assert.equal(item.grading.checks.length, 1, item.case.id); }
     assert.equal(result.cases.at(-1)!.grading.status, "pass", "Unique persisted event survives bounded replay-map eviction");
     assert.equal(result.cases[0].grading.runId, traceId(1));
@@ -110,7 +124,7 @@ try {
   assert.equal(JSON.stringify(db.query("SELECT * FROM spans WHERE run_id=? ORDER BY id").all(traceId(99))), originalSql);
   assert.equal(JSON.stringify(db.query("SELECT * FROM runs WHERE id=?").get(traceId(99))), originalRunSql);
   const physical = fs.statSync(process.env.RUNPHANTOM_DB_PATH!);
-  const accounting = db.query("SELECT attempt_id,status,hold_microusd,charged_or_uncertain_microusd FROM dataset_execution_attempts WHERE execution_id=? ORDER BY case_id,position").all(frozen.id);
+  const accounting = db.query("SELECT attempt_id,status,hold_microusd,charged_or_uncertain_microusd FROM dataset_execution_attempts WHERE execution_id=? ORDER BY case_index,position").all(frozen.id);
   assert.equal(accounting.length, cases.length * frozen.request.maxAttempts);
   console.log(JSON.stringify({ scenario, sourceNativePid: process.pid, providerCalls: 0, nativeDb: { dev: physical.dev, ino: physical.ino, samePrivateConnection: true, foreignSameExecutionRefused: true }, capturedGrades: result.cases.map(item => [item.case.id, item.grading.status]), accounting, requests: requests.map(body => ({ eventUUID: body.replayRunId, executionId: body.executionId, caseId: body.caseId })), originalExportAndSqlUnchanged: true, originalHashes: { export: sha(original), spansSql: sha(originalSql), runSql: sha(originalRunSql) }, authority: "isolated fixture, kernel owner qualification pending" }));
 } finally {
