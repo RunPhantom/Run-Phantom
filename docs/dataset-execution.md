@@ -59,7 +59,7 @@ sent may finish. The rest are recorded as not dispatched, with the reason.
 
 ## Run and inspect
 
-In **Evaluations**, open a saved revision, select **Enable explicit execution
+In **Evaluations → Datasets**, open a saved revision, select **Enable explicit execution
 for this dataset**, review the agent and limits, then authorize the possible
 side effects. More than one attempt requires separate consent because a
 failed response can still mean the agent performed the action. Opening a

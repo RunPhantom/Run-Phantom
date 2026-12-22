@@ -1,17 +1,19 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import type { Experiment, Review } from "../../api/evaluations";
+import type { ReviewDraft as Draft } from "./review-drafts";
 import { Button } from "../ui/button";
 import { DisabledReason, Field, Select } from "./field";
 import { textareaClass } from "./RuleEditor";
 
-type Draft = Pick<Review, "rating" | "note">;
 const empty: Draft = { rating: "pass", note: "" };
 
-export function HumanReview({ cases, visible, selected, onSelect, ratingRef, busy, active, reviews, error, onSave, onRetry }: {
+export function HumanReview({ cases, visible, selected, onSelect, drafts, onDraft, ratingRef, busy, active, reviews, error, onSave, onRetry }: {
   cases: Experiment["results"];
   visible: Experiment["results"];
   selected: string;
   onSelect: (id: string) => void;
+  drafts: ReadonlyMap<string, Draft>;
+  onDraft: (caseId: string, draft: Draft | null) => void;
   ratingRef: RefObject<HTMLSelectElement | null>;
   busy: boolean;
   active: boolean;
@@ -22,7 +24,6 @@ export function HumanReview({ cases, visible, selected, onSelect, ratingRef, bus
   onRetry: () => void;
 }) {
   const reasonId = useId();
-  const [drafts, setDrafts] = useState(new Map<string, Draft>());
   const [feedback, setFeedback] = useState<{ role: "alert" | "status"; message: string } | null>(null);
   const caseField = useRef<HTMLSelectElement>(null);
   const saveButton = useRef<HTMLButtonElement>(null);
@@ -45,7 +46,7 @@ export function HumanReview({ cases, visible, selected, onSelect, ratingRef, bus
 
   function change(patch: Partial<Draft>) {
     setFeedback(null);
-    setDrafts(previous => new Map(previous).set(caseId, { ...draft, ...patch }));
+    onDraft(caseId, { ...draft, ...patch });
   }
 
   async function save() {
@@ -62,11 +63,7 @@ export function HumanReview({ cases, visible, selected, onSelect, ratingRef, bus
     }
     focusAfterSave.current = next && next !== caseId ? ratingRef : caseField;
     setFeedback({ role: "status", message: `Human review saved for ${name}. The automatic result is unchanged.` });
-    setDrafts(previous => {
-      const next = new Map(previous);
-      next.delete(caseId);
-      return next;
-    });
+    onDraft(caseId, null);
   }
 
   return <section aria-label="Human review" className="space-y-3 border-t border-rp-line pt-4">

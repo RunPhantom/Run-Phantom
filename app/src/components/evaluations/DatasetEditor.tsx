@@ -14,8 +14,10 @@ import { copyCaseExtras } from "../../../../src/evaluations/case-extras";
 import { toolRegression } from "./tool-regression";
 import { useDatasetDraftGuard, type BeforeDatasetChange } from "./use-dataset-draft-guard";
 
-export function DatasetEditor({ revision, latestVersion, initialRunId, onSaved, onDraft, guardRef }: {
+export function DatasetEditor({ revision, latestVersion, initialRunId, initialCaseId, onSaved, onDraft, guardRef }: {
   guardRef: Ref<BeforeDatasetChange>; revision: DatasetRevision; latestVersion: number; initialRunId: string;
+  /** Opens this saved case for editing instead of an empty form. */
+  initialCaseId?: string;
   onSaved: (revision: DatasetRevision) => void;
   /** Receives the revision that unsaved edits started from, then null once they are saved, discarded or unmounted. */
   onDraft: (revision: DatasetRevision | null) => void;
@@ -26,15 +28,17 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, onSaved, 
   const caseInput = useRef<HTMLInputElement>(null);
   const [savedCases] = useState<DatasetCaseDraft[]>(() => revision.cases.map(item => ({ id: item.id, name: item.name, ...(item.input === null ? {} : { input: item.input }), ...(item.sourceRunId ? { sourceRunId: item.sourceRunId } : {}), ...(item.sourceSpanId ? { sourceSpanId: item.sourceSpanId } : {}), tags: item.tags, rules: item.rules, ...copyCaseExtras(item) })));
   const [cases, setCases] = useState(savedCases);
-  const [sourceRunId, setSourceRunId] = useState(initialRunId);
-  const [sourceSpanId, setSourceSpanId] = useState("");
+  const [opened] = useState(() => initialCaseId ? savedCases.findIndex(item => item.id === initialCaseId) : -1);
+  const openedCase = savedCases[opened];
+  const [sourceRunId, setSourceRunId] = useState(openedCase ? openedCase.sourceRunId ?? "" : initialRunId);
+  const [sourceSpanId, setSourceSpanId] = useState(openedCase?.sourceSpanId ?? "");
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
-  const [editedName, setCaseName] = useState<string | null>(null);
-  const [tags, setTags] = useState("");
-  const [overrideInput, setOverrideInput] = useState(false);
-  const [input, setInput] = useState("");
+  const [editedName, setCaseName] = useState<string | null>(openedCase?.name ?? null);
+  const [tags, setTags] = useState(openedCase?.tags?.join(", ") ?? "");
+  const [overrideInput, setOverrideInput] = useState(openedCase?.input !== undefined);
+  const [input, setInput] = useState(openedCase?.input ?? "");
   const [editedRules, setRules] = useState<RuleDraft[] | null>(null);
-  const [editing, setEditing] = useState<number | null>(null);
+  const [editing, setEditing] = useState<number | null>(openedCase ? opened : null);
   const staged = cases !== savedCases;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");

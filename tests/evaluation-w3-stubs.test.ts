@@ -14,6 +14,8 @@ const unfinished = () => [
   ...(SNAPSHOT_EXTRAS_READY ? [] : ["snapshot extras"]),
   ...empty("src/evaluations/extensions", /^[a-g]\.ts$/, /=> \(\{\}\);\s*$/),
   ...empty("app/src/api", /^evaluations-[a-g]\.ts$/, /^export \{\};\s*$/m),
+  ...["app/src/pages/evaluations", "app/src/components/evaluations", "app/src/components/settings"]
+    .flatMap(folder => empty(folder, /\.tsx$/, /^export const \w+ = \(.*\) => null;\s*$/)),
 ];
 /** Remove a line in the same change that finishes the part. */
 const KNOWN_UNFINISHED = [
@@ -22,6 +24,9 @@ const KNOWN_UNFINISHED = [
   "snapshot extras",
   ...[..."abcdefg"].map(lane => `src/evaluations/extensions/${lane}.ts`),
   ...[..."abcdefg"].map(lane => `app/src/api/evaluations-${lane}.ts`),
+  ...["ErrorPatternsPage", "JudgeTrialPage"].map(name => `app/src/pages/evaluations/${name}.tsx`),
+  ...["BaselineLine", "CaseHistory", "CreateCaseButton", "DatasetFileLine"].map(name => `app/src/components/evaluations/${name}.tsx`),
+  ...["LocalAgentSection", "ModelJudgeSection"].map(name => `app/src/components/settings/${name}.tsx`),
 ];
 
 // RUNPHANTOM_FINAL_BUILD=1 is for the last build of this wave, which must have nothing left in the list.

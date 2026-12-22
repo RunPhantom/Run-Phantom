@@ -281,7 +281,7 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, on
     </div>{!datasets.length && <p className="text-sm text-rp-ink-muted">Create a dataset in Evaluations, then refresh this list.</p>}{pendingPromotion.current && <p className="text-xs" role="status">The request is kept. Retrying it checks whether it went through, without saving another revision.</p>}{receipt && <div className="rp-fade-rise rounded-md border border-rp-success-border bg-rp-success-soft px-4 py-3 text-[13px] text-rp-ink">
     <p>Saved revision {receipt.datasetVersion} · {plural(receipt.caseIds.length, "case")} added</p>
     <p className="rp-meta mt-1 break-all">{receipt.datasetHash}</p>
-    <Link className="mt-2 inline-block font-medium text-rp-blue underline-offset-4 transition-colors duration-250 ease-standard hover:text-rp-blue-hover hover:underline" to={`/evaluations?${new URLSearchParams({ datasetId: receipt.datasetId, version: String(receipt.datasetVersion) })}`}>Open saved dataset revision</Link>
+    <Link className="mt-2 inline-block font-medium text-rp-blue underline-offset-4 transition-colors duration-250 ease-standard hover:text-rp-blue-hover hover:underline" to={`/evaluations/datasets/${encodeURIComponent(receipt.datasetId)}?version=${receipt.datasetVersion}`}>Open saved dataset revision</Link>
     </div>}</section>
   </div>;
 }

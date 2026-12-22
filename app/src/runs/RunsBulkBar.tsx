@@ -130,7 +130,7 @@ function AddToDatasetDialog({ open, onOpenChange, rows, shortIds, announce, retu
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [done, setDone] = useState<string | null>(null);
+  const [done, setDone] = useState<{ message: string; datasetId: string } | null>(null);
   const nameId = useId();
   useEffect(() => {
     if (!open) return;
@@ -169,7 +169,7 @@ function AddToDatasetDialog({ open, onOpenChange, rows, shortIds, announce, retu
       void queryClient.invalidateQueries({ queryKey: ["evaluation-datasets"] });
       const skipped = rows.length - fresh.length;
       const message = `Added ${plural(fresh.length, "run")} to ${revision.datasetName}${skipped ? ` (${plural(skipped, "run")} already there)` : ""}`;
-      setDone(message);
+      setDone({ message, datasetId: revision.datasetId });
       announce(message);
     } catch (cause) {
       setError(cause instanceof Error && cause.message ? cause.message : "Could not add the runs.");
@@ -184,9 +184,9 @@ function AddToDatasetDialog({ open, onOpenChange, rows, shortIds, announce, retu
         description="Each run becomes a test case that checks the run finishes with no errors. Add more checks in Evaluations.">
         {done ? (
           <>
-            <p role="status" className="mt-4 text-[13px] text-rp-ink">{done}.</p>
+            <p role="status" className="mt-4 text-[13px] text-rp-ink">{done.message}.</p>
             <DialogFooter>
-              <Button asChild variant="secondary"><Link to="/evaluations" onClick={() => onOpenChange(false)}>Open Evaluations</Link></Button>
+              <Button asChild variant="secondary"><Link to={`/evaluations/datasets/${encodeURIComponent(done.datasetId)}`} onClick={() => onOpenChange(false)}>Open Evaluations</Link></Button>
               <DialogClose asChild><Button type="button" variant="primary">Done</Button></DialogClose>
             </DialogFooter>
           </>

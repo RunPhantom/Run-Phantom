@@ -1,6 +1,6 @@
 # Check a multi-turn conversation
 
-Open **Evaluations → Scenarios**. Each turn describes a user message, the exact reply you expect and an ordered list of tools the agent may call. An empty list means the agent must make no calls. Repeating a name requires that many calls at those positions.
+Open **Evaluations → Conversations**. Each turn describes a user message, the exact reply you expect and an ordered list of tools the agent may call. An empty list means the agent must make no calls. Repeating a name requires that many calls at those positions.
 
 ## Find a premature refund
 

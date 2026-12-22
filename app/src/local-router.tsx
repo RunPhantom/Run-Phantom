@@ -17,7 +17,7 @@ import { SavedPage } from "./pages/SavedPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { VerificationPage } from "./pages/VerificationPage";
-import { EvaluationsPage } from "./pages/EvaluationsPage";
+import { evaluationRoute } from "./pages/evaluations/routes";
 import { ReviewQueuesRoute } from "./components/review-queues/ReviewQueuesRoute";
 import { PromptsPage } from "./pages/PromptsPage";
 import { PlaygroundPage } from "./pages/PlaygroundPage";
@@ -185,7 +185,7 @@ export const localRoutes: RouteObject[] = [
       { path: "settings", element: <SettingsPage />, errorElement: <RouteError /> },
       { path: "connect", element: <ConnectPage />, errorElement: <RouteError /> },
       { path: "verification", element: <VerificationPage />, errorElement: <RouteError /> },
-      { path: "evaluations", element: <EvaluationsPage />, errorElement: <RouteError /> },
+      evaluationRoute,
       { path: "costs", element: <CostAnalyticsPage />, errorElement: <RouteError /> },
       { path: "review-queues", element: <ReviewQueuesRoute />, errorElement: <RouteError /> },
       { path: "prompts", element: <PromptsPage />, errorElement: <RouteError /> },

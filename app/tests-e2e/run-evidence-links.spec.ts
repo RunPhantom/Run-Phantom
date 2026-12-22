@@ -69,7 +69,7 @@ test("attaching a test report to a run links it from the run with the current co
   const link = page.getByRole("link", { name: "Attached test reports (1)", exact: true });
   await expect(link).toBeVisible();
   await link.click();
-  await expect(page).toHaveURL(new RegExp(`/evaluations\\?view=evidence&anchorKind=run&anchorId=${EVALUATION_RUNS.baseline}$`));
+  await expect(page).toHaveURL(new RegExp(`/evaluations/reports\\?anchorKind=run&anchorId=${EVALUATION_RUNS.baseline}$`));
   await expect(page.getByTestId("evidence-workspace").getByRole("combobox", { name: "Evidence attachment", exact: true })).toHaveValue(EVALUATION_RUNS.baseline);
 });
 

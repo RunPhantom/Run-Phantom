@@ -164,7 +164,7 @@ test("Home: a failure opens evaluation or review with the exact run, using the k
   await page.keyboard.press("Tab");
   await expect(failure.getByRole("link", { name: /^Evaluate / })).toBeFocused();
   await page.keyboard.press("Enter");
-  await expect(page).toHaveURL(/\/evaluations\?runId=demo_review$/);
+  await expect(page).toHaveURL(/\/evaluations\/cases\/new\?runId=demo_review$/);
   await expect(page.getByRole("region", { name: "Run to evaluate" })).toBeVisible();
   await page.goBack();
   await failure.getByRole("link", { name: /^Review / }).press("Enter");

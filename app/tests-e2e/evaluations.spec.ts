@@ -12,7 +12,7 @@ test("evaluations: user creates a regression case, compares frozen candidates, r
   await page.goto(`${runPhantom.url}/runs/${EVALUATION_RUNS.baseline}`);
   await page.getByRole("button", { name: "More actions", exact: true }).click();
   await page.getByRole("menuitem", { name: "Evaluate run", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Evaluations", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "New case", exact: true })).toBeVisible();
   await page.getByRole("textbox", { name: "Dataset name", exact: true }).fill("UI checkout dataset");
   await page.getByRole("button", { name: "Create dataset", exact: true }).click();
   const dataset = page.getByRole("combobox", { name: "Dataset", exact: true });
@@ -45,7 +45,14 @@ test("evaluations: user creates a regression case, compares frozen candidates, r
   await expect(newDataset).toBeFocused();
 
   const results = page.getByRole("region", { name: "Experiment results", exact: true });
+  const openTab = (name: string) => page.getByRole("navigation", { name: "Evaluation workspaces", exact: true }).getByRole("link", { name, exact: true }).click();
+  const openDataset = async () => {
+    await openTab("Datasets");
+    await page.getByRole("button", { name: "Open dataset UI checkout dataset", exact: true }).click();
+    await expect(dataset).toHaveValue(originalDataset);
+  };
   const startFromUi = async (name: string, runId: string, outcome: "pass" | "fail" | "inconclusive") => {
+    await openDataset();
     await page.getByRole("button", { name: "New experiment", exact: true }).click();
     const controls = page.getByRole("dialog", { name: "New experiment" }).getByRole("region", { name: "Start experiment", exact: true });
     await controls.getByRole("textbox", { name: "Experiment name", exact: true }).fill(name);
@@ -62,10 +69,12 @@ test("evaluations: user creates a regression case, compares frozen candidates, r
   await expect(results).toContainText("1 / 1 case passed");
   const rejected = await startFromUi("UI rejected candidate", EVALUATION_RUNS.rejected, "fail");
   const repaired = await startFromUi("UI repaired candidate", EVALUATION_RUNS.repaired, "pass");
+  await openTab("Overview");
   await expect(page.getByLabel("Evaluation summary", { exact: true }).locator(".evaluation-kpi").filter({ hasText: "Experiments" })).toContainText("3 finished");
   const datasetRow = page.getByRole("region", { name: "Dataset list", exact: true }).getByRole("row").filter({ has: page.getByRole("button", { name: "Open dataset UI checkout dataset", exact: true }) });
   await expect(datasetRow).toContainText("Revision 2 · 3 experiments");
   await expect(datasetRow).toContainText("100% · 1/1");
+  await openTab("Experiments");
   const experimentRow = (name: string) => page.getByRole("region", { name: "Experiment list", exact: true }).getByRole("row").filter({ has: page.getByRole("button", { name: `Open experiment ${name}`, exact: true }) });
   await expect(experimentRow("UI rejected candidate")).toContainText("1 regression");
   await expect(experimentRow("UI repaired candidate")).toContainText("1 improvement");
@@ -93,6 +102,8 @@ test("evaluations: user creates a regression case, compares frozen candidates, r
   await expect(results.getByText(/Latest human review: Fail — Human review requests clearer wording/)).toBeVisible();
   await expect(results.getByRole("article", { name: "Checkout result: pass", exact: true })).toBeVisible();
   const comparison = page.getByRole("region", { name: "Experiment comparison", exact: true });
+  await openTab("Experiments");
+  await page.getByRole("link", { name: "Compare", exact: true }).click();
   await comparison.getByRole("combobox", { name: "Compare baseline", exact: true }).selectOption(baseline);
   await comparison.getByRole("combobox", { name: "Compare candidate", exact: true }).selectOption(rejected);
   await comparison.getByRole("button", { name: "Compare experiments", exact: true }).click();
@@ -102,16 +113,20 @@ test("evaluations: user creates a regression case, compares frozen candidates, r
   await comparison.getByRole("button", { name: "Compare experiments", exact: true }).click();
   await expect(comparison.getByRole("status")).toContainText("Improvements: 1");
 
+  await openDataset();
   await page.getByRole("button", { name: "Edit case Checkout result", exact: true }).click();
   await firstRule.getByRole("textbox", { name: /^Expected text/ }).fill("declined");
   await page.getByRole("button", { name: "Update case draft", exact: true }).click();
   await page.getByRole("button", { name: "Save new revision", exact: true }).click();
   await expect(revision).toHaveValue("3");
   const changed = await startFromUi("UI changed expectations", EVALUATION_RUNS.rejected, "pass");
+  await openTab("Experiments");
+  await page.getByRole("link", { name: "Compare", exact: true }).click();
   await comparison.getByRole("combobox", { name: "Compare baseline", exact: true }).selectOption(baseline);
   await comparison.getByRole("combobox", { name: "Compare candidate", exact: true }).selectOption(changed);
   await comparison.getByRole("button", { name: "Compare experiments", exact: true }).click();
   await expect(comparison.getByRole("alert")).toBeVisible();
+  await openDataset();
   await revision.selectOption("2");
   await expect(page.getByText(/This is an immutable historical revision/)).toBeVisible();
   await expect(page.getByRole("button", { name: "Edit case Checkout result", exact: true })).toBeDisabled();
@@ -123,28 +138,34 @@ test("evaluations: user creates a regression case, compares frozen candidates, r
   expect(portable.format).toBe("runphantom-evaluations/v1");
   expect(portable.cases).toHaveLength(1);
   expect(portable.cases[0]).not.toHaveProperty("sourceRunId");
+  await openTab("Datasets");
   await page.getByRole("button", { name: "New dataset", exact: true }).click();
   await page.getByRole("dialog", { name: "New dataset" }).getByText("Import a dataset file instead", { exact: true }).click();
   await page.getByRole("textbox", { name: "Dataset JSON", exact: true }).fill(JSON.stringify({ ...portable, name: "Imported UI checkout" }));
   await page.getByRole("button", { name: "Import JSON", exact: true }).click();
   await expect(dataset).not.toHaveValue(originalDataset);
   await expect(revision).toHaveValue("1");
+  const directory = path.join(REPO_ROOT_PATH, "output");
+  mkdirSync(directory, { recursive: true });
   await expect(page.getByText("Portable dataset imported. Local source identities were not imported.", { exact: true })).toBeVisible();
   await page.reload();
-  await page.getByRole("combobox", { name: "View experiment", exact: true }).selectOption(repaired);
+  await openTab("Overview");
+  await page.getByRole("heading", { name: "Evaluations", exact: true }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(directory, "evaluations-desktop.png"), fullPage: true });
+  await openTab("Experiments");
+  await page.getByRole("button", { name: "Open experiment UI repaired candidate", exact: true }).click();
   await expect(results.getByText(/Latest human review: Fail — Human review requests clearer wording/)).toBeVisible();
   await expect(results.getByRole("article", { name: "Checkout result: pass", exact: true })).toBeVisible();
 
-  const directory = path.join(REPO_ROOT_PATH, "output");
-  mkdirSync(directory, { recursive: true });
-  await page.getByRole("heading", { name: "Evaluations", exact: true }).scrollIntoViewIfNeeded();
-  await page.screenshot({ path: path.join(directory, "evaluations-desktop.png"), fullPage: true });
   await results.getByRole("heading", { name: "UI repaired candidate", exact: true }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(directory, "evaluations-desktop-results.png"), fullPage: true });
   await page.setViewportSize({ width: 390, height: 844 });
+  await openTab("Overview");
   await page.getByRole("heading", { name: "Evaluations", exact: true }).scrollIntoViewIfNeeded();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   await page.screenshot({ path: path.join(directory, "evaluations-mobile.png"), fullPage: true });
+  await openTab("Experiments");
+  await page.getByRole("button", { name: "Open experiment UI repaired candidate", exact: true }).click();
   await results.getByRole("heading", { name: "UI repaired candidate", exact: true }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(directory, "evaluations-mobile-results.png"), fullPage: true });
   await review.getByRole("combobox", { name: "Review case", exact: true }).selectOption({ label: "Checkout result" });
@@ -165,8 +186,8 @@ test("evaluations: user resolves ambiguous response selection and sees explicit 
   const rubric = await createEvaluationDataset(request, runPhantom.url, [{
     kind: "rubric", provider: "openai", model: "fixture-model", rubric: "Describe the checkout result accurately.", threshold: 0.8,
   }], "Visible judge consent");
-  await page.goto(`${runPhantom.url}/evaluations`);
-  await page.getByRole("combobox", { name: "Dataset", exact: true }).selectOption(reference.datasetId);
+  await page.goto(`${runPhantom.url}/evaluations/datasets`);
+  await page.getByRole("button", { name: "Open dataset Response selection", exact: true }).click();
   await page.getByRole("button", { name: "New experiment", exact: true }).click();
   const controls = page.getByRole("region", { name: "Start experiment", exact: true });
   await controls.getByRole("textbox", { name: "Experiment name", exact: true }).fill("Explicit response selection");
@@ -183,6 +204,7 @@ test("evaluations: user resolves ambiguous response selection and sees explicit 
   await controls.getByRole("button", { name: "Start experiment", exact: true }).click();
   const results = page.getByRole("region", { name: "Experiment results", exact: true });
   await expect(results.getByRole("article", { name: "Checkout result: pass", exact: true })).toBeVisible();
+  await page.goto(`${runPhantom.url}/evaluations/datasets/${reference.datasetId}`);
   await page.getByRole("combobox", { name: "Dataset", exact: true }).selectOption(rubric.datasetId);
   await page.getByRole("button", { name: "New experiment", exact: true }).click();
   await controls.getByRole("textbox", { name: "Experiment name", exact: true }).fill("Consent must be deliberate");
@@ -281,8 +303,9 @@ test("evaluations: compiled workbench stores and displays a completed evaluation
   expect(experiment.verdict).toBe("pass");
   await page.goto(`${daemon}/evaluations`);
   await expect(page.getByRole("heading", { name: "Evaluations", exact: true })).toBeVisible();
-  await page.getByRole("combobox", { name: "Dataset", exact: true }).selectOption(revision.datasetId);
-  await page.getByRole("combobox", { name: "View experiment", exact: true }).selectOption(experiment.id);
+  await page.getByRole("button", { name: "Open dataset Compiled checkout dataset", exact: true }).click();
+  await expect(page.getByRole("combobox", { name: "Dataset", exact: true })).toHaveValue(revision.datasetId);
+  await page.goto(`${daemon}/evaluations/experiments/${experiment.id}`);
   const results = page.getByRole("region", { name: "Experiment results", exact: true });
   await expect(results.getByRole("heading", { name: "Compiled checkout evaluation", exact: true })).toBeVisible();
   await expect(results.getByRole("article", { name: "Checkout result: pass", exact: true })).toBeVisible();
@@ -336,7 +359,8 @@ test("evaluations: a judge with no provider call shows its cost as unavailable, 
   expect(completed!.results[0].checks[0]).not.toHaveProperty("usage");
   expect(completed!.summary).not.toHaveProperty("judgeSpend");
 
-  await page.goto(`${runPhantom.url}/evaluations`);
+  await page.goto(`${runPhantom.url}/evaluations/experiments`);
+  await page.getByRole("button", { name: "Open experiment Judge without credentials", exact: true }).click();
   const viewer = page.getByLabel("View experiment");
   await expect(viewer.locator("option", { hasText: "Judge without credentials" })).toHaveCount(1);
   await viewer.selectOption({ label: (await viewer.locator("option", { hasText: "Judge without credentials" }).innerText()).trim() });

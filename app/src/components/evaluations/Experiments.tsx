@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link } from "react-router-dom";
 import { Button } from "../ui/button";
 import { DisabledReason, Field, Select } from "./field";
 import { SnapshotPreview, Verdict, measurement } from "./SnapshotPreview";
@@ -11,12 +11,11 @@ import { useRunPhantomConnected } from "../../hooks/use-runphantom-ws";
 import { plural } from "../../utils/helpers";
 import { CaseReview } from "./CaseReview";
 import { CaseOutcomes } from "../verification/RunOutcomes";
-import { ScoreDistribution } from "./ScoreDistribution";
 import { JudgeSpendSummary, JudgeUsageLine } from "./JudgeCost";
-import type { ComparisonRequest } from "./ExperimentIndex";
 import { ReviewFilters } from "./ReviewFilters";
 import { caseAfterReview, judgeCalibration, reviewBreakdown, type SamplePercent } from "./review-model";
 import { HumanReview } from "./HumanReview";
+import { useExperimentReview } from "./review-drafts";
 import { percent } from "./overview-model";
 
 function downloadReport(blob: Blob, filename: string) {
@@ -34,7 +33,7 @@ const statusWords = { queued: "queued", running: "running", completed: "complete
 
 const deleted = (error: Error | null) => error instanceof ApiError && error.status === 404;
 
-export function ExperimentResults({ experimentId }: { experimentId: string }) {
+export function ExperimentResults({ experimentId, linkedCaseId: requested }: { experimentId: string; linkedCaseId: string }) {
   const queryClient = useQueryClient();
   const experiment = useQuery({
     queryKey: ["evaluations", "experiment", experimentId], queryFn: () => evaluationsApi.experiment(experimentId),
@@ -52,14 +51,13 @@ export function ExperimentResults({ experimentId }: { experimentId: string }) {
     }
     wasConnected.current = connected;
   }, [connected, experimentId, queryClient]);
-  const [params] = useSearchParams();
-  const requested = params.getAll("experimentId").length === 1 && params.get("experimentId") === experimentId &&
-    params.getAll("caseId").length === 1 ? params.get("caseId") : null;
   const linkedCase = useRef<HTMLElement>(null);
   const ratingField = useRef<HTMLSelectElement>(null);
   const [sample, setSample] = useState<SamplePercent>(20);
   const [filter, setFilter] = useState("All cases");
-  const [caseId, setCaseId] = useState("");
+  const { caseId, drafts, selectCase: setCaseId, setDraft, forget } = useExperimentReview(experimentId);
+  const gone = deleted(experiment.error);
+  useEffect(() => { if (gone) forget(); }, [gone, forget]);
   const found = !!requested && experiment.data?.results.some(row => row.caseId === requested);
   useEffect(() => {
     if (!found) return;
@@ -77,7 +75,7 @@ export function ExperimentResults({ experimentId }: { experimentId: string }) {
   if (experiment.isLoading) return <p role="status" className="text-13">Loading experiment results…</p>;
   const data = experiment.data;
   // Unmounting the review form discards unfinished notes: right for a deleted experiment, wrong for a failed refresh.
-  if (experiment.error && (!data || deleted(experiment.error))) return <p role="alert" className="text-13 text-rp-danger">{experiment.error.message}</p>;
+  if (experiment.error && (!data || gone)) return <p role="alert" className="text-13 text-rp-danger">{experiment.error.message}</p>;
   if (!data) return null;
   const active = data.status === "queued" || data.status === "running";
   const summary = reviewBreakdown(data.id, data.results, reviews.data ?? [], sample);
@@ -134,7 +132,7 @@ export function ExperimentResults({ experimentId }: { experimentId: string }) {
         : !reviews.data ? "Loading…" : latestReview
           ? `${latestReview.rating === "pass" ? "Pass" : "Fail"}${latestReview.note ? ` — ${latestReview.note}` : ""}` : "Not reviewed"}</p>
     </article>; })}
-    <HumanReview cases={data.results} visible={visible} selected={caseId} onSelect={setCaseId} ratingRef={ratingField}
+    <HumanReview cases={data.results} visible={visible} selected={caseId} onSelect={setCaseId} drafts={drafts} onDraft={setDraft} ratingRef={ratingField}
       busy={busy} active={active} reviews={reviews.data} error={reviews.error} onRetry={() => void reviews.refetch()}
       onSave={async (id, draft) => {
         setBusy(true); setNotice(""); setError("");
@@ -160,16 +158,23 @@ export function compareBlocker(baseline: string, candidate: string): string | nu
   return null;
 }
 
-export function CompareExperiments({ experiments, request }: { experiments: ExperimentSummary[]; request?: ComparisonRequest | null }) {
+export interface ComparisonSelection {
+  /** An experiment ID, or "approved" for the approved baseline of the candidate's dataset. */
+  baseline: string; candidate: string; dataset: string; caseId: string; change: CaseChange | "all";
+}
+
+export function CompareExperiments({ experiments, selection, onSelect }: {
+  experiments: ExperimentSummary[]; selection: ComparisonSelection; onSelect: (next: ComparisonSelection, replace: boolean) => void;
+}) {
   const reasonId = useId();
-  const section = useRef<HTMLElement>(null);
-  const [baseline, setBaseline] = useState("");
-  const [candidate, setCandidate] = useState("");
+  const approved = selection.baseline === "approved", linkedBaseline = approved ? "" : selection.baseline;
+  const [baseline, setBaseline] = useState(linkedBaseline);
+  const [candidate, setCandidate] = useState(selection.candidate);
   const [comparison, setComparison] = useState<Comparison | null>(null);
-  const [filter, setFilter] = useState<CaseChange | "all">("all");
+  const filter = selection.change;
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const completed = experiments.filter(experiment => experiment.status === "completed");
+  const completed = experiments.filter(experiment => experiment.status === "completed" && (!selection.dataset || experiment.datasetId === selection.dataset));
   const generation = useRef(0);
   useEffect(() => () => { generation.current++; }, []);
   async function downloadComparison(result: Comparison) {
@@ -192,21 +197,41 @@ export function CompareExperiments({ experiments, request }: { experiments: Expe
     finally { if (current === generation.current) setBusy(false); }
   }
   useEffect(() => {
-    if (!request) return;
-    setBaseline(request.baseline); setCandidate(request.candidate); setFilter(request.filter);
-    section.current?.scrollIntoView({ block: "start", behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-    void compare(request.baseline, request.candidate);
-  }, [request]);
+    setBaseline(linkedBaseline); setCandidate(selection.candidate);
+    if (compareBlocker(linkedBaseline, selection.candidate)) { generation.current++; setComparison(null); setError(""); setBusy(false); }
+    else void compare(linkedBaseline, selection.candidate);
+  }, [linkedBaseline, selection.candidate]);
+  function submit() {
+    // The effect above compares a new pair once the address names it, so Back and a shared link show the same result.
+    const same = baseline === linkedBaseline && candidate === selection.candidate;
+    if (same) void compare(baseline, candidate);
+    onSelect({ ...selection, baseline, candidate, change: "all" }, same);
+  }
+  const choices = (value: string) => <>
+    {value && !completed.some(item => item.id === value) && <option value={value}>{experiments.find(item => item.id === value)?.name ?? `Outside the current list · ${value}`}</option>}
+    {completed.map(item => <option key={item.id} value={item.id}>{item.name} · r{item.datasetVersion}</option>)}
+  </>;
   const blocker = compareBlocker(baseline, candidate);
   const shown = comparison?.cases.filter(item => filter === "all" || item.change === filter) ?? [];
   const name = (id: string) => experiments.find(item => item.id === id)?.name ?? id;
-  return <><section ref={section} aria-label="Experiment comparison" className="scroll-mt-6 space-y-4"><h2 className="text-sm font-semibold">Compare experiments</h2><p className="text-13 text-rp-ink-muted">Choose two finished experiments with the same dataset revision and rule versions.</p><div className="grid gap-3 sm:grid-cols-2"><Field label="Compare baseline"><Select value={baseline} disabled={busy} onChange={event => { setBaseline(event.target.value); setComparison(null); setError(""); }}><option value="">Choose baseline</option>{completed.map(item => <option key={item.id} value={item.id}>{item.name} · r{item.datasetVersion}</option>)}</Select></Field><Field label="Compare candidate"><Select value={candidate} disabled={busy} onChange={event => { setCandidate(event.target.value); setComparison(null); setError(""); }}><option value="">Choose candidate</option>{completed.map(item => <option key={item.id} value={item.id}>{item.name} · r{item.datasetVersion}</option>)}</Select></Field></div><div className="space-y-2"><Button disabled={!!blocker || busy} aria-describedby={blocker ? reasonId : undefined} onClick={() => { setFilter("all"); void compare(baseline, candidate); }}>{busy && !comparison ? "Comparing…" : "Compare experiments"}</Button><DisabledReason id={reasonId} reason={blocker} /></div>{error && <p role="alert" className="text-13 text-rp-danger">{error}</p>}{comparison && <div aria-label="Comparison results" className="space-y-3 text-13">
+  const datasetName = selection.dataset && (experiments.find(item => item.datasetId === selection.dataset)?.datasetName ?? "an unavailable dataset");
+  return <section aria-label="Experiment comparison" className="space-y-4">
+    <p className="text-13 text-rp-ink-muted">Choose two finished experiments with the same dataset revision and rule versions.</p>
+    {approved && <p role="status" className="evaluation-meta">This dataset has no approved baseline. Choose the experiment to compare against.</p>}
+    {datasetName && <p className="evaluation-meta">Only experiments on <strong>{datasetName}</strong>. <Button variant="link" size="sm" onClick={() => onSelect({ ...selection, dataset: "" }, true)}>Show every dataset</Button></p>}
+    <div className="grid gap-3 sm:grid-cols-2">
+      <Field label="Compare baseline"><Select value={baseline} disabled={busy} onChange={event => { setBaseline(event.target.value); setComparison(null); setError(""); }}><option value="">Choose baseline</option>{choices(baseline)}</Select></Field>
+      <Field label="Compare candidate"><Select value={candidate} disabled={busy} onChange={event => { setCandidate(event.target.value); setComparison(null); setError(""); }}><option value="">Choose candidate</option>{choices(candidate)}</Select></Field>
+    </div>
+    <div className="space-y-2"><Button disabled={!!blocker || busy} aria-describedby={blocker ? reasonId : undefined} onClick={submit}>{busy && !comparison ? "Comparing…" : "Compare experiments"}</Button><DisabledReason id={reasonId} reason={blocker} /></div>
+    {error && <p role="alert" className="text-13 text-rp-danger">{error}</p>}{comparison && <div aria-label="Comparison results" className="space-y-3 text-13">
     <div className="flex flex-wrap items-center justify-between gap-2">
       <p role="status">Regressions: {comparison.summary.regressions} · Improvements: {comparison.summary.improvements} · Unchanged: {comparison.summary.unchanged} · Inconclusive: {comparison.summary.inconclusive}</p>
       <Button size="sm" variant="outline" loading={busy} title="Export all cases and measured changes without names, prompts or responses." onClick={() => void downloadComparison(comparison)}>Download Markdown</Button>
     </div>
-    <div role="group" aria-label="Show cases" className="evaluation-filter-chips">{(["all", "regression", "improvement", "unchanged", "inconclusive"] as const).map(value => <button key={value} type="button" aria-pressed={filter === value} onClick={() => setFilter(value)}>{value === "all" ? `All ${comparison.cases.length}` : `${changeLabel[value]} ${comparison.summary[value === "regression" ? "regressions" : value === "improvement" ? "improvements" : value]}`}</button>)}</div>
+    <div role="group" aria-label="Show cases" className="evaluation-filter-chips">{(["all", "regression", "improvement", "unchanged", "inconclusive"] as const).map(value => <button key={value} type="button" aria-pressed={filter === value} onClick={() => onSelect({ ...selection, change: value }, true)}>{value === "all" ? `All ${comparison.cases.length}` : `${changeLabel[value]} ${comparison.summary[value === "regression" ? "regressions" : value === "improvement" ? "improvements" : value]}`}</button>)}</div>
     <p className="evaluation-meta">{name(comparison.baselineId)} → {name(comparison.candidateId)}. Deltas are candidate minus baseline.</p>
-    {!shown.length ? <p className="evaluation-meta">No cases in this group.</p> : <CaseReview cases={shown} baseline={comparison.baselineId} candidate={comparison.candidateId} />}
-  </div>}</section><ScoreDistribution experiments={experiments} /></>;
+    {!shown.length ? <p className="evaluation-meta">No cases in this group.</p> : <CaseReview cases={shown} baseline={comparison.baselineId} candidate={comparison.candidateId}
+      selected={selection.caseId} onSelect={caseId => onSelect({ ...selection, caseId }, true)} />}
+  </div>}</section>;
 }
