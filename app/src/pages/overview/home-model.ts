@@ -1,4 +1,5 @@
-import type { Kpi, Overview, OverviewBucket, OverviewWindow } from "../../api/overview";
+import { OVERVIEW_WINDOW_OPTIONS, type Kpi, type Overview, type OverviewBucket, type OverviewWindow } from "../../api/overview";
+import { OVERVIEW_WINDOWS } from "../../../../src/stats/overview-types";
 import type { RunsViewStatus } from "../../../../src/saved-views-protocol";
 import { compact } from "../../components/charts/scale";
 import { fmt } from "../../utils/helpers";
@@ -200,6 +201,14 @@ export function isWorkspaceEmpty(overview: Overview | undefined, knownRunTotal: 
   if (!overview) return false;
   if ((overview.kpis.runs.value ?? 0) > 0 || (overview.kpis.runs.previous ?? 0) > 0 || overview.liveRuns.length > 0) return false;
   return knownRunTotal === 0;
+}
+
+/** Latest activity is ordered by update time. Only suggest a window that contains a known start. */
+export function widerWindowForRuns({ from, to }: Pick<Overview["window"], "from" | "to">, runs: readonly { started_at: number }[]): OverviewWindow | undefined {
+  return OVERVIEW_WINDOW_OPTIONS.find(option => {
+    const earlier = to - OVERVIEW_WINDOWS[option].durationMs;
+    return earlier < from && runs.some(run => run.started_at >= earlier && run.started_at < from);
+  });
 }
 
 export function costLabel(cost: Overview["kpis"]["costUsd"]): string {
