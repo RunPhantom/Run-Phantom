@@ -1,11 +1,11 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { evaluationsApi, type ExperimentSummary } from "../../api/evaluations";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Field, Select } from "./field";
 import { PassRate } from "./EvaluationOverview";
-import { previousComparable } from "./overview-model";
+import { EXPERIMENT_LIST_LIMIT, previousComparable } from "./overview-model";
 
 const PAGE_SIZE = 8;
 export type ChangeFilter = "regression" | "improvement";
@@ -17,6 +17,7 @@ export function ExperimentIndex({ experiments, selectedId, onOpen, onCompare }: 
   const [query, setQuery] = useState("");
   const [outcome, setOutcome] = useState("all");
   const [page, setPage] = useState(0);
+  const search = useRef<HTMLInputElement>(null);
   const needle = query.trim().toLocaleLowerCase();
   const filtered = experiments.filter(item => (!needle || `${item.name} ${item.datasetName}`.toLocaleLowerCase().includes(needle))
     && (outcome === "all" || outcome === "active" && ["queued", "running"].includes(item.status)
@@ -32,14 +33,19 @@ export function ExperimentIndex({ experiments, selectedId, onOpen, onCompare }: 
     queryFn: ({ signal }) => evaluationsApi.compareSummaries(requests, signal),
     enabled: requests.length > 0, staleTime: Infinity, retry: false,
   });
-  function reset() { setQuery(""); setOutcome("all"); setPage(0); }
+  function reset() { setQuery(""); setOutcome("all"); setPage(0); search.current?.focus(); }
   return <div className="evaluation-experiment-index">
     <div className="evaluation-index-filters">
-      <Field label="Search experiments"><Input type="search" placeholder="Experiment or dataset name" value={query} maxLength={256} onChange={event => { setQuery(event.target.value); setPage(0); }} /></Field>
+      <Field label="Search experiments"><Input ref={search} type="search" placeholder="Experiment or dataset name" value={query} maxLength={256} onChange={event => { setQuery(event.target.value); setPage(0); }} /></Field>
       <Field label="Experiment outcome"><Select value={outcome} onChange={event => { setOutcome(event.target.value); setPage(0); }}><option value="all">All outcomes</option><option value="pass">Passed</option><option value="fail">Failed</option><option value="inconclusive">Inconclusive</option><option value="active">Queued or running</option><option value="cancelled">Cancelled</option></Select></Field>
       {(query || outcome !== "all") && <Button variant="ghost" onClick={reset}>Clear filters</Button>}
     </div>
-    <p className="evaluation-meta" role="status">{filtered.length} of the newest {experiments.length} {experiments.length === 1 ? "experiment" : "experiments"}{experiments.length >= 50 ? " (the list shows up to 50)" : ""}.</p>
+    <div className="evaluation-index-count evaluation-meta">
+      <p role="status">{filtered.length > PAGE_SIZE ? `${start + 1}–${start + visible.length} of ` : ""}{filtered.length}
+        {filtered.length === experiments.length ? "" : " matching"} {filtered.length === 1 ? "experiment" : "experiments"}
+        {experiments.length >= EXPERIMENT_LIST_LIMIT && ` · Newest ${EXPERIMENT_LIST_LIMIT} only`}</p>
+      {!!visible.length && <span>Scroll across for changes →</span>}
+    </div>
     {!filtered.length ? <div className="evaluation-empty"><p>No experiments match these filters.</p><Button variant="outline" onClick={reset}>Show all experiments</Button></div> : <>
       <div className="evaluation-table-scroll" role="region" aria-label="Experiment list" tabIndex={0}>
         <table className="evaluation-experiment-table"><caption className="sr-only">Experiments with their dataset, result, pass rate and changes against the previous finished experiment on the same dataset revision.</caption>
@@ -51,8 +57,8 @@ export function ExperimentIndex({ experiments, selectedId, onOpen, onCompare }: 
               <td><span className="evaluation-dataset-name">{item.datasetName}</span><span className="evaluation-meta">Revision {item.datasetVersion}</span></td>
               <td><span className="evaluation-outcome" data-outcome={item.verdict ?? "pending"}>{item.status === "cancelled" ? "Cancelled" : item.verdict ?? "Not finished"}</span></td>
               <td>{item.status === "completed" || item.status === "cancelled" ? <PassRate experiment={item} /> : <span className="evaluation-meta">Not finished</span>}{item.summary.inconclusive > 0 && <span className="evaluation-meta">{item.summary.inconclusive} inconclusive</span>}</td>
-              <td>{!previous ? <span className="evaluation-meta" title="No earlier finished experiment uses this dataset revision.">—</span>
-                : comparisons.isError ? <button type="button" className="evaluation-meta" onClick={() => void comparisons.refetch()}>Retry comparison</button>
+              <td>{!previous ? <span className="evaluation-meta" title="No earlier comparable result in this list.">—</span>
+                : comparisons.isError ? <button type="button" className="evaluation-meta" aria-label={`Retry comparison for ${item.name}`} onClick={() => void comparisons.refetch()}>Retry comparison</button>
                   : summary === null ? <span className="evaluation-meta">Not comparable</span>
                   : !summary ? <span className="evaluation-meta">Comparing…</span>
                     : <span className="evaluation-change-counts">
