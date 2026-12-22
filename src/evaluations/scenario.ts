@@ -1,7 +1,8 @@
 import { strictEvidenceJson } from "./evidence-reader/json";
 import { readerLimits } from "./evidence-reader/limits";
 import { EVALUATION_LIMITS, UNAVAILABLE_EVIDENCE, type Status } from "./protocol";
-import { inOrder, sameTool } from "./tool-matching";
+import { mayHaveMoreRuns } from "./tool-evidence";
+import { inOrder } from "./tool-matching";
 import { boundedText, EvaluationError, fields, object } from "./validation";
 import { redactText, sanitizeWithReport } from "../verification/serialization";
 
@@ -20,8 +21,9 @@ export interface CapturedTurn {
   input: string | null;
   reply: string | null;
   calls: { name: string; error: boolean; spanId: string }[];
-  /** Calls that may have run without a record. Null `tools` means the missing ones cannot be named. */
+  /** Requested tools without a recorded run of their own. Null `tools` means that any tool may be missing. */
   unrecorded: { tools: string[] | null; reason: string } | null;
+  /** Why the turn cannot pass. Any listed calls are still certain. */
   unavailable: string | null;
   errors: number | null;
 }
@@ -119,9 +121,10 @@ function checkTools(scenario: Scenario, index: number, actual: TurnResult["actua
     }
     seen.add(name);
   }
-  const missing = remaining.filter(name => actual.unrecorded === null || actual.unrecorded.tools?.some(other => sameTool(other, name)) === false);
+  const evidence = { recorded: actual.calls.map(call => call.name), unrecorded: actual.unrecorded ? actual.unrecorded.tools : [] };
+  const missing = remaining.filter(name => !mayHaveMoreRuns(evidence, name));
   if (missing.length) reasons.push(`Missing calls to ${missing.join(", ")}.`);
-  if (!reasons.length && !inOrder(actual.calls.map(call => call.name), expected)) reasons.push("The tools ran in a different order.");
+  if (!reasons.length && !actual.unavailable && !inOrder(actual.calls.map(call => call.name), expected)) reasons.push("The tools ran in a different order.");
   if (actual.errors && !actual.calls.some(call => call.error)) reasons.push("The captured run contains an error.");
   return reasons;
 }
@@ -148,14 +151,16 @@ export function runScenario(scenario: Scenario, captures?: readonly CapturedTurn
       actual = { runId: null, input: expectedInput, reply: reply.replace("{{lastResult}}", () => calls[calls.length - 1].result),
         calls, unrecorded: null, unavailable: null, errors: calls.filter(call => call.error).length };
     }
-    const issue: string | null = mismatch ?? actual.unavailable ?? (expectedInput === null || actual.input === null || actual.reply === null || actual.errors === null
-      ? "The input, completed reply or error count is unavailable."
+    // Calls count against the script only if they answer its message.
+    const issue: string | null = mismatch ?? (expectedInput === null || actual.input === null ? actual.unavailable ?? "The input is unavailable."
       : !sameText(actual.input, expectedInput) ? "The captured input differs from the scripted user message." : null);
-    previous = issue ? null : actual.reply;
+    const withheld = actual.unavailable ?? (actual.reply === null || actual.errors === null ? "The completed reply or error count is unavailable." : null);
+    previous = issue || withheld ? null : actual.reply;
     const reasons = issue ? [issue] : checkTools(scenario, index, actual, seen);
-    if (!issue && !sameText(actual.reply, turn.expectedReply)) reasons.push("The reply differs from the expected text.");
+    if (!issue && !withheld && !sameText(actual.reply, turn.expectedReply)) reasons.push("The reply differs from the expected text.");
     const failed = !issue && reasons.length > 0;
-    if (!issue && !failed && actual.unrecorded) reasons.push(actual.unrecorded.reason);
+    if (!issue && withheld) reasons.push(withheld);
+    else if (!issue && !failed && actual.unrecorded) reasons.push(actual.unrecorded.reason);
     turns.push({ expectedInput, actual, status: failed ? "fail" : reasons.length ? "inconclusive" : "pass", reasons });
   }
   const status = turns.some(turn => turn.status === "fail") ? "fail"

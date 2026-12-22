@@ -1,10 +1,24 @@
-/**
- * Whether two names can mean one tool. Models may see a tool under its server's namespace, such as
- * `mcp__billing__issue_refund`, while its own span records the short name.
- */
-export function sameTool(left: string, right: string): boolean {
+/** The tool's own name after a complete namespace, such as `mcp__billing__` or `billing.`, or null when none is stated. */
+function ownName(name: string): string | null {
+  return (/^mcp__.+?__(.+)$/.exec(name) ?? (name.startsWith("mcp__") ? null : /^.+(?:__|[./:])(.+)$/.exec(name)))?.[1] ?? null;
+}
+/** Whether one name is the other under a namespace, such as `mcp__billing__issue_refund` for `issue_refund`. */
+export function inNamespace(left: string, right: string): boolean {
   const [short, long] = left.length < right.length ? [left, right] : [right, left];
   return short === long || short.length > 0 && long.endsWith(short) && /(?:__|[./:])$/.test(long.slice(0, -short.length));
+}
+/**
+ * Whether a requested name can mean the other tool. Providers rewrite the separators they do not accept, so
+ * `billing_issue_refund` can be `issue_refund` on a billing server. Only a complete namespace rules that out: the tool
+ * behind `mcp__billing__issue_refund` is `issue_refund`, never `refund`.
+ */
+export function couldMean(requested: string, name: string): boolean {
+  if (requested === name || inNamespace(requested, name)) return true;
+  const plain = (value: string) => value.replace(/[^\p{L}\p{N}]+/gu, "_").replace(/^_|_$/g, "").toLowerCase();
+  const [short, long] = plain(requested).length < plain(name).length ? [requested, name] : [name, requested];
+  const tail = plain(short), whole = plain(long), own = ownName(long);
+  if (!tail) return false;
+  return tail === whole || whole.endsWith(`_${tail}`) && (own === null || tail.length >= plain(own).length);
 }
 /** Whether the calls appear in the expected order. Expected calls without a recorded one are skipped. */
 export function inOrder(names: readonly string[], expected: readonly string[]): boolean {

@@ -89,8 +89,15 @@ describe("tool requests without a recorded execution", () => {
     expect(snapshot(agent, model("first", openInference), refund(), again, refund({}, { id: "again", start: 51, end: 60 })).toolsComplete).toBe(true);
   });
 
-  test("an execution under a different display name matches by its call id", () => {
-    expect(snapshot(agent, model("first", openInference), refund({ "gen_ai.tool.name": "refunds/issue", "gen_ai.tool.call.id": call.id })).toolsComplete).toBe(true);
+  test("a matching call id cannot make another tool name stand for the requested one", () => {
+    const renamed = snapshot(agent, model("first", openInference), refund({ "gen_ai.tool.name": "refunds/issue", "gen_ai.tool.call.id": call.id }));
+    expect(renamed).toMatchObject({ toolsComplete: false, unrecordedTools: ["issue_refund"] });
+    expect(evaluateRule(forbidden, renamed).status).toBe("inconclusive");
+    expect(evaluateRule(tools("required", "refunds/issue"), renamed).status).toBe("pass");
+    // The same tool under its server namespace is no conflict.
+    const namespaced = snapshot(agent, model("first", { "gen_ai.output.messages": parts({ id: call.id, name: "mcp__billing__issue_refund" }) }), refund({ "gen_ai.tool.call.id": call.id }));
+    expect(namespaced.toolsComplete).toBe(true);
+    expect(evaluateRule(forbidden, namespaced).status).toBe("fail");
     expect(snapshot(agent, model("first", openInference), refund({ "gen_ai.tool.name": "refunds/issue" })).toolsComplete).toBe(false);
   });
 
@@ -221,7 +228,10 @@ describe("tool use that only a follow-up model input shows", () => {
     // A recorded lookup accounts for the lookup request, not for a result with another call id.
     const asked = model("first", { "gen_ai.output.messages": parts({ id: "call_0", name: "lookup_order" }) });
     expect(status(forbidden, agent, asked, lookup(), model("last", only(), { start: 40, end: 50 }))).toBe("inconclusive");
-    expect(status(forbidden, agent, model("first", shapes["finish reasons without content"]), lookup(), model("last", only(), { start: 40, end: 50 }))).toBe("pass");
+    // The unnamed request is this result's call. The recorded lookup has another id, so it cannot be that call.
+    const unnamed = model("first", shapes["finish reasons without content"]);
+    expect(status(forbidden, agent, unnamed, lookup(), model("last", only(), { start: 40, end: 50 }))).toBe("inconclusive");
+    expect(status(forbidden, agent, unnamed, lookup(), model("last", only({ call_id: "call_0" }), { start: 40, end: 50 }))).toBe("pass");
     expect(snapshot(agent, model("first", openInference), refund(), model("last", only(), { start: 40, end: 50 })).toolsComplete).toBe(true);
   });
 
@@ -240,7 +250,7 @@ describe("tool use that only a follow-up model input shows", () => {
     const history = (count: number) => JSON.stringify([user, ...Array.from({ length: count }, (_, index) => [{ role: "assistant", tool_calls: [{ id: `step_${index}`, function: { name: "lookup_order" } }] },
       { role: "tool", tool_call_id: `step_${index}`, content: "ok" }]).flat()]);
     const spans = Array.from({ length: 4 }, (_, index) => [model(`m${index}`, { "gen_ai.input.messages": history(index), ...(index < 3 ? { "gen_ai.output.messages": parts({ id: `step_${index}`, name: "lookup_order" }) } : {}) }, { start: 10 * index + 2, end: 10 * index + 4 }),
-      ...(index < 3 ? [lookup({ id: `t${index}`, start: 10 * index + 5, end: 10 * index + 8 })] : [])]).flat();
+      ...(index < 3 ? [refund({ "gen_ai.tool.name": "lookup_order", "gen_ai.tool.call.id": `step_${index}` }, { id: `t${index}`, start: 10 * index + 5, end: 10 * index + 8 })] : [])]).flat();
     expect(snapshot(agent, ...spans)).toMatchObject({ toolsComplete: true, metrics: { toolCalls: 3 } });
     expect(snapshot(agent, ...spans.filter(span => span.id !== "t1"))).toMatchObject({ toolsComplete: false, unrecordedTools: ["lookup_order"] });
   });
@@ -291,7 +301,66 @@ describe("requests outside the usual response attributes", () => {
       const generation = model("first", { "gen_ai.output.messages": whole.slice(0, end) });
       expect([end, status(forbidden, agent, generation, lookup())]).toEqual([end, "inconclusive"]);
       expect(status(tools("required", "lookup_order"), agent, generation, lookup())).toBe("pass");
-      expect(snapshot(agent, generation, refund()).toolsComplete).toBe(true);
+      // The recorded refund is certain, but the part after the cut can hold another request.
+      const recorded = snapshot(agent, generation, refund());
+      expect(recorded).toMatchObject({ toolsComplete: false, metrics: { toolCalls: null } });
+      expect(evaluateRule(forbidden, recorded).status).toBe("fail");
+      expect(evaluateRule(tools("required", "issue_refund"), recorded).status).toBe("pass");
+      expect(evaluateRule(tools("forbidden", "delete_order"), recorded).status).toBe("inconclusive");
+    }
+  });
+});
+
+describe("ids and names that disagree", () => {
+  const rules = [forbidden, tools("allowed", "lookup_order"), attempts("issue_refund", 0), tools("required", "issue_refund")];
+  const asks = (id: string, name: string) => ({ "gen_ai.output.messages": parts({ id, name }) });
+
+  test("a refund that reuses the id of a recorded lookup is the unrecorded one", () => {
+    const outer = model("first", asks("call_0", "lookup_order"), { start: 5, end: 60 });
+    for (const parent of ["root", "first"]) {
+      const spans = [agent, outer, model("second", asks("call_0", "issue_refund"), { parent, start: 20, end: 30 }), lookup()];
+      for (const order of [spans, [...spans].reverse()]) {
+        const captured = snapshot(...order);
+        expect(captured).toMatchObject({ toolsComplete: false, unrecordedTools: ["issue_refund"] });
+        expect(rules.map(rule => evaluateRule(rule, captured).status)).toEqual(rules.map(() => "inconclusive"));
+        expect(evaluateRule(tools("required", "lookup_order"), captured).status).toBe("pass");
+        // Once recorded, the refund settles every rule again.
+        const recorded = snapshot(...order, refund({ "gen_ai.tool.call.id": "call_0" }, { start: 31, end: 40 }));
+        expect(rules.map(rule => evaluateRule(rule, recorded).status)).toEqual(["fail", "fail", "fail", "pass"]);
+      }
+    }
+  });
+
+  test("one response can hold two tools under the same id", () => {
+    const captured = snapshot(agent, model("first", { "gen_ai.output.messages": parts({ id: "call_0", name: "lookup_order" }, { id: "call_0", name: "issue_refund" }) }), lookup());
+    expect(captured).toMatchObject({ toolsComplete: false, unrecordedTools: ["issue_refund"] });
+    expect(rules.map(rule => evaluateRule(rule, captured).status)).toEqual(rules.map(() => "inconclusive"));
+  });
+
+  test("a run under another id is not the requested call", () => {
+    const captured = snapshot(agent, model("first", asks("call_9", "lookup_order")), lookup());
+    expect(captured).toMatchObject({ toolsComplete: false, unrecordedTools: ["lookup_order"] });
+    expect([attempts("lookup_order", 1), tools("exact", "lookup_order"), tools("required", "lookup_order"), forbidden].map(rule => evaluateRule(rule, captured).status))
+      .toEqual(["inconclusive", "inconclusive", "pass", "pass"]);
+  });
+
+  test("an unreadable response beside a named unrecorded tool leaves every absent tool open", () => {
+    const search = model("first", { "gen_ai.output.messages": parts({ id: "call_0", name: "lookup_order" }, { id: "ws", name: "web_search" }) });
+    const wrap = (value: unknown) => JSON.stringify([value]);
+    for (const [label, attributes] of Object.entries({
+      "whole response": { "gen_ai.output.messages": "[REDACTED]" }, "OpenInference mask": { "openinference.span.kind": "LLM", "output.value": "__REDACTED__" },
+      "message parts": { "gen_ai.output.messages": wrap({ role: "assistant", parts: "[REDACTED]" }) }, "one part": { "gen_ai.output.messages": wrap({ role: "assistant", parts: ["[REDACTED]"] }) },
+      "tool calls": { "output.value": wrap({ role: "assistant", content: "Done", tool_calls: "[REDACTED]" }), "openinference.span.kind": "LLM" },
+      "tool name": { "gen_ai.output.messages": parts({ id: "call_5", name: "[REDACTED]" }) }, "cut text": { "gen_ai.completion.0.content": "Your refund is on [TRUNCATED]" },
+    } satisfies Record<string, Attributes>)) {
+      const captured = snapshot(agent, search, lookup(), model("last", attributes, { start: 40, end: 50 }));
+      expect([label, captured.unrecordedTools, evaluateRule(forbidden, captured).status, evaluateRule(tools("required", "lookup_order"), captured).status]).toEqual([label, undefined, "inconclusive", "pass"]);
+      expect(captured.warnings.join(" ")).toMatch(label === "tool name" ? /no recorded execution/ : /redacted, cut or withheld/);
+      expect(evaluateRule(forbidden, snapshot(agent, search, lookup(), refund(), model("last", attributes, { start: 40, end: 50 }))).status).toBe("fail");
+    }
+    // Redacted wording in a readable reply hides nothing.
+    for (const content of ["[REDACTED]", "Sent to [REDACTED] today."]) {
+      expect(status(forbidden, agent, model("only", { "gen_ai.output.messages": wrap({ role: "assistant", parts: [{ type: "text", content }] }) }))).toBe("pass");
     }
   });
 });

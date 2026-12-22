@@ -6,7 +6,8 @@ import { isToolName, parseId } from "./validation";
 import { boundJudgeUsage } from "./judge-usage";
 import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 
-import { checkToolPath, countAttempts, mayBeUnrecorded, recordedTools, unrecordedReason } from "./tool-policy";
+import { doubtReason, mayHaveMoreRuns, recordedTools, toolEvidence } from "./tool-evidence";
+import { checkToolPath, countAttempts } from "./tool-policy";
 
 export const CODE_EVALUATOR_VERSION = "code:2";
 export const RUBRIC_EVALUATOR_VERSION = "rubric:2";
@@ -94,17 +95,17 @@ export function evaluateRule(rule: Rule, snapshot: Snapshot): RuleResult {
   }
   if (rule.kind === "toolArgument") {
     const calls = recordedTools(snapshot).filter((tool) => tool.name === rule.name);
-    const missingCalls = mayBeUnrecorded(snapshot, rule.name);
+    const evidence = toolEvidence(snapshot), missingCalls = mayHaveMoreRuns(evidence, rule.name);
     let unavailable = missingCalls;
     const observations: Array<{ spanId: string; found: boolean; value: unknown }> = [];
     for (const tool of calls) {
-      const evidence = tool.arguments;
-      if (evidence?.status !== "available" || evidence.source === null || tool.startedAt === null || tool.endedAt === null || tool.endedAt < tool.startedAt) {
+      const captured = tool.arguments;
+      if (captured?.status !== "available" || captured.source === null || tool.startedAt === null || tool.endedAt === null || tool.endedAt < tool.startedAt) {
         unavailable = true; continue;
       }
-      const serialized = JSON.stringify(evidence.value);
+      const serialized = JSON.stringify(captured.value);
       if (serialized === undefined || UNAVAILABLE_EVIDENCE.test(serialized)) { unavailable = true; continue; }
-      const selected = selectPath(evidence.value, rule.path);
+      const selected = selectPath(captured.value, rule.path);
       const matches = selected.found && structurallyEqual(selected.value, rule.equals);
       observations.push({ spanId: tool.spanId, found: selected.found, value: selected.value });
       if (rule.match === "any" && matches || rule.match === "all" && !matches) {
@@ -113,7 +114,7 @@ export function evaluateRule(rule: Rule, snapshot: Snapshot): RuleResult {
         selected.value, rule.equals, [tool.spanId]);
       }
     }
-    if (missingCalls) return unknown(unrecordedReason(snapshot));
+    if (missingCalls) return unknown(doubtReason(evidence, [rule.name]));
     if (unavailable) return unknown("Tool argument or identity evidence is missing, withheld, incomplete, redacted, truncated or invalid");
     if (!calls.length) return make("fail", "No captured call has the declared tool name", [], rule.name);
     const pass = rule.match === "all";

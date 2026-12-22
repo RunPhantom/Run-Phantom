@@ -228,6 +228,46 @@ test("a recorded refund fails the turn although a hosted web search has no recor
   await expect(page.getByRole("status").filter({ hasText: "Captured conversation" })).toContainText("inconclusive");
 });
 
+test("a refund that reuses a recorded call id is named as unrecorded, and a redacted reply cannot hide a recorded one", async ({ page, request, runPhantom }, testInfo) => {
+  const attr = (key: string, stringValue: string) => ({ key, value: { stringValue } });
+  const user = "Wait, how much would I get back?", reply = "You would get $249 back.";
+  const capture = async (traceId: string, output: string, extra: (span: (slot: string, name: string, from: number, attributes: ReturnType<typeof attr>[], parent?: string) => object) => object[]) => {
+    const start = 1_780_000_000_000 + Number.parseInt(traceId.slice(-1), 16) * 10_000, prefix = traceId.slice(-8) + "0000000";
+    const span = (slot: string, name: string, from: number, attributes: ReturnType<typeof attr>[], parent?: string) => ({ traceId, spanId: prefix + slot, parentSpanId: parent && prefix + parent, name, kind: 1,
+      startTimeUnixNano: String(BigInt(start + from) * 1_000_000n), endTimeUnixNano: String(BigInt(start + (from ? from + 40 : 300)) * 1_000_000n), status: { code: 1 },
+      attributes: [attr("runphantom.conversation.id", traceId), attr("ai.telemetry.metadata.runphantom.eventName", "Refund support"), ...attributes] });
+    const spans = [span("1", "Support", 0, [attr("runphantom.span.kind", "agent_root"), attr("runphantom.input", user), attr("runphantom.output", output)]), ...extra(span)];
+    expect((await request.post(`${runPhantom.url}/v1/traces`, { data: { resourceSpans: [{ scopeSpans: [{ spans }] }] } })).ok()).toBe(true);
+  };
+  const asks = (name: string) => [attr("gen_ai.operation.name", "chat"), attr("gen_ai.output.messages", JSON.stringify([{ role: "assistant", parts: [{ type: "tool_call", id: "call_0", name, arguments: {} }] }]))];
+  const ran = (name: string, id: string) => [attr("gen_ai.operation.name", "execute_tool"), attr("gen_ai.tool.name", name), attr("gen_ai.tool.call.id", id)];
+  await capture(first, reply, span => [span("2", "chat", 10, asks("lookup_order"), "1"), span("3", "chat", 15, asks("issue_refund"), "2"), span("4", "lookup_order", 60, ran("lookup_order", "call_0"), "1")]);
+  await capture(last, '{"password":"hidden-reply"}', span => [span("2", "lookup_order", 60, ran("lookup_order", "call_0"), "1"), span("3", "issue_refund", 120, ran("issue_refund", "call_1"), "1")]);
+  const outcome = page.getByRole("status").filter({ hasText: "Captured conversation" });
+  const check = async (runId: string) => {
+    await page.goto(`${runPhantom.url}/evaluations?view=scenarios&runId=${runId}`);
+    await page.getByRole("button", { name: "Start from messages" }).click();
+    await page.getByRole("button", { name: "Copy messages" }).click();
+    await expect(page.getByRole("button", { name: /Turn 1\. Wait, how much/ })).toBeVisible();
+    await page.getByLabel("Expected reply", { exact: true }).fill(reply);
+    await page.getByLabel("Expected tools", { exact: true }).fill("lookup_order");
+    await page.getByRole("button", { name: "Check capture" }).click();
+  };
+  await check(first);
+  await expect(page.getByText("The model requested issue_refund, but not every request has a recorded run.")).toBeVisible();
+  await expect(outcome).toContainText("inconclusive");
+  await expect(page.getByRole("list", { name: "Requested without a recorded run" })).toHaveText(/^issue_refund/);
+  await page.screenshot({ path: testInfo.outputPath("scenario-reused-call-id.png"), fullPage: true, animations: "disabled" });
+  page.once("dialog", dialog => void dialog.accept());
+  await check(last);
+  await expect(page.getByText("Unexpected call to issue_refund.")).toBeVisible();
+  await expect(page.getByText("The capture is incomplete, redacted or missing a clear reply.")).toBeVisible();
+  await expect(outcome).toContainText("fail");
+  await expect(page.getByRole("link", { name: "issue_refund" })).toBeVisible();
+  await expect(page.locator("body")).not.toContainText("hidden-reply");
+  await page.screenshot({ path: testInfo.outputPath("scenario-redacted-reply.png"), fullPage: true, animations: "disabled" });
+});
+
 test("scenario controls work on a narrow screen and protect edited turns on navigation", async ({ page, runPhantom }, testInfo) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 390, height: 844 });

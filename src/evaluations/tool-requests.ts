@@ -1,13 +1,20 @@
 import { UNAVAILABLE_EVIDENCE } from "./protocol";
+import { inNamespace } from "./tool-matching";
 
 /** Null fields are unknown: usage-only telemetry can show that a tool was requested without naming it. */
-export interface ToolRequest { id: string | null; name: string | null }
+export interface ToolRequest {
+  id: string | null;
+  name: string | null;
+  /** The id and the name come from separate descriptions that share neither, so they may belong to two calls. */
+  joined?: true;
+}
 export interface SpanEvent { name: string; attributes: Record<string, unknown> }
 export interface SpanRequests {
   /** Calls the model asked for in this span's response. */
   response: ToolRequest[];
   /** Calls after the last user message in this span's input. Each list describes the same turn, so they are never added up. */
   turns: ToolRequest[][];
+  /** Part of the response is missing, so it may hide any request. */
   unreadable: boolean;
 }
 
@@ -22,6 +29,8 @@ const INDEXED_MESSAGE = /^(gen_ai\.prompt|llm\.input_messages)\.(\d+)\.(?:messag
 const HOSTED_CALL = /^(web_search|file_search|computer|code_interpreter|image_generation|local_shell|shell|apply_patch)_call$/;
 const REQUEST_TYPES = /^(?:(?:server_|mcp_)?tool[-_](?:call|use)|(?:function|custom_tool|mcp)_call)$/;
 const RESULT_TYPES = /(?:^|[-_])tool[-_]result$|^tool_call_response$|_call_output$/;
+const CONTAINERS = new Set(["content", "parts", "message", "messages", "choices", "output", "candidates", "generations", "kwargs", "additional_kwargs", "function_call", "functionCall", "toolUse"]);
+const TEXT_TYPES = /^(?:text|output_text|summary_text|reasoning|reasoning_text|thinking|refusal)$/;
 const FINISH_KEY = /(?:^|[._])(?:finish_?reasons?|stop_?reason)$/i;
 const TOOL_FINISH = /\b(?:tool[-_]?(?:calls?|use)|function[-_]?call)\b/i;
 
@@ -35,29 +44,57 @@ export function append<K, V>(map: Map<K, V[]>, key: K, items: readonly V[]): voi
 export function firstText(...values: unknown[]): string | null {
   return values.find((value): value is string => typeof value === "string" && value.length > 0) ?? null;
 }
+/** A redacted or cut identity is unknown. Reading it as a name would make it differ from every recorded run. */
+export function identity(...values: unknown[]): string | null {
+  const text = firstText(...values);
+  return text === null || UNAVAILABLE_EVIDENCE.test(text) ? null : text;
+}
+/** Whether a marker replaced the whole value. */
+export function isWithheld(value: unknown): boolean {
+  return typeof value === "string" && UNAVAILABLE_EVIDENCE.exec(value)?.[0] === value.trim();
+}
 function request(value: unknown): ToolRequest {
   const call = object(value), definition = object(call.function ?? call.custom);
   // OpenAI Responses items carry their own id beside the call_id that the tool result refers to.
-  return { id: firstText(call.call_id, call.tool_call_id, call.toolCallId, call.tool_use_id, call.toolUseId, call.id),
-    name: firstText(definition.name, call.name, call.toolName, HOSTED_CALL.exec(String(call.type))?.[1]) };
+  return { id: identity(call.call_id, call.tool_call_id, call.toolCallId, call.tool_use_id, call.toolUseId, call.id),
+    name: identity(definition.name, call.name, call.toolName, HOSTED_CALL.exec(String(call.type))?.[1]) };
 }
 
-function collect(value: unknown, found: ToolRequest[], finishes: unknown[], depth = 0): void {
-  if (!value || typeof value !== "object" || depth > MAX_DEPTH || found.length >= MAX_REQUESTS) return;
-  if (Array.isArray(value)) { for (const item of value) collect(item, found, finishes, depth + 1); return; }
+interface Reading { found: ToolRequest[]; finishes: unknown[]; unreadable: boolean }
+function collect(value: unknown, into: Reading, depth = 0): void {
+  if (isWithheld(value)) into.unreadable = true;
+  if (!value || typeof value !== "object" || into.found.length >= MAX_REQUESTS) return;
+  if (depth > MAX_DEPTH) { into.unreadable = true; return; }
+  if (Array.isArray(value)) { for (const item of value) collect(item, into, depth + 1); return; }
   const item = value as Entry;
-  if (typeof item.type === "string" && (REQUEST_TYPES.test(item.type) || HOSTED_CALL.test(item.type))) { found.push(request(item)); return; }
+  if (typeof item.type === "string" && (REQUEST_TYPES.test(item.type) || HOSTED_CALL.test(item.type))) { into.found.push(request(item)); return; }
+  if (isWithheld(item.type)) into.unreadable = true;
   for (const [key, child] of Object.entries(item)) {
-    if ((key === "tool_calls" || key === "toolCalls") && Array.isArray(child)) found.push(...child.slice(0, MAX_REQUESTS).map(request));
-    else if ((key === "function_call" || key === "functionCall" || key === "toolUse") && child && typeof child === "object") found.push(request(child));
-    else if (FINISH_KEY.test(key)) finishes.push(child);
-    else collect(child, found, finishes, depth + 1);
+    if (key === "tool_calls" || key === "toolCalls") {
+      const calls = decode(child);
+      into.unreadable ||= calls.cut;
+      if (Array.isArray(calls.value)) into.found.push(...calls.value.slice(0, MAX_REQUESTS).map(request));
+      else collect(calls.value, into, depth + 1);
+    } else if ((key === "function_call" || key === "functionCall" || key === "toolUse") && child && typeof child === "object") into.found.push(request(child));
+    else if (FINISH_KEY.test(key)) into.finishes.push(child);
+    // A redacted sentence hides no request, but a redacted message or content list can.
+    else if (typeof child !== "string" || CONTAINERS.has(key) && !TEXT_TYPES.test(String(item.type))) collect(child, into, depth + 1);
   }
 }
-/** One provider envelope can list a call twice under the same id. */
+/**
+ * One response can list a call twice under the same id, for example in its content and in its tool calls. Two different
+ * tools under one id are two calls.
+ */
 function distinct(calls: ToolRequest[]): ToolRequest[] {
+  const names = new Map<string, Set<string | null>>();
+  for (const { id, name } of calls) if (id !== null) names.set(id, (names.get(id) ?? new Set()).add(name));
   const seen = new Set<string>();
-  return calls.filter(({ id }) => id === null || !seen.has(id) && seen.add(id));
+  return calls.filter(({ id, name }) => {
+    if (id === null) return true;
+    if (name === null && names.get(id)!.size > 1) return false;
+    const key = JSON.stringify([id, name]);
+    return !seen.has(key) && seen.add(key);
+  });
 }
 
 /** Close the JSON around the entries that were written in full before the cut. */
@@ -83,36 +120,74 @@ function beforeCut(text: string): unknown {
 function decode(value: unknown): { value: unknown; cut: boolean } {
   if (typeof value !== "string") return { value, cut: false };
   try { return { value: JSON.parse(value), cut: false }; } catch {
-    if (UNAVAILABLE_EVIDENCE.exec(value)?.[0] === value.trim()) return { value: null, cut: true };
+    if (isWithheld(value) || /\[TRUNCATED\]\s*$/i.test(value) && !/^\s*[[{]/.test(value)) return { value: null, cut: true };
     // Exporters cut long attributes. Prose is a readable reply, but half a JSON document can hide a request.
-    return /^\s*(?:\{\s*"|\[\s*\{)/.test(value) ? { value: beforeCut(value), cut: true } : { value, cut: false };
+    return /^\s*(?:\{\s*(?:"|$)|\[[\s[]*(?:\{|$))/.test(value) ? { value: beforeCut(value), cut: true } : { value, cut: false };
   }
 }
 
-/** Requests that nothing on the recorded side accounts for. A recorded entry covers one request, matched by id, then name. */
-export function unmatched(requests: readonly ToolRequest[], recorded: readonly ToolRequest[]): ToolRequest[] {
-  const used = new Set<ToolRequest>(), byId = new Map<string, ToolRequest[]>(), byName = new Map<string, ToolRequest[]>();
-  for (const entry of recorded) for (const [index, key] of [[byId, entry.id], [byName, entry.name]] as const) {
-    if (key !== null) append(index, key, [entry]);
+/**
+ * Requests that no recorded entry accounts for. An entry covers one request, and only if their ids and names agree:
+ *
+ * - Two known ids must be equal. The same name under another id is another call.
+ * - Two known names must be equal. If the ids match, one name may also carry the server namespace of the other.
+ * - A missing id or name agrees with anything.
+ *
+ * When entries run out, the requests that say the least are the ones left over, so doubt is never narrower than the
+ * evidence. Claiming by id alone would let one tool's run hide another tool that reused the id.
+ *
+ * With `merge`, the entries are other descriptions of the same calls and learn the id or name that they lack.
+ */
+export function unmatched(requests: readonly ToolRequest[], recorded: readonly ToolRequest[], merge = false): ToolRequest[] {
+  if (!requests.length || !recorded.length) return [...requests];
+  const used = new Set<ToolRequest>(), index = new Map<string, ToolRequest[]>();
+  const file = (entry: ToolRequest, ...key: (string | null)[]) => append(index, JSON.stringify(key), [entry]);
+  // Every follow-up input is matched against all runs of a long trace, so runs with an unrelated id are skipped first.
+  const ids = new Set(requests.map(call => call.id));
+  for (const entry of recorded) {
+    const { id, name } = entry;
+    if (id !== null && !ids.has(id) && !ids.has(null)) continue;
+    if (id !== null && name !== null) file(entry, "exact", id, name);
+    if (id !== null) file(entry, "id", id);
+    if (name !== null) file(entry, "name", name);
+    if (id === null) { file(entry, "without id"); file(entry, "without id", name); }
+    if (name === null) { file(entry, "without name"); file(entry, "without name", id); }
+    file(entry, "any");
   }
-  const claim = (options: ToolRequest[] | undefined) => {
-    for (let next = options?.pop(); next; next = options!.pop()) if (!used.has(next)) { used.add(next); return true; }
+  const claim = (call: ToolRequest, entry: ToolRequest) => {
+    used.add(entry);
+    if (merge) {
+      if (call.joined || call.id === null && entry.name === null && entry.id !== null && call.name !== null
+        || entry.id === null && call.name === null && call.id !== null && entry.name !== null) entry.joined = true;
+      entry.id ??= call.id; entry.name ??= call.name;
+    }
+    return true;
+  };
+  const take = (call: ToolRequest, ...key: (string | null)[]) => {
+    const options = index.get(JSON.stringify(key));
+    for (let next = options?.pop(); next; next = options!.pop()) if (!used.has(next)) return claim(call, next);
     return false;
   };
-  // Most specific first, so a request known only by name cannot claim an entry that another request identifies.
-  const named = requests.filter(call => call.id === null || !claim(byId.get(call.id)))
-    .filter(call => call.name === null || !claim(byName.get(call.name)));
-  const unnamed = recorded.filter(entry => !used.has(entry) && entry.name === null);
-  const left = named.filter(call => call.name === null || !claim(unnamed));
-  const rest = recorded.filter(entry => !used.has(entry));
-  return left.filter(call => call.name !== null || !claim(rest));
+  const alias = (call: ToolRequest) => {
+    const entry = index.get(JSON.stringify(["id", call.id]))?.find(({ name }, at, all) => !used.has(all[at]) && name !== null && inNamespace(name, call.name!));
+    return !!entry && claim(call, entry);
+  };
+  const settle = (calls: ToolRequest[], ...steps: ((call: ToolRequest) => boolean)[]) => steps.reduce((left, step) => left.filter(call => !step(call)), calls);
+  const byIdAndName = (calls: ToolRequest[]) => settle(calls, call => take(call, "exact", call.id, call.name), alias, call => take(call, "without id", call.name));
+  const group = (hasId: boolean, hasName: boolean) => requests.filter(call => !call.joined && (call.id !== null) === hasId && (call.name !== null) === hasName);
+  // Named requests claim entries that state their name before any that do not. A request that says less waits longer.
+  let both = byIdAndName(group(true, true)), named = settle(group(false, true), call => take(call, "name", call.name));
+  both = settle(both, call => take(call, "without name", call.id), call => take(call, "without name", null));
+  named = settle(named, call => take(call, "without name"));
+  return [...both, ...named, ...byIdAndName(requests.filter(call => call.joined)),
+    ...settle(group(true, false), call => take(call, "id", call.id), call => take(call, "without id")),
+    ...settle(group(false, false), call => take(call, "any"))];
 }
 
 /** Several attributes can describe one response, in full or in part. Together they name each call once. */
 function combine(descriptions: Iterable<ToolRequest[]>): ToolRequest[] {
-  const lists = [...descriptions], all: ToolRequest[] = [];
-  for (const calls of lists) all.push(...unmatched(calls.filter(call => call.name !== null), all));
-  for (const calls of lists) all.push(...unmatched(calls, all));
+  const all: ToolRequest[] = [];
+  for (const calls of descriptions) all.push(...unmatched(calls, all, true));
   return all;
 }
 
@@ -125,7 +200,7 @@ function toolResult(value: unknown): ToolRequest | null {
  * Calls and results after the last user message ran in this turn, and earlier ones belong to earlier turns. Providers
  * also send tool results in the user role, and those do not start a turn. Returns nothing if a message has no known role.
  */
-function turnCalls(conversation: unknown, names: Map<string, string>): ToolRequest[] {
+function turnCalls(conversation: unknown, names: ToolNames): ToolRequest[] {
   const source = object(conversation);
   const list = [conversation, source.messages, source.items, source.input, source.contents].find(Array.isArray)?.flat() ?? [];
   let calls: ToolRequest[] = [], results: ToolRequest[] = [];
@@ -142,13 +217,13 @@ function turnCalls(conversation: unknown, names: Map<string, string>): ToolReque
     } else if (role === "tool" || role === "function" || RESULT_TYPES.test(role)) {
       results.push(...replies.length ? replies : [request(item)]);
     } else {
-      const found: ToolRequest[] = [];
-      collect({ ...item, parts: null, content }, found, []);
-      for (const call of found) if (call.id && call.name) names.set(call.id, call.name);
-      calls.push(...distinct(found));
+      const reading: Reading = { found: [], finishes: [], unreadable: false };
+      collect({ ...item, parts: null, content }, reading);
+      names.learn(reading.found);
+      calls.push(...distinct(reading.found));
     }
   }
-  return [...calls, ...unmatched(results.map(result => ({ ...result, name: result.name ?? names.get(result.id ?? "") ?? null })), calls)];
+  return [...calls, ...unmatched(results, calls, true)];
 }
 
 function indexedMessages(attributes: Entry): unknown[][] {
@@ -169,28 +244,39 @@ function indexedMessages(attributes: Entry): unknown[][] {
   return [...conversations.values()].map(messages => [...messages].sort(([a], [b]) => a - b).map(([, message]) => message));
 }
 
+/** Names that ids stand for in this trace. An id shared by different tools names none of them. */
+export class ToolNames {
+  private readonly byId = new Map<string, string | null>();
+  learn(calls: readonly ToolRequest[]): void {
+    for (const { id, name } of calls) if (id !== null && name !== null) this.byId.set(id, (this.byId.get(id) ?? name) === name && this.byId.get(id) !== null ? name : null);
+  }
+  resolve(call: ToolRequest): ToolRequest {
+    return call.name === null && call.id !== null ? { ...call, name: this.byId.get(call.id) ?? null } : call;
+  }
+}
+
 /** Read the evidence one span holds about tool use. `events` is null when the stored events were withheld. */
-export function readToolRequests(attributes: Entry, events: readonly SpanEvent[] | null, generation: boolean, names: Map<string, string>): SpanRequests {
+export function readToolRequests(attributes: Entry, events: readonly SpanEvent[] | null, generation: boolean, names: ToolNames): SpanRequests {
   const indexed = new Map<string, ToolRequest>(), descriptions = new Map<string, ToolRequest[]>();
   const finishes: unknown[] = [], conversations: unknown[] = generation ? indexedMessages(attributes) : [];
   let described = false, unreadable = false;
   const describe = (key: string, value: unknown, cut: boolean) => {
-    const found: ToolRequest[] = [];
-    if (CALL_LISTS.has(key) && Array.isArray(value)) found.push(...value.slice(0, MAX_REQUESTS).map(request));
-    else collect(value, found, finishes);
+    const reading: Reading = { found: [], finishes, unreadable: cut };
+    if (CALL_LISTS.has(key) && Array.isArray(value)) reading.found.push(...value.slice(0, MAX_REQUESTS).map(request));
+    else collect(value, reading);
     // Each completion choice holds its own part of the response. A call cut before its name says nothing useful.
-    const part = key.replace(/\.\d+\./, "."), calls = distinct(found).filter(call => !cut || call.name !== null);
+    const part = key.replace(/\.\d+\./, "."), calls = distinct(reading.found).filter(call => !cut || call.name !== null);
     append(descriptions, part, calls);
+    return reading.unreadable;
   };
-  const read = (key: string, raw: unknown): "response" | "cut" | null => {
+  const read = (key: string, raw: unknown): "structured" | "text" | "cut" | null => {
     if (generation && HISTORIES.test(key)) {
       // The end of a cut history, where this turn is, is missing.
       const history = decode(raw);
       if (!history.cut) conversations.push(history.value);
-    } else if (typeof raw === "string" && (key === "gen_ai.output.messages" || CALL_LISTS.has(key) || generation && RESPONSES.test(key))) {
-      const response = decode(raw);
-      describe(key, response.value, response.cut);
-      return response.cut ? "cut" : "response";
+    } else if (raw !== null && raw !== undefined && (key === "gen_ai.output.messages" || CALL_LISTS.has(key) || generation && RESPONSES.test(key))) {
+      const response = decode(raw), unread = describe(key, response.value, response.cut);
+      return unread ? "cut" : response.value && typeof response.value === "object" ? "structured" : "text";
     }
     return null;
   };
@@ -199,12 +285,12 @@ export function readToolRequests(attributes: Entry, events: readonly SpanEvent[]
     if (part) {
       let call = indexed.get(part[1]);
       if (!call) { indexed.set(part[1], call = { id: null, name: null }); append(descriptions, part[2] ?? part[3], [call]); }
-      if (part[4] !== "arguments") call[part[4] as "id" | "name"] = firstText(value);
+      if (part[4] !== "arguments") call[part[4] as "id" | "name"] = identity(value);
       described = true;
     } else if (generation && FINISH_KEY.test(key)) finishes.push(value);
     else {
       const outcome = read(key, value);
-      described ||= outcome === "response"; unreadable ||= outcome === "cut";
+      described ||= outcome === "structured"; unreadable ||= outcome === "cut";
     }
   }
   let cutEvent = generation && events === null;
@@ -223,7 +309,7 @@ export function readToolRequests(attributes: Entry, events: readonly SpanEvent[]
       if (key === "gen_ai.event.content") Object.assign(body, object(field.value)); else body[key] = field.value;
     }
     if (role) messages.push({ ...body, role });
-    else { describe(event.name, body, cut); cutEvent ||= cut; }
+    else cutEvent = describe(event.name, body, cut) || cutEvent;
   }
   if (messages.length) conversations.push(messages);
   let response = combine(descriptions.values());
@@ -231,8 +317,9 @@ export function readToolRequests(attributes: Entry, events: readonly SpanEvent[]
   if (!response.length && !Object.hasOwn(attributes, "ai.response.object") && finishes.some(reason => TOOL_FINISH.test(JSON.stringify(reason) ?? ""))) {
     response = [{ id: null, name: null }];
   }
-  for (const call of response) if (call.id && call.name) names.set(call.id, call.name);
-  // Stored event values are capped far below attributes, so a cut event matters only when nothing else holds the response.
+  names.learn(response);
+  // Stored event values are capped far below attributes. A cut event matters unless an attribute lists the whole
+  // response. Plain text does not, because it can stand beside tool calls that only the event carries.
   return { response, turns: conversations.map(conversation => turnCalls(conversation, names)).filter(calls => calls.length), unreadable: unreadable || cutEvent && !described };
 }
 
@@ -245,11 +332,13 @@ function eventValue(value: unknown): unknown {
 function eventAttributes(list: unknown): Entry {
   return Object.fromEntries((Array.isArray(list) ? list : []).map(item => [String(object(item).key), eventValue(object(item).value)]));
 }
-/** Model events from stored OTLP evidence. */
-export function modelEvents(evidence: string | null | undefined): SpanEvent[] {
+/** Model events from stored OTLP evidence. Null means that the stored events cannot be read. */
+export function modelEvents(evidence: string | null | undefined): SpanEvent[] | null {
   if (!evidence?.includes('"gen_ai.')) return [];
-  let events: unknown;
-  try { events = object(JSON.parse(evidence)).events; } catch { return []; }
-  return (Array.isArray(events) ? events : []).map(object).filter(event => typeof event.name === "string" && event.name.startsWith("gen_ai."))
+  let stored: Entry;
+  try { stored = object(JSON.parse(evidence)); } catch { return null; }
+  const events = (Array.isArray(stored.events) ? stored.events : []).map(object).filter(event => typeof event.name === "string" && event.name.startsWith("gen_ai."))
     .map(event => ({ name: event.name as string, attributes: eventAttributes(event.attributes) }));
+  const dropped = Number(stored.droppedEventsCount) > 0 || Number(object(stored.capture).droppedEvents) > 0;
+  return dropped && events.length ? [...events, { name: "gen_ai.choice", attributes: { message: "[TRUNCATED]" } }] : events;
 }

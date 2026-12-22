@@ -117,7 +117,7 @@ export function TurnReport({ turn, result }: { turn: ScenarioTurn; result: TurnR
         ? <ol>{turn.expectedTools.map((name, i) => <li key={i}><code>{name}</code></li>)}</ol>
         : "No calls"}</dd></div>
       <div><dt>{actual.runId ? "Captured tools" : actual.unavailable ? "Observed tools" : "Mock tools"}</dt>
-        <dd>{actual.unavailable ? <em>Unavailable</em> : !actual.calls.length ? unrecorded ? "No recorded calls" : "No calls" :
+        <dd>{!actual.calls.length ? actual.unavailable ? <em>Unavailable</em> : unrecorded ? "No recorded calls" : "No calls" :
           <ol>{actual.calls.map((call, i) => <li key={i}>
             {call.spanId && runPath ? <Link to={`${runPath}/span/${encodeURIComponent(call.spanId)}`}><code>{call.name}</code></Link> : <code>{call.name}</code>}
             {call.error && <strong className="text-rp-danger"> · Error</strong>}

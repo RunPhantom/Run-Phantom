@@ -1,7 +1,7 @@
 import { selectPath } from "../verification/state-select";
 import { UNAVAILABLE_EVIDENCE, type Rule, type Snapshot, type Status } from "./protocol";
-import { inOrder, sameTool } from "./tool-matching";
-import { isToolName } from "./validation";
+import { doubtReason, mayHaveMoreRuns, recordedTools, toolEvidence, toolState } from "./tool-evidence";
+import { inOrder } from "./tool-matching";
 
 type PolicyResult = {
   status: Status;
@@ -9,23 +9,6 @@ type PolicyResult = {
   actual: { observedMax: number; missingKeys: number } | null;
   spanIds: string[];
 };
-
-/** Whether a tool, or any tool when no name is given, may have run without leaving a recorded call. */
-export function mayBeUnrecorded(snapshot: Snapshot, name?: string): boolean {
-  if (snapshot.toolsComplete) return false;
-  const listed = snapshot.unrecordedTools;
-  return !listed?.length || name === undefined || listed.some(other => sameTool(other, name));
-}
-/** Calls with a certain identity. They can prove a violation even when other calls are missing. */
-export function recordedTools(snapshot: Snapshot): Snapshot["tools"] {
-  return snapshot.toolsComplete ? snapshot.tools : snapshot.tools.filter(tool => isToolName(tool.name) && tool.name !== "Unavailable");
-}
-export function unrecordedReason(snapshot: Snapshot): string {
-  const names = snapshot.unrecordedTools;
-  if (!names?.length) return "Recorded tool identities or timing evidence are incomplete";
-  const shown = names.slice(0, 3).join(", ") + (names.length > 3 ? ` and ${names.length - 3} more` : "");
-  return `The model requested ${shown}, but not every request has a recorded run`;
-}
 
 /** Count observed attempts, including failures. The grouping values never leave this function. */
 export function countAttempts(rule: Extract<Rule, { kind: "toolCount" }>, snapshot: Snapshot): PolicyResult {
@@ -37,7 +20,7 @@ export function countAttempts(rule: Extract<Rule, { kind: "toolCount" }>, snapsh
   const groups = new Map<string, string[]>();
   let missingKeys = 0;
   let largest: string[] = [];
-  for (const tool of snapshot.tools) {
+  for (const tool of recordedTools(snapshot)) {
     if (seen.has(tool.spanId) || tool.startedAt === null || tool.endedAt === null || tool.endedAt < tool.startedAt) {
       return unknown("Tool identity or timing is ambiguous");
     }
@@ -61,9 +44,9 @@ export function countAttempts(rule: Extract<Rule, { kind: "toolCount" }>, snapsh
     if (ids.length > largest.length) largest = ids;
   }
   const observedMax = largest.length;
-  const missingCalls = mayBeUnrecorded(snapshot, rule.name);
+  const evidence = toolEvidence(snapshot), missingCalls = mayHaveMoreRuns(evidence, rule.name);
   const status = observedMax > rule.max ? "fail" : missingKeys || missingCalls ? "inconclusive" : "pass";
-  const reason = status === "inconclusive" ? missingCalls ? unrecordedReason(snapshot) : "A matching call lacks a usable string grouping key"
+  const reason = status === "inconclusive" ? missingCalls ? doubtReason(evidence, [rule.name]) : "A matching call lacks a usable string grouping key"
     : `Observed ${observedMax} attempt(s)${rule.groupBy ? " for the busiest key" : ""} against a limit of ${rule.max}`;
   return { status, reason, actual: { observedMax, missingKeys }, spanIds: largest };
 }
@@ -71,24 +54,21 @@ export function countAttempts(rule: Extract<Rule, { kind: "toolCount" }>, snapsh
 type PathRule = Extract<Rule, { kind: "tools" }>;
 interface PathResult { status: Status; reason: string }
 
-/**
- * Judge what the recorded calls prove first. A request without a recorded run can only withhold the part of the answer
- * that depends on its tool.
- */
+/** Judge what the recorded calls prove first, then withhold any answer that a tool of unknown state could change. */
 export function checkToolPath(rule: PathRule, snapshot: Snapshot): PathResult {
-  const tools = recordedTools(snapshot), names = tools.map(tool => tool.name);
+  const tools = recordedTools(snapshot), names = tools.map(tool => tool.name), evidence = toolEvidence(snapshot);
   const compared = "Compared the recorded tool calls with the declared requirement";
   const pass: PathResult = { status: "pass", reason: compared }, fail: PathResult = { status: "fail", reason: compared };
-  const unknown = (reason = unrecordedReason(snapshot)): PathResult => ({ status: "inconclusive", reason });
-  const provenAbsent = (name: string) => !names.includes(name) && !mayBeUnrecorded(snapshot, name);
+  const unknown = (reason = doubtReason(evidence, rule.names)): PathResult => ({ status: "inconclusive", reason });
+  const states = rule.names.map(name => toolState(evidence, name));
   switch (rule.operation) {
     case "required":
-      return rule.names.every(name => names.includes(name)) ? pass : rule.names.some(provenAbsent) ? fail : unknown();
+      return states.every(state => state === "ran") ? pass : states.includes("absent") ? fail : unknown();
     case "forbidden":
-      return rule.names.some(name => names.includes(name)) ? fail : rule.names.every(provenAbsent) ? pass : unknown();
+      return states.includes("ran") ? fail : states.every(state => state === "absent") ? pass : unknown();
     case "allowed":
       return names.some(name => !rule.names.includes(name)) ? fail
-        : snapshot.toolsComplete || snapshot.unrecordedTools?.length && snapshot.unrecordedTools.every(name => rule.names.includes(name)) ? pass : unknown();
+        : evidence.unrecorded?.every(name => rule.names.includes(name)) ? pass : unknown();
   }
   if (rule.operation !== "sequence") {
     const remaining = [...rule.names];
@@ -97,7 +77,7 @@ export function checkToolPath(rule: PathRule, snapshot: Snapshot): PathResult {
       if (at < 0) return fail;
       remaining.splice(at, 1);
     }
-    if (remaining.some(name => !mayBeUnrecorded(snapshot, name))) return fail;
+    if (remaining.some(name => !mayHaveMoreRuns(evidence, name))) return fail;
     if (rule.operation === "exact") {
       if (!validIntervals(tools)) return unknown("Exact order requires complete tool intervals");
       const ordered = [...tools].sort((a, b) => a.startedAt! - b.startedAt!);
@@ -106,21 +86,25 @@ export function checkToolPath(rule: PathRule, snapshot: Snapshot): PathResult {
       }
       if (!inOrder(ordered.map(tool => tool.name), rule.names)) return fail;
     }
-    return mayBeUnrecorded(snapshot) ? unknown() : pass;
+    return evidence.unrecorded?.length === 0 ? pass : unknown();
   }
   if (!validIntervals(tools)) return unknown("Tool order requires valid start and end timestamps");
-  let previousEnd = -Infinity;
-  const selected = new Set<string>();
-  const found = rule.names.every(name => {
-    const next = tools.filter(tool => tool.name === name && !selected.has(tool.spanId) && tool.startedAt! >= previousEnd)
-      .sort((a, b) => a.endedAt! - b.endedAt!)[0];
-    if (!next) return false;
-    selected.add(next.spanId); previousEnd = next.endedAt!;
-    return true;
-  });
-  if (found) return pass;
-  if (!rule.names.some(provenAbsent) && rule.names.some(name => mayBeUnrecorded(snapshot, name))) return unknown();
-  const relevant = tools.filter(tool => rule.names.includes(tool.name));
+  const found = (sequence: readonly string[]) => {
+    let previousEnd = -Infinity;
+    const selected = new Set<string>();
+    return sequence.every(name => {
+      const next = tools.filter(tool => tool.name === name && !selected.has(tool.spanId) && tool.startedAt! >= previousEnd)
+        .sort((a, b) => a.endedAt! - b.endedAt!)[0];
+      if (!next) return false;
+      selected.add(next.spanId); previousEnd = next.endedAt!;
+      return true;
+    });
+  };
+  if (found(rule.names)) return pass;
+  // An unrecorded run could fill its place at any time. The other steps still have to be there, in order.
+  const settled = rule.names.filter(name => !mayHaveMoreRuns(evidence, name));
+  if (settled.length < rule.names.length && found(settled)) return unknown();
+  const relevant = tools.filter(tool => settled.includes(tool.name));
   return relevant.some((a, i) => relevant.slice(i + 1).some(b => a.startedAt! < b.endedAt! && b.startedAt! < a.endedAt!))
     ? unknown("Requested strict tool order is ambiguous because relevant calls overlap") : fail;
 }

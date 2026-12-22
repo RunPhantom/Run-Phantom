@@ -6,7 +6,7 @@ import { outputCompletionEvidence, type OutputCompletion } from "../spans/comple
 import { redactText, sanitizeWithReport } from "../verification/serialization";
 import { isSensitiveKey } from "../verification/redaction";
 import { toolCoverageGap } from "./requested-tools";
-import { modelEvents } from "./tool-requests";
+import { isWithheld, modelEvents } from "./tool-requests";
 import { EVALUATION_LIMITS as L, SNAPSHOT_VERSION, UNAVAILABLE_EVIDENCE, type Snapshot, type SnapshotRun, type SnapshotSpan, type ToolArgumentEvidence } from "./protocol";
 import { EvaluationError, isToolName, parseId } from "./validation";
 import { hasDuplicateJsonKeys } from "../json-keys";
@@ -328,6 +328,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
   const gap = toolCoverageGap(views.map((view) => {
     const ancestors = ancestry.get(view.row.id)!, tool = ancestors.findIndex((ancestor) => ancestor.row.span_type === "TOOL_CALL");
     return { id: view.row.id, type: view.row.span_type, attributes: view.attrsAvailable ? view.attrs : null,
+      responseWithheld: isWithheld(view.row.output_payload),
       events: view.row.unavailable?.otlpEvidence || bytes(view.row.otlp_evidence ?? "") > L.MAX_PAYLOAD_BYTES ? null : modelEvents(view.row.otlp_evidence),
       toolName: view.normalized.kind === "tool" ? view.normalized.name : view.row.name,
       enclosing: (tool < 0 ? ancestors : ancestors.slice(0, tool)).map((ancestor) => ancestor.row.id) };
@@ -337,7 +338,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     const listed = gap.names.length <= L.MAX_UNRECORDED_TOOLS && gap.names.every((name) => isToolName(name) && sanitizeSnapshotText(name).value === name);
     if (toolsComplete && !gap.unknown && listed) unrecordedTools = gap.names;
     toolsComplete = false;
-    warn(gap.unknown === "unreadable" ? "A model response is unreadable and no tool executions are recorded. Checks that depend on an absent tool may be inconclusive."
+    warn(gap.unknown === "unreadable" ? "A model response is redacted, cut or withheld, so it may hide a tool request. Checks that depend on an absent tool are inconclusive."
       : `The model requested a tool that has no recorded execution${unrecordedTools ? ` (${clipped(unrecordedTools.join(", "), L.MAX_NAME)})` : ""}. Checks that depend on it may be inconclusive.`);
   }
   const groups = new Map<string, SpanView[]>();

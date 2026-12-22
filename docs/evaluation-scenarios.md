@@ -20,7 +20,9 @@ Simulation replays the replies and tool results you supply in this tab. It makes
 
 The comparison uses the recorded agent response, ordered tools and errors. Mocks cannot fill gaps in a capture. The normalized input and expected reply both require exact text, including case and whitespace. Windows line endings count as line feeds. A different input, missing reply, missing or extra turns, uncertain tool order, redaction or incomplete evidence makes the affected comparison **inconclusive**. A proven failure takes precedence over inconclusive turns. A missing tool, an unexpected or repeated call, wrong order, reported error or different reply **fails** the turn.
 
-The model can request a tool that has no recorded execution, such as a hosted web search. The turn then cannot pass, because the full list of calls is unknown. The report names the tool. Any recorded call or reply that breaks the script still fails the turn.
+The model can request a tool that has no recorded execution, such as a hosted web search. The turn then cannot pass, because the full list of calls is unknown. The report names the tool. If a model response is redacted or cut off, any tool may be missing and the report says so.
+
+A recorded call that breaks the script still fails the turn, even if the reply is redacted or the call order is unclear. This needs a readable user message that matches the script.
 
 The local-only `GET /api/evaluations/runs/:id/scenario-turns` endpoint accepts no query parameters. It requires an exact authorized run and a conversation with non-overlapping run times and a consistent recorded user ID. If every user ID is absent, the conversation ID is the only grouping key. The endpoint rejects oversized or mixed-user conversations. The whole read shares a limit of 5,000 spans and 32 MiB of acquired payloads. It returns normalized inputs, replies, error counts, run IDs and tool names, errors and span IDs, plus the names of requested tools without a recorded execution. It omits tool arguments and raw attributes.
 

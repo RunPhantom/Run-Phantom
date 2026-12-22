@@ -251,6 +251,37 @@ describe("captured conversation scoring", () => {
     script.turns[0].expectedTools = ["cancel", "refund", "lookup"];
     expect(runScenario(script, captures).turns[0]).toMatchObject({ status: "fail", reasons: ["The tools ran in a different order."] });
   });
+  test("a refund that reuses the lookup's id is reported as the unrecorded call", () => {
+    seed("reused", 100, "Can I cancel?", "Order $&. Cancel?", ["lookup"]);
+    const db = getDrizzleDb().$client, asks = (name: string) => JSON.stringify({ "gen_ai.operation.name": "chat", "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "tool_call", id: "call_0", name }] }]) });
+    db.query("UPDATE spans SET attributes=? WHERE id='tool-0'").run(JSON.stringify({ "ai.toolCall.name": "lookup", "ai.toolCall.id": "call_0" }));
+    for (const [id, parent, name] of [["outer", "root", "lookup"], ["inner", "outer", "refund"]]) {
+      db.query(`INSERT INTO spans(run_id,id,name,span_type,status,parent_span_id,start_time_ms,end_time_ms,attributes) VALUES('reused',?,'chat','LLM_GENERATION','OK',?,110,120,?)`).run(id, parent, asks(name));
+    }
+    const captures = loadScenarioTurns(owner(), "reused"), script = { ...fixture(), turns: [fixture().turns[0]] };
+    for (const expected of [["lookup", "refund"], ["lookup"]]) {
+      script.turns[0].expectedTools = expected;
+      expect(runScenario(script, captures).turns[0]).toMatchObject({ status: "inconclusive", reasons: ["The model requested refund, but not every request has a recorded run."] });
+    }
+  });
+  test("a recorded violation fails a turn whose reply or call order is unavailable", () => {
+    seed("hidden", 100, "Can I cancel?", '{"password":"private"}', ["lookup", "refund"]);
+    seed("parallel", 100, "Can I cancel?", "Order $&. Cancel?", ["lookup", "refund"], "other");
+    getDrizzleDb().$client.query("UPDATE spans SET start_time_ms=101 WHERE id='tool-1' AND run_id='parallel'").run();
+    for (const [id, reason] of [["hidden", "redacted"], ["parallel", "overlaps"]]) {
+      const captures = loadScenarioTurns(owner(), id), script = { ...fixture(), turns: [fixture().turns[0]] };
+      const failed = runScenario(script, captures).turns[0];
+      expect(failed).toMatchObject({ status: "fail", actual: { reply: null, calls: [{ name: "lookup" }, { name: "refund" }] } });
+      expect(failed.reasons).toEqual(["Unexpected call to refund.", expect.stringContaining(reason)]);
+      for (const expected of [["lookup", "refund"], ["refund", "lookup"]]) {
+        script.turns[0].expectedTools = expected;
+        expect(runScenario(script, captures).turns[0]).toMatchObject({ status: "inconclusive", reasons: [expect.stringContaining(reason)] });
+      }
+      // The same calls prove nothing about a turn that asked something else.
+      script.turns[0] = { ...script.turns[0], user: "Another question", expectedTools: [] };
+      expect(runScenario(script, captures).turns[0].status).toBe("inconclusive");
+    }
+  });
   test("Windows line endings in a capture match text typed in the editor", () => {
     seed("crlf-1", 100, "First\r\nquestion", "Line1\r\nLine2", []);
     seed("crlf-2", 300, "You said Line1\nLine2", "Done\r\n", []);

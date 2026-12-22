@@ -20,16 +20,28 @@ Input matching and response checks operate on captured text. Prompts whose norma
 
 Deterministic checks support output equality and containment, valid JSON and safe JSON-path equality, required/forbidden tools, ordered tool sequences, recorded errors, and token/duration/reported-cost budgets. Tool order uses completed-call intervals; overlapping or unrecorded intervals cannot establish a strict sequence.
 
-A trace without tool spans shows that no tool ran only if the model never asked for one. Each tool request needs its own recorded execution. Requests are read from model responses, from span events such as `gen_ai.choice`, and from the messages after the last user message in a later model input.
+### When a tool counts as run, absent or unknown
 
-A request without a recorded execution withholds only the answers that depend on it:
+One rule in `tool-evidence.ts` decides this for every check, including scenarios:
 
-- Recorded calls stay certain. A recorded forbidden or unexpected call fails even if another request has no execution.
-- A rule about other tools keeps its verdict. If only a hosted `web_search` or an output tool such as `final_result` is unrecorded, **required** `lookup_order` can still pass.
-- A rule that needs the unrecorded tool to be absent, present or counted is inconclusive. So are exact paths, and tool-call budgets that recorded calls do not already exceed.
-- If the capture does not name the requested tool, every tool that has no recorded call is in doubt.
+| State | Evidence |
+| --- | --- |
+| **Ran** | A recorded run states exactly this name. This stays certain whatever else is missing. |
+| **Absent** | No recorded run could be this tool, every model response is readable, and every request that could be this tool has its own recorded run. |
+| **Unknown** | Anything else. |
 
-A cut-off response counts the requests written before the cut. The part after the cut is unknown. It makes absent tools inconclusive only in a trace that records no executions, so a long trace that records its tools stays gradable. A request hidden by the cut in such a trace is not detected. Shared project checks do not store span events, so a response recorded only as events counts as unreadable there. Instrument tool execution as well as model calls before relying on **forbidden** rules.
+A recorded forbidden or unexpected call fails, even beside missing evidence. A pass, or a failure because a call is missing, also needs every tool that could change the answer to be settled. Otherwise the check is inconclusive. If only a hosted `web_search` or an output tool such as `final_result` has no recorded run, **required** `lookup_order` can still pass, while exact paths and tool-call budgets cannot.
+
+Requests are read from model responses, from span events such as `gen_ai.choice`, and from the messages after the last user message in a later model input. A request has its own run only if their ids and names agree:
+
+- Two ids must be equal. The same tool under another id is another call.
+- Two names must be equal. If the ids match, one of them can also carry the server namespace of the other, such as `mcp__billing__issue_refund` for `issue_refund`.
+- A missing id or name agrees with anything, and each run covers one request.
+- Two requests with the same id and name in one response, or in a span and the wrapper around it, describe one call. In separate steps they are two calls.
+
+A request that is left over puts its tool in doubt. So does any tool it could mean under a namespace: `billing_issue_refund` leaves `issue_refund` unknown. A request without a name puts every tool in doubt, and so does a response that is redacted, cut off or withheld, even in a trace that records its tools. Requests written before a cut still count. A recorded run named `mcp__billing__issue_refund` leaves `issue_refund` unknown as well, but `bulk_issue_refund` is taken as a different tool. **Allowed**, **exact** and **same calls** lists compare recorded names as written.
+
+Some gaps leave no trace and cannot be detected: a span that omits its response without a marker, a finish reason that stands for several calls, and a model input that was cut. Shared project checks do not store span events, so a response recorded only as events counts as unreadable there. Every tool check needs a finished trace; an unfinished one is inconclusive even if it already holds a violation. Instrument tool execution as well as model calls before relying on **forbidden** rules.
 
 Tool-argument rules compare a declared JSON path in the captured arguments of a named tool with an expected JSON value. Choose **at least one** or **every** matching call. No matching calls fail when identity coverage is complete. At least one proven match satisfies the first mode; one proven contradiction fails the second. Missing, malformed, redacted, or truncated arguments leave the remaining question inconclusive. JSON numbers that change during JavaScript parsing are rejected in expectations and unavailable in captured arguments; encode exact identifiers such as `9007199254740993` as strings. A completed tool call can have known arguments even if execution failed; use an error rule when execution success is required. Historical snapshots without argument evidence remain readable and unavailable for this check; they are never filled from later source edits.
 
