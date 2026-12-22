@@ -11,7 +11,7 @@ function telemetry(padding: number, runs = [1, 2], spanCount = 100) {
     traceId: trace(run), spanId: span(index + 1), ...(index ? { parentSpanId: span(index) } : {}), name: index ? "charge" : "agent", kind: 1,
     startTimeUnixNano: String(1_800_000_000_000_000_000n + BigInt(index) * 1_000_000n),
     endTimeUnixNano: String(1_800_000_001_000_000_000n - BigInt(index) * 1_000_000n), status: { code: 1 },
-    attributes: Object.entries({ "openinference.span.kind": index ? "TOOL" : "AGENT", "input.value": index ? JSON.stringify({ customer: "correct", padding: "x".repeat(padding) }) : "Question", "output.value": index ? "Done" : "Answer" }).map(([key, value]) => ({ key, value: { stringValue: value } })),
+    attributes: Object.entries({ "openinference.span.kind": index ? "TOOL" : "AGENT", ...(index ? { "tool.name": "charge" } : {}), "input.value": index ? JSON.stringify({ customer: "correct", padding: "x".repeat(padding) }) : "Question", "output.value": index ? "Done" : "Answer" }).map(([key, value]) => ({ key, value: { stringValue: value } })),
   }))) }] }] };
 }
 

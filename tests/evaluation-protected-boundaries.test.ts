@@ -116,7 +116,7 @@ test("R01/R02: actual OTLP graphs and repeated tool intervals retain unknown den
       expect(done.results[0].checks.every(check => check.status === "inconclusive" && check.score === null)).toBe(true);
     }
     if (runId === overlap) expect(done.results[0].checks[1].reason).toContain("overlap");
-    expect(exported.cases[0].checks.every(check => check.evaluatorVersion === "code:2")).toBe(true);
+    expect(exported.cases[0].checks.map(check => check.evaluatorVersion)).toEqual(["code:2", "trajectory:1"]);
   }
 }, 15_000);
 
@@ -133,8 +133,8 @@ test("R03: captured numeric text and exact string IDs stay distinct through API 
     const lossy = await evaluate(textRule, numericId);
     expect(lossy.results[0].checks.map(check => check.status)).toEqual(["pass", "pass", "inconclusive"]);
     expect(lossy.results[0].snapshot.output.value).toBe(numericOutput);
-    expect(lossy.results[0].checks[2]).toMatchObject({ score: null, evaluatorVersion: "code:2" });
-    expect((await report(lossy)).cases[0].checks[2]).toMatchObject({ status: "inconclusive", evaluatorVersion: "code:2" });
+    expect(lossy.results[0].checks[2]).toMatchObject({ score: null, evaluatorVersion: "jsonpath:1" });
+    expect((await report(lossy)).cases[0].checks[2]).toMatchObject({ status: "inconclusive", evaluatorVersion: "jsonpath:1" });
     if (token === "9007199254740993") {
       const historical = await evaluate(textRule, numericId);
       await stopDaemon();
@@ -149,6 +149,14 @@ test("R03: captured numeric text and exact string IDs stay distinct through API 
       const compared = await request(`/api/evaluations/compare?baseline=${historical.id}&candidate=${lossy.id}`);
       expect(compared.status).toBe(409);
       expect(await compared.json()).toEqual({ error: "Comparison requires completed experiments with identical dataset revisions and evaluator versions" });
+      const batch = (pairs: unknown) => request("/api/evaluations/compare-summaries", { pairs });
+      const pair = { baseline: historical.id, candidate: lossy.id };
+      const mixed = await batch([pair, { ...pair, baseline: "absent" }, { ...pair, baseline: lossy.id }]);
+      expect(mixed.status).toBe(200);
+      expect(await mixed.json()).toEqual([null, null, { regressions: 0, improvements: 0, unchanged: 0, inconclusive: 1 }]);
+      for (const invalid of [[], Array(9).fill(pair), [{ ...pair, extra: 1 }], [{ ...pair, candidate: 0 }]]) {
+        expect((await batch(invalid)).status).toBe(400);
+      }
       expect(digest(JSON.stringify(await report(historical)))).toBe(oldDigest);
       expect((await report(lossy)).cases[0].checks[0].evaluatorVersion).toBe("code:2");
     }

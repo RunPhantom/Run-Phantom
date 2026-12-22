@@ -5,6 +5,7 @@ import { loadSnapshot, listResponseSpans } from "./loader";
 import * as store from "./store";
 import { redactText } from "../verification/serialization";
 import { createEvaluationReport, evaluationReportJUnit } from "./report";
+import { releaseReport } from "./release-report";
 import { analyzeTrials, parseTrialSelection } from "./trials";
 import { analyzeScoreDistribution, parseDistributionRequest } from "./distributions";
 import { createEvidenceRouter } from "./evidence-router";
@@ -48,16 +49,23 @@ export function createEvaluationRouter(service: EvaluationService, evidence?: { 
     res.json(analyzeScoreDistribution(parseDistributionRequest(req.body), store.readDistributionSelection));
   }));
   router.post("/experiments", route((req, res) => res.status(202).json(service.start(req.body))));
+  router.post("/compare-summaries", route((req, res) => res.json(service.compareSummaries(req.body))));
   router.get("/compare", route((req, res) => res.json(service.compare(parseId(req.query.baseline), parseId(req.query.candidate)))));
   router.get("/experiments/:id", route((req, res) => res.json(service.getExperiment(parseId(req.params.id)))));
   router.get("/experiments/:id/report", route((req, res) => {
     const format = req.query.format ?? "json";
-    if (format !== "json" && format !== "junit") throw new EvaluationError("format must be json or junit");
+    if (format !== "json" && format !== "junit" && format !== "markdown") throw new EvaluationError("format must be json, junit or markdown");
     const id = parseId(req.params.id);
-    const comparison = req.query.baseline === undefined ? undefined : service.compare(parseId(req.query.baseline), id);
-    const report = createEvaluationReport(service.getExperiment(id), comparison);
+    const baseline = req.query.baseline === undefined ? undefined : parseId(req.query.baseline);
+    if (req.query.include !== undefined && (req.query.include !== "metrics" || format !== "json" || !baseline)) {
+      throw new EvaluationError("include=metrics requires a baseline and JSON format");
+    }
+    const comparison = baseline ? service.compare(baseline, id) : undefined;
+    const detailed = format === "markdown" || req.query.include === "metrics";
+    const report = createEvaluationReport(service.getExperiment(id), comparison, detailed && baseline ? service.getExperiment(baseline) : undefined);
     res.setHeader("Cache-Control", "no-store");
     if (format === "junit") res.type("application/xml").send(evaluationReportJUnit(report));
+    else if (format === "markdown") res.type("text/markdown").send(releaseReport(report).markdown);
     else res.json(report);
   }));
   router.post("/experiments/:id/cancel", route((req, res) => res.json(service.cancel(parseId(req.params.id)))));

@@ -59,7 +59,7 @@ export function SourcePicker({ linkedRunId, busy, onAdd }: {
   }
   const canAdd = !busy && !loading && runs.some(run => run.id === runId) && (!spanId || spans.some(span => span.id === spanId));
   return <>
-    <div className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-4">
+    <div className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)_minmax(0,1fr)_auto]">
       <Field label="Find a source run" htmlFor={inputId}>
         <form className="flex min-w-0 gap-2" onSubmit={event => {
           event.preventDefault();
@@ -69,7 +69,7 @@ export function SourcePicker({ linkedRunId, busy, onAdd }: {
           setLoading(true);
           setSearch({ q: query, linkedRunId: "" });
         }}>
-          <Input id={inputId} className="min-h-10" value={query} maxLength={128} onChange={event => setQuery(event.target.value)} placeholder="Search captured runs" />
+          <Input id={inputId} className="min-h-10" value={query} maxLength={128} onChange={event => setQuery(event.target.value)} placeholder="Search runs" />
           <Button className="min-h-10" variant="outline" disabled={busy}>Search</Button>
         </form>
       </Field>

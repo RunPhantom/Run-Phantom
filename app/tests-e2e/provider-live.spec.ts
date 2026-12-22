@@ -107,7 +107,7 @@ for (const [provider, model] of [
     };
     const passed = await waitForCompletion(initial.id);
     expect(passed.verdict, passed.results[0].checks[0].reason).toBe("pass");
-    expect(passed.results[0].checks[0]).toMatchObject({ source: "llm", evaluatorVersion: "rubric:1", status: "pass" });
+    expect(passed.results[0].checks[0]).toMatchObject({ source: "llm", evaluatorVersion: "rubric:2", status: "pass" });
     expect(passed.results[0].checks[0].score).toBeGreaterThanOrEqual(0.5);
     await expect(page.getByRole("article", { name: "Checkout result: pass", exact: true })).toBeVisible({ timeout: 10_000 });
     await expect(page.getByLabel("Model judge score", { exact: true })).toBeVisible();

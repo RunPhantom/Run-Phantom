@@ -6,7 +6,7 @@ import { CodingHookStore } from "./store";
 
 export type OwnerLeaseNamespace = "coding-hooks" | "prompt-comparisons";
 export class CodingHookOwnerRefusal extends Error { constructor(readonly reason: "invalid_owner_path" | "occupied" | "deadline" | "aborted" | "unavailable") { super(reason); } }
-export interface CodingHookOwnerLease { readonly databasePath: string; readonly lockPath: string; readonly birth: string; isActive(): boolean; release(): Promise<void>; }
+export interface CodingHookOwnerLease { readonly databasePath: string; readonly lockPath: string; readonly birth: string; isActive(options?: { checkDatabase: true }): boolean; release(): Promise<void>; }
 
 function ownerPath(value: string): { file: string; stat: Stats; parent: Stats } {
   try {
@@ -52,12 +52,12 @@ export async function acquireCodingHookOwner(databasePath: string, signal?: Abor
     if (!same(before.stat, after.stat) || !same(before.parent, after.parent)) throw new CodingHookOwnerRefusal("invalid_owner_path");
     active = true;
     const heldLock = held;
-    return Object.freeze({ databasePath: before.file, lockPath, birth: randomBytes(16).toString("hex"), isActive: () => {
+    return Object.freeze({ databasePath: before.file, lockPath, birth: randomBytes(16).toString("hex"), isActive: (options?: { checkDatabase: true }) => {
       if (!active) return false;
       try {
         // A replaced lock file would let a second owner lock the new inode, so authority ends with the held one.
         if (!same(heldLock, lstatSync(lockPath))) return false;
-        if (namespace === "coding-hooks") return true;
+        if (namespace === "coding-hooks" && !options?.checkDatabase) return true;
         const current = ownerPath(databasePath); return same(before.stat, current.stat) && same(before.parent, current.parent);
       } catch { return false; }
     }, release });
