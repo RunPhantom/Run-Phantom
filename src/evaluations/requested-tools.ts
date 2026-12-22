@@ -1,4 +1,4 @@
-import { append, identity, MAX_REQUESTS, readToolRequests, ToolNames, unmatched, type SpanEvent, type ToolRequest } from "./tool-requests";
+import { append, CUT_RESPONSE, identity, MAX_REQUESTS, readToolRequests, ToolNames, unmatched, type ModelEvents, type ToolRequest } from "./tool-requests";
 
 export interface ToolEvidenceSpan {
   id: string; type: string | null;
@@ -6,7 +6,8 @@ export interface ToolEvidenceSpan {
   attributes: Record<string, unknown> | null;
   /** A marker replaced the stored response text. It matters only if the attributes do not list the whole response. */
   responseWithheld?: boolean;
-  events: readonly SpanEvent[] | null;
+  /** Null when the stored events were withheld. */
+  events: ModelEvents | null;
   toolName: string;
   /** Ancestors in the same agent loop, so the walk stops at the first tool call. */
   enclosing: readonly string[];
@@ -18,6 +19,8 @@ export interface ToolGap {
   unknown: "unnamed" | "unreadable" | null;
 }
 
+/** Attributes that state what a span is. A span without them that lost attributes can be a model response or a tool run. */
+const ROLES = ["runphantom.span.kind", "openinference.span.kind", "traceloop.span.kind", "gen_ai.operation.name", "ai.operationId", "llm.request.type"];
 const CALL_IDS = ["ai.toolCall.id", "gen_ai.tool.call.id", "tool_call.id", "lk.function_tool.id"];
 
 /**
@@ -30,8 +33,10 @@ export function toolCoverageGap(spans: readonly ToolEvidenceSpan[]): ToolGap | n
   const names = new ToolNames();
   const readings = spans.filter(span => span.type !== "TOOL_CALL").map(span => {
     const generation = span.type === "LLM_GENERATION";
-    const events = span.responseWithheld ? null : span.events;
-    return { span, ...(span.attributes ? readToolRequests(span.attributes, events, generation, names) : { response: [], turns: [], unreadable: generation }) };
+    const events = generation && span.responseWithheld && span.events ? { ...span.events, events: [...span.events.events, CUT_RESPONSE] } : span.events;
+    const unclassified = (span.type === "INTERNAL" || span.type === null) && !!span.events?.lostAttributes && !ROLES.some(key => span.attributes?.[key] !== undefined);
+    const reading = span.attributes ? readToolRequests(span.attributes, events, generation, names) : { response: [], turns: [], unreadable: generation };
+    return { span, ...reading, unreadable: reading.unreadable || unclassified };
   });
   // SDK wrappers repeat the response of the generation they enclose, so inner spans are counted first.
   const enclosed = new Map<string, ToolRequest[]>();

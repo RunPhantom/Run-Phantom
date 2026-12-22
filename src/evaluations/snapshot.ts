@@ -339,7 +339,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     const listed = gap.names.length <= L.MAX_UNRECORDED_TOOLS && gap.names.every((name) => isToolName(name) && sanitizeSnapshotText(name).value === name);
     if (toolsComplete && !gap.unknown && listed) unrecordedTools = gap.names;
     toolsComplete = false;
-    warn(gap.unknown === "unreadable" ? "A model response is redacted, cut or withheld, so it may hide a tool request. Checks that depend on an absent tool are inconclusive."
+    warn(gap.unknown === "unreadable" ? "Part of a model response may be redacted, cut, malformed, dropped or withheld, so it may hide a tool request. Checks that depend on an absent tool are inconclusive."
       : `The model requested a tool that has no recorded execution${unrecordedTools ? ` (${clipped(unrecordedTools.join(", "), L.MAX_NAME)})` : ""}. Checks that depend on it may be inconclusive.`);
   }
   const groups = new Map<string, SpanView[]>();

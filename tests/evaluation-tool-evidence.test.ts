@@ -15,7 +15,9 @@ interface Call { id: string | null; name: string | null }
 type Layout = "steps" | "one response" | "nested";
 interface World { requests: Call[]; runs: Call[]; layout: Layout; backwards: boolean; hosted?: boolean;
   /** One response is missing in whole, or cut after the requests it starts with. */
-  hidden?: { at: number; as: "redacted" | "cut" | "attributes" } }
+  hidden?: { at: number; as: "redacted" | "cut" | "attributes" | "dropped" | "dropped events" };
+  /** Text of a last response that asks for nothing. */
+  reply?: string }
 
 const LOOKUP = "lookup_order", REFUND = "issue_refund", OTHER = "web_search", OUTPUT = "final_result";
 const IDS = [null, "x", "y"], NAMES = [LOOKUP, REFUND];
@@ -51,12 +53,16 @@ function capture(world: World): Snapshot {
     const text = hidden === "redacted" ? "[REDACTED]" : hidden === "cut" ? whole.slice(0, world.hosted ? -2 : -3) + ',{"type":"tool_ca' : whole;
     const made = span(`m${index}`, "LLM_GENERATION", 2 + index, 90 - index, { "gen_ai.operation.name": "chat", [world.hosted ? "output.value" : "gen_ai.output.messages"]: text },
       world.layout === "nested" && index ? `m${index - 1}` : "root");
+    // The exporter reports what it left out. Text that is still there does not show that nothing else was.
+    if (hidden === "dropped") return { ...made, attributes: JSON.stringify({ "gen_ai.operation.name": "chat", "gen_ai.completion.0.content": "Let me check." }), otlp_evidence: JSON.stringify({ droppedAttributesCount: 2, events: [] }) };
+    if (hidden === "dropped events") return { ...made, attributes: JSON.stringify({ "gen_ai.operation.name": "chat" }), otlp_evidence: JSON.stringify({ droppedEventsCount: 2, events: [] }) };
     return hidden === "attributes" ? { ...made, attributes: null, unavailable: { input: false, output: false, attributes: true } } : made;
   });
   const runs = world.runs.map(({ id, name }, index) => span(`t${index}`, "TOOL_CALL", 10 + index * 10, 15 + index * 10,
     { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": name, ...(id ? { "gen_ai.tool.call.id": id } : {}) }));
   const root = { ...span("root", "AGENT_ROOT", 1, 100, {}, null), input_payload: "Hello", output_payload: "Done" };
-  const spans = [root, ...models, ...runs];
+  const last = world.reply === undefined ? [] : [span("last", "LLM_GENERATION", 91, 95, { "gen_ai.operation.name": "chat", "gen_ai.completion.0.finish_reason": "stop", "gen_ai.completion.0.content": world.reply })];
+  const spans = [root, ...models, ...runs, ...last];
   return snapshotRun({ id: "run" }, world.backwards ? spans.reverse() : spans);
 }
 
@@ -176,11 +182,22 @@ describe("tool evidence against an independent oracle", () => {
     expect(Object.values(tally.avoidable).reduce((sum, value) => sum + value, 0) / tally.verdicts).toBeLessThan(0.035);
   }, 300_000);
 
-  test("a redacted, cut or withheld response never leads to a wrong verdict", () => {
+  test("a last reply that asks for nothing changes no verdict", () => {
+    const replies = ["Done.", '{"refund": 249}\n\nLet me know if you need more.', '{"refund": 249,}', '{"refund": 249}\n{"refund": 12}', '[{"order":25}] is your only open order.', '{"refund": 249}'];
+    let at = 0;
+    for (const world of everyWorld(requestKinds, 2, multisets(runKinds, 2))) {
+      const reply = replies[at++ % replies.length], verdictsOf = (snapshot: Snapshot) => checks.map(check => check.judge(snapshot));
+      const [found, expected] = [verdictsOf(capture({ ...world, reply })), verdictsOf(capture(world))];
+      if (found.join() !== expected.join()) expect({ world, reply, found }).toEqual({ world, reply, found: expected });
+    }
+    expect(at).toBeGreaterThan(5_000);
+  }, 120_000);
+
+  test("a redacted, cut, dropped or withheld response never leads to a wrong verdict", () => {
     const worlds = function* () {
       for (const world of everyWorld(requestKinds, 2, multisets(runKinds, 2))) {
         for (let at = 0; at < (world.layout === "one response" ? 1 : world.requests.length); at++) {
-          for (const as of ["redacted", "cut", "attributes"] as const) yield { ...world, hidden: { at, as } };
+          for (const as of ["redacted", "cut", "attributes", "dropped", "dropped events"] as const) yield { ...world, hidden: { at, as } };
         }
       }
     };

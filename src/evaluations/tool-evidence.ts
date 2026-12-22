@@ -11,8 +11,8 @@ import { isToolName } from "./validation";
  * - `unknown`: everything else.
  *
  * A request has its own run only if their ids and names agree (`unmatched` in `tool-requests.ts`). A request that is
- * left over puts the tools it could mean in doubt. A request without a name, or a redacted, cut or withheld response,
- * puts every tool in doubt.
+ * left over puts the tools it could mean in doubt. A request without a name, or a redacted, cut, dropped or withheld
+ * response, puts every tool in doubt.
  *
  * Checks therefore work in two directions. A recorded run alone can break a rule, and its name is compared as written.
  * A pass, or a failure because something is missing, also needs every tool that could change the answer to be settled.

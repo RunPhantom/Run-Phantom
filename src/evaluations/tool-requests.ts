@@ -1,5 +1,6 @@
 import { UNAVAILABLE_EVIDENCE } from "./protocol";
 import { inNamespace } from "./tool-matching";
+import { OTLP_EVIDENCE_LIMITS as STORED } from "../spans/otlp-evidence";
 
 /** Null fields are unknown: usage-only telemetry can show that a tool was requested without naming it. */
 export interface ToolRequest {
@@ -9,6 +10,13 @@ export interface ToolRequest {
   joined?: true;
 }
 export interface SpanEvent { name: string; attributes: Record<string, unknown> }
+export interface ModelEvents {
+  events: SpanEvent[];
+  /** The exporter reports that it left attributes out of the span. */
+  lostAttributes: boolean;
+  /** Events were left out and no model event is left, so nothing shows whether one held the response. */
+  lostEvents: boolean;
+}
 export interface SpanRequests {
   /** Calls the model asked for in this span's response. */
   response: ToolRequest[];
@@ -25,6 +33,9 @@ const CALL_LISTS = new Set(["ai.response.toolCalls", "lk.response.function_calls
 const RESPONSES = /^(?:output\.value|traceloop\.entity\.output|runphantom\.output|gen_ai\.completion(?:\.\d+\.content)?)$/;
 const HISTORIES = /^(?:gen_ai\.(?:input\.messages|prompt)|ai\.prompt(?:\.messages)?|input\.value|traceloop\.entity\.input|lk\.chat_ctx|runphantom\.input)$/;
 const INDEXED_CALL = /^((llm\.output_messages)\.\d+\.(?:message\.)?tool_calls\.\d+|(gen_ai\.completion)\.\d+\.(?:tool_calls\.\d+|function_call))\.(?:.+\.)?(id|name|arguments)$/;
+const INPUT_EVENT = /^gen_ai\.(?:system|user|assistant|tool)\.message$/;
+const INDEXED_TEXT = /^(?:llm\.output_messages|gen_ai\.completion)\.\d+\..*content/;
+const REPLY = /^(?:ai\.response\.(?:text|object)|lk\.response\.text)$/;
 const INDEXED_MESSAGE = /^(gen_ai\.prompt|llm\.input_messages)\.(\d+)\.(?:message\.)?(?:(role|content|tool_call_id|name)|tool_calls\.(\d+)\.(?:.+\.)?(id|name))$/;
 const HOSTED_CALL = /^(web_search|file_search|computer|code_interpreter|image_generation|local_shell|shell|apply_patch)_call$/;
 const REQUEST_TYPES = /^(?:(?:server_|mcp_)?tool[-_](?:call|use)|(?:function|custom_tool|mcp)_call)$/;
@@ -32,6 +43,10 @@ const RESULT_TYPES = /(?:^|[-_])tool[-_]result$|^tool_call_response$|_call_outpu
 const CONTAINERS = new Set(["content", "parts", "message", "messages", "choices", "output", "candidates", "generations", "kwargs", "additional_kwargs", "function_call", "functionCall", "toolUse"]);
 const TEXT_TYPES = /^(?:text|output_text|summary_text|reasoning|reasoning_text|thinking|refusal)$/;
 const FINISH_KEY = /(?:^|[._])(?:finish_?reasons?|stop_?reason)$/i;
+/** The start of a JSON document that could list requests. Lists of plain values cannot. */
+const DOCUMENT = /^[\s,;]*(?:\{\s*(?:["']|$)|\[[\s[]*(?:\{|$))/;
+/** A quoted key or type of a tool call. A key that is written out as empty says that there is none. */
+const REQUEST_WORDS = /["'](?:(?:server_|mcp_)?tool[-_]?(?:calls?|use)|function_?call|\w+_call)["'](?!\s*:\s*(?:null|None|\[\s*\]))/i;
 const TOOL_FINISH = /\b(?:tool[-_]?(?:calls?|use)|function[-_]?call)\b/i;
 
 type Entry = Record<string, unknown>;
@@ -97,10 +112,10 @@ function distinct(calls: ToolRequest[]): ToolRequest[] {
   });
 }
 
-/** Close the JSON around the entries that were written in full before the cut. */
-function beforeCut(text: string): unknown {
+/** Read one document at the start of the text. `end` is null if the text stops inside it. */
+function scan(text: string): { end: number | null; whole: () => unknown } {
   const open: string[] = [];
-  let quoted = false, escaped = false, end = 0, closers = "";
+  let quoted = false, escaped = false, comma = 0, closers = "";
   for (let i = 0; i < text.length; i++) {
     const char = text[i];
     if (quoted) {
@@ -108,22 +123,53 @@ function beforeCut(text: string): unknown {
       else if (char === "\\") escaped = true;
       else if (char === '"') quoted = false;
     } else if (char === '"') quoted = true;
-    else if (char === "{" || char === "[") { if (open.push(char === "{" ? "}" : "]") > 64) return null; }
-    else if (char === "}" || char === "]") open.pop();
-    else if (char === ",") { end = i; closers = [...open].reverse().join(""); }
+    else if (char === "{" || char === "[") { if (open.push(char === "{" ? "}" : "]") > 64) return { end: null, whole: () => null }; }
+    else if (char === "}" || char === "]") { open.pop(); if (!open.length) return { end: i + 1, whole: () => parsed(text.slice(0, i + 1)) }; }
+    else if (char === ",") { comma = i; closers = [...open].reverse().join(""); }
   }
-  for (const candidate of [text + [...open].reverse().join(""), text.slice(0, end) + closers]) {
-    try { return JSON.parse(candidate); } catch { /* the last entry is itself incomplete */ }
+  // Close the JSON around the entries that were written in full before the cut.
+  return { end: null, whole: () => parsed(text + [...open].reverse().join("")) ?? parsed(text.slice(0, comma) + closers) };
+}
+function parsed(text: string): unknown {
+  // Models often leave a comma before a closing bracket.
+  for (const candidate of [text, text.replace(/("[^"\\]*(?:\\.[^"\\]*)*")|,(?=\s*[}\]])/gs, "$1")]) {
+    try { return JSON.parse(candidate); } catch { /* try the next reading */ }
   }
   return null;
 }
+/**
+ * Exporters cut long attributes, and half a JSON document can hide a request. Prose is a readable reply, also after JSON.
+ * The text is therefore cut only if it ends inside a document or carries a marker. A document that closes but cannot be
+ * parsed is just an odd reply, unless it speaks of tool calls.
+ */
 function decode(value: unknown): { value: unknown; cut: boolean } {
   if (typeof value !== "string") return { value, cut: false };
-  try { return { value: JSON.parse(value), cut: false }; } catch {
-    if (isWithheld(value) || /\[TRUNCATED\]\s*$/i.test(value) && !/^\s*[[{]/.test(value)) return { value: null, cut: true };
-    // Exporters cut long attributes. Prose is a readable reply, but half a JSON document can hide a request.
-    return /^\s*(?:\{\s*(?:"|$)|\[[\s[]*(?:\{|$))/.test(value) ? { value: beforeCut(value), cut: true } : { value, cut: false };
+  try { return { value: JSON.parse(value), cut: false }; } catch { /* prose, several documents, or a broken one */ }
+  if (isWithheld(value)) return { value: null, cut: true };
+  const documents: unknown[] = [];
+  let broken = false;
+  let rest = value, cut = /\[TRUNCATED\]\s*$/i.test(value);
+  while (DOCUMENT.test(rest)) {
+    rest = rest.slice(rest.search(/[[{]/));
+    const { end, whole } = scan(rest), text = rest.slice(0, end ?? undefined), read = whole();
+    if (read !== null) documents.push(read);
+    broken ||= read === null;
+    cut ||= end === null || read === null && UNAVAILABLE_EVIDENCE.test(text);
+    if (end === null) break;
+    rest = rest.slice(end);
   }
+  cut ||= broken && REQUEST_WORDS.test(value);
+  return { value: documents.length > 1 ? documents : documents[0] ?? (cut ? null : value), cut };
+}
+/** Whether a value has the shape of a whole model response. A reply that is itself JSON shows only what the model said. */
+function isResponse(value: unknown, depth = 0): boolean {
+  if (depth > MAX_DEPTH || !value || typeof value !== "object") return false;
+  if (Array.isArray(value)) return value.some(item => isResponse(item, depth + 1));
+  const { role, type, choices, candidates, generations, ...item } = object(value);
+  return [choices, candidates, generations].some(list => Array.isArray(list) && list.length > 0)
+    || [role, type].some(kind => typeof kind === "string" && /^(?:assistant|model|ai)$/i.test(kind))
+    || typeof type === "string" && [TEXT_TYPES, REQUEST_TYPES, HOSTED_CALL].some(known => known.test(type))
+    || ["output", "message", "messages", "content", "parts"].some(key => isResponse(item[key], depth + 1));
 }
 
 /**
@@ -255,11 +301,13 @@ export class ToolNames {
   }
 }
 
-/** Read the evidence one span holds about tool use. `events` is null when the stored events were withheld. */
-export function readToolRequests(attributes: Entry, events: readonly SpanEvent[] | null, generation: boolean, names: ToolNames): SpanRequests {
+/** Read the evidence one span holds about tool use. `stored` is null when the stored events were withheld. */
+export function readToolRequests(attributes: Entry, stored: ModelEvents | null, generation: boolean, names: ToolNames): SpanRequests {
   const indexed = new Map<string, ToolRequest>(), descriptions = new Map<string, ToolRequest[]>();
   const finishes: unknown[] = [], conversations: unknown[] = generation ? indexedMessages(attributes) : [];
-  let described = false, unreadable = false;
+  // `described`: the attributes list the calls of the response. `whole`: a single one does, so none can be missing.
+  // `replied`: the attributes hold at least some of the response.
+  let described = false, whole = false, replied = false, unreadable = false;
   const describe = (key: string, value: unknown, cut: boolean) => {
     const reading: Reading = { found: [], finishes, unreadable: cut };
     if (CALL_LISTS.has(key) && Array.isArray(value)) reading.found.push(...value.slice(0, MAX_REQUESTS).map(request));
@@ -269,14 +317,14 @@ export function readToolRequests(attributes: Entry, events: readonly SpanEvent[]
     append(descriptions, part, calls);
     return reading.unreadable;
   };
-  const read = (key: string, raw: unknown): "structured" | "text" | "cut" | null => {
+  const read = (key: string, raw: unknown): "response" | "text" | "cut" | null => {
     if (generation && HISTORIES.test(key)) {
       // The end of a cut history, where this turn is, is missing.
       const history = decode(raw);
       if (!history.cut) conversations.push(history.value);
     } else if (raw !== null && raw !== undefined && (key === "gen_ai.output.messages" || CALL_LISTS.has(key) || generation && RESPONSES.test(key))) {
       const response = decode(raw), unread = describe(key, response.value, response.cut);
-      return unread ? "cut" : response.value && typeof response.value === "object" ? "structured" : "text";
+      return unread ? "cut" : CALL_LISTS.has(key) || isResponse(response.value) ? "response" : "text";
     }
     return null;
   };
@@ -286,16 +334,19 @@ export function readToolRequests(attributes: Entry, events: readonly SpanEvent[]
       let call = indexed.get(part[1]);
       if (!call) { indexed.set(part[1], call = { id: null, name: null }); append(descriptions, part[2] ?? part[3], [call]); }
       if (part[4] !== "arguments") call[part[4] as "id" | "name"] = identity(value);
-      described = true;
+      described = replied = true;
     } else if (generation && FINISH_KEY.test(key)) finishes.push(value);
     else {
       const outcome = read(key, value);
-      described ||= outcome === "structured"; unreadable ||= outcome === "cut";
+      described ||= outcome === "response"; unreadable ||= outcome === "cut"; replied ||= outcome !== null || INDEXED_TEXT.test(key) || REPLY.test(key);
+      whole ||= outcome === "response" && !INDEXED_TEXT.test(key);
     }
   }
-  let cutEvent = generation && events === null;
+  // Attributes are dropped one by one, so an indexed response can lose a call and keep its text.
+  unreadable ||= generation && !!stored?.lostAttributes && !whole;
+  let cutEvent = generation && (stored === null || stored.lostEvents && !replied);
   const messages: unknown[] = [];
-  for (const event of events ?? []) {
+  for (const event of stored?.events ?? []) {
     const role = /^gen_ai\.(system|user|assistant|tool)\.message$/.exec(event.name)?.[1];
     if (!role && event.name !== "gen_ai.choice") {
       for (const [key, value] of Object.entries(event.attributes)) cutEvent = read(key, value) === "cut" || cutEvent;
@@ -306,7 +357,8 @@ export function readToolRequests(attributes: Entry, events: readonly SpanEvent[]
     for (const [key, value] of Object.entries(event.attributes)) {
       const field = decode(value);
       cut ||= field.cut;
-      if (key === "gen_ai.event.content") Object.assign(body, object(field.value)); else body[key] = field.value;
+      if (key === "gen_ai.event.content" && !Array.isArray(field.value)) Object.assign(body, object(field.value));
+      else body[key === "gen_ai.event.content" ? "content" : key] = field.value;
     }
     if (role) messages.push({ ...body, role });
     else cutEvent = describe(event.name, body, cut) || cutEvent;
@@ -325,20 +377,32 @@ export function readToolRequests(attributes: Entry, events: readonly SpanEvent[]
 
 function eventValue(value: unknown): unknown {
   const [kind, inner] = Object.entries(object(value))[0] ?? [];
-  if (kind === "arrayValue") return (object(inner).values as unknown[]).map(eventValue);
+  if (kind === "arrayValue") {
+    const values = (object(inner).values as unknown[]).map(eventValue);
+    // A list at the storage limit may have lost its end.
+    return values.length < STORED.valueItems ? values : [...values, "[TRUNCATED]"];
+  }
   if (kind === "kvlistValue") return eventAttributes(object(inner).values);
   return inner;
 }
 function eventAttributes(list: unknown): Entry {
   return Object.fromEntries((Array.isArray(list) ? list : []).map(item => [String(object(item).key), eventValue(object(item).value)]));
 }
-/** Model events from stored OTLP evidence. Null means that the stored events cannot be read. */
-export function modelEvents(evidence: string | null | undefined): SpanEvent[] | null {
-  if (!evidence?.includes('"gen_ai.')) return [];
+/** Stands for a response event whose content is missing. */
+export const CUT_RESPONSE: SpanEvent = { name: "gen_ai.choice", attributes: { message: "[TRUNCATED]" } };
+/** Model events and reported losses from stored OTLP evidence. Null means that the evidence cannot be read. */
+export function modelEvents(evidence: string | null | undefined): ModelEvents | null {
+  if (!evidence || !/"gen_ai\.|"dropped\w+":\s*[1-9]/.test(evidence)) return { events: [], lostAttributes: false, lostEvents: false };
   let stored: Entry;
   try { stored = object(JSON.parse(evidence)); } catch { return null; }
-  const events = (Array.isArray(stored.events) ? stored.events : []).map(object).filter(event => typeof event.name === "string" && event.name.startsWith("gen_ai."))
-    .map(event => ({ name: event.name as string, attributes: eventAttributes(event.attributes) }));
-  const dropped = Number(stored.droppedEventsCount) > 0 || Number(object(stored.capture).droppedEvents) > 0;
-  return dropped && events.length ? [...events, { name: "gen_ai.choice", attributes: { message: "[TRUNCATED]" } }] : events;
+  const capture = object(stored.capture), lost = (count: unknown) => Number(count) > 0;
+  const kept = (Array.isArray(stored.events) ? stored.events : []).map(object).filter(event => typeof event.name === "string" && event.name.startsWith("gen_ai."));
+  const events = kept.map(event => ({ name: event.name as string, attributes: eventAttributes(event.attributes) }));
+  const dropped = lost(stored.droppedEventsCount) || lost(capture.droppedEvents);
+  const size = (source: Entry) => Array.isArray(source.attributes) ? source.attributes.length : 0;
+  // The receiver counts what it could not store for the span and its events together. A full span list explains the count.
+  const unexplained = lost(capture.droppedAttributes) && size(stored) < STORED.attributes;
+  const incomplete = kept.some(event => !INPUT_EVENT.test(event.name as string) && (unexplained || lost(event.droppedAttributesCount) || size(event) >= STORED.attributes));
+  if (events.length && dropped || incomplete) events.push(CUT_RESPONSE);
+  return { events, lostAttributes: lost(stored.droppedAttributesCount), lostEvents: dropped && !events.length };
 }

@@ -268,6 +268,42 @@ test("a refund that reuses a recorded call id is named as unrecorded, and a reda
   await page.screenshot({ path: testInfo.outputPath("scenario-redacted-reply.png"), fullPage: true, animations: "disabled" });
 });
 
+test("a reply that starts with JSON passes, and a response that the exporter dropped leaves the turn open", async ({ page, request, runPhantom }, testInfo) => {
+  const attr = (key: string, stringValue: string) => ({ key, value: { stringValue } });
+  const user = "Wait, how much would I get back?", reply = '{"refund": 249}\n\nLet me know if you need more.';
+  const capture = async (traceId: string, answer: object) => {
+    const start = 1_780_000_000_000 + Number.parseInt(traceId.slice(-1), 16) * 10_000, prefix = traceId.slice(-8) + "0000000";
+    const span = (slot: string, name: string, from: number, attributes: ReturnType<typeof attr>[], more: object = { parentSpanId: prefix + "1" }) => ({ traceId, spanId: prefix + slot, name, kind: 1,
+      startTimeUnixNano: String(BigInt(start + from) * 1_000_000n), endTimeUnixNano: String(BigInt(start + (from ? from + 40 : 300)) * 1_000_000n), status: { code: 1 },
+      attributes: [attr("runphantom.conversation.id", traceId), attr("ai.telemetry.metadata.runphantom.eventName", "Refund support"), ...attributes], ...more });
+    const spans = [
+      span("1", "Support", 0, [attr("runphantom.span.kind", "agent_root"), attr("runphantom.input", user), attr("runphantom.output", reply)], {}),
+      span("2", "chat", 10, [attr("gen_ai.operation.name", "chat"), attr("gen_ai.output.messages", JSON.stringify([{ role: "assistant", parts: [{ type: "tool_call", id: "call_0", name: "lookup_order", arguments: {} }] }]))]),
+      span("3", "lookup_order", 60, [attr("gen_ai.operation.name", "execute_tool"), attr("gen_ai.tool.name", "lookup_order"), attr("gen_ai.tool.call.id", "call_0")]),
+      { ...span("4", "chat", 120, [attr("gen_ai.operation.name", "chat")]), ...answer },
+    ];
+    expect((await request.post(`${runPhantom.url}/v1/traces`, { data: { resourceSpans: [{ scopeSpans: [{ spans }] }] } })).ok()).toBe(true);
+  };
+  await capture(first, { attributes: [attr("gen_ai.operation.name", "chat"), attr("gen_ai.completion.0.finish_reason", "stop"), attr("gen_ai.completion.0.content", reply)] });
+  await capture(last, { droppedAttributesCount: 5 });
+  const outcome = page.getByRole("status").filter({ hasText: "Captured conversation" });
+  page.on("dialog", dialog => void dialog.accept());
+  for (const [runId, verdict] of [[first, "1 of 1 turns passed"], [last, "inconclusive"]]) {
+    await page.goto(`${runPhantom.url}/evaluations?view=scenarios&runId=${runId}`);
+    await page.getByRole("button", { name: "Start from messages" }).click();
+    await page.getByRole("button", { name: "Copy messages" }).click();
+    await expect(page.getByRole("button", { name: /Turn 1\. Wait, how much/ })).toBeVisible();
+    await page.getByLabel("Expected reply", { exact: true }).fill(reply);
+    await page.getByLabel("Expected tools", { exact: true }).fill("lookup_order");
+    await page.getByRole("button", { name: "Check capture" }).click();
+    await expect(outcome).toContainText(verdict);
+    const snapshot = await (await request.get(`${runPhantom.url}/api/evaluations/runs/${runId}/snapshot`)).json();
+    expect(snapshot.toolsComplete).toBe(runId === first);
+    expect(snapshot.warnings.join(" ").includes("may hide a tool request")).toBe(runId === last);
+    await page.screenshot({ path: testInfo.outputPath(`scenario-${runId === first ? "json-reply" : "dropped-response"}.png`), fullPage: true, animations: "disabled" });
+  }
+});
+
 test("scenario controls work on a narrow screen and protect edited turns on navigation", async ({ page, runPhantom }, testInfo) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 390, height: 844 });

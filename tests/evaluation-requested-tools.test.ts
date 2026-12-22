@@ -5,7 +5,9 @@ import type { Rule, Snapshot } from "../src/evaluations/protocol";
 import { parseOtlpRequest } from "../src/parse";
 
 type Attributes = Record<string, string | string[]>;
-interface Captured { id: string; parent?: string; attributes: Attributes; start?: number; end?: number; events?: { name: string; attributes: Attributes }[] }
+interface Captured { id: string; parent?: string; attributes: Attributes; start?: number; end?: number; events?: { name: string; attributes: Attributes; dropped?: number }[];
+  /** What the exporter reports as left out of the span. */
+  dropped?: { attributes?: number; events?: number } }
 
 const INPUT = "Wait, how much would I get back?";
 const agent: Captured = { id: "root", start: 1, end: 100, attributes: { "runphantom.span.kind": "agent_root", "runphantom.input": INPUT, "runphantom.output": "You would get $249 back." } };
@@ -18,9 +20,10 @@ const wireAttributes = (attributes: Attributes) => Object.entries(attributes).ma
   ? { arrayValue: { values: value.map(stringValue => ({ stringValue })) } } : { stringValue: value } }));
 /** Read through the OTLP parser so each case uses the attributes a real exporter would leave in the database. */
 function snapshot(...captured: Captured[]): Snapshot {
-  const wire = captured.map(({ id, parent, attributes, events, start = 1, end = 100 }) => ({ traceId: "run", spanId: id, parentSpanId: parent, name: id, status: { code: 1 },
+  const wire = captured.map(({ id, parent, attributes, events, dropped, start = 1, end = 100 }) => ({ traceId: "run", spanId: id, parentSpanId: parent, name: id, status: { code: 1 },
     startTimeUnixNano: String(start * 1_000_000), endTimeUnixNano: String(end * 1_000_000), attributes: wireAttributes(attributes),
-    events: events?.map(event => ({ name: event.name, attributes: wireAttributes(event.attributes) })) }));
+    droppedAttributesCount: dropped?.attributes, droppedEventsCount: dropped?.events,
+    events: events?.map(event => ({ name: event.name, attributes: wireAttributes(event.attributes), droppedAttributesCount: event.dropped })) }));
   return snapshotRun({ id: "run" }, parseOtlpRequest({ resourceSpans: [{ scopeSpans: [{ spans: wire }] }] }).map(span => ({
     id: span.spanId, run_id: "run", parent_span_id: span.parentSpanId ?? null, name: span.name, span_type: span.spanType, status: span.status,
     input_payload: span.inputPayload ?? null, output_payload: span.outputPayload ?? null, model: span.model ?? null, provider: span.provider ?? null,
@@ -355,12 +358,136 @@ describe("ids and names that disagree", () => {
     } satisfies Record<string, Attributes>)) {
       const captured = snapshot(agent, search, lookup(), model("last", attributes, { start: 40, end: 50 }));
       expect([label, captured.unrecordedTools, evaluateRule(forbidden, captured).status, evaluateRule(tools("required", "lookup_order"), captured).status]).toEqual([label, undefined, "inconclusive", "pass"]);
-      expect(captured.warnings.join(" ")).toMatch(label === "tool name" ? /no recorded execution/ : /redacted, cut or withheld/);
+      expect(captured.warnings.join(" ")).toMatch(label === "tool name" ? /no recorded execution/ : /may hide a tool request/);
       expect(evaluateRule(forbidden, snapshot(agent, search, lookup(), refund(), model("last", attributes, { start: 40, end: 50 }))).status).toBe("fail");
     }
     // Redacted wording in a readable reply hides nothing.
     for (const content of ["[REDACTED]", "Sent to [REDACTED] today."]) {
       expect(status(forbidden, agent, model("only", { "gen_ai.output.messages": wrap({ role: "assistant", parts: [{ type: "text", content }] }) }))).toBe("pass");
     }
+  });
+});
+
+describe("replies that only look like cut JSON", () => {
+  const rules = [forbidden, tools("allowed", "lookup_order"), attempts("issue_refund", 0), tools("required", "issue_refund")];
+  const layouts: Record<string, (text: string) => Partial<Captured>> = {
+    "OpenLLMetry completion": text => ({ attributes: { "gen_ai.completion.0.finish_reason": "stop", "gen_ai.completion.0.content": text } }),
+    "OpenInference output": text => ({ attributes: { "openinference.span.kind": "LLM", "output.value": text } }),
+    "OTel output messages": text => ({ attributes: { "gen_ai.output.messages": text } }),
+    "Traceloop output": text => ({ attributes: { "traceloop.span.kind": "llm", "traceloop.entity.output": text } }),
+    "Run Phantom output": text => ({ attributes: { "runphantom.output": text } }),
+    "choice event": text => ({ attributes: {}, events: [{ name: "gen_ai.choice", attributes: { finish_reason: "stop", content: text } }] }),
+  };
+  const last = (layout: string, text: string) => { const { attributes = {}, ...more } = layouts[layout](text); return model("last", attributes, { start: 40, end: 50, ...more }); };
+  const first = model("first", { "gen_ai.output.messages": parts({ id: "call_0", name: "lookup_order" }) });
+  const judge = (generation: Captured, recorded: boolean) => {
+    const captured = snapshot(agent, ...(recorded ? [first, lookup()] : []), generation);
+    return { hides: captured.warnings.join(" ").includes("may hide a tool request"), verdicts: rules.map(rule => evaluateRule(rule, captured).status) };
+  };
+
+  for (const layout of Object.keys(layouts)) {
+    test(`${layout}: a complete reply stays readable`, () => {
+      for (const text of ['{"refund": 249}\n\nLet me know if you need more.', '{"refund": 249,}', '{"refund": 249}\n{"refund": 12}', '[{"order":25}] is your only open order.',
+        '[{"order":25},\n {"order":26},\n]', '{"note": "First line\nsecond line"}', '{"refund": 249, "note": "Use { or [ freely"} It\'s 5" wide, {"ish', '{refund: 249} {', '{"refund": 249} // {"', "{'content': 'Done.', 'tool_calls': None}"]) {
+        for (const recorded of [true, false]) {
+          expect([text, recorded, judge(last(layout, text), recorded)]).toEqual([text, recorded, { hides: false, verdicts: ["pass", "pass", "pass", "fail"] }]);
+        }
+      }
+    });
+
+    test(`${layout}: a cut, masked or malformed reply that may hide a request is unreadable`, () => {
+      for (const text of ['{"refund": 249', '{"refund": 249}\n{"type": "tool_ca', '{"refund": 249}, {"note": "wide', '[{"order":25}', '{"refund": 249} and more [TRUNCATED]', '{"refund": [REDACTED]}',
+        '[{"type": "tool_use" "name": "issue_refund"}]', "[{'type': 'function_call', 'name': 'issue_refund'}]", '{"refund": 249}\n{"tool_calls": [{"id": x}]}']) {
+        for (const recorded of [true, false]) {
+          expect([text, recorded, judge(last(layout, text), recorded)]).toEqual([text, recorded, { hides: true, verdicts: rules.map(() => "inconclusive") }]);
+        }
+      }
+    });
+  }
+
+  test("a list in the content of a choice event is read", () => {
+    const event = { name: "gen_ai.choice", attributes: { "gen_ai.event.content": JSON.stringify([{ type: "tool_use", ...call, input: {} }]) } };
+    expect(snapshot(agent, first, lookup(), model("last", {}, { start: 40, end: 50, events: [event] })).unrecordedTools).toEqual(["issue_refund"]);
+  });
+
+  test("a request written beside other text still counts", () => {
+    const request = JSON.stringify([{ type: "tool_use", ...call, input: {} }]);
+    for (const text of [`${request}\nI asked for the refund.`, `{"step": 1}\n${request}`, request.replace("}]", ",}]")]) {
+      expect([text, snapshot(agent, first, lookup(), last("OpenLLMetry completion", text)).unrecordedTools]).toEqual([text, ["issue_refund"]]);
+    }
+  });
+});
+
+describe("responses that the exporter reports as dropped", () => {
+  const rules = [forbidden, tools("allowed", "lookup_order"), attempts("issue_refund", 0), tools("required", "issue_refund")];
+  const first = model("first", { "gen_ai.output.messages": parts({ id: "call_0", name: "lookup_order" }) });
+  const judge = (attributes: Attributes, more: Partial<Captured>, recorded = true) => {
+    const captured = snapshot(agent, ...(recorded ? [first, lookup()] : []), model("last", attributes, { start: 40, end: 50, ...more }));
+    return { hides: captured.warnings.join(" ").includes("may hide a tool request"), verdicts: rules.map(rule => evaluateRule(rule, captured).status) };
+  };
+  const doubt = { hides: true, verdicts: rules.map(() => "inconclusive") }, settled = { hides: false, verdicts: ["pass", "pass", "pass", "fail"] };
+  const reply = JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: "Done." }] }]);
+  const history = Object.fromEntries(Array.from({ length: 64 }, (_, index) => [[`llm.input_messages.${index}.message.role`, index % 2 ? "assistant" : "user"], [`llm.input_messages.${index}.message.content`, "Hi"]]).flat());
+
+  test("dropped attributes leave every absent tool open unless one attribute lists the whole response", () => {
+    const openInferenceSpan = { "openinference.span.kind": "LLM", ...history };
+    for (const recorded of [true, false]) {
+      for (const attributes of [{}, openInferenceSpan, { "gen_ai.completion.0.content": "Done." }, { "gen_ai.completion.0.content": '{"refund":249}' },
+        { ...openInferenceSpan, "llm.output_messages.0.message.role": "assistant", "llm.output_messages.0.message.content": "Done." }, { "openinference.span.kind": "LLM", "output.value": '{"refund":249}' },
+        { "openinference.span.kind": "LLM", "output.value": '{"role":"manager","parts":["wheel"],"messages":[]}' }]) {
+        expect([attributes, judge(attributes, { dropped: { attributes: 5 } }, recorded)]).toEqual([attributes, doubt]);
+        expect([attributes, judge(attributes, { dropped: { attributes: 0 } }, recorded)]).toEqual([attributes, settled]);
+      }
+      for (const attributes of [{ "gen_ai.output.messages": reply }, { "ai.response.toolCalls": "[]" },
+        { ...openInferenceSpan, "output.value": JSON.stringify({ choices: [{ message: { role: "assistant", content: "Done." }, finish_reason: "stop" }] }) },
+        { "openinference.span.kind": "LLM", "output.value": JSON.stringify({ candidates: [{ content: { parts: [{ text: "Done." }] } }] }) },
+        { "openinference.span.kind": "LLM", "output.value": JSON.stringify({ output: { message: { role: "assistant", content: [{ text: "Done." }] } } }) }]) {
+        expect([attributes, judge(attributes, { dropped: { attributes: 5 } }, recorded)]).toEqual([attributes, settled]);
+      }
+    }
+    // One of two calls survived, and the recorded run covers it.
+    expect(judge({ "llm.output_messages.0.message.tool_calls.0.tool_call.id": "call_0", "llm.output_messages.0.message.tool_calls.0.tool_call.function.name": "lookup_order" }, { dropped: { attributes: 2 } }, false).verdicts)
+      .toEqual(rules.map(() => "inconclusive"));
+    // A span whose role was lost can be a model response or a tool run. A stated role settles that.
+    const other = (attributes: Attributes): Captured => ({ id: "other", parent: "root", start: 30, end: 35, attributes, dropped: { attributes: 2 } });
+    expect(snapshot(agent, first, lookup(), other({ "http.method": "GET" })).toolsComplete).toBe(false);
+    expect(snapshot(agent, first, lookup(), { ...other({ "http.method": "GET" }), dropped: undefined }).toolsComplete).toBe(true);
+    expect(snapshot(agent, first, lookup(), other({ "openinference.span.kind": "CHAIN" })).toolsComplete).toBe(true);
+    // Losses on spans that hold no model response say nothing about requests, and a recorded refund stays certain.
+    expect(snapshot({ ...agent, dropped: { attributes: 9 } }, first, lookup({ dropped: { attributes: 3 } })).toolsComplete).toBe(true);
+    expect(evaluateRule(forbidden, snapshot(agent, first, lookup(), refund(), model("last", {}, { dropped: { attributes: 5 } }))).status).toBe("fail");
+  });
+
+  test("dropped events count unless the attributes hold the response", () => {
+    const choice = { name: "gen_ai.choice", attributes: { finish_reason: "stop" } }, message = { ...choice, attributes: { ...choice.attributes, message: '{"content":"Done."}' } };
+    for (const recorded of [true, false]) {
+      for (const more of [{ dropped: { events: 4 } }, { events: [{ name: "http.retry", attributes: {} }], dropped: { events: 4 } }, { events: [{ ...choice, dropped: 2 }] }, { events: [{ ...message, dropped: 1 }] },
+        { events: [message], dropped: { events: 1 } }]) {
+        expect([more, judge({}, more, recorded)]).toEqual([more, doubt]);
+        expect([more, judge({ "gen_ai.output.messages": reply }, more, recorded)]).toEqual([more, settled]);
+      }
+      expect(judge({}, { events: [message] }, recorded)).toEqual(settled);
+      // Streaming SDKs drop chunk events and still write the reply to the attributes.
+      expect(judge({ "gen_ai.completion.0.content": "Done." }, { events: [{ name: "llm.content.completion.chunk", attributes: {} }], dropped: { events: 300 } }, recorded)).toEqual(settled);
+      expect(judge({ "ai.response.text": "Done." }, { dropped: { events: 3 } }, recorded)).toEqual(settled);
+      // An input message that lost an attribute hides no response.
+      expect(judge({}, { events: [{ name: "gen_ai.user.message", attributes: { content: INPUT }, dropped: 1 }, message] }, recorded)).toEqual(settled);
+    }
+  });
+
+  test("model events that the receiver could not store in full count as dropped", () => {
+    const notes = (length: number): Attributes => Object.fromEntries(Array.from({ length }, (_, index) => [`note.${index}`, "x"]));
+    const message = JSON.stringify({ content: "Done." }), request = JSON.stringify({ tool_calls: [{ id: call.id, function: { name: call.name } }] });
+    for (const attributes of [{ ...notes(130), message: request }, { message, ["k".repeat(300)]: request }, { message, parts: Array.from({ length: 140 }, () => "x") }] as Attributes[]) {
+      expect(judge({}, { events: [{ name: "gen_ai.choice", attributes }] })).toEqual(doubt);
+    }
+    // The span's own long list says nothing about its events, and the attributes column keeps all of it.
+    expect(judge(notes(140), { events: [{ name: "gen_ai.choice", attributes: { message } }] })).toEqual(settled);
+  });
+
+  test("a JSON reply in the attributes does not vouch for a cut event", () => {
+    const events = [{ name: "gen_ai.choice", attributes: { message: "x".repeat(5000) } }];
+    expect(judge({ "gen_ai.completion.0.content": '{"refund":249}' }, { events })).toEqual(doubt);
+    expect(judge({ "gen_ai.output.messages": reply }, { events })).toEqual(settled);
   });
 });
