@@ -1,3 +1,4 @@
+import { savedRows, upgradedCatalogSql } from "./helpers/saved-rows";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
@@ -31,7 +32,7 @@ const witnessTables = ["runs", "spans", "evaluation_datasets", "evaluation_revis
 function seed(db: Database) {
   db.exec("INSERT INTO runs(id,name,started_at,last_updated_at) VALUES('observer-run','Original source',1,2)");
   db.query("INSERT INTO spans(run_id,id,name,input_payload,output_payload) VALUES('observer-run','root','Original',?,?)").run("exact α\n", "exact β\t");
-  db.exec("INSERT INTO evaluation_datasets VALUES('frozen-dataset','Original dataset',1,0,1)");
+  db.exec("INSERT INTO evaluation_datasets(id,name,latest_version,case_count,created_at) VALUES('frozen-dataset','Original dataset',1,0,1)");
   db.query("INSERT INTO evaluation_revisions VALUES('frozen-dataset',1,?,'[]',1)").run(digest("[]"));
   db.exec("INSERT INTO evaluation_experiments VALUES('frozen-experiment','completed','original-token',1,'{\"machine\":\"unchanged\"}','{\"verdict\":\"FAIL\"}',1,2)");
   db.query("INSERT INTO review_queues VALUES('retained-queue','Original queue','[]',?,1,1)").run(digest("[]"));
@@ -39,7 +40,7 @@ function seed(db: Database) {
   const prompts = createLocalPromptRegistry(db), first = prompts.create({ operationKey: "00000000-0000-4000-8000-000000000001", name: "Original prompt", template: "Exact {{value}}" }, prompts.capture("edit"));
   prompts.append(first.id, { operationKey: "00000000-0000-4000-8000-000000000002", name: "Retained prompt", template: "Later exact body", expectedRevision: 1 }, prompts.capture("edit"));
 }
-function retained(db: Database) { return JSON.stringify(witnessTables.map(table => db.query(`SELECT * FROM ${table}`).all())); }
+function retained(db: Database) { return JSON.stringify(witnessTables.map(table => savedRows(db, table))); }
 test("canonical13 appends only the approved two-table suffix while every0..12 migration and prior37 snapshot tables stay exact", () => {
   expect(journal.entries.slice(0, 14).map((row: { idx: number }) => row.idx)).toEqual(Array.from({ length: 14 }, (_, idx) => idx));
   expect(entry).toEqual({ idx: 13, version: "6", when: 1791766000004, tag: "0013_completion_reports", breakpoints: true });
@@ -62,10 +63,10 @@ test("actual fresh migration installs two completion tables and four triggers wi
 });
 test("actual prefix12 upgrade preserves source, frozen verdict, queue, prompt witnesses, catalog and receipts across reopen", () => {
   const old = new Database(process.env.RUNPHANTOM_DB_PATH!); apply(old, prefix(12)); seed(old);
-  const before = retained(old), receipts = history(old), objects = old.query("SELECT type,name,sql FROM sqlite_master ORDER BY name").all() as Array<{ name: string }>;
+  const before = retained(old), receipts = history(old), objects = old.query("SELECT type,name,sql FROM sqlite_master ORDER BY name").all() as Array<{ name: string; sql: string | null }>;
   old.close(true); let db = getDrizzleDb().$client;
   expect(retained(db)).toBe(before); expect(history(db).slice(0, 13)).toEqual(receipts); expect(history(db)).toEqual(currentHistory());
-  const names = new Set(objects.map(row => row.name)); expect(db.query("SELECT type,name,sql FROM sqlite_master ORDER BY name").all().filter(row => names.has((row as { name: string }).name))).toEqual(objects);
+  const names = new Set(objects.map(row => row.name)); expect(db.query("SELECT type,name,sql FROM sqlite_master ORDER BY name").all().filter(row => names.has((row as { name: string }).name))).toEqual(objects.map(upgradedCatalogSql));
   const fullHistory = history(db); closeDb(); db = getDrizzleDb().$client;
   expect(retained(db)).toBe(before); expect(history(db)).toEqual(fullHistory); expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
 });

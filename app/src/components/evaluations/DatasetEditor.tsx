@@ -10,6 +10,7 @@ import { ResponseSpanSelect, SnapshotPreview } from "./SnapshotPreview";
 import { evaluationsApi, type DatasetRevision, type DatasetCaseDraft, type Snapshot } from "../../api/evaluations";
 import { useRuns } from "../../hooks/use-runs";
 import { runOptionLabel } from "./EvaluationOverview";
+import { copyCaseExtras } from "../../../../src/evaluations/case-extras";
 import { toolRegression } from "./tool-regression";
 import { useDatasetDraftGuard, type BeforeDatasetChange } from "./use-dataset-draft-guard";
 
@@ -23,7 +24,7 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, onSaved, 
   const [params, setParams] = useSearchParams();
   const saveButton = useRef<HTMLButtonElement>(null);
   const caseInput = useRef<HTMLInputElement>(null);
-  const [savedCases] = useState<DatasetCaseDraft[]>(() => revision.cases.map(item => ({ id: item.id, name: item.name, ...(item.input === null ? {} : { input: item.input }), ...(item.sourceRunId ? { sourceRunId: item.sourceRunId } : {}), ...(item.sourceSpanId ? { sourceSpanId: item.sourceSpanId } : {}), tags: item.tags, rules: item.rules })));
+  const [savedCases] = useState<DatasetCaseDraft[]>(() => revision.cases.map(item => ({ id: item.id, name: item.name, ...(item.input === null ? {} : { input: item.input }), ...(item.sourceRunId ? { sourceRunId: item.sourceRunId } : {}), ...(item.sourceSpanId ? { sourceSpanId: item.sourceSpanId } : {}), tags: item.tags, rules: item.rules, ...copyCaseExtras(item) })));
   const [cases, setCases] = useState(savedCases);
   const [sourceRunId, setSourceRunId] = useState(initialRunId);
   const [sourceSpanId, setSourceSpanId] = useState("");
@@ -116,7 +117,7 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, onSaved, 
     try {
       if (!caseName.trim()) throw new Error("Case name is required.");
       if (!sourceRunId && !overrideInput) throw new Error("Choose a source run or explicitly provide reference input.");
-      const next: DatasetCaseDraft = { ...(editing !== null && cases[editing].id ? { id: cases[editing].id } : {}), name: caseName.trim(), ...(sourceRunId ? { sourceRunId } : {}), ...(sourceSpanId ? { sourceSpanId } : {}), ...(overrideInput ? { input } : {}), tags: tags.split(",").map(value => value.trim()).filter(Boolean), rules: rules.map(buildRule) };
+      const next: DatasetCaseDraft = { ...(editing !== null && cases[editing].id ? { id: cases[editing].id } : {}), name: caseName.trim(), ...(sourceRunId ? { sourceRunId } : {}), ...(sourceSpanId ? { sourceSpanId } : {}), ...(overrideInput ? { input } : {}), tags: tags.split(",").map(value => value.trim()).filter(Boolean), rules: rules.map(buildRule), ...(editing === null ? {} : copyCaseExtras(cases[editing])) };
       const updated = replaceEqualDeep(savedCases, editing === null ? [...cases, next] : cases.map((item, index) => index === editing ? next : item));
       setCases(updated);
       resetForm();

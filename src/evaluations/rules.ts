@@ -7,20 +7,30 @@ import { boundJudgeUsage } from "./judge-usage";
 import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 
 import { countAttempts, sameCalls } from "./tool-policy";
+import { checkFor, evidenceGap, isNewCodeRule, readsTools } from "./checks";
+import { CODE_EVALUATOR_VERSION, evaluatorVersion, RUBRIC_EVALUATOR_VERSION } from "./evaluator-versions";
 
-export const CODE_EVALUATOR_VERSION = "code:2";
-export const RUBRIC_EVALUATOR_VERSION = "rubric:2";
-export const TOOL_ARGUMENT_EVALUATOR_VERSION = "toolargs:2";
-export function evaluatorVersion(rule: Rule): string {
-  if (rule.kind === "rubric") return RUBRIC_EVALUATOR_VERSION;
-  if (rule.kind === "toolArgument") return TOOL_ARGUMENT_EVALUATOR_VERSION;
-  if (rule.kind === "toolCount") return "toolcount:1";
-  if (rule.kind === "tools") return "trajectory:1";
-  if (rule.kind === "jsonPath") return "jsonpath:1";
-  return CODE_EVALUATOR_VERSION;
-}
+export { CODE_EVALUATOR_VERSION, RUBRIC_EVALUATOR_VERSION, TOOL_ARGUMENT_EVALUATOR_VERSION, evaluatorVersion } from "./evaluator-versions";
 
 const encoder = new TextEncoder();
+type Requirements = NonNullable<RuleResult["requirements"]>;
+/** Returns null when the list cannot be trusted, because a verdict must not outlive the answers it was made from. */
+function boundRequirements(value: Requirements, sanitize: (value: unknown) => unknown): Requirements | null {
+  if (!Array.isArray(value) || !value.length || value.length > L.MAX_REQUIREMENTS || new Set(value.map(item => item?.id)).size !== value.length) return null;
+  const out: Requirements = [];
+  for (const { id, met, note, spanId } of value) {
+    if (typeof id !== "string" || !/^[\w.-]{1,64}$/.test(id) || met !== "yes" && met !== "no" && met !== "unknown") return null;
+    const text = typeof note === "string" ? sanitize(note.slice(0, L.MAX_REQUIREMENT)) : undefined;
+    let step: string | undefined;
+    if (spanId !== undefined) try { step = parseId(spanId); } catch { return null; }
+    out.push({ id, met, ...(typeof text === "string" && text ? { note: text } : {}), ...(step === undefined ? {} : { spanId: step }) });
+  }
+  return out;
+}
+function boundReuse(value: NonNullable<RuleResult["reusedFrom"]>): RuleResult["reusedFrom"] | null {
+  try { return Number.isSafeInteger(value.judgedAt) && value.judgedAt >= 0 ? { experimentId: parseId(value.experimentId), judgedAt: value.judgedAt } : null; }
+  catch { return null; }
+}
 /** Bound untrusted evidence separately from the outcome metadata, which must retain its types. */
 export function boundRuleResult(result: RuleResult): RuleResult {
   let redacted = result.redacted, truncated = result.truncated;
@@ -41,6 +51,19 @@ export function boundRuleResult(result: RuleResult): RuleResult {
     actual, expected, spanIds, redacted, truncated };
   const usage = result.source === "llm" ? boundJudgeUsage(result.usage) : undefined;
   if (usage) out.usage = usage;
+  if (result.source === "llm") {
+    const unknown = (reason: string) => { out.status = "inconclusive"; out.score = null; out.reason = reason; out.truncated = true; };
+    if (result.requirements !== undefined) {
+      const requirements = boundRequirements(result.requirements, safe);
+      out.redacted = redacted; out.truncated = truncated;
+      if (requirements) out.requirements = requirements; else unknown("Evaluator returned invalid requirement answers");
+    }
+    if (typeof result.judgeKey === "string" && /^[a-f0-9]{64}$/.test(result.judgeKey)) out.judgeKey = result.judgeKey;
+    if (result.reusedFrom !== undefined) {
+      const reusedFrom = boundReuse(result.reusedFrom);
+      if (reusedFrom) out.reusedFrom = reusedFrom; else unknown("Evaluator returned an invalid source for a reused result");
+    }
+  }
   if (out.evaluatorVersion.length > 64 || redactText(out.evaluatorVersion) !== out.evaluatorVersion || !/^[a-z]+:\d+$/.test(out.evaluatorVersion)) {
     out.evaluatorVersion = out.source === "llm" ? RUBRIC_EVALUATOR_VERSION : CODE_EVALUATOR_VERSION;
     out.status = "inconclusive"; out.score = null; out.reason = "Evaluator returned invalid version metadata"; out.truncated = true;
@@ -49,19 +72,34 @@ export function boundRuleResult(result: RuleResult): RuleResult {
     out.status = "inconclusive"; out.score = null; out.reason = "Evaluator returned an invalid score";
   }
   if (encoder.encode(JSON.stringify(out)).byteLength > L.MAX_RESULT_BYTES) { out.actual = null; out.expected = null; out.truncated = true; }
+  // The answers decide the verdict, so only their notes and steps give way.
+  for (const field of ["note", "spanId"] as const) if (out.requirements && encoder.encode(JSON.stringify(out)).byteLength > L.MAX_RESULT_BYTES) {
+    for (const item of out.requirements) delete item[field];
+    out.truncated = true;
+  }
   while (encoder.encode(JSON.stringify(out)).byteLength > L.MAX_RESULT_BYTES && out.spanIds.length) { out.spanIds.pop(); out.truncated = true; }
   if (encoder.encode(JSON.stringify(out)).byteLength > L.MAX_RESULT_BYTES) { out.reason = "Evaluation evidence was shortened to its storage limit"; out.truncated = true; }
   return out;
 }
 
 /** Evaluate only declarative local rules. Model rubrics are dispatched by the explicitly opted-in service. */
-export function evaluateRule(rule: Rule, snapshot: Snapshot): RuleResult {
+export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEvidence?: true } = {}): RuleResult {
   const make = (status: Status, reason: string, actual: unknown = null, expected: unknown = rule, spanIds: string[] = []): RuleResult =>
     boundRuleResult({ status, source: "code", evaluatorVersion: evaluatorVersion(rule), score: status === "pass" ? 1 : status === "fail" ? 0 : null,
       reason, actual, expected, spanIds, redacted: false, truncated: false });
   const unknown = (reason: string, actual: unknown = null) => make("inconclusive", reason, actual);
   if (rule.kind === "rubric") return unknown("Model rubric requires the opted-in model evaluator");
   if (!snapshot.complete) return unknown("Captured trace is incomplete; a finished-run outcome cannot be certified");
+  const gap = evidenceGap(rule, snapshot);
+  if (gap !== null) return unknown(gap);
+  // Evidence saved before missing tool steps were looked for could certify that a tool was never called.
+  if (options.frozenEvidence && readsTools(rule) && snapshot.toolInventory !== "reconciled") {
+    return unknown("Saved before Run Phantom checked for missing tool steps. Run this case once more.");
+  }
+  if (isNewCodeRule(rule)) {
+    const { status, reason, actual = null, expected = rule, spanIds = [] } = checkFor(rule.kind).evaluate(rule, snapshot);
+    return make(status, reason, actual, expected, spanIds);
+  }
   if (rule.kind === "budget") {
     const actual = snapshot.metrics[rule.metric];
     if (actual === null || !Number.isFinite(actual)) return unknown(`The ${rule.metric} measurement is unavailable`);

@@ -142,6 +142,9 @@ import { createBrowserRouter } from "./verification/browser-router";
 import { createEvaluationService } from "./evaluations/service";
 import { ExecutionRuntime } from "./evaluations/execution-runtime";
 import { createExecutionRouter } from "./evaluations/execution-router";
+import { createEvaluationExtensions } from "./evaluations/extensions";
+import { createSpendLedger } from "./evaluations/spend";
+import { createTraceWait } from "./evaluations/trace-wait";
 import { createEvaluationRouter } from "./evaluations/router";
 import { createReviewQueueRouter } from "./review-queues/router";
 import { EvidenceImportService } from "./evaluations/evidence-import";
@@ -149,7 +152,7 @@ import { EvidenceSupervisor } from "./evaluations/evidence-supervisor";
 import { createLocalEvidenceOwner } from "./evaluations/evidence-inventory";
 import { createLocalPromptRegistry } from "./prompts/registry";
 import { createPromptRouter } from "./prompts/router";
-import { createComparisonRuntime, initializeComparisonScope, type ComparisonRuntime, type ComparisonRuntimeOptions } from "./prompts/comparison-runtime";
+import { comparisonBudgets, createComparisonRuntime, initializeComparisonScope, type ComparisonRuntime, type ComparisonRuntimeOptions } from "./prompts/comparison-runtime";
 import { createComparisonRouter } from "./prompts/comparison-router";
 import { createComparisonProviderClient } from "./prompts/providers";
 import { EvidenceError } from "./evaluations/evidence-protocol";
@@ -829,7 +832,12 @@ export async function createServer(port: number, options: { comparisons?: Compar
     const msg = JSON.stringify({ event, data });
     for (const ws of clients) { if (ws.readyState === WebSocket.OPEN) ws.send(msg); }
   }
-  hookController = new CodingHookController(hookOwner.store, runId => broadcast("spans", { runIds: [runId] }));
+  /** For everything that adds or changes spans. A rename or a deletion only needs `broadcast`. */
+  function broadcastTrace(event: string, data: any) {
+    broadcast(event, data);
+    if (event === "spans") extensions.runsUpdated(data.runIds);
+  }
+  hookController = new CodingHookController(hookOwner.store, runId => broadcastTrace("spans", { runIds: [runId] }));
 
   const verification = createVerificationService({ broadcast, allowedSourceIps, allowedHosts });
   const changeOwner = randomUUID();
@@ -840,6 +848,8 @@ export async function createServer(port: number, options: { comparisons?: Compar
   const evaluations = createEvaluationService();
   const evidenceDatabase = getDrizzleDb().$client;
   const executions = new ExecutionRuntime(evidenceDatabase, hookOwner.lease);
+  const extensions = createEvaluationExtensions({ database: evidenceDatabase, evaluations, authority: executions,
+    spend: createSpendLedger(evidenceDatabase, { providerCeilings: comparisonBudgets(options.comparisons) }), waitForTraces: createTraceWait(() => evidenceDatabase) });
   evidenceDatabase.transaction(() => {
     evidenceDatabase.query("INSERT OR IGNORE INTO evaluation_evidence_scopes(scope_key,generation,active) VALUES('local:local',1,1)").run();
     evidenceDatabase.query("INSERT INTO prompt_scope_controls(scope_key,generation) SELECT scope_key,1 FROM evaluation_evidence_scopes WHERE scope_key='local:local' ON CONFLICT(scope_key) DO NOTHING").run();
@@ -882,7 +892,7 @@ export async function createServer(port: number, options: { comparisons?: Compar
     acpWorkspaceEpoch++;
     acpProviderEpoch++;
     changes.close();
-    const executionsClosed = executions.close();
+    const executionsClosed = executions.close(), extensionsClosed = extensions.close();
     // Fence hook publication synchronously alongside the ACP authority transition.
     let revocationError: Error | undefined;
     try { hookOwner.store.rotateOwner(); } catch (error) { revocationError = error instanceof Error ? error : new Error("Hook revocation unavailable"); } finally { hookOwner.revoke(); }
@@ -891,7 +901,7 @@ export async function createServer(port: number, options: { comparisons?: Compar
     const httpClosed = new Promise<Error | undefined>((resolve) => closeHttp((error) => { httpCloseError = error; resolve(error); }));
     shutdownTask = (async () => {
       try {
-        await Promise.all([nativeClosed, browserAutomation.close(), hookController.close(), evidenceImports.shutdown(), comparisons?.close(), ...hookManagementWork]);
+        await Promise.all([nativeClosed, browserAutomation.close(), hookController.close(), evidenceImports.shutdown(), comparisons?.close(), extensionsClosed, ...hookManagementWork]);
         await acpGrants.close();
         askUserQuestions.closeAll();
         verification.close();
@@ -1166,6 +1176,7 @@ export async function createServer(port: number, options: { comparisons?: Compar
   });
 
   // Remote allowlists do not grant execution authority, even for read-only result requests.
+  extensions.mountGuarded((path, router) => app.use(path, createLocalOriginGuard({ daemonPort: currentServerPort, uiPort: configuredUiPort }), router));
   app.use("/api/evaluations/executions",
     createLocalOriginGuard({ daemonPort: currentServerPort, uiPort: configuredUiPort }),
     createExecutionRouter(executions));
@@ -1183,7 +1194,7 @@ export async function createServer(port: number, options: { comparisons?: Compar
     recordOtlp: body => {
       const spans = parseOtlpRequest(body);
       const { updatedRunIds, spansPersisted } = persistParsedSpans(spans);
-      broadcast("spans", { runIds: updatedRunIds, count: spansPersisted });
+      broadcastTrace("spans", { runIds: updatedRunIds, count: spansPersisted });
     },
     getSpan: (spanId, runId) => getSpanById(spanId, runId),
     getRunName: runId => {
@@ -1291,7 +1302,7 @@ export async function createServer(port: number, options: { comparisons?: Compar
 
   app.use("/api/verification/browser", localOriginGuard, createBrowserRouter(browserAutomation, () => currentServerPort() ?? port));
   app.use("/api/verification", createVerificationRouter(verification, { changeContext: changes }));
-  app.use("/api/evaluations", createEvaluationRouter(evaluations, { service: evidenceImports, owner: evidenceOwner }));
+  app.use("/api/evaluations", createEvaluationRouter(evaluations, { service: evidenceImports, owner: evidenceOwner }, extensions));
 
   // Health check endpoint — used by SDKs to auto-detect a running debugger
   app.get("/health", (_req, res) => {
@@ -1316,7 +1327,7 @@ export async function createServer(port: number, options: { comparisons?: Compar
 
   app.post("/api/demo-traces/replay", (_req, res) => {
     try {
-      const result = replayDefaultDemoTraces({ broadcast });
+      const result = replayDefaultDemoTraces({ broadcast: broadcastTrace });
       res.json({ ok: true, ...result });
     } catch (err) {
       if (err instanceof EvidenceError) { res.status(err.status).json({ error: err.message }); return; }
@@ -1451,7 +1462,7 @@ export async function createServer(port: number, options: { comparisons?: Compar
       }
 
       const { updatedRunIds, spansPersisted } = persistParsedSpans(spans);
-      broadcast("spans", { runIds: updatedRunIds, count: spansPersisted });
+      broadcastTrace("spans", { runIds: updatedRunIds, count: spansPersisted });
       ok({
         ok: true,
         spansIngested: spansPersisted,
@@ -2042,14 +2053,15 @@ export async function createServer(port: number, options: { comparisons?: Compar
     if (workspaceClear || shutdownTask) { res.status(409).json({ error: "Workspace transition in progress" }); return; }
     hookOwner.store.rotateOwner();
     clearingHooks = true;
-    const executionsDrained = executions.beginClear();
+    const executionsDrained = executions.beginClear(), extensionsDrained = extensions.beginClear();
     const draining = hookController.close();
-    workspaceClear = Promise.allSettled([executionsDrained, draining, browserAutomation.reset(), evidenceImports.clear(evidenceOwner), ...hookManagementWork]).then(results => {
+    workspaceClear = Promise.allSettled([executionsDrained, extensionsDrained, draining, browserAutomation.reset(), evidenceImports.clear(evidenceOwner), ...hookManagementWork]).then(results => {
       if (shutdownTask || results.some(result => result.status === "rejected")) throw new Error("Workspace clear interrupted");
       evaluations.reset();
       for (const id of verification.bridge.sessions.keys()) verification.bridge.remove(id);
       executions.finishClear(clearAll);
-      hookController = new CodingHookController(hookOwner.store, runId => broadcast("spans", { runIds: [runId] }));
+      extensions.finishClear();
+      hookController = new CodingHookController(hookOwner.store, runId => broadcastTrace("spans", { runIds: [runId] }));
       clearingHooks = false;
       broadcast("clear", {});
       res.json({ ok: true });
@@ -2943,7 +2955,7 @@ export async function createServer(port: number, options: { comparisons?: Compar
   app.post("/api/import-run", (req, res) => {
     try {
       const imported = importTrace(req.body);
-      broadcast("spans", { runIds: [imported.runId] });
+      broadcastTrace("spans", { runIds: [imported.runId] });
       res.json({ ok: true, ...imported });
     } catch (error) {
       const message = error instanceof InvalidTraceImportError || error instanceof InvalidAnnotationError
@@ -3256,7 +3268,7 @@ export async function createServer(port: number, options: { comparisons?: Compar
           contextOverrides,
         },
         res,
-        broadcast,
+        broadcastTrace,
         { signal: lifecycle.controller.signal },
       );
     } catch (err) {

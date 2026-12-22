@@ -218,7 +218,10 @@ export interface Metrics {
   };
 }
 
-export type DeterministicRule = Exclude<Rule, { kind: "rubric" }>;
+/** Listed one by one, so that a new kind of check never reaches shared projects by itself. */
+export const SHARED_RULE_KINDS = ["output", "json", "jsonPath", "tools", "toolCount", "toolArgument", "budget", "errors"] as const satisfies ReadonlyArray<Rule["kind"]>;
+export type DeterministicRule = Extract<Rule, { kind: (typeof SHARED_RULE_KINDS)[number] }>;
+export const isSharedRule = (rule: Rule): rule is DeterministicRule => (SHARED_RULE_KINDS as readonly string[]).includes(rule.kind);
 export interface CheckCreate {
   name: string;
   referenceRunId: string;

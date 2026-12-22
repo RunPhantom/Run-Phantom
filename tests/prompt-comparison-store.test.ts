@@ -1,3 +1,4 @@
+import { createSpendLedger } from "../src/evaluations/spend";
 import { beforeEach, afterEach, expect, test, spyOn } from "bun:test";
 import { Database } from "bun:sqlite";
 import { migrateDatabase } from "../src/db/migrate";
@@ -55,6 +56,13 @@ test("unavailable and refused targets retain every row with no invented usage or
   const result = unavailable.submit(input, unavailable.capture("edit")); expect(result.attempts).toHaveLength(4);
   expect(result.attempts.map(row => row.status)).toEqual(["unavailable", "unavailable", "budget_refused", "budget_refused"]);
   expect(result.attempts.every(row => row.chargeMicrousd === 0 && row.holdMicrousd === 0 && row.payload === null)).toBe(true);
+});
+test("prompt runs and played users count toward the provider ceiling, and judges do not", () => {
+  const spend = createSpendLedger(db, { providerCeilings: budgets }), before = store.budgetTotals().openai;
+  const call = { operationId: "operation", target: { provider: "openai", model: "gpt-4.1" }, promptBytes: 10, maxOutputTokens: 10, operationCapMicrousd: 1_000_000 } as const;
+  const held = spend.reserve({ ...call, purpose: "promptRun" }), settled = spend.reserve({ ...call, purpose: "playedUser" });
+  spend.settle(settled.id, { sent: true, costUsd: 0.000005 }); spend.reserve({ ...call, purpose: "judge" });
+  expect(store.budgetTotals().openai).toMatchObject({ holdMicrousd: before.holdMicrousd + held.reservedMicrousd, chargeMicrousd: before.chargeMicrousd + 5 });
 });
 test("native SQL rejects terminal output/reason rewrites, refunds, mixed hold+charge and running requeue", () => {
   const operation = store.submit(request(saved().id), store.capture("edit")); const fence = store.capture("edit"); store.start(operation.id, 0, fence);

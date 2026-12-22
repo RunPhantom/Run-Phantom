@@ -102,7 +102,29 @@ export class ExecutionStore {
       WHERE r.status IN ('queued','running') OR r.status<>'deleted' AND a.status<>'not_started'`).get() as { used: number };
     return { executions: { ...executions, limit: L.MAX_OPERATIONS }, attempts: { ...attempts, limit: L.MAX_RETAINED_ATTEMPTS } };
   }
-  admit(execution: DatasetExecution, policy: ExecutionAccountingPolicy): { execution: DatasetExecution; token: string; reused: boolean } {
+  /**
+   * Removes the content of finished executions, oldest first, until this one fits. Results of a running batch stay, because
+   * the batch has not saved its experiments yet. Nothing is removed when even that would not be enough.
+   */
+  private makeRoom(execution: DatasetExecution, data: string, planned: number): void {
+    const fits = () => {
+      const { executions, attempts } = this.retained();
+      return executions.used < executions.limit && attempts.used + planned <= attempts.limit && this.fitsRetention(execution, data);
+    };
+    if (fits()) return;
+    const finished = this.#db.query(`SELECT r.execution_id id FROM dataset_execution_receipts r JOIN dataset_execution_content c USING(execution_id)
+      WHERE r.status NOT IN ('queued','running','deleted') AND NOT EXISTS(
+        SELECT 1 FROM dataset_execution_batches b, json_each(b.execution_ids) e WHERE b.status='running' AND e.value=r.execution_id)
+      ORDER BY coalesce(c.completed_at,r.created_at),r.created_at,r.execution_id`).all() as Array<{ id: string }>;
+    for (const { id } of finished) {
+      this.#db.query("DELETE FROM dataset_execution_content WHERE execution_id=?").run(id);
+      this.#db.query("UPDATE dataset_execution_receipts SET status='deleted' WHERE execution_id=?").run(id);
+      if (fits()) break;
+    }
+    releaseFreeAttempts(this.#db);
+  }
+  /** `makeRoom` is for a batch, which would otherwise stop halfway. A single run is refused, so that a person chooses what to delete. */
+  admit(execution: DatasetExecution, policy: ExecutionAccountingPolicy, options: { makeRoom?: boolean } = {}): { execution: DatasetExecution; token: string; reused: boolean } {
     const data = encoded(execution);
     return this.transaction(() => {
       const prior = this.#db.query("SELECT * FROM dataset_execution_receipts WHERE scope_key='local:local' AND operation_key=?").get(execution.request.operationKey) as Receipt | null;
@@ -112,7 +134,9 @@ export class ExecutionStore {
       }
       const { active } = this.#db.query("SELECT count(*) active FROM dataset_execution_receipts WHERE status IN ('queued','running')").get() as { active: number };
       if (active >= L.MAX_ACTIVE) throw new EvaluationError("Two executions are already active. Wait for one to finish or cancel it.", 409);
-      const { executions, attempts } = this.retained(), planned = execution.cases.flatMap(item => item.attempts);
+      const planned = execution.cases.flatMap(item => item.attempts);
+      if (options.makeRoom) this.makeRoom(execution, data, planned.length);
+      const { executions, attempts } = this.retained();
       if (executions.used >= executions.limit) throw new EvaluationError(`This profile already keeps its limit of ${executions.limit} saved executions. ${FREE_SPACE}`, 409);
       if (attempts.used + planned.length > attempts.limit) throw new EvaluationError(`This run could exceed the limit of ${attempts.limit.toLocaleString("en-US")} saved attempts. ${FREE_SPACE}`, 409);
       if (this.finalReserve(execution) > L.MAX_RECORD_BYTES) throw new EvaluationError("This dataset leaves no room for results within the 4 MiB limit for one execution. Use fewer or smaller cases.", 413);

@@ -251,7 +251,7 @@ bun scripts/check-evaluation.ts \
 | --- | --- |
 | `0` | Every case passed and the experiment is complete. |
 | `1` | Failed, inconclusive, or unfinished evidence. |
-| `2` | Invalid arguments, incompatible comparison, or an operational error. |
+| `2` | No decision: invalid arguments, incompatible comparison, only some cases were chosen, a check version this command does not know, or an operational error. |
 
 Baseline comparisons require the same dataset revision and compatible evaluator
 versions. `--output` creates a new file and never overwrites an existing one.

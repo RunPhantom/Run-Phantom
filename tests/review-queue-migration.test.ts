@@ -1,3 +1,4 @@
+import { savedRows, upgradedCatalogSql } from "./helpers/saved-rows";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
@@ -24,11 +25,11 @@ function apply(db: Database, folder: string) { db.exec("PRAGMA legacy_alter_tabl
 function seed(db: Database) {
   db.exec("INSERT INTO runs(id,name,started_at,last_updated_at) VALUES('retained-source','Original source',1,2)");
   db.query("INSERT INTO spans(run_id,id,name,span_type,status,input_payload,output_payload,attributes,start_time_ms,end_time_ms) VALUES('retained-source','root','Original response','AGENT_ROOT','OK',?,?,'{}',1,2)").run('Input α\\n','Frozen output β\\t');
-  db.exec("INSERT INTO evaluation_datasets VALUES('retained-dataset','Original dataset',1,0,1)");
+  db.exec("INSERT INTO evaluation_datasets(id,name,latest_version,case_count,created_at) VALUES('retained-dataset','Original dataset',1,0,1)");
   db.query("INSERT INTO evaluation_revisions VALUES('retained-dataset',1,?,'[]',1)").run(createHash("sha256").update("[]").digest("hex"));
   db.exec("INSERT INTO evaluation_experiments VALUES('retained-experiment','completed','original-token',1,'{\"machine\":\"unchanged\"}','{\"verdict\":\"FAIL\"}',1,2)");
 }
-function retained(db: Database) { return JSON.stringify(["runs","spans","evaluation_datasets","evaluation_revisions","evaluation_experiments"].map(table=>db.query(`SELECT * FROM ${table}`).all())); }
+function retained(db: Database) { return JSON.stringify(["runs","spans","evaluation_datasets","evaluation_revisions","evaluation_experiments"].map(table => savedRows(db, table))); }
 function history(db: Database) { return db.query("SELECT hash,created_at FROM __drizzle_migrations ORDER BY created_at").all(); }
 
 test("canonical idx11 preserves approved row semantics with only the authorized named-index amendment and preserves every prior snapshot table", () => {
@@ -57,9 +58,9 @@ test("actual fresh source migration installs all three review tables and eight n
 });
 test("actual prefix10 upgrade preserves prior source, frozen dataset, experiment and schema bytes across reopen", () => {
   const old=new Database(process.env.RUNPHANTOM_DB_PATH!); apply(old,prefix(10)); seed(old);
-  const original=retained(old), receipts=history(old),objects=old.query("SELECT type,name,sql FROM sqlite_master ORDER BY name").all() as Array<{ name:string }>;
+  const original=retained(old), receipts=history(old),objects=old.query("SELECT type,name,sql FROM sqlite_master ORDER BY name").all() as Array<{ name:string; sql: string | null }>;
   old.close(true); let db=getDrizzleDb().$client; expect(retained(db)).toBe(original); expect(history(db).slice(0,11)).toEqual(receipts); expect(history(db)).toHaveLength(journal.entries.length);
-  const names=new Set(objects.map(row=>row.name)); expect(db.query("SELECT type,name,sql FROM sqlite_master ORDER BY name").all().filter(row=>names.has((row as {name:string}).name))).toEqual(objects);
+  const names=new Set(objects.map(row=>row.name)); expect(db.query("SELECT type,name,sql FROM sqlite_master ORDER BY name").all().filter(row=>names.has((row as {name:string}).name))).toEqual(objects.map(upgradedCatalogSql));
   const queue=createReviewQueue({ name:"Migrated curation" }),item=insertReviewItem(queue.id,{ runId:"retained-source" }); expect(item.source.output).toBe("Frozen output β\\t");
   const frozen=db.query("SELECT source_json,source_hash,draft_json,revision,ordinal FROM review_queue_items").all(),allHistory=history(db); closeDb();db=getDrizzleDb().$client;
   expect(retained(db)).toBe(original); expect(history(db)).toEqual(allHistory); expect(db.query("SELECT source_json,source_hash,draft_json,revision,ordinal FROM review_queue_items").all()).toEqual(frozen); expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);

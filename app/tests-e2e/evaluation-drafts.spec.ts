@@ -386,3 +386,21 @@ test("dataset drafts: page controls follow the held revision after the list chan
   await expect(revision(page)).toHaveValue("3");
   await expect(name(page)).toHaveValue("");
 });
+
+test("dataset drafts: an edit in the browser keeps the case key and the expected answer", async ({ page, request, runPhantom }) => {
+  const { url } = runPhantom;
+  await seedEvaluationRuns(request, url);
+  const dataset = await createEvaluationDataset(request, url, [{ kind: "json" }]), [{ id, input, rules }] = dataset.cases;
+  const extras = { key: "checkout-result", expectedAnswer: "The checkout was paid." };
+  const saved = await request.put(`${url}/api/evaluations/datasets/${dataset.datasetId}`, { data: { expectedVersion: dataset.version, cases: [{ id, name: "Checkout result", input, rules, ...extras }] } });
+  expect(saved.ok()).toBe(true);
+  await page.goto(`${url}/evaluations?datasetId=${dataset.datasetId}&version=${dataset.version + 1}`);
+  await page.getByRole("button", { name: "Edit case Checkout result" }).click();
+  await name(page).fill("Renamed in the browser");
+  await page.getByRole("button", { name: "Update case draft" }).click();
+  await save(page).click();
+  await expect(revision(page)).toHaveValue(String(dataset.version + 2));
+  const { cases } = await (await request.get(`${url}/api/evaluations/datasets/${dataset.datasetId}`)).json();
+  expect(cases).toHaveLength(1);
+  expect(cases[0]).toMatchObject({ ...extras, id, name: "Renamed in the browser" });
+});
