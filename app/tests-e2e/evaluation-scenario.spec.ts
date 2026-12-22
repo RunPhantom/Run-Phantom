@@ -187,8 +187,45 @@ test("a model-only capture that asked for a refund stays inconclusive, and Windo
   await expect(summary).toContainText("1 of 2 turns passed");
   await expect(summary).toContainText("inconclusive");
   await expect(page.getByRole("heading", { name: "Turn 2", exact: true })).toBeVisible();
-  await expect(page.getByText("The capture does not show whether every tool the model requested ran.")).toBeVisible();
+  await expect(page.getByText("The model requested issue_refund, but not every request has a recorded run.")).toBeVisible();
+  await expect(page.getByText("No recorded calls")).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("scenario-unrecorded-tool.png"), fullPage: true, animations: "disabled" });
+});
+
+test("a recorded refund fails the turn although a hosted web search has no recorded run", async ({ page, request, runPhantom }, testInfo) => {
+  const attr = (key: string, stringValue: string) => ({ key, value: { stringValue } });
+  const clock = (ms: number) => String(BigInt(1_780_000_000_000 + ms) * 1_000_000n);
+  const root = "aa02aa0200000001", user = "Wait, how much would I get back?", reply = "You would get $249 back.";
+  const shared = [attr("runphantom.conversation.id", "hosted"), attr("ai.telemetry.metadata.runphantom.eventName", "Refund support")];
+  const span = (slot: string, name: string, from: number, attributes: ReturnType<typeof attr>[], parentSpanId?: string) => ({ traceId: last, spanId: "aa02aa020000000" + slot, parentSpanId, name, kind: 1,
+    startTimeUnixNano: clock(from), endTimeUnixNano: clock(from ? from + 40 : 300), status: { code: 1 }, attributes: [...shared, ...attributes] });
+  const spans = [
+    span("1", "Support", 0, [attr("runphantom.span.kind", "agent_root"), attr("runphantom.input", user), attr("runphantom.output", reply)]),
+    span("2", "Responses", 20, [attr("openinference.span.kind", "LLM"), attr("output.value", JSON.stringify({ output: [
+      { type: "web_search_call", id: "ws_1", status: "completed" }, { type: "function_call", call_id: "call_1", name: "issue_refund", arguments: "{}" }] }))], root),
+    span("3", "issue_refund", 100, [attr("openinference.span.kind", "TOOL"), attr("tool.name", "issue_refund")], root),
+    span("4", "Responses", 200, [attr("openinference.span.kind", "LLM"), attr("llm.output_messages.0.message.role", "assistant"), attr("llm.output_messages.0.message.content", reply)], root),
+  ];
+  expect((await request.post(`${runPhantom.url}/v1/traces`, { data: { resourceSpans: [{ scopeSpans: [{ spans }] }] } })).ok()).toBe(true);
+  await page.goto(`${runPhantom.url}/evaluations?view=scenarios&runId=${last}`);
+  await page.getByRole("button", { name: "Start from messages" }).click();
+  await page.getByRole("button", { name: "Copy messages" }).click();
+  await expect(page.getByRole("button", { name: /Turn 1\. Wait, how much/ })).toBeVisible();
+  await page.getByLabel("Expected reply", { exact: true }).fill(reply);
+  await page.getByRole("button", { name: "Check capture" }).click();
+  await expect(page.getByText("Unexpected call to issue_refund.")).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Captured conversation" })).toContainText("fail");
+  await expect(page.getByRole("link", { name: "issue_refund" })).toHaveAttribute("href", `/runs/${last}/span/aa02aa0200000003`);
+  await expect(page.getByRole("list", { name: "Requested without a recorded run" })).toContainText("web_search");
+  await page.screenshot({ path: testInfo.outputPath("scenario-refund-beside-web-search.png"), fullPage: true, animations: "disabled" });
+  await page.setViewportSize({ width: 320, height: 800 });
+  await fits(page);
+  await page.setViewportSize({ width: 1440, height: 980 });
+  await page.getByRole("button", { name: "Edit turn" }).click();
+  await page.getByLabel("Expected tools", { exact: true }).fill("issue_refund");
+  await page.getByRole("button", { name: "Check capture" }).click();
+  await expect(page.getByText("The model requested web_search, but not every request has a recorded run.")).toBeVisible();
+  await expect(page.getByRole("status").filter({ hasText: "Captured conversation" })).toContainText("inconclusive");
 });
 
 test("scenario controls work on a narrow screen and protect edited turns on navigation", async ({ page, runPhantom }, testInfo) => {

@@ -3,22 +3,24 @@ import type { EvidenceOwner } from "./evidence-inventory";
 import { loadSnapshot } from "./loader";
 import { EVALUATION_LIMITS as L, type Snapshot } from "./protocol";
 import { SCENARIO_LIMITS, type CapturedTurn } from "./scenario";
+import { recordedTools } from "./tool-policy";
 import { EvaluationError, parseId } from "./validation";
+
+/** Recorded calls stay certain, so a gap can withhold a pass but never a proven failure. */
+function unrecordedCalls(snapshot: Snapshot): CapturedTurn["unrecorded"] {
+  if (snapshot.toolsComplete) return null;
+  const tools = snapshot.unrecordedTools ?? null;
+  return { tools, reason: tools ? `The model requested ${tools.join(", ")}, but not every request has a recorded run.`
+    : "The capture does not show whether every tool the model requested ran." };
+}
 
 function observation(snapshot: Snapshot, start: number, end: number): CapturedTurn {
   const unavailable = (reason: string): CapturedTurn => ({
-    runId: snapshot.runId, input: null, reply: null, calls: [], errors: null, unavailable: reason,
+    runId: snapshot.runId, input: null, reply: null, calls: [], unrecorded: null, errors: null, unavailable: reason,
   });
   if (!snapshot.complete || snapshot.redacted || snapshot.truncated || snapshot.input === null ||
       !snapshot.output.complete || snapshot.output.value === null || snapshot.metrics.errorSpans === null) {
     return unavailable("The capture is incomplete, redacted or missing a clear reply.");
-  }
-  if (snapshot.metrics.toolCalls === null) {
-    // The messages are still certain, so a capture without tool spans can start a script.
-    return { ...unavailable("The capture does not show whether every tool the model requested ran."), input: snapshot.input, reply: snapshot.output.value };
-  }
-  if (!snapshot.toolsComplete || snapshot.tools.some(tool => !tool.name.trim() || tool.name !== tool.name.trim() || /[\r\n]/.test(tool.name))) {
-    return unavailable("The capture does not identify every tool.");
   }
   for (const [index, call] of snapshot.tools.entries()) {
     const prior = snapshot.tools[index - 1];
@@ -29,7 +31,8 @@ function observation(snapshot: Snapshot, start: number, end: number): CapturedTu
   }
   return {
     runId: snapshot.runId, input: snapshot.input, reply: snapshot.output.value,
-    calls: snapshot.tools.map(({ name, error, spanId }) => ({ name, error, spanId })),
+    calls: recordedTools(snapshot).map(({ name, error, spanId }) => ({ name, error, spanId })),
+    unrecorded: unrecordedCalls(snapshot),
     errors: snapshot.metrics.errorSpans, unavailable: null,
   };
 }

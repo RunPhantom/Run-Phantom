@@ -1,6 +1,7 @@
 import { strictEvidenceJson } from "./evidence-reader/json";
 import { readerLimits } from "./evidence-reader/limits";
 import { EVALUATION_LIMITS, UNAVAILABLE_EVIDENCE, type Status } from "./protocol";
+import { inOrder, sameTool } from "./tool-matching";
 import { boundedText, EvaluationError, fields, object } from "./validation";
 import { redactText, sanitizeWithReport } from "../verification/serialization";
 
@@ -19,6 +20,8 @@ export interface CapturedTurn {
   input: string | null;
   reply: string | null;
   calls: { name: string; error: boolean; spanId: string }[];
+  /** Calls that may have run without a record. Null `tools` means the missing ones cannot be named. */
+  unrecorded: { tools: string[] | null; reason: string } | null;
   unavailable: string | null;
   errors: number | null;
 }
@@ -116,8 +119,9 @@ function checkTools(scenario: Scenario, index: number, actual: TurnResult["actua
     }
     seen.add(name);
   }
-  if (remaining.length) reasons.push(`Missing calls to ${remaining.join(", ")}.`);
-  if (!reasons.length && actual.calls.some((call, i) => call.name !== expected[i])) reasons.push("The tools ran in a different order.");
+  const missing = remaining.filter(name => actual.unrecorded === null || actual.unrecorded.tools?.some(other => sameTool(other, name)) === false);
+  if (missing.length) reasons.push(`Missing calls to ${missing.join(", ")}.`);
+  if (!reasons.length && !inOrder(actual.calls.map(call => call.name), expected)) reasons.push("The tools ran in a different order.");
   if (actual.errors && !actual.calls.some(call => call.error)) reasons.push("The captured run contains an error.");
   return reasons;
 }
@@ -138,11 +142,11 @@ export function runScenario(scenario: Scenario, captures?: readonly CapturedTurn
       ? null : turn.user.replace("{{previousReply}}", () => previous ?? "");
     let actual: TurnResult["actual"];
     if (captures) {
-      actual = captures[index] ?? { runId: null, input: null, reply: null, calls: [], unavailable: "Missing capture.", errors: null };
+      actual = captures[index] ?? { runId: null, input: null, reply: null, calls: [], unrecorded: null, unavailable: "Missing capture.", errors: null };
     } else {
       const { calls, reply } = turn.mock;
       actual = { runId: null, input: expectedInput, reply: reply.replace("{{lastResult}}", () => calls[calls.length - 1].result),
-        calls, unavailable: null, errors: calls.filter(call => call.error).length };
+        calls, unrecorded: null, unavailable: null, errors: calls.filter(call => call.error).length };
     }
     const issue: string | null = mismatch ?? actual.unavailable ?? (expectedInput === null || actual.input === null || actual.reply === null || actual.errors === null
       ? "The input, completed reply or error count is unavailable."
@@ -150,7 +154,9 @@ export function runScenario(scenario: Scenario, captures?: readonly CapturedTurn
     previous = issue ? null : actual.reply;
     const reasons = issue ? [issue] : checkTools(scenario, index, actual, seen);
     if (!issue && !sameText(actual.reply, turn.expectedReply)) reasons.push("The reply differs from the expected text.");
-    turns.push({ expectedInput, actual, status: issue ? "inconclusive" : reasons.length ? "fail" : "pass", reasons });
+    const failed = !issue && reasons.length > 0;
+    if (!issue && !failed && actual.unrecorded) reasons.push(actual.unrecorded.reason);
+    turns.push({ expectedInput, actual, status: failed ? "fail" : reasons.length ? "inconclusive" : "pass", reasons });
   }
   const status = turns.some(turn => turn.status === "fail") ? "fail"
     : turns.some(turn => turn.status === "inconclusive") ? "inconclusive" : "pass";

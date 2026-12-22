@@ -203,10 +203,53 @@ describe("captured conversation scoring", () => {
         "llm.output_messages.0.message.tool_calls.0.tool_call.function.name": "issue_refund" }));
     const result = runScenario(script, loadScenarioTurns(owner(), "quote"));
     expect(result.status).toBe("inconclusive");
-    expect(result.turns[0]).toMatchObject({ reasons: ["The capture does not show whether every tool the model requested ran."],
+    expect(result.turns[0]).toMatchObject({ reasons: ["The model requested issue_refund, but not every request has a recorded run."],
       actual: { input: "Wait, how much would I get back?", reply: "You would get $249 back.", calls: [] } });
     db.query(`INSERT INTO spans(run_id,id,name,span_type,status,parent_span_id,start_time_ms,end_time_ms,attributes) VALUES('quote','tool','issue_refund','TOOL_CALL','OK','root',121,130,'{}')`).run();
     expect(runScenario(script, loadScenarioTurns(owner(), "quote")).turns[0].reasons).toEqual(["Unexpected call to issue_refund."]);
+  });
+  test("a recorded refund or a wrong reply still fails when another request has no recorded run", () => {
+    const user = "Wait, how much would I get back?", reply = "You would get $249 back.";
+    const turn = (expectedTools: string[], expectedReply = reply): Scenario => ({ ...fixture(), turns: [{ user, expectedTools, expectedReply, mock: { calls: [], reply: "" } }] });
+    const response = (...output: object[]) => ({ "openinference.span.kind": "LLM", "output.value": JSON.stringify({ output }) });
+    const asked = (name: string) => ({ type: "function_call", call_id: "call_" + name, name, arguments: "{}" });
+    for (const [other, item] of [["web_search", { type: "web_search_call", id: "ws_1", status: "completed" }], ["final_result", asked("final_result")]] as const) {
+      const capture = (id: string, tools: string[], ...output: object[]) => {
+        seed(id, 100, user, reply, tools, id);
+        getDrizzleDb().$client.query(`INSERT INTO spans(run_id,id,name,span_type,status,parent_span_id,start_time_ms,end_time_ms,attributes) VALUES(?,'llm','chat','LLM_GENERATION','OK','root',110,120,?)`)
+          .run(id, JSON.stringify(response(...output)));
+        return loadScenarioTurns(owner(), id);
+      };
+      const outcome = (script: Scenario, captures: ReturnType<typeof capture>) => { const { status, reasons } = runScenario(script, captures).turns[0]; return { status, reasons }; };
+      const refund = capture("refund-" + other, ["lookup", "issue_refund"], item, asked("lookup"), asked("issue_refund"));
+      expect(refund[0]).toMatchObject({ unavailable: null, unrecorded: { tools: [other] }, calls: [{ name: "lookup" }, { name: "issue_refund" }] });
+      expect(outcome(turn(["lookup"]), refund)).toEqual({ status: "fail", reasons: ["Unexpected call to issue_refund."] });
+      expect(outcome(turn(["issue_refund", "lookup"]), refund)).toEqual({ status: "fail", reasons: ["The tools ran in a different order."] });
+      const lookup = capture("lookup-" + other, ["lookup"], item, asked("lookup"));
+      expect(outcome(turn(["lookup"], "You would get $1 back."), lookup)).toEqual({ status: "fail", reasons: ["The reply differs from the expected text."] });
+      expect(outcome(turn(["lookup", "issue_refund"]), lookup)).toEqual({ status: "fail", reasons: ["Missing calls to issue_refund."] });
+      for (const expected of [["lookup"], ["lookup", other]]) {
+        const { status, reasons } = outcome(turn(expected), lookup);
+        expect(status).toBe("inconclusive");
+        expect(reasons.join()).toContain(other);
+      }
+    }
+  });
+  test("a request without a name withholds a pass and a missing call, not a recorded violation", () => {
+    seed("unnamed", 100, "Can I cancel?", "Order $&. Cancel?", ["lookup", "cancel"]);
+    for (const id of ["a", "b", "c"]) {
+      getDrizzleDb().$client.query(`INSERT INTO spans(run_id,id,name,span_type,status,parent_span_id,start_time_ms,end_time_ms,attributes) VALUES('unnamed',?,'chat','LLM_GENERATION','OK','root',110,120,?)`)
+        .run(id, JSON.stringify({ "gen_ai.response.finish_reasons": '["tool_calls"]' }));
+    }
+    const captures = loadScenarioTurns(owner(), "unnamed"), script = { ...fixture(), turns: [fixture().turns[0]] };
+    expect(captures[0]).toMatchObject({ unavailable: null, unrecorded: { tools: null } });
+    expect(runScenario(script, captures).turns[0]).toMatchObject({ status: "fail", reasons: ["Unexpected call to cancel."] });
+    for (const expected of [["lookup", "cancel"], ["lookup", "refund", "cancel"]]) {
+      script.turns[0].expectedTools = expected;
+      expect(runScenario(script, captures).turns[0]).toMatchObject({ status: "inconclusive", reasons: ["The capture does not show whether every tool the model requested ran."] });
+    }
+    script.turns[0].expectedTools = ["cancel", "refund", "lookup"];
+    expect(runScenario(script, captures).turns[0]).toMatchObject({ status: "fail", reasons: ["The tools ran in a different order."] });
   });
   test("Windows line endings in a capture match text typed in the editor", () => {
     seed("crlf-1", 100, "First\r\nquestion", "Line1\r\nLine2", []);
