@@ -17,7 +17,7 @@ const text = (key: string, value: string): Attribute => ({ key, value: { stringV
 const integer = (key: string, value: number): Attribute => ({ key, value: { intValue: String(value) } });
 const number = (key: string, value: number): Attribute => ({ key, value: { doubleValue: value } });
 
-function traceFixture(kind: keyof typeof EVALUATION_RUNS) {
+export function traceFixture(kind: keyof typeof EVALUATION_RUNS) {
   const traceId = EVALUATION_RUNS[kind];
   const suffix = traceId.slice(-8);
   const rootId = `${suffix}00000001`;

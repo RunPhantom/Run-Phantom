@@ -1,0 +1,48 @@
+# Review a release against a frozen baseline
+
+Pick two completed experiments on the same dataset revision and evaluator versions. In **Evaluations**, compare them and choose **Download Markdown**. The file covers every case, including rows hidden by the current filter. It uses the candidate report's case order, starting at 1. Find a regressed case by its position in that report or open the **Regressions** filter in the comparison.
+
+The Markdown file contains counts, revision number, case positions and measured changes. Experiment names, case names, IDs, prompts, responses, model explanations and free-form check messages stay out. Default JSON and JUnit reports still include labels and identifiers. Review those artifacts before sharing them.
+
+## Run the same check in CI
+
+Point the CLI at the Run Phantom daemon that holds both experiments. It reads frozen evidence without starting an agent, invoking a judge or posting a pull request comment.
+
+```sh
+bun scripts/check-evaluation.ts \
+  --experiment "$CANDIDATE_ID" --baseline "$BASELINE_ID" \
+  --format markdown --output comparison.md
+```
+
+The CLI uses `http://127.0.0.1:5947` by default. Set `RUNPHANTOM_URL` or supply `--url` to select a different trusted origin. The output path must be new. Omit `--output` to write the report to standard output. Diagnostics go to standard error.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Every candidate case passed, all comparisons were conclusive and all configured limits passed. |
+| 1 | The evidence gate or a configured limit failed. The report is still available for review. |
+| 2 | No decision was possible. Check arguments, daemon availability, report integrity, compatibility and the output path. Using one experiment as both sides is an argument error in every format. |
+
+Improvements cannot offset a regression or an existing failure. A passing experiment still fails the comparison gate if the baseline contains an inconclusive case. To check one experiment without comparing it, omit `--baseline` and the increase limits.
+
+## Guard against expensive or slow changes
+
+Choose limits that match your workload. This example allows an extra 250 ms and 100 tokens per case, with up to 0.002 USD of additional reported cost.
+
+```sh
+bun scripts/check-evaluation.ts \
+  --experiment "$CANDIDATE_ID" --baseline "$BASELINE_ID" \
+  --max-duration-increase-ms 250 \
+  --max-token-increase 100 \
+  --max-cost-increase-usd 0.002 \
+  --format markdown
+```
+
+Each limit is inclusive and applies independently to every case. A reduction in one case never offsets an overrun in another. Use a nonnegative decimal number and whole tokens. A limit of 0 blocks any increase. All three limits work with `json`, `junit` and `markdown`.
+
+For each metric, the comparison subtracts the baseline value from the candidate value. Duration measures the captured wall-time window in milliseconds. Tokens include input and output. Reported cost comes from captured instrumentation. It excludes separate grader spend. Measured coverage tells you how many pairs supplied both observations. Unavailable values stay outside the mean and maximum. The report rounds means to six significant digits and applies limits to unrounded changes. Costs are added and subtracted as the decimal values that were recorded, so a change equal to the limit passes whatever the order of the calls. A cost total frozen by an older version can still include a binary rounding error. Start a new experiment from the same runs to freeze an exact total. Genuine zero counts as measured. When a limit is set, **any missing pair for that metric blocks release**. With no limit, the metric is informational.
+
+JUnit adds an **Experiment quality gate** entry for every reason that no case result shows, including a failed limit, a missing measurement or a regression. It appears beside any failing cases.
+
+## Read a report over HTTP
+
+`GET /api/evaluations/experiments/{candidate}/report?format=markdown&baseline={baseline}` returns the same Markdown as the CLI without custom limits. Use `?baseline={baseline}&include=metrics` for a JSON response with per-case `comparison.metrics`. Every row includes the case ID, baseline status and signed deltas for `durationMs`, `totalTokens` and `costUsd`. A missing delta is `null`. Match rows by case ID. Omitting `include` preserves the existing JSON and JUnit formats. The CLI applies custom limits locally and leaves stored evidence unchanged.

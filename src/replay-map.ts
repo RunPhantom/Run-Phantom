@@ -9,22 +9,29 @@
 // findRunByEventId against the database.
 const MAX_ENTRIES = 1000;
 
-const replayRunToTraceId = new Map<string, string>();
+const replayRunToTraceIds = new Map<string, string[]>();
 
 export function setReplayTrace(replayRunId: string, traceId: string): void {
-  replayRunToTraceId.delete(replayRunId);
-  replayRunToTraceId.set(replayRunId, traceId);
-  while (replayRunToTraceId.size > MAX_ENTRIES) {
-    const oldest = replayRunToTraceId.keys().next();
+  // Stitching follows the last writer. One earlier trace is enough to show that the ID is ambiguous.
+  const claims = [...getReplayTraces(replayRunId).filter(id => id !== traceId), traceId].slice(-2);
+  replayRunToTraceIds.delete(replayRunId);
+  replayRunToTraceIds.set(replayRunId, claims);
+  while (replayRunToTraceIds.size > MAX_ENTRIES) {
+    const oldest = replayRunToTraceIds.keys().next();
     if (oldest.done) break;
-    replayRunToTraceId.delete(oldest.value);
+    replayRunToTraceIds.delete(oldest.value);
   }
 }
 
 export function getReplayTrace(replayRunId: string): string | undefined {
-  return replayRunToTraceId.get(replayRunId);
+  return replayRunToTraceIds.get(replayRunId)?.at(-1);
+}
+
+/** The latest distinct traces that carried this ID, at most two. */
+export function getReplayTraces(replayRunId: string): readonly string[] {
+  return replayRunToTraceIds.get(replayRunId) ?? [];
 }
 
 export function _replayTraceMapSize(): number {
-  return replayRunToTraceId.size;
+  return replayRunToTraceIds.size;
 }

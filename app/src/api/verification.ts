@@ -1,4 +1,5 @@
 import { apiJson, jsonInit } from "./request";
+import type { RunOutcomes } from "../../../src/verification/run-outcome-types";
 import type { AppCommand, ChangeWorkspaceOffer, VerificationChangeContext, FlowStep, Observation, Predicate, SessionSummary, VerificationFlow, VerificationReport } from "../../../src/verification/protocol";
 import type { PortableSnapshots, SavedSemanticSnapshot, SnapshotDiffResult } from "../../../src/verification/snapshot-contract";
 
@@ -18,6 +19,7 @@ export const verificationApi = {
   observe: (id: string) => apiJson<Observation>(`${sessionPath(id)}/events`),
   command: (id: string, command: AppCommand) => apiJson<CommandResult>(`${sessionPath(id)}/command`, jsonInit("POST", command)),
   assert: (id: string, predicate: Predicate, since?: number, name?: string) => apiJson<VerificationReport>(`${sessionPath(id)}/assert`, jsonInit("POST", { predicate, since, name })),
+  outcomes: (runId: string, signal: AbortSignal) => apiJson<RunOutcomes>(`${root}/outcomes?runId=${encodeURIComponent(runId)}`, { signal }),
   reports: (runId?: string) => apiJson<VerificationReport[]>(`${root}/reports${runId ? `?runId=${encodeURIComponent(runId)}` : ""}`),
   changeWorkspace: (signal?: AbortSignal) => apiJson<ChangeWorkspaceOffer>(`${root}/change-workspace`, { signal }),
   captureChangeContext: (reportId: string, workspaceId: string, signal?: AbortSignal) => apiJson<VerificationChangeContext>(`${root}/reports/${encodeURIComponent(reportId)}/change-context`, jsonInit("POST", { workspaceId }, { signal })),

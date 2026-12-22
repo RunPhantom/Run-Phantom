@@ -2,10 +2,12 @@ import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboard
 import { flushSync } from "react-dom";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRight, Download, FlaskConical, MoreHorizontal, Paperclip, Pencil, ShieldCheck, Trash2 } from "lucide-react";
+import { ArrowUpRight, ClipboardCheck, Download, FlaskConical, MoreHorizontal, Paperclip, Pencil, ShieldCheck, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button";
 import { isRunDeleting, setRunDeleting, setRunDeletionError, useRunDeletionError, useRunDeletions } from "../../hooks/use-runs";
+import { Dialog } from "../ui/dialog";
+import { OutcomeDialogContent } from "../verification/RunOutcomes";
 import { deleteRun } from "../../api/runs";
 import { evidenceApi } from "../../api/evaluations";
 import { useRegisterCommands } from "../../shell/commands";
@@ -21,6 +23,7 @@ export function MoreMenu({ runId, onAnnotate, onDownload, triggerRef: externalTr
   triggerRef?: React.RefObject<HTMLButtonElement | null>;
 }) {
   const [open, setOpen] = useState(false);
+  const [outcomeRun, setOutcomeRun] = useState<string | null>(null);
   const navigate = useNavigate();
   const ref = useRef<HTMLDivElement>(null);
   const ownTriggerRef = useRef<HTMLButtonElement>(null);
@@ -127,11 +130,15 @@ export function MoreMenu({ runId, onAnnotate, onDownload, triggerRef: externalTr
       >
         <MoreHorizontal aria-hidden="true" />
       </button>
+      {runId && <Dialog open={outcomeRun === runId} onOpenChange={next => setOutcomeRun(next ? runId : null)}>
+        <OutcomeDialogContent runId={runId} returnFocus={triggerRef} />
+      </Dialog>}
       {open && (
         <div ref={menuRef} id={menuId} role="menu" aria-label="Run actions" onKeyDown={onMenuKeyDown} className="rp-pop absolute right-0 top-full z-50 mt-1 min-w-[200px] overflow-hidden rounded-md border border-rp-line bg-rp-surface p-1 shadow-e3">
           {onAnnotate && <button type="button" role="menuitem" className={item} onClick={() => { close(); onAnnotate(); }}><Pencil aria-hidden="true" />Annotate</button>}
           {onDownload && <button type="button" role="menuitem" className={item} onClick={() => { close(); onDownload(); }}><Download aria-hidden="true" />Download</button>}
           {runId && <Link role="menuitem" className={item} to={verificationPath(runId)} onClick={close}><ShieldCheck aria-hidden="true" />Verify app</Link>}
+          {runId && <button type="button" role="menuitem" className={cn(item, "[@media(pointer:coarse)]:min-h-11")} onClick={() => { close(); setOutcomeRun(runId); }}><ClipboardCheck aria-hidden="true" />Outcome evidence</button>}
           {runId && <Link role="menuitem" className={item} to={evaluationPath(runId)} onClick={close}><FlaskConical aria-hidden="true" />Evaluate run</Link>}
           {runId && <button
             type="button"

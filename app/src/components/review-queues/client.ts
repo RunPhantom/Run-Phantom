@@ -1,5 +1,8 @@
 import type { ReviewQueue, ReviewCounts, ReviewItem, ReviewItemSummary, ReviewCursor, ReviewMutation, PromotionRequest, PromotionReceipt } from "../../../../src/review-queues/protocol";
 import { REVIEW_LIMITS as L } from "../../../../src/review-queues/protocol";
+import type { IntakeOptions, IntakePreview, IntakeReceipt, IntakeSelection } from "../../../../src/review-queues/protocol";
+export { INTAKE_LIMITS } from "../../../../src/review-queues/protocol";
+export type { IntakeOptions, IntakePreview, IntakeReceipt, IntakeSelection };
 export type { ReviewQueue, ReviewItem, ReviewDraft, ReviewField, ReviewSchema, ReviewItemSummary, ReviewCounts, ReviewScalar, PromotionReceipt } from "../../../../src/review-queues/protocol";
 export interface ReviewPage { items: ReviewItemSummary[]; nextCursor: { afterOrdinal: number; afterId: string } | null; counts: ReviewCounts }
 export class ReviewRequestError extends Error {
@@ -7,10 +10,10 @@ export class ReviewRequestError extends Error {
 }
 const root = "/api/review-queues";
 const at = (queueId: string) => `${root}/${encodeURIComponent(queueId)}`;
-async function request<T>(url: string, method = "GET", body?: unknown): Promise<T> {
+async function request<T>(url: string, method = "GET", body?: unknown, signal?: AbortSignal): Promise<T> {
   const serialized = body === undefined ? undefined : JSON.stringify(body);
   if (serialized !== undefined && new TextEncoder().encode(serialized).length > L.MAX_REQUEST_BYTES) throw new ReviewRequestError("Review request exceeds its byte limit", 413, "size_limit");
-  const response = await fetch(url, { method, headers: serialized === undefined ? {} : { "Content-Type": "application/json" }, body: serialized, cache: "no-store" });
+  const response = await fetch(url, { method, headers: serialized === undefined ? {} : { "Content-Type": "application/json" }, body: serialized, cache: "no-store", signal });
   if (response.status === 204) return undefined as T;
   const reader = response.body?.getReader(); if (!reader) throw new ReviewRequestError("Review response is unavailable", 502, "invalid_response");
   const decoder = new TextDecoder(); let text = "", bytes = 0;
@@ -32,6 +35,17 @@ export const reviewQueuesApi = {
   queues: async () => { const rows = await request<Array<ReviewQueue & { counts: ReviewCounts }>>(root); if (!Array.isArray(rows) || rows.length > L.MAX_QUEUES) throw new Error("Invalid queue list"); return rows; },
   create: (name: string, schema?: ReviewQueue["schema"]) => request<ReviewQueue>(root, "POST", { name, ...(schema ? { schema } : {}) }),
   deleteQueue: (queueId: string) => request<void>(at(queueId), "DELETE"),
+  previewIntake: async (queueId: string, options: IntakeOptions, signal: AbortSignal) => {
+    const result = await request<IntakePreview>(`${at(queueId)}/intake/preview`, "POST", options, signal);
+    if (!Array.isArray(result.candidates) || result.candidates.length > options.limit) throw new Error("Invalid sample preview");
+    return result;
+  },
+  addIntake: async (queueId: string, options: IntakeOptions, choices: IntakeSelection[], signal: AbortSignal) => {
+    const selected = choices.map(({ runId, fingerprint }) => ({ runId, fingerprint }));
+    const result = await request<IntakeReceipt>(`${at(queueId)}/intake`, "POST", { options, selected, confirm: true }, signal);
+    if (!Array.isArray(result.itemIds) || result.itemIds.length + result.alreadyQueued !== selected.length) throw new Error("Invalid intake receipt");
+    return result;
+  },
   insert: (queueId: string, runId: string, outputSpanId?: string) => request<ReviewItem>(`${at(queueId)}/items`, "POST", { runId, ...(outputSpanId === undefined ? {} : { outputSpanId }) }),
   page: async (queueId: string, cursor: ReviewCursor = { limit: L.MAX_PAGE }) => {
     const query = new URLSearchParams({ limit: String(cursor.limit), ...(cursor.afterOrdinal === undefined ? {} : { afterOrdinal: String(cursor.afterOrdinal), afterId: cursor.afterId! }) });

@@ -2,7 +2,7 @@ import { randomUUID, createHash } from "node:crypto";
 import { fields, object, boundedText, parseId, parseVersion, canonicalCaseDefinitions, parseRule, EvaluationError } from "./validation";
 import { sanitizeSnapshotText } from "./snapshot";
 import type { DatasetRevision, DatasetCase } from "./protocol";
-import { EXECUTION_FORMAT, EXECUTION_LIMITS as L, type ExecutionDraft, type DatasetExecution, type ExecutionCase, type ExecutionAttempt, type DispatchResult } from "./execution-protocol";
+import { EXECUTION_FORMAT, EXECUTION_LIMITS as L, type ExecutionDraft, type ExecutionRequest, type DatasetExecution, type ExecutionCase, type ExecutionAttempt, type DispatchResult } from "./execution-protocol";
 
 const dollars = (value: number) => Math.ceil(value * 1_000_000);
 function integer(value: unknown, label: string, min: number, max: number): number {
@@ -24,6 +24,22 @@ export function parseExecutionDraft(body: unknown): ExecutionDraft {
     maxAttempts: integer(value.maxAttempts ?? 1, "Attempts per case", 1, L.MAX_ATTEMPTS), maxTotalCostUsd: budget(value.maxTotalCostUsd ?? 0, "Operation budget"),
     maxCostPerAttemptUsd: budget(value.maxCostPerAttemptUsd ?? 0, "Maximum attempt cost"), allowSideEffects: true };
 }
+
+/** The HTTP contract additionally binds consent to one operation and the reviewed policy. */
+export function parseExecutionRequest(body: unknown): ExecutionRequest {
+  const { policyDigest, allowRetrySideEffects, ...raw } = object(body);
+  if (Object.values(raw).some(value => value === null)) throw new EvaluationError("Execution settings cannot be null");
+  const draft = parseExecutionDraft(raw);
+  if (typeof policyDigest !== "string" || !/^[a-f0-9]{64}$/.test(policyDigest)) throw new EvaluationError("Review the current endpoint policy before executing");
+  if (!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(draft.operationKey)) throw new EvaluationError("A random UUID operation key is required");
+  if (Buffer.byteLength(draft.datasetId) > 128 || Buffer.byteLength(draft.endpointName) > 128) throw new EvaluationError("Execution identifier is too long");
+  if (draft.maxTotalCostUsd !== 0 || draft.maxCostPerAttemptUsd !== 0) throw new EvaluationError("Only free local execution is available");
+  if (draft.maxAttempts > 1 ? allowRetrySideEffects !== true : allowRetrySideEffects !== undefined) {
+    throw new EvaluationError("Separate permission to repeat endpoint and tool side effects is required for retries");
+  }
+  return { ...draft, policyDigest, ...(allowRetrySideEffects === true ? { allowRetrySideEffects } : {}) };
+}
+
 export function freezeExecution(revision: DatasetRevision, request: ExecutionDraft): DatasetExecution {
   if (revision.datasetId !== request.datasetId || revision.version !== request.version || revision.hash !== request.datasetHash) throw new EvaluationError("Dataset revision changed", 409);
   if (!revision.cases.length || revision.cases.length > L.MAX_CASES || new Set(revision.cases.map(item => item.id)).size !== revision.cases.length) throw new EvaluationError("Dataset case population is invalid");
@@ -93,8 +109,13 @@ export async function executeFrozen(frozen: DatasetExecution, dispatch: Endpoint
   let failed = false, failure: unknown;
   const publish = () => { if (!failed) options.publish?.(structuredClone(result)); };
   let cursor = 0;
+  let withheld: string | undefined;
   const finish = (attempt: ExecutionAttempt, status: ExecutionAttempt["status"], reason: string) => {
     attempt.status = status; attempt.reason = reason; attempt.completedAt = Date.now();
+  };
+  // The attempt is published as a possible side effect before dispatch. Take that back only when nothing was sent.
+  const finishUnsent = (attempt: ExecutionAttempt, status: ExecutionAttempt["status"], reason: string) => {
+    finish(attempt, status, reason); attempt.startedAt = null; attempt.sideEffects = "not_dispatched";
   };
   const worker = async () => {
     try {
@@ -102,6 +123,7 @@ export async function executeFrozen(frozen: DatasetExecution, dispatch: Endpoint
         const item = result.cases[cursor++];
         for (const attempt of item.attempts) {
           if (controller.signal.aborted) { finish(attempt, options.signal?.aborted ? "cancelled" : "timed_out", "Stopped before completion"); continue; }
+          if (withheld !== undefined) { finish(attempt, "unavailable", withheld); continue; }
           const input = item.case.input, safe = input === null ? null : sanitizeSnapshotText(input);
           if (input === null || item.case.sourceRedacted || item.case.sourceTruncated || !safe || safe.redacted || safe.truncated || safe.value !== input) {
             finish(attempt, "unavailable", "Frozen input is missing or withheld"); continue;
@@ -111,7 +133,7 @@ export async function executeFrozen(frozen: DatasetExecution, dispatch: Endpoint
           let handedOff = false, stopped: (() => void) | undefined;
           try {
             attempt.status = "running"; attempt.startedAt = Date.now(); attempt.sideEffects = "may_have_occurred"; publish();
-            if (controller.signal.aborted) { finish(attempt, options.signal?.aborted ? "cancelled" : "timed_out", "Stopped before endpoint callback"); continue; }
+            if (controller.signal.aborted) { finishUnsent(attempt, options.signal?.aborted ? "cancelled" : "timed_out", "Stopped before endpoint callback"); continue; }
             // Prepare arguments while the worker still owns the permit: publication or cloning may throw.
             const capturedItem = structuredClone(item), capturedAttempt = structuredClone(attempt);
             let settle!: (value: DispatchResult | null) => void;
@@ -121,11 +143,15 @@ export async function executeFrozen(frozen: DatasetExecution, dispatch: Endpoint
             handedOff = true;
             try { callback = Promise.resolve(dispatch(result.request, capturedItem, capturedAttempt, controller.signal)); }
             catch { callback = Promise.resolve({ status: "failed", runId: null, actualCostUsd: null }); }
-            // After handoff only actual callback settlement releases the permit, even if it ignores abort.
-            callback.then(value => { release(); settle(value); }, () => { release(); settle({ status: "failed", runId: null, actualCostUsd: null }); });
+            // Queue this worker's synchronous ledger update before waking the next slot holder.
+            // Only callback settlement releases the permit, even when an abort wins observation.
+            callback.then(value => { settle(value); release(); }, () => { settle({ status: "failed", runId: null, actualCostUsd: null }); release(); });
             const value = await observed;
             if (!value || controller.signal.aborted) { finish(attempt, options.signal?.aborted ? "cancelled" : "timed_out", "Dispatch stopped; external side effects may have occurred"); }
-            else {
+            else if (value.notSent !== undefined) {
+              // Requests already in flight may finish, but the rest of the roster has lost its permission.
+              withheld = value.notSent; finishUnsent(attempt, "unavailable", withheld);
+            } else {
               if (!["transport_success", "failed", "unavailable"].includes(value.status) || (value.actualCostUsd !== null && (!Number.isFinite(value.actualCostUsd) || value.actualCostUsd < 0 || dollars(value.actualCostUsd) > dollars(result.request.maxCostPerAttemptUsd)))) {
                 finish(attempt, "unavailable", "Endpoint completion or usage is outside the frozen contract"); controller.abort();
               } else {

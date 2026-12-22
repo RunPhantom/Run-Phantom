@@ -1,6 +1,7 @@
 import express, { type Request, type Response, type NextFunction } from "express";
 import { VerificationHttpError } from "./bridge";
 import { VerificationInputError } from "./validation";
+import { listRunOutcomes } from "./run-outcomes";
 import type { VerificationService } from "./service";
 import { deleteFlow, listFlows, listReports, saveFlow } from "./store";
 import { VERIFICATION_LIMITS as L } from "./protocol";
@@ -94,6 +95,13 @@ export function createVerificationRouter(service: VerificationService, options: 
     const body = object(req.body, ["predicate", "since", "name"]);
     const session = service.bridge.get(String(req.params.id));
     res.json(await service.assert(session.id, body.predicate, cursor(body.since, session.cursor), text(body.name, "name", "Application check")));
+  }));
+  router.get("/outcomes", route((req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    const query = object(req.query, ["runId"]);
+    const runId = text(query.runId, "runId");
+    if (runId !== query.runId || runId.includes(String.fromCharCode(0))) throw new VerificationHttpError(400, "An exact run ID is required");
+    res.json(listRunOutcomes(runId));
   }));
   router.get("/reports", route((req, res) => res.json(listReports(req.query.runId === undefined ? undefined : text(req.query.runId, "runId")))));
   router.get("/flows", route((_req, res) => res.json(listFlows())));
