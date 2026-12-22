@@ -16,8 +16,8 @@ export default defineConfig({
   testIgnore: ["dataset-execution.spec.ts"],
   fullyParallel: true,
   // A Windows runner has four cores and 35 minutes for its whole job, about 13 of them before this suite. Three workers
-  // needed 21.3 minutes (run 50954933246), which left no time for the compiled application.
-  workers: process.env.CI ? (process.platform === "win32" ? 4 : 2) : 1,
+  // needed 21.3 minutes (run 50954933246); four were no faster and made process queries time out (run 50964591926).
+  workers: process.env.CI ? (process.platform === "win32" ? 3 : 2) : 1,
   // One CI retry absorbs infrastructure startup jitter without hiding persistent regressions.
   retries: process.env.CI ? 1 : 0,
   reporter: process.env.CI

@@ -487,7 +487,10 @@ export async function startManagedDaemon(repoRoot: string, env: NodeJS.ProcessEn
     const cleanEnv = Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith("RUNPHANTOM_") && !["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"].includes(key)));
     const childEnv = { ...cleanEnv, HOME: profile, USERPROFILE: profile, ANTHROPIC_API_KEY: "", OPENAI_API_KEY: "", RUNPHANTOM_OPENAI_API_KEY: "", GEMINI_API_KEY: "", GOOGLE_API_KEY: "",
       RUNPHANTOM_PORT: String(port), RUNPHANTOM_BIND_HOST: "127.0.0.1", RUNPHANTOM_ALLOWED_HOSTS: "", RUNPHANTOM_ALLOWED_SOURCE_IPS: "", RUNPHANTOM_ALLOWED_ORIGINS: "",
-      RUNPHANTOM_DB_PATH: dbPath, RUNPHANTOM_SECRET_STORE_PATH: path.join(directory, "secrets.json"), RUNPHANTOM_CLAUDE_CLI_CHAT: "0" };
+      RUNPHANTOM_DB_PATH: dbPath, RUNPHANTOM_SECRET_STORE_PATH: path.join(directory, "secrets.json"), RUNPHANTOM_CLAUDE_CLI_CHAT: "0",
+      // Bun keeps compiled modules under HOME. With a new profile per daemon it wrote about 340 files every time, and
+      // teardown removed them again, so source daemons share one cache of this checkout's compiled modules.
+      ...(copied ? {} : { BUN_RUNTIME_TRANSPILER_CACHE_PATH: path.join(repoRoot, "node_modules", ".cache", "runphantom-fixture-daemons") }) };
     const file = copied ?? "bun", args = copied ? ["serve"] : ["--no-env-file", "--no-install", path.join(repoRoot, "src/index.ts"), "serve"];
     owned = launchOwnedProcess(file, args, cwd, childEnv);
     const logs: string[] = []; let logBytes = 0;
