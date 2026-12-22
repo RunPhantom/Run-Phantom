@@ -54,7 +54,7 @@ function deferredJudge() {
   let calls = 0, resolve!: (result: RuleResult) => void;
   const value = new Promise<RuleResult>((done) => { resolve = done; });
   const judge: NonNullable<EvaluationServiceOptions["judge"]> = async () => { calls++; return value; };
-  const result: RuleResult = { status: "pass", source: "llm", evaluatorVersion: "rubric:1", score: 1,
+  const result: RuleResult = { status: "pass", source: "llm", evaluatorVersion: "rubric:2", score: 1,
     reason: "Judge passed", actual: 1, expected: .8, spanIds: [], redacted: false, truncated: false };
   return { judge, calls: () => calls, resolve: () => resolve(result) };
 }
@@ -382,7 +382,7 @@ describe("evaluation workbench backend", () => {
       expect((await request(`/datasets/${id}`)).status).toBe(404);
     } finally { await new Promise<void>((resolve) => server.close(() => resolve())); }
   });
-  test("daemon rejects numeric expectations that would change during JSON parsing", async () => {
+  test("daemon rejects ambiguous keys and numeric expectations that would change during JSON parsing", async () => {
     const { createServer } = await import("../src/server");
     const { server } = await createServer(0);
     server.listen(0, "127.0.0.1"); await once(server, "listening");
@@ -394,8 +394,17 @@ describe("evaluation workbench backend", () => {
       const malformed = await fetch(`${base}/datasets`, { method: "POST", headers: { "Content-Type": "application/json" }, body: '{"name":"' + '\\"'.repeat(65_536) });
       expect(malformed.status).toBe(400);
       expect(await malformed.json()).toEqual({ error: "invalid JSON body" });
+      const invalidBytes = Buffer.concat([Buffer.from('{"name":"'), Buffer.from([0xff]), Buffer.from('"}')]);
+      const invalidEncoding = await fetch(base + "/datasets", { method: "POST", headers: { "Content-Type": "application/json" }, body: invalidBytes });
+      expect(invalidEncoding.status).toBe(400);
+      expect(await invalidEncoding.json()).toEqual({ error: "invalid JSON body" });
       const body = (token: string, version = 1) => `{"expectedVersion":${version},"cases":[{"name":"Amount","input":"Question","rules":[{"kind":"toolArgument","name":"refund","path":"amount","match":"all","equals":${token}}]}]}`;
       for (const encoding of ["utf8", "utf16le"] as const) {
+        for (const payload of [body('{"id":1,"\\u0069d":2}'), body("0").replace('"name":"refund"', '"name":"lookup","name":"refund"')]) {
+          const response = await fetch(base + "/datasets/" + datasetId, { method: "PUT", headers: { "Content-Type": "application/json; charset=" + (encoding === "utf8" ? "utf-8" : "utf-16le") }, body: Buffer.from(payload, encoding) });
+          expect(response.status).toBe(400);
+          expect(await response.json()).toEqual({ error: "JSON objects must not contain duplicate keys." });
+        }
         for (const token of ["1e400", "1e-400", "9007199254740993", "0.1234567890123456789"]) {
           const response = await fetch(`${base}/datasets/${datasetId}`, { method: "PUT", headers: { "Content-Type": `application/json; charset=${encoding === "utf8" ? "utf-8" : "utf-16le"}` }, body: Buffer.from(body(token), encoding) });
           expect(response.status).toBe(400);

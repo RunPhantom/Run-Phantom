@@ -56,6 +56,7 @@ export function createEvaluationRouter(service: EvaluationService, evidence?: { 
     res.json(analyzeScoreDistribution(parseDistributionRequest(req.body), store.readDistributionSelection));
   }));
   router.post("/experiments", route((req, res) => res.status(202).json(service.start(req.body))));
+  router.post("/compare-summaries", route((req, res) => res.json(service.compareSummaries(req.body))));
   router.get("/compare", route((req, res) => res.json(service.compare(parseId(req.query.baseline), parseId(req.query.candidate)))));
   router.get("/experiments/:id", route((req, res) => res.json(service.getExperiment(parseId(req.params.id)))));
   router.get("/experiments/:id/report", route((req, res) => {

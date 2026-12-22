@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useQueries } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { evaluationsApi, type ExperimentSummary } from "../../api/evaluations";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -26,11 +26,12 @@ export function ExperimentIndex({ experiments, selectedId, onOpen, onCompare }: 
   const start = currentPage * PAGE_SIZE;
   const visible = filtered.slice(start, start + PAGE_SIZE);
   const pairs = visible.map(item => ({ item, previous: previousComparable(item, experiments) }));
-  const comparisons = useQueries({ queries: pairs.map(({ item, previous }) => ({
-    queryKey: ["evaluations", "compare", previous?.id ?? "", item.id],
-    queryFn: () => evaluationsApi.compare(previous!.id, item.id),
-    enabled: !!previous, staleTime: Infinity, retry: false,
-  })) });
+  const requests = pairs.flatMap(({ item, previous }) => previous ? [{ baseline: previous.id, candidate: item.id }] : []);
+  const comparisons = useQuery({
+    queryKey: ["evaluations", "compare-summaries", requests],
+    queryFn: ({ signal }) => evaluationsApi.compareSummaries(requests, signal),
+    enabled: requests.length > 0, staleTime: Infinity, retry: false,
+  });
   function reset() { setQuery(""); setOutcome("all"); setPage(0); }
   return <div className="evaluation-experiment-index">
     <div className="evaluation-index-filters">
@@ -43,19 +44,20 @@ export function ExperimentIndex({ experiments, selectedId, onOpen, onCompare }: 
       <div className="evaluation-table-scroll" role="region" aria-label="Experiment list" tabIndex={0}>
         <table className="evaluation-experiment-table"><caption className="sr-only">Experiments with their dataset, result, pass rate and changes against the previous finished experiment on the same dataset revision.</caption>
           <thead><tr><th scope="col">Experiment</th><th scope="col">Dataset</th><th scope="col">Result</th><th scope="col">Pass rate</th><th scope="col" title="Cases that changed against the previous finished experiment on the same dataset revision">Since previous</th></tr></thead>
-          <tbody>{pairs.map(({ item, previous }, index) => {
-            const comparison = comparisons[index];
+          <tbody>{pairs.map(({ item, previous }) => {
+            const summary = comparisons.data?.[requests.findIndex(pair => pair.candidate === item.id)];
             return <tr key={item.id} data-selected={selectedId === item.id}>
               <th scope="row"><button type="button" className="evaluation-experiment-name" aria-label={`Open experiment ${item.name}`} aria-pressed={selectedId === item.id} onClick={() => onOpen(item.id)}>{item.name}</button><span className="evaluation-meta evaluation-execution-state">{statusLabel[item.status]}</span></th>
               <td><span className="evaluation-dataset-name">{item.datasetName}</span><span className="evaluation-meta">Revision {item.datasetVersion}</span></td>
               <td><span className="evaluation-outcome" data-outcome={item.verdict ?? "pending"}>{item.status === "cancelled" ? "Cancelled" : item.verdict ?? "Not finished"}</span></td>
               <td>{item.status === "completed" || item.status === "cancelled" ? <PassRate experiment={item} /> : <span className="evaluation-meta">Not finished</span>}{item.summary.inconclusive > 0 && <span className="evaluation-meta">{item.summary.inconclusive} inconclusive</span>}</td>
               <td>{!previous ? <span className="evaluation-meta" title="No earlier finished experiment uses this dataset revision.">—</span>
-                : comparison.isError ? <span className="evaluation-meta" title={comparison.error.message}>Not comparable</span>
-                  : !comparison.data ? <span className="evaluation-meta">Comparing…</span>
+                : comparisons.isError ? <button type="button" className="evaluation-meta" onClick={() => void comparisons.refetch()}>Retry comparison</button>
+                  : summary === null ? <span className="evaluation-meta">Not comparable</span>
+                  : !summary ? <span className="evaluation-meta">Comparing…</span>
                     : <span className="evaluation-change-counts">
-                      <ChangeButton count={comparison.data.summary.regressions} kind="regression" against={previous.name} onClick={() => onCompare?.(previous.id, item.id, "regression")} />
-                      <ChangeButton count={comparison.data.summary.improvements} kind="improvement" against={previous.name} onClick={() => onCompare?.(previous.id, item.id, "improvement")} />
+                      <ChangeButton count={summary.regressions} kind="regression" against={previous.name} onClick={() => onCompare?.(previous.id, item.id, "regression")} />
+                      <ChangeButton count={summary.improvements} kind="improvement" against={previous.name} onClick={() => onCompare?.(previous.id, item.id, "improvement")} />
                     </span>}</td>
             </tr>;
           })}</tbody>
