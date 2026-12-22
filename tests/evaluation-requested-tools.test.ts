@@ -5,7 +5,7 @@ import type { Rule, Snapshot } from "../src/evaluations/protocol";
 import { parseOtlpRequest } from "../src/parse";
 
 type Attributes = Record<string, string | string[]>;
-interface Captured { id: string; parent?: string; attributes: Attributes; start?: number; end?: number }
+interface Captured { id: string; parent?: string; attributes: Attributes; start?: number; end?: number; events?: { name: string; attributes: Attributes }[] }
 
 const INPUT = "Wait, how much would I get back?";
 const agent: Captured = { id: "root", start: 1, end: 100, attributes: { "runphantom.span.kind": "agent_root", "runphantom.input": INPUT, "runphantom.output": "You would get $249 back." } };
@@ -14,22 +14,27 @@ const model = (id: string, attributes: Attributes, more: Partial<Captured> = {})
 const refund = (attributes: Attributes = {}, more: Partial<Captured> = {}): Captured =>
   ({ id: "refund", parent: "root", start: 21, end: 30, ...more, attributes: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "issue_refund", ...attributes } });
 
+const wireAttributes = (attributes: Attributes) => Object.entries(attributes).map(([key, value]) => ({ key, value: Array.isArray(value)
+  ? { arrayValue: { values: value.map(stringValue => ({ stringValue })) } } : { stringValue: value } }));
 /** Read through the OTLP parser so each case uses the attributes a real exporter would leave in the database. */
 function snapshot(...captured: Captured[]): Snapshot {
-  const wire = captured.map(({ id, parent, attributes, start = 1, end = 100 }) => ({ traceId: "run", spanId: id, parentSpanId: parent, name: id, status: { code: 1 },
-    startTimeUnixNano: String(start * 1_000_000), endTimeUnixNano: String(end * 1_000_000),
-    attributes: Object.entries(attributes).map(([key, value]) => ({ key, value: Array.isArray(value)
-      ? { arrayValue: { values: value.map(stringValue => ({ stringValue })) } } : { stringValue: value } })) }));
+  const wire = captured.map(({ id, parent, attributes, events, start = 1, end = 100 }) => ({ traceId: "run", spanId: id, parentSpanId: parent, name: id, status: { code: 1 },
+    startTimeUnixNano: String(start * 1_000_000), endTimeUnixNano: String(end * 1_000_000), attributes: wireAttributes(attributes),
+    events: events?.map(event => ({ name: event.name, attributes: wireAttributes(event.attributes) })) }));
   return snapshotRun({ id: "run" }, parseOtlpRequest({ resourceSpans: [{ scopeSpans: [{ spans: wire }] }] }).map(span => ({
     id: span.spanId, run_id: "run", parent_span_id: span.parentSpanId ?? null, name: span.name, span_type: span.spanType, status: span.status,
     input_payload: span.inputPayload ?? null, output_payload: span.outputPayload ?? null, model: span.model ?? null, provider: span.provider ?? null,
-    start_time_ms: span.startTimeMs, end_time_ms: span.endTimeMs, attributes: JSON.stringify(span.attributes),
+    start_time_ms: span.startTimeMs, end_time_ms: span.endTimeMs, attributes: JSON.stringify(span.attributes), otlp_evidence: JSON.stringify(span.otlpEvidence),
   })));
 }
 const status = (rule: Rule, ...captured: Captured[]) => evaluateRule(rule, snapshot(...captured)).status;
 const forbidden: Rule = { kind: "tools", operation: "forbidden", names: ["issue_refund"] };
 const noCalls: Rule = { kind: "budget", metric: "toolCalls", max: 0 };
 const everyRefund: Rule = { kind: "toolArgument", name: "issue_refund", path: "/amount", equals: 249, match: "all" };
+
+const tools = (operation: "required" | "forbidden" | "sequence" | "allowed" | "unordered" | "exact", ...names: string[]): Rule => ({ kind: "tools", operation, names });
+const lookup = (more: Partial<Captured> = {}) => refund({ "gen_ai.tool.name": "lookup_order", "gen_ai.tool.call.id": "call_0" }, { id: "lookup", start: 11, end: 15, ...more });
+const parts = (...calls: { id?: string; name: string }[]) => JSON.stringify([{ role: "assistant", parts: calls.map(item => ({ type: "tool_call", ...item, arguments: {} })) }]);
 
 const call = { id: "call_1", name: "issue_refund" };
 const openInference: Attributes = { "openinference.span.kind": "LLM", "llm.output_messages.0.message.role": "assistant",
@@ -76,8 +81,7 @@ describe("tool requests without a recorded execution", () => {
   });
 
   test("another tool's execution cannot stand in for the missing one", () => {
-    const lookup = refund({ "gen_ai.tool.name": "lookup_order" }, { id: "lookup" });
-    expect(status(forbidden, agent, model("first", openInference), lookup)).toBe("inconclusive");
+    expect(status(forbidden, agent, model("first", openInference), lookup())).toBe("inconclusive");
     // Two steps can reuse a generated id. One execution covers only one of them.
     const again = model("second", openInference, { start: 40, end: 50 });
     expect(snapshot(agent, model("first", openInference), refund(), again).toolsComplete).toBe(false);
@@ -114,6 +118,129 @@ describe("tool requests without a recorded execution", () => {
       expect(status(forbidden, agent, generation)).toBe("inconclusive");
       expect(status(noCalls, agent, generation)).toBe("inconclusive");
       expect(status({ kind: "tools", operation: "required", names: ["issue_refund"] }, agent, generation, refund())).toBe("pass");
+    }
+  });
+});
+
+describe("tool use that only a follow-up model input shows", () => {
+  const user = { role: "user", content: INPUT };
+  const earlierTurn = [{ role: "user", content: "Refund order 7." }, { role: "assistant", content: null, tool_calls: [{ id: "old", type: "function", function: { name: "issue_refund", arguments: "{}" } }] },
+    { role: "tool", tool_call_id: "old", content: "done" }, { role: "assistant", content: "Refunded." }];
+  const chat = [user, { role: "assistant", content: null, tool_calls: [{ id: call.id, type: "function", function: { name: call.name, arguments: "{}" } }] }, { role: "tool", tool_call_id: call.id, content: "done" }];
+  const anthropic = [user, { role: "assistant", content: [{ type: "tool_use", ...call, input: {} }] }, { role: "user", content: [{ type: "tool_result", tool_use_id: call.id, content: "done" }] }];
+  const followUps: Record<string, Attributes> = {
+    "OTel GenAI input": { "gen_ai.input.messages": JSON.stringify([{ role: "user", parts: [{ type: "text", content: INPUT }] }, { role: "assistant", parts: [{ type: "tool_call", ...call, arguments: {} }] },
+      { role: "tool", parts: [{ type: "tool_call_response", id: call.id, response: "done" }] }]) },
+    "tool results in a user message": { "gen_ai.input.messages": JSON.stringify([{ role: "user", parts: [{ type: "text", content: INPUT }] }, { role: "assistant", parts: [{ type: "tool_call", ...call }] },
+      { role: "user", parts: [{ type: "tool_call_response", id: call.id, name: call.name, result: "done" }] }]) },
+    "OpenInference raw OpenAI request": { "openinference.span.kind": "LLM", "input.value": JSON.stringify({ model: "gpt", messages: chat }) },
+    "OpenInference messages": { "openinference.span.kind": "LLM", "llm.input_messages.0.message.role": "user", "llm.input_messages.0.message.content": INPUT,
+      "llm.input_messages.1.message.role": "assistant", "llm.input_messages.1.message.tool_calls.0.tool_call.id": call.id, "llm.input_messages.1.message.tool_calls.0.tool_call.function.name": call.name,
+      "llm.input_messages.2.message.role": "tool", "llm.input_messages.2.message.tool_call_id": call.id, "llm.input_messages.2.message.content": "done" },
+    "OpenLLMetry indexed prompt": { "gen_ai.prompt.0.role": "user", "gen_ai.prompt.0.content": INPUT, "gen_ai.prompt.1.role": "assistant", "gen_ai.prompt.1.tool_calls.0.id": call.id,
+      "gen_ai.prompt.1.tool_calls.0.name": call.name, "gen_ai.prompt.2.role": "tool", "gen_ai.prompt.2.tool_call_id": call.id, "gen_ai.prompt.2.content": "done" },
+    "OpenLLMetry Anthropic prompt": Object.fromEntries(anthropic.flatMap((item, index) => [[`gen_ai.prompt.${index}.role`, item.role],
+      [`gen_ai.prompt.${index}.content`, typeof item.content === "string" ? item.content : JSON.stringify(item.content)]])),
+    "Traceloop Anthropic request": { "traceloop.span.kind": "llm", "traceloop.entity.input": JSON.stringify({ messages: anthropic }) },
+    "AI SDK prompt": { "ai.operationId": "ai.generateText.doGenerate", "ai.prompt.messages": JSON.stringify([user, { role: "assistant", content: [{ type: "tool-call", toolCallId: call.id, toolName: call.name, input: {} }] },
+      { role: "tool", content: [{ type: "tool-result", toolCallId: call.id, toolName: call.name, output: { type: "text", value: "done" } }] }]) },
+    "Gemini contents": { "gen_ai.input.messages": JSON.stringify([{ role: "user", parts: [{ text: INPUT }] }, { role: "model", parts: [{ functionCall: { name: call.name, args: {} } }] },
+      { role: "user", parts: [{ functionResponse: { name: call.name, response: {} } }] }]) },
+    "OpenAI Responses input": { "openinference.span.kind": "LLM", "input.value": JSON.stringify({ input: [user, { type: "function_call", id: "fc_1", call_id: call.id, name: call.name, arguments: "{}" },
+      { type: "function_call_output", call_id: call.id, output: "done" }] }) },
+    "LangChain messages": { "openinference.span.kind": "LLM", "input.value": JSON.stringify({ messages: [[{ lc: 1, type: "constructor", id: ["HumanMessage"], kwargs: { type: "human", content: INPUT } },
+      { lc: 1, type: "constructor", id: ["AIMessage"], kwargs: { type: "ai", content: "", tool_calls: [{ ...call, args: {} }] } },
+      { lc: 1, type: "constructor", id: ["ToolMessage"], kwargs: { type: "tool", tool_call_id: call.id, content: "done" } }]] }) },
+    "LiveKit context": { "lk.chat_ctx": JSON.stringify({ items: [{ type: "message", role: "user", content: [INPUT] }, { type: "function_call", call_id: call.id, name: call.name, arguments: "{}" },
+      { type: "function_call_output", call_id: call.id, name: call.name, output: "done" }] }) },
+  };
+  for (const [name, attributes] of Object.entries(followUps)) {
+    test(`${name} shows the call when its own response was not captured`, () => {
+      const captured = snapshot(agent, model("first", {}), model("last", attributes, { start: 40, end: 50 }));
+      expect(captured).toMatchObject({ complete: true, input: INPUT, tools: [], toolsComplete: false, unrecordedTools: ["issue_refund"], metrics: { toolCalls: null } });
+      for (const rule of [forbidden, noCalls, everyRefund]) expect(evaluateRule(rule, captured).status).toBe("inconclusive");
+      const recorded = snapshot(agent, model("first", {}), refund({ "gen_ai.tool.call.id": call.id }), model("last", attributes, { start: 40, end: 50 }));
+      expect(recorded).toMatchObject({ toolsComplete: true, metrics: { toolCalls: 1 } });
+      expect(evaluateRule(tools("exact", "issue_refund"), recorded).status).toBe("pass");
+    });
+  }
+
+  test("a result alone proves that some tool ran", () => {
+    const only = (extra: object = {}): Attributes => ({ "openinference.span.kind": "LLM", "input.value": JSON.stringify({ previous_response_id: "resp_1", input: [{ type: "function_call_output", call_id: call.id, output: "done", ...extra }] }) });
+    expect(status(forbidden, agent, model("last", only()))).toBe("inconclusive");
+    // A recorded lookup accounts for the lookup request, not for a result with another call id.
+    const asked = model("first", { "gen_ai.output.messages": parts({ id: "call_0", name: "lookup_order" }) });
+    expect(status(forbidden, agent, asked, lookup(), model("last", only(), { start: 40, end: 50 }))).toBe("inconclusive");
+    expect(status(forbidden, agent, model("first", shapes["finish reasons without content"]), lookup(), model("last", only(), { start: 40, end: 50 }))).toBe("pass");
+    expect(snapshot(agent, model("first", openInference), refund(), model("last", only(), { start: 40, end: 50 })).toolsComplete).toBe(true);
+  });
+
+  test("calls from earlier turns do not count against this one", () => {
+    for (const attributes of [{ "openinference.span.kind": "LLM", "input.value": JSON.stringify({ messages: [...earlierTurn, user] }) }, { "gen_ai.input.messages": JSON.stringify([...earlierTurn, user]) }]) {
+      const captured = snapshot(agent, model("only", attributes));
+      expect(captured).toMatchObject({ toolsComplete: true, metrics: { toolCalls: 0 } });
+      expect(evaluateRule(forbidden, captured).status).toBe("pass");
+    }
+    // A cut history hides where the turn starts, and an unknown message shape cannot be placed in it.
+    const cut = JSON.stringify([...earlierTurn, user]).slice(0, -20);
+    for (const value of [cut, JSON.stringify([{ text: "hello" }, ...earlierTurn.slice(1)])]) expect(status(forbidden, agent, model("only", { "gen_ai.input.messages": value }))).toBe("pass");
+  });
+
+  test("a loop that repeats its whole history does not multiply the calls", () => {
+    const history = (count: number) => JSON.stringify([user, ...Array.from({ length: count }, (_, index) => [{ role: "assistant", tool_calls: [{ id: `step_${index}`, function: { name: "lookup_order" } }] },
+      { role: "tool", tool_call_id: `step_${index}`, content: "ok" }]).flat()]);
+    const spans = Array.from({ length: 4 }, (_, index) => [model(`m${index}`, { "gen_ai.input.messages": history(index), ...(index < 3 ? { "gen_ai.output.messages": parts({ id: `step_${index}`, name: "lookup_order" }) } : {}) }, { start: 10 * index + 2, end: 10 * index + 4 }),
+      ...(index < 3 ? [lookup({ id: `t${index}`, start: 10 * index + 5, end: 10 * index + 8 })] : [])]).flat();
+    expect(snapshot(agent, ...spans)).toMatchObject({ toolsComplete: true, metrics: { toolCalls: 3 } });
+    expect(snapshot(agent, ...spans.filter(span => span.id !== "t1"))).toMatchObject({ toolsComplete: false, unrecordedTools: ["lookup_order"] });
+  });
+});
+
+describe("requests outside the usual response attributes", () => {
+  const eventShapes: Record<string, { name: string; attributes: Attributes }[]> = {
+    "gen_ai.choice": [{ name: "gen_ai.choice", attributes: { index: "0", finish_reason: "tool_calls", message: JSON.stringify({ role: "assistant", tool_calls: [{ id: call.id, type: "function", function: { name: call.name, arguments: "{}" } }] }) } }],
+    "gen_ai.choice event content": [{ name: "gen_ai.choice", attributes: { "gen_ai.event.content": JSON.stringify({ message: { tool_calls: [{ id: call.id, function: { name: call.name } }] } }) } }],
+    "a second gen_ai.choice": [{ name: "gen_ai.choice", attributes: { message: JSON.stringify({ role: "assistant", content: "Let me check." }) } },
+      { name: "gen_ai.choice", attributes: { message: JSON.stringify({ tool_calls: [{ id: call.id, function: { name: call.name } }] }) } }],
+    "gen_ai.content.completion": [{ name: "gen_ai.content.completion", attributes: { "gen_ai.completion": JSON.stringify([{ role: "assistant", tool_calls: [{ id: call.id, function: { name: call.name } }] }]) } }],
+    "operation details": [{ name: "gen_ai.client.inference.operation.details", attributes: { "gen_ai.output.messages": parts(call) } }],
+    "message events": [{ name: "gen_ai.user.message", attributes: { content: INPUT } }, { name: "gen_ai.assistant.message", attributes: { tool_calls: JSON.stringify([{ id: call.id, function: { name: call.name } }]) } },
+      { name: "gen_ai.tool.message", attributes: { id: call.id, content: "done" } }],
+  };
+  for (const [name, events] of Object.entries(eventShapes)) {
+    test(`${name} span events count as evidence`, () => {
+      const captured = snapshot(agent, model("first", {}, { events }));
+      expect(captured).toMatchObject({ toolsComplete: false, unrecordedTools: ["issue_refund"] });
+      expect(evaluateRule(forbidden, captured).status).toBe("inconclusive");
+      expect(snapshot(agent, model("first", {}, { events }), refund()).toolsComplete).toBe(true);
+    });
+  }
+  test("events that repeat the response attributes or hold a plain reply add nothing", () => {
+    expect(snapshot(agent, model("first", openInference, { events: eventShapes["gen_ai.choice"] }), refund()).toolsComplete).toBe(true);
+    const reply = (content: string) => [{ name: "gen_ai.choice", attributes: { finish_reason: "stop", message: JSON.stringify({ role: "assistant", content }) } }];
+    expect(status(forbidden, agent, model("only", {}, { events: reply("You would get $249 back.") }))).toBe("pass");
+    // Stored event values are capped at 4,096 characters. The attribute still holds the whole reply.
+    const long = "x".repeat(5000);
+    expect(status(forbidden, agent, model("only", { "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: long }] }]) }, { events: reply(long) }))).toBe("pass");
+    expect(status(forbidden, agent, model("only", {}, { events: reply(long) }))).toBe("inconclusive");
+  });
+
+  test("each completion choice keeps its own tool request", () => {
+    const use = (id: string, name: string) => JSON.stringify([{ type: "tool_use", id, name, input: {} }]);
+    const both: Attributes = { "gen_ai.completion.0.content": use("call_0", "lookup_order"), "gen_ai.completion.1.content": use(call.id, call.name) };
+    expect(snapshot(agent, model("first", both), lookup())).toMatchObject({ toolsComplete: false, unrecordedTools: ["issue_refund"] });
+    expect(snapshot(agent, model("first", both), lookup(), refund())).toMatchObject({ toolsComplete: true, metrics: { toolCalls: 2 } });
+    // Two attributes can each describe a different part of one response.
+    const split: Attributes = { "gen_ai.completion.0.tool_calls.0.id": "call_0", "gen_ai.completion.0.tool_calls.0.name": "lookup_order", "gen_ai.completion.1.content": use(call.id, call.name) };
+    expect(status(forbidden, agent, model("first", split), lookup())).toBe("inconclusive");
+  });
+
+  test("a cut response still shows the requests written before the cut", () => {
+    const whole = JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: "One [moment], \"please\"." }, { type: "tool_call", ...call, arguments: { order: "25", reason: "late" } }] }]);
+    for (const end of [whole.indexOf('"late'), whole.indexOf('"order"') + 3, whole.indexOf(',"arguments"'), whole.length - 1]) {
+      const generation = model("first", { "gen_ai.output.messages": whole.slice(0, end) });
+      expect([end, status(forbidden, agent, generation, lookup())]).toEqual([end, "inconclusive"]);
+      expect(snapshot(agent, generation, refund()).toolsComplete).toBe(true);
     }
   });
 });

@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { Database } from "bun:sqlite";
 import { TeamStore, hashTeamToken, type ProjectContext } from "../src/team/store";
 import { normalizeTeamIngest } from "../src/team/ingest";
+import { evaluateRule } from "../src/evaluations/rules";
+import { snapshotRun } from "../src/evaluations/snapshot";
 
 const fixtures: Array<{ dir: string; store: TeamStore }> = [];
 function fixture() {
@@ -50,6 +52,24 @@ describe("isolated team store", () => {
     expect(() => store.projectScope(owner, scopeB.projectId)).toThrow();
     expect(() => store.projectScope(bob.context, scope.projectId)).toThrow();
     expect(store.listProjects(bob.context).items.map(p => p.id)).toEqual([scopeB.projectId]);
+  });
+
+  test("a tool request sent only as a span event cannot pass a shared check", () => {
+    const { store, scope } = fixture();
+    const key = store.createKey(scope, { label: "event exporter" }), context = store.getIngestContext(hashTeamToken(key.token))!;
+    const attr = (name: string, stringValue: string) => ({ key: name, value: { stringValue } });
+    const verdict = (events: unknown[], ...extra: ReturnType<typeof attr>[]) => {
+      const span = (id: string, attributes: unknown[], more = {}) => ({ traceId, spanId: id.repeat(16), name: "chat", startTimeUnixNano: "1800000000000000000", endTimeUnixNano: "1800000001000000000", status: { code: 1 }, attributes, ...more });
+      const spans = [span("2", [attr("runphantom.span.kind", "agent_root"), attr("runphantom.output", "You would get $249 back.")]), span("3", [attr("gen_ai.operation.name", "chat"), ...extra], { parentSpanId: spanId, events })];
+      store.ingest(context, normalizeTeamIngest(Buffer.from(JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans }] }] })), "json", key.token));
+      const { run, spans: rows } = store.acquireCheckEvidence(scope, [traceId], 128).runs[0];
+      return evaluateRule({ kind: "tools", operation: "forbidden", names: ["issue_refund"] }, snapshotRun(run, rows)).status;
+    };
+    const event = { name: "gen_ai.choice", attributes: [attr("message", '{"tool_calls":[{"id":"call_1","function":{"name":"issue_refund"}}]}')] };
+    expect(verdict([])).toBe("pass");
+    expect(verdict([{ name: "retry", attributes: [] }])).toBe("pass");
+    expect(verdict([event])).toBe("inconclusive");
+    expect(verdict([event], attr("gen_ai.output.messages", '[{"role":"assistant","parts":[{"type":"text","content":"You would get $249 back."}]}]'))).toBe("pass");
   });
 
   test("same trace and span IDs coexist and replacement quota bytes are idempotent", () => {

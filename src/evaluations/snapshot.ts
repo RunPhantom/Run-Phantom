@@ -6,6 +6,7 @@ import { outputCompletionEvidence, type OutputCompletion } from "../spans/comple
 import { redactText, sanitizeWithReport } from "../verification/serialization";
 import { isSensitiveKey } from "../verification/redaction";
 import { toolCoverageGap } from "./requested-tools";
+import { modelEvents } from "./tool-requests";
 import { EVALUATION_LIMITS as L, SNAPSHOT_VERSION, UNAVAILABLE_EVIDENCE, type Snapshot, type SnapshotRun, type SnapshotSpan, type ToolArgumentEvidence } from "./protocol";
 import { EvaluationError, isToolName, parseId } from "./validation";
 import { hasDuplicateJsonKeys } from "../json-keys";
@@ -324,16 +325,20 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     return { spanId: view.row.id, name: name ?? "Unavailable", startedAt: view.started, endedAt: view.ended, error: view.error, arguments: argumentsEvidence };
   }).sort((a, b) => (a.startedAt ?? Infinity) - (b.startedAt ?? Infinity));
   if (tools.length !== toolRows.length) { toolsComplete = false; truncated = true; warn("Tool evidence list was bounded; name/order assertions are unavailable."); }
-  const coverageGap = toolCoverageGap(views.map((view) => {
+  const gap = toolCoverageGap(views.map((view) => {
     const ancestors = ancestry.get(view.row.id)!, tool = ancestors.findIndex((ancestor) => ancestor.row.span_type === "TOOL_CALL");
     return { id: view.row.id, type: view.row.span_type, attributes: view.attrsAvailable ? view.attrs : null,
+      events: view.row.unavailable?.otlpEvidence || bytes(view.row.otlp_evidence ?? "") > L.MAX_PAYLOAD_BYTES ? null : modelEvents(view.row.otlp_evidence),
       toolName: view.normalized.kind === "tool" ? view.normalized.name : view.row.name,
       enclosing: (tool < 0 ? ancestors : ancestors.slice(0, tool)).map((ancestor) => ancestor.row.id) };
   }));
-  if (coverageGap) {
+  let unrecordedTools: string[] | undefined;
+  if (gap) {
+    const listed = gap.names.length <= L.MAX_UNRECORDED_TOOLS && gap.names.every((name) => isToolName(name) && sanitizeSnapshotText(name).value === name);
+    if (toolsComplete && !gap.unknown && listed) unrecordedTools = gap.names;
     toolsComplete = false;
-    warn(coverageGap === "unrecorded" ? "The model requested a tool that has no recorded execution. Tool checks are unavailable."
-      : "A model response is unreadable and no tool executions are recorded. Tool checks are unavailable.");
+    warn(gap.unknown === "unreadable" ? "A model response is unreadable and no tool executions are recorded. Checks that depend on an absent tool may be inconclusive."
+      : `The model requested a tool that has no recorded execution${unrecordedTools ? ` (${clipped(unrecordedTools.join(", "), L.MAX_NAME)})` : ""}. Checks that depend on it may be inconclusive.`);
   }
   const groups = new Map<string, SpanView[]>();
   for (const view of generations) {
@@ -348,9 +353,9 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     version: SNAPSHOT_VERSION, runId: run.id, runName: clipped(text(run.display_name ?? run.event_name ?? run.name ?? run.id) ?? "Unavailable", L.MAX_NAME), capturedAt: Date.now(),
     complete, warnings, input, output: { value: safeOutput.value, spanId: selected?.row.id ?? null, source,
       complete: complete && !!selected?.complete && selected.outputCompletion !== "unconfirmed" && safeOutput.value !== null && !safeOutput.redacted && !safeOutput.truncated },
-    tools, toolsComplete, metrics: { inputTokens: metric(generations, "inputTokens"), outputTokens: metric(generations, "outputTokens"), totalTokens: metric(generations, "totalTokens"),
+    tools, toolsComplete, ...(unrecordedTools ? { unrecordedTools } : {}), metrics: { inputTokens: metric(generations, "inputTokens"), outputTokens: metric(generations, "outputTokens"), totalTokens: metric(generations, "totalTokens"),
       durationMs: complete ? Math.max(...views.map((view) => view.ended!)) - Math.min(...views.map((view) => view.started!)) : null,
-      costUsd: metric(generations, "cost"), toolCalls: coverageGap ? null : toolRows.length,
+      costUsd: metric(generations, "cost"), toolCalls: gap ? null : toolRows.length,
       errorSpans: views.every((view) => view.statusKnown) ? views.filter((view) => view.error).length : null },
     models, redacted, truncated,
   };
@@ -362,7 +367,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
   }
   while (bytes(JSON.stringify(snapshot)) > L.MAX_SNAPSHOT && (snapshot.tools.length || snapshot.models.length)) {
     snapshot.truncated = true;
-    if (snapshot.tools.length) { snapshot.tools.pop(); snapshot.toolsComplete = false; }
+    if (snapshot.tools.length) { snapshot.tools.pop(); snapshot.toolsComplete = false; delete snapshot.unrecordedTools; }
     else snapshot.models.pop();
     warn("Snapshot evidence was shortened to its storage limit; independent numeric measurements remain intact.");
   }
