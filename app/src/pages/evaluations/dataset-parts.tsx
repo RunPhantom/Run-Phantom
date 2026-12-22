@@ -185,6 +185,12 @@ export function focusInPage(target: FocusTarget) {
   (saved && section.closest(".evaluation-page") || section).scrollIntoView({ block: "start" });
 }
 
+/** A save replaces the control that started it, so focus that is still on the page is where someone moved while they waited. */
+function movedDuringSave(): boolean {
+  const active = document.activeElement;
+  return !!active && active !== document.body && !active.closest('[role="dialog"],[role="alertdialog"]');
+}
+
 /** Moves focus once per navigation, as soon as the part that a link asked for has loaded. */
 export function useRequestedFocus(fallback: FocusTarget | undefined, ready: boolean) {
   const { key, state } = useLocation();
@@ -192,7 +198,10 @@ export function useRequestedFocus(fallback: FocusTarget | undefined, ready: bool
   const target: FocusTarget | undefined = state?.keepControlFocus ? undefined : state?.focus ?? fallback;
   useEffect(() => {
     if (!target || !ready || handled.current === key || returned()) return;
-    const frame = requestAnimationFrame(() => { handled.current = key; focusInPage(target); });
+    const frame = requestAnimationFrame(() => {
+      handled.current = key;
+      if (!state?.focus || !movedDuringSave()) focusInPage(target);
+    });
     return () => cancelAnimationFrame(frame);
-  }, [target, ready, key, returned]);
+  }, [target, ready, key, returned, state]);
 }

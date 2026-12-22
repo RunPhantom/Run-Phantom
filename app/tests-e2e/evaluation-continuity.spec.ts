@@ -300,3 +300,37 @@ test("an unfinished report roster or summary asks before it is left behind", asy
   await page.getByRole("alertdialog").getByRole("button", { name: "Discard" }).click();
   await expect(title(page, "Datasets")).toBeVisible();
 });
+
+test("a finished save moves focus to the dataset, unless the reader has moved on meanwhile", async ({ page, request, runPhantom: { url } }) => {
+  await seedEvaluationRuns(request, url);
+  const { datasetId, version } = await createEvaluationDataset(request, url, [{ kind: "json" }]);
+  let release = () => {};
+  await page.route(target => target.pathname === `/api/evaluations/datasets/${datasetId}`, async route => {
+    if (route.request().method() === "PUT") await new Promise<void>(resolve => { release = resolve; });
+    await route.continue();
+  });
+  const dataset = page.getByRole("region", { name: "Selected dataset", exact: true }), remove = page.locator("summary", { hasText: "Delete this dataset" });
+  const save = async (name: string) => {
+    await page.getByRole("button", { name: /^Edit case / }).click();
+    await page.getByRole("textbox", { name: "Case name", exact: true }).fill(name);
+    await page.getByRole("button", { name: "Update case draft" }).click();
+    const sent = page.waitForRequest(request => request.method() === "PUT");
+    await page.getByRole("button", { name: "Save new revision" }).press("Enter");
+    await sent;
+  };
+  await page.goto(`${url}/evaluations/datasets/${datasetId}`);
+
+  await save("First name");
+  release();
+  await expect(page.getByText(`Revision ${version + 1} · Latest`)).toBeVisible();
+  await expect(dataset).toBeFocused();
+
+  await save("Second name");
+  await page.keyboard.press("Tab");
+  await expect(remove).toBeFocused();
+  release();
+  await expect(page.getByText(`Revision ${version + 2} · Latest`)).toBeVisible();
+  await page.evaluate(() => new Promise(resolve => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
+  await expect(remove).toBeFocused();
+  await expect(remove).toBeInViewport();
+});
