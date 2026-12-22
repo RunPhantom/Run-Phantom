@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { FlaskConical, Plus } from "lucide-react";
@@ -59,13 +59,15 @@ export function useNewDataset({ defaultName = "", seed = "", before = action => 
   before?: (action: () => void) => void;
   onCreated: (revision: DatasetRevision) => string;
 }) {
-  const [name, setName] = useState(""), [touched, setTouched] = useState(false);
-  const seeded = useRef("");
-  useEffect(() => {
-    if (!defaultName || touched || seeded.current === seed) return;
+  const [name, setName] = useState("");
+  const field = useRef<HTMLInputElement>(null), touched = useRef(false), seeded = useRef("");
+  const offerName = useCallback(() => {
+    // The name can load after someone clicks into the field, and typing would then add to it. Offer it when they leave.
+    if (!defaultName || touched.current || seeded.current === seed || field.current && document.activeElement === field.current) return;
     seeded.current = seed;
     setName(defaultName);
-  }, [defaultName, seed, touched]);
+  }, [defaultName, seed]);
+  useEffect(offerName, [offerName]);
   const [open, setOpen] = useState(false);
   const focus = useReturnFocus(), keepNewFocus = useRef(false);
   const { busy, error, setError, perform } = useOperation();
@@ -80,7 +82,7 @@ export function useNewDataset({ defaultName = "", seed = "", before = action => 
       setName(""); setOpen(false);
     }));
   }
-  const nameField = <Field label="Dataset name"><Input value={name} onChange={event => { setTouched(true); setName(event.target.value); }} placeholder="Checkout regression cases" maxLength={128} /></Field>;
+  const nameField = <Field label="Dataset name"><Input ref={field} value={name} onBlur={offerName} onChange={event => { touched.current = true; setName(event.target.value); }} placeholder="Checkout regression cases" maxLength={128} /></Field>;
   const createButton = (reasonId: string) => <div className="space-y-2">
     <Button disabled={busy || !!blocker} aria-describedby={blocker ? reasonId : undefined} onClick={create}>Create dataset</Button>
     <DisabledReason id={reasonId} reason={!busy && blocker} />
