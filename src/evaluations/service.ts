@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { summarizeJudgeSpend } from "./judge-usage";
+import { decimalSum } from "./decimal";
 import { EVALUATION_VERSION, SNAPSHOT_VERSION, EVALUATION_LIMITS as L, type Rule, type RuleResult, type Status, type DatasetCase, type DatasetCaseDraft, type DatasetExport, type Experiment, type Comparison } from "./protocol";
 import { parseDatasetCreate, parseDatasetUpdate, parseDatasetExport, parseExperimentDraft, parseReviewDraft, parseComparisonPairs, parseId, EvaluationError } from "./validation";
 import { sanitizeInput, sanitizeSnapshotText } from "./snapshot";
@@ -210,6 +211,8 @@ export class EvaluationService {
     });
   }
   compare(baselineId: string, candidateId: string): Comparison {
+    // An experiment always matches itself, so a mistyped baseline would read as a clean regression check.
+    if (baselineId === candidateId) throw new EvaluationError("Choose two different experiments to compare", 409);
     return this.compareResults(store.getExperiment(parseId(baselineId)), store.getExperiment(parseId(candidateId)));
   }
   private compareResults(baseline: Experiment, candidate: Experiment): Comparison {
@@ -231,7 +234,7 @@ export class EvaluationService {
       summary[change === "regression" ? "regressions" : change === "improvement" ? "improvements" : change]++;
       const delta = (metric: "totalTokens" | "durationMs" | "costUsd") => {
         const a = left.snapshot.metrics[metric], b = right.snapshot.metrics[metric];
-        return left.inputMatch === "match" && right.inputMatch === "match" && left.snapshot.complete && right.snapshot.complete && a !== null && b !== null && Number.isFinite(b - a) ? b - a : null;
+        return left.inputMatch === "match" && right.inputMatch === "match" && left.snapshot.complete && right.snapshot.complete && a !== null && b !== null && Number.isFinite(b - a) ? decimalSum([b, -a]) : null;
       };
       return { caseId: left.caseId, caseName: left.caseName, baseline: left.status, candidate: right.status, change,
         deltas: { totalTokens: delta("totalTokens"), durationMs: delta("durationMs"), costUsd: delta("costUsd") } };

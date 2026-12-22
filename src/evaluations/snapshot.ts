@@ -9,6 +9,7 @@ import { EVALUATION_LIMITS as L, SNAPSHOT_VERSION, UNAVAILABLE_EVIDENCE, type Sn
 import { EvaluationError, isToolName, parseId } from "./validation";
 import { hasDuplicateJsonKeys } from "../json-keys";
 import { LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
+import { decimalSum } from "./decimal";
 
 export const REPORTED_COST_ALIASES = ["gen_ai.usage.cost_usd", "gen_ai.usage.cost", "runphantom.cost.usd", "llm.cost.total", "llm.usage.cost", "ai.usage.cost"] as const;
 const INPUT_ALIASES = ["gen_ai.usage.input_tokens", "ai.usage.inputTokens", "gen_ai.usage.prompt_tokens", "ai.usage.promptTokens", "ai.usage.prompt_tokens", "llm.token_count.prompt"];
@@ -66,7 +67,7 @@ function finite(value: unknown, integer = false): number | null {
 }
 function sum(values: Array<number | null>): number | null {
   if (!values.length || values.some((value) => value === null)) return null;
-  const total = values.reduce<number>((acc, value) => acc + (value ?? 0), 0);
+  const total = decimalSum(values as number[]);
   return Number.isFinite(total) && total <= Number.MAX_SAFE_INTEGER ? total : null;
 }
 interface SpanView {
