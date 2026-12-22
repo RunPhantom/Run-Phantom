@@ -13,6 +13,19 @@ export function checkedRange(base: bigint, length: number, address: bigint, byte
     || address < base || address + BigInt(bytes) > base + BigInt(length)) throw new Error("native_range_outside_allocation");
 }
 
+/** TOKEN_USER begins with a 16-byte SID_AND_ATTRIBUTES on Win64. Never dereference its pointer directly. */
+export function tokenUserSid(bytes: Buffer, base: bigint): Buffer {
+  checkedAddress(base);
+  if (bytes.length < 16 || bytes.length > 4096) throw new Error("invalid_token_user_size");
+  const address = checkedAddress(bytes.readBigUInt64LE(0));
+  checkedRange(base, bytes.length, address, 8);
+  const offset = Number(address - base);
+  if (offset < 16 || bytes[offset] !== 1 || bytes[offset + 1] > 15) throw new Error("invalid_token_sid_header");
+  const length = 8 + 4 * bytes[offset + 1];
+  checkedRange(base, bytes.length, address, length);
+  return Buffer.from(bytes.subarray(offset, offset + length));
+}
+
 export function sidText(bytes: Uint8Array): string {
   const b = Buffer.from(bytes);
   if (b.length < 8 || b[0] !== 1 || b[1] > 15 || b.length !== 8 + 4 * b[1]) throw new Error("invalid_sid_bytes");

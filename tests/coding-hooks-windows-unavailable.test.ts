@@ -9,6 +9,7 @@ import { closeDb, getDrizzleDb } from "../src/db";
 import { CAPABILITY_VERSION, capabilityOwnerKey, ClaudeCapabilityRefusal, encodeClaudeCapability, readClaudeCapabilityDescriptor } from "../src/coding-hooks/capability";
 import { claimsForRegistration, registrationForBinding, sourceRootKey, type SourceRegistration } from "../src/coding-hooks/catalog";
 import { ClaudeHookManagement, installationIdForSettings } from "../src/coding-hooks/management";
+import { executeHookManagement } from "../src/coding-hooks/configuration";
 import { HookRefusal } from "../src/coding-hooks/protocol";
 import { CodingHookStore, type InstallationBinding } from "../src/coding-hooks/store";
 import { normalizeClaudeHook } from "../src/coding-hooks/claude";
@@ -58,7 +59,7 @@ describe.skipIf(process.platform !== "win32")("native Windows unavailable privat
   }
   function writeDescriptor(origin = "http://127.0.0.1:5947") {
     mkdirSync(path.dirname(capability), { recursive: true });
-    const value = { version: CAPABILITY_VERSION, installationId: binding.installationId, capabilityFile: capability, ownerKey: capabilityOwnerKey(store.db.filename), state: "active" as const, token, ownerGeneration: "e".repeat(32), installationGeneration: "f".repeat(32), origin };
+    const value = { version: CAPABILITY_VERSION, installationId: binding.installationId, capabilityFile: capability, ownerKey: capabilityOwnerKey(store.db.filename), state: "active", token, ownerGeneration: "e".repeat(32), installationGeneration: "f".repeat(32), origin } as const;
     writeFileSync(capability, encodeClaudeCapability(value));
   }
 
@@ -90,6 +91,19 @@ describe.skipIf(process.platform !== "win32")("native Windows unavailable privat
     });
     expect(snapshot()).toEqual(before); expect(readFileSync(binding.settingsPath)).toEqual(settings); expect(readdirSync(directory).sort()).toEqual(entries);
     expect(existsSync(path.join(directory, "coding-hooks"))).toBe(false); expect(store.db.query("SELECT * FROM coding_hook_installations").all()).toEqual([]);
+  });
+
+  test("installation refuses before either vendor can prepare a workspace or a transcript directory", async () => {
+    const before = snapshot(), workspace = path.join(directory, "new-workspace");
+    await withoutPrivateIO(async () => {
+      const local = { action: "install", scope: "local", workspace, captureMode: "full", fullConsent: true } as const;
+      await hookRefusal(executeHookManagement(manager, local), "unavailable", 503);
+      await hookRefusal(executeHookManagement(manager, { ...local, vendor: "cursor" }), "unavailable", 503);
+      await hookRefusal(executeHookManagement(manager, { ...local, scope: "global", captureMode: "metadata", fullConsent: false }), "unavailable", 503);
+    });
+    expect(snapshot()).toEqual(before);
+    expect(existsSync(workspace)).toBe(false);
+    expect(existsSync(path.join(directory, "coding-hooks"))).toBe(false);
   });
 
   test("doctor reports inactive unavailable capture without inspecting existing settings or capability bytes", async () => {

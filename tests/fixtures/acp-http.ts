@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import { recordAcpFixtureStage, safeAcpFixtureProbe, type AcpFixtureProbe } from "./acp-native-launcher";
 import { WebSocket } from "ws";
 import { createServer } from "../../src/server";
+import { OpenCodeAcpSessions } from "../../src/acp-sessions";
 import { setActiveWorkspace, getActiveWorkspaceSelection } from "../../src/active-workspace";
 import { closeDb, getDrizzleDb } from "../../src/db";
 import { exportTrace, importTrace } from "../../src/trace-export";
@@ -33,6 +34,31 @@ async function request(url:string,body?:unknown){
 function births(){return existsSync(receipt)?readFileSync(receipt,"utf8").trim().split("\n").filter(Boolean).map(line=>JSON.parse(line) as {event:string;pid:number;mode:string}):[];}
 async function until(check:()=>boolean,timeout=4_000){const start=Date.now();while(!check()){if(Date.now()-start>timeout)throw new Error("Native fixture observation deadline");await Bun.sleep(5);}}
 function reaped(){for(const {pid} of births().filter(entry=>entry.event==="birth"))assert.throws(()=>process.kill(pid,0));}
+// Windows terminates native children without running their SIGTERM handlers.
+// Hold the real drain's completion while concurrent HTTP requests test the transition fence.
+async function duringTransition(url: string, body: unknown, conflicts: () => Promise<void>) {
+ // eslint-disable-next-line @typescript-eslint/unbound-method -- The wrapper restores the original receiver with drain.call(this).
+ const drain = OpenCodeAcpSessions.prototype.drain;
+ const termCount = () => births().filter(entry => entry.event === "term").length;
+ const before = termCount();
+ let entered = false, release!: () => void;
+ const held = new Promise<void>(resolve => { release = resolve; });
+ OpenCodeAcpSessions.prototype.drain = async function () {
+  const closing = drain.call(this);
+  entered = true;
+  await closing;
+  await held;
+ };
+ const result = request(url, body);
+ try {
+  await until(() => entered && (process.platform === "win32" || termCount() > before));
+  await conflicts();
+ } finally {
+  OpenCodeAcpSessions.prototype.drain = drain;
+  release();
+ }
+ return result;
+}
 const ws=new WebSocket(base.replace("http:","ws:")+"/ws");await once(ws,"open");
 const events:any[]=[];ws.on("message",raw=>events.push(JSON.parse(String(raw))));
 const checks:string[]=[];let availabilityProof:AcpFixtureProbe|undefined;
@@ -58,20 +84,19 @@ try {
  process.env.RUNPHANTOM_ACP_FIXTURE_SESSION_ID="held_transition_session";
  const concurrent=request("/api/agent/messages",{cwd:workspace,content:"Hold transition",client_message_id:"held_transition"});
  await until(()=>events.some(event=>event.data?.client_message_id==="held_transition"&&event.data.event?.content==="Partial answer"));
- const terms=births().filter(entry=>entry.event==="term").length;
- const switchWorkspace=request("/api/workspace/active",{cwd:other});
- await until(()=>births().filter(entry=>entry.event==="term").length>terms);
- assert.equal((await request("/api/workspace/active",{cwd:third})).status,409);
- assert.equal((await request("/api/agent/provider",{provider:"codex"})).status,409);
- assert.equal((await switchWorkspace).status,200);assert.equal(getActiveWorkspaceSelection()!.cwd,other);assert.equal((await concurrent).body.category,"scope_changed");reaped();checks.push("concurrent workspace and provider transitions return409 without stale publication");
+ const switchWorkspace=await duringTransition("/api/workspace/active",{cwd:other},async()=>{
+  assert.equal((await request("/api/workspace/active",{cwd:third})).status,409);
+  assert.equal((await request("/api/agent/provider",{provider:"codex"})).status,409);
+ });
+ assert.equal(switchWorkspace.status,200);assert.equal(getActiveWorkspaceSelection()!.cwd,other);assert.equal((await concurrent).body.category,"scope_changed");reaped();checks.push("concurrent workspace and provider transitions return409 without stale publication");
  assert.equal((await request("/api/workspace/active",{cwd:workspace})).status,200);
  process.env.RUNPHANTOM_ACP_FIXTURE_SESSION_ID="held_provider_session";
  const cycle=request("/api/agent/messages",{cwd:workspace,content:"Hold provider",client_message_id:"held_provider"});
  await until(()=>events.some(event=>event.data?.client_message_id==="held_provider"&&event.data.event?.content==="Partial answer"));
- const termCount=births().filter(entry=>entry.event==="term").length;
- const away=request("/api/agent/provider",{provider:"claude"});await until(()=>births().filter(entry=>entry.event==="term").length>termCount);
- assert.equal((await request("/api/agent/provider",{provider:"opencode"})).status,409);
- assert.equal((await away).status,200);assert.equal((await request("/api/agent/provider",{provider:"opencode"})).status,200);
+ const away=await duringTransition("/api/agent/provider",{provider:"claude"},async()=>{
+  assert.equal((await request("/api/agent/provider",{provider:"opencode"})).status,409);
+ });
+ assert.equal(away.status,200);assert.equal((await request("/api/agent/provider",{provider:"opencode"})).status,200);
  assert.equal((await cycle).body.category,"scope_changed");reaped();checks.push("provider away/back cycle cannot restore old native authority");
  const database=getDrizzleDb().$client;database.query("INSERT INTO runs(id,name,started_at,last_updated_at) VALUES('acp_annotation','ACP identity',1,2)").run();
  const annotation=await request("/api/annotations",{run_id:"acp_annotation",kind:"note",note:"Native identity",source:"opencode"});assert.equal(annotation.status,201);assert.equal(annotation.body.source,"opencode");

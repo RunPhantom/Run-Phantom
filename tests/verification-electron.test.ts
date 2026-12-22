@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { BrowserArtifactStore } from "../src/verification/browser-artifacts";
+import { artifactPermissionFixture } from "./helpers/artifact-permissions";
 import { CooperatingElectronSession, createElectronAuthority, type CooperatingWindow } from "../src/verification/adapters/electron/main";
 import { ELECTRON_CHANNEL, parseElectronRequest, ElectronVerificationError } from "../src/verification/adapters/electron/contract";
 import { installElectronPreload } from "../src/verification/adapters/electron/preload";
@@ -15,6 +16,7 @@ async function expectFailure(promise: Promise<unknown>, code: string): Promise<v
   expect((caught as Error).message).toContain(code);
 }
 
+const fixtureRoot = artifactPermissionFixture();
 function fixture() {
   const directory = mkdtempSync(path.join(os.tmpdir(), "rp-electron-contract-")), ipcMain = new EventEmitter(), contents = new EventEmitter();
   const url = "file:///owned-fixture/index.html", token = createElectronAuthority(), mainFrame = { url };
@@ -25,7 +27,7 @@ function fixture() {
     capturePage: () => new Promise<any>(resolve => { captureResolve = resolve; }),
   });
   const window = { isDestroyed: () => false, getContentBounds: () => ({ width: 320, height: 240 }), webContents };
-  const session = new CooperatingElectronSession({ ipcMain }, window as CooperatingWindow, token, url, new BrowserArtifactStore(directory));
+  const session = new CooperatingElectronSession({ ipcMain }, window as CooperatingWindow, token, url, new BrowserArtifactStore(fixtureRoot(directory)));
   const reply = (result: unknown, sender = webContents, senderFrame = mainFrame) => ipcMain.emit(ELECTRON_CHANNEL + ":reply",
     { sender, senderFrame }, { token, id: sent.id, generation: 1, ok: true, result });
   return { session, window, ipcMain, webContents, reply, sent: () => sent, finishCapture: (value: any) => captureResolve!(value),
@@ -50,7 +52,7 @@ describe("cooperating Electron authority and existing evidence contracts", () =>
     dispose(); dispose(); expect(ipc.listenerCount(ELECTRON_CHANNEL + ":request")).toBe(0);
   });
   test("the closed protocol never accepts native IDs, evaluation, paths or accessor execution", () => {
-    const request = { token: "a".repeat(64), id: 1, generation: 1, operation: { type: "click", selector: "#pay" } };
+    const request = { token: "a".repeat(64), id: 1, generation: 1, operation: { type: "click" as const, selector: "#pay" } };
     expect(parseElectronRequest(request)).toEqual(request);
     for (const operation of [{ type: "evaluate", selector: "#pay", script: "process.exit()" }, { type: "click", selector: "#pay", windowId: 4 },
       { type: "capture", path: "/tmp/public.png" }, { type: "fill", selector: "#pay", value: "secret" }]) expect(() => parseElectronRequest({ ...request, operation })).toThrow("INVALID_REQUEST");

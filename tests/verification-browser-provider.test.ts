@@ -3,12 +3,14 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, chmodSync } from "node:f
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { BrowserProvider } from "../src/verification/browser-provider";
+import { artifactPermissionFixture } from "./helpers/artifact-permissions";
 import { trustedBrowserFixture } from "./helpers/trusted-browser-fixture";
 import { createServer } from "node:net";
 import { once } from "node:events";
 import { pathToFileURL } from "node:url";
 import type { BrowserAction, BrowserEngine } from "../src/verification/browser-contract";
 
+const fixtureRoot = artifactPermissionFixture();
 describe("optional browser runtime boundary", () => {
   test("absent and invalid host closures refuse without allocating authority", async () => {
     const absent = new BrowserProvider({});
@@ -32,7 +34,7 @@ describe("optional browser runtime boundary", () => {
     mkdirSync(path.dirname(moduleEntry));
     writeFileSync(path.join(root, "runtime", "package.json"), JSON.stringify({ name: "playwright", version: "1.62.1" }));
     writeFileSync(moduleEntry, "export const chromium = {}; export const firefox = {}; export const webkit = {};\n");
-    const provider = new BrowserProvider({ moduleEntry, artifactRoot: path.join(root, "artifacts") });
+    const provider = new BrowserProvider({ moduleEntry, artifactRoot: fixtureRoot(path.join(root, "artifacts")) });
     try {
       const worker = await provider.start("owned");
       const reply = await worker.request("open", 0, { engine: "chromium", url: "http://127.0.0.1:9999/", recordVideo: false });

@@ -210,7 +210,7 @@ export function FlameTimeline({ spans, subAgents = EMPTY_AGENTS, onDiveIn, known
   const prefersReducedMotion = usePrefersReducedMotion();
   const containerRef = useRef<HTMLDivElement>(null);
   const [containerW, setContainerW] = useState(0);
-  const [hovered, setHovered] = useState<{ entry: TimelineEntry; rect: DOMRect; trigger: HTMLElement } | null>(null);
+  const [hovered, setHovered] = useState<{ entry: TimelineEntry; rect: DOMRect; trigger: HTMLElement; pinned: boolean } | null>(null);
   const dismissedFocusRef = useRef<HTMLElement | null>(null);
   const [hoveredLabelName, setHoveredLabelName] = useState<string | null>(null);
   const rowsRef = useRef<HTMLDivElement>(null);
@@ -234,7 +234,7 @@ export function FlameTimeline({ spans, subAgents = EMPTY_AGENTS, onDiveIn, known
     cancelTooltipDismiss();
     leaveTimerRef.current = setTimeout(() => {
       leaveTimerRef.current = null;
-      setHovered(null);
+      setHovered(current => current?.pinned ? current : null);
     }, 200);
   }, [cancelTooltipDismiss]);
 
@@ -282,8 +282,10 @@ export function FlameTimeline({ spans, subAgents = EMPTY_AGENTS, onDiveIn, known
     if (e.type === "focus" && dismissedFocusRef.current === e.currentTarget) { dismissedFocusRef.current = null; return; }
     cancelTooltipDismiss();
     if (entry.identityAvailable) setMeridian(entry.span.id);
-    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    setHovered({ entry, rect, trigger: e.currentTarget });
+    const trigger = e.currentTarget, rect = trigger.getBoundingClientRect();
+    // A finger cannot hover, and tapping a sub-agent bar moves focus to its card, so a tap keeps the details open.
+    const tapped = e.type === "click" && (e.nativeEvent as PointerEvent).pointerType === "touch";
+    setHovered(current => ({ entry, rect, trigger, pinned: tapped || (current?.pinned === true && current.trigger === trigger) }));
   }, [cancelTooltipDismiss]);
 
   const handleBarLeave = useCallback(() => {
@@ -312,6 +314,18 @@ export function FlameTimeline({ spans, subAgents = EMPTY_AGENTS, onDiveIn, known
     document.addEventListener("keydown", onEscape);
     return () => document.removeEventListener("keydown", onEscape);
   }, [hovered, dismissTooltip]);
+
+  useEffect(() => {
+    if (!hovered?.pinned) return;
+    const onPointerDown = (event: PointerEvent) => {
+      const target = event.target as Element;
+      if (hovered.trigger.contains(target) || target.closest("[data-span-tooltip]")) return;
+      setHovered(null);
+      clearMeridian();
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+  }, [hovered]);
 
   if (!hasVizSpans) return null;
 

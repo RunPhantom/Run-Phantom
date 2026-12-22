@@ -298,9 +298,13 @@ test("runtime verification: a refused action is reported beside the form that ca
     await exercise.getByLabel(/^Action selector/).fill("button");
     await exercise.getByRole("button", { name: "Run action", exact: true }).click();
     const refusal = exercise.getByRole("alert");
+    // On Windows the page also reports, at its own pace, that browser artifact storage is refused there.
+    const alerts = process.platform === "win32"
+      ? page.getByRole("alert").filter({ hasNotText: "Private artifact directory must be restricted to its owner" })
+      : page.getByRole("alert");
     await expect(refusal).toHaveText("Selector matched multiple elements; use a unique selector");
     await expect(refusal).toBeFocused();
-    await expect(page.getByRole("alert")).toHaveCount(1);
+    await expect(alerts).toHaveCount(1);
     await expect(page.getByRole("button", { name: "Retry refresh", exact: true })).toHaveCount(0);
 
     await exercise.getByRole("combobox", { name: "Action", exact: true }).selectOption("fill");
@@ -310,7 +314,7 @@ test("runtime verification: a refused action is reported beside the form that ca
     const flowRefusal = draft.getByRole("alert");
     await expect(flowRefusal).toHaveText(/^Saved flows cannot contain fill actions/);
     await expect(flowRefusal).toBeFocused();
-    await expect(page.getByRole("alert")).toHaveCount(1);
+    await expect(alerts).toHaveCount(1);
   } finally {
     await app.close();
   }

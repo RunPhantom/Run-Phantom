@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -116,7 +116,11 @@ describe("saved views store", () => {
     expect(path.dirname(file)).toBe(path.dirname(path.resolve(dbPath)));
     const view = createSavedView(dbPath, { name: "Failures", filters: { status: ["failed"] }, columns: null }, 1000);
     expect(existsSync(file)).toBe(true);
-    expect(statSync(file).mode & 0o777).toBe(0o600);
+    const saved = lstatSync(file);
+    expect(saved.isFile()).toBe(true);
+    expect(saved.nlink).toBe(1);
+    // Windows mirrors the owner's mode bits across groups. They cannot prove ACL privacy.
+    expect(saved.mode & (process.platform === "win32" ? 0o700 : 0o777)).toBe(0o600);
     expect(listSavedViews(dbPath)).toEqual([view]);
     const renamed = updateSavedView(dbPath, view.id, { name: "Broken runs", columns: ["run", "cost"] }, 2000);
     expect(renamed).toMatchObject({ id: view.id, name: "Broken runs", columns: ["run", "cost"], createdAt: 1000, updatedAt: 2000 });

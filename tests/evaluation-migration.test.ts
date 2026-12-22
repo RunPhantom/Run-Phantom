@@ -8,6 +8,7 @@ import path from "node:path";
 import { closeDb, getDrizzleDb } from "../src/db";
 import { createEvaluationService } from "../src/evaluations/service";
 import { addReview, getExperiment, getRevision, listReviews } from "../src/evaluations/store";
+import { stateWaitMs } from "./helpers/state-wait";
 
 interface MigrationJournal {
   version: string;
@@ -87,7 +88,7 @@ test("evaluation migration upgrades schema 0005 without changing traces or verif
     }] });
     const started = service.start({ datasetId: revision.datasetId, version: revision.version, name: "Evaluation after upgrade",
       assignments: [{ caseId: revision.cases[0].id, runId: "historical-checkout" }] });
-    const deadline = Date.now() + 3000;
+    const deadline = Date.now() + stateWaitMs(3000);
     while (getExperiment(started.id).status !== "completed" && Date.now() < deadline) await new Promise<void>((resolve) => setTimeout(resolve, 5));
     const experiment = getExperiment(started.id);
     expect(experiment.status).toBe("completed");

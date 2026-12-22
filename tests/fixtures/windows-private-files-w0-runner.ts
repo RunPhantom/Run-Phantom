@@ -3,7 +3,7 @@ import { lstatSync, readdirSync } from "node:fs";
 import path from "node:path";
 import { isMainThread, parentPort, workerData, Worker } from "node:worker_threads";
 import type { Pointer } from "bun:ffi";
-import { W0_LIMITS, checkedAddress, checkedRange, nativeSystemModuleMatches, ownerOnlyAcl, securityAttributes, sidText, wide, type AllowedAce } from "./windows-private-files-w0-codec";
+import { W0_LIMITS, checkedAddress, checkedRange, nativeSystemModuleMatches, ownerOnlyAcl, securityAttributes, sidText, tokenUserSid, wide, type AllowedAce } from "./windows-private-files-w0-codec";
 
 const INVALID_HANDLE = 0xffffffffffffffffn;
 const WAIT_TIMEOUT = 258;
@@ -121,6 +121,7 @@ async function nativeProbe(syntheticRoot: string) {
     return k.WaitForSingleObject(handle, 0) === 0 && performance.now() <= deadline;
   };
   let closeAdvapi: (() => void) | undefined;
+  let phase = "system_modules";
   try {
     const sys = Buffer.alloc(4096), chars = k.GetSystemDirectoryW(sys, sys.length / 2);
     requireObserved(chars > 0 && chars < sys.length / 2, "system_directory");
@@ -147,22 +148,25 @@ async function nativeProbe(syntheticRoot: string) {
       GetAce: { ptr: functionAt(advapiModule, "GetAce"), args: ["ptr", "u32", "ptr"], returns: "i32" },
     } as const);
     closeAdvapi = () => advapi.close();
+    phase = "process_token";
     const a = advapi.symbols, tokenOut = pointerSlot();
     requireObserved(a.OpenProcessToken(k.GetCurrentProcess(), 8, tokenOut) !== 0, "process_token");
     const token = own(pointerOut(tokenOut), "token_handle"), needed = u32();
+    phase = "token_size_query";
     requireObserved(a.GetTokenInformation(token, 1, null, 0, needed) === 0, "token_size_query");
     const sizeError = k.GetLastError(), tokenSize = needed.readUInt32LE();
     requireObserved(sizeError === 122 && tokenSize >= 20 && tokenSize <= 4096, "token_size_or_native_error", sizeError);
-    const tokenBytes = Buffer.alloc(tokenSize);
-    requireObserved(a.GetTokenInformation(token, 1, tokenBytes, tokenBytes.length, needed) !== 0, "token_user");
-    const sidAddress = pointerOut(tokenBytes), tokenBase = checkedAddress(ptr(tokenBytes));
-    checkedRange(tokenBase, tokenBytes.length, sidAddress, 8);
-    const tokenSidHeader = memory(sidAddress, 8), expectedSidLength = 8 + 4 * tokenSidHeader[1];
-    requireObserved(tokenSidHeader[0] === 1 && tokenSidHeader[1] <= 15, "token_sid_header");
-    checkedRange(tokenBase, tokenBytes.length, sidAddress, expectedSidLength);
-    requireObserved(a.IsValidSid(sidAddress) !== 0, "token_sid_valid");
-    const sidLength = a.GetLengthSid(sidAddress); requireObserved(sidLength === expectedSidLength, "token_sid_length");
-    const ownerSid = memory(sidAddress, sidLength), ownerText = sidText(ownerSid);
+    phase = "token_user";
+    const tokenBytes = Buffer.alloc(tokenSize), tokenBase = ptr(tokenBytes);
+    requireObserved(a.GetTokenInformation(token, 1, tokenBase, tokenBytes.length, needed) !== 0, "token_user");
+    const returned = needed.readUInt32LE();
+    requireObserved(returned > 0 && returned <= tokenBytes.length, "token_user_returned_size");
+    phase = "token_sid_bounds";
+    const ownerSid = tokenUserSid(tokenBytes.subarray(0, returned), checkedAddress(tokenBase));
+    phase = "token_sid_validation";
+    requireObserved(a.IsValidSid(ownerSid) !== 0, "token_sid_valid");
+    requireObserved(a.GetLengthSid(ownerSid) === ownerSid.length, "token_sid_length");
+    const ownerText = sidText(ownerSid);
     close(token);
     const worldSid = Buffer.from("010100000000000100000000", "hex");
     requireObserved(a.IsValidSid(worldSid) !== 0 && a.GetLengthSid(worldSid) === worldSid.length && a.EqualSid(ownerSid, ownerSid) !== 0 && a.EqualSid(ownerSid, worldSid) === 0, "native_sid_equality_and_mismatch");
@@ -170,6 +174,7 @@ async function nativeProbe(syntheticRoot: string) {
     observations.nativeSidEqualityAndMismatch = true;
     observations.nativeErrorInsufficientBuffer = sizeError;
 
+    phase = "security_descriptors";
     const descriptor = (sddl: string) => {
       const address = pointerSlot(), length = u32();
       requireObserved(a.ConvertStringSecurityDescriptorToSecurityDescriptorW(wide(sddl), 1, address, length) !== 0, "sddl_conversion");
@@ -214,6 +219,7 @@ async function nativeProbe(syntheticRoot: string) {
     requireObserved(nullObservation.nullDacl && !nullObservation.accepted && emptyObservation.aceCount === 0 && !emptyObservation.accepted && extraObservation.aceCount === 2 && !extraObservation.accepted, "native_descriptor_negative_controls");
     observations.nativeDescriptorNegatives = true;
     observations.descriptorNegativeScope = "native-SDDL/descriptor-inspection-not-other-account-filesystem-access";
+    phase = "private_files";
     requireObserved(k.CreateDirectoryW(wide(privateDirectory), securityAttributes(rootSd)) !== 0, "private_directory_create"); directoryCreated = true;
     directoryHandle = own(k.CreateFileW(wide(privateDirectory), 0x20080, 3, null, 3, 0x02200000, 0n), "private_directory_handle");
     const volumeName = Buffer.alloc(512), fsName = Buffer.alloc(128), serial = u32(), maxComponent = u32(), flags = u32();
@@ -236,6 +242,7 @@ async function nativeProbe(syntheticRoot: string) {
     requireObserved(k.SetFilePointerEx(fileHandle, 0n, null, 0) !== 0 && k.ReadFile(fileHandle, bytes, bytes.length, read, null) !== 0 && bytes.subarray(0, read.readUInt32LE()).equals(payload), "native_same_handle_read");
     observations.payloadBytes = payload.length;
     observations.sameHandleParentRead = true;
+    phase = "worker";
     const entered = own(k.CreateEventW(null, 1, 0, null), "entered_event"), release = own(k.CreateEventW(null, 1, 0, null), "release_event");
     const functions = Object.fromEntries(Object.keys(borrowedDefinitions).map(name => [name, functionAt(loadedKernel, name)])) as Record<BorrowedName, bigint>;
     worker = new Worker(new URL(import.meta.url), { workerData: { kind: "native-w0-borrowed-handles", file: fileHandle, entered, release, functions } satisfies BorrowedWork, env: {} });
@@ -276,7 +283,8 @@ async function nativeProbe(syntheticRoot: string) {
     requireObserved(cleanup.privateFileAbsent, "delete_on_close_file_absence");
     report.status = "OBSERVED_NATIVE_WINDOWS";
   } catch (error) {
-    report.failure = error instanceof DiagnosticFailure ? { stage: error.stage, nativeCode: error.nativeCode } : { stage: "native_binding_or_probe_exception" };
+    // Keep diagnostic attribution without emitting native addresses, account identifiers or paths.
+    report.failure = error instanceof DiagnosticFailure ? { stage: error.stage, nativeCode: error.nativeCode } : { stage: phase + "_exception" };
   } finally {
     if (worker && !workerExited) {
       try { await Promise.race([worker.terminate().then(() => workerExit!), pause(W0_LIMITS.workerMs).then(() => { throw new DiagnosticFailure("cleanup_worker_deadline"); })]); }

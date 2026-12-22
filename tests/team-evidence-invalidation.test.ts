@@ -7,6 +7,7 @@ import { EvidenceSupervisor } from "../src/evaluations/evidence-supervisor";
 import { EvidenceError } from "../src/evaluations/evidence-protocol";
 import { evidenceDigest } from "../src/evaluations/evidence-validation";
 import type { EvidenceOwner } from "../src/evaluations/evidence-inventory";
+import { stateWaitMs } from "./helpers/state-wait";
 
 test("authorized clear reaps a held upload after the original importer is revoked in SQLite", async () => {
   const db = new Database(":memory:");
@@ -32,7 +33,7 @@ test("authorized clear reaps a held upload after the original importer is revoke
   const request = httpRequest({ hostname: "127.0.0.1", port: address.port, method: "POST", headers: { "Content-Type": EVIDENCE_IMPORT_CONTENT_TYPE, "Content-Length": 4 + header.byteLength + raw.byteLength } });
   request.on("error", () => {}); request.on("response", response => response.resume()); request.write(Buffer.concat([length, header]));
   try {
-    const deadline = Date.now() + 1500;
+    const deadline = Date.now() + stateWaitMs(1500);
     while (Date.now() < deadline && !(db.query("SELECT id FROM evaluation_evidence_jobs WHERE operation_key='revoked-held'").get())) await Bun.sleep(5);
     expect(db.query("SELECT status FROM evaluation_evidence_jobs WHERE operation_key='revoked-held'").get()).toEqual({ status: "running" });
     db.exec("DELETE FROM current_members WHERE actor='importer'");

@@ -1,11 +1,12 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { ChangeContextReader, verifyChangeContextJson } from "../src/verification/change-context";
+import { ChangeContextReader, gitReadEnvironment, sameWindowsGitDirectory, verifyChangeContextJson } from "../src/verification/change-context";
 import type { VerificationReport } from "../src/verification/protocol";
 import { compileChangeGitFixture } from "./fixtures/change-context-git";
+import { stateWaitMs } from "./helpers/state-wait";
 
 let native: ReturnType<typeof compileChangeGitFixture>;
 beforeAll(() => { native = compileChangeGitFixture(); }, 30_000);
@@ -28,6 +29,40 @@ function git(cwd: string, ...args: string[]) {
 }
 
 describe("native change metadata has no repository command authority", () => {
+  test("a Windows short-name alias requires matching local volume, file ID and birth time", () => {
+    const selected = { canonical: "C:\\Users\\RUNNER~1\\Temp\\repo", dev: 1888613853n, ino: 8444249302762461n, birthtimeNs: 1797815836949264100n };
+    const reported = { ...selected, canonical: "C:\\Users\\runneradmin\\Temp\\repo" };
+    expect(sameWindowsGitDirectory(selected, reported)).toBe(true);
+    for (const other of [{ canonical: "D:\\Users\\runneradmin\\Temp\\repo" }, { dev: selected.dev + 1n },
+      { ino: selected.ino + 1n }, { birthtimeNs: selected.birthtimeNs + 1n }]) {
+      expect(sameWindowsGitDirectory(selected, { ...reported, ...other })).toBe(false);
+    }
+    for (const missing of [{ dev: 0n }, { ino: 0n }, { birthtimeNs: 0n }])
+      expect(sameWindowsGitDirectory({ ...selected, ...missing }, { ...reported, ...missing })).toBe(false);
+  });
+  test("a subdirectory cannot expand the selected workspace to its Git parent", async () => {
+    const parent = realpathSync(mkdtempSync(path.join(tmpdir(), "rp-git-parent-")));
+    const cwd = path.join(parent, "selected");
+    const reader = new ChangeContextReader({ workspace: () => ({ cwd, revision: "nested" }),
+      authority: () => ({ id: "local", role: "owner", generation: 1 }), report: () => report });
+    try {
+      git(parent, "init", "-q"); mkdirSync(cwd);
+      const result = await reader.capture(reader.offer().workspaceId, report.id);
+      expect(result.reasons).toEqual(["workspace-is-not-git-root"]);
+      expect(result.head).toBeNull(); expect(result.complete).toBe(false); expect(result.changes).toEqual([]);
+    } finally { reader.close(); rmSync(parent, { recursive: true, force: true }); }
+  });
+  test("Windows Git receives its native loader paths without ambient Git settings or credentials", () => {
+    const host = { Path: "C:\\Tools\\Git\\cmd", SYSTEMROOT: "C:\\Windows", SystemDrive: "C:", windir: "C:\\Windows",
+      GIT_CONFIG_GLOBAL: "C:\\private", GIT_DIR: "C:\\other", GIT_TRACE: "1", GIT_ASKPASS: "untrusted", OPENAI_API_KEY: "private" };
+    const env = gitReadEnvironment(host, "win32");
+    expect(env).toEqual({ PATH: host.Path, SystemRoot: host.SYSTEMROOT, SystemDrive: host.SystemDrive, windir: host.windir,
+      LANG: "C", LC_ALL: "C", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "NUL", GIT_OPTIONAL_LOCKS: "0",
+      GIT_TERMINAL_PROMPT: "0", GIT_NO_LAZY_FETCH: "1", GIT_ATTR_NOSYSTEM: "1" });
+    const unix = gitReadEnvironment(host, "linux");
+    expect(unix.PATH).toBe("/usr/bin:/bin"); expect(unix.GIT_CONFIG_GLOBAL).toBe("/dev/null");
+    expect(unix.SystemRoot).toBeUndefined(); expect(unix.GIT_DIR).toBeUndefined(); expect(unix.OPENAI_API_KEY).toBeUndefined();
+  });
   test("repository clean filters cannot execute while reading status or numstat", async () => {
     const cwd = realpathSync(mkdtempSync(path.join(tmpdir(), "rp-git-policy-")));
     const marker = path.join(cwd, "filter-executed");
@@ -45,13 +80,16 @@ describe("native change metadata has no repository command authority", () => {
       rmSync(marker);
       const result = await reader.capture(reader.offer().workspaceId, report.id);
       expect(result.head).toBe(head);
+      // Removing the temporary view must leave the source refs and objects intact.
+      expect(git(cwd, "rev-parse", "--verify", "HEAD")).toBe(head);
+      expect(git(cwd, "cat-file", "-t", head)).toBe("commit");
       expect(result.handoff.status).toBe("fail"); expect(existsSync(marker)).toBe(false);
     } finally { reader.close(); rmSync(cwd, { recursive: true, force: true }); }
   });
 });
 
 async function until(predicate: () => boolean): Promise<void> {
-  const end = performance.now() + 700;
+  const end = performance.now() + stateWaitMs(700);
   while (!predicate()) { if (performance.now() >= end) throw new Error("Owned held-process fixture was not reached"); await new Promise(resolve => setTimeout(resolve, 5)); }
 }
 function heldProject() {
@@ -73,8 +111,11 @@ describe("held native reads cannot publish after their authority changes", () =>
       const originalNow = Date.now;
       let pending: Promise<unknown> | undefined;
       try {
-        const result = reader.capture(offered.workspaceId, report.id, signal.signal).then(() => "published", error => error.status); pending = result;
-        await until(() => existsSync(f.marker));
+        const result = reader.capture(offered.workspaceId, report.id, signal.signal)
+          .then(context => context.reasons.join(",") || "published", error => error.status); pending = result;
+        await Promise.race([until(() => existsSync(f.marker)), result.then(outcome => {
+          throw new Error(`Native Git fixture returned before its hold (${outcome})`);
+        })]);
         if (mutation === "role") owner.role = "reader";
         if (mutation === "generation") owner.generation++;
         if (mutation === "selection") selected.revision = "selection-2";
@@ -92,17 +133,20 @@ describe("held native reads cannot publish after their authority changes", () =>
     const fixtures = [heldProject(), heldProject(), heldProject()];
     const readers = fixtures.map(f => new ChangeContextReader({ workspace: () => ({ cwd: f.cwd, revision: "quota" }),
       authority: () => ({ id: "local", role: "owner", generation: 1 }), report: () => report, gitExecutable: f.executable }));
-    const pending: Promise<unknown>[] = [];
+    const pending: ReturnType<ChangeContextReader["capture"]>[] = [];
     try {
+      const heads = fixtures.map(f => git(f.cwd, "rev-parse", "HEAD"));
       pending.push(...readers.slice(0, 2).map(reader => reader.capture(reader.offer().workspaceId, report.id)));
       const refused = await readers[2].capture(readers[2].offer().workspaceId, report.id).then(() => "published", error => error.status);
       expect(refused).toBe(409);
       expect(existsSync(fixtures[2].marker)).toBe(false);
       for (const f of fixtures.slice(0, 2)) writeFileSync(f.release, "release\n");
-      const results = await Promise.all(pending); expect(results).toHaveLength(2);
+      const results = await Promise.all(pending);
+      expect(results.map(context => context.head)).toEqual(heads.slice(0, 2));
       expect(fixtures.slice(0, 2).every(f => existsSync(f.marker))).toBe(true);
       writeFileSync(fixtures[2].release, "release\n");
-      const subsequent = await readers[2].capture(readers[2].offer().workspaceId, report.id); expect(subsequent.handoff.status).toBe("fail");
+      const subsequent = await readers[2].capture(readers[2].offer().workspaceId, report.id);
+      expect(subsequent.head).toBe(heads[2]); expect(subsequent.handoff.status).toBe("fail");
     } finally { readers.forEach(reader => reader.close()); await Promise.allSettled(pending); fixtures.forEach(f => rmSync(f.cwd, { recursive: true, force: true })); }
   });
 });
@@ -139,7 +183,7 @@ describe("persisted workspace selections have a distinct finite authority bounda
       const state = path.join(os.homedir(), ".runphantom", "active-workspace.json"); fs.mkdirSync(path.dirname(state), { recursive:true });
       const results = { missingRefused:getSelectedActiveWorkspace()===null, legacyFallback:getActiveWorkspace()?.cwd===process.cwd() };
       const value = { cwd:fs.realpathSync(project), updated_at:"2026-10-13T00:00:00.000Z" };
-      const raw = JSON.stringify(value); fs.writeFileSync(state,raw); const first=getSelectedActiveWorkspace();
+      const raw = JSON.stringify(value); fs.writeFileSync(state,raw); fs.utimesSync(state,1,1); const first=getSelectedActiveWorkspace();
       results.valid=!!first && first.cwd===value.cwd && /^[a-f0-9]{64}$/.test(first.revision);
       fs.writeFileSync(state,raw); const reselection=getSelectedActiveWorkspace(); results.samePathReselection=!!reselection && reselection.revision!==first?.revision;
       fs.writeFileSync(state,JSON.stringify({updated_at:value.updated_at,cwd:value.cwd})); const reordered=getSelectedActiveWorkspace(); results.rawBytesBound=!!reordered && reordered.revision!==reselection?.revision;
@@ -153,9 +197,9 @@ describe("persisted workspace selections have a distinct finite authority bounda
     `;
     try {
       const result = spawnSync(process.execPath, ["--no-env-file", "-e", code], { cwd: root,
-        env: { HOME: path.join(root, "isolated-profile"), PATH: process.env.PATH ?? "/usr/bin:/bin", LANG: "C.UTF-8" }, encoding: "utf8", timeout: 2000 });
+        env: { HOME: path.join(root, "isolated-profile"), USERPROFILE: path.join(root, "isolated-profile"), PATH: process.env.PATH ?? "/usr/bin:/bin", LANG: "C.UTF-8" }, encoding: "utf8", timeout: 2000 });
       expect(result.status).toBe(0); const proof = JSON.parse(result.stdout);
-      for (const key of ["missingRefused", "legacyFallback", "valid", "samePathReselection", "rawBytesBound", "fileReplacement", "directoryReplacement", "symlinkRefused", "legacyStillReadsItsOriginalSelection"]) expect(proof[key]).toBe(true);
+      for (const key of ["missingRefused", "legacyFallback", "valid", "samePathReselection", "rawBytesBound", "fileReplacement", "directoryReplacement", "symlinkRefused", "legacyStillReadsItsOriginalSelection"]) expect({ [key]: proof[key] }).toEqual({ [key]: true });
       expect(proof.invalid).toEqual([true, true, true, true, true, true, true]);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });

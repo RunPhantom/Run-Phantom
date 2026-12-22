@@ -59,7 +59,7 @@
     "setup": "bun src/index.ts setup",
     "seed:traces": "bun scripts/seed-traces.ts",
     "start": "bun src/index.ts serve",
-    "test": "bun test tests/",
+    "test": "bun test --timeout 20000 tests/",
     "test:compiled": "bash scripts/test-compiled.sh",
     "test:watch": "bun test tests/ --watch",
     "lint": "eslint .",

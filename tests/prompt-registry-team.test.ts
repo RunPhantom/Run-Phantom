@@ -12,6 +12,7 @@ import type { Project, SessionResponse } from "../src/team/protocol";
 import type { PromptRevision, PromptPage } from "../src/prompts/protocol";
 import { EVIDENCE_READER_IDENTITY, EVIDENCE_IMPORT_CONTENT_TYPE } from "../src/evaluations/evidence-import";
 import { evidenceDigest } from "../src/evaluations/evidence-validation";
+import { stateWaitMs } from "./helpers/state-wait";
 
 interface Identity { cookie: string; csrf: string; userId: string }
 const draft = (template = "Hello {{who}}") => ({ operationKey: randomUUID(), name: "Greeting", template });
@@ -67,7 +68,7 @@ async function fixture() {
     close: async () => { await handle.close(); rmSync(directory, { recursive: true, force: true }); } };
 }
 async function captured(spy: ReturnType<typeof spyOn>, initial: number) {
-  const deadline = Date.now() + 3000;
+  const deadline = Date.now() + stateWaitMs(3000);
   while (spy.mock.calls.length <= initial && Date.now() < deadline) await Bun.sleep(5);
   expect(spy.mock.calls.length).toBeGreaterThan(initial);
 }

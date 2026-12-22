@@ -12,10 +12,11 @@ export interface StatsBenchmarkResult {
   live: RouteBenchmark[];
 }
 
-const RUNS = Number(process.argv[2] ?? 5_000);
+const RUNS = Number(process.argv[2]);
+const BUDGET_MS = Number(process.argv[3]);
+if (!(RUNS > 0 && BUDGET_MS > 0)) throw new Error("usage: stats-benchmark.ts <runs> <p95 budget ms>");
 const SAMPLES = 30;
 const ROUNDS = 3;
-const BUDGET_MS = 150;
 /**
  * A live read must cost less than this share of the cold read, which computes every run. Recomputing every run after
  * each write measured 0.6 or more, one run 0.2 or less. A share holds on a busy machine, where a time limit does not.
@@ -30,9 +31,11 @@ process.env.RUNPHANTOM_DB_PATH = path.join(directory, "perf.db");
 const { closeDb, getDrizzleDb, insertSpan } = await import("../../src/db");
 const { createServer } = await import("../../src/server");
 const { seedMetricsRuns } = await import("./metrics-seed");
+let daemon: Awaited<ReturnType<typeof createServer>> | undefined;
 try {
   seedMetricsRuns(getDrizzleDb().$client, { runs: RUNS, now: Date.now() });
-  const { server } = await createServer(0);
+  daemon = await createServer(0);
+  const { server } = daemon;
   server.listen(0, "127.0.0.1");
   await once(server, "listening");
   const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
@@ -66,10 +69,10 @@ try {
     client.query("INSERT INTO live_events(trace_id,type,content,timestamp) VALUES(?,'token','x',?)").run(streaming, at);
   };
   for (const route of LIVE_ROUTES) result.live.push(await measure(route, round => round.p50 < result.coldMs * LIVE_SHARE, stream));
-  server.close();
   console.log(JSON.stringify(result));
 } finally {
-  closeDb();
+  if (daemon) await daemon.close();
+  else closeDb();
   rmSync(directory, { recursive: true, force: true });
 }
 process.exit(0);

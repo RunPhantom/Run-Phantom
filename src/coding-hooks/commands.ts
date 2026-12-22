@@ -74,7 +74,7 @@ export async function manageClaudeHooks(input: HookManagementCommand, start?: Ho
       if (input.action === "install" && error instanceof HookRefusal && error.reason === "inactive") throw new Error(`Run Phantom is not running${startFailure ? ` and could not be started (${startFailure})` : ""}, and hooks can only be installed once it has run on this profile. Run \`runphantom start\`, then retry. Hook settings were not changed`);
       throw error;
     }
-  }, input.action === "install" && !process.env.RUNPHANTOM_SKIP_START ? start : undefined);
+  }, input.action === "install" && process.platform !== "win32" && !process.env.RUNPHANTOM_SKIP_START ? start : undefined);
 }
 /** Current CAS is read from the selected profile; only the running owner can grant activation. */
 export async function manageClaudeContextActivation(installationIds: string[]): Promise<unknown> {

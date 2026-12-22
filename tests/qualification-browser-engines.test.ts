@@ -67,7 +67,7 @@ test("primary body failure is preserved after successful independently bounded c
   let failure: unknown; try { preserveFixtureFailure(primary, [{ stage: "successful-close", completed: true }]); } catch (error) { failure = error; }
   expect(failure).toBe(primary);
 });
-test("TERM-resistant daemon and inherited-pipe descendant are escalated and close is boundedly observed", async () => {
+test("native termination reaps a daemon and its inherited-pipe descendant with bounded close", async () => {
   const { spawn } = await import("node:child_process");
   const { reapOwnedProcess, processGone, waitForOwned, cleanupStages, preserveFixtureFailure } = await import("../app/tests-e2e/browser-engine-qualification/lifecycle");
   const script = `const {spawn}=require('node:child_process');process.on('SIGTERM',()=>{});const child=spawn(process.execPath,['--no-env-file','-e',"process.on('SIGTERM',()=>{});setInterval(()=>{},1000)"],{stdio:['ignore','inherit','inherit']});console.log(child.pid);setInterval(()=>{},1000);`;
@@ -77,14 +77,43 @@ test("TERM-resistant daemon and inherited-pipe descendant are escalated and clos
     descendant = await new Promise<number>((resolve, reject) => { const timer = setTimeout(() => reject(new Error("control child did not identify descendant")), 2000); daemon.stdout!.once("data", bytes => { clearTimeout(timer); resolve(Number(String(bytes).trim())); }); });
     expect(descendant).toBeGreaterThan(0);
     const result = await reapOwnedProcess(daemon, [descendant], () => closed, 500);
-    expect(result).toEqual({ forced: true, closeObserved: true }); expect(processGone(daemon.pid!)).toBe(true); expect(processGone(descendant)).toBe(true);
+    // Windows may terminate the whole tree on the first signal, before either handler runs.
+    expect(daemon.killed).toBe(true);
+    if (process.platform !== "win32") expect(result.forced).toBe(true);
+    expect(result.closeObserved).toBe(true); expect(processGone(daemon.pid!)).toBe(true); expect(processGone(descendant)).toBe(true);
   } catch (error) { primary = error instanceof Error ? error : new AggregateError([error], "Control primary failure"); }
   const cleanup = await cleanupStages([
-    { stage: "control-group-kill", close: () => { if (daemon.pid) { try { process.kill(-daemon.pid, "SIGKILL"); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; } } } },
+    { stage: "control-group-kill", close: () => {
+      if (!daemon.pid) return;
+      const targets = process.platform === "win32" ? [daemon.pid, descendant].filter(pid => pid > 0 && !processGone(pid)) : [-daemon.pid];
+      for (const pid of targets) {
+        try { process.kill(pid, "SIGKILL"); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; }
+      }
+    } },
     { stage: "control-reap", close: () => waitForOwned(() => closed && (!daemon.pid || processGone(daemon.pid)) && (!descendant || processGone(descendant)), 1000) },
   ], 1500);
   preserveFixtureFailure(primary, cleanup);
 }, 5000);
+
+test("cleanup escalates when an independently owned process survives the daemon", async () => {
+  const { spawn } = await import("node:child_process");
+  const { reapOwnedProcess, processGone, waitForOwned } = await import("../app/tests-e2e/browser-engine-qualification/lifecycle");
+  const exited = spawn(process.execPath, ["--no-env-file", "-e", "process.exit(0)"], { stdio: "ignore" });
+  const [exitCode] = await once(exited, "close");
+  expect(exitCode).toBe(0);
+  const survivor = spawn(process.execPath, ["--no-env-file", "-e", "await Bun.sleep(10_000)"], { stdio: "ignore" });
+  const done = once(survivor, "close");
+  try {
+    expect(processGone(survivor.pid!)).toBe(false);
+    const result = await reapOwnedProcess(exited, [survivor.pid!], () => exited.exitCode === 0, 500);
+    expect(result).toEqual({ forced: true, closeObserved: true });
+    expect(processGone(survivor.pid!)).toBe(true);
+  } finally {
+    if (survivor.pid && !processGone(survivor.pid)) survivor.kill("SIGKILL");
+    await done;
+    await waitForOwned(() => !survivor.pid || processGone(survivor.pid), 1000);
+  }
+});
 
 test("actual Bun HTTP graceful close observes callback, close event and zero sockets without double close", async () => {
   const { createServer } = await import("node:http");
