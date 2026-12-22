@@ -12,7 +12,7 @@ import { RepeatedTrials } from "../components/evaluations/RepeatedTrials";
 import { StartExperiment, ExperimentResults, CompareExperiments } from "../components/evaluations/Experiments";
 import { textareaClass } from "../components/evaluations/RuleEditor";
 import { evaluationsApi, type DatasetRevision, type Experiment } from "../api/evaluations";
-import { LossyJsonNumberError, parseJsonEvidence } from "../../../src/evaluations/json-evidence";
+import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "../../../src/evaluations/json-evidence";
 import { ExternalEvidencePanel } from "../components/ExternalEvidencePanel";
 import { FindingComparison } from "../components/evaluations/FindingComparison";
 import { EvaluationNavigation, EvaluationSections, focusEvaluationTarget, requestedSection, type EvaluationTarget } from "../components/evaluations/EvaluationNavigation";
@@ -169,7 +169,16 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
     void queryClient.invalidateQueries({ queryKey: ["evaluations", "experiments"] });
     setNotice(`Experiment ${next.name} started. Results fill in as each check finishes.`);
   }
-  async function importJson(value: string) { if (new TextEncoder().encode(value).byteLength > MAX_IMPORT_BYTES) throw new Error("Dataset import exceeds 2 MiB."); let parsed: unknown; try { parsed = parseJsonEvidence(value); } catch (cause) { if (cause instanceof LossyJsonNumberError) throw cause; throw new Error("Dataset import is not valid JSON."); } saved(await evaluationsApi.importDataset(parsed)); setPortableJson(""); setCreateOpen(false); setNotice("Portable dataset imported. Local source identities were not imported."); }
+  async function importJson(value: string) {
+    if (new TextEncoder().encode(value).byteLength > MAX_IMPORT_BYTES) throw new Error("Dataset import exceeds 2 MiB.");
+    let parsed: unknown;
+    try { parsed = parseUniqueJsonEvidence(value); } catch (cause) {
+      if (cause instanceof LossyJsonNumberError || cause instanceof DuplicateJsonKeyError) throw cause;
+      throw new Error("Dataset import is not valid JSON.");
+    }
+    saved(await evaluationsApi.importDataset(parsed)); setPortableJson(""); setCreateOpen(false);
+    setNotice("Portable dataset imported. Local source identities were not imported.");
+  }
   async function createDataset() { saved(await evaluationsApi.createDataset(datasetName.trim())); setDatasetName(""); setCreateOpen(false); }
   const queryError = datasets.error ?? revision.error ?? experiments.error;
   const evidence = params.get("view") === "evidence";

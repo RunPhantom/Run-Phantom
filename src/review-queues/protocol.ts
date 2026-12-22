@@ -1,6 +1,29 @@
 import type { DatasetCase } from "../evaluations/protocol";
 
 export const REVIEW_QUEUE_VERSION = 1 as const;
+export const INTAKE_LIMITS = { RECENT: 100, BATCH: 10, SPANS: 256, TRACE_BYTES: 256 * 1024 } as const;
+export interface IntakeOptions {
+  scope: "errors" | "finished";
+  samplePercent: number;
+  limit: number;
+  runIds?: string[];
+}
+export interface IntakeSelection { runId: string; fingerprint: string }
+export interface IntakeCandidate extends IntakeSelection {
+  runName: string;
+  status: "failed" | "completed_with_errors" | "complete";
+}
+export interface IntakePreview {
+  queueSlots: number;
+  scanned: number;
+  inScope: number;
+  sampled: number;
+  queued: number;
+  unavailable: number;
+  deferred: number;
+  candidates: IntakeCandidate[];
+}
+export interface IntakeReceipt { itemIds: string[]; alreadyQueued: number }
 export const REVIEW_LIMITS = {
   MAX_QUEUES: 100, MAX_ITEMS_PER_QUEUE: 10_000, MAX_ITEMS: 50_000,
   MAX_RETAINED_BYTES: 256 * 1024 * 1024, MAX_SCHEMA_BYTES: 8 * 1024,

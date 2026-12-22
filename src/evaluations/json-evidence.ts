@@ -1,3 +1,5 @@
+import { hasDuplicateJsonKeys } from "../json-keys";
+
 /** JSON numeric evidence must retain its decimal value through JavaScript and storage. */
 export class LossyJsonNumberError extends Error {
   constructor() { super("JSON numbers must be representable without rounding, underflow or overflow."); this.name = "LossyJsonNumberError"; }
@@ -27,5 +29,16 @@ export function assertLosslessJsonNumbers(text: string): void {
 export function parseJsonEvidence(text: string): unknown {
   const value: unknown = JSON.parse(text);
   assertLosslessJsonNumbers(text);
+  return value;
+}
+
+export class DuplicateJsonKeyError extends Error {
+  constructor() { super("JSON objects must not contain duplicate keys."); this.name = "DuplicateJsonKeyError"; }
+}
+
+/** Check the original text before an expectation or a captured value is serialized again. */
+export function parseUniqueJsonEvidence(text: string): unknown {
+  const value = parseJsonEvidence(text);
+  if (hasDuplicateJsonKeys(text)) throw new DuplicateJsonKeyError();
   return value;
 }
