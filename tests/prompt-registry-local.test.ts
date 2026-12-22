@@ -11,6 +11,7 @@ import { PromptRegistry } from "../src/prompts/registry";
 import type { PromptRevision } from "../src/prompts/protocol";
 import { EVIDENCE_IMPORT_CONTENT_TYPE, EVIDENCE_READER_IDENTITY } from "../src/evaluations/evidence-import";
 import { evidenceDigest } from "../src/evaluations/evidence-validation";
+import { stateWaitMs } from "./helpers/state-wait";
 
 let server: Server, directory: string, prior: string | undefined, base: string;
 beforeEach(async () => {
@@ -62,7 +63,7 @@ test("actual local prompt-only clear preserves completed report discovery and ex
     pending = httpRequest(base + "/api/prompts", { method: "POST", headers: { "Content-Type": "application/json", "Content-Length": body.byteLength } }, response => { let text = ""; response.on("data", part => { text += part; }); response.on("end", () => resolve({ status: response.statusCode!, text })); }); pending.on("error", reject); pending.write(body.subarray(0, half));
   });
   try {
-    const capturedDeadline = Date.now() + 3000; while (spy.mock.calls.length <= observed && Date.now() < capturedDeadline) await Bun.sleep(5); expect(spy.mock.calls.length).toBeGreaterThan(observed);
+    const capturedDeadline = Date.now() + stateWaitMs(3000); while (spy.mock.calls.length <= observed && Date.now() < capturedDeadline) await Bun.sleep(5); expect(spy.mock.calls.length).toBeGreaterThan(observed);
     const capabilities = (await call<{ generation: number }>("/api/prompts/capabilities")).value, shared = getDrizzleDb().$client.query("SELECT generation FROM evaluation_evidence_scopes").all();
     const cleared = await call<{ generation: number }>("/api/prompts/clear", "POST", { expectedGeneration: capabilities.generation, operationKey: randomUUID() }); expect(cleared.status).toBe(200); expect(cleared.value.generation).toBe(capabilities.generation + 1);
     pending.end(body.subarray(half)); const refused = await result; expect(refused.status).toBe(409); expect(refused.text).not.toContain("queued-private-canary");

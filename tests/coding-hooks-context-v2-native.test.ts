@@ -24,6 +24,7 @@ import { snapshotRun } from "../src/evaluations/snapshot";
 import type { SnapshotSpan, SnapshotRun } from "../src/evaluations/protocol";
 import { hookFixture, hookSession, transcriptRecord } from "./fixtures/coding-hooks-claude";
 import { seedHookInstallation } from "./fixtures/coding-hooks-store";
+import { stateWaitMs } from "./helpers/state-wait";
 
 let directory:string,previous:string|undefined,lease:CodingHookOwnerLease,store:CodingHookStore,contexts:ContextHookStore,controller:CodingHookController,manager:ClaudeHookManagement,binding:InstallationBinding,server:Server,origin:string,capFile:string;
 const identity=hookDigest(JSON.stringify(["runphantom.claude.session-identity/v1",hookSession]));
@@ -169,7 +170,7 @@ privateFilesystemTest("native v2 metadata after full retains consented body and 
 });
 
 test("native paused transition drains an actually stalled old HTTP body before resuming current files",async()=>{
- const cap=await capability(),raw=JSON.stringify({version:"runphantom.claude-hook/v1",sourceSessionIdentity:identity,...claimsForRegistration(binding)});let finish!:(value:number)=>void;const result=new Promise<number>(resolve=>{finish=resolve;});const client=httpRequest(origin+"/api/coding-hooks/claude/admission",{method:"POST",headers:{"content-type":"application/json","content-length":Buffer.byteLength(raw),authorization:"Bearer "+cap.token}},response=>{response.resume();response.once("end",()=>finish(response.statusCode??0));});client.once("error",()=>finish(0));client.write(raw.slice(0,-1));const deadline=performance.now()+500;while(controller.stats().active!==1&&performance.now()<deadline)await new Promise(resolve=>setTimeout(resolve,5));expect(controller.stats().active).toBe(1);
+ const cap=await capability(),raw=JSON.stringify({version:"runphantom.claude-hook/v1",sourceSessionIdentity:identity,...claimsForRegistration(binding)});let finish!:(value:number)=>void;const result=new Promise<number>(resolve=>{finish=resolve;});const client=httpRequest(origin+"/api/coding-hooks/claude/admission",{method:"POST",headers:{"content-type":"application/json","content-length":Buffer.byteLength(raw),authorization:"Bearer "+cap.token}},response=>{response.resume();response.once("end",()=>finish(response.statusCode??0));});client.once("error",()=>finish(0));client.write(raw.slice(0,-1));const deadline=performance.now()+stateWaitMs(500);while(controller.stats().active!==1&&performance.now()<deadline)await new Promise(resolve=>setTimeout(resolve,5));expect(controller.stats().active).toBe(1);
  const before=sourceBytes(),work=activateTransport();expect(()=>store.authenticate(cap.token)).toThrow();client.end(raw.slice(-1));expect(await result).toBe(503);await work;expect(sourceBytes()).toBe(before);expect(controller.stats()).toEqual({active:0,queued:0,closed:false});
 });
 privateFilesystemTest("native postcommit capability permission race remains paused and fences enabled credentials synchronously",async()=>{

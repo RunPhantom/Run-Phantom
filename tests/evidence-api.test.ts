@@ -12,6 +12,7 @@ import type { EvidenceImportRequest, EvidenceJob, EvidenceSetView } from "../src
 import { EVIDENCE_PREDICATE_TYPE, EVIDENCE_STATEMENT_TYPE } from "../src/evaluations/evidence-protocol";
 import { createDataset, insertExperiment } from "../src/evaluations/store";
 import { EVALUATION_VERSION, SNAPSHOT_VERSION, type Experiment } from "../src/evaluations/protocol";
+import { stateWaitMs } from "./helpers/state-wait";
 
 let server: Server, directory: string, oldDb: string | undefined, base: string;
 const raw = Buffer.from('<testsuite tests="2" failures="1"><testcase name="safe pass"/><testcase name="&lt;script&gt;inert&lt;/script&gt;"><failure>Authorization: Bearer synthetic-token-value</failure></testcase></testsuite>');
@@ -47,7 +48,7 @@ async function upload(request: EvidenceImportRequest, sources = [raw]) {
   return { status: response.status, value: await response.json() as { job: EvidenceJob; reused: boolean } };
 }
 async function terminal(id: string): Promise<EvidenceJob> {
-  const deadline = performance.now() + 4_000;
+  const deadline = performance.now() + stateWaitMs(4_000);
   while (performance.now() < deadline) {
     const result = await json(`/imports/${id}`); expect(result.status).toBe(200);
     const job = result.value.job as EvidenceJob;
@@ -86,7 +87,7 @@ describe("activated local evidence HTTP routes", () => {
     const request = httpRequest(`${base}/api/evaluations/evidence/imports`, { method: "POST", headers: { "Content-Type": EVIDENCE_IMPORT_CONTENT_TYPE } }, response => response.resume()); request.on("error", () => {});
     try {
       request.write(bytes.subarray(0, headerEnd + 1));
-      const deadline = performance.now() + 1_000;
+      const deadline = performance.now() + stateWaitMs(1_000);
       while (!(getDrizzleDb().$client.query("SELECT id FROM evaluation_evidence_jobs WHERE operation_key='deleted-anchor' AND status='running'").get())) {
         if (performance.now() > deadline) throw new Error("Live deletion fixture admission deadline"); await new Promise(resolve => setTimeout(resolve, 5));
       }

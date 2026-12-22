@@ -6,6 +6,7 @@ import { spawnSync } from "node:child_process";
 import { ChangeContextReader, gitReadEnvironment, sameWindowsGitDirectory, verifyChangeContextJson } from "../src/verification/change-context";
 import type { VerificationReport } from "../src/verification/protocol";
 import { compileChangeGitFixture } from "./fixtures/change-context-git";
+import { stateWaitMs } from "./helpers/state-wait";
 
 let native: ReturnType<typeof compileChangeGitFixture>;
 beforeAll(() => { native = compileChangeGitFixture(); }, 30_000);
@@ -88,7 +89,7 @@ describe("native change metadata has no repository command authority", () => {
 });
 
 async function until(predicate: () => boolean): Promise<void> {
-  const end = performance.now() + 700;
+  const end = performance.now() + stateWaitMs(700);
   while (!predicate()) { if (performance.now() >= end) throw new Error("Owned held-process fixture was not reached"); await new Promise(resolve => setTimeout(resolve, 5)); }
 }
 function heldProject() {

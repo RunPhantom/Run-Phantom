@@ -9,6 +9,7 @@ import path from "node:path";
 import { PassThrough } from "node:stream";
 import { observeOwnedChild, ownedClock, type OwnedChild, type OwnedClock } from "./helpers/owned-child";
 import { startTeamFixture, type TeamFixtureOperations, type TeamFixtureReceiptSink } from "./helpers/team-server";
+import { stateWaitMs } from "./helpers/state-wait";
 
 class Clock implements OwnedClock {
   time = 0;
@@ -326,7 +327,7 @@ test("Team a real owned child announces synthetic private metadata and leaves it
       const capture = (chunk: Buffer) => { expectedTail = (expectedTail + chunk.toString()).slice(-32768); };
       child.stdout!.on("data", capture); child.stderr!.on("data", capture); return child;
     };
-    f.operations.probe = async () => { const deadline = performance.now() + 3000; while (!expectedTail.includes("SYNTHETIC_METADATA:") && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 5)); return { status: 200 }; };
+    f.operations.probe = async () => { const deadline = performance.now() + stateWaitMs(3000); while (!expectedTail.includes("SYNTHETIC_METADATA:") && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 5)); return { status: 200 }; };
     handle = await begin(f); expect(child?.exitCode).toBeNull(); expect(child?.signalCode).toBeNull(); expect(handle.logs()).toBe(expectedTail); expect(handle.logs()).toContain(handle.setupCode);
     closing.push(handle.close(), handle.close()); await Promise.allSettled(closing);
     expect(closing[1]).toBe(closing[0]); expect(removals).toBe(1); expect(existsSync(profile)).toBe(false);

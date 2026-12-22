@@ -8,11 +8,12 @@ import WebSocket from "ws";
 import { closeDb, getLiveEvents, upsertLiveEvent } from "../src/db";
 import { createServer } from "../src/server";
 import { closeLocalDaemon, type LocalDaemon } from "./helpers/local-daemon";
+import { stateWaitMs } from "./helpers/state-wait";
 
 const runId = "00000000000000000000000000000001";
 const coverage = "x-runphantom-live-events";
 async function observed(check: () => boolean): Promise<void> {
-  const deadline = Date.now() + 4000;
+  const deadline = Date.now() + stateWaitMs(4000);
   while (!check()) {
     if (Date.now() >= deadline) throw new Error("Expected real WebSocket frame was not received");
     await Bun.sleep(10);
