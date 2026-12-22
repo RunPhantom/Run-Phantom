@@ -30,7 +30,7 @@ export function candidateChoices(revision: DatasetRevision, preview: CandidatePr
     const suggestion = single && !unchecked && single.responseBytes !== null && updated.get(single.runId) === single.updatedAt ? single : undefined;
     // Without its source run, a case cannot tell an older match from a newer one.
     const rest = alternatives.filter(match => !newer.includes(match)), sourceDeleted = deleted.has(index);
-    return { matches: matches[index], alternatives, newer, earlier: sourceDeleted ? [] : rest, undated: sourceDeleted ? rest : [], sourceDeleted, single, unchecked, suggestion };
+    return { matches: matches[index], alternatives, newer, earlier: sourceDeleted ? [] : rest, undated: sourceDeleted ? rest : [], sourceDeleted, single, unread: unreadAt !== null, unchecked, suggestion };
   });
 }
 
@@ -71,8 +71,9 @@ export function selectionStatus(item: DatasetCase, choice: Choices, selection: S
   }
   if (item.input === null) return "Case input unavailable";
   if (!ready) return "Choose manually";
-  if (choice.suggestion) return "1 exact match";
-  if (choice.newer.length > 1) return `${choice.newer.length} exact matches · choose one`;
+  const unread = choice.unread ? " · another run could not be checked" : "";
+  if (choice.suggestion) return "1 exact match" + unread;
+  if (choice.newer.length > 1) return `${choice.newer.length} exact matches · choose one` + unread;
   if (choice.unchecked) return `A ${choice.single || item.sourceRunId !== null && !choice.sourceDeleted ? "newer" : "recent"} run could not be checked · choose manually`;
   if (choice.single) return runs.get(choice.single.runId)?.updatedAt === choice.single.updatedAt ? "Check response manually" : "Run changed · refresh";
   if (choice.earlier.length) return `${choice.earlier.length > 1 ? "Only earlier runs match" : "Only an earlier run matches"} · choose manually`;

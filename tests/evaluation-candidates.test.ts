@@ -224,11 +224,12 @@ test("an unread newer run is reported when every readable match is older than th
   run("new-1", "refund please", "approved", 7000);
   expect(statuses(revision)[0]).toBe(newer);
   run("new-2", "refund please", "approved", 8000);
-  expect(statuses(revision)[0]).toBe("2 exact matches · choose one");
+  expect(statuses(revision)[0]).toBe("2 exact matches · choose one · another run could not be checked");
   deleteRun("new-1");
   deleteRun("new-2");
   run("new-3", "refund please", "approved", 10_000);
-  expect(statuses(revision)[0]).toBe("1 exact match");
+  expect(statuses(revision)[0]).toBe("1 exact match · another run could not be checked");
+  expect(suggested(revision)[0].suggestion?.runId).toBe("new-3");
 });
 
 test("an unread source run cannot hide a candidate, because it is never one itself", () => {
@@ -266,7 +267,7 @@ test("matches for a case whose source was deleted are described as undated, not 
   unread("unread", 9000);
   expect(statuses(revision)).toEqual(["A recent run could not be checked · choose manually"]);
   run("fix", "refund please", "approved", saved + 60_000);
-  expect(statuses(revision)).toEqual(["1 exact match"]);
+  expect(statuses(revision)).toEqual(["1 exact match · another run could not be checked"]);
   expect(statuses(revision, "fix")).toEqual(["Exact input"]);
   // Outside the scan the run list decides, and it does not hold the source either.
   for (let i = 0; i < 65; i++) run("other-" + i, "different", "B", saved + 70_000 + i);
@@ -285,7 +286,7 @@ test("an unread run that was already running when the source finished cannot blo
   expect(suggested(revision).map(choice => choice.suggestion?.runId)).toEqual(["fix", undefined]);
   // An unread run from after the source blocks only a match that is not newer still.
   unread("early-fix", 6500);
-  expect(statuses(revision)[0]).toBe("1 exact match");
+  expect(statuses(revision)[0]).toBe("1 exact match · another run could not be checked");
   unread("late-fix", 9500);
   expect(statuses(revision)[0]).toBe("A newer run could not be checked · choose manually");
 });

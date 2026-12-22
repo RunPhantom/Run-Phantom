@@ -172,9 +172,12 @@ test("several earlier runs are not offered as exact matches, and an unread newer
   const fixes = ["0000000000000000000000000000d004", "0000000000000000000000000000d005"];
   for (const [index, id] of fixes.entries()) await captureRefund(request, url, id, 120_000 + index * 30_000);
   await refresh.click();
-  await expect(choose).toHaveAccessibleDescription("2 exact matches · choose one");
+  await expect(choose).toHaveAccessibleDescription("2 exact matches · choose one · another run could not be checked");
   await expect(choose.locator("option", { hasText: /^Exact ·/ })).toHaveCount(2);
   await expect(choose.locator("option", { hasText: /^Earlier ·/ })).toHaveCount(2);
+  await page.screenshot({ path: testInfo.outputPath("candidates-exact-beside-unread.png"), animations: "disabled" });
+  await page.setViewportSize({ width: 320, height: 900 });
+  expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await choose.selectOption(fixes[0]);
   await expect(choose).toHaveAccessibleDescription("Exact input");
 });
