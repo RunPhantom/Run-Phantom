@@ -10,20 +10,36 @@ export class ReviewRequestError extends Error {
 }
 const root = "/api/review-queues";
 const at = (queueId: string) => `${root}/${encodeURIComponent(queueId)}`;
-async function request<T>(url: string, method = "GET", body?: unknown, signal?: AbortSignal): Promise<T> {
-  const serialized = body === undefined ? undefined : JSON.stringify(body);
-  if (serialized !== undefined && new TextEncoder().encode(serialized).length > L.MAX_REQUEST_BYTES) throw new ReviewRequestError("Review request exceeds its byte limit", 413, "size_limit");
-  const response = await fetch(url, { method, headers: serialized === undefined ? {} : { "Content-Type": "application/json" }, body: serialized, cache: "no-store", signal });
-  if (response.status === 204) return undefined as T;
+const MAX_RESPONSE_BYTES = 1024 * 1024;
+const tooLarge = () => new ReviewRequestError("Review response exceeds its byte limit", 502, "invalid_response");
+/**
+ * Chromium can report a completely delivered response as net::ERR_ABORTED when page code
+ * drains it through a stream reader, so a response that declares its length is checked
+ * up front and read natively. The reader stays for lengths that cannot be trusted:
+ * absent, malformed, or describing compressed bytes.
+ */
+async function readBounded(response: Response): Promise<string> {
+  const declared = response.headers.get("Content-Length");
+  if (declared !== null && /^\d+$/.test(declared) && !response.headers.has("Content-Encoding")) {
+    if (Number(declared) > MAX_RESPONSE_BYTES) { await response.body?.cancel(); throw tooLarge(); }
+    return response.text();
+  }
   const reader = response.body?.getReader(); if (!reader) throw new ReviewRequestError("Review response is unavailable", 502, "invalid_response");
   const decoder = new TextDecoder(); let text = "", bytes = 0;
   for (;;) {
     const chunk = await reader.read(); if (chunk.done) break;
     bytes += chunk.value.byteLength;
-    if (bytes > 1024 * 1024) { await reader.cancel(); throw new ReviewRequestError("Review response exceeds its byte limit", 502, "invalid_response"); }
+    if (bytes > MAX_RESPONSE_BYTES) { await reader.cancel(); throw tooLarge(); }
     text += decoder.decode(chunk.value, { stream: true });
   }
-  text += decoder.decode();
+  return text + decoder.decode();
+}
+async function request<T>(url: string, method = "GET", body?: unknown, signal?: AbortSignal): Promise<T> {
+  const serialized = body === undefined ? undefined : JSON.stringify(body);
+  if (serialized !== undefined && new TextEncoder().encode(serialized).length > L.MAX_REQUEST_BYTES) throw new ReviewRequestError("Review request exceeds its byte limit", 413, "size_limit");
+  const response = await fetch(url, { method, headers: serialized === undefined ? {} : { "Content-Type": "application/json" }, body: serialized, cache: "no-store", signal });
+  if (response.status === 204) return undefined as T;
+  const text = await readBounded(response);
   let value: unknown; try { value = JSON.parse(text); } catch { throw new ReviewRequestError("Review response is invalid", 502, "invalid_response"); }
   if (!response.ok) {
     const error = (value as { error?: { message?: unknown; code?: unknown } })?.error;
