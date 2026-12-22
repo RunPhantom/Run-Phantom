@@ -14,7 +14,9 @@ import { TEAM_LIMITS } from "../src/team/protocol";
 import { EVIDENCE_LIMITS } from "../src/evaluations/evidence-protocol";
 
 // Eight serialized actual imports, each bounded only by MAX_IMPORT_MS; CI runners measured ~27s for the near4MiB proof.
-const SERIAL_IMPORT_PROOF_MS = 60_000;
+// Starting 256 isolated readers takes 20 to 27 s on most Windows runners, but 62 s in run 50954943928, where every import
+// still met MAX_IMPORT_MS. Windows therefore gets the time those product limits add up to.
+const SERIAL_IMPORT_PROOF_MS = process.platform === "win32" ? 8 * EVIDENCE_LIMITS.MAX_IMPORT_MS : 60_000;
 
 interface Identity { cookie: string; csrf: string; userId: string }
 const runId = "1".repeat(32), spanId = "2".repeat(16);
