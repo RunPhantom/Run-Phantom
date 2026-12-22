@@ -12,6 +12,7 @@ import { parsePromotionRequest, canonicalReviewJson, reviewHash, compileReviewCa
 import { readReviewQueue, readReviewItem, assertReviewRetention, persistReviewMutation, findReviewPromotion } from "../review-queues/store";
 import { markReviewPromoted } from "../review-queues/state";
 import { activeLocalEvidenceAttachmentIds } from "./evidence-inventory";
+import { removeDatasetExecutions } from "./execution-store";
 
 export function listDatasets(): Dataset[] {
   return getDrizzleDb().select().from(datasets).orderBy(desc(datasets.created_at)).all()
@@ -56,7 +57,11 @@ export function appendRevision(id: string, expectedVersion: number, cases: Datas
 }
 
 export function deleteDataset(id: string): void {
-  if (!getDrizzleDb().delete(datasets).where(eq(datasets.id, id)).returning({ id: datasets.id }).get()) throw new EvaluationError("Dataset not found", 404);
+  const db = getDrizzleDb();
+  db.transaction(tx => {
+    removeDatasetExecutions(db.$client, id);
+    if (!tx.delete(datasets).where(eq(datasets.id, id)).returning({ id: datasets.id }).get()) throw new EvaluationError("Dataset not found", 404);
+  }, { behavior: "immediate" });
 }
 
 function summarize(experiment: Experiment): ExperimentSummary {
