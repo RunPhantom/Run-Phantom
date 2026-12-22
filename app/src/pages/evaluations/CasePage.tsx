@@ -11,7 +11,7 @@ import { Button } from "../../components/ui/button";
 import { Eyebrow, PageHeader } from "../../components/ui/typography";
 import { ago, runDisplayName } from "../../utils/helpers";
 import { EvaluationAlert, RefreshButton, useRefreshEvaluations } from "./data";
-import { DatasetPicker, focusInPage, NewDatasetButton, RevisionState, useNewDataset, useRequestedFocus, useSavedRevision } from "./dataset-parts";
+import { DatasetAlert, DatasetPicker, focusInPage, NewDatasetButton, RevisionState, useNewDataset, useRequestedFocus, useSavedRevision } from "./dataset-parts";
 import { DATASETS_PATH, datasetPath, NEW_CASE_PATH, withQuery } from "./legacy-path";
 import { datasetLink, useDatasetWorkspace } from "./use-dataset-workspace";
 import { WorkspaceNotice } from "./workspace";
@@ -100,21 +100,24 @@ function SavedCase({ datasetId, caseId }: { datasetId: string; caseId: string })
   const { datasets, visibleRevision, latestVersion, historical, draft, beforeChange } = workspace;
   const refresh = useRefreshEvaluations(beforeChange);
   const item = visibleRevision?.cases.find(entry => entry.id === caseId);
-  const show = (version: number) => {
+  const show = (version: number, state?: { focus: "dataset" }) => {
     const next = new URLSearchParams(params);
     next.set("version", String(version));
-    setParams(next, { preventScrollReset: true });
+    setParams(next, { preventScrollReset: true, state });
     return window.location.pathname;
   };
-  const saved = useSavedRevision(next => show(next.version));
+  const saved = useSavedRevision(next => show(next.version, { focus: "dataset" }));
+  useRequestedFocus(undefined, !!visibleRevision);
   return <div className="evaluation-workspace">
     <PageHeader title={item?.name ?? "Case"} className="evaluation-header"
       eyebrow={<Link to={datasetPath(datasetId, historical ? visibleRevision?.version : "latest")}>{visibleRevision?.datasetName ?? workspace.dataset?.name ?? "Dataset"}</Link>}
-      actions={<RefreshButton disabled={datasets.isFetching} onRefresh={refresh} />} />
-    <EvaluationAlert message={workspace.error} onRefresh={refresh} />
+      actions={<>
+        <RefreshButton disabled={datasets.isFetching} onRefresh={refresh} />
+        {visibleRevision && <Button asChild variant="outline"><Link to={datasetPath(datasetId, historical ? visibleRevision.version : "latest")}>View full dataset</Link></Button>}
+      </>} />
+    <DatasetAlert workspace={workspace} onRefresh={refresh} />
     <WorkspaceNotice />
-    {workspace.missing ? <p className="evaluation-meta">This dataset was deleted or never existed on this machine. <Link to={DATASETS_PATH}>See all datasets</Link></p>
-      : visibleRevision && !item && !draft && <div role="alert" className="evaluation-alert"><span>This case is not in revision {visibleRevision.version}.</span>
+    {visibleRevision && !item && !draft && <div role="alert" className="evaluation-alert"><span>This case is not in revision {visibleRevision.version}.</span>
         <Link to={datasetPath(datasetId, visibleRevision.version)}>See its cases</Link></div>}
     {visibleRevision && (item || draft) && <section id="evaluation-dataset" aria-label="Selected dataset" className="evaluation-panel scroll-mt-6 space-y-4">
       <RevisionState workspace={workspace} />

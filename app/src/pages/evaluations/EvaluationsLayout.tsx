@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { matchPath, NavigationType, Outlet, useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import { EvaluationNavigation } from "../../components/evaluations/EvaluationNavigation";
-import { ReviewDraftsProvider } from "../../components/evaluations/review-drafts";
+import { useRouteScroll } from "../../hooks/use-route-scroll";
 import { useRunPhantomEvent } from "../../hooks/use-runphantom-ws";
 import { CONVERSATIONS_PATH, DATASETS_PATH, EVALUATIONS_PATH, EXPERIMENTS_PATH, LIVE_PATH, NEW_CASE_PATH, REPORTS_PATH } from "./legacy-path";
 import { EvaluationWorkspaceContext, useNotice, type EvaluationWorkspace } from "./workspace";
@@ -36,6 +36,7 @@ export function EvaluationsLayout() {
     setWorkspace({ key: generation.current, clearedAt: location.key });
   });
 
+  useRouteScroll(page);
   const focused = useRef<string | null>(null);
   useEffect(() => {
     const first = focused.current === null;
@@ -43,8 +44,6 @@ export function EvaluationsLayout() {
     focused.current = location.pathname;
     if (location.state?.keepControlFocus || first && arrival === NavigationType.Pop && ENTRY_PATHS.includes(location.pathname)
       || first && location.pathname === EVALUATIONS_PATH) return;
-    const scroller = page.current?.closest("[data-workspace-route]");
-    if (scroller) scroller.scrollTop = 0;
     const frame = requestAnimationFrame(() => {
       // A page may already have moved focus to the exact case or field its link names.
       if (page.current?.contains(document.activeElement)) return;
@@ -63,11 +62,9 @@ export function EvaluationsLayout() {
   const keepsWork = location.pathname === CONVERSATIONS_PATH;
   return <EvaluationWorkspaceContext.Provider value={value}>
     <EvaluationNavigation />
-    <ReviewDraftsProvider>
-      <div ref={page} className="evaluation-page">
-        {/* Router replacements can lag a render. Never seed a fresh form from the old URL. */}
-        {(keepsWork || location.key !== workspace.clearedAt) && <Outlet key={keepsWork ? "conversations" : workspace.key} />}
-      </div>
-    </ReviewDraftsProvider>
+    <div ref={page} className="evaluation-page">
+      {/* Router replacements can lag a render. Never seed a fresh form from the old URL. */}
+      {(keepsWork || location.key !== workspace.clearedAt) && <Outlet key={keepsWork ? "conversations" : workspace.key} />}
+    </div>
   </EvaluationWorkspaceContext.Provider>;
 }

@@ -1,19 +1,21 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import type { Experiment, Review } from "../../api/evaluations";
-import type { ReviewDraft as Draft } from "./review-drafts";
+import type { ReviewDraft as Draft } from "./drafts";
 import { Button } from "../ui/button";
 import { DisabledReason, Field, Select } from "./field";
 import { textareaClass } from "./RuleEditor";
 
 const empty: Draft = { rating: "pass", note: "" };
 
-export function HumanReview({ cases, visible, selected, onSelect, drafts, onDraft, ratingRef, busy, active, reviews, error, onSave, onRetry }: {
+export function HumanReview({ cases, visible, selected, onSelect, drafts, onDraft, onSettled, ratingRef, busy, active, reviews, error, onSave, onRetry }: {
   cases: Experiment["results"];
   visible: Experiment["results"];
   selected: string;
   onSelect: (id: string) => void;
   drafts: ReadonlyMap<string, Draft>;
-  onDraft: (caseId: string, draft: Draft | null) => void;
+  onDraft: (caseId: string, draft: Draft) => void;
+  /** The draft was saved, so it no longer needs keeping. */
+  onSettled: (caseId: string, draft: Draft) => void;
   ratingRef: RefObject<HTMLSelectElement | null>;
   busy: boolean;
   active: boolean;
@@ -63,7 +65,7 @@ export function HumanReview({ cases, visible, selected, onSelect, drafts, onDraf
     }
     focusAfterSave.current = next && next !== caseId ? ratingRef : caseField;
     setFeedback({ role: "status", message: `Human review saved for ${name}. The automatic result is unchanged.` });
-    onDraft(caseId, null);
+    onSettled(caseId, draft);
   }
 
   return <section aria-label="Human review" className="space-y-3 border-t border-rp-line pt-4">

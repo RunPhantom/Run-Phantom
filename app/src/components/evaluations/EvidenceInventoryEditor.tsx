@@ -2,13 +2,16 @@ import { useState } from "react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Field, Select } from "./field";
+import { useUnsavedWork } from "./unsaved-work";
 import type { EvidenceExpectedSource, EvidenceInventoryRevision } from "../../api/evaluations";
 
 const blank = (): EvidenceExpectedSource => ({ shardId: "", kind: "junit", constraints: { runnerId: null, commit: null, sourceSha256: null } });
 export function EvidenceInventoryEditor({ inventory, prospective, busy, onSave }: { inventory: EvidenceInventoryRevision | null; prospective: boolean; busy: boolean; onSave: (revision: number, expected: EvidenceExpectedSource[]) => Promise<boolean> }) {
   const [expected, setExpected] = useState<EvidenceExpectedSource[]>(inventory?.expected ?? [blank()]);
   const [revision, setRevision] = useState(inventory?.revision ?? 0);
+  const [saved, setSaved] = useState(expected);
   const changed = revision !== (inventory?.revision ?? 0);
+  useUnsavedWork(JSON.stringify(expected) !== JSON.stringify(saved));
   const update = (index: number, next: EvidenceExpectedSource) => setExpected(expected.map((item, at) => at === index ? next : item));
   return <details className="evidence-inventory-editor"><summary>{inventory ? "Edit the expected roster" : "Declare an expected roster"}</summary><div className="evidence-details">
     <p>{prospective ? "Prepare this complete roster before starting an experiment. Later uploads cannot shrink it." : "This is a retrospective declaration for an existing attachment. It cannot prove complete coverage."}</p>
@@ -17,6 +20,6 @@ export function EvidenceInventoryEditor({ inventory, prospective, busy, onSave }
       <details><summary>Optional identity constraints</summary><div className="evidence-grid evidence-details">{(["runnerId", "commit", "sourceSha256"] as const).map(key => <Field key={key} label={`${key === "runnerId" ? "Runner ID" : key === "commit" ? "Commit assertion" : "Source SHA-256"} ${index + 1}`}><Input maxLength={key === "commit" ? 256 : 128} value={item.constraints[key] ?? ""} disabled={busy} onChange={event => update(index, { ...item, constraints: { ...item.constraints, [key]: event.target.value || null } })} /></Field>)}</div></details>
       <Button variant="ghost" disabled={busy || expected.length === 1} onClick={() => setExpected(expected.filter((_, at) => at !== index))}>Remove expected source {index + 1}</Button>
     </fieldset>)}
-    <div className="evidence-actions"><Button variant="outline" disabled={busy || expected.length >= 32} onClick={() => setExpected([...expected, blank()])}>Add expected source</Button><Button className="evidence-primary" disabled={busy || expected.some(item => !item.shardId.trim())} onClick={() => void onSave(revision, expected).then(saved => { if (saved) setRevision(revision + 1); })}>Save expected roster</Button>{changed && <Button variant="outline" disabled={busy} onClick={() => { setExpected(inventory?.expected ?? [blank()]); setRevision(inventory?.revision ?? 0); }}>Load current roster</Button>}</div>
+    <div className="evidence-actions"><Button variant="outline" disabled={busy || expected.length >= 32} onClick={() => setExpected([...expected, blank()])}>Add expected source</Button><Button className="evidence-primary" disabled={busy || expected.some(item => !item.shardId.trim())} onClick={() => void onSave(revision, expected).then(accepted => { if (accepted) { setRevision(revision + 1); setSaved(expected); } })}>Save expected roster</Button>{changed && <Button variant="outline" disabled={busy} onClick={() => { const current = inventory?.expected ?? [blank()]; setExpected(current); setSaved(current); setRevision(inventory?.revision ?? 0); }}>Load current roster</Button>}</div>
   </div></details>;
 }

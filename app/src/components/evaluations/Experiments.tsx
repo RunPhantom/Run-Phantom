@@ -7,6 +7,7 @@ import { SnapshotPreview, Verdict, measurement } from "./SnapshotPreview";
 import { ruleLabel } from "./RuleEditor";
 import { evaluationsApi, type Experiment, type Comparison, type ExperimentSummary } from "../../api/evaluations";
 import { ApiError } from "../../api/request";
+import { useReturnedToPlace } from "../../hooks/use-route-scroll";
 import { useRunPhantomConnected } from "../../hooks/use-runphantom-ws";
 import { plural } from "../../utils/helpers";
 import { CaseReview } from "./CaseReview";
@@ -15,7 +16,7 @@ import { JudgeSpendSummary, JudgeUsageLine } from "./JudgeCost";
 import { ReviewFilters } from "./ReviewFilters";
 import { caseAfterReview, judgeCalibration, reviewBreakdown, type SamplePercent } from "./review-model";
 import { HumanReview } from "./HumanReview";
-import { useExperimentReview } from "./review-drafts";
+import { useExperimentReview } from "./drafts";
 import { percent } from "./overview-model";
 
 function downloadReport(blob: Blob, filename: string) {
@@ -55,26 +56,26 @@ export function ExperimentResults({ experimentId, linkedCaseId: requested }: { e
   const ratingField = useRef<HTMLSelectElement>(null);
   const [sample, setSample] = useState<SamplePercent>(20);
   const [filter, setFilter] = useState("All cases");
-  const { caseId, drafts, selectCase: setCaseId, setDraft, forget } = useExperimentReview(experimentId);
+  const { caseId, drafts, selectCase: setCaseId, setDraft, settleDraft, forget } = useExperimentReview(experimentId);
   const gone = deleted(experiment.error);
   useEffect(() => { if (gone) forget(); }, [gone, forget]);
   const found = !!requested && experiment.data?.results.some(row => row.caseId === requested);
+  const returned = useReturnedToPlace();
   useEffect(() => {
-    if (!found) return;
+    if (!found || returned()) return;
     setFilter("All cases");
     const frame = requestAnimationFrame(() => {
       linkedCase.current?.focus({ preventScroll: true });
       linkedCase.current?.scrollIntoView({ block: "center" });
     });
     return () => cancelAnimationFrame(frame);
-  }, [found, requested]);
+  }, [found, requested, returned]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   async function perform(work: () => Promise<void>) { setBusy(true); setError(""); try { await work(); } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not update experiment."); } finally { setBusy(false); } }
   if (experiment.isLoading) return <p role="status" className="text-13">Loading experiment results…</p>;
   const data = experiment.data;
-  // Unmounting the review form discards unfinished notes: right for a deleted experiment, wrong for a failed refresh.
   if (experiment.error && (!data || gone)) return <p role="alert" className="text-13 text-rp-danger">{experiment.error.message}</p>;
   if (!data) return null;
   const active = data.status === "queued" || data.status === "running";
@@ -114,7 +115,7 @@ export function ExperimentResults({ experimentId, linkedCaseId: requested }: { e
       const latestReview = summary.latest.get(result.caseId);
       const linked = result.caseId === requested;
       return <article key={result.caseId} ref={linked ? linkedCase : undefined} tabIndex={-1}
-        aria-label={`${result.caseName}: ${result.status}`} className="space-y-3 border-t border-rp-line pt-4 focus-visible:outline-rp-blue">
+        aria-label={`${result.caseName}: ${result.status}`} className="evaluation-result space-y-3 border-t border-rp-line pt-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="min-w-0 text-sm font-semibold [overflow-wrap:anywhere]">{result.caseName}</h3>
           <div className="flex flex-wrap items-center gap-3">
@@ -132,7 +133,7 @@ export function ExperimentResults({ experimentId, linkedCaseId: requested }: { e
         : !reviews.data ? "Loading…" : latestReview
           ? `${latestReview.rating === "pass" ? "Pass" : "Fail"}${latestReview.note ? ` — ${latestReview.note}` : ""}` : "Not reviewed"}</p>
     </article>; })}
-    <HumanReview cases={data.results} visible={visible} selected={caseId} onSelect={setCaseId} drafts={drafts} onDraft={setDraft} ratingRef={ratingField}
+    <HumanReview cases={data.results} visible={visible} selected={caseId} onSelect={setCaseId} drafts={drafts} onDraft={setDraft} onSettled={settleDraft} ratingRef={ratingField}
       busy={busy} active={active} reviews={reviews.data} error={reviews.error} onRetry={() => void reviews.refetch()}
       onSave={async (id, draft) => {
         setBusy(true); setNotice(""); setError("");

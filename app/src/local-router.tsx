@@ -17,6 +17,7 @@ import { SavedPage } from "./pages/SavedPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { VerificationPage } from "./pages/VerificationPage";
+import { EvaluationDraftsProvider } from "./components/evaluations/drafts";
 import { evaluationRoute } from "./pages/evaluations/routes";
 import { ReviewQueuesRoute } from "./components/review-queues/ReviewQueuesRoute";
 import { PromptsPage } from "./pages/PromptsPage";
@@ -109,7 +110,7 @@ function AppLayout() {
               aria-hidden={showDisconnectedNotice}
             >
               <div data-workspace-route className="flex-1 min-w-0 overflow-auto">
-                <Outlet />
+                <EvaluationDraftsProvider><Outlet /></EvaluationDraftsProvider>
               </div>
               <MessagePane activeRunId={activeRunId} launcherSlot={launcherSlot} />
             </div>

@@ -10,10 +10,12 @@ import { Button } from "../../components/ui/button";
 import { Dialog, DialogContent } from "../../components/ui/dialog";
 import { Input } from "../../components/ui/input";
 import { useReturnFocus } from "../../hooks/use-return-focus";
+import { useReturnedToPlace } from "../../hooks/use-route-scroll";
 import { plural } from "../../utils/helpers";
+import { EvaluationAlert } from "./data";
 import { DATASETS_PATH, datasetPath, experimentPath } from "./legacy-path";
 import type { DatasetWorkspace } from "./use-dataset-workspace";
-import { useEvaluationWorkspace, useIsCurrent } from "./workspace";
+import { NOTICE_ID, useEvaluationWorkspace, useIsCurrent } from "./workspace";
 
 /** Runs one write at a time and reports its failure beside the control that started it. */
 export function useOperation() {
@@ -111,15 +113,21 @@ export function DatasetPicker({ workspace, disabled, onSelect }: {
   const { datasets, dataset, datasetId, draft, latestVersion, selectedVersion, selectionError, versionFor } = workspace;
   return <div className="evaluation-dataset-picker">
     <Field label="Dataset"><Select value={selectionError ? "" : datasetId} disabled={disabled} onChange={event => onSelect(event.target.value, versionFor(event.target.value))}>
-      {selectionError && <option value="">Choose an available dataset</option>}
+      {selectionError && <option value="">Choose a dataset</option>}
       {datasets.data?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
     </Select></Field>
     <Field label="Revision"><Select value={selectionError ? "" : selectedVersion ?? draft?.version ?? latestVersion} disabled={disabled || !dataset}
       onChange={event => onSelect(datasetId, Number(event.target.value))}>
-      {selectionError && <option value="">Choose an available revision</option>}
+      {selectionError && <option value="">Choose a revision</option>}
       {Array.from({ length: latestVersion }, (_, index) => index + 1).map(item => <option value={item} key={item}>Revision {item}{item === latestVersion ? " (latest)" : ""}</option>)}
     </Select></Field>
   </div>;
+}
+
+export function DatasetAlert({ workspace, error, onRefresh }: { workspace: DatasetWorkspace; error?: string; onRefresh: () => void }) {
+  return <EvaluationAlert message={error || workspace.error} onRefresh={onRefresh}>
+    {workspace.missing && <Button asChild variant="outline" size="sm"><Link to={DATASETS_PATH}>See all datasets</Link></Button>}
+  </EvaluationAlert>;
 }
 
 /** What is selected, and why unsaved edits may be behind it. */
@@ -170,17 +178,19 @@ export function focusInPage(target: FocusTarget) {
   if (!section || !field) return;
   if (target === "dataset") section.tabIndex = -1;
   field.focus({ preventScroll: true });
-  section.scrollIntoView({ block: "start" });
+  // A save reports under the page title, so show the title and that message above the panel.
+  const saved = target === "dataset" && document.getElementById(NOTICE_ID);
+  (saved && section.closest(".evaluation-page") || section).scrollIntoView({ block: "start" });
 }
 
 /** Moves focus once per navigation, as soon as the part that a link asked for has loaded. */
 export function useRequestedFocus(fallback: FocusTarget | undefined, ready: boolean) {
   const { key, state } = useLocation();
-  const handled = useRef("");
+  const handled = useRef(""), returned = useReturnedToPlace();
   const target: FocusTarget | undefined = state?.keepControlFocus ? undefined : state?.focus ?? fallback;
   useEffect(() => {
-    if (!target || !ready || handled.current === key) return;
+    if (!target || !ready || handled.current === key || returned()) return;
     const frame = requestAnimationFrame(() => { handled.current = key; focusInPage(target); });
     return () => cancelAnimationFrame(frame);
-  }, [target, ready, key]);
+  }, [target, ready, key, returned]);
 }

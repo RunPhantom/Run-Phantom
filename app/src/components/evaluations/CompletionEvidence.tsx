@@ -6,6 +6,7 @@ import { Button } from "../ui/button";
 import { Field, Select } from "./field";
 import { Input } from "../ui/input";
 import { textareaClass } from "./RuleEditor";
+import { useUnsavedWork } from "./unsaved-work";
 
 const preferenceKey = "runphantom:completionEvidenceConsent";
 function enabledPreference(): boolean { try { return localStorage.getItem(preferenceKey) === "1"; } catch { return false; } }
@@ -16,6 +17,8 @@ const outcomes = { reports_pass: "Reports pass", reports_fail: "Reports failure"
 export function CompletionEvidence({ view, onRefusal }: { view: EvidenceSetView; onRefusal: (message: string) => void }) {
   const [enabled, setEnabled] = useState(enabledPreference), [summary, setSummary] = useState(""), [statement, setStatement] = useState(""), [sourceId, setSourceId] = useState("");
   const [saved, setSaved] = useState<CompletionSavedReport | null>(null), [history, setHistory] = useState<CompletionHistory | null>(null), [historyOpen, setHistoryOpen] = useState(false), [selected, setSelected] = useState(""), [offset, setOffset] = useState(0), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const draft = JSON.stringify([summary, statement, sourceId]), [retainedDraft, setRetainedDraft] = useState("");
+  useUnsavedWork(!!(summary.trim() || statement.trim()) && draft !== retainedDraft);
   const generation = useRef(0), controllers = useRef(new Set<AbortController>()), retainedId = useRef(""), activeSelection = useRef(""), historyVisible = useRef(false), mounted = useRef(true), refusal = useRef(onRefusal); refusal.current = onRefusal;
   const attachment = view.revision.attachment, available = view.sources.filter(source => source.normalizedAvailable), context = JSON.stringify([attachment, view.revision.id, view.revision.revision]);
   function cancel() { generation.current++; for (const controller of controllers.current) controller.abort(); controllers.current.clear(); retainedId.current = ""; activeSelection.current = ""; setSelected(""); setSaved(null); setBusy(false); }
@@ -58,7 +61,7 @@ export function CompletionEvidence({ view, onRefusal }: { view: EvidenceSetView;
     if (new TextEncoder().encode(summary).byteLength > 16 * 1024 || new TextEncoder().encode(statement).byteLength > 512) { setError("Keep the full summary within 16 KiB and a linked statement within 512 UTF-8 bytes. Text is never silently clipped for retention."); return; }
     if (statement.trim() && !sourceId) { setError("Select the exact source for the linked statement."); return; }
     setBusy(true);
-    await read(signal => claimsApi.create({ enabled: true, attachment, setId: view.revision.id, revision: view.revision.revision, summary, assertions: statement.trim() ? [{ text: statement, reference: { setId: view.revision.id, revision: view.revision.revision, sourceId } }] : [] }, crypto.randomUUID(), signal), next => { retainedId.current = next.id; setSaved(next); activeSelection.current = next.id; setSelected(next.id); setOffset(0); historyVisible.current = true; setHistoryOpen(true); }, false);
+    await read(signal => claimsApi.create({ enabled: true, attachment, setId: view.revision.id, revision: view.revision.revision, summary, assertions: statement.trim() ? [{ text: statement, reference: { setId: view.revision.id, revision: view.revision.revision, sourceId } }] : [] }, crypto.randomUUID(), signal), next => { setRetainedDraft(draft); retainedId.current = next.id; setSaved(next); activeSelection.current = next.id; setSelected(next.id); setOffset(0); historyVisible.current = true; setHistoryOpen(true); }, false);
   }
   async function exportSaved() {
     if (!saved || busy) return; setBusy(true); const id = saved.id;

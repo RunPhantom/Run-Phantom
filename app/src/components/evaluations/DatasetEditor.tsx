@@ -16,7 +16,7 @@ import { useDatasetDraftGuard, type BeforeDatasetChange } from "./use-dataset-dr
 
 export function DatasetEditor({ revision, latestVersion, initialRunId, initialCaseId, onSaved, onDraft, guardRef }: {
   guardRef: Ref<BeforeDatasetChange>; revision: DatasetRevision; latestVersion: number; initialRunId: string;
-  /** Opens this saved case for editing instead of an empty form. */
+  /** Edits only this saved case: no list, no new cases, and one button that applies and saves its changes. */
   initialCaseId?: string;
   onSaved: (revision: DatasetRevision) => void;
   /** Receives the revision that unsaved edits started from, then null once they are saved, discarded or unmounted. */
@@ -30,6 +30,7 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, initialCa
   const [cases, setCases] = useState(savedCases);
   const [opened] = useState(() => initialCaseId ? savedCases.findIndex(item => item.id === initialCaseId) : -1);
   const openedCase = savedCases[opened];
+  const single = !!openedCase;
   const [sourceRunId, setSourceRunId] = useState(openedCase ? openedCase.sourceRunId ?? "" : initialRunId);
   const [sourceSpanId, setSourceSpanId] = useState(openedCase?.sourceSpanId ?? "");
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
@@ -41,7 +42,9 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, initialCa
   const [editing, setEditing] = useState<number | null>(openedCase ? opened : null);
   const staged = cases !== savedCases;
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
+  const [error, setError] = useState(""), [saveError, setSaveError] = useState("");
+  const alert = useRef<HTMLParagraphElement>(null);
+  useEffect(() => { if (error || saveError) alert.current?.scrollIntoView({ block: "nearest" }); }, [error, saveError]);
   const [notice, setNotice] = useState("");
   const historical = revision.version < latestVersion;
   const linkedTool = !historical && editing === null && params.has("toolSpanId") && sourceRunId === initialRunId;
@@ -63,13 +66,14 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, initialCa
     return () => onDraft(null);
   }, [unsaved, revision, onDraft]);
   function resetForm() {
+    if (openedCase) return loadCase(openedCase, opened);
     if (editing !== null) {
       // Editing a saved case borrows the source picker. Return it to the linked run that the page still offers.
       if (sourceRunId !== initialRunId || sourceSpanId) setSnapshot(null);
       setSourceRunId(initialRunId); setSourceSpanId("");
     }
     setEditing(null); setCaseName(null); setTags(""); setRules(null); setOverrideInput(false); setInput("");
-    setError(""); setNotice("");
+    setError(""); setSaveError(""); setNotice("");
   }
   useImperativeHandle(guardRef, (): BeforeDatasetChange => action => {
     if (!unsaved) return action();
@@ -79,13 +83,14 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, initialCa
       action();
     });
   });
+  function loadCase(item: DatasetCaseDraft, index: number) {
+    setEditing(index); setCaseName(item.name); setTags(item.tags?.join(", ") ?? ""); setRules(item.rules.map(ruleDraft));
+    if (sourceRunId !== (item.sourceRunId ?? "") || sourceSpanId !== (item.sourceSpanId ?? "")) setSnapshot(null);
+    setSourceRunId(item.sourceRunId ?? ""); setSourceSpanId(item.sourceSpanId ?? "");
+    setOverrideInput(item.input !== undefined); setInput(item.input ?? ""); setError(""); setSaveError(""); setNotice("");
+  }
   function editCase(item: DatasetCaseDraft, index: number) {
-    const edit = () => {
-      setEditing(index); setCaseName(item.name); setTags(item.tags?.join(", ") ?? ""); setRules(item.rules.map(ruleDraft));
-      if (sourceRunId !== (item.sourceRunId ?? "") || sourceSpanId !== (item.sourceSpanId ?? "")) setSnapshot(null);
-      setSourceRunId(item.sourceRunId ?? ""); setSourceSpanId(item.sourceSpanId ?? "");
-      setOverrideInput(item.input !== undefined); setInput(item.input ?? ""); setError(""); setNotice("");
-    };
+    const edit = () => loadCase(item, index);
     if (changed) guard.confirm(edit, true);
     else edit();
   }
@@ -115,14 +120,27 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, initialCa
     }, () => { if (!controller.signal.aborted) setSourceState("error"); });
     return () => controller.abort();
   }, [sourceRunId, sourceSpanId, historical, refresh]);
-  async function perform(operation: () => Promise<void>) { if (busy) return; setBusy(true); setError(""); try { await operation(); } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not update the dataset."); } finally { setBusy(false); } }
+  async function perform(operation: () => Promise<void>) { if (busy) return; setBusy(true); setError(""); setSaveError(""); try { await operation(); } catch (cause) { setSaveError(cause instanceof Error ? cause.message : "Could not update the dataset."); } finally { setBusy(false); } }
+  function casesWithForm(): DatasetCaseDraft[] {
+    if (!caseName.trim()) throw new Error("Case name is required.");
+    if (!sourceRunId && !overrideInput) throw new Error("Choose a source run or explicitly provide reference input.");
+    const next: DatasetCaseDraft = { ...(editing !== null && cases[editing].id ? { id: cases[editing].id } : {}), name: caseName.trim(), ...(sourceRunId ? { sourceRunId } : {}), ...(sourceSpanId ? { sourceSpanId } : {}), ...(overrideInput ? { input } : {}), tags: tags.split(",").map(value => value.trim()).filter(Boolean), rules: rules.map(buildRule), ...(editing === null ? {} : copyCaseExtras(cases[editing])) };
+    return replaceEqualDeep(savedCases, editing === null ? [...cases, next] : cases.map((item, index) => index === editing ? next : item));
+  }
+  async function saveCases(next: DatasetCaseDraft[]) {
+    const revised = await evaluationsApi.saveRevision(revision.datasetId, revision.version, next);
+    guard.saved(revision.datasetId, () => onSaved(revised));
+  }
+  async function saveCase() {
+    const next = casesWithForm();
+    if (next !== savedCases) return saveCases(next);
+    resetForm();
+    setNotice("This case already matches the saved revision.");
+  }
   function addCase() {
-    setError("");
+    setError(""); setSaveError("");
     try {
-      if (!caseName.trim()) throw new Error("Case name is required.");
-      if (!sourceRunId && !overrideInput) throw new Error("Choose a source run or explicitly provide reference input.");
-      const next: DatasetCaseDraft = { ...(editing !== null && cases[editing].id ? { id: cases[editing].id } : {}), name: caseName.trim(), ...(sourceRunId ? { sourceRunId } : {}), ...(sourceSpanId ? { sourceSpanId } : {}), ...(overrideInput ? { input } : {}), tags: tags.split(",").map(value => value.trim()).filter(Boolean), rules: rules.map(buildRule), ...(editing === null ? {} : copyCaseExtras(cases[editing])) };
-      const updated = replaceEqualDeep(savedCases, editing === null ? [...cases, next] : cases.map((item, index) => index === editing ? next : item));
+      const updated = casesWithForm();
       setCases(updated);
       resetForm();
       if (updated !== savedCases) setNotice(editing === null ? "Case added. Save a new revision to use it in an experiment." : "Case updated. Save a new revision to use it in an experiment.");
@@ -141,17 +159,18 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, initialCa
     : cases.length >= 50 ? "A dataset holds up to 50 cases. Remove one to add another."
       : sourceRunId && !snapshot ? sourceState === "loading" ? "Loading the source run…" : "Use Preview source to load the run first."
         : null;
-  const saveBlocker = changed ? (editing === null ? "Add the case or discard its edits before saving." : "Update the case draft or discard its edits before saving.")
+  const saveBlocker = single ? !changed && "Change the case to save a new revision."
+    : changed ? (editing === null ? "Add the case or discard its edits before saving." : "Update the case draft or discard its edits before saving.")
     : !staged ? "Add, edit or remove a case first." : null;
+  const problem = (text: string) => text && <p ref={alert} role="alert" className="scroll-my-6 text-13 text-rp-danger">{text}</p>;
   return <section aria-label="Dataset cases" className="space-y-5">
-    <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-sm font-semibold">Cases · revision {revision.version}</h2><span className="text-xs text-[color:var(--rp-ink-muted)]">{cases.length} of 50 cases{staged || changed ? " · Unsaved changes" : ""}</span></div>
+    <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-sm font-semibold">{single ? "Edit case" : `Cases · revision ${revision.version}`}</h2><span className="text-xs text-[color:var(--rp-ink-muted)]">{[!single && `${cases.length} of 50 cases`, unsaved && "Unsaved changes"].filter(Boolean).join(" · ")}</span></div>
     {historical && <p className="text-xs text-[color:var(--rp-warning)]">This is an immutable historical revision. Select the latest revision to make changes.</p>}
-    {error && <p role="alert" className="text-xs text-[color:var(--rp-danger)]">{error}</p>}
-    {notice && <p role="status" className="text-xs text-[color:var(--rp-ink-soft)]">{notice}</p>}
+    {!single && problem(saveError)}
     {!cases.length && <p className="text-13 text-rp-ink-muted">No cases yet. Pick a captured run below, describe what a good result looks like, then save a new revision.</p>}
-    <ol className="space-y-3">{cases.map((item, index) => <li key={item.id ?? index} className="space-y-2 border-b border-[color:var(--rp-border)] pb-3"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">{item.name}</h3><div className="flex gap-1"><Button variant="ghost" size="sm" disabled={historical || busy} aria-label={`Edit case ${item.name}`} onClick={() => editCase(item, index)}>Edit</Button><Button variant="ghost" size="sm" disabled={historical || busy} aria-label={`Remove case ${item.name}`} onClick={() => removeCase(index)}>Remove</Button></div></div><ul className="space-y-1 text-xs text-[color:var(--rp-ink-soft)]">{item.rules.map((rule, at) => <li className="break-words" key={at}>{ruleLabel(rule)}</li>)}</ul></li>)}</ol>
+    {!single && <ol className="space-y-3">{cases.map((item, index) => <li key={item.id ?? index} className="space-y-2 border-b border-[color:var(--rp-border)] pb-3"><div className="flex flex-wrap items-center justify-between gap-2"><h3 className="min-w-0 text-sm font-medium [overflow-wrap:anywhere]">{item.name}</h3><div className="flex gap-1"><Button variant="ghost" size="sm" disabled={historical || busy} aria-label={`Edit case ${item.name}`} onClick={() => editCase(item, index)}>Edit</Button><Button variant="ghost" size="sm" disabled={historical || busy} aria-label={`Remove case ${item.name}`} onClick={() => removeCase(index)}>Remove</Button></div></div><ul className="space-y-1 text-xs text-[color:var(--rp-ink-soft)]">{item.rules.map((rule, at) => <li className="break-words" key={at}>{ruleLabel(rule)}</li>)}</ul></li>)}</ol>}
     <fieldset id="new-case" disabled={busy || historical} className="min-w-0 scroll-mt-6 space-y-4">
-      <h3 className="text-sm font-medium">{editing === null ? "Add a case" : "Edit case"}</h3>
+      {!single && <h3 className="text-sm font-medium">{editing === null ? "Add a case" : "Edit case"}</h3>}
       {draft && <section aria-label="Tool regression draft" className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-md border border-rp-wash-border bg-rp-wash px-4 py-3 text-13">
         <div className="min-w-0 flex-auto">
           <div className="flex items-center gap-2">
@@ -173,7 +192,7 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, initialCa
       {sourceRunId && !draft && <Button variant="outline" onClick={() => { setSnapshot(null); setRefresh(value => value + 1); }}>Preview source</Button>}
       {sourceRunId && !snapshot && sourceState === "loading" && <p role="status" className="text-xs text-[color:var(--rp-ink-soft)]">Loading the source run…</p>}
       {sourceRunId && !snapshot && sourceState === "error" && <p role="alert" className="text-xs text-[color:var(--rp-danger)]">The source run could not be loaded. Use Preview source to try again.</p>}
-      {snapshot && (linkedTool ? <details className="rounded-md border border-rp-line px-3 open:pb-3">
+      {snapshot && (linkedTool || single ? <details className="rounded-md border border-rp-line px-3 open:pb-3">
         <summary>Review the captured input and response</summary>
         <SnapshotPreview snapshot={snapshot} />
       </details> : <SnapshotPreview snapshot={snapshot} />)}
@@ -186,13 +205,12 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, initialCa
       <div className="evaluation-editor-grid">
         {rules.map((draft, index) => <RuleEditor key={index} index={index} draft={draft} onChange={value => setRules(rules.map((item, at) => at === index ? value : item))} onRemove={rules.length > 1 ? () => setRules(rules.filter((_, at) => at !== index)) : undefined} />)}
       </div>
-      <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={rules.length >= 8} aria-describedby={rules.length >= 8 ? ruleReason : undefined} onClick={() => setRules([...rules, emptyRule()])}>Add rule</Button><Button disabled={!!addBlocker} aria-describedby={addBlocker ? addReason : undefined} onClick={addCase}>{editing === null ? "Add case" : "Update case draft"}</Button>{(changed || editing !== null) && <Button variant="ghost" onClick={() => changed ? guard.confirm(resetForm, true) : resetForm()}>{changed ? "Discard case edits" : "Cancel edit"}</Button>}</div>
+      <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={rules.length >= 8} aria-describedby={rules.length >= 8 ? ruleReason : undefined} onClick={() => setRules([...rules, emptyRule()])}>Add rule</Button>{!single && <Button disabled={!!addBlocker} aria-describedby={addBlocker ? addReason : undefined} onClick={addCase}>{editing === null ? "Add case" : "Update case draft"}</Button>}{(changed || editing !== null && !single) && <Button variant="ghost" onClick={() => changed ? guard.confirm(resetForm, true) : resetForm()}>{changed ? "Discard case edits" : "Cancel edit"}</Button>}</div>
       <DisabledReason id={ruleReason} reason={rules.length >= 8 && "A case holds up to 8 rules."} /><DisabledReason id={addReason} reason={addBlocker} />
     </fieldset>
-    <div className="space-y-2"><Button ref={saveButton} disabled={busy || historical || !!saveBlocker} aria-describedby={!busy && !historical && saveBlocker ? saveReason : undefined} onClick={() => void perform(async () => {
-      const next = await evaluationsApi.saveRevision(revision.datasetId, revision.version, cases);
-      guard.saved(revision.datasetId, () => onSaved(next));
-    })}>Save new revision</Button><DisabledReason id={saveReason} reason={!busy && !historical && saveBlocker} /></div>
+    {problem(error || (single ? saveError : ""))}
+    {notice && <p role="status" className="text-13 text-rp-ink-soft">{notice}</p>}
+    <div className="space-y-2"><Button ref={saveButton} disabled={busy || historical || !!saveBlocker} aria-describedby={!busy && !historical && saveBlocker ? saveReason : undefined} onClick={() => void perform(() => single ? saveCase() : saveCases(cases))}>Save new revision</Button><DisabledReason id={saveReason} reason={!busy && !historical && saveBlocker} /></div>
     {guard.dialog}
     {busy && <p role="status" className="text-13">Updating dataset…</p>}
   </section>;

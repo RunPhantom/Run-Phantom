@@ -43,6 +43,7 @@
 .evaluation-workspace .evaluation-next-step button { min-height: 28px; }
 .evaluation-workspace :is(section, #new-case, article) { scroll-margin-top: 24px; }
 .evaluation-page h1[tabindex="-1"]:focus-visible { outline-offset: 4px !important; }
+.evaluation-result:focus-visible { outline-offset: 6px !important; }
 .evaluation-workspace section[tabindex="-1"]:focus-visible,
 .evaluation-workspace :is(.evaluation-experiment-name, .evaluation-table-scroll):focus-visible {
   outline: 2px solid var(--rp-accent); outline-offset: 3px;
@@ -79,6 +80,7 @@
 }
 .evaluation-panel > h2 { margin-bottom: 16px; }
 .evaluation-alert { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 12px 16px; border: 1px solid var(--rp-danger-border); border-radius: var(--rp-radius-md); background: var(--rp-danger-soft); color: var(--rp-danger); font-size: 13px; overflow-wrap: anywhere; }
+.evaluation-alert a[class*="inline-flex"] { min-height: 40px; }
 .evaluation-notice { display: flex; align-items: center; gap: 10px; padding: 12px 16px; border: 1px solid var(--rp-line); border-radius: var(--rp-radius-md); background: var(--rp-surface); color: var(--rp-ink); font-size: 13px; overflow-wrap: anywhere; animation: rp-fade-rise var(--rp-dur-rise) var(--rp-ease-standard) both; }
 .evaluation-notice::before { content: ""; flex: none; width: 7px; height: 7px; background: var(--rp-blue); }
 .evaluation-empty-note { padding: 16px; border: 1px dashed var(--rp-line-dashed); border-radius: var(--rp-radius-sm); background: var(--rp-surface); color: var(--rp-ink-muted); font-size: 13px; line-height: 20px; }

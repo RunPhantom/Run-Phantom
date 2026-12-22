@@ -46,7 +46,9 @@ export function useNotice() {
   return { notice: notice?.paths.includes(pathname) ? notice.text : "", notify, clear };
 }
 
+export const NOTICE_ID = "evaluation-notice";
+
 export function WorkspaceNotice() {
   const { notice } = useEvaluationWorkspace();
-  return notice ? <p role="status" className="evaluation-notice">{notice}</p> : null;
+  return notice ? <p id={NOTICE_ID} role="status" className="evaluation-notice">{notice}</p> : null;
 }

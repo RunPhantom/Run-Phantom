@@ -1,7 +1,8 @@
-import { useId, useState } from "react";
+import { useId } from "react";
 import { Link } from "react-router-dom";
 import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "../../../../src/evaluations/json-evidence";
 import { evaluationsApi } from "../../api/evaluations";
+import { useImportDraft } from "../../components/evaluations/drafts";
 import { DisabledReason, Field } from "../../components/evaluations/field";
 import { textareaClass } from "../../components/evaluations/RuleEditor";
 import { Button } from "../../components/ui/button";
@@ -12,7 +13,7 @@ import { DATASETS_PATH } from "./legacy-path";
 const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
 
 export function ImportPage() {
-  const [json, setJson] = useState("");
+  const [json, setJson] = useImportDraft();
   const { busy, error, perform } = useOperation();
   const saved = useSavedRevision(useOpenDataset());
   const reasonId = useId();
@@ -24,7 +25,9 @@ export function ImportPage() {
       if (cause instanceof LossyJsonNumberError || cause instanceof DuplicateJsonKeyError) throw cause;
       throw new Error("Dataset import is not valid JSON.");
     }
-    saved(await evaluationsApi.importDataset(parsed), "Portable dataset imported. Local source identities were not imported.");
+    const imported = await evaluationsApi.importDataset(parsed);
+    setJson(current => current === json ? "" : current);
+    saved(imported, "Portable dataset imported. Local source identities were not imported.");
   }
   return <div className="evaluation-workspace">
     <PageHeader title="Import a dataset" className="evaluation-header"

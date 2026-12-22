@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { evaluationsApi } from "../../api/evaluations";
@@ -28,9 +29,12 @@ export function RefreshButton({ disabled, onRefresh }: { disabled: boolean; onRe
   </Button>;
 }
 
-export function EvaluationAlert({ message, onRefresh }: { message: string | undefined; onRefresh: () => void }) {
+export function EvaluationAlert({ message, onRefresh, children }: { message: string | undefined; onRefresh: () => void; children?: ReactNode }) {
   if (!message) return null;
   return <div role="alert" className="evaluation-alert"><span>{message}</span>
-    <Button variant="destructive-outline" size="sm" onClick={onRefresh}>Refresh evaluations</Button>
+    <span className="flex flex-wrap gap-2">
+      {children}
+      <Button variant="destructive-outline" size="sm" onClick={onRefresh}>Refresh evaluations</Button>
+    </span>
   </div>;
 }

@@ -7,8 +7,8 @@ import { DatasetExecution } from "../../components/evaluations/DatasetExecution"
 import { DatasetFileLine } from "../../components/evaluations/DatasetFileLine";
 import { Button } from "../../components/ui/button";
 import { PageHeader } from "../../components/ui/typography";
-import { EvaluationAlert, RefreshButton, useRefreshEvaluations } from "./data";
-import { DatasetPicker, focusInPage, RevisionState, useNewExperiment, useOperation, useRequestedFocus, useSavedRevision } from "./dataset-parts";
+import { RefreshButton, useRefreshEvaluations } from "./data";
+import { DatasetAlert, DatasetPicker, focusInPage, RevisionState, useNewExperiment, useOperation, useRequestedFocus, useSavedRevision } from "./dataset-parts";
 import { DATASETS_PATH, datasetPath, LIVE_PATH, withQuery } from "./legacy-path";
 import { useDatasetWorkspace } from "./use-dataset-workspace";
 import { useEvaluationWorkspace, useIsCurrent, WorkspaceNotice } from "./workspace";
@@ -59,10 +59,9 @@ export function DatasetPage() {
     {!workspace.missing && experiment.hint(historical
       ? <Button variant="link" onClick={() => open(datasetId, latestVersion, { focus: "dataset" })}>Use latest revision</Button>
       : visibleRevision && <Button variant="link" onClick={() => focusInPage("case")}>Go to case editor</Button>)}
-    <EvaluationAlert message={error || workspace.error} onRefresh={refresh} />
+    <DatasetAlert workspace={workspace} error={error} onRefresh={refresh} />
     <WorkspaceNotice />
-    {datasets.isLoading ? <p role="status" className="evaluation-meta">Loading datasets…</p>
-      : workspace.missing && !draft && <p className="evaluation-meta">This dataset was deleted or never existed on this machine. <Link to={DATASETS_PATH}>See all datasets</Link></p>}
+    {datasets.isLoading && <p role="status" className="evaluation-meta">Loading datasets…</p>}
     {!!datasets.data?.length && <section id="evaluation-dataset" aria-label="Selected dataset" className="evaluation-panel scroll-mt-6 space-y-4">
       <DatasetPicker workspace={workspace} disabled={busy} onSelect={(id, version) => open(id, version, { keepControlFocus: true })} />
       <RevisionState workspace={workspace} />
