@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { claimsApi, CompletionRequestError } from "../../api/claims";
 import type { CompletionHistory, CompletionSavedReport } from "../../../../src/claims/protocol";
 import type { EvidenceSetView } from "../../../../src/evaluations/evidence-protocol";
@@ -6,7 +6,6 @@ import { Button } from "../ui/button";
 import { Field, Select } from "./field";
 import { Input } from "../ui/input";
 import { textareaClass } from "./RuleEditor";
-import { useUnsavedWork } from "./unsaved-work";
 
 const preferenceKey = "runphantom:completionEvidenceConsent";
 function enabledPreference(): boolean { try { return localStorage.getItem(preferenceKey) === "1"; } catch { return false; } }
@@ -14,11 +13,16 @@ const labels = { ambiguous_text: "Ambiguous text", unsupported_claim: "Unlinked 
 const categories = { prose: "Prose", negated: "Negation", conditional: "Conditional", quoted: "Quotation", code: "Code", unchecked_task: "Unchecked task", checked_task: "Checked task", question: "Question", structured: "Operator-linked statement" };
 const outcomes = { reports_pass: "Reports pass", reports_fail: "Reports failure", no_tests: "No tests", unknown: "Unknown" };
 
-export function CompletionEvidence({ view, onRefusal }: { view: EvidenceSetView; onRefusal: (message: string) => void }) {
-  const [enabled, setEnabled] = useState(enabledPreference), [summary, setSummary] = useState(""), [statement, setStatement] = useState(""), [sourceId, setSourceId] = useState("");
+export interface CompletionDraft { summary: string; statement: string }
+
+export function CompletionEvidence({ view, draft: heldDraft, onDraft, onRefusal }: { view: EvidenceSetView;
+  /** Read once, on mount. The evidence source is left out because it names a source in one revision. */
+  draft: CompletionDraft | null; onDraft: (draft: CompletionDraft | null) => void; onRefusal: (message: string) => void }) {
+  const [enabled, setEnabled] = useState(enabledPreference), [summary, setSummary] = useState(enabled && heldDraft?.summary || ""), [statement, setStatement] = useState(enabled && heldDraft?.statement || ""), [sourceId, setSourceId] = useState("");
   const [saved, setSaved] = useState<CompletionSavedReport | null>(null), [history, setHistory] = useState<CompletionHistory | null>(null), [historyOpen, setHistoryOpen] = useState(false), [selected, setSelected] = useState(""), [offset, setOffset] = useState(0), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const draft = JSON.stringify([summary, statement, sourceId]), [retainedDraft, setRetainedDraft] = useState("");
-  useUnsavedWork(!!(summary.trim() || statement.trim()) && draft !== retainedDraft);
+  const unsaved = !!(summary.trim() || statement.trim()) && draft !== retainedDraft;
+  useLayoutEffect(() => onDraft(unsaved ? { summary, statement } : null), [unsaved, summary, statement, onDraft]);
   const generation = useRef(0), controllers = useRef(new Set<AbortController>()), retainedId = useRef(""), activeSelection = useRef(""), historyVisible = useRef(false), mounted = useRef(true), refusal = useRef(onRefusal); refusal.current = onRefusal;
   const attachment = view.revision.attachment, available = view.sources.filter(source => source.normalizedAvailable), context = JSON.stringify([attachment, view.revision.id, view.revision.revision]);
   function cancel() { generation.current++; for (const controller of controllers.current) controller.abort(); controllers.current.clear(); retainedId.current = ""; activeSelection.current = ""; setSelected(""); setSaved(null); setBusy(false); }

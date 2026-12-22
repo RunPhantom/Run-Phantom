@@ -1,5 +1,5 @@
 import { useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, type Ref } from "react";
-import { replaceEqualDeep } from "@tanstack/react-query";
+import { replaceEqualDeep, useQueryClient } from "@tanstack/react-query";
 import { Link, useSearchParams } from "react-router-dom";
 import { ArrowUpRight, ListChecks } from "lucide-react";
 import { Button } from "../ui/button";
@@ -8,6 +8,7 @@ import { DisabledReason, Field, Select } from "./field";
 import { buildRule, emptyRule, ruleDraft, ruleLabel, RuleEditor, textareaClass, type RuleDraft } from "./RuleEditor";
 import { ResponseSpanSelect, SnapshotPreview } from "./SnapshotPreview";
 import { evaluationsApi, type DatasetRevision, type DatasetCaseDraft, type Snapshot } from "../../api/evaluations";
+import { ApiError } from "../../api/request";
 import { useRuns } from "../../hooks/use-runs";
 import { runOptionLabel } from "./EvaluationOverview";
 import { copyCaseExtras } from "../../../../src/evaluations/case-extras";
@@ -43,7 +44,9 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, initialCa
   const staged = cases !== savedCases;
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState(""), [saveError, setSaveError] = useState("");
-  const alert = useRef<HTMLParagraphElement>(null);
+  const [refused, setRefused] = useState(false);
+  const queryClient = useQueryClient();
+  const alert = useRef<HTMLDivElement>(null);
   useEffect(() => { if (error || saveError) alert.current?.scrollIntoView({ block: "nearest" }); }, [error, saveError]);
   const [notice, setNotice] = useState("");
   const historical = revision.version < latestVersion;
@@ -120,7 +123,13 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, initialCa
     }, () => { if (!controller.signal.aborted) setSourceState("error"); });
     return () => controller.abort();
   }, [sourceRunId, sourceSpanId, historical, refresh]);
-  async function perform(operation: () => Promise<void>) { if (busy) return; setBusy(true); setError(""); setSaveError(""); try { await operation(); } catch (cause) { setSaveError(cause instanceof Error ? cause.message : "Could not update the dataset."); } finally { setBusy(false); } }
+  async function perform(operation: () => Promise<void>) { if (busy) return; setBusy(true); setError(""); setSaveError(""); try { await operation(); } catch (cause) {
+    setSaveError(cause instanceof Error ? cause.message : "Could not update the dataset.");
+    const conflict = cause instanceof ApiError && cause.status === 409;
+    setRefused(conflict);
+    // The list then shows which newer revision these edits are behind.
+    if (conflict) void queryClient.invalidateQueries({ queryKey: ["evaluations", "datasets"] });
+  } finally { setBusy(false); } }
   function casesWithForm(): DatasetCaseDraft[] {
     if (!caseName.trim()) throw new Error("Case name is required.");
     if (!sourceRunId && !overrideInput) throw new Error("Choose a source run or explicitly provide reference input.");
@@ -162,7 +171,10 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, initialCa
   const saveBlocker = single ? !changed && "Change the case to save a new revision."
     : changed ? (editing === null ? "Add the case or discard its edits before saving." : "Update the case draft or discard its edits before saving.")
     : !staged ? "Add, edit or remove a case first." : null;
-  const problem = (text: string) => text && <p ref={alert} role="alert" className="scroll-my-6 text-13 text-rp-danger">{text}</p>;
+  const problem = (text: string) => text && <div ref={alert} className="scroll-my-6 space-y-1 text-13">
+    <p role="alert" className="text-rp-danger">{text}</p>
+    {text === saveError && refused && <p role="status" className="text-rp-ink-soft">Your edits are still here but not saved. Copy what you need first, because reloading or refreshing discards them.</p>}
+  </div>;
   return <section aria-label="Dataset cases" className="space-y-5">
     <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-sm font-semibold">{single ? "Edit case" : `Cases · revision ${revision.version}`}</h2><span className="text-xs text-[color:var(--rp-ink-muted)]">{[!single && `${cases.length} of 50 cases`, unsaved && "Unsaved changes"].filter(Boolean).join(" · ")}</span></div>
     {historical && <p className="text-xs text-[color:var(--rp-warning)]">This is an immutable historical revision. Select the latest revision to make changes.</p>}

@@ -10,7 +10,7 @@ function UpstreamError({ message }: { message: string | undefined }) {
 
 export function ReportsPage() {
   const datasets = useDatasets(), experiments = useExperiments();
-  return <LeaveGuard title="Leave this report?" description="Your unsaved roster or completion summary will be lost.">
+  return <LeaveGuard title="Leave this report?">
     <ReportNavigation /><UpstreamError message={(datasets.error ?? experiments.error)?.message} />
     <ExternalEvidencePanel datasets={datasets.isError ? [] : datasets.data ?? []} experiments={experiments.data ?? []} />
   </LeaveGuard>;
@@ -18,6 +18,8 @@ export function ReportsPage() {
 
 export function FindingsPage() {
   const datasets = useDatasets(), experiments = useExperiments();
-  return <><ReportNavigation /><UpstreamError message={(datasets.error ?? experiments.error)?.message} />
-    <FindingComparison experiments={experiments.data ?? []} /></>;
+  return <LeaveGuard title="Leave this comparison?">
+    <ReportNavigation /><UpstreamError message={(datasets.error ?? experiments.error)?.message} />
+    <FindingComparison experiments={experiments.data ?? []} />
+  </LeaveGuard>;
 }
