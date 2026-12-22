@@ -101,7 +101,7 @@ test("MCP tool-argument cases distinguish the same tool called for the wrong cus
   const failing = await experiment(revision, "refund-wrong", "Wrong refund");
   expect(passing.verdict).toBe("pass");
   expect(failing.verdict).toBe("fail");
-  expect(failing.results[0].checks[0].evaluatorVersion).toBe("toolargs:1");
+  expect(failing.results[0].checks[0].evaluatorVersion).toBe("toolargs:2");
   expect((await call<Comparison>("eval_compare", { baseline: passing.id, candidate: failing.id })).summary.regressions).toBe(1);
 });
 

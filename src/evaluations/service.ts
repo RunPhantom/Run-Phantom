@@ -2,9 +2,9 @@ import { randomUUID } from "node:crypto";
 import { summarizeJudgeSpend } from "./judge-usage";
 import { decimalSum } from "./decimal";
 import { EVALUATION_VERSION, SNAPSHOT_VERSION, EVALUATION_LIMITS as L, type Rule, type RuleResult, type Status, type DatasetCase, type DatasetCaseDraft, type DatasetExport, type Experiment, type Comparison } from "./protocol";
-import { parseDatasetCreate, parseDatasetUpdate, parseDatasetExport, parseExperimentDraft, parseReviewDraft, parseId, EvaluationError } from "./validation";
+import { parseDatasetCreate, parseDatasetUpdate, parseDatasetExport, parseExperimentDraft, parseReviewDraft, parseComparisonPairs, parseId, EvaluationError } from "./validation";
 import { sanitizeInput, sanitizeSnapshotText } from "./snapshot";
-import { evaluateRule, boundRuleResult, CODE_EVALUATOR_VERSION, TOOL_ARGUMENT_EVALUATOR_VERSION } from "./rules";
+import { evaluateRule, boundRuleResult, evaluatorVersion } from "./rules";
 import { evaluateRubric } from "./judge";
 import { loadSnapshot } from "./loader";
 import * as store from "./store";
@@ -22,7 +22,7 @@ function portableDataset(name: string, cases: DatasetCase[]): DatasetExport {
 }
 function pending(rule: Rule, reason = "Pending evaluation"): RuleResult {
   return boundRuleResult({ status: "inconclusive", source: rule.kind === "rubric" ? "llm" : "code",
-    evaluatorVersion: rule.kind === "rubric" ? "rubric:1" : rule.kind === "toolArgument" ? TOOL_ARGUMENT_EVALUATOR_VERSION : CODE_EVALUATOR_VERSION, score: null, reason,
+    evaluatorVersion: evaluatorVersion(rule), score: null, reason,
     actual: null, expected: rule, spanIds: [], redacted: false, truncated: false });
 }
 function aggregate(experiment: Experiment): void {
@@ -195,21 +195,40 @@ export class EvaluationService {
     const draft = parseReviewDraft(body);
     return store.addReview(parseId(id), { ...draft, note: safeText(draft.note) });
   }
+  compareSummaries(value: unknown) {
+    // Newest first. Adjacent rows usually share one experiment. Keep just that
+    // baseline, not an entire page of potentially multi-megabyte snapshots.
+    let previous: Experiment | undefined;
+    return parseComparisonPairs(value).map(({ baseline, candidate }) => {
+      try {
+        const right = previous?.id === candidate ? previous : store.getExperiment(candidate);
+        previous = store.getExperiment(baseline);
+        return this.compareResults(previous, right).summary;
+      } catch (cause) {
+        if (cause instanceof EvaluationError && [404, 409].includes(cause.status)) return null;
+        throw cause;
+      }
+    });
+  }
   compare(baselineId: string, candidateId: string): Comparison {
     // An experiment always matches itself, so a mistyped baseline would read as a clean regression check.
     if (baselineId === candidateId) throw new EvaluationError("Choose two different experiments to compare", 409);
-    const baseline = store.getExperiment(parseId(baselineId)), candidate = store.getExperiment(parseId(candidateId));
+    return this.compareResults(store.getExperiment(parseId(baselineId)), store.getExperiment(parseId(candidateId)));
+  }
+  private compareResults(baseline: Experiment, candidate: Experiment): Comparison {
+    const baselineId = baseline.id, candidateId = candidate.id;
+    const byCase = new Map(candidate.results.map(result => [result.caseId, result]));
     const compatible = baseline.status === "completed" && candidate.status === "completed" &&
       baseline.evaluationVersion === candidate.evaluationVersion && baseline.snapshotVersion === candidate.snapshotVersion &&
       baseline.datasetId === candidate.datasetId && baseline.datasetVersion === candidate.datasetVersion && baseline.datasetHash === candidate.datasetHash &&
       baseline.results.length === candidate.results.length && baseline.results.every((left) => {
-        const right = candidate.results.find((result) => result.caseId === left.caseId);
+        const right = byCase.get(left.caseId);
         return !!right && left.checks.length === right.checks.length && left.checks.every((check, index) => check.evaluatorVersion === right.checks[index].evaluatorVersion);
       });
     if (!compatible) throw new EvaluationError("Comparison requires completed experiments with identical dataset revisions and evaluator versions", 409);
     const summary = { regressions: 0, improvements: 0, unchanged: 0, inconclusive: 0 };
     const cases = baseline.results.map((left) => {
-      const right = candidate.results.find((result) => result.caseId === left.caseId)!;
+      const right = byCase.get(left.caseId)!;
       const change = left.status === "inconclusive" || right.status === "inconclusive" ? "inconclusive" as const :
         left.status === right.status ? "unchanged" as const : left.status === "pass" ? "regression" as const : "improvement" as const;
       summary[change === "regression" ? "regressions" : change === "improvement" ? "improvements" : change]++;

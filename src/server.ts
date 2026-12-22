@@ -153,7 +153,7 @@ import { createComparisonProviderClient } from "./prompts/providers";
 import { EvidenceError } from "./evaluations/evidence-protocol";
 import { evidenceBinaryHandler, evidenceJsonBody } from "./evaluations/evidence-router";
 import { EVALUATION_LIMITS } from "./evaluations/protocol";
-import { parseJsonEvidence, LossyJsonNumberError } from "./evaluations/json-evidence";
+import { parseJsonEvidence, parseUniqueJsonEvidence, DuplicateJsonKeyError, LossyJsonNumberError } from "./evaluations/json-evidence";
 import { hasDuplicateJsonKeys } from "./json-keys";
 import { ANALYTICS_LIMITS, CostAnalyticsError } from "./pricing/analytics";
 import { getLocalCostAnalytics } from "./pricing/local";
@@ -1221,7 +1221,12 @@ export async function createServer(port: number, options: { comparisons?: Compar
   app.use("/api/verification", express.json({ limit: VERIFICATION_LIMITS.MAX_FRAME_BYTES, verify: verifyVerificationChangeRequest }));
   app.use("/api/evaluations", express.json({
     limit: EVALUATION_LIMITS.MAX_REQUEST,
-    verify: (_req, _res, body, encoding) => { parseJsonEvidence(new TextDecoder(encoding).decode(body)); },
+    verify: (_req, _res, body, encoding) => {
+      let text: string;
+      try { text = new TextDecoder(encoding, { fatal: true }).decode(body); }
+      catch { throw new SyntaxError("Invalid evaluation request encoding"); }
+      parseUniqueJsonEvidence(text);
+    },
   }));
   app.use("/api/pricing", express.json({
     limit: ANALYTICS_LIMITS.requestBytes,
@@ -1250,7 +1255,7 @@ export async function createServer(port: number, options: { comparisons?: Compar
   // node_modules paths (and the OS username). Keep the JSON error contract.
   app.use((err: unknown, _req: Request, res: Response, next: NextFunction) => {
     if (!err) return next();
-    if (err instanceof LossyJsonNumberError) {
+    if (err instanceof LossyJsonNumberError || err instanceof DuplicateJsonKeyError) {
       res.status(400).json({ error: err.message });
       return;
     }
