@@ -192,3 +192,17 @@ test("first worker failure prevents a concurrently granted peer from starting it
   for (let i = 0; i < 5; i++) await Promise.resolve();
   expect(calls).toBe(0); expect(publications).toBe(2); expect(slots.counts()).toEqual({ active: 0, queued: 0 });
 });
+
+test("an attempt stopped before its callback is not reported as a possible side effect", async () => {
+  const controller = new AbortController();
+  let calls = 0;
+  const result = await executeFrozen(freezeExecution(revision(), parseExecutionDraft(draft({ timeoutMs: 10_000 }))), async () => {
+    calls++;
+    return { status: "transport_success", runId: null, actualCostUsd: null };
+  }, {
+    signal: controller.signal, slots: new DispatchSlots(),
+    publish: state => { if (state.cases[0].attempts[0].status === "running") controller.abort(); },
+  });
+  expect(calls).toBe(0);
+  expect(result.cases[0].attempts[0]).toMatchObject({ status: "cancelled", sideEffects: "not_dispatched", startedAt: null });
+});

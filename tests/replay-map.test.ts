@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { _replayTraceMapSize, getReplayTrace, setReplayTrace } from "../src/replay-map";
+import { _replayTraceMapSize, getReplayTrace, getReplayTraces, setReplayTrace } from "../src/replay-map";
 
 test("refreshing a replay identity changes eviction order without growing the 1,000-entry cache", () => {
   for (let index = 0; index < 1000; index++) setReplayTrace(`capacity-${index}`, `trace-${index}`);
@@ -17,4 +17,13 @@ test("refreshing a replay identity changes eviction order without growing the 1,
   expect(getReplayTrace("capacity-0")).toBeUndefined();
   expect(getReplayTrace("replacement-0")).toBeUndefined();
   expect(getReplayTrace("replacement-1000")).toBe("replacement-trace-1000");
+});
+
+test("a replay identity keeps its latest trace and shows when another trace also claimed it", () => {
+  expect(getReplayTraces("claimed")).toEqual([]);
+  for (const trace of ["first", "first"]) setReplayTrace("claimed", trace);
+  expect(getReplayTraces("claimed")).toEqual(["first"]);
+  for (const trace of ["second", "third", "second"]) setReplayTrace("claimed", trace);
+  expect(getReplayTraces("claimed")).toEqual(["third", "second"]);
+  expect(getReplayTrace("claimed")).toBe("second");
 });

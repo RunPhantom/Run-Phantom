@@ -2,14 +2,19 @@ import { useState } from "react";
 import { useBlocker, useSearchParams } from "react-router-dom";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Button } from "../ui/button";
+import { useRunPhantomEvent } from "../../hooks/use-runphantom-ws";
 import { ReviewQueues } from "./ReviewQueues";
 
 export function ReviewQueuesRoute() {
   const [params] = useSearchParams();
+  const [generation, setGeneration] = useState(0);
+  useRunPhantomEvent("clear", () => setGeneration(value => value + 1));
+  const [id] = params.getAll("runId");
+  const linkedRunId = id && params.getAll("runId").length === 1 && id.length <= 128 && !id.includes(String.fromCharCode(0)) ? id : "";
   const [pending, setPending] = useState({ retained: 0, inFlight: 0 });
   const blocker = useBlocker(pending.retained > 0 || pending.inFlight > 0);
   return <>
-    <ReviewQueues initialQueueId={params.get("queueId") ?? ""} initialItemId={params.get("itemId") ?? ""} onRetainedChange={setPending} />
+    <ReviewQueues key={JSON.stringify([generation, params.toString()])} linkedRunId={linkedRunId} initialQueueId={params.get("queueId") ?? ""} initialItemId={params.get("itemId") ?? ""} onRetainedChange={setPending} />
     <Dialog.Root open={blocker.state === "blocked"} onOpenChange={open => { if (!open && blocker.state === "blocked") blocker.reset(); }}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-[rgb(14_18_27/0.32)] data-[state=open]:animate-in data-[state=open]:fade-in-0 motion-reduce:animate-none" />
