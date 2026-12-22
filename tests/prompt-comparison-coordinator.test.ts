@@ -64,7 +64,9 @@ test("current membership loss fences HTTP publication but owner cleanup retains 
   const receipt = store.get(operation.id, store.capture("read")); expect(receipt.attempts.every(row => row.status === "authority_lost" && row.payload === null)).toBe(true); expect(receipt.attempts[0].chargeMicrousd).toBe(receipt.attempts[0].reserveMicrousd); expect(calls).toBe(2);
 });
 test("elapsed admission deadline times out actual native response bodies and queued targets without new calls", async () => {
-  const value = input(), now = Date.now(), clock = spyOn(Date, "now"); clock.mockReturnValue(now - 29930);
+  // Two seconds of the 30 s allowance remain. Both first requests must arrive before it ends; with 70 ms left, one did
+  // not on hosted Windows (runs 50951333822 and 50951337735).
+  const value = input(), now = Date.now(), clock = spyOn(Date, "now"); clock.mockReturnValue(now - 28_000);
   let operation;
   try { operation = store.submit(value, store.capture("edit")); } finally { clock.mockRestore(); }
   coordinator.enqueue(store, operation!, store.capture("edit")); await coordinator.idle();

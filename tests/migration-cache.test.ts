@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { Database } from "bun:sqlite";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { migrate } from "drizzle-orm/bun-sqlite/migrator";
+import { removeOwnedDirectory } from "../app/tests-e2e/owned-directory";
 
 const checkout = path.resolve(import.meta.dir, "..");
 const migrations = path.join(checkout, "drizzle");
@@ -24,7 +25,8 @@ console.log(JSON.stringify({tables:db.query("SELECT name FROM sqlite_master WHER
     `--define=__RUNPHANTOM_VERSION__=${JSON.stringify(version)}`, "--define=__RUNPHANTOM_PACKAGED__=true", "--define=__RUNPHANTOM_SOURCE_ROOT__=\"/no-source-checkout\""], { cwd: checkout, timeout: 30_000 });
   if (built.exitCode !== 0) throw new Error(new TextDecoder().decode(built.stderr));
 }, 30_000);
-afterAll(() => fs.rmSync(scratch, { recursive: true, force: true }));
+// Windows can keep a finished executable locked for a moment. Seen as EBUSY in Windows run 50951337735.
+afterAll(() => removeOwnedDirectory(scratch));
 
 function fixture(name: string, change: (cache: string) => void, run: (invoke: (action?: string) => { result: ReturnType<typeof Bun.spawnSync>; body: Record<string, unknown> }, cache: string) => void) {
   const home = path.join(scratch, name), cache = path.join(home, ".runphantom", "migrations", version);
