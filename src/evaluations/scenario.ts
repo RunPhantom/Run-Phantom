@@ -1,7 +1,7 @@
 import { strictEvidenceJson } from "./evidence-reader/json";
 import { readerLimits } from "./evidence-reader/limits";
 import { EVALUATION_LIMITS, UNAVAILABLE_EVIDENCE, type Status } from "./protocol";
-import { mayHaveMoreRuns } from "./tool-evidence";
+import { doubtReason, mayHaveMoreRuns } from "./tool-evidence";
 import { inOrder } from "./tool-matching";
 import { boundedText, EvaluationError, fields, object } from "./validation";
 import { redactText, sanitizeWithReport } from "../verification/serialization";
@@ -23,6 +23,8 @@ export interface CapturedTurn {
   calls: { name: string; error: boolean; spanId: string }[];
   /** Requested tools without a recorded run of their own. Null `tools` means that any tool may be missing. */
   unrecorded: { tools: string[] | null; reason: string } | null;
+  /** Names that a response states outside any request that could be read. */
+  mentioned?: readonly string[];
   /** Why the turn cannot pass. Any listed calls are still certain. */
   unavailable: string | null;
   errors: number | null;
@@ -121,7 +123,7 @@ function checkTools(scenario: Scenario, index: number, actual: TurnResult["actua
     }
     seen.add(name);
   }
-  const evidence = { recorded: actual.calls.map(call => call.name), unrecorded: actual.unrecorded ? actual.unrecorded.tools : [] };
+  const evidence = { recorded: actual.calls.map(call => call.name), unrecorded: actual.unrecorded ? actual.unrecorded.tools : [], mentioned: actual.mentioned };
   const missing = remaining.filter(name => !mayHaveMoreRuns(evidence, name));
   if (missing.length) reasons.push(`Missing calls to ${missing.join(", ")}.`);
   if (!reasons.length && !actual.unavailable && !inOrder(actual.calls.map(call => call.name), expected)) reasons.push("The tools ran in a different order.");
@@ -161,6 +163,10 @@ export function runScenario(scenario: Scenario, captures?: readonly CapturedTurn
     const failed = !issue && reasons.length > 0;
     if (!issue && withheld) reasons.push(withheld);
     else if (!issue && !failed && actual.unrecorded) reasons.push(actual.unrecorded.reason);
+    // Every recorded call matched, so a step that is still open is one that a response only names.
+    else if (!issue && !failed && actual.calls.length < turn.expectedTools.length) {
+      reasons.push(`${doubtReason({ recorded: [], unrecorded: [], mentioned: actual.mentioned }, turn.expectedTools)}.`);
+    }
     turns.push({ expectedInput, actual, status: failed ? "fail" : reasons.length ? "inconclusive" : "pass", reasons });
   }
   const status = turns.some(turn => turn.status === "fail") ? "fail"

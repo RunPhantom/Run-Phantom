@@ -16,6 +16,10 @@ type Layout = "steps" | "one response" | "nested";
 interface World { requests: Call[]; runs: Call[]; layout: Layout; backwards: boolean; hosted?: boolean;
   /** One response is missing in whole, or cut after the requests it starts with. */
   hidden?: { at: number; as: "redacted" | "cut" | "attributes" | "dropped" | "dropped events" | "broken list" };
+  /** One response lists its calls under invented field names. The number picks the shape. */
+  invented?: { at: number; shape: number };
+  /** Whether that shape keeps each name beside its arguments in one object. */
+  paired?: boolean;
   /** Text of a last response that asks for nothing. */
   reply?: string }
 
@@ -46,6 +50,25 @@ const chat = (calls: Call[]) => JSON.stringify([{ role: "assistant",
 /** The Responses API lists its own hosted search beside the functions that the application runs. */
 const responses = (calls: Call[]) => JSON.stringify({ output: calls.map(({ id, name }) => name === OTHER
   ? { type: "web_search_call", id, status: "completed" } : { type: "function_call", id: "item", call_id: id, name, arguments: "{}" }) });
+/** A shape that no framework uses. Its words are random syllables, so no list of known fields can recognize it. */
+function invented(calls: Call[], shape: number, paired: boolean): string {
+  let seed = shape * 2654435761 % 4294967296;
+  const pick = (count: number) => { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; return Math.floor(seed / 4294967296 * count); };
+  const word = () => Array.from({ length: 2 + pick(2) }, () => ["ba", "ke", "zo", "mi", "ru", "ta", "vo", "nel", "dri", "qua"][pick(10)]).join("");
+  const [who, what, which, where] = Array.from({ length: 4 }, (_, index) => word() + "abcd"[index]);
+  const values = [{ amount: 249 }, { order: "25", note: "Late parcel" }, {}, { deep: { order: 7 } }][pick(4)], text = pick(2) === 1;
+  const entries = calls.map(({ id, name }): unknown => {
+    const item = pick(2) ? { [who]: name, [what]: text ? JSON.stringify({ order: "25" }) : values } : { [what]: text ? JSON.stringify({ order: "25" }) : values, [who]: name };
+    if (paired) return { ...(id && pick(2) ? { [which]: id } : {}), ...item, ...(pick(2) ? { [where]: true } : {}) };
+    return [name, { [name!]: values }, { [who]: { [which]: name }, [what]: values }, [name, values], { [who]: name }][pick(5)];
+  });
+  let value: unknown = calls.length === 1 && pick(2) ? entries[0] : entries;
+  for (let depth = pick(4); depth > 0; depth--) value = pick(3) ? { [word()]: value } : { [word()]: "Let me check.", [word()]: value };
+  if (pick(3) === 0) value = { role: "assistant", ...(pick(2) ? { content: "Let me check.", [word()]: value } : { content: [{ type: "text", text: "Let me check." }, { [word()]: value }] }) };
+  const json = JSON.stringify(value);
+  // The same data as another language prints it.
+  return pick(3) === 0 && !text ? json.replace(/"/g, "'").replace(/\btrue\b/g, "True") : json;
+}
 function capture(world: World): Snapshot {
   const groups = world.layout === "one response" ? [world.requests] : world.requests.map(call => [call]);
   const models = groups.map((calls, index) => {
@@ -53,6 +76,7 @@ function capture(world: World): Snapshot {
     const text = hidden === "redacted" ? "[REDACTED]" : hidden === "cut" ? whole.slice(0, world.hosted ? -2 : -3) + ',{"type":"tool_ca' : whole;
     const made = span(`m${index}`, "LLM_GENERATION", 2 + index, 90 - index, { "gen_ai.operation.name": "chat", [world.hosted ? "output.value" : "gen_ai.output.messages"]: text },
       world.layout === "nested" && index ? `m${index - 1}` : "root");
+    if (world.invented?.at === index) return { ...made, attributes: JSON.stringify({ "openinference.span.kind": "LLM", "output.value": invented(calls, world.invented.shape, world.paired!) }) };
     // The exporter reports what it left out. Text that is still there does not show that nothing else was.
     if (hidden === "dropped") return { ...made, attributes: JSON.stringify({ "gen_ai.operation.name": "chat", "gen_ai.completion.0.content": "Let me check." }), otlp_evidence: JSON.stringify({ droppedAttributesCount: 2, events: [] }) };
     if (hidden === "dropped events") return { ...made, attributes: JSON.stringify({ "gen_ai.operation.name": "chat" }), otlp_evidence: JSON.stringify({ droppedEventsCount: 2, events: [] }) };
@@ -148,7 +172,7 @@ function possible(world: World): number[] {
 
 interface Tally { worlds: number; verdicts: number; inconclusive: number; avoidable: Record<string, number>; mistakes: number; wrong: string[] }
 const verdicts = new Map<string, Status[]>();
-function judge(label: string, worlds: Iterable<World>): Tally {
+function judge(label: string, worlds: Iterable<World>, judged = checks): Tally {
   const tally: Tally = { worlds: 0, verdicts: 0, inconclusive: 0, avoidable: {}, mistakes: 0, wrong: [] };
   for (const world of worlds) {
     const snapshot = { ...capture(world), capturedAt: 0 }, masks = possible(world), key = JSON.stringify(snapshot);
@@ -156,6 +180,7 @@ function judge(label: string, worlds: Iterable<World>): Tally {
     verdicts.set(key, found);
     tally.worlds++;
     checks.forEach((check, index) => {
+      if (!judged.includes(check)) return;
       const verdict = found[index], mask = masks[index];
       tally.verdicts++;
       if (verdict === "inconclusive") {
@@ -204,6 +229,22 @@ describe("tool evidence against an independent oracle", () => {
       }
     };
     expect(judge("unreadable", worlds()).wrong).toEqual([]);
+  }, 120_000);
+
+  test("a response in a shape that nobody has seen never leads to a wrong verdict", () => {
+    const named = requestKinds.filter(call => call.name !== null);
+    const worlds = function* (paired: boolean) {
+      let shape = paired ? 1 : 1_000_000;
+      for (const world of everyWorld(named, 2, multisets(runKinds, 2))) {
+        for (let at = 0; at < (world.layout === "one response" ? 1 : world.requests.length); at++) for (let again = 0; again < 2; again++) yield { ...world, paired, invented: { at, shape: shape++ } };
+      }
+    };
+    const tally = judge("invented, name beside arguments", worlds(true));
+    expect(tally.wrong).toEqual([]);
+    expect(tally.worlds).toBeGreaterThan(10_000);
+    // A name on its own, or used as a key, can be any word. Checks that state the tool still have to notice it.
+    const stated = checks.filter(check => /^(?:forbidden|required|sequence|attempts)/.test(check.label));
+    expect(judge("invented, any place for the name", worlds(false), stated).wrong).toEqual([]);
   }, 120_000);
 
   test("hosted and structured-output tools without a run never lead to a wrong verdict", () => {

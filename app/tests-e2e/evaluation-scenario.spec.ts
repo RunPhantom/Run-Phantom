@@ -304,7 +304,7 @@ test("a reply that starts with JSON passes, and a response that the exporter dro
   }
 });
 
-test("a broken, bare or twice encoded request for another tool keeps the turn open", async ({ page, request, runPhantom }) => {
+test("a broken, bare, twice encoded or unknown request for another tool keeps the turn open", async ({ page, request, runPhantom }) => {
   const attr = (key: string, stringValue: string) => ({ key, value: { stringValue } });
   const user = "Wait, how much would I get back?", reply = "You would get $249 back.";
   const message = JSON.stringify([{ role: "assistant", parts: [{ type: "tool_call", id: "c1", name: "issue_refund", arguments: {} }] }]);
@@ -316,6 +316,8 @@ test("a broken, bare or twice encoded request for another tool keeps the turn op
     ["output.value", '[{"id":"c1","type":"function","function":{"name":"issue_refund","arguments":"{}"}}]'],
     ["gen_ai.output.messages", JSON.stringify(message)],
     ["gen_ai.completion.0.content", '["Let me do that.", {"type":"tool_use","id":"c1","na'],
+    ["output.value", JSON.stringify({ replies: [{ role: "assistant", content: [{ tool_call: { tool_name: "issue_refund", arguments: { amount: 249 }, id: "c1" } }] }] })],
+    ["output.value", JSON.stringify({ steps: [{ go: "issue_refund", by: { amount: 249 } }] })],
   ];
   const ids = answers.map((_, index) => `${"b".repeat(31)}${index}`);
   for (const [index, [key, value]] of answers.entries()) {
@@ -334,7 +336,7 @@ test("a broken, bare or twice encoded request for another tool keeps the turn op
     expect([value, snapshot.toolsComplete, snapshot.tools.map((tool: { name: string }) => tool.name)]).toEqual([value, false, ["lookup_order"]]);
   }
   page.on("dialog", dialog => void dialog.accept());
-  for (const runId of [ids[0], ids[4]]) {
+  for (const runId of [ids[0], ids[4], ids[8]]) {
     await page.goto(`${runPhantom.url}/evaluations?view=scenarios&runId=${runId}`);
     await page.getByRole("button", { name: "Start from messages" }).click();
     await page.getByRole("button", { name: "Copy messages" }).click();

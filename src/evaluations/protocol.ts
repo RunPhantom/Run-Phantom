@@ -5,7 +5,7 @@ export const SNAPSHOT_VERSION = 1 as const;
 export const UNAVAILABLE_EVIDENCE = /\[(?:REDACTED|TRUNCATED|UNSERIALIZABLE|CIRCULAR|UNAVAILABLE)\]|__REDACTED__/i;
 export const EVALUATION_LIMITS = {
   MAX_SPANS: 5000, MAX_TRACE_DEPTH: 128, MAX_PAYLOAD_BYTES: 64 * 1024, MAX_ACQUIRED_PAYLOAD_BYTES: 32 * 1024 * 1024, MAX_DATASETS: 50, MAX_REVISIONS: 20,
-  MAX_CASES: 50, MAX_RULES: 8, MAX_TAGS: 8, MAX_NAME: 128, MAX_UNRECORDED_TOOLS: 20, MAX_EXPECTED: 4096,
+  MAX_CASES: 50, MAX_RULES: 8, MAX_TAGS: 8, MAX_NAME: 128, MAX_UNRECORDED_TOOLS: 20, MAX_MENTIONED_BYTES: 8 * 1024, MAX_EXPECTED: 4096,
   MAX_RUBRIC: 2000, MAX_NOTE: 2000, MAX_REQUEST: 2 * 1024 * 1024, MAX_SNAPSHOT: 64 * 1024,
   MAX_TEXT_BYTES: 16 * 1024, MAX_FROZEN_EXPERIMENT: 3 * 1024 * 1024, MAX_RESULT_BYTES: 2048,
   MAX_TOOL_ARGUMENT_BYTES: 8 * 1024, MAX_TOOL_ARGUMENT_TOTAL_BYTES: 16 * 1024,
@@ -74,6 +74,8 @@ export interface Snapshot {
   toolsComplete: boolean;
   /** Set only when every call that may be missing is a request for one of these tools. Absent with incomplete tools means any tool may be missing. */
   unrecordedTools?: string[];
+  /** Names that a response states outside any request that could be read. They leave a tool with that name in doubt, and no other. */
+  mentionedNames?: string[];
   metrics: SnapshotMetrics;
   models: Array<{ provider: string; model: string; requests: number; errorSpans: number | null; inputTokens: number | null; outputTokens: number | null; costUsd: number | null }>;
   redacted: boolean; truncated: boolean;

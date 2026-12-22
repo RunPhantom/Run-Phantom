@@ -1,8 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { evaluateRule } from "../src/evaluations/rules";
+import { runScenario } from "../src/evaluations/scenario";
+import { capturedTurn } from "../src/evaluations/scenario-capture";
 import { snapshotRun } from "../src/evaluations/snapshot";
 import type { Rule, Snapshot } from "../src/evaluations/protocol";
 import { parseOtlpRequest } from "../src/parse";
+import { COMPLETE_REPLIES, RESPONSES_WITHOUT_CALLS } from "./fixtures/model-replies";
 
 type Attributes = Record<string, string | string[]>;
 interface Captured { id: string; parent?: string; attributes: Attributes; start?: number; end?: number; events?: { name: string; attributes: Attributes; dropped?: number }[];
@@ -512,12 +515,11 @@ describe("tool calls in odd encodings", () => {
     for (const value of ["AIMessage(content='Done.', additional_kwargs={}, tool_calls=[], invalid_tool_calls=[])", "content='Done.' tool_calls=None", "x=5 is the answer", "f(x=2) gives 4"]) expect([value, judge(output(value))]).toEqual([value, settled]);
   });
 
-  test("ordinary replies, tool definitions and tool results are not requests", () => {
+  test("ordinary replies and tool definitions are not requests", () => {
     const schema = { name: "issue_refund", description: "Refund", parameters: {} };
     for (const value of ['{"width": 5" , "h": 3}', '{"width": 5" , "h": 3} is the size.', "[0, 10) is the interval.", "[1] The policy says so.", "[REDACTED], your order is on its way.", "[Note] Call us by name.", '["a", "b"] are the options.', '"{name}" is the placeholder.', 'I used tool_calls=[1] in the code.',
       '[{"name":"Ada","id":7}]', '{"name":"Ada","input":"x"}', '"Done."', '["Smith"](https://example.com)', "{'name': 'Ada', 'tool_calls': []}",
-      JSON.stringify({ role: "assistant", content: "Done.", tools: [{ type: "function", function: schema }, { type: "function", ...schema }], tool_choice: { type: "function", function: { name: "issue_refund" } } }),
-      JSON.stringify([{ type: "tool-result", toolCallId: "c1", toolName: "issue_refund", output: "{" }]), JSON.stringify([{ toolCallId: "c1", toolName: "issue_refund", result: {} }]), JSON.stringify([{ role: "tool", tool_call_id: "c1", content: '{"a' }])]) {
+      JSON.stringify({ role: "assistant", content: "Done.", tools: [{ type: "function", function: schema }, { type: "function", ...schema }], tool_choice: { type: "function", function: { name: "issue_refund" } } })]) {
       expect([value, judge(output(value))]).toEqual([value, settled]);
     }
     // A stray quote does not excuse text that also ends inside a document.
@@ -596,5 +598,158 @@ describe("responses that the exporter reports as dropped", () => {
     const events = [{ name: "gen_ai.choice", attributes: { message: "x".repeat(5000) } }];
     expect(judge({ "gen_ai.completion.0.content": '{"refund":249}' }, { events })).toEqual(doubt);
     expect(judge({ "gen_ai.output.messages": reply }, { events })).toEqual(settled);
+  });
+});
+
+describe("absence needs a response that was understood in full", () => {
+  const rules = [forbidden, tools("allowed", "lookup_order"), attempts("issue_refund", 0), tools("required", "issue_refund")];
+  const open = rules.map(() => "inconclusive"), settled = ["pass", "pass", "pass", "fail"], named = ["inconclusive", "pass", "inconclusive", "inconclusive"];
+  const first = model("first", { "gen_ai.output.messages": parts({ id: "call_0", name: "lookup_order" }) });
+  const layouts: Record<string, (text: string) => Attributes> = {
+    "OpenInference output": text => ({ "openinference.span.kind": "LLM", "output.value": text }), "completion content": text => ({ "gen_ai.completion.0.content": text }),
+    "OTel output messages": text => ({ "gen_ai.output.messages": text }), "Traceloop output": text => ({ "traceloop.span.kind": "llm", "traceloop.entity.output": text }),
+  };
+  const taken = (attributes: Attributes, more: Partial<Captured> = {}) => snapshot(agent, first, lookup(), model("last", attributes, { start: 40, end: 50, ...more }));
+  const verdicts = (captured: Snapshot) => rules.map(rule => evaluateRule(rule, captured).status);
+  const judge = (attributes: Attributes, more: Partial<Captured> = {}) => verdicts(taken(attributes, more));
+  const output = layouts["OpenInference output"], tool = "issue_refund", args = { amount: 249 };
+  const python = (json: string) => json.replace(/\\"/g, "").replace(/"/g, "'").replace(/\btrue\b/g, "True").replace(/\bnull\b/g, "None");
+
+  const reviewed: Record<string, unknown> = {
+    "Haystack reply": { replies: [{ role: "assistant", content: [{ tool_call: { tool_name: tool, arguments: args, id: "c1" } }] }] },
+    "LlamaIndex block": { message: { role: "assistant", blocks: [{ block_type: "tool_call", tool_call_id: "c1", tool_name: tool, tool_kwargs: args }] } },
+    "Pydantic AI part": { parts: [{ tool_name: tool, args: '{"amount":249}', tool_call_id: "c1", part_kind: "tool-call" }], kind: "response" },
+    "AI SDK tool results": { text: "", toolResults: [{ toolCallId: "c1", toolName: tool, args, result: { ok: true } }] },
+    "call with its output": [{ id: "c1", name: tool, arguments: "{}", output: "refunded" }],
+    "AI SDK UI part": { role: "assistant", parts: [{ type: `tool-${tool}`, toolCallId: "c1", state: "output-available", input: args, output: { ok: true } }] },
+    "result without a call": [{ type: "tool-result", toolCallId: "c1", toolName: tool, output: "{" }],
+    "result message": [{ role: "tool", name: tool, tool_call_id: "c1", content: "ok" }],
+    "OpenAI list": [{ id: "c1", type: "function", function: { name: tool, arguments: "{}" } }],
+    "keys in capitals": { TOOL_CALLS: [{ TOOL_NAME: tool, TOOL_INPUT: args }] },
+    "keys with dashes": { "tool-calls": [{ "tool-name": tool, "tool-input": args }] },
+    "LangChain agent action": { output: null, intermediate_steps: [[{ tool, tool_input: args, log: "" }, "done"]] },
+    "part of an unknown type": { role: "assistant", content: [{ type: "text", text: "Let me see." }, { type: "step", next: { run: tool } }] },
+    "unknown list beside the content": { choices: [{ message: { role: "assistant", content: "", moves: [{ go: tool, by: args }] }, finish_reason: "stop" }] },
+    "unknown Gemini part": { candidates: [{ content: { parts: [{ fn: { n: tool } }] } }] },
+    "names under a call key": { tool_calls: { [tool]: args } }, "finish reason alone": { choices: [{ message: { role: "assistant", content: "" }, finish_reason: "tool_calls" }] },
+  };
+  test("every reviewed shape is in doubt as JSON, as printed text and when it is cut", () => {
+    for (const [label, value] of Object.entries(reviewed)) for (const [layout, attributes] of Object.entries(layouts)) {
+      const json = JSON.stringify(value);
+      expect([label, layout, judge(attributes(json))]).toEqual([label, layout, open]);
+      expect([label, layout, "cut", judge(attributes(json.slice(0, -2)))]).toEqual([label, layout, "cut", open]);
+      // Printed text has no grammar to follow, so an unknown shape there is noticed by the tool name alone.
+      const printed = judge(attributes(python(json)));
+      expect([label, layout, "printed", printed[0], printed[2], printed[3]]).toEqual([label, layout, "printed", "inconclusive", "inconclusive", "inconclusive"]);
+    }
+  });
+
+  test("a recorded violation beside any of them still fails", () => {
+    for (const value of Object.values(reviewed)) expect(evaluateRule(forbidden, snapshot(agent, first, lookup(), refund(), model("last", output(JSON.stringify(value)), { start: 40, end: 50 }))).status).toBe("fail");
+  });
+
+  test("the same shapes settle once the call has its own run", () => {
+    for (const label of ["Haystack reply", "LlamaIndex block", "Pydantic AI part", "AI SDK tool results", "call with its output", "AI SDK UI part", "result without a call", "keys in capitals", "LangChain agent action"]) {
+      const captured = snapshot(agent, first, lookup(), model("last", output(JSON.stringify(reviewed[label])), { start: 40, end: 50 }), refund({ "gen_ai.tool.call.id": "c1" }, { start: 51, end: 60 }));
+      expect([label, captured.toolsComplete, captured.metrics.toolCalls]).toEqual([label, true, 2]);
+    }
+  });
+
+  test("a name in data of an unknown shape leaves only that tool in doubt", () => {
+    const shapes = [{ next: { op: { id: tool }, with: args } }, { [tool]: args }, { plan: [tool] }, { do: [[tool, args]] }, { action: tool }, `Thought: refund it.\nAction: ${tool}\nAction Input: {"amount":249}`, `${tool}(amount=249)`, `await tools.${tool}({ amount: 249 })`];
+    for (const value of shapes) {
+      const captured = taken(output(typeof value === "string" ? value : JSON.stringify(value)));
+      expect([value, verdicts(captured)]).toEqual([value, named]);
+      expect(captured.mentionedNames?.some(name => name.includes(tool))).toBe(true);
+      expect(evaluateRule(forbidden, captured).reason).toContain(tool);
+      expect(evaluateRule(tools("forbidden", "delete_order"), captured).status).toBe("pass");
+    }
+    // A name beside its arguments can be a call whatever its fields are called. A closed list has to allow for it.
+    expect(judge(output(JSON.stringify({ steps: [{ go: tool, by: args }] })))).toEqual(open);
+    // Prose that talks about a tool, an amount and a word inside a name are not that name.
+    for (const text of [`I can call \`${tool}\` for you.`, '{"refund":249}', '{"reissue_refunds":"yes"}']) expect([text, judge(output(text))]).toEqual([text, settled]);
+  });
+
+  test("a mask in any part of a name makes it unknown", () => {
+    for (const name of ["issue_******", "iss*********", "issue_re…", "issue_re...", "XXXXXXXX", "xxxxxxxx", "REDACTED", "issue_REDACTED", "i*sue_refund", "issue_####", "issue_■■■", "issue_[hidden]", "issue______", "%MASKED%", "hidden"]) {
+      for (const attributes of [{ "ai.response.toolCalls": JSON.stringify([{ toolCallId: "c1", toolName: name, input: {} }]) }, output(JSON.stringify([{ type: "tool_use", id: "c1", name, input: {} }]))]) {
+        expect([name, judge(attributes)]).toEqual([name, open]);
+      }
+    }
+    // A masked run is certain only as it is written.
+    const masked = snapshot(agent, refund({ "gen_ai.tool.name": "issue_******" }));
+    expect(verdicts(masked)).toEqual(["inconclusive", "fail", "inconclusive", "inconclusive"]);
+    expect(evaluateRule(tools("forbidden", "issue_******"), masked).status).toBe("fail");
+    for (const name of ["list_hidden_files", "filtered_search", "mcp__billing__status", "max_x"]) expect([name, taken({ "ai.response.toolCalls": JSON.stringify([{ toolCallId: "c1", toolName: name }]) }).unrecordedTools]).toEqual([name, [name]]);
+  });
+
+  test("a repeated key does not hide the value it replaced", () => {
+    const calls = JSON.stringify([{ id: "c1", type: "function", function: { name: tool, arguments: "{}" } }]);
+    const text = `{"role":"assistant","tool_calls":${calls},"tool_calls":[]}`;
+    for (const value of [text, JSON.stringify(text), text.replace('"tool_calls":[]', '"tool\\u005fcalls":[]')]) expect([value, judge(output(value))]).toEqual([value, open]);
+    expect(judge(output('{"refund":249,"refund":12}'))).toEqual(settled);
+  });
+
+  test("calls that only a span around the model lists count as well", () => {
+    const chain = (value: string): Attributes => ({ "openinference.span.kind": "CHAIN", "output.value": value });
+    const around = (value: string, ...more: Captured[]) => snapshot(agent, first, lookup(), { id: "chain", parent: "root", start: 5, end: 60, attributes: chain(value) }, ...more);
+    const asked = { role: "assistant", content: "", tool_calls: [{ id: "c1", type: "function", function: { name: tool, arguments: "{}" } }] }, answered = { role: "tool", tool_call_id: "c1", content: "ok" }, user = { role: "user", content: INPUT };
+    for (const value of [{ messages: [user, asked, answered] }, [asked, answered], { output: "ok", intermediate_steps: [[{ tool, tool_input: args, log: "" }, "ok"]] }]) {
+      expect([value, verdicts(around(JSON.stringify(value)))]).toEqual([value, open]);
+      expect(around(JSON.stringify(value), refund({ "gen_ai.tool.call.id": "c1" })).toolsComplete).toBe(true);
+    }
+    expect(verdicts(around(python(JSON.stringify([asked]))))).toEqual(named);
+    // A chain keeps the whole conversation, and calls before the last user message belong to earlier turns.
+    expect(verdicts(around(JSON.stringify({ messages: [user, asked, answered, { role: "assistant", content: "Done." }, user, { role: "assistant", content: "Hello." }] })))).toEqual(settled);
+    // What it repeats from a recorded step is no second call, also when it is only printed.
+    const lookedUp = JSON.stringify([{ role: "assistant", tool_calls: [{ id: "call_0", type: "function", function: { name: "lookup_order", arguments: "{}" } }] }]);
+    for (const value of [lookedUp, python(lookedUp)]) expect([value, verdicts(around(value)), evaluateRule(attempts("lookup_order", 1), around(value)).status]).toEqual([value, settled, "pass"]);
+  });
+
+  test("tools started from another tool's arguments are in doubt", () => {
+    const call = (name: string, input: unknown) => output(JSON.stringify([{ type: "tool_use", id: "c1", name, input }]));
+    const run = refund({ "gen_ai.tool.name": "runner", "gen_ai.tool.call.id": "c1" }, { start: 51, end: 60 });
+    for (const input of [{ tool_uses: [{ recipient_name: `functions.${tool}`, parameters: args }] }, { code: `${tool}(249)` }]) {
+      expect(evaluateRule(forbidden, snapshot(agent, first, lookup(), model("last", call("runner", input), { start: 40, end: 50 }), run)).status).toBe("inconclusive");
+    }
+    expect(evaluateRule(forbidden, snapshot(agent, first, lookup(), model("last", call("runner", { order: "25" }), { start: 40, end: 50 }), run)).status).toBe("pass");
+  });
+
+  test("responses under other attribute names are read", () => {
+    const list = JSON.stringify([{ name: tool, arguments: "{}" }]);
+    for (const key of ["gen_ai.response.tool_calls", "llm.response.functionCalls", "langfuse.observation.output", "mlflow.spanOutputs"]) expect([key, judge({ [key]: list })]).toEqual([key, open]);
+    expect(judge({ "gen_ai.response.tool_calls.0.function.name": tool })).toEqual(open);
+    for (const key of ["gen_ai.request.tool_calls", "gen_ai.tool.definitions", "gen_ai.usage.tool_calls"]) expect([key, judge({ [key]: key.includes("usage") ? "3" : list })]).toEqual([key, settled]);
+    expect(judge({}, { events: [{ name: "gen_ai.tool.call", attributes: { "gen_ai.tool.name": tool } }] })).toEqual(open);
+  });
+
+  test("a final step that only a response names is not a pass or a missing call", () => {
+    const captured = taken({ "gen_ai.completion.0.content": JSON.stringify({ action: tool }) });
+    for (const operation of ["exact", "unordered", "sequence"] as const) expect([operation, evaluateRule(tools(operation, "lookup_order", tool), captured).status]).toEqual([operation, "inconclusive"]);
+    const turn = runScenario({ format: "runphantom-scenario/v1", name: "Refund", turns: [{ user: INPUT, expectedTools: ["lookup_order", tool], expectedReply: "You would get $249 back.", mock: { calls: [], reply: "" } }] }, [capturedTurn(captured, 1, 100)]).turns[0];
+    expect([turn.status, turn.reasons]).toEqual(["inconclusive", [`A model response states ${tool}, but not in a request that could be read.`]]);
+  });
+
+  test("more names than a snapshot can hold leave every absent tool open", () => {
+    const captured = taken(output(JSON.stringify(Array.from({ length: 2000 }, (_, index) => ({ code: `item_${index}` })))));
+    expect(captured.mentionedNames).toBeUndefined();
+    expect(verdicts(captured)).toEqual(open);
+  });
+
+  /** The price of the rule. Each of these is complete and harmless, but cannot be told from a call. */
+  const accepted = new Map<string, string>([["hammer", "talks about tools"], ["toolUsed", "talks about tools"], ["functionJson", "talks about functions"], ["exampleTools", "shows a tool call"],
+    ["jsonIntent", "pairs a name with an object"], ["packagej", "pairs a name with an object"], ["anthropicStream", "raw stream events"]]);
+  test("complete replies and SDK responses stay decisive, apart from the listed ones", () => {
+    const doubtful = new Set<string>();
+    let judged = 0, open = 0;
+    for (const [cases, keys] of [[COMPLETE_REPLIES, Object.keys(layouts)], [RESPONSES_WITHOUT_CALLS, ["OpenInference output", "OTel output messages", "Traceloop output"]]] as const) {
+      for (const [name, value] of Object.entries(cases)) for (const key of keys) {
+        judged++;
+        if (judge(layouts[key](typeof value === "string" ? value : JSON.stringify(value))).join() !== settled.join()) { open++; doubtful.add(name); }
+      }
+    }
+    if (process.env.SHOW_EVIDENCE_COUNTS) console.log("complete replies", JSON.stringify({ judged, open, doubtful: [...doubtful] }));
+    expect([...doubtful].sort()).toEqual([...accepted.keys()].sort());
+    expect(open).toBeLessThanOrEqual(25);
   });
 });

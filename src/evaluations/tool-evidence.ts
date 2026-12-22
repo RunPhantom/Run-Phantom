@@ -1,13 +1,13 @@
 import type { Snapshot } from "./protocol";
-import { couldMean, inNamespace } from "./tool-matching";
+import { couldMean, inNamespace, mayName } from "./tool-matching";
 import { isToolName } from "./validation";
 
 /**
  * The evidence rule for tool use. Every check that asks whether a tool ran uses it, and nothing else decides it.
  *
  * - `ran`: a recorded run states exactly this name. That is certain, whatever else is missing.
- * - `absent`: no recorded run could be this tool, every model response is readable, and every request that could be
- *   this tool has its own recorded run.
+ * - `absent`: no recorded run could be this tool, every model response was understood in full, every request that could
+ *   be this tool has its own recorded run, and no response states its name anywhere else in its data.
  * - `unknown`: everything else.
  *
  * A request has its own run only if their ids and names agree (`unmatched` in `tool-requests.ts`). A request that is
@@ -23,6 +23,8 @@ export interface ToolEvidence {
   recorded: readonly string[];
   /** Tools with a request that has no run of its own. Null means any tool. */
   unrecorded: readonly string[] | null;
+  /** Names that a response states outside any request that could be read. */
+  mentioned?: readonly string[];
 }
 
 /** Runs with a certain identity. */
@@ -31,19 +33,21 @@ export function recordedTools(snapshot: Snapshot): Snapshot["tools"] {
 }
 export function toolEvidence(snapshot: Snapshot): ToolEvidence {
   return { recorded: recordedTools(snapshot).map(tool => tool.name),
-    unrecorded: snapshot.toolsComplete ? [] : snapshot.unrecordedTools?.length ? snapshot.unrecordedTools : null };
+    unrecorded: snapshot.toolsComplete ? [] : snapshot.unrecordedTools?.length ? snapshot.unrecordedTools : null, mentioned: snapshot.mentionedNames };
 }
 /** Whether a tool may have run more often than its recorded name shows. */
-export function mayHaveMoreRuns({ recorded, unrecorded }: ToolEvidence, name: string): boolean {
-  return unrecorded === null || unrecorded.some(other => couldMean(other, name)) || recorded.some(other => other !== name && inNamespace(other, name));
+export function mayHaveMoreRuns({ recorded, unrecorded, mentioned }: ToolEvidence, name: string): boolean {
+  return unrecorded === null || unrecorded.some(other => couldMean(other, name)) || recorded.some(other => other !== name && inNamespace(other, name))
+    || !!mentioned?.some(other => mayName(other, name));
 }
 export function toolState(evidence: ToolEvidence, name: string): ToolState {
   return evidence.recorded.includes(name) ? "ran" : mayHaveMoreRuns(evidence, name) ? "unknown" : "absent";
 }
-export function doubtReason({ recorded, unrecorded }: ToolEvidence, names: readonly string[] = []): string {
+export function doubtReason({ recorded, unrecorded, mentioned }: ToolEvidence, names: readonly string[] = []): string {
   const spelled = recorded.find(other => names.some(name => other !== name && inNamespace(other, name)));
   if (unrecorded === null) return "The capture does not show whether every tool the model requested ran";
   if (!unrecorded.length && spelled) return `The recorded tool ${spelled} may be the declared tool under a server namespace`;
+  if (!unrecorded.length) return `A model response states ${mentioned?.find(other => names.some(name => mayName(other, name))) ?? "a tool name"}, but not in a request that could be read`;
   const shown = unrecorded.slice(0, 3).join(", ") + (unrecorded.length > 3 ? ` and ${unrecorded.length - 3} more` : "");
   return `The model requested ${shown}, but not every request has a recorded run`;
 }

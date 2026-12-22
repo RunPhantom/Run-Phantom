@@ -20,6 +20,10 @@ export function couldMean(requested: string, name: string): boolean {
   if (!tail) return false;
   return tail === whole || whole.endsWith(`_${tail}`) && (own === null || tail.length >= plain(own).length);
 }
+/** Whether a name in a response can stand for the tool. A shorter word, such as `refund` for `issue_refund`, is only a word. */
+export function mayName(mention: string, name: string): boolean {
+  return mention.length >= name.length && couldMean(mention, name);
+}
 /** Whether the calls appear in the expected order. Expected calls without a recorded one are skipped. */
 export function inOrder(names: readonly string[], expected: readonly string[]): boolean {
   let at = 0;

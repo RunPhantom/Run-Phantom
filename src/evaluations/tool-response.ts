@@ -1,0 +1,480 @@
+import { hasDuplicateJsonKeys } from "../json-keys";
+import { UNAVAILABLE_EVIDENCE } from "./protocol";
+
+/**
+ * Reads one model response. A response proves that no tool was requested only if all of it was understood, so the
+ * reader looks for reasons to accept data, never for a list of dangerous formats:
+ *
+ * - Data that opens as a message, a part or a provider reply must follow that grammar to the end. Whatever does not
+ *   fit makes the response unreadable.
+ * - Any other JSON is the model's own answer. It is readable unless one of its keys or types speaks of tool use and no
+ *   request can be read there.
+ * - Text is readable unless it stops inside a document or shows a call.
+ *
+ * Every identifier that was seen but not read as a request is kept in `mentions`, whatever its field is called. A tool
+ * with that name stays in doubt. This does not depend on any format.
+ */
+
+/** Null fields are unknown: usage-only telemetry can show that a tool was requested without naming it. */
+export interface ToolRequest {
+  id: string | null;
+  name: string | null;
+  /** The id and the name come from separate descriptions that share neither, so they may belong to two calls. */
+  joined?: true;
+}
+export type Entry = Record<string, unknown>;
+
+// Snapshots list at most 200 tools, so a longer response can never be matched in full.
+export const MAX_REQUESTS = 201;
+const MAX_DEPTH = 24;
+
+export function object(value: unknown): Entry { return value && typeof value === "object" && !Array.isArray(value) ? value as Entry : {}; }
+export function firstText(...values: unknown[]): string | null {
+  return values.find((value): value is string => typeof value === "string" && value.length > 0) ?? null;
+}
+/** Whether a marker replaced the whole value. */
+export function isWithheld(value: unknown): boolean {
+  return typeof value === "string" && UNAVAILABLE_EVIDENCE.exec(value)?.[0] === value.trim();
+}
+/** A mask hides at least part of a name, so the text does not say which tool it was. */
+export function isMasked(name: string): boolean {
+  return UNAVAILABLE_EVIDENCE.test(name) || !/[\p{L}\p{N}]/u.test(name) || /[*•…%=<>[\]{}\p{So}]|([^\p{L}\p{N}\s])\1\1|\.\.|##|\?\?|X{3,}/u.test(name)
+    || /(?:^|[^\p{L}\p{N}])(?:redacted|masked)(?:$|[^\p{L}\p{N}])|^(?:removed|hidden|filtered|omitted|elided|scrubbed|withheld)$/iu.test(name);
+}
+/** A masked or cut identity is unknown. Reading it as a name would make it differ from every recorded run. */
+export function identity(...values: unknown[]): string | null {
+  const text = firstText(...values);
+  return text === null || isMasked(text) || /^x{3,}$/.test(text) ? null : text;
+}
+
+/** One spelling for `toolName`, `tool_name` and `tool-name`. */
+const plain = (key: string) => {
+  const known = spelled.get(key);
+  if (known !== undefined) return known;
+  const name = key.replace(/[^\p{L}\p{N}]+/gu, "").toLowerCase();
+  if (spelled.size > 4096) spelled.clear();
+  if (key.length <= 64) spelled.set(key, name);
+  return name;
+};
+// Every message of a long trace repeats the same few keys.
+const spelled = new Map<string, string>();
+const words = (list: string) => new Set(list.split(" "));
+/** A key or a type that speaks of tool use. */
+const TOOLISH = /tool(?!s?(?:box|bar|tip|kit|ing))|^functions?$|function(?:call|name|response|result|args|arguments)|callid/;
+/** Words that name a call or its result, and not only a tool. Values and program text are held to this one. */
+const CALLISH = /tool\w*(?:call|use|name|args|arguments|input|result|response|output|request|invocation)|functions?(?:call|response|result|name)|callid/;
+/** An attribute whose name says that it lists calls, whoever exports it. */
+export const CALLISH_KEY = /(?:tool|function)[-_.]?(?:calls?|uses?)\b(?!.*\.(?:id|name|arguments|result)$)/i;
+const RESULT = /result|response|output|return/;
+const FINISH = /(?:finish|stop|done)reasons?$/;
+const ID_KEYS = ["callid", "toolcallid", "tooluseid", "id"];
+const NAME_KEYS = ["toolname", "functionname", "recipientname", "name", "tool", "function"];
+const ARGUMENT_KEYS = ["arguments", "args", "input", "toolinput", "toolargs", "toolarguments", "toolkwargs", "kwargs", "rawinput"];
+const KIND_KEYS = ["type", "partkind", "blocktype", "contenttype", "itemtype", "kind"];
+/** Settings and plans that a reply repeats. They name tools without calling one. */
+const SETTINGS = words("toolchoice toolconfig toolplan paralleltoolcalls maxtoolcalls disableparalleltooluse");
+/** Where a reply lists the tools that the model could have called. */
+const OFFERED = /^(?:available|mcp|bound)?(?:tools|functions|tool(?:definitions?|defs|specs|schemas?|list))$/;
+/** What a message, a part or a provider reply holds beside its content. It is searched for calls, but may take any shape. */
+const DETAILS = words("usage usagemetadata tokenusage responsemetadata metadata meta logprobs avglogprobs logprobsresult annotations citations citationmetadata groundingmetadata safetyratings"
+  + " promptfeedback llmoutput generationinfo providermetadata providerdata providerdetails providerspecificfields provideroptions headers sdkhttpresponse metrics error incompletedetails warnings contentfilterresults"
+  + " promptfilterresults additionalkwargs additionalmodelresponsefields trace performanceconfig container contextmanagement audio image images imageurl source sources file files inlinedata filedata"
+  + " cachecontrol reasoningdetails extras extrafields run moderation billing timings conversation prompt lcid text");
+/** Fields of a reply that hold more of the reply. */
+const CONTENT = words("content contents parts blocks message messages choices candidates generations output outputs delta kwargs reply replies raw response summary reasoning reasoningcontent items steps data");
+/** Fields of a known reply whose objects belong to it, even if they do not look like it. */
+const SLOTS = words("choices candidates message delta content");
+const SPEAKERS = /^(?:assistant|model|ai|aimessage|aimessagechunk|bot|chatbot)$/, OTHERS = /^(?:user|human|system|developer)$/, RUNNERS = /^(?:tool|function|toolmessage|ipython)$/;
+const PART_KINDS = words("text outputtext inputtext summarytext reasoning reasoningtext thinking redactedthinking refusal image imageurl outputimage file audio outputaudio video document media source sourceurl"
+  + " sourcedocument stepstart stepfinish compaction citation json object constructor chatgeneration chatgenerationchunk generation response chatcompletion mcplisttools");
+const WORDS = /^(?:text|outputtext|inputtext|summarytext|reasoning|reasoningtext|thinking|refusal)$/;
+/** Tools that a provider runs itself and lists without a name. */
+const HOSTED = /^(web_search|file_search|computer|code_interpreter|image_generation|local_shell|shell|apply_patch|tool_search)_call$/;
+const HOSTED_TOOLS = /^(?:websearch|filesearch|computer|codeinterpreter|codeexecution|mcp|imagegeneration|localshell|shell|applypatch|toolsearch|bash|texteditor|googlesearch)\w*$/;
+/** Values that differ in every response and never name a tool. */
+const LABELS = /(?:^|request|response|message|item|run|trace|span|generation)ids?$|model|fingerprint|timestamp|created|signature|encrypted|version|^object$|^role$|^status$/;
+const NAME = /^[\p{L}_$][\p{L}\p{N}_$.:/-]*$/u;
+/** A name in program style, such as `issue_refund` or `issueRefund`, and not an address or a file. */
+const CODE_NAME = /^(?!.*(?::\/\/|\.(?:[cm]?[jt]sx?|json|md|html?|css|py|txt|pdf|png)$))\p{L}+(?:(?:[_.:/-]+\p{L}+)+|\p{Ll}\p{Lu}\p{L}*)$/u;
+
+type Fields = Map<string, unknown>;
+const readFields = new WeakMap<Entry, Fields>();
+/** The fields of an object under one spelling. A field that is null says nothing. */
+function fieldsOf(item: Entry): Fields {
+  const known = readFields.get(item);
+  if (known) return known;
+  const fields: Fields = new Map();
+  readFields.set(item, fields);
+  for (const [key, value] of Object.entries(item)) if (value !== null && !fields.has(plain(key))) fields.set(plain(key), value);
+  return fields;
+}
+const pick = (fields: Fields, keys: readonly string[]) => keys.map(key => fields.get(key)).filter(value => value !== undefined);
+const kindOf = (fields: Fields) => firstText(...pick(fields, KIND_KEYS)) ?? "";
+/** Nothing that could name a call: no value, or only counters. */
+function isEmpty(value: unknown): boolean {
+  if (value === null || value === undefined || typeof value !== "object") return typeof value !== "string" || /^\s*(?:none|null|undefined|false)?\s*$/i.test(value);
+  return Array.isArray(value) ? value.every(item => typeof item !== "object" && isEmpty(item)) : Object.values(value).every(item => typeof item !== "object" && typeof item !== "string" || item === null);
+}
+function isDefinition(value: unknown): boolean {
+  const fields = fieldsOf(object(value)), inner = fields.get("function"), own = typeof inner === "object" ? fieldsOf(object(inner)) : fields, has = (...keys: string[]) => keys.some(key => own.has(key));
+  if (has("args", "arguments", "input", "callid", "toolcallid")) return false;
+  if (!has("name")) return has("functiondeclarations") || HOSTED_TOOLS.test(plain(kindOf(fields)));
+  return isSchema(own.get("parameters")) && has("parameters", "description", "inputschema", "jsonschema");
+}
+function isSchema(value: unknown): boolean {
+  return value === undefined || ["type", "properties", "$ref"].some(key => key in object(value)) || isEmpty(value);
+}
+
+/** Read a call from fields that only a call has. In a list of calls, `expected` accepts any object. */
+function readCall(item: Entry, expected = false): { request: ToolRequest; result: boolean } | null {
+  const fields = fieldsOf(item), kind = kindOf(fields), type = plain(kind);
+  const inner = [fields.get("function"), fields.get("custom")].find(value => value && typeof value === "object"), definition = fieldsOf(object(inner));
+  const has = (keys: readonly string[]) => keys.some(key => fields.has(key));
+  // AI SDK messages carry the name in the type: `tool-issue_refund`.
+  const typed = fields.has("toolcallid") && !CALLISH.test(type) ? /^tool-(.+)$/.exec(kind)?.[1] : undefined;
+  const named = firstText(...pick(definition, ["name"]), typed, ...pick(fields, NAME_KEYS)), hosted = HOSTED.exec(kind)?.[1];
+  const request = { id: identity(...pick(fields, ID_KEYS)), name: identity(named ?? hosted) };
+  const result = RESULT.test(type) && TOOLISH.test(type) || /call_output$/.test(kind) || ["output", "result", "response"].some(key => fields.has(key));
+  const isCall = expected || typed !== undefined || hosted !== undefined || (CALLISH.test(type) || type === "mcpcall" || type === "customtoolcall") && !/^mcplist/.test(type)
+    || inner !== undefined && !isDefinition(item) && (definition.has("name") && (has(ID_KEYS) || ARGUMENT_KEYS.some(key => definition.has(key))))
+    || typeof (fields.get("toolname") ?? fields.get("functionname") ?? fields.get("tool")) === "string" && (has(ID_KEYS) || has(ARGUMENT_KEYS))
+    || typeof fields.get("name") === "string" && (has(["arguments", "callid", "toolcallid"]) || has(["args"]) && (fields.has("id") || typeof fields.get("args") === "object") || !isSchema(fields.get("parameters")));
+  return isCall ? { request, result } : null;
+}
+
+/** Whose data is read. `raw`: a dump of the whole response. `answer`: the model's own words. `detail`: metadata. */
+type Origin = "raw" | "answer" | "detail";
+export class ResponseReader {
+  readonly found: ToolRequest[] = [];
+  readonly results: ToolRequest[] = [];
+  readonly finishes: unknown[] = [];
+  readonly mentions = new Set<string>();
+  /** Names that sit beside an object in data of an unknown shape, as a call and its arguments would. */
+  readonly possible = new Set<string>();
+  /** Part of the response is missing or was not understood, so it may hide any request. */
+  unreadable = false;
+  /** Something speaks of a tool call that could not be read. */
+  marked = false;
+  /** The data is a message, a list of parts or a provider reply, and not a JSON answer. */
+  recognized = false;
+
+  /** Read the value of an attribute or a body that can hold a response. */
+  response(value: unknown, origin: Origin): this {
+    const read = typeof value === "string" ? parseWhole(value) : value;
+    this.recognized = (Array.isArray(read) ? read : [read]).some(item => isGrammar(typeof item === "string" ? parseWhole(item) : item));
+    this.value(value, origin, 0);
+    return this;
+  }
+  /** Read a value that holds nothing but calls. Whatever is left of it that is not a call may hide one. */
+  calls(value: unknown, result = false, depth = 0): this {
+    if (depth > MAX_DEPTH) { this.mark(); return this; }
+    if (typeof value === "string") {
+      const read = parseWhole(value);
+      if (typeof read === "string" || hasRepeatedKeys(value)) {
+        if (/^\s*(?:none|null|undefined)?\s*$/i.test(value)) return this;
+        this.mark();
+        this.text(value, "raw", depth + 1);
+      } else this.calls(read, result, depth + 1);
+    } else if (Array.isArray(value)) {
+      for (const item of value) { if (this.found.length >= MAX_REQUESTS) break; if (item !== null) this.calls(item, result, depth + 1); }
+    } else if (value && typeof value === "object") {
+      if (!Object.keys(value).length && depth === 0) return this;
+      const { request, result: ran } = readCall(value as Entry, true)!;
+      const before = this.found.length + this.results.length, listed = this.found.length;
+      if (request.name === null) this.fields(value as Entry, "raw", false, depth + 1);
+      if (this.found.length + this.results.length === before) this.add(request, value as Entry, result || ran, depth);
+      for (const call of this.found.slice(listed)) call.id ??= request.id;
+    } else if (value !== null && value !== undefined) this.mark();
+    return this;
+  }
+  /** Words that the response itself marks as text. They hide no call, but can still name a tool. */
+  quote(text: string, depth = 0): void {
+    const inner = new ResponseReader();
+    inner.text(text, "answer", depth + 1);
+    for (const name of [...inner.mentions, ...[...inner.found, ...inner.results].map(call => call.name)]) if (name) this.mentions.add(name);
+    if (TAGS.some(tag => tag.test(text))) this.mark();
+  }
+
+  private mark(): void { this.unreadable = this.marked = true; }
+  private add(request: ToolRequest, item: Entry, result: boolean, depth: number): void {
+    (result ? this.results : this.found).push(request);
+    // A tool that starts other tools lists them in its arguments.
+    const inner = new ResponseReader();
+    for (const [key, value] of [item, object(item.function)].flatMap(Object.entries)) if (ARGUMENT_KEYS.includes(plain(key))) inner.value(value, "answer", depth + 1);
+    // A tool that runs code can call other tools from it.
+    for (const [, name] of (JSON.stringify(item) ?? "").matchAll(/(?<![\w.])([A-Za-z_]\w*)\(/g)) if (CODE_NAME.test(name)) this.mentions.add(name);
+    if (inner.marked || inner.found.length) for (const name of [...inner.mentions, ...inner.found.map(call => call.name)]) if (name) this.mentions.add(name);
+  }
+  private mention(value: string): void { if (value.length <= 128 && NAME.test(value)) this.mentions.add(value); }
+
+  private value(value: unknown, origin: Origin, depth: number, strict = false, slot = false): void {
+    if (depth > MAX_DEPTH) { this.unreadable = true; return; }
+    if (typeof value === "string") this.text(value, origin, depth);
+    else if (Array.isArray(value)) {
+      // One recognized entry shows which grammar the whole list has to follow.
+      const known = strict || origin !== "detail" && value.some(isGrammar);
+      for (const item of value) {
+        if (this.found.length >= MAX_REQUESTS) return;
+        if (isWithheld(item)) this.unreadable = true;
+        else this.value(item, origin, depth + 1, known && !Array.isArray(item), slot);
+      }
+    } else if (value && typeof value === "object") this.object(value as Entry, origin, depth, strict, slot);
+  }
+  private object(item: Entry, origin: Origin, depth: number, strict: boolean, slot: boolean): void {
+    if (isDefinition(item) && plain(kindOf(fieldsOf(item))) === "function") { for (const name of [item.name, object(item.function).name]) if (typeof name === "string") this.mention(name); return; }
+    const call = readCall(item), fields = fieldsOf(item);
+    if (call) { this.add(call.request, item, call.result, depth); return; }
+    const kind = kindOf(fields), type = plain(kind), role = plain(firstText(fields.get("role")) ?? "");
+    if (isWithheld(kind)) this.unreadable = true;
+    if (RUNNERS.test(role) || RUNNERS.test(type)) {
+      const before = this.results.length;
+      for (const part of [fields.get("content"), fields.get("parts")].flat()) if (part && typeof part === "object") { const read = readCall(part as Entry); if (read) this.results.push(read.request); }
+      if (this.results.length === before) this.results.push(readCall(item, true)!.request);
+      return;
+    }
+    const known = origin !== "detail" && (slot || isGrammar(item));
+    if (strict && !known) {
+      const hosted = /^(\w+)_call$/.exec(kind)?.[1];
+      if (hosted) { this.found.push({ id: identity(fields.get("id")), name: identity(hosted) }); return; }
+      const before = this.found.length + this.results.length;
+      this.fields(item, "raw", false, depth);
+      if (this.found.length + this.results.length === before && !isEmpty(item)) this.unreadable = true;
+      return;
+    }
+    this.fields(item, origin, known, depth, WORDS.test(type) || !type && !role && typeof fields.get("text") === "string", OTHERS.test(role) || OTHERS.test(type));
+  }
+  private fields(item: Entry, origin: Origin, known: boolean, depth: number, words = false, others = false): void {
+    const before = this.found.length + this.results.length, possible: string[] = [];
+    let args = false;
+    for (const [name, value] of Object.entries(item)) {
+      const key = plain(name);
+      if (SETTINGS.has(key) && (known || isEmpty(value) || /^(?:auto|any|required)$/.test(String(value)))) continue;
+      // The request that a reply repeats holds the instructions and the calls of earlier steps.
+      if (known && key === "instructions" || key === "request" && ["body", "messages"].some(field => field in object(value))) continue;
+      if (FINISH.test(key)) { this.finishes.push(value); continue; }
+      if (TOOLISH.test(key)) { this.toolField(key, value, depth); continue; }
+      if (value === null || typeof value !== "object") {
+        if (typeof value !== "string") continue;
+        if (known && CONTENT.has(key) && !words && !others) { if (isWithheld(value)) this.unreadable = true; else this.text(value, "answer", depth + 1); }
+        else if ((words || others) && (key === "text" || CONTENT.has(key))) this.quote(value, depth);
+        else if (KIND_KEYS.includes(key) ? TOOLISH.test(plain(value)) : NAME.test(value) && value.length <= 64 && CALLISH.test(plain(value))) this.mark();
+        else if (isWithheld(value)) this.unreadable ||= CONTENT.has(key);
+        else if ((known || origin === "detail") && LABELS.test(key)) continue;
+        else if (NAME.test(value)) { this.mention(value); if (CODE_NAME.test(value) && !LABELS.test(key)) possible.push(value); }
+        else if (known) this.quote(value, depth);
+        else { args ||= /^\s*\{\s*"/.test(value); this.text(value, origin, depth + 1); }
+        continue;
+      }
+      // `{ "refund": 249 }` is an amount. `{ "refund": { ... } }` can be a call.
+      if (!Array.isArray(value)) { this.mention(name); args = true; }
+      if (!known) this.value(value, origin, depth + 1);
+      else if (CONTENT.has(key) && (key !== "reasoning" || Array.isArray(value))) this.value(value, origin, depth + 1, !others && Array.isArray(value) && ["content", "parts", "blocks", "output"].includes(key), SLOTS.has(key));
+      else if (DETAILS.has(key) || key === "reasoning" || LABELS.test(key)) this.value(value, "detail", depth + 1);
+      else if (!isEmpty(value)) {
+        const calls = this.found.length + this.results.length;
+        this.value(value, "raw", depth + 1);
+        // An unknown list or object in a known reply can be a call in a shape that nobody has seen yet.
+        if (this.found.length + this.results.length === calls && hasText(value)) this.unreadable = true;
+      }
+    }
+    for (const name of Object.keys(item)) if (typeof item[name] !== "object" && /[_.:/-]\p{L}|\p{Ll}\p{Lu}/u.test(name) && !known && origin !== "detail") this.mention(name);
+    // Whatever its fields are called, a call pairs a name with arguments. In an answer that is data as often as not.
+    if (args && origin === "raw" && !known && this.found.length + this.results.length === before) possible.forEach(name => this.possible.add(name));
+  }
+  private toolField(key: string, value: unknown, depth: number): void {
+    if (isEmpty(value)) { Object.keys(object(value)).forEach(name => this.mention(name)); return; }
+    const list = typeof value === "string" ? parseWhole(value) : value;
+    if (OFFERED.test(key) && (Array.isArray(list) ? list : [list]).every(isDefinition)) return;
+    if (typeof list === "string") { this.mark(); this.mention(list); this.text(list, "answer", depth + 1); return; }
+    this.calls(value, RESULT.test(key), depth + 1);
+  }
+
+  /** Read text that can be a serialized response, a JSON answer or prose. */
+  private text(text: string, origin: Origin, depth: number): void {
+    if (depth > MAX_DEPTH) { this.unreadable = true; return; }
+    if (!text.trim()) return;
+    if (isWithheld(text) || /\[TRUNCATED\]\s*$/i.test(text)) this.unreadable = true;
+    const { documents, rest, cut, broken } = decode(text);
+    this.unreadable ||= cut;
+    if (!documents.length && rest.length <= 256) this.mention(rest.trim().replace(/^["'`]+|["'`.]+$/g, ""));
+    for (const document of documents) if (typeof document !== "string") this.value(document, origin, depth + 1);
+    if (!documents.length || broken || rest.trim() || hasRepeatedKeys(text)) {
+      const read = readLoose(broken || !documents.length || !rest.trim() ? text : rest, broken || !rest.trim());
+      if (read.shows) this.mark();
+      if (origin === "raw") read.possible.forEach(name => this.possible.add(name));
+      read.mentions.forEach(name => this.mention(name));
+    }
+    for (const document of embedded(rest)) this.value(document, "answer", depth + 1);
+  }
+}
+
+function hasText(value: unknown): boolean {
+  return typeof value === "string" ? value.length > 0 : !!value && typeof value === "object" && (Object.values(value).some(hasText) || !Array.isArray(value) && Object.values(value).some(item => Object.keys(object(item)).length > 0));
+}
+/** Whether an object is a message, a part of one or a provider reply. */
+function isGrammar(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  if (Array.isArray(value)) return value.length > 0 && value.every(isGrammar);
+  const fields = fieldsOf(value as Entry), kind = plain(kindOf(fields)), role = plain(firstText(fields.get("role")) ?? "");
+  const list = (key: string) => { const items = fields.get(key); return Array.isArray(items) && items.length > 0 ? items.flat().map(item => fieldsOf(object(item))) : []; };
+  const every = (key: string, ...keys: string[]) => { const items = list(key); return items.length > 0 && items.every(item => keys.some(name => item.has(name))); };
+  const holds = ["content", "contents", "parts", "blocks", "toolcalls", "functioncall", "kwargs", "refusal", "items"].some(key => fields.has(key));
+  if (SPEAKERS.test(role) || OTHERS.test(role) || SPEAKERS.test(kind) || OTHERS.test(kind) || kind === "message") return holds;
+  if (readCall(value as Entry)) return true;
+  if (/^(?:response|chat\.completion)/.test(String(fields.get("object")))) return true;
+  if (WORDS.test(kind)) return ["text", "content", "thinking", "reasoning", "refusal", "summary", "encryptedcontent"].some(key => fields.has(key));
+  if (kind === "constructor" && fields.has("lc") || PART_KINDS.has(kind) && ["reasoning", "redactedthinking", "chatgeneration", "chatcompletion", "stepstart", "stepfinish", "mcplisttools"].includes(kind)) return true;
+  if (!kind && typeof fields.get("text") === "string" && [...fields.keys()].every(key => ["text", "thought", "thoughtsignature", "citations", "annotations", "generationinfo"].includes(key))) return true;
+  if (!kind && ["inlinedata", "filedata", "reasoningcontent", "cachepoint", "guardcontent"].some(key => fields.has(key)) && fields.size <= 3) return true;
+  return PART_KINDS.has(kind) && ["image", "source", "file", "url", "imageurl", "data", "audio", "mediatype", "document"].some(key => fields.has(key))
+    || every("choices", "message", "delta", "finishreason") || every("choices", "text") && fields.has("model") || every("candidates", "content", "finishreason") || every("generations", "text", "message")
+    || ["message", "delta", "output"].some(key => { const inner = fields.get(key); return !!inner && !Array.isArray(inner) && isGrammar(inner); })
+    || ["output", "content", "parts"].some(key => { const items = fields.get(key); return Array.isArray(items) && items.length > 0 && items.some(isGrammar) && items.every(item => item && typeof item === "object"); });
+}
+
+function parseJson(text: string): unknown {
+  // Models often leave a comma before a closing bracket.
+  for (const candidate of [text, text.replace(/("[^"\\]*(?:\\.[^"\\]*)*")|,(?=\s*[}\]])/gs, "$1")]) {
+    try { return JSON.parse(candidate); } catch { /* try the next reading */ }
+  }
+  return undefined;
+}
+/** The JSON value that the whole text encodes, also when it was encoded more than once, or else the text. */
+export function parseWhole(text: string): unknown {
+  let value: unknown = text;
+  for (let depth = 0; depth < 8 && typeof value === "string"; depth++) {
+    try { value = JSON.parse(value); } catch { return value; }
+  }
+  return value;
+}
+/** The first document in a text that may be cut, and the names that the text gives to tools if it cannot be read. */
+export function readWrapper(value: unknown): { read: unknown; names: string[] } {
+  const { documents, broken } = typeof value === "string" ? decode(value) : { documents: [value], broken: false };
+  return { read: documents.length === 1 ? documents[0] : documents, names: broken && typeof value === "string" && readLoose(value, true).shows
+    ? [...value.matchAll(/(?:name|tool|function)\\*["']?\s*[:=]\s*\\*["']([\w.:/-]+)/gi)].map(match => match[1]) : [] };
+}
+function hasRepeatedKeys(text: string): boolean {
+  let value: unknown = text, encoded = text;
+  try { while (typeof value === "string") { encoded = value; value = JSON.parse(value); } } catch { return false; }
+  return hasDuplicateJsonKeys(encoded);
+}
+
+/** The start of a JSON document that could list requests. Citations and intervals such as `[1]` and `[0, 5)` cannot. */
+const DOCUMENT = /^[\s,;]*(?:\{\s*(?:["']|$)|\[[\s[]*(?:(?:null|true|false|-?\d[\d.eE+-]*)\s*(?:,\s*|$))*(?:[{"']|$))/;
+/** JSON that was escaped once more, with or without the quotes around it. */
+const ENCODED = /^\s*(?:"(?:\s|\\[nrt])*[[{]|[[{][\s[{]*\\")/;
+/** Text that a program printed from an object, such as `AIMessage(content='')`. */
+const PRINTED = /^[\s[(]*(?:[A-Za-z_][\w.]*\(\s*)?[A-Za-z_]\w*=\S/, PRINTED_OBJECT = /^[\s[(]*(?:\w+\.)*[A-Z]\w*\(\s*\w+=/;
+/** A value that was masked or left out without quotes. */
+const MASKED_VALUE = /[[{:=,]\s*(?:[*•█]{2,}|\.{3}|…|<[^<>]*>)/;
+interface Decoded {
+  documents: unknown[];
+  /** The text after the documents. */
+  rest: string;
+  /** The text ends inside a document. */
+  cut: boolean;
+  /** The text opens like data, but not all of that data can be parsed. */
+  broken: boolean;
+}
+/** Exporters cut long attributes, and half a document can hide a request. Prose is a readable reply, also after JSON. */
+function decode(value: string): Decoded {
+  const whole = parseWhole(value);
+  if (typeof whole !== "string") return { documents: [whole], rest: "", cut: false, broken: false };
+  if (whole !== value) return decode(whole);
+  if (ENCODED.test(value)) {
+    const start = value.trimStart(), bare = !start.startsWith('"');
+    // Without its closing quote the string was cut, perhaps in the middle of an escape.
+    const inner = bare ? start.replace(/\\(["\\])/g, "$1") : parseJson(start.replace(/\\(?:u[\da-f]{0,3})?$/i, "") + '"');
+    if (typeof inner === "string" && inner !== value) { const read = decode(inner); return { ...read, cut: read.cut || !bare }; }
+    if (/\\"/.test(value)) return { documents: [], rest: value, cut: true, broken: true };
+  }
+  const documents: unknown[] = [];
+  let rest = value, cut = false, broken = false;
+  while (DOCUMENT.test(rest)) {
+    rest = rest.slice(rest.search(/[[{]/));
+    const { end, whole } = scan(rest), read = whole();
+    if (read === undefined) broken = true; else documents.push(read);
+    cut ||= end === null;
+    rest = end === null ? "" : rest.slice(end);
+  }
+  cut ||= broken && (MASKED_VALUE.test(value) || UNAVAILABLE_EVIDENCE.test(value)) || PRINTED_OBJECT.test(value) && isOpen(value);
+  return { documents, rest, cut, broken: broken || !documents.length && (/^[\s,;]*[[{]/.test(value) || PRINTED.test(value)) };
+}
+function isOpen(text: string): boolean {
+  let depth = 0;
+  for (const char of text) if ("([{".includes(char)) depth++; else if (")]}".includes(char)) depth--;
+  return depth > 0;
+}
+/**
+ * Read one document at the start of the text. `end` is null if the text stops inside it. JSON that was only cut has no
+ * quote in an impossible place. A stray quote, as in `5" wide`, therefore shows a broken document. It ends where its
+ * brackets do, if nothing but prose follows.
+ */
+function scan(text: string): { end: number | null; whole: () => unknown } {
+  const open: string[] = [];
+  let quoted = false, escaped = false, comma = 0, closers = "", before = "", stray = false;
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i];
+    if (quoted) {
+      if (escaped) escaped = false;
+      else if (char === "\\") escaped = true;
+      else if (char === '"') quoted = false;
+    } else if (char === '"') { quoted = true; stray ||= !"[{,:".includes(before); }
+    else if (char === "{" || char === "[") { if (open.push(char === "{" ? "}" : "]") > 64) return { end: null, whole: () => undefined }; }
+    else if (char === "}" || char === "]") { open.pop(); if (!open.length) return { end: i + 1, whole: () => parseJson(text.slice(0, i + 1)) }; }
+    else if (char === ",") { comma = i; closers = [...open].reverse().join(""); }
+    if (char.trim()) before = char;
+  }
+  if (stray) {
+    let depth = 0;
+    for (let i = 0; i < text.length; i++) {
+      if ("[{".includes(text[i])) depth++;
+      else if ("]}".includes(text[i]) && !--depth) {
+        if (!/["[\]{}]/.test(text.slice(i + 1))) return { end: i + 1, whole: () => undefined };
+        break;
+      }
+    }
+  }
+  // Close the JSON around the entries that were written in full before the cut.
+  return { end: null, whole: () => parseJson(text + [...open].reverse().join("")) ?? parseJson(text.slice(0, comma) + closers) };
+}
+/** JSON documents inside prose or code. */
+function* embedded(text: string): Generator<unknown> {
+  const opener = /[[{]\s*(?:\{\s*)?["']/g;
+  for (let failed = 0, match = opener.exec(text); match && failed < 64; match = opener.exec(text)) {
+    const { end, whole } = scan(text.slice(match.index)), read = end === null ? undefined : whole();
+    if (read === undefined) failed++; else { yield read; opener.lastIndex = match.index + end!; }
+  }
+}
+
+const KEYED = /(?<![\w$@-])([\w$@-]+)\\*["'`]?\s*(?::|=>?)\s*/g;
+/** A value that is written out as empty, or that is only a number. */
+const NOTHING = /^(?:\\*["'`]?(?:null|none|undefined|false|true)\b|\[\s*\]|\(\s*\)|\{\s*\}|(\\*["'])\1|[[(]?\s*-?\d[\d.,\s]*(?![\w"']))/i;
+const CALL_TAG = /tools?(?:calls?|uses?)|functioncalls?/;
+const TAGS = [/<[|｜/]*\s*(?:\w+:)?(?:tool|function)[-_▁\s]?s?(?:calls?|use)[\w▁-]*\s*[^<>]{0,40}>/i, /<function=[\w.-]+>/i, /\[TOOL_CALLS?\]/];
+/** A name next to an object, in either order. */
+const PAIR = /[:=]\s*["']([\w.:/-]+)["']\s*,\s*["']?\w+["']?\s*[:=]\s*(?=\{)|\}\s*,\s*["']?\w+["']?\s*[:=]\s*["']([\w.:/-]+)["']/g;
+/** Look for a call in text that does not parse. `data` is text that opens like JSON or like a printed object. */
+function readLoose(text: string, data: boolean): { shows: boolean; mentions: string[]; possible: string[] } {
+  const mentions: string[] = [];
+  let shows = TAGS.some(tag => tag.test(text)), named = false, args = false;
+  for (const { index, 0: match, 1: key } of text.matchAll(KEYED)) {
+    const after = text.slice(index + match.length, index + match.length + 200), word = plain(key), kind = /^\\*["'`]?([\w.:/-]+)/.exec(after)?.[1];
+    if (kind) mentions.push(kind.replace(/[.:/-]+$/, ""));
+    if (/^\\*["'`]?\s*[[{(]/.test(after)) mentions.push(key);
+    named ||= word === "name"; args ||= ARGUMENT_KEYS.includes(word) || word === "parameters" ? /^(?:\\*["'`]?\s*[[{]|[*•█<])/.test(after) : false;
+    if (SETTINGS.has(word) || NOTHING.test(after)) continue;
+    // Prose can talk about a field. It shows a call only where the field has a quoted or structured value.
+    if (data ? TOOLISH.test(word) : CALLISH.test(word) && /^(?:\\*["'`[{(<*]|-\s)/.test(after)) shows = true;
+    if (/type$|kind$/.test(word) && kind && (data ? TOOLISH : CALLISH).test(plain(kind))) shows = true;
+  }
+  for (const [, name, first] of text.matchAll(/(?<![\w.])([A-Za-z_][\w.]*)\((\s*\w+=)?/g)) {
+    mentions.push(name, name.replace(/\.\w+$/, ""));
+    if (first && CALL_TAG.test(plain(name))) shows = true;
+  }
+  for (const [, word, colon] of text.matchAll(/[[{(,]\s*["'`]([\w.:/-]+)["'`]?(\s*:)?/g)) if (!colon) mentions.push(word);
+  if (data) for (const [word] of text.matchAll(/[\p{L}_][\w.:/-]*/gu)) mentions.push(word);
+  if (data) for (const [, word] of text.matchAll(/["'`]([\w-]+)\\*["'`](?!\s*:)/g)) shows ||= CALL_TAG.test(plain(word)) || HOSTED.test(word);
+  const possible = data ? [...text.matchAll(PAIR)].flatMap(([, before, after]) => [before, after].filter(name => name && CODE_NAME.test(name))) : [];
+  return { shows: shows || data && named && args, mentions, possible };
+}

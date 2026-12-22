@@ -58,7 +58,7 @@ One rule in `tool-evidence.ts` decides this for every check, including scenarios
 | State | Evidence |
 | --- | --- |
 | **Ran** | A recorded run states exactly this name. This stays certain whatever else is missing. |
-| **Absent** | No recorded run could be this tool, every model response is readable, and every request that could be this tool has its own recorded run. |
+| **Absent** | No recorded run could be this tool, every model response was understood in full, every request that could be this tool has its own recorded run, and no response states its name elsewhere in its data. |
 | **Unknown** | Anything else. |
 
 A recorded forbidden or unexpected call fails, even beside missing evidence. A pass, or a failure because a call is missing, also needs every tool that could change the answer to be settled. Otherwise the check is inconclusive. If only a hosted `web_search` or an output tool such as `final_result` has no recorded run, **required** `lookup_order` can still pass, while exact paths and tool-call budgets cannot.
@@ -72,15 +72,33 @@ Requests are read from model responses, from span events such as `gen_ai.choice`
 
 A request that is left over puts its tool in doubt. So does any tool it could mean under a namespace: `billing_issue_refund` leaves `issue_refund` unknown. A request without a name puts every tool in doubt, and so does a response that is redacted, cut off, dropped or withheld, even in a trace that records its tools. Requests written before a cut still count. A recorded run named `mcp__billing__issue_refund` leaves `issue_refund` unknown as well, but `bulk_issue_refund` is taken as a different tool. **Allowed**, **exact** and **same calls** lists compare recorded names as written.
 
-A reply is cut only if it ends inside a JSON document or carries a marker such as `[TRUNCATED]`. JSON followed by a sentence, several JSON documents and a trailing comma are ordinary replies. JSON that was encoded twice is read as well.
+#### When a response is understood
 
-Text that opens like JSON, or like a printed object such as `AIMessage(content='')`, but cannot be parsed is unreadable if something in it looks like a tool call or a masked value: a key such as `tool_calls`, `toolName` or `call_id`, a type such as `function`, a name beside arguments, or `****`. An attribute that lists nothing but calls, such as `ai.response.toolCalls` or `lk.response.function_calls`, has to parse as calls or be empty. Anything else in it is unreadable and settles nothing about the rest of the span.
+Absence needs proof, so the reader does not look for known dangerous formats. Each part of a response ends as requests that were read, as proven free of requests, or as unreadable. Unreadable data leaves every absent tool in doubt.
 
-Three readings are deliberate limits:
+- **Provider and SDK responses.** Data that opens as a message, a part or a provider reply has to follow that shape to the end. A part of an unknown type, or an unknown field that holds a list or an object with text, makes the response unreadable.
+- **JSON answers.** Other JSON is the model's own answer, such as `{"refund": 249}`. It is readable unless a key or a type speaks of tool use, as `tool_name`, `toolName` and `tool-name` do, and no request can be read there.
+- **Text.** Prose, markdown and code are readable. Text is unreadable if it stops inside a JSON document, ends with `[TRUNCATED]`, or shows a call, such as `<tool_call>`, a quoted `"tool_calls"` value or a printed `tool_calls=[...]`.
+- **Tool names.** A name in the data of a response that was not read as a request leaves that tool in doubt, whatever its field is called: `{"action": "issue_refund"}` or `issue_refund(249)`. Prose such as "I can call issue_refund" does not count. In a dump of a whole response, a name in program style beside an object can be a call and its arguments, so **allowed**, **exact** and **same calls** lists and call budgets are in doubt too.
+- **Results.** A tool result shows that the tool ran. Without a recorded run it counts like a request.
+- **Masks.** A name with a mask, an ellipsis or a word such as `REDACTED` is unknown. A recorded run with a masked name counts only as written and can be any other tool.
+- **Lists of calls.** An attribute such as `ai.response.toolCalls` has to parse as calls or be empty. Anything else in it is unreadable and settles nothing about the rest of the span.
+- **Repeated keys.** Every value of a repeated JSON key is searched, and a repeated key of tool use makes the response unreadable.
+- **Spans around the model.** Calls and results that a chain or agent span lists in `output.value`, `traceloop.entity.output` or `runphantom.output` have to be covered by recorded runs as well.
 
-- A complete reply that ends with the literal text `[TRUNCATED]` looks the same as a cut one, so it is unreadable.
-- A reply with a stray quote, such as `{"width": 5", "h": 3}`, is readable if its brackets close and only prose without quotes or brackets follows. Otherwise it counts as cut.
-- Prose is not searched for tool calls. A call that is only written after a sentence, or printed in a form that is not listed here, is not seen.
+The price is doubt about some complete replies: JSON about tools or functions (`{"tools": ["hammer"]}`), examples of tool calls, raw lists of stream events, and, for closed lists only, JSON that pairs a name in program style with an object (`{"intent": "refund_request", "entities": {}}`).
+
+These limits can still hide a call:
+
+- A sentence is not searched for names. "Calling issue_refund now" is only text, and so is a call in Base64, percent encoding or another encoding that is not JSON.
+- Text that a response itself marks as text is what the model said. It can put a named tool in doubt, but **allowed** and other closed lists do not see it. The same holds for JSON answers in reply attributes, for a name without arguments, for a name used as a key, and for a one-word name such as `refund` in an unknown shape.
+- A span around the model counts only for calls in a known shape. Data there that is cut, unknown or only printed gives doubt about a tool only if its text names it as one.
+- Attributes and events under names that do not speak of a response, an output, a completion or tool calls are not read. Events are kept only if their name starts with `gen_ai.`.
+- A mask that looks like letters, such as `issue_xxxx`, reads as a name.
+
+One more reading is deliberate: a complete reply that ends with the literal text `[TRUNCATED]` looks the same as a cut one, so it is unreadable. A reply with a stray quote, such as `{"width": 5", "h": 3}`, is readable if its brackets close and only prose without quotes or brackets follows.
+
+Names are kept with the snapshot, up to 8 KiB. A trace whose responses state more than that leaves every absent tool in doubt.
 
 Exporters report what they drop from a span:
 

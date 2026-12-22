@@ -1,9 +1,12 @@
-import { append, CUT_RESPONSE, identity, MAX_REQUESTS, readToolRequests, ToolNames, unmatched, type ModelEvents, type ToolRequest } from "./tool-requests";
+import { append, CUT_RESPONSE, readToolRequests, ToolNames, unmatched, type ModelEvents } from "./tool-requests";
+import { identity, MAX_REQUESTS, type ToolRequest } from "./tool-response";
 
 export interface ToolEvidenceSpan {
   id: string; type: string | null;
   /** Null when the attributes were withheld or malformed. */
   attributes: Record<string, unknown> | null;
+  /** The stored response text. */
+  output?: string | null;
   /** A marker replaced the stored response text. It matters only if the attributes do not list the whole response. */
   responseWithheld?: boolean;
   /** Null when the stored events were withheld. */
@@ -13,8 +16,10 @@ export interface ToolEvidenceSpan {
   enclosing: readonly string[];
 }
 export interface ToolGap {
-  /** Tools the model requested without a recorded run that provably belongs to the request. */
+  /** Tools the model requested, or may have requested, without a recorded run that provably belongs to the request. */
   names: string[];
+  /** Names that a response states without a request that could be read. Only a check for one of them is in doubt. */
+  mentions: string[];
   /** Why any other tool may be missing as well. Null means that only the named ones are in doubt. */
   unknown: "unnamed" | "unreadable" | null;
 }
@@ -35,7 +40,7 @@ export function toolCoverageGap(spans: readonly ToolEvidenceSpan[]): ToolGap | n
     const generation = span.type === "LLM_GENERATION";
     const events = generation && span.responseWithheld && span.events ? { ...span.events, events: [...span.events.events, CUT_RESPONSE] } : span.events;
     const unclassified = (span.type === "INTERNAL" || span.type === null) && !!span.events?.lostAttributes && !ROLES.some(key => span.attributes?.[key] !== undefined);
-    const reading = span.attributes ? readToolRequests(span.attributes, events, generation, names) : { response: [], turns: [], unreadable: generation };
+    const reading = span.attributes ? readToolRequests(span.attributes, events, generation, names, span.output) : { response: [], turns: [], mentions: new Set<string>(), possible: new Set<string>(), repeated: new Set<string>(), unreadable: generation };
     return { span, ...reading, unreadable: reading.unreadable || unclassified };
   });
   // SDK wrappers repeat the response of the generation they enclose, so inner spans are counted first.
@@ -55,5 +60,10 @@ export function toolCoverageGap(spans: readonly ToolEvidenceSpan[]): ToolGap | n
   const missing = [requests, ...turns].flatMap(calls => unmatched(calls, executed));
   const unknown = missing.some(call => call.name === null || call.joined) || readings.some(({ response }) => response.length >= MAX_REQUESTS) ? "unnamed"
     : readings.some(reading => reading.unreadable) ? "unreadable" : null;
-  return missing.length || unknown ? { names: [...new Set(missing.flatMap(call => call.name ?? []))], unknown } : null;
+  const ran = new Set(executed.map(call => call.name));
+  const mentions = [...new Set(readings.flatMap(reading => [...reading.mentions, ...[...reading.repeated].filter(name => !ran.has(name))]))];
+  // The shape gives no id, so not even a recorded run with the same name shows that this was its request.
+  const possible = readings.flatMap(reading => [...reading.possible]);
+  return missing.length || unknown || mentions.length || possible.length
+    ? { names: [...new Set([...missing.flatMap(call => call.name ?? []), ...possible])], mentions, unknown } : null;
 }

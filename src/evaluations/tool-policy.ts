@@ -86,7 +86,7 @@ export function checkToolPath(rule: PathRule, snapshot: Snapshot): PathResult {
       }
       if (!inOrder(ordered.map(tool => tool.name), rule.names)) return fail;
     }
-    return evidence.unrecorded?.length === 0 ? pass : unknown();
+    return evidence.unrecorded?.length === 0 && !remaining.length ? pass : unknown();
   }
   if (!validIntervals(tools)) return unknown("Tool order requires valid start and end timestamps");
   const found = (sequence: readonly string[]) => {
