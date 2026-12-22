@@ -55,7 +55,7 @@ function CandidateSelect({ item, choice, sources, selection, roster, visible, re
   const id = useId();
   const status = selectionStatus(item, choice, selection, roster.byId, ready);
   const exact = new Set(choice.matches.filter(match => roster.updated.get(match.runId) === match.updatedAt).map(row => row.runId));
-  const earlier = new Set(choice.earlier.map(row => row.runId));
+  const earlier = new Set(choice.earlier.map(row => row.runId)), undated = new Set(choice.undated.map(row => row.runId));
   const pinned = choice.matches.filter(match => exact.has(match.runId) && visible === roster.rows)
     .map(match => roster.byId.get(match.runId)!);
   const first = new Set(pinned.map(row => row.id));
@@ -71,7 +71,7 @@ function CandidateSelect({ item, choice, sources, selection, roster, visible, re
       <option value="">{visible.length ? "Choose a captured run" : "No matching runs"}</option>
       {selection && !chosen && <option value={selection.runId}>Unavailable · {selection.runId}</option>}
       {options.map(row => <option key={row.id} value={row.id}>
-        {row.sample ? "Sample · " : sources.has(row.id) ? "Source · " : !exact.has(row.id) ? "" : earlier.has(row.id) ? "Earlier · " : "Exact · "}{row.label}
+        {row.sample ? "Sample · " : sources.has(row.id) ? "Source · " : !exact.has(row.id) ? "" : earlier.has(row.id) ? "Earlier · " : undated.has(row.id) ? "Age unknown · " : "Exact · "}{row.label}
       </option>)}
     </Select>
   </div>;

@@ -27,14 +27,18 @@ function requestedRuns(raw: unknown, hash: string, caseCount: number): string[] 
   return ids;
 }
 
-/** The time after which a run can show a change from each case's source. */
-function sourceTimes(cases: readonly DatasetCase[]): number[] {
+/** For each case, the time after which a run can show a change from its source, and whether that source is gone. */
+function sourceTimes(cases: readonly DatasetCase[]): Array<{ after: number; deleted: boolean }> {
   const ids = [...new Set(cases.flatMap(item => item.sourceRunId ?? []))];
   const rows = getDrizzleDb().$client.query(`SELECT id, last_updated_at updatedAt FROM runs WHERE id IN (${ids.map(() => "?").join(",")})`)
     .all(...ids) as Array<{ id: string; updatedAt: number }>;
   const finished = new Map(rows.map(row => [row.id, row.updatedAt]));
-  // sourceCapturedAt is when the case was saved. It is later than a deleted source, so it can only withhold a suggestion.
-  return cases.map(item => item.sourceRunId === null ? -Infinity : finished.get(item.sourceRunId) ?? item.sourceCapturedAt ?? Infinity);
+  return cases.map(({ sourceRunId, sourceCapturedAt }) => {
+    if (sourceRunId === null) return { after: -Infinity, deleted: false };
+    const at = finished.get(sourceRunId);
+    // sourceCapturedAt is when the case was saved. It is later than a deleted source, so it can only withhold a suggestion.
+    return { after: at ?? sourceCapturedAt ?? Infinity, deleted: at === undefined };
+  });
 }
 
 /** One consistent read. Never send the inputs, answers or unrelated run IDs back to the caller. */
@@ -60,19 +64,20 @@ export function previewCandidates(datasetId: string, version: number, selection?
       .all(...(ids ?? [MAX_RECENT_RUNS + 1])) as Array<{ id: string | null; startedAt: number; updatedAt: number; metadata: string | null; withheld: number }>;
     const metadataBytes = recent.reduce((sum, row) => sum + Buffer.byteLength(row.metadata ?? ""), 0);
     const budget = { remainingSpans: 2048, remainingBytes: 4 * 1024 * 1024 - metadataBytes };
+    const sources = sourceTimes(revision.cases);
     const result: CandidatePreview = {
       datasetId, version, hash: revision.hash, inspected: Math.min(recent.length, MAX_RECENT_RUNS),
-      hasMore: recent.length > MAX_RECENT_RUNS, unavailable: 0, samples: 0, uncheckedAt: null, uncheckedCaseIndexes: [], matches: [],
+      hasMore: recent.length > MAX_RECENT_RUNS, unavailable: 0, samples: 0, uncheckedAt: sources.map(() => null),
+      deletedSourceCaseIndexes: sources.flatMap((source, index) => source.deleted ? [index] : []), matches: [],
     };
-    const sources = sourceTimes(revision.cases);
     const sourceIds = new Set(revision.cases.map(item => item.sourceRunId));
-    let lastUnreadStart = -Infinity;
     const unchecked = ({ id, startedAt, updatedAt }: (typeof recent)[number]) => {
       result.unavailable++;
       // A source run is never a candidate, so leaving it unread hides nothing.
       if (id !== null && sourceIds.has(id)) return;
-      result.uncheckedAt = Math.max(result.uncheckedAt ?? updatedAt, updatedAt);
-      lastUnreadStart = Math.max(lastUnreadStart, startedAt);
+      sources.forEach((source, index) => {
+        if (source.deleted || !(startedAt <= source.after)) result.uncheckedAt[index] = Math.max(result.uncheckedAt[index] ?? updatedAt, updatedAt);
+      });
     };
     for (const row of recent.slice(0, MAX_RECENT_RUNS)) {
       const { id, startedAt, updatedAt, metadata, withheld } = row;
@@ -83,14 +88,13 @@ export function previewCandidates(datasetId: string, version: number, selection?
         if (snapshot.input === null) { result.unavailable++; continue; }
         const caseIndexes = casesByInput.get(normalizeEvaluationInput(snapshot.input));
         if (!caseIndexes) continue;
-        result.matches.push({ runId: id, updatedAt, caseIndexes, newerCaseIndexes: caseIndexes.filter(index => startedAt > sources[index]),
+        result.matches.push({ runId: id, updatedAt, caseIndexes, newerCaseIndexes: caseIndexes.filter(index => startedAt > sources[index].after),
           responseBytes: judgeResponseBytes(snapshot), snapshotTag: snapshotTag(snapshot) });
       } catch (error) {
         if (!(error instanceof EvaluationError)) throw error;
         unchecked(row);
       }
     }
-    if (result.uncheckedAt !== null) result.uncheckedCaseIndexes = [...sources.keys()].filter(index => !(lastUnreadStart <= sources[index]));
     return result;
   });
 }

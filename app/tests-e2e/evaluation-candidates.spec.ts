@@ -106,6 +106,30 @@ test("source runs and earlier runs are labelled for manual use and never filled 
   await page.screenshot({ path: testInfo.outputPath("candidates-fix-filled.png"), animations: "disabled" });
 });
 
+test("matches for a deleted source are labelled as undated instead of earlier", async ({ page, request, runPhantom }, testInfo) => {
+  const { url } = runPhantom, match = "0000000000000000000000000000f003";
+  await seedEvaluationRuns(request, url);
+  const revision = await createEvaluationDataset(request, url, [{ kind: "json" }]);
+  const response = await request.put(`${url}/api/evaluations/datasets/${revision.datasetId}`, { data: { expectedVersion: revision.version, cases: [
+    { name: "Refund regression", sourceRunId: EVALUATION_RUNS.mismatch, rules: [{ kind: "json" }] },
+  ] } });
+  const frozen = await response.json() as DatasetRevision;
+  await captureRefund(request, url, match, 60_000);
+  expect((await request.delete(`${url}/api/runs/${EVALUATION_RUNS.mismatch}`)).ok()).toBe(true);
+  await page.goto(`${url}/evaluations?datasetId=${frozen.datasetId}&version=${frozen.version}`);
+  await page.getByRole("button", { name: "New experiment", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "New experiment" });
+  const choose = dialog.getByRole("combobox", { name: "Candidate run for Refund regression", exact: true });
+  await expect(choose).toHaveAccessibleDescription("The match may be older than the deleted source · choose manually");
+  await expect(choose.locator(`option[value="${match}"]`)).toHaveText(/^Age unknown ·/);
+  await expect(dialog.getByRole("button", { name: "Fill exact matches" })).toBeDisabled();
+  await choose.selectOption(match);
+  await expect(choose).toHaveAccessibleDescription("Exact input · may be older than the source");
+  await page.setViewportSize({ width: 320, height: 800 });
+  expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+  await page.screenshot({ path: testInfo.outputPath("candidates-deleted-source.png"), animations: "disabled" });
+});
+
 test("several earlier runs are not offered as exact matches, and an unread newer run is reported", async ({ page, request, runPhantom }, testInfo) => {
   const { url } = runPhantom;
   await seedEvaluationRuns(request, url);

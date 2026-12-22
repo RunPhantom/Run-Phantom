@@ -19,15 +19,18 @@ export function candidateChoices(revision: DatasetRevision, preview: CandidatePr
     }
   }
   const sources = sourceRuns(revision);
-  const unread = new Set(compatible ? preview.uncheckedCaseIndexes : []);
+  const deleted = new Set(compatible ? preview.deletedSourceCaseIndexes : []);
   return revision.cases.map((_item, index) => {
     const alternatives = matches[index].filter(match => !sources.has(match.runId));
     // Count every competing match before checking freshness. A stale alternative cannot establish uniqueness.
     const newer = alternatives.filter(match => match.newerCaseIndexes.includes(index));
     const single = newer.length === 1 ? newer[0] : undefined;
-    const unchecked = single ? preview!.uncheckedAt !== null && preview!.uncheckedAt >= single.updatedAt : !newer.length && unread.has(index);
+    const unreadAt = compatible ? preview.uncheckedAt[index] ?? null : null;
+    const unchecked = unreadAt !== null && (single ? unreadAt >= single.updatedAt : !newer.length);
     const suggestion = single && !unchecked && single.responseBytes !== null && updated.get(single.runId) === single.updatedAt ? single : undefined;
-    return { matches: matches[index], alternatives, newer, earlier: alternatives.filter(match => !newer.includes(match)), single, unchecked, suggestion };
+    // Without its source run, a case cannot tell an older match from a newer one.
+    const rest = alternatives.filter(match => !newer.includes(match)), sourceDeleted = deleted.has(index);
+    return { matches: matches[index], alternatives, newer, earlier: sourceDeleted ? [] : rest, undated: sourceDeleted ? rest : [], sourceDeleted, single, unchecked, suggestion };
   });
 }
 
@@ -42,11 +45,14 @@ export interface Selection {
 type RunTimes = ReadonlyMap<string, { startedAt: number; updatedAt: number }>;
 
 /** Runs outside the scanned window have no match row, so compare them with the source here, by the rule the scan uses. */
-function isEarlier(item: DatasetCase, choice: Choices, runId: string, runs: RunTimes): boolean {
-  if (choice.matches.some(match => match.runId === runId)) return choice.earlier.some(match => match.runId === runId);
-  if (item.sourceRunId === null || item.sourceRunId === runId) return false;
-  const finished = runs.get(item.sourceRunId)?.updatedAt ?? item.sourceCapturedAt;
-  return finished !== null && runs.get(runId)!.startedAt <= finished;
+function ageHint(item: DatasetCase, choice: Choices, runId: string, runs: RunTimes): string {
+  const earlier = " · earlier run cannot show a fix", undated = " · may be older than the source";
+  if (choice.earlier.some(match => match.runId === runId)) return earlier;
+  if (choice.undated.some(match => match.runId === runId)) return undated;
+  if (item.sourceRunId === null || item.sourceRunId === runId || choice.matches.some(match => match.runId === runId)) return "";
+  const { startedAt } = runs.get(runId)!, finished = runs.get(item.sourceRunId)?.updatedAt;
+  if (finished !== undefined) return startedAt <= finished ? earlier : "";
+  return item.sourceCapturedAt !== null && startedAt > item.sourceCapturedAt ? "" : undated;
 }
 
 export function selectionStatus(item: DatasetCase, choice: Choices, selection: Selection | undefined, runs: RunTimes, ready: boolean) {
@@ -56,7 +62,7 @@ export function selectionStatus(item: DatasetCase, choice: Choices, selection: S
     if (run.updatedAt !== selection.updatedAt) return "Run changed · preview again";
     if (selection.checked?.input === "different") return "Input differs · grading will be inconclusive";
     if (selection.checked?.input === "unavailable") return "Input unavailable";
-    const hint = isEarlier(item, choice, selection.runId, runs) ? " · earlier run cannot show a fix" : "";
+    const hint = ageHint(item, choice, selection.runId, runs);
     if (selection.checked?.input === "exact") return (selection.checked.responseBytes === null ? "Check response" : "Exact input") + hint;
     const match = choice.matches.find(row => row.runId === selection.runId);
     if (match?.updatedAt !== selection.updatedAt) return "Preview to verify input";
@@ -67,9 +73,10 @@ export function selectionStatus(item: DatasetCase, choice: Choices, selection: S
   if (!ready) return "Choose manually";
   if (choice.suggestion) return "1 exact match";
   if (choice.newer.length > 1) return `${choice.newer.length} exact matches · choose one`;
-  if (choice.unchecked) return `A ${choice.single || item.sourceRunId !== null ? "newer" : "recent"} run could not be checked · choose manually`;
+  if (choice.unchecked) return `A ${choice.single || item.sourceRunId !== null && !choice.sourceDeleted ? "newer" : "recent"} run could not be checked · choose manually`;
   if (choice.single) return runs.get(choice.single.runId)?.updatedAt === choice.single.updatedAt ? "Check response manually" : "Run changed · refresh";
   if (choice.earlier.length) return `${choice.earlier.length > 1 ? "Only earlier runs match" : "Only an earlier run matches"} · choose manually`;
+  if (choice.undated.length) return `${choice.undated.length > 1 ? "Matches" : "The match"} may be older than the deleted source · choose manually`;
   return choice.matches.length ? "Only source runs match" : "No recent match";
 }
 

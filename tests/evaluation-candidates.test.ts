@@ -252,6 +252,44 @@ test("a deleted source falls back to the time its case was saved", () => {
   expect(suggested(revision)[0].suggestion?.runId).toBe("fix");
 });
 
+test("matches for a case whose source was deleted are described as undated, not as earlier", () => {
+  run("regressed", "refund please", "declined", 5000);
+  const revision = dataset({ sourceRunId: "regressed" }), saved = revision.cases[0].sourceCapturedAt!;
+  deleteRun("regressed");
+  run("after-source", "refund please", "approved", 7000);
+  expect(suggested(revision)[0]).toMatchObject({ earlier: [], undated: [{ runId: "after-source" }] });
+  expect(statuses(revision)).toEqual(["The match may be older than the deleted source · choose manually"]);
+  expect(statuses(revision, "after-source")).toEqual(["Exact input · may be older than the source"]);
+  run("before-source", "refund please", "approved", 1000);
+  expect(statuses(revision)).toEqual(["Matches may be older than the deleted source · choose manually"]);
+  // Any unread run could be newer as well, but nothing shows that it is.
+  unread("unread", 9000);
+  expect(statuses(revision)).toEqual(["A recent run could not be checked · choose manually"]);
+  run("fix", "refund please", "approved", saved + 60_000);
+  expect(statuses(revision)).toEqual(["1 exact match"]);
+  expect(statuses(revision, "fix")).toEqual(["Exact input"]);
+  // Outside the scan the run list decides, and it does not hold the source either.
+  for (let i = 0; i < 65; i++) run("other-" + i, "different", "B", saved + 70_000 + i);
+  const checked = { input: "exact" as const, responseBytes: 8, snapshotTag: "tag" };
+  expect(statuses(revision, "after-source", { checked })).toEqual(["Exact input · may be older than the source"]);
+  expect(statuses(revision, "fix", { checked })).toEqual(["Exact input"]);
+});
+
+test("an unread run that was already running when the source finished cannot block a newer match", () => {
+  run("regressed", "refund please", "declined", 5000);
+  const revision = dataset({ sourceRunId: "regressed" }, "refund please");
+  unread("in-flight", 9000, 4000);
+  run("fix", "refund please", "approved", 7000);
+  // The second case has no source, so the unread run could match it.
+  expect(statuses(revision)).toEqual(["1 exact match", "A newer run could not be checked · choose manually"]);
+  expect(suggested(revision).map(choice => choice.suggestion?.runId)).toEqual(["fix", undefined]);
+  // An unread run from after the source blocks only a match that is not newer still.
+  unread("early-fix", 6500);
+  expect(statuses(revision)[0]).toBe("1 exact match");
+  unread("late-fix", 9500);
+  expect(statuses(revision)[0]).toBe("A newer run could not be checked · choose manually");
+});
+
 test("a newer run that exceeded a scan limit prevents a claim of uniqueness", () => {
   run("older", "refund please", "approved", 100);
   const revision = dataset("refund please");
