@@ -2,11 +2,12 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useBlocker, useLocation } from "react-router-dom";
 import { useRunPhantomMessage } from "../../hooks/use-runphantom-ws";
+import type { DatasetRevision } from "../../api/evaluations";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 
 export type BeforeDatasetChange = (action: () => void) => void;
 
-export function useDatasetDraftGuard(dirty: boolean, saving: boolean, returnFocus: () => HTMLElement | null) {
+export function useDatasetDraftGuard(open: DatasetRevision, dirty: boolean, saving: boolean, returnFocus: () => HTMLElement | null) {
   const { key } = useLocation();
   const cache = useQueryClient();
   const [pending, setPending] = useState<{ action: () => void; caseOnly: boolean } | null>(null);
@@ -17,13 +18,20 @@ export function useDatasetDraftGuard(dirty: boolean, saving: boolean, returnFocu
     if (released.current !== "cleared") released.current = null;
     return () => { if (released.current !== "cleared") released.current = "left"; };
   }, [key, saving]);
+  // Unsaved edits hold their revision open for links that name it, follow its latest version or name no dataset.
+  function selection(params: URLSearchParams) {
+    const ids = params.getAll("datasetId"), versions = params.getAll("version");
+    if (!ids.length && !versions.length) return JSON.stringify([[open.datasetId], [String(open.version)]]);
+    const latest = ids.length === 1 && ids[0] === open.datasetId && versions.length === 1 && versions[0] === "latest";
+    return JSON.stringify([ids, latest ? [String(open.version)] : versions]);
+  }
   const blocker = useBlocker(({ currentLocation, nextLocation }) => {
     if (released.current || !dirty) return false;
     if (currentLocation.pathname !== nextLocation.pathname) return true;
     const from = new URLSearchParams(currentLocation.search);
     const to = new URLSearchParams(nextLocation.search);
     // Hashes, result selections and section jumps keep this editor mounted.
-    return ["view", "datasetId", "version"].some(key => JSON.stringify(from.getAll(key)) !== JSON.stringify(to.getAll(key)));
+    return JSON.stringify(from.getAll("view")) !== JSON.stringify(to.getAll("view")) || selection(from) !== selection(to);
   });
   // The broker dispatches raw messages before event listeners, including the workspace URL reset.
   useRunPhantomMessage<{ event?: string }>(message => {

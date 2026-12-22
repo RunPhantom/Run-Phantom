@@ -6,12 +6,12 @@ import { Dialog as UiDialog, DialogContent } from "../ui/dialog";
 import { Eyebrow, PageHeader } from "../ui/typography";
 import { ago, plural } from "../../utils/helpers";
 import { useReturnFocus } from "../../hooks/use-return-focus";
-import { runOptionLabel } from "../evaluations/EvaluationOverview";
+import { SourcePicker } from "./SourcePicker";
+import { ReviewIntake } from "./ReviewIntake";
 import { Button } from "../ui/button";
 import { Input, Select } from "../ui/input";
 import { Field } from "./fields";
 import { evaluationsApi, type Dataset } from "../../api/evaluations";
-import { searchRuns } from "../../api/runs";
 import { reviewQueuesApi as api, ReviewRequestError, type ReviewQueue, type ReviewCounts, type ReviewItem, type ReviewDraft, type ReviewSchema, type PromotionReceipt, type ReviewPage } from "./client";
 import { ReviewDrafts, allowsReviewShortcut } from "./drafts";
 import { ReviewTargetEditor, reviewTextarea } from "./ReviewTargetEditor";
@@ -40,7 +40,7 @@ function ConfirmationDialog({ value, close }: { value: Confirmation | null; clos
     </Dialog.Root>;
 }
 
-export function ReviewQueues({ initialQueueId = "", initialItemId = "", onRetainedChange }: { initialQueueId?: string; initialItemId?: string; onRetainedChange?: (value: { retained: number; inFlight: number }) => void }) {
+export function ReviewQueues({ initialQueueId = "", initialItemId = "", linkedRunId = "", onRetainedChange }: { initialQueueId?: string; initialItemId?: string; linkedRunId?: string; onRetainedChange?: (value: { retained: number; inFlight: number }) => void }) {
   const [queues, setQueues] = useState<Array<ReviewQueue & { counts: ReviewCounts }>>([]), [selected, setSelected] = useState(initialQueueId), [name, setName] = useState("");
   const [schema, setSchema] = useState<ReviewSchema>(defaultQueueSchema), [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const dirty = useRef(0), [workspaceBusy, setWorkspaceBusy] = useState(false), [confirmation, setConfirmation] = useState<Confirmation | null>(null);
@@ -60,6 +60,7 @@ export function ReviewQueues({ initialQueueId = "", initialItemId = "", onRetain
       {!empty && <Button disabled={loading} onClick={openCreate}><Plus aria-hidden="true" />New queue</Button>}
     </>} />
     {error && <p role="alert" className={alertBox}>{error}</p>}
+    {linkedRunId && !queue && <p role="status" className="text-sm text-rp-ink-muted">Choose or create a queue to review the linked run. You can check the selection before adding it.</p>}
     {loading ? <p className="text-sm" role="status">Loading queues…</p>
       : empty ? <ReviewQueuesEmptyState onCreate={openCreate} />
         : <section className={panel} aria-labelledby="review-queue-list-title">
@@ -67,7 +68,7 @@ export function ReviewQueues({ initialQueueId = "", initialItemId = "", onRetain
           <QueueTable queues={queues} selected={selected} disabled={workspaceBusy} onOpen={openQueue} />
           {selected && !queue && <p className="mt-3 text-sm" role="alert">This queue is unavailable or was deleted. Refresh queues to continue.</p>}
         </section>}
-    {queue && <QueueWorkspace key={queue.id} queue={queue} initialItemId={queue.id === initialQueueId ? initialItemId : ""} onDirty={reportDirty} onBusy={setWorkspaceBusy} onChanged={refresh} onConfirm={setConfirmation} />}
+    {queue && <QueueWorkspace key={queue.id} queue={queue} linkedRunId={linkedRunId} initialItemId={queue.id === initialQueueId ? initialItemId : ""} onDirty={reportDirty} onBusy={setWorkspaceBusy} onChanged={refresh} onConfirm={setConfirmation} />}
     {queue && <details className={`${panel} group`} aria-label="Review retention">
       <summary className="rp-disclosure cursor-pointer text-[13px] font-medium text-rp-ink">Storage and deletion</summary>
       <div className="mt-3 space-y-3">
@@ -91,13 +92,25 @@ export function ReviewQueues({ initialQueueId = "", initialItemId = "", onRetain
   </main>;
 }
 
+function queueSummary(counts: ReviewCounts) {
+  return `${plural(counts.total, "item")} · ${counts.draft} to review · ${counts.approved} approved · ${counts.promoted} added to a dataset`;
+}
+
 function QueueTable({ queues, selected, disabled, onOpen }: { queues: Array<ReviewQueue & { counts: ReviewCounts }>; selected: string; disabled: boolean; onOpen: (id: string) => void }) {
   return <div className="mt-3 max-h-[320px] overflow-auto rounded-md border border-rp-line" role="region" aria-label="Queue list" tabIndex={0}>
-    <table className="w-full min-w-[560px] border-collapse text-[13px]">
+    <table className="w-full table-fixed border-collapse text-[13px] lg:min-w-[560px] lg:table-auto">
       <caption className="sr-only">Review queues with how many items wait for review, are approved and were added to a dataset.</caption>
-      <thead className="sticky top-0 bg-rp-canvas-grey"><tr className="text-left">{["Queue", "Items", "To review", "Approved", "Added to a dataset", "Created"].map((label, index) => <th key={label} scope="col" className={`border-b border-rp-line px-3.5 py-2 font-mono text-11 font-medium uppercase tracking-[0.08em] text-rp-ink-muted ${index > 0 && index < 5 ? "text-right" : ""}`}>{label}</th>)}</tr></thead>
-      <tbody>{queues.map(value => <tr key={value.id} data-selected={selected === value.id} className="border-t border-rp-line-muted first:border-t-0 hover:bg-rp-row-hover data-[selected=true]:bg-rp-wash data-[selected=true]:shadow-[inset_2px_0_0_var(--rp-blue)]">
-        <th scope="row" className="px-3.5 py-2 text-left font-medium"><button type="button" disabled={disabled} aria-pressed={selected === value.id} aria-label={`Open queue ${value.name}`} className="max-w-[40ch] truncate rounded-control text-left font-semibold text-rp-blue underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--rp-focus)] disabled:text-rp-ink-muted" onClick={() => onOpen(value.id)}>{value.name}</button></th>
+      <thead className="sticky top-0 hidden bg-rp-canvas-grey lg:table-header-group"><tr className="text-left">{["Queue", "Items", "To review", "Approved", "Added to a dataset", "Created"].map((label, index) => <th key={label} scope="col" className={`border-b border-rp-line px-3.5 py-2 font-mono text-11 font-medium uppercase tracking-[0.08em] text-rp-ink-muted ${index > 0 && index < 5 ? "text-right" : ""}`}>{label}</th>)}</tr></thead>
+      <tbody>{queues.map(value => <tr key={value.id} data-selected={selected === value.id} className="[&>td]:hidden lg:[&>td]:table-cell border-t border-rp-line-muted first:border-t-0 hover:bg-rp-row-hover data-[selected=true]:bg-rp-wash data-[selected=true]:shadow-[inset_2px_0_0_var(--rp-blue)]">
+        <th scope="row" className="px-3.5 py-2 text-left font-medium">
+          <div className="flex items-center justify-between gap-2">
+            <button type="button" disabled={disabled} aria-pressed={selected === value.id} aria-label={`Open queue ${value.name}`}
+              className="min-h-10 min-w-0 max-w-[40ch] truncate rounded-control text-left font-semibold text-rp-blue underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--rp-focus)] disabled:text-rp-ink-muted lg:min-h-0"
+              onClick={() => onOpen(value.id)}>{value.name}</button>
+            <span className="shrink-0 text-xs font-normal text-rp-ink-muted lg:hidden"><span className="sr-only">Created </span>{ago(value.createdAt)}</span>
+          </div>
+          <p className="mb-1 text-xs font-normal leading-5 text-rp-ink-muted lg:hidden">{queueSummary(value.counts)}</p>
+        </th>
         <td className="px-3.5 py-2 text-right font-mono text-12 tabular-nums">{value.counts.total}</td>
         <td className={`px-3.5 py-2 text-right font-mono text-12 tabular-nums ${value.counts.draft ? "font-semibold text-rp-ink" : "text-rp-ink-muted"}`}>{value.counts.draft}</td>
         <td className="px-3.5 py-2 text-right font-mono text-12 tabular-nums">{value.counts.approved}</td>
@@ -131,12 +144,10 @@ function ReviewQueuesEmptyState({ onCreate }: { onCreate: () => void }) {
   </div>;
 }
 
-function QueueWorkspace({ queue, initialItemId, onDirty, onBusy, onChanged, onConfirm }: { queue: ReviewQueue; initialItemId: string; onDirty: (count: number, inFlight: number) => void; onBusy: (value: boolean) => void; onChanged: () => Promise<void>; onConfirm: (value: Confirmation) => void }) {
+function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, onChanged, onConfirm }: { queue: ReviewQueue; linkedRunId: string; initialItemId: string; onDirty: (count: number, inFlight: number) => void; onBusy: (value: boolean) => void; onChanged: () => Promise<void>; onConfirm: (value: Confirmation) => void }) {
   const [pages, setPages] = useState<Array<{ cursor: ReviewCursor; data: ReviewPage }>>([]), [cursor, setCursor] = useState<ReviewCursor>({ limit: 50 });
   const [history, setHistory] = useState<ReviewCursor[]>([]), [windowItems, setWindow] = useState<ReviewItem[]>([]), [centerId, setCenter] = useState(initialItemId);
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState(""), [refreshTick, setRefreshTick] = useState(0);
-  const runSearchId = useId();
-  const [runs, setRuns] = useState<Array<{ id: string; name: string }>>([]), [runQuery, setRunQuery] = useState(""), [runId, setRunId] = useState(""), [spans, setSpans] = useState<Array<{ id: string; name: string }>>([]), [spanId, setSpanId] = useState("");
   const [datasets, setDatasets] = useState<Dataset[]>([]), [datasetId, setDataset] = useState(""), [selection, setSelection] = useState<Map<string, number>>(new Map()), [receipt, setReceipt] = useState<PromotionReceipt | null>(null);
   const pendingPromotion = useRef<PromotionRequest | null>(null), windowRequest = useRef(0), [, forceRender] = useState(0);
   const drafts = useRef<ReviewDrafts | null>(null);
@@ -146,8 +157,12 @@ function QueueWorkspace({ queue, initialItemId, onDirty, onBusy, onChanged, onCo
   useEffect(() => { const report = () => { forceRender(tick => tick + 1); onDirty(state.dirtyCount, Math.max(busy ? 1 : 0, [...state.entries.values()].filter(value => value.busy || value.approving).length)); }; report(); return state.subscribe(report); }, [state, onDirty, busy]);
   useEffect(() => { const unload = (event: BeforeUnloadEvent) => { if (state.dirtyCount) { event.preventDefault(); event.returnValue = ""; } }; window.addEventListener("beforeunload", unload); return () => { window.removeEventListener("beforeunload", unload); state.dispose(); onDirty(0, 0); }; }, [state, onDirty]);
   useEffect(() => { let active = true; setLoading(true); api.page(queue.id, cursor).then(data => { if (!active) return; setPages(prior => [...prior.filter(page => JSON.stringify(page.cursor) !== JSON.stringify(cursor)), { cursor, data }].slice(-2)); }).catch(failure => { if (active) setError(errorText(failure)); }).finally(() => { if (active) setLoading(false); }); return () => { active = false; }; }, [queue.id, cursor, refreshTick]);
-  useEffect(() => { let active = true; Promise.all([searchRuns({ limit: 50 }), evaluationsApi.datasets()]).then(([result, available]) => { if (!active) return; setRuns(result.runs.slice(0,50).map(run => ({ id: run.id, name: runOptionLabel(run) }))); setDatasets(available.slice(0,50)); }).catch(failure => { if (active) setError(errorText(failure)); }); return () => { active = false; }; }, []);
-  useEffect(() => { let active = true; setSpans([]); setSpanId(""); if (runId) evaluationsApi.responseSpans(runId).then(result => { if (active) setSpans(result.spans); }).catch(failure => { if (active) setError(errorText(failure)); }); return () => { active = false; }; }, [runId]);
+  useEffect(() => {
+    let active = true;
+    evaluationsApi.datasets().then(available => { if (active) setDatasets(available.slice(0, 50)); })
+      .catch(failure => { if (active) setError(errorText(failure)); });
+    return () => { active = false; };
+  }, []);
   const loadWindow = useCallback(async (id: string) => {
     const token = ++windowRequest.current; setCenter(id);
     try {
@@ -172,24 +187,18 @@ function QueueWorkspace({ queue, initialItemId, onDirty, onBusy, onChanged, onCo
   return <div className="space-y-5">
     <section className={panel} aria-label="Add captured source">
     <h2 className="mb-3 text-14 font-semibold text-rp-ink">Add a run to {queue.name}</h2>
-    <div className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-4">
-    <Field label="Find a source run" htmlFor={runSearchId}>
-    <div className="flex gap-2">
-    <Input id={runSearchId} className="min-h-10" value={runQuery} maxLength={128} onChange={event => setRunQuery(event.target.value)} placeholder="Search captured runs" />
-    <Button className="min-h-10" variant="outline" disabled={busy} onClick={() => void perform(async () => { const result = await searchRuns({ q: runQuery, limit: 50 }); setRuns(result.runs.slice(0,50).map(run => ({ id: run.id, name: runOptionLabel(run) }))); })}>Search</Button>
-    </div>
-    </Field>
-    <Field label="Source run">
-    <Select className="min-h-10" value={runId} onChange={event => setRunId(event.target.value)}>
-    <option value="">Choose a captured run</option>{runs.map(run => <option key={run.id} value={run.id}>{run.name}</option>)}</Select>
-    </Field>
-    <Field label="Response span">
-    <Select className="min-h-10" value={spanId} onChange={event => setSpanId(event.target.value)}>
-    <option value="">Use the run response</option>{spans.map(span => <option key={span.id} value={span.id}>{span.name} · {span.id}</option>)}</Select>
-    </Field>
-    <Button className="min-h-10" disabled={busy || !runId} onClick={() => void perform(async () => { const inserted = await api.insert(queue.id, runId, spanId || undefined); await loadWindow(inserted.id); setRefreshTick(tick => tick + 1); await onChanged(); setNotice("Added to the queue."); })}>Add to queue</Button>
-    </div>
-    {!runId && <p className="mt-2 text-12 text-rp-ink-muted">Choose a source run to add it.</p>}
+    <SourcePicker busy={busy} linkedRunId={linkedRunId} onAdd={(runId, spanId) => void perform(async () => {
+      const inserted = await api.insert(queue.id, runId, spanId);
+      await loadWindow(inserted.id);
+      setRefreshTick(tick => tick + 1);
+      await onChanged();
+      setNotice("Added to the queue.");
+    })} />
+    <ReviewIntake queueId={queue.id} busy={busy} onStored={async firstId => {
+      setRefreshTick(tick => tick + 1);
+      if (firstId && !centerId && !windowRequest.current && !state.dirtyCount) await loadWindow(firstId);
+      await onChanged();
+    }} />
     </section>
     {error && <p role="alert" className={alertBox}>{error}</p>}
     <p role="status" aria-live="polite" className="text-sm text-rp-ink-muted">{state.dirtyCount ? `${state.dirtyCount} unsaved ${state.dirtyCount === 1 ? "draft" : "drafts"} on this page${pending?.busy ? " · saving…" : ""}` : notice || "All changes saved"}</p>
@@ -200,7 +209,7 @@ function QueueWorkspace({ queue, initialItemId, onDirty, onBusy, onChanged, onCo
     </div>)}</section>}
     <div className="grid items-start gap-5 lg:grid-cols-[260px_minmax(0,1fr)]">
       <section aria-label="Queue items" className={panel}>
-    <h2 className={heading}>{queue.name}</h2>{page && <p className="mt-2 text-xs leading-5 text-rp-ink-muted">{plural(page.counts.total, "item")} · {page.counts.draft} to review · {page.counts.approved} approved · {page.counts.promoted} added to a dataset</p>}{loading && <p role="status" className="mt-4 text-sm">Loading items…</p>}{page && !page.items.length && <p className="mt-4 text-sm text-rp-ink-muted">This page has no items. Add a captured source to start reviewing.</p>}<ol className="mt-4 space-y-2">{page?.items.map(row => <li key={row.id} className={`flex items-start gap-2 rounded-md border transition-[background-color,border-color] duration-250 ease-standard ${centerId === row.id ? "border-rp-wash-border bg-rp-wash shadow-[inset_2px_0_0_var(--rp-blue)] [&_.rq-row-name]:text-rp-blue" : "border-rp-line bg-rp-surface hover:border-rp-wash-border hover:bg-rp-row-hover"}`}>
+    <h2 className={heading}>{queue.name}</h2>{page && <p className="mt-2 text-xs leading-5 text-rp-ink-muted">{queueSummary(page.counts)}</p>}{loading && <p role="status" className="mt-4 text-sm">Loading items…</p>}{page && !page.items.length && <p className="mt-4 text-sm text-rp-ink-muted">This page has no items. Add a captured source to start reviewing.</p>}<ol className="mt-4 space-y-2">{page?.items.map(row => <li key={row.id} className={`flex items-start gap-2 rounded-md border transition-[background-color,border-color] duration-250 ease-standard ${centerId === row.id ? "border-rp-wash-border bg-rp-wash shadow-[inset_2px_0_0_var(--rp-blue)] [&_.rq-row-name]:text-rp-blue" : "border-rp-line bg-rp-surface hover:border-rp-wash-border hover:bg-rp-row-hover"}`}>
         {row.state === "approved" && <input className="ml-3 mt-4 size-4 accent-rp-blue" type="checkbox" aria-label={`Select ${row.name} to add to a dataset`} checked={selection.has(row.id)} onChange={event => updateSelection(row.id,row.revision,event.target.checked)} />}<button type="button" disabled={busy} aria-current={centerId === row.id ? "true" : undefined} className="min-h-10 min-w-0 flex-1 rounded-md p-3 text-left text-[13px]" onClick={() => void choose(row.id)}>
     <span className="rq-row-name block break-words font-semibold">{row.name}</span>
     <span className="mt-1 block text-xs text-rp-ink-muted">{row.state === "approved" ? "Approved" : row.state === "promoted" ? "Added to a dataset" : "Draft"} · revision {row.revision}{state.entries.has(row.id) ? " · unsaved draft" : ""}</span>

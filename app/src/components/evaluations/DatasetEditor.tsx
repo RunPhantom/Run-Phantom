@@ -51,7 +51,7 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, onSaved, 
     || (!!original && (sourceRunId !== (original.sourceRunId ?? "") || sourceSpanId !== (original.sourceSpanId ?? "")))
     || (editedRules !== null && replaceEqualDeep(originalRules, editedRules) !== originalRules);
   const unsaved = changed || staged || busy;
-  const guard = useDatasetDraftGuard(unsaved, busy, () => caseInput.current);
+  const guard = useDatasetDraftGuard(revision, unsaved, busy, () => caseInput.current);
   useLayoutEffect(() => {
     if (!unsaved) return;
     onDraft(revision);
@@ -127,7 +127,7 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, onSaved, 
           next.delete("runId");
           next.delete("toolSpanId");
           return next;
-        }, { replace: true });
+        }, { replace: true, preventScrollReset: true, state: { keepControlFocus: true } });
         requestAnimationFrame(() => saveButton.current?.focus());
       }
     } catch (cause) { setError(cause instanceof Error ? cause.message : "Could not add case."); }

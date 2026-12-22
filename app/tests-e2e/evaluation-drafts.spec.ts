@@ -352,3 +352,37 @@ test("dataset drafts: refreshing during a save still opens the saved revision", 
   await expect(page.getByRole("button", { name: "Edit case Reviewed" })).toBeEnabled();
   expect(await unloadBlocked(page)).toBe(false);
 });
+
+test("dataset drafts: page controls follow the held revision after the list changes", async ({ page, request, runPhantom }) => {
+  const { url } = runPhantom;
+  await seedEvaluationRuns(request, url);
+  const dataset = await createEvaluationDataset(request, url, [{ kind: "json" }], "Checkout");
+  await page.goto(url + "/evaluations");
+  await name(page).fill("My unfinished case");
+  await createEvaluationDataset(request, url, [{ kind: "json" }], "Newer dataset");
+  await reconnect(page);
+
+  await page.getByRole("button", { name: "Open dataset Newer dataset" }).click();
+  await dialog(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(name(page)).toHaveValue("My unfinished case");
+  await page.getByRole("button", { name: "Open dataset Checkout" }).click();
+  await expect(page).toHaveURL(new RegExp(`datasetId=${dataset.datasetId}&version=latest`));
+  await expect(dialog(page)).toHaveCount(0);
+  await expect(name(page)).toHaveValue("My unfinished case");
+
+  const update = await request.put(`${url}/api/evaluations/datasets/${dataset.datasetId}`, { data: {
+    expectedVersion: dataset.version,
+    cases: [{ name: "Other client", sourceRunId: EVALUATION_RUNS.baseline, rules: [{ kind: "json" }] }],
+  } });
+  expect(update.status()).toBe(201);
+  await reconnect(page);
+  const latest = page.getByRole("button", { name: "Use latest revision", exact: true });
+  await latest.click();
+  await dialog(page).getByRole("button", { name: "Cancel" }).click();
+  await expect(name(page)).toHaveValue("My unfinished case");
+  await latest.click();
+  await dialog(page).getByRole("button", { name: "Discard changes" }).click();
+  await expect(page.getByRole("button", { name: "Edit case Other client" })).toBeEnabled();
+  await expect(revision(page)).toHaveValue("3");
+  await expect(name(page)).toHaveValue("");
+});
