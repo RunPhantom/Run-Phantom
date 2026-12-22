@@ -492,8 +492,12 @@ export async function startManagedDaemon(repoRoot: string, env: NodeJS.ProcessEn
     owned = launchOwnedProcess(file, args, cwd, childEnv);
     const logs: string[] = []; let logBytes = 0;
     const capture = (data: Buffer) => { logBytes += data.length; if (logBytes < 64 * 1024) logs.push(data.toString()); };
+    const announced = new Promise<void>(resolve => owned!.child.stdout?.on("data", (data: Buffer) => { if (data.includes(`:${port}`)) resolve(); }));
     owned.child.stdout?.on("data", capture); owned.child.stderr?.on("data", capture);
     const deadline = Date.now() + Math.min(45_000, Math.max(1, healthMs));
+    // Windows retries a refused loopback connection instead of failing it, so probing early delays readiness. The
+    // daemon prints its address once it listens; without that line, health polling starts after 5 s.
+    if (process.platform === "win32") await Promise.race([announced, owned.closed, sleep(Math.min(5000, Math.max(1, healthMs)))]);
     for (;;) {
       if (owned.error || owned.closeObserved || owned.child.exitCode !== null || owned.child.signalCode !== null) throw refusal("fixture_daemon_exit");
       let response: Response | undefined;
