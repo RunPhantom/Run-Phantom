@@ -43,6 +43,7 @@ export function runCommand(run: Run, group: string, order: number, latest: (run:
   return {
     id: `run:${run.id}`,
     group,
+    runId: run.id,
     label: name,
     detail: () => [agent && agent !== name ? agent : null, ago(latest(run).last_updated_at)].filter(Boolean).join(" · "),
     keywords: [run.id, ...(agent ? [agent] : []), ...(run.model ? [run.model] : [])],
@@ -58,10 +59,12 @@ export function runCommand(run: Run, group: string, order: number, latest: (run:
  * order. The recent list alone made the palette claim nothing matched while older runs with that name existed. Plain
  * substring words keep a fuzzy filter from flooding the list with scattered-letter hits across thousands of runs.
  */
-export function matchingRunCommands(runs: readonly Run[] | undefined, query: string): PaletteCommand[] {
+export function matchingRunCommands(runs: readonly Run[] | undefined, query: string, recentIds?: ReadonlySet<string>): PaletteCommand[] {
   if (!query.trim() || !runs?.length) return [];
   const commands: PaletteCommand[] = [];
-  for (const run of newestFirst(runs).slice(RECENT_RUN_LIMIT)) {
+  // The live page and the cached full list can settle in either order.
+  for (const run of newestFirst(runs).slice(recentIds ? 0 : RECENT_RUN_LIMIT)) {
+    if (recentIds?.has(run.id)) continue;
     if (!matchesWords(query, runSearchText(run))) continue;
     commands.push(runCommand(run, "Runs", commands.length));
     if (commands.length === MATCHING_RUN_LIMIT) break;

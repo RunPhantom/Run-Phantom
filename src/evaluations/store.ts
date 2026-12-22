@@ -5,13 +5,14 @@ import { getDrizzleDb } from "../db";
 import { evaluation_datasets as datasets, evaluation_revisions as revisions, evaluation_experiments as experiments, evaluation_reviews as reviews } from "../db/schema";
 import { canonicalCaseDefinitions, EvaluationError, parseDatasetExport } from "./validation";
 import { EVALUATION_LIMITS as L, type Dataset, type DatasetCase, type DatasetRevision, type Experiment, type ExperimentSummary, type JudgeSpend, type Review } from "./protocol";
-import { MAX_TRIAL_ACQUISITION_BYTES, parseTrialSelection } from "./trials";
+import { MAX_TRIAL_ACQUISITION_BYTES, parseTrialSelection, type TrialRatings } from "./trials";
 import { parseDistributionIds } from "./distributions";
 import type { PromotionRequest, PromotionReceipt } from "../review-queues/protocol";
 import { parsePromotionRequest, canonicalReviewJson, reviewHash, compileReviewCase, ReviewQueueError } from "../review-queues/validation";
 import { readReviewQueue, readReviewItem, assertReviewRetention, persistReviewMutation, findReviewPromotion } from "../review-queues/store";
 import { markReviewPromoted } from "../review-queues/state";
 import { activeLocalEvidenceAttachmentIds } from "./evidence-inventory";
+import { removeDatasetExecutions } from "./execution-store";
 
 export function listDatasets(): Dataset[] {
   return getDrizzleDb().select().from(datasets).orderBy(desc(datasets.created_at)).all()
@@ -56,7 +57,11 @@ export function appendRevision(id: string, expectedVersion: number, cases: Datas
 }
 
 export function deleteDataset(id: string): void {
-  if (!getDrizzleDb().delete(datasets).where(eq(datasets.id, id)).returning({ id: datasets.id }).get()) throw new EvaluationError("Dataset not found", 404);
+  const db = getDrizzleDb();
+  db.transaction(tx => {
+    removeDatasetExecutions(db.$client, id);
+    if (!tx.delete(datasets).where(eq(datasets.id, id)).returning({ id: datasets.id }).get()) throw new EvaluationError("Dataset not found", 404);
+  }, { behavior: "immediate" });
 }
 
 function summarize(experiment: Experiment): ExperimentSummary {
@@ -101,14 +106,16 @@ export function getExperimentRecord(id: string) {
   return { experiment, token: row.job_token, completedChecks: row.completed_checks };
 }
 export function getExperiment(id: string): Experiment { return getExperimentRecord(id).experiment; }
-export function readExperimentSelection(ids: string[], consume: (experiment: Experiment) => void): void {
+export function readExperimentSelection(ids: string[], consume: (experiment: Experiment) => void): TrialRatings {
   parseTrialSelection({ experimentIds: ids });
-  readFrozenSelection(ids, consume);
+  const ratings: TrialRatings = new Map();
+  readFrozenSelection(ids, consume, ratings);
+  return ratings;
 }
 export function readDistributionSelection(ids: string[], consume: (experiment: Experiment) => void): void {
   readFrozenSelection(parseDistributionIds(ids), consume);
 }
-function readFrozenSelection(ids: string[], consume: (experiment: Experiment) => void): void {
+function readFrozenSelection(ids: string[], consume: (experiment: Experiment) => void, ratings?: TrialRatings): void {
   getDrizzleDb().transaction(tx => {
     const bound = tx.select({ count: count(), bytes: sql<number>`coalesce(sum(length(cast(${experiments.data} as blob))), 0)`, largest: sql<number>`coalesce(max(length(cast(${experiments.data} as blob))), 0)` })
       .from(experiments).where(inArray(experiments.id, ids)).get()!;
@@ -122,6 +129,17 @@ function readFrozenSelection(ids: string[], consume: (experiment: Experiment) =>
       catch { throw new EvaluationError("Frozen experiment evidence is invalid", 409); }
       validateFrozenDefinitions(experiment);
       consume(experiment);
+    }
+    if (!ratings) return;
+    // Read only the ratings in the same snapshot, using the review history's tie breaker.
+    const rows = tx.select({ experimentId: reviews.experiment_id, caseId: reviews.case_id, rating: reviews.rating })
+      .from(reviews).where(inArray(reviews.experiment_id, ids)).orderBy(desc(reviews.created_at), desc(reviews.id)).limit(L.MAX_REVIEWS + 1).all();
+    if (rows.length > L.MAX_REVIEWS) throw new EvaluationError("Review population exceeds retention limits", 413);
+    for (const { experimentId, caseId, rating } of rows) {
+      if (rating !== "pass" && rating !== "fail") throw new EvaluationError("Stored review rating is invalid", 409);
+      const latest = ratings.get(experimentId) ?? new Map<string, Review["rating"]>();
+      if (!latest.has(caseId)) latest.set(caseId, rating);
+      ratings.set(experimentId, latest);
     }
   });
 }

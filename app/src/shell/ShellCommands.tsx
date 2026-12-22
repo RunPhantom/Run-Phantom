@@ -1,11 +1,12 @@
 import { useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { Cable, Contrast, Keyboard, Link2, PanelLeft, PlayCircle, Settings, type LucideIcon } from "lucide-react";
+import { Activity, Cable, CircleAlert, Contrast, GitCompare, Keyboard, Link2, PanelLeft, Paperclip, PlayCircle, Settings, type LucideIcon } from "lucide-react";
 import { useSidebar } from "@/components/ui/sidebar";
 import { replayDemoTraces } from "../api/demo-traces";
 import { RECENT_RUNS_KEY, RUNS_KEY, useRecentRuns } from "../hooks/use-runs";
 import { runPath } from "../utils/navigation";
+import { runsLink } from "../pages/overview/home-model";
 import { runCommand } from "./run-commands";
 import type { Run } from "../utils/types";
 import type { RunListPage } from "../api/runs";
@@ -45,7 +46,16 @@ export function ShellCommands() {
 
   const action = (command: Omit<PaletteCommand, "group"> & { icon: LucideIcon }): PaletteCommand => ({ group: "Actions", ...command });
   useRegisterCommands([
-    action({ id: "action:connect-agent", label: CONNECT_NAV.label, keywords: CONNECT_NAV.keywords, icon: Cable, order: -1, run: ({ navigate: go }) => go(CONNECT_NAV.path) }),
+    { id: "action:connect-agent", group: "Go to", label: CONNECT_NAV.label, keywords: CONNECT_NAV.keywords, icon: Cable, order: NAV_ITEMS.length, run: ({ navigate: go }) => go(CONNECT_NAV.path) },
+    { id: "action:open-settings", group: "Go to", label: "Open settings", keywords: [SETTINGS_NAV.path, ...SETTINGS_NAV.keywords], icon: Settings, shortcut: SETTINGS_NAV.shortcut, order: NAV_ITEMS.length + 1, run: ({ navigate: go }) => go(SETTINGS_NAV.path) },
+    { id: "go:evidence", group: "Go to", label: "External reports", keywords: ["evidence", "import", "test reports"], icon: Paperclip, order: NAV_ITEMS.length + 2,
+      run: ({ navigate: go }) => go("/evaluations?view=evidence") },
+    { id: "go:findings", group: "Go to", label: "Compare findings", keywords: ["baseline", "candidate", "regressions"], icon: GitCompare, order: NAV_ITEMS.length + 3,
+      run: ({ navigate: go }) => go("/evaluations?view=findings") },
+    { id: "filter:errors", group: "Run filters", label: "Runs with errors", keywords: ["failures", "failed runs", "tool errors", "triage"], icon: CircleAlert,
+      run: ({ navigate: go }) => go(runsLink({ status: ["failed", "completed_with_errors"] })) },
+    { id: "filter:running", group: "Run filters", label: "Running now", keywords: ["live", "active runs"], icon: Activity,
+      run: ({ navigate: go }) => go(runsLink({ status: ["running"] })) },
     action({
       id: "action:load-samples",
       label: "Load sample runs",
@@ -74,7 +84,6 @@ export function ShellCommands() {
     }),
     action({ id: "action:toggle-theme", label: "Toggle theme", keywords: ["dark", "light", "appearance", "colour", "color"], icon: Contrast, order: 1, run: toggleTheme }),
     action({ id: "action:system-theme", label: "Match system theme", keywords: ["appearance", "auto", "os"], icon: Contrast, order: 2, run: () => setThemePreference("system") }),
-    action({ id: "action:open-settings", label: "Open settings", keywords: [SETTINGS_NAV.path, ...SETTINGS_NAV.keywords], icon: Settings, shortcut: SETTINGS_NAV.shortcut, order: 3, run: ({ navigate: go }) => go(SETTINGS_NAV.path) }),
     action({
       id: "action:copy-otlp",
       label: "Copy OTLP endpoint",

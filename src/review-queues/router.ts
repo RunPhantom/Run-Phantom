@@ -21,6 +21,8 @@ export function createReviewQueueRouter(): express.Router {
   router.post("/", route((req, res) => res.status(201).json(store.createReviewQueue(req.body))));
   router.get("/:id", route((req, res) => res.json({ ...store.readReviewQueue(parseId(req.params.id)), counts: store.reviewCounts(req.params.id) })));
   router.delete("/:id", route((req, res) => { store.deleteReviewQueue(parseId(req.params.id)); res.status(204).end(); }));
+  router.post("/:id/intake/preview", route((req, res) => res.json(store.previewReviewIntake(parseId(req.params.id), req.body))));
+  router.post("/:id/intake", route((req, res) => res.json(store.applyReviewIntake(parseId(req.params.id), req.body))));
   router.post("/:id/items", route((req, res) => res.status(201).json(store.insertReviewItem(parseId(req.params.id), req.body))));
   router.get("/:id/items", route((req, res) => res.json(store.listReviewItems(parseId(req.params.id), parseReviewCursor(req.query)))));
   router.get("/:id/window", route((req, res) => {

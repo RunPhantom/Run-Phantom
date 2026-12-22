@@ -1,13 +1,23 @@
 #!/usr/bin/env bun
 import { writeFile } from "node:fs/promises";
+import { strictEvidenceJson } from "../src/evaluations/evidence-reader/json";
+import { readerLimits } from "../src/evaluations/evidence-reader/limits";
 import { EVALUATION_VERSION, SNAPSHOT_VERSION, EVALUATION_LIMITS as L } from "../src/evaluations/protocol";
 import { REPORT_FORMAT, MAX_REPORT_BYTES, evaluationReportJUnit, type EvaluationReport } from "../src/evaluations/report";
+import { parseCapturedAgentDefinitions } from "../src/agent-definitions";
+import { parseJsonEvidence } from "../src/evaluations/json-evidence";
+import { releaseReport, RELEASE_METRICS, type ReleaseLimits } from "../src/evaluations/release-report";
 
-const HELP = `Usage: bun scripts/check-evaluation.ts --experiment ID [--baseline ID] [--url http://127.0.0.1:5947] [--format json|junit] [--output FILE]
+const HELP = `Usage: bun scripts/check-evaluation.ts --experiment ID [--baseline ID] [--url http://127.0.0.1:5947] [--format json|junit|markdown] [--output FILE]
+       [--max-duration-increase-ms N] [--max-token-increase N] [--max-cost-increase-usd N]
 
 Checks a frozen experiment without rerunning agents or calling providers.
-Exit codes: 0 all cases pass; 1 failed/inconclusive/nonterminal gate; 2 invalid arguments, incompatible comparison, or operational failure.
-Without --output, the report is written to stdout. Diagnostics go to stderr.`;
+A limit applies to each case against a distinct baseline. Missing measurements fail the limit.
+Use nonnegative decimal values and whole tokens. Markdown omits free text and trace identities.
+Exit 0 means the evidence gate and all limits passed.
+Exit 1 means the gate failed. Exit 2 means invalid arguments, an incompatible comparison or an operational failure.
+Without --output, the report is written to stdout. Diagnostics go to stderr.
+See src/evaluations/release-gates.md for examples.`;
 
 async function readReport(response: Response): Promise<unknown> {
   if (!response.body) throw new Error("Daemon returned an empty response");
@@ -22,12 +32,12 @@ async function readReport(response: Response): Promise<unknown> {
       if (bytes > MAX_REPORT_BYTES) throw new Error("Report exceeds 1 MiB");
       chunks.push(value);
     }
-    try { return JSON.parse(Buffer.concat(chunks).toString("utf8")); }
+    try { return strictEvidenceJson(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks)), readerLimits({ maxDepth: 16 })); }
     catch { throw new Error("Daemon returned invalid JSON"); }
   } finally { await reader.cancel().catch(() => {}); }
 }
 
-function validReport(value: unknown, id: string, baseline?: string): value is EvaluationReport {
+function validReport(value: unknown, id: string, baseline?: string, metrics = false): value is EvaluationReport {
   const keys = (item: unknown, allowed: string[]): boolean => !!item && typeof item === "object" && !Array.isArray(item)
     && Object.keys(item).every(key => allowed.includes(key));
   const text = (item: unknown, max = 128): item is string => typeof item === "string" && item.length > 0 && item.length <= max;
@@ -50,13 +60,16 @@ function validReport(value: unknown, id: string, baseline?: string): value is Ev
   const ids = new Set<string>();
   const observed = { pass: 0, fail: 0, inconclusive: 0 };
   for (const result of report.cases) {
-    if (!keys(result, ["id", "name", "runId", "status", "checks"]) || !text(result.id) || ids.has(result.id) || !text(result.name) || !text(result.runId)
+    if (!keys(result, ["id", "name", "runId", "status", "checks", "agentDefinitions"]) || !text(result.id) || ids.has(result.id) || !text(result.name) || !text(result.runId)
       || !status(result.status) || !Array.isArray(result.checks) || result.checks.length > L.MAX_RULES) return false;
+    if (result.agentDefinitions !== undefined) {
+      try { parseCapturedAgentDefinitions(result.agentDefinitions); } catch { return false; }
+    }
     ids.add(result.id); observed[result.status]++;
     for (const check of result.checks) {
       if (!keys(check, ["status", "source", "evaluatorVersion", "reason"]) || !status(check.status)
-        || !(check.source === "code" && ["code:1", "code:2", "toolargs:1"].includes(check.evaluatorVersion)
-          || check.source === "llm" && check.evaluatorVersion === "rubric:1")
+        || !(check.source === "code" && ["code:1", "code:2", "toolargs:1", "toolargs:2", "toolcount:1", "trajectory:1", "jsonpath:1"].includes(check.evaluatorVersion)
+          || check.source === "llm" && ["rubric:1", "rubric:2"].includes(check.evaluatorVersion))
         || !text(check.reason, L.MAX_REASON)) return false;
     }
     if (result.status === "pass" && (!result.checks.length || !result.checks.every(check => check.status === "pass"))) return false;
@@ -65,42 +78,62 @@ function validReport(value: unknown, id: string, baseline?: string): value is Ev
   if (baseline === undefined) { if (report.comparison !== null) return false; }
   else {
     const comparison = report.comparison;
-    if (!keys(comparison, ["baselineId", "candidateId", "summary"]) || !comparison || comparison.baselineId !== baseline || comparison.candidateId !== id
+    if (!keys(comparison, ["baselineId", "candidateId", "summary", ...(metrics ? ["metrics"] : [])]) || !comparison || comparison.baselineId !== baseline || comparison.candidateId !== id
       || !keys(comparison.summary, ["regressions", "improvements", "unchanged", "inconclusive"])) return false;
     const counts = comparison.summary;
     if (![counts.regressions, counts.improvements, counts.unchanged, counts.inconclusive].every(count)
       || counts.regressions + counts.improvements + counts.unchanged + counts.inconclusive !== summary.total) return false;
     if (report.gate.pass && (counts.regressions || counts.inconclusive)) return false;
   }
-  return !report.gate.pass || experiment.status === "completed" && summary.total > 0 && summary.pass === summary.total;
+  return !report.gate.pass || experiment.status === "completed" && experiment.completedAt !== null && summary.total > 0 && summary.pass === summary.total;
 }
 
 export async function checkEvaluation(args: string[]): Promise<number> {
   try {
     if (args.length === 1 && (args[0] === "--help" || args[0] === "-h")) { console.log(HELP); return 0; }
     const values: Record<string, string> = {};
+    const allowed = ["--experiment", "--baseline", "--url", "--format", "--output", ...RELEASE_METRICS.map(item => item.flag)];
     for (let i = 0; i < args.length; i += 2) {
       const flag = args[i];
-      if (!["--experiment", "--baseline", "--url", "--format", "--output"].includes(flag) || Object.hasOwn(values, flag) || !args[i + 1] || args[i + 1].startsWith("--")) throw new Error("Invalid or duplicate argument. Use --help for usage.");
+      if (!allowed.includes(flag) || Object.hasOwn(values, flag) || !args[i + 1] || args[i + 1].startsWith("--")) throw new Error("Invalid or duplicate argument. Use --help for usage.");
       values[flag] = args[i + 1];
     }
     const id = values["--experiment"];
     if (!id || id.length > 128 || values["--baseline"]?.length > 128) throw new Error("--experiment and optional --baseline must be IDs up to 128 characters");
     const format = values["--format"] ?? "json";
-    if (format !== "json" && format !== "junit") throw new Error("--format must be json or junit");
+    if (format !== "json" && format !== "junit" && format !== "markdown") throw new Error("--format must be json, junit or markdown");
+    const limits: ReleaseLimits = {};
+    for (const { flag, key } of RELEASE_METRICS) {
+      const raw = values[flag];
+      if (raw === undefined) continue;
+      const value = /^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(raw) && raw.length <= 64 ? parseJsonEvidence(raw) : null;
+      if (typeof value !== "number" || !Number.isFinite(value) || key === "totalTokens" && !Number.isSafeInteger(value)) {
+        throw new Error(`${flag} requires a nonnegative decimal value. Tokens must be whole numbers.`);
+      }
+      limits[key] = value;
+    }
+    const baseline = values["--baseline"], hasLimits = Object.keys(limits).length > 0;
+    if (hasLimits && !baseline) throw new Error("Metric limits require --baseline");
+    const metrics = !!baseline && (format === "markdown" || hasLimits);
+    if (baseline === id) throw new Error("Choose two different experiments for release comparisons");
     const base = new URL(values["--url"] ?? process.env.RUNPHANTOM_URL ?? "http://127.0.0.1:5947");
     if (!["http:", "https:"].includes(base.protocol) || base.username || base.password || base.search || base.hash || base.pathname !== "/") throw new Error("--url must be an HTTP origin without credentials, path, query or fragment");
     const url = new URL(`/api/evaluations/experiments/${encodeURIComponent(id)}/report`, base);
-    if (values["--baseline"]) url.searchParams.set("baseline", values["--baseline"]);
+    if (baseline) url.searchParams.set("baseline", baseline);
+    if (metrics) url.searchParams.set("include", "metrics");
     const response = await fetch(url, { signal: AbortSignal.timeout(15_000), redirect: "error" });
     if (!response.ok) throw new Error(`Evaluation report request failed (HTTP ${response.status}); check experiment and baseline compatibility`);
-    const report = await readReport(response);
-    if (!validReport(report, id, values["--baseline"])) throw new Error("Daemon returned an invalid evaluation report");
-    const output = format === "junit" ? evaluationReportJUnit(report) : `${JSON.stringify(report, null, 2)}\n`;
+    const received = await readReport(response);
+    if (!validReport(received, id, baseline, metrics)) throw new Error("Daemon returned an invalid evaluation report");
+    const release = format === "markdown" || hasLimits ? releaseReport(received, limits) : undefined;
+    const report = release?.report ?? received;
+    const output = format === "markdown" ? release!.markdown : format === "junit" ? evaluationReportJUnit(report) : `${JSON.stringify(report, null, 2)}\n`;
     if (Buffer.byteLength(output, "utf8") > MAX_REPORT_BYTES) throw new Error("Formatted report exceeds 1 MiB");
-    if (values["--output"]) await writeFile(values["--output"], output, { flag: "wx" });
-    else process.stdout.write(output);
-    console.error(report.gate.pass ? "Evaluation gate passed." : `Evaluation gate failed: ${report.gate.reasons.join(" ")}`);
+    if (values["--output"]) {
+      try { await writeFile(values["--output"], output, { flag: "wx" }); }
+      catch { throw new Error("Could not create the report file. Choose a new writable path."); }
+    } else process.stdout.write(output);
+    console.error(report.gate.pass ? "Evaluation gate passed." : "Evaluation gate failed. See the report for details.");
     return report.gate.pass ? 0 : 1;
   } catch (cause) {
     // Do not echo server bodies, credentials in URLs, or captured trace content to CI logs.
