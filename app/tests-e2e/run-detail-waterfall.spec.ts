@@ -267,7 +267,7 @@ test("mobile: the trace fills the screen and a step opens as a full-screen sheet
   const panel = page.getByRole("tabpanel", { name: "Span Tree" });
   await expect(row(page, failedRunId, "root")).toBeVisible();
   // The run header used to leave the trace an 84px window at this size.
-  expect((await panel.boundingBox())!.height).toBeGreaterThan(844 * 0.55);
+  await expect.poll(async () => (await panel.boundingBox())?.height ?? 0).toBeGreaterThan(844 * 0.55);
 
   await row(page, failedRunId, "plan").click();
   const sheet = page.getByRole("dialog", { name: "Step details" });
