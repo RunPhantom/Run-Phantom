@@ -8,6 +8,7 @@ import { createEvaluationReport, evaluationReportJUnit } from "./report";
 import { releaseReport } from "./release-report";
 import { analyzeTrials, parseTrialSelection } from "./trials";
 import { analyzeScoreDistribution, parseDistributionRequest } from "./distributions";
+import { previewMonitor } from "./monitor";
 import { createEvidenceRouter } from "./evidence-router";
 import type { EvidenceImportService } from "./evidence-import";
 import type { EvidenceOwner } from "./evidence-inventory";
@@ -40,6 +41,10 @@ export function createEvaluationRouter(service: EvaluationService, evidence?: { 
   router.get("/runs/:id/response-spans", route((req, res) => res.json(listResponseSpans(parseId(req.params.id)))));
   router.get("/experiments", route((_req, res) => res.json(store.listExperiments())));
   router.get("/judge-spend", route((_req, res) => res.json(store.judgeSpendTotals())));
+  router.post("/monitor", route((req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.json(previewMonitor(req.body));
+  }));
   router.post("/analyses/repeated-trials", route((req, res) => {
     res.setHeader("Cache-Control", "no-store");
     res.json(analyzeTrials(parseTrialSelection(req.body), store.readExperimentSelection));

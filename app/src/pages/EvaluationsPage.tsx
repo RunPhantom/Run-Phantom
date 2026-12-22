@@ -10,6 +10,7 @@ import { DisabledReason, Field, Select } from "../components/evaluations/field";
 import { DatasetEditor } from "../components/evaluations/DatasetEditor";
 import { DatasetExecution } from "../components/evaluations/DatasetExecution";
 import type { BeforeDatasetChange } from "../components/evaluations/use-dataset-draft-guard";
+import { RegressionMonitor } from "../components/evaluations/RegressionMonitor";
 import { RepeatedTrials } from "../components/evaluations/RepeatedTrials";
 import { StartExperiment, ExperimentResults, CompareExperiments } from "../components/evaluations/Experiments";
 import { textareaClass } from "../components/evaluations/RuleEditor";
@@ -363,6 +364,7 @@ function EvaluationWorkspace({ isCurrent }: { isCurrent: () => boolean }) {
       {revision.isLoading && datasetId && !selectionError && <p role="status" className="evaluation-meta">Loading dataset revision…</p>}
       {draft && historicalSelection && <p role="status" className="evaluation-notice">Revision {latestVersion} was saved elsewhere. Your unsaved edits started from revision {draft.version} and can’t be saved over it. Copy what you need, then choose revision {latestVersion}.</p>}
       {!!visibleRevision?.cases.length && <DatasetExecution revision={visibleRevision} />}
+      {!!visibleRevision?.cases.length && <RegressionMonitor key={`${visibleRevision.datasetId}:${visibleRevision.version}`} revision={visibleRevision} />}
       {visibleRevision && <div className="evaluation-cases"><DatasetEditor guardRef={draftGuard} key={`${visibleRevision.datasetId}:${visibleRevision.version}`} revision={visibleRevision} latestVersion={draft ? draft.version : latestVersion} initialRunId={linkedRunId} onSaved={saved} onDraft={setOpenDraft} /></div>}
       {datasetId && !selectionError && <details className="evaluation-management"><summary>Delete this dataset</summary><div className="mt-2 space-y-3"><p className="evaluation-meta">Deleting removes every revision and its execution results. Wait for active executions to finish or cancel them first. Experiments and their human reviews stay available.</p><Button variant="destructive-outline" disabled={busy} onClick={() => beforeDatasetChange(() => void perform(async () => { await evaluationsApi.deleteDataset(datasetId); if (!isCurrent()) return; const next = new URLSearchParams(params); next.delete("datasetId"); next.delete("version"); next.set("section", "overview"); setParams(next, { replace: true }); await queryClient.invalidateQueries({ queryKey: ["evaluations"] }); setNotice("Dataset deleted. Its experiments are still listed."); }))}>Delete selected dataset</Button></div></details>}
     </section>}
