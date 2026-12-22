@@ -180,6 +180,16 @@ export async function windowsHostQuery(query: string, executable = "powershell.e
   windowsHostTail = result.catch(() => {});
   return await result;
 }
+/** Waits for running queries, then ends the host. A test process that later counts its own children needs this. */
+export async function closeWindowsHost(): Promise<void> {
+  await windowsHostTail;
+  const host = windowsHost;
+  if (!host) return;
+  windowsHost = undefined;
+  const closed = new Promise(resolve => host.child.once("close", resolve));
+  host.child.ref(); host.child.kill();
+  await closed;
+}
 export async function observeNative(pid: number, executable: string, cwd: string, port: number): Promise<ProcessObservation> {
   if (!validWindowsPid(pid) || !Number.isInteger(port) || port < 1 || port > 65535) throw refusal("native_identity_mismatch");
   if (process.platform === "darwin") {

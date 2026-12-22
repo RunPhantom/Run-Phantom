@@ -4,7 +4,7 @@ import { chmod, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileSha256, launchOwnedProcess, ownedProcessMatches, startManagedDaemon, startFixtureDaemon, startFixtureSupervisor, stopOwnedProcess, windowsNativeEnvironment, windowsHostQuery, windowsOwnershipQuery, windowsProcessBirth } from "../app/tests-e2e/daemon-runtime";
+import { closeWindowsHost, fileSha256, launchOwnedProcess, ownedProcessMatches, startManagedDaemon, startFixtureDaemon, startFixtureSupervisor, stopOwnedProcess, windowsNativeEnvironment, windowsHostQuery, windowsOwnershipQuery, windowsProcessBirth } from "../app/tests-e2e/daemon-runtime";
 import * as runtime from "../app/tests-e2e/daemon-runtime";
 
 const root = path.resolve(import.meta.dir, "..");
@@ -198,7 +198,9 @@ for await (const line of console) {
     const deadline = performance.now() + 5000;
     while (alive(pid) && performance.now() < deadline) await Bun.sleep(20);
     expect(alive(pid)).toBe(false);
-  } finally { await rm(directory, { recursive: true, force: true }); }
+    await closeWindowsHost();
+    expect(alive(Number(third.split(":")[1]))).toBe(false);
+  } finally { await closeWindowsHost(); await rm(directory, { recursive: true, force: true }); }
 }, 40_000);
 
 test("a native digest mismatch and a script artifact refuse before a daemon or private store exists", async () => {
