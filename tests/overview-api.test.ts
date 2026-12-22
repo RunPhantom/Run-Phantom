@@ -244,3 +244,27 @@ describe("GET /api/overview over HTTP", () => {
     }
   });
 });
+
+test("warm windows follow exact clock edges, rollback and commits from other connections", async () => {
+  const { Database } = await import("bun:sqlite");
+  const db = getDrizzleDb().$client;
+  const start = Math.floor(FIXTURE_NOW / 60_000) * 60_000 + 100;
+  const add = "INSERT INTO runs(id,name,started_at,last_updated_at) VALUES(?,?,?,?)";
+  db.query(add).run("current", "current", start, start);
+  const count = (now = start + 1) => overview({ window: "30d" }, now).kpis.runs.value;
+  expect(count(start)).toBe(0);
+  expect(count()).toBe(1);
+  db.query(add).run("next", "next", start, start);
+  expect(count()).toBe(2);
+  db.run("BEGIN");
+  try {
+    db.run("DELETE FROM runs WHERE id = 'current'");
+    expect(count()).toBe(1);
+  } finally { db.run("ROLLBACK"); }
+  expect(count()).toBe(2);
+  const writer = new Database(getDbPath());
+  try { writer.run("DELETE FROM runs WHERE id = 'next'"); } finally { writer.close(); }
+  expect(count()).toBe(1);
+  expect(count(start + 30 * 86_400_000)).toBe(1);
+  expect(count(start + 30 * 86_400_000 + 1)).toBe(0);
+});

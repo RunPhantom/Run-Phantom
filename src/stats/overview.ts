@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { LIST_PRICE_REVISIONS, PRICE_TABLE_AS_OF, PRICE_TABLE_REVISION } from "../pricing/list-prices";
 import { percentile, queryString, roundUsd, runAgent, runDisplayName, runUsesModel, sortedNumbers, StatsRequestError } from "./common";
-import { loadRunRows, runRowStatus, selectRunAggregates, type GenerationFact, type RunRow } from "./run-facts";
+import { readRunWindow, runRowStatus, type GenerationFact, type RunRow } from "./run-facts";
 import { AGENT_FILTER_CHARS } from "../run-agent";
 import { FINISHED_RUN_OUTCOMES, RUN_OUTCOMES, runOutcome, type RunOutcome } from "../run-status";
 import { bucketEdges, bucketIndex, canonicalTimeZone, zoneOffsetMs, type BucketClock } from "./time-buckets";
@@ -82,7 +82,12 @@ export function computeOverview(db: Database, dbPath: string, rawQuery: Record<s
   const { durationMs, bucketMs } = OVERVIEW_WINDOWS[query.selection];
   const to = now, from = to - durationMs, previousFrom = from - durationMs;
   const liveSince = now - OVERVIEW_LIMITS.liveActivityMs;
-  const all: OutcomeRow[] = loadRunRows(db, dbPath, selectRunAggregates(db, "((r.started_at >= ? AND r.started_at < ?) OR r.last_updated_at >= ?)", [previousFrom, to, liveSince]))
+  // Round outwards for reuse within the minute. Always reapply the exact
+  // half-open ranges, including the live tail, at the request timestamp.
+  const minute = Math.floor(now / 60_000) * 60_000;
+  const all: OutcomeRow[] = readRunWindow(db, dbPath, "((r.started_at >= ? AND r.started_at < ?) OR r.last_updated_at >= ?)",
+    [minute - 2 * durationMs, minute + 60_000, minute - OVERVIEW_LIMITS.liveActivityMs])
+    .filter(row => (row.started_at >= previousFrom && row.started_at < to) || row.last_updated_at >= liveSince)
     .filter(row => (!query.agent || runAgent(row) === query.agent) && (!query.model || runUsesModel(row, query.model)))
     .map(row => ({ ...row, outcome: runOutcome(runRowStatus(row, now).status) }));
   const current = all.filter(row => row.started_at >= from && row.started_at < to);
