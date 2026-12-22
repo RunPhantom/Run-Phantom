@@ -9,7 +9,7 @@ import { createEvaluationRouter } from "../src/evaluations/router";
 import { createEvaluationService, type EvaluationService } from "../src/evaluations/service";
 import type { DatasetRevision } from "../src/evaluations/protocol";
 import { previewCandidates } from "../src/evaluations/candidates";
-import { candidateChoices, judgePlan, registeredRunIds, verifiedCaptures } from "../app/src/components/evaluations/candidate-model";
+import { candidateChoices, judgePlan, registeredRunIds, selectionStatus, verifiedCaptures, type Selection } from "../app/src/components/evaluations/candidate-model";
 
 let directory: string, oldDb: string | undefined, service: EvaluationService;
 beforeAll(() => {
@@ -150,6 +150,98 @@ test("a run that did not start after the source finished cannot be suggested as 
   expect(suggested(revision)[0].suggestion).toBeUndefined();
 });
 
+/** The text beside each case, before or after a run is picked for the first one. */
+function statuses(revision: DatasetRevision, picked?: string, edit: Partial<Selection> = {}) {
+  const rows = getDrizzleDb().$client.query("SELECT id, started_at startedAt, last_updated_at updatedAt FROM runs").all() as { id: string; startedAt: number; updatedAt: number }[];
+  const runs = new Map(rows.map(row => [row.id, row]));
+  const choices = suggested(revision);
+  const selection = picked === undefined ? undefined : { runId: picked, updatedAt: runs.get(picked)!.updatedAt, outputSpanId: "", ...edit };
+  return revision.cases.map((item, index) => selectionStatus(item, choices[index], index ? undefined : selection, runs, true));
+}
+/** A run whose input the scan leaves unread. */
+function unread(id: string, updatedAt: number, startedAt = updatedAt - 9) {
+  run(id, "refund please", "declined", updatedAt);
+  getDrizzleDb().$client.query("UPDATE runs SET started_at = ?, metadata = ? WHERE id = ?").run(startedAt, JSON.stringify({ padding: "x".repeat(9000) }), id);
+}
+
+test("earlier runs are never counted or described as exact candidates", () => {
+  run("old-1", "refund please", "approved", 1000);
+  run("regressed", "refund please", "declined", 5000);
+  const revision = dataset({ sourceRunId: "regressed" });
+  expect(statuses(revision)).toEqual(["Only an earlier run matches · choose manually"]);
+  run("old-2", "refund please", "approved", 2000);
+  expect(statuses(revision)).toEqual(["Only earlier runs match · choose manually"]);
+  run("new-1", "refund please", "approved", 7000);
+  expect(statuses(revision)).toEqual(["1 exact match"]);
+  run("new-2", "refund please", "approved", 8000);
+  expect(statuses(revision)).toEqual(["2 exact matches · choose one"]);
+
+  const hint = " · earlier run cannot show a fix", checked = { input: "exact" as const, responseBytes: 8, snapshotTag: "tag" };
+  for (const id of ["old-1", "old-2"]) {
+    expect(statuses(revision, id)).toEqual(["Exact input" + hint]);
+    expect(statuses(revision, id, { outputSpanId: "root" })).toEqual(["Exact input · custom response" + hint]);
+    expect(statuses(revision, id, { checked })).toEqual(["Exact input" + hint]);
+    expect(statuses(revision, id, { checked: { ...checked, responseBytes: null } })).toEqual(["Check response" + hint]);
+    expect(statuses(revision, id, { checked: { ...checked, input: "different" } })).toEqual(["Input differs · grading will be inconclusive"]);
+  }
+  for (const id of ["new-1", "new-2", "regressed"]) {
+    expect(statuses(revision, id)).toEqual(["Exact input"]);
+    expect(statuses(revision, id, { checked })).toEqual(["Exact input"]);
+  }
+});
+
+test("a previewed run outside the scanned window still shows that it is earlier", () => {
+  run("old", "refund please", "approved", 1000);
+  run("regressed", "refund please", "declined", 5000);
+  const revision = dataset({ sourceRunId: "regressed" });
+  for (let i = 0; i < 65; i++) run("other-" + i, "different", "B", 6000 + i);
+  expect(suggested(revision)[0].matches).toEqual([]);
+  expect(statuses(revision, "old")).toEqual(["Preview to verify input"]);
+  const checked = { input: "exact" as const, responseBytes: 8, snapshotTag: "tag" };
+  expect(statuses(revision, "old", { checked })).toEqual(["Exact input · earlier run cannot show a fix"]);
+  expect(statuses(revision, "regressed", { checked })).toEqual(["Exact input"]);
+  expect(statuses(revision, "other-1", { checked })).toEqual(["Exact input"]);
+});
+
+test("an unread newer run is reported when every readable match is older than the source", () => {
+  run("regressed", "refund please", "declined", 5000);
+  const revision = dataset({ sourceRunId: "regressed" }, "something else");
+  unread("unread-old", 3000);
+  unread("in-flight", 6000, 4000);
+  // Neither run could show a fix for the first case. The second case has no source, so either could match it.
+  expect(statuses(revision)).toEqual(["Only source runs match", "A recent run could not be checked · choose manually"]);
+  run("old-1", "refund please", "approved", 1000);
+  expect(statuses(revision)[0]).toBe("Only an earlier run matches · choose manually");
+  unread("unread-new", 9000);
+  const newer = "A newer run could not be checked · choose manually";
+  expect(statuses(revision)[0]).toBe(newer);
+  run("old-2", "refund please", "approved", 2000);
+  expect(statuses(revision)[0]).toBe(newer);
+  deleteRun("old-1");
+  deleteRun("old-2");
+  expect(statuses(revision)[0]).toBe(newer);
+  expect(suggested(revision).map(choice => choice.suggestion)).toEqual([undefined, undefined]);
+  run("new-1", "refund please", "approved", 7000);
+  expect(statuses(revision)[0]).toBe(newer);
+  run("new-2", "refund please", "approved", 8000);
+  expect(statuses(revision)[0]).toBe("2 exact matches · choose one · another run could not be checked");
+  deleteRun("new-1");
+  deleteRun("new-2");
+  run("new-3", "refund please", "approved", 10_000);
+  expect(statuses(revision)[0]).toBe("1 exact match · another run could not be checked");
+  expect(suggested(revision)[0].suggestion?.runId).toBe("new-3");
+});
+
+test("an unread source run cannot hide a candidate, because it is never one itself", () => {
+  run("source-a", "refund please", "declined", 1000);
+  run("source-b", "something else", "declined", 5000);
+  const revision = dataset({ sourceRunId: "source-a" }, { sourceRunId: "source-b" });
+  getDrizzleDb().$client.query("UPDATE runs SET metadata = ? WHERE id = 'source-b'").run(JSON.stringify({ padding: "x".repeat(9000) }));
+  expect(statuses(revision)).toEqual(["Only source runs match", "No recent match"]);
+  run("fix", "refund please", "approved", 3000);
+  expect(statuses(revision)).toEqual(["1 exact match", "No recent match"]);
+});
+
 test("a deleted source falls back to the time its case was saved", () => {
   run("regressed", "refund please", "declined", 5000);
   const revision = dataset({ sourceRunId: "regressed" });
@@ -159,6 +251,44 @@ test("a deleted source falls back to the time its case was saved", () => {
   expect(suggested(revision)[0].alternatives).toHaveLength(1);
   run("fix", "refund please", "approved", revision.cases[0].sourceCapturedAt! + 60_000);
   expect(suggested(revision)[0].suggestion?.runId).toBe("fix");
+});
+
+test("matches for a case whose source was deleted are described as undated, not as earlier", () => {
+  run("regressed", "refund please", "declined", 5000);
+  const revision = dataset({ sourceRunId: "regressed" }), saved = revision.cases[0].sourceCapturedAt!;
+  deleteRun("regressed");
+  run("after-source", "refund please", "approved", 7000);
+  expect(suggested(revision)[0]).toMatchObject({ earlier: [], undated: [{ runId: "after-source" }] });
+  expect(statuses(revision)).toEqual(["The match may be older than the deleted source · choose manually"]);
+  expect(statuses(revision, "after-source")).toEqual(["Exact input · may be older than the source"]);
+  run("before-source", "refund please", "approved", 1000);
+  expect(statuses(revision)).toEqual(["Matches may be older than the deleted source · choose manually"]);
+  // Any unread run could be newer as well, but nothing shows that it is.
+  unread("unread", 9000);
+  expect(statuses(revision)).toEqual(["A recent run could not be checked · choose manually"]);
+  run("fix", "refund please", "approved", saved + 60_000);
+  expect(statuses(revision)).toEqual(["1 exact match · another run could not be checked"]);
+  expect(statuses(revision, "fix")).toEqual(["Exact input"]);
+  // Outside the scan the run list decides, and it does not hold the source either.
+  for (let i = 0; i < 65; i++) run("other-" + i, "different", "B", saved + 70_000 + i);
+  const checked = { input: "exact" as const, responseBytes: 8, snapshotTag: "tag" };
+  expect(statuses(revision, "after-source", { checked })).toEqual(["Exact input · may be older than the source"]);
+  expect(statuses(revision, "fix", { checked })).toEqual(["Exact input"]);
+});
+
+test("an unread run that was already running when the source finished cannot block a newer match", () => {
+  run("regressed", "refund please", "declined", 5000);
+  const revision = dataset({ sourceRunId: "regressed" }, "refund please");
+  unread("in-flight", 9000, 4000);
+  run("fix", "refund please", "approved", 7000);
+  // The second case has no source, so the unread run could match it.
+  expect(statuses(revision)).toEqual(["1 exact match", "A newer run could not be checked · choose manually"]);
+  expect(suggested(revision).map(choice => choice.suggestion?.runId)).toEqual(["fix", undefined]);
+  // An unread run from after the source blocks only a match that is not newer still.
+  unread("early-fix", 6500);
+  expect(statuses(revision)[0]).toBe("1 exact match · another run could not be checked");
+  unread("late-fix", 9500);
+  expect(statuses(revision)[0]).toBe("A newer run could not be checked · choose manually");
 });
 
 test("a newer run that exceeded a scan limit prevents a claim of uniqueness", () => {

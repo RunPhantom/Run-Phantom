@@ -14,13 +14,14 @@ import { EVALUATION_LIMITS as L, type Experiment, type Rule, type RuleResult } f
 import { evaluationsApi } from "../app/src/api/evaluations";
 import { captureOtlpEvidence } from "../src/spans/otlp-evidence";
 import { agentDefinition, definitionKey } from "./fixtures/agent-definitions";
+import { skipDiskFlushes } from "./helpers/skip-disk-flushes";
 
 let directory: string, oldDb: string | undefined;
 const services: EvaluationService[] = [];
 const pause = (ms = 5) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 beforeAll(() => {
   directory = mkdtempSync(path.join(tmpdir(), "rp-evaluations-")); oldDb = process.env.RUNPHANTOM_DB_PATH;
-  closeDb(); process.env.RUNPHANTOM_DB_PATH = path.join(directory, "evaluations.db"); getDrizzleDb();
+  closeDb(); process.env.RUNPHANTOM_DB_PATH = path.join(directory, "evaluations.db"); skipDiskFlushes(getDrizzleDb().$client);
 });
 beforeEach(() => clearAll());
 afterEach(() => { for (const service of services.splice(0)) service.close(); });

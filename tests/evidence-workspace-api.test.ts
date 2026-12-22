@@ -12,6 +12,8 @@ import type { EvidenceImportRequest, EvidenceJob, EvidenceSetView } from "../src
 import { boundedEvidenceExport, evidenceExport, evidenceExportJUnit } from "../src/evaluations/evidence-export";
 import { EvidenceInventories, createLocalEvidenceOwner, listEvidenceSets, type EvidenceOwner } from "../src/evaluations/evidence-inventory";
 import { EvidenceError } from "../src/evaluations/evidence-protocol";
+import { skipDiskFlushes } from "./helpers/skip-disk-flushes";
+import { stateWaitMs } from "./helpers/state-wait";
 
 let server: Server, directory: string, oldDb: string | undefined, base: string;
 const raw = Buffer.from('<testsuite tests="2" failures="1"><testcase name="safe pass"/><testcase name="&lt;script&gt;inert&lt;/script&gt;"><failure>Authorization: Bearer synthetic-token-value</failure></testcase></testsuite>');
@@ -19,7 +21,7 @@ const expected = [{ shardId: "unit", kind: "junit", constraints: { runnerId: nul
 beforeEach(async () => {
   directory = mkdtempSync(path.join(tmpdir(), "runphantom-evidence-workspace-")); oldDb = process.env.RUNPHANTOM_DB_PATH;
   closeDb(); process.env.RUNPHANTOM_DB_PATH = path.join(directory, "actual.db");
-  await start(); upsertRun({ id: "actual-run", started_at: 1, last_updated_at: 1 });
+  await start(); skipDiskFlushes(getDrizzleDb().$client); upsertRun({ id: "actual-run", started_at: 1, last_updated_at: 1 });
 });
 afterEach(async () => {
   await new Promise<void>(resolve => server.close(() => resolve())); closeDb();
@@ -47,7 +49,7 @@ async function upload(request: EvidenceImportRequest, sources = [raw]) {
   return { status: response.status, value: await response.json() as { job: EvidenceJob; reused: boolean } };
 }
 async function terminal(id: string): Promise<EvidenceJob> {
-  const deadline = performance.now() + 4_000;
+  const deadline = performance.now() + stateWaitMs(4_000);
   while (performance.now() < deadline) {
     const result = await json(`/imports/${id}`); expect(result.status).toBe(200);
     const job = result.value.job as EvidenceJob;

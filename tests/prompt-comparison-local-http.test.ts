@@ -10,6 +10,7 @@ import { createComparisonProviderClient } from "../src/prompts/providers";
 import { COMPARISON_MODELS } from "../src/prompts/comparison-protocol";
 import { ComparisonStore } from "../src/prompts/comparison-store";
 import { request as httpRequest } from "node:http";
+import { stateWaitMs } from "./helpers/state-wait";
 
 const migrations = join(import.meta.dir, "../drizzle"), journal = JSON.parse(readFileSync(join(migrations, "meta/_journal.json"), "utf8"));
 const currentHistory = journal.entries.map((entry: { tag: string; when: number }) => ({
@@ -44,7 +45,7 @@ async function request(targets = COMPARISON_MODELS.slice(0, 4)) {
   return { operationKey: randomUUID(), promptId: saved.data.id, revision: 1, variables: { topic: "$& {{literal}}" }, targets, options: { maxOutputTokens: 128, temperature: 0 }, operationBudgetMicrousd: 1000000, expectedGeneration: cap.data.generation };
 }
 async function terminal(id: string) {
-  const end = performance.now() + 3000;
+  const end = performance.now() + stateWaitMs(3000);
   for (;;) { const value = await call("/api/prompts/comparisons/" + id); if (value.data.attempts.every((row: { status: string }) => !["queued", "running"].includes(row.status))) return value.data; if (performance.now() >= end) throw new Error("Actual native result deadline"); await Bun.sleep(5); }
 }
 test("actual local registered owner routes retain four native outputs and reject noncanonical/raw duplicate inputs without another dispatch", async () => {
@@ -78,7 +79,7 @@ test("a real held request body cannot dispatch after comparison authority advanc
     }); socket.on("error", reject); socket.write(bytes.subarray(0, half));
   });
   try {
-    const deadline = performance.now() + 3000;
+    const deadline = performance.now() + stateWaitMs(3000);
     while (capture.mock.calls.length === before && performance.now() < deadline) await Bun.sleep(5);
     expect(capture.mock.calls.length).toBeGreaterThan(before);
     const cleared = await call("/api/prompts/comparisons/clear", "POST", { operationKey: randomUUID(), expectedGeneration: value.expectedGeneration, confirmRemoval: true }); expect(cleared.response.status).toBe(200);

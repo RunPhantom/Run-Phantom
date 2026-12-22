@@ -16,6 +16,7 @@ import { normalizeClaudeHook } from "../src/coding-hooks/claude";
 import type { InstallationBinding } from "../src/coding-hooks/store";
 import { createServer } from "../src/server";
 import { closeDb, getDrizzleDb } from "../src/db";
+import { stateWaitMs } from "./helpers/state-wait";
 const privateFilesystemTest = test.skipIf(process.platform === "win32");
 let directory: string, prior: string | undefined, server: Server | undefined;
 let configPrior: string | undefined, secretPrior: string | undefined, providerPrior: string | undefined;
@@ -96,7 +97,7 @@ test("actual clear rotates before paused publication, drains hooks, preserves to
   const body = JSON.stringify({ version: HOOK_PROTOCOL, ownerGeneration: admission.ownerGeneration, installationGeneration: admission.installationGeneration, sourceKey: admission.sourceKey, batch: normalized.value });
   const client = request(`http://127.0.0.1:${runtime.port}/api/coding-hooks/claude/publication`, { method: "POST", headers: { "content-type": "application/json", authorization: "Bearer " + cap.token } }); client.on("error", () => {});
   const response = new Promise<number>(resolve => client.once("response", r => { r.resume(); r.once("end", () => resolve(r.statusCode!)); })); client.write(body.slice(0, -1));
-  const deadline = performance.now() + 500; while (!runtime.codingHooks.controller.stats().active) { if (performance.now() > deadline) throw new Error("fixture barrier"); await new Promise<void>(r => setImmediate(r)); }
+  const deadline = performance.now() + stateWaitMs(500); while (!runtime.codingHooks.controller.stats().active) { if (performance.now() > deadline) throw new Error("fixture barrier"); await new Promise<void>(r => setImmediate(r)); }
   const clear = await fetch(`http://127.0.0.1:${runtime.port}/api/clear`, { method: "POST" }); expect(clear.status).toBe(200); expect(await clear.text()).not.toContain(cap.token!); expect(await response).toBe(503); client.destroy();
   expect(runtime.codingHooks.controller.stats()).toEqual({ active: 0, queued: 0, closed: false }); expect(getDrizzleDb().$client.query("SELECT id FROM runs").all()).toEqual([]); expect(getDrizzleDb().$client.query("SELECT state FROM coding_hook_sessions").all()).toEqual([{ state: "suppressed" }]);
   if (process.platform !== "win32") await native(b);

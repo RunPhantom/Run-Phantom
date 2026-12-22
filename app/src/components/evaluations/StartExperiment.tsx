@@ -11,7 +11,7 @@ import { ago, plural, runDisplayName } from "../../utils/helpers";
 import type { Run } from "../../utils/types";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
-import { candidateChoices, judgePlan, registeredRunIds, sourceRuns, verifiedCaptures } from "./candidate-model";
+import { candidateChoices, judgePlan, registeredRunIds, selectionStatus, sourceRuns, verifiedCaptures, type Choices, type Selection } from "./candidate-model";
 import type { ExperimentCandidates } from "./experiment-candidates";
 import { runOutcome } from "./EvaluationOverview";
 import { DisabledReason, Field, Select } from "./field";
@@ -19,13 +19,6 @@ import { judgeUsd } from "./JudgeCost";
 import { ResponseSpanSelect, SnapshotPreview } from "./SnapshotPreview";
 
 const OPTION_LIMIT = 40;
-type Choices = ReturnType<typeof candidateChoices>[number];
-interface Selection {
-  runId: string;
-  updatedAt: number;
-  outputSpanId: string;
-  checked?: { input: "exact" | "different" | "unavailable"; responseBytes: number | null; snapshotTag: string };
-}
 
 export function startBlocker(revision: DatasetRevision, name: string, assigned: (caseId: string) => boolean, needsConsent: boolean): string | null {
   if (!revision.cases.length) return "Add a case and save a new revision first.";
@@ -42,32 +35,10 @@ function checkSnapshot(item: DatasetCase, snapshot: Snapshot & { snapshotTag: st
   return { input, responseBytes: input === "exact" ? judgeResponseBytes(snapshot) : null, snapshotTag: snapshot.snapshotTag };
 }
 
-function selectionStatus(item: DatasetCase, choice: Choices, selection: Selection | undefined, updated: ReadonlyMap<string, number>, ready: boolean) {
-  if (selection) {
-    if (!updated.has(selection.runId)) return "Run unavailable · choose another";
-    if (updated.get(selection.runId) !== selection.updatedAt) return "Run changed · preview again";
-    if (selection.checked?.input === "different") return "Input differs · grading will be inconclusive";
-    if (selection.checked?.input === "unavailable") return "Input unavailable";
-    if (selection.checked?.input === "exact") return selection.checked.responseBytes === null ? "Check response" : "Exact input";
-    const match = choice.matches.find(row => row.runId === selection.runId);
-    if (match?.updatedAt !== selection.updatedAt) return "Preview to verify input";
-    if (selection.outputSpanId) return "Exact input · custom response";
-    return match.responseBytes === null ? "Exact input · check response" : "Exact input";
-  }
-  if (item.input === null) return "Case input unavailable";
-  if (!ready) return "Choose manually";
-  if (choice.suggestion) return "1 exact match";
-  if (choice.unchecked) return "A newer run could not be checked · choose one";
-  if (choice.single) return updated.get(choice.single.runId) === choice.single.updatedAt ? "Check response manually" : "Run changed · refresh";
-  if (choice.alternatives.length > 1) return `${choice.alternatives.length} exact matches · choose one`;
-  if (choice.alternatives.length) return "Only an earlier run matches · choose manually";
-  return choice.matches.length ? "Only source runs match" : "No recent match";
-}
-
 function rosterFor(runs: readonly Run[]) {
   const updated = new Map(runs.map(run => [run.id, run.last_updated_at]));
   const rows = runs.map(run => ({
-    id: run.id, sample: isSampleRun(run),
+    id: run.id, sample: isSampleRun(run), startedAt: run.started_at, updatedAt: run.last_updated_at,
     label: [run.id.slice(-6), runDisplayName(run), run.model, runOutcome(run), ago(run.started_at)].filter(Boolean).join(" · "),
     search: [run.id, run.name, run.display_name, run.event_name, run.model].join(" ").toLowerCase(),
   }));
@@ -82,8 +53,9 @@ function CandidateSelect({ item, choice, sources, selection, roster, visible, re
   ready: boolean; onChange: (id: string) => void;
 }) {
   const id = useId();
-  const status = selectionStatus(item, choice, selection, roster.updated, ready);
+  const status = selectionStatus(item, choice, selection, roster.byId, ready);
   const exact = new Set(choice.matches.filter(match => roster.updated.get(match.runId) === match.updatedAt).map(row => row.runId));
+  const earlier = new Set(choice.earlier.map(row => row.runId)), undated = new Set(choice.undated.map(row => row.runId));
   const pinned = choice.matches.filter(match => exact.has(match.runId) && visible === roster.rows)
     .map(match => roster.byId.get(match.runId)!);
   const first = new Set(pinned.map(row => row.id));
@@ -99,7 +71,7 @@ function CandidateSelect({ item, choice, sources, selection, roster, visible, re
       <option value="">{visible.length ? "Choose a captured run" : "No matching runs"}</option>
       {selection && !chosen && <option value={selection.runId}>Unavailable · {selection.runId}</option>}
       {options.map(row => <option key={row.id} value={row.id}>
-        {row.sample ? "Sample · " : sources.has(row.id) ? "Source · " : exact.has(row.id) ? "Exact · " : ""}{row.label}
+        {row.sample ? "Sample · " : sources.has(row.id) ? "Source · " : !exact.has(row.id) ? "" : earlier.has(row.id) ? "Earlier · " : undated.has(row.id) ? "Age unknown · " : "Exact · "}{row.label}
       </option>)}
     </Select>
   </div>;

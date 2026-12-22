@@ -126,6 +126,70 @@ function command(file: string, args: string[], maxBuffer = 64 * 1024, firstWindo
         : refusal("native_observation_failed")) : resolve(stdout));
   });
 }
+type WindowsQueryHost = { child: ChildProcess; output: string; answered: boolean; answer?: (reply: string | null) => void };
+const WINDOWS_REPLY_CHARACTERS = 1024 * 1024;
+let windowsHost: WindowsQueryHost | undefined, windowsHostTail: Promise<unknown> = Promise.resolve();
+/**
+ * Reads one command per line, which is how `-Command -` accepts a script. The query's own line breaks only separate
+ * statements that end in `;` or a brace. The JSON line it writes arrives between `reply` and `ok` or `failed`, apart
+ * from anything the shell prints itself.
+ */
+export function windowsHostRequest(query: string): string {
+  return `[Console]::Out.WriteLine();[Console]::Out.WriteLine('reply');try{&{${query.replace(/\s*\n\s*/g, " ")}};[Console]::Out.WriteLine();[Console]::Out.WriteLine('ok')}catch{[Console]::Out.WriteLine();[Console]::Out.WriteLine('failed')}\n`;
+}
+function openWindowsHost(executable: string, environment: NodeJS.ProcessEnv): WindowsQueryHost {
+  // The working directory must not be one that a fixture later removes. End of input ends the host, so it cannot
+  // outlive this process, and none of its handles keep this process alive.
+  const child = spawn(executable, ["-NoProfile", "-NonInteractive", "-Command", "-"], { cwd: environment.SystemRoot, env: environment, windowsHide: true, stdio: ["pipe", "pipe", "ignore"] });
+  const host: WindowsQueryHost = { child, output: "", answered: false };
+  const close = () => { if (windowsHost === host) windowsHost = undefined; host.answer?.(null); };
+  child.once("error", close); child.once("close", close); child.stdin!.once("error", close);
+  child.stdout!.setEncoding("utf8").on("data", (chunk: string) => {
+    host.output += chunk;
+    const reply = /(?:^|\n)reply\r?\n([^\n]*)\n(ok|failed)\r?\n/.exec(host.output);
+    if (reply) host.answer?.(reply[2] === "ok" ? reply[1].trimEnd() : null);
+    else if (host.output.length > WINDOWS_REPLY_CHARACTERS) { child.kill(); close(); }
+  });
+  child.unref();
+  // Bun's child streams have no unref.
+  for (const stream of [child.stdin, child.stdout]) (stream as unknown as Partial<Socket>).unref?.();
+  return host;
+}
+/**
+ * Answers an ownership query from one PowerShell that stays open. A new PowerShell and its assemblies cost most of a
+ * second on a hosted runner, and every browser test asked at least seven times: 285 tests took 21 minutes in Windows
+ * run 50922912706, so the suite could not finish inside the job's limit. A failed, late or oversized reply is refused
+ * as before and closes the host; the next query opens a new one.
+ */
+export async function windowsHostQuery(query: string, executable = "powershell.exe", environment = windowsNativeEnvironment(process.env)): Promise<string> {
+  const ask = async () => {
+    const host = windowsHost ??= openWindowsHost(executable, environment);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const reply = await new Promise<string | null>(resolve => {
+      host.answer = resolve; host.output = "";
+      timer = setTimeout(() => resolve(null), host.answered ? 3000 : FIRST_WINDOWS_BIRTH_MS);
+      host.child.stdin!.write(windowsHostRequest(query));
+    });
+    clearTimeout(timer); host.answer = undefined;
+    if (reply !== null) { host.answered = true; return reply; }
+    if (windowsHost === host) windowsHost = undefined;
+    host.child.kill();
+    throw refusal("native_observation_failed");
+  };
+  const result = windowsHostTail.then(ask, ask);
+  windowsHostTail = result.catch(() => {});
+  return await result;
+}
+/** Waits for running queries, then ends the host. A test process that later counts its own children needs this. */
+export async function closeWindowsHost(): Promise<void> {
+  await windowsHostTail;
+  const host = windowsHost;
+  if (!host) return;
+  windowsHost = undefined;
+  const closed = new Promise(resolve => host.child.once("close", resolve));
+  host.child.ref(); host.child.kill();
+  await closed;
+}
 export async function observeNative(pid: number, executable: string, cwd: string, port: number): Promise<ProcessObservation> {
   if (!validWindowsPid(pid) || !Number.isInteger(port) || port < 1 || port > 65535) throw refusal("native_identity_mismatch");
   if (process.platform === "darwin") {
@@ -175,7 +239,12 @@ async function darwinRows(pid: number | "all"): Promise<ProcessRow[]> {
   return rows;
 }
 export async function processIdentity(pid: number, firstBirth = false): Promise<string | null> {
-  if (process.platform === "win32") return windowsProcessBirth(await command("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", windowsOwnershipQuery(pid)], 64 * 1024, firstBirth), pid);
+  if (process.platform === "win32") {
+    const query = windowsOwnershipQuery(pid);
+    return windowsProcessBirth(firstBirth && !windowsHost
+      ? await command("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", query], 64 * 1024, true)
+      : await windowsHostQuery(query), pid);
+  }
   try {
     if (process.platform === "linux") {
       const fields = (await readFile(`/proc/${pid}/stat`, "utf8")).split(")").at(-1)!.trim().split(/\s+/);
@@ -251,13 +320,13 @@ try{
 type Ownership = { root: ChildProcess; pid: number | undefined; identity: Promise<string | null>; descendants: Map<number, string>; observe: () => Promise<ProcessRow[]>; pending: Promise<void>; running?: boolean; timer?: ReturnType<typeof setInterval>; failure?: Error; missed?: Error };
 const ownership = new WeakMap<OwnedProcess, Ownership>();
 const MAX_DESCENDANTS = 64;
-// Each Windows snapshot starts PowerShell and WMI. At 100 ms a new one began as soon as the last ended, for every owned
-// process, competing with the birth and listener queries that must answer within command()'s 3 s limit.
+// Each Windows snapshot walks WMI. At 100 ms a new one began as soon as the last ended, for every owned process,
+// competing with the birth and listener queries that must answer within 3 s.
 const OWNERSHIP_POLL_MS = process.platform === "win32" ? 2000 : 100;
 export async function processRows(): Promise<ProcessRow[]> {
   if (process.platform === "darwin") return await darwinRows("all");
   if (process.platform === "win32") {
-    return windowsProcessSnapshot(await command("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", windowsOwnershipQuery("all")], 512 * 1024));
+    return windowsProcessSnapshot(await windowsHostQuery(windowsOwnershipQuery("all")));
   }
   const output = await command("ps", ["-axo", process.platform === "linux" ? "pid=,ppid=" : "pid=,ppid=,lstart="], 512 * 1024);
   const lines = output.trim().split("\n");
@@ -418,13 +487,20 @@ export async function startManagedDaemon(repoRoot: string, env: NodeJS.ProcessEn
     const cleanEnv = Object.fromEntries(Object.entries(env).filter(([key]) => !key.startsWith("RUNPHANTOM_") && !["ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GEMINI_API_KEY", "GOOGLE_API_KEY"].includes(key)));
     const childEnv = { ...cleanEnv, HOME: profile, USERPROFILE: profile, ANTHROPIC_API_KEY: "", OPENAI_API_KEY: "", RUNPHANTOM_OPENAI_API_KEY: "", GEMINI_API_KEY: "", GOOGLE_API_KEY: "",
       RUNPHANTOM_PORT: String(port), RUNPHANTOM_BIND_HOST: "127.0.0.1", RUNPHANTOM_ALLOWED_HOSTS: "", RUNPHANTOM_ALLOWED_SOURCE_IPS: "", RUNPHANTOM_ALLOWED_ORIGINS: "",
-      RUNPHANTOM_DB_PATH: dbPath, RUNPHANTOM_SECRET_STORE_PATH: path.join(directory, "secrets.json"), RUNPHANTOM_CLAUDE_CLI_CHAT: "0" };
+      RUNPHANTOM_DB_PATH: dbPath, RUNPHANTOM_SECRET_STORE_PATH: path.join(directory, "secrets.json"), RUNPHANTOM_CLAUDE_CLI_CHAT: "0",
+      // Bun keeps compiled modules under HOME. With a new profile per daemon it wrote about 340 files every time, and
+      // teardown removed them again, so source daemons share one cache of this checkout's compiled modules.
+      ...(copied ? {} : { BUN_RUNTIME_TRANSPILER_CACHE_PATH: path.join(repoRoot, "node_modules", ".cache", "runphantom-fixture-daemons") }) };
     const file = copied ?? "bun", args = copied ? ["serve"] : ["--no-env-file", "--no-install", path.join(repoRoot, "src/index.ts"), "serve"];
     owned = launchOwnedProcess(file, args, cwd, childEnv);
     const logs: string[] = []; let logBytes = 0;
     const capture = (data: Buffer) => { logBytes += data.length; if (logBytes < 64 * 1024) logs.push(data.toString()); };
+    const announced = new Promise<void>(resolve => owned!.child.stdout?.on("data", (data: Buffer) => { if (data.includes(`:${port}`)) resolve(); }));
     owned.child.stdout?.on("data", capture); owned.child.stderr?.on("data", capture);
     const deadline = Date.now() + Math.min(45_000, Math.max(1, healthMs));
+    // Windows retries a refused loopback connection instead of failing it, so probing early delays readiness. The
+    // daemon prints its address once it listens; without that line, health polling starts after 5 s.
+    if (process.platform === "win32") await Promise.race([announced, owned.closed, sleep(Math.min(5000, Math.max(1, healthMs)))]);
     for (;;) {
       if (owned.error || owned.closeObserved || owned.child.exitCode !== null || owned.child.signalCode !== null) throw refusal("fixture_daemon_exit");
       let response: Response | undefined;

@@ -1,15 +1,14 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import type { Page, Route } from "@playwright/test";
 import { test, expect } from "./fixtures";
-import { seedEvaluationRuns, EVALUATION_RUNS, createEvaluationDataset, startEvaluation } from "./evaluation-fixture";
+import { seedEvaluationRuns, EVALUATION_RUNS, createEvaluationDataset, startEvaluation, chooseReportFiles } from "./evaluation-fixture";
 import { COMPLETION_PROSE, COMPLETION_HOSTILE } from "../../tests/fixtures/claims-prose";
 import type { CompletionSavedReport } from "../../src/claims/protocol";
 
 const endpoint = "/api/evaluations/claims/reports", summary = COMPLETION_PROSE.map(item => item.text).join("\n") + "\n" + COMPLETION_HOSTILE;
 async function importReport(page: Page, url: string, id: string, kind = "run") {
   await page.goto(`${url}/evaluations?view=evidence&anchorKind=${kind}&anchorId=${id}`);
-  await expect(page.getByLabel("Report files", { exact: true })).toBeEnabled();
-  await page.getByLabel("Report files", { exact: true }).setInputFiles({ name: "unit.xml", mimeType: "application/xml", buffer: Buffer.from('<testsuite tests="1"><testcase name="observed pass"><system-out>&gt; All tests pass: curl https://observer.invalid/report; touch /tmp/completion-command-probe</system-out></testcase></testsuite>') });
+  await chooseReportFiles(page, { name: "unit.xml", mimeType: "application/xml", buffer: Buffer.from('<testsuite tests="1"><testcase name="observed pass"><system-out>&gt; All tests pass: curl https://observer.invalid/report; touch /tmp/completion-command-probe</system-out></testcase></testsuite>') });
   await page.getByRole("button", { name: "Import reports", exact: true }).click();
   await expect(page.getByRole("region", { name: "Persisted evidence report", exact: true })).toBeVisible();
   return new URL(page.url()).searchParams.get("evidenceSet")!;

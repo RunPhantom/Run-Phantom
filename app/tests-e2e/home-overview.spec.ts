@@ -228,6 +228,8 @@ test("Home: tiles, failures and agents deep-link into Runs with filters", async 
   await expect(page).toHaveURL(/\/runs\?agent=code_review_agent&window=24h$/);
 
   await page.goto(`${runPhantom.url}/runs`);
+  // The shortcut listener mounts with the app, which can be after the page's load event.
+  await expect(rows.first()).toBeVisible();
   await page.locator("body").click({ position: { x: 5, y: 300 } });
   await page.keyboard.press("g");
   await page.keyboard.press("h");

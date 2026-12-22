@@ -13,7 +13,9 @@ test("evaluations: user creates a regression case, compares frozen candidates, r
   await page.getByRole("button", { name: "More actions", exact: true }).click();
   await page.getByRole("menuitem", { name: "Evaluate run", exact: true }).click();
   await expect(page.getByRole("heading", { name: "New case", exact: true })).toBeVisible();
-  await page.getByRole("textbox", { name: "Dataset name", exact: true }).fill("UI checkout dataset");
+  const datasetName = page.getByRole("textbox", { name: "Dataset name", exact: true });
+  await expect(datasetName).toHaveValue(/ regression cases$/);
+  await datasetName.fill("UI checkout dataset");
   await page.getByRole("button", { name: "Create dataset", exact: true }).click();
   const dataset = page.getByRole("combobox", { name: "Dataset", exact: true });
   await expect(dataset).not.toHaveValue("");

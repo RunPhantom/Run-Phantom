@@ -1,5 +1,5 @@
 import { test, expect, connectTarget, act, assertRuntime } from "./verification-fixture";
-import { seedEvaluationRuns, EVALUATION_RUNS } from "./evaluation-fixture";
+import { seedEvaluationRuns, EVALUATION_RUNS, chooseReportFiles } from "./evaluation-fixture";
 import type { VerificationReport } from "../../src/verification/protocol";
 import type { EvidenceSetView } from "../../src/evaluations/evidence-protocol";
 import type { Snapshot } from "../../src/evaluations/protocol";
@@ -22,7 +22,7 @@ test("evidence workspace: real saved checks and inspections retain their origina
     await ui.goto(`${runPhantom.url}/evaluations?view=evidence&anchorKind=check&anchorId=${original.id}`);
     const workspace = ui.getByTestId("evidence-workspace");
     await expect(workspace.getByRole("combobox", { name: "Evidence attachment", exact: true })).toHaveValue(original.id);
-    await workspace.getByLabel("Report files", { exact: true }).setInputFiles({ name: "check.xml", mimeType: "application/xml", buffer: Buffer.from('<testsuite><testcase name="external failure"><failure>Report assertion</failure></testcase></testsuite>') });
+    await chooseReportFiles(workspace, { name: "check.xml", mimeType: "application/xml", buffer: Buffer.from('<testsuite><testcase name="external failure"><failure>Report assertion</failure></testcase></testsuite>') });
     await workspace.getByRole("button", { name: "Import reports", exact: true }).click();
     const report = workspace.getByRole("region", { name: "Persisted evidence report", exact: true });
     await expect(report.getByText("Reports failure", { exact: true })).toBeVisible();
@@ -36,7 +36,7 @@ test("evidence workspace: real saved checks and inspections retain their origina
     await workspace.getByRole("combobox", { name: "Context type", exact: true }).selectOption("inspection");
     await workspace.getByRole("combobox", { name: "Evidence attachment", exact: true }).selectOption(EVALUATION_RUNS.baseline);
     await expect(report).toHaveCount(0);
-    await workspace.getByLabel("Report files", { exact: true }).setInputFiles({ name: "inspection.xml", mimeType: "application/xml", buffer: Buffer.from('<testsuite><testcase name="inspection external pass"/></testsuite>') });
+    await chooseReportFiles(workspace, { name: "inspection.xml", mimeType: "application/xml", buffer: Buffer.from('<testsuite><testcase name="inspection external pass"/></testsuite>') });
     await workspace.getByRole("button", { name: "Import reports", exact: true }).click();
     await expect(report.getByText("Reports pass", { exact: true })).toBeVisible();
     setId = new URL(ui.url()).searchParams.get("evidenceSet")!;

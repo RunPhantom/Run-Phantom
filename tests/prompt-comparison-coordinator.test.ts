@@ -11,6 +11,7 @@ import { ComparisonStore } from "../src/prompts/comparison-store";
 import { COMPARISON_MODELS } from "../src/prompts/comparison-protocol";
 import { PromptRegistry } from "../src/prompts/registry";
 import { createComparisonProviderClient } from "../src/prompts/providers";
+import { stateWaitMs } from "./helpers/state-wait";
 
 let directory: string, db: Database, lease: Awaited<ReturnType<typeof acquireComparisonOwner>>, store: ComparisonStore, prompts: PromptRegistry, coordinator: ComparisonCoordinator;
 let allowed = true, calls = 0, active = 0, peak = 0;
@@ -42,7 +43,7 @@ beforeEach(async () => {
 });
 afterEach(async () => { for (const release of [...controls]) release(); await coordinator.close(); await server.stop(true); db.close(); rmSync(directory, { recursive: true, force: true }); });
 function input(registry = prompts, comparisons = store) { const prompt = registry.create({ operationKey: randomUUID(), name: "Frozen", template: "Frozen {{topic}}" }, registry.capture("edit")); return { operationKey: randomUUID(), promptId: prompt.id, revision: 1, variables: { topic: "$& {{literal}}" }, targets: COMPARISON_MODELS.slice(0, 4), options: { maxOutputTokens: 128, temperature: 0 }, operationBudgetMicrousd: 1000000, expectedGeneration: comparisons.capture("edit").comparisonGeneration }; }
-async function until(condition: () => boolean) { const deadline = performance.now() + 1500; while (!condition()) { if (performance.now() >= deadline) throw new Error("native control deadline"); await Bun.sleep(5); } }
+async function until(condition: () => boolean) { const deadline = performance.now() + stateWaitMs(1500); while (!condition()) { if (performance.now() >= deadline) throw new Error("native control deadline"); await Bun.sleep(5); } }
 test("three actual HTTP operations share exactly two fetch slots and preserve all12 immutable target results", async () => {
   const operations = [input(), input(), input()].map(value => coordinator.submit(store, value, store.capture("edit"))); await until(() => calls === 2); expect(peak).toBe(2);
   for (let round = 0; round < 6; round++) { await until(() => controls.size >= 2); for (const release of [...controls]) release(); }
@@ -64,7 +65,9 @@ test("current membership loss fences HTTP publication but owner cleanup retains 
   const receipt = store.get(operation.id, store.capture("read")); expect(receipt.attempts.every(row => row.status === "authority_lost" && row.payload === null)).toBe(true); expect(receipt.attempts[0].chargeMicrousd).toBe(receipt.attempts[0].reserveMicrousd); expect(calls).toBe(2);
 });
 test("elapsed admission deadline times out actual native response bodies and queued targets without new calls", async () => {
-  const value = input(), now = Date.now(), clock = spyOn(Date, "now"); clock.mockReturnValue(now - 29930);
+  // Two seconds of the 30 s allowance remain. Both first requests must arrive before it ends; with 70 ms left, one did
+  // not on hosted Windows (runs 50951333822 and 50951337735).
+  const value = input(), now = Date.now(), clock = spyOn(Date, "now"); clock.mockReturnValue(now - 28_000);
   let operation;
   try { operation = store.submit(value, store.capture("edit")); } finally { clock.mockRestore(); }
   coordinator.enqueue(store, operation!, store.capture("edit")); await coordinator.idle();

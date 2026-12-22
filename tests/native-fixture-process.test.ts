@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
 import { execFile, spawnSync } from "node:child_process";
-import { mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { fileSha256, launchOwnedProcess, ownedProcessMatches, startManagedDaemon, startFixtureDaemon, startFixtureSupervisor, stopOwnedProcess, windowsNativeEnvironment, windowsOwnershipQuery, windowsProcessBirth } from "../app/tests-e2e/daemon-runtime";
+import { closeWindowsHost, fileSha256, launchOwnedProcess, ownedProcessMatches, startManagedDaemon, startFixtureDaemon, startFixtureSupervisor, stopOwnedProcess, windowsNativeEnvironment, windowsHostQuery, windowsOwnershipQuery, windowsProcessBirth } from "../app/tests-e2e/daemon-runtime";
 import * as runtime from "../app/tests-e2e/daemon-runtime";
 
 const root = path.resolve(import.meta.dir, "..");
@@ -170,6 +170,38 @@ test("a live registered process acquires an exact native birth before cleanup au
     } else await stopOwnedProcess(owned);
   }
 }, 55_000); // One 15 s first observation, then eight finite 3 s probes when it fails.
+
+test("one query host answers in order, refuses a failed query and is replaced afterwards", async () => {
+  const directory = await mkdtemp(path.join(tmpdir(), "runphantom-query-host-"));
+  const windows = process.platform === "win32";
+  let host = "powershell.exe", environment = windowsNativeEnvironment(windows ? process.env : { PATH: process.env.PATH, SystemRoot: tmpdir() });
+  try {
+    if (!windows) {
+      // Stands in for PowerShell's line protocol only. Windows runs the real one.
+      host = path.join(directory, "host.ts");
+      await writeFile(host, `#!/usr/bin/env bun
+for await (const line of console) {
+  const value = /Out\\.Write\\("(\\w+):"/.exec(line)?.[1];
+  console.log("reply\\n" + (value ? value + ":" + process.pid + "\\nok" : "\\nfailed"));
+}
+`);
+      await chmod(host, 0o755);
+      environment = { PATH: process.env.PATH, SystemRoot: tmpdir() };
+    }
+    const ask = (name: string) => windowsHostQuery(`$id=$PID;\n[Console]::Out.Write("${name}:"+$id);`, host, environment);
+    const [first, second] = await Promise.all([ask("first"), ask("second")]);
+    const pid = Number(first.split(":")[1]);
+    expect(pid).toBeGreaterThan(0); expect(first).toBe(`first:${pid}`); expect(second).toBe(`second:${pid}`);
+    await expectFailure(windowsHostQuery("throw 'refused';", host, environment), "native_observation_failed");
+    const third = await ask("third");
+    expect(third).toMatch(/^third:[1-9][0-9]*$/); expect(third).not.toBe(`third:${pid}`);
+    const deadline = performance.now() + 5000;
+    while (alive(pid) && performance.now() < deadline) await Bun.sleep(20);
+    expect(alive(pid)).toBe(false);
+    await closeWindowsHost();
+    expect(alive(Number(third.split(":")[1]))).toBe(false);
+  } finally { await closeWindowsHost(); await rm(directory, { recursive: true, force: true }); }
+}, 40_000);
 
 test("a native digest mismatch and a script artifact refuse before a daemon or private store exists", async () => {
   const directory = await mkdtemp(path.join(tmpdir(), "runphantom-native-refusal-"));

@@ -8,6 +8,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { observePortableProcess, startPortableDestination, withPortableDestination, type PortableChild, type PortableClock, type PortableDependencies } from "../app/tests-e2e/portable-destination";
+import { stateWaitMs } from "./helpers/state-wait";
 
 class Clock implements PortableClock {
   time = 0;
@@ -397,7 +398,7 @@ test("a real owned synthetic child is reaped before profile removal while a cont
     });
     control = spawn(process.execPath, ["--no-env-file", "-e", "setInterval(()=>{},1000)"], { env, stdio: ["ignore", "pipe", "pipe"] });
     controlOwner = observePortableProcess(control, () => {});
-    const deadline = performance.now() + 3000;
+    const deadline = performance.now() + stateWaitMs(3000);
     while ((owner.snapshot().streams.stdout.bytes !== Buffer.byteLength(chunk) || owner.snapshot().streams.stderr.bytes !== Buffer.byteLength(chunk)) && performance.now() < deadline) await new Promise(resolve => setTimeout(resolve, 5));
     expect(child.exitCode).toBeNull(); expect(child.signalCode).toBeNull(); expect(existsSync(directory)).toBe(true);
     expect(owner.snapshot().streams.stdout.bytes).toBe(Buffer.byteLength(chunk));

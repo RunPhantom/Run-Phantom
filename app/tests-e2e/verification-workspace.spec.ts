@@ -89,7 +89,14 @@ test("verification workspace: deep links retain real outcomes, filters and respo
     await expect(page.getByLabel(/^App origin/)).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(1440);
     await page.screenshot({ path: path.join(screenshotDir, "workspace-200-percent.png") });
-    expect(uiErrors).toEqual([]);
+    // Windows cannot prove that a directory is private to its owner, so the daemon refuses browser artifact storage
+    // there. The page must say so, and nothing else may fail.
+    const refusal = "503 /api/verification/browser/artifacts";
+    if (process.platform === "win32") {
+      await expect(page.getByRole("alert").filter({ hasText: "Private artifact directory must be restricted to its owner" })).toBeVisible();
+      expect(uiErrors).toContain(refusal);
+    }
+    expect(uiErrors.filter(error => process.platform !== "win32" || error !== refusal)).toEqual([]);
   } finally { await app.close(); }
 });
 
