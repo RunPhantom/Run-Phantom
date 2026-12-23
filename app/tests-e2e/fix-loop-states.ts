@@ -18,7 +18,7 @@ export const code: CodeChangeView = { status: "changed", count: 4, unclear: 0, c
   files: [{ path: "prompts/support.md", change: "changed", kind: "prompt" }, { path: "src/tools/refund.ts", change: "changed", kind: "tool" }, { path: "src/agent.ts", change: "changed", kind: "other" }, { path: "src/confirm.ts", change: "added", kind: "other" }] };
 export function view(verdict: FixCheckView["result"]["verdict"], headline: string, repeats: FixCheckRepeat[], changes: Partial<FixCheckView> = {}, notes: string[] = []): FixCheckView {
   const count = (status: string) => repeats.filter(item => item.status === status).length, planned = changes.planned ?? 5;
-  return { id: "check-1", status: "completed", createdAt: NOW, completedAt: NOW + 20_000, runId: "run-1", runName: "Refund order 4471", agent: "support-agent", source: { kind: "experiment", experimentId: "experiment-1", caseId: "case-1" }, planned,
+  return { id: "check-1", status: "completed", createdAt: NOW, completedAt: NOW + 20_000, runId: "run-1", runName: "Refund order 4471", agent: "support-agent", source: { kind: "experiment", experimentId: "experiment-1", caseId: "case-1" }, planned, caseName: "Refund needs confirmation",
     checks: [failedAsk, passedOnce], progress: null, repeats, code, codeProblem: null, changedDuring: [], judgeSpend: null, problem: null, savedCase: null,
     result: { verdict, headline, counts: { planned, pass: count("pass"), fail: count("fail"), unknown: planned - count("pass") - count("fail"), sameFailure: count("fail"), differentFailure: 0, unclearFailure: 0 }, before: null, notes: [...notes, "We do not know how often this failed before.", "This does not change the release gate."] }, ...changes };
 }
@@ -33,8 +33,8 @@ export const unpriced = { ...limited, judge: { ...limited.judge, limit: { ...lim
 export const states = {
   requirements: view("failsDifferently", "Fails differently 1 of 2", [repeat(1, "pass", { checks: [judgedManners("yes", "yes")] }), repeat(2, "fail", { failure: "different", checks: [judgedManners("yes", "no")] })], { planned: 2, checks: limited.checks, judgeSpend: { calls: 2, costUsd: 0.0021 } }),
   fixed: view("fixed", "Fixed 5 of 5", five("ppppp")),
-  own: view("fixed", "Fixed 5 of 5", five("ppppp"), { source: { kind: "rules", runId: "run-1", rules: [ASKS] }, code: unrecorded }),
-  saved: view("fixed", "Fixed 5 of 5", five("ppppp"), { source: { kind: "rules", runId: "run-1", rules: [ASKS] }, savedCase: { datasetId: "dataset-1", datasetName: "Support agent", caseId: "case-9", caseName: "Refund order 4471" } }),
+  own: view("fixed", "Fixed 5 of 5", five("ppppp"), { caseName: null, source: { kind: "rules", runId: "run-1", rules: [ASKS] }, code: unrecorded }),
+  saved: view("fixed", "Fixed 5 of 5", five("ppppp"), { caseName: null, source: { kind: "rules", runId: "run-1", rules: [ASKS] }, savedCase: { datasetId: "dataset-1", datasetName: "Support agent", caseId: "case-9", caseName: "Refund order 4471" } }),
   failing: view("stillFailing", "Still failing 2 of 5", five("pfpfp")),
   different: view("failsDifferently", "Fails differently 1 of 5", [...five("pppp"), repeat(5, "fail", { failure: "different", checks: [{ status: "pass", reason: "", actual: null, expected: null }, { status: "fail", reason: "issue_refund was called 2 times. The limit is 1.", actual: 2, expected: 1 }] })]),
   stopped: view("couldNotCheck", "Could not check 5 of 5", [repeat(1, "inconclusive", { runId: null, checks: [], problem: "Agent endpoint returned HTTP 500: No database", durationMs: null, totalTokens: null, costUsd: null })], { problem: "Stopped after 1 of 5, because a run without a trace proves nothing." }),
@@ -44,7 +44,7 @@ export const states = {
   running: view("stillFailing", "Still failing 1 of 5", five("pf"), { status: "running", completedAt: null, progress: { step: "repeat", repeat: 3, elapsedMs: 75_000 } }),
   starting: view("couldNotCheck", "Could not check 5 of 5", [], { status: "running", completedAt: null, code: null, progress: { step: "agent", repeat: 0, elapsedMs: 75_000 } }),
 } satisfies Record<string, FixCheckView>;
-export const listed = ({ id, status, createdAt, result, planned }: FixCheckView): FixLoopOverview["checks"][number] => ({ id, status, createdAt, result, planned });
+export const listed = ({ id, status, createdAt, result, planned, source, caseName }: FixCheckView): FixLoopOverview["checks"][number] => ({ id, status, createdAt, result, planned, source, caseName });
 
 /** A run that refunded one order twice. */
 export function snapshot(changes: Partial<Snapshot> = {}): Snapshot & { snapshotTag: string } {

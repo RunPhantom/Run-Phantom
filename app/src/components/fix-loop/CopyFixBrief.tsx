@@ -8,7 +8,7 @@ import { fixLoopApi } from "../../api/fix-loop";
 /** For one failed case of a finished experiment. The text is the same as that of the MCP tool. */
 export function CopyFixBrief({ experimentId, caseId, variant = "secondary", size = "sm" }: { experimentId: string; caseId: string; variant?: ButtonProps["variant"]; size?: ButtonProps["size"] }) {
   const [state, setState] = useState<"idle" | "busy" | "copied">("idle"), [error, setError] = useState(""), [text, setText] = useState<string | null>(null);
-  const key = `${experimentId}\n${caseId}`, current = useRef(key), timer = useRef<ReturnType<typeof setTimeout>>(undefined), id = useId();
+  const key = `${experimentId}\n${caseId}`, current = useRef(key), timer = useRef<ReturnType<typeof setTimeout>>(undefined), id = useId(), button = useRef<HTMLButtonElement>(null);
   current.current = key;
   useEffect(() => { setState("idle"); setError(""); setText(null); return () => clearTimeout(timer.current); }, [key]);
   const copy = async () => {
@@ -23,12 +23,12 @@ export function CopyFixBrief({ experimentId, caseId, variant = "secondary", size
     setState("copied"); timer.current = setTimeout(() => setState("idle"), 2500);
   };
   return <span className="inline-flex max-w-full flex-col items-start gap-1">
-    <Button variant={variant} size={size} loading={state === "busy"} onClick={() => void copy()} aria-describedby={error ? id : undefined} className="[@media(pointer:coarse)]:min-h-11">
+    <Button ref={button} variant={variant} size={size} loading={state === "busy"} onClick={() => void copy()} aria-describedby={error ? id : undefined} className="[@media(pointer:coarse)]:min-h-11">
       {state === "copied" ? <Check aria-hidden="true" /> : state === "idle" && <ClipboardCopy aria-hidden="true" />}{state === "copied" ? "Copied" : "Copy fix brief"}</Button>
     <span role="status" className="sr-only">{state === "copied" ? "Fix brief copied. Paste it into your coding agent." : ""}</span>
     {error && <span id={id} role="alert" className="text-xs text-rp-danger">{error}</span>}
     <Dialog open={text !== null} onOpenChange={open => { if (!open) setText(null); }}>
-      <DialogContent title="Copy the fix brief" description="Your browser did not allow copying. Select the text and copy it." className="max-w-2xl">
+      <DialogContent title="Copy the fix brief" description="Your browser did not allow copying. Select the text and copy it." className="max-w-2xl" onCloseAutoFocus={event => { event.preventDefault(); button.current?.focus(); }}>
         <Textarea readOnly aria-label="Fix brief" value={text ?? ""} onFocus={event => event.currentTarget.select()} className="mt-4 h-80 font-mono text-xs" />
       </DialogContent>
     </Dialog>

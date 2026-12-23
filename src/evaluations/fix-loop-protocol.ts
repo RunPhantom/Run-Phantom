@@ -42,6 +42,8 @@ export type CheckSource =
 export interface JudgeLimit {
   /** The most that grading one run can cost, with room for longer answers than the original one. Null when no price is known. */
   perRunUsd: number | null;
+  /** A lower limit could not pay for grading the first new run, so it is refused. */
+  minimumUsd?: number;
   targets: Array<{ provider: RubricRule["provider"]; model: string; sends: JudgeInput[] }>;
   /** True when a judge would not see the agent's own instructions. */
   withoutSystemPrompt?: true;
@@ -65,6 +67,8 @@ export interface FixCheckRepeat {
 export interface FixCheckView {
   id: string; status: "running" | "completed" | "cancelled" | "interrupted"; createdAt: number; completedAt: number | null;
   runId: string; runName: string; agent: string; source: FixCheckSource; planned: number;
+  /** The case that this check answers. Null for checks that were written for it. */
+  caseName: string | null;
   checks: GradedCheck[];
   /** What is happening now, and for how long. The clock of the page may differ from the clock here. */
   progress: { step: "original" | "agent" | "repeat" | "late"; repeat: number; elapsedMs: number } | null;
@@ -84,7 +88,7 @@ export interface FixCheckView {
 export interface FixLoopOverview {
   runId: string; sources: CheckSource[];
   /** Newest first. */
-  checks: Array<Pick<FixCheckView, "id" | "status" | "createdAt" | "result" | "planned">>;
+  checks: Array<Pick<FixCheckView, "id" | "status" | "createdAt" | "result" | "planned" | "source" | "caseName">>;
   /** Set when this run is itself a repeat. */
   repeatOf: { id: string; runId: string } | null;
 }

@@ -30,7 +30,7 @@ export function OwnChecks({ runId, checks, reads, graded, onChange, onSuggested,
   const add = (rule: Rule, edit: boolean) => { const check = write(rule); onChange(list => [...list, check]); setEditing(edit ? check.id : null); };
   const offered = suggestions.filter(item => !reads.some(read => read.ok && JSON.stringify(read.rule) === JSON.stringify(item.rule))).slice(0, 3);
   const complete = reads.flatMap((read, index) => read.ok ? [index] : []);
-  const resultOf = (index: number): RuleResult | null => { const check = graded?.[complete.indexOf(index)]; return check && reads[index].ok ? { ...check, source: check.judge ? "llm" : "code", evaluatorVersion: "", score: null, redacted: false, truncated: false } : null; };
+  const resultOf = (index: number): RuleResult | null => { const check = graded?.[complete.indexOf(index)]; return check && !check.judge && reads[index].ok ? { ...check, source: "code", evaluatorVersion: "", score: null, redacted: false, truncated: false } : null; };
   return <UnfinishedText.Provider value={report}><div className="evaluation-workspace mt-3 !p-0"><div className="space-y-3">
     {!suggested && !snapshot.isError ? <p role="status" className="text-[13px] text-rp-ink-muted">Looking for what went wrong in this run…</p>
       : !checks.length && <p className="text-[13px] leading-5 text-rp-ink-soft">Say what a good run does. A run that ends without an error does not prove a fix.</p>}
@@ -41,7 +41,7 @@ export function OwnChecks({ runId, checks, reads, graded, onChange, onSuggested,
     <Button ref={adder} type="button" variant="secondary" size="sm" disabled={full} onClick={() => { picked.current = false; setPicking(true); }} className="[@media(pointer:coarse)]:min-h-11"><Plus aria-hidden="true" />Add check</Button>
     {full && <p className="text-xs text-rp-ink-muted">{L.MAX_RULES} of {L.MAX_RULES} used. Remove one to add another.</p>}
     {!full && offered.length > 0 && <section aria-label="Suggested checks" className="check-suggestions"><h4>Suggested</h4>
-      <ul>{offered.map(item => <li key={JSON.stringify(item.rule)}><button type="button" onClick={() => add(item.rule, false)}><Plus aria-hidden="true" /><span><strong>{checkSentence(item.rule)}</strong><small>{item.why}</small></span></button></li>)}</ul></section>}
+      <ul>{offered.map(item => <li key={JSON.stringify(item.rule)}><button type="button" onClick={() => add(item.rule, false)} className="!flex w-full !gap-2.5 rounded-sm !px-2 !py-1.5 !text-left [@media(pointer:coarse)]:min-h-11"><Plus aria-hidden="true" /><span><strong>{checkSentence(item.rule)}</strong><small>{item.why}</small></span></button></li>)}</ul></section>}
     <CheckPicker open={picking} onOpenChange={setPicking} onPick={option => { picked.current = true; setPicking(false); add(option.create(facts), true); }} onCloseAutoFocus={event => { event.preventDefault(); if (!picked.current) adder.current?.focus(); }} />
   </div></div></UnfinishedText.Provider>;
 }
