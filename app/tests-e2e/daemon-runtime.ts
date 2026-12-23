@@ -161,6 +161,9 @@ function openWindowsHost(executable: string, environment: NodeJS.ProcessEnv): Wi
  * run 50922912706, so the suite could not finish inside the job's limit. A failed, late or oversized reply is refused
  * as before and closes the host; the next query opens a new one.
  */
+const phases = (globalThis as unknown as { rpPhases?: Record<string, number> }).rpPhases ??= {};
+const timed = async <T>(name: string, work: () => Promise<T>): Promise<T> => { const began = performance.now(); try { return await work(); } finally { phases[name] = (phases[name] ?? 0) + performance.now() - began; phases[`${name}#`] = (phases[`${name}#`] ?? 0) + 1; } };
+export const phaseReport = () => { const text = JSON.stringify(Object.fromEntries(Object.entries(phases).map(([key, value]) => [key, Math.round(value)]))); for (const key of Object.keys(phases)) delete phases[key]; return text; };
 export async function windowsHostQuery(query: string, executable = "powershell.exe", environment = windowsNativeEnvironment(process.env)): Promise<string> {
   const ask = async () => {
     const host = windowsHost ??= openWindowsHost(executable, environment);
@@ -176,7 +179,7 @@ export async function windowsHostQuery(query: string, executable = "powershell.e
     host.child.kill();
     throw refusal("native_observation_failed");
   };
-  const result = windowsHostTail.then(ask, ask);
+  const result = timed(query.includes("WHERE") ? "query one" : "query all", () => windowsHostTail.then(ask, ask));
   windowsHostTail = result.catch(() => {});
   return await result;
 }
@@ -429,7 +432,7 @@ export async function stopOwnedProcess(owned: OwnedProcess): Promise<{ pid: numb
       if (process.platform === "win32") {
         // taskkill refuses a process that is already exiting, while the process table can still list it. Like a POSIX
         // signal, its answer proves nothing: the waits below decide whether every recorded process has gone.
-        forced = true; await command("taskkill.exe", ["/PID", String(member), "/F"]).catch(() => {});
+        forced = true; await timed("taskkill", () => command("taskkill.exe", ["/PID", String(member), "/F"])).catch(() => {});
       } else {
         try { process.kill(member, signal); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; }
       }
