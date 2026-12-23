@@ -64,8 +64,9 @@ function captured(source: Row, span: Span): Captured | null {
     if (messages) return { messages, instructions: body.system ?? body.instructions ?? body.systemInstruction ?? body.system_instruction ?? instructions, tools: body.tools ?? tools, shortened: false };
   }
   // Some instrumentations record the text alone. A piece of JSON that does not parse was cut short.
-  if (span.normalized?.kind === "llm" && span.normalized.messages.length) return null;
-  const text = named(attributes["ai.prompt"], attributes["traceloop.entity.input"], attributes["input.value"], span.input_payload), value = parsed(text);
+  const raw = named(attributes["ai.prompt"]);
+  if (raw === undefined && span.normalized?.kind === "llm" && span.normalized.messages.length) return null;
+  const text = named(raw, attributes["traceloop.entity.input"], attributes["input.value"], span.input_payload), value = parsed(text);
   if (text === undefined || !text.trim() || value && typeof value === "object") return null;
   return { messages: [{ role: "user", content: typeof value === "string" ? value : text }], instructions, tools, shortened: text.endsWith("[TRUNCATED]") || /^\s*[[{]/.test(text) };
 }

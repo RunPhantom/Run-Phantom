@@ -175,7 +175,7 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, on
     return () => { active = false; };
   }, []);
   const loadWindow = useCallback(async (id: string) => {
-    const token = ++windowRequest.current; setCenter(id);
+    const token = ++windowRequest.current; setCenter(id); setNotice("");
     try {
       const values = await api.window(queue.id, id); if (token !== windowRequest.current) return;
       values.forEach(item => state.hydrate(item)); setWindow(values); setCenter(id); return values.find(item => item.id === id);
@@ -199,10 +199,16 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, on
     if (!onPage && pageItems.some(value => value.id === centerId)) turnPage(direction);
     await loadWindow(next.id); }, [pageItems, windowItems, centerId, loadWindow, turnPage]);
   useEffect(() => { const shortcut = (event: KeyboardEvent) => {
-    // Clicking an item leaves focus on its button in the list. Approving must work from there.
-    const onItem = event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.defaultPrevented && event.target instanceof Element && !!event.target.closest("[data-review-item]");
-    if (!(allowsReviewShortcut(event) || onItem) || busy) return; if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); void step(event.key === "ArrowLeft" ? -1 : 1).catch(failure => setError(errorText(failure))); } else if (event.key === "Enter" && item?.state === "draft" && !pending?.conflict) { event.preventDefault(); void approve(); } }; window.addEventListener("keydown", shortcut); return () => window.removeEventListener("keydown", shortcut); }, [busy, item, pending?.conflict, step, approve]);
-  const edit = (next: ReviewDraft) => { if (!item) return; try { state.edit(item, next); setError(""); } catch (failure) { setError(errorText(failure)); } };
+    // Approving also works from the open item in the list, where a click leaves the focus, and from the fields that are not typed in.
+    const inUse = event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.defaultPrevented && event.target instanceof Element
+      && !!event.target.closest('[data-review-item][aria-current="true"], [data-review-draft] :is(select, input[type="checkbox"])');
+    if (!(allowsReviewShortcut(event) || inUse) || busy) return; if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); void step(event.key === "ArrowLeft" ? -1 : 1).catch(failure => setError(errorText(failure))); } else if (event.key === "Enter" && item?.state === "draft" && !pending?.conflict) { event.preventDefault(); void approve(); } }; window.addEventListener("keydown", shortcut); return () => window.removeEventListener("keydown", shortcut); }, [busy, item, pending?.conflict, step, approve]);
+  // Focus on the list follows the open item, so the marked item and the focused one are never two.
+  useEffect(() => {
+    const focused = document.activeElement;
+    if (centerId && focused?.matches("[data-review-item]") && !focused.matches('[aria-current="true"]')) document.querySelector<HTMLElement>('[data-review-item][aria-current="true"]')?.focus({ preventScroll: true });
+  }, [centerId]);
+  const edit = (next: ReviewDraft) => { if (!item) return; try { state.edit(item, next); setError(""); setNotice(""); } catch (failure) { setError(errorText(failure)); } };
   const updateSelection = (id: string, revision: number, checked: boolean) => { if (pendingPromotion.current) { setError("Retry adding the selected items to the dataset before changing the selection."); return; } if (checked && !selection.has(id) && selection.size >= 50) { setError("Select up to 50 approved items."); return; } setSelection(prior => { const next = new Map(prior); if (checked) next.set(id, revision); else next.delete(id); return next; }); };
   const choose = async (id: string) => { if (busy) return; setError(""); try { await loadWindow(id); } catch (failure) { setError(errorText(failure)); } };
   const disabled = busy || !!pending?.approving || item?.state !== "draft";
@@ -216,11 +222,11 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, on
     // One at a time: a run that was deleted or cannot be stored must not stop the others.
     const added: string[] = [], failed: string[] = [];
     for (const run of runs) {
-      try { added.push((await api.insert(queue.id, run.runId, run.outputSpanId)).id); } catch (failure) { failed.push(`${run.title}: ${errorText(failure)}`); }
+      try { added.push((await api.insert(queue.id, run.runId, run.outputSpanId)).id); } catch (failure) { failed.push(`${run.title}: ${errorText(failure).replace(/\.$/, "")}.`); }
     }
     const count = new Set(added).size;
     if (count) { await stored(added[0]); setNotice(`${plural(count, "run")} ${count === 1 ? "is" : "are"} now in this queue.`); }
-    if (failed.length) throw new Error(`${plural(failed.length, "run")} could not be added. ${failed.slice(0, 3).join(" ")}`);
+    if (failed.length) throw new Error(`${plural(failed.length, "run")} could not be added. ${failed.slice(0, 3).join(" ")}${failed.length > 3 ? ` And ${failed.length - 3} more.` : ""}`);
   }).finally(() => { adding.current = false; });
   const navigate = useNavigate(), verdict = passFailField(queue.schema);
   const nextDraft = () => {
@@ -296,7 +302,7 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, on
     <pre className={`${evidenceWell} max-h-48`}>{item.source.input ?? "Input unavailable"}</pre>
     <h3 className={evidenceLabel}>Captured response</h3>
     <pre className={`${evidenceWell} max-h-80`}>{item.source.output ?? "Response unavailable"}</pre>{item.source.warnings.length > 0 && <ul className="mt-3 list-inside list-disc text-xs text-rp-ink-muted">{item.source.warnings.map(warning => <li key={warning}>{warning}</li>)}</ul>}</section>
-        <section className={`${panel} space-y-4`} aria-label="Review draft">
+        <section data-review-draft className={`${panel} space-y-4`} aria-label="Review draft">
     <h2 className={heading}>Your review</h2>
     <p className="text-xs leading-5 text-rp-ink-muted">Approving marks this item ready to add to a dataset. It records your judgment, not an automatic result.</p>
     <Field label="Case name">

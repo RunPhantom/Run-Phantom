@@ -79,11 +79,11 @@ describe("retries", () => {
     expect(foldCalls([...calls("a", 2), call("a", { failed: true, endedAt: null }), call("a")], none)).toMatchObject([{ retries: 1 }]);
     expect(foldCalls([...calls("a", 2), call("a", { failed: null }), call("a")], none)).toMatchObject([{ unclear: 1, retries: 0 }]);
   });
-  test("a call with other arguments is not a retry, and unknown arguments may be", () => {
+  test("a call with other or unknown arguments is not a retry", () => {
     const failed = call("a", { failed: true, args: "page 2" });
     expect(foldCalls([call("a", { args: "page 1" }), failed, call("a", { args: "page 3" }), call("a", { args: "page 4" })], none)).toMatchObject([{ failed: 1, retries: 0, hidden: 3 }]);
     expect(foldCalls([failed, call("a", { args: "page 3" }), call("a", { args: "page 2" }), call("a", { args: "page 4" })], none)).toMatchObject([{ retries: 1 }]);
-    expect(foldCalls([failed, call("a", { args: null }), call("a", { args: "page 4" }), call("a", { args: "page 5" })], none)).toMatchObject([{ retries: 1 }]);
+    expect(foldCalls([failed, call("a", { args: null }), call("a", { args: "page 4" }), call("a", { args: "page 5" })], none)).toMatchObject([{ retries: 0 }]);
   });
   test("another agent's failure does not make a retry", () => {
     expect(foldCalls([call("a", { failed: true, parentId: "other" }), ...calls("a", 3)], none)[1]).toMatchObject({ retries: 0, hidden: 3 });

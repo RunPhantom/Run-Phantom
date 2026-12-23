@@ -95,6 +95,10 @@ test("a queue can be reviewed with the keyboard", async ({ page, runPhantom }) =
   await page.keyboard.press("f");
   await page.keyboard.press("Control+Enter");
   await expect(page.getByRole("button", { name: "Reopen review" })).toBeVisible();
+  await expect(page.getByText("Approved. Select approved items below", { exact: false })).toBeVisible();
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press("k");
+  await expect(page.getByText("Approved. Select approved items below", { exact: false })).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Queue items" })).toContainText("0 to review");
 });
 
@@ -146,7 +150,9 @@ test("quick steps are not lost, drafts on other pages are counted, and adding bl
   await page.getByRole("link", { name: /Home/ }).first().click();
   const leaving = page.getByRole("dialog", { name: "Runs are still being added" });
   await expect(leaving.getByRole("button", { name: "Leave this page" })).toBeDisabled();
-  await leaving.getByRole("button", { name: "Stay on this page" }).click();
+  const saved = page.getByRole("dialog", { name: "Everything is saved" });
+  await expect(saved.getByRole("button", { name: "Leave this page" })).toBeEnabled();
+  await saved.getByRole("button", { name: "Stay on this page" }).click();
   await expect(page.getByText("1 run is now in this queue.", { exact: false })).toBeVisible();
 });
 
@@ -168,4 +174,26 @@ test("regressions are found in more datasets than one request can compare, and o
   await page.getByRole("button", { name: "Add regressions and live check failures" }).click();
   await expect(page.getByRole("combobox", { name: "Failures from" })).toContainText("Refund once: 1 recent run failed this live check");
   await expect(page.getByText("Regressions could not be looked up: Comparison is broken.")).toBeVisible();
+});
+
+test("Ctrl+Enter approves from the verdict field, never another item than the open one, and a broken check list is named", async ({ page, runPhantom }) => {
+  const { url } = runPhantom, ids = ["e3000000000000000000000000000016", "e3000000000000000000000000000017"];
+  for (const [index, id] of ids.entries()) await sendRun(url, id, MINUTE * (index + 1), answered(`Question ${index + 1}`, "Answer"));
+  const queueId = await queueFrom(url, "Verdicts", [{ key: "verdict", label: "Verdict", type: "enum", required: true, mapping: { kind: "jsonPath", path: "verdict" }, choices: ["Passed", "Failed"] }]);
+  for (const runId of ids) expect((await fetch(`${url}/api/review-queues/${queueId}/items`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ runId }) })).ok).toBe(true);
+  await page.route("**/api/evaluations/standing-checks", route => route.fulfill({ status: 500, json: { error: "Checks are broken." } }));
+  await page.goto(`${url}/review-queues?queueId=${queueId}`);
+  await page.getByRole("button", { name: "Add regressions and live check failures" }).click();
+  await expect(page.getByText("Live check failures could not be looked up: Checks are broken.")).toBeVisible();
+  const items = page.locator("[data-review-item]"), verdict = page.getByRole("combobox", { name: "Verdict" });
+  await items.first().click();
+  await verdict.selectOption("Passed");
+  await expect(page.getByText("All changes saved")).toBeVisible();
+  await items.nth(1).focus();
+  await page.keyboard.press("Control+Enter");
+  await expect(items.first()).toContainText("Draft");
+  await verdict.focus();
+  await page.keyboard.press("Control+Enter");
+  await expect(items.first()).toContainText("Approved");
+  await expect(items.nth(1)).toContainText("Draft");
 });

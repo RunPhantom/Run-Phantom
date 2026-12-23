@@ -15,7 +15,7 @@ import { spanCost } from "../../../src/pricing/span-cost";
 import { fmtCost } from "../utils/costs";
 import { countedLlmSpans } from "./run-detail/trace-model";
 import { buildChatItems, subAgentsWithin, type ChatItem } from "./chat-items";
-import { failedSteps, foldTranscript, toolFailed } from "./conversation-steps";
+import { failedSteps, foldTranscript } from "./conversation-steps";
 import { FoldedCalls } from "./FoldedCalls";
 import { PromptFillPanel } from "./run-detail/PromptFillPanel";
 import { useRegisterShortcuts } from "../shell/commands";
@@ -432,10 +432,13 @@ function ChatItemList({ items, spans, subAgents, onDiveIn, md, onMdChange, onEdi
     const isFirstLLM = !!onMdChange && item.type === "llm_out" && !seenLLM;
     if (item.type === "llm_out") seenLLM = true;
     if (item.type === "tool_group") {
+      // By place and not by first call, because a slow call can arrive late and become the first one.
+      const places = new Map<string, number>();
+      const foldKey = (name: string) => { const place = places.get(name) ?? 0; places.set(name, place + 1); return `fold-${spans[0]?.run_id}-${name}-${place}`; };
       return (
         <div key={`tg${i}`} className="flex flex-wrap gap-1.5 px-4 py-0.5 items-center">
           {folded.get(i)?.map((line, j) => {
-            if (line.type === "fold") return <FoldedCalls key={`fold-${line.steps[0]!.id}`} fold={line} />;
+            if (line.type === "fold") return <FoldedCalls key={foldKey(line.name)} fold={line} />;
             const gi = line.step.item!;
             return gi.type === "tool"
               ? <ToolCallPill key={gi.span.id} span={gi.span} />
@@ -617,7 +620,7 @@ export function ChatFlow({ spans, liveEvents, subAgents = EMPTY_SUB_AGENTS, onDi
     step.scrollIntoView({ block: "center" });
   }, [failureRequest, expanded]);
   // A replay comparison shows two transcripts. The key belongs to the one in use, or else to the first that has a failure.
-  const hasFailure = useMemo(() => spans.some(toolFailed), [spans]);
+  const hasFailure = useMemo(() => failedSteps(items, spans, subAgents).length > 0, [items, spans, subAgents]);
   const shortcutId = useId();
   useRegisterShortcuts([
     { id: `conversation:next-error:${shortcutId}`, keys: "e", scope: "Run detail", description: "Next failed step", handler: goToNextFailure, when: () => {

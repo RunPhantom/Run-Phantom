@@ -515,3 +515,39 @@ test("Create regression case is readable in the run header and opens beside the 
     await expect(page).toHaveURL(new RegExp(`/runs/${BROKEN}$`));
   }
 });
+
+test("on a phone only the list scrolls, never the page around it", async ({ page, runPhantom }) => {
+  for (let index = 0; index < 40; index++) await postRun(runPhantom.url, { id: `c${String(index).padStart(31, "0")}`, agent: "shop_agent", input: `Order ${index}`, inputTokens: 10, outputTokens: 5, durationMs: 500, startedAgoMs: HOUR + index * 60_000 });
+  for (const width of [390, 820]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`${runPhantom.url}/runs`);
+    const list = page.locator("[data-run-cards]");
+    await expect(list.locator("li").first()).toBeVisible();
+    expect(await list.evaluate(element => { for (let above = element.parentElement; above; above = above.parentElement) if (above.scrollHeight > above.clientHeight + 1 && above !== document.documentElement) return above.className; return null; })).toBeNull();
+  }
+});
+
+test("the highlight stays with its run, a menu closes with its row, and a failed list says so", async ({ page, runPhantom }) => {
+  for (let index = 0; index < 40; index++) await postRun(runPhantom.url, { id: `d${String(index).padStart(31, "0")}`, agent: "shop_agent", input: `Order ${index}`, inputTokens: 10, outputTokens: 5, durationMs: 500, startedAgoMs: HOUR + index * 60_000 });
+  await page.goto(`${runPhantom.url}/runs`);
+  await page.getByRole("grid").focus();
+  const id = await rows(page).first().getAttribute("data-run-id");
+  await page.keyboard.press("Shift+F10");
+  await postRun(runPhantom.url, { id: PRICEY, agent: "shop_agent", input: "Newest", inputTokens: 10, outputTokens: 5, durationMs: 500, startedAgoMs: 1000 });
+  await expect(page.getByRole("button", { name: "1 new run" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(rows(page).first()).toHaveAttribute("data-run-id", PRICEY);
+  await expect(page.locator("[role=row][data-active]")).toHaveAttribute("data-run-id", id!);
+  await page.keyboard.press("Shift+F10");
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.locator("div:has(> [role=grid])").evaluate(element => { element.scrollTop = 160; });
+  await expect(page.getByRole("menu")).toHaveCount(0);
+
+  await page.goto(`${runPhantom.url}/runs?status=failed`);
+  await page.getByRole("button", { name: "Clear filters" }).first().click();
+  await expect(page.getByRole("textbox", { name: "Search runs" })).toBeFocused();
+  await page.route(/\/api\/runs\?/, route => route.fulfill({ status: 500, json: { error: "Disk error" } }));
+  await page.goto(`${runPhantom.url}/runs`);
+  await expect(page.getByText("Runs not loaded")).toBeVisible();
+  await expect(page.getByText("Live", { exact: true })).toHaveCount(0);
+});

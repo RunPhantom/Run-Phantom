@@ -1,7 +1,7 @@
 import type { CaseResult, Comparison, Experiment, ExperimentSummary, StandingCheck, StandingTrend } from "../../../../src/evaluations/protocol";
 import { evaluationsApi } from "../../api/evaluations";
-import { apiJsonOrNull } from "../../api/request";
-import { plural } from "../../utils/helpers";
+import { ApiError, apiJson, apiJsonOrNull } from "../../api/request";
+import { plural, uniqueRunIdPrefixes } from "../../utils/helpers";
 import { checkSentence, explainCheck } from "../evaluations/check-text";
 import { previousComparable } from "../evaluations/overview-model";
 
@@ -12,7 +12,7 @@ export interface FailureSource { id: string; label: string; load: (signal: Abort
 const PAIRS_AT_ONCE = 8;
 const MAX_COMPARISONS = 20, MAX_LIVE_CHECKS = 10, LIVE_DAYS = 7;
 
-export interface Pair { baseline: ExperimentSummary; candidate: ExperimentSummary; /** A newer experiment exists that has nothing to be compared with. */ older: boolean }
+export interface Pair { baseline: ExperimentSummary; candidate: ExperimentSummary; /** A newer experiment exists that has nothing to be compared with. */ older: boolean; /** Finished experiments between the two that were passed over. */ passedOver: number }
 
 /**
  * For each dataset, the newest finished experiment that has an earlier one to be compared with. An experiment that lacks results for some
@@ -27,7 +27,7 @@ export function latestPairs(experiments: readonly ExperimentSummary[]): { pairs:
     const seen = new Set<string>(), separate = own.filter(({ id, batch }) => { const key = batch ? `batch:${batch.id}` : id; return !seen.has(key) && seen.add(key); }), whole = separate.filter(item => !item.partial);
     for (const [index, candidate] of separate.entries()) {
       const baseline = previousComparable(candidate, whole);
-      if (baseline) return [{ baseline, candidate, older: index > 0 }];
+      if (baseline) return [{ baseline, candidate, older: index > 0, passedOver: separate.slice(index + 1, separate.findIndex(item => item.id === baseline.id)).length }];
     }
     if (separate.length > 1) without++;
     return [];
@@ -61,13 +61,15 @@ interface Found { sources: FailureSource[]; /** What was not looked at or not fo
 export function readComparisons(pairs: readonly Pair[], without: number, summaries: ReadonlyArray<Comparison["summary"] | null>): Pick<Found, "gaps" | "clean"> & { regressed: Array<{ pair: Pair; count: number }> } {
   const regressed = pairs.flatMap((pair, index) => { const count = summaries[index]?.regressions ?? 0; return count ? [{ pair, count }] : []; });
   const refused = without + pairs.filter((_, index) => !summaries[index]).length, older = pairs.filter((pair, index) => pair.older && summaries[index]).length;
+  const between = pairs.filter((pair, index) => pair.passedOver && summaries[index]).length;
   const cases = summaries.reduce((sum, summary) => sum + (summary?.inconclusive ?? 0), 0);
   const gaps = [
     ...refused ? [`The experiments of ${plural(refused, "dataset")} could not be compared.`] : [],
     ...older ? [`The newest experiment of ${plural(older, "dataset")} has nothing to be compared with, so an earlier one was used.`] : [],
+    ...between ? [`${plural(between, "dataset")} ${between === 1 ? "has" : "have"} an experiment in between that could not be used, for example because it lacks results for some cases.`] : [],
     ...cases ? [`${plural(cases, "case")} could not be compared.`] : [],
   ];
-  return { regressed, gaps, clean: regressed.length || gaps.length ? null : pairs.length ? "No case got worse between the two latest experiments of a dataset." : "No dataset has two finished experiments to compare." };
+  return { regressed, gaps, clean: regressed.length || gaps.length ? null : pairs.length ? "No case got worse in the latest experiment of a dataset." : "No dataset has two finished experiments to compare." };
 }
 
 async function regressionSources(signal: AbortSignal): Promise<Found> {
@@ -95,10 +97,14 @@ export function readTrends(trends: ReadonlyArray<{ check: Pick<StandingCheck, "i
   const sources = trends.flatMap(({ check, trend }): FailureSource[] => {
     if (!trend) return [];
     const failed = trend.recent.filter(run => run.status === "fail"), gone = trend.days.reduce((sum, day) => sum + day.fail, 0) - failed.length;
+    const unsure = trend.days.reduce((sum, day) => sum + day.inconclusive, 0), open = (trend.waiting || 0) + (trend.missed || 0);
+    if (unsure) gaps.push(`${check.name}: ${plural(unsure, "run")} could not be checked.`);
+    if (open) gaps.push(`${check.name}: ${plural(open, "run")} ${open === 1 ? "was" : "were"} not checked.`);
     if (gone > 0) gaps.push(`${check.name}: ${plural(gone, failed.length ? "more failed run" : "failed run")} in the last ${LIVE_DAYS} days ${gone === 1 ? "is" : "are"} not listed here.`);
+    const shortIds = uniqueRunIdPrefixes(failed.map(run => run.runId), 8);
     return failed.length ? [{
       id: `check:${check.id}`, label: `${check.name}: ${plural(failed.length, "recent run")} failed this live check`,
-      load: async () => failed.map(run => ({ runId: run.runId, title: run.runName, reason: run.checks.find(item => item.status === "fail")?.reason ?? "Failed this live check." })),
+      load: async () => failed.map(run => ({ runId: run.runId, title: `${run.runName} ${shortIds.get(run.runId) ?? run.runId}`, reason: run.checks.find(item => item.status === "fail")?.reason ?? "Failed this live check." })),
     }] : [];
   });
   if (unread) gaps.push(`${plural(unread, "live check")} could not be read.`);
@@ -111,7 +117,11 @@ const isTrend = (value: StandingTrend | null): value is StandingTrend => !!value
 /** A daemon without live checks answers with nothing. Then nothing is said about them. */
 async function liveCheckSources(signal: AbortSignal): Promise<Found> {
   const root = "/api/evaluations/standing-checks", options = { signal, cache: "no-store" } as const;
-  const checks = await apiJsonOrNull<StandingCheck[]>(root, options);
+  const checks = await apiJson<StandingCheck[]>(root, options).catch(error => {
+    // An unknown route answers with 404 or with the page itself. Anything else is a failure.
+    if (error instanceof ApiError ? error.status === 404 : /^Expected JSON/.test(String(error?.message))) return null;
+    throw error;
+  });
   if (!Array.isArray(checks)) return { sources: [], gaps: [], clean: null };
   const enabled = checks.filter(check => check.enabled), asked = enabled.slice(0, MAX_LIVE_CHECKS);
   return readTrends(await Promise.all(asked.map(async check => {

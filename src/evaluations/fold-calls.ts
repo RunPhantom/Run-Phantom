@@ -14,7 +14,7 @@ export interface FoldStep {
   failed: boolean | null;
   startedAt: number | null;
   endedAt: number | null;
-  /** The arguments as one comparable text. Left out or null when they are not known. */
+  /** The arguments as one comparable text. Null when the trace does not hold them, left out when the caller does not compare them. */
   args?: string | null;
 }
 export type OpenReason = "failed" | "unclear" | "retry" | "failedCheck";
@@ -50,7 +50,7 @@ export function foldCalls<T extends FoldStep>(steps: readonly T[], checkedSteps:
       const failures = pending.get(thread) ?? [];
       // Without both times the order is unknown, and an extra open step is better than a hidden retry.
       // A call with other arguments does something else, so it does not show that the agent recovered.
-      const at = failures.findIndex(({ endedAt, args }) => (args == null || step.args == null || args === step.args)
+      const at = failures.findIndex(({ endedAt, args }) => (args === undefined || step.args === undefined || args !== null && args === step.args)
         && (endedAt === null || step.startedAt === null || step.startedAt >= endedAt));
       if (at >= 0) {
         reasons.push("retry");
