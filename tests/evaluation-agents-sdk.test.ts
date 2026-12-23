@@ -27,12 +27,12 @@ const tool = (id: number, parent: number, name: string, at: number, end: number)
 /** What OpenInference sends for one run of the OpenAI Agents SDK: a workflow agent without text around the agent. */
 const run = (usage?: unknown): Step[] => [agent(1, undefined, "Agent workflow", 0, 100), chain(2, 1, "Agent workflow", 0, 100), agent(3, 2, "support", 1, 99), chain(4, 3, "turn", 2, 50),
   { id: 5, parent: 4, name: "response", at: 3, end: 30, values: asks(usage) }, tool(6, 4, "lookup_order", 31, 40), chain(7, 3, "turn", 51, 98), { id: 8, parent: 7, name: "response", at: 52, end: 97, values: says_(REPLY) }];
-function snapshot(steps: Step[]) {
+function snapshot(steps: Step[], stored = (attributes: Values): Values => attributes) {
   const nanos = (ms: number) => String(BigInt(1_798_000_000_000 + ms) * 1_000_000n);
   const spans = parseOtlpRequest({ resourceSpans: [{ scopeSpans: [{ spans: steps.map(step => ({ traceId: RUN.id, spanId: spanId(step.id), parentSpanId: step.parent === undefined ? undefined : spanId(step.parent), name: step.name,
     startTimeUnixNano: nanos(step.at), endTimeUnixNano: nanos(step.end), status: { code: 1 }, ...step.more, attributes: Object.entries(step.values).map(([key, value]) => ({ key, value: { stringValue: String(value) } })) })) }] }] });
   return snapshotRun(RUN, spans.map((span): SnapshotSpan => ({ id: span.spanId, run_id: RUN.id, parent_span_id: span.parentSpanId ?? null, name: span.name, span_type: span.spanType, status: span.status, input_payload: span.inputPayload ?? null, output_payload: span.outputPayload ?? null,
-    start_time_ms: span.startTimeMs, end_time_ms: span.endTimeMs, duration_ms: span.durationMs, model: span.model, provider: span.provider, attributes: JSON.stringify(span.attributes), otlp_evidence: JSON.stringify(span.otlpEvidence) })));
+    start_time_ms: span.startTimeMs, end_time_ms: span.endTimeMs, duration_ms: span.durationMs, model: span.model, provider: span.provider, attributes: JSON.stringify(span.spanId === spanId(2) ? stored(span.attributes) : span.attributes), otlp_evidence: JSON.stringify(span.otlpEvidence) })));
 }
 
 describe("a run of the OpenAI Agents SDK, as OpenInference records it", () => {
@@ -90,6 +90,14 @@ describe("a run of the OpenAI Agents SDK, as OpenInference records it", () => {
   const spoken = ["gen_ai.output.messages", "gen_ai.completion.0.content", "llm.output_messages.0.message.content", "ai.response.text", "pydantic_ai.all_messages", "final_result", "mlflow.spanOutputs", "langfuse.observation.output", "gcp.vertex.agent.llm_response", "gen_ai.request.model", "langfuse.observation.type", "my.own.answer"];
   test.each(spoken)("chooses nothing when a step outside the inner agent states %s", key => {
     for (const id of [1, 2]) expect(snapshot(with_(id, { [key]: reply })), `step ${id}`).toMatchObject({ input: null, output: { value: null, source: "unavailable" } });
+  });
+  test.each<[Values]>([[{ "gen_ai.operation.name": "chat" }], [{ "gen_ai.operation.name": "execute_tool" }], [{ "gen_ai.operation.name": "generate_content" }], [{ "openinference.span.kind": "GENERATION" }], [{ "openinference.span.kind": "llm" }], [{ "openinference.span.kind": "weird" }]])("chooses nothing when a step outside the inner agent calls itself %j", values => {
+    // Without the kind of an agent, the outermost step is no agent, and the inner one is the only agent of the run.
+    for (const id of "gen_ai.operation.name" in values ? [1, 2] : [2]) expect(snapshot(with_(id, values)).output.value, `step ${id}`).toBeNull();
+  });
+  test("chooses nothing beside a step that states no kind, or one whose stored attributes hold more than its record", () => {
+    expect(snapshot(wider({ id: 9, parent: 1, name: "chat gpt-4o", at: 110, end: 120, values: {} })).output.value).toBeNull();
+    expect(snapshot(run(), attributes => ({ ...attributes, "gen_ai.output.messages": reply })).output.value).toBeNull();
   });
   test.each([[{ events: [{ name: "gen_ai.choice", timeUnixNano: "1798000000000000000", attributes: [] }] }], [{ droppedAttributesCount: 2 }], [{ droppedEventsCount: 1 }]])("chooses nothing when a step outside the inner agent has %j", more => {
     for (const id of [1, 2]) expect(snapshot(run().map(step => step.id === id ? { ...step, more } : step)).output.value, `step ${id}`).toBeNull();

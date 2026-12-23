@@ -124,12 +124,14 @@ function hasLossyUserInput(view: SpanView): boolean {
 /** What a step around an agent can state without holding any part of its work. A list of what is allowed, because the ways to record a reply cannot all be listed. */
 const STRUCTURAL = new Set(["openinference.span.kind", "graph.node.id", "graph.node.name", "graph.node.parent_id", "agent.name", "session.id", "user.id", "gen_ai.operation.name", "gen_ai.agent.name", "gen_ai.agent.id",
   "gen_ai.conversation.id", "runphantom.event.id", "runphantom.event.name", "runphantom.user.id", "runphantom.conversation.id", "runphantom.replay.run_id"]);
-/** Whether the step was recorded in full and states nothing but its place. */
-function isStructural(receipt: string | null): boolean {
-  if (receipt === null) return false;
+const ADDED_AT_CAPTURE = ["otel.scope.name", "otel.scope.version", "otel.status.code"];
+/** Whether the step says that it only groups others, was recorded in full, and states nothing but its place. */
+function isStructural(receipt: string | null, stored: Record<string, unknown>): boolean {
+  if (receipt === null || !["AGENT", "CHAIN"].includes(String(stored["openinference.span.kind"])) || !["undefined", "invoke_agent", "invoke_workflow"].includes(String(stored["gen_ai.operation.name"]))) return false;
   try {
-    const { attributes, events, droppedAttributesCount, droppedEventsCount, capture } = JSON.parse(receipt) as OtlpEvidence;
-    return attributes.every(({ key }) => STRUCTURAL.has(key)) && !events.length && !droppedAttributesCount && !droppedEventsCount
+    const { attributes, resource, scope, events, droppedAttributesCount, droppedEventsCount, capture } = JSON.parse(receipt) as OtlpEvidence;
+    const around = new Set([...resource?.attributes ?? [], ...scope?.attributes ?? []].map(({ key }) => key));
+    return attributes.every(({ key }) => STRUCTURAL.has(key)) && Object.keys(stored).every((key) => STRUCTURAL.has(key) || ADDED_AT_CAPTURE.includes(key) || around.has(key)) && !events.length && !droppedAttributesCount && !droppedEventsCount
       && capture.droppedAttributes === 0 && capture.droppedEvents === 0 && capture.truncatedValues === 0 && capture.invalidValues === 0 && capture.redactedValues === 0;
   } catch { return false; }
 }
@@ -250,7 +252,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
   if (!mainGenerations.length && agentRoots.length === 1) {
     const [outer] = agentRoots, inner = views.filter((view) => view.row.span_type === "AGENT_ROOT" && ancestry.get(view.row.id)!.find((ancestor) => ancestor.row.span_type === "AGENT_ROOT") === outer);
     const silent = (view: SpanView) => view.attrsAvailable && view.input === null && view.output === null && !view.row.unavailable?.input && !view.row.unavailable?.output && view.row.name !== "agent.subagent"
-      && !["AGENT_ROOT", "LLM_GENERATION", "TOOL_CALL"].includes(view === outer ? "" : view.row.span_type ?? "") && isStructural(receiptOf(view.row));
+      && !["AGENT_ROOT", "LLM_GENERATION", "TOOL_CALL"].includes(view === outer ? "" : view.row.span_type ?? "") && isStructural(receiptOf(view.row), view.attrs);
     if (inner.length === 1 && !isSubagent(inner[0]) && views.every((view) => view === inner[0] || ancestry.get(view.row.id)!.includes(inner[0]) || silent(view))) {
       innerAgent = inner[0]; mainGenerations = generationsOf([outer, innerAgent]);
     }
