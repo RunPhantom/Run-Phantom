@@ -100,6 +100,9 @@ runphantom eval sync evals/support.json --apply    # save the file
 runphantom eval run evals/support.json --agent checkout --allow-side-effects
 ```
 
+`runphantom` is the installed command. The [README](../README.md#install) shows
+how to build it once.
+
 `eval run` talks to a daemon that is already running and never starts one.
 Before it sends anything it prints the agent, the number of calls and the
 digest of your policy. Without `--allow-side-effects` it stops there. If the

@@ -7,6 +7,25 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Added
 
+- **Live checks.** Checks that stay on and grade every new run, and a count of
+  errors that repeat, with a mark for errors that come back after a fix.
+  ([#243](https://github.com/RunPhantom/Run-Phantom/pull/243))
+- **Conversations against your agent.** Write what the user says at each turn
+  and what must be true, and play it against a local agent.
+  ([#243](https://github.com/RunPhantom/Run-Phantom/pull/243))
+- **Prompt runs.** Send a saved prompt to a model for every case of a dataset
+  and compare two revisions of the prompt.
+  ([#243](https://github.com/RunPhantom/Run-Phantom/pull/243))
+- **Check a fix.** Run one failed input again up to ten times and let its checks
+  decide, on the page or with `runphantom eval prove`. **Copy fix brief** hands
+  the failure to a coding agent.
+  ([#243](https://github.com/RunPhantom/Run-Phantom/pull/243))
+- **Your own command.** `runphantom eval exec` starts any command once per case
+  and decides the release gate.
+  ([#243](https://github.com/RunPhantom/Run-Phantom/pull/243))
+- **Review a run without checks.** Known problems in a run are found on your
+  machine. A model can answer further questions after you agree.
+  ([#243](https://github.com/RunPhantom/Run-Phantom/pull/243))
 - **Approved baselines, regrading and one release gate.** Approve a result as
   the baseline of its dataset, change checks and regrade saved evidence without
   running the agent again, and read one release decision that the page, the

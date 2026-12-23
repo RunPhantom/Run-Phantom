@@ -21,7 +21,7 @@ Downloads still include the full experiment. Rubric templates are editable
 starting points. Applying one makes no network request and never grants
 permission to run a model.
 
-Choose **Review** on a result to focus its rating. Saving a case that leaves
+Open a case to rate it, and choose **Pass** or **Fail** under **Human review**. Saving a case that leaves
 the chosen filter moves on to the next case in it. Once a filter is empty,
 all cases are shown again. Filtering or switching cases keeps unfinished
 notes separate. They stay while you move between the Evaluations tabs, until

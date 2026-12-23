@@ -1,7 +1,7 @@
 # Check incoming captures against a dataset
 
-Open **Evaluations → Live checks** and choose a dataset and revision. Then
-choose **Preview recent runs** to check the current window once, or **Watch new
+Open **Evaluations → Live checks**, open **Watch a dataset** at the end of the
+page, and choose a dataset and revision. Then choose **Preview recent runs** to check the current window once, or **Watch new
 runs** to check it and follow new span events while the panel is open.
 Select **Open trace** to inspect the evidence behind a verdict. **Review**
 opens the review workflow for a failure.
