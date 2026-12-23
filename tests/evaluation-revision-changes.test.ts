@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { isSame, revisionChanges } from "../src/evaluations/revision-changes";
-import type { DatasetCase, DatasetRevision } from "../src/evaluations/protocol";
+import { checkChanges, listChanges } from "../app/src/components/evaluations/revision-text";
+import { canUndo, isSame, revisionChanges } from "../src/evaluations/revision-changes";
+import type { DatasetCase, DatasetRevision, Rule } from "../src/evaluations/protocol";
 import { daemon, says, sql } from "./helpers/evaluation-w3-c-daemon";
 import { caseResult } from "./helpers/evaluation-w3-c";
 
@@ -22,6 +23,25 @@ describe("what changed between two revisions", () => {
   });
 });
 
+describe("which fields differ", () => {
+  test("a source with another run, step or saved response is a change, and so is a key, which alone cannot be undone", () => {
+    const linked = item("a", { sourceRunId: "r", sourceSpanId: "s", sourceOutput: "First" });
+    for (const extra of [{ sourceRunId: "other" }, { sourceSpanId: "other" }, { sourceOutput: "Second" }, { sourceRedacted: true }]) expect(revisionChanges([linked], [{ ...linked, ...extra }]).changed[0]?.fields).toEqual(["source"]);
+    const [keyed] = revisionChanges([linked], [{ ...linked, key: "k" }]).changed, [both] = revisionChanges([linked], [{ ...linked, key: "k", name: "New" }]).changed;
+    expect([keyed.fields, canUndo(keyed), canUndo(both)]).toEqual([["key"], false, true]);
+  });
+  test("no changed check is lost behind a sentence that reads the same", () => {
+    const long = (end: string) => says(`${"word ".repeat(20)}${end}`), rubric = (text: string): Rule => ({ kind: "rubric", provider: "openai", model: "gpt-4.1", rubric: text, threshold: 0.5 });
+    const texts = checkChanges([long("thanks"), says("Friday")], [long("NOT"), says("Monday")]);
+    expect(texts).toMatchObject({ removed: ["Response contains “Friday”"], added: ["Response contains “Monday”"], reordered: false }); expect(texts.details).toHaveLength(1);
+    expect(texts.details[0].before).toEndWith("thanks"); expect(texts.details[0].after).toEndWith("NOT");
+    expect(checkChanges([rubric("Polite")], [rubric("Rude")]).details[0]).toMatchObject({ before: expect.stringContaining("rubric: Polite"), after: expect.stringContaining("rubric: Rude") });
+    expect(checkChanges([says("1"), says("2")], [says("2"), says("1"), says("3")])).toMatchObject({ removed: [], added: ["Response contains “3”"], details: [], reordered: true });
+    expect(checkChanges([says("1"), says("2")], [says("2")])).toMatchObject({ removed: ["Response contains “1”"], reordered: false });
+    expect(listChanges(["a", "a", "b"], ["a", "c"])).toEqual({ removed: ["a", "b"], added: ["c"] });
+  });
+});
+
 const app = daemon();
 const restore = (revision: DatasetRevision, body: object) => app.api(`/datasets/${revision.datasetId}/restore`, body);
 const names = (revision: DatasetRevision) => revision.cases.map(entry => entry.name);
@@ -36,6 +56,16 @@ describe("bringing an older revision back", () => {
     expect(body.cases[1]).toEqual(lost);
     expect((await app.api(`/datasets/${first.datasetId}?version=3`)).body.cases).toHaveLength(1);
   });
+  test("undoing a change in place keeps the frozen response, and a newer response of the same run can be undone", async () => {
+    app.run("source", "First Answer");
+    const first = app.dataset([{ sourceRunId: "source" }]), [mine] = first.cases;
+    app.edit(first, cases => cases);
+    sql().query("UPDATE spans SET output_payload='Second Answer' WHERE run_id='source'").run();
+    const linked = app.service.updateDataset(first.datasetId, { expectedVersion: 3, cases: [{ id: mine.id, name: mine.name, input: "Question", sourceRunId: "source", rules: mine.rules }] });
+    expect([mine.sourceOutput, linked.cases[0].sourceOutput]).toEqual(["First Answer", "Second Answer"]);
+    const { status, body } = await restore(first, { version: 2, expectedVersion: 4, caseIds: [mine.id] });
+    expect(status).toBe(201); expect(body.cases[0]).toEqual(mine);
+  });
   test("a changed case goes back in place, and the whole revision has the hash it had", async () => {
     const first = app.dataset([{}, {}, {}]), second = app.edit(first, cases => [cases[0], { ...cases[1], rules: [says("Wrong")] }, { name: "New", input: "New?", rules: [says("x")] }]);
     const one = (await restore(first, { version: 2, expectedVersion: 3, caseIds: [first.cases[1].id] })).body as DatasetRevision;
@@ -49,7 +79,7 @@ describe("bringing an older revision back", () => {
     expect((await restore(first, { version: 1, expectedVersion: 2 })).status).toBe(409);
     expect((await restore(first, { version: 2, expectedVersion: 3, caseIds: ["nobody"] })).status).toBe(404);
     expect((await restore(first, { version: 2, expectedVersion: 3, caseIds: [first.cases[0].id] })).body.error).toContain("already has these cases");
-    for (const body of [{ version: 3, expectedVersion: 3 }, { version: 2, expectedVersion: 3, caseIds: [] }, { version: 2, expectedVersion: 3, extra: 1 }]) expect((await restore(first, body)).status).toBe(400);
+    for (const body of [{ version: 3, expectedVersion: 3 }, { version: 2, expectedVersion: 3, caseIds: [] }, { version: 2, expectedVersion: 3, extra: 1 }, { version: 2, expectedVersion: 3, caseIds: ["a", "a"] }]) expect((await restore(first, body)).status).toBe(400);
     const full = app.edit(second, cases => [...cases, ...Array.from({ length: 49 }, (_, index) => ({ name: `N${index}`, input: "Question", rules: [says("a")] }))]);
     expect((await restore(first, { version: 2, expectedVersion: full.version, caseIds: [first.cases[1].id] })).body.error).toContain("holds 50 cases");
     expect((await app.api(`/datasets/${first.datasetId}`)).body.version).toBe(full.version);
@@ -64,5 +94,15 @@ describe("bringing an older revision back", () => {
     const keys = back.cases.map(entry => entry.key); expect(keys.slice(0, 2)).toEqual(["k0", "k1"]); expect(new Set(keys).size).toBe(3);
     const old = (await restore(first, { version: 2, expectedVersion: back.version })).body as DatasetRevision;
     expect(old.cases.map(entry => entry.key)).toEqual([keys[0], keys[2]]);
+    const again = (await restore(first, { version: 3, expectedVersion: old.version })).body as DatasetRevision;
+    expect([again.hash, again.cases.map(entry => entry.key)]).toEqual([keyed.hash, ["k0", "k1"]]);
+  });
+  test("two cases that come back never share a key", async () => {
+    const first = app.dataset([{ name: "One" }, { name: "Two" }]), id = first.datasetId, draft = (key: string, caseId?: string) => ({ ...(caseId ? { id: caseId } : {}), name: key, input: "Question", rules: [says("Answer")], key });
+    sql().query("UPDATE evaluation_datasets SET dataset_key='shop' WHERE id=?").run(id);
+    const [a, b] = first.cases.map(entry => entry.id), save = (version: number, cases: object[]) => app.service.updateDataset(id, { expectedVersion: version, cases });
+    save(2, [draft("k", a), draft("other", b)]); save(3, [draft("x")]);
+    const back = (await restore(first, { version: 3, expectedVersion: 4, caseIds: [a, b] })).body as DatasetRevision;
+    expect(back.cases.map(entry => entry.key)).toEqual(["x", "k", "other"]);
   });
 });

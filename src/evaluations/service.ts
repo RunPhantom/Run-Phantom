@@ -171,7 +171,7 @@ export class EvaluationService {
   /** Copies the frozen cases, so their source evidence comes back even when the source run is gone. Revisions in between stay. */
   restoreRevision(id: string, body: unknown): DatasetRevision {
     parseId(id); const { version, expectedVersion, caseIds } = parseRestoreRequest(body), latest = store.getRevision(id);
-    if (latest.version !== expectedVersion) throw new EvaluationError("Dataset changed; reload before restoring", 409);
+    if (latest.version !== expectedVersion) throw new EvaluationError("The dataset was saved elsewhere, so nothing was restored. Look at the changes again", 409);
     const older = store.getRevision(id, version);
     if (caseIds?.some(caseId => !older.cases.some(item => item.id === caseId))) throw new EvaluationError(`A chosen case is not in revision ${version}`, 404);
     const cases = restoredCases(older.cases, latest.cases, caseIds);

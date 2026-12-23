@@ -71,7 +71,7 @@ export function DatasetPage() {
       <DatasetPicker workspace={workspace} disabled={busy} onSelect={(id, version) => open(id, version, { keepControlFocus: true })} />
       {revision.isLoading && datasetId && !selectionError && <p role="status" className="evaluation-meta">Loading dataset revision…</p>}
       {visibleRevision && historical && <p role="status" className="evaluation-notice">You are viewing revision {visibleRevision.version}. The latest is {latestVersion}, and only that one can be changed.</p>}
-      {visibleRevision && <RevisionChanges key={`${datasetId}:${visibleRevision.version}:${latestVersion}`} revision={visibleRevision} latestVersion={latestVersion} historical={historical} onSaved={saved} />}
+      {visibleRevision && <RevisionChanges key={`${datasetId}:${visibleRevision.version}`} revision={visibleRevision} latestVersion={latestVersion} historical={historical} onSaved={saved} />}
       {visibleRevision && <>
         <BaselineLine datasetId={datasetId} />
         <DatasetFileLine datasetId={datasetId} />

@@ -1,7 +1,7 @@
-import { useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { isSame, revisionChanges, type CaseChange, type ChangeField } from "../../../../src/evaluations/revision-changes";
+import { canUndo, isSame, restoredCases, revisionChanges, type CaseChange, type ChangeField } from "../../../../src/evaluations/revision-changes";
 import type { DatasetCase, DatasetRevision } from "../../../../src/evaluations/protocol";
 import { evaluationsApi } from "../../api/evaluations";
 import { casePath } from "../../pages/evaluations/legacy-path";
@@ -9,37 +9,47 @@ import { plural } from "../../utils/helpers";
 import { wordDiff } from "../playground/word-diff";
 import { Button } from "../ui/button";
 import { ConfirmDialog } from "../ui/confirm-dialog";
-import { checkSentence } from "./check-text";
 import { message } from "./outcome";
+import { checkChanges, listChanges } from "./revision-text";
 
 const FIELD_NAMES: Readonly<Record<ChangeField, string>> = { name: "Name", input: "Input", expectedAnswer: "Expected answer", tags: "Tags", rules: "Checks", source: "Source run", key: "Stable key" };
 
+function Removed({ text }: { text: string }) { return <del><span className="sr-only">Removed: </span>{text}</del>; }
+function Added({ text }: { text: string }) { return <ins><span className="sr-only">Added: </span>{text}</ins>; }
 function Texts({ before, after }: { before: string; after: string }) {
-  const parts = wordDiff(before, after);
-  // Two texts without a common word would run into each other on one line.
-  if (!parts.some(part => part.kind === "same")) return <Lines before={before ? [before] : []} after={after ? [after] : []} same="" />;
+  const parts = useMemo(() => wordDiff(before, after), [before, after]);
+  // Texts without a common word, and texts too long to compare word by word, come back as one removed and one added part.
+  if (before && after && !parts.some(part => part.kind === "same")) return <><p>Not compared word by word. The old text comes first, then the new one.</p>
+    <div className="revision-diff" tabIndex={0} role="group" aria-label="Changed text"><p><Removed text={before} /></p><p><Added text={after} /></p></div></>;
   return <p className="revision-diff" tabIndex={0} role="group" aria-label="Changed text">{parts.map((part, index) => part.kind === "same" ? <span key={index}>{part.text}</span>
-    : part.kind === "added" ? <ins key={index}><span className="sr-only">Added: </span>{part.text}</ins> : <del key={index}><span className="sr-only">Removed: </span>{part.text}</del>)}</p>;
+    : part.kind === "added" ? <Added key={index} text={part.text} /> : <Removed key={index} text={part.text} />)}</p>;
 }
-/** What only one side has. A list may hold the same line twice. */
-function without(list: readonly string[], other: readonly string[]): string[] {
-  const rest = [...other];
-  return list.filter(item => { const at = rest.indexOf(item); if (at < 0) return true; rest.splice(at, 1); return false; });
+function Lines({ removed, added }: { removed: readonly string[]; added: readonly string[] }) {
+  return <ul>{removed.map((text, index) => <li key={`gone ${index}`}><Removed text={text} /></li>)}{added.map((text, index) => <li key={`new ${index}`}><Added text={text} /></li>)}</ul>;
 }
-function Lines({ before, after, same }: { before: readonly string[]; after: readonly string[]; same: string }) {
-  const gone = without(before, after), fresh = without(after, before);
-  if (!gone.length && !fresh.length) return <p>{same}</p>;
-  return <ul>{gone.map((text, index) => <li key={`gone ${index}`}><del><span className="sr-only">Removed: </span>{text}</del></li>)}{fresh.map((text, index) => <li key={`new ${index}`}><ins><span className="sr-only">Added: </span>{text}</ins></li>)}</ul>;
+function Checks({ before, after }: { before: DatasetCase; after: DatasetCase }) {
+  const { removed, added, details, reordered } = checkChanges(before.rules, after.rules);
+  return <div className="space-y-2">{(!!removed.length || !!added.length) && <Lines removed={removed} added={added} />}
+    {details.map((item, index) => <div key={index}><p>{item.sentence}: a detail changed.</p><Texts before={item.before} after={item.after} /></div>)}
+    {reordered && <p>The order of the checks changed.</p>}</div>;
+}
+function sourceText(before: DatasetCase, after: DatasetCase): string {
+  if (!after.sourceRunId) return "No longer linked to a run";
+  if (!before.sourceRunId) return "Now linked to a run";
+  return before.sourceRunId === after.sourceRunId && before.sourceSpanId === after.sourceSpanId ? "The same run, with another saved response" : "Linked to another run or step";
 }
 function FieldChange({ field, before, after, alone }: { alone: boolean; field: ChangeField; before: DatasetCase; after: DatasetCase }) {
   return <div><dt className={alone ? "sr-only" : undefined}>{FIELD_NAMES[field]}</dt><dd>
-    {field === "rules" ? <Lines before={before.rules.map(checkSentence)} after={after.rules.map(checkSentence)} same="The order or a detail of the checks changed. Open both versions to compare them." />
-      : field === "tags" ? <Lines before={before.tags} after={after.tags} same="The same tags" />
-      : field === "source" ? <p>{after.sourceRunId ? "Points to another run or step" : "No longer linked to a run"}</p>
-      : field === "key" ? <Texts before={before.key ?? ""} after={after.key ?? ""} />
+    {field === "rules" ? <Checks before={before} after={after} /> : field === "tags" ? <Lines {...listChanges(before.tags, after.tags)} /> : field === "source" ? <p>{sourceText(before, after)}</p>
       : field === "input" && (before.input === null || after.input === null) ? <p>{after.input === null ? "The input is no longer available" : "The input was not available before"}</p>
       : <Texts before={before[field] ?? ""} after={after[field] ?? ""} />}
   </dd></div>;
+}
+/** Comparing long texts takes time, so it waits until someone opens the case. */
+function CaseDetails({ change: { before, after, fields } }: { change: CaseChange }) {
+  const [open, setOpen] = useState(false);
+  return <details onToggle={event => setOpen(event.currentTarget.open)}><summary>{fields.map(field => FIELD_NAMES[field]).join(", ")}</summary>
+    {open && <dl>{fields.map(field => <FieldChange key={field} field={field} alone={fields.length === 1} before={before} after={after} />)}</dl>}</details>;
 }
 
 /**
@@ -49,23 +59,31 @@ function FieldChange({ field, before, after, alone }: { alone: boolean; field: C
 export function RevisionChanges({ revision, latestVersion, historical, onSaved }: {
   revision: DatasetRevision; latestVersion: number; historical: boolean; onSaved: (revision: DatasetRevision, message: string) => void;
 }) {
-  const { datasetId, version } = revision, otherVersion = historical ? latestVersion : version - 1;
-  const [open, setOpen] = useState(false), [confirming, setConfirming] = useState(false), [busy, setBusy] = useState(""), [error, setError] = useState(""), all = useRef<HTMLButtonElement>(null), queryClient = useQueryClient();
+  const { datasetId, version } = revision, otherVersion = historical ? latestVersion : version - 1, queryClient = useQueryClient();
+  const [open, setOpen] = useState(false), [confirming, setConfirming] = useState(false), [busy, setBusy] = useState(""), [error, setError] = useState("");
+  const all = useRef<HTMLButtonElement>(null), heading = useRef<HTMLHeadingElement>(null), alert = useRef<HTMLParagraphElement>(null);
   const other = useQuery({ queryKey: ["evaluations", "revision", datasetId, otherVersion], queryFn: () => evaluationsApi.revision(datasetId, otherVersion), enabled: otherVersion > 0 && (historical || open), staleTime: Infinity, retry: 1 });
+  const older = historical ? revision : other.data, newer = historical ? other.data : revision;
+  const changes = useMemo(() => older && newer && revisionChanges(older.cases, newer.cases), [older, newer]);
+  const whole = useMemo(() => historical && !!older && !!newer && !isSame(revisionChanges(newer.cases, restoredCases(older.cases, newer.cases))), [historical, older, newer]);
+  // The button that failed may be gone once the newest revision has loaded.
+  useEffect(() => { if (error) alert.current?.focus(); }, [error]);
   if (otherVersion < 1) return null;
-  const older = historical ? revision : other.data, newer = historical ? other.data : revision, changes = older && newer && revisionChanges(older.cases, newer.cases);
-  async function restore(caseIds?: string[]) {
+  async function restore(text: (next: DatasetRevision) => string, caseIds?: string[]) {
     try {
       const next = await evaluationsApi.restoreRevision(datasetId, { version, expectedVersion: latestVersion, ...(caseIds ? { caseIds } : {}) });
-      onSaved(next, caseIds ? `Brought back ${revision.cases.find(item => item.id === caseIds[0])?.name ?? "the case"}. Saved as revision ${next.version}.` : `Revision ${version} is the latest again, saved as revision ${next.version}.`);
+      onSaved(next, `${text(next)} Saved as revision ${next.version}.`);
     } catch (cause) { void queryClient.invalidateQueries({ queryKey: ["evaluations"] }); throw cause; }
   }
-  async function bringBack(id: string) { setBusy(id); setError(""); try { await restore([id]); } catch (cause) { setError(message(cause)); } finally { setBusy(""); } }
-  const since = historical ? " since" : "";
-  const action = (item: DatasetCase, label: string) => historical && <Button size="sm" variant="outline" aria-label={`${label}: ${item.name}`} loading={busy === item.id} disabled={!!busy} onClick={() => void bringBack(item.id)}>{label}</Button>;
-  const row = (word: string, item: DatasetCase, at: number | "latest", label: string | null, change?: CaseChange) => <li key={`${word} ${item.id}`}>
-    <div className="revision-change-head"><span className="revision-change-kind">{word}{since}</span><Link to={casePath(datasetId, item.id, at)}>{item.name}</Link>{label && action(item, label)}</div>
-    {change && <details><summary>{change.fields.map(field => FIELD_NAMES[field]).join(", ")}</summary><dl>{change.fields.map(field => <FieldChange key={field} alone={change.fields.length === 1} field={field} before={change.before} after={change.after} />)}</dl></details>}
+  async function bringBack({ id, name }: DatasetCase, deleted: boolean) {
+    setBusy(id); setError("");
+    try { await restore(() => deleted ? `Brought back ${name}.` : `${name} is as it was in revision ${version}.`, [id]); } catch (cause) { setError(message(cause)); } finally { setBusy(""); }
+  }
+  const action = (item: DatasetCase, deleted: boolean) => { const label = deleted ? "Bring back" : "Undo changes";
+    return historical && <Button size="sm" variant="outline" aria-label={`${label}: ${item.name}`} loading={busy === item.id} disabled={!!busy} onClick={() => void bringBack(item, deleted)}>{label}</Button>; };
+  const row = (word: string, item: DatasetCase, at: number | "latest", button: ReturnType<typeof action>, change?: CaseChange) => <li key={`${word} ${item.id}`}>
+    <div className="revision-change-head"><span className="revision-change-kind">{word}{historical && " since"}</span><Link to={casePath(datasetId, item.id, at)}>{item.name}</Link>{button}</div>
+    {change && <CaseDetails change={change} />}
   </li>;
   const newerAt = historical || newer?.version === latestVersion ? "latest" : newer?.version ?? "latest";
   const body = other.isError ? <p role="alert">Could not load revision {otherVersion}. <Button variant="link" size="sm" onClick={() => void other.refetch()}>Try again</Button></p>
@@ -73,18 +91,19 @@ export function RevisionChanges({ revision, latestVersion, historical, onSaved }
     : isSame(changes) ? <p>The cases are the same in both revisions.</p>
     : <>
       <p>{[changes.added.length && `${changes.added.length} added`, changes.removed.length && `${changes.removed.length} deleted`, changes.changed.length && `${changes.changed.length} changed`, `${changes.unchanged} unchanged`].filter(Boolean).join(", ")}.{changes.reordered && " The order of the cases also changed."}</p>
-      {error && <p role="alert" className="text-rp-danger">{error}</p>}
       <ul className="revision-change-list" aria-label="Changed cases">
-        {changes.removed.map(item => row("Deleted", item, older.version, "Bring back"))}
-        {changes.changed.map(item => row("Changed", item.after, newerAt, "Undo changes", item))}
-        {changes.added.map(item => row("Added", item, newerAt, null))}
+        {changes.removed.map(item => row("Deleted", item, older.version, action(item, true)))}
+        {changes.changed.map(item => row("Changed", item.after, newerAt, canUndo(item) && action(item.after, false), item))}
+        {changes.added.map(item => row("Added", item, newerAt, false))}
       </ul>
-      {historical && <Button ref={all} size="sm" variant="outline" disabled={!!busy} onClick={() => setConfirming(true)}>Use revision {version} again</Button>}
+      {whole && <Button ref={all} size="sm" variant="outline" disabled={!!busy} onClick={() => setConfirming(true)}>Use revision {version} again</Button>}
     </>;
+  const undone = changes?.changed.filter(canUndo).length ?? 0;
   return <section aria-label="Revision changes" className="revision-changes">
-    {historical ? <><h2>From revision {version} to the latest, revision {latestVersion}</h2>{body}</>
+    {historical ? <><h2 ref={heading} tabIndex={-1}>From revision {version} to the latest, revision {latestVersion}</h2>{error && <p ref={alert} role="alert" tabIndex={-1} className="text-rp-danger">{error}</p>}{body}</>
       : <details onToggle={event => { if (event.target === event.currentTarget) setOpen(event.currentTarget.open); }}><summary>What changed in revision {version}</summary><div className="space-y-3">{body}</div></details>}
-    {changes && <ConfirmDialog open={confirming} onOpenChange={setConfirming} tone="primary" title={`Use revision ${version} again?`} confirmLabel={`Save as revision ${latestVersion + 1}`} busyLabel="Saving…" returnFocus={() => all.current} onConfirm={() => restore()}
-      description={`The dataset gets the ${plural(revision.cases.length, "case")} of revision ${version}. ${changes.added.length ? `${plural(changes.added.length, "case")} added since will not be in it. ` : ""}Every revision stays, so you can go back.`} />}
+    <ConfirmDialog open={confirming} onOpenChange={setConfirming} tone="primary" title={`Use revision ${version} again?`} confirmLabel={`Save as revision ${latestVersion + 1}`} busyLabel="Saving…" returnFocus={() => all.current ?? heading.current}
+      onConfirm={() => restore(() => `Revision ${version} is the latest again.`)}
+      description={`The dataset gets the ${plural(revision.cases.length, "case")} of revision ${version}. ${changes?.added.length ? `${plural(changes.added.length, "case")} added since will not be in it. ` : ""}${undone ? `Changes to ${plural(undone, "case")} since then are undone. ` : ""}Every revision stays, so you can go back.`} />
   </section>;
 }
