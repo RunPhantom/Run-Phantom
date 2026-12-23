@@ -1,5 +1,6 @@
 import { UNAVAILABLE_EVIDENCE, type CheckOutcome, type Snapshot, type ToolArgumentEvidence, type ToolResultEvidence } from "../protocol";
 import * as requested from "../tool-evidence";
+import { isMasked } from "../tool-response";
 import { isToolName } from "../validation-primitives";
 
 export type ToolCall = Snapshot["tools"][number];
@@ -30,28 +31,54 @@ export function toolInventory(snapshot: Snapshot, names?: readonly string[]): { 
   return { calls: calls.sort((a, b) => a.startedAt - b.startedAt || a.endedAt - b.endedAt), gap: null };
 }
 
-/** The recorded calls of a run whose model calls are missing. There may be more, so they can only break a rule, never meet one. */
+/** The recorded calls that are certain although others may be missing. So they can break a rule, but never meet one. */
 export function callsBeyondDoubt(snapshot: Snapshot): TimedCall[] {
-  if (!snapshot.modelCallMissing) return [];
-  return toolInventory({ ...snapshot, toolsComplete: true, modelCallMissing: undefined, metrics: { ...snapshot.metrics, toolCalls: snapshot.tools.length } }).calls ?? [];
+  if (snapshot.origin === "promptRun" || !snapshot.complete) return [];
+  // A masked name can be any tool, an expected one as well.
+  const tools = snapshot.tools.filter(({ name, startedAt, endedAt }) => isToolName(name) && name !== "Unavailable" && !isMasked(name) && startedAt !== null && endedAt !== null && endedAt >= startedAt);
+  return toolInventory({ ...snapshot, tools, toolsComplete: true, toolInventory: "reconciled", unrecordedTools: undefined, mentionedNames: undefined, metrics: { ...snapshot.metrics, toolCalls: tools.length } }).calls ?? [];
+}
+/** Older evidence was never searched for calls that two libraries traced. Steps of one tool that ran at the same time may be such a pair. */
+function withPossibleRepeats(snapshot: Snapshot): Snapshot {
+  if (snapshot.toolInventory === "reconciled") return snapshot;
+  return { ...snapshot, tools: snapshot.tools.map((tool, index) => {
+    const same = tool.sameCallAs ?? snapshot.tools.slice(0, index).find(other => other.name === tool.name && tool.startedAt !== null && other.endedAt !== null && tool.startedAt <= other.endedAt && (other.startedAt ?? Infinity) <= (tool.endedAt ?? -Infinity))?.spanId;
+    return same === undefined ? tool : { ...tool, sameCallAs: same };
+  }) };
 }
 
-const MAX_REPEATS = 20;
+export function groupBy<T>(items: readonly T[], key: (item: T) => string): Map<string, T[]> {
+  const groups = new Map<string, T[]>();
+  for (const item of items) { const name = key(item), group = groups.get(name); if (group) group.push(item); else groups.set(name, [item]); }
+  return groups;
+}
+type Repeat = ToolCall & { sameCallAs: string };
+const MAX_READINGS = 256;
+/** Which steps to leave out in each reading. Every choice if there are few, and otherwise every number for each tool, or for all of them together. With many, a check of the order can miss a reading that would pass and fail instead, never the other way round. */
+function readings(repeats: readonly Repeat[]): Repeat[][] {
+  if (2 ** repeats.length <= MAX_READINGS) return Array.from({ length: 2 ** repeats.length }, (_, choice) => repeats.filter((_, index) => choice >> index & 1));
+  const byName = [...groupBy(repeats, ({ name }) => name).values()];
+  if (byName.reduce((product, group) => product * (group.length + 1), 1) > MAX_READINGS) return Array.from({ length: repeats.length + 1 }, (_, count) => repeats.slice(0, count));
+  return byName.reduce<Repeat[][]>((all, group) => all.flatMap(left => Array.from({ length: group.length + 1 }, (_, count) => [...left, ...group.slice(0, count)])), [[]]);
+}
 /**
  * Two tracing libraries can write a step each for one call, but an agent can also run one request twice. So a check that
- * counts calls decides only if both readings give the same answer.
+ * counts calls decides only if every reading gives the same answer.
  */
-export function countedOnce<R>(evaluate: (rule: R, snapshot: Snapshot) => CheckOutcome): (rule: R, snapshot: Snapshot) => CheckOutcome {
-  return (rule, snapshot) => {
-    const outcome = evaluate(rule, snapshot), repeats = snapshot.tools.filter(tool => tool.sameCallAs !== undefined);
+export function countedOnce<R, O extends CheckOutcome>(evaluate: (rule: R, snapshot: Snapshot) => O): (rule: R, snapshot: Snapshot) => O | CheckOutcome {
+  return (rule, saved) => {
+    const snapshot = withPossibleRepeats(saved);
+    const outcome = evaluate(rule, snapshot), repeats = snapshot.tools.filter((tool): tool is Repeat => tool.sameCallAs !== undefined);
     if (!repeats.length || outcome.status === "inconclusive") return outcome;
-    const { toolCalls } = snapshot.metrics, without = (count: number) => {
-      const dropped = new Set(repeats.slice(0, count).map(({ spanId }) => spanId));
-      return evaluate(rule, { ...snapshot, tools: snapshot.tools.filter(({ spanId }) => !dropped.has(spanId)), metrics: { ...snapshot.metrics, toolCalls: toolCalls === null ? null : toolCalls - count } });
+    const { toolCalls, errorSpans } = snapshot.metrics, failures = groupBy(snapshot.tools.filter(tool => tool.error), ({ spanId, sameCallAs }) => sameCallAs ?? spanId);
+    const without = (left: readonly Repeat[]) => {
+      const dropped = new Set(left.map(({ spanId }) => spanId));
+      // A failure that only one of the steps states is still one failure, whichever step is left out.
+      const twice = [...failures.values()].reduce((sum, failed) => sum + failed.length - Math.max(1, failed.filter(({ spanId }) => !dropped.has(spanId)).length), 0);
+      return evaluate(rule, { ...snapshot, tools: snapshot.tools.filter(({ spanId }) => !dropped.has(spanId)), metrics: { ...snapshot.metrics, toolCalls: toolCalls === null ? null : toolCalls - left.length, errorSpans: errorSpans === null ? null : errorSpans - twice } });
     };
-    // Any number of the repeated steps may be calls of their own.
-    const agreed = repeats.length <= MAX_REPEATS && repeats.every((_, index) => without(index + 1).status === outcome.status);
-    return agreed ? outcome : { status: "inconclusive", expected: outcome.expected, spanIds: cite([...new Set(repeats.flatMap(({ spanId, sameCallAs }) => [sameCallAs!, spanId]))].map(spanId => ({ spanId }))),
+    if (readings(repeats).every(left => without(left).status === outcome.status)) return outcome;
+    return { status: "inconclusive", expected: outcome.expected, spanIds: cite([...new Set(repeats.flatMap(({ spanId, sameCallAs }) => [sameCallAs, spanId]))].map(spanId => ({ spanId }))),
       reason: "Two steps carry the same call ID at the same time, so they may describe one call or two." };
   };
 }

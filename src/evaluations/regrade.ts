@@ -3,10 +3,12 @@ import { readsTools } from "./checks";
 import { evaluatorVersion } from "./evaluator-versions";
 import { isNeverAsked, judgeGap } from "./judge";
 import { judgeInputs } from "./judge-request";
+import { planCheck } from "./judge-estimate";
 import { snapshotTag } from "./candidates";
 import { loadSnapshot } from "./loader";
 import { normalizeEvaluationInput, type Assignment, type CaseResult, type DatasetCase, type DatasetRevision, type Experiment, type MissingCase, type RegradePlan, type RegradeRequest, type Rule, type RuleResult, type Snapshot } from "./protocol";
 import { evaluateRule, UNPROVEN_TOOLS } from "./rules";
+import { endingUnknown, UNKNOWN_ENDING } from "./run-ending";
 import { stepsConfirmed } from "./tool-evidence";
 import { EvaluationRefusal, listNames } from "./refusal";
 import { pendingCase, type EvaluationService, type PreparedExperiment } from "./service";
@@ -35,6 +37,20 @@ const isJudge = (rule: Rule) => rule.kind === "rubric";
 const hasFailed = (item: DatasetCase, { checks, snapshot }: CaseResult) => checks.some(check => check.status === "fail") || item.rules.some(rule => !isJudge(rule) && evaluateRule(rule, snapshot).status === "fail");
 const wasJudged = (item: DatasetCase, { checks }: CaseResult) => item.rules.some(isJudge) && checks.some(check => check.source === "llm");
 
+/**
+ * Saved runs from before the ending was recorded can still be read again. The ending counts only if the trace still
+ * holds what was graded, because later steps would describe another ending.
+ */
+function withEnding(result: CaseResult): CaseResult {
+  const { snapshot, runId } = result;
+  if (!endingUnknown(snapshot)) return result;
+  try {
+    const now = loadSnapshot(runId, snapshot.output.source === "selected" ? snapshot.output.spanId ?? undefined : undefined);
+    const graded = ({ complete, input, output: { value, spanId }, tools, metrics }: Snapshot) => JSON.stringify([complete, input, value, spanId, tools.map(tool => [tool.spanId, tool.name, tool.startedAt, tool.endedAt, tool.error]), metrics]);
+    return graded(now) === graded(snapshot) ? { ...result, snapshot: { ...snapshot, ending: now.ending } } : result;
+  } catch { return result; }
+}
+
 /** Whether one saved run can still answer the checks of `item`. */
 function savedEvidence(item: DatasetCase, saved: CaseResult): Pick<PlannedCase, "evidence" | "reason"> {
   const { snapshot } = saved;
@@ -47,7 +63,7 @@ function savedEvidence(item: DatasetCase, saved: CaseResult): Pick<PlannedCase, 
   // One failed check settles the case, so there is no gap that another run could fill.
   if (checks.some(({ check }) => check.status === "fail")) return { evidence: "frozen", reason: null };
   const unknown = checks.filter(({ check }) => check.status === "inconclusive");
-  if (!unknown.length) return { evidence: "frozen", reason: null };
+  if (!unknown.length) return endingUnknown(snapshot) ? { evidence: "needsRun", reason: UNKNOWN_ENDING } : { evidence: "frozen", reason: null };
   const old = !stepsConfirmed(snapshot) && unknown.some(({ rule }) => readsTools(rule));
   return { evidence: "needsRun", reason: old ? UNPROVEN_TOOLS : unknown[0].check.reason };
 }
@@ -82,7 +98,7 @@ function readSource(id: string, version: number, mode: Mode): Source {
   if (mode === "unfinished" && version !== requested.datasetVersion) throw new EvaluationError("Unfinished checks are retried on the revision they started with");
   if (version < requested.datasetVersion) throw new EvaluationError(`This experiment used revision ${requested.datasetVersion}. Regrade it on that revision or a later one.`, 409);
   if (version === requested.datasetVersion && revision.hash !== requested.datasetHash) throw new EvaluationError("The saved revision does not match this experiment", 409);
-  const passes = requested.batch ? store.batchPasses(requested.batch.id) : [requested];
+  const passes = (requested.batch ? store.batchPasses(requested.batch.id) : [requested]).map(pass => ({ ...pass, results: pass.results.map(withEnding) }));
   if (requested.batch && passes.length !== requested.batch.passes) throw new EvaluationError("Some passes of this batch are missing.", 409);
   if (passes.some(({ status }) => status === "queued" || status === "running" || status === "cancelled" && mode === "rules")) {
     throw new EvaluationError("Wait for the experiment to finish before regrading it.", 409);
@@ -90,7 +106,7 @@ function readSource(id: string, version: number, mode: Mode): Source {
   if (mode === "unfinished" && !passes.some(hasUnfinishedChecks)) throw new EvaluationError("Every check of this experiment finished.", 409);
 
   const rank = { frozen: 0, needsRun: 1, inputChanged: 2, newCase: 3 } as const;
-  let calls = 0, cost: number | null = 0;
+  let calls = 0, cost: number | null = 0, ceiling: number | null = 0;
   const targets = new Map<string, RegradePlan["judge"]["targets"][number]>();
   const receives = (rule: Rule) => {
     if (rule.kind !== "rubric") return;
@@ -110,12 +126,15 @@ function readSource(id: string, version: number, mode: Mode): Source {
       if (!sameInput(item.input, saved.snapshot.input)) continue;
       item.rules.forEach((rule, index) => {
         const before = saved.checks[index];
-        if (rule.kind !== "rubric" || isNeverAsked(rule, saved.snapshot, item) || mode === "unfinished" && finishedJudge(rule, before, saved)) return;
+        if (rule.kind !== "rubric" || isNeverAsked(rule, saved.snapshot, item) || endingUnknown(saved.snapshot) || mode === "unfinished" && finishedJudge(rule, before, saved)) return;
         calls++;
         receives(rule);
         // The same question cost this much before. Without that, no number is better than a guess.
         const known = JSON.stringify(saved.case.rules[index]) === JSON.stringify(rule) ? before?.usage?.costUsd ?? null : null;
         cost = cost === null || known === null ? null : cost + known;
+        // The same request as a real call, so a limit made from this covers every one of them. A check that sends nothing costs nothing.
+        const most = planCheck(rule, { ...saved, case: item, inputMatch: "match" });
+        ceiling = ceiling === null || most.gap === null && most.ceiling === null ? null : ceiling + (most.gap === null ? most.ceiling! : 0);
       });
     }
     const saved = requested.results.find(result => result.caseId === item.id);
@@ -130,7 +149,7 @@ function readSource(id: string, version: number, mode: Mode): Source {
   }
   const removedCases = [...before, ...[...requested.results, ...requested.partial?.missing ?? []].filter(item => !present.has(item.caseId)).map(item => item.caseName)];
   return { requested, passes, revision, plan: { experimentId: requested.id, datasetId: requested.datasetId, fromVersion: requested.datasetVersion, toVersion: version, toHash: revision.hash, cases, removedCases,
-    judge: { calls, estimatedCostUsd: calls ? cost : 0, targets: [...targets.values()] } } };
+    judge: { calls, estimatedCostUsd: calls ? cost : 0, maximumCostUsd: ceiling === null ? null : ceiling / 1_000_000, targets: [...targets.values()] } } };
 }
 
 export function planRegrade(id: string, version?: number, mode: Mode = "rules"): RegradePlan {
@@ -220,8 +239,8 @@ export function startRegrade(service: EvaluationService, id: string, body: unkno
   }
   // A new batch: the passes of the old one were judged by other checks, and their verdicts must never be counted together.
   const batch = requested.batch && { ...requested.batch, id: randomUUID() };
-  // The newest one counts, so a clock that was set back must not put this one behind an earlier regrade.
-  const notBefore = Math.max(0, ...store.listExperiments().filter(item => item.derivedFrom?.experimentId === requested.id).map(item => item.createdAt + 1));
+  // The newest one counts, so a clock that was set back must not put this one behind its source or an earlier regrade.
+  const notBefore = Math.max(requested.createdAt + 1, ...store.listExperiments().filter(item => item.derivedFrom?.experimentId === requested.id).map(item => item.createdAt + 1));
   const prepared: Array<{ source: string; experiment: PreparedExperiment }> = [];
   for (const pass of passes) {
     const saved = new Map(pass.results.map(result => [result.caseId, result])), finishedChecks = new Map<string, Array<RuleResult | null>>();
@@ -254,7 +273,7 @@ export function startRegrade(service: EvaluationService, id: string, body: unkno
   }
   // Counted from what will really run: no judge is asked about a run of another input, and an added run needs its own answers.
   const calls = prepared.reduce((sum, { experiment: { results, finishedChecks } }) => sum + results.reduce((own, { caseId, inputMatch, snapshot, case: item }) =>
-    own + (inputMatch === "match" ? item.rules.filter((rule, index) => isJudge(rule) && !isNeverAsked(rule, snapshot, item) && !finishedChecks?.get(caseId)?.[index]).length : 0), 0), 0);
+    own + (inputMatch === "match" ? item.rules.filter((rule, index) => isJudge(rule) && !isNeverAsked(rule, snapshot, item) && !(endingUnknown(snapshot) && !assigned.has(caseId)) && !finishedChecks?.get(caseId)?.[index]).length : 0), 0), 0);
   if (calls && !request.judgeConsent) throw new EvaluationRefusal("needsConsent", `This regrade needs ${calls} model judge ${calls === 1 ? "call" : "calls"}. Allow them with a limit first.`, [], calls);
 
   // One pass more or less would leave a batch that can never decide anything.

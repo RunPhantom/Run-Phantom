@@ -70,7 +70,7 @@ async function isRecordedDaemon(stateDir: string, pid: number): Promise<boolean 
   if (!facts) return null;
   if (signature) return facts.identity === signature.identity;
   // A daemon of an older version signs nothing, and a new one signs only once it listens.
-  if (!/(^|\s)serve(\s|"|$)/.test(facts.command)) return false;
+  if (!/(^|[\s"])serve(\s|"|$)/.test(facts.command)) return false;
   // Start times are only reported to the second on some platforms.
   try { return facts.startedAt <= statSync(pidFile(stateDir)).mtimeMs + 2_000 ? true : null; } catch { return null; }
 }

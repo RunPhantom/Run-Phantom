@@ -1,5 +1,6 @@
 import type { CallExpectation, CallsRule, CheckModule, CheckOutcome, Snapshot } from "../protocol";
 import { array, expectation, fields, object } from "../validation-primitives";
+import { inNamespace } from "../tool-matching";
 import { EVERY_ENTRY, firstDifference, ignoreTree, type Difference } from "./json-difference";
 import { holdsMask } from "./masks";
 import { maximumPairing } from "./pairing";
@@ -53,20 +54,24 @@ function compareCalls(expected: readonly CallExpectation[], calls: readonly Time
 }
 
 /** A recorded call that no expected path has room for, whatever else ran. */
-function unexpectedCall(expected: readonly string[], calls: readonly TimedCall[]): Pick<CheckOutcome, "reason" | "actual" | "spanIds"> | null {
+function unexpectedCall(expected: readonly CallExpectation[], recorded: readonly TimedCall[]): Pick<CheckOutcome, "reason" | "spanIds"> & Partial<Pick<CheckOutcome, "actual" | "expected">> | null {
+  // A server can put its namespace before the declared name, and then nobody can say which tool that call was.
+  const calls = recorded.filter(call => !expected.some(({ name }) => name !== call.name && inNamespace(name, call.name)));
   for (const { name } of calls) {
-    const same = calls.filter(call => call.name === name), want = expected.filter(other => other === name).length;
+    const same = calls.filter(call => call.name === name), want = expected.filter(other => other.name === name).length;
     if (same.length > want) return { actual: calls.map(call => call.name), spanIds: cite(same),
       reason: want ? `${shown(name)} was called ${plural(same.length, "time")}. Expected ${want}.` : `${shown(name)} was called but is not in the expected path.` };
   }
-  return null;
+  const edges = compareCalls(expected, calls), pairs = maximumPairing(expected.length, calls.length, (left, right) => edges[left][right].fit !== "no");
+  const spare = calls.findIndex((_, index) => !pairs.includes(index)), difference = spare < 0 ? undefined : edges.find((row, index) => pairs[index] < 0 && row[spare].difference)?.[spare].difference;
+  return difference ? explainArguments(calls, calls[spare], difference) : null;
 }
 
 function evaluate(rule: CallsRule, snapshot: Snapshot): CheckOutcome {
   const expected = rule.calls.map(call => call.name), everyCall = toolInventory(snapshot);
   // Without extra calls every tool matters. Either way, no expected tool may have run unseen.
   const inventory = rule.extra === "forbid" && everyCall.gap !== null ? everyCall : toolInventory(snapshot, expected);
-  const unexpected = inventory.gap !== null && rule.extra === "forbid" ? unexpectedCall(expected, callsBeyondDoubt(snapshot)) : null;
+  const unexpected = inventory.gap !== null && rule.extra === "forbid" ? unexpectedCall(rule.calls, callsBeyondDoubt(snapshot)) : null;
   if (unexpected) return { status: "fail", expected, ...unexpected };
   if (inventory.gap !== null) return { status: "inconclusive", reason: inventory.gap, expected };
   const calls = inventory.calls, edges = compareCalls(rule.calls, calls);

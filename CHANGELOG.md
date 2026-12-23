@@ -25,8 +25,7 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
   suggested path ignores the ID. It used to ignore the whole list, so a changed
   amount in it passed.
 - **Text checks match whole words and plain characters.** "Contains" can refuse
-  `4` inside `14`, and can treat curly quotes, long dashes and special spaces like
-  plain ones. Expected answers from an imported CSV or JSONL file now use
+  `4` inside `14`, and can treat curly quotes and long dashes like plain ones. Expected answers from an imported CSV or JSONL file now use
   both, unless you choose an exact match or the answer has fields.
   A failed check says when the text was there in another form.
 - **Approved baselines, regrading and one release gate.** Approve a result as
@@ -209,6 +208,31 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
   the player says that the goal is reached, the result quotes the words of the
   agent that show it.
   ([#251](https://github.com/RunPhantom/Run-Phantom/pull/251))
+- **A fix can be proved with your own command.** `runphantom eval prove … -- bun agent.ts`
+  runs a failed case again without a replay setup, with the consent and cost
+  rules of `runphantom eval exec`. "Check my fix" and the fix brief name that
+  command when Run Phantom cannot start the agent itself.
+- **Evaluation results say only what was checked.** A result from before a
+  dataset changed no longer shows as a passing gate: the overview, Compare, the
+  report and the command say that it is out of date. An empty reply that was
+  never recorded no longer passes a check, a stopped batch no longer reads as
+  finished, and a human rating is no longer preset to Pass. Experiments graded
+  before this keep their results until you regrade them.
+  ([#244](https://github.com/RunPhantom/Run-Phantom/pull/244))
+- A run that broke off no longer passes a check. If the run crashed, its last
+  model call failed or its reply was cut off, a check for something that must
+  not happen used to pass, also in "Check my fix" and `eval exec`. These runs
+  can now only fail or stay "Could not check", and the reason says why.
+- One tool call that two tracing libraries recorded no longer counts as two.
+  "At most one refund" failed and the review reported a repeated refund,
+  although there was one call, and a check that expects two calls passed. Every
+  check that counts calls now decides only when both readings agree.
+- Text checks compare text the way it looks, so a forbidden word is found when
+  its accents are stored differently or a special space or an invisible character
+  sits inside it. More redaction markers are read as hidden text.
+- The run review no longer reports a retry when only the step around a model
+  call failed, and it says what it does not compare. An experiment says when
+  the trace of a graded run has changed since.
 - Searching for "error" or "failed" now finds failed runs and ranks them first.
   ([#170](https://github.com/RunPhantom/Run-Phantom/pull/170))
 - Runs are marked interrupted only after ten minutes of silence and real

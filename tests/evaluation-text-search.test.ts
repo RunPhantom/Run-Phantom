@@ -86,12 +86,28 @@ describe("typography", () => {
   });
 });
 
+describe("whole words in a text that is compared the way it looks", () => {
+  test("a hidden character or a stored accent changes no word", () => {
+    for (const [text, reply] of [["Anna Smith", "Hi Anna\u00A0Smi\u200Bth."], ["caf\u00e9", "the cafe\u0301 is open"], ["10 USD", "It is 10\u202FUSD."]]) expect([text, whole(text, reply), judge({ is: "notContains", text, wholeWords: true }, reply).status]).toEqual([text, "pass", "fail"]);
+    for (const [text, reply] of [["cafe", "cafe\u0301"], ["refund", "refund\u00aded"]]) expect([text, whole(text, reply)]).toEqual([text, "fail"]);
+  });
+  test("a special space that parts thousands still makes one number", () => {
+    for (const space of ["\u202F", "\u00A0", "\u2009"]) expect([whole("12", `12${space}000 EUR`), whole("000", `12${space}000 EUR`), whole("12 000", `12${space}000 EUR`)]).toEqual(["fail", "fail", "pass"]);
+  });
+  test("the start and the end are read the same way", () => {
+    expect([judge({ is: "startsWith", text: "Anna Smith" }, "Anna\u00A0Smith called").status, judge({ is: "endsWith", text: "can't", ignoreTypography: true }, "No, I can\u2019t\u200B").status]).toEqual(["pass", "pass"]);
+  });
+  test("a character that nobody sees can be looked for with every option", () => {
+    expect([judge({ is: "notContains", text: "\u200B", wholeWords: true }, "plain").status, judge({ is: "notContains", text: "\u200B", wholeWords: true }, "pl\u200Bain").status]).toEqual(["pass", "fail"]);
+  });
+});
+
 describe("a failure says what stood in the way", () => {
   const old = (operation: "contains" | "notContains" | "equals", value: string, reply: string) => evaluateRule({ kind: "output", operation, value }, replying(reply));
   test("for saved checks and new ones, without a change of the verdict", () => {
     expect(old("contains", "Paris", "PARIS")).toMatchObject({ status: "fail", reason: "The response does not contain the expected text. It is there with other upper or lower case letters." });
-    expect(old("contains", "can't", "I can\u2019t")).toMatchObject({ status: "fail", reason: "The response does not contain the expected text. It is there with characters that look alike, such as other quotes, dashes or spaces." });
-    expect(old("notContains", "can't", "I can\u2019t")).toMatchObject({ status: "pass", reason: "The response does not contain the unwanted text. It is there with characters that look alike, such as other quotes, dashes or spaces." });
+    expect(old("contains", "can't", "I can\u2019t")).toMatchObject({ status: "fail", reason: "The response does not contain the expected text. It is there with characters that look alike, such as other quotes or dashes." });
+    expect(old("notContains", "can't", "I can\u2019t")).toMatchObject({ status: "pass", reason: "The response does not contain the unwanted text. It is there with characters that look alike, such as other quotes or dashes." });
     expect(old("contains", "Paris", "Rome").reason).toBe("The response does not contain the expected text.");
     expect(old("contains", "4", "14").status).toBe("pass");
     expect(old("equals", "Paris", "Paris\n")).toMatchObject({ status: "fail", reason: "The response is not the expected text. Only spaces or line breaks at its start or end differ." });

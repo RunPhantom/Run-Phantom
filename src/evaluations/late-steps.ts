@@ -31,6 +31,15 @@ export function changedSince(db: Database, { runId, attemptId, digest }: GradedT
   return now !== null && now.digest !== digest;
 }
 
+/** Graded runs whose trace has more or fewer steps, or other failures, than when it was graded. A result never changes by itself, so its reader has to know. */
+export function changedRuns(db: Database, { results }: Experiment): string[] {
+  const count = db.query("SELECT count(*) spans,coalesce(sum(status='ERROR'),0) errors FROM spans WHERE run_id=?");
+  return [...new Set(results.filter(({ runId, snapshot }) => {
+    const now = count.get(runId) as { spans: number; errors: number };
+    return now.spans > 0 && (snapshot.spanCount !== undefined && now.spans !== snapshot.spanCount || snapshot.metrics.errorSpans !== null && now.errors > snapshot.metrics.errorSpans);
+  }).map(result => result.runId))];
+}
+
 const unfinished = ({ status }: Pick<Experiment, "status">) => status === "queued" || status === "running";
 /** Changes the experiment and returns true when a finished result was still standing. */
 export function takeBack(experiment: Experiment, affected: (result: CaseResult) => boolean): boolean {

@@ -1,3 +1,4 @@
+import { OUTCOME_WORDS } from "./outcome";
 import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ArrowUpRight, Check, CircleHelp, X } from "lucide-react";
@@ -41,7 +42,7 @@ function CaseEvidence({ row, trials, onOpen }: { row: TrialCase; trials: TrialAn
         // Opening an experiment may move focus to its results. Otherwise keep the reader's place in the table.
         if (document.activeElement === document.body) trigger.current?.focus({ preventScroll: true });
       }}
-      description={`${row.counts.pass} passed · ${row.counts.fail} failed · ${row.counts.inconclusive} inconclusive`}>
+      description={`${row.counts.pass} passed · ${row.counts.fail} failed · ${row.counts.inconclusive} could not be checked`}>
       <div className="mt-5 space-y-4 text-13">
         {repeated(row) && <section className="space-y-2 rounded-md bg-rp-canvas-blue p-3">
           <h3 className="font-semibold">Repeated failures</h3>
@@ -61,7 +62,7 @@ function CaseEvidence({ row, trials, onOpen }: { row: TrialCase; trials: TrialAn
                     onOpen(outcome.experimentId, row.caseId);
                   }}>{trials[i].name}</button>
                 <p className="flex flex-wrap items-center gap-2 text-xs text-rp-ink-muted">
-                  <span className="evaluation-outcome" data-outcome={outcome.status}>{outcome.status}</span>
+                  <span className="evaluation-outcome" data-outcome={outcome.status}>{OUTCOME_WORDS[outcome.status]}</span>
                   {!!failed.length && <span>Failed {failed.length === 1 ? "check" : "checks"} {failed.join(", ")}</span>}
                   {outcome.review && <span>{reviewNames[outcome.review]}</span>}
                 </p>
@@ -101,7 +102,7 @@ export function TrialMatrix({ analysis, onOpen }: { analysis: TrialAnalysis; onO
       <span className="evaluation-outcome" data-outcome={analysis.gate.pass ? "pass" : "fail"}>Gate {analysis.gate.pass ? "passed" : "blocked"}</span>
     </div>
     <div className="flex flex-wrap justify-between gap-x-4 gap-y-1 tabular-nums">
-      <p>Pass: {summary.pass} · Fail: {summary.fail} · Inconclusive: {summary.inconclusive}</p>
+      <p>Pass: {summary.pass} · Fail: {summary.fail} · Could not check: {summary.inconclusive}</p>
       <p className="flex flex-wrap gap-x-4 gap-y-1">
         <span>Observed pass: {percent(summary.passRate)}</span>
         <span>Resolved coverage: {percent(summary.resolvedCoverage)}</span>
@@ -131,8 +132,8 @@ export function TrialMatrix({ analysis, onOpen }: { analysis: TrialAnalysis; onO
             const Icon = icons[outcome.status];
             return <td key={outcome.experimentId}>
               <button type="button" className="trial-verdict" data-outcome={outcome.status} onClick={() => onOpen(outcome.experimentId, row.caseId)}
-                aria-label={`${trials[index].name}: ${outcome.status}`} aria-description={outcome.review ? reviewNames[outcome.review] : undefined}>
-                <span className="inline-flex items-center gap-1 capitalize"><Icon aria-hidden="true" className="size-3.5" />{outcome.status}</span>
+                aria-label={`${trials[index].name}: ${OUTCOME_WORDS[outcome.status]}`} aria-description={outcome.review ? reviewNames[outcome.review] : undefined}>
+                <span className="inline-flex items-center gap-1"><Icon aria-hidden="true" className="size-3.5" />{OUTCOME_WORDS[outcome.status]}</span>
                 {outcome.review && <span className="text-xs font-normal text-rp-ink-soft">{reviewNames[outcome.review]}</span>}
               </button>
             </td>;
@@ -152,7 +153,7 @@ export function TrialMatrix({ analysis, onOpen }: { analysis: TrialAnalysis; onO
     <details>
       <summary>How to read these results</summary>
       <ul className="list-disc space-y-2 pl-4 text-13 text-rp-ink-soft">
-        <li>Any inconclusive outcome puts a case in Unresolved. Repeated failures require the same check to fail in two or more trials.</li>
+        <li>Any outcome that could not be checked puts a case in Unresolved. Repeated failures require the same check to fail in two or more trials.</li>
         <li>Review disagreements compare the automatic verdict with the human rating. A false pass means a human marked an automatic pass as failed. A false fail means the reverse.</li>
         <li>Pass rate with unresolved results: {percent(summary.unresolvedBounds.lower)}–{percent(summary.unresolvedBounds.upper)}. This range reflects missing evidence and is not a confidence interval.</li>
         {analysis.gate.reasons.map(reason => <li key={reason}>{reason}</li>)}

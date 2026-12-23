@@ -20,7 +20,6 @@
 .evaluation-batch-cases li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-height: 40px; padding: 8px 12px; }
 .evaluation-batch-cases li > :first-child { flex: 1 1 12rem; }
 .evaluation-batch-cases:focus-visible, .evaluation-case-picker:focus-visible { outline: 2px solid var(--rp-accent); outline-offset: 2px; }
-.evaluation-dialog-body .evaluation-outcome { text-transform: none; }
 .evaluation-import-rows { overflow-x: auto; border: 1px solid var(--rp-line); border-radius: var(--rp-radius-md); }
 .evaluation-import-rows table { width: 100%; min-width: 480px; border-collapse: collapse; font-size: 13px; text-align: left; }
 .evaluation-import-rows :is(th, td) { padding: 8px 12px; vertical-align: top; }

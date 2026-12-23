@@ -132,7 +132,7 @@ bun agent.ts --provider openai --prompt "Where is order A1002?"
 bun scenarios.ts --provider openai # five scenarios: success, tool error, failure, sub-agent, follow-up
 ```
 
-The default models are `gpt-5-nano`, `claude-haiku-4-5-20251001` and
+The default models are `gpt-5.4-nano`, `claude-haiku-4-5-20251001` and
 `gemini-3.8-flash`. A full scenario batch on all three providers costs well
 under $0.10.
 

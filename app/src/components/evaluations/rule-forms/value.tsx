@@ -95,7 +95,7 @@ function ValueForm({ rule: given, onChange, facts }: RuleFormProps) {
       set({ test: (event.target.checked ? rest : { ...rest, ignoreCase: true }) as ValueTest });
     }} />Match upper and lower case</label>}
     {(test.is === "contains" || test.is === "notContains" || test.is === "containsAny") && <Option name="wholeWords" test={test} onChange={next => set({ test: next })}>Whole words and numbers only, so 4 is not found in 14</Option>}
-    {("text" in test || "texts" in test) && <Option name="ignoreTypography" test={test} onChange={next => set({ test: next })}>Treat curly quotes, long dashes and special spaces like plain ones</Option>}
+    {("text" in test || "texts" in test) && <Option name="ignoreTypography" test={test} onChange={next => set({ test: next })}>Treat curly quotes and long dashes like plain ones</Option>}
   </FormGrid>;
 }
 function Option({ name, test, onChange, children }: { name: "wholeWords" | "ignoreTypography"; test: ValueTest; onChange: (test: ValueTest) => void; children: string }) {

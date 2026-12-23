@@ -1,3 +1,4 @@
+import { isEmptyReply } from "../../src/evaluations/empty-reply";
 import type { CheckOutcome, RuleResult, Snapshot, ToolArgumentEvidence, ToolResultEvidence } from "../../src/evaluations/protocol";
 import { boundRuleResult } from "../../src/evaluations/rules";
 
@@ -25,7 +26,8 @@ export function runWith(calls: Array<Partial<Call> & { name: string }> = [], cha
     models: [], redacted: false, truncated: false, ...changes,
   };
 }
-export const replying = (value: string | null, complete = true): Snapshot => runWith([], { output: { value, spanId: "reply", source: "agentRoot", complete } });
+/** A blank reply is one that the capture proves, because an unproven one decides nothing. */
+export const replying = (value: string | null, complete = true): Snapshot => runWith([], { output: { value, spanId: "reply", source: "agentRoot", complete, ...(isEmptyReply(value) ? { empty: true as const } : {}) } });
 
 /** The result that is saved for an outcome. Like `evaluateRule`, it turns an absent value into null. */
 export function stored({ status, reason, actual = null, expected = null, spanIds = [] }: CheckOutcome): RuleResult {

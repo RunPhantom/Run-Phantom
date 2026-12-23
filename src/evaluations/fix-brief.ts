@@ -22,6 +22,7 @@ import { caseVerdict } from "./batch-fold";
 import { toolInventory } from "./checks/tool-evidence";
 import { KNOWN_EVALUATOR_VERSIONS } from "./evaluator-versions";
 import { compareCode, NOT_RECORDED, type CodeVersion } from "./code-change";
+import { YOUR_COMMAND } from "./fix-loop-protocol";
 import { blamedStep, sameExpectedAnswer, stable } from "./fix-check";
 
 export const FIX_BRIEF_LIMITS = { MAX_FILES: 20, MAX_NAME: 64, MAX_PATH: 160 } as const;
@@ -45,6 +46,8 @@ export interface FixBriefInput {
   port?: number;
   /** Run Phantom runs from its source folder, where no `runphantom` command is installed. */
   fromSource?: boolean;
+  /** A person started the failed run with their own command, so no registered agent can repeat it. */
+  ownCommand?: boolean;
 }
 type Tool = Snapshot["tools"][number];
 
@@ -158,7 +161,7 @@ function changedFiles({ before, after, goodIsNewer }: FixBriefInput["code"]): { 
   };
 }
 
-export function fixBrief({ failed, good, experimentId, code, port = DEFAULT_PORT, fromSource = false }: FixBriefInput): string {
+export function fixBrief({ failed, good, experimentId, code, port = DEFAULT_PORT, fromSource = false, ownCommand = false }: FixBriefInput): string {
   if (!whole(port) || port > 65_535) throw new EvaluationError("A fix brief needs a valid port");
   const failures = failed.checks.flatMap((check, index) => check.status === "fail" ? [index] : []), shown = shownCheck(failed);
   if (shown === undefined) throw new EvaluationError(failed.checks.length ? "This run did not fail a check" : "A fix brief needs a failed check", 409);
@@ -201,8 +204,10 @@ export function fixBrief({ failed, good, experimentId, code, port = DEFAULT_PORT
     "## Changed files", "", ...files.lines, "",
     "## What could not be checked", "", ...(gaps.length ? gaps.map(gap => `- ${gap}`) : ["Every check was decided, and no gap in the evidence was recorded."]), "",
     "## Prove the fix", "",
-    ...(experiment && caseId ? ["After changing the code, run this command. It runs the agent again on the same input, five times, and grades every new run.", "", "```sh", `${PROVE_COMMAND} --experiment ${experiment} --case ${caseId}${port === DEFAULT_PORT ? "" : ` --url http://127.0.0.1:${port}`}`, "```", "",
-      ...(fromSource ? ["Run Phantom runs from its source folder here. If `runphantom` is not found, run the command in that folder with `bun x runphantom-dev` in place of `runphantom`.", ""] : []),
+    ...(experiment && caseId ? ["After changing the code, run this command. It runs the agent again on the same input, five times, and grades every new run.", "", "```sh", `${PROVE_COMMAND} --experiment ${experiment} --case ${caseId}${port === DEFAULT_PORT ? "" : ` --url http://127.0.0.1:${port}`}${ownCommand ? ` -- ${YOUR_COMMAND}` : ""}`, "```", "",
+      ownCommand ? "A person started the failed run with their own command. Replace YOUR_COMMAND with that whole command, and run it in the folder where the agent runs. If you do not know the command, ask for it. It needs no replay setup."
+        : "This uses the agent that is registered for replay. If none is registered, add ` -- ` and the command that starts the agent, such as ` -- bun agent.ts`, and run it in the folder where the agent runs.", "",
+      ...(fromSource ? ["Run Phantom runs from its source folder here. If `runphantom` is not found, use the file `bin/runphantom-dev` of that folder, with its full path, in place of `runphantom`. It works from any folder.", ""] : []),
       "The agent may call paid models and change real data, so the command asks a person first. Do not agree for them.",
       "Exit code 0 means that every new run passed. Exit code 1 means that it still fails, and 2 that it could not be checked.",
       "If your version of Run Phantom does not have this command, say that the fix is not proved. Do not use another test in its place."]

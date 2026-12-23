@@ -203,7 +203,7 @@ test("a hosted judge names what it sends and needs a limit, by keyboard", async 
   await start.getByRole("combobox", { name: "Candidate run for Renew" }).selectOption(runId(TRACES.good)); await start.getByRole("combobox", { name: "Candidate run for Needs tool steps" }).selectOption(runId(TRACES.unrecorded));
   await expect(panel).toContainText("Sends your agent's system prompt, the messages, the response and your requirements.");
   await expect(panel).toContainText("The arguments of renew_loan were not captured");
-  await expect(panel).toContainText("1 check will be inconclusive and sends nothing");
+  await expect(panel).toContainText("1 check cannot be judged and sends nothing");
   const limit = panel.getByRole("spinbutton", { name: "Cost limit (USD)" }); expect(Number(await limit.inputValue())).toBeGreaterThan(0);
   await panel.locator("summary").click(); await look(page, info, "consent");
   await limit.fill("9"); await expect(panel.getByRole("alert")).toContainText("Enter a limit from 0 to 5 USD"); await expect(panel.getByRole("checkbox", { name: /Send this to OpenAI/ })).toBeDisabled(); await expect(button).toBeDisabled();

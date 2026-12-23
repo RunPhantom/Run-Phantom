@@ -1,3 +1,4 @@
+import { emptyReplyGap } from "../empty-reply";
 import { DuplicateJsonKeyError } from "../json-evidence";
 import { UNAVAILABLE_EVIDENCE, type CheckOutcome, type JsonSource, type Snapshot, type Status, type ValueSource } from "../protocol";
 import { fields, object } from "../validation-primitives";
@@ -5,7 +6,7 @@ import { selectPath } from "../../verification/state-select";
 import { findJson, notJson, readJson } from "./json-in-text";
 import { oneOf, parseFlag, parsePath, parseToolName, refuse, shown } from "./parsing";
 import { holdsMask, isMasked, isMaskedAt } from "./masks";
-import { cite, evidenceLoss, isAfter, toolInventory, type TimedCall } from "./tool-evidence";
+import { callsBeyondDoubt, cite, evidenceLoss, isAfter, toolInventory, type TimedCall } from "./tool-evidence";
 
 /**
  * `reason` is copied into CI reports, so it must never hold captured text. Captured text belongs in `actual`.
@@ -48,6 +49,8 @@ function readPath(root: unknown, path: string, where: string, spanIds: string[],
 function readResponse(from: Extract<ValueSource, { in: "response" | "responseJson" }>, snapshot: Snapshot, judge: (value: unknown) => Judgement): Reading {
   const { value, complete, spanId } = snapshot.output, spanIds = spanId === null ? [] : [spanId];
   if (!snapshot.complete) return unknown("The trace has no finished end, so its response cannot be checked.", spanIds);
+  const unproven = emptyReplyGap(snapshot.output);
+  if (unproven !== null) return unknown(unproven, spanIds);
   if (!complete || value === null) return unknown("No complete response was captured.", spanIds);
   if (UNAVAILABLE_EVIDENCE.test(value)) return unknown("The response is redacted or shortened.", spanIds);
   if (from.in === "response") return readPath(value, "", "Response", spanIds, judge);
@@ -63,9 +66,10 @@ function readResponse(from: Extract<ValueSource, { in: "response" | "responseJso
 }
 
 function readCalls(from: Extract<ValueSource, { tool: string }>, snapshot: Snapshot, judge: (value: unknown) => Judgement): Reading {
-  const inventory = toolInventory(snapshot, [from.tool]);
-  if (inventory.gap !== null) return unknown(inventory.gap);
-  const calls = inventory.calls.filter(call => call.name === from.tool), name = shown(from.tool);
+  const inventory = toolInventory(snapshot, [from.tool]), name = shown(from.tool);
+  const calls = (inventory.gap === null ? inventory.calls : callsBeyondDoubt(snapshot)).filter(call => call.name === from.tool);
+  // Beside missing calls, a recorded one can only break a check of every call.
+  if (inventory.gap !== null && (from.calls !== "every" || !calls.length)) return unknown(inventory.gap);
   if (!calls.length) return fail(`${name} was never called.`, []);
   const read = (call: TimedCall): Reading => {
     const evidence = from.in === "toolArgument" ? call.arguments : call.result, spanIds = [call.spanId];
@@ -89,6 +93,7 @@ function readCalls(from: Extract<ValueSource, { tool: string }>, snapshot: Snaps
     if (reading.status === settles) return reading;
     readings.push(reading);
   }
+  if (inventory.gap !== null) return unknown(inventory.gap);
   const open = readings.find(reading => reading.status === "inconclusive");
   if (open || readings.length === 1) return open ?? readings[0];
   const values = readings.flatMap(reading => "actual" in reading ? [reading.actual] : []);

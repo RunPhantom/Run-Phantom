@@ -10,11 +10,12 @@ import { ApiError } from "../../api/request";
 import { useReturnFocus } from "../../hooks/use-return-focus";
 import { useRuns } from "../../hooks/use-runs";
 import { useRegisterShortcuts } from "../../shell/commands";
-import { plural, runDisplayName } from "../../utils/helpers";
+import { lookupRunFacts } from "../../api/runs";
+import { plural } from "../../utils/helpers";
 import { Button } from "../ui/button";
 import { Input, Select } from "../ui/input";
 import { SegmentedControl } from "../ui/tabs";
-import { CaseConflict, createDatasetOnce, datasetForAgent, rememberDataset, saveExistingCase, saveNewCase, type Unanswered } from "./case-save";
+import { agentOf, CaseConflict, createDatasetOnce, datasetToOffer, rememberDataset, saveExistingCase, saveNewCase, type Unanswered } from "./case-save";
 import { CheckPicker } from "./CheckPicker";
 import { CheckSentence } from "./CheckSentence";
 import { splitTags } from "./dataset-cases";
@@ -71,9 +72,13 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
   const facts = useMemo(() => ({ ...runFacts(snapshot, compared), expectedAnswer: answer }), [snapshot, compared, answer]);
   const preview = useCheckPreview(runId, spanId, snapshot?.snapshotTag ?? "", ready);
 
-  const run = runs.data?.find(item => item.id === runId), agent = run ? runDisplayName(run) : snapshot?.runName ?? "";
-  const linkedDataset = source.datasetId, usual = agent ? datasetForAgent(agent) : undefined;
-  const datasetId = datasetChoice ?? [linkedDataset, usual].find(id => id && datasets.some(item => item.id === id)) ?? datasets[0]?.id ?? NEW_DATASET, dataset = datasets.find(item => item.id === datasetId);
+  const listed = runs.data?.find(item => item.id === runId);
+  const older = useQuery({ queryKey: ["runs", "case-agent", runId], enabled: !saved && !!runId && !!runs.data && !listed, retry: false, queryFn: async ({ signal }) => (await lookupRunFacts([runId], signal)).get(runId) ?? null });
+  const run = listed ?? older.data, agent = run ? agentOf(run) : snapshot?.runName ?? "", knownAgents = useMemo(() => [...new Set(runs.data?.map(agentOf))], [runs.data]);
+  const linkedDataset = source.datasetId;
+  // Until the agent is known, the dataset that is filled in may be the wrong one.
+  const findingAgent = !saved && !!runId && datasetChoice === null && (runs.isLoading || older.isLoading);
+  const datasetId = datasetChoice ?? (datasets.some(item => item.id === linkedDataset) ? linkedDataset : datasetToOffer(agent, datasets, knownAgents)) ?? NEW_DATASET, dataset = datasets.find(item => item.id === datasetId);
   const datasetName = newName ?? (agent ? `${agent} cases`.slice(0, L.MAX_NAME) : "");
   const failedTools = [...new Set(snapshot?.tools.filter(tool => tool.error && tool.name !== "Unavailable").map(tool => tool.name))];
   const suggestedName = !saved && checks.length && edited === null ? caseNameFor(checks[0].rule, failedTools).slice(0, L.MAX_NAME) : "", [frozenName, setFrozenName] = useState("");
@@ -129,6 +134,7 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
     if (!ownInput && !runId) return stop("Choose a source run or write the input yourself.");
     if (ownInput && !runId && !input.trim()) return stop("Write the input that the agent gets.");
     if (runId && !snapshot && !saved) return stop(evidence.isError ? "The source run could not be read. Choose another run or try again." : "The source run is still loading.");
+    if (findingAgent) return stop("The agent of this run is still being looked up. Save again in a moment.");
     if (!checks.length) return stop("Add at least one check. A case without checks cannot fail.");
     const loose = root.current?.querySelector<HTMLElement>("[data-unfinished]"), looseCheck = loose?.closest<HTMLElement>("[data-check]")?.dataset.check;
     if (loose && looseCheck) { setPane("checks"); setEditing(looseCheck); return stop(loose.dataset.unfinished!, () => loose.focus()); }
@@ -172,7 +178,7 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
   return <UnfinishedText.Provider value={reportUnfinished}><div ref={root} role="form" className="case-editor" aria-label={saved ? "Edit case" : "New case"} onInput={() => setProblem(null)}
     onKeyDown={event => { if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s" && root.current?.closest('[role="dialog"]')) { event.preventDefault(); void save(); } }}>
     <fieldset disabled={busy || readOnly} className="case-basics">
-      <Field label="Case name"><Input ref={nameField} value={caseName} maxLength={L.MAX_NAME} placeholder="Refund issued twice for one order" aria-invalid={asked && !caseName.trim()} onChange={event => { setName(event.target.value); setProblem(null); }}
+      <Field label="Case name"><Input ref={nameField} value={caseName} maxLength={L.MAX_NAME} placeholder="One refund for each order" aria-invalid={asked && !caseName.trim()} onChange={event => { setName(event.target.value); setProblem(null); }}
         /></Field>
       {!saved && <Field label="Dataset"><Select value={datasetId} onChange={event => { setDatasetChoice(event.target.value); setProblem(null); }}>
         {datasets.map(item => <option key={item.id} value={item.id} disabled={item.caseCount >= L.MAX_CASES}>{item.name} · {item.caseCount >= L.MAX_CASES ? "full" : plural(item.caseCount, "case")}</option>)}
@@ -238,8 +244,8 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
     {!readOnly && <footer className="case-footer">
       {problem && <div className="evaluation-alert"><span role="alert">{problem.text}</span>{problem.conflict && <Button type="button" variant="outline" size="sm" onClick={() => void save(true)}>{problem.conflict.deleted ? "Add it back" : `Save over revision ${problem.conflict.latest.version}`}</Button>}</div>}
       <Verdict graded={graded} waiting={preview.waiting} snapshot={snapshot} failing={suggestions.some(item => item.selected)} />
-      <div className="case-footer-actions"><Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button><Button type="button" loading={busy} disabled={busy || !!saved && !changed} onClick={() => void save()}>Save case</Button></div></footer>}
-    <CheckPicker open={picking} onOpenChange={setPicking} onPick={option => { picked.current = true; setPicking(false); add(option.create(facts), true); }}
+      <div className="case-footer-actions"><Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button><Button type="button" loading={busy} disabled={busy || findingAgent || !!saved && !changed} onClick={() => void save()}>Save case</Button></div></footer>}
+    <CheckPicker open={picking} onOpenChange={setPicking} onPick={option => { picked.current = true; setPicking(false); if (option.id === "path" && (compared ?? snapshot)?.tools.length) addPath(); else add(option.create(facts), true); }}
       onCloseAutoFocus={event => { if (picked.current) event.preventDefault(); else pickerFocus.onCloseAutoFocus(event); }} />
   </div></UnfinishedText.Provider>;
 }

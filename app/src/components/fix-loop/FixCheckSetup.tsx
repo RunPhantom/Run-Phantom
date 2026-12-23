@@ -2,10 +2,11 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react"
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { TriangleAlert } from "lucide-react";
 import type { Rule } from "../../../../src/evaluations/protocol";
-import { FIX_CHECK_LIMITS, type CheckSource, type FixCheckRequest, type FixCheckSource, type FixCheckView } from "../../../../src/evaluations/fix-loop-protocol";
+import { FIX_CHECK_LIMITS, TERMINAL_HINT, type CheckSource, type FixCheckRequest, type FixCheckSource, type FixCheckView } from "../../../../src/evaluations/fix-loop-protocol";
 import { ApiError } from "../../api/request";
 import { fixLoopApi } from "../../api/fix-loop";
 import { expandRule, readCheck } from "../evaluations/check-text";
+import { CodeBlock } from "../connect/CodeBlock";
 import { Button } from "../ui/button";
 import { Select } from "../ui/input";
 import { Skeleton } from "../ui/skeleton";
@@ -26,6 +27,8 @@ export function again(draft: SetupDraft, { source, checks, planned }: Pick<FixCh
 const OWN = "own";
 const keyOf = (source: CheckSource | Exclude<FixCheckSource, { kind: "rules" }>) => source.kind === "experiment" ? `experiment:${source.experimentId}:${source.caseId}` : `case:${source.datasetId}:${source.caseId}`;
 const toSource = (source: CheckSource, runId: string): FixCheckSource => source.kind === "experiment" ? { kind: "experiment", experimentId: source.experimentId, caseId: source.caseId } : { kind: "case", runId, datasetId: source.datasetId, caseId: source.caseId };
+/** The number of runs goes before the command of the person, because everything after the two hyphens belongs to it. */
+const terminalCommand = (command: string, runs: number) => runs === FIX_CHECK_LIMITS.DEFAULT_RUNS ? command : command.replace(" -- ", ` --runs ${runs} -- `);
 const errorText = (error: unknown) => error instanceof Error ? error.message : "Run Phantom did not answer.";
 
 export function FixCheckSetup({ runId, sources, draft, onDraft, onStarted, onShow, onIdle, first }: { /** Called when a check that was running elsewhere has ended. */ onIdle: () => void; /** The failed result to start with. */ first?: FailedCase; runId: string; sources: CheckSource[]; draft: SetupDraft; onDraft: (change: (draft: SetupDraft) => SetupDraft) => void; onStarted: (view: FixCheckView) => void; onShow: (id: string) => void }) {
@@ -57,6 +60,12 @@ export function FixCheckSetup({ runId, sources, draft, onDraft, onStarted, onSho
   const start = useMutation({ mutationFn: (value: FixCheckRequest) => fixLoopApi.start(value), retry: (count, error) => count < 1 && !(error instanceof ApiError), onSuccess: onStarted });
   const reason = own && built.problem ? built.problem : plan.isError ? errorText(plan.error) : !current ? "Reading the original run." : plan.data!.problem ?? (busy ? `A fix check of “${busy.runName}” is running. Only one can run at a time.` : calls && !agreed ? "Agree to the model judge first." : null);
 
+  /** Run Phantom cannot start this agent, but the person can. */
+  const terminal = current && plan.data!.problem ? plan.data!.terminal : null;
+  // Nothing on this page says when the command in the terminal has ended.
+  const idle = useRef(onIdle), waiting = !!terminal;
+  useEffect(() => { idle.current = onIdle; });
+  useEffect(() => { if (!waiting) return; const timer = setInterval(() => idle.current(), 3000); return () => clearInterval(timer); }, [waiting]);
   const blocked = plan.isError || current && (!!plan.data?.problem || !!busy);
   return <>
     <Section title="What must pass">
@@ -77,14 +86,19 @@ export function FixCheckSetup({ runId, sources, draft, onDraft, onStarted, onSho
       <div className="flex flex-wrap items-center gap-3"><label htmlFor={ids.runs} className="text-[13px] text-rp-ink">How many times</label>
         <Select id={ids.runs} value={runs} onChange={event => change({ runs: Number(event.target.value) })} className="w-20 [@media(pointer:coarse)]:h-11">{Array.from({ length: FIX_CHECK_LIMITS.MAX_RUNS }, (_, index) => <option key={index} value={index + 1}>{index + 1}</option>)}</Select>
         <span className="text-xs text-rp-ink-muted">{runs === 1 ? "One good run does not prove a fix." : "Every run must pass."}</span></div>
-      <p className="mt-3 text-[13px] leading-5 text-rp-ink-soft [overflow-wrap:anywhere]">It sends the same input to {plan.data?.agent ? <strong className="font-medium text-rp-ink">{plan.data.agent}</strong> : "your agent"}, with the code that is on disk now. If your agent is already running and does not reload changes by itself, restart it first.</p>
+      <p className="mt-3 text-[13px] leading-5 text-rp-ink-soft [overflow-wrap:anywhere]">It sends the same input to {plan.data?.agent && !terminal ? <strong className="font-medium text-rp-ink">{plan.data.agent}</strong> : "your agent"}, with the code that is on disk now. If your agent is already running and does not reload changes by itself, restart it first.</p>
       {calls > 0 && !plan.data!.problem && <JudgeAgreement key={question} plan={plan.data!} runs={runs} agreed={!!agreed} onChange={value => setAnswer({ question, value })} />}
     </Section>
     <div className="sticky bottom-0 mt-auto border-t border-rp-line bg-rp-surface px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6">
+      {terminal ? <div role="group" aria-label="From your terminal" className="space-y-2 text-[13px] leading-5 text-rp-ink">
+        <p>{plan.data!.problem}</p>
+        <CodeBlock inline code={terminalCommand(terminal.command, runs)} label="Copy command" caption="Command that checks the fix" />
+        <p className="text-xs leading-5 text-rp-ink-soft">{TERMINAL_HINT[terminal.own ? "own" : "other"]} It asks before it runs your agent {times(runs)}. The answer then appears here as well.</p>
+      </div> : <>
       <p className="text-[13px] leading-5 text-rp-ink"><strong className="font-medium">This runs your agent {times(runs)}.</strong> It may call paid models and change real data.</p>
       <Button className="mt-3 w-full sm:w-auto [@media(pointer:coarse)]:min-h-11" disabled={!!reason || !request} loading={start.isPending} aria-describedby={reason ? ids.why : undefined} onClick={() => { if (request) start.mutate(request); }}>Run my agent {times(runs)}</Button>
       {reason && <p id={ids.why} role={blocked ? "status" : undefined} className={`mt-2 flex items-start gap-1.5 text-xs leading-5 ${blocked ? "text-rp-ink" : "text-rp-ink-muted"}`}>{blocked && <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-rp-warning" />}<span className="min-w-0 break-words">{reason}{busy && current && !plan.data!.problem && <> <button type="button" onClick={() => onShow(busy.id)} className="block font-medium text-rp-blue hover:underline [@media(pointer:coarse)]:min-h-11">Open that check</button></>}</span></p>}
-      {start.isError && <p role="alert" className="mt-2 text-xs leading-5 text-rp-danger">{errorText(start.error)}</p>}
+      {start.isError && <p role="alert" className="mt-2 text-xs leading-5 text-rp-danger">{errorText(start.error)}</p>}</>}
     </div>
   </>;
 }

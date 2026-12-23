@@ -37,7 +37,12 @@ the meantime, you choose which version to keep.
 
 Some rules apply to all of them:
 
+- Only a run that finished can pass. If the run ended with an error, its last model call failed (a used-up quota, for
+  example), or the reply was cut off at the output limit or by a content filter, the agent may have stopped before it could
+  make the mistake. Such a run can fail a check but never pass one, and the reason says what happened. A model call that failed and then worked is
+  no problem, and neither is a failed tool that the agent dealt with.
 - Text and numbers are different. The text `"129"` does not equal the number `129`.
+- Text is compared the way it looks. The two ways to store `é` are the same letter, special spaces count as spaces, and characters that take no room are skipped. Exact text only ignores how accents are stored.
 - A field path uses dots, such as `order.items.0.sku`. A path that is not there fails the check.
 - If the model asked for a tool and the trace has no step for it, checks on that tool cannot be decided. If a reply was
   cut, withheld or not captured at all, it might hide such a request, so no tool can be proven unused.
@@ -51,11 +56,11 @@ Some rules apply to all of them:
   it is not, nor in `4.5`, `-4` or `4k`, but `4` is found in `4 kg` and `4kg`, and `129` in `129.00`. In `4,5`, which can be one number or
   two, and beside a mask the check cannot decide. Chinese, Japanese, Korean, Thai, Arabic and Hebrew
   text is searched as before, because its words have no such edge. Expected answers from an imported file use this option, unless you choose an exact match or the answer has fields.
-- Models often write `can’t` with a curly quote or `10 USD` with a special space. `"ignoreTypography": true` treats these like the plain
+- Models often write `can’t` with a curly quote or a long dash for a hyphen. `"ignoreTypography": true` treats these like the plain
   characters. A failed "contains" check says when only the letter case, such characters or a longer word stood in the way.
 - Unreadable, redacted, masked or cut-off values cannot be checked. They are never treated as empty.
 - A mask is a marker in brackets such as `[REDACTED]`, `<masked>` or `<EMAIL_ADDRESS>`, four or more stars, or a crossed-out
-  group such as `XXX-XX-1234`. A mask in another form is read as ordinary text. Text beside a mask still counts.
+  group such as `XXX-XX-1234` or `***-**-1234`, and the word `REDACTED` in capitals. A mask in another form is read as ordinary text. Text beside a mask still counts.
 - If two steps carry the same call ID at the same time, a check that counts calls decides only when one call and two calls give the same answer.
 - The reasons in JSON and JUnit reports contain no captured text. The app shows the recorded value next to a failed check.
 

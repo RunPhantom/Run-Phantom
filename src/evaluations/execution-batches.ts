@@ -22,6 +22,8 @@ export interface BatchRecord {
   cases: Array<{ id: string; name: string; tags: string[] }>;
   /** Set when a person's own command made the calls. Only that command can continue or stop them. */
   ownCommand?: true;
+  /** The failed result that these runs were started for, to prove a fix of it. */
+  proves?: { experimentId: string; caseId: string };
   /** What was graded: the pass, the case and its trace at that moment. */
   graded: GradedCase[];
 }
@@ -127,6 +129,11 @@ export class BatchRunner {
     this.#update(id, record => { record.completedAt = Date.now(); record.problem = problem; return { status }; });
   }
 
+  /** Two batches of one minute would otherwise look the same in every list. */
+  #freeName(name: string): string {
+    const taken = this.#db.query("SELECT 1 FROM dataset_execution_batches WHERE json_extract(record,'$.name')=?");
+    for (let count = 1; ; count++) { const next = count === 1 ? name : `${name} (${count})`; if (!taken.get(next)) return next; }
+  }
   start(body: unknown, generation: symbol): ExecutionBatch {
     this.#executions.assertCurrent(generation);
     const request = parseBatchRequest(body), requestDigest = digest(request);
@@ -150,7 +157,7 @@ export class BatchRunner {
       this.#evaluations.chooseJudge(id, chosen, { judgeConsent: request.judgeConsent });
     }
     const selected = new Set(chosen.map(item => item.id)), minPassing = request.minPassing ?? request.runsPerCase;
-    const plan: Plan = { id, request, revision, chosen, gate, minPassing, name: sanitizeSnapshotText(request.name ?? `${request.endpointName} · ${when()}`).value ?? request.endpointName,
+    const plan: Plan = { id, request, revision, chosen, gate, minPassing, name: sanitizeSnapshotText(request.name ?? this.#freeName(`${request.endpointName} · ${when()}`)).value ?? request.endpointName,
       missing: revision.cases.filter(item => !selected.has(item.id)).map(item => ({ caseId: item.id, caseName: item.name, reason: "notSelected" })) };
     const record: BatchRecord = { datasetId: revision.datasetId, version: revision.version, datasetHash: revision.hash, endpointName: request.endpointName, runsPerCase: request.runsPerCase, minPassing,
       mustPassTags: gate?.mustPassTags ?? [], name: plan.name, omittedCases: plan.missing.length, rerunOf: request.rerunFailedFrom ?? null, completedAt: null, problem: null,

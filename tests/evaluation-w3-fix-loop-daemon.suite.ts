@@ -19,6 +19,7 @@ const scenarios = {
   open: "an open step is waited for, and steps that arrive after the answer take it back",
   claims: "an older run, or a second trace for the same run, is never taken for a new one",
   broken: "an agent that broke off or never answered cannot pass a check for something that must not happen",
+  unfinished: "a repeat whose model call failed or whose reply was cut off is never a fix",
   hidden: "a repeat that ended in an error or without a reply is never a fix",
   cases: "an answer about one case of a run is no answer about another",
   moving: "code that changes during the repeats gives no answer",

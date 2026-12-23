@@ -174,9 +174,9 @@ function status(code: number | string | undefined): string {
 }
 
 /** OpenTelemetry sets `error.type` only when an operation ended with an error, so it decides when the exporter left the status unset. */
-function endedStatus(code: number | string | undefined, errorType: unknown): string {
-  const stated = status(code), unset = stated === "OK" && Number(code) !== 1 && !/^(?:STATUS_CODE_)?OK$/i.test(String(code));
-  return unset && typeof errorType === "string" && errorType.trim() ? "ERROR" : stated;
+function endedOutcome(code: number | string | undefined, errorType: unknown): "OK" | "ERROR" | "UNSET" {
+  const stated = spanOutcome(code);
+  return stated === "UNSET" && typeof errorType === "string" && errorType.trim() ? "ERROR" : stated;
 }
 
 // The value was cast, not checked, so an exporter sending this attribute as a
@@ -199,7 +199,7 @@ function spanErrorMessage(spanStatus: any, events: readonly SpanEventInput[], er
   const text = (value: unknown) => typeof value === "string" && value ? value : undefined;
   const described = text(spanStatus?.message);
   if (described) return described;
-  const stated = spanOutcome(spanStatus?.code), outcome = stated === "UNSET" ? endedStatus(spanStatus?.code, errorType) === "ERROR" ? "ERROR" : stated : stated;
+  const outcome = endedOutcome(spanStatus?.code, errorType);
   if (outcome !== "OK") {
     const exceptions = events.filter(({ name, attributes }) => name === "exception" || attributes["exception.message"] !== undefined || attributes["exception.type"] !== undefined);
     // A type alone says too little to call a step failed that did not report an error.
@@ -392,7 +392,7 @@ export function parseOtlpRequest(body: any, ambiguousTags?: WeakSet<object>): Pa
             ? "UNSET"
             : typeof allAttrs.captureContract === "string" && allAttrs.captureContract.startsWith("runphantom.cursor-hook.observation/")
               ? status(s.status?.code) === "ERROR" ? "ERROR" : "UNSET"
-              : endedStatus(s.status?.code, getAttr(attrs, "error.type")),
+              : endedOutcome(s.status?.code, getAttr(attrs, "error.type")) === "ERROR" ? "ERROR" : "OK",
           inputPayload: stripNul(inputPayload), outputPayload: stripNul(outputPayload),
           startTimeMs: startMs, endTimeMs: endMs,
           durationMs: match.normalized.capture?.contract === "runphantom.codex-hook.observation/v1" ? 0 : numericAttr(getAttr(attrs, "traceloop.entity.duration_ms")) ?? (endMs - startMs),

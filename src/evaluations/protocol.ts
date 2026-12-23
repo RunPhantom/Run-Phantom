@@ -33,7 +33,7 @@ export type ValueSource = { in: "response" } | JsonSource;
 export type ValueTest =
   | { is: "equals"; value: unknown }
   | { is: "oneOf"; values: unknown[] }
-  /** With `wholeWords`, "4" is not found in "14" or "4.5". With `ignoreTypography`, curly quotes, dashes and special spaces equal the plain ones. */
+  /** With `wholeWords`, "4" is not found in "14" or "4.5". With `ignoreTypography`, curly quotes and dashes equal the plain ones. */
   | { is: "contains" | "notContains"; text: string; ignoreCase?: true; wholeWords?: true; ignoreTypography?: true }
   | { is: "startsWith" | "endsWith"; text: string; ignoreCase?: true; ignoreTypography?: true }
   | { is: "containsAny"; texts: string[]; ignoreCase?: true; wholeWords?: true; ignoreTypography?: true }
@@ -168,12 +168,18 @@ export interface AgentContext {
   /** `earlier` came before the graded input. `later` was said from then on, before the final reply. */
   messages: { status: "available" | "unreadable" | "shed"; earlier: AgentMessage[]; later: Array<AgentMessage & { at: number; /** Stood in another model call of the agent. Who wrote it is not known. */ side?: true }> };
 }
+/** `failed`: the step for the whole run ended with an error. `modelFailed`: a model call failed and no later one worked. `cutOff` and `filtered`: the model stopped before its reply was whole. `unreadable`: the last model call cannot be read. */
+export type RunEnding = "finished" | "failed" | "modelFailed" | "cutOff" | "filtered" | "unreadable";
 export interface Snapshot {
   version: typeof SNAPSHOT_VERSION; runId: string; runName: string; capturedAt: number;
   complete: boolean; warnings: string[]; input: string | null;
+  /** How many steps the trace had. Absent in older snapshots. */
+  spanCount?: number;
   output: { value: string | null; spanId: string | null; source: "agentRoot" | "selected" | "terminalGeneration" | "unavailable"; complete: boolean;
     /** Set when a mask hides part of the text. Absent in older snapshots, so their results stay as they were. */
-    masked?: true };
+    masked?: true;
+    /** Set when the reply is empty and the capture proves that the agent wrote nothing. False when a model call wrote an answer that the reply lacks. Unless it is true, an empty reply decides nothing. */
+    empty?: boolean };
   tools: Array<{ spanId: string; name: string; startedAt: number | null; endedAt: number | null; error: boolean; arguments?: ToolArgumentEvidence; result?: ToolResultEvidence;
     /** An earlier step with the same call ID that ran at the same time. */
     sameCallAs?: string }>;
@@ -184,8 +190,12 @@ export interface Snapshot {
   responseContentMissing?: true;
   /** The only reason why any tool may be missing is that no model call of the agent was recorded. */
   modelCallMissing?: true;
+  /** Set beside it when there are model calls, but only those of an agent with another name. */
+  otherAgentAsked?: true;
   /** How many of `metrics.errorSpans` stand for the whole run. Set when a step inside failed as well, because run lists count such a failure once. */
   failedRoots?: number;
+  /** How the agent stopped. Only a run that finished can pass a check. Absent means that nobody looked. */
+  ending?: RunEnding;
   /** Whether a model call of the agent itself was recorded. Absent means that nobody looked, so the snapshot cannot show that a tool did not run. */
   agentCalls?: "recorded" | "missing";
   /** Names that a response states outside any request that could be read. They leave a tool with that name in doubt, and no other. */
@@ -197,6 +207,8 @@ export interface Snapshot {
   /** Present when tool requests in model output were compared with executed tool spans. `toolsComplete` and the fields beside it hold the answer. Absent means that nobody looked. */
   toolInventory?: "reconciled" | "shed";
   modelCalls?: number | null;
+  /** How many of them may be a second record of the same call. */
+  repeatedModelCalls?: number;
   reportedChecks?: { complete: boolean; items: ReportedCheck[] };
   origin?: "promptRun";
   /** Absent when the trace has no system prompt and no other messages, or when it was saved before they were recorded. */
@@ -251,7 +263,12 @@ export interface Experiment {
   origin?: "promptRun";
   judgeConsent?: JudgeConsent;
 }
-export type ExperimentSummary = Omit<Experiment, "results">;
+/** `changedRuns`: graded runs whose trace now holds other steps. The result still describes what was graded. */
+export type ExperimentDetail = Experiment & { changedRuns?: string[] };
+/** What all passes of one batch say together. A pass that is missing or stopped leaves no verdict. */
+export interface BatchResult { state: "running" | "finished" | "stopped"; saved: number; pass: number; fail: number; inconclusive: number; total: number }
+/** The list of experiments adds `batchResult` to each pass of a batch with several passes. */
+export type ExperimentSummary = Omit<Experiment, "results"> & { batchResult?: BatchResult };
 export interface Review { id: string; experimentId: string; caseId: string; rating: "pass" | "fail"; note: string; createdAt: number }
 export interface CaseRuns { caseId: string; pass: number; fail: number; inconclusive: number; needed: number }
 export interface Comparison {
@@ -310,8 +327,8 @@ export interface RegradePlan {
     /** False when the saved run already settled the case, so that another run would be refused. */
     acceptsRun: boolean }>;
   removedCases: string[];
-  /** `targets` says what each provider would receive. */
-  judge: { calls: number; estimatedCostUsd: number | null; targets: Array<{ provider: RubricRule["provider"]; sends: JudgeInput[] }> };
+  /** `estimatedCostUsd` is what the same questions cost before, and `maximumCostUsd` the most they can cost now. Null when unknown. `targets` says what each provider would receive. */
+  judge: { calls: number; estimatedCostUsd: number | null; maximumCostUsd: number | null; targets: Array<{ provider: RubricRule["provider"]; sends: JudgeInput[] }> };
 }
 export interface RegradeRequest {
   name: string; version: number; mode: "rules" | "unfinished"; assignments?: Assignment[];

@@ -16,6 +16,8 @@ export const executionApi = {
     apiJson<CandidatePreview>(`${dataset(id)}/candidates?${new URLSearchParams({ version: String(version), ...(baseline ? { baseline } : {}) })}`, { signal, cache: "no-store" }),
   /** Null when this daemon does not keep approved baselines. */
   baselines: (id: string, signal?: AbortSignal) => apiJsonOrNull<Baseline[]>(`${dataset(id)}/baselines`, { signal, cache: "no-store" }),
+  /** Null until the dataset was prepared for a file. */
+  exportFileIfPrepared: (id: string, signal?: AbortSignal) => apiJson<DatasetFileV2 | null>(`${dataset(id)}/export?format=v2&ifPrepared=1`, { signal, cache: "no-store" }),
   exportFile: (id: string, signal?: AbortSignal) => apiJson<DatasetFileV2>(`${dataset(id)}/export?format=v2`, { signal, cache: "no-store" }),
   importFile: (file: DatasetFileV2) => apiJson<DatasetRevision>(`${root}/datasets/import`, jsonInit("POST", file)),
   adoptKeys: (id: string, request: AdoptKeysRequest) => apiJson<DatasetRevision>(`${dataset(id)}/adopt-keys`, jsonInit("POST", request)),

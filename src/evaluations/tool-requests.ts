@@ -257,6 +257,10 @@ export function holdsResponse(attributes: Entry): boolean {
   const model = firstText(attributes["gen_ai.request.model"], request.model);
   return model !== null && !/embed/i.test(model) && (keys.includes("events") || keys.includes("response_data") || Array.isArray(request.messages));
 }
+/** The attribute holds the words of the model, so JSON in it is an answer unless it is a list of parts. */
+export const isReplyText = (key: string): boolean => WORDS.test(key) || INDEXED_TEXT.test(key) || REPLIES.test(key) && key !== "runphantom.output";
+/** Whether an attribute of a model call or of its events holds the response or a part of it. */
+export const isResponseKey = (key: string): boolean => key === "events" || key === "message" || key === "content" || key === "gen_ai.event.content" || !NOT_RESPONSE.test(key) && !CALL_LISTS.has(key) && (key === "gen_ai.output.messages" || RESPONSES.test(key) || REPLIES.test(key) || WORDS.test(key) || INDEXED_TEXT.test(key) && !/\.type$/.test(key));
 /** Whether the attributes of a failed call show that some of a response had arrived. Logfire copies the requested model to the response model. */
 function answered(attributes: Entry, stored: ModelEvents | null): boolean {
   return !!stored?.streamed || !!stored?.events.some(event => !INPUT_EVENT.test(event.name))

@@ -22,8 +22,14 @@ export interface Step { name: string; args?: unknown; result?: unknown; error?: 
 export interface Behaviour { reply?: string; steps?: Step[]; lateSteps?: Step[]; lateMs?: number; trace?: boolean; status?: number; error?: string; input?: string; delayMs?: number; hangMs?: number; hangUp?: true; holdRootMs?: number;
   /** Arguments as the model wrote them, which may be broken. */
   rawArgs?: string;
+  /** The agent ends well and says something, but its only model call failed with this message. */
+  modelError?: string;
+  /** Why the model stopped. */
+  finish?: string;
   /** Records no system prompt. */
   bare?: true;
+  /** Records the agent inside a silent workflow agent that always ends well, as the OpenAI Agents SDK with OpenInference does. */
+  wrapped?: true;
   /** Sends the steps under a trace that already exists. */
   reuse?: string;
   /** Sends a second trace with the same mark after this many milliseconds. */
@@ -62,14 +68,28 @@ const nanos = (ms: number) => String(BigInt(Math.round(ms)) * 1_000_000n);
 export const newTrace = () => randomUUID().replaceAll("-", "");
 interface Sent { root: string; at: number }
 /** `only` sends the steps without their root, or the root without its steps, as an exporter with a delay would. */
-export async function send(trace: string, input: string, { reply = "ok", steps = [], error, bare, rawArgs }: Behaviour, attributes: Record<string, string>, sent: Sent = { root: trace.slice(16), at: Date.now() }, only?: "root" | "steps"): Promise<Sent> {
+export async function send(trace: string, input: string, { reply = "ok", steps = [], error, bare, rawArgs, wrapped, modelError, finish }: Behaviour, attributes: Record<string, string>, sent: Sent = { root: trace.slice(16), at: Date.now() }, only?: "root" | "steps"): Promise<Sent> {
   const value = (item: Record<string, string>) => Object.entries(item).map(([key, stringValue]) => ({ key, value: { stringValue } }));
+  if (wrapped) {
+    const id = (index: number) => index ? trace.slice(0, 12) + String(index).padStart(4, "0") : sent.root;
+    const span = (index: number, parent: number | null, kind: string, name: string, from: number, to: number, own: Record<string, string> = {}, failure?: string) => ({ traceId: trace, spanId: id(index), ...(parent === null ? {} : { parentSpanId: id(parent) }), name,
+      status: { code: failure ? 2 : 1, ...(failure ? { message: failure } : {}) }, startTimeUnixNano: nanos(sent.at + from), endTimeUnixNano: nanos(sent.at + to), attributes: value({ "openinference.span.kind": kind, ...own, ...attributes, "runphantom.event.name": "shop" }) });
+    const model = (own: Record<string, string>) => ({ "llm.model_name": "fixture-model", "input.value": JSON.stringify([{ role: "user", content: input }]), "llm.input_messages.0.message.role": "user", "llm.input_messages.0.message.content": input, "llm.output_messages.0.message.role": "assistant", ...own });
+    const asked = Object.fromEntries(steps.flatMap((step, index) => Object.entries({ id: `call_${index}`, "function.name": step.name, "function.arguments": JSON.stringify(step.args ?? {}) }).map(([key, text]) => [`llm.output_messages.0.message.tool_calls.${index}.tool_call.${key}`, text])));
+    await request("/v1/traces", 200, { resourceSpans: [{ scopeSpans: [{ spans: [span(0, null, "AGENT", "Agent workflow", 0, 900), span(1, 0, "CHAIN", "Agent workflow", 0, 900), span(2, 1, "AGENT", "support", 1, 899, {}, error),
+      ...(steps.length ? [span(3, 2, "LLM", "response", 2, 9, model(asked))] : []),
+      ...steps.map((step, index) => span(10 + index, 2, "TOOL", step.name, 10 + index * 20, 20 + index * 20, { "tool.name": step.name, "input.value": JSON.stringify(step.args ?? {}), "output.value": JSON.stringify(step.result ?? {}) }, step.error)),
+      ...(error ? [] : [span(4, 2, "LLM", "response", 800, 890, model({ "llm.output_messages.0.message.content": reply }))])] }] }] });
+    return sent;
+  }
   const root = { traceId: trace, spanId: sent.root, name: "ai.generateText.doGenerate", status: { code: error ? 2 : 1, ...(error ? { message: error } : {}) }, startTimeUnixNano: nanos(sent.at), endTimeUnixNano: nanos(sent.at + 900),
     attributes: value({ "ai.operationId": "ai.generateText.doGenerate", "ai.model.id": "fixture-model", "ai.response.text": reply, "ai.telemetry.metadata.runphantom.eventName": "shop",
-      "ai.prompt.messages": JSON.stringify([...(bare ? [] : [{ role: "system", content: "The recorded prompt" }]), { role: "user", content: input }]), ...attributes }) };
-  const children = steps.map((step, index) => ({ traceId: trace, spanId: randomUUID().replaceAll("-", "").slice(0, 16), parentSpanId: sent.root, name: "ai.toolCall", status: { code: step.error ? 2 : 1, ...(step.error ? { message: step.error } : {}) },
+      "ai.prompt.messages": JSON.stringify([...(bare ? [] : [{ role: "system", content: "The recorded prompt" }]), { role: "user", content: input }]), ...(finish ? { "ai.response.finishReason": finish } : {}), ...attributes }) };
+  const failed = { ...root, spanId: randomUUID().replaceAll("-", "").slice(0, 16), parentSpanId: sent.root, status: { code: 2, message: modelError }, endTimeUnixNano: nanos(sent.at + 800), attributes: root.attributes.filter(({ key }) => key !== "ai.response.text") };
+  if (modelError) Object.assign(root, { name: "Agent", attributes: value({ "runphantom.span.kind": "agent_root", "ai.telemetry.metadata.runphantom.eventName": "shop", "runphantom.input": input, "runphantom.output": reply, ...attributes }) });
+  const children = [...(modelError ? [failed] : []), ...steps.map((step, index) => ({ traceId: trace, spanId: randomUUID().replaceAll("-", "").slice(0, 16), parentSpanId: sent.root, name: "ai.toolCall", status: { code: step.error ? 2 : 1, ...(step.error ? { message: step.error } : {}) },
     startTimeUnixNano: nanos(sent.at + 10 + index * 20), endTimeUnixNano: nanos(sent.at + 20 + index * 20),
-    attributes: value({ "ai.operationId": "ai.toolCall", "ai.toolCall.name": step.name, "ai.toolCall.args": rawArgs ?? JSON.stringify(step.args ?? {}), "ai.toolCall.result": JSON.stringify(step.result ?? {}), ...attributes }) }));
+    attributes: value({ "ai.operationId": "ai.toolCall", "ai.toolCall.name": step.name, "ai.toolCall.args": rawArgs ?? JSON.stringify(step.args ?? {}), "ai.toolCall.result": JSON.stringify(step.result ?? {}), ...attributes }) }))];
   await request("/v1/traces", 200, { resourceSpans: [{ scopeSpans: [{ spans: only === "root" ? [root] : only === "steps" ? children : [root, ...children] }] }] });
   return sent;
 }

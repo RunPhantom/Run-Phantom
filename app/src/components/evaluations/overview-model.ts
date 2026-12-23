@@ -1,4 +1,4 @@
-import type { Dataset, ExperimentSummary } from "../../../../src/evaluations/protocol";
+import type { Dataset, ExperimentSummary, Status } from "../../../../src/evaluations/protocol";
 
 /** Matches the newest-first window returned by listExperiments. */
 export const EXPERIMENT_LIST_LIMIT = 200;
@@ -21,9 +21,12 @@ const newestFirst = (a: ExperimentSummary, b: ExperimentSummary) => b.createdAt 
 export function datasetRows(datasets: readonly Dataset[], experiments: readonly ExperimentSummary[]): DatasetRow[] {
   return datasets.map(dataset => {
     const own = experiments.filter(item => item.datasetId === dataset.id).sort(newestFirst);
-    return { dataset, experimentCount: own.length, latest: own[0] ?? null, latestCompleted: own.find(item => item.status === "completed") ?? null };
+    return { dataset, experimentCount: own.length, latest: own[0] ?? null, latestCompleted: own.find(item => item.status === "completed" && isWhole(item)) ?? null };
   });
 }
+
+/** False for a pass of a batch that is still running or was stopped. */
+export const isWhole = ({ batchResult }: ExperimentSummary) => !batchResult || batchResult.state === "finished";
 
 /**
  * The newest completed experiment before `experiment` on the same dataset revision and evaluation/snapshot versions,
@@ -31,10 +34,10 @@ export function datasetRows(datasets: readonly Dataset[], experiments: readonly 
  * refuse a pair here; the comparison view shows that refusal.
  */
 export function previousComparable(experiment: ExperimentSummary, experiments: readonly ExperimentSummary[]): ExperimentSummary | null {
-  if (experiment.status !== "completed") return null;
+  if (experiment.status !== "completed" || !isWhole(experiment)) return null;
   return experiments
     // A partial, regraded or prompt result is no earlier full result, and a pass of the same batch is the same result.
-    .filter(item => item.id !== experiment.id && !item.partial && !item.derivedFrom && !item.origin && item.error === null && (!item.batch || item.batch.id !== experiment.batch?.id) && item.status === "completed" && item.datasetId === experiment.datasetId
+    .filter(item => item.id !== experiment.id && !item.partial && !item.derivedFrom && !item.origin && item.error === null && isWhole(item) && (!item.batch || item.batch.id !== experiment.batch?.id) && item.status === "completed" && item.datasetId === experiment.datasetId
       && item.datasetVersion === experiment.datasetVersion && item.datasetHash === experiment.datasetHash
       && item.evaluationVersion === experiment.evaluationVersion && item.snapshotVersion === experiment.snapshotVersion
       && (item.createdAt < experiment.createdAt || item.createdAt === experiment.createdAt && item.id < experiment.id))
@@ -44,6 +47,9 @@ export function previousComparable(experiment: ExperimentSummary, experiments: r
 export function percent(rate: number): string {
   return `${Math.round(rate * 1000) / 10}%`;
 }
+
+/** The name of a whole batch. Each pass is saved as "Name · run 2 of 5", or "pass 2 of 5" by a person's own command. */
+export const batchName = ({ name, batch }: ExperimentSummary) => batch && batch.passes > 1 ? name.replace(/ · (?:run|pass) \d+ of \d+$/, "") : name;
 
 /** One row for each batch, at the place of its newest pass. A single pass never stands for its batch. */
 export interface ExperimentRow { experiment: ExperimentSummary; passes: ExperimentSummary[] }
@@ -58,3 +64,20 @@ export function experimentRows(experiments: readonly ExperimentSummary[]): Exper
     return [{ experiment: passes[0], passes }];
   });
 }
+
+export interface RowState { state: "active" | "completed" | "cancelled" | "stopped"; /** Null until the row has a result that counts. */ verdict: Status | null }
+export function rowState({ experiment: { status, verdict, batchResult } }: ExperimentRow): RowState {
+  if (batchResult) return batchResult.state === "finished" ? { state: "completed", verdict: batchResult.fail ? "fail" : batchResult.inconclusive || !batchResult.total ? "inconclusive" : "pass" }
+    : { state: batchResult.state === "running" ? "active" : "stopped", verdict: null };
+  return status === "queued" || status === "running" ? { state: "active", verdict: null } : { state: status, verdict: status === "completed" ? verdict : null };
+}
+/** How a row with several passes reads. A batch that did not finish says so before any number. */
+export function batchText({ experiment, passes }: ExperimentRow): { status: string; rate: string; note: string | null } {
+  const { batchResult: result, batch } = experiment, saved = result?.saved ?? 0, total = experiment.summary.total;
+  if (result?.state === "finished") return { status: "Finished", rate: `${result.pass} of ${result.total} ${result.total === 1 ? "case" : "cases"} passed`, note: null };
+  const done = passes.filter(pass => pass.status === "completed").map(pass => pass.summary.pass), low = Math.min(...done), high = Math.max(...done);
+  const rate = !done.length ? "No saved run" : `${low === high ? low : `${low} to ${high}`} of ${total} in ${done.length === 1 ? "the saved run" : `each of ${done.length} saved runs`}`;
+  return { status: `${result?.state === "stopped" ? "Stopped" : "Running"} · ${saved} of ${batch!.passes} runs saved`, rate, note: result?.state === "stopped" ? "No result" : "Not finished" };
+}
+/** For the page of one pass. The total comes from the batch, because the evidence of all passes is not there while one is graded. */
+export const savedRuns = (batchResult: { saved: number }, batch: { passes: number }): string => `${batchResult.saved} of ${batch.passes} runs per case`;

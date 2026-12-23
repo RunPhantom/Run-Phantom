@@ -2,7 +2,7 @@ import { expect, test } from "./fixtures";
 import { addCheck, caseEditor } from "./evaluation-fixture";
 import { captureRefund, latest, REFUND_RUNS } from "./evaluation-w3-a-fixture";
 
-const WHOLE = "Whole words and numbers only, so 4 is not found in 14", PLAIN = "Treat curly quotes, long dashes and special spaces like plain ones";
+const WHOLE = "Whole words and numbers only, so 4 is not found in 14", PLAIN = "Treat curly quotes and long dashes like plain ones";
 
 for (const [theme, width] of [["light", 1440], ["dark", 1440], ["light", 390], ["dark", 390]] as const) test(`a part of an amount is found until whole numbers are asked for, ${theme} at ${width} px`, async ({ page, request, runPhantom: { url } }, info) => {
   await captureRefund(request, url, "good");

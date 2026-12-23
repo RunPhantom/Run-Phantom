@@ -33,11 +33,15 @@ const METRICS: ReadonlyArray<{ key: Metric; reportName: string; name: string; ri
   { key: "costUsd", reportName: "Reported cost (USD)", name: "Reported cost", rises: "rises", unmeasured: "was", unit: " USD" },
 ];
 
+export type GateProblem = SideProblem | "outdated";
+/** The same words in the page, the report and the command. */
+export const OUTDATED = "The dataset has changed since this experiment, so it does not show whether the current checks pass. Regrade it on the latest revision, or run the dataset again.";
 /** Facts about one whole side that leave no decision. */
-const PROBLEMS: Readonly<Record<SideProblem, { reason: string; text: string; baseline: string }>> = {
+const PROBLEMS: Readonly<Record<GateProblem, { reason: string; text: string; baseline: string }>> = {
   unknownVersion: { reason: "Experiment was saved with an unknown version.", text: "This copy of Run Phantom does not know the version this experiment was saved with.", baseline: "This copy of Run Phantom does not know the version the baseline was saved with." },
   invalidGate: { reason: "The saved gate is not valid.", text: "The saved gate is not valid.", baseline: "The gate saved with the baseline is not valid." },
   unfinished: { reason: "Experiment has not completed.", text: "This experiment has not finished.", baseline: "The baseline has not finished." },
+  outdated: { reason: OUTDATED, text: OUTDATED, baseline: "The baseline is out of date." },
   promptRun: { reason: "A prompt run cannot decide a release.", text: "A prompt run cannot decide a release, because it never ran your agent.", baseline: "The baseline is a prompt run, which never ran your agent." },
   passMissing: { reason: COMPARISON_PROBLEMS.passMissing, text: COMPARISON_PROBLEMS.passMissing, baseline: "Some passes of the baseline are missing." },
   inconsistent: { reason: "The evidence for this decision is not consistent.", text: "The evidence for this decision is not consistent.", baseline: "The saved evidence of the baseline is not consistent." },
@@ -45,7 +49,6 @@ const PROBLEMS: Readonly<Record<SideProblem, { reason: string; text: string; bas
   interrupted: { reason: "Experiment records an execution error; inspect it in the local workspace.", text: "This experiment was interrupted before every check finished.", baseline: "The baseline was interrupted before every check finished." },
   verdictMismatch: { reason: "Experiment does not have a passing machine verdict.", text: "The stored verdict does not match the saved results.", baseline: "The baseline's stored verdict does not match its saved results." },
 };
-export type GateProblem = SideProblem;
 const PROBLEM_ORDER = Object.keys(PROBLEMS) as GateProblem[];
 /** Reports list these after the case counts, and every other problem before them. */
 const AFTER_CASES: readonly GateProblem[] = ["countMismatch", "interrupted", "verdictMismatch"];
@@ -94,8 +97,9 @@ export interface GateResult {
 
 /** Each side needs every pass of its batch, whichever one was asked about. Uses the policy frozen in the experiment, never the dataset's. */
 export function gateEvidence(candidate: ComparisonSide, baseline: ComparisonSide | null, measure: MeasureCase): GateEvidence {
-  const fold = foldPasses(candidate.passes), problems = new Set(sideProblems(candidate.passes, fold));
+  const fold = foldPasses(candidate.passes), problems = new Set<GateProblem>(sideProblems(candidate.passes, fold));
   if (!candidate.passes.some(({ id }) => id === candidate.id)) problems.add("inconsistent");
+  if (candidate.outdated) problems.add("outdated");
   const before = baseline && foldPasses(baseline.passes), paired = baseline && before && pairCases(baseline, candidate, before, fold, measure);
   const baselineProblems = baseline && before ? sideProblems(baseline.passes, before) : [];
   const pairs = new Map(paired?.problem === null ? paired.pairs.map(pair => [pair.next.caseId, pair]) : []);

@@ -26,7 +26,7 @@ for (const [theme, width] of themes) test(`a double refund becomes a case from t
   const opener = page.locator("[data-run-header]").getByRole("button", { name: "Create regression case" });
   await opener.click();
   const sheet = page.getByRole("dialog", { name: "Create regression case" });
-  await expect(sheet.getByRole("textbox", { name: "Case name", exact: true })).toHaveValue("issue_refund is called more than once");
+  await expect(sheet.getByRole("textbox", { name: "Case name", exact: true })).toHaveValue("issue_refund is called at most once with the same orderId");
   await expect(row(page, 1)).toContainText("issue_refund is called at most once with the same orderId");
   await expect(row(page, 1)).toContainText("issue_refund was called 2 times with the same orderId. The limit is 1.");
   await expect(sheet).toContainText("1 of 1 check failed on this run, as expected for a regression case.");
@@ -40,7 +40,7 @@ for (const [theme, width] of themes) test(`a double refund becomes a case from t
   await expect(opener).toBeFocused();
   const [{ id }] = await (await request.get(`${url}/api/evaluations/datasets`)).json();
   const revision = await latest(request, url, id);
-  expect(revision.cases[1]).toMatchObject({ name: "issue_refund is called more than once", sourceRunId: REFUND_RUNS.twice, input: REFUND_INPUT, rules: [{ kind: "toolCount", name: "issue_refund", groupBy: "orderId", max: 1 }] });
+  expect(revision.cases[1]).toMatchObject({ name: "issue_refund is called at most once with the same orderId", sourceRunId: REFUND_RUNS.twice, input: REFUND_INPUT, rules: [{ kind: "toolCount", name: "issue_refund", groupBy: "orderId", max: 1 }] });
   expect((await startEvaluation(request, url, revision, REFUND_RUNS.twice, "Before")).results[1].status).toBe("fail");
   expect((await startEvaluation(request, url, revision, REFUND_RUNS.good, "After")).results[1].status).toBe("pass");
   expect(errors).toEqual([]);
@@ -251,7 +251,7 @@ for (const width of [1440, 390, 320]) test(`the dataset page finds, tags and del
   await page.goto(`${url}/evaluations/datasets/${revision.datasetId}`);
   const cases = page.getByRole("region", { name: "Dataset cases", exact: true }), items = cases.getByRole("listitem").filter({ has: page.getByRole("link") });
   await expect(items).toHaveCount(3);
-  await expect(items.first()).toContainText("1 response, 1 limit");
+  await expect(items.first()).toContainText("2 checks: 1 response, 1 limit");
   await expect(items.nth(2)).toContainText("Where is my parcel?");
   await page.screenshot({ path: info.outputPath(`dataset-${width}.png`) });
   await noSideways(page, width);
@@ -286,4 +286,34 @@ test("an empty dataset leads to a first case, and the last dataset of an agent i
   await page.goto(newCase(url, "failed"));
   await expect(page.getByRole("combobox", { name: "Dataset", exact: true })).toHaveValue(wanted);
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain("Support agent");
+});
+
+test("a case of a second agent does not go into the dataset of the first one", async ({ page, request, runPhantom: { url } }) => {
+  const picked = page.getByRole("combobox", { name: "Dataset", exact: true }).getByRole("option", { selected: true });
+  await captureRefund(request, url, "twice");
+  await captureRefund(request, url, "failed", { name: "Billing agent" });
+  await page.goto(newCase(url, "twice"));
+  await expect(row(page, 1)).toContainText("Failed");
+  await saveCase(page, "Support agent cases", 2);
+  await page.goto(newCase(url, "failed"));
+  await expect(row(page, 1)).toContainText("Failed");
+  await expect(picked).toHaveText("New dataset…");
+  await expect(page.getByRole("textbox", { name: "Dataset name", exact: true })).toHaveValue("Billing agent cases");
+  await saveCase(page, "Billing agent cases", 2);
+  await page.goto(newCase(url, "twice"));
+  await expect(picked).toHaveText(/^Support agent cases/);
+});
+
+test("a case cannot be saved before the agent of its run is known", async ({ page, request, runPhantom: { url } }) => {
+  await captureRefund(request, url, "twice");
+  let release = () => {};
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route(/\/api\/runs(\?|$)/, async route => { await held; await route.continue(); });
+  await page.goto(newCase(url, "twice"));
+  await expect(evidence(page)).toContainText("issue_refund");
+  const button = page.getByRole("button", { name: "Save case" });
+  await expect(button).toBeDisabled();
+  release();
+  await expect(button).toBeEnabled();
+  await saveCase(page, "Support agent cases", 2);
 });

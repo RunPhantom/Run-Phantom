@@ -52,7 +52,7 @@ export function createJudgeReuse(db: Database, now: () => number = Date.now) {
         const cited = spanId === undefined ? null : asked.evidence.spans[steps.spans.indexOf(spanId)];
         return { ...item, id: requirements[index].id, ...(cited ? { spanId: cited } : {}) };
       });
-      return { ...answer, ...requirementsVerdict(answers, asked.evidence.systemPrompt), requirements: answers, spanIds: decidingSpans(answers, result.snapshot.output.spanId), reusedFrom };
+      return { ...answer, ...requirementsVerdict(answers, asked.evidence.systemPrompt, requirements), requirements: answers, spanIds: decidingSpans(answers, result.snapshot.output.spanId), reusedFrom };
     }
     return null;
   };

@@ -1,4 +1,4 @@
-import { foldCase } from "../text-pattern";
+import { asSeen, foldCase, plainSpaces, withoutHidden } from "../text-pattern";
 import { holdsMask } from "./masks";
 
 export interface SearchOptions { ignoreCase?: true; wholeWords?: true; ignoreTypography?: true }
@@ -85,17 +85,25 @@ function endsHere(before: string, part: string, after: string, side: "start" | "
   return next === "," && isDigit(second) ? commas(before, part, after, start) : "yes";
 }
 
+/** `shown` is read at the edges. `compared` has the same length, so a place in one is the same place in the other. */
+function prepare(text: string, { ignoreCase, ignoreTypography }: SearchOptions, asWritten: boolean): { shown: string; compared: string } {
+  const visible = asWritten ? text : withoutHidden(text), shown = ignoreTypography && !asWritten ? joined(visible) : visible;
+  const plain = asWritten ? shown : ignoreTypography ? levelled(plainSpaces(shown)) : plainSpaces(shown);
+  return { shown, compared: ignoreCase ? foldCase(plain) : plain };
+}
+/** Texts are compared the way they look. A text that nobody can see is looked for as it is written, because nothing would be left of it. */
+const isHidden = (wanted: string) => asSeen(wanted) === "";
+export function comparable(text: string, wanted: string, options: SearchOptions = {}): [text: string, wanted: string] {
+  const asWritten = isHidden(wanted);
+  return [prepare(text, options, asWritten).compared, prepare(wanted, options, asWritten).compared];
+}
+
 /** Prepares the text once, because one check can look for many texts. */
-export function searchIn(text: string, { ignoreCase, wholeWords, ignoreTypography }: SearchOptions = {}): (wanted: string) => Found {
-  // `shown` is read at the edges. `compared` has the same length, so a place in one is the same place in the other.
-  const prepare = (value: string) => {
-    const shown = ignoreTypography ? joined(value) : value, plain = ignoreTypography ? levelled(shown) : shown;
-    return { shown, compared: ignoreCase ? foldCase(plain) : plain };
-  };
-  const inside = prepare(text);
+export function searchIn(text: string, options: SearchOptions = {}): (wanted: string) => Found {
+  const seen = prepare(text, options, false);
   return wanted => {
-    const part = prepare(wanted);
-    if (!wholeWords || !part.compared) return inside.compared.includes(part.compared) ? "yes" : "no";
+    const asWritten = isHidden(wanted), inside = asWritten ? prepare(text, options, true) : seen, part = prepare(wanted, options, asWritten);
+    if (!options.wholeWords || !part.compared) return inside.compared.includes(part.compared) ? "yes" : "no";
     let found: Found = "no";
     for (let at = inside.compared.indexOf(part.compared); at >= 0; at = inside.compared.indexOf(part.compared, at + 1)) {
       const end = at + part.compared.length, before = inside.shown.slice(Math.max(0, at - REACH), at), after = inside.shown.slice(end, end + REACH);
@@ -113,6 +121,6 @@ export function searchIn(text: string, { ignoreCase, wholeWords, ignoreTypograph
 export function nearMiss(text: string, wanted: string, options: SearchOptions = {}): string {
   const found = (change: SearchOptions) => searchIn(text, { ...options, ...change })(wanted) === "yes";
   if (!options.ignoreCase && found({ ignoreCase: true })) return " It is there with other upper or lower case letters.";
-  if (!options.ignoreTypography && found({ ignoreTypography: true })) return " It is there with characters that look alike, such as other quotes, dashes or spaces.";
+  if (!options.ignoreTypography && found({ ignoreTypography: true })) return " It is there with characters that look alike, such as other quotes or dashes.";
   return options.wholeWords && found({ wholeWords: undefined }) ? " It is there only as part of a longer word or number." : "";
 }

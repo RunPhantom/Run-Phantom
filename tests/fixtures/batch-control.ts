@@ -6,7 +6,7 @@ import { ExecutionStore } from "../../src/evaluations/execution-store";
 import { freezeExecution, parseExecutionRequest } from "../../src/evaluations/executor";
 import { LateStepWatch } from "../../src/evaluations/late-watch";
 import { getExperiment, listExperiments } from "../../src/evaluations/store";
-import type { DatasetRevision, ExecutionBatch, Experiment, Rule } from "../../src/evaluations/protocol";
+import type { DatasetRevision, ExecutionBatch, Experiment, ExperimentSummary, Rule } from "../../src/evaluations/protocol";
 import type { EvaluationReport } from "../../src/evaluations/report";
 import { getReplayTraces, setReplayTrace } from "../../src/replay-map";
 import { agent, answer, api, batch, BATCHES, calls, db, experiment, file, importDataset, isOk, newTrace, origin, play, policy, request, restart, run, send, sendRoot, sendTool, until, type Dispatch, type Trace } from "./batch-daemon";
@@ -334,6 +334,8 @@ await play({
     await api(`/api/evaluations/datasets/${revision.datasetId}`, 409, undefined, "DELETE");
     const cancelled = await api<ExecutionBatch>(`${BATCHES}/${id}/cancel`, 200, {});
     assert.deepEqual([cancelled.status, cancelled.experimentIds.length, statuses(cancelled)], ["cancelled", 1, ["inconclusive", "inconclusive"]]);
+    const [saved] = await api<ExperimentSummary[]>("/api/evaluations/experiments");
+    assert.deepEqual([saved.id, saved.status, saved.batchResult], [cancelled.experimentIds[0], "completed", { state: "stopped", saved: 1, pass: 0, fail: 0, inconclusive: 2, total: 2 }]);
     release();
     await Bun.sleep(200);
     assert.equal(calls.length, 4);

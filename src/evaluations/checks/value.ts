@@ -1,11 +1,11 @@
 import { EVALUATION_LIMITS as L, type CheckModule, type ValueRule, type ValueTest } from "../protocol";
 import { array, boundedText, expectation, fields, number, object } from "../validation-primitives";
-import { foldCase, matchTextPattern, parseTextPattern, PATTERN_LIMITS } from "../text-pattern";
+import { asSeen, matchTextPattern, oneSpelling, parseTextPattern, PATTERN_LIMITS } from "../text-pattern";
 import { compareExact, exactNumber } from "./exact-number";
 import { firstDifference } from "./json-difference";
 import { JSON_SOURCE_SCHEMAS, judgeSource, parseSource, sourceLabel, typeWord, type Judgement } from "./json-source";
 import { holdsMask } from "./masks";
-import { nearMiss, searchIn, plainTypography, type Found, type SearchOptions } from "./text-search";
+import { comparable, nearMiss, plainTypography, searchIn, type Found, type SearchOptions } from "./text-search";
 import { boundsLabel, oneOf, parseFlag, plural, refuse, shown } from "./parsing";
 
 export const VALUE_LIMITS = { MAX_CHOICES: 20 } as const;
@@ -88,13 +88,12 @@ function judgeFound(found: Found, there: Judgement, absent: () => Judgement): Ju
   return found === "yes" ? there : found === "no" ? absent() : { status: "inconclusive", reason: "The text is there, but it is unclear whether it stands there as a whole word or number." };
 }
 function judgeText(test: Extract<ValueTest, { ignoreCase?: true }>, value: string): Judgement {
-  const find = searchIn(value, test as SearchOptions);
-  const prepare = (text: string) => { const plain = "ignoreTypography" in test && test.ignoreTypography ? plainTypography(text) : text; return test.ignoreCase ? foldCase(plain) : plain; };
+  const find = searchIn(value, test as SearchOptions), stands = (how: "startsWith" | "endsWith", wanted: string) => { const [text, part] = comparable(value, wanted, test as SearchOptions); return text[how](part); };
   switch (test.is) {
     case "contains": return judgeFound(find(test.text), pass, () => fail(`The text does not contain the expected text.${nearMiss(value, test.text, test)}`));
     case "notContains": return judgeFound(find(test.text), fail("The text contains something it must not."), () => ({ ...pass, reason: `${pass.reason}${nearMiss(value, test.text, test)}` }));
-    case "startsWith": return prepare(value).startsWith(prepare(test.text)) ? pass : fail("The text does not start as expected.");
-    case "endsWith": return prepare(value).endsWith(prepare(test.text)) ? pass : fail("The text does not end as expected.");
+    case "startsWith": return stands("startsWith", test.text) ? pass : fail("The text does not start as expected.");
+    case "endsWith": return stands("endsWith", test.text) ? pass : fail("The text does not end as expected.");
     case "containsAny": {
       const found = test.texts.map(find);
       return judgeFound(found.includes("yes") ? "yes" : found.includes("unclear") ? "unclear" : "no", pass, () => fail("The text contains none of the expected texts."));
@@ -102,7 +101,8 @@ function judgeText(test: Extract<ValueTest, { ignoreCase?: true }>, value: strin
     case "pattern": {
       const pattern = parseTextPattern(test.pattern);
       if (!pattern.ok) return { status: "inconclusive", reason: "The saved pattern is not valid." };
-      const { result } = matchTextPattern(pattern.parts, value, test.ignoreCase);
+      const parts = pattern.parts.map(part => "text" in part ? { text: asSeen(part.text) } : part), hidden = parts.some(part => "text" in part && !part.text);
+      const { result } = hidden ? matchTextPattern(pattern.parts, value, test.ignoreCase) : matchTextPattern(parts, asSeen(value), test.ignoreCase);
       return result === "match" ? pass : result === "noMatch" ? fail("The text does not match the pattern.") : { status: "inconclusive", reason: "The text is longer than a pattern can read." };
     }
   }
@@ -120,6 +120,8 @@ function judgeLength(test: Extract<ValueTest, { is: "length" }>, value: unknown)
   return test.max !== undefined && length > test.max ? fail(`${has} The maximum is ${test.max}.`) : pass;
 }
 
+const spelled = (value: unknown) => typeof value === "string" ? oneSpelling(value) : value;
+
 /** A mask can hide the text that decides. Only text that is plainly there decides on its own. */
 function judge(test: ValueTest, value: unknown, fromResponse: boolean): Judgement {
   const judged = judgeVisible(test, value, fromResponse);
@@ -132,14 +134,14 @@ function judge(test: ValueTest, value: unknown, fromResponse: boolean): Judgemen
 function judgeVisible(test: ValueTest, value: unknown, fromResponse: boolean): Judgement {
   switch (test.is) {
     case "equals": {
-      const difference = firstDifference(value, test.value, "exact");
+      const difference = firstDifference(spelled(value), spelled(test.value), "exact");
       if (!difference) return pass;
       const [got, want] = [typeWord(difference.actual), typeWord(difference.expected)], at = difference.path === "" ? "The value" : `The value at ${shown(difference.path)}`;
       if (difference.problem === "missing") return fail(`${at} is missing.`);
       if (difference.problem === "unexpected") return fail(`${at} has a field that was not expected.`);
       return fail(got === want ? `${at} is not the expected value.` : `${at} is ${got}, not ${want}.`);
     }
-    case "oneOf": return test.values.some(item => firstDifference(value, item, "exact") === null) ? pass : fail("The value is not one of the expected values.");
+    case "oneOf": { const given = spelled(value); return test.values.some(item => firstDifference(given, spelled(item), "exact") === null) ? pass : fail("The value is not one of the expected values."); }
     case "atLeast": case "atMost": case "between": return typeof value === "number" ? judgeNumber(test, value) : fail(`The value is ${typeWord(value)}, not a number.`);
     case "length": return judgeLength(test, value);
     case "type": {
@@ -187,7 +189,7 @@ function testLabel(test: ValueTest): string {
 }
 
 const text = { type: "string", minLength: 1, maxLength: L.MAX_EXPECTED }, whole = { type: "integer", minimum: 0 }, ignoreCase = { const: true };
-const wholeWords = { const: true, description: '"4" is not found in "14" or "4.5".' }, ignoreTypography = { const: true, description: "Curly quotes, dashes, special spaces and combined accents equal the plain ones." };
+const wholeWords = { const: true, description: '"4" is not found in "14" or "4.5".' }, ignoreTypography = { const: true, description: "Curly quotes and dashes equal the plain ones." };
 const test = (is: Record<string, unknown>, properties: Record<string, unknown> = {}, required = Object.keys(properties)) =>
   ({ type: "object", properties: { is, ...properties }, required: ["is", ...required], additionalProperties: false });
 

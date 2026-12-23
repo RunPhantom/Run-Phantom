@@ -7,12 +7,18 @@ import { ignoredInEntry, type IgnoreTree } from "./json-difference";
 const HASH = /^(?:(?:md5|sha\d{1,3})[:=-])?[0-9a-f]{32,128}$/i;
 /** What common redaction tools write in place of a personal value. Upper case only, because lower case can be code. */
 const KINDS = "(?:PII|PERSON|NAME|EMAIL|EMAIL_ADDRESS|PHONE|PHONE_NUMBER|ADDRESS|LOCATION|SSN|US_SSN|CREDIT_CARD|CREDIT_CARD_NUMBER|CARD_NUMBER|IBAN|IBAN_CODE|IP_ADDRESS|DATE_TIME|DATE_OF_BIRTH|PASSWORD|API_KEY|SECRET|TOKEN)(?:_\\d{1,3})?";
+/** These also name variables, so they count only alone in [] or <>, and never in {{ }} or after a name. */
+const MORE_KINDS = `(?:${[
+  "PHI", "NRP", "(?:PERSON|FIRST|LAST|MIDDLE|FULL|PATIENT)_NAME", "(?:STREET|HOME|MAC)_ADDRESS", "US_(?:ITIN|PASSPORT|DRIVER_LICENSE|BANK_NUMBER|SOCIAL_SECURITY_NUMBER)", "SOCIAL_SECURITY_NUMBER", "UK_(?:NHS|NINO)", "PASSPORT_NUMBER", "DRIVERS?_LICENSE(?:_NUMBER)?",
+  "MEDICAL_(?:LICENSE|RECORD_NUMBER)", "LICENSE_PLATE", "VEHICLE_IDENTIFICATION_NUMBER", "CREDIT_DEBIT_(?:NUMBER|CVV|EXPIRY)", "SWIFT_CODE", "(?:INTERNATIONAL_)?BANK_ACCOUNT_NUMBER", "BANK_ROUTING(?:_NUMBER)?", "AWS_(?:ACCESS|SECRET)_KEY",
+].join("|")})(?:_\\d{1,3})?`;
+const ONE_MORE = `(?:\\[${MORE_KINDS}\\]|<${MORE_KINDS}>)`;
 const HIDDEN = "(?:redacted|masked|filtered|removed|hidden|omitted|elided|scrubbed|withheld)";
 // Every part has a bound, because the text is whatever a model or a tool wrote.
 const LABELS = `[[<{]{1,3}(?:[a-z]{1,20}[ _-])?${HIDDEN}(?:[ :_-][^[\\]<>(){},=]{0,80})?[\\]>}]{1,3}|\\((?:redacted|masked)\\)`;
-const LABEL = new RegExp(LABELS, "i"), ONE_LABEL = new RegExp(`^(?:${LABELS})$`, "i"), KIND = new RegExp(`[[<{]{1,2}${KINDS}[\\]>}]{1,2}`), ONE_KIND = new RegExp(`^[[<{]{1,2}${KINDS}[\\]>}]{1,2}$`);
-/** Four mask characters in a row (Markdown uses up to three), a mask inside an address, or crossed-out groups such as XXX-XX-1234. */
-const CROSSED_OUT = /[*•●█]{4}|\w[*•●█]{2,12}@|\bX{3,8}[ -]X{2,8}\b/;
+const LABEL = new RegExp(LABELS, "i"), ONE_LABEL = new RegExp(`^(?:${LABELS})$`, "i"), KIND = new RegExp(`[[<{]{1,2}${KINDS}[\\]>}]{1,2}`), ONE_KIND = new RegExp(`^(?:[[<{]{1,2}${KINDS}[\\]>}]{1,2}|${ONE_MORE})$`), ANOTHER_KIND = new RegExp(`(?<![\\w\\])$])${ONE_MORE}(?!\\(|\\[(?!${MORE_KINDS}\\]))`);
+/** Four mask characters in a row (Markdown uses up to three), a mask inside an address, crossed-out groups such as XXX-XX-1234 or ***-**-1234, or the bare word in capitals. */
+const CROSSED_OUT = /[*•●█]{4}|(?<![\w*•●█])(?:[*•●█]{2,3}-[*•●█]{2,3}|[*•●█]{3})-\d{4}\b(?![*•●█])|\bREDACTED\b|\w[*•●█]{2,12}@|\bX{3,8}[ -]X{2,8}\b/;
 
 /** Whether a mask replaced the whole value, so nobody can say what it was, not even its type. */
 export function isMasked(value: unknown): boolean {
@@ -22,7 +28,7 @@ export function isMasked(value: unknown): boolean {
 }
 /** Whether a mask hides all or part of a text, or of any text in a JSON value. */
 export function holdsMask(value: unknown, ignore?: IgnoreTree | null): boolean {
-  if (typeof value === "string") return isMasked(value) || LABEL.test(value) || KIND.test(value) || CROSSED_OUT.test(value);
+  if (typeof value === "string") return isMasked(value) || LABEL.test(value) || KIND.test(value) || ANOTHER_KIND.test(value) || CROSSED_OUT.test(value);
   if (typeof value !== "object" || value === null) return false;
   if (Array.isArray(value)) return value.some((item, index) => {
     const inside = ignore ? ignoredInEntry(ignore, index) : undefined;

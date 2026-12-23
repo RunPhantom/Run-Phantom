@@ -45,7 +45,7 @@ test("a failed tool becomes a case that fails before the fix and passes after it
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(url + draftPath);
   const editor = caseEditor(page), name = page.getByRole("textbox", { name: "Case name", exact: true });
-  await expect(name).toHaveValue("issue_refund fails");
+  await expect(name).toHaveValue("issue_refund works without an error");
   await expect(page.getByRole("textbox", { name: "Dataset name", exact: true })).toHaveValue("Refund assistant cases");
   const check = editor.getByRole("group", { name: "Check 1", exact: true });
   await expect(check).toContainText("No step fails");
@@ -60,7 +60,7 @@ test("a failed tool becomes a case that fails before the fix and passes after it
   await saveCase(page, "Refund assistant cases", 2);
   const datasetId = await page.getByRole("combobox", { name: "Dataset", exact: true }).inputValue();
   const saved = await (await request.get(`${url}/api/evaluations/datasets/${datasetId}`)).json() as DatasetRevision;
-  expect(saved.cases).toMatchObject([{ name: "issue_refund fails", sourceRunId: runId, sourceSpanId: null, sourceOutput: "Request received.", rules: [{ kind: "errors", max: 0 }] }]);
+  expect(saved.cases).toMatchObject([{ name: "issue_refund works without an error", sourceRunId: runId, sourceSpanId: null, sourceOutput: "Request received.", rules: [{ kind: "errors", max: 0 }] }]);
   expect(JSON.stringify(saved)).not.toContain("order-174");
   expect((await startEvaluation(request, url, saved, runId, "Original")).verdict).toBe("fail");
   expect((await startEvaluation(request, url, saved, "refund-repaired", "Fixed")).verdict).toBe("pass");
