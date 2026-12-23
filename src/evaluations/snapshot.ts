@@ -5,8 +5,9 @@ import type { NormalizedSpan } from "../spans/normalized";
 import { outputCompletionEvidence, type OutputCompletion } from "../spans/completion";
 import { sanitizeWithReport } from "../verification/serialization";
 import { agentModelCalls, toolCoverageGap } from "./requested-tools";
+import { isReplyless } from "./own-model-calls";
 import { receiptOf, wholeAttributes } from "./long-attributes";
-import { EMPTY_REPLY_CONTRADICTED, EMPTY_REPLY_UNPROVEN, isAnswer, isEmptyReply, statesEmptyReply } from "./empty-reply";
+import { EMPTY_REPLY_CONTRADICTED, EMPTY_REPLY_UNPROVEN, isEmptyReply, statesEmptyReply } from "./empty-reply";
 import { noModelCall } from "./tool-evidence";
 import { modelEvents } from "./tool-requests";
 import { isMasked, isWithheld } from "./tool-response";
@@ -331,13 +332,16 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     if (gap.unknown === "unnamed" || gap.unknown === "unreadable" || gap.names.length > 0) warn(gap.unknown === "unreadable" ? "Part of a model response may be redacted, cut, malformed, dropped or withheld, so it may hide a tool request. Checks that depend on an absent tool are inconclusive."
       : `The model requested a tool that has no recorded execution${unrecordedTools ? ` (${clipped(unrecordedTools.join(", "), L.MAX_NAME)})` : ""}. Checks that depend on it may be inconclusive.`);
   }
-  const emptyReply = isEmptyReply(safeOutput.value), modelCalls = emptyReply ? agentModelCalls(requests).flatMap(({ id, answered }) => { const view = byId.get(id); return view?.complete ? [{ view, answered: answered || isAnswer(view.output) }] : []; }) : [];
+  const emptyReply = isEmptyReply(safeOutput.value), modelCalls = emptyReply ? agentModelCalls(requests).flatMap(({ id, answered }) => { const view = byId.get(id); return view?.complete ? [{ view, answered }] : []; }) : [];
   const last = modelCalls.reduce<typeof modelCalls[number] | undefined>((latest, call) => !latest || call.view.ended! >= latest.view.ended! ? call : latest, undefined);
   // The last call recorded a whole empty response, or counts what it wrote. A count of 0 on both sides was not measured.
   const wroteNothing = !!last && !last.answered && !last.view.error && (selected === last.view || selected?.row.span_type === "AGENT_ROOT")
     && (statesEmptyReply(last.view.attrs["output.value"]) || last.view.outputTokens === 0 && (last.view.inputTokens ?? 0) > 0);
   // A wrapper around a stream often records an empty reply, so an answer that a model call did write contradicts it.
-  const contradicted = !!last?.answered || !wroteNothing && !gap?.silent && modelCalls.some(({ answered }) => answered);
+  // After a handoff another agent gives the reply.
+  const handedOver = emptyReply && generations.some((view) => view.complete && view.ended! > (last?.view.ended ?? 0) && !mainGenerations.includes(view) && !isEmptyReply(view.output) && view.output !== null
+    && !ancestry.get(view.row.id)!.some((ancestor) => ancestor.row.span_type === "TOOL_CALL") && !modelCalls.some((call) => call.view === view) && !isReplyless(view.attrs, view.output));
+  const contradicted = handedOver || !!last?.answered || !wroteNothing && !gap?.silent && modelCalls.some(({ answered }) => answered);
   // Without such a statement, every call has to be known to have asked only for tools. Run Phantom writes the answer of its own prompt runs, so an empty one is what the model sent.
   const provenEmpty = emptyReply && (!!run.prompt_only || isPromptRun(views.map((view) => view.attrs)) || !contradicted
     && (wroteNothing || (gap?.unknown ?? null) === null && !gap?.silent && !gap?.noModel && modelCalls.some(({ view }) => !view.error)));

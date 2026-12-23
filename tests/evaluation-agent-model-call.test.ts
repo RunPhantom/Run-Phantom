@@ -31,6 +31,7 @@ const REPLYLESS: Record<string, SnapshotSpan> = {
   "an open image model": span("draw", "LLM_GENERATION", { "gen_ai.operation.name": "chat", "gen_ai.request.model": "black-forest-labs/flux-1.1-pro" }, { output_payload: "a picture" }),
   "a video": span("film", "LLM_GENERATION", { "ai.operationId": "ai.generateVideo", "ai.model.id": "sora-2" }, { output_payload: "a film" }),
   "another embedding model": span("embed", "LLM_GENERATION", { "gen_ai.request.model": "voyage-3" }, { output_payload: "[0.1]" }),
+  ...Object.fromEntries(["cohere.embed-english-v3", "us.cohere.rerank-v3-5:0", "azure/whisper", "textembedding-gecko@003", "stability.stable-image-ultra-v1:1"].map(model => [`a call of ${model}`, span("other", "LLM_GENERATION", { "gen_ai.operation.name": "chat", "gen_ai.request.model": model }, { output_payload: "0.5" })])),
   "an embedding with only a model name": span("embed", "LLM_GENERATION", { "gen_ai.request.model": "text-embedding-3-small" }, { output_payload: "[0.1,0.2]" }),
 };
 describe("a model call that can never ask for a tool", () => {
@@ -47,7 +48,7 @@ describe("a model call that can never ask for a tool", () => {
   test("a chat about pictures, sound or links is an ordinary answer", () => {
     for (const call of [
       chat({ "gen_ai.request.model": "gpt-4o-audio-preview" }), chat({ "gen_ai.request.model": "gemini-2.5-flash" }), chat({ "gen_ai.request.model": "accounts/fireworks/models/llama-v3p2-11b-vision-instruct" }),
-      ...["my-embedded-support-llm", "ft:gpt-4o:acme:rerank-helper:abc", "accounts/acme/models/whisper-support-chat", "imagine-7b", "gpt-4o", "claude-sonnet-5"].map(model => chat({ "gen_ai.request.model": model })),
+      ...["my-embedded-support-llm", "ft:gpt-4o:acme:rerank-helper:abc", "accounts/acme/models/whisper-support-chat", "imagine-7b", "sorabot-7b", "veolia-support", "meta.llama3-1-8b-instruct-v1:0", "us.anthropic.claude-sonnet-5", "gpt-4o", "claude-sonnet-5"].map(model => chat({ "gen_ai.request.model": model })),
       chat({ "http.url": "https://api.openai.com/v1/chat/completions" }), chat({ url: "https://gateway.example/images-team/v1/chat/completions" }),
       span("chat", "LLM_GENERATION", {}, { output_payload: '{"data":[{"url":"https://shop.example/1"}]}' }), span("chat", "LLM_GENERATION", {}, { output_payload: '{"results":[{"flagged":true}]}' }),
       span("chat", "INTERNAL", { "logfire.msg_template": "Chat Completion with {gen_ai.request.model!r}", "gen_ai.request.model": "gpt-4o", request_data: JSON.stringify({ model: "gpt-4o", messages: [{ role: "user", content: "draw an image" }] }), response_data: JSON.stringify({ message: { role: "assistant", content: REPLY } }) }),
@@ -77,7 +78,7 @@ describe("a model call that belongs to another agent", () => {
   });
   test("a wrapper around the same agent keeps its answer", () => {
     for (const [outer, nested] of [[{}, {}], [{}, named("billing")], [named("billing"), {}], [named("billing"), named("billing")],
-      [named("support"), named("support_agent")], [named("Support Agent"), named("support-agent")], [named("support"), named("agent")], [named("SupportAgent"), named("support")]] as const) {
+      [named("support"), named("support_agent")], [named("Support Agent"), named("support-agent")], [named("support"), named("agent")], [named("SupportAgent"), named("support")], [named("SupportBot"), named("support")]] as const) {
       expect([outer, nested, verdict(root(outer), inner(nested), below()).status]).toEqual([outer, nested, "pass"]);
     }
   });

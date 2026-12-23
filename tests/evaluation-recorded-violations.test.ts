@@ -70,6 +70,11 @@ describe("a saved run that nobody checked for missing steps", () => {
     const spaced = capture(root, says, span("mcp", "TOOL_CALL", { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "mcp__orders__lookup_order" }));
     for (const [snapshot, options] of [[spaced, {}], [without(spaced, "agentCalls"), { frozenEvidence: true as const }]] as const) expect(evaluateRule(path("forbid", { name: "lookup_order" }), snapshot, options).status).toBe("inconclusive");
   });
+  test("a certain violation counts beside a call that may be the declared tool", () => {
+    const both = capture(root, span("mcp", "TOOL_CALL", { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "mcp__orders__lookup_order" }), refund("one", 30, 5));
+    expect(evaluateRule(path("forbid", { name: "lookup_order" }), both)).toMatchObject({ status: "fail", reason: "issue_refund was called but is not in the expected path." });
+    expect(evaluateRule(path("forbid", { name: "lookup_order" }), without(both, "agentCalls"), { frozenEvidence: true }).status).toBe("fail");
+  });
   test("a masked name breaks no path", () => {
     const masked = capture(root, says, span("hidden", "TOOL_CALL", { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "****" }));
     expect(evaluateRule(path("forbid", { name: "issue_refund" }), without(masked, "agentCalls"), { frozenEvidence: true }).status).toBe("inconclusive");

@@ -1,6 +1,7 @@
 import { isReplyless, onlyOtherAgentsAsked } from "./own-model-calls";
+import { holdsWords } from "./empty-reply";
 import { couldMean, lastWord } from "./tool-matching";
-import { append, CUT_RESPONSE, holdsResponse, HIDDEN, isModelOperation, readToolRequests, statedRole, ToolNames, unmatched, type ModelEvents, type SpanRequests } from "./tool-requests";
+import { append, CUT_RESPONSE, holdsResponse, HIDDEN, isModelOperation, isResponseKey, readToolRequests, statedRole, ToolNames, unmatched, type ModelEvents, type SpanRequests } from "./tool-requests";
 import { callId, firstText, MAX_REQUESTS, object, parseWhole, type ToolRequest } from "./tool-response";
 
 export interface ToolEvidenceSpan {
@@ -194,9 +195,11 @@ function readModelSpans(spans: readonly ToolEvidenceSpan[], names: ToolNames) {
     return { span, generation, silentRoot: root === "silent", replies, asked: generation && replies && !reading.prepares && !span.delegated, ...reading, unreadable: reading.unreadable || unclassified, silent: reading.silent && replies };
   });
 }
+const wroteWords = ({ attributes, events, output }: ToolEvidenceSpan): boolean => holdsWords(output ?? null)
+  || [...Object.entries(attributes ?? {}), ...(events?.events ?? []).flatMap(event => /^gen_ai\.(?:user|system|assistant|tool)\.message$/.test(event.name) ? [] : Object.entries(event.attributes))].some(([key, value]) => isResponseKey(key) && holdsWords(value));
 /** The model calls of the agents in a run, with what each of them shows about its reply. Calls inside a tool or a subagent are left out. */
 export function agentModelCalls(spans: readonly ToolEvidenceSpan[]): Array<{ id: string; /** It wrote something other than a request for a tool. */ answered: boolean }> {
-  return readModelSpans(spans, new ToolNames()).flatMap(({ asked, span, silent, response, unreadable }) => asked ? [{ id: span.id, answered: !silent && !response.length && !unreadable && !span.failed }] : []);
+  return readModelSpans(spans, new ToolNames()).flatMap(({ asked, span, silent, response, unreadable }) => asked ? [{ id: span.id, answered: !silent && !response.length && !unreadable && !span.failed || wroteWords(span) }] : []);
 }
 
 /**

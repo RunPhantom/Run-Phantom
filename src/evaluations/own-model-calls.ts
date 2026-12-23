@@ -7,7 +7,7 @@ const OPERATIONS = ["llm.request.type", "gen_ai.operation.name"], ENDPOINTS = ["
 const REPLYLESS_OPERATION = /(?:^|[._\s-])(?:embed\w*|rerank\w*|moderat\w*|images?|audio|speech|transcri\w*|tts)(?=$|[._\s-])/i;
 const REPLYLESS_ENDPOINT = /\/(?:embeddings|rerank|moderations|images\/(?:generations|edits|variations)|audio\/(?:speech|transcriptions|translations))\/?(?:\?|$)/;
 /** Families whose models take no tools. A name that only holds such a word, as a fine-tune can, says nothing. */
-const REPLYLESS_MODEL = /^(?:dall-e|(?:chat)?gpt-image|imagen|stable-(?:diffusion|image)|sdxl|flux[-.\d]|sora|veo|(?:omni|text)-moderation|whisper-(?:\d|large|medium|small|base|tiny)|tts-|text-embedding|(?:nomic|mxbai|jina|cohere|snowflake-arctic|titan)[\w-]*embed|embed-|rerank-|voyage-|bge-|e5-|gte-)|-embed(?:ding)?s?(?=$|[-:@.])|-(?:transcribe|tts)(?=$|[:@-])/i;
+const REPLYLESS_MODEL = /^(?:dall-e|(?:chat)?gpt-image|imagen|stable-(?:diffusion|image)|sdxl|flux[-.](?:\d|pro|dev|schnell|kontext)|sora-|veo-|(?:omni|text)-moderation|whisper(?:$|-(?:\d|large|medium|small|base|tiny))|tts-|text-?embedding|multimodalembedding|(?:nomic|mxbai|jina|cohere|snowflake-arctic|titan)[\w-]*embed|embed-|rerank-|voyage-|bge-|e5-|gte-)|-embed(?:ding)?s?(?=$|[-:@.])|-(?:transcribe|tts)(?=$|[:@-])/i;
 const CHAT_MODEL = /chat|instruct|^ft:/i;
 const MODEL_KEYS = ["gen_ai.response.model", "gen_ai.request.model", "llm.model_name", "ai.model.id"];
 
@@ -18,7 +18,7 @@ function isReplylessBody(text: unknown): boolean {
   return Array.isArray(body.data) && typeof body.created === "number" && body.data.every(item => ["url", "b64_json"].some(key => typeof object(item)[key] === "string"))
     || Array.isArray(body.results) && String(body.id).startsWith("modr-");
 }
-const isReplylessModel = (model: string | null) => { const name = model?.trim().split("/").at(-1) ?? ""; return REPLYLESS_MODEL.test(name) && !CHAT_MODEL.test(name); };
+const isReplylessModel = (model: string | null) => { const name = model?.trim().split("/").at(-1) ?? "", own = name.replace(/^(?:[a-z]+\.)+/i, ""); return [name, own].some(text => REPLYLESS_MODEL.test(text)) && !CHAT_MODEL.test(name); };
 /** Whether a call returns only vectors, scores, labels, pictures or sound. Such a model can never ask for a tool, so its call says nothing about tools. */
 export function isReplyless(attributes: Attributes | null, output?: string | null): boolean {
   const of = (key: string) => String(attributes?.[key] ?? "");
@@ -30,7 +30,7 @@ export function isReplyless(attributes: Attributes | null, output?: string | nul
 
 const agentName = ({ attributes, label }: ToolEvidenceSpan) => firstText(...AGENT_NAME_KEYS.map(key => attributes?.[key])) ?? (/^invoke_agent\s+(\S.*)$/.exec(label.trim())?.[1] ?? null);
 /** Spelling and the word "agent" differ between a wrapper and the library inside it. A library that was given no name writes only that word. */
-const identity = (span: ToolEvidenceSpan) => agentName(span)?.toLowerCase().replace(/(?<![a-z])(?:ai|agent|assistant|bot)(?![a-z])|agent$|[^\p{L}\p{N}]+/gu, "") || null;
+const identity = (span: ToolEvidenceSpan) => agentName(span)?.toLowerCase().replace(/(?<![a-z])(?:ai|agent|assistant|bot)(?![a-z])|(?:agent|assistant|bot)$|[^\p{L}\p{N}]+/gu, "") || null;
 const scope = ({ attributes }: ToolEvidenceSpan) => attributes?.["otel.scope.name"];
 /**
  * Whether an outer agent has no model call of its own, although an agent with another name has one. Frameworks also put an

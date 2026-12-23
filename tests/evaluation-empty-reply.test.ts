@@ -77,6 +77,40 @@ test("an answer anywhere in the run contradicts an empty reply", () => {
   }
 });
 
+describe("a last model call that asks for a tool", () => {
+  const WORDS = "I issued the refund.", ran = span("close", "TOOL_CALL", { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "close", "gen_ai.tool.call.id": "1" }, { start_time_ms: 21, end_time_ms: 25 });
+  const event = (body: object) => JSON.stringify({ capture: { droppedEvents: 0 }, events: [{ name: "gen_ai.choice", attributes: Object.entries(body).map(([key, value]) => ({ key, value: { stringValue: String(value) } })) }] });
+  /** The same response as several exporters write it, with or without words beside the request. */
+  const shapes = (words: string | null, args: object): Record<string, SnapshotSpan> => {
+    const calls = [{ id: "1", type: "function", function: { name: "close", arguments: JSON.stringify(args) } }], message = { role: "assistant", content: words, tool_calls: calls };
+    const model = (attributes: Record<string, unknown>) => span("chat", "LLM_GENERATION", attributes);
+    return {
+      "GenAI messages": model({ "gen_ai.operation.name": "chat", "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [...(words ? [{ type: "text", content: words }] : []), { type: "tool_call", id: "1", name: "close", arguments: args }] }]) }),
+      "OpenInference": model({ "openinference.span.kind": "LLM", "output.value": JSON.stringify({ role: "assistant", type: "message", content: [...(words ? [{ type: "text", text: words }] : []), { type: "tool_use", id: "1", name: "close", input: args }] }) }),
+      "OpenLLMetry": model({ "llm.request.type": "chat", "gen_ai.completion.0.role": "assistant", ...(words ? { "gen_ai.completion.0.content": words } : {}), "gen_ai.completion.0.tool_calls.0.id": "1", "gen_ai.completion.0.tool_calls.0.name": "close", "gen_ai.completion.0.tool_calls.0.arguments": JSON.stringify(args) }),
+      "AI SDK": model({ "ai.operationId": "ai.streamText.doStream", ...(words ? { "ai.response.text": words } : {}), "ai.response.toolCalls": JSON.stringify([{ toolCallId: "1", toolName: "close", input: JSON.stringify(args) }]) }),
+      "Logfire": model({ request_data: '{"model":"gpt-4o","messages":[]}', response_data: JSON.stringify({ message }) }),
+      "Pydantic AI": model({ "gen_ai.operation.name": "chat", events: JSON.stringify([{ "event.name": "gen_ai.user.message", role: "user", content: INPUT }, { "event.name": "gen_ai.choice", index: 0, message }]) }),
+      "ADK": model({ "gen_ai.operation.name": "generate_content", "gcp.vertex.agent.llm_response": JSON.stringify({ content: { role: "model", parts: [...(words ? [{ text: words }] : []), { function_call: { id: "1", name: "close", args } }] } }) }),
+      "a choice event": { ...model({ "gen_ai.operation.name": "chat" }), otlp_evidence: event({ index: 0, message: JSON.stringify(message) }) },
+    };
+  };
+  for (const name of Object.keys(shapes(null, {}))) {
+    if (name !== "a choice event") test(`${name}: proves an empty reply if it wrote no words, whatever the tool received`, () => {
+      for (const args of [{}, { text: "hello", content: "hello" }]) expect([args, capture(root(""), shapes(null, args)[name], ran).output]).toEqual([args, expect.objectContaining({ empty: true, complete: true })]);
+    });
+    test(`${name}: contradicts an empty reply if it wrote words as well`, () => {
+      const captured = capture(root(""), shapes(WORDS, {})[name], ran);
+      expect(captured.output.empty ?? false).toBe(false);
+      expect(statuses(captured)).toEqual(Array(6).fill("inconclusive"));
+    });
+  }
+  test("a handoff leaves the reply to the other agent", () => {
+    const sub = span("agent.subagent", "AGENT_ROOT", { "runphantom.agent.role": "subagent" }, { start_time_ms: 30, end_time_ms: 60 }), reply = span("reply", "LLM_GENERATION", messages(WORDS), { parent_span_id: "agent.subagent", start_time_ms: 31, end_time_ms: 50 });
+    expect(statuses(capture(root(""), shapes(null, {})["GenAI messages"], ran, sub, reply))).toEqual(Array(6).fill("inconclusive"));
+  });
+});
+
 describe("an empty reply that the capture proves", () => {
   const traces: Record<string, SnapshotSpan[]> = {
     "the last model call only asked for a tool": [root(""), span("chat", "LLM_GENERATION", { "gen_ai.operation.name": "chat", "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "tool_call", id: "1", name: "close_chat", arguments: {} }] }]) }), span("close", "TOOL_CALL", { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "close_chat", "gen_ai.tool.call.id": "1" }, { start_time_ms: 21, end_time_ms: 25 })],
