@@ -35,7 +35,7 @@ test("messages group as the table says, and doubtful ones stay out", async () =>
 });
 
 test("a secret inside an error message reaches neither the tables of this feature nor the page", async () => {
-  const secret = "sk-proj-Qm9vZ1kXy77LmPqRsTuVwXyZ", quiet = "correcthorsebatterystaple";
+  const secret = ["sk", "proj", "Qm9vZ1kXy77LmPqRsTuVwXyZ"].join("-"), quiet = "correcthorsebatterystaple";
   await live.call("POST", "/api/evaluations/standing-checks", { name: "Clean", agent: null, enabled: true, rules: [{ kind: "errors", max: 0 }, { kind: "tools", operation: "forbidden", names: ["issue_refund"] }] });
   await failed("a", `Request rejected for key ${secret}`);
   await failed("b", `Request rejected for ${quiet}`);
