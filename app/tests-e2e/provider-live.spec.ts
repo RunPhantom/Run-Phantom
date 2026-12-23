@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { FIXTURE_PRIMARY_RUN_ID, seedRunPhantomFixtures } from "./helpers";
-import { createEvaluationDataset, EVALUATION_RUNS, seedEvaluationRuns } from "./evaluation-fixture";
+import { createEvaluationDataset, EVALUATION_RUNS, seedEvaluationRuns, reviewRuns } from "./evaluation-fixture";
 import type { Experiment } from "../../src/evaluations/protocol";
 
 // Opt in only against an isolated daemon with synthetic traces and its own provider credentials.
@@ -84,14 +84,14 @@ for (const [provider, model] of [
     }], `Live ${provider} checkout rubric`);
     await page.goto(`${liveUrl}/evaluations/datasets/${revision.datasetId}`);
     await page.getByRole("combobox", { name: "Dataset", exact: true }).selectOption(revision.datasetId);
-    await page.getByRole("button", { name: "New experiment", exact: true }).click();
-    await page.getByLabel("Experiment name", { exact: true }).fill(`Live ${provider} accepted checkout`);
+    await page.getByRole("button", { name: "Run and compare", exact: true }).click();
+    await reviewRuns(page, `Live ${provider} accepted checkout`);
     await page.getByRole("combobox", { name: "Candidate run for Checkout result", exact: true }).selectOption(EVALUATION_RUNS.baseline);
     const consent = page.getByRole("checkbox", { name: /^Allow model judges to send selected trace data to the chosen providers/ });
     await expect(consent).not.toBeChecked();
     await consent.check();
     const accepted = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/evaluations/experiments");
-    await page.getByRole("button", { name: "Start experiment", exact: true }).click();
+    await page.getByRole("button", { name: /^(?:Grade|Compare) \d+ runs?$/ }).click();
     const admitted = await accepted;
     expect(admitted.status()).toBe(202);
     const initial = await admitted.json() as Experiment;
@@ -135,12 +135,12 @@ test("live providers: cancelling model grading in the UI retains an interrupted 
   })), "Live cancellable grading");
   await page.goto(`${liveUrl}/evaluations/datasets/${revision.datasetId}`);
   await page.getByRole("combobox", { name: "Dataset", exact: true }).selectOption(revision.datasetId);
-  await page.getByRole("button", { name: "New experiment", exact: true }).click();
-  await page.getByLabel("Experiment name", { exact: true }).fill("Live interrupted grading");
+  await page.getByRole("button", { name: "Run and compare", exact: true }).click();
+  await reviewRuns(page, "Live interrupted grading");
   await page.getByRole("combobox", { name: "Candidate run for Checkout result", exact: true }).selectOption(EVALUATION_RUNS.baseline);
   await page.getByRole("checkbox", { name: /^Allow model judges to send selected trace data to the chosen providers/ }).check();
   const admitted = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/evaluations/experiments");
-  await page.getByRole("button", { name: "Start experiment", exact: true }).click();
+  await page.getByRole("button", { name: /^(?:Grade|Compare) \d+ runs?$/ }).click();
   const response = await admitted;
   expect(response.status()).toBe(202);
   const initial = await response.json() as Experiment;
