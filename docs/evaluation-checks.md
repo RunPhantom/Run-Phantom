@@ -42,12 +42,13 @@ Some rules apply to all of them:
   make the mistake. Such a run can fail a check but never pass one, and the reason says what happened. A model call that failed and then worked is
   no problem, and neither is a failed tool that the agent dealt with.
 - Text and numbers are different. The text `"129"` does not equal the number `129`.
+- Text is compared the way it looks. The two ways to store `é` are the same letter, special spaces count as spaces, and characters that take no room are skipped. Exact text only ignores how accents are stored.
 - A field path uses dots, such as `order.items.0.sku`. A path that is not there fails the check.
 - If the model asked for a tool and the trace has no step for it, checks on that tool cannot be decided. If a reply was
   cut, withheld or not captured at all, it might hide such a request, so no tool can be proven unused.
 - Unreadable, redacted, masked or cut-off values cannot be checked. They are never treated as empty.
 - A mask is a marker in brackets such as `[REDACTED]`, `<masked>` or `<EMAIL_ADDRESS>`, four or more stars, or a crossed-out
-  group such as `XXX-XX-1234`. A mask in another form is read as ordinary text. Text beside a mask still counts.
+  group such as `XXX-XX-1234` or `***-**-1234`, and the word `REDACTED` in capitals. A mask in another form is read as ordinary text. Text beside a mask still counts.
 - If two steps carry the same call ID at the same time, a check that counts calls decides only when one call and two calls give the same answer.
 - The reasons in JSON and JUnit reports contain no captured text. The app shows the recorded value next to a failed check.
 

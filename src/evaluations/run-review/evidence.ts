@@ -45,7 +45,9 @@ export interface PendingRequest {
   /** `ignored`: the model was called again without an answer. `last`: nothing follows the request. `unclear`: later calls cannot be read. */
   state: "ignored" | "last" | "unclear";
 }
-export interface ModelCall { spanId: string; failed: string | null; exchange: Exchange; endedAt: number | null }
+export interface ModelCall { spanId: string; failed: string | null; exchange: Exchange; startedAt: number | null; endedAt: number | null;
+  /** The step around another recorded model call. It stands for no request of its own. */
+  outer?: true }
 export interface ReviewEvidence {
   snapshot: Snapshot; updatedAt: number; status: RunStatusSummary; hasAgentRoot: boolean;
   calls: ReviewCall[]; pending: PendingRequest[]; modelCalls: ModelCall[];
@@ -149,7 +151,7 @@ function assemble(snapshot: Snapshot, run: { last_updated_at: number; finished: 
       if (id) ids.set(call, id);
     } else if (row.span_type === "LLM_GENERATION" && !nested.tool && !nested.subagent && row.name !== "agent.subagent") {
       if (row.lost) unreadable.modelCalls++;
-      modelCalls.push({ spanId: row.id, exchange: readExchange(attributes, { input: row.input_payload, output: row.output_payload }), endedAt: row.end_time_ms,
+      modelCalls.push({ spanId: row.id, exchange: readExchange(attributes, { input: row.input_payload, output: row.output_payload }), startedAt: row.start_time_ms, endedAt: row.end_time_ms,
         failed: spanFailure(row, attributes, null, null) });
     }
   }
@@ -157,6 +159,8 @@ function assemble(snapshot: Snapshot, run: { last_updated_at: number; finished: 
     const seen = new Set([spanId]);
     for (let parent = byId.get(spanId)?.parent_span_id; parent && !seen.has(parent); parent = byId.get(parent)?.parent_span_id) { seen.add(parent); yield parent; }
   };
+  const inner = new Set(modelCalls.flatMap(call => [...above(call.spanId)]));
+  for (const call of modelCalls) if (inner.has(call.spanId)) call.outer = true;
   const { pending, fromMessages } = joinRequests(modelCalls, calls, ids);
   if (fromMessages.length) {
     calls.push(...fromMessages);

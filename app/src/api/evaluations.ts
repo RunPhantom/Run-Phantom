@@ -1,6 +1,6 @@
 import { apiJson, jsonInit } from "./request";
 import type { CandidatePreview } from "../../../src/evaluations/protocol";
-import type { Dataset, DatasetRevision, DatasetCaseDraft, DatasetExport, Snapshot, Experiment, ExperimentSummary, ExperimentDraft, Comparison, Review, JudgeSpend } from "../../../src/evaluations/protocol";
+import type { Dataset, DatasetRevision, DatasetCaseDraft, DatasetExport, Snapshot, Experiment, ExperimentDetail, ExperimentSummary, ExperimentDraft, Comparison, Review, JudgeSpend } from "../../../src/evaluations/protocol";
 export interface JudgeSpendTotals { experiments: number; experimentsWithJudgeCalls: number; experimentsWithoutUsageRecord: number; spend: JudgeSpend | null }
 export type { Rule, RuleResult, Snapshot, Dataset, DatasetRevision, DatasetCase, DatasetCaseDraft, DatasetExport, Assignment, Experiment, ExperimentSummary, ExperimentDraft, Review, Comparison, Status } from "../../../src/evaluations/protocol";
 import type { TrialAnalysis } from "../../../src/evaluations/trials-protocol";
@@ -36,7 +36,7 @@ export const evaluationsApi = {
   experiments: () => apiJson<ExperimentSummary[]>(`${root}/experiments`),
   judgeSpend: (signal?: AbortSignal) => apiJson<JudgeSpendTotals>(`${root}/judge-spend`, { signal, cache: "no-store" }),
   start: (draft: ExperimentDraft, signal?: AbortSignal) => apiJson<Experiment>(`${root}/experiments`, jsonInit("POST", draft, { signal })),
-  experiment: (id: string, signal?: AbortSignal) => apiJson<Experiment>(experimentPath(id), { signal }),
+  experiment: (id: string, signal?: AbortSignal) => apiJson<ExperimentDetail>(experimentPath(id), { signal }),
   report: async (id: string, format: "json" | "junit" | "markdown", baseline?: string) => {
     const query = new URLSearchParams({ format });
     if (baseline) query.set("baseline", baseline);

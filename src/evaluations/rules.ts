@@ -11,6 +11,7 @@ import { withholdPass } from "./run-ending";
 import { checkToolPath, countAttempts, explainTools } from "./tool-policy";
 import { explainBudget, explainErrors, explainMismatch } from "./reasons";
 import { shown } from "./checks/parsing";
+import { includesAsSeen, oneSpelling } from "./text-pattern";
 import { isMasked } from "./tool-response";
 import { hidesArgument, holdsMask, isMaskedAt } from "./checks/masks";
 import { emptyReplyGap } from "./empty-reply";
@@ -189,9 +190,9 @@ function decide(rule: Rule, snapshot: Snapshot, options: { frozenEvidence?: true
   const spanIds = output.spanId ? [output.spanId] : [];
   if (rule.kind === "output") {
     // Only text that is plainly there decides. A mask can hide the rest.
-    const visible = output.value.includes(rule.value) && rule.operation !== "equals";
-    if (output.masked && !visible) return unknown("Part of the response was masked.");
-    const pass = rule.operation === "equals" ? output.value === rule.value : rule.operation === "contains" ? output.value.includes(rule.value) : !output.value.includes(rule.value);
+    const found = rule.operation !== "equals" && includesAsSeen(output.value, rule.value);
+    if (output.masked && !found) return unknown("Part of the response was masked.");
+    const pass = rule.operation === "equals" ? oneSpelling(output.value) === oneSpelling(rule.value) : rule.operation === "contains" ? found : !found;
     return make(pass ? "pass" : "fail", ({ equals: pass ? "The response is the expected text." : "The response is not the expected text.", contains: pass ? "The response contains the expected text." : "The response does not contain the expected text.",
       notContains: pass ? "The response does not contain the unwanted text." : "The response contains text it must not." })[rule.operation], output.value, rule.value, spanIds);
   }

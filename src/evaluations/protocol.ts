@@ -170,6 +170,8 @@ export type RunEnding = "finished" | "failed" | "modelFailed" | "cutOff" | "filt
 export interface Snapshot {
   version: typeof SNAPSHOT_VERSION; runId: string; runName: string; capturedAt: number;
   complete: boolean; warnings: string[]; input: string | null;
+  /** How many steps the trace had. Absent in older snapshots. */
+  spanCount?: number;
   output: { value: string | null; spanId: string | null; source: "agentRoot" | "selected" | "terminalGeneration" | "unavailable"; complete: boolean;
     /** Set when a mask hides part of the text. Absent in older snapshots, so their results stay as they were. */
     masked?: true;
@@ -256,6 +258,8 @@ export interface Experiment {
   origin?: "promptRun";
   judgeConsent?: JudgeConsent;
 }
+/** `changedRuns`: graded runs whose trace now holds other steps. The result still describes what was graded. */
+export type ExperimentDetail = Experiment & { changedRuns?: string[] };
 /** What all passes of one batch say together. A pass that is missing or stopped leaves no verdict. */
 export interface BatchResult { state: "running" | "finished" | "stopped"; saved: number; pass: number; fail: number; inconclusive: number; total: number }
 /** The list of experiments adds `batchResult` to each pass of a batch with several passes. */

@@ -151,6 +151,7 @@ export function ExperimentResults({ experimentId, experiments, query, onQuery, o
     {stopped && <p className="results-warning">This batch was stopped. {savedRuns(stopped, data.batch!)} were saved, so the batch has no result.</p>}
     {!active && release.data?.outdated && <p className="results-warning">The dataset changed after this experiment. These are the results for the checks of revision {data.datasetVersion}. Regrade to use the current checks on the same runs.</p>}
     {!!data.partial?.missing.some(item => item.reason === "notSelected") && <p className="results-warning">This experiment left cases out, so it cannot be used for a release gate.</p>}
+    {!!data.changedRuns?.length && <p role="status" className="results-warning">{data.changedRuns.length === 1 ? "The trace of 1 run has" : `The traces of ${data.changedRuns.length} runs have`} changed since this was graded. This result describes the steps from before. Start a new experiment to include the others.</p>}
     {experiment.error && <p role="alert" className="text-13 text-rp-danger">These results could not be refreshed. {experiment.error.message}</p>}
     {(error || data.error) && <p role="alert" className="text-13 text-rp-danger">{error || data.error}</p>}
     {notice && <p role="status" className="text-13">{notice}</p>}
