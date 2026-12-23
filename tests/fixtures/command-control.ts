@@ -439,6 +439,19 @@ await play({
     await api("/api/evaluations/fix-checks/command", 409, { source, commandId: other }); await api("/api/evaluations/fix-checks/command", 404, { source, commandId: crypto.randomUUID() });
   },
 
+  async provedAlone() {
+    // The only case of a dataset is all of it, and its proof still decides no release, whatever it finds.
+    const value = save(file(1)); plan({}); await expectCode(0, GO, /Passed/); const good = await latest();
+    await api(`/api/evaluations/datasets/${good.datasetId}/baselines`, 201, { version: good.datasetVersion, experimentId: good.id });
+    plan({ "*": { output: "no" } }); await expectCode(1, GO, /Blocked/); const { proof, experiment: failed } = await failure();
+    const gate = async () => { const [row] = await api<Array<{ latestExperimentId: string; gate: string | null; outdated: boolean; trend: unknown[] }>>("/api/evaluations/overview"); return [row.latestExperimentId, row.gate, row.outdated, row.trend.length]; };
+    const before = await gate(); assert.deepEqual(before, [failed.id, "blocked", false, 2]);
+    plan({}); await prove(0, [...proof, ...GO, "--runs", "2"], /Fixed 2 of 2/); assert.deepEqual(await gate(), before);
+    // A proof of the old failure does not make a newer result look out of date either.
+    save({ ...value, cases: value.cases.map(item => ({ ...item, rules: [...item.rules, noTool] })) }); await expectCode(0, [...GO, "--apply"], /Passed/); const now = await gate(); assert.deepEqual(now.slice(1, 3), ["noDecision", false]);
+    plan({ "*": { output: "no" } }); await prove(1, [...proof, ...GO, "--runs", "1"], /Still failing 1 of 1/); assert.deepEqual(await gate(), now);
+  },
+
   async unprovable() {
     save(file(1)); plan({ "*": { output: "no" } }); await expectCode(1, GO, /Blocked/); const { proof } = await failure();
     const never: Array<[Step, RegExp]> = [[{ trace: "none" }, /No trace arrived/], [{ trace: "twice" }, /More than one trace/], [{ exit: 7 }, /exit code 7/], [{ input: "Order 9" }, /exactly the text from standard input/], [{ output: "" }, /without a reply/], [{ trace: "unended" }, /Could not check/], [{ modelEnds: "failed" }, /The last model call failed/], [{ modelEnds: "length" }, /The reply was cut off/]];
