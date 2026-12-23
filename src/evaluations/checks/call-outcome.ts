@@ -39,7 +39,7 @@ const NO_PROBLEM = /\b(?:no|0|zero|without(?: any)?|not any) (?:\w+ ){0,2}?(?:er
 /** A Python or LangChain value that was printed instead of being sent as JSON. */
 const PRINTED_FAILURE = /\bstatus\s*=\s*['"]error['"]|['"]?\b(?:success|ok|succeeded)\b['"]?\s*[:=]\s*false\b|['"]\w*(?:error|exception)\w*['"]\s*:\s*(?!\s|none\b|null\b|false\b|['"]{2}|0\b|\[\]|\{\})|\bis_?error['"]?\s*[:=]\s*true\b|^\s*Traceback \(most recent call last\)|<title>[^<]{0,200}(?:error|\b[45]\d\d\b|bad gateway|unavailable)|^\s*exit (?:code|status):? [1-9]/im;
 /** The same print when all went well. */
-const PRINTED_NOTHING = /['"]?\w*(?:error|exception)\w*['"]?\s*[:=]\s*(?:none\b|null\b|false\b|''|"")/gi;
+const PRINTED_NOTHING = /['"]?\w{0,40}(?:error|exception)\w{0,40}['"]?\s*[:=]\s*(?:none\b|null\b|false\b|''|"")/gi;
 const MAX_NODES = 2_000, MAX_DEPTH = 10, SHORT_ANSWER = 160;
 
 const isMessage = (value: Fields): boolean => Object.hasOwn(value, "tool_call_id") || Object.hasOwn(value, "role") || value.type === "tool" || value.type === "tool_result" || value.type === "function_call_output";

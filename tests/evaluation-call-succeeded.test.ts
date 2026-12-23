@@ -198,6 +198,11 @@ describe("results that must not fail", () => {
     for (const value of [{ status: "****" }, { success: true, error: "****" }, { card: "**** 4242" }]) expect(outcomeOf("issue_refund", value)).toBe("inconclusive");
   });
 });
+test("no text of a tool can stall the reader", () => {
+  const started = performance.now();
+  for (const text of [`ok ${"error".repeat(800)}`, "error_".repeat(660), "handle_error_and_retry_".repeat(170), "'error".repeat(660), `${"no x ".repeat(800)}`]) { outcomeOf("issue_refund", text); outcomeOf("issue_refund", { message: text }); }
+  expect(performance.now() - started).toBeLessThan(1000);
+});
 describe("a step that says two things", () => {
   test("a second step for the same call that failed leaves it open, whichever came first", () => {
     const inner = { ...broke, startedAt: 102, endedAt: 104 }, lost = refund(undefined, { startedAt: 102, endedAt: 104 });
