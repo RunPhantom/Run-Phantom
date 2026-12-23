@@ -27,6 +27,7 @@ See src/evaluations/release-gates.md for examples.`;
 const APPROVED_REFUSALS: Readonly<Record<string, string>> = {
   noBaseline: "This dataset has no approved baseline on that daemon. Approve one there, or pass an experiment ID.",
   needsRegrade: "The approved baseline used other checks. Open the comparison in Run Phantom and regrade it first.",
+  regrading: "The approved baseline is being graded again. Run this command again when that is finished.",
   needsConsent: "Regrading the approved baseline needs model judge calls. Open the comparison in Run Phantom to allow them.",
   candidateOutdated: "This experiment used an older revision or older checks than the baseline. Regrade it in Run Phantom first.",
 };

@@ -127,7 +127,12 @@ export function planRegrade(id: string, version?: number, mode: Mode = "rules"):
  * pass every check that the saved run passed, in the form the check had then. Editing a check never resets that proof.
  */
 function assignedCase(item: DatasetCase, assignment: Assignment, saved: CaseResult | undefined): CaseResult {
-  const snapshot = loadSnapshot(assignment.runId, assignment.outputSpanId, undefined, assignment.expectedUpdatedAt);
+  let snapshot: Snapshot;
+  try { snapshot = loadSnapshot(assignment.runId, assignment.outputSpanId, undefined, assignment.expectedUpdatedAt); }
+  catch (cause) {
+    if (cause instanceof EvaluationError && cause.status === 404) throw new EvaluationError(`The run chosen for ${listNames([item.name])} no longer exists. Choose another run.`, 409);
+    throw cause;
+  }
   if (assignment.expectedSnapshotTag !== undefined && snapshotTag(snapshot) !== assignment.expectedSnapshotTag) {
     throw new EvaluationError("Selected evidence changed. Preview the run again before starting.", 409);
   }
@@ -155,24 +160,28 @@ function isUnchanged({ runId, outputSpanId }: Assignment, saved: Snapshot): bool
   try { return snapshotTag(loadSnapshot(runId, outputSpanId)) === snapshotTag(saved); }
   catch (cause) { if (cause instanceof EvaluationError && cause.status === 404) return true; throw cause; }
 }
-/** The same request again must not start a second regrade. Anything that could change the result makes it another request. */
+/**
+ * The same request again must not start a second regrade. Anything that could change the result makes it another request.
+ * Only the newest regrade counts: `approved` stands for that one, so going back to an earlier choice has to become the newest again.
+ */
 function findSame({ requested, revision }: Source, request: RegradeRequest): string | null {
   const gate = JSON.stringify(store.datasetSettings(requested.datasetId).gate), assigned = new Map(request.assignments?.map(item => [item.caseId, item]));
   for (const summary of store.listExperiments()) {
     if (summary.derivedFrom?.experimentId !== requested.id || summary.derivedFrom.mode !== request.mode || summary.datasetVersion !== request.version || summary.datasetHash !== revision.hash
-      || summary.name !== request.name || summary.status === "cancelled" || summary.error !== null || JSON.stringify(summary.gate ?? null) !== gate
-      || JSON.stringify(summary.judgeConsent ?? null) !== JSON.stringify(request.judgeConsent ?? null)) continue;
+      || summary.status === "cancelled" || summary.error !== null) continue;
+    if (summary.name !== request.name || JSON.stringify(summary.gate ?? null) !== gate
+      || JSON.stringify(summary.judgeConsent ?? null) !== JSON.stringify(request.judgeConsent ?? null)) return null;
     const { batch } = summary;
     if (batch) {
       const all = store.batchPasses(batch.id);
-      if (all.length !== batch.passes || all.some(pass => pass.status === "cancelled" || pass.error !== null)) continue;
+      if (all.length !== batch.passes || all.some(pass => pass.status === "cancelled" || pass.error !== null)) return null;
     }
     const { results } = store.getExperiment(summary.id), before = new Map(requested.results.map(result => [result.caseId, result.runId]));
-    if (results.every(({ caseId, runId, snapshot, checks, case: { rules } }) => {
+    return results.every(({ caseId, runId, snapshot, checks, case: { rules } }) => {
       const choice = assigned.get(caseId);
       const same = choice ? runId === choice.runId && (choice.outputSpanId === undefined ? snapshot.output.source !== "selected" : snapshot.output.source === "selected" && snapshot.output.spanId === choice.outputSpanId) && isUnchanged(choice, snapshot) : runId === before.get(caseId);
       return same && checks.every((check, index) => check.evaluatorVersion === evaluatorVersion(rules[index]) && (request.mode === "unfinished" || request.reuseJudgeResults || !check.reusedFrom));
-    }) && [...assigned.keys()].every(caseId => results.some(result => result.caseId === caseId))) return summary.id;
+    }) && [...assigned.keys()].every(caseId => results.some(result => result.caseId === caseId)) ? summary.id : null;
   }
   return null;
 }

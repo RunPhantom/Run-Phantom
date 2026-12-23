@@ -27,11 +27,11 @@ export function BaselineRunsDialog({ plan, name, exclude, earlier, onClose, onDo
   async function start() {
     setBusy(true); setError("");
     try {
-      await experimentsApi.regrade(plan.experimentId, { name, version: plan.toVersion, mode: "rules", allowMissing: true, ...(accepted ? { acceptFailures: true } : {}), ...(consent ? { judgeConsent: consent } : {}), assignments: picked.map(({ caseId }) => {
+      await experimentsApi.regrade(plan.experimentId, { name, version: plan.toVersion, mode: "rules", allowMissing: true, ...(accepted ? { acceptFailures: true } : {}), ...(consent ? { judgeConsent: consent } : {}), ...(picked.length ? { assignments: picked.map(({ caseId }) => {
         const known = added(caseId), run = runs(caseId).find(item => item.runId === chosen[caseId]);
         if (known?.runId === chosen[caseId]) return known;
         return { caseId, runId: run!.runId, expectedUpdatedAt: run!.updatedAt, expectedSnapshotTag: run!.snapshotTag };
-      }) });
+      }) } : {}) });
       onDone();
     } catch (cause) {
       setBusy(false);
@@ -53,6 +53,6 @@ export function BaselineRunsDialog({ plan, name, exclude, earlier, onClose, onDo
       {!!calls && <JudgeLimit calls={calls} estimate={null} cost={cost} onCost={setCost} agreed={agreed} onAgreed={setAgreed} />}
       {error && <p role="alert" className="text-rp-danger">{error}</p>}
     </div>
-    <DialogFooter><DialogClose asChild><Button variant="secondary" disabled={busy}>Cancel</Button></DialogClose><Button loading={busy} disabled={!picked.length || !!failing.length && !accepted || !!calls && !consent} onClick={() => void start()}>Use {plural(picked.length, "run")}</Button></DialogFooter>
+    <DialogFooter><DialogClose asChild><Button variant="secondary" disabled={busy}>Cancel</Button></DialogClose><Button loading={busy} disabled={!picked.length && !earlier.length || !!failing.length && !accepted || !!calls && !consent} onClick={() => void start()}>{picked.length ? `Use ${plural(picked.length, "run")}` : "Use no added runs"}</Button></DialogFooter>
   </DialogContent></Dialog>;
 }

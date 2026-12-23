@@ -72,6 +72,27 @@ describe("baseline=approved", () => {
     expect((await api(`/experiments/${later.id}/report?baseline=approved`)).body.gate).toMatchObject({ pass: false, decision: "blocked" });
     expect(await compare(after.id)).toMatchObject({ status: 200, body: { baselineId: before.id } });
   });
+  test("taking back an added run counts at once, also while the baseline is graded again", async () => {
+    run("k"); run("n1"); run("bad", "Refused"); run("next-k"); run("next-n1"); run("next-n2", "Refused");
+    const first = dataset([{}]), before = await grade(first, ["k"]); await approve(before);
+    await api(`/datasets/${first.datasetId}/gate`, { minPassRate: .3, mustPassTags: [] }, "PUT");
+    const second = edit(first, cases => [...cases, ...["N1", "N2"].map(name => ({ name, input: "Question", rules: [says("Answer")] }))]), [, n1, n2] = second.cases;
+    const after = await grade(second, ["next-k", "next-n1", "next-n2"]), decision = async () => decideGate((await release(after.id, "approved")).evidence).decision;
+    const add = (...assignments: Array<[string, string]>) => regrade(before.id, second.version, { allowMissing: true, acceptFailures: true, ...(assignments.length ? { assignments: assignments.map(([caseId, runId]) => ({ caseId, runId })) } : {}) });
+    const none = await add(), one = await add([n1.id, "n1"]); expect(await decision()).toBe("blocked");
+    const two = await add([n1.id, "n1"], [n2.id, "bad"]); expect(await decision()).toBe("passes");
+    const back = await add([n1.id, "n1"]); expect(back.id).not.toBe(one.id); expect(await decision()).toBe("blocked");
+    expect((await add([n1.id, "n1"])).id).toBe(back.id);
+    await add([n1.id, "n1"], [n2.id, "bad"]); expect(await decision()).toBe("passes");
+    const last = await add(); expect([none.id, one.id, two.id]).not.toContain(last.id); expect(await decision()).toBe("blocked");
+    // Until the newest one is finished, an older one must not answer for it.
+    await add([n1.id, "n1"], [n2.id, "bad"]); expect(await decision()).toBe("passes"); const running = await add();
+    const row = sql().query("SELECT summary FROM evaluation_experiments WHERE id=?").get(running.id) as { summary: string };
+    sql().query("UPDATE evaluation_experiments SET summary=? WHERE id=?").run(JSON.stringify({ ...JSON.parse(row.summary), status: "running" }), running.id);
+    expect((await release(after.id, "approved")).waiting).toMatchObject({ code: "regrading" });
+    expect(await api(`/compare?baseline=approved&candidate=${after.id}`)).toMatchObject({ status: 409, body: { code: "regrading" } });
+    expect(await app.command(after.id, "--baseline", "approved")).toMatchObject({ code: 2, stderr: expect.stringContaining("graded again") });
+  }, 30_000);
   test("a judge is never asked without permission, and an older result has to catch up", async () => {
     run("a"); const first = dataset([{}]), old = await grade(first, ["a"]), before = await grade(first, ["a"]); await approve(before);
     const second = edit(first, cases => cases.map(item => ({ ...item, rules: [says("Answer"), judge] })));
