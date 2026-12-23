@@ -144,8 +144,8 @@ function isStructural(receipt: string | null, stored: Record<string, unknown>): 
 
 const OWN_TEXT = { input: ["runphantom.input", "traceloop.entity.input", "tool.input", "input.value"], output: ["runphantom.output", "traceloop.entity.output", "tool.output", "output.value"] };
 const IN_EVENTS = { input: /"name":\s?"gen_ai\.(?:user\.message|content\.prompt|client\.inference\.operation\.details)"/, output: /"name":\s?"gen_ai\.(?:choice|content\.completion|client\.inference\.operation\.details)"/ };
-/** Whether an agent step states its question or its reply only in messages, or as the result that every Pydantic AI agent states. */
-const onlyInMessages = ({ row, attrs }: SpanView, side: "input" | "output"): boolean => !OWN_TEXT[side].some((key) => attrs[key] !== undefined) && (attrs[`gen_ai.${side}.messages`] !== undefined || side === "output" && attrs.final_result !== undefined || IN_EVENTS[side].test(receiptOf(row) ?? ""));
+/** Whether an agent step states its question or its reply only in messages, or as the result that every Pydantic AI agent states. Events that are too large to read can hold it as well. */
+const onlyInMessages = ({ row, attrs }: SpanView, side: "input" | "output"): boolean => !OWN_TEXT[side].some((key) => attrs[key] !== undefined) && (attrs[`gen_ai.${side}.messages`] !== undefined || side === "output" && attrs.final_result !== undefined || receiptOf(row) === null || IN_EVENTS[side].test(receiptOf(row)!));
 
 /** Whether a reply was read from span events of which some are missing. A response attribute can still hold all of it. */
 function hasCutEvents({ row, attrs, output }: SpanView, stored: ModelEvents | null): boolean {
@@ -462,11 +462,15 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     inputTokens: metric(group, "inputTokens"), outputTokens: metric(group, "outputTokens"), costUsd: metric(group, "cost") }));
   if (groups.size > models.length) { truncated = true; warn("Provider/model evidence list was bounded."); }
   const requested = new Map(requests.map((request) => [request.id, request]));
-  // An agent step can state the words that the model said before a tool as if they were its reply. Where it only repeats a model call, the last call decides.
+  // An agent step can state the words that the model said before a tool as if they were its reply. An event, a tool as the reason for
+  // the end, or a repeated text does not show that anything came after the tool, so the last model call decides.
   const stated = source === "agentRoot" && selected && onlyInMessages(selected, "output") && selected.attrs.final_result === undefined ? selected : undefined;
-  const beforeTool = !!stated && (/^(?:tool|function)/i.test(finishReasons(stated.attrs).at(-1) ?? "")
-    // A call with its question in an attribute can have its reply only in an event, and then it has no output of its own.
-    || generations.some((view) => [view.output, ...libraryConversation(view.attrs, requested.get(view.row.id)?.events?.events ?? []).output.slice(-1).map(genAiTextContent)].some((text) => text?.trim() === stated.output?.trim())));
+  const onlyInEvent = !!stated && stated.output !== lastGenAiReply(stated.attrs["gen_ai.output.messages"]);
+  const beforeTool = !!stated && (onlyInEvent || /^(?:tool|function)/i.test(finishReasons(stated.attrs).at(-1) ?? "")
+    || generations.some((view) => [view.output, ...libraryConversation(view.attrs, requested.get(view.row.id)?.events?.events ?? []).output.map(genAiTextContent)].some((text) => text?.trim() === stated.output?.trim())));
+  // The stored copy of a long event is short, and a request for a tool may have stood in the rest. A reason for the end of the call tells.
+  const lastCall = mainGenerations.reduce<SpanView | undefined>((last, view) => !last || (view.ended ?? Infinity) >= (last.ended ?? Infinity) ? view : last, undefined);
+  const requestUnclear = onlyInEvent && gap?.unknown === "unreadable" && !!lastCall && !finishReasons(lastCall.attrs).length;
   const evidence: EndingEvidence = { agents: new Set((innerAgent ? [innerAgent] : agentRoots).map((view) => view.row.id)), // The last own model call only stands in for a reply that nobody recorded.
     reply: source === "agentRoot" || source === "selected" ? { value: selected!.output, spanId: selected!.row.id, holder: selected!.row.id, unrecorded: emptyReply && !provenEmpty || doubt === "empty" || beforeTool } : { ...replyAround(views, ancestry), spanId: null, unrecorded: true },
     answersWithTool: (id) => { const request = requested.get(id); return !!request && asksOnlyForOutput(request); },
@@ -479,7 +483,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
   const snapshot: Snapshot = {
     version: SNAPSHOT_VERSION, runId: run.id, runName: clipped(text(run.display_name ?? run.event_name ?? run.name ?? run.id) ?? "Unavailable", L.MAX_NAME), capturedAt: Date.now(),
     complete, spanCount: spans.length, warnings, input, output: { value: safeOutput.value, spanId: selected?.row.id ?? null, source,
-      complete: complete && !!selected?.complete && selected.outputCompletion !== "unconfirmed" && !outputCut && safeOutput.value !== null && !safeOutput.redacted && !safeOutput.truncated && !doubt && (!emptyReply || provenEmpty), ...(doubt ? { doubt } : {}), ...(provenEmpty ? { empty: true } : emptyReply && contradicted ? { empty: false } : {}) },
+      complete: complete && !!selected?.complete && selected.outputCompletion !== "unconfirmed" && !outputCut && !requestUnclear && safeOutput.value !== null && !safeOutput.redacted && !safeOutput.truncated && !doubt && (!emptyReply || provenEmpty), ...(doubt ? { doubt } : {}), ...(provenEmpty ? { empty: true } : emptyReply && contradicted ? { empty: false } : {}) },
     tools, toolsComplete, ...(unrecordedTools ? { unrecordedTools } : {}), ...(gap?.unknown === "silent" ? { responseContentMissing: true as const } : {}), ...(modelCallMissing ? { modelCallMissing: true as const, ...(gap?.otherAgent ? { otherAgentAsked: true as const } : {}) } : {}), ...(failedRoots ? { failedRoots } : {}), ending, agentCalls: gap?.noModel ? "missing" : "recorded", ...(mentionedNames?.length && !crowded ? { mentionedNames } : {}), metrics: { inputTokens: metric(generations, "inputTokens"), outputTokens: metric(generations, "outputTokens"), totalTokens: metric(generations, "totalTokens"),
       durationMs: complete ? Math.max(...views.map((view) => view.ended!)) - Math.min(...views.map((view) => view.started!)) : null,
       costUsd: metric(generations, "cost"), toolCalls: missing || crowded ? null : toolRows.length,

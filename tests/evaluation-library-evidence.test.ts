@@ -5,7 +5,7 @@ import { snapshotRun } from "../src/evaluations/snapshot";
 import { parseOtlpRequest } from "../src/parse";
 
 type Values = Record<string, unknown>;
-interface Step { id: number; parent?: number; at: number; end: number; values?: Values; events?: [string, Values, object?][]; more?: object }
+interface Step { id: number; parent?: number; at: number; end: number; values?: Values; events?: [string, Values, object?][]; more?: object; /** The loader withheld the stored events of this step. */ unread?: true }
 const RUN = { id: "a".repeat(32), name: "Support", last_updated_at: 10 };
 const REFUND = "issue_refund", CHAT = { "gen_ai.operation.name": "chat", "gen_ai.request.model": "m" };
 const call = [{ id: "c1", type: "function", function: { name: REFUND, arguments: "{}" } }];
@@ -18,7 +18,7 @@ function snapshot(...steps: Step[]) {
   const spans = parseOtlpRequest({ resourceSpans: [{ scopeSpans: [{ spans: steps.map(({ id: own, parent, at, end, values = {}, events = [], more }) => ({ traceId: RUN.id, spanId: id(own), parentSpanId: parent === undefined ? undefined : id(parent), name: "step",
     startTimeUnixNano: nanos(at), endTimeUnixNano: nanos(end), status: { code: 1 }, attributes: attributes(values), events: events.map(([name, given, lost]) => ({ name, attributes: attributes(given), ...lost })), ...more })) }] }] });
   return snapshotRun(RUN, spans.map((span): SnapshotSpan => ({ id: span.spanId, run_id: RUN.id, parent_span_id: span.parentSpanId ?? null, name: span.name, span_type: span.spanType, status: span.status, input_payload: span.inputPayload ?? null, output_payload: span.outputPayload ?? null,
-    start_time_ms: span.startTimeMs, end_time_ms: span.endTimeMs, duration_ms: span.durationMs, model: span.model, provider: span.provider, attributes: JSON.stringify(span.attributes), otlp_evidence: JSON.stringify(span.otlpEvidence) })));
+    start_time_ms: span.startTimeMs, end_time_ms: span.endTimeMs, duration_ms: span.durationMs, model: span.model, provider: span.provider, attributes: JSON.stringify(span.attributes), ...(steps.find(step => id(step.id) === span.spanId)?.unread ? { otlp_evidence: null, unavailable: { otlpEvidence: true } } : { otlp_evidence: JSON.stringify(span.otlpEvidence) }) })));
 }
 const agent = (more: Partial<Step> = {}): Step => ({ id: 1, at: 0, end: 100, ...more, values: { "gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": "support", ...more.values } });
 const model = (more: Partial<Step> = {}): Step => ({ id: 2, parent: 1, at: 1, end: 9, values: CHAT, events: [["gen_ai.user.message", { content: "Where?" }], ["gen_ai.choice", { message: "fine" }]], ...more });
@@ -183,9 +183,27 @@ describe("words before a tool that an agent step repeats are not its reply", () 
     const answer = model({ id: 4, at: 20, end: 29, events: [["gen_ai.choice", { message: words, finish_reason: "end_turn" }]] });
     if (reason !== "tool_use") expect(judge(tools("forbidden"), first, asked, ...rest, { ...answer, values: asked.values })).toBe("pass");
   });
-  test("a reply of the agent in words of its own, or of a later call, is one", () => {
+  test("when words and request stand in two events of one call, or the stored copy of the words is short", () => {
+    const [first, , ran] = steps(null), request = { role: "assistant", tool_calls: [{ id: "c1", type: "function", function: { name: "lookup_order", arguments: "{}" } }] }, long = "Let me look up that order. ".repeat(200);
+    const apart = [first, model({ events: [["gen_ai.choice", { message: words }], ["gen_ai.choice", { message: request }]] }), ran];
+    const cut = [agent({ events: [["gen_ai.choice", { message: long }]] }), model({ values: { ...CHAT, "gen_ai.input.messages": [{ role: "user", parts: [{ type: "text", content: "Where?" }] }] }, events: [["gen_ai.choice", { message: { ...request, content: long } }]] }), ran];
+    const joined = [agent({ events: [["gen_ai.choice", { message: `First words. ${words}` }]] }), ...steps(null).slice(1)];
+    for (const run of [apart, cut, joined]) for (const rule of [tools("forbidden"), text("notContains", "refunded"), text("contains", "look up")]) expect(judge(rule, ...run)).toBe("inconclusive");
+  });
+  test("when the events of the agent step are too large for the loader to read", () => {
+    const [first, call, ran] = steps("tool_use"), answer = model({ id: 4, at: 20, end: 29, events: [["gen_ai.choice", { message: "On its way", finish_reason: "end_turn" }]] });
+    for (const reason of ["tool_use", "end_turn"]) expect(judge(tools("forbidden"), { ...steps(reason)[0], unread: true }, call, ran)).toBe("inconclusive");
+    expect(judge(tools("forbidden"), { ...first, unread: true }, call, ran, answer)).toBe("pass");
+  });
+  test("a long reply in events can be checked when a reason says that the model was done", () => {
+    const long = "On its way. ".repeat(500), said: Step["events"] = [["gen_ai.choice", { message: { role: "assistant", content: long }, finish_reason: "end_turn" }]];
+    expect(judge(text("notContains", "refunded"), agent({ events: said }), model({ events: said }))).toBe("pass");
+  });
+  test("a reply that the agent states as an attribute, or that a later call wrote, is one", () => {
     const [first, ...rest] = steps("end_turn"), own = { ...first, events: [["gen_ai.choice", { message: "On its way", finish_reason: "end_turn" }]] as Step["events"] };
-    expect(judge(tools("forbidden"), own, ...rest)).toBe("pass");
+    // An event of the agent alone does not show that anything came after the tool.
+    expect(judge(tools("forbidden"), own, ...rest)).toBe("inconclusive");
+    expect(judge(tools("forbidden"), agent({ values: { "gen_ai.output.messages": [{ role: "assistant", parts: [{ type: "text", content: "On its way" }] }] } }), ...rest)).toBe("pass");
     expect(judge(tools("forbidden"), own, ...rest, model({ id: 4, at: 20, end: 29, events: [["gen_ai.choice", { message: "On its way", finish_reason: "end_turn" }]] }))).toBe("pass");
   });
 });
