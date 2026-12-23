@@ -103,7 +103,7 @@ export function signed(value: number | null, unit = ""): string | null {
 export function experimentLabels({ name, partial, summary, derivedFrom, origin, batch }: ExperimentSummary): string[] {
   const missing = partial?.missing.length ?? 0;
   return [...(missing ? [`Partial: ${summary.total - missing} of ${summary.total} cases`] : []), ...(derivedFrom ? [derivedFrom.mode === "unfinished" ? "Retried checks" : "Regraded"] : []),
-    ...(origin ? ["Prompt run"] : []), ...(batch && batch.passes > 1 && !name.includes(`pass ${batch.pass} of ${batch.passes}`) ? [`Pass ${batch.pass} of ${batch.passes}`] : [])];
+    ...(origin ? ["Prompt run"] : []), ...(batch && batch.passes > 1 && !name.includes(`run ${batch.pass} of ${batch.passes}`) ? [`Run ${batch.pass} of ${batch.passes}`] : [])];
 }
 
 /** The command asks this address unless it is told another one. */

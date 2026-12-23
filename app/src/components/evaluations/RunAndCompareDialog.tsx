@@ -38,7 +38,7 @@ function comparable(experiments: readonly ExperimentSummary[], { datasetId, vers
     && !item.partial && !item.derivedFrom && !item.origin && (!item.batch || item.batch.pass === 1 && finished.get(item.batch.id) === item.batch.passes)).sort((a, b) => b.createdAt - a.createdAt).slice(0, BASELINE_OPTIONS);
 }
 /** The first pass stands for the whole batch, so its own number would mislead. */
-const titleOf = ({ name, batch }: ExperimentSummary) => batch && batch.passes > 1 ? name.replace(` · pass ${batch.pass} of ${batch.passes}`, "") : name;
+const titleOf = ({ name, batch }: ExperimentSummary) => batch && batch.passes > 1 ? name.replace(` · run ${batch.pass} of ${batch.passes}`, "") : name;
 /** The newest result that asked about every case. A case without a usable run did not pass either, so it must stay on offer. */
 const rerunnable = (experiments: readonly ExperimentSummary[], { datasetId, version, hash }: DatasetRevision) => experiments.filter(item => item.datasetId === datasetId && item.datasetVersion === version && item.datasetHash === hash
   && item.status === "completed" && !item.error && !item.derivedFrom && !item.origin && !item.partial?.missing.some(({ reason }) => reason === "notSelected")

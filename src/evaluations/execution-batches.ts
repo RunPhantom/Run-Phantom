@@ -197,9 +197,9 @@ export class BatchRunner {
         signal.throwIfAborted();
         this.#executions.assertCurrent(job.generation);
         job.execution = null;
-        if (!captured) throw new EvaluationError(`Pass ${pass} of ${request.runsPerCase} did not finish`, 409);
+        if (!captured) throw new EvaluationError(`Run ${pass} of ${request.runsPerCase} did not finish`, 409);
         judgeCalls += await this.#grade(plan, job, pass, captured);
-        if (pass < request.runsPerCase && request.judgeConsent && judgeCalls >= request.judgeConsent.maxCalls) throw new EvaluationError("The limit for judge calls was reached before the last pass", 409);
+        if (pass < request.runsPerCase && request.judgeConsent && judgeCalls >= request.judgeConsent.maxCalls) throw new EvaluationError("The limit for judge calls was reached before the last run", 409);
       }
       this.#finish(id, "completed", null);
     } catch (cause) {
@@ -217,7 +217,7 @@ export class BatchRunner {
     const graded = captured.map(({ caseId, graded }): GradedCase => ({ pass, caseId, ...graded }));
     const byCase = new Map(captured.map(item => [item.caseId, item]));
     const { experiment, finished } = this.#db.transaction(() => {
-      const queued = this.#evaluations.enqueue({ name: request.runsPerCase > 1 ? `${name} · pass ${pass} of ${request.runsPerCase}` : name, revision, gate,
+      const queued = this.#evaluations.enqueue({ name: request.runsPerCase > 1 ? `${name} · run ${pass} of ${request.runsPerCase}` : name, revision, gate,
         results: chosen.flatMap(item => { const run = byCase.get(item.id); return run ? [pendingCase(item, run.graded.runId, run.snapshot)] : []; }),
         missing: revision.cases.flatMap(item => missing.find(left => left.caseId === item.id) ?? (byCase.has(item.id) ? [] : [{ caseId: item.id, caseName: item.name, reason: "noRun" as const, ...(problems.has(item.id) ? { detail: problems.get(item.id)! } : {}) }])),
         origin: { batch: { id, pass, passes: request.runsPerCase, minPassing } },

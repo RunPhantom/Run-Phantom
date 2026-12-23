@@ -12,7 +12,7 @@ function mark({ changes, version }: MarkedHistoryEntry): string {
   const words = [changes.includes("input") && "Input", changes.includes("checks") && "Checks"].filter(Boolean);
   return words.length ? `${words.join(" and ").replace("and C", "and c")} changed in revision ${version}` : "Check engine updated";
 }
-const labels = (item: MarkedHistoryEntry) => [`Revision ${item.version}`, moment(item.createdAt), item.batch && `pass ${item.batch.pass} of ${item.batch.passes}`, item.derivedFrom && "regraded from saved evidence", item.partial && "partial experiment", item.origin === "promptRun" && "prompt run"].filter(Boolean).join(" · ");
+const labels = (item: MarkedHistoryEntry) => [`Revision ${item.version}`, moment(item.createdAt), item.batch && `run ${item.batch.pass} of ${item.batch.passes}`, item.derivedFrom && "regraded from saved evidence", item.partial && "partial experiment", item.origin === "promptRun" && "prompt run"].filter(Boolean).join(" · ");
 
 /** No pass rate, because the rows above and below a divider do not answer the same question. */
 export function CaseHistory({ datasetId, caseId }: { datasetId: string; caseId: string }) {

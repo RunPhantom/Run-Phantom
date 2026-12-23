@@ -169,7 +169,7 @@ async function runBatch(daemon: Daemon, request: BatchRequest, label: string, si
       await daemon.read<ExecutionBatch>(`${BATCHES}/${batch.id}/cancel`, {});
       stop("Stopped. Calls that were already sent may still have changed something.");
     }
-    const { progress } = batch, line = !progress ? "" : `${label}: ${batch.runsPerCase > 1 ? `pass ${progress.pass} of ${batch.runsPerCase}, ` : ""}${progress.waiting ? "waiting for late steps" : `${progress.answered} of ${progress.total} calls ended`}`;
+    const { progress } = batch, line = !progress ? "" : `${label}: ${batch.runsPerCase > 1 ? `run ${progress.pass} of ${batch.runsPerCase}, ` : ""}${progress.waiting ? "waiting for late steps" : `${progress.answered} of ${progress.total} calls ended`}`;
     if (line && line !== shown) say(line);
     shown = line;
     await new Promise<void>(resolve => { const timer = setTimeout(resolve, 400); signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true }); });
