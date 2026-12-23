@@ -137,12 +137,29 @@ test("an empty trace decides nothing", () => {
 
 test("a failed forbidden check names the tool that ran", () => {
   const { status, reason } = evaluateRule(tools("forbidden", "delete_order", "issue_refund"), capture(root, reply, call("issue_refund")));
-  expect([status, reason]).toEqual(["fail", "issue_refund ran, but must not be called"]);
+  expect([status, reason]).toEqual(["fail", "issue_refund was called at step 1."]);
 });
 
-test("a failed forbidden check stays readable when many tools ran", () => {
-  const names = Array.from({ length: 17 }, (_, at) => `${"long_tool_name_".repeat(3)}${at}`);
-  expect(evaluateRule(tools("forbidden", ...names), capture(root, reply, ...names.map(name => call(name)))).reason).toBe(`${names.slice(0, 3).join(", ")} and 14 more ran, but must not be called`);
+test("a recorded call still breaks a tool path or a limit when no model call was recorded", () => {
+  const path = (extra: "forbid" | "allow", ...names: string[]): Rule => ({ kind: "calls", order: "any", extra, calls: names.map(name => ({ name })) });
+  const limit = (max: number, tool?: string): Rule => ({ kind: "limit", measure: "toolCalls", max, ...(tool ? { tool } : {}) });
+  const captured = capture(root, call("issue_refund"), call("again", { start_time_ms: 30, end_time_ms: 40, attributes: '{"gen_ai.operation.name":"execute_tool","gen_ai.tool.name":"issue_refund"}' }));
+  for (const [rule, status, reason] of [
+    [path("forbid", "lookup_order"), "fail", "issue_refund was called but is not in the expected path."], [path("forbid", "issue_refund"), "fail", "issue_refund was called 2 times. Expected 1."],
+    [limit(1), "fail", "Tools were called 2 times. The maximum is 1."], [limit(0, "issue_refund"), "fail", "issue_refund was called 2 times. The maximum is 0."],
+    [path("forbid", "issue_refund", "issue_refund"), "inconclusive", ADVICE], [path("allow", "lookup_order"), "inconclusive", ADVICE], [limit(2), "inconclusive", ADVICE], [limit(0, "lookup_order"), "inconclusive", ADVICE],
+  ] as const) expect([rule, evaluateRule(rule, captured)]).toEqual([rule, expect.objectContaining({ status, reason: typeof reason === "string" ? reason : expect.stringMatching(reason) })]);
+});
+
+test("a limit on model calls needs a recorded model call", () => {
+  const limit = (bounds: { min?: number; max?: number }): Rule => ({ kind: "limit", measure: "modelCalls", ...bounds });
+  const inner = { ...reply, parent_span_id: "search", start_time_ms: 12, end_time_ms: 15 };
+  for (const captured of [capture(root), capture(root, call("search"), inner)]) for (const bounds of [{ max: 3 }, { min: 2 }]) {
+    expect(evaluateRule(limit(bounds), captured)).toMatchObject({ status: "inconclusive", reason: expect.stringContaining("No model call was recorded for the agent") });
+  }
+  // Calls that were recorded can still break a maximum.
+  expect(evaluateRule(limit({ max: 0 }), capture(root, call("search"), inner)).status).toBe("fail");
+  expect(evaluateRule(limit({ max: 1 }), capture(root, reply)).status).toBe("pass");
 });
 
 test("a blank scenario name or reply gets a plain message", () => {

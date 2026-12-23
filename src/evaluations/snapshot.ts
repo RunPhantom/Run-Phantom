@@ -5,16 +5,18 @@ import type { NormalizedSpan } from "../spans/normalized";
 import { outputCompletionEvidence, type OutputCompletion } from "../spans/completion";
 import { sanitizeWithReport } from "../verification/serialization";
 import { toolCoverageGap } from "./requested-tools";
+import { receiptOf, wholeAttributes } from "./long-attributes";
 import { noModelCall } from "./tool-evidence";
 import { modelEvents } from "./tool-requests";
 import { isMasked, isWithheld } from "./tool-response";
-import { EVALUATION_LIMITS as L, SNAPSHOT_VERSION, type Snapshot, type SnapshotRun, type SnapshotSpan, type ToolArgumentEvidence } from "./protocol";
+import { EVALUATION_LIMITS as L, SNAPSHOT_VERSION, type Snapshot, type SnapshotRun, type SnapshotSpan, type ToolArgumentEvidence, type ToolResultEvidence } from "./protocol";
 import { EvaluationError, isToolName, parseId } from "./validation";
 import { hasDuplicateJsonKeys } from "../json-keys";
 import { LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 import { decimalSum } from "./decimal";
 import { addSnapshotExtras } from "./snapshot-extras";
 import { bytes, clipped, sanitizeSnapshotText } from "./snapshot-text";
+import { addAgentContext, agentContext, CONTEXT_MARK_BYTES } from "./agent-context";
 
 export { sanitizeInput, sanitizeSnapshotText } from "./snapshot-text";
 
@@ -38,6 +40,7 @@ interface SpanView {
   input: string | null; output: string | null; started: number | null; ended: number | null; complete: boolean;
   outputCompletion: OutputCompletion;
   inputSource: ToolArgumentEvidence["source"];
+  outputSource: ToolResultEvidence["source"];
   error: boolean; statusKnown: boolean; provider: string; model: string;
   inputTokens: number | null; outputTokens: number | null; totalTokens: number | null; cost: number | null;
 }
@@ -149,7 +152,11 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     if (!attrsAvailable) { attrs = {}; truncated = true; warn("Some span attributes were withheld or malformed; dependent measurements are unavailable."); }
     const unavailableInput = row.unavailable?.input || row.input_payload !== null && bytes(row.input_payload) > L.MAX_PAYLOAD_BYTES;
     const unavailableOutput = row.unavailable?.output || row.output_payload !== null && bytes(row.output_payload) > L.MAX_PAYLOAD_BYTES;
-    if (unavailableInput || unavailableOutput) { truncated = true; warn("Some payloads were withheld by the acquisition size limit."); }
+    if (unavailableInput || unavailableOutput) {
+      // A tool result keeps its own state on its call, so a large one does not make the rest of the run unusable.
+      truncated ||= !!unavailableInput || row.span_type !== "TOOL_CALL";
+      warn("Some payloads were withheld by the acquisition size limit.");
+    }
     let normalized: NormalizedSpan = { kind: "other" };
     let adapterInput: string | undefined, adapterOutput: string | undefined;
     try {
@@ -161,6 +168,8 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     const inputSource: ToolArgumentEvidence["source"] = row.input_payload !== null ? "inputPayload" : adapterInput !== undefined ? "adapterInput"
       : typeof attrs["runphantom.input"] === "string" ? "runphantomInput" : null;
     const output = unavailableOutput ? null : row.output_payload ?? adapterOutput ?? (typeof attrs["runphantom.output"] === "string" ? attrs["runphantom.output"] : null);
+    const outputSource: ToolResultEvidence["source"] = row.output_payload !== null ? "outputPayload" : adapterOutput !== undefined ? "adapterOutput"
+      : typeof attrs["runphantom.output"] === "string" ? "runphantomOutput" : null;
     const started = finite(row.start_time_ms), ended = finite(row.end_time_ms);
     const complete = started !== null && ended !== null && ended >= started && ended > 0;
     const status = typeof row.status === "string" ? row.status.toUpperCase() : "";
@@ -172,7 +181,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     if (totalTokens !== null && inputTokens !== null && outputTokens !== null && totalTokens !== inputTokens + outputTokens) {
       totalTokens = null; warn("A reported token total conflicts with its input/output counts.");
     }
-    return { row, attrs, attrsAvailable, normalized, input, inputSource, output, started, ended, complete, outputCompletion, error,
+    return { row, attrs, attrsAvailable, normalized, input, inputSource, output, outputSource, started, ended, complete, outputCompletion, error,
       statusKnown: attrsAvailable && ["OK", "UNSET", "ERROR"].includes(status),
       provider: text(first(attrs, ["gen_ai.provider.name", "llm.provider", "ai.model.provider", "gen_ai.system", "llm.system"], row.provider)) ?? "Unavailable",
       model: text(first(attrs, ["gen_ai.response.model", "ai.response.model", "llm.response.model_name", "gen_ai.request.model", "ai.model.id", "llm.model_name", "llm.request.model_name", "llm.request.model"], row.model)) ?? "Unavailable",
@@ -291,14 +300,15 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     return { spanId: view.row.id, name: name ?? "Unavailable", startedAt: view.started, endedAt: view.ended, error: view.error, arguments: argumentsEvidence };
   }).sort((a, b) => (a.startedAt ?? Infinity) - (b.startedAt ?? Infinity));
   if (tools.length !== toolRows.length) { toolsComplete = false; truncated = true; warn("Tool evidence list was bounded; name/order assertions are unavailable."); }
-  const gap = toolCoverageGap(views.map((view) => {
+  const requests = views.map((view) => {
     const ancestors = ancestry.get(view.row.id)!, tool = ancestors.findIndex((ancestor) => ancestor.row.span_type === "TOOL_CALL");
-    return { id: view.row.id, type: view.row.span_type, attributes: view.attrsAvailable ? view.attrs : null,
+    return { id: view.row.id, type: view.row.span_type, attributes: view.attrsAvailable ? view.attrs : wholeAttributes(view.row),
       output: view.row.output_payload, responseWithheld: isWithheld(view.row.output_payload), failed: view.error, label: view.row.name, parent: view.row.parent_span_id ?? null, started: view.started,
-      events: view.row.unavailable?.otlpEvidence || bytes(view.row.otlp_evidence ?? "") > L.MAX_PAYLOAD_BYTES ? null : modelEvents(view.row.otlp_evidence),
+      events: receiptOf(view.row) === null || !view.row.whole && bytes(view.row.otlp_evidence ?? "") > L.MAX_PAYLOAD_BYTES ? null : modelEvents(receiptOf(view.row)),
       toolName: view.normalized.kind === "tool" ? view.normalized.name : view.row.name,
       enclosing: (tool < 0 ? ancestors : ancestors.slice(0, tool)).map((ancestor) => ancestor.row.id), delegated: tool >= 0 || [view, ...ancestors].some(isSubagent) };
-  }));
+  });
+  const gap = toolCoverageGap(requests);
   let unrecordedTools: string[] | undefined;
   const modelCallMissing = toolsComplete && gap?.unknown === "noModel";
   const mentionedNames = gap?.mentions.filter((name) => isToolName(name) && sanitizeSnapshotText(name).value === name);
@@ -336,30 +346,36 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
       errorSpans: views.every((view) => view.statusKnown) ? views.filter((view) => view.error).length : null },
     models, redacted, truncated,
   };
-  addSnapshotExtras(snapshot, run, spans);
+  const toolStarts = toolRows.flatMap((view) => view.started ?? []);
+  const context = agentContext(mainGenerations.map((view) => ({ normalized: view.normalized, input: view.input, attributes: view.attrs, startedAt: view.started,
+    readable: view.attrsAvailable && !view.row.unavailable?.input })), input, toolStarts.length ? Math.min(...toolStarts) : null, sanitizeSnapshotText);
+  const evidenceLimit = L.MAX_SNAPSHOT - (context ? CONTEXT_MARK_BYTES : 0);
   // Absent argument evidence stays unavailable; preserve established identity/timing evidence first.
-  for (let i = snapshot.tools.length - 1; i >= 0 && bytes(JSON.stringify(snapshot)) > L.MAX_SNAPSHOT; i--) {
+  for (let i = snapshot.tools.length - 1; i >= 0 && bytes(JSON.stringify(snapshot)) > evidenceLimit; i--) {
     delete snapshot.tools[i].arguments;
     snapshot.truncated = true;
     warn("Tool argument evidence was shortened to the snapshot storage limit.");
   }
-  if (snapshot.mentionedNames && bytes(JSON.stringify(snapshot)) > L.MAX_SNAPSHOT) {
+  if (snapshot.mentionedNames && bytes(JSON.stringify(snapshot)) > evidenceLimit) {
     delete snapshot.mentionedNames; delete snapshot.unrecordedTools;
     snapshot.toolsComplete = false; snapshot.metrics.toolCalls = null; snapshot.truncated = true;
     warn("Names in the responses were left out at the snapshot storage limit. Checks that depend on an absent tool are inconclusive.");
   }
-  while (bytes(JSON.stringify(snapshot)) > L.MAX_SNAPSHOT && (snapshot.tools.length || snapshot.models.length)) {
+  while (bytes(JSON.stringify(snapshot)) > evidenceLimit && (snapshot.tools.length || snapshot.models.length)) {
     snapshot.truncated = true;
     if (snapshot.tools.length) { snapshot.tools.pop(); snapshot.toolsComplete = false; delete snapshot.unrecordedTools; }
     else snapshot.models.pop();
     warn("Snapshot evidence was shortened to its storage limit; independent numeric measurements remain intact.");
   }
   if (bytes(JSON.stringify(snapshot)) > L.MAX_SNAPSHOT) throw new EvaluationError("Snapshot exceeds its storage limit", 413);
+  addSnapshotExtras(snapshot, views.map(({ row, complete, output, outputSource }, index) =>
+    ({ row, complete, output, outputSource, attributes: requests[index].attributes, ancestors: ancestry.get(row.id)!.map((ancestor) => ancestor.row.id) })), sanitizeSnapshotText, evidenceLimit);
   // Existing output/tools/metrics and verdict semantics take priority over optional provenance storage.
-  const remaining = L.MAX_SNAPSHOT - bytes(JSON.stringify(snapshot)) - 32;
+  const remaining = evidenceLimit - bytes(JSON.stringify(snapshot)) - 32;
   if (remaining > 0) {
     const definitions = deriveCapturedAgentDefinitions(spans, Math.min(remaining, AGENT_DEFINITION_LIMITS.metadataBytes));
     if (definitions) snapshot.agentDefinitions = definitions;
   }
+  addAgentContext(snapshot, context, L.MAX_SNAPSHOT);
   return snapshot;
 }

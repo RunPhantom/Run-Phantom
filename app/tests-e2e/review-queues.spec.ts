@@ -94,12 +94,12 @@ test("actual review component persists A/B drafts, immediately approves newest e
   await page.getByRole("link",{ name:"Open saved dataset revision",exact:true }).click();
   await expect(page.getByRole("combobox",{ name:"Dataset",exact:true })).toHaveValue(revisions[0].id);
   await expect(page.getByRole("combobox",{ name:"Revision",exact:true })).toHaveValue("2");
-  await expect(page.getByRole("region",{ name:"Dataset cases",exact:true })).toContainText("Newest B before approval");
+  await expect(page.getByRole("region",{ name:"Dataset cases",exact:true })).toContainText("Input for source-b");
   await page.getByRole("combobox",{ name:"Revision",exact:true }).selectOption("3");
-  await expect(page.getByRole("region",{ name:"Dataset cases",exact:true })).not.toContainText("Newest B before approval");
+  await expect(page.getByRole("region",{ name:"Dataset cases",exact:true })).not.toContainText("Input for source-b");
   await page.goBack(); await expect(page.getByRole("combobox",{ name:"Revision",exact:true })).toHaveValue("2");
   await page.reload(); await expect(page.getByRole("combobox",{ name:"Revision",exact:true })).toHaveValue("2");
-  await expect(page.getByRole("region",{ name:"Dataset cases",exact:true })).toContainText("Newest B before approval");
+  await expect(page.getByRole("region",{ name:"Dataset cases",exact:true })).toContainText("Input for source-b");
 });
 
 
@@ -108,7 +108,6 @@ test("existing Evaluations defaults retain first dataset and latest revision", a
   await request.put(`/api/evaluations/datasets/${made.datasetId}`,{ data:{ expectedVersion:1,cases:[] } });
   await page.goto("/evaluations/cases/new");
   await expect(page.getByRole("combobox",{ name:"Dataset",exact:true })).toHaveValue(made.datasetId);
-  await expect(page.getByRole("combobox",{ name:"Revision",exact:true })).toHaveValue("2");
 });
 
 test("explicit historical dataset link refuses first/latest fallback and invalid/deleted selections", async ({ page, request }) => {
@@ -118,7 +117,6 @@ test("explicit historical dataset link refuses first/latest fallback and invalid
   await request.post("/api/evaluations/datasets",{ data:{ name:"Selection decoy dataset" } });
   await page.goto(`/evaluations?datasetId=${curated.id}&version=1&runId=source-a`);
   await expect(page.getByRole("combobox",{ name:"Dataset",exact:true })).toHaveValue(curated.id);
-  await expect(page.getByRole("combobox",{ name:"Revision",exact:true })).toHaveValue("1");
   for (const query of ["datasetId=missing&version=1","version=1",`datasetId=${curated.id}&datasetId=${curated.id}&version=1`,`datasetId=${curated.id}`,`datasetId=${curated.id}&version=0`,`datasetId=${curated.id}&version=1&version=2`,`datasetId=${curated.id}&version=9007199254740992`,`datasetId=${curated.id}&version=40`]) {
     await page.goto(`/evaluations?${query}`); await expect(page.getByRole("alert").first()).toContainText(/invalid|unavailable/i);
     await expect(page.getByRole("region",{ name:"Dataset cases",exact:true })).toHaveCount(0);

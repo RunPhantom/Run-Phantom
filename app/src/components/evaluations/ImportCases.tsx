@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { importDatasets, planImport, suggestColumns, type ColumnMatch, type ImportPlan, type ImportTable } from "../../../../src/evaluations/case-import";
 import { caseReaders } from "../../../../src/evaluations/case-readers";
 import { EVALUATION_LIMITS, type DatasetFileV2, type Rule } from "../../../../src/evaluations/protocol";
@@ -8,13 +8,20 @@ import { plural } from "../../utils/helpers";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { DisabledReason, Field, Select } from "./field";
-import { buildRule, emptyRule, RuleEditor, type RuleDraft } from "./RuleEditor";
-import { useWarnBeforeUnload } from "./unsaved-work";
+import { CheckPicker } from "./CheckPicker";
+import { CheckSentence } from "./CheckSentence";
+import { readCheck } from "./check-text";
+import { UnfinishedText } from "./rule-forms/form";
+import { runFacts } from "./run-facts";
+import { useConfirmLoss, useUnsavedWork } from "./unsaved-work";
 
 const FIELDS: ReadonlyArray<{ field: keyof ColumnMatch; label: string; none: string }> = [
   { field: "input", label: "Input", none: "Choose a column" }, { field: "name", label: "Case name", none: "Use the input" }, { field: "expectedAnswer", label: "Expected answer", none: "None" },
   { field: "tags", label: "Tags", none: "None" }, { field: "key", label: "Stable key", none: "Create from the name" },
 ];
+const NO_RUN = runFacts();
+/** "file" is what choosing another file drops. */
+const BELONGS_TO = ["file"] as const;
 const SHOWN_ROWS = 3, SHOWN_PROBLEMS = 50;
 const text = (value: unknown) => typeof value === "string" ? value : value === undefined || value === null ? "" : JSON.stringify(value);
 const message = (cause: unknown) => cause instanceof Error ? cause.message : "Could not finish this.";
@@ -23,21 +30,27 @@ interface Outcome { plan: ImportPlan | null; datasets: DatasetFileV2[]; problem:
 /** Two steps after a file is chosen: match its columns, then check every line. Nothing is saved before the last button. */
 export function ImportCases({ fileName, table, onCancel, onImported }: { fileName: string; table: ImportTable; onCancel: () => void; onImported: (revisions: DatasetRevision[]) => void }) {
   const [match, setMatch] = useState<Partial<ColumnMatch>>(() => suggestColumns(table.columns));
-  const [contains, setContains] = useState(true), [drafts, setDrafts] = useState<RuleDraft[]>([]);
+  const [contains, setContains] = useState(true), [drafts, setDrafts] = useState<Array<{ id: number; rule: Rule }>>([]);
+  const [picking, setPicking] = useState(false), [editing, setEditing] = useState<number | null>(null), nextId = useRef(0), picked = useRef(false);
+  const [unfinished, setUnfinished] = useState<ReadonlySet<string>>(new Set());
+  const reportUnfinished = useCallback((id: string, open: boolean) => setUnfinished(before => { if (before.has(id) === open) return before; const next = new Set(before); if (open) next.add(id); else next.delete(id); return next; }), []);
   const [name, setName] = useState(() => fileName.replace(/\.[^.]+$/, "").slice(0, 100));
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   // Datasets that were saved before a later one failed. Trying again continues after them.
   const [saved, setSaved] = useState<DatasetRevision[]>([]);
-  const heading = useRef<HTMLHeadingElement>(null), reasonId = useId();
+  const heading = useRef<HTMLHeadingElement>(null), addButton = useRef<HTMLButtonElement>(null), reasonId = useId();
   useEffect(() => { heading.current?.focus(); }, []);
-  useWarnBeforeUnload(true);
+  const confirmLoss = useConfirmLoss();
+  useUnsavedWork(true, "file and its checks", BELONGS_TO);
   const answerCheck = contains && match.expectedAnswer !== undefined, checkCount = drafts.length + Number(answerCheck);
 
+  const reads = useMemo(() => drafts.map(draft => readCheck(draft.rule)), [drafts]);
   const rules = useMemo((): { rules: Rule[]; problem: string } => {
-    const built: Rule[] = [];
-    for (const [index, draft] of drafts.entries()) try { built.push(caseReaders.parseRule(buildRule(draft))); } catch (cause) { return { rules: [], problem: `Check ${index + 1}: ${message(cause)}` }; }
-    return { rules: built, problem: "" };
-  }, [drafts]);
+    const wrong = reads.findIndex(read => !read.ok);
+    if (wrong >= 0) return { rules: [], problem: `Finish check ${wrong + 1} or remove it.` };
+    if (unfinished.size) return { rules: [], problem: "Finish the text you are typing in a check." };
+    return { rules: reads.flatMap(read => read.ok ? [read.rule] : []), problem: "" };
+  }, [reads, unfinished]);
   const { plan, problem } = useMemo((): { plan: ImportPlan | null; problem: string } => {
     if (match.input === undefined) return { plan: null, problem: "Choose the column that holds the input." };
     if (!checkCount) return { plan: null, problem: "Add at least one check. A case without checks cannot fail." };
@@ -83,8 +96,12 @@ export function ImportCases({ fileName, table, onCancel, onImported }: { fileNam
         <div className="space-y-3">
           <h3>Checks for every imported case</h3>
           {match.expectedAnswer !== undefined && <label className="evaluation-consent"><input type="checkbox" checked={contains} onChange={event => setContains(event.target.checked)} /><span>The response contains the expected answer. A line without an answer uses only the other checks.</span></label>}
-          {drafts.map((draft, index) => <RuleEditor key={index} draft={draft} index={index} onChange={next => setDrafts(drafts.map((item, position) => position === index ? next : item))} onRemove={() => setDrafts(drafts.filter((_, position) => position !== index))} />)}
-          <Button variant="outline" size="sm" disabled={checkCount >= EVALUATION_LIMITS.MAX_RULES} onClick={() => setDrafts([...drafts, { ...emptyRule(), operation: "contains" }])}>Add a check</Button>
+          <UnfinishedText.Provider value={reportUnfinished}>{drafts.length > 0 && <ol className="check-list">{drafts.map(({ id, rule }, index) => <CheckSentence key={id} id={String(id)} position={index + 1} rule={rule} read={reads[index]} snapshot={null} facts={NO_RUN}
+            result={null} waiting={false} showProblem={false} editing={editing === id} onEdit={open => setEditing(open ? id : null)} onChange={next => setDrafts(list => list.map(item => item.id === id ? { id, rule: next } : item))}
+            onRemove={() => { setDrafts(list => list.filter(item => item.id !== id)); addButton.current?.focus(); }} />)}</ol>}</UnfinishedText.Provider>
+          <Button ref={addButton} variant="outline" size="sm" disabled={checkCount >= EVALUATION_LIMITS.MAX_RULES} onClick={() => { picked.current = false; setPicking(true); }}>Add a check</Button>
+          <CheckPicker open={picking} onOpenChange={setPicking} onPick={option => { const id = nextId.current++; picked.current = true; setPicking(false); setDrafts(list => [...list, { id, rule: option.create(NO_RUN) }]); setEditing(id); }}
+            onCloseAutoFocus={event => { event.preventDefault(); if (!picked.current) addButton.current?.focus(); }} />
         </div>
       </fieldset>
     </section>
@@ -99,7 +116,7 @@ export function ImportCases({ fileName, table, onCancel, onImported }: { fileNam
       {error && <p role="alert" className="text-13 text-rp-danger">{error}</p>}
       <div className="flex flex-wrap items-center gap-3">
         <Button loading={busy} disabled={!!outcome.problem} aria-describedby={outcome.problem ? reasonId : undefined} onClick={() => void run()}>{locked ? `Import the remaining ${plural(datasets.length - saved.length, "dataset")}` : `Import ${plural(ready, "case")}${datasets.length > 1 ? ` as ${datasets.length} datasets` : ""}`}</Button>
-        <Button variant="ghost" onClick={onCancel}>Choose another file</Button>
+        <Button variant="ghost" onClick={() => confirmLoss(BELONGS_TO, onCancel)}>Choose another file</Button>
         <DisabledReason id={reasonId} reason={!busy && outcome.problem} />
       </div>
     </section>

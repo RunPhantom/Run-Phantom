@@ -58,7 +58,7 @@ export function BatchProgress({ initial, resultPath, onAgain }: { initial: Execu
     </ul>
     <div className="flex flex-wrap items-center gap-3">
       {running ? <Button variant="destructive-outline" loading={stopping} onClick={() => void stop()}><Square aria-hidden="true" />Stop</Button> : <>
-        {path && <Button asChild><Link to={path} className="evaluation-result-link">{!data.explainedBy ? `See saved pass 1 of ${data.runsPerCase}` : path.includes("/compare?") ? "See the comparison" : "See the results"}</Link></Button>}
+        {path && <Button asChild><Link to={path} className="evaluation-result-link">{!data.explainedBy ? `See saved run 1 of ${data.runsPerCase}` : path.includes("/compare?") ? "See the comparison" : "See the results"}</Link></Button>}
         <Button variant={path ? "outline" : "default"} onClick={onAgain}>Run again</Button>
       </>}
       {running && <span className="evaluation-meta">Stopping cannot undo what your agent has already done.</span>}

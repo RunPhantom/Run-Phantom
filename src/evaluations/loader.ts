@@ -1,5 +1,6 @@
 import { getDrizzleDb } from "../db";
 import { EVALUATION_LIMITS as L, type SnapshotRun, type SnapshotSpan } from "./protocol";
+import { readLongAttributes } from "./long-attributes";
 import { snapshotRun, sanitizeSnapshotText } from "./snapshot";
 import { parseId, EvaluationError } from "./validation";
 
@@ -92,6 +93,7 @@ export function loadSnapshot(runId: string, outputSpanId?: string, budget?: Snap
         L.MAX_PAYLOAD_BYTES, L.MAX_PAYLOAD_BYTES, L.MAX_PAYLOAD_BYTES, L.MAX_PAYLOAD_BYTES, L.MAX_PAYLOAD_BYTES, runId) as Array<SnapshotSpan & { input_unavailable: number; output_unavailable: number; attributes_unavailable: number; otlp_unavailable: number }>;
     const spans: SnapshotSpan[] = rows.map(({ input_unavailable, output_unavailable, attributes_unavailable, otlp_unavailable, ...span }) => ({
       ...span, unavailable: { input: !!input_unavailable, output: !!output_unavailable, attributes: !!attributes_unavailable, otlpEvidence: !!otlp_unavailable } }));
+    readLongAttributes(db.$client, runId, spans);
     if (outputSpanId !== undefined && !spans.some((span) => span.id === outputSpanId)) throw new EvaluationError("Selected output span does not belong to this exact run", 400);
     return snapshotRun(run, spans, outputSpanId);
   });

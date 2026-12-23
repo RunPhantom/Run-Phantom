@@ -496,11 +496,12 @@ test("a run captured without response content says how to make its tool checks d
     expect(revised.ok(), await revised.text()).toBe(true);
     const experiment = await startEvaluation(request, runPhantom.url, await revised.json() as DatasetRevision, runId, "Refund check");
     await page.goto(`${runPhantom.url}/evaluations?experimentId=${experiment.id}&caseId=${experiment.results[0].caseId}`);
-    await expect(page.getByText(/The exporter recorded no response content, so.*Turn on content capture in the exporter/)).toHaveCount(contentOn ? 0 : 1);
+    // Once in the row of the case and once in its open panel.
+    await expect(page.getByText(/The exporter recorded no response content, so.*Turn on content capture in the exporter/)).toHaveCount(contentOn ? 0 : 2);
     await page.screenshot({ path: testInfo.outputPath(`experiment-content-${contentOn ? "on" : "off"}.png`), fullPage: true, animations: "disabled" });
 
     await page.goto(`${runPhantom.url}/evaluations?runId=${runId}`);
-    await expect(page.getByRole("region", { name: "Source snapshot", exact: true }).getByText(reply)).toBeVisible();
+    await expect(page.getByRole("region", { name: "From the run", exact: true }).getByText(reply)).toBeVisible();
     await expect(page.getByText(/recorded no response content for 2 model calls.*Turn on content capture in the exporter to fix this/)).toHaveCount(contentOn ? 0 : 1);
     await page.screenshot({ path: testInfo.outputPath(`snapshot-content-${contentOn ? "on" : "off"}.png`), fullPage: true, animations: "disabled" });
   }

@@ -56,7 +56,7 @@ test("CLI passes a complete versioned report", async () => {
   expect(JSON.parse(result.stdout).gate.pass).toBe(true);
 });
 
-test.each(["code:2", "toolargs:1", "toolargs:2", "toolargs:3", "toolcount:1", "toolcount:2", "toolbudget:1", "trajectory:1", "trajectory:2", "jsonpath:1"])("CLI accepts supported code evaluator %s", async version => {
+test.each(["code:2", "toolargs:1", "toolargs:2", "toolargs:3", "toolcount:1", "toolcount:2", "toolbudget:1", "trajectory:1", "trajectory:2", "calls:1", "calls:2", "limit:1", "limit:2", "jsonpath:1"])("CLI accepts supported code evaluator %s", async version => {
   const report = valid(); report.cases[0].checks[0].evaluatorVersion = version;
   const result = await cli(JSON.stringify(report));
   expect(result.code, result.stderr).toBe(0);

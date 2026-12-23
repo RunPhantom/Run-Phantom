@@ -24,7 +24,7 @@ test("a run without a recorded model call never passes a check that a tool did n
   page.on("dialog", dialog => void dialog.accept());
   for (const [runId, verdict, reason] of [
     [ROOT_ONLY, "inconclusive", /No model call was recorded for the agent, so Run Phantom cannot tell whether a tool ran\. Turn on tracing of model calls/],
-    [REFUNDED, "fail", /issue_refund ran, but must not be called/],
+    [REFUNDED, "fail", /issue_refund was called at step 1/],
     [ANSWERED, "pass", null],
   ] as const) {
     await page.goto(`${runPhantom.url}/evaluations?view=scenarios&runId=${runId}`);

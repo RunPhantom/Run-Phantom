@@ -1,0 +1,60 @@
+# Compare experiments and decide a release
+
+An experiment grades captured runs against one revision of a dataset. It keeps its own copy of the evidence, so its result never changes when a run, a dataset or a check changes later.
+
+## Read a result
+
+Each case is one row. Failed cases come first, then cases that could not be checked. Open a row to see its checks, the response, the tool path and your review. **Repeats** appears when each case ran several times, and the verdict then always comes from all runs. **History** shows the last eight full results on the dataset. A line between two columns marks a new revision.
+
+| Key | Action |
+| --- | --- |
+| `j` / `k` | Next or previous case |
+| `1` to `4` | All, failed, could not check, passed |
+| `p` / `f` | Choose Pass or Fail in your review |
+| `Ctrl` or `⌘` + `Enter` | Save the review from its note |
+| `Esc` | Close the case |
+
+## Approve a baseline
+
+**Approve as baseline** makes one finished experiment the reference for its dataset. It must cover every case with one run and no unknown result. Failures have to be accepted by name, and they still block the gate until they pass. Approving another experiment ends the earlier approval and keeps its record. An approved experiment is never removed to make room for new ones.
+
+Run Phantom compares with the approved baseline by default. Without one, it uses the last full result before the candidate and says so.
+
+## Regrade instead of running again
+
+After you change a check, **Regrade** applies the new checks to the saved evidence. It never calls your agent. The result is a new experiment that links to its source.
+
+- A changed input cannot be answered by an old run. The case shows as could not check.
+- A case added later has no result until you give it a run. In a comparison it is a **new case**: it must pass, and it is neither a regression nor an improvement.
+- A case without a run in the source stays marked as that.
+- A saved run shows which tools ran, but not whether a tool step is missing. A regrade therefore keeps every tool result that the recorded calls prove, such as a forbidden tool that ran. The rest shows as could not check. A run graded on the new revision, in a new experiment or added to the baseline, can decide it.
+- Runs can be added only to the approved baseline, and only for a case without usable evidence. Each regrade starts from the approved experiment, so a request has to repeat the runs that were added before. The page does that by itself. Only the newest regrade counts, so leaving a run out takes it back. If that regrade stops early, there is no decision until the baseline is graded again. To grade other runs of a candidate, start a new experiment.
+- An added run cannot replace a run that failed a check or that a model judged. It must pass every check that the saved run passed, in the form the check had then. An input that differs only in spaces is another input.
+- An added run that fails, or that a model still has to judge, needs `acceptFailures`, like a failure in an approval.
+- Checks by a model are asked again only after you set a limit.
+
+A comparison regrades the approved baseline by itself when no model is involved. **Retry unfinished checks** asks a model again only where no answer ever came back.
+
+## The release gate
+
+The page, the report and the command share one decision. See [release gates](../src/evaluations/release-gates.md) for the command, limits and exit codes.
+
+The sentence about chance is an exact two-sided sign test on the cases that changed. Fewer than six changes can never rule out chance. It is information only and never changes the gate.
+
+## HTTP
+
+All paths start with `/api/evaluations`.
+
+| Request | Result |
+| --- | --- |
+| `GET /experiments/:id/regrade-plan?version=N` | What a regrade would change. `mode=unfinished` plans a retry |
+| `POST /experiments/:id/regrade` | `{ name, version, mode, assignments?, judgeConsent?, allowMissing?, acceptFailures? }`. Repeating a request returns the same experiment |
+| `GET /experiments/:id/release?baseline=ID` | The comparison and the evidence behind the gate. `approved` is accepted |
+| `GET`, `POST /datasets/:id/baselines` | List approvals, or approve `{ version, experimentId, note?, acceptFailures? }` |
+| `DELETE /datasets/:id/baselines/current` | End the approval |
+| `GET`, `PUT`, `DELETE /datasets/:id/gate` | Read, set or remove `{ minPassRate, mustPassTags }` |
+| `GET /datasets/:id/history?limit=10` | One verdict per case for the last full results |
+| `GET /datasets/:id/cases/:caseId/history` | Every saved result of a case, with changes marked |
+| `GET /overview` | The latest result, baseline and gate of each dataset |
+
+`GET /compare` and `GET /experiments/:id/report` accept `baseline=approved`. They never start work. If the baseline is not ready they answer 409 with a `code`: `noBaseline`, `needsRegrade`, `regrading`, `needsConsent` or `candidateOutdated`.

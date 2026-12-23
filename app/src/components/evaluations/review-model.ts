@@ -1,3 +1,4 @@
+import { EVIDENCE_RUBRIC_EVALUATOR_VERSION } from "../../../../src/evaluations/evaluator-versions";
 import type { Experiment, Review, Rule, Status } from "../../api/evaluations";
 
 export type SamplePercent = 10 | 20 | 50;
@@ -89,7 +90,8 @@ export function judgeCalibration(cases: JudgedCase[], latest: Map<string, Review
     const rating = latest.get(row.caseId)?.rating;
     if (!rating || row.inputMatch !== "match" || row.status === "inconclusive" ||
       row.case.rules.length !== 1 || rule.kind !== "rubric" || row.checks.length !== 1 ||
-      check.source !== "llm" || check.status !== row.status || check.score === null ||
+      // Answers of yes or no have no passing score to move.
+      check.evaluatorVersion === EVIDENCE_RUBRIC_EVALUATOR_VERSION || check.source !== "llm" || check.status !== row.status || check.score === null ||
       !Number.isFinite(check.score) || check.score < 0 || check.score > 1 ||
       !Number.isFinite(rule.threshold) || rule.threshold < 0 || rule.threshold > 1 ||
       (check.score >= rule.threshold) !== (check.status === "pass")) continue;

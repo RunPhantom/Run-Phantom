@@ -36,13 +36,16 @@ without sending any requests or changing the frozen experiment.
 
 ## From a trace to a regression check
 
-1. Open an agent run and choose **More actions** > **Evaluate run**, or open **Evaluations** in the sidebar.
-2. Inspect its captured input and selected response. If several responses could represent the result, select the relevant span explicitly.
-3. Create a dataset and add a named case. Declare the expected output, JSON value, tool behavior or resource limit; review the expectation before saving.
-4. Choose a captured candidate run for every case and start an experiment. A later replay can supply another candidate run after its trace finishes.
-5. Inspect each result and its evidence. Compare a baseline and candidate experiment against the same dataset revision, then add a separate human review where useful.
+1. Open an agent run and choose **Create regression case**. You can also open a dataset and choose to add a case, then paste a run or write one without a run.
+2. Read the input and the response that will be judged. If several responses could represent the result, select the step yourself.
+3. Keep, change or remove the suggested checks. Each shows whether this run passes it. A case built from a bad run should have at least one check that fails.
+4. Name the case for what goes wrong, choose a dataset or create one, and save. Saving adds one dataset revision.
+5. Choose a captured candidate run for every case and start an experiment. A later replay can supply another candidate run after its trace finishes.
+6. Inspect each result and its evidence. Compare a baseline and candidate experiment against the same dataset revision, then add a separate human review where useful.
 
-To start from a tool call, open the span and choose **Create regression case**. Select a dataset or create one. The link carries only the run and span IDs. When the capture supports it, the editor suggests two checks that require the tool and allow zero recorded errors across the run. The response stays on automatic agent selection. Review the input, response and checks, then choose **Add case** and **Save new revision**. If the tool cannot be verified or the capture is incomplete, redacted or truncated, write your own checks or choose a different source.
+The [guide to checks](../../docs/evaluation-checks.md) describes every check and how your own code can report one.
+
+To start from a tool call, open the step and choose **Create regression case**. The link carries only the run and span IDs. The tool is suggested as a check only when its step can be identified. If the capture is incomplete, redacted or truncated, the editor says what it could not read.
 
 Evaluation scores captured evidence. Starting an experiment does not automatically rerun registered agents or reproduce their environment. The recorded candidate input must match the frozen case input; missing, redacted or different inputs make the case inconclusive. This prevents unrelated tasks from appearing to prove an improvement.
 
@@ -64,7 +67,7 @@ One rule in `tool-evidence.ts` decides this for every check, including scenarios
 
 A recorded forbidden or unexpected call fails, even beside missing evidence. A pass, or a failure because a call is missing, also needs every tool that could change the answer to be settled. Otherwise the check is inconclusive. If only a hosted `web_search` or an output tool such as `final_result` has no recorded run, **required** `lookup_order` can still pass, while exact paths and tool-call budgets cannot.
 
-A trace without a model call of the agent leaves every absent tool unknown. That includes a trace with only an agent root, one with only embedding or rerank calls, and one whose only model calls are inside a tool or a marked subagent. A model call recorded on the agent root itself counts only if the root holds the model's response in attributes or events of its own. The final output of the agent is not that response, and a failed agent may have asked for a tool first. A batch waits the full trace time for a run without a model call, because the call may still arrive. An agent root nested in another one without a subagent mark counts too, because frameworks add such a span around the same agent. Nothing in it shows which tools the model asked for, so **no tools expected**, **forbidden**, **required**, closed lists and call limits are inconclusive. Recorded tool runs do not change that: they prove that those tools ran, not that no other tool did. So a recorded forbidden or unexpected call still fails, a recorded required call still passes, and a call limit still fails once it is exceeded. The check, the conversation and the source preview all say that no model call was recorded. Turn on tracing of model calls in the exporter, for example by instrumenting the model library, and capture the run again. An agent that never calls a model cannot be checked for absent tools.
+A trace without a model call of the agent leaves every absent tool unknown. That includes a trace with only an agent root, one with only embedding or rerank calls, and one whose only model calls are inside a tool or a marked subagent. A model call recorded on the agent root itself counts only if the root holds the model's response in attributes or events of its own. The final output of the agent is not that response, and a failed agent may have asked for a tool first. A batch waits the full trace time for a run without a model call, because the call may still arrive. An agent root nested in another one without a subagent mark counts too, because frameworks add such a span around the same agent. Nothing in it shows which tools the model asked for, so **no tools expected**, **forbidden**, **required**, closed lists and call limits are inconclusive. Recorded tool runs do not change that: they prove that those tools ran, not that no other tool did. So a recorded forbidden or unexpected call still fails, a recorded required call still passes, and a call limit still fails once it is exceeded. A limit on model calls is inconclusive without a recorded call too, because zero recorded calls are not zero calls. The check, the conversation and the source preview all say that no model call was recorded. Turn on tracing of model calls in the exporter, for example by instrumenting the model library, and capture the run again. An agent that never calls a model cannot be checked for absent tools.
 
 Requests are read from model responses, from span events such as `gen_ai.choice`, and from the messages after the last user message in a later model input. A request has its own run only if their ids and names agree:
 
@@ -187,7 +190,8 @@ Experiments freeze the selected revision, every candidate snapshot and the evalu
 Tool arguments use `toolargs:3`, tool names and sequences use `trajectory:2`,
 attempt limits use `toolcount:2`, tool-call budgets use `toolbudget:1`, and
 JSON-path checks use `jsonpath:1`. Text, JSON syntax, other budgets and recorded
-error checks retain `code:2`. The tool versions changed when these checks began to
+error checks retain `code:2`. Tool paths, limits, values and answer shapes use
+`calls:2`, `limit:2`, `value:2` and `shape:2`. The tool versions changed when these checks began to
 need proof that a tool did not run. Results with the earlier versions still open,
 but they cannot be compared with newer ones, and the comparison says so. Model
 rubrics use `rubric:2` so that stricter handling of duplicate fields, rounded
@@ -203,7 +207,7 @@ Human pass/fail reviews and notes are separate, append-only decisions. They do n
 
 The [trial matrix guide](./trial-matrix.md) covers recurring checks, unresolved cases, review disagreements and links back to individual experiments.
 
-In the **Repeated trials** section of Evaluations, select 2–20 completed or cancelled experiments from one frozen dataset revision and choose **Analyze selected trials**. Every selected case and trial stays in the denominator. The same captured run cannot appear twice for a case, including when it was graded again under another experiment name. Distinct captures do not establish independent sampling or identical agent configuration.
+In **Evaluations → Experiments**, tick 2–20 completed or cancelled experiments from one frozen dataset revision and choose **View as repeats**. Every selected case and trial stays in the denominator. The same captured run cannot appear twice for a case, including when it was graded again under another experiment name. Distinct captures do not establish independent sampling or identical agent configuration.
 
 The analysis shows passing, failing and inconclusive outcomes, the observed pass fraction, and resolved coverage. Unresolved-outcome bounds range from the fraction already known to pass to the fraction that could pass if all inconclusive outcomes passed. This range reflects missing evidence; it is not a confidence interval. A cancelled or errored experiment keeps its available case results but prevents the all-trial gate from passing.
 
@@ -215,7 +219,7 @@ Use the **Score distribution** section of Evaluations to analyze one precise fro
 
 ## Optional model grading
 
-A rubric rule can request an OpenAI or Anthropic score using credentials configured through Run Phantom's existing Settings or environment. Starting such an experiment requires an explicit opt-in to send the selected, bounded trace data to that provider. Local rules and browsing need no provider call.
+A [model judge](../../docs/evaluation-judges.md) can check written requirements against the tool path (`rubric:3`), with a call and a cost limit. An older rubric rule (`rubric:2`) can request an OpenAI or Anthropic score using credentials configured through Run Phantom's existing Settings or environment. Starting such an experiment requires an explicit opt-in to send the selected, bounded trace data to that provider. Local rules and browsing need no provider call.
 
 The result records the rubric, provider, model, threshold, score and explanation. Model judgment is advisory evidence. Missing credentials, unavailable input/output, invalid responses, cancellation and provider failures produce an inconclusive check. Judge calls cannot run tools, execute test-definition code or select an arbitrary endpoint.
 
@@ -227,13 +231,15 @@ Jobs expose progress and cancellation. Restarting the daemon preserves completed
 
 The existing MCP server includes `eval_dataset`, `eval_run`, `eval_compare` and `eval_review`. These use the same `/api/evaluations` service as the UI. Starting a job returns its ID and state; clients can poll or cancel it. Model grading remains opt-in through MCP as well.
 
-`eval_run` with `action: "report"`, `experimentId`, and optional `baseline` returns a compact report and strict quality gate. The HTTP equivalent is `GET /api/evaluations/experiments/:id/report?format=json`; use `format=junit` for XML and `baseline=ID` for a compatible comparison. Reports include identity, versions, case counts, verdicts, and bounded code-check reasons. They omit raw prompts, responses, rule expectations/actual values, and free-form model explanations. Report generation does not change saved scores or make provider calls.
+`eval_run` with `action: "report"`, `experimentId`, and optional `baseline` returns a compact report and strict quality gate. The HTTP equivalent is `GET /api/evaluations/experiments/:id/report?format=json`; use `format=junit` for XML and `baseline=ID` or `baseline=approved` for a compatible comparison. Reports include identity, versions, case counts, verdicts, and bounded code-check reasons. They omit raw prompts, responses, rule expectations/actual values, and free-form model explanations. Report generation does not change saved scores or make provider calls.
 
-From the repository, `bun scripts/check-evaluation.ts --experiment ID --format junit --output results.junit.xml` writes a new report file and returns 0 only for a complete passing experiment. Failed/inconclusive/nonterminal outcomes return 1; operational errors, incompatible comparisons, an experiment that ran only some chosen cases, and results from an unknown check version return 2, because no decision is possible. A case that has no run counts as inconclusive. An existing output file is not overwritten. JUnit uses failures for contradicted checks and errors for inconclusive evidence or an unfinished experiment gate. All cases remain in the denominator. Optional baseline comparison does not excuse preexisting candidate failures.
+From the repository, `bun scripts/check-evaluation.ts --experiment ID --format junit --output results.junit.xml` writes a new report file and returns 0 only for a complete passing experiment. Failed and inconclusive outcomes return 1; an unfinished or interrupted experiment, operational errors, incompatible comparisons, an experiment that ran only some chosen cases, and results from an unknown check version return 2, because no decision is possible. A case that has no run counts as inconclusive. An existing output file is not overwritten. JUnit uses failures for contradicted checks and errors for inconclusive evidence or an unfinished experiment gate. All cases remain in the denominator. Optional baseline comparison does not excuse preexisting candidate failures.
 
 Dataset and experiment sizes, input acquisition, retained evidence, job count and provider responses are bounded. Redacted or truncated evidence is identified explicitly. The original trace replay and the application verification tools keep their existing roles.
 
 ## Inspect a change
+
+The [experiments guide](../../docs/evaluation-experiments.md) covers regrading, approved baselines, the release gate and the history of a case.
 
 Select a regression or improvement count in the experiment list. Focus a case
 and use the arrow keys or J and K to move through the filtered group. Changed

@@ -251,6 +251,10 @@ describe("a check that breaks in a case that already failed", () => {
   test("blocks when the other check became unknown, or was unknown before", () => {
     for (const [before, after] of [["fp", "fi"], ["fi", "ff"], ["fi", "pf"]]) expect(run(before, after, 0.9)).toMatchObject({ decision: "blocked", summary: "1 case could not be compared.", counts: { notCompared: 1 } });
   });
+  test("a case that could not be compared but broke a passed check is named in the summary and the reasons", () => {
+    for (const passes of [1, 3]) expect(run("pi", "fp", 0.9, passes)).toMatchObject({ decision: "blocked", summary: "1 case that could not be compared fails something that passed in the baseline. 1 case could not be compared.",
+      reasons: ["1 case(s) that could not be compared fail something that passed in the baseline.", "Baseline comparison contains inconclusive cases."], counts: { regressions: 0, newFailures: 0, notCompared: 1 }, requirements: expect.arrayContaining([expect.objectContaining({ id: "noRegressions", state: "notMet" })]) });
+  });
   test("the same failure, or fewer of them, is still allowed", () => {
     for (const [before, after] of [["fp", "fp"], ["ff", "ff"], ["ff", "fp"], ["ff", "pf"], ["fi", "fp"]]) expect(run(before, after, 0.9)).toMatchObject({ decision: "passes", counts: { stillFailing: 1 } });
   });

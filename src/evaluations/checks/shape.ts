@@ -1,4 +1,5 @@
 import type { CheckModule, Shape, ShapeRule } from "../protocol";
+import { holdsMask, isMasked } from "./masks";
 import { array, boundedText, expectation, fields, number, object } from "../validation-primitives";
 import { isSensitiveKey } from "../../verification/redaction";
 import { JSON_SOURCE_SCHEMAS, judgeSource, parseSource, sourceLabel, typeWord } from "./json-source";
@@ -61,8 +62,10 @@ const TYPE_WORDS: Record<Shape["type"], string> = { string: "text", number: "a n
 
 interface Mismatch { reason: string; actual: unknown; expected: unknown }
 /** Reads each captured value at most once per listed field. `path` holds rule names and list positions, never a captured name. */
-function firstMismatch(shape: Shape, value: unknown, path: string): Mismatch | null {
+function firstMismatch(shape: Shape, value: unknown, path: string, masked: string[]): Mismatch | null {
   const mismatch = (problem: string, expected: unknown = TYPE_WORDS[shape.type]): Mismatch => ({ reason: `${shown(path) || "The value"} ${problem}`, actual: value, expected });
+  // Nobody knows what a mask replaced, so it neither meets nor breaks the shape.
+  if (shape.type !== "any" && isMasked(value) || "oneOf" in shape && shape.oneOf && holdsMask(value)) { masked.push(path); return null; }
   if (value === null && shape.nullable) return null;
   if (!hasType(shape.type, value)) return mismatch(`is ${shape.type === "integer" && typeof value === "number" ? "not whole" : typeWord(value)}. Expected ${TYPE_WORDS[shape.type]}.`);
   if (shape.type === "object") {
@@ -73,7 +76,7 @@ function firstMismatch(shape: Shape, value: unknown, path: string): Mismatch | n
         if (field.optional) continue;
         return { reason: `${shown(fieldPath)} is missing.`, actual: value, expected: TYPE_WORDS[field.type] };
       }
-      const found = firstMismatch(field, captured[name], fieldPath);
+      const found = firstMismatch(field, captured[name], fieldPath, masked);
       if (found) return found;
     }
     return shape.extra && Object.keys(captured).some(name => !Object.hasOwn(shape.fields, name)) ? mismatch("has a field that is not in the shape.", names) : null;
@@ -83,7 +86,7 @@ function firstMismatch(shape: Shape, value: unknown, path: string): Mismatch | n
     if (shape.minItems !== undefined && captured.length < shape.minItems) return mismatch(`${has} Expected at least ${shape.minItems}.`, { min: shape.minItems });
     if (shape.maxItems !== undefined && captured.length > shape.maxItems) return mismatch(`${has} Expected at most ${shape.maxItems}.`, { max: shape.maxItems });
     for (let index = 0; index < captured.length; index++) {
-      const found = firstMismatch(shape.items, captured[index], `${path}[${index}]`);
+      const found = firstMismatch(shape.items, captured[index], `${path}[${index}]`, masked);
       if (found) return found;
     }
     return null;
@@ -99,15 +102,16 @@ function emptyLists(shape: Shape, path: string): string[] {
 }
 function label({ from, shape }: ShapeRule): string {
   const lists = emptyLists(shape, ""), first = lists.slice(0, 3).join(", "), more = lists.length > 3 ? ` and ${lists.length - 3} more` : "";
-  const what = shape.type === "object" ? `an object with ${plural(Object.keys(shape.fields).length, "field")}` : TYPE_WORDS[shape.type];
+  const what = shape.type === "object" ? (Object.keys(shape.fields).length ? `an object with ${plural(Object.keys(shape.fields).length, "field")}` : shape.extra ? "an empty object" : "any object") : TYPE_WORDS[shape.type];
   return `${sourceLabel(from)} is ${what}${lists.length ? ` (an empty list is allowed at ${first}${more})` : ""}`;
 }
 
 export const shapeCheck: CheckModule<ShapeRule> = {
-  kind: "shape", version: "shape:1", parse, label,
+  kind: "shape", version: "shape:2", parse, label,
   // The whole shape is often larger than a stored result, so `expected` holds only the part that matters.
   evaluate: (rule, snapshot) => judgeSource(rule.from, snapshot, TYPE_WORDS[rule.shape.type], value => {
-    const mismatch = firstMismatch(rule.shape, value, "");
+    const masked: string[] = [], mismatch = firstMismatch(rule.shape, value, "", masked);
+    if (!mismatch && masked.length) return { status: "inconclusive", reason: `${shown(masked[0]) || "The value"} was masked.` };
     return mismatch ? { status: "fail", ...mismatch } : { status: "pass", reason: "The value has the expected shape." };
   }),
   schema: { type: "object", required: ["kind", "from", "shape"], additionalProperties: false, properties: {
