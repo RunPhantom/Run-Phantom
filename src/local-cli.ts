@@ -8,7 +8,7 @@ import { createInterface } from "readline/promises";
 import { createServer } from "./server";
 import { RUNPHANTOM_BIND_HOST } from "./local-access";
 import { closeDb, getDbPath } from "./db";
-import { findFreePort, isPortFree } from "./port-check";
+import { findFreePort, isPortFree, parsePortSetting } from "./port-check";
 import { IS_PACKAGED_RUNTIME, VERSION } from "./version";
 import { cmdSetup } from "./init";
 import { cmdSync } from "./install/sync";
@@ -18,6 +18,7 @@ import { registerReplayProject } from "./agents-config";
 import { openInBrowser } from "./open-browser";
 import { SOURCE_ENTRY } from "./source-paths";
 import { cmdCodingHooks } from "./coding-hooks/commands";
+import { CodingHookOwnerRefusal } from "./coding-hooks/owner";
 
 const STATE_DIR = path.join(os.homedir(), ".runphantom");
 const PID_PATH = path.join(STATE_DIR, "runphantom.pid");
@@ -28,6 +29,10 @@ const MAX_PORT = 65535;
 const PORT_ENV = "RUNPHANTOM_PORT";
 const BIND_HOST_ENV = "RUNPHANTOM_BIND_HOST";
 const DEFAULT_BIND_HOST = RUNPHANTOM_BIND_HOST;
+const STOP_COMMAND = IS_PACKAGED_RUNTIME ? "runphantom stop" : "bun x runphantom-dev stop";
+
+/** An expected failure whose message is all the user needs, so it is printed without a stack. */
+class CliError extends Error {}
 
 function getConfiguredBindHost(): string {
   const raw = process.env[BIND_HOST_ENV]?.trim();
@@ -55,7 +60,10 @@ async function runBackend(): Promise<void> {
   const requestedPort = getConfiguredPort();
   const port = hasExplicitPort() ? requestedPort : await findFreePort(requestedPort);
   const bindHost = getConfiguredBindHost();
-  const { server, close } = await createServer(port);
+  const { server, close } = await createServer(port).catch((error: unknown) => {
+    if (!(error instanceof CodingHookOwnerRefusal) || error.reason !== "occupied") throw error;
+    throw new CliError(`Another Run Phantom daemon is already using ${getDbPath()}; stop it with \`${STOP_COMMAND}\`, or press Ctrl+C in its terminal, then try again. To run both, set RUNPHANTOM_DB_PATH to a different file.`);
+  });
 
   server.listen(port, bindHost, () => {
     printPortFallback(requestedPort, port);
@@ -581,9 +589,11 @@ async function activateWorkspace(port: number, cwd: string): Promise<void> {
 }
 
 function getConfiguredPort(): number {
-  const port = parseInt(process.env[PORT_ENV] ?? String(DEFAULT_PORT), 10);
-  if (Number.isInteger(port) && port >= 1 && port <= MAX_PORT) return port;
-  return DEFAULT_PORT;
+  try {
+    return parsePortSetting(PORT_ENV, process.env[PORT_ENV]) ?? DEFAULT_PORT;
+  } catch (error) {
+    throw new CliError((error as Error).message);
+  }
 }
 
 function hasExplicitPort(): boolean {
@@ -626,7 +636,6 @@ function sleep(ms: number): Promise<void> {
 }
 
 function printRootHelp(): void {
-  const port = process.env[PORT_ENV] ?? String(DEFAULT_PORT);
   console.log(`runphantom ${VERSION} — See the run. Find the reason.
 
 USAGE
@@ -661,7 +670,7 @@ TOOLS
     runphantom uninstall             Remove Run Phantom from this machine.
 
 ENVIRONMENT
-    RUNPHANTOM_PORT                  Exact daemon port (default: ${port}).
+    RUNPHANTOM_PORT                  Exact daemon port (default: ${DEFAULT_PORT}).
     RUNPHANTOM_DB_PATH               SQLite path (default: ~/.runphantom/runphantom.db).
     RUNPHANTOM_BIND_HOST             Bind interface (default: 127.0.0.1).
     RUNPHANTOM_ALLOWED_HOSTS         Comma-separated extra Host header names.
@@ -825,6 +834,6 @@ async function dispatchRunPhantom(verb: string | undefined, rest: string[]): Pro
       process.exit(64);
   }
 })().catch((err) => {
-  console.error(err);
+  console.error(err instanceof CliError ? err.message : err);
   process.exit(1);
 });
