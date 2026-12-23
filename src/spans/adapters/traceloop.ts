@@ -298,7 +298,7 @@ function genAiPartContent(part: unknown): string {
   return extractContent(obj);
 }
 
-function genAiTextContent(value: unknown): string {
+export function genAiTextContent(value: unknown): string {
   if (typeof value === "string") return value;
   if (!value || typeof value !== "object") return extractContent(value);
   const obj = value as Record<string, unknown>;

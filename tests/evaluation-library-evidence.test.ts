@@ -175,6 +175,14 @@ describe("words before a tool that an agent step repeats are not its reply", () 
     const ran = steps(null)[2], ok = (more: Partial<Step>) => model({ ...more, events: [["gen_ai.choice", { message: "OK", finish_reason: more.id ? "stop" : "tool_calls" }]] });
     expect(judge(tools("forbidden"), agent({ events: [["gen_ai.choice", { message: "OK" }]] }), ok({}), ran, ok({ id: 4, at: 20, end: 29 }))).toBe("pass");
   });
+  test.each(["tool_use", "interrupt", "end_turn", null])("with the question in an attribute of the model call and the reason %s", reason => {
+    const [first, call, ...rest] = steps(reason);
+    const asked = { ...call, values: { ...CHAT, "gen_ai.input.messages": [{ role: "user", parts: [{ type: "text", content: "Where?" }] }] }, events: call.events!.slice(1) };
+    expect(snapshot(first, asked, ...rest).ending).not.toBe("finished");
+    for (const rule of [tools("forbidden"), text("notContains", "refunded")]) expect(judge(rule, first, asked, ...rest)).toBe("inconclusive");
+    const answer = model({ id: 4, at: 20, end: 29, events: [["gen_ai.choice", { message: words, finish_reason: "end_turn" }]] });
+    if (reason !== "tool_use") expect(judge(tools("forbidden"), first, asked, ...rest, { ...answer, values: asked.values })).toBe("pass");
+  });
   test("a reply of the agent in words of its own, or of a later call, is one", () => {
     const [first, ...rest] = steps("end_turn"), own = { ...first, events: [["gen_ai.choice", { message: "On its way", finish_reason: "end_turn" }]] as Step["events"] };
     expect(judge(tools("forbidden"), own, ...rest)).toBe("pass");
