@@ -16,9 +16,9 @@ const ONE_MORE = `(?:\\[${MORE_KINDS}\\]|<${MORE_KINDS}>)`;
 const HIDDEN = "(?:redacted|masked|filtered|removed|hidden|omitted|elided|scrubbed|withheld)";
 // Every part has a bound, because the text is whatever a model or a tool wrote.
 const LABELS = `[[<{]{1,3}(?:[a-z]{1,20}[ _-])?${HIDDEN}(?:[ :_-][^[\\]<>(){},=]{0,80})?[\\]>}]{1,3}|\\((?:redacted|masked)\\)`;
-const LABEL = new RegExp(LABELS, "i"), ONE_LABEL = new RegExp(`^(?:${LABELS})$`, "i"), KIND = new RegExp(`[[<{]{1,2}${KINDS}[\\]>}]{1,2}`), ONE_KIND = new RegExp(`^(?:[[<{]{1,2}${KINDS}[\\]>}]{1,2}|${ONE_MORE})$`), ANOTHER_KIND = new RegExp(`(?<![\\w\\])$])${ONE_MORE}(?![[(])`);
+const LABEL = new RegExp(LABELS, "i"), ONE_LABEL = new RegExp(`^(?:${LABELS})$`, "i"), KIND = new RegExp(`[[<{]{1,2}${KINDS}[\\]>}]{1,2}`), ONE_KIND = new RegExp(`^(?:[[<{]{1,2}${KINDS}[\\]>}]{1,2}|${ONE_MORE})$`), ANOTHER_KIND = new RegExp(`(?<![\\w\\])$])${ONE_MORE}(?!\\(|\\[(?!${MORE_KINDS}\\]))`);
 /** Four mask characters in a row (Markdown uses up to three), a mask inside an address, crossed-out groups such as XXX-XX-1234 or ***-**-1234, or the bare word in capitals. */
-const CROSSED_OUT = /[*•●█]{4}|(?<![\w*•●█])[*•●█]{2,3}-(?:[*•●█]{2,3}-)?\d{4}\b|\bREDACTED\b|\w[*•●█]{2,12}@|\bX{3,8}[ -]X{2,8}\b/;
+const CROSSED_OUT = /[*•●█]{4}|(?<![\w*•●█])(?:[*•●█]{2,3}-[*•●█]{2,3}|[*•●█]{3})-\d{4}\b(?![*•●█])|\bREDACTED\b|\w[*•●█]{2,12}@|\bX{3,8}[ -]X{2,8}\b/;
 
 /** Whether a mask replaced the whole value, so nobody can say what it was, not even its type. */
 export function isMasked(value: unknown): boolean {

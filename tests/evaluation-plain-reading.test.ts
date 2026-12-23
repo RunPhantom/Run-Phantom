@@ -42,11 +42,11 @@ describe("text is compared the way it looks", () => {
 });
 
 describe("masks", () => {
-  test.each(["Hi ***REDACTED***, ok", "Hi REDACTED, ok", "Hi [PERSON_NAME], ok", "Hi [FIRST_NAME]", "SSN [US_SOCIAL_SECURITY_NUMBER]", "Acct [BANK_ACCOUNT_NUMBER]", "Hi <NRP>", "ssn ***-**-1234", "call ***-1234", "<US_BANK_NUMBER>", "[CREDIT_DEBIT_NUMBER_2]", "<US_DRIVER_LICENSE>", "[REDACTED]", "<EMAIL>", "XXX-XX-1234"])("%s hides text", text => {
+  test.each(["Hi ***REDACTED***, ok", "Hi REDACTED, ok", "Hi [PERSON_NAME], ok", "Hi [FIRST_NAME]", "SSN [US_SOCIAL_SECURITY_NUMBER]", "Acct [BANK_ACCOUNT_NUMBER]", "Hi <NRP>", "ssn ***-**-1234", "call ***-1234", "<US_BANK_NUMBER>", "[CREDIT_DEBIT_NUMBER_2]", "<US_DRIVER_LICENSE>", "[REDACTED]", "<EMAIL>", "XXX-XX-1234", "Hi [FIRST_NAME][LAST_NAME]", "[PERSON_NAME] [PERSON_NAME]"])("%s hides text", text => {
     expect(holdsMask(text)).toBe(true);
     expect(value({ is: "notContains", text: "Anna Smith" }, text)).toBe("inconclusive");
   });
-  test.each(["**Bold** and ***both***", "* one\n* two", "---", "**A**-**B**", "Status: REDACTED_AT is a column", "I redacted the file.", "<URL>", "<div>", "[TODO]", "[NOTE]", "[ORDER_ID]", "[1]", "Use `<T>` here", "2**-**2", "TOKEN and NAME", "Dear {{FIRST_NAME}},", "echo ${USERNAME}", "rows[FIRST_NAME]", "Map<LAST_NAME>", "ssh <USERNAME>@host", "List<CARD>", "[PERSON_NAME][1]", "[PERSON_NAME](https://example.com)", "[CRYPTO] news", "***Q3***-2024 results", "***Total***-1234", "***-***-***"])("%s is ordinary text", text => {
+  test.each(["**Bold** and ***both***", "* one\n* two", "---", "**A**-**B**", "Status: REDACTED_AT is a column", "I redacted the file.", "<URL>", "<div>", "[TODO]", "[NOTE]", "[ORDER_ID]", "[1]", "Use `<T>` here", "2**-**2", "TOKEN and NAME", "Dear {{FIRST_NAME}},", "echo ${USERNAME}", "rows[FIRST_NAME]", "Map<LAST_NAME>", "ssh <USERNAME>@host", "List<CARD>", "[PERSON_NAME][1]", "[PERSON_NAME](https://example.com)", "[CRYPTO] news", "***Q3***-2024 results", "***Total***-1234", "***-***-***", "The balance is **-1500** EUR", "| Net | **-2024** |", "***-1500***", "**-1500 units** lost", "a = b **-1024"])("%s is ordinary text", text => {
     expect(value({ is: "notContains", text: "Anna Smith" }, text)).toBe("pass");
   });
 });
