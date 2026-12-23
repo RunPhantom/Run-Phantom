@@ -8,6 +8,18 @@ import { expect, test } from "./fixtures";
 test.skip(process.platform === "win32", "Calling a local agent requires POSIX file ownership.");
 test.use({ viewport: { width: 1440, height: 900 } });
 
+// The "Desktop Chrome" profile says that it runs on Windows, whatever the machine is, so the app waits for Ctrl.
+test.describe("on a Mac", () => {
+  test.use({ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36" });
+  test("Command+S saves a conversation", async ({ page, request, runPhantom }) => {
+    const { scenarioId } = await saveConversation(request, runPhantom.url); await page.goto(`${runPhantom.url}/evaluations/conversations/${scenarioId}`);
+    await page.getByLabel("User says, turn 1").fill("Typed on a Mac"); await page.keyboard.press("Control+s");
+    await expect(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled(); await expect(page.getByText(/^Saved as revision/)).toHaveCount(0);
+    await page.keyboard.press("Meta+s");
+    await expect(page.getByText("Saved as revision 2.")).toBeVisible();
+  });
+});
+
 const result = (page: Page) => page.getByRole("region", { name: "Result", exact: true });
 const verdict = (page: Page) => result(page).locator(".conversation-outcome");
 const consent = "My agent may change real data during this conversation. I accept that.";
@@ -87,7 +99,7 @@ test("a good agent passes, an edit makes revision 2, and the old result still sh
     await page.screenshot({ path: testInfo.outputPath("passed.png"), fullPage: true });
 
     await page.getByLabel("User says").first().fill("Can I send back order 4471?");
-    await page.keyboard.press("ControlOrMeta+s");
+    await page.keyboard.press("Control+s");
     await expect(page.getByRole("status").filter({ hasText: "Saved as revision 2." })).toBeVisible();
     await expect(result(page)).toContainText("Revision 1 with support-agent"); await expect(result(page)).toContainText("The script has changed since.");
     await expect(result(page).getByText("Can I return order 4471?")).toBeVisible();
@@ -308,14 +320,14 @@ test("typing goes on through a save, also on a new conversation and while the sa
   await page.goto(`${runPhantom.url}/evaluations/conversations/new`);
   await page.getByLabel("Name", { exact: true }).fill("Typing");
   const field = page.getByLabel("User says, turn 1");
-  await field.fill("Hello"); await page.keyboard.press("ControlOrMeta+s"); await page.keyboard.type(" there, how are you");
+  await field.fill("Hello"); await page.keyboard.press("Control+s"); await page.keyboard.type(" there, how are you");
   await expect(page).toHaveURL(/conversations\/[0-9a-f-]{36}$/);
   await expect(field).toBeFocused(); await expect(field).toHaveValue("Hello there, how are you");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByRole("button", { name: "Saved", exact: true })).toBeFocused();
   let release = () => {}; const held = new Promise<void>(resolve => { release = resolve; });
   await page.route("**/api/evaluations/scenarios/*", async route => { if (route.request().method() === "PUT") await held; await route.continue(); });
-  await field.fill("Second"); await page.keyboard.press("ControlOrMeta+s"); await expect(page.getByRole("button", { name: "Saving…" })).toBeVisible();
+  await field.fill("Second"); await page.keyboard.press("Control+s"); await expect(page.getByRole("button", { name: "Saving…" })).toBeVisible();
   await page.keyboard.type(" and more"); release();
   await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible(); await expect(field).toHaveValue("Second and more"); await expect(field).toBeFocused();
   await page.getByRole("button", { name: "Save", exact: true }).click(); await expect(page.getByRole("status").filter({ hasText: "Saved as revision 4." })).toBeVisible();
@@ -495,7 +507,7 @@ test("a reply that is not checked is not kept in silence, and a slow read never 
   let release = () => {}, reading = () => {}; const held = new Promise<void>(resolve => { release = resolve; }), began = new Promise<void>(resolve => { reading = resolve; });
   await page.getByRole("link", { name: "Conversations", exact: true }).first().click(); await expect(page.getByRole("link", { name: refund.name })).toBeVisible(); await page.waitForTimeout(2500);
   await page.route(`**/api/evaluations/scenarios/${scenarioId}`, async route => { if (route.request().method() !== "GET") return route.continue(); const response = await route.fetch(); reading(); await held; await route.fulfill({ response }).catch(() => {}); });
-  await page.getByRole("link", { name: refund.name }).click(); await began; await page.getByLabel("User says, turn 1").fill("New text"); await page.keyboard.press("ControlOrMeta+s");
+  await page.getByRole("link", { name: refund.name }).click(); await began; await page.getByLabel("User says, turn 1").fill("New text"); await page.keyboard.press("Control+s");
   const notice = page.getByText(/^Saved as revision \d\.$/); await expect(notice).toBeVisible(); release(); await page.waitForTimeout(500);
   await expect(page.getByLabel("User says, turn 1")).toHaveValue("New text"); await expect(page.getByLabel("Revision", { exact: true }).locator("option").first()).toHaveText(/^Revision [23] \(latest\)$/);
 });
@@ -518,14 +530,14 @@ test("an empty reply can be expected, the check limit is honest, and a long name
 test("a shortcut never interrupts typing or claims a save that did not happen, and long text is never cut", async ({ page, request, runPhantom }, testInfo) => {
   const { scenarioId } = await saveConversation(request, runPhantom.url); await page.goto(`${runPhantom.url}/evaluations/conversations/${scenarioId}`);
   await page.getByRole("button", { name: "Add check, turn 1" }).click(); await page.getByRole("button", { name: /^Response contains some text/ }).click();
-  await page.getByRole("list", { name: "Checks, turn 1" }).getByRole("textbox").fill("abc"); await page.keyboard.press("End"); await page.keyboard.press("ControlOrMeta+s"); await expect(page.getByText("Saved as revision 2.")).toBeVisible(); await page.keyboard.type("def");
+  await page.getByRole("list", { name: "Checks, turn 1" }).getByRole("textbox").fill("abc"); await page.keyboard.press("End"); await page.keyboard.press("Control+s"); await expect(page.getByText("Saved as revision 2.")).toBeVisible(); await page.keyboard.type("def");
   await expect(page.getByRole("list", { name: "Checks, turn 1" })).toContainText("abcdef");
   await page.getByLabel("User says, turn 1").fill("x".repeat(5000)); await expect(page.getByText("5,000 characters. The most is 4,096.")).toBeVisible(); await expect(page.getByLabel("User says, turn 1")).toHaveValue("x".repeat(5000));
-  await page.keyboard.press("ControlOrMeta+s"); await expect(page.getByRole("alert")).toHaveText("Turn 1: shorten what the user says."); await page.screenshot({ path: testInfo.outputPath("too-long.png"), animations: "disabled" });
-  await page.getByLabel("User says, turn 1").fill("Short"); await page.keyboard.press("ControlOrMeta+s"); await expect(page.getByText("Saved as revision 3.")).toBeVisible();
+  await page.keyboard.press("Control+s"); await expect(page.getByRole("alert")).toHaveText("Turn 1: shorten what the user says."); await page.screenshot({ path: testInfo.outputPath("too-long.png"), animations: "disabled" });
+  await page.getByLabel("User says, turn 1").fill("Short"); await page.keyboard.press("Control+s"); await expect(page.getByText("Saved as revision 3.")).toBeVisible();
   const latest = await (await request.get(`${runPhantom.url}/api/evaluations/scenarios/${scenarioId}`)).json() as { scenario: unknown };
   expect((await request.put(`${runPhantom.url}/api/evaluations/scenarios/${scenarioId}`, { data: { expectedVersion: 3, scenario: { ...latest.scenario as object, name: "Renamed elsewhere" } } })).ok()).toBe(true);
-  await page.keyboard.press("ControlOrMeta+s"); await expect(page.getByText("Revision 4 was saved somewhere else. It is shown now.")).toBeVisible(); await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Renamed elsewhere");
+  await page.keyboard.press("Control+s"); await expect(page.getByText("Revision 4 was saved somewhere else. It is shown now.")).toBeVisible(); await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Renamed elsewhere");
   expect((await request.delete(`${runPhantom.url}/api/evaluations/scenarios/${scenarioId}`)).ok()).toBe(true);
   await page.getByRole("button", { name: "Play conversation" }).click(); await expect(page.getByRole("alert")).toContainText("This page holds the last copy."); await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByRole("button", { name: "Save as a new conversation" }).click(); await expect(page.getByText("Saved as revision 1.")).toBeVisible();
@@ -560,13 +572,13 @@ test("a slow look before Play never offers old text, and a result says which rev
     const hold = async () => { let release = () => {}, reading = () => {}; const held = new Promise<void>(resolve => { release = resolve; }), began = new Promise<void>(resolve => { reading = resolve; });
       await page.route(one, async route => { if (route.request().method() !== "GET") return route.continue(); const response = await route.fetch(); reading(); await held; await route.fulfill({ response }).catch(() => {}); });
       await page.getByRole("button", { name: "Play conversation" }).click(); await began; return async () => { release(); await page.unroute(one); }; };
-    let release = await hold(); await page.getByLabel("User says, turn 1").fill("Saved meanwhile"); await page.keyboard.press("ControlOrMeta+s"); await expect(page.getByText("Saved as revision 2.")).toBeVisible(); await release();
+    let release = await hold(); await page.getByLabel("User says, turn 1").fill("Saved meanwhile"); await page.keyboard.press("Control+s"); await expect(page.getByText("Saved as revision 2.")).toBeVisible(); await release();
     await expect(page.getByRole("dialog")).toContainText("from revision 2"); await page.keyboard.press("Escape");
     release = await hold(); await page.getByLabel("User says, turn 1").fill("Not saved"); await release();
     await expect(page.getByText("You changed the script. Save it before you play it.")).toBeVisible(); await expect(page.getByRole("dialog")).toHaveCount(0); await expect(page.getByLabel("User says, turn 1")).toHaveValue("Not saved");
     await page.getByLabel("User says, turn 1").fill("Saved meanwhile"); await play(page); await expect(verdict(page)).toContainText("The turn passed.", { timeout: 20_000 });
     await page.setViewportSize({ width: 390, height: 844 }); await expect(page.getByRole("button", { name: "Passed See the result" })).toBeVisible(); await page.getByLabel("User says, turn 1").fill("Later");
-    await expect(page.getByRole("button", { name: "Passed Revision 2, before your changes" })).toBeVisible(); await page.keyboard.press("ControlOrMeta+s"); await expect(page.getByRole("button", { name: "Passed Revision 2, not the latest" })).toBeVisible(); await page.screenshot({ path: testInfo.outputPath("jump-390.png"), animations: "disabled" });
+    await expect(page.getByRole("button", { name: "Passed Revision 2, before your changes" })).toBeVisible(); await page.keyboard.press("Control+s"); await expect(page.getByRole("button", { name: "Passed Revision 2, not the latest" })).toBeVisible(); await page.screenshot({ path: testInfo.outputPath("jump-390.png"), animations: "disabled" });
   });
 });
 
@@ -575,7 +587,7 @@ test("a newer revision keeps the cursor, Play opens once, and the wait for the p
     const { scenarioId } = await saveConversation(request, runPhantom.url, { ...refund, turns: refund.turns.slice(0, 1) }), one = `${runPhantom.url}/api/evaluations/scenarios/${scenarioId}`; await page.goto(`${runPhantom.url}/evaluations/conversations/${scenarioId}`);
     const field = page.getByLabel("User says, turn 1"); await field.click();
     expect((await request.put(one, { data: { expectedVersion: 1, scenario: { ...refund, turns: [{ ...refund.turns[0], user: "Newer" }] } } })).ok()).toBe(true);
-    await page.keyboard.press("ControlOrMeta+s"); await expect(field).toHaveValue("Newer"); await expect(field).toBeFocused();
+    await page.keyboard.press("Control+s"); await expect(field).toHaveValue("Newer"); await expect(field).toBeFocused();
     let reads = 0, release = () => {}; const held = new Promise<void>(resolve => { release = resolve; });
     await page.route(one, async route => { if (route.request().method() === "GET" && ++reads > 1) await held; await route.continue().catch(() => {}); });
     const button = page.getByRole("button", { name: "Play conversation" }); await button.dblclick(); const dialog = page.getByRole("dialog"); await dialog.getByLabel(consent).check(); await dialog.getByRole("button", { name: /^Send/ }).click(); await expect(dialog).toHaveCount(0);
@@ -607,7 +619,7 @@ test("the cursor is never lost to a newer revision, and Save and play works whil
   await withAgent(runPhantom.runtime.profile, runPhantom.url, () => correct[0], async () => {
     const { scenarioId } = await saveConversation(request, runPhantom.url), one = `${runPhantom.url}/api/evaluations/scenarios/${scenarioId}`; await page.goto(`${runPhantom.url}/evaluations/conversations/${scenarioId}`);
     await page.getByLabel("User says, turn 3").click(); expect((await request.put(one, { data: { expectedVersion: 1, scenario: { ...refund, turns: refund.turns.slice(0, 1) } } })).ok()).toBe(true);
-    await page.keyboard.press("ControlOrMeta+s"); await expect(page.getByLabel(/^User says/)).toHaveCount(1); await expect(page.getByRole("button", { name: "Saved", exact: true })).toBeFocused();
+    await page.keyboard.press("Control+s"); await expect(page.getByLabel(/^User says/)).toHaveCount(1); await expect(page.getByRole("button", { name: "Saved", exact: true })).toBeFocused();
     let release = () => {}, reading = () => {}; const held = new Promise<void>(resolve => { release = resolve; }), began = new Promise<void>(resolve => { reading = resolve; });
     await page.route(one, async route => { if (route.request().method() === "GET") { reading(); await held; } await route.continue().catch(() => {}); });
     await page.getByRole("button", { name: "Play conversation" }).click(); await began; await page.getByLabel("User says, turn 1").fill("Changed"); await page.getByRole("button", { name: "Save and play" }).click();
