@@ -1,0 +1,41 @@
+import type { NextFunction, Request, Response } from "express";
+import { loadReviewEvidence } from "../run-review/evidence";
+import { reviewFacts } from "../run-review/facts";
+import { parsePlanRequest, parseReviewRequest, ReviewJobs } from "../run-review/jobs";
+import type { ReviewJudge } from "../run-review/judge";
+import { readAiReview } from "../run-review/store";
+import type { RunReview } from "../run-review/types";
+import { EvaluationError, fields, parseId } from "../validation-primitives";
+import type { CreateExtension } from "./types";
+
+const MAX_BODY = 16 * 1024;
+
+/** `judge` is absent until a judge can be reached. The facts of a review never need one. */
+export const createRunReviewExtension = (connect?: (context: Parameters<CreateExtension>[0]) => ReviewJudge): CreateExtension => context => {
+  const jobs = connect ? new ReviewJobs(context.database, connect(context)) : null;
+  const need = (): ReviewJobs => { if (!jobs) throw new EvaluationError("AI review is not available yet", 404); return jobs; };
+  return {
+    mount(router) {
+      router.get("/run-reviews/:runId", (req: Request, res: Response, next: NextFunction) => {
+        try {
+          fields(req.query, [], "run review query");
+          const runId = parseId(req.params.runId), review: RunReview = { ...reviewFacts(loadReviewEvidence(runId)), ai: readAiReview(context.database, runId), aiAvailable: jobs !== null };
+          res.setHeader("Cache-Control", "no-store");
+          res.json(review);
+        } catch (error) { next(error); }
+      });
+    },
+    // These routes can spend money, so they take requests from this machine only.
+    mountGuarded(mount) {
+      mount("/run-review-jobs", MAX_BODY, ({ router, route, body }) => {
+        router.post("/plan", route(req => need().plan(parsePlanRequest(body(req)))));
+        router.post("/", route(req => need().start(parseReviewRequest(body(req))), 202));
+        router.get("/:id", route(req => need().get(req.params.id)));
+        router.post("/:id/cancel", route(req => need().cancel(req.params.id)));
+      });
+    },
+    beginClear: () => jobs?.beginClear() ?? Promise.resolve(),
+    finishClear: () => jobs?.finishClear(),
+    close: () => jobs?.beginClear() ?? Promise.resolve(),
+  };
+};

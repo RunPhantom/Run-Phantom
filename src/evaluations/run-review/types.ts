@@ -59,6 +59,8 @@ export interface RunReview extends FactReview {
 }
 
 export interface AiReviewPlan {
+  /** Why no review can start at the moment, such as a missing key. */
+  unavailable: string | null;
   model: string;
   calls: number;
   /** The most the calls can cost. Null when the model has no known price. */

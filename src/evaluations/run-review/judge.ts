@@ -1,0 +1,79 @@
+import { sanitizeWithReport } from "../../verification/serialization";
+import type { JudgeConsent, RubricRule, RuleResult, Snapshot } from "../protocol";
+import { isToolName } from "../validation-primitives";
+import { requirementCheck } from "./checks";
+import type { ReviewEvidence } from "./evidence";
+import { quote } from "./facts";
+import { REVIEW_QUESTIONS, reviewRule } from "./questions";
+import type { AiReview, ReviewFinding } from "./types";
+
+export type Sees = AiReview["sawTools"];
+/** A run as the judge reads it. Calls that only appear in messages are steps here too, and long results are kept whole. */
+export interface JudgeView { snapshot: Snapshot; tools: Array<{ name: string; description: string | null }> }
+export interface PreparedRun { view: JudgeView; spanOf(id: string): string; readable: Sees }
+
+/** What the judge extension provides. Reviews own the questions and the screen. The judge owns the request, the price and the limits. */
+export interface ReviewJudge {
+  /** Why no review can start at all, such as a missing key. */
+  unavailable(): string | null;
+  plan(rule: RubricRule, view: JudgeView): { gap: string } | { gap: null; ceilingUsd: number | null; seesInstructions: boolean };
+  /** One counter for the calls and one for the cost cover everything that shares an operation. */
+  open(operationId: string, consent: JudgeConsent): (rule: RubricRule, view: JudgeView, signal: AbortSignal) => Promise<RuleResult>;
+  spent(operationId: string): { costUsd: number; unknownCostCalls: number; calls: number };
+}
+
+const MAX_VALUE_BYTES = 16 * 1024, MAX_ALL_BYTES = 160 * 1024;
+type Value = { ok: true; value: unknown; bytes: number } | { ok: false };
+function sendable(value: unknown): Value {
+  const { value: safe, redacted, truncation } = sanitizeWithReport(value), text = JSON.stringify(safe) as string | undefined;
+  const bytes = text === undefined ? 0 : Buffer.byteLength(text);
+  return redacted || truncation || text === undefined || bytes > MAX_VALUE_BYTES ? { ok: false } : { ok: true, value: safe, bytes };
+}
+
+export function prepareRun(evidence: ReviewEvidence): PreparedRun {
+  const calls = evidence.calls.filter(call => !call.prior), spans = new Map<string, string>();
+  let bytes = 0, path = !evidence.pending.length && !evidence.unreadable.calls && !evidence.unreadable.modelCalls && calls.every(call => isToolName(call.name)), results = true, clock = 0;
+  const tools = calls.map((call, index): Snapshot["tools"][number] => {
+    const id = `call-${index + 1}`, args = sendable(call.args ?? {}), result = sendable(call.result);
+    spans.set(id, call.spanId);
+    path &&= call.argsKnown && args.ok;
+    results &&= call.resultKnown && result.ok;
+    bytes += (args.ok ? args.bytes : 0) + (result.ok ? result.bytes : 0);
+    // Calls that came from one message share a time, and their order is known all the same.
+    const startedAt = clock = Math.max(clock + .001, call.startedAt ?? 0);
+    return { spanId: id, name: call.name, startedAt, endedAt: Math.max(startedAt, call.endedAt ?? 0), error: call.failure !== null,
+      arguments: args.ok && call.argsKnown ? { status: "available", source: "inputPayload", value: args.value } : { status: "missing", source: null, value: null },
+      result: result.ok && call.resultKnown ? { status: "available", source: "outputPayload", format: typeof result.value === "string" ? "text" : "json", value: result.value } : { status: "missing", source: null, format: null, value: null } };
+  });
+  if (bytes > MAX_ALL_BYTES) results = false;
+  const { snapshot } = evidence, definitions = new Map(evidence.modelCalls.flatMap(call => call.exchange.tools.map(tool => [tool.name, tool] as const)));
+  return { readable: !path ? "none" : results ? "results" : "path", spanOf: id => spans.get(id) ?? id,
+    view: { tools: [...definitions.values()], snapshot: { ...snapshot, tools, toolsComplete: path, ...(path ? { toolInventory: "reconciled" as const } : {}), metrics: { ...snapshot.metrics, toolCalls: tools.length } } } };
+}
+
+export type RunPlan = { reason: string } | { reason: null; rule: RubricRule; sees: Sees; seesInstructions: boolean; ceilingUsd: number | null };
+/** Sends as much evidence as can be read whole. A judge that sees part of a result could take the missing part for a fault. */
+export function planRun(judge: ReviewJudge, { view, readable }: PreparedRun): RunPlan {
+  const order: Sees[] = ["results", "path", "none"];
+  let reason = "";
+  for (const sees of order.slice(order.indexOf(readable))) {
+    const rule = reviewRule(sees), plan = judge.plan(rule, view);
+    if (plan.gap === null) return { reason: null, rule, sees, seesInstructions: plan.seesInstructions, ceilingUsd: plan.ceilingUsd };
+    reason ||= plan.gap;
+  }
+  return { reason };
+}
+
+export function readAnswers(result: RuleResult, run: PreparedRun, plan: Extract<RunPlan, { reason: null }>, at: { runId: string; runUpdatedAt: number; reviewedAt: number }): AiReview | { reason: string } {
+  const answers = new Map(result.requirements?.map(answer => [answer.id, answer]));
+  if (!REVIEW_QUESTIONS.every(({ id }) => answers.has(id))) return { reason: result.reason || "The judge gave no usable answer." };
+  const findings: ReviewFinding[] = [], met: string[] = [], unknown: AiReview["unknown"] = [];
+  for (const { id, text, broken, met: fine, topic } of REVIEW_QUESTIONS) {
+    const { met: answer, note, spanId } = answers.get(id)!, reason = quote(note ?? null);
+    if (id === "follows-instructions" && !plan.seesInstructions) unknown.push({ question: topic, note: "The trace does not contain the agent's instructions." });
+    else if (answer === "yes") met.push(fine);
+    else if (answer === "unknown") unknown.push({ question: topic, note: reason });
+    else findings.push({ id: `ai-${id}`, area: "instructions", level: "problem", title: broken, detail: reason ?? "The judge gave no reason.", said: null, found: null, spanIds: spanId ? [run.spanOf(spanId)] : [], ...requirementCheck(id, text) });
+  }
+  return { ...at, model: result.usage?.responseModel ?? plan.rule.model, sawInstructions: plan.seesInstructions, sawTools: plan.sees, findings, met, unknown, usage: result.usage ?? null };
+}
