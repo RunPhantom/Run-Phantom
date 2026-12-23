@@ -602,7 +602,7 @@ function ViewHeader({
                     <button
                       disabled={active || replayUnavailable || agentRegistryStatus !== "success"}
                       title={active ? "Replay is available once the run finishes" : undefined}
-                      className="rp-primary-control flex items-center gap-1.5 border border-rp-blue bg-rp-blue px-3 text-[12px] font-medium text-white transition-[background-color,border-color] duration-250 ease-standard hover:border-rp-blue-hover hover:bg-rp-blue-hover disabled:cursor-not-allowed disabled:border-rp-line disabled:bg-[color:var(--rp-n4)] disabled:text-rp-ink-muted"
+                      className="rp-primary-control flex items-center justify-center gap-1.5 border border-rp-blue bg-rp-blue px-3 [@media(pointer:coarse)]:min-w-11 text-[12px] font-medium text-white transition-[background-color,border-color] duration-250 ease-standard hover:border-rp-blue-hover hover:bg-rp-blue-hover disabled:cursor-not-allowed disabled:border-rp-line disabled:bg-[color:var(--rp-n4)] disabled:text-rp-ink-muted"
                       onClick={() => {
                         if (active || replayUnavailable || agentRegistryStatus !== "success") return;
                         if (agentConfigured) {

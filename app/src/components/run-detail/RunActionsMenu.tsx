@@ -14,7 +14,7 @@ import { useRegisterCommands } from "../../shell/commands";
 import { safeDecodeParam } from "../../utils/helpers";
 import type { Run } from "../../utils/types";
 
-export const HEADER_ACTION = cn(buttonVariants({ variant: "secondary", size: "sm" }), "gap-1.5 px-2.5 [&_svg]:size-3.5 md:h-7 [@media(pointer:coarse)]:min-w-11");
+export const HEADER_ACTION = cn(buttonVariants({ variant: "secondary", size: "sm" }), "gap-1.5 px-2.5 max-md:px-2 [&_svg]:size-3.5 md:h-7 [@media(pointer:coarse)]:min-w-11");
 
 const COPIED_MS = 1500;
 
