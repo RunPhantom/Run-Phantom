@@ -115,3 +115,24 @@ test("arrow keys bring the bars of a long run into view", async ({ page, runPhan
   await expect(tooltip).toBeInViewport({ ratio: 1 });
   await expect(chart.locator(".sticky text").last()).toBeInViewport();
 });
+
+test("long prompts of a busy live run are shown while it goes on, and a table keeps the focus", async ({ page, runPhantom }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const long = "The refund policy has many clauses. ".repeat(200);
+  await sendRun(runPhantom.url, RUN, 3000, Array.from({ length: 30 }, (_, index) => call(`l${index}`, 10 + index * 5, [textMessage("system", long), textMessage("user", `Hello ${index}`)])));
+  await page.route("**/api/spans/**", async route => { await new Promise(resolve => setTimeout(resolve, 400)); await route.continue().catch(() => undefined); });
+  await page.goto(`${runPhantom.url}/runs/${RUN}`);
+  const panel = page.getByRole("region", { name: "What filled the prompt" });
+  let busy = true;
+  const stream = (async () => { for (let index = 0; busy; index++) { await sendRun(runPhantom.url, RUN, 1000, [{ id: `t${index}`, name: "tick", kind: "tool", at: index }]); await new Promise(resolve => setTimeout(resolve, 150)); } })();
+  await panel.getByRole("button", { name: /^What filled the prompt/ }).click();
+  await expect(panel.getByRole("group", { name: /^Estimated tokens in each of 30 model calls/ })).toBeVisible({ timeout: 8000 });
+  busy = false;
+  await stream;
+  await panel.getByRole("group", { name: /^Estimated tokens/ }).focus();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Enter");
+  await panel.getByRole("button", { name: "View as table" }).click();
+  await panel.getByRole("button", { name: "All calls" }).click();
+  await expect(panel.getByRole("button", { name: "View as chart" })).toBeFocused();
+});

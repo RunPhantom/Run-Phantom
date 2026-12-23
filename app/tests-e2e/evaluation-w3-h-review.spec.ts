@@ -197,3 +197,32 @@ test("Ctrl+Enter approves from the verdict field, never another item than the op
   await expect(items.first()).toContainText("Approved");
   await expect(items.nth(1)).toContainText("Draft");
 });
+
+test("leaving after a failed addition says so, and Back returns to the open item", async ({ page, runPhantom }) => {
+  const { url } = runPhantom, run = "e3000000000000000000000000000026", queueId = await queueFrom(url, "Leaving");
+  await sendRun(url, run, MINUTE, answered("Question 1", "Answer"));
+  expect((await fetch(`${url}/api/review-queues/${queueId}/items`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ runId: run }) })).ok).toBe(true);
+  await page.route("**/api/evaluations/standing-checks", route => route.fulfill({ json: [{ id: "c1", name: "Refund once", enabled: true }] }));
+  await page.route("**/api/evaluations/standing-checks/c1/trend?*", route => route.fulfill({ json: { days: [], recent: ["gone1", "gone2"].map(runId => ({ runId, runName: "agent", status: "fail", checkedAt: 1, checks: [] })) } }));
+  await page.route(`**/api/review-queues/${queueId}/items`, async route => { await new Promise(resolve => setTimeout(resolve, 700)); await route.continue(); });
+  await page.goto(`${url}/review-queues`);
+  await page.getByRole("button", { name: "Open queue Leaving" }).click();
+  await page.locator("[data-review-item]").click();
+  await expect(page.getByRole("region", { name: "Captured run" })).toContainText("Question 1");
+  await page.keyboard.press("o");
+  await expect(page).toHaveURL(new RegExp(`/runs/${run}`));
+  await page.goBack();
+  await expect(page.getByRole("region", { name: "Captured run" })).toContainText("Question 1");
+  await page.getByRole("button", { name: "Add regressions and live check failures" }).click();
+  await page.getByRole("button", { name: "Add 2 runs" }).click();
+  await page.getByRole("link", { name: /Home/ }).first().click();
+  const failed = page.getByRole("dialog", { name: "2 runs could not be added" });
+  await expect(failed).toContainText("Stay on this page to see which ones and why.");
+  await failed.getByRole("button", { name: "Stay on this page" }).click();
+  await expect(page.getByRole("alert")).toContainText("2 runs could not be added.");
+  // Once the message is gone, a later dialog must not refer to it.
+  await page.getByRole("textbox", { name: "Review note" }).fill("Checked");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.getByRole("link", { name: /Home/ }).first().click();
+  await expect(page.getByRole("dialog", { name: "Everything is saved" })).toBeVisible();
+});

@@ -73,7 +73,7 @@ describe("regressions offered for review", () => {
     const comparison = { cases: [compared("1", "regression"), compared("2", "inconclusive"), compared("3", "unchanged"), compared("4", "regression"), compared("5", "regression")] } as Comparison;
     const results = [result("1", "r1"), result("2", "r2"), result("3", "r3"), result("4", "r1"), result("5", "r1", { source: "selected", spanId: "s9" })];
     expect(regressedRuns(comparison, [{ results }])).toEqual([
-      { runId: "r1", title: "Case 1", reason: "issue_refund was called 2 times." }, { runId: "r1", outputSpanId: "s9", title: "Case 5", reason: "issue_refund was called 2 times." },
+      { runId: "r1", title: "Case 1, Case 4", reason: "issue_refund was called 2 times." }, { runId: "r1", outputSpanId: "s9", title: "Case 5", reason: "issue_refund was called 2 times." },
     ]);
   });
 });

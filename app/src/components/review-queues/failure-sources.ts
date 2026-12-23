@@ -45,14 +45,17 @@ function failureReason({ checks, case: { rules } }: Pick<CaseResult, "checks" | 
 
 /** The candidate's failed runs of every case that got worse, over all of its passes. A case that could not be compared is not a regression. */
 export function regressedRuns(comparison: Comparison, passes: readonly Pick<Experiment, "results">[]): FailureCandidate[] {
-  const worse = new Set(comparison.cases.filter(item => item.change === "regression").map(item => item.caseId)), seen = new Set<string>();
-  return passes.flatMap(pass => pass.results).flatMap((result): FailureCandidate[] => {
+  const worse = new Set(comparison.cases.filter(item => item.change === "regression").map(item => item.caseId)), rows = new Map<string, { run: Pick<FailureCandidate, "runId" | "outputSpanId">; cases: Set<string>; reasons: Set<string> }>();
+  for (const result of passes.flatMap(pass => pass.results)) {
     const { caseId, caseName, runId, status, snapshot } = result;
+    if (status !== "fail" || !worse.has(caseId)) continue;
     const outputSpanId = snapshot.output.source === "selected" && snapshot.output.spanId ? snapshot.output.spanId : undefined, key = JSON.stringify([runId, outputSpanId]);
-    if (status !== "fail" || !worse.has(caseId) || seen.has(key)) return [];
-    seen.add(key);
-    return [{ runId, ...(outputSpanId ? { outputSpanId } : {}), title: caseName, reason: failureReason(result) }];
-  });
+    const row = rows.get(key) ?? { run: { runId, ...(outputSpanId ? { outputSpanId } : {}) }, cases: new Set<string>(), reasons: new Set<string>() };
+    row.cases.add(caseName); row.reasons.add(failureReason(result));
+    rows.set(key, row);
+  }
+  // One run can stand for several cases. It is reviewed once and names them all.
+  return [...rows.values()].map(({ run, cases, reasons }) => ({ ...run, title: [...cases].join(", "), reason: [...reasons].join(" ") }));
 }
 
 interface Found { sources: FailureSource[]; /** What was not looked at or not found out. */ gaps: string[]; /** Set only when everything was read and nothing failed. */ clean: string | null }

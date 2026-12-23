@@ -540,7 +540,7 @@ function ViewHeader({
       ) : (
         <>
           <div data-run-header className="rp-run-header flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-            <div data-run-header-title className="flex min-w-[12rem] flex-1 items-center gap-2">
+            <div data-run-header-title className="flex min-w-[12rem] flex-auto items-center gap-2">
               {status.status === "live" && <span aria-hidden="true" className="pulse-dot size-2 flex-shrink-0 rounded-full bg-rp-mark-success" />}
               <span data-run-heading tabIndex={-1} className="flex min-w-[3rem]">
                 {onFork && !active ? (
@@ -594,7 +594,7 @@ function ViewHeader({
                   <span data-action-label>Debug</span>
                 </button>
                 <ReviewRunButton runId={run.id} className={HEADER_ACTION} labelClassName="max-md:sr-only" />
-                <CreateCaseButton runId={run.id} className={HEADER_ACTION} />
+                <CreateCaseButton runId={run.id} className={cn(HEADER_ACTION, "max-md:min-w-0 max-md:max-w-max max-md:flex-[1_1_8rem] [&>span]:truncate")} />
                 <FixCheckButton runId={run.id} runFailed={status.status === "failed"} className={HEADER_ACTION} labelClassName="max-md:sr-only" />
                 {onFork && (() => {
                   return <>

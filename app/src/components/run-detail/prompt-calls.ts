@@ -24,6 +24,9 @@ function indexed(attributes: Row, prefix: string): Row[] {
   return [...rows].sort(([a], [b]) => a - b).map(([, row]) => row);
 }
 
+/** No rows mean that nothing was recorded, which is not the same as an empty message. */
+const someOf = <T,>(rows: T[]): T[] | undefined => rows.length ? rows : undefined;
+
 /** How the run detail ends an attribute that it shortened. The whole text is at GET /api/spans/:id. */
 const SHORTENED = /\u2026 \[[^\]]* chars; read with get_span_payload\]$/;
 export const isShortened = (span: Pick<Span, "attributes">) => !!span.attributes?.includes("chars; read with get_span_payload]");
@@ -48,11 +51,11 @@ function captured(source: Row, span: Span): Captured | null {
   const inference = indexed(attributes, "llm.input_messages.");
   if (inference.length) return { instructions, tools, shortened: isCut("llm.input_messages."), messages: inference.map(row => ({
     role: row["message.role"], tool_call_id: row["message.tool_call_id"], name: row["message.name"],
-    content: row["message.content"] ?? indexed(row, "message.contents.").map(part => ({ type: part["message_content.type"], text: part["message_content.text"] })),
-    tool_calls: indexed(row, "message.tool_calls.").map(call => ({ id: call["tool_call.id"], name: call["tool_call.function.name"], arguments: call["tool_call.function.arguments"] })),
+    content: row["message.content"] ?? someOf(indexed(row, "message.contents.").map(part => ({ type: part["message_content.type"], text: part["message_content.text"] }))),
+    tool_calls: someOf(indexed(row, "message.tool_calls.").map(call => ({ id: call["tool_call.id"], name: call["tool_call.function.name"], arguments: call["tool_call.function.arguments"] }))),
   })) };
   const legacy = indexed(attributes, "gen_ai.prompt.");
-  if (legacy.length) return { instructions, tools, shortened: isCut("gen_ai.prompt."), messages: legacy.map(row => ({ ...row, content: typedBlocks(row.content, row.role === "tool") ?? row.content, tool_calls: indexed(row, "tool_calls.") })) };
+  if (legacy.length) return { instructions, tools, shortened: isCut("gen_ai.prompt."), messages: legacy.map(row => ({ ...row, content: typedBlocks(row.content, row.role === "tool") ?? row.content, tool_calls: someOf(indexed(row, "tool_calls.")) })) };
   const aiSdk = list(attributes["ai.prompt.messages"]);
   if (aiSdk) return { messages: aiSdk, instructions, tools, shortened: false };
   for (const candidate of [attributes["ai.prompt"], attributes["lk.chat_ctx"], span.input_payload, attributes["traceloop.entity.input"], attributes["input.value"]]) {
@@ -66,8 +69,12 @@ function captured(source: Row, span: Span): Captured | null {
   // Some instrumentations record the text alone. A piece of JSON that does not parse was cut short.
   const raw = named(attributes["ai.prompt"]);
   if (raw === undefined && span.normalized?.kind === "llm" && span.normalized.messages.length) return null;
-  const text = named(raw, attributes["traceloop.entity.input"], attributes["input.value"], span.input_payload), value = parsed(text);
-  if (text === undefined || !text.trim() || value && typeof value === "object") return null;
+  // These hold a list of messages. Text that is no JSON at all is no prompt.
+  const lists = [attributes["gen_ai.input.messages"], attributes["ai.prompt.messages"], attributes["lk.chat_ctx"]].filter(value => typeof value === "string" && /^\s*[[{]/.test(value));
+  const text = [raw, ...lists, attributes["traceloop.entity.input"], attributes["input.value"], span.input_payload]
+    .find((candidate): candidate is string => { const found = parsed(candidate); return typeof candidate === "string" && candidate.trim() !== "" && !(found && typeof found === "object"); });
+  if (text === undefined) return null;
+  const value = parsed(text);
   return { messages: [{ role: "user", content: typeof value === "string" ? value : text }], instructions, tools, shortened: text.endsWith("[TRUNCATED]") || /^\s*[[{]/.test(text) };
 }
 

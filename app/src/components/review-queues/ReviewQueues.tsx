@@ -55,7 +55,7 @@ export function ReviewQueues({ initialQueueId = "", initialItemId = "", linkedRu
   const refresh = useCallback(async () => { const values = await api.queues(); setQueues(values); }, []);
   useEffect(() => { let active = true; api.queues().then(values => { if (active) setQueues(values); }).catch(failure => { if (active) setError(errorText(failure)); }).finally(() => { if (active) setLoading(false); }); return () => { active = false; }; }, []);
   const queue = queues.find(value => value.id === selected);
-  const reportDirty = useCallback((count: number, inFlight: number, adding: boolean) => { dirty.current = count; onRetainedChange?.({ retained: count, inFlight, adding }); }, [onRetainedChange]);
+  const reportDirty = useCallback((count: number, inFlight: number, adding: boolean, notAdded: number) => { dirty.current = count; onRetainedChange?.({ retained: count, inFlight, adding, notAdded }); }, [onRetainedChange]);
   const selectQueue = (id: string) => { if (workspaceBusy || dirty.current) { setError("You have unsaved drafts. Save, retry or discard them before switching queues."); return; } setError(""); setSelected(id); };
   const createBlocker = workspaceBusy || dirty.current ? "Save or discard your drafts first." : !name.trim() ? "Name the queue to create it." : null;
   const empty = !loading && !queues.length && !error;
@@ -127,7 +127,7 @@ function QueueTable({ queues, selected, disabled, onOpen }: { queues: Array<Revi
   </div>;
 }
 
-export interface PendingWork { retained: number; inFlight: number; adding: boolean }
+export interface PendingWork { retained: number; inFlight: number; adding: boolean; /** Runs that the last addition could not store, while the page still says which. */ notAdded: number }
 const FAILURES_SHOWN = 4;
 const NO_ITEMS: ReviewPage["items"] = [];
 
@@ -153,20 +153,20 @@ function ReviewQueuesEmptyState({ onCreate, linkedRunId }: { onCreate: () => voi
   </section>;
 }
 
-function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, onChanged, onConfirm }: { queue: ReviewQueue; linkedRunId: string; initialItemId: string; onDirty: (count: number, inFlight: number, adding: boolean) => void; onBusy: (value: boolean) => void; onChanged: () => Promise<void>; onConfirm: (value: Confirmation) => void }) {
+function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, onChanged, onConfirm }: { queue: ReviewQueue; linkedRunId: string; initialItemId: string; onDirty: (count: number, inFlight: number, adding: boolean, notAdded: number) => void; onBusy: (value: boolean) => void; onChanged: () => Promise<void>; onConfirm: (value: Confirmation) => void }) {
   const [pages, setPages] = useState<Array<{ cursor: ReviewCursor; data: ReviewPage }>>([]), [cursor, setCursor] = useState<ReviewCursor>({ limit: 50 });
   const [history, setHistory] = useState<ReviewCursor[]>([]), [windowItems, setWindow] = useState<ReviewItem[]>([]), [centerId, setCenter] = useState(initialItemId);
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState(""), [refreshTick, setRefreshTick] = useState(0);
   const [datasets, setDatasets] = useState<Dataset[]>([]), [datasetId, setDataset] = useState(""), [selection, setSelection] = useState<Map<string, number>>(new Map()), [receipt, setReceipt] = useState<PromotionReceipt | null>(null);
   const pendingPromotion = useRef<PromotionRequest | null>(null), windowRequest = useRef(0), [, forceRender] = useState(0);
   /** Runs are being added. Set before `busy` is reported. */
-  const adding = useRef(false);
+  const adding = useRef(false), notAdded = useRef(0);
   const drafts = useRef<ReviewDrafts | null>(null);
   if (!drafts.current) drafts.current = new ReviewDrafts(api, 600, stored => { setWindow(prior => prior.map(item => item.id === stored.id ? stored : item)); setRefreshTick(tick => tick + 1); });
   const state = drafts.current;
   useEffect(() => { onBusy(busy); return () => onBusy(false); }, [busy, onBusy]);
-  useEffect(() => { const report = () => { forceRender(tick => tick + 1); onDirty(state.dirtyCount, Math.max(busy ? 1 : 0, [...state.entries.values()].filter(value => value.busy || value.approving).length), busy && adding.current); }; report(); return state.subscribe(report); }, [state, onDirty, busy]);
-  useEffect(() => { const unload = (event: BeforeUnloadEvent) => { if (state.dirtyCount) { event.preventDefault(); event.returnValue = ""; } }; window.addEventListener("beforeunload", unload); return () => { window.removeEventListener("beforeunload", unload); state.dispose(); onDirty(0, 0, false); }; }, [state, onDirty]);
+  useEffect(() => { const report = () => { forceRender(tick => tick + 1); onDirty(state.dirtyCount, Math.max(busy ? 1 : 0, [...state.entries.values()].filter(value => value.busy || value.approving).length), busy && adding.current, notAdded.current); }; report(); return state.subscribe(report); }, [state, onDirty, busy]);
+  useEffect(() => { const unload = (event: BeforeUnloadEvent) => { if (state.dirtyCount || adding.current) { event.preventDefault(); event.returnValue = ""; } }; window.addEventListener("beforeunload", unload); return () => { window.removeEventListener("beforeunload", unload); state.dispose(); onDirty(0, 0, false, 0); }; }, [state, onDirty]);
   useEffect(() => { let active = true; setLoading(true); api.page(queue.id, cursor).then(data => { if (!active) return; setPages(prior => [...prior.filter(page => JSON.stringify(page.cursor) !== JSON.stringify(cursor)), { cursor, data }].slice(-2)); }).catch(failure => { if (active) setError(errorText(failure)); }).finally(() => { if (active) setLoading(false); }); return () => { active = false; }; }, [queue.id, cursor, refreshTick]);
   useEffect(() => {
     let active = true;
@@ -189,15 +189,15 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, on
   // The page is known before an item's neighbours have loaded, so quick steps are not lost.
   const pageItems = page?.items ?? NO_ITEMS;
   const item = windowItems.find(value => value.id === centerId), pending = item ? state.entries.get(item.id) : undefined, draft = pending?.draft ?? item?.draft;
-  const perform = useCallback(async (action: () => Promise<void>) => { setBusy(true); setError(""); setNotice(""); try { await action(); } catch (failure) { setError(errorText(failure)); } finally { setBusy(false); } }, []);
+  const perform = useCallback(async (action: () => Promise<void>) => { notAdded.current = 0; setBusy(true); setError(""); setNotice(""); try { await action(); } catch (failure) { setError(errorText(failure)); } finally { setBusy(false); } }, []);
   const approve = useCallback(async () => { if (!item) return; await perform(async () => { const result = await state.approve(item); setWindow(prior => prior.map(value => value.id === result.id ? result : value)); setSelection(prior => new Map(prior).set(result.id, result.revision)); setRefreshTick(tick => tick + 1); await onChanged(); setNotice("Approved. Select approved items below to add them to a dataset."); }); }, [item, state, perform, onChanged]);
   const turnPage = useCallback((direction: -1 | 1) => {
     if (direction < 0 && history.length) { setCursor(history[history.length - 1]!); setHistory(prior => prior.slice(0, -1)); }
     else if (direction > 0 && page?.nextCursor) { setHistory(prior => [...prior, cursor].slice(-20)); setCursor({ limit: 50, ...page.nextCursor }); }
   }, [history, page, cursor]);
-  const step = useCallback(async (direction: -1 | 1) => { const beside = (items: readonly { id: string }[]) => { const index = items.findIndex(value => value.id === centerId); return index < 0 ? undefined : items[index + direction]; }; const onPage = beside(pageItems), next = onPage ?? beside(windowItems); if (!next) return;
+  const step = useCallback(async (direction: -1 | 1) => { if (!page) return; const beside = (items: readonly { id: string }[]) => { const index = items.findIndex(value => value.id === centerId); return index < 0 ? undefined : items[index + direction]; }; const onPage = beside(pageItems), next = onPage ?? beside(windowItems); if (!next) return;
     if (!onPage && pageItems.some(value => value.id === centerId)) turnPage(direction);
-    await loadWindow(next.id); }, [pageItems, windowItems, centerId, loadWindow, turnPage]);
+    await loadWindow(next.id); }, [page, pageItems, windowItems, centerId, loadWindow, turnPage]);
   useEffect(() => { const shortcut = (event: KeyboardEvent) => {
     // Approving also works from the open item in the list, where a click leaves the focus, and from the fields that are not typed in.
     const inUse = event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.defaultPrevented && event.target instanceof Element
@@ -208,9 +208,9 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, on
     const focused = document.activeElement;
     if (centerId && focused?.matches("[data-review-item]") && !focused.matches('[aria-current="true"]')) document.querySelector<HTMLElement>('[data-review-item][aria-current="true"]')?.focus({ preventScroll: true });
   }, [centerId]);
-  const edit = (next: ReviewDraft) => { if (!item) return; try { state.edit(item, next); setError(""); setNotice(""); } catch (failure) { setError(errorText(failure)); } };
+  const edit = (next: ReviewDraft) => { if (!item) return; notAdded.current = 0; try { state.edit(item, next); setError(""); setNotice(""); } catch (failure) { setError(errorText(failure)); } };
   const updateSelection = (id: string, revision: number, checked: boolean) => { if (pendingPromotion.current) { setError("Retry adding the selected items to the dataset before changing the selection."); return; } if (checked && !selection.has(id) && selection.size >= 50) { setError("Select up to 50 approved items."); return; } setSelection(prior => { const next = new Map(prior); if (checked) next.set(id, revision); else next.delete(id); return next; }); };
-  const choose = async (id: string) => { if (busy) return; setError(""); try { await loadWindow(id); } catch (failure) { setError(errorText(failure)); } };
+  const choose = async (id: string) => { if (busy) return; notAdded.current = 0; setError(""); try { await loadWindow(id); } catch (failure) { setError(errorText(failure)); } };
   const disabled = busy || !!pending?.approving || item?.state !== "draft";
   const stored = async (firstId?: string) => {
     setRefreshTick(tick => tick + 1);
@@ -219,12 +219,14 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, on
   };
   const addFailures = (runs: readonly FailureCandidate[]) => perform(async () => {
     adding.current = true;
+    notAdded.current = 0;
     // One at a time: a run that was deleted or cannot be stored must not stop the others.
     const added: string[] = [], failed: string[] = [];
     for (const run of runs) {
       try { added.push((await api.insert(queue.id, run.runId, run.outputSpanId)).id); } catch (failure) { failed.push(`${run.title}: ${errorText(failure).replace(/\.$/, "")}.`); }
     }
     const count = new Set(added).size;
+    notAdded.current = failed.length;
     if (count) { await stored(added[0]); setNotice(`${plural(count, "run")} ${count === 1 ? "is" : "are"} now in this queue.`); }
     if (failed.length) throw new Error(`${plural(failed.length, "run")} could not be added. ${failed.slice(0, 3).join(" ")}${failed.length > 3 ? ` And ${failed.length - 3} more.` : ""}`);
   }).finally(() => { adding.current = false; });
@@ -247,7 +249,12 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, on
       { id: "review:pass", keys: "p", scope: "Review queue", description: `Set ${verdict.label} to ${verdict.pass}`, when: () => hasItem() && !disabled, handler: () => rate("pass") },
       { id: "review:fail", keys: "f", scope: "Review queue", description: `Set ${verdict.label} to ${verdict.fail}`, when: () => hasItem() && !disabled, handler: () => rate("fail") },
     ] : []),
-    { id: "review:open-run", keys: "o", scope: "Review queue", description: "Open the captured run", when: hasItem, handler: () => { if (item) navigate(`/runs/${encodeURIComponent(item.source.runId)}`); } },
+    { id: "review:open-run", keys: "o", scope: "Review queue", description: "Open the captured run", when: hasItem, handler: () => {
+      if (!item) return;
+      // Back must return to this item. The address is changed in place, because a navigation would start the page again.
+      window.history.replaceState(window.history.state, "", `/review-queues?${new URLSearchParams({ queueId: queue.id, itemId: item.id })}`);
+      navigate(`/runs/${encodeURIComponent(item.source.runId)}`);
+    } },
     { id: "review:approve", keys: "mod+enter", scope: "Review queue", description: "Approve this item, when no text box is in use" },
   ], [verdict?.key]);
   return <div className="space-y-5">

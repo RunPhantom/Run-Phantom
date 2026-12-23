@@ -601,12 +601,19 @@ export function ChatFlow({ spans, liveEvents, subAgents = EMPTY_SUB_AGENTS, onDi
   // The next failure may be inside a closed sub-agent card. Its card opens first, and focus follows once it is on the page.
   const lastFailure = useRef<string | null>(null), awaited = useRef<string | null>(null);
   const [failureRequest, setFailureRequest] = useState(0);
+  const findStep = (id: string) => scrollRef.current?.querySelector(["tool-span-id", "failed-step", "sub-agent"].map(name => `[data-${name}="${CSS.escape(id)}"]`).join(", ")) ?? null;
   const goToNextFailure = () => {
     const failures = failedSteps(items, spans, subAgents);
     if (!failures.length) return;
     const focused = document.activeElement?.closest<HTMLElement>("[data-tool-span-id], [data-failed-step], [data-sub-agent]");
-    const at = focused && scrollRef.current?.contains(focused) ? focused.dataset.toolSpanId ?? focused.dataset.failedStep ?? focused.dataset.subAgent : lastFailure.current;
-    const next = failures[(failures.findIndex(failure => failure.id === at) + 1) % failures.length]!;
+    const own = focused && scrollRef.current?.contains(focused) ? focused : null;
+    const at = failures.findIndex(failure => failure.id === (own ? own.dataset.toolSpanId ?? own.dataset.failedStep ?? own.dataset.subAgent : lastFailure.current));
+    // From a step that did not fail, such as a retry, the next one is the first failure below it. A closed card stands for what it holds.
+    const isBelow = ({ id, within }: (typeof failures)[number]) => {
+      const step = [id, ...[...within].reverse()].map(findStep).find(Boolean);
+      return !!step && (step === own || (step.compareDocumentPosition(own!) & Node.DOCUMENT_POSITION_PRECEDING) !== 0);
+    };
+    const next = (own && at < 0 ? failures.find(isBelow) : undefined) ?? failures[(at + 1) % failures.length]!;
     lastFailure.current = awaited.current = next.id;
     if (next.within.some(id => !expanded.has(id))) setExpanded(previous => new Set([...previous, ...next.within]));
     setFailureRequest(request => request + 1);
@@ -627,7 +634,8 @@ export function ChatFlow({ spans, liveEvents, subAgents = EMPTY_SUB_AGENTS, onDi
       const active = document.activeElement, own = scrollRef.current;
       if (!own || !hasFailure) return false;
       if (own.contains(active)) return true;
-      const free = !active || active === document.body || active.id === "runphantom-main" || !!active.closest('[role="tablist"], nav[aria-label="Run list"]');
+      // Text fields never get here. An open menu or dialog and another transcript keep the key to themselves.
+      const free = !active?.closest('[role="menu"], [role="dialog"], [data-transcript]');
       const failing = [...document.querySelectorAll('[data-transcript="failed"]')];
       return free && (lastPointed && failing.includes(lastPointed) ? lastPointed : failing[0]) === own;
     } },
