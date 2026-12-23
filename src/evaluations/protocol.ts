@@ -435,7 +435,7 @@ export interface ConversationRun {
   id: string; kind: "scripted" | "played"; name: string; conversationId: string; endpointName: string;
   scenario: { id: string; version: number; hash: string } | null;
   status: "queued" | "running" | "completed" | "cancelled" | "interrupted"; verdict: Status | null; repeatable: boolean;
-  stopReason: "allTurnsPlayed" | "checkFailed" | "evidenceMissing" | "agentFailed" | "turnLimit" | "costLimit" | "playerFinished" | "playerFailed" | "cancelled" | "interrupted" | null;
+  stopReason: "allTurnsPlayed" | "checkFailed" | "evidenceMissing" | "agentFailed" | "turnLimit" | "costLimit" | "playerFinished" | "playerGaveUp" | "playerFailed" | "cancelled" | "interrupted" | null;
   turns: Array<{ index: number; turnId: string; user: string; reply: string | null; runId: string | null;
     status: Status | "notChecked" | "notPlayed"; reason: string; checks: RuleResult[]; sideEffects: "not_dispatched" | "may_have_occurred" }>;
   playerCostUsd: number | null; createdAt: number; completedAt: number | null;

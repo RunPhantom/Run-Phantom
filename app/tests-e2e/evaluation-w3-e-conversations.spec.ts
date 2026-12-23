@@ -278,8 +278,12 @@ test("a played conversation says that results vary, what it cost and why it stop
     checks: [{ status, source: "code", evaluatorVersion: "code:2", score: null, reason: "The response does not contain the expected text.", actual: reply, expected: "refunded", spanIds: [], redacted: false, truncated: false }] });
   const base = { kind: "played", name: "Impatient refund", conversationId: "c", endpointName: "support-agent", scenario: null, status: "completed", repeatable: false, createdAt: Date.now(), completedAt: Date.now() };
   const runs = [{ ...base, id: "limit", verdict: "inconclusive", stopReason: "costLimit", detail: "The next message could cost more than what is left of your $0.02 limit.", playerCostUsd: 0.0012, turns: [turn(0, "Where is my money?", "It was refunded.", "pass")] },
-    { ...base, id: "fails", verdict: "fail", stopReason: "playerFinished", playerCostUsd: null, turns: [turn(0, "Where is my money?", "On its way.", "fail")] }] satisfies unknown[] as ConversationRecord[];
-  await page.route("**/api/evaluations/conversations?kind=played", route => route.fulfill({ json: { items: runs.map(({ turns, ...run }) => ({ ...run, turnCount: turns.length, playedTurns: turns.length })), hasMore: false } }));
+    { ...base, id: "fails", verdict: "fail", stopReason: "playerFinished", playerCostUsd: null, turns: [turn(0, "Where is my money?", "On its way.", "fail")] },
+    { ...base, id: "gave-up", verdict: "inconclusive", stopReason: "playerGaveUp", detail: "The player says: “The agent refuses every time.”", playerCostUsd: 0.0012, turns: [turn(0, "Where is my money?", "It was refunded.", "pass")] },
+    { ...base, id: "gave-up-failed", verdict: "fail", stopReason: "playerGaveUp", playerCostUsd: 0.0012, turns: [turn(0, "Where is my money?", "On its way.", "fail")] },
+    { ...base, id: "older", verdict: "pass", stopReason: "playerFinished", playerCostUsd: 0.0012, turns: [turn(0, "Where is my money?", "It was refunded.", "pass")] },
+    { ...base, id: "reached", verdict: "pass", stopReason: "playerFinished", detail: "The player says the goal is reached, because the agent wrote: “It was refunded.” That is the player's opinion, not a check.", playerCostUsd: 0.0012, turns: [turn(0, "Where is my money?", "It was refunded.", "pass")] }] satisfies unknown[] as ConversationRecord[];
+  await page.route("**/api/evaluations/conversations?kind=played", route => route.fulfill({ json: { items: runs.slice(0, 2).map(({ turns, ...run }) => ({ ...run, turnCount: turns.length, playedTurns: turns.length })), hasMore: false } }));
   for (const run of runs) await page.route(`**/api/evaluations/conversations/${run.id}`, route => route.fulfill({ json: run }));
   await page.goto(`${runPhantom.url}/evaluations/conversations`);
   const section = page.getByRole("region", { name: "Played by a model" });
@@ -292,6 +296,12 @@ test("a played conversation says that results vary, what it cost and why it stop
   for (const width of [390, 1440]) { await page.setViewportSize({ width, height: 900 }); await fits(page); await page.screenshot({ path: testInfo.outputPath(`played-result-${width}.png`), animations: "disabled" }); }
   await page.goto(`${runPhantom.url}/evaluations/conversations/played/fails`);
   await expect(page.locator(".conversation-outcome")).toContainText("Failed"); await expect(page.getByText("The response does not contain the expected text.")).toBeVisible(); await expect(page.getByText(/was not reported/)).toBeVisible();
+  await page.addInitScript(() => localStorage.setItem("runphantom:theme", "system"));
+  for (const [id, mark, sentence] of [["gave-up", "Could not check", "The player gave up after 1 turn, so this is not a pass."], ["gave-up-failed", "Failed", "A check on the last turn failed. The player gave up after 1 turn."], ["older", "Passed", "This older result does not say whether the goal was reached."], ["reached", "Passed", "That is the player's opinion, not a check."]] as const) {
+    await page.goto(`${runPhantom.url}/evaluations/conversations/played/${id}`);
+    const outcome = page.locator(".conversation-outcome"); await expect(outcome).toContainText(mark); await expect(outcome).toContainText(sentence);
+    for (const colorScheme of ["light", "dark"] as const) for (const width of [390, 1440]) { await page.emulateMedia({ colorScheme }); await expect(page.locator("html[data-theme=dark]")).toHaveCount(colorScheme === "dark" ? 1 : 0); await page.setViewportSize({ width, height: 900 }); await fits(page); await page.screenshot({ path: testInfo.outputPath(`${id}-${colorScheme}-${width}.png`), animations: "disabled" }); }
+  }
 });
 
 test("typing goes on through a save, also on a new conversation and while the save is slow", async ({ page, runPhantom }) => {
