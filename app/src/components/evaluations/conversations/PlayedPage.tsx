@@ -13,7 +13,7 @@ import { LeaveGuard } from "../leave-guard";
 import { useKeepWork, useUnsavedWork } from "../unsaved-work";
 import { AgentFields, chosenAgent, NO_AGENT, useAgents } from "./AgentFields";
 import { ChecksEditor } from "./ChecksEditor";
-import { finishChecks, NO_ERRORS, type ChecksDraft } from "./conversation-draft";
+import { finishChecks, newCheck, NO_ERRORS, type ChecksDraft } from "./conversation-draft";
 import { Transcript } from "./Transcript";
 import { RunProblem, usePlay } from "./use-play";
 import { useStart } from "./use-start";
@@ -28,8 +28,8 @@ export function PlayedForm() {
 function PlayedFormFields() {
   const id = useId(), navigate = useNavigate(), keepWork = useKeepWork(), agents = useAgents();
   const [form, setForm] = useState({ name: "", goal: "", persona: "", opening: "", model: "openai:gpt-4.1", maxTurns: 6, cost: "0.20" });
-  const [every, setEvery] = useState<ChecksDraft>({ checks: [NO_ERRORS], editing: null }), [final, setFinal] = useState<ChecksDraft>({ checks: [], editing: null });
-  const [choice, setChoice] = useState(NO_AGENT), [allowed, setAllowed] = useState(false), [problem, setProblem] = useState(""), alert = useRef<HTMLParagraphElement>(null), unanswered = useRef<{ signature: string; key: string } | null>(null), sentAt = useRef(0);
+  const [every, setEvery] = useState<ChecksDraft>({ checks: [newCheck(NO_ERRORS)], editing: null }), [final, setFinal] = useState<ChecksDraft>({ checks: [], editing: null });
+  const [choice, setChoice] = useState(NO_AGENT), [allowed, setAllowed] = useState(false), [problem, setProblem] = useState(""), alert = useRef<HTMLParagraphElement>(null), unanswered = useRef<{ signature: string; key: string } | null>(null), sentAt = useRef(0), page = useRef<HTMLDivElement>(null);
   const { start, busy, error, clearError } = useStart({ send: conversationsApi.playModel, unanswered, onStarted: run => keepWork(() => void navigate(`${PLAYED_PATH}/${encodeURIComponent(run.id)}`)),
     find: async () => { const { items: [latest] } = await conversationsApi.playedHistory(); return latest && latest.createdAt >= sentAt.current && latest.name === form.name.trim() ? conversationsApi.run(latest.id) : null; } });
   useUnsavedWork(!busy && !!(form.name || form.goal || form.persona || form.opening), "conversation setup", BELONGS);
@@ -44,6 +44,8 @@ function PlayedFormFields() {
     : !costValid ? `Set a cost limit above $0 and up to $${CONVERSATION_LIMITS.PLAYER_COST_USD}.` : !agent ? "Choose an available agent." : !choice.consent ? "Accept that the agent may change real data." : !allowed ? `Allow messages to ${PROVIDER[provider]}.` : null;
   function play() {
     if (missing || !agent) return;
+    const loose = page.current?.querySelector<HTMLElement>("[data-unfinished]");
+    if (loose) { setProblem(loose.dataset.unfinished!); return; }
     let everyTurnRules, finalRules;
     try { everyTurnRules = finishChecks(every); finalRules = finishChecks(final); }
     catch (cause) { setProblem(cause instanceof Error ? cause.message : "Finish the open check."); return; }
@@ -52,7 +54,7 @@ function PlayedFormFields() {
     void start({ name: form.name.trim(), endpointName: agent.name, policyDigest: agent.policyDigest, allowSideEffects: true, allowModelPlayer: true, turnTimeoutMs: choice.turnTimeoutMs, traceWaitMs: choice.traceWaitMs,
       player: { provider, model, goal: form.goal, ...(form.persona.trim() ? { persona: form.persona } : {}) }, opening: form.opening, maxTurns: form.maxTurns, maxCostUsd: cost, everyTurnRules, finalRules });
   }
-  return <div className="evaluation-workspace conversation-page">
+  return <div ref={page} className="evaluation-workspace conversation-page">
     <PageHeader className="evaluation-header" eyebrow={<Link to={CONVERSATIONS_PATH}>Conversations</Link>} title="Let a model play the user" description="A model writes the user's messages to reach a goal. Use it to find problems. Results vary between runs, so they never decide a release." />
     {shown && <p ref={alert} tabIndex={-1} role="alert" className="evaluation-alert">{shown}</p>}
     <div className="conversation-columns">

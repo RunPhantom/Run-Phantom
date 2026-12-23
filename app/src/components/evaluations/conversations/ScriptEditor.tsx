@@ -6,7 +6,8 @@ import { Button } from "../../ui/button";
 import { Field, Input, Textarea } from "../../ui/input";
 import { SegmentedControl } from "../../ui/tabs";
 import { ChecksEditor } from "./ChecksEditor";
-import { checkSentence, newTurn, NO_ERRORS, type ConversationDraft, type ReplyMode, type TurnDraft } from "./conversation-draft";
+import { checkSentence } from "../check-text";
+import { newTurn, NO_ERRORS, type ConversationDraft, type ReplyMode, type TurnDraft } from "./conversation-draft";
 
 const MODES = [{ value: "contains", label: "Contains" }, { value: "equals", label: "Exact" }, { value: "none", label: "Not checked" }] as const;
 
@@ -40,7 +41,7 @@ function TurnEditor({ turn, index, count, onChange, onMove, onRemove }: { turn: 
     onChange({ ...turn, user: turn.user.slice(0, at) + PREVIOUS_REPLY + turn.user.slice(at) });
     requestAnimationFrame(() => { field?.focus(); field?.setSelectionRange(at + PREVIOUS_REPLY.length, at + PREVIOUS_REPLY.length); });
   }
-  return <li>
+  return <li data-turn={index}>
     <div className="conversation-turn-head"><h3 data-turn-heading tabIndex={-1}>Turn {n}</h3>
       {count > 1 && <span className="conversation-turn-actions">
         <Button variant="ghost" size="icon-sm" aria-label={`Move turn ${n} up`} disabled={index === 0} onClick={() => onMove(index - 1)}><ArrowUp aria-hidden="true" /></Button>
