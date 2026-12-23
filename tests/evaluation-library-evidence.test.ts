@@ -288,3 +288,12 @@ test("a step that failed by its error type keeps the reason of its event", () =>
   const [span] = parseOtlpRequest({ resourceSpans: [{ scopeSpans: [{ spans: [{ traceId: RUN.id, spanId: id(1), name: "step", startTimeUnixNano: nanos(0), endTimeUnixNano: nanos(1), attributes: attributes({ "error.type": "Timeout" }), events: [{ name: "log", attributes: attributes({ message: "No answer in 5 s" }) }] }] }] }] });
   expect(span).toMatchObject({ status: "ERROR", attributes: { "otel.status.message": "No answer in 5 s" } });
 });
+
+test("a title does not make up for a short reply that was cut in an event", () => {
+  const asked = (id: number, at: number, question: string, says: string, reason: string): Step => ({ id, parent: 1, at, end: at + 8, values: CHAT, events: [["gen_ai.user.message", { content: question }], ["gen_ai.choice", { finish_reason: reason, message: { role: "assistant", content: says } }]] });
+  const cut = asked(2, 1, "Where is order 4471?", "Order 4471 has been", "length");
+  const titled = [agent(), cut, asked(3, 20, "Give a title for: Where is order 4471?", "Refund of order 4471 for a customer", "stop")];
+  expect(snapshot(...titled).ending).toBe("cutOff"); expect(judge(tools("forbidden"), ...titled)).toBe("inconclusive");
+  // The same question asked again is a second try.
+  expect(snapshot(agent(), cut, asked(3, 20, "Where is order 4471?", "Order 4471 has been paid and refunded.", "stop")).ending).toBe("finished");
+});

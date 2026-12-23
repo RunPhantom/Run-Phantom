@@ -141,6 +141,15 @@ test("no daemon can start to use the database while uninstall deletes it", async
   expect(existsSync(path.join(home, ".runphantom"))).toBe(false);
 }, TEST_TIMEOUT_MS);
 
+test("uninstall names a damaged lock file, because a second try alone cannot help", async () => {
+  await record("serve");
+  const lock = `${file("runphantom.db")}.hook-owner.lock`;
+  writeFileSync(lock, "damaged ".repeat(200));
+  const result = await uninstall();
+  expect(result.ok).toBe(false); expect(existsSync(file("runphantom.db"))).toBe(true);
+  expect(result.failures.join("\n")).toContain(`delete ${lock}`);
+}, TEST_TIMEOUT_MS);
+
 test("uninstall stops a login service beside a dead pid before it judges the port", async () => {
   await record();
   child.kill("SIGKILL");

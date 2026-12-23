@@ -1,6 +1,6 @@
 import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { childWaitMs } from "./helpers/state-wait";
@@ -50,4 +50,19 @@ test("a daemon that loses the race for the database is refused before it opens i
   await updating(55_000);
   const second = start(`const { createServer } = await import(${JSON.stringify(path.resolve(import.meta.dir, "../src/server"))}); createServer(0).then(() => process.exit(0), error => { console.log(error.reason ?? error.message); process.exit(3); })`);
   expect((await new Response(second.stdout).text()).trim()).toBe("occupied"); expect(await second.exited).toBe(3);
+}, TEST_TIMEOUT_MS);
+
+test("a daemon says at once that it waits for another program, and starts when that one is done", async () => {
+  const writer = start(`const { Database } = require("bun:sqlite"); const db = new Database(${JSON.stringify(database)}); db.exec("BEGIN IMMEDIATE"); console.log(1); setTimeout(() => process.exit(), 3000)`);
+  await writer.stdout.getReader().read();
+  const daemon = start(`const { createServer } = await import(${JSON.stringify(path.resolve(import.meta.dir, "../src/server"))}); createServer(0).then(() => process.exit(0), error => { console.log(error.message); process.exit(3); })`);
+  const first = daemon.stderr.getReader().read().then(({ value }) => ({ said: new TextDecoder().decode(value), writing: writer.exitCode === null }));
+  expect(await first).toEqual({ said: `[runphantom] waiting for another process that writes to ${database}\n`, writing: true });
+  expect(await daemon.exited).toBe(0);
+}, TEST_TIMEOUT_MS);
+
+test("a daemon whose database was just deleted leaves no new one behind", async () => {
+  const daemon = start(`const { rmSync } = require("node:fs"); const { createServer } = await import(${JSON.stringify(path.resolve(import.meta.dir, "../src/server"))}); const starting = createServer(0); rmSync(${JSON.stringify(database)}); starting.then(() => process.exit(0), error => { console.log(error.reason ?? error.message); process.exit(3); })`);
+  expect((await new Response(daemon.stdout).text()).trim()).toBe("occupied"); expect(await daemon.exited).toBe(3);
+  expect(existsSync(database)).toBe(false);
 }, TEST_TIMEOUT_MS);

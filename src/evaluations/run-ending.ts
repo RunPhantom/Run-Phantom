@@ -150,7 +150,7 @@ function cutWithoutAuthor<T extends EndingStep & { finish: string[] }>(calls: re
     const madeUp = later.some(other => {
       if (cut === "cutOff" && own && ASKED_ON.test(shown(other)) && shown(other).includes(quoted)) return true;
       const next = written(other).text.trim();
-      return cut === "cutOff" && !!own && !!next && (next.length > own.length && (own.length < MIN_PART || shown(other).includes(quoted)) || !!reply?.endsWith(own + (/\s$/.test(text) ? " " : "") + next));
+      return cut === "cutOff" && !!own && !!next && (next.length > own.length && (own.length < MIN_PART && (!/\s/.test(own) || asksTheSame(questionOf(shown(call)), questionOf(shown(other)))) || shown(other).includes(quoted)) || !!reply?.endsWith(own + (/\s$/.test(text) ? " " : "") + next));
     });
     if (!madeUp) return cut;
   }
@@ -245,7 +245,7 @@ export function runEnding(evidence: EndingEvidence): RunEnding {
   const shown = (call: Call) => { const text = read.get(call) ?? (call.attributes ? readShown(call.attributes, call.input) : ""); read.set(call, text); return text; };
   const question = (call: Call) => { const asked = questions.get(call) ?? questionOf(shown(call)); questions.set(call, asked); return asked; };
   /** An agent can add to what the model wrote, such as its sources. An apology that only quotes a title is not what the model wrote. */
-  const isInReply = (other: Call) => [written(other).text, other.output ?? ""].some(text => text.trim().length >= MIN_PART && texts.some(part => part.includes(text.trim()) && text.trim().length * 2 >= part.length));
+  const isInReply = (other: Call) => [written(other).text, other.output ?? ""].some(text => text.trim().length >= MIN_PART && texts.some(part => part.startsWith(text.trim()) || part.includes(text.trim()) && text.trim().length * 2 >= part.length));
   const ranTool = (other: Call) => written(other).asks && steps.some(step => {
     if (step.type !== "TOOL_CALL" || startOf(step) < startOf(other)) return false;
     const name = TOOL_NAMES.map(key => step.attributes?.[key]).find(value => typeof value === "string"), { tools: asked } = written(other);

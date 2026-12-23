@@ -99,6 +99,10 @@ describe("what an agent step states as its last message", () => {
       expect(evaluateRule(never, seen).status).toBe("pass");
     }
   });
+  test("may add sources that are longer than the answer after another call failed", () => {
+    const sources = says(`${ANSWER}\n\nSources: ${"the order list, ".repeat(20)}`);
+    expect(run([root(sources), chat("b", 10, null, { shown: "Which topic is this? Refund order 4471" }), chat("d", 70, ANSWER)]).ending).toBe("finished");
+  });
   test("is not made up for by a title that the apology quotes", () => {
     const title = "Refund of order 4471 today", seen = run([root(says(`Sorry, I could not work on "${title}". Please try again later.`)), chat("b", 10, null), chat("d", 70, title, { shown: "Write a title" })]);
     expect(seen.ending).toBe("modelFailed");

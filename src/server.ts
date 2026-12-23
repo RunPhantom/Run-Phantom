@@ -4,6 +4,7 @@ import type { Request, Response, NextFunction } from "express";
 import { WebSocketServer, WebSocket } from "ws";
 import http from "http";
 import fs from "fs";
+import { databaseBeingUpdated } from "./daemon-process";
 import os from "os";
 import path from "path";
 import { randomUUID } from "crypto";
@@ -746,6 +747,8 @@ function demoChatHtml(): string {
 </html>`;
 }
 
+/** Below the 30 seconds after which `start` gives up, so that the reason is known by then. */
+const OPEN_WAIT_MS = 20_000;
 export async function createServer(port: number, options: { comparisons?: ComparisonRuntimeOptions; playgroundFetch?: PlaygroundFetch; providerCheckFetch?: ProviderCheckFetch } = {}) {
   const app = express();
   // Express 4 ignores a rejected async handler, so the request was never
@@ -772,13 +775,19 @@ export async function createServer(port: number, options: { comparisons?: Compar
     socket.once("close", () => openSockets.delete(socket));
   });
   // The lock comes before the database, so that nobody deletes or updates the database while this daemon does.
-  const lease = await acquireCodingHookOwner(ensureDatabaseFile()).catch((error: unknown) => {
-    // Opening a path that is no usable database says more about it than the refusal of the lock.
-    if (error instanceof CodingHookOwnerRefusal && error.reason !== "occupied") getDrizzleDb();
+  const databaseFile = ensureDatabaseFile(), existed = fs.existsSync(databaseFile);
+  const lease = await acquireCodingHookOwner(databaseFile).catch((error: unknown) => {
+    if (error instanceof CodingHookOwnerRefusal && error.reason !== "occupied") {
+      // An uninstall has just deleted it. Opening it would leave a new one behind.
+      if (existed && !fs.existsSync(databaseFile)) throw new CodingHookOwnerRefusal("occupied");
+      // Opening a path that is no usable database says more about it than the refusal of the lock.
+      getDrizzleDb();
+    }
     throw error;
   });
   let database: ReturnType<typeof getDrizzleDb>["$client"];
-  try { database = getDrizzleDb().$client; } catch (error) { await lease.release(); throw error; }
+  if (databaseBeingUpdated(databaseFile)) console.error(`[runphantom] waiting for another process that writes to ${databaseFile}`);
+  try { database = getDrizzleDb(OPEN_WAIT_MS).$client; } catch (error) { await lease.release(); throw error; }
   const hookOwner = await startCodingHookOwner(database, undefined, { contextTransport: true }, lease);
   let hookController: CodingHookController;
   let clearingHooks = false;
