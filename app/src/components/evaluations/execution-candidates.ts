@@ -20,7 +20,8 @@ export function executionCandidates(record: DatasetExecution, revision: DatasetR
     const item = byCase.get(frozen.id);
     if (!item || frozen.input === null || frozen.input !== item.case.input || frozen.sourceRedacted || frozen.sourceTruncated
       || item.case.sourceRedacted || item.case.sourceTruncated || item.case.sourceRunId !== frozen.sourceRunId
-      || item.grading.checks.length !== frozen.rules.length || item.attempts.length !== record.request.maxAttempts) return null;
+      // Steps that arrived later were never graded, so this is no longer the evidence that someone reviewed.
+      || item.grading.lateSteps || item.grading.checks.length !== frozen.rules.length || item.attempts.length !== record.request.maxAttempts) return null;
     byCase.delete(frozen.id);
 
     // Only the coordinator can attribute a fresh capture to both the successful attempt and its grade.

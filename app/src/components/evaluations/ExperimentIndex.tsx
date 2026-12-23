@@ -37,7 +37,8 @@ export function ExperimentIndex({ experiments, filters, datasetName, onFilter, o
   const pairs = visible.map(item => ({ item, previous: previousComparable(item, experiments) }));
   const requests = pairs.flatMap(({ item, previous }) => previous ? [{ baseline: previous.id, candidate: item.id }] : []);
   const comparisons = useQuery({
-    queryKey: ["evaluations", "compare-summaries", requests],
+    // Later steps of an agent run change its counts, and then its comparisons too.
+    queryKey: ["evaluations", "compare-summaries", requests, pairs.map(({ item, previous }) => [item.summary, previous?.summary])],
     queryFn: ({ signal }) => evaluationsApi.compareSummaries(requests, signal),
     enabled: requests.length > 0, staleTime: Infinity, retry: false,
   });
