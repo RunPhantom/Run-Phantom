@@ -71,7 +71,7 @@ export function FixCheckSetup({ runId, sources, draft, onDraft, onStarted, onSho
         <Select id={ids.runs} value={runs} onChange={event => change({ runs: Number(event.target.value) })} className="w-20 [@media(pointer:coarse)]:h-11">{Array.from({ length: FIX_CHECK_LIMITS.MAX_RUNS }, (_, index) => <option key={index} value={index + 1}>{index + 1}</option>)}</Select>
         <span className="text-xs text-rp-ink-muted">{runs === 1 ? "One good run does not prove a fix." : "Every run must pass."}</span></div>
       <p className="mt-3 text-[13px] leading-5 text-rp-ink-soft">It sends the same input to {plan.data?.agent ? <strong className="font-medium text-rp-ink">{plan.data.agent}</strong> : "your agent"}, with the code that is on disk now. If your agent is already running and does not reload changes by itself, restart it first.</p>
-      {calls > 0 && !plan.data!.problem && <JudgeAgreement key={question} judge={plan.data!.judge} runs={runs} agreed={!!agreed} onChange={value => setAnswer({ question, value })} />}
+      {calls > 0 && !plan.data!.problem && <JudgeAgreement key={question} plan={plan.data!} runs={runs} agreed={!!agreed} onChange={value => setAnswer({ question, value })} />}
     </Section>
     <div className="sticky bottom-0 mt-auto border-t border-rp-line bg-rp-surface px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6">
       <p className="text-[13px] leading-5 text-rp-ink"><strong className="font-medium">This runs your agent {times(runs)}.</strong> It may call paid models and change real data.</p>

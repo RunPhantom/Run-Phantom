@@ -87,7 +87,7 @@ test("a failed case can be checked and handed to a coding agent, and a compariso
     const { repeats } = await json<{ repeats: Array<{ runId: string }> }>(request.get(`${url}/api/evaluations/fix-checks/${checks.checks[0].id}`));
     const after = await grade(repeats[0].runId, "Version 2");
     await page.goto(`${url}/evaluations/compare?baseline=${before}&candidate=${after}`);
-    await expect(page.getByRole("group", { name: "Comparison results" })).toContainText("Code version not recorded for the baseline");
+    await expect(page.getByRole("region", { name: "Experiment comparison" })).toContainText("Code version not recorded for the baseline");
     await capture(page, shot, "compare", "main");
   });
 });

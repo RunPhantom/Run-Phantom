@@ -38,21 +38,20 @@ export interface GradedCheck extends Pick<RuleResult, "status" | "reason" | "act
 export type CheckSource =
   | { kind: "experiment"; experimentId: string; experimentName: string; caseId: string; caseName: string; datasetName: string; createdAt: number }
   | { kind: "case"; datasetId: string; datasetName: string; caseId: string; caseName: string };
-export interface JudgeCostEstimate {
-  /** From the original run. A new run may be longer. Null when a model has no known price. */
-  perRunUsd: number | null; originalUsd: number | null;
-  /** True when these checks may only be asked with a limit. */
-  needsLimit: boolean;
+/** Set when a judge reads more than the answer, because such a check runs only inside a call and a cost limit. */
+export interface JudgeLimit {
+  /** The most that grading one run can cost, with room for longer answers than the original one. Null when no price is known. */
+  perRunUsd: number | null;
   targets: Array<{ provider: RubricRule["provider"]; model: string; sends: JudgeInput[] }>;
   /** True when a judge would not see the agent's own instructions. */
-  withoutSystemPrompt: boolean;
+  withoutSystemPrompt?: true;
 }
 export interface FixCheckPlan {
   runId: string; runName: string; agent: string; agentReady: boolean;
   /** The checks as they read on the original run. A judge check that has no answer yet is inconclusive. */
   checks: GradedCheck[];
   /** Model calls for one repeat, and for grading the original run first when it has no answer. */
-  judge: { perRun: number; original: number; cost: JudgeCostEstimate };
+  judge: { perRun: number; original: number; limit?: JudgeLimit };
   /** Why the check cannot start, or null. */
   problem: string | null;
   /** The one check that is running now, on this run or on another. */

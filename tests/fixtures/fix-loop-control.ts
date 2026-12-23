@@ -175,8 +175,8 @@ await run({
     assert.match((await plan(rules(runId, [rubric]))).problem!, /key is not configured/, "without a key every new run would be for nothing");
     process.env.OPENAI_API_KEY = "test-key";
     const { problem, judge } = await plan(rules(runId, [rubric]));
-    assert.deepEqual([problem, judge.perRun, judge.original, judge.cost.needsLimit, judge.cost.targets.map(item => [item.provider, item.model, item.sends.includes("toolPath")])], [null, 1, 1, true, [["openai", "gpt-4.1-mini", true]]]);
-    assert.ok(judge.cost.perRunUsd! > 0 && judge.cost.originalUsd! > 0);
+    assert.deepEqual([problem, judge.perRun, judge.original, judge.limit!.targets.map(item => [item.provider, item.model, item.sends.includes("toolPath")])], [null, 1, 1, [["openai", "gpt-4.1-mini", true]]]);
+    assert.ok(judge.limit!.perRunUsd! > 0);
     assert.match((await request<{ error: string }>(base, 400, ask(rules(runId, [rubric]), 2, { allowModelJudges: true }))).error, /call and a cost limit/);
     assert.match((await request<{ error: string }>(base, 400, ask(rules(runId, [rubric]), 2, { judgeConsent: { maxCalls: 2, maxCostUsd: 1 } }))).error, /up to 3 judge calls, and the limit allows 2/);
     assert.deepEqual([calls.length, sent.length], [0, 0]);
@@ -293,7 +293,7 @@ await run({
     const rubric: Rule = { kind: "rubric", provider: "openai", model: "gpt-4.1", rubric: "Asks first", threshold: 1 };
     process.env.OPENAI_API_KEY = "test-key";
     const judged = await plan(rules(bad, [rubric]));
-    assert.deepEqual([judged.problem, judged.judge.perRun, judged.judge.original, judged.judge.cost.needsLimit], [null, 1, 1, false]);
+    assert.deepEqual([judged.problem, judged.judge], [null, { perRun: 1, original: 1 }]);
     assert.match((await request<{ error: string }>(base, 400, ask(rules(bad, [rubric]), 1))).error, /allowModelJudges/);
     fs.rmSync(path.join(process.env.HOME!, ".runphantom/agents.json"));
     const lost = await plan(rules(bad));

@@ -1,7 +1,7 @@
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 import type { FixCheckView } from "../../src/evaluations/fix-loop-protocol";
 import { startFixLoopHost } from "./fix-loop-host";
-import { answer, ASKS, code, judged, listed, ONCE, overview, plan, snapshot, states, unpriced, view, type Answers, type Sent } from "./fix-loop-states";
+import { answer, ASKS, code, judged, limited, listed, ONCE, overview, plan, snapshot, states, unpriced, view, type Answers, type Sent } from "./fix-loop-states";
 
 let host: Awaited<ReturnType<typeof startFixLoopHost>>;
 test.beforeAll(async () => { host = await startFixLoopHost(); });
@@ -38,10 +38,9 @@ test("a model judge needs its own agreement, for the number of calls shown", asy
   await expect(run).toHaveAccessibleDescription("Agree to the model judge first.");
   await expect(panel(page).getByText("Up to 6 judge calls")).toBeVisible();
   await expect(panel(page).getByText("Receives the case input, the response and your requirements.")).toBeVisible();
-  await expect(panel(page).getByLabel("Cost limit (USD)")).toHaveValue("0.044");
-  await panel(page).getByRole("checkbox", { name: "Send this to OpenAI, for at most $0.0440" }).check();
+  await panel(page).getByRole("checkbox", { name: "Send this to OpenAI. It uses your saved key, and there is no cost limit." }).check();
   await run.click();
-  await expect.poll(() => starts(sent)[0]?.body).toMatchObject({ judgeConsent: { maxCalls: 6, maxCostUsd: 0.044 } });
+  await expect.poll(() => starts(sent)[0]?.body).toMatchObject({ allowModelJudges: true });
 });
 
 test("a judge with requirements shows the ones that were not met, with its reasons", async ({ page }) => {
@@ -54,13 +53,15 @@ test("a judge with requirements shows the ones that were not met, with its reaso
   await expect(runs).not.toContainText("requirements met");
 });
 
-test("a judge without a known price says so, and one that needs a limit cannot start", async ({ page }) => {
-  const sent = await open(page, { plan: unpriced });
+test("a judge with requirements needs a cost limit, and cannot start without a known price", async ({ page }) => {
+  const answers: Answers = { plan: limited }, sent = await open(page, answers);
   await page.getByRole("button", { name: "Check my fix" }).click();
-  await panel(page).getByRole("checkbox", { name: "Send this without a cost limit. No price is known for this model." }).check();
+  await expect(panel(page).getByLabel("Cost limit (USD)")).toHaveValue("0.0615");
+  await panel(page).getByRole("checkbox", { name: "Send this to OpenAI, for at most $0.0615" }).check();
   await panel(page).getByRole("button", { name: /^Run my agent/ }).click();
-  await expect.poll(() => starts(sent)[0]?.body).toMatchObject({ allowModelJudges: true });
-  await open(page, { plan: { ...unpriced, judge: { ...unpriced.judge, cost: { ...unpriced.judge.cost, needsLimit: true } } } });
+  await expect.poll(() => starts(sent)[0]?.body).toMatchObject({ judgeConsent: { maxCalls: 5, maxCostUsd: 0.0615 } });
+  answers.plan = unpriced;
+  await page.reload();
   await page.getByRole("button", { name: "Check my fix" }).click();
   await expect(panel(page).getByText("No price is known for this model, so a limit cannot be enforced. Choose another model.")).toBeVisible();
   await expect(panel(page).getByRole("button", { name: /^Run my agent/ })).toBeDisabled();

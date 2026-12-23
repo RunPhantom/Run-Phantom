@@ -10,14 +10,14 @@ import { recordCodeVersion, rewrittenFiles, type RecordedCode } from "./code-ver
 import { codeChangeView, readRunCode, saveRunCode } from "./code-version-store";
 import type { ExtensionContext } from "./extensions/types";
 import { comparisonProblem, fixCheck, stable, withLateRuns, withoutProof, type Repeat } from "./fix-check";
-import { FIX_CHECK_LIMITS as L, type CheckSource, type FixCheck, type FixCheckPlan, type FixCheckRepeat, type FixCheckRequest, type FixCheckSource, type FixCheckView, type FixLoopOverview, type GradedCheck, type SaveCaseRequest } from "./fix-loop-protocol";
+import { FIX_CHECK_LIMITS as L, type CheckSource, type FixCheck, type FixCheckPlan, type FixCheckRepeat, type FixCheckRequest, type FixCheckSource, type FixCheckView, type FixLoopOverview, type GradedCheck, type JudgeLimit, type SaveCaseRequest } from "./fix-loop-protocol";
 import { callCeiling } from "./judge-consent";
 import { missingKey, planCheck } from "./judge-estimate";
 import { judgeInputs } from "./judge-request";
 import { EVIDENCE_RUBRIC_EVALUATOR_VERSION } from "./evaluator-versions";
 import { summarizeJudgeSpend } from "./judge-usage";
 import { loadSnapshot } from "./loader";
-import { EVALUATION_LIMITS, type CaseResult, type DatasetCase, type DatasetCaseDraft, type JudgeInput, type RubricRule, type RuleResult, type Snapshot, type Status } from "./protocol";
+import { EVALUATION_LIMITS, type CaseResult, type DatasetCase, type DatasetCaseDraft, type RubricRule, type RuleResult, type Snapshot, type Status } from "./protocol";
 import { boundRuleResult, evaluateRule, evaluatorVersion } from "./rules";
 import { readRunFailure } from "./run-error";
 import { pendingCase, type Judge } from "./service";
@@ -490,23 +490,22 @@ function gradedChecks({ case: { rules }, checks }: CaseResult): GradedCheck[] {
 
 /** A run that broke off has nothing to measure. A new one is then expected to be about this long. */
 const USUAL_PROMPT_BYTES = 32 * 1024, USUAL_OUTPUT_TOKENS = 8192;
+/** A new answer or tool path can be longer than the original one, and a limit that is reached leaves the whole check undecided. */
+const ROOM_FOR_LONGER_RUNS = 2;
 /** What the judge checks would send and cost, and why asking them would be pointless. */
 function judgePlan(base: CaseResult, unanswered: readonly number[]): { plan: FixCheckPlan["judge"]; problem: string | null } {
-  const targets = new Map<string, { provider: RubricRule["provider"]; model: string; sends: Set<JudgeInput> }>();
-  let perRun: number | null = 0, first: number | null = 0, count = 0, needsLimit = false, withoutSystemPrompt = false, problem: string | null = null;
-  const add = (sum: number | null, cost: number | null) => sum === null || cost === null ? null : sum + cost;
+  const targets: JudgeLimit["targets"] = [];
+  let perRun: number | null = 0, count = 0, limited = false, withoutSystemPrompt = false, problem: string | null = null;
   for (const [index, rule] of base.case.rules.entries()) {
     if (rule.kind !== "rubric") continue;
     const version = evaluatorVersion(rule), planned = planCheck(rule, base), cost = planned.gap === null ? planned.ceiling : callCeiling(rule, USUAL_PROMPT_BYTES, USUAL_OUTPUT_TOKENS);
-    count++; needsLimit ||= version === EVIDENCE_RUBRIC_EVALUATOR_VERSION; withoutSystemPrompt ||= planned.gap === null && planned.evidence && !planned.systemPrompt;
-    perRun = add(perRun, cost);
-    if (unanswered.includes(index)) first = add(first, cost);
+    count++; limited ||= version === EVIDENCE_RUBRIC_EVALUATOR_VERSION; withoutSystemPrompt ||= planned.gap === null && planned.evidence && !planned.systemPrompt;
+    perRun = perRun === null || cost === null ? null : perRun + cost;
     // Without a key or a local model, every new run would act on real data and still end without an answer.
     problem ??= missingKey(rule) ?? (planned.gap !== null && (rule.provider === "local" || unanswered.includes(index)) ? `A model judge cannot read the original run. ${planned.gap}.` : null);
-    const key = `${rule.provider}:${rule.model}`, target = targets.get(key) ?? { provider: rule.provider, model: rule.model, sends: new Set<JudgeInput>() };
-    for (const input of judgeInputs(rule, version)) target.sends.add(input);
-    targets.set(key, target);
+    const known = targets.find(item => item.provider === rule.provider && item.model === rule.model), sends = judgeInputs(rule, version);
+    if (known) known.sends = [...new Set([...known.sends, ...sends])]; else targets.push({ provider: rule.provider, model: rule.model, sends });
   }
-  const usd = (microusd: number | null) => microusd === null ? null : microusd / 1_000_000;
-  return { problem, plan: { perRun: count, original: unanswered.length, cost: { perRunUsd: usd(perRun), originalUsd: usd(first), needsLimit, withoutSystemPrompt, targets: [...targets.values()].map(item => ({ ...item, sends: [...item.sends] })) } } };
+  return { problem, plan: { perRun: count, original: unanswered.length,
+    ...(limited ? { limit: { perRunUsd: perRun === null ? null : perRun * ROOM_FOR_LONGER_RUNS / 1_000_000, targets, ...(withoutSystemPrompt ? { withoutSystemPrompt: true as const } : {}) } } : {}) } };
 }

@@ -6,13 +6,13 @@ import type { GateEvidence } from "../../../../src/evaluations/gate";
 import type { Assignment, Experiment, RegradePlan } from "../../../../src/evaluations/protocol";
 import { useRegisterShortcuts } from "../../shell/commands";
 import { plural } from "../../utils/helpers";
-import { ExperimentCodeChange } from "../fix-loop/CodeChange";
 import { Button } from "../ui/button";
 import { ApproveBaseline } from "./ApproveBaseline";
 import { BaselinePicker } from "./BaselinePicker";
 import { BaselineRunsDialog } from "./BaselineRunsDialog";
 import { CaseReview } from "./CaseReview";
 import { downloadReport } from "./Experiments";
+import { ExperimentCodeChange } from "../fix-loop/CodeChange";
 import { GateLine } from "./GateLine";
 import { message } from "./outcome";
 import { previousComparable } from "./overview-model";
@@ -99,6 +99,7 @@ export function ExperimentComparison({ experiments, selection, onSelect }: { exp
     {error && <p role="alert" className="text-rp-danger">{error}</p>}{notice && <p role="status">{notice}</p>}
     {view && subject && !same && <div className="space-y-4">
       <GateLine key={`${candidateId}:${baseline}`} view={view} running={isActive(subject.status)} baseline={baseline || null} onOpenCase={caseId => onSelect({ caseId, change: "all" }, true)} />
+      {comparison && <ExperimentCodeChange baselineId={comparison.baselineId} candidateId={comparison.candidateId} />}
       {isActive(subject.status) && <p role="status">Waiting for {name(candidateId)} to finish. {subject.summary.pass + subject.summary.fail} of {plural(subject.summary.total, "case")} have a result.</p>}
       {waiting && approved && (waiting.code === "needsRegrade" || waiting.code === "needsConsent") && <PrepareBaseline key={`${candidateId}:${waiting.code}`} approvedId={approved.experimentId} name={name(approved.experimentId)} version={subject.datasetVersion} needsConsent={waiting.code === "needsConsent"} reason={waiting.message} experiments={experiments} onChanged={running => { setPreparing(running); void refresh(); }} />}
       {waiting?.code === "candidateOutdated" && <Button size="sm" onClick={() => setRegrading(true)}>Regrade this experiment</Button>}
@@ -110,7 +111,6 @@ export function ExperimentComparison({ experiments, selection, onSelect }: { exp
       {!!gaps.length && <p className="results-warning">{plural(gaps.length, "baseline case")} cannot be compared from saved evidence. <Button variant="link" size="sm" onClick={() => setAdding(true)}>Add baseline runs</Button></p>}
       {!!settled.length && <p className="results-warning">{plural(settled.length, "baseline case")} cannot be completed with another run, because the saved run already failed a check or was judged: {settled.map(item => item.caseName).join(", ")}. Start a new experiment with the baseline version and approve that one instead.</p>}
       {comparison && <div role="group" aria-label="Comparison results" className="space-y-3">
-        <ExperimentCodeChange baselineId={comparison.baselineId} candidateId={comparison.candidateId} />
         <div role="group" aria-label="Show cases" className="evaluation-filter-chips">{(["all", ...CHANGES] as const).map(value => { const count = value === "all" ? cases.length : cases.filter(item => item.change === value).length;
           return (value !== "newCase" || !!count) && <button key={value} type="button" aria-pressed={change === value} onClick={() => onSelect({ change: value, caseId: "" }, true)}>{value === "all" ? "All" : CHANGE_LABELS[value]} {count}</button>; })}</div>
         {source?.derivedFrom && <p className="evaluation-meta">The baseline is {name(source.derivedFrom.experimentId)}, graded with revision {source.datasetVersion} from its saved runs.{changeable && <> <Button variant="link" size="sm" onClick={() => setAdding(true)}>Change added runs</Button></>}</p>}

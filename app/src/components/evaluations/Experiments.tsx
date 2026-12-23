@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { CopyFixBrief } from "../fix-loop/CopyFixBrief";
-import { FixCheckButton } from "../fix-loop/FixCheckButton";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { SegmentedControl } from "../ui/tabs";
 import { ApproveBaseline } from "./ApproveBaseline";
+import { CopyFixBrief } from "../fix-loop/CopyFixBrief";
+import { FixCheckButton } from "../fix-loop/FixCheckButton";
 import { CasePanel } from "./CasePanel";
 import { CopyText, Outcome, OUTCOME_WORDS } from "./outcome";
 import { RegradeDialog } from "./RegradeDialog";
@@ -181,7 +181,8 @@ export function ExperimentResults({ experimentId, experiments, query, onQuery, o
         sort={sort} onSort={key => setSort(sort?.key !== key ? { key, descending: true } : sort.descending ? { key, descending: false } : null)} onOpen={(caseId, check) => show(caseId, check, false)} />
         : <div className="evaluation-empty"><p>No cases match these filters.</p><Button variant="outline" onClick={() => { onQuery({ status: "", tag: "" }, true); setFilter("All cases"); setSearch(""); }}>Clear filters</Button></div>}
       {open && <CasePanel row={open} group={query.check} position={{ index: at < 0 ? 0 : at, total: Math.max(1, visible.length) }} datasetId={data.datasetId} version={data.datasetVersion} onClose={close} onMove={step => { const next = visible[at + step]; if (next) show(next.caseId); }}
-        actions={open.result?.status === "fail" && data.status === "completed" && <div className="flex flex-wrap items-start gap-2"><FixCheckButton runId={open.result.runId} runFailed={false} /><CopyFixBrief experimentId={data.id} caseId={open.caseId} /></div>}>
+        actions={open.result?.status === "fail" && data.status === "completed" && data.origin !== "promptRun" && <section aria-label="Fix this" className="flex flex-wrap items-start gap-2">
+          <FixCheckButton runId={open.result.runId} runFailed={false} /><CopyFixBrief experimentId={data.id} caseId={open.caseId} /></section>}>
         {open.result && <div onKeyDown={saveReviewOnEnter} className="space-y-3">
           <p className="break-words text-13 text-rp-ink-muted">Latest human review: {reviews.error ? "Unavailable" : !reviews.data ? "Loading…" : latest ? `${latest.rating === "pass" ? "Pass" : "Fail"}${latest.note ? ` — ${latest.note}` : ""}` : "Not reviewed"}</p>
           <HumanReview cases={data.results} visible={reviewed.some(row => row.caseId === open.caseId) ? reviewed : [open.result, ...reviewed]} selected={open.caseId} onSelect={caseId => { if (caseId) show(caseId); }} drafts={drafts} onDraft={setDraft} onSettled={settleDraft} ratingRef={ratingField}
