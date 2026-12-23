@@ -73,13 +73,13 @@ describe("starting a command", () => {
 
 describe("a command that is hard to stop or to start", () => {
   const posix = process.platform !== "win32";
-  test("a process in a session of its own is found by the name of the run", async () => {
+  test("a process in a session of its own is found, also one that hides its environment", async () => {
     if (process.platform !== "linux") return;
     const child = script("child.ts", `await Bun.write("child.pid", String(process.pid)); setInterval(() => {}, 1000);`), runId = crypto.randomUUID();
-    const parent = script("parent.ts", `import { spawn } from "node:child_process"; spawn(process.execPath, ["--no-env-file", ${JSON.stringify(child)}], { stdio: "ignore", detached: true }).unref(); while (!(await Bun.file("child.pid").exists())) await Bun.sleep(10); if (process.argv[2]) setInterval(() => {}, 1000);`);
-    for (const args of [[], ["wait"]]) {
+    const parent = (hides: boolean) => script("parent.ts", `import { spawn } from "node:child_process"; spawn(process.execPath, ["--no-env-file", ${JSON.stringify(child)}], { stdio: "ignore", detached: true${hides ? ", env: {}" : ""} }).unref(); while (!(await Bun.file("child.pid").exists())) await Bun.sleep(10); if (process.argv[2]) setInterval(() => {}, 1000);`);
+    for (const args of [[], ["wait"]]) for (const hides of [false, true]) {
       rmSync(path.join(directory, "child.pid"), { force: true });
-      const command = new CommandProcess({ program: process.execPath, args: ["--no-env-file", parent, ...args], cwd: directory, env: { ...env(), RUNPHANTOM_RUN_ID: runId }, input: "" }, { graceMs: 300, leftoverMs: 300 });
+      const command = new CommandProcess({ program: process.execPath, args: ["--no-env-file", parent(hides), ...args], cwd: directory, env: { ...env(), RUNPHANTOM_RUN_ID: runId }, input: "" }, { graceMs: 300, leftoverMs: 300 });
       const pid = Number(await appears(path.join(directory, "child.pid")));
       if (args.length) await command.stop();
       expect(await command.exited).toMatchObject({ started: true });

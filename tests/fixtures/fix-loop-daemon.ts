@@ -10,6 +10,8 @@ import { getDrizzleDb } from "../../src/db";
 import type { DatasetRevision, Experiment, Rule, RuleResult } from "../../src/evaluations/protocol";
 import type { CodeChangeView, FixCheckPlan, FixCheckView, FixLoopOverview } from "../../src/evaluations/fix-loop-protocol";
 import { FixCheckRunner, type RunnerTiming } from "../../src/evaluations/fix-check-runner";
+import { callCounter, consentedJudge } from "../../src/evaluations/judge-consent";
+import { createSpendLedger } from "../../src/evaluations/spend";
 import { createEvaluationService } from "../../src/evaluations/service";
 import { createTraceWait } from "../../src/evaluations/trace-wait";
 import { createServer } from "../../src/server";
@@ -134,9 +136,10 @@ export async function command(args: string[]): Promise<{ code: number | null; ou
 }
 /** A runner of its own, for times and judges that the daemon does not let anyone choose. */
 export function runner(timing: Partial<RunnerTiming>, judge?: () => Promise<RuleResult>) {
-  const generation = Symbol(), evaluations = createEvaluationService(judge ? { judge } : {});
+  const generation = Symbol(), evaluations = createEvaluationService(judge ? { judge } : {}), spend = createSpendLedger(db(), { providerCeilings: { openai: 5, anthropic: 5 } }), counter = callCounter(db());
+  if (!judge) evaluations.useJudgeHooks({ consent: (consent, operationId) => consentedJudge({ spend, consent, operationId, purpose: "judge", calls: counter }) });
   const checks = new FixCheckRunner({ database: db(), evaluations, authority: { capture: () => generation, assertCurrent() {} }, spend: null as never, waitForTraces: createTraceWait(db), broadcast() {} }, timing);
-  return { checks, check: async (source: unknown, runs: number, extra = {}) => {
+  return { checks, generation, check: async (source: unknown, runs: number, extra = {}) => {
     const { id } = checks.start(ask(source, runs, extra), generation);
     for (;;) { const view = checks.get(id); if (view.status !== "running") return view; await Bun.sleep(50); }
   } };

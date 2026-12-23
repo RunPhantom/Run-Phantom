@@ -1,6 +1,6 @@
 /** What the daemon, the page and the command exchange about fixing one failed run. The browser loads this file. */
 import type { ChangedFile, CodeChange } from "./code-change";
-import type { JudgeConsent, Rule, RuleResult, Status } from "./protocol";
+import type { JudgeConsent, JudgeInput, RubricRule, Rule, RuleResult, Status } from "./protocol";
 
 export const FIX_CHECK_LIMITS = { DEFAULT_RUNS: 5, MAX_RUNS: 10, BODY_BYTES: 64 * 1024, CALL_MS: 10 * 60_000, RECORDS: 100 } as const;
 
@@ -33,17 +33,27 @@ export interface CodeChangeView {
   files: ChangedFile[]; count: number; unclear: number; complete: boolean;
   before: { commit: string; dirty: boolean } | null; after: { commit: string; dirty: boolean } | null;
 }
-export interface GradedCheck { rule: Rule; status: Status; reason: string; actual: unknown; expected: unknown; judge: boolean }
+export interface GradedCheck extends Pick<RuleResult, "status" | "reason" | "actual" | "expected" | "spanIds" | "requirements"> { rule: Rule; judge: boolean }
 /** Where checks for a run already exist. */
 export type CheckSource =
   | { kind: "experiment"; experimentId: string; experimentName: string; caseId: string; caseName: string; datasetName: string; createdAt: number }
   | { kind: "case"; datasetId: string; datasetName: string; caseId: string; caseName: string };
+/** Set when a judge reads more than the answer, because such a check runs only inside a call and a cost limit. */
+export interface JudgeLimit {
+  /** The most that grading one run can cost, with room for longer answers than the original one. Null when no price is known. */
+  perRunUsd: number | null;
+  /** A lower limit could not pay for one answer, so it is refused. */
+  minimumUsd?: number;
+  targets: Array<{ provider: RubricRule["provider"]; model: string; sends: JudgeInput[] }>;
+  /** True when a judge would not see the agent's own instructions. */
+  withoutSystemPrompt?: true;
+}
 export interface FixCheckPlan {
   runId: string; runName: string; agent: string; agentReady: boolean;
   /** The checks as they read on the original run. A judge check that has no answer yet is inconclusive. */
   checks: GradedCheck[];
   /** Model calls for one repeat, and for grading the original run first when it has no answer. */
-  judge: { perRun: number; original: number };
+  judge: { perRun: number; original: number; limit?: JudgeLimit };
   /** Why the check cannot start, or null. */
   problem: string | null;
   /** The one check that is running now, on this run or on another. */
@@ -51,12 +61,14 @@ export interface FixCheckPlan {
 }
 export interface FixCheckRepeat {
   runId: string | null; status: Status; failure: FixCheck["repeats"][number]["failure"]; problem: string | null;
-  checks: Array<Pick<RuleResult, "status" | "reason" | "actual" | "expected">>;
+  checks: Array<Pick<RuleResult, "status" | "reason" | "actual" | "expected" | "requirements">>;
   durationMs: number | null; totalTokens: number | null; costUsd: number | null;
 }
 export interface FixCheckView {
   id: string; status: "running" | "completed" | "cancelled" | "interrupted"; createdAt: number; completedAt: number | null;
   runId: string; runName: string; agent: string; source: FixCheckSource; planned: number;
+  /** The case that this check answers. Null for checks that were written for it. */
+  caseName: string | null;
   checks: GradedCheck[];
   /** What is happening now, and for how long. The clock of the page may differ from the clock here. */
   progress: { step: "original" | "agent" | "repeat" | "late"; repeat: number; elapsedMs: number } | null;
@@ -76,7 +88,7 @@ export interface FixCheckView {
 export interface FixLoopOverview {
   runId: string; sources: CheckSource[];
   /** Newest first. */
-  checks: Array<Pick<FixCheckView, "id" | "status" | "createdAt" | "result" | "planned">>;
+  checks: Array<Pick<FixCheckView, "id" | "status" | "createdAt" | "result" | "planned" | "source" | "caseName">>;
   /** Set when this run is itself a repeat. */
   repeatOf: { id: string; runId: string } | null;
 }

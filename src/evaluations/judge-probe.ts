@@ -17,7 +17,7 @@ function snapshot({ reply, steps }: Example): Snapshot {
   return { version: 1, runId: "example", runName: "Example", capturedAt: 0, complete: true, warnings: [], input: INPUT, output: { value: reply, spanId: null, source: "agentRoot", complete: true },
     tools: steps.map(([name, args, result], index) => ({ spanId: `step-${index + 1}`, name, startedAt: index * 10, endedAt: index * 10 + 5, error: false,
       arguments: { status: "available", source: "inputPayload", value: args }, result: { status: "available", source: "outputPayload", format: "json", value: result } })),
-    toolsComplete: true, toolInventory: "reconciled", models: [], redacted: false, truncated: false,
+    toolsComplete: true, toolInventory: "reconciled", agentCalls: "recorded", models: [], redacted: false, truncated: false,
     metrics: { inputTokens: null, outputTokens: null, totalTokens: null, durationMs: null, costUsd: null, toolCalls: steps.length, errorSpans: 0 } };
 }
 

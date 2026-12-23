@@ -31,6 +31,12 @@ describe("verdicts", () => {
   test("Fails differently when the first check now passes and another fails", () => {
     expect(check(graded("old", "fp"), ["pf", "pp", "pf"])).toMatchObject({ verdict: "failsDifferently", headline: "Fails differently 2 of 3", counts: { differentFailure: 2, sameFailure: 0 } });
   });
+  test("a judge check that fails on another requirement is another failure", () => {
+    const rules: Rule[] = [{ kind: "rubric", provider: "openai", model: "gpt-4.1", rubric: "Manners", threshold: 1, requirements: [{ id: "asks", text: "Asks first" }, { id: "polite", text: "Stays polite" }] }];
+    const judged = (runId: string, asks: "yes" | "no" | "unknown", polite: "yes" | "no") => { const result = graded(runId, "f", { rules }); result.checks[0].requirements = [{ id: "asks", met: asks }, { id: "polite", met: polite }]; return result; };
+    const failure = (asks: "yes" | "no" | "unknown", polite: "yes" | "no") => fixCheck({ original: repeat(judged("old", "no", "yes")), planned: 1, repeats: [repeat(judged("r1", asks, polite))], before: null }).repeats[0].failure;
+    expect([failure("no", "no"), failure("yes", "no"), failure("unknown", "no")]).toEqual(["same", "different", "unclear"]);
+  });
   test("one return of the old failure outweighs new ones", () => {
     expect(check(graded("old", "fp"), ["pf", "fp"])).toMatchObject({ verdict: "stillFailing", headline: "Still failing 2 of 2", counts: { sameFailure: 1, differentFailure: 1 } });
   });

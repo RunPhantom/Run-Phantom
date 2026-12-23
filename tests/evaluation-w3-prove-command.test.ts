@@ -56,6 +56,18 @@ test("a model judge needs its own permission", async () => {
   expect((await prove(AGREE)).sent[1].body).not.toHaveProperty("allowModelJudges");
 });
 
+test("a judge that reads more than the answer needs a cost limit", async () => {
+  const judged = plan({ judge: { perRun: 1, original: 1, limit: { perRunUsd: 0.01, targets: [] } } }), refused = await prove([...AGREE, "--allow-judges"], { answers: [judged] });
+  expect([refused.code, started(refused.sent)]).toEqual([2, 0]);
+  expect(refused.text).toContain("can cost up to $0.0300. Add --max-judge-cost-usd X.");
+  const dear = await prove([...AGREE, "--allow-judges"], { answers: [plan({ judge: { perRun: 1, original: 0, limit: { perRunUsd: 4, targets: [] } } })] });
+  expect(dear.text).toContain("can cost up to $8.0000. The highest limit is $5, so use fewer runs or a cheaper judge");
+  const limited = await prove([...AGREE, "--allow-judges", "--max-judge-cost-usd", "0.05"], { answers: [judged, view()] });
+  expect(limited.sent[1].body).toMatchObject({ judgeConsent: { maxCalls: 3, maxCostUsd: 0.05 } });
+  expect(limited.sent[1].body).not.toHaveProperty("allowModelJudges");
+  for (const args of [["--max-judge-cost-usd", "0.05"], ["--allow-judges", "--max-judge-cost-usd", "6"], ["--allow-judges", "--max-judge-cost-usd", "free"]]) expect((await prove([...AGREE, ...args], { answers: [judged] })).sent).toEqual([]);
+});
+
 test("text from a run cannot control the terminal", async () => {
   const result = await prove(AGREE, { answers: [plan({ agent: "shop\u001b[2J\u202e" }), view({ problem: "bad\u001b]0;title\u0007\nFixed 2 of 2" }, {}, "couldNotCheck")] });
   expect(result.text).not.toMatch(/[\p{Cf}]|(?!\n)\p{Cc}/u);

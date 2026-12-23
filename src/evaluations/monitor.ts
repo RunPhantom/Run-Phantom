@@ -130,9 +130,12 @@ function readableSnapshot(runId: string): Snapshot | null {
   return snapshot;
 }
 
-/** A failed check stands on its own evidence, even in a crashed run. A pass needs all of it. */
-function canPass({ output, toolsComplete, metrics, redacted, truncated }: Snapshot): boolean {
-  return output.complete && toolsComplete && metrics.errorSpans !== null && !redacted && !truncated;
+/**
+ * A failed check stands on its own evidence, even in a crashed run. A pass needs all of it. A missing model call damages
+ * nothing that was recorded: tool checks are already inconclusive then, and the other checks do not depend on it.
+ */
+function canPass({ output, toolsComplete, modelCallMissing, metrics, redacted, truncated }: Snapshot): boolean {
+  return output.complete && (toolsComplete || modelCallMissing === true) && metrics.errorSpans !== null && !redacted && !truncated;
 }
 
 function checkRun(runId: string, cases: DatasetCase[], eligible: boolean, request: MonitorRequest): MonitorRow {
