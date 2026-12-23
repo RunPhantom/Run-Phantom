@@ -106,6 +106,18 @@ export async function removeReleased(target: string, timeoutMs = 3_000): Promise
   }
 }
 
+const databaseCode = (error: unknown): string | null => /^SQLITE_[A-Z_]{2,40}$/.exec(String((error as { code?: unknown } | null)?.code))?.[0] ?? null;
+/** For the same reason, a database that is still locked or cannot be opened yet is tried again for a while. An error of another kind is thrown at once. */
+export async function whenDatabaseReleased<T>(work: () => Promise<T>, timeoutMs = 3_000): Promise<T> {
+  for (const deadline = Date.now() + timeoutMs; ;) {
+    try { return await work(); }
+    catch (error) { if (!/^SQLITE_(?:BUSY|LOCKED|CANTOPEN|IOERR)/.test(databaseCode(error) ?? "") || Date.now() >= deadline) throw error; }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+}
+/** Only the code: the message of an error can hold a path or captured text. */
+export const databaseReason = (error: unknown): string => { const code = databaseCode(error); return code ? ` (${code})` : ""; };
+
 export const pidFile = (stateDir: string) => path.join(stateDir, "runphantom.pid");
 export const portFile = (stateDir: string) => path.join(stateDir, "runphantom.port");
 

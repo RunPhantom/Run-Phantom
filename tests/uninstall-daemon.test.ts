@@ -79,6 +79,33 @@ for (const [name, ms, ok, service] of [["waits for files that stay open for a mo
   } finally { holder.kill("SIGKILL"); await holder.exited; }
 }, TEST_TIMEOUT_MS);
 
+for (const [name, ms, ok] of [["waits for a database that stays locked for a moment after the daemon ended", 1_000, true], ["keeps a database that stays locked, and says why", 60_000, false]] as const) test(`uninstall ${name}`, async () => {
+  await record("serve");
+  const database = file("runphantom.db"); process.env.RUNPHANTOM_DB_PATH = database;
+  const holder = Bun.spawn([process.execPath, "-e", `const { Database } = require("bun:sqlite"); const db = new Database(${JSON.stringify(database)}); db.exec("CREATE TABLE kept(id)"); db.exec("BEGIN EXCLUSIVE"); console.log(1); setTimeout(() => process.exit(), ${ms})`], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
+  try {
+    await holder.stdout.getReader().read();
+    const result = await uninstall();
+    expect(result.ok, result.failures.join("\n")).toBe(ok); expect(existsSync(database)).toBe(!ok);
+    if (!ok) expect(result.failures.join("\n")).toContain("failed to revoke owned Claude hook installations (SQLITE_BUSY)");
+  } finally { holder.kill("SIGKILL"); await holder.exited; }
+}, TEST_TIMEOUT_MS);
+
+test("uninstall keeps the database of a daemon that started while it waited", async () => {
+  await record("serve");
+  const database = file("runphantom.db"); process.env.RUNPHANTOM_DB_PATH = database;
+  // It updates the database as it starts, takes the lock of a daemon and goes on running.
+  const started = Bun.spawn([process.execPath, "-e", `const { Database } = require("bun:sqlite"); const db = new Database(${JSON.stringify(database)}); db.exec("CREATE TABLE kept(id)"); db.exec("BEGIN EXCLUSIVE"); console.log(1);
+    setTimeout(() => { globalThis.lock = new Database(${JSON.stringify(`${database}.hook-owner.lock`)}, { create: true }); lock.exec("BEGIN EXCLUSIVE"); db.exec("COMMIT"); db.close(); setInterval(() => {}, 1000); }, 1000)`], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
+  try {
+    await started.stdout.getReader().read();
+    const result = await uninstall();
+    expect(started.exitCode ?? started.signalCode).toBeNull();
+    expect(existsSync(database), result.removed.join("\n")).toBe(true); expect(existsSync(binary())).toBe(true);
+    expect(result.ok).toBe(false); expect(result.failures.join("\n")).toContain(`still using ${database}`);
+  } finally { started.kill("SIGKILL"); await started.exited; }
+}, TEST_TIMEOUT_MS);
+
 test("uninstall stops a login service beside a dead pid before it judges the port", async () => {
   await record();
   child.kill("SIGKILL");
