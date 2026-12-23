@@ -30,6 +30,11 @@ describe("what it says", () => {
   test("holds its parts in order", () => {
     expect([...brief().matchAll(/^## (.*)$/gm)].map(match => match[1])).toEqual(["Failed check", WRONG, MATCH, "Changed files", "What could not be checked", "Prove the fix"]);
   });
+
+  test("tells how to run the command where Run Phantom runs from its source folder", () => {
+    expect(brief({ fromSource: true })).toContain("with `bun x runphantom-dev` in place of `runphantom`");
+    expect(brief({ fromSource: false })).not.toContain("runphantom-dev");
+  });
   test("shows the version of every checker that exists", () => {
     for (const known of [...KNOWN_EVALUATOR_VERSIONS.code, ...KNOWN_EVALUATOR_VERSIONS.llm]) expect(brief({ failed: failed({ check: { evaluatorVersion: known } }) })).toContain(`version ${known}, decided by`);
   });
@@ -46,6 +51,8 @@ describe("what it says", () => {
     expect(section(text, WRONG)).toContain(`get_span_payload {"span_id":"${span(2)}","target":"input"}`);
     expect(section(text, MATCH)).toContain(`http://localhost:5947/runs/${GOOD_RUN}/span/${span(13)}`);
     expect(brief({ port: 6001 })).toContain(`http://localhost:6001/runs/${RUN}`);
+    expect(brief({ port: 6001 })).toContain(`--case ${CASE} --url http://127.0.0.1:6001\n`);
+    expect(brief({ port: 5947 })).not.toContain("--url");
     for (const port of [0, 70_000, 1.5, NaN]) expect(() => brief({ port })).toThrow("port");
   });
   test("the step named by the check is matched with the same call in the good run", () => {

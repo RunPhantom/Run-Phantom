@@ -1431,6 +1431,8 @@ export interface RunOutline {
     final_response_preview: string;
   };
   spans: OutlineSpan[];
+  /** Steps in the middle that a caller with `max_spans` did not get. `errors` and the counts still cover them. */
+  spans_omitted?: number;
   live_events: {
     count: number;
     first_ts: number | null;
@@ -1471,7 +1473,8 @@ function emptyOutline(): RunOutline {
   };
 }
 
-export function getRunOutline(runId: string, payloadPreviewChars = 80): RunOutline {
+/** With `maxSpans`, a longer run keeps its first and last steps, where a reader looks first. */
+export function getRunOutline(runId: string, payloadPreviewChars = 80, maxSpans = Infinity): RunOutline {
   const cap = Math.max(0, Math.min(400, payloadPreviewChars | 0));
 
   const run = rawQuery(`
@@ -1691,7 +1694,7 @@ export function getRunOutline(runId: string, payloadPreviewChars = 80): RunOutli
   return {
     run: { ...(run as Record<string, unknown>), agent: runAgentFor(run as RunForAgent) },
     summary,
-    spans,
+    ...(spans.length > maxSpans ? { spans: [...spans.slice(0, Math.ceil(maxSpans / 2)), ...spans.slice(spans.length - Math.floor(maxSpans / 2))], spans_omitted: spans.length - maxSpans } : { spans }),
     live_events: { count: eventBounds.cnt, first_ts: eventBounds.first_ts, last_ts: eventBounds.last_ts, types },
     sub_agents,
     annotations: annotations as unknown[],

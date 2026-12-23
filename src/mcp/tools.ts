@@ -103,13 +103,14 @@ const TOOLS = [
   },
   {
     name: "get_run_outline",
-    description: "Return a structural overview for one run. Required: run_id. Includes totals, span type counts, tool call counts with representative input/output previews, first/final LLM previews, a flat span list with depth/name/type/status/tokens/previews, live-event histogram, detected sub-agents, error spans shortlist, and annotations. It intentionally does not dump full payloads. Use when you need to understand a run's shape before deciding whether search_run, query_traces, get_span_context, or get_span_payload is needed.",
+    description: "Return a structural overview for one run. Required: run_id. Includes totals, span type counts, tool call counts with representative input/output previews, first/final LLM previews, a flat span list with depth/name/type/status/tokens/previews (a long run keeps its first and last steps, and spans_omitted counts the rest), live-event histogram, detected sub-agents, error spans shortlist, and annotations. It intentionally does not dump full payloads. Use when you need to understand a run's shape before deciding whether search_run, query_traces, get_span_context, or get_span_payload is needed.",
     inputSchema: {
       type: "object",
       required: ["run_id"],
       properties: {
         run_id: { type: "string", description: "Run id or unambiguous visible run id prefix." },
         payload_preview_chars: { type: "number", description: "Preview chars per span. Default 80, max 400." },
+        max_spans: { type: "number", description: "Steps in the span list. Default 100, max 1000. Read the others with query_traces or search_run." },
       },
     },
   },
@@ -507,8 +508,9 @@ export function registerTraceReadTools(
         if (typeof args.payload_preview_chars === "number") {
           params.set("payload_preview_chars", String(args.payload_preview_chars));
         }
-        const qs = params.toString();
-        return textResult(await callBackend(backendUrl, `/api/runs/${encodeURIComponent(outlineRunId)}/outline${qs ? "?" + qs : ""}`));
+        // A run of 1,500 steps is 700,000 characters long, which no agent can read.
+        params.set("max_spans", String(typeof args.max_spans === "number" ? Math.min(1000, Math.max(1, Math.floor(args.max_spans) || 1)) : 100));
+        return textResult(await callBackend(backendUrl, `/api/runs/${encodeURIComponent(outlineRunId)}/outline?${params}`));
       }
       case "ask_agent": {
         if (typeof args.question !== "string" || !args.question.trim()) {
