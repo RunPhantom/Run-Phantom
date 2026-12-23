@@ -287,3 +287,19 @@ test("an empty dataset leads to a first case, and the last dataset of an agent i
   await expect(page.getByRole("combobox", { name: "Dataset", exact: true })).toHaveValue(wanted);
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain("Support agent");
 });
+
+test("a case of a second agent does not go into the dataset of the first one", async ({ page, request, runPhantom: { url } }) => {
+  const picked = page.getByRole("combobox", { name: "Dataset", exact: true }).getByRole("option", { selected: true });
+  await captureRefund(request, url, "twice");
+  await captureRefund(request, url, "failed", { name: "Billing agent" });
+  await page.goto(newCase(url, "twice"));
+  await expect(row(page, 1)).toContainText("Failed");
+  await saveCase(page, "Support agent cases", 2);
+  await page.goto(newCase(url, "failed"));
+  await expect(row(page, 1)).toContainText("Failed");
+  await expect(picked).toHaveText("New dataset…");
+  await expect(page.getByRole("textbox", { name: "Dataset name", exact: true })).toHaveValue("Billing agent cases");
+  await saveCase(page, "Billing agent cases", 2);
+  await page.goto(newCase(url, "twice"));
+  await expect(picked).toHaveText(/^Support agent cases/);
+});

@@ -1,5 +1,5 @@
 import { copyCaseExtras } from "../../../../src/evaluations/case-extras";
-import { EVALUATION_LIMITS as L, type DatasetCase, type DatasetCaseDraft, type DatasetRevision } from "../../../../src/evaluations/protocol";
+import { EVALUATION_LIMITS as L, type Dataset, type DatasetCase, type DatasetCaseDraft, type DatasetRevision } from "../../../../src/evaluations/protocol";
 import { evaluationsApi } from "../../api/evaluations";
 import { ApiError } from "../../api/request";
 
@@ -89,7 +89,13 @@ function remembered(): Array<[string, string]> {
   catch { return []; }
 }
 export const datasetForAgent = (agent: string): string | undefined => remembered().find(([key]) => key === digest(agent))?.[1];
+/** The dataset to fill in for a run. One that another agent's cases go to is left out, because its cases are sent to a single agent. */
+export function datasetToOffer(agent: string, datasets: readonly Pick<Dataset, "id" | "name">[]): string | undefined {
+  if (!agent) return datasets[0]?.id;
+  const own = datasetForAgent(agent), names = [`${agent} cases`, agent].map(name => name.toLowerCase()), others = new Set(remembered().map(([, id]) => id));
+  return (datasets.find(item => item.id === own) ?? datasets.find(item => names.includes(item.name.toLowerCase())) ?? datasets.find(item => !others.has(item.id)))?.id;
+}
 export function rememberDataset(agent: string, datasetId: string): void {
   const key = digest(agent);
-  try { localStorage.setItem(STORAGE_KEY, JSON.stringify([[key, datasetId], ...remembered().filter(([other]) => other !== key)].slice(0, MAX_REMEMBERED))); } catch { /* Storage can be off. The newest dataset is then offered. */ }
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify([[key, datasetId], ...remembered().filter(([other]) => other !== key)].slice(0, MAX_REMEMBERED))); } catch { /* Storage can be off. The name of the dataset then decides, or its age. */ }
 }

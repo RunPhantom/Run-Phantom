@@ -14,7 +14,7 @@ import { plural, runDisplayName } from "../../utils/helpers";
 import { Button } from "../ui/button";
 import { Input, Select } from "../ui/input";
 import { SegmentedControl } from "../ui/tabs";
-import { CaseConflict, createDatasetOnce, datasetForAgent, rememberDataset, saveExistingCase, saveNewCase, type Unanswered } from "./case-save";
+import { CaseConflict, createDatasetOnce, datasetToOffer, rememberDataset, saveExistingCase, saveNewCase, type Unanswered } from "./case-save";
 import { CheckPicker } from "./CheckPicker";
 import { CheckSentence } from "./CheckSentence";
 import { splitTags } from "./dataset-cases";
@@ -72,8 +72,8 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
   const preview = useCheckPreview(runId, spanId, snapshot?.snapshotTag ?? "", ready);
 
   const run = runs.data?.find(item => item.id === runId), agent = run ? runDisplayName(run) : snapshot?.runName ?? "";
-  const linkedDataset = source.datasetId, usual = agent ? datasetForAgent(agent) : undefined;
-  const datasetId = datasetChoice ?? [linkedDataset, usual].find(id => id && datasets.some(item => item.id === id)) ?? datasets[0]?.id ?? NEW_DATASET, dataset = datasets.find(item => item.id === datasetId);
+  const linkedDataset = source.datasetId;
+  const datasetId = datasetChoice ?? (datasets.some(item => item.id === linkedDataset) ? linkedDataset : datasetToOffer(agent, datasets)) ?? NEW_DATASET, dataset = datasets.find(item => item.id === datasetId);
   const datasetName = newName ?? (agent ? `${agent} cases`.slice(0, L.MAX_NAME) : "");
   const failedTools = [...new Set(snapshot?.tools.filter(tool => tool.error && tool.name !== "Unavailable").map(tool => tool.name))];
   const suggestedName = !saved && checks.length && edited === null ? caseNameFor(checks[0].rule, failedTools).slice(0, L.MAX_NAME) : "", [frozenName, setFrozenName] = useState("");

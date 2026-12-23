@@ -5,6 +5,7 @@ import { ArrowUpRight, RotateCcw, Square, TriangleAlert } from "lucide-react";
 import type { FixCheckRepeat, FixCheckView } from "../../../../src/evaluations/fix-loop-protocol";
 import { evaluationsApi } from "../../api/evaluations";
 import { fixLoopApi } from "../../api/fix-loop";
+import { datasetToOffer, rememberDataset } from "../evaluations/case-save";
 import { Field } from "../evaluations/field";
 import { Button } from "../ui/button";
 import { Input, Select } from "../ui/input";
@@ -88,8 +89,8 @@ function Elapsed({ ms }: { ms: number }) {
 function SaveCase({ view, onChange }: { view: FixCheckView; onChange: (view: FixCheckView) => void }) {
   const [open, setOpen] = useState(false), [name, setName] = useState(view.runName.slice(0, 128)), [chosen, setChosen] = useState<string | null>(null), [fresh, setFresh] = useState(view.agent.slice(0, 128)), id = useId(), first = useRef<HTMLInputElement>(null), link = useRef<HTMLAnchorElement>(null), opener = useRef<HTMLButtonElement>(null), saved = useRef(false), closed = useRef(false);
   const datasets = useQuery({ queryKey: ["evaluations", "datasets"], queryFn: evaluationsApi.datasets, enabled: open });
-  const room = datasets.data?.filter(item => item.caseCount < 50) ?? [], target = chosen ?? room[0]?.id ?? "new";
-  const save = useMutation({ mutationFn: () => fixLoopApi.saveCase(view.id, { name: name.trim(), ...(target === "new" ? { newDataset: fresh.trim() } : { datasetId: target }) }), onSuccess: next => { saved.current = true; onChange(next); } });
+  const room = datasets.data?.filter(item => item.caseCount < 50) ?? [], target = chosen ?? datasetToOffer(view.agent, room) ?? "new";
+  const save = useMutation({ mutationFn: () => fixLoopApi.saveCase(view.id, { name: name.trim(), ...(target === "new" ? { newDataset: fresh.trim() } : { datasetId: target }) }), onSuccess: next => { saved.current = true; if (next.savedCase) rememberDataset(next.agent, next.savedCase.datasetId); onChange(next); } });
   useEffect(() => { if (open) first.current?.focus(); else if (closed.current) { closed.current = false; opener.current?.focus(); } }, [open]);
   useEffect(() => { if (saved.current && view.savedCase) { saved.current = false; link.current?.focus(); } }, [view.savedCase]);
   if (view.savedCase) return <Section title="Keep this input"><p className="text-[13px] leading-5 text-rp-ink-soft [overflow-wrap:anywhere]">Saved as <Link ref={link} to={`/evaluations/datasets/${encodeURIComponent(view.savedCase.datasetId)}`} className="font-medium text-rp-blue hover:underline">{view.savedCase.caseName}</Link> in {view.savedCase.datasetName}.</p></Section>;
