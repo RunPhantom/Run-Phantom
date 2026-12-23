@@ -136,6 +136,14 @@ export function useNewExperiment({ visibleRevision, revision, historical }: Data
         : !visibleRevision.cases.length ? "Add a case first." : null;
   // Captures from a registered execution are only a proposal. The dialog verifies them again before grading.
   const launch = (candidates?: ExperimentCandidates) => { focus.remember(); setProposed(candidates); setOpen(true); };
+  const location = useLocation(), asked = location.state?.runAndCompare === true;
+  useEffect(() => {
+    if (!asked || blocker) return;
+    // Cleared first, so that a reload or Back does not open the dialog again.
+    void navigate(`${location.pathname}${location.search}`, { replace: true, preventScrollReset: true, state: null });
+    setProposed(undefined);
+    setOpen(true);
+  }, [asked, blocker, location.pathname, location.search, navigate]);
   function openResult(path: string, message: string) {
     if (!isCurrent()) return;
     void queryClient.invalidateQueries({ queryKey: ["evaluations", "experiments"] });

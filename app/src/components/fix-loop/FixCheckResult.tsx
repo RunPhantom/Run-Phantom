@@ -5,6 +5,7 @@ import { ArrowUpRight, RotateCcw, Square, TriangleAlert } from "lucide-react";
 import type { FixCheckRepeat, FixCheckView } from "../../../../src/evaluations/fix-loop-protocol";
 import { evaluationsApi } from "../../api/evaluations";
 import { fixLoopApi } from "../../api/fix-loop";
+import { datasetPath, RUN_AND_COMPARE } from "../../pages/evaluations/legacy-path";
 import { Field } from "../evaluations/field";
 import { Button } from "../ui/button";
 import { Input, Select } from "../ui/input";
@@ -29,6 +30,9 @@ export function FixCheckResult({ view, silent, onChange, onAgain, onLeave }: { v
   const cost = reportedCost(repeats), total = repeats.reduce((sum, item) => sum + (item.durationMs ?? 0), 0);
   // The problem already says why it ended, so the same words are not repeated below it.
   const notes = result.notes.filter(note => note !== view.problem);
+  const { source, savedCase } = view, experimentId = source.kind === "experiment" ? source.experimentId : "", fixed = !running && result.verdict === "fixed";
+  const experiment = useQuery({ queryKey: ["evaluations", "experiment", experimentId], queryFn: ({ signal }) => evaluationsApi.experiment(experimentId, signal), enabled: fixed && !!experimentId, retry: false });
+  const datasetId = source.kind === "case" ? source.datasetId : savedCase?.datasetId ?? experiment.data?.datasetId;
   const waiting = running ? Array.from({ length: view.planned - repeats.length }, (_, index) => repeats.length + index + 1) : [];
   return <>
     <div className="px-5 pb-4 pt-1 sm:px-6">
@@ -54,7 +58,8 @@ export function FixCheckResult({ view, silent, onChange, onAgain, onLeave }: { v
     <div className="sticky bottom-0 mt-auto flex flex-wrap items-start gap-2 border-t border-rp-line bg-rp-surface px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6">
       {running ? <><Button variant="secondary" loading={stop.isPending} onClick={() => stop.mutate()} className="[@media(pointer:coarse)]:min-h-11">{!stop.isPending && <Square aria-hidden="true" className="!size-3" />}Stop</Button>
         <p className="min-w-0 flex-1 self-center text-xs leading-5 text-rp-ink-muted">A run that has started may still change data.</p></>
-        : <><Button variant={result.verdict === "fixed" ? "secondary" : "primary"} onClick={onAgain} className="[@media(pointer:coarse)]:min-h-11"><RotateCcw aria-hidden="true" />Check again</Button>
+        : <>{fixed && datasetId && <Button asChild className="[@media(pointer:coarse)]:min-h-11"><Link to={datasetPath(datasetId, "latest")} state={RUN_AND_COMPARE} onClick={onLeave}>Run and compare the dataset</Link></Button>}
+          <Button variant={fixed ? "secondary" : "primary"} onClick={onAgain} className="[@media(pointer:coarse)]:min-h-11"><RotateCcw aria-hidden="true" />Check again</Button>
           {view.source.kind === "experiment" && result.verdict !== "fixed" && <CopyFixBrief experimentId={view.source.experimentId} caseId={view.source.caseId} size="default" />}</>}
       {stop.isError && <p role="alert" className="w-full text-xs text-rp-danger">{stop.error.message}</p>}
     </div>

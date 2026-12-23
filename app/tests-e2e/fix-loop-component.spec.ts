@@ -366,3 +366,15 @@ test("a check that starts elsewhere does not take the form away", async ({ page 
   await expect(page.getByRole("button", { name: "Checking the fix", includeHidden: true })).toHaveCount(1);
   await expect(panel(page).locator("textarea:focus")).toHaveValue("paid");
 });
+
+test("a fix leads to the dataset that decides the release gate, and an open failure does not", async ({ page }) => {
+  const next = panel(page).getByRole("link", { name: "Run and compare the dataset" });
+  await open(page, ran(states.fixed));
+  await page.getByRole("button", { name: "Fixed 5 of 5" }).click();
+  await expect(next).toHaveAttribute("href", "/evaluations/datasets/dataset-1?version=latest");
+  await page.unrouteAll();
+  await open(page, ran(states.failing));
+  await page.getByRole("button", { name: "Still failing 2 of 5" }).click();
+  await expect(panel(page).getByRole("button", { name: "Check again" })).toBeVisible();
+  await expect(next).toHaveCount(0);
+});
