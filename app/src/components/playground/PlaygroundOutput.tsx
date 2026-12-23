@@ -193,7 +193,8 @@ export function ResultColumn({ index, title, subtitle, state, diffBase, leads = 
         <footer className="flex items-center justify-between gap-2 border-t border-rp-line-muted px-3 py-2 text-[12px]">
           {result.runId ? (
             <>
-              <span className="min-w-0 truncate text-rp-ink-muted">Recorded</span>
+              {result.status === "ok" ? <Link to={`/evaluations/cases/new?${new URLSearchParams({ runId: result.runId })}`} className="font-medium text-rp-blue underline-offset-2 hover:underline" aria-label={`Save the answer from ${title} as a case`}>Save as case</Link>
+                : <span className="min-w-0 truncate text-rp-ink-muted">Recorded</span>}
               <Link
                 to={result.spanId ? `/runs/${result.runId}/span/${result.spanId}` : `/runs/${result.runId}`}
                 className="inline-flex shrink-0 items-center gap-1 font-medium text-rp-blue underline-offset-2 hover:underline"

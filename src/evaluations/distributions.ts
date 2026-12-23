@@ -65,7 +65,7 @@ function definition(experiment: Experiment): string {
     }
     const frozen = canonicalCaseDefinitions(experiment.results.map(result => result.case));
     if (createHash("sha256").update(frozen).digest("hex") !== experiment.datasetHash) throw new Error();
-    return JSON.stringify([experiment.datasetId, experiment.datasetVersion, experiment.datasetHash, experiment.evaluationVersion, experiment.snapshotVersion,
+    return JSON.stringify([experiment.datasetId, experiment.datasetVersion, experiment.datasetHash, experiment.evaluationVersion, experiment.snapshotVersion, experiment.origin,
       experiment.results.map(result => [result.caseId, result.checks.map(check => [check.source, check.evaluatorVersion])]).sort((a, b) => String(a[0]) < String(b[0]) ? -1 : String(a[0]) > String(b[0]) ? 1 : 0)]);
   } catch { throw new EvaluationError("Selected experiments require complete identical frozen case definitions and supported versions", 409); }
 }
@@ -95,7 +95,7 @@ export function analyzeScoreDistribution(body: DistributionRequest, read: (ids: 
     const identity = definition(experiment);
     if (!request.experimentIds.includes(experiment.id) || seen.has(experiment.id)) throw new EvaluationError("Frozen selection is inconsistent", 409);
     seen.add(experiment.id);
-    if (expected !== undefined && identity !== expected) throw new EvaluationError("Selected experiments require identical dataset revisions, case membership and evaluator versions", 409);
+    if (expected !== undefined && identity !== expected) throw new EvaluationError("Selected experiments require identical dataset revisions, case membership and evaluator versions. A version changes when Run Phantom changes how it grades a check", 409);
     expected = identity; dataset ??= { id: experiment.datasetId, version: experiment.datasetVersion };
     const population = observations(experiment, request); values.push(...population);
     experiments.push({ experimentId: experiment.id, status: experiment.status as "completed" | "cancelled", verdict: experiment.verdict,

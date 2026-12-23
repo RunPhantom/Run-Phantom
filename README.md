@@ -214,9 +214,11 @@ totals end in `+`, and calls it cannot price stay unpriced rather than guessed.
 
 Turn captured runs into regression cases and check a change against them:
 
-1. Open a run, choose **More actions** > **Evaluate run**, and create a dataset.
-2. Add cases with rules for the expected response, JSON value, tool calls,
-   tool arguments, errors, or a token, duration, cost or tool-call budget.
+1. Open a run and choose **Create regression case**. The input, suggested checks and a name
+   are filled in, and each check shows what it says about this run.
+2. Pick more [checks](./docs/evaluation-checks.md): the response, a JSON field or
+   its shape, tool calls with their arguments and results, errors, limits, or a
+   check that your own code reports. Save the case to a dataset.
 3. Start an experiment that assigns a captured run to each case.
 4. Read **pass**, **fail** or **inconclusive** for each case, and compare an
    experiment with the previous one on the same revision.
@@ -268,6 +270,8 @@ evidence; they are not statistical confidence intervals.
 
 Read the [evaluation guide](./src/evaluations/README.md) for rule semantics,
 versioning, model grading, and repeated-trial requirements.
+To run a dataset file with your own agent, paid or free, and let the exit code
+decide a release, see [Run dataset cases with your own command](./docs/run-your-own-command.md).
 
 ## Keyboard shortcuts
 
@@ -474,6 +478,7 @@ and verification requirements.
 | [Tool-calling agent](./examples/tool-agent/README.md) | A multi-provider support agent with tools, failures and a sub-agent. |
 | [Replay setup](./skills/setup-agent-replay/SKILL.md) | Project-owned replay endpoints and configuration. |
 | [Application verification](./src/verification/README.md) | Connected browser sessions, outcomes, and saved flows. |
+| [Evaluation checks](./docs/evaluation-checks.md) | Creating a case, every check, and reporting checks from your own code. |
 | [Regression evaluations](./src/evaluations/README.md) | Datasets, frozen evidence, grading, reports, and repeated trials. |
 | [Captured definition versions](./src/agent-definitions.md) | Exact prompt/configuration hashes, partial capture, private projections and frozen report provenance. |
 | [Shared team service](./src/team/README.md) | Accounts, project roles, ingestion, deployment, and operational limits. |

@@ -34,7 +34,7 @@ for (const width of [390, 768]) {
     await expect(page.locator("[data-home-dashboard]")).toBeVisible({ timeout: 15_000 });
     await expectNoSidewaysScroll(page);
     await expectTouchSized(page, "Needs a look row", page.locator("[data-needs-a-look]"));
-    await expectTouchSized(page, "Failure actions", page.getByRole("region", { name: "Needs a look" }).getByRole("link", { name: /^(Evaluate|Review) / }));
+    await expectTouchSized(page, "Failure actions", page.getByRole("region", { name: "Needs a look" }).getByRole("link", { name: /^(Create regression case|Review) / }));
     await expectTouchSized(page, "Latest activity row", page.locator("[data-activity-run]"));
     await expectTouchSized(page, "Window choice", page.getByRole("group", { name: "Time window" }).getByRole("button"));
 
@@ -42,8 +42,17 @@ for (const width of [390, 768]) {
     const actions = page.locator("[data-run-actions]");
     await expect(actions).toBeVisible({ timeout: 15_000 });
     await expectNoSidewaysScroll(page);
-    for (const name of ["Save", "Debug", "Replay with options", "More actions"]) {
+    for (const name of [...(width < 768 ? [] : ["Save", "Debug"]), "Replay", "Replay with options", "More actions"]) {
       await expectTouchSized(page, name, actions.getByRole("button", { name, exact: true }));
+    }
+    if (width < 768) {
+      await actions.getByRole("button", { name: "More actions", exact: true }).tap();
+      const menu = page.getByRole("menu", { name: "Run actions" });
+      for (const name of ["Save", "Debug", "Copy trace ID"]) await expectTouchSized(page, name, menu.getByRole("menuitem", { name }));
+      await menu.getByRole("menuitem", { name: "Save" }).tap();
+      const folders = page.getByRole("dialog").filter({ hasText: "folder" });
+      await expect(folders).toBeInViewport({ ratio: 1 });
+      await page.keyboard.press("Escape");
     }
 
     const timeline = page.locator("[data-trace-timeline]");

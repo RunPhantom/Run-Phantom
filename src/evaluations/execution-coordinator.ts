@@ -1,11 +1,13 @@
 import { getDrizzleDb } from "../db";
-import { getReplayTraces } from "../replay-map";
+import { claimsOf, traceState, type GradedTrace } from "./late-steps";
 import { loadSnapshot } from "./loader";
+import { runProblem } from "./run-problems";
 import { boundRuleResult, evaluateRule, evaluatorVersion } from "./rules";
 import { executeFrozen, type EndpointDispatch } from "./executor";
 import { registeredExecutionDispatcher } from "./execution-endpoint";
 import { type ExecutionStore, type ExecutionAuthority } from "./execution-store";
-import { EXECUTION_LIMITS as L, type DatasetExecution, type ExecutionAttempt, type ExecutionCase } from "./execution-protocol";
+import { EXECUTION_LIMITS as L, type DatasetExecution, type ExecutionAttempt, type ExecutionCase, type TraceState } from "./execution-protocol";
+import type { TraceWait, WaitForTraces } from "./trace-wait";
 import type { Snapshot } from "./protocol";
 import { EvaluationError } from "./validation";
 
@@ -15,11 +17,54 @@ function unavailable(item: ExecutionCase, reason: string): ExecutionCase["gradin
     score: null, reason, actual: null, expected: rule, spanIds: [], redacted: false, truncated: false,
   })) };
 }
-type Capture = { attempt: ExecutionAttempt; runId: string | null; snapshot: Snapshot | null; reason: string };
+type Capture = { attempt: ExecutionAttempt; runId: string | null; snapshot: Snapshot | null; reason: string;
+  /** Set once the trace belongs to this attempt alone, also when it is too incomplete to grade here. */
+  attributed?: { snapshot: Snapshot; state: TraceState } };
+/** A trace that provably came from this case's own call, frozen in the moment it was graded. */
+export interface CapturedCase { caseId: string; snapshot: Snapshot; graded: GradedTrace }
+export interface CoordinatorOptions {
+  signal?: AbortSignal; dispatch?: EndpointDispatch; refusal?: () => string | null; callTimeoutMs?: number;
+  /** Without it, only what had arrived when the agent replied is graded. */
+  wait?: { waitMs: number; waitForTraces: WaitForTraces;
+    /** Wait to the end, also when every trace already looks finished. */
+    full?: boolean };
+  /** Called in the same turn as the grading, so nothing can arrive in between. */
+  captured?: (cases: CapturedCase[], problems: ReadonlyMap<string, string>) => void;
+}
+
+/** Whether the trace is whole, as far as its own steps can tell. An exporter that sends in batches may still hold the rest. */
+function whole(runId: string): boolean {
+  try { const { complete, toolsComplete } = loadSnapshot(runId); return complete && toolsComplete; } catch { return true; }
+}
+const FULL_WAIT_POLL_MS = 200;
+export interface Settled { claims: Map<string, Set<string>>; conflicting: Set<string>; growing: Set<string> }
+/** Starts after the last reply and never sends anything. Every run that ever claimed an attempt stays on record. */
+export async function settleTraces(ids: string[], { waitMs, waitForTraces, full }: NonNullable<CoordinatorOptions["wait"]>, signal: AbortSignal, assertCurrent: () => void): Promise<Settled> {
+  const deadline = performance.now() + waitMs, claims = new Map(ids.map(id => [id, new Set<string>()])), conflicting = new Set<string>();
+  let quiet = new Map<string, TraceWait>(), latest: ReadonlyMap<string, TraceWait> = new Map();
+  const same = (left: TraceWait | undefined, right: TraceWait) => !!left && left.runId === right.runId && left.updatedAt === right.updatedAt && left.spanCount === right.spanCount;
+  for (;;) {
+    latest = await waitForTraces(ids, { waitMs: Math.max(0, deadline - performance.now()), quietMs: L.TRACE_QUIET_MS, signal, assertCurrent });
+    const settled = new Map<string, TraceWait>();
+    for (const [id, item] of latest) {
+      if (item.runId !== null) claims.get(id)!.add(item.runId);
+      if (item.status === "conflicting") conflicting.add(id);
+      // The last look can be too short to see another quiet time, but an unchanged trace has not lost the one it had.
+      if (item.status === "settled" || same(quiet.get(id), item)) settled.set(id, item);
+    }
+    quiet = settled;
+    const left = deadline - performance.now();
+    if (left <= 0 || !full && [...settled.values()].every(item => whole(item.runId!))) break;
+    // A conflict is an answer at once, so without this pause a full wait would ask again without end.
+    if (full) await Bun.sleep(Math.min(FULL_WAIT_POLL_MS, left));
+    signal.throwIfAborted();
+  }
+  return { claims, conflicting, growing: new Set([...latest].filter(([id, item]) => item.status === "unsettled" && !quiet.has(id)).map(([id]) => id)) };
+}
 
 /** The native runtime owns admission, the database lease and dispatch permissions. */
 export async function coordinateExecution(id: string, token: string, store: ExecutionStore, authority: ExecutionAuthority,
-  options: { signal?: AbortSignal; dispatch?: EndpointDispatch; refusal?: () => string | null } = {}): Promise<DatasetExecution> {
+  options: CoordinatorOptions = {}): Promise<DatasetExecution> {
   const db = getDrizzleDb().$client;
   const current = () => { authority.assertCurrent(); store.assertDatabase(getDrizzleDb().$client); };
   current();
@@ -33,10 +78,7 @@ export async function coordinateExecution(id: string, token: string, store: Exec
   options.signal?.addEventListener("abort", abort, { once: true }); if (options.signal?.aborted) abort();
   const preexisting = new Set<string>();
   // An agent may echo the identity as its event ID, its replay ID, or both. Two claims are enough to prove a conflict.
-  const claims = (attemptId: string) => new Set([
-    ...(db.query("SELECT id FROM runs WHERE event_id=? LIMIT 2").all(attemptId) as Array<{ id: string }>).map(row => row.id),
-    ...getReplayTraces(attemptId),
-  ]);
+  const claims = (attemptId: string) => claimsOf(db, attemptId);
   const observedClaims = new Map<string, Set<string>>();
   const originals = new Set(frozen.cases.flatMap(item => item.case.sourceRunId === null ? [] : [item.case.sourceRunId]));
   const guarded: EndpointDispatch = async (...args) => {
@@ -55,11 +97,16 @@ export async function coordinateExecution(id: string, token: string, store: Exec
     return { ...result, runId: null };
   };
   try {
-    const result = await executeFrozen(frozen, guarded, { signal: controller.signal, publish: value => {
+    const result = await executeFrozen(frozen, guarded, { signal: controller.signal, callTimeoutMs: options.callTimeoutMs, publish: value => {
       current();
       // Grade the entire bounded roster before the single terminal population commit.
       if (value.status === "running" && !store.publish(value, token)) controller.abort();
     } });
+    current();
+    const answered = result.cases.flatMap(item => item.attempts.filter(attempt => attempt.status === "transport_success").map(attempt => attempt.id));
+    const settled = options.wait && options.wait.waitMs > 0 && result.status === "completed" && answered.length
+      ? await settleTraces(answered, options.wait, controller.signal, current) : null;
+    // From here to the end nothing waits, so no step can arrive between the decision and the record.
     current();
     const captures = new Map<string, Capture>(), counts = new Map<string, number>();
     const finalClaims = new Map<string, Set<string>>();
@@ -68,7 +115,7 @@ export async function coordinateExecution(id: string, token: string, store: Exec
     for (const item of result.cases) for (const attempt of item.attempts) if (attempt.status === "transport_success") {
       current();
       finalClaims.set(attempt.id, claims(attempt.id));
-      for (const runId of new Set([...finalClaims.get(attempt.id)!, ...observedClaims.get(attempt.id) ?? []])) counts.set(runId, (counts.get(runId) ?? 0) + 1);
+      for (const runId of new Set([...finalClaims.get(attempt.id)!, ...observedClaims.get(attempt.id) ?? [], ...settled?.claims.get(attempt.id) ?? []])) counts.set(runId, (counts.get(runId) ?? 0) + 1);
     }
     for (const item of result.cases) for (const attempt of item.attempts) {
       const capture: Capture = { attempt, runId: null, snapshot: null, reason: "Dispatch did not supply a complete attributed capture" };
@@ -79,11 +126,13 @@ export async function coordinateExecution(id: string, token: string, store: Exec
         const final = finalClaims.get(attempt.id)!, observed = observedClaims.get(attempt.id)!;
         if (preexisting.has(attempt.id)) { capture.reason = "Capture identity existed before dispatch"; continue; }
         if (!final.size) { capture.reason = "No captured trace carries this attempt's replayRunId in runphantom.replay.run_id or runphantom.event.id"; continue; }
-        if (final.size > 1 || observed.size > 1) { capture.reason = "This attempt's replayRunId appears in more than one captured trace"; continue; }
+        const seen = new Set([...final, ...observed, ...settled?.claims.get(attempt.id) ?? []]);
+        if (final.size > 1 || observed.size > 1 || settled && (seen.size > 1 || settled.conflicting.has(attempt.id))) { capture.reason = "This attempt's replayRunId appears in more than one captured trace"; continue; }
         const [runId] = final;
-        if (!observed.size) { capture.reason = "The captured trace arrived after the agent responded"; continue; }
+        if (settled?.growing.has(attempt.id)) { capture.reason = "New steps were still arriving when the wait ended"; continue; }
+        if (!settled && !observed.size) { capture.reason = "The captured trace arrived after the agent responded"; continue; }
         const row = db.query("SELECT id,started_at FROM runs WHERE id=?").get(runId) as { id: string; started_at: number | null } | null;
-        if (!row || !observed.has(runId)) { capture.reason = "The captured trace attribution changed after the agent responded"; continue; }
+        if (!row || !settled && !observed.has(runId)) { capture.reason = "The captured trace attribution changed after the agent responded"; continue; }
         capture.runId = row.id;
         if (originals.has(row.id)) { capture.reason = "Original dataset source cannot certify a new dispatch"; continue; }
         const timing = db.query("SELECT count(*) n,min(start_time_ms) started,max(end_time_ms) ended FROM spans WHERE run_id=?").get(row.id) as { n: number; started: number | null; ended: number | null };
@@ -92,6 +141,7 @@ export async function coordinateExecution(id: string, token: string, store: Exec
           capture.reason = "Captured run timing does not establish a fresh dispatch"; continue;
         }
         const snapshot = loadSnapshot(row.id);
+        capture.attributed = { snapshot, state: traceState(db, row.id)! };
         if (!snapshot.complete || !snapshot.output.complete || snapshot.redacted || snapshot.truncated || snapshot.input !== item.case.input) {
           capture.reason = "Fresh capture is partial, withheld, or differs from the frozen literal input"; continue;
         }
@@ -99,21 +149,28 @@ export async function coordinateExecution(id: string, token: string, store: Exec
       } catch { capture.reason = "Native capture is inaccessible or exceeds its acquisition boundary"; }
     }
     current();
+    const frozenCases: CapturedCase[] = [];
     for (const item of result.cases) {
       const successful = item.attempts.find(attempt => attempt.status === "transport_success"), capture = successful ? captures.get(successful.id) : undefined;
       item.grading = unavailable(item, capture?.reason ?? "No completed attributed dispatch is available");
-      if (!capture?.snapshot || capture.runId === null) continue;
-      if (counts.get(capture.runId) !== 1) { item.grading = unavailable(item, "One captured run is attributed to multiple planned attempts"); continue; }
+      if (!capture || capture.runId === null) continue;
+      const alone = counts.get(capture.runId) === 1;
+      if (capture.attributed && alone) frozenCases.push({ caseId: item.case.id, snapshot: capture.attributed.snapshot, graded: { runId: capture.runId, attemptId: capture.attempt.id, ...capture.attributed.state } });
+      if (!capture.snapshot) continue;
+      if (!alone) { item.grading = unavailable(item, "One captured run is attributed to multiple planned attempts"); continue; }
       const checks = item.case.rules.map(rule => {
         const result = evaluateRule(rule, capture.snapshot!);
         return rule.kind === "rubric" ? { ...result, source: "llm" as const, evaluatorVersion: evaluatorVersion(rule) } : result;
       });
       const status = checks.some(check => check.status === "fail") ? "fail" : checks.some(check => check.status === "inconclusive") ? "inconclusive" : "pass";
-      item.grading = { status, checks, runId: capture.runId, reason: "Graded the complete fresh capture against frozen case rules" };
+      item.grading = { status, checks, runId: capture.runId, reason: "Graded the complete fresh capture against frozen case rules", evidence: capture.attributed!.state };
       successful!.runId = capture.runId;
     }
     current();
-    store.publish(result, token);
+    if (store.publish(result, token) && result.status === "completed") {
+      const usable = new Set(frozenCases.map(item => item.caseId));
+      options.captured?.(frozenCases, new Map(result.cases.filter(item => !usable.has(item.case.id)).map(item => [item.case.id, runProblem(item)])));
+    }
     return store.get(id);
   } finally { options.signal?.removeEventListener("abort", abort); }
 }

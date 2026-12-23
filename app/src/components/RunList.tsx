@@ -3,6 +3,7 @@ import { Bookmark, RotateCcw } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { ago, runDisplayName, runStatus, runStatusTone, uniqueRunIdPrefixes } from "../utils/helpers";
 import { useSavedEvent } from "../api/saved-runs";
+import { statusCellText } from "../runs/table-model";
 import { parseReplayMetadata } from "../utils/types";
 import type { Run } from "../utils/types";
 
@@ -23,7 +24,7 @@ export function useShortRunIds(runs: readonly Run[] | undefined): ReadonlyMap<st
 }
 
 export function RunListItem({ run, shortRunIds, selected, highlighted, faded, detail, onClick }: {
-  run: Run;
+  run: Run & { input_preview?: string | null };
   /** From `useShortRunIds` over the list this row belongs to. */
   shortRunIds: ReadonlyMap<string, string>;
   selected: boolean;
@@ -40,6 +41,8 @@ export function RunListItem({ run, shortRunIds, selected, highlighted, faded, de
   const isReplay = !!replayMeta;
 
   const baseName = runDisplayName(run);
+  const input = run.input_preview?.trim() || null;
+  const said = statusCellText(status);
   const traceIdShort = shortRunIds.get(run.id) ?? run.id;
 
   const statusTone = { success: "text-rp-success", warning: "text-rp-warning", danger: "text-rp-danger", neutral: "text-rp-ink-muted" }[runStatusTone(status.status)];
@@ -64,19 +67,18 @@ export function RunListItem({ run, shortRunIds, selected, highlighted, faded, de
               name, status, id, age, while the grid places it on the title line. */}
           <div className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)_auto] gap-x-1.5 overflow-hidden">
             <div className="col-start-1 row-start-1 flex min-w-0 items-center gap-1.5">
-              <span data-run-name className={cn("truncate text-[13px] font-medium leading-5", selected ? "text-rp-blue" : "text-rp-ink")}>
-                {baseName}
+              <span data-run-title data-run-name={input ? undefined : ""} title={input ?? undefined} className={cn("truncate text-[13px] font-medium leading-5", selected ? "text-rp-blue" : "text-rp-ink")}>
+                {input ?? baseName}
               </span>
               {saved && <Bookmark aria-hidden="true" className="size-3 shrink-0 fill-rp-blue text-rp-blue" />}
             </div>
             <div className="col-span-2 row-start-2 mt-0.5 flex items-center gap-1.5 overflow-hidden text-[11px] leading-4">
-              <span data-run-list-status={status.status} title={status.detail} className={cn("flex-shrink-0 font-medium", statusTone)}>
-                {status.label}
+              {input && <span data-run-name title={baseName} className="max-w-[17ch] shrink-0 truncate text-rp-ink-muted">{baseName}</span>}
+              {input && said && <span aria-hidden="true" className="flex-shrink-0 text-rp-ink-faint">·</span>}
+              <span data-run-list-status={status.status} title={status.detail} className={cn("flex-shrink-0 font-medium", said || !input ? statusTone : "sr-only")}>
+                {input ? said || status.label : status.label}
               </span>
-              {/* The id tells apart runs that share a name. It sits here rather
-                  than in the title so a long agent name never has to give up
-                  space for it. The age moved to the title line so a
-                  "Completed · 2 tool errors" status still leaves the id room. */}
+              {/* The id tells apart runs that ask the same thing. */}
               <span aria-hidden="true" className="flex-shrink-0 text-rp-ink-faint">·</span>
               <span data-run-short-id className="rp-meta min-w-0 truncate text-[11px]" title={run.id}>{traceIdShort}</span>
             </div>

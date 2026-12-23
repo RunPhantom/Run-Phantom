@@ -3,17 +3,23 @@ import { AGENT_DEFINITION_LIMITS } from "../agent-definitions-protocol";
 import { normalizeStoredSpan } from "../spans/normalize";
 import type { NormalizedSpan } from "../spans/normalized";
 import { outputCompletionEvidence, type OutputCompletion } from "../spans/completion";
-import { redactText, sanitizeWithReport } from "../verification/serialization";
-import { isSensitiveKey } from "../verification/redaction";
+import { sanitizeWithReport } from "../verification/serialization";
 import { toolCoverageGap } from "./requested-tools";
+import { receiptOf, wholeAttributes } from "./long-attributes";
+import { noModelCall } from "./tool-evidence";
 import { modelEvents } from "./tool-requests";
 import { isMasked, isWithheld } from "./tool-response";
-import { EVALUATION_LIMITS as L, SNAPSHOT_VERSION, UNAVAILABLE_EVIDENCE, type Snapshot, type SnapshotRun, type SnapshotSpan, type ToolArgumentEvidence } from "./protocol";
+import { EVALUATION_LIMITS as L, SNAPSHOT_VERSION, type Snapshot, type SnapshotRun, type SnapshotSpan, type ToolArgumentEvidence, type ToolResultEvidence } from "./protocol";
 import { EvaluationError, isToolName, parseId } from "./validation";
 import { hasDuplicateJsonKeys } from "../json-keys";
 import { LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 import { decimalSum } from "./decimal";
 import { addSnapshotExtras } from "./snapshot-extras";
+import { bytes, clipped, sanitizeSnapshotText } from "./snapshot-text";
+import { addAgentContext, agentContext, CONTEXT_MARK_BYTES } from "./agent-context";
+import { markPromptRun } from "./prompt-run-evidence";
+
+export { sanitizeInput, sanitizeSnapshotText } from "./snapshot-text";
 
 export const REPORTED_COST_ALIASES = ["gen_ai.usage.cost_usd", "gen_ai.usage.cost", "runphantom.cost.usd", "llm.cost.total", "llm.usage.cost", "ai.usage.cost"] as const;
 const INPUT_ALIASES = ["gen_ai.usage.input_tokens", "ai.usage.inputTokens", "gen_ai.usage.prompt_tokens", "ai.usage.promptTokens", "ai.usage.prompt_tokens", "llm.token_count.prompt"];
@@ -22,50 +28,6 @@ const TOTAL_ALIASES = ["gen_ai.usage.total_tokens", "ai.usage.totalTokens", "llm
 const TOOL_NAME_ALIASES = ["ai.toolCall.name", "gen_ai.tool.name", "tool.name", "lk.function_tool.name"];
 // These conventions label the span by operation and record the tool name in a separate attribute.
 const NAMED_TOOL_CONVENTIONS = [["gen_ai.operation.name", "execute_tool"], ["ai.operationId", "ai.toolCall"], ["openinference.span.kind", "TOOL"]] as const;
-const encoder = new TextEncoder();
-function bytes(value: string): number { return encoder.encode(value).byteLength; }
-function clipped(value: string, max: number): string {
-  if (bytes(value) <= max) return value;
-  let end = Math.min(value.length, max);
-  while (end > 0 && bytes(value.slice(0, end)) > max) end = Math.floor(end * .9);
-  return value.slice(0, end);
-}
-function sensitiveKey(key: string): boolean {
-  return isSensitiveKey(key) || ["__proto__", "prototype", "constructor"].includes(key) || redactText(key) !== key;
-}
-function secretStructure(value: unknown, depth = 0, budget = { nodes: 0 }): boolean {
-  if (depth > 16 || ++budget.nodes > 5000) return true;
-  if (typeof value === "string") return redactText(value) !== value || UNAVAILABLE_EVIDENCE.test(value);
-  if (!value || typeof value !== "object") return false;
-  return Object.keys(value).some(key => sensitiveKey(key) || secretStructure((value as Record<string, unknown>)[key], depth + 1, budget));
-}
-function sensitiveJsonText(text: string): boolean {
-  const parsed: unknown = JSON.parse(text);
-  if (secretStructure(parsed)) return true;
-  if (!parsed || typeof parsed !== "object" || !hasDuplicateJsonKeys(text)) return false;
-  // JSON.parse drops overwritten values, but frozen input and output retain the original text.
-  let strings = 0;
-  for (const [, literal, colon] of text.matchAll(/("[^"\\]*(?:\\[\s\S][^"\\]*)*")(\s*:)?/g)) {
-    if (++strings > 5000) return true;
-    const decoded = JSON.parse(literal) as string;
-    if (colon ? sensitiveKey(decoded) : secretStructure(decoded)) return true;
-  }
-  return false;
-}
-export function sanitizeSnapshotText(value: unknown): { value: string | null; redacted: boolean; truncated: boolean } {
-  if (typeof value !== "string") return { value: null, redacted: false, truncated: false };
-  if (bytes(value) > L.MAX_PAYLOAD_BYTES) return { value: null, redacted: false, truncated: true };
-  let sensitive = redactText(value) !== value;
-  try { sensitive ||= sensitiveJsonText(value); } catch { /* plain text is a supported payload */ }
-  if (sensitive) return { value: "[REDACTED]", redacted: true, truncated: false };
-  if (UNAVAILABLE_EVIDENCE.test(value)) return { value: null, redacted: /\[REDACTED\]|__REDACTED__/i.test(value), truncated: true };
-  const bounded = clipped(value, L.MAX_TEXT_BYTES);
-  return { value: bounded, redacted: false, truncated: bounded !== value };
-}
-export function sanitizeInput(value: unknown): string | null {
-  const safe = sanitizeSnapshotText(value);
-  return safe.redacted || safe.truncated ? null : safe.value;
-}
 function finite(value: unknown, integer = false): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 && (!integer || Number.isSafeInteger(value)) ? value : null;
 }
@@ -79,6 +41,7 @@ interface SpanView {
   input: string | null; output: string | null; started: number | null; ended: number | null; complete: boolean;
   outputCompletion: OutputCompletion;
   inputSource: ToolArgumentEvidence["source"];
+  outputSource: ToolResultEvidence["source"];
   error: boolean; statusKnown: boolean; provider: string; model: string;
   inputTokens: number | null; outputTokens: number | null; totalTokens: number | null; cost: number | null;
 }
@@ -190,7 +153,11 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     if (!attrsAvailable) { attrs = {}; truncated = true; warn("Some span attributes were withheld or malformed; dependent measurements are unavailable."); }
     const unavailableInput = row.unavailable?.input || row.input_payload !== null && bytes(row.input_payload) > L.MAX_PAYLOAD_BYTES;
     const unavailableOutput = row.unavailable?.output || row.output_payload !== null && bytes(row.output_payload) > L.MAX_PAYLOAD_BYTES;
-    if (unavailableInput || unavailableOutput) { truncated = true; warn("Some payloads were withheld by the acquisition size limit."); }
+    if (unavailableInput || unavailableOutput) {
+      // A tool result keeps its own state on its call, so a large one does not make the rest of the run unusable.
+      truncated ||= !!unavailableInput || row.span_type !== "TOOL_CALL";
+      warn("Some payloads were withheld by the acquisition size limit.");
+    }
     let normalized: NormalizedSpan = { kind: "other" };
     let adapterInput: string | undefined, adapterOutput: string | undefined;
     try {
@@ -202,6 +169,8 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     const inputSource: ToolArgumentEvidence["source"] = row.input_payload !== null ? "inputPayload" : adapterInput !== undefined ? "adapterInput"
       : typeof attrs["runphantom.input"] === "string" ? "runphantomInput" : null;
     const output = unavailableOutput ? null : row.output_payload ?? adapterOutput ?? (typeof attrs["runphantom.output"] === "string" ? attrs["runphantom.output"] : null);
+    const outputSource: ToolResultEvidence["source"] = row.output_payload !== null ? "outputPayload" : adapterOutput !== undefined ? "adapterOutput"
+      : typeof attrs["runphantom.output"] === "string" ? "runphantomOutput" : null;
     const started = finite(row.start_time_ms), ended = finite(row.end_time_ms);
     const complete = started !== null && ended !== null && ended >= started && ended > 0;
     const status = typeof row.status === "string" ? row.status.toUpperCase() : "";
@@ -213,7 +182,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     if (totalTokens !== null && inputTokens !== null && outputTokens !== null && totalTokens !== inputTokens + outputTokens) {
       totalTokens = null; warn("A reported token total conflicts with its input/output counts.");
     }
-    return { row, attrs, attrsAvailable, normalized, input, inputSource, output, started, ended, complete, outputCompletion, error,
+    return { row, attrs, attrsAvailable, normalized, input, inputSource, output, outputSource, started, ended, complete, outputCompletion, error,
       statusKnown: attrsAvailable && ["OK", "UNSET", "ERROR"].includes(status),
       provider: text(first(attrs, ["gen_ai.provider.name", "llm.provider", "ai.model.provider", "gen_ai.system", "llm.system"], row.provider)) ?? "Unavailable",
       model: text(first(attrs, ["gen_ai.response.model", "ai.response.model", "llm.response.model_name", "gen_ai.request.model", "ai.model.id", "llm.model_name", "llm.request.model_name", "llm.request.model"], row.model)) ?? "Unavailable",
@@ -243,6 +212,8 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
   const generations = views.filter((view) => view.row.span_type === "LLM_GENERATION");
   const agentRoots = views.filter((view) => view.row.span_type === "AGENT_ROOT"
     && !ancestry.get(view.row.id)?.some((ancestor) => ancestor.row.span_type === "AGENT_ROOT" || ancestor.row.span_type === "TOOL_CALL"));
+  // A subagent captured as a run of its own is the agent of that run.
+  const isSubagent = (view: SpanView) => !!view.row.parent_span_id && (view.row.name === "agent.subagent" || view.attrs["runphantom.agent.role"] === "subagent" || !!view.attrs["runphantom.agent.parent_id"]);
   const mainGenerations = generations.filter((view) => view.row.name !== "agent.subagent" && view.attrs["runphantom.agent.role"] !== "subagent"
     && !view.attrs["runphantom.agent.parent_id"] && !ancestry.get(view.row.id)?.some((ancestor) => ancestor.row.span_type === "TOOL_CALL"
       || ancestor.row.name === "agent.subagent" || ancestor.attrs["runphantom.agent.role"] === "subagent"
@@ -330,15 +301,19 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     return { spanId: view.row.id, name: name ?? "Unavailable", startedAt: view.started, endedAt: view.ended, error: view.error, arguments: argumentsEvidence };
   }).sort((a, b) => (a.startedAt ?? Infinity) - (b.startedAt ?? Infinity));
   if (tools.length !== toolRows.length) { toolsComplete = false; truncated = true; warn("Tool evidence list was bounded; name/order assertions are unavailable."); }
-  const gap = toolCoverageGap(views.map((view) => {
+  const requests = views.map((view) => {
     const ancestors = ancestry.get(view.row.id)!, tool = ancestors.findIndex((ancestor) => ancestor.row.span_type === "TOOL_CALL");
-    return { id: view.row.id, type: view.row.span_type, attributes: view.attrsAvailable ? view.attrs : null,
+    return { id: view.row.id, type: view.row.span_type, attributes: view.attrsAvailable ? view.attrs : wholeAttributes(view.row),
       output: view.row.output_payload, responseWithheld: isWithheld(view.row.output_payload), failed: view.error, label: view.row.name, parent: view.row.parent_span_id ?? null, started: view.started,
-      events: view.row.unavailable?.otlpEvidence || bytes(view.row.otlp_evidence ?? "") > L.MAX_PAYLOAD_BYTES ? null : modelEvents(view.row.otlp_evidence),
+      events: receiptOf(view.row) === null || !view.row.whole && bytes(view.row.otlp_evidence ?? "") > L.MAX_PAYLOAD_BYTES ? null : modelEvents(receiptOf(view.row)),
       toolName: view.normalized.kind === "tool" ? view.normalized.name : view.row.name,
-      enclosing: (tool < 0 ? ancestors : ancestors.slice(0, tool)).map((ancestor) => ancestor.row.id) };
-  }));
+      enclosing: (tool < 0 ? ancestors : ancestors.slice(0, tool)).map((ancestor) => ancestor.row.id), delegated: tool >= 0 || [view, ...ancestors].some(isSubagent) };
+  });
+  const gap = toolCoverageGap(requests);
   let unrecordedTools: string[] | undefined;
+  const rootErrors = views.filter((view) => view.error && !view.row.parent_span_id && view.row.span_type === "AGENT_ROOT").length;
+  const failedRoots = views.every((view) => view.statusKnown) && views.filter((view) => view.error).length > rootErrors ? rootErrors : 0;
+  const modelCallMissing = toolsComplete && gap?.unknown === "noModel";
   const mentionedNames = gap?.mentions.filter((name) => isToolName(name) && sanitizeSnapshotText(name).value === name);
   const crowded = !!mentionedNames && bytes(JSON.stringify(mentionedNames)) > L.MAX_MENTIONED_BYTES;
   if (crowded) warn("The responses state too many names to keep, so any of them may be a tool request. Checks that depend on an absent tool are inconclusive.");
@@ -350,7 +325,9 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     toolsComplete = false;
     const absent = `The exporter recorded no response content for ${gap.silent} model call${gap.silent === 1 ? "" : "s"}, so checks that depend on an absent tool cannot be decided. Turn on content capture in the exporter to fix this.`;
     if (gap.silent) warn(absent);
-    if (gap.unknown !== "silent") warn(gap.unknown === "unreadable" ? "Part of a model response may be redacted, cut, malformed, dropped or withheld, so it may hide a tool request. Checks that depend on an absent tool are inconclusive."
+    // An unfinished trace may still receive its model calls.
+    if (complete && gap.noModel) warn(`${noModelCall(tools.length > 0)}.`);
+    if (gap.unknown === "unnamed" || gap.unknown === "unreadable" || gap.names.length > 0) warn(gap.unknown === "unreadable" ? "Part of a model response may be redacted, cut, malformed, dropped or withheld, so it may hide a tool request. Checks that depend on an absent tool are inconclusive."
       : `The model requested a tool that has no recorded execution${unrecordedTools ? ` (${clipped(unrecordedTools.join(", "), L.MAX_NAME)})` : ""}. Checks that depend on it may be inconclusive.`);
   }
   const groups = new Map<string, SpanView[]>();
@@ -366,36 +343,43 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     version: SNAPSHOT_VERSION, runId: run.id, runName: clipped(text(run.display_name ?? run.event_name ?? run.name ?? run.id) ?? "Unavailable", L.MAX_NAME), capturedAt: Date.now(),
     complete, warnings, input, output: { value: safeOutput.value, spanId: selected?.row.id ?? null, source,
       complete: complete && !!selected?.complete && selected.outputCompletion !== "unconfirmed" && safeOutput.value !== null && !safeOutput.redacted && !safeOutput.truncated },
-    tools, toolsComplete, ...(unrecordedTools ? { unrecordedTools } : {}), ...(gap?.unknown === "silent" ? { responseContentMissing: true as const } : {}), ...(mentionedNames?.length && !crowded ? { mentionedNames } : {}), metrics: { inputTokens: metric(generations, "inputTokens"), outputTokens: metric(generations, "outputTokens"), totalTokens: metric(generations, "totalTokens"),
+    tools, toolsComplete, ...(unrecordedTools ? { unrecordedTools } : {}), ...(gap?.unknown === "silent" ? { responseContentMissing: true as const } : {}), ...(modelCallMissing ? { modelCallMissing: true as const } : {}), ...(failedRoots ? { failedRoots } : {}), agentCalls: gap?.noModel ? "missing" : "recorded", ...(mentionedNames?.length && !crowded ? { mentionedNames } : {}), metrics: { inputTokens: metric(generations, "inputTokens"), outputTokens: metric(generations, "outputTokens"), totalTokens: metric(generations, "totalTokens"),
       durationMs: complete ? Math.max(...views.map((view) => view.ended!)) - Math.min(...views.map((view) => view.started!)) : null,
       costUsd: metric(generations, "cost"), toolCalls: missing || crowded ? null : toolRows.length,
       errorSpans: views.every((view) => view.statusKnown) ? views.filter((view) => view.error).length : null },
     models, redacted, truncated,
   };
-  addSnapshotExtras(snapshot, run, spans);
+  markPromptRun(snapshot, views.map(view => view.attrs), !!run.prompt_only);
+  const toolStarts = toolRows.flatMap((view) => view.started ?? []);
+  const context = agentContext(mainGenerations.map((view) => ({ normalized: view.normalized, input: view.input, attributes: view.attrs, startedAt: view.started,
+    readable: view.attrsAvailable && !view.row.unavailable?.input })), input, toolStarts.length ? Math.min(...toolStarts) : null, sanitizeSnapshotText);
+  const evidenceLimit = L.MAX_SNAPSHOT - (context ? CONTEXT_MARK_BYTES : 0);
   // Absent argument evidence stays unavailable; preserve established identity/timing evidence first.
-  for (let i = snapshot.tools.length - 1; i >= 0 && bytes(JSON.stringify(snapshot)) > L.MAX_SNAPSHOT; i--) {
+  for (let i = snapshot.tools.length - 1; i >= 0 && bytes(JSON.stringify(snapshot)) > evidenceLimit; i--) {
     delete snapshot.tools[i].arguments;
     snapshot.truncated = true;
     warn("Tool argument evidence was shortened to the snapshot storage limit.");
   }
-  if (snapshot.mentionedNames && bytes(JSON.stringify(snapshot)) > L.MAX_SNAPSHOT) {
+  if (snapshot.mentionedNames && bytes(JSON.stringify(snapshot)) > evidenceLimit) {
     delete snapshot.mentionedNames; delete snapshot.unrecordedTools;
     snapshot.toolsComplete = false; snapshot.metrics.toolCalls = null; snapshot.truncated = true;
     warn("Names in the responses were left out at the snapshot storage limit. Checks that depend on an absent tool are inconclusive.");
   }
-  while (bytes(JSON.stringify(snapshot)) > L.MAX_SNAPSHOT && (snapshot.tools.length || snapshot.models.length)) {
+  while (bytes(JSON.stringify(snapshot)) > evidenceLimit && (snapshot.tools.length || snapshot.models.length)) {
     snapshot.truncated = true;
     if (snapshot.tools.length) { snapshot.tools.pop(); snapshot.toolsComplete = false; delete snapshot.unrecordedTools; }
     else snapshot.models.pop();
     warn("Snapshot evidence was shortened to its storage limit; independent numeric measurements remain intact.");
   }
   if (bytes(JSON.stringify(snapshot)) > L.MAX_SNAPSHOT) throw new EvaluationError("Snapshot exceeds its storage limit", 413);
+  addSnapshotExtras(snapshot, views.map(({ row, complete, output, outputSource }, index) =>
+    ({ row, complete, output, outputSource, attributes: requests[index].attributes, ancestors: ancestry.get(row.id)!.map((ancestor) => ancestor.row.id) })), sanitizeSnapshotText, evidenceLimit);
   // Existing output/tools/metrics and verdict semantics take priority over optional provenance storage.
-  const remaining = L.MAX_SNAPSHOT - bytes(JSON.stringify(snapshot)) - 32;
+  const remaining = evidenceLimit - bytes(JSON.stringify(snapshot)) - 32;
   if (remaining > 0) {
     const definitions = deriveCapturedAgentDefinitions(spans, Math.min(remaining, AGENT_DEFINITION_LIMITS.metadataBytes));
     if (definitions) snapshot.agentDefinitions = definitions;
   }
+  addAgentContext(snapshot, context, L.MAX_SNAPSHOT);
   return snapshot;
 }

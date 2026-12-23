@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useBlocker, useLocation, type Location } from "react-router-dom";
 import { useRunPhantomMessage } from "../../hooks/use-runphantom-ws";
 import { ConfirmDialog } from "../ui/confirm-dialog";
@@ -10,7 +10,7 @@ const names = new Intl.ListFormat("en", { type: "conjunction" });
 export function LeaveGuard({ title, children }: { title: string; children: ReactNode }) {
   const here = useLocation();
   const [held, setHeld] = useState<ReadonlyMap<string, UnsavedWork>>(new Map());
-  const [pending, setPending] = useState<{ lost: UnsavedWork[]; action: () => void } | null>(null);
+  const [pending, setPending] = useState<{ changing: readonly string[]; lost: UnsavedWork[]; action: () => void } | null>(null);
   const latest = useRef(held);
   latest.current = held;
   const leaving = useRef(false), allowed = useRef(false), cleared = useRef(false);
@@ -22,7 +22,7 @@ export function LeaveGuard({ title, children }: { title: string; children: React
   }), []);
   const confirmLoss = useCallback((changing: readonly string[], action: () => void) => {
     const lost = [...latest.current.values()].filter(work => work.belongsTo.some(name => changing.includes(name)));
-    if (lost.length) setPending({ lost, action });
+    if (lost.length) setPending({ changing, lost, action });
     else action();
   }, []);
   const keepWork = useCallback((navigate: () => void) => {
@@ -44,6 +44,9 @@ export function LeaveGuard({ title, children }: { title: string; children: React
     setPending(null);
     if (blocker.state === "blocked") blocker.reset();
   });
+  // The work can be saved while the question is open. Nothing is lost then, so there is nothing to ask.
+  const stillLost = !pending || [...held.values()].some(work => work.belongsTo.some(name => pending.changing.includes(name)));
+  useEffect(() => { if (!stillLost) setPending(null); }, [stillLost]);
   const guard = useMemo(() => ({ report, confirmLoss, keepWork }), [report, confirmLoss, keepWork]);
   const blocked = blocker.state === "blocked";
   const lost = blocked ? lostBetween(here, blocker.location) : pending?.lost ?? [];

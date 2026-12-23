@@ -148,10 +148,12 @@ test("release audit: run detail is usable at a 390px viewport", async ({ page, r
     || backLabelBox!.x >= sidebarToggleBox!.x + sidebarToggleBox!.width + 4;
   expect(clearsToggle, "the back label must not sit under the sidebar trigger").toBe(true);
 
-  for (const name of ["Save", "Debug", "Replay", "More actions"]) {
-    const button = page.getByRole("button", { name, exact: true });
-    await expect(button).toBeVisible();
-    const box = await button.boundingBox();
+  // Save and Debug are in the More menu at this width.
+  await page.getByRole("button", { name: "More actions", exact: true }).click();
+  const button = (name: string) => page.getByRole("button", { name, exact: true }), item = (name: string) => page.getByRole("menuitem", { name, exact: true });
+  for (const [name, control] of [["Save", item("Save")], ["Debug", item("Debug")], ["Replay", button("Replay")], ["More actions", button("More actions")]] as const) {
+    await expect(control).toBeVisible();
+    const box = await control.boundingBox();
     expect(box, `${name} should have a rendered box`).not.toBeNull();
     expect(box!.x, `${name} should start inside the viewport`).toBeGreaterThanOrEqual(0);
     expect(box!.x + box!.width, `${name} should end inside the viewport`).toBeLessThanOrEqual(390);

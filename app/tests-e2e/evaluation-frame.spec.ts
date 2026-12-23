@@ -4,6 +4,7 @@ import { createEvaluationDataset, EVALUATION_RUNS, seedEvaluationRuns, startEval
 
 const TABS = ["Overview", "Datasets", "Experiments", "Conversations", "Live checks", "Reports"];
 const tabs = (page: Page) => page.getByRole("navigation", { name: "Evaluation workspaces", exact: true });
+const openCase = (page: Page) => page.getByRole("region", { name: "Experiment results", exact: true }).getByRole("table").getByRole("button", { name: "Failed Checkout result", exact: true }).click();
 const title = (page: Page, name: string) => page.getByRole("heading", { level: 1, name, exact: true });
 
 async function seed(page: Page, url: string) {
@@ -22,8 +23,8 @@ test("evaluation frame: every old link opens the page that now holds it, without
     [`view=evidence&anchorKind=run&anchorId=${run}`, `/reports?anchorKind=run&anchorId=${run}`, "External reports", "Reports"],
     [`view=findings&anchorKind=run&anchorId=${run}`, `/reports/findings?anchorKind=run&anchorId=${run}`, "Compare findings", "Reports"],
     [`view=scenarios&runId=${run}`, `/conversations?runId=${run}`, "Conversations", "Conversations"],
-    [`runId=${run}`, `/cases/new?runId=${run}`, "New case", "Datasets"],
-    [`runId=${run}&datasetId=${dataset}&version=2`, `/cases/new?runId=${run}&datasetId=${dataset}&version=2`, "New case", "Datasets"],
+    [`runId=${run}`, `/cases/new?runId=${run}`, "Create regression case", "Datasets"],
+    [`runId=${run}&datasetId=${dataset}&version=2`, `/cases/new?runId=${run}&datasetId=${dataset}&version=2`, "Create regression case", "Datasets"],
     [`section=compare&experimentId=${declined}&caseId=${caseId}`, `/compare?baseline=approved&candidate=${declined}&case=${caseId}`, "Compare experiments", "Experiments"],
     [`section=compare&datasetId=${dataset}`, `/compare?dataset=${dataset}`, "Compare experiments", "Experiments"],
     [`experimentId=${declined}&caseId=${caseId}`, `/experiments/${declined}?case=${caseId}`, "Experiment results", "Experiments"],
@@ -72,11 +73,11 @@ test("evaluation frame: a link to something that is gone says so and offers the 
   }
 });
 
-test("evaluation frame: only finished pages are in the tabs or answer an address", async ({ page, runPhantom: { url } }) => {
+test("evaluation frame: an address without a page says so", async ({ page, runPhantom: { url } }) => {
   await seed(page, url);
   await page.goto(`${url}/evaluations`);
   await expect(tabs(page).getByRole("link")).toHaveText(TABS);
-  for (const path of ["live/patterns", "judge-trials"]) {
+  for (const path of ["nothing-here", "live/nothing-here"]) {
     await page.goto(`${url}/evaluations/${path}`);
     await expect(title(page, "Page not found")).toBeVisible();
   }
@@ -87,14 +88,15 @@ test("evaluation frame: a review note and an unfinished case both survive the ta
   await page.goto(`${url}/evaluations/experiments/${declined}`);
   await expect(page.locator("[data-connection-status]")).toHaveAttribute("data-connection-status", "connected");
   const note = page.getByRole("textbox", { name: "Review note" });
-  await page.getByRole("combobox", { name: "Review case", exact: true }).selectOption({ label: "Checkout result" });
+  await openCase(page);
+  await expect(page.getByRole("combobox", { name: "Review case", exact: true }).locator("option:checked")).toHaveText("Checkout result");
   await note.fill("The declined payment needs a clear reason.");
   await tabs(page).getByRole("link", { name: "Reports" }).click();
   await expect(title(page, "External reports")).toBeFocused();
   await page.goBack();
   await expect(note).toHaveValue("The declined payment needs a clear reason.");
 
-  await page.goto(`${url}/evaluations/datasets/${dataset}`);
+  await page.goto(`${url}/evaluations/cases/new?datasetId=${dataset}`);
   const name = page.getByRole("textbox", { name: "Case name", exact: true });
   await name.fill("Refund after a second charge");
   for (const tab of TABS) {
@@ -115,12 +117,16 @@ test("evaluation frame: clearing drops a note that is out of sight and stays on 
   }
   const next = await seed(page, url);
   await page.goto(`${url}/evaluations/experiments/${next.declined}`);
-  await page.getByRole("combobox", { name: "Review case", exact: true }).selectOption({ label: "Checkout result" });
+  await openCase(page);
+  await expect(page.getByRole("combobox", { name: "Review case", exact: true }).locator("option:checked")).toHaveText("Checkout result");
   await page.getByRole("textbox", { name: "Review note" }).fill("Private note");
   await tabs(page).getByRole("link", { name: "Live checks" }).click();
+  await page.getByText("Watch a dataset", { exact: true }).click();
+  await expect(page.getByRole("region", { name: "Watched dataset" })).toBeVisible();
   await expect(page.locator("[data-connection-status]")).toHaveAttribute("data-connection-status", "connected");
   expect((await request.post(`${url}/api/clear`)).ok()).toBe(true);
-  await expect(page.getByText("Live checks use the cases in a dataset.")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Watched dataset" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1, name: "Live checks" })).toBeVisible();
   await page.goBack();
   await expect(page.getByRole("alert")).toContainText("This experiment was deleted");
   await expect(page.locator("body")).not.toContainText("Private note");
@@ -164,6 +170,15 @@ for (const width of [1440, 390, 320]) {
         expect.soft(layout, `${name} ${theme}`).toEqual({ page: 0, content: 0, clipped: [] });
         if (width !== 320) await page.screenshot({ path: info.outputPath(`${name}-${width}-${theme}.png`), animations: "disabled" });
       }
+      await page.goto(`${url}/evaluations/experiments/${declined}?case=${caseId}`);
+      const article = page.getByRole("article", { name: "Checkout result: fail" });
+      await expect(article.getByRole("region", { name: "Human review" })).toBeVisible();
+      const opened = await article.evaluate(element => ({
+        page: document.documentElement.scrollWidth - window.innerWidth, content: element.scrollWidth - element.clientWidth,
+        clipped: [...element.querySelectorAll<HTMLElement>("h3, h4, button, a, label")].filter(item => item.offsetParent && !item.closest("[class*='overflow'], [aria-hidden=true], .sr-only")
+          && item.getBoundingClientRect().right > window.innerWidth + 1).map(item => item.textContent),
+      }));
+      expect.soft(opened, `open case ${theme}`).toEqual({ page: 0, content: 0, clipped: [] });
     }
   });
 }

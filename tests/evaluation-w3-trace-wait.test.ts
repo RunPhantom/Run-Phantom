@@ -23,6 +23,12 @@ test("a trace settles only once no span has arrived for the quiet time", async (
   expect(result).toEqual({ status: "settled", runId: "r", updatedAt: 4, spanCount: 3 });
   expect(time).toBeGreaterThanOrEqual(2700); expect(time).toBeLessThan(3200);
 });
+test("a span that is sent again with more in it starts the quiet time again", async () => {
+  run("r", "event"); span("r"); const id = `span-${spans}`;
+  steps.set(800, () => db.query("UPDATE spans SET output_payload='the whole answer' WHERE id=?").run(id));
+  expect((await wait(["event"], options())).get("event")!.status).toBe("settled");
+  expect(time).toBeGreaterThanOrEqual(1800);
+});
 test("nothing, a run without spans, and a trace that keeps growing are three honest answers", async () => {
   run("empty", "without spans"); run("busy", "growing"); span("busy");
   for (let at = 500; at <= 5000; at += 500) steps.set(at, () => span("busy"));

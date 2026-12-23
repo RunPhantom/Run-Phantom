@@ -51,6 +51,12 @@ describe("change strength", () => {
     expect(strength(9, 1, 1).sentence).toEndWith("(2.1%). 1 case could not be compared and is not counted.");
     expect(strength(0, 0, 2, 9).sentence).toBe("No compared case changed result. 2 cases could not be compared and are not counted.");
   });
+  test("never says that none got worse when a case without a full comparison did", () => {
+    const summary = { regressions: 0, improvements: 1, unchanged: 0, inconclusive: 1 };
+    expect(changeStrength(summary, 1).sentence).toBe("1 case got better and none of the compared cases got worse. With so few changes this could be chance. 1 case could not be compared and is not counted.");
+    expect(changeStrength(summary).sentence).toStartWith("1 case got better and none got worse.");
+    expect(changeStrength({ ...summary, regressions: 1 }, 1).sentence).toStartWith("1 case got worse and 1 got better.");
+  });
   test("nothing compared is not reported as no change", () => {
     for (const result of [strength(0, 0, 11), strength(0, 0)]) {
       expect(result).toMatchObject({ verdict: "tooFew", probability: null, changed: 0 });

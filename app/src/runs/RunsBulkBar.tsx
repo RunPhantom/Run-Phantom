@@ -10,7 +10,9 @@ import { cn } from "@/lib/utils";
 import { deleteRun, type RunListRow } from "../api/runs";
 import { evaluationsApi, type DatasetCaseDraft, type DatasetRevision } from "../api/evaluations";
 import { plural, runDisplayName } from "../utils/helpers";
+import { copyCaseExtras } from "../../../src/evaluations/case-extras";
 import { EVALUATION_LIMITS } from "../../../src/evaluations/protocol";
+import { ReviewRunsButton } from "../components/run-review/ReviewRunsButton";
 import { exportRowsJson } from "./table-model";
 
 const MAX_CASES = EVALUATION_LIMITS.MAX_CASES;
@@ -77,8 +79,9 @@ export function RunsBulkBar({ rows, shortIds, onCompare, onClear, onDeleted, ann
         onClick={() => onCompare(ordered[0]!.id, ordered[1]!.id)}>
         <GitCompare aria-hidden="true" />Compare
       </Button>
+      <ReviewRunsButton runs={rows.map(row => ({ id: row.id, name: runDisplayName(row) }))} returnFocus={returnFocus} />
       <Button type="button" size="sm" variant="secondary" onClick={exportJson}><Download aria-hidden="true" />Export JSON</Button>
-      <Button type="button" size="sm" variant="secondary" onClick={() => setDatasetOpen(true)}><FlaskConical aria-hidden="true" />Add to test set</Button>
+      <Button type="button" size="sm" variant="secondary" onClick={() => setDatasetOpen(true)}><FlaskConical aria-hidden="true" />Add to dataset</Button>
       <Button type="button" size="sm" variant="destructive-outline" onClick={() => setConfirmDelete(true)}><Trash2 aria-hidden="true" />Delete</Button>
       <Button type="button" size="sm" variant="ghost" className="ml-auto" onClick={onClear}>
         <X aria-hidden="true" />Clear selection<kbd aria-hidden="true" className="rp-kbd ml-1">esc</kbd>
@@ -112,7 +115,7 @@ export function RunsBulkBar({ rows, shortIds, onCompare, onClear, onDeleted, ann
 
 function toDraft(item: DatasetRevision["cases"][number]): DatasetCaseDraft {
   return { id: item.id, name: item.name, ...(item.input === null ? {} : { input: item.input }), ...(item.sourceRunId ? { sourceRunId: item.sourceRunId } : {}),
-    ...(item.sourceSpanId ? { sourceSpanId: item.sourceSpanId } : {}), tags: item.tags, rules: item.rules };
+    ...(item.sourceSpanId ? { sourceSpanId: item.sourceSpanId } : {}), tags: item.tags, rules: item.rules, ...copyCaseExtras(item) };
 }
 
 function AddToDatasetDialog({ open, onOpenChange, rows, shortIds, announce, returnFocus }: {
@@ -147,7 +150,7 @@ function AddToDatasetDialog({ open, onOpenChange, rows, shortIds, announce, retu
     try {
       let revision: DatasetRevision;
       if (target === "new") {
-        if (!name.trim()) throw new Error("Name the new test set.");
+        if (!name.trim()) throw new Error("Name the new dataset.");
         revision = await evaluationsApi.createDataset(name.trim());
       } else {
         revision = await evaluationsApi.revision(target);
@@ -155,11 +158,11 @@ function AddToDatasetDialog({ open, onOpenChange, rows, shortIds, announce, retu
       const existing = new Set(revision.cases.map(item => item.sourceRunId).filter(Boolean));
       const fresh = rows.filter(row => !existing.has(row.id));
       if (revision.cases.length + fresh.length > MAX_CASES) {
-        throw new Error(`A test set holds up to ${MAX_CASES} cases; ${revision.datasetName} has ${revision.cases.length}. Select fewer runs.`);
+        throw new Error(`A dataset holds up to ${MAX_CASES} cases; ${revision.datasetName} has ${revision.cases.length}. Select fewer runs.`);
       }
       if (fresh.length > 0) {
         const cases = [...revision.cases.map(toDraft), ...fresh.map(row => ({
-          name: `${runDisplayName(row)} ${shortIds.get(row.id) ?? row.id}`.slice(0, 200),
+          name: `${runDisplayName(row)} ${shortIds.get(row.id) ?? row.id}`.slice(0, EVALUATION_LIMITS.MAX_NAME),
           sourceRunId: row.id,
           tags: [],
           rules: [{ kind: "errors" as const, max: 0 }],
@@ -180,27 +183,27 @@ function AddToDatasetDialog({ open, onOpenChange, rows, shortIds, announce, retu
 
   return (
     <Dialog open={open} onOpenChange={next => { if (!busy) onOpenChange(next); }}>
-      <DialogContent title={`Add ${plural(rows.length, "run")} to a test set`} onOpenAutoFocus={focus.capture} onCloseAutoFocus={focus.restore}
-        description="Each run becomes a test case that checks the run finishes with no errors. Add more checks in Evaluations.">
+      <DialogContent title={`Add ${plural(rows.length, "run")} to a dataset`} onOpenAutoFocus={focus.capture} onCloseAutoFocus={focus.restore}
+        description="Each run becomes a case that checks that no step fails. Add more checks in Evaluations.">
         {done ? (
           <>
             <p role="status" className="mt-4 text-[13px] text-rp-ink">{done.message}.</p>
             <DialogFooter>
-              <Button asChild variant="secondary"><Link to={`/evaluations/datasets/${encodeURIComponent(done.datasetId)}`} onClick={() => onOpenChange(false)}>Open Evaluations</Link></Button>
+              <Button asChild variant="secondary"><Link to={`/evaluations/datasets/${encodeURIComponent(done.datasetId)}`} onClick={() => onOpenChange(false)}>Open dataset</Link></Button>
               <DialogClose asChild><Button type="button" variant="primary">Done</Button></DialogClose>
             </DialogFooter>
           </>
         ) : rows.length > MAX_CASES ? (
           <>
-            <p role="alert" className="mt-4 text-[13px] text-rp-ink">A test set holds up to {MAX_CASES} cases. Select {MAX_CASES} runs or fewer.</p>
+            <p role="alert" className="mt-4 text-[13px] text-rp-ink">A dataset holds up to {MAX_CASES} cases. Select {MAX_CASES} runs or fewer.</p>
             <DialogFooter><DialogClose asChild><Button type="button" variant="secondary">Close</Button></DialogClose></DialogFooter>
           </>
         ) : (
           <form className="mt-4 space-y-4" onSubmit={event => { event.preventDefault(); void submit(); }}>
             <fieldset className="space-y-2" disabled={busy}>
-              <legend className="rp-field-label">Test set</legend>
-              {datasets.isLoading && <p className="text-[13px] text-rp-ink-subtle">Loading test sets…</p>}
-              {datasets.isError && <p className="text-[13px] text-rp-danger">Existing test sets could not load. You can still create a new one.</p>}
+              <legend className="rp-field-label">Dataset</legend>
+              {datasets.isLoading && <p className="text-[13px] text-rp-ink-subtle">Loading datasets…</p>}
+              {datasets.isError && <p className="text-[13px] text-rp-danger">Existing datasets could not load. You can still create a new one.</p>}
               {datasets.data?.map(dataset => (
                 <label key={dataset.id} className="flex cursor-pointer items-center gap-2 text-[13px] text-rp-ink">
                   <input type="radio" name="dataset" className="rp-checkbox" checked={target === dataset.id} onChange={() => { setTouched(true); setTarget(dataset.id); }} />
@@ -210,12 +213,12 @@ function AddToDatasetDialog({ open, onOpenChange, rows, shortIds, announce, retu
               ))}
               <label className="flex cursor-pointer items-center gap-2 text-[13px] text-rp-ink">
                 <input type="radio" name="dataset" className="rp-checkbox" checked={target === "new"} onChange={() => { setTouched(true); setTarget("new"); }} />
-                New test set
+                New dataset
               </label>
               {target === "new" && (
                 <div className="pl-6">
-                  <label htmlFor={nameId} className="sr-only">New test set name</label>
-                  <input id={nameId} value={name} onChange={event => setName(event.target.value)} maxLength={200} className={cn(fieldClassName, "h-9 text-[13px]")} />
+                  <label htmlFor={nameId} className="sr-only">New dataset name</label>
+                  <input id={nameId} value={name} onChange={event => setName(event.target.value)} maxLength={EVALUATION_LIMITS.MAX_NAME} className={cn(fieldClassName, "h-9 text-[13px]")} />
                 </div>
               )}
             </fieldset>

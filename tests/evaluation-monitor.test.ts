@@ -43,6 +43,11 @@ function capture(id: string, prompt: string | null = input, answer: string | nul
   db().query("INSERT INTO runs(id,name,started_at,last_updated_at,metadata) VALUES(?, 'Private run',1,10,?)").run(id, metadata);
   db().query("INSERT INTO spans(run_id,id,name,span_type,status,input_payload,output_payload,start_time_ms,end_time_ms,attributes) VALUES(?,'root','agent','AGENT_ROOT',?,?,?,1,10,'{}')").run(id, status, prompt, answer);
 }
+/** Without a recorded model call, no check can tell that a tool did not run. */
+function reply(...ids: string[]) {
+  const add = db().query("INSERT INTO spans(run_id,id,parent_span_id,name,span_type,status,start_time_ms,end_time_ms,attributes) VALUES(?,'reply','root','chat','LLM_GENERATION','OK',4,5,?)");
+  for (const id of ids) add.run(id, JSON.stringify({ "gen_ai.operation.name": "chat", "gen_ai.output.messages": '[{"role":"assistant","parts":[{"type":"text","content":"Let me check."}]}]' }));
+}
 function dataset(rules: Rule[] = [equals], prompts = [input]) {
   const created = service.createDataset({ name: "Private dataset" });
   return service.updateDataset(created.datasetId, { expectedVersion: 1, cases: prompts.map(prompt => ({ name: "Private case", input: prompt, rules })) });
@@ -60,7 +65,7 @@ async function preview(body: MonitorRequest): Promise<MonitorPreview> {
 
 test("the read-only route scores the requested frozen version and links the first deterministic failure without returning payloads", async () => {
   const revision = dataset([equals, { kind: "tools", operation: "forbidden", names: ["refund"] }]);
-  capture("failed"); capture("ok", input.replace("\n", "\r\n")); capture("other", input + " ");
+  capture("failed"); capture("ok", input.replace("\n", "\r\n")); capture("other", input + " "); reply("ok", "failed", "other");
   db().run("INSERT INTO spans(run_id,id,parent_span_id,name,span_type,status,input_payload,start_time_ms,end_time_ms,attributes) VALUES('failed','tool-span','root','refund','TOOL_CALL','OK','{}',2,3,'{}')");
   service.updateDataset(revision.datasetId, { expectedVersion: revision.version, cases: [{ name: "Edited", input, rules: [{ ...equals, value: "changed" }] }] });
   const before = db().query("SELECT total_changes() AS changes").get();
@@ -200,7 +205,7 @@ test("dot path identities cannot change a monitor evidence link", async () => {
 });
 
 test("conflicting tool identities and oversized aggregate payloads cannot establish absence", async () => {
-  capture("conflict"); capture("oversized-total"); capture("normal");
+  capture("conflict"); capture("oversized-total"); capture("normal"); reply("conflict", "oversized-total", "normal");
   const add = db().query("INSERT INTO spans(run_id,id,parent_span_id,name,span_type,status,input_payload,start_time_ms,end_time_ms,attributes) VALUES(?,?,'root','lookup',?,'OK',?,2,3,?)");
   add.run("conflict", "tool", "TOOL_CALL", "{}", '{"ai.toolCall.name":"lookup","tool.name":"refund"}');
   for (let i = 0; i < 5; i++) add.run("oversized-total", "s-" + i, "INTERNAL", "x".repeat(55 * 1024), "{}");
@@ -229,5 +234,13 @@ test("missing, private or ambiguous responses never pass, even when every other 
   const statuses = async (...rules: Rule[]) => (await preview(request(dataset(rules), ...ids))).rows.map(row => row.status);
   expect(await statuses({ kind: "errors", max: 0 })).toEqual(["inconclusive", "inconclusive", "inconclusive", "pass"]);
   expect(await statuses({ kind: "jsonPath", path: "id", equals: "other" })).toEqual(["inconclusive", "inconclusive", "inconclusive", "fail"]);
+  reply(...ids);
   expect(await statuses({ kind: "tools", operation: "required", names: ["lookup"] })).toEqual(["fail", "fail", "fail", "fail"]);
+});
+
+test("a trace without a model call leaves tool checks open and still passes the other checks", async () => {
+  capture("root-only");
+  const forbidden: Rule = { kind: "tools", operation: "forbidden", names: ["refund"] };
+  expect((await preview(request(dataset([equals, forbidden]), "root-only"))).rows[0]).toMatchObject({ status: "inconclusive", reason: "Check 2 lacks enough recorded evidence." });
+  expect((await preview(request(dataset([equals]), "root-only"))).rows[0].status).toBe("pass");
 });

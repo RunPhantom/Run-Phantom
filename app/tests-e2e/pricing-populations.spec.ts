@@ -411,12 +411,13 @@ async function physicalLayout(page: Page, runId: string) {
       if (Math.min(item.right, other.right) - Math.max(item.left, other.left) > tolerance
         && Math.min(item.bottom, other.bottom) - Math.max(item.top, other.top) > tolerance) problems.push("overlapping Stat controls");
     }
-    const trace = document.querySelector<HTMLElement>(`.rp-meta-ids span[title="${runId}"]`);
-    const ids = trace?.closest(".rp-meta-ids")?.getBoundingClientRect();
+    const trace = document.querySelector<HTMLElement>(`nav[aria-label="Workspace breadcrumb"] [title="${runId}"]`);
+    const ids = trace?.closest("nav")?.getBoundingClientRect();
     if (!trace || !ids || trace.textContent !== runId) problems.push("missing exact trace identity");
     else {
       const range = document.createRange(); range.selectNodeContents(trace); const text = range.getBoundingClientRect();
-      if (trace.scrollWidth > trace.clientWidth + tolerance || text.left < ids.left - tolerance || text.right > ids.right + tolerance) problems.push("clipped trace identity");
+      // A phone shortens the breadcrumb. The whole id is in its tooltip and is copied from the More menu.
+      if (window.innerWidth >= 768 && (trace.scrollWidth > trace.clientWidth + tolerance || text.left < ids.left - tolerance || text.right > ids.right + tolerance)) problems.push("clipped trace identity");
     }
     if (document.documentElement.scrollWidth > window.innerWidth + tolerance) problems.push("horizontal document overflow");
     return { problems, rowCount: rows.length, rows: rows.map(group => group.indices), contentWidth: container.width,
@@ -461,7 +462,7 @@ async function clickOutside(page: Page, region: Locator) {
   const box = (await region.boundingBox())!;
   const candidates = [
     page.locator(".rp-meta-metrics").getByText("duration", { exact: true }),
-    page.getByRole("heading", { level: 1 }).first(),
+    page.locator("[data-run-heading]").first(),
     page.getByText("Traces are stored on this machine", { exact: true }),
   ];
   for (const candidate of candidates) {

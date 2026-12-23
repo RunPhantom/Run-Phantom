@@ -18,9 +18,9 @@ export function useExperiments() {
   });
 }
 
-export function useRefreshEvaluations(before: (action: () => void) => void = action => action()) {
+export function useRefreshEvaluations() {
   const queryClient = useQueryClient();
-  return () => before(() => { void queryClient.invalidateQueries({ queryKey: ["evaluations"] }); });
+  return () => { void queryClient.invalidateQueries({ queryKey: ["evaluations"] }); };
 }
 
 export function RefreshButton({ disabled, onRefresh }: { disabled: boolean; onRefresh: () => void }) {

@@ -1,16 +1,22 @@
-import { UNAVAILABLE_EVIDENCE, type Snapshot, type ToolArgumentEvidence, type ToolResultEvidence } from "../protocol";
+import { UNAVAILABLE_EVIDENCE, type CheckOutcome, type Snapshot, type ToolArgumentEvidence, type ToolResultEvidence } from "../protocol";
+import * as requested from "../tool-evidence";
 import { isToolName } from "../validation-primitives";
 
 export type ToolCall = Snapshot["tools"][number];
 export type TimedCall = ToolCall & { startedAt: number; endedAt: number };
 
-/** Every verdict about tools rests on a complete list of calls. Returns that list in order, or why it cannot be trusted. */
-export function toolInventory(snapshot: Snapshot): { calls: TimedCall[]; gap: null } | { calls: null; gap: string } {
+/**
+ * Verdicts about tools rest on a complete list of calls. Returns that list in order, or why it cannot be trusted. A check
+ * that only asks about `names` does not depend on what is unknown about other tools.
+ */
+export function toolInventory(snapshot: Snapshot, names?: readonly string[]): { calls: TimedCall[]; gap: null } | { calls: null; gap: string } {
   const unknown = (gap: string) => ({ calls: null, gap });
   if (snapshot.origin === "promptRun") return unknown("A prompt run has no tool steps to check.");
   if (!snapshot.complete) return unknown("The trace has no finished end, so later tool calls may be missing.");
-  if (!snapshot.toolsComplete) return unknown("Some tool steps are missing or unreadable in this trace.");
-  if (snapshot.toolInventory !== "reconciled") return unknown("Saved before Run Phantom checked for missing tool steps. Run this case once more.");
+  if (snapshot.toolInventory === "shed") return unknown("Part of the tool evidence was dropped to fit a storage limit. Grade fewer cases at once.");
+  if (snapshot.toolInventory !== "reconciled") return unknown("This run was saved before Run Phantom looked for missing tool steps. Run this case once more.");
+  const evidence = requested.toolEvidence(snapshot);
+  if (names ? names.some(name => requested.mayHaveMoreRuns(evidence, name)) : !snapshot.toolsComplete) return unknown(`${requested.doubtReason(evidence, names)}.`);
   const seen = new Set<string>(), calls: TimedCall[] = [];
   for (const tool of snapshot.tools) {
     const { startedAt, endedAt } = tool;
@@ -20,8 +26,34 @@ export function toolInventory(snapshot: Snapshot): { calls: TimedCall[]; gap: nu
     seen.add(tool.spanId);
     calls.push({ ...tool, startedAt, endedAt });
   }
-  if (snapshot.metrics.toolCalls !== calls.length) return unknown("The number of tool calls and the list of tool steps do not agree.");
+  if (snapshot.toolsComplete && snapshot.metrics.toolCalls !== calls.length) return unknown("The number of tool calls and the list of tool steps do not agree.");
   return { calls: calls.sort((a, b) => a.startedAt - b.startedAt || a.endedAt - b.endedAt), gap: null };
+}
+
+/** The recorded calls of a run whose model calls are missing. There may be more, so they can only break a rule, never meet one. */
+export function callsBeyondDoubt(snapshot: Snapshot): TimedCall[] {
+  if (!snapshot.modelCallMissing) return [];
+  return toolInventory({ ...snapshot, toolsComplete: true, modelCallMissing: undefined, metrics: { ...snapshot.metrics, toolCalls: snapshot.tools.length } }).calls ?? [];
+}
+
+const MAX_REPEATS = 20;
+/**
+ * Two tracing libraries can write a step each for one call, but an agent can also run one request twice. So a check that
+ * counts calls decides only if both readings give the same answer.
+ */
+export function countedOnce<R>(evaluate: (rule: R, snapshot: Snapshot) => CheckOutcome): (rule: R, snapshot: Snapshot) => CheckOutcome {
+  return (rule, snapshot) => {
+    const outcome = evaluate(rule, snapshot), repeats = snapshot.tools.filter(tool => tool.sameCallAs !== undefined);
+    if (!repeats.length || outcome.status === "inconclusive") return outcome;
+    const { toolCalls } = snapshot.metrics, without = (count: number) => {
+      const dropped = new Set(repeats.slice(0, count).map(({ spanId }) => spanId));
+      return evaluate(rule, { ...snapshot, tools: snapshot.tools.filter(({ spanId }) => !dropped.has(spanId)), metrics: { ...snapshot.metrics, toolCalls: toolCalls === null ? null : toolCalls - count } });
+    };
+    // Any number of the repeated steps may be calls of their own.
+    const agreed = repeats.length <= MAX_REPEATS && repeats.every((_, index) => without(index + 1).status === outcome.status);
+    return agreed ? outcome : { status: "inconclusive", expected: outcome.expected, spanIds: cite([...new Set(repeats.flatMap(({ spanId, sameCallAs }) => [sameCallAs!, spanId]))].map(spanId => ({ spanId }))),
+      reason: "Two steps carry the same call ID at the same time, so they may describe one call or two." };
+  };
 }
 
 /** Calls that share a start time have no order, even when the first one took no time. */
@@ -29,7 +61,7 @@ export function isAfter(call: TimedCall, earlier: TimedCall): boolean { return c
 
 /** A saved result keeps five steps and is marked as cut when it gets more, which drops its score from score distributions. */
 const MAX_CITED_STEPS = 5;
-export function cite(calls: readonly TimedCall[]): string[] { return calls.slice(0, MAX_CITED_STEPS).map(call => call.spanId); }
+export function cite(calls: ReadonlyArray<Pick<TimedCall, "spanId">>): string[] { return calls.slice(0, MAX_CITED_STEPS).map(call => call.spanId); }
 
 const LOSS: Record<ToolResultEvidence["status"], string> = {
   available: "are not usable", missing: "were not captured", withheld: "were withheld when the trace was captured", redacted: "were redacted", truncated: "were shortened",

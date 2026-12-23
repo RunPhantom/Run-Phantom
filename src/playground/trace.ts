@@ -11,15 +11,15 @@ export const playgroundEventName = (model: string) => `Playground: ${model}`;
 type OtlpValue = { stringValue: string } | { intValue: string } | { doubleValue: number } | { boolValue: boolean } | { arrayValue: { values: OtlpValue[] } };
 type OtlpAttribute = { key: string; value: OtlpValue };
 
-const attr = (key: string, value: string | number | boolean | string[] | null | undefined): OtlpAttribute | null => {
+export const attr = (key: string, value: string | number | boolean | string[] | null | undefined): OtlpAttribute | null => {
   if (value === null || value === undefined) return null;
   if (Array.isArray(value)) return { key, value: { arrayValue: { values: value.map(item => ({ stringValue: item })) } } };
   if (typeof value === "boolean") return { key, value: { boolValue: value } };
   if (typeof value === "number") return { key, value: Number.isSafeInteger(value) ? { intValue: String(value) } : { doubleValue: value } };
   return { key, value: { stringValue: value } };
 };
-const attrs = (...items: Array<OtlpAttribute | null>): OtlpAttribute[] => items.filter((item): item is OtlpAttribute => item !== null);
-const nanos = (ms: number) => (BigInt(Math.round(ms)) * 1_000_000n).toString();
+export const attrs = (...items: Array<OtlpAttribute | null>): OtlpAttribute[] => items.filter((item): item is OtlpAttribute => item !== null);
+export const nanos = (ms: number) => (BigInt(Math.round(ms)) * 1_000_000n).toString();
 
 export const newTraceId = () => randomBytes(16).toString("hex");
 export const newSpanId = () => randomBytes(8).toString("hex");

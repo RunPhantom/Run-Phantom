@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useState, type RefObject } from "react";
+import { useEffect, useId, useLayoutEffect, useMemo, useState, type RefObject } from "react";
 import { Link, NavigationType, useNavigationType } from "react-router-dom";
 import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -65,6 +65,13 @@ export function RunRail({ selectedId, shortRunIds, listRef, highlightedId, onSel
     const selected = Array.from(listRef.current?.querySelectorAll<HTMLElement>("[data-run-id]") ?? []).find(el => el.dataset.runId === selectedId);
     selected?.scrollIntoView({ block: "nearest" });
   }, [selectedId, rows, navigationType, listRef]);
+
+  // One Tab stop for the whole list, which grows as it scrolls; the arrow keys move within it.
+  useLayoutEffect(() => {
+    const items = Array.from(listRef.current?.querySelectorAll<HTMLElement>("[data-run-id]") ?? []);
+    const stop = items.find(item => item.dataset.runId === selectedId) ?? items[0];
+    for (const item of items) for (const button of item.querySelectorAll("button")) button.tabIndex = item === stop ? 0 : -1;
+  }, [listRef, rows, selectedId, collapsed]);
 
   useEffect(() => {
     function onKey(event: KeyboardEvent) {

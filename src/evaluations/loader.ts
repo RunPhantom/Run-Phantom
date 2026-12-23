@@ -1,5 +1,7 @@
 import { getDrizzleDb } from "../db";
 import { EVALUATION_LIMITS as L, type SnapshotRun, type SnapshotSpan } from "./protocol";
+import { readLongAttributes } from "./long-attributes";
+import { PROMPT_ONLY_SQL } from "./prompt-run-evidence";
 import { snapshotRun, sanitizeSnapshotText } from "./snapshot";
 import { parseId, EvaluationError } from "./validation";
 
@@ -47,7 +49,7 @@ export function loadSnapshot(runId: string, outputSpanId?: string, budget?: Snap
       CASE WHEN length(CAST(name AS BLOB)) <= 4096 THEN name ELSE NULL END AS name,
       CASE WHEN length(CAST(display_name AS BLOB)) <= 4096 THEN display_name ELSE NULL END AS display_name,
       CASE WHEN length(CAST(event_name AS BLOB)) <= 4096 THEN event_name ELSE NULL END AS event_name,
-      started_at, last_updated_at FROM runs WHERE id = ?`).get(runId) as SnapshotRun | null;
+      started_at, last_updated_at, ${PROMPT_ONLY_SQL} AS prompt_only FROM runs WHERE id = ?`).get(runId) as SnapshotRun | null;
     if (!run) throw new EvaluationError("Run not found", 404);
     if (expectedUpdatedAt !== undefined && run.last_updated_at !== expectedUpdatedAt) {
       throw new EvaluationError("A selected run changed. Refresh matches and preview the run again.", 409);
@@ -92,6 +94,7 @@ export function loadSnapshot(runId: string, outputSpanId?: string, budget?: Snap
         L.MAX_PAYLOAD_BYTES, L.MAX_PAYLOAD_BYTES, L.MAX_PAYLOAD_BYTES, L.MAX_PAYLOAD_BYTES, L.MAX_PAYLOAD_BYTES, runId) as Array<SnapshotSpan & { input_unavailable: number; output_unavailable: number; attributes_unavailable: number; otlp_unavailable: number }>;
     const spans: SnapshotSpan[] = rows.map(({ input_unavailable, output_unavailable, attributes_unavailable, otlp_unavailable, ...span }) => ({
       ...span, unavailable: { input: !!input_unavailable, output: !!output_unavailable, attributes: !!attributes_unavailable, otlpEvidence: !!otlp_unavailable } }));
+    readLongAttributes(db.$client, runId, spans);
     if (outputSpanId !== undefined && !spans.some((span) => span.id === outputSpanId)) throw new EvaluationError("Selected output span does not belong to this exact run", 400);
     return snapshotRun(run, spans, outputSpanId);
   });

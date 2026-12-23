@@ -26,6 +26,6 @@ export const localPromptClient: PromptClient = { async request<T>(path: string, 
   const response = await fetch(`/api/prompts${path}`, { method: options.method ?? "GET", credentials: "same-origin", cache: "no-store", signal: options.signal, headers: body ? { "Content-Type": "application/json" } : {}, body });
   const value = await boundedPromptJson(response, options.responseBytes);
   options.signal?.throwIfAborted();
-  if (!response.ok) throw new PromptClientError(response.status, response.status === 404 ? "Prompt registry is unavailable or the selected revision does not exist." : typeof value === "object" && value && "error" in value && typeof value.error === "string" ? value.error : "Prompt request failed.");
+  if (!response.ok) throw new PromptClientError(response.status, response.status === 404 ? "This prompt or revision does not exist here. It may have been removed." : typeof value === "object" && value && "error" in value && typeof value.error === "string" ? value.error : "Prompt request failed.");
   return value as T;
 } };

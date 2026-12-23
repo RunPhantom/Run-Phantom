@@ -59,7 +59,10 @@ export interface ReportedRule { kind: "reported"; name: string; minScore?: numbe
 export interface RubricRule {
   kind: "rubric"; provider: "openai" | "anthropic" | "local"; model: string; rubric: string; threshold: number;
   evidence?: { toolPath?: true; toolResults?: true; expectedAnswer?: true };
+  /** When present, only these are judged, and `rubric` is just a name for the check. */
   requirements?: Array<{ id: string; text: string }>;
+  /** Left out, a reasoning model uses medium. */
+  reasoning?: "low";
 }
 export type NewCodeRule = CallsRule | ValueRule | ShapeRule | LimitRule | ReportedRule;
 export type Rule =
@@ -90,6 +93,8 @@ export interface RuleResult {
   status: Status; source: "code" | "llm"; evaluatorVersion: string; score: number | null;
   reason: string; actual: unknown; expected: unknown; spanIds: string[]; redacted: boolean; truncated: boolean;
   usage?: JudgeUsage;
+  /** A request left for a judge, also when no usable answer came back. Older scores have only `usage`. */
+  sent?: true;
   /** `spanId` is the step the judge cited, mapped and checked by the daemon. */
   requirements?: Array<{ id: string; met: "yes" | "no" | "unknown"; note?: string; spanId?: string }>;
   judgeKey?: string;
@@ -100,6 +105,8 @@ export interface PayloadUnavailable { input: boolean; output: boolean; attribute
 export interface SnapshotRun {
   id: string; name?: string | null; display_name?: string | null; event_name?: string | null;
   started_at?: number | null; last_updated_at?: number | null;
+  /** Read from the stored trace, also where its attributes are too large to load. */
+  prompt_only?: number;
 }
 /** Case indexes refer to the exact version and content hash in this preview. */
 export interface CandidatePreview {
@@ -110,10 +117,12 @@ export interface CandidatePreview {
    * started after the case's source finished, or if that source is gone. Matches no newer than this may not be the only ones.
    */
   uncheckedAt: (number | null)[];
+  /** For the same unread runs, the latest start. A run counts as newer by its start, and a short one can end before an older one does. */
+  uncheckedStartedAt: (number | null)[];
   /** Cases whose source run no longer exists. Only a run that started after the case was saved is known to be newer. */
   deletedSourceCaseIndexes: number[];
   /** newerCaseIndexes is the subset of caseIndexes with no source run, or whose source is known to have finished before this run started. */
-  matches: Array<{ runId: string; updatedAt: number; caseIndexes: number[]; newerCaseIndexes: number[]; responseBytes: number | null; snapshotTag: string }>;
+  matches: Array<{ runId: string; updatedAt: number; caseIndexes: number[]; newerCaseIndexes: number[]; responseBytes: number | null; snapshotTag: string; startedAt: number }>;
 }
 export const normalizeEvaluationInput = (input: string) => input.replace(/\r\n/g, "\n");
 
@@ -123,6 +132,8 @@ export interface SnapshotSpan {
   start_time_ms?: number | null; end_time_ms?: number | null; duration_ms?: number | null;
   model?: string | null; provider?: string | null; input_tokens?: number | null; output_tokens?: number | null;
   attributes: string | null; otlp_evidence?: string | null; unavailable?: PayloadUnavailable;
+  /** The whole text of a model step that is over the limit. It answers which tools were asked for, and is never kept. */
+  whole?: { attributes: string | null; receipt: string | null };
 }
 export interface SnapshotMetrics {
   inputTokens: number | null; outputTokens: number | null; totalTokens: number | null;
@@ -145,27 +156,48 @@ export interface ReportedCheck {
   /** Text from the user's own code. Shown in the app and copied to `actual`, never to `reason`. */
   reason: string | null; version: string | null; spanId: string;
 }
+/** `tool` marks a call or a result that is part of the conversation. Its content is then what was captured, often as JSON. */
+export interface AgentMessage { role: "user" | "assistant" | "tool"; content: string; tool?: "call" | "result" }
+/** What the agent was told, for a judge. `shed` means it was readable but dropped to fit a storage limit. */
+export interface AgentContext {
+  /** More than one value when the instructions changed during the run. */
+  systemPrompt: { status: "available" | "missing" | "unreadable" | "shed"; values: string[] };
+  /** `earlier` came before the graded input. `later` was said from then on, before the final reply. */
+  messages: { status: "available" | "unreadable" | "shed"; earlier: AgentMessage[]; later: Array<AgentMessage & { at: number; /** Stood in another model call of the agent. Who wrote it is not known. */ side?: true }> };
+}
 export interface Snapshot {
   version: typeof SNAPSHOT_VERSION; runId: string; runName: string; capturedAt: number;
   complete: boolean; warnings: string[]; input: string | null;
-  output: { value: string | null; spanId: string | null; source: "agentRoot" | "selected" | "terminalGeneration" | "unavailable"; complete: boolean };
-  tools: Array<{ spanId: string; name: string; startedAt: number | null; endedAt: number | null; error: boolean; arguments?: ToolArgumentEvidence; result?: ToolResultEvidence }>;
+  output: { value: string | null; spanId: string | null; source: "agentRoot" | "selected" | "terminalGeneration" | "unavailable"; complete: boolean;
+    /** Set when a mask hides part of the text. Absent in older snapshots, so their results stay as they were. */
+    masked?: true };
+  tools: Array<{ spanId: string; name: string; startedAt: number | null; endedAt: number | null; error: boolean; arguments?: ToolArgumentEvidence; result?: ToolResultEvidence;
+    /** An earlier step with the same call ID that ran at the same time. */
+    sameCallAs?: string }>;
   toolsComplete: boolean;
   /** Set only when every call that may be missing is a request for one of these tools. Absent with incomplete tools means any tool may be missing. */
   unrecordedTools?: string[];
   /** The only reason why any tool may be missing is that the exporter did not record what the model answered. */
   responseContentMissing?: true;
+  /** The only reason why any tool may be missing is that no model call of the agent was recorded. */
+  modelCallMissing?: true;
+  /** How many of `metrics.errorSpans` stand for the whole run. Set when a step inside failed as well, because run lists count such a failure once. */
+  failedRoots?: number;
+  /** Whether a model call of the agent itself was recorded. Absent means that nobody looked, so the snapshot cannot show that a tool did not run. */
+  agentCalls?: "recorded" | "missing";
   /** Names that a response states outside any request that could be read. They leave a tool with that name in doubt, and no other. */
   mentionedNames?: string[];
   metrics: SnapshotMetrics;
   models: Array<{ provider: string; model: string; requests: number; errorSpans: number | null; inputTokens: number | null; outputTokens: number | null; costUsd: number | null }>;
   redacted: boolean; truncated: boolean;
   agentDefinitions?: CapturedAgentDefinitions;
-  /** Present only when tool requests in model output were matched with executed tool spans. Absent means not captured. */
-  toolInventory?: "reconciled";
+  /** Present when tool requests in model output were compared with executed tool spans. `toolsComplete` and the fields beside it hold the answer. Absent means that nobody looked. */
+  toolInventory?: "reconciled" | "shed";
   modelCalls?: number | null;
   reportedChecks?: { complete: boolean; items: ReportedCheck[] };
   origin?: "promptRun";
+  /** Absent when the trace has no system prompt and no other messages, or when it was saved before they were recorded. */
+  context?: AgentContext;
 }
 export interface DatasetCaseDraft {
   id?: string; name: string; input?: string; sourceRunId?: string; sourceSpanId?: string; tags?: string[]; rules: Rule[];
@@ -194,6 +226,8 @@ export interface CaseResult {
 }
 /** A case whose input changed is never missing. It stays in the result as inconclusive, so it cannot disappear from a comparison. */
 export type MissingReason = "newCase" | "noRun" | "notSelected";
+/** `detail` says why a run that was asked for could not be used. */
+export interface MissingCase { caseId: string; caseName: string; reason: MissingReason; detail?: string }
 export interface JudgeConsent { maxCalls: number; maxCostUsd: number }
 export interface GatePolicy { minPassRate: number; mustPassTags: string[] }
 export interface Experiment {
@@ -205,7 +239,7 @@ export interface Experiment {
   /** `removedCases` holds the names of cases the source had and this revision does not. */
   derivedFrom?: { experimentId: string; mode: "rules" | "unfinished"; removedCases: string[] };
   /** Cases of the revision that this experiment has no result for. */
-  partial?: { missing: Array<{ caseId: string; caseName: string; reason: MissingReason }> };
+  partial?: { missing: MissingCase[] };
   /** Set when this experiment is one pass of a batch. */
   batch?: { id: string; pass: number; passes: number; minPassing: number };
   gate?: GatePolicy;
@@ -258,18 +292,25 @@ export interface SyncRequest { dataset: DatasetFileV2; apply?: true; expectedVer
 export interface SyncResult {
   datasetId: string | null; fromVersion: number | null; toVersion: number | null; applied: boolean;
   added: string[]; changed: string[]; removed: string[]; unchanged: number; gateChanged: boolean;
+  /** Both sides of a changed gate and a changed name. Absent when they are equal. */
+  gate?: { from: GatePolicy | null; to: GatePolicy | null }; name?: { from: string; to: string };
 }
 export interface AdoptKeysRequest { key: string; expectedVersion: number }
 
 export interface RegradePlan {
   experimentId: string; datasetId: string; fromVersion: number; toVersion: number; toHash: string;
-  cases: Array<{ caseId: string; caseName: string; evidence: "frozen" | "needsRun" | "inputChanged" | "newCase"; reason: string | null; rulesChanged: boolean }>;
+  cases: Array<{ caseId: string; caseName: string; evidence: "frozen" | "needsRun" | "inputChanged" | "newCase"; reason: string | null; rulesChanged: boolean;
+    /** False when the saved run already settled the case, so that another run would be refused. */
+    acceptsRun: boolean }>;
   removedCases: string[];
-  judge: { calls: number; estimatedCostUsd: number | null };
+  /** `targets` says what each provider would receive. */
+  judge: { calls: number; estimatedCostUsd: number | null; targets: Array<{ provider: RubricRule["provider"]; sends: JudgeInput[] }> };
 }
 export interface RegradeRequest {
   name: string; version: number; mode: "rules" | "unfinished"; assignments?: Assignment[];
   judgeConsent?: JudgeConsent; reuseJudgeResults?: true; allowMissing?: true;
+  /** Needed when an added run fails a check or a model judge still has to answer, as for an approval. */
+  acceptFailures?: true;
 }
 export interface Baseline {
   id: string; datasetId: string; version: number; hash: string; experimentId: string;
@@ -306,36 +347,70 @@ export interface BatchRequest {
   runsPerCase: number; minPassing?: number; concurrency: number;
   /** Per agent call. A single execution's `timeoutMs` covers all its cases together, which 50 slow cases cannot meet. */
   callTimeoutMs: number; traceWaitMs?: number;
+  /** Always use the whole wait. Without it the wait ends once every trace looks finished. */
+  traceWaitFull?: true;
   allowSideEffects: true; allowRepeatSideEffects?: true;
   /** Covers every pass. Required when any chosen case has a judge check. */
   judgeConsent?: JudgeConsent;
   /** Send one of these or neither. `rerunFailedFrom` is an experiment of the same revision and hash; the daemon derives the cases. */
   caseIds?: string[]; rerunFailedFrom?: string;
+  /** For the saved experiments. Without it they are named after the agent and the time. */
+  name?: string;
 }
 export interface ExecutionBatch {
   id: string; datasetId: string; version: number; datasetHash: string; endpointName: string; runsPerCase: number; minPassing: number;
   status: "running" | "completed" | "cancelled" | "interrupted"; createdAt: number; completedAt: number | null;
   /** One experiment per pass, made by the daemon when that pass ends. The case verdicts below come from these. */
   executionIds: string[]; experimentIds: string[]; omittedCases: number; rerunOf: string | null;
-  cases: Array<{ caseId: string; caseName: string; pass: number; fail: number; inconclusive: number; status: Status }>;
+  cases: Array<{ caseId: string; caseName: string; pass: number; fail: number; inconclusive: number; status: Status; needed: number;
+    /** New steps arrived in a trace after it was graded, so that run counts as unknown. */
+    lateSteps?: true;
+    /** Why runs of this case could not be used, each reason once. */
+    problems?: string[] }>;
+  name: string;
+  /** Why the batch stopped before its last pass, or null. */
+  problem: string | null;
+  /** The saved pass and the case that show why the batch has its verdict, or null while no saved pass shows it. */
+  explainedBy: { experimentId: string; caseId: string | null } | null;
+  /** The pass that is running. `waiting` is set once every call has ended and late steps may still arrive. */
+  progress?: { pass: number; answered: number; total: number; waiting: boolean };
 }
 
 export interface CheckPreviewRequest { runId: string; outputSpanId?: string; rules: Rule[] }
 /** Same evaluator as an experiment. A rubric comes back inconclusive, because a preview never calls a model. */
 export interface CheckPreview { runId: string; updatedAt: number; checks: RuleResult[] }
 
-export interface JudgeTrialRequest { rule: RubricRule; experimentIds: string[]; judgeConsent: JudgeConsent; operationKey: string }
+export interface JudgeTrialRequest { rule: RubricRule; experimentIds: string[]; judgeConsent: JudgeConsent; operationKey: string; selectionTag?: string }
 export interface JudgeTrialPreview {
   eligible: number; skipped: Array<{ reason: "notReviewed" | "severalChecks" | "evidenceUnavailable" | "inputMismatch"; count: number }>;
   calls: number; estimatedCostUsd: number | null;
+  /** Names exactly these cases and reviews. A start that sends it is refused when they have changed. */
+  selectionTag: string;
+  /** Why nothing can be sent now, or null. */
+  blocked: string | null;
+  /** One name for each case whose judge would not see the agent's instructions. */
+  withoutSystemPrompt: string[];
 }
 export interface JudgeAgreement { compared: number; agree: number; falsePass: number; falseFail: number; inconclusive: number }
 export interface JudgeTrial {
   id: string; createdAt: number; status: "running" | "completed" | "cancelled" | "interrupted"; rule: RubricRule;
   before: JudgeAgreement; after: JudgeAgreement;
-  cases: Array<{ experimentId: string; caseId: string; human: "pass" | "fail"; before: Status; after: Status; reason: string }>;
+  cases: Array<{ experimentId: string; caseId: string; caseName: string; human: "pass" | "fail"; before: Status; after: Status; reason: string; sent?: true }>;
   costUsd: number | null; costUnknownCalls: number;
 }
+/** What a judge would receive for these runs, before anything is sent. */
+export interface JudgeEstimate {
+  /** Checks that would reach a model. */
+  calls: number;
+  /** The most these calls can cost, or null when a model has no known price. Local calls are not priced and not counted. */
+  maximumCostUsd: number | null;
+  targets: Array<{ provider: RubricRule["provider"]; model: string; calls: number; maximumCostUsd: number | null; sends: JudgeInput[] }>;
+  /** Checks that would send nothing, and why. */
+  notSent: Array<{ caseId: string; caseName: string; check: number; reason: string }>;
+  /** Cases whose judge would not see the agent's instructions. */
+  withoutSystemPrompt: string[];
+}
+export type JudgeInput = "request" | "systemPrompt" | "messages" | "response" | "toolPath" | "toolResults" | "expectedAnswer" | "requirements";
 export interface LocalJudgeStatus { available: boolean; reason: string; model: string | null }
 export interface LocalJudgeProbe { correct: number; total: 3; results: Array<{ example: string; expected: "pass" | "fail"; actual: Status }> }
 

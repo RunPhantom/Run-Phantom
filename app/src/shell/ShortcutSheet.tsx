@@ -35,7 +35,8 @@ export function ShortcutSheet() {
     const grouped = new Map<string, ShortcutDefinition[]>();
     for (const shortcut of shortcuts) {
       const list = grouped.get(shortcut.scope) ?? [];
-      list.push(shortcut);
+      // Two transcripts side by side offer the same key.
+      if (!list.some(({ keys, description }) => keys === shortcut.keys && description === shortcut.description)) list.push(shortcut);
       grouped.set(shortcut.scope, list);
     }
     return [...grouped.entries()].sort(([a], [b]) => scopeRank(a) - scopeRank(b) || a.localeCompare(b));

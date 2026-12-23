@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { FIXTURE_PRIMARY_RUN_ID, seedRunPhantomFixtures } from "./helpers";
-import { createEvaluationDataset, EVALUATION_RUNS, seedEvaluationRuns } from "./evaluation-fixture";
+import { createEvaluationDataset, EVALUATION_RUNS, seedEvaluationRuns, reviewRuns } from "./evaluation-fixture";
 import type { Experiment } from "../../src/evaluations/protocol";
 
 // Opt in only against an isolated daemon with synthetic traces and its own provider credentials.
@@ -84,14 +84,14 @@ for (const [provider, model] of [
     }], `Live ${provider} checkout rubric`);
     await page.goto(`${liveUrl}/evaluations/datasets/${revision.datasetId}`);
     await page.getByRole("combobox", { name: "Dataset", exact: true }).selectOption(revision.datasetId);
-    await page.getByRole("button", { name: "New experiment", exact: true }).click();
-    await page.getByLabel("Experiment name", { exact: true }).fill(`Live ${provider} accepted checkout`);
+    await page.getByRole("button", { name: "Run and compare", exact: true }).click();
+    await reviewRuns(page, `Live ${provider} accepted checkout`);
     await page.getByRole("combobox", { name: "Candidate run for Checkout result", exact: true }).selectOption(EVALUATION_RUNS.baseline);
     const consent = page.getByRole("checkbox", { name: /^Allow model judges to send selected trace data to the chosen providers/ });
     await expect(consent).not.toBeChecked();
     await consent.check();
     const accepted = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/evaluations/experiments");
-    await page.getByRole("button", { name: "Start experiment", exact: true }).click();
+    await page.getByRole("button", { name: /^(?:Grade|Compare) \d+ runs?$/ }).click();
     const admitted = await accepted;
     expect(admitted.status()).toBe(202);
     const initial = await admitted.json() as Experiment;
@@ -109,6 +109,7 @@ for (const [provider, model] of [
     expect(passed.verdict, passed.results[0].checks[0].reason).toBe("pass");
     expect(passed.results[0].checks[0]).toMatchObject({ source: "llm", evaluatorVersion: "rubric:2", status: "pass" });
     expect(passed.results[0].checks[0].score).toBeGreaterThanOrEqual(0.5);
+    await page.getByRole("button", { name: "Passed Checkout result", exact: true }).click();
     await expect(page.getByRole("article", { name: "Checkout result: pass", exact: true })).toBeVisible({ timeout: 10_000 });
     await expect(page.getByLabel("Model judge score", { exact: true })).toBeVisible();
 
@@ -135,12 +136,12 @@ test("live providers: cancelling model grading in the UI retains an interrupted 
   })), "Live cancellable grading");
   await page.goto(`${liveUrl}/evaluations/datasets/${revision.datasetId}`);
   await page.getByRole("combobox", { name: "Dataset", exact: true }).selectOption(revision.datasetId);
-  await page.getByRole("button", { name: "New experiment", exact: true }).click();
-  await page.getByLabel("Experiment name", { exact: true }).fill("Live interrupted grading");
+  await page.getByRole("button", { name: "Run and compare", exact: true }).click();
+  await reviewRuns(page, "Live interrupted grading");
   await page.getByRole("combobox", { name: "Candidate run for Checkout result", exact: true }).selectOption(EVALUATION_RUNS.baseline);
   await page.getByRole("checkbox", { name: /^Allow model judges to send selected trace data to the chosen providers/ }).check();
   const admitted = page.waitForResponse(response => response.request().method() === "POST" && new URL(response.url()).pathname === "/api/evaluations/experiments");
-  await page.getByRole("button", { name: "Start experiment", exact: true }).click();
+  await page.getByRole("button", { name: /^(?:Grade|Compare) \d+ runs?$/ }).click();
   const response = await admitted;
   expect(response.status()).toBe(202);
   const initial = await response.json() as Experiment;
@@ -157,7 +158,8 @@ test("live providers: cancelling model grading in the UI retains an interrupted 
   expect(interrupted.results[0].checks.some(check => check.status === "inconclusive")).toBe(true);
   expect(interrupted.verdict).toBe("inconclusive");
   await page.reload();
-  await expect(page.getByRole("combobox", { name: "View experiment", exact: true })).toHaveValue(initial.id);
-  await expect(page.getByRole("region", { name: "Experiment results", exact: true }).getByRole("status")).toHaveText("cancelled");
+  await expect(page).toHaveURL(`${liveUrl}/evaluations/experiments/${initial.id}`);
+  await expect(page.getByRole("region", { name: "Experiment results", exact: true }).getByRole("status").first()).toHaveText("cancelled");
+  await page.getByRole("button", { name: "Could not check Checkout result", exact: true }).click();
   await expect(page.getByRole("article", { name: "Checkout result: inconclusive", exact: true })).toBeVisible();
 });

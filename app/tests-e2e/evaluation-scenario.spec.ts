@@ -25,6 +25,9 @@ async function conversation(request: APIRequestContext, daemon: string) {
       { traceId, spanId: traceId.slice(-8) + "00000002", parentSpanId: root, name: tool, kind: 1,
         startTimeUnixNano: clock(50), endTimeUnixNano: clock(110), status: { code: 1 },
         attributes: [...shared, attr("ai.operationId", "ai.toolCall"), attr("ai.toolCall.name", tool), attr("ai.toolCall.args", '{"id":"private-argument"}')] },
+      // Without a recorded model call, no turn can show that another tool did not run.
+      { traceId, spanId: traceId.slice(-8) + "00000009", parentSpanId: root, name: "chat", kind: 1, startTimeUnixNano: clock(10), endTimeUnixNano: clock(40), status: { code: 1 },
+        attributes: [...shared, attr("gen_ai.operation.name", "chat"), attr("gen_ai.output.messages", '[{"role":"assistant","parts":[{"type":"text","content":"Let me check."}]}]')] },
     ];
     const response = await request.post(`${daemon}/v1/traces`, { data: { resourceSpans: [{ scopeSpans: [{ spans }] }] } });
     expect(response.ok()).toBe(true);
@@ -43,8 +46,9 @@ test("scenarios detect early tools, invalidate stale results and round-trip the 
   page.on("request", request => {
     if (request.method() !== "GET" && request.url().includes("/api/evaluations/")) writes.push(request.url());
   });
-  await page.goto(`${runPhantom.url}/evaluations`);
-  await page.getByRole("link", { name: "Conversations", exact: true }).click();
+  await page.goto(`${runPhantom.url}/evaluations/conversations`);
+  await page.getByRole("link", { name: "Open a scenario file" }).click();
+  await expect(page.getByRole("button", { name: "Run scenario" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Conversations", exact: true })).toBeVisible();
   const execute = page.getByRole("button", { name: "Run scenario" });
   await page.evaluate(() => document.fonts.ready);
@@ -106,7 +110,7 @@ test("captured turns come from a complete real conversation and ignore the simul
   expect((await request.get(path + "?conversation=other")).status()).toBe(400);
   expect((await request.get(path.replace(last, "unknown"))).status()).toBe(404);
 
-  await page.goto(`${runPhantom.url}/evaluations?view=scenarios`);
+  await page.goto(`${runPhantom.url}/evaluations/conversations/file`);
   await page.getByRole("radio", { name: "Captured runs" }).click();
   const compare = page.getByRole("button", { name: "Check capture" });
   await expect(compare).toBeDisabled();
@@ -356,7 +360,7 @@ test("a broken, bare, twice encoded or unknown request for another tool keeps th
 test("scenario controls work on a narrow screen and protect edited turns on navigation", async ({ page, runPhantom }, testInfo) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(`${runPhantom.url}/evaluations?view=scenarios`);
+  await page.goto(`${runPhantom.url}/evaluations/conversations/file`);
   const turn = page.getByLabel("User message", { exact: true });
   await expect(turn).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
@@ -430,7 +434,7 @@ test("scenario capture reads are cancellable and cannot outlive a change of sour
 test("a long script remains editable on a phone with the dark theme", async ({ page, runPhantom }, testInfo) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.addInitScript(() => localStorage.setItem("runphantom:theme", "dark"));
-  await page.goto(`${runPhantom.url}/evaluations?view=scenarios`);
+  await page.goto(`${runPhantom.url}/evaluations/conversations/file`);
   const long = "x".repeat(128);
   const file: Scenario = {
     name: long, format: "runphantom-scenario/v1",
@@ -493,11 +497,12 @@ test("a run captured without response content says how to make its tool checks d
     expect(revised.ok(), await revised.text()).toBe(true);
     const experiment = await startEvaluation(request, runPhantom.url, await revised.json() as DatasetRevision, runId, "Refund check");
     await page.goto(`${runPhantom.url}/evaluations?experimentId=${experiment.id}&caseId=${experiment.results[0].caseId}`);
-    await expect(page.getByText(/The exporter recorded no response content, so.*Turn on content capture in the exporter/)).toHaveCount(contentOn ? 0 : 1);
+    // Once in the row of the case and once in its open panel.
+    await expect(page.getByText(/The exporter recorded no response content, so.*Turn on content capture in the exporter/)).toHaveCount(contentOn ? 0 : 2);
     await page.screenshot({ path: testInfo.outputPath(`experiment-content-${contentOn ? "on" : "off"}.png`), fullPage: true, animations: "disabled" });
 
     await page.goto(`${runPhantom.url}/evaluations?runId=${runId}`);
-    await expect(page.getByRole("region", { name: "Source snapshot", exact: true }).getByText(reply)).toBeVisible();
+    await expect(page.getByRole("region", { name: "From the run", exact: true }).getByText(reply)).toBeVisible();
     await expect(page.getByText(/recorded no response content for 2 model calls.*Turn on content capture in the exporter to fix this/)).toHaveCount(contentOn ? 0 : 1);
     await page.screenshot({ path: testInfo.outputPath(`snapshot-content-${contentOn ? "on" : "off"}.png`), fullPage: true, animations: "disabled" });
   }

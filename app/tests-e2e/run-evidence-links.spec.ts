@@ -1,5 +1,5 @@
 import { expect, test } from "./fixtures";
-import { EVALUATION_RUNS, seedEvaluationRuns, chooseReportFiles } from "./evaluation-fixture";
+import { addCheck, EVALUATION_RUNS, saveCase, seedEvaluationRuns, chooseReportFiles } from "./evaluation-fixture";
 
 test("Evaluate run opens Evaluations with that run preselected as the source of a new case", async ({ page, request, runPhantom }) => {
   await seedEvaluationRuns(request, runPhantom.url);
@@ -13,76 +13,43 @@ test("Evaluate run opens Evaluations with that run preselected as the source of 
   await expect(page.getByRole("menuitem", { name: "Attach test report", exact: true })).toBeVisible();
   await expect(page.getByRole("menuitem", { name: "Evaluate run", exact: true })).toBeVisible();
   await page.getByRole("menuitem", { name: "Evaluate run", exact: true }).click();
-  const linked = page.getByRole("region", { name: "Run to evaluate", exact: true });
-  await expect(linked).toContainText("as a test case");
-  await expect(linked).toContainText("Create a dataset first");
-  const name = page.getByRole("textbox", { name: "Dataset name", exact: true });
-  await expect(name).toHaveValue(/ regression cases$/);
-  const defaultName = await name.inputValue();
-  await page.getByRole("button", { name: "Create dataset", exact: true }).click();
-  await expect(linked).toContainText("preselected as the source run");
-  await expect(page.getByRole("combobox", { name: "Dataset", exact: true }).locator("option", { hasText: defaultName })).toHaveCount(1);
-  await expect(name).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1, name: "Create regression case", exact: true })).toBeVisible();
   await expect(page.getByRole("combobox", { name: "Source run", exact: true })).toHaveValue(EVALUATION_RUNS.baseline);
-  await expect(page.getByRole("region", { name: "Source snapshot", exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "From the run", exact: true })).toContainText("paid");
   await page.getByRole("textbox", { name: "Case name", exact: true }).fill("Linked run case");
-  await page.getByRole("group", { name: "Rule 1", exact: true }).getByRole("textbox", { name: /^Expected text/ }).fill("paid");
-  await expect(page.getByRole("button", { name: "Add case", exact: true })).toBeEnabled();
-  await page.getByRole("button", { name: "Add case", exact: true }).click();
-  await page.getByRole("button", { name: "Save new revision", exact: true }).click();
-  await expect(page.getByRole("combobox", { name: "Revision", exact: true })).toHaveValue("2");
+  const check = await addCheck(page, "Response contains some text");
+  await check.getByRole("textbox", { name: "Text", exact: true }).fill("paid");
+  await expect(check).toContainText("Passed");
+  const defaultName = await page.getByRole("textbox", { name: "Dataset name", exact: true }).inputValue();
+  expect(defaultName).toMatch(/ cases$/);
+  await saveCase(page, defaultName, 2);
 
   await page.goto(`${runPhantom.url}/evaluations?view=evidence&anchorKind=run&anchorId=${EVALUATION_RUNS.baseline}`);
   await expect(page.getByLabel("Report files", { exact: true })).toBeVisible();
   expect(errors.filter(text => /404|Inventory revision not found/.test(text))).toEqual([]);
 });
 
-test("Evaluate run names the dataset after a run that is not in the loaded run list", async ({ page, request, runPhantom }) => {
+test("a new dataset is named after the run, even when that run is not in the loaded run list", async ({ page, request, runPhantom }) => {
   await seedEvaluationRuns(request, runPhantom.url);
-  const listed = await (await request.get(`${runPhantom.url}/api/runs`)).json() as { id: string; display_name?: string | null; event_name?: string | null; name?: string | null }[];
-  const run = listed.find(item => item.id === EVALUATION_RUNS.baseline)!;
   await page.route(url => url.pathname === "/api/runs", route => route.fulfill({ json: [] }));
   await page.goto(`${runPhantom.url}/evaluations?runId=${EVALUATION_RUNS.baseline}`);
-  const name = page.getByRole("textbox", { name: "Dataset name", exact: true });
-  await expect(name).toHaveValue(/ regression cases$/);
-  expect(await name.inputValue()).not.toContain(EVALUATION_RUNS.baseline.slice(0, 12));
-  await expect(page.getByRole("region", { name: "Run to evaluate", exact: true })).toContainText(run.display_name || run.event_name || run.name || "");
+  await expect(page.getByRole("textbox", { name: "Dataset name", exact: true })).toHaveValue("Evaluation baseline cases");
+  await expect(page.getByRole("combobox", { name: "Source run", exact: true })).toHaveValue(EVALUATION_RUNS.baseline);
 });
 
 test("a dataset name that loads while someone is typing never changes what they type", async ({ page, request, runPhantom }) => {
   await seedEvaluationRuns(request, runPhantom.url);
   let release = () => {};
-  await page.route(url => url.pathname === `/api/runs/${EVALUATION_RUNS.baseline}/outline`, async route => {
-    await new Promise<void>(resolve => { release = resolve; });
-    await route.continue();
-  });
-  const loaded = page.getByRole("region", { name: "Run to evaluate", exact: true }).getByRole("link", { name: "Open run" });
-  const outline = () => page.waitForRequest(request => new URL(request.url()).pathname.endsWith(`/${EVALUATION_RUNS.baseline}/outline`));
-  let requested = outline();
+  await page.route("**/api/evaluations/runs/*/snapshot", async route => { await new Promise<void>(resolve => { release = resolve; }); await route.continue(); });
+  await page.route(url => url.pathname === "/api/runs", route => route.fulfill({ json: [] }));
   await page.goto(`${runPhantom.url}/evaluations?runId=${EVALUATION_RUNS.baseline}`);
   const name = page.getByRole("textbox", { name: "Dataset name", exact: true });
-  await requested;
-  await name.click();
+  await name.fill("My dataset");
   release();
-  await expect(loaded).toBeVisible();
-  await expect(name).toHaveValue("");
-  await name.blur();
-  await expect(name).toHaveValue(/ regression cases$/);
+  await expect(page.getByRole("region", { name: "From the run", exact: true })).toContainText("paid");
+  await expect(name).toHaveValue("My dataset");
   await name.fill("");
-  await name.blur();
   await expect(name).toHaveValue("");
-
-  requested = outline();
-  await page.reload();
-  await requested;
-  await name.click();
-  await page.keyboard.type("Check");
-  release();
-  await expect(loaded).toBeVisible();
-  await page.keyboard.type("out");
-  await expect(name).toHaveValue("Checkout");
-  await name.blur();
-  await expect(name).toHaveValue("Checkout");
 });
 
 test("attaching a test report to a run links it from the run with the current count", async ({ page, request, runPhantom }) => {
