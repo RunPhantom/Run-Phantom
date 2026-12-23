@@ -479,7 +479,7 @@ export async function runUninstall(opts: RunUninstallOptions = {}): Promise<RunU
     failures,
     timeoutMs: opts.stopTimeoutMs ?? 5_000,
   });
-  const daemonStopFailed = failures.length > 0;
+  let daemonStopFailed = failures.length > 0;
   let hookCleanupFailed = false;
   if (!dryRun && !daemonStopFailed) {
     try { const count = await removeConfiguredCodexHooks(homeDir); if (count) removed.push(`removed ${count} owned Codex hook installations`); }
@@ -504,6 +504,11 @@ export async function runUninstall(opts: RunUninstallOptions = {}): Promise<RunU
 
   removeShellPathBlocks(homeDir, { dryRun, removed, failures });
 
+  // The steps above take a while, and what they waited for may have been a daemon that has started since.
+  const database = path.join(stateDir(homeDir), "runphantom.db");
+  if (wipe && !dryRun && !daemonStopFailed && !hookCleanupFailed && !await databaseReleased(database)) {
+    daemonStopFailed = true; failures.push(`a Run Phantom daemon has started and is still using ${database}. Stop it, then run uninstall again`);
+  }
   if (wipe && !daemonStopFailed && !hookCleanupFailed) {
     await wipeState(homeDir, { dryRun, removed, failures });
   } else if (wipe) {
