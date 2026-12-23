@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { acquireCodingHookOwner, codingHookOwnerLockPath } from "../src/coding-hooks/owner";
 import { acquireComparisonOwner } from "../src/prompts/comparison-owner";
+import { CHILD_TEST_MS, childWaitMs } from "./helpers/state-wait";
 
 let directory: string, file: string;
 const children: ReturnType<typeof Bun.spawn>[] = [];
@@ -23,7 +24,7 @@ async function refusal(pending: Promise<unknown>) { try { await pending; throw n
 async function launch(dbPath = file) {
   const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "fixtures/prompt-comparison-owner-process.ts"), dbPath], { stdout: "pipe", stderr: "pipe", env: { ...process.env, OPENAI_API_KEY: "", ANTHROPIC_API_KEY: "" } }); children.push(child);
   const reader = child.stdout.getReader(); let raw = "";
-  const timer = setTimeout(() => child.kill("SIGKILL"), 2000);
+  const timer = setTimeout(() => child.kill("SIGKILL"), childWaitMs(2_000));
   try { while (!raw.includes("\n")) { const next = await reader.read(); if (next.done) break; raw += new TextDecoder().decode(next.value); } }
   finally { clearTimeout(timer); reader.releaseLock(); }
   return { child, receipt: JSON.parse(raw) as { status: string; reason?: string; birth?: string; recoveryWrites: number; providerCalls: number } };
@@ -40,12 +41,12 @@ test("actual competing process refuses before recovery writes or provider calls;
   const db = new Database(file); try { expect(db.query("SELECT recovery_writes FROM lease_probe").get()).toEqual({ recovery_writes: 1 }); } finally { db.close(); }
   first.child.kill("SIGKILL"); await first.child.exited;
   const successor = await launch(); expect(successor.receipt.status).toBe("owned"); expect(successor.receipt.birth).not.toBe(first.receipt.birth);
-});
+}, CHILD_TEST_MS);
 test("a held comparison lock refuses without recovery", async () => {
   const holder = new Database(codingHookOwnerLockPath(file, "prompt-comparisons")); holder.exec("PRAGMA busy_timeout=0"); holder.exec("BEGIN EXCLUSIVE");
   try { expect((await launch()).receipt).toMatchObject({ status: "refused", reason: "occupied", recoveryWrites: 0, providerCalls: 0 }); }
   finally { holder.close(); }
-});
+}, CHILD_TEST_MS);
 test("many distinct databases are owned concurrently without contending for a shared namespace", async () => {
   for (let index = 0; index < 64; index++) { const candidate = path.join(directory, `distinct-${index}.sqlite`); writeFileSync(candidate, ""); owners.push(await acquireComparisonOwner(candidate)); }
 });

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { OpenCodeAcpSessions } from "../src/acp-sessions";
 import { createNativeAcpFixture } from "./fixtures/acp-native-launcher";
+import { childWaitMs } from "./helpers/state-wait";
 let nativeDirectory:string,nativeExecutable:string,nativeCompiler:ReturnType<typeof createNativeAcpFixture>|undefined;
 beforeAll(async()=>{nativeDirectory=mkdtempSync(path.join(realpathSync(tmpdir()),"runphantom-acp native-"));nativeCompiler=createNativeAcpFixture(nativeDirectory);nativeExecutable=await nativeCompiler.compile(process.execPath);},20_000);
 afterAll(()=>{if(nativeCompiler){if(!nativeCompiler.cleanup().removed)throw new Error("Controlled ACP compiler ownership unconfirmed; private directory retained");}else if(nativeDirectory)throw new Error("Controlled ACP compiler setup unconfirmed; private directory retained");});
@@ -25,7 +26,7 @@ test("actual isolated native ACP HTTP authority, transitions, portable identity 
   expect(result.passed).toBeGreaterThanOrEqual(10);expect(result.paidRequests).toBe(0);expect(result.controlledProvider).toBe(true);expect(result.actualInstalledProviderChat).toBe(false);
   expect(()=>process.kill(child.pid,0)).toThrow();
  }finally{child.kill();await child.exited;rmSync(profile,{recursive:true,force:true});}
-},15_000);
+},childWaitMs(15_000));
 
 test("one private native launcher initializes both controlled ACP fixtures with explicit arguments",async()=>{
  const profile=mkdtempSync(path.join(realpathSync(tmpdir()),"runphantom-acp-native-control-"));
