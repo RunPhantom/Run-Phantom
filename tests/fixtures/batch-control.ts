@@ -8,7 +8,8 @@ import { LateStepWatch } from "../../src/evaluations/late-watch";
 import { getExperiment, listExperiments } from "../../src/evaluations/store";
 import type { DatasetRevision, ExecutionBatch, Experiment, Rule } from "../../src/evaluations/protocol";
 import type { EvaluationReport } from "../../src/evaluations/report";
-import { agent, answer, api, batch, BATCHES, calls, db, experiment, file, importDataset, isOk, newTrace, play, policy, request, restart, run, sendRoot, sendTool, until, type Dispatch, type Trace } from "./batch-daemon";
+import { getReplayTraces, setReplayTrace } from "../../src/replay-map";
+import { agent, answer, api, batch, BATCHES, calls, db, experiment, file, importDataset, isOk, newTrace, play, policy, request, restart, run, send, sendRoot, sendTool, until, type Dispatch, type Trace } from "./batch-daemon";
 
 const oneRefund: Rule = { kind: "toolCount", name: "refund", groupBy: "", max: 1 };
 const statuses = (value: ExecutionBatch) => value.cases.map(item => item.status);
@@ -154,6 +155,25 @@ await play({
     assert.equal(listExperiments().find(item => item.id === unread.experimentIds[0])!.verdict, "inconclusive");
     started.forget(); listed.forget(); unblock(); await restart();
     await withdrawn(unread);
+
+    // A claim by replay ID is only in memory, and a new process starts without it. The trace may have an event ID of its own.
+    const claimed = await run(revision), { event } = traces.at(-1)!, second = newTrace({ replayRunId: "of-its-own" } as Dispatch);
+    block("UPDATE ON dataset_execution_batches"); await send(second, "Agent", second.root, { "runphantom.replay.run_id": event });
+    assert.equal((await experiment(claimed.experimentIds[0])).verdict, "inconclusive");
+    for (let index = 0; index < 1000; index++) setReplayTrace(`filler-${index}`, "filler");
+    assert.deepEqual(getReplayTraces(event), []);
+    await restart();
+    assert.equal((await report(claimed.experimentIds[0])).gate.decision, "blocked");
+    unblock(); await withdrawn(claimed);
+
+    // One damaged record leaves the list of all others readable.
+    const damaged = await run(revision), whole = await run(revision);
+    const { record } = db().query("SELECT record FROM dataset_execution_batches WHERE id=?").get(damaged.id) as { record: string }, write = (value: string) => db().query("UPDATE dataset_execution_batches SET record=? WHERE id=?").run(value, damaged.id);
+    const kept = new LateStepWatch(db(), () => {});
+    write("{");
+    const verdicts = new Map(listExperiments().map(item => [item.id, item.verdict]));
+    assert.deepEqual([damaged, whole].map(item => verdicts.get(item.experimentIds[0])), ["inconclusive", "pass"]);
+    kept.forget(); await restart(); write(record); await restart();
 
     const graded = await run(revision);
     block("DELETE ON runs"); await api("/api/clear", 500, {}); unblock();

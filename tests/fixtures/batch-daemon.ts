@@ -61,7 +61,7 @@ export interface Trace { id: string; root: string; event: string }
 export const newTrace = (body: Dispatch): Trace => ({ id: hex(32), root: hex(16), event: body.replayRunId });
 const times = new Map<string, string>();
 /** A step that is sent again keeps its time, as a real exporter does. */
-async function send(trace: Trace, name: string, spanId: string, attributes: Record<string, string>, parentSpanId?: string) {
+export async function send(trace: Trace, name: string, spanId: string, attributes: Record<string, string>, parentSpanId?: string) {
   const time = times.get(trace.id + spanId) ?? String(BigInt(Date.now()) * 1_000_000n), values = { "runphantom.event.id": trace.event, ...attributes };
   times.set(trace.id + spanId, time);
   await api("/v1/traces", 200, { resourceSpans: [{ scopeSpans: [{ spans: [{ traceId: trace.id, spanId, parentSpanId, name, kind: 1, status: { code: 1 }, startTimeUnixNano: time, endTimeUnixNano: time,

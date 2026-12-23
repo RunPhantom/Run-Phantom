@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { getReplayTraces } from "../replay-map";
+import { getReplayTraces, setReplayTrace } from "../replay-map";
 import { changedSince, takeBack, withdrawResults, type GradedTrace } from "./late-steps";
 import { correctReads } from "./store";
 
@@ -8,6 +8,7 @@ export type GradedCase = { pass: number; caseId: string; late?: true } & GradedT
 const POLL_MS = 500, MAX_RETRY_MS = 5000;
 /** Traces checked in one go after a start, so that a large history does not hold up everything else. */
 const CHUNK = 10;
+const UUID = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g;
 type ByBatch = Map<string, Set<string>>;
 const add = (list: ByBatch, batchId: string, runId: string) => { list.set(batchId, (list.get(batchId) ?? new Set()).add(runId)); };
 
@@ -24,23 +25,24 @@ export class LateStepWatch {
   readonly #changed: ByBatch = new Map();
   #cancel: (() => void) | null = null;
   #failures = 0;
+  #recalled = false;
 
   constructor(private readonly db: Database, private readonly assertOwner: () => void) {
     // The last daemon may have ended before it could look at a change or take a result back.
-    for (const { id, graded } of db.query(`SELECT id,json_extract(record,'$.graded') graded FROM dataset_execution_batches b WHERE record IS NOT NULL
+    for (const { id, graded } of db.query(`SELECT id,json_extract(record,'$.graded') graded FROM dataset_execution_batches b WHERE record IS NOT NULL AND json_valid(record)
       AND EXISTS(SELECT 1 FROM json_each(b.experiment_ids) e JOIN evaluation_experiments x ON x.id=e.value) ORDER BY created_at DESC,rowid DESC`).iterate() as Iterable<{ id: string; graded: string }>) {
       this.follow(id, JSON.parse(graded) as GradedCase[]);
     }
     correctReads({
       runIds: () => {
-        this.#look();
-        return [...this.#changed.values()].flatMap(runs => [...runs]);
+        const unknown = this.#look();
+        return [...[...this.#changed.values()].flatMap(runs => [...runs]), ...unknown];
       },
       // A run that a person chose was graded as it was at that moment, so only results of agent calls are corrected.
       correct: experiment => {
         if (!experiment.batch && !experiment.derivedFrom) return;
-        this.#look(new Set(experiment.results.map(result => result.runId)));
-        if (this.#changed.size) takeBack(experiment, result => this.changed(result.runId));
+        const unknown = this.#look(new Set(experiment.results.map(result => result.runId)));
+        if (this.#changed.size || unknown.length) takeBack(experiment, result => this.changed(result.runId) || unknown.includes(result.runId));
       },
     });
   }
@@ -70,12 +72,18 @@ export class LateStepWatch {
     for (const list of [this.#batchesOf, this.#attempts, this.#updated, this.#due, this.#unsure, this.#changed]) list.clear();
   }
 
-  /** For a reader that cannot wait until the runs it is about to show have had their turn. Without a list, all of them. */
-  #look(wanted?: ReadonlySet<string>): void {
-    this.#resolve();
+  /**
+   * For a reader that cannot wait until the runs it is about to show have had their turn. Without a list, all of them.
+   * Returns those that could not be compared, which are unknown for this reader and are tried again.
+   */
+  #look(wanted?: ReadonlySet<string>): string[] {
+    const unknown: string[] = [];
+    if (this.#due.size || this.#unsure.size || this.#updated.size) this.#resolve();
     for (const list of [this.#due, this.#unsure]) for (const [batchId, waiting] of [...list]) {
-      this.#compare(list, batchId, wanted ? [...waiting].filter(id => wanted.has(id)) : [...waiting]);
+      const runs = wanted ? [...waiting].filter(id => wanted.has(id)) : [...waiting];
+      try { this.#compare(list, batchId, runs); } catch { unknown.push(...runs); }
     }
+    return unknown;
   }
   #schedule(ms: number): void {
     this.#cancel?.();
@@ -112,8 +120,23 @@ export class LateStepWatch {
       this.#schedule(this.#failures ? Math.min(POLL_MS * 2 ** (this.#failures - 1), MAX_RETRY_MS) : this.#due.size || this.#unsure.size ? 0 : POLL_MS);
     }
   }
+  /**
+   * Claims by replay ID are only kept in memory, so after a start they are read back from the stored steps. A second
+   * claim comes after the graded trace, so older steps are left out.
+   */
+  #recall(): void {
+    if (this.#recalled) return;
+    const { first } = this.db.query("SELECT min(s.rowid) first FROM json_each(?) r JOIN spans s ON s.run_id=r.value").get(JSON.stringify([...this.#batchesOf.keys()])) as { first: number | null };
+    if (first !== null) {
+      for (const { runId, attributes } of this.db.query("SELECT run_id runId,attributes FROM spans WHERE rowid>=? AND (instr(attributes,'replayRunId') OR instr(attributes,'replay.run_id'))").iterate(first) as Iterable<{ runId: string; attributes: string }>) {
+        for (const [id] of attributes.matchAll(UUID)) if (this.#attempts.has(id) && this.#attempts.get(id)!.runId !== runId) setReplayTrace(id, runId);
+      }
+    }
+    this.#recalled = true;
+  }
   /** An update can belong to a graded run, or to another run that claims the same call. */
   #resolve(): void {
+    this.#recall();
     if (!this.#updated.size) return;
     for (const runId of this.#updated) {
       for (const batchId of this.#batchesOf.get(runId) ?? []) add(this.#due, batchId, runId);
