@@ -62,7 +62,7 @@ async function runBackend(): Promise<void> {
   const bindHost = getConfiguredBindHost();
   const { server, close } = await createServer(port).catch((error: unknown) => {
     if (!(error instanceof CodingHookOwnerRefusal) || error.reason !== "occupied") throw error;
-    throw new CliError(`Another Run Phantom daemon is already using ${getDbPath()}; stop it with \`${STOP_COMMAND}\`, or press Ctrl+C in its terminal, then try again.`);
+    throw new CliError(`Another Run Phantom daemon is already using ${getDbPath()}; stop it with \`${STOP_COMMAND}\`, or press Ctrl+C in its terminal, then try again. To run both, set RUNPHANTOM_DB_PATH to a different file.`);
   });
 
   server.listen(port, bindHost, () => {
