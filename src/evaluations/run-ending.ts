@@ -33,27 +33,32 @@ function crashed({ steps, agents }: EndingEvidence): boolean {
     // Without a step for the whole run each call stands alone, and an early one may have failed and been tried again. A step that ends last, such as saving a session, does not hide one that held the model calls.
     const working = new Set(steps.flatMap(step => step.type === "LLM_GENERATION" ? step.above.at(-1) ?? step.id : []));
     if (lastOf(roots)?.failed || lastOf(roots.filter(step => working.has(step.id)))?.failed) return true;
+    // An attempt that is made again has no reply. One that replied and then failed is followed by other work.
+    if (roots.some(step => step.failed && working.has(step.id) && step.type !== "LLM_GENERATION" && step.output?.trim())) return true;
   }
   // Below a step of another kind, such as a web request, an agent that failed may have been started again.
   return !!lastOf(steps.filter(step => agents.has(step.id)))?.failed;
 }
 
-/** The texts in a reply. A framework may wrap what the model wrote in JSON. */
+const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+/** The texts in a reply. A framework may wrap what the model wrote in JSON, or return the whole conversation. */
 function textsOf(reply: string | null): string[] {
   const whole = reply?.trim();
   if (!whole) return [];
   const texts = [whole], collect = (value: unknown): void => {
     if (typeof value === "string") { if (value.trim()) texts.push(value.trim()); }
+    // Only the last message of a conversation is the reply.
+    else if (Array.isArray(value) && value.length && value.every(item => isObject(item) && (Object.hasOwn(item, "role") || Object.hasOwn(item, "content")))) collect(value.at(-1));
     else if (value && typeof value === "object") Object.values(value).forEach(collect);
   };
   if (/^[[{"]/.test(whole)) try { collect(JSON.parse(whole)); } catch { /* It is the text itself. */ }
   return texts;
 }
-/** A shorter text at the end of a reply can be there by chance. */
+/** A shorter text can stand in a reply by chance. */
 const MIN_PART = 20;
-function isWrittenBy(texts: readonly string[], written: string | null | undefined): boolean {
-  const own = written?.trim();
-  return !!own && texts.some(text => text === own || text.replace(/\s*(?:…|\.{3})$/, "") === own || own.length >= MIN_PART && text.endsWith(own));
+function isWrittenBy([whole, ...parts]: readonly string[], written: string): boolean {
+  const own = written.trim(), ends = (text: string) => text.endsWith(own) || text.replace(/\s*(?:…|\.{3})$/, "").endsWith(own);
+  return !!own && whole !== undefined && (whole === own || own.length >= MIN_PART && [whole, ...parts].some(ends));
 }
 
 /**
@@ -72,15 +77,26 @@ export function runEnding(evidence: EndingEvidence): RunEnding {
   const stopped = (reasons: readonly string[]): RunEnding | null => reasons.some(reason => CUT_OFF.test(reason)) ? "cutOff" : reasons.some(reason => FILTERED.test(reason)) ? "filtered" : null;
   // A step around a model call ends after it, so its end does not show that another call worked.
   const worked = calls.filter(call => !call.broken && !call.wrapper), texts = textsOf(reply.value);
-  const wrote = (call: Call) => call.id === reply.spanId || isWrittenBy(texts, call.output) || !!call.attributes && isWrittenBy(texts, readReply(call.attributes, call.output));
-  // The call that wrote the reply decides, and not one beside it that made a title or checked a rule.
-  const author = texts.length || reply.spanId ? lastOf(worked.filter(wrote)) : undefined;
+  const written = (call: Call) => call.attributes ? readReply(call.attributes, call.output) : { text: call.output ?? "", asks: false };
+  /** What this call wrote of the reply. A call that asked for a tool was not the last word, even if its text was kept. */
+  const share = (call: Call): number => {
+    const { text, asks } = written(call), found = [text, call.output ?? ""].filter(item => isWrittenBy(texts, item));
+    return !found.length && call.id !== reply.spanId || asks || call.finish.some(reason => /^(?:tool|function)/.test(reason)) ? 0 : Math.max(1, ...found.map(item => item.trim().length));
+  };
+  // The call that wrote most of the reply decides, and not one beside it that made a title or checked a rule.
+  const shares = texts.length || reply.spanId ? worked.map(call => ({ call, share: share(call) })).filter(item => item.share) : [], most = Math.max(0, ...shares.map(item => item.share));
+  const author = lastOf(shares.filter(item => item.share === most).map(item => item.call));
   const recovered = (call: Call) => worked.some(other => isAfter(other, call) && (!other.inTool || call.inTool)) || !!author && !stopped(author.finish) && startOf(call) < endOf(author) && !author.above.includes(call.id);
   if (calls.some(call => call.broken && !recovered(call))) return "modelFailed";
 
   const outside = worked.filter(call => !call.inTool), last = author ?? lastOf(outside.length ? outside : worked);
   const ending = stopped(last?.finish ?? []);
   if (ending) return ending;
+  // A title or a guardrail call says something. One that was stopped before its first word after the reply was meant to go on with the work.
+  if (author) for (const call of outside) {
+    const silent = call !== author && startOf(call) >= endOf(author) ? stopped(call.finish) : null;
+    if (silent && !written(call).text.trim() && !call.output?.trim()) return silent;
+  }
   // Some SDKs state the reason of the last call on the step around it. The text of that step can quote older messages, so only its attributes count.
   const agent = lastOf(steps.filter(step => evidence.agents.has(step.id))), around = steps.filter(step => step === agent || step.id === reply.spanId || outer.has(step.id) && author?.above.includes(step.id));
   // With several calls below it, a step may add up all their reasons, and only the last one is about the end.
