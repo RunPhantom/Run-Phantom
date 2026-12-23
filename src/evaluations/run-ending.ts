@@ -169,23 +169,30 @@ const INSTRUCTIONS = ["gen_ai.system_instructions", "ai.prompt.system"], MODELS 
 const firstOf = ({ attributes }: EndingStep, keys: readonly string[]) => keys.map(key => attributes?.[key]).find(value => value !== undefined);
 /** Some libraries record the instructions apart from the messages. A title is then asked for with the messages of the reply. */
 const sameInstructions = (one: EndingStep, other: EndingStep) => { const [a, b] = [one, other].map(step => firstOf(step, INSTRUCTIONS)); return a === b || JSON.stringify(a) === JSON.stringify(b); };
-/** Whether two calls differ in their instructions alone, as an answer and its title do. */
-function isSameQuestion(one: string, other: string): boolean {
-  const [a, b] = [one, other].map(text => { const parts: unknown = JSON.parse(text || "null"); return Array.isArray(parts) ? JSON.stringify(parts.filter(part => !/^(?:system|developer)$/.test(String(part?.role)))) : ""; });
-  return a!.length > 2 && a === b;
+interface Question { instructions: string; parts: string[] }
+/** What a call was shown, with its instructions apart. A clock in the instructions does not make them others. */
+function questionOf(shown: string): Question {
+  const parsed: unknown = JSON.parse(shown || "null"), parts = Array.isArray(parsed) ? parsed : [], isInstruction = (part: unknown) => isObject(part) && /^(?:system|developer)$/.test(String(part.role));
+  return { instructions: JSON.stringify(parts.filter(isInstruction)).replace(/\d+/g, "0"), parts: parts.filter(part => !isInstruction(part)).map(part => JSON.stringify(part)) };
+}
+/** Whether a call was shown a message of the other one, as a retry with a shorter history is. The same messages with other instructions ask for something else, such as a title. */
+function asksTheSame(one: Question, other: Question): boolean {
+  if (!one.parts.length || !other.parts.length) return true;
+  const parts = new Set(one.parts), shared = other.parts.filter(part => parts.has(part)).length;
+  return shared > 0 && (one.instructions === other.instructions || shared < other.parts.length || shared < one.parts.length);
 }
 /** Whether the application made the model use a tool, as a router does to choose who works next. */
 const FORCED = /"tool_choice"\s*:\s*(?:\{(?![^{}]*"type"\s*:\s*"(?:auto|none)")|"(?:required|any)")/;
-const WORD = /[\p{L}\p{N}_]/u, FOUND_CHARACTERS = 4, FOUND_TEXTS = 200;
+const WORD = /[\p{L}\p{N}_]/u, FOUND_CHARACTERS = 4, FOUND_TEXTS = 200, FOUND_DEPTH = 20;
 function hasWord(text: string, word: string): boolean {
   for (let at = text.indexOf(word); at >= 0; at = text.indexOf(word, at + 1)) if (!WORD.test(text[at - 1] ?? " ") && !WORD.test(text[at + word.length] ?? " ")) return true;
   return false;
 }
 /** The separate values that a tool returned. A prompt often holds them in another form than the tool did. */
 function foundBy(output: string | null): string[] {
-  const found: string[] = [], collect = (value: unknown): void => {
-    if (found.length >= FOUND_TEXTS) return;
-    if (value && typeof value === "object") Object.values(value).forEach(collect);
+  const found: string[] = [], collect = (value: unknown, depth = 0): void => {
+    if (found.length >= FOUND_TEXTS || depth > FOUND_DEPTH) return;
+    if (value && typeof value === "object") for (const item of Object.values(value)) collect(item, depth + 1);
     else if (typeof value === "string" || typeof value === "number") for (const line of String(value).split("\n")) if (line.trim().length >= FOUND_CHARACTERS) found.push(line.trim());
   };
   let value: unknown = output;
@@ -227,7 +234,9 @@ export function runEnding(evidence: EndingEvidence): RunEnding {
   const author = lastOf(shares.filter(item => item.share === most).map(item => item.call));
   // A helper beside the reply may fail, such as one whose answer could not be parsed. It is only known to be one if the step that holds the reply went on around it.
   if (failedChains(steps).some(step => !author || author.above.includes(step.id) || !reply.holder || !step.above.includes(reply.holder))) return "failed";
-  const shown = (call: Call) => call.attributes ? readShown(call.attributes, call.input) : "";
+  const read = new Map<Call, string>(), questions = new Map<Call, Question>();
+  const shown = (call: Call) => { const text = read.get(call) ?? (call.attributes ? readShown(call.attributes, call.input) : ""); read.set(call, text); return text; };
+  const question = (call: Call) => { const asked = questions.get(call) ?? questionOf(shown(call)); questions.set(call, asked); return asked; };
   /** An agent can add to what the model wrote, such as its sources. */
   const isInReply = (other: Call) => [written(other).text, other.output ?? ""].some(text => text.trim().length >= MIN_PART && texts.some(part => part.includes(text.trim())));
   const ranTool = (other: Call) => written(other).asks && steps.some(step => {
@@ -236,7 +245,7 @@ export function runEnding(evidence: EndingEvidence): RunEnding {
     return !name || !asked.length || asked.includes(name as string);
   });
   /** A title after a failed call works as well. Where the reply is known, a call that took over wrote it, ran a tool or was shown the same messages. */
-  const tookOver = (other: Call, call: Call) => !texts.length && !(shown(other) !== shown(call) && isSameQuestion(shown(other), shown(call))) || share(other) > 0 || isInReply(other) || ranTool(other)
+  const tookOver = (other: Call, call: Call) => !texts.length && asksTheSame(question(call), question(other)) || share(other) > 0 || isInReply(other) || ranTool(other)
     // Without the messages only the model can tell. A call that wrote something else than the reply did not write the reply.
     || sameInstructions(other, call) && (shown(call).length <= 2 ? !written(other).text.trim() && firstOf(other, MODELS) === firstOf(call, MODELS) : shown(other) === shown(call));
   const recovered = (call: Call) => worked.some(other => isAfter(other, call) && (!other.inTool || call.inTool) && tookOver(other, call)) || !!author && !stopped(author.finish) && startOf(call) < endOf(author) && !author.above.includes(call.id);

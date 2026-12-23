@@ -175,6 +175,19 @@ describe("a call beside the work", () => {
     held([agent(), chat("b", 10, { failed: true, system: "You handle refunds." }), chat("d", 70, { system: "Write a title.", says: "Refund of order 4471" })], "modelFailed");
     held([agent(SORRY), chat("b", 10, { failed: true, system: "You handle refunds." }), chat("d", 70, { system: "Write a title of three words.", says: "Refund of order 4471" })], "modelFailed");
   });
+  test("with a wording of its own does not make up for a failed one while nobody recorded the reply", () => {
+    const failed = chat("b", 10, { failed: true }), title = (parent?: string) => chat("d", 110, { parent, shown: user(`Write a title for: ${QUESTION}`), says: "Refund of order 4471", model: OTHER });
+    held([agent(), failed, title()], "modelFailed");
+    held([web, agent(undefined, "a", { parent: "e", end: 100 }), failed, title("e")], "modelFailed");
+    const before = [{ role: "user", parts: [{ type: "text", content: "Hello" }] }, { role: "assistant", parts: [{ type: "text", content: "Hi, how can I help?" }] }];
+    fine([agent(), chat("b", 10, { failed: true, shown: [...before, ...user(QUESTION)] }), chat("d", 110, { says: ANSWER, model: OTHER })]);
+    fine([agent(), failed, chat("d", 110, { asks: true, shown: user("Find the order first.") }), { ...tool, at: 170, end: 180 }, chat("g", 190, { shown: [{ role: "tool", parts: [result] }], says: ANSWER })]);
+    fine([agent(), chat("b", 10, { failed: true, system: "You handle refunds. It is 2026-12-23 14:06:10." }), chat("d", 110, { system: "You handle refunds. It is 2026-12-23 14:06:12.", says: ANSWER })]);
+  });
+  test("is read whatever a tool returned", () => {
+    const deep = "[".repeat(15_000) + "]".repeat(15_000), shown = [...user(QUESTION), { role: "assistant", parts: [lookup] }, { role: "tool", parts: [result] }];
+    fine([agent(), chat("b", 10, { asks: true }), { ...tool, values: { ...tool.values, "gen_ai.tool.call.result": deep } }, chat("d", 110, { shown, says: ANSWER })]);
+  });
   test("whose attributes cannot be read is no reason to give up on the run", () => {
     const step = (id: string, failed: boolean, at: number) => ({ id, type: "LLM_GENERATION", failed, started: at, ended: at + 5, above: [], attributes: failed ? null : { "gen_ai.input.messages": J(user(QUESTION)) }, input: null, output: null, events: [], lossy: false });
     expect(runEnding({ steps: [step("b", true, 1), step("d", false, 10)], agents: new Set(), reply: { value: null, spanId: null, holder: null, unrecorded: true } })).toBe("finished");

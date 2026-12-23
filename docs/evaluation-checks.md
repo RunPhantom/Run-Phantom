@@ -42,9 +42,11 @@ Some rules apply to all of them:
   make the mistake. Such a run can fail a check but never pass one, and the reason says what happened. A model call that failed and then worked is
   no problem, and neither is a failed tool that the agent dealt with.
 - Record the reply on the step of the agent. Without it, Run Phantom has to find the reply among the model calls. If the
-  agent asked for a tool and a later call was shown nothing of that request or its result, that call may only have written
-  a title, so the run cannot pass. The same goes for a failed call that another model followed while nobody recorded what
-  the two were shown. If a second agent got the same question and its reply is not recorded, choose the response step yourself.
+  agent asked for a tool and a later call shows no clear trace of that request or its result, that call may only have
+  written a title, so the run cannot pass. The same goes for a failed model call when the later calls were asked something else.
+- Record what the model calls were shown and wrote. If a model call failed and another model followed, Run Phantom cannot
+  tell a second try from a title without it.
+- If a second agent got the same question and its reply is not recorded, choose the response step yourself.
 - Text and numbers are different. The text `"129"` does not equal the number `129`.
 - Text is compared the way it looks. The two ways to store `é` are the same letter, special spaces count as spaces, and characters that take no room are skipped. Exact text only ignores how accents are stored.
 - A field path uses dots, such as `order.items.0.sku`. A path that is not there fails the check.
