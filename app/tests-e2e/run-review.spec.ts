@@ -16,6 +16,15 @@ async function send(request: APIRequestContext, url: string, runs: Array<{ trace
 const panel = (page: Page) => page.getByRole("dialog", { name: /^Review of/ });
 const fits = (page: Page) => panel(page).evaluate(node => node.scrollWidth <= node.clientWidth);
 
+const planned = ({ runId }: { runId: string }, changes: Partial<AiReviewPlan["runs"][number]> = {}): AiReviewPlan["runs"][number] => ({ runId, runName: "library", reason: null, seesInstructions: false, seesTools: "results", reviewed: false, ceilingUsd: 0.0041, fingerprint: "a".repeat(32), ...changes });
+type Answer = NonNullable<RunReview["ai"]>;
+const answer = (runId: string, changes: Partial<Answer> = {}): Answer => ({ runId, runUpdatedAt: 1, fingerprint: "a".repeat(32), reviewedAt: 1_797_000_000_000, model: "test-model", sawInstructions: false, sawTools: "results", met: [], unknown: [], findings: [], usage: null, ...changes });
+/** The daemon's own facts, with a stand-in for what a model says. */
+async function withModel(page: Page, change: (review: RunReview) => Partial<RunReview>) {
+  await page.route("**/api/evaluations/run-reviews/*", async route => { const review = await (await route.fetch()).json() as RunReview; await route.fulfill({ json: { ...review, aiAvailable: true, ...change(review) } }); });
+}
+const JOBS = "**/api/evaluations/run-review-jobs", nothingFocusedLost = (page: Page) => page.evaluate(() => document.activeElement?.getAttribute("role") !== "dialog" && document.activeElement !== document.body);
+
 test("a reader opens the review, follows a finding to its step and comes back", async ({ page, request, runPhantom: { url } }) => {
   await send(request, url, [REPEATED]);
   const errors: string[] = [];
@@ -117,32 +126,34 @@ test("a failed read says what happened and can be tried again", async ({ page, r
 // The daemon's side of a paid review has unit tests. Here a stand-in answers, so that nothing can be sent from a test.
 test("a model is asked only after the price is accepted, and its answer names a step", async ({ page, request, runPhantom: { url } }, info) => {
   await send(request, url, [GOOD]);
-  const plan: AiReviewPlan = { unavailable: null, model: "test-model", calls: 1, maximumCostUsd: 0.0041, runs: [{ runId: GOOD.runId, runName: "library", reason: null, seesInstructions: false, seesTools: "results", reviewed: false }] };
+  const plan: AiReviewPlan = { unavailable: null, model: "test-model", preview: "Everything the model gets", runs: [planned(GOOD)] };
   const job: AiReviewJob = { id: "job", status: "running", createdAt: 1, runs: [{ runId: GOOD.runId, status: "running", reason: null }], costUsd: 0, unknownCostCalls: 0 };
   let answered = false, starts = 0, sent: unknown = null;
   await page.route("**/api/evaluations/run-review-jobs/plan", route => route.fulfill({ json: plan }));
   await page.route("**/api/evaluations/run-review-jobs", route => { starts++; sent = route.request().postDataJSON(); return route.fulfill({ status: 202, json: job }); });
   await page.route("**/api/evaluations/run-review-jobs/job", route => route.fulfill({ json: answered ? { ...job, status: "completed", costUsd: 0.0009, runs: [{ runId: GOOD.runId, status: "done", reason: null }] } : job }));
-  await page.route("**/api/evaluations/run-reviews/*", async route => {
-    const review = await (await route.fetch()).json() as RunReview;
-    await route.fulfill({ json: { ...review, aiAvailable: true, ai: answered ? { runId: GOOD.runId, runUpdatedAt: review.updatedAt, reviewedAt: 1_797_000_000_000, model: "test-model", sawInstructions: false, sawTools: "results", met: ["It dealt with the whole request"], usage: null,
-      unknown: [{ question: "Its own instructions", note: "The trace does not contain the agent's instructions." }], findings: [{ id: "ai-right-details", area: "instructions", level: "problem", title: "A tool was called with the wrong details", detail: "It renewed another loan.", said: null, found: null, steps: [], check: null, noCheck: "Only a model could check this." }] } : null } satisfies RunReview });
-  });
+  await withModel(page, () => ({ ai: answered ? answer(GOOD.runId, { met: ["It dealt with the whole request"], unknown: [{ question: "Its own instructions", note: "The trace does not contain the agent's instructions." }],
+    findings: [{ id: "ai-right-details", area: "instructions", level: "problem", title: "A tool was called with the wrong details", detail: "It renewed another loan.", said: null, found: null, steps: [], check: null, noCheck: "Only a model could check this." }] }) : null }));
   await page.goto(`${url}/runs/${GOOD.runId}?review=open`);
   await panel(page).getByRole("button", { name: "See what would be sent" }).click();
   const form = panel(page).getByRole("region", { name: "What would be sent" });
   await expect(form).toContainText("go to OpenAI, to the model test-model");
   await expect(form).toContainText("does not contain the agent’s instructions");
+  await expect(form).toContainText("Names, addresses and other personal details in it are sent too.");
+  await form.getByText("Read everything that is sent").click();
+  await expect(form.getByLabel("Everything that is sent")).toHaveText("Everything the model gets");
   expect(starts).toBe(0);
   await form.getByRole("button", { name: "Cancel" }).click();
-  await panel(page).getByRole("button", { name: "See what would be sent" }).click();
+  await expect(panel(page).getByRole("button", { name: "See what would be sent" })).toBeFocused();
+  await page.keyboard.press("Enter");
   await form.getByRole("button", { name: "Send for at most $0.005" }).click();
   await expect(panel(page).getByText("The model is reading this run.")).toBeVisible();
-  expect(sent).toMatchObject({ runIds: [GOOD.runId], consent: { maxCalls: 1, maxCostUsd: 0.005 } });
+  expect(sent).toMatchObject({ runs: [{ runId: GOOD.runId, fingerprint: "a".repeat(32) }], consent: { maxCalls: 1, maxCostUsd: 0.005 } });
   answered = true;
   await expect(panel(page).getByRole("heading", { name: "What a model says" })).toBeVisible();
   await expect(panel(page).getByRole("status").first()).toContainText("1 problem found");
   await expect(panel(page)).toContainText("Its own instructions: could not tell.");
+  await expect(panel(page).getByText("Cost: $0.0009.")).toBeFocused();
   await page.screenshot({ path: info.outputPath("answer.png") });
   expect(starts).toBe(1);
 });
@@ -154,12 +165,134 @@ test("selected runs are reviewed together and opened one by one", async ({ page,
   await expect(boxes).toHaveCount(4);
   for (const box of await boxes.all()) await box.check();
   await page.getByRole("region", { name: "Selected runs" }).getByRole("button", { name: "Review", exact: true }).click();
-  await expect(panel(page).getByRole("status").first()).toContainText("3 runs with problems.");
+  await expect(panel(page).getByRole("status").first()).toContainText("3 runs with problems, none found in 1 run.");
   await panel(page).getByRole("button", { name: "With problems 3" }).click();
   await expect(panel(page).getByRole("listitem")).toHaveCount(3);
   await page.screenshot({ path: info.outputPath("selection.png") });
   await panel(page).getByRole("button", { name: /ran 2 times/ }).click();
-  await expect(panel(page).getByRole("listitem", { name: "place_hold ran 2 times with the same input" })).toBeVisible();
-  await panel(page).getByRole("button", { name: "All 4 runs" }).click();
-  await expect(panel(page).getByRole("status").first()).toContainText("3 runs with problems.");
+  const back = panel(page).getByRole("button", { name: "All 4 runs" });
+  await expect(back).toBeFocused();
+  const step = page.waitForEvent("popup");
+  await panel(page).getByRole("listitem", { name: "place_hold ran 2 times with the same input" }).getByRole("link", { name: /^Open place_hold, call 2/ }).click();
+  await expect((await step).getByRole("region", { name: "Span details" })).toContainText("place_hold");
+  await back.click();
+  await expect(panel(page).getByRole("status").first()).toContainText("3 runs with problems");
+  await expect(panel(page).getByRole("button", { name: /ran 2 times/ })).toBeFocused();
+});
+
+test("a lost connection never leads to a second paid review", async ({ page, request, runPhantom: { url } }) => {
+  await send(request, url, [GOOD]);
+  const job: AiReviewJob = { id: "job", status: "running", createdAt: 1, runs: [{ runId: GOOD.runId, status: "running", reason: null }], costUsd: 0, unknownCostCalls: 0 }, keys: string[] = [];
+  let online = true;
+  await withModel(page, () => ({ ai: null }));
+  await page.route(`${JOBS}/plan`, route => route.fulfill({ json: { unavailable: null, model: "test-model", preview: null, runs: [planned(GOOD)] } satisfies AiReviewPlan }));
+  await page.route(JOBS, route => { keys.push((route.request().postDataJSON() as { operationKey: string }).operationKey); return keys.length === 1 ? route.abort("connectionreset") : route.fulfill({ status: 202, json: job }); });
+  await page.route(`${JOBS}/job`, route => online ? route.fulfill({ json: job }) : route.abort("connectionreset"));
+  await page.goto(`${url}/runs/${GOOD.runId}?review=open`);
+  await panel(page).getByRole("button", { name: "See what would be sent" }).click();
+  await panel(page).getByRole("button", { name: /^Send for/ }).click();
+  await expect(panel(page).getByRole("alert")).toContainText("not known whether the review started");
+  await panel(page).getByRole("button", { name: /^Send for/ }).click();
+  await expect(panel(page).getByText("The model is reading this run.")).toBeVisible();
+  expect(keys).toHaveLength(2); expect(keys[1]).toBe(keys[0]);
+  online = false;
+  await expect(panel(page).getByRole("alert")).toContainText("does not answer at the moment");
+  await expect(panel(page).getByRole("button", { name: "Stop" })).toBeVisible();
+  await expect(panel(page)).not.toContainText("Cost:");
+  online = true;
+  await expect(panel(page).getByRole("alert")).toBeHidden();
+  await expect(panel(page).getByText("The model is reading this run.")).toBeVisible();
+});
+
+test("a model that could not tell, or read an older run, never makes the page sound surer", async ({ page, request, runPhantom: { url } }) => {
+  await send(request, url, [GOOD]);
+  let stale = false;
+  await withModel(page, () => ({ ai: answer(GOOD.runId, stale ? { met: ["It dealt with the whole request"] } : { unknown: [{ question: "Facts and promises", note: null }, { question: "Its own instructions", note: null }] }), aiStale: stale }));
+  await page.goto(`${url}/runs/${GOOD.runId}?review=open`);
+  await expect(panel(page).getByRole("status").first()).toHaveText("No problems found5 areas checked. The model could not answer 2 questions. Whether the answer is right was not fully checked.");
+  stale = true;
+  await page.reload();
+  await expect(panel(page).getByRole("status").first()).toHaveText("No problems found5 areas checked. The answer of the model is out of date. Whether the answer is right was not checked.");
+});
+
+test("without a key the page says so first and leads to Settings", async ({ page, request, runPhantom: { url } }) => {
+  await send(request, url, [GOOD]);
+  await withModel(page, () => ({ aiBlocked: "Add an OpenAI key in Settings to use the AI review." }));
+  await page.goto(`${url}/runs/${GOOD.runId}?review=open`);
+  await expect(panel(page).getByText("Add an OpenAI key")).toBeVisible();
+  await expect(panel(page).getByRole("button", { name: "See what would be sent" })).toBeHidden();
+  await panel(page).getByRole("link", { name: "Open Settings" }).click();
+  await expect(page).toHaveURL(`${url}/settings`);
+});
+
+test("Escape and Cancel put away only the form of a check", async ({ page, request, runPhantom: { url } }) => {
+  await send(request, url, [REPEATED]);
+  await page.goto(`${url}/runs/${REPEATED.runId}?review=open`);
+  const create = panel(page).getByRole("button", { name: "Create check" }), form = panel(page).getByRole("form", { name: /^Create a check/ });
+  await create.click();
+  await form.getByRole("textbox", { name: "Name of the case" }).fill("Mine");
+  await page.keyboard.press("Escape");
+  await expect(form).toBeHidden();
+  await expect(panel(page)).toBeVisible();
+  await expect(create).toBeFocused();
+  await create.click();
+  await form.getByRole("button", { name: "Cancel" }).click();
+  await expect(create).toBeFocused();
+});
+
+test("a long tool name does not push anything out of the panel", async ({ page, request, runPhantom: { url } }, info) => {
+  await send(request, url, [REPEATED]);
+  const long = "mcp__calendar_server__create_or_update_recurring_event_for_the_whole_team_and_everyone_else_in_it";
+  await page.route("**/api/evaluations/run-reviews/*", async route => { const text = await (await route.fetch()).text(); await route.fulfill({ contentType: "application/json", body: text.replaceAll("place_hold", long) }); });
+  for (const width of [320, 390, 1440]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(`${url}/runs/${REPEATED.runId}?review=open`);
+    await panel(page).getByRole("button", { name: "Create check" }).click();
+    await expect(panel(page).getByRole("form")).toBeVisible();
+    expect(await fits(page), `${width} px`).toBe(true);
+    await page.screenshot({ path: info.outputPath(`long-${width}.png`) });
+  }
+});
+
+async function reviewAll(page: Page, url: string, count: number) {
+  await page.goto(`${url}/runs`);
+  const boxes = page.getByRole("checkbox", { name: /^Select (?!all)/ });
+  await expect(boxes).toHaveCount(count);
+  for (const box of await boxes.all()) await box.check();
+  await page.getByRole("region", { name: "Selected runs" }).getByRole("button", { name: "Review", exact: true }).click();
+}
+test("a selection that could not be read is not called free of problems", async ({ page, request, runPhantom: { url } }) => {
+  await send(request, url, [GOOD, RETRIED]);
+  let fail = true;
+  await page.route("**/api/evaluations/run-reviews/*", route => fail ? route.fulfill({ status: 413, json: { error: "Trace exceeds the evaluation span limit" } }) : route.fallback());
+  await reviewAll(page, url, 2);
+  await expect(panel(page).getByRole("status").first()).toHaveText("2 could not be read.");
+  fail = false;
+  await panel(page).getByRole("button", { name: "Try again" }).click();
+  await expect(panel(page).getByRole("status").first()).toContainText("No problems found in any run.");
+});
+
+test("the price of a selection covers only the runs that are sent, and a running review can be stopped from any of them", async ({ page, request, runPhantom: { url } }) => {
+  await send(request, url, [GOOD, RETRIED, REPEATED]);
+  let sent: { runs: unknown[]; consent: unknown } | null = null, running = false;
+  const job: AiReviewJob = { id: "job", status: "running", createdAt: 1, runs: [{ runId: GOOD.runId, status: "running", reason: null }, { runId: "another", status: "waiting", reason: null }], costUsd: 0, unknownCostCalls: 0 };
+  await withModel(page, review => ({ aiJob: running && review.runId === GOOD.runId ? "job" : null }));
+  await page.route(`${JOBS}/plan`, route => route.fulfill({ json: { unavailable: null, model: "test-model", preview: null, runs: [planned(GOOD), planned(RETRIED, { reviewed: true, ceilingUsd: 0.02 }), planned(REPEATED, { reviewed: true, ceilingUsd: 0.02 })] } satisfies AiReviewPlan }));
+  await page.route(JOBS, route => { sent = route.request().postDataJSON() as typeof sent; running = true; return route.fulfill({ status: 202, json: job }); });
+  await page.route(`${JOBS}/job`, route => route.fulfill({ json: running ? job : { ...job, status: "cancelled" } }));
+  await page.route(`${JOBS}/job/cancel`, route => { running = false; return route.fulfill({ json: { ...job, status: "cancelled", runs: job.runs.map(run => ({ ...run, status: "notReviewed", reason: "Stopped before this run was reviewed." })) } }); });
+  await reviewAll(page, url, 3);
+  await panel(page).getByRole("button", { name: "See what would be sent" }).click();
+  await expect(panel(page).getByRole("button", { name: "Send 1 run for at most $0.005" })).toBeVisible();
+  await panel(page).getByRole("checkbox", { name: /Also ask again about 2 runs/ }).check();
+  await expect(panel(page).getByRole("button", { name: "Send 3 runs for at most $0.045" })).toBeVisible();
+  await panel(page).getByRole("checkbox").uncheck();
+  await panel(page).getByRole("button", { name: "Send 1 run for at most $0.005" }).click();
+  await expect(panel(page).getByText("0 of 2 runs read.")).toBeVisible();
+  expect(sent).toMatchObject({ runs: [{ runId: GOOD.runId }], consent: { maxCalls: 1, maxCostUsd: 0.005 } });
+  await page.goto(`${url}/runs/${GOOD.runId}?review=open`);
+  await expect(panel(page).getByText("Stop ends the review of all of them.")).toBeVisible();
+  await panel(page).getByRole("button", { name: "Stop" }).click();
+  await expect(panel(page).getByText("Stopped. 0 of 2 runs reviewed.")).toBeVisible();
+  expect(await nothingFocusedLost(page)).toBe(true);
 });

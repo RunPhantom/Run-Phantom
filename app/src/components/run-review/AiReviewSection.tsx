@@ -95,8 +95,8 @@ function PlanForm({ plan, one, names, busy, error, onCancel, onSend }: {
     {chosen.length > 0 && <>
       <p>{list[0].toUpperCase() + list.slice(1)} of {one ? "this run" : plural(chosen.length, "run")}. They go to OpenAI, to the model <code>{plan.model}</code>.</p>
       <p>Names, addresses and other personal details in {one ? "it" : "them"} are sent too. Only keys and passwords that Run Phantom recognises are hidden.</p></>}
-    {plan.preview !== null && <details className="run-review-preview"><summary>Read the exact text</summary><pre tabIndex={0} aria-label="The exact text">{plan.preview}</pre></details>}
-    {!one && chosen.length > 0 && <p className="run-review-muted">To read the exact text, open one of the runs and ask about it alone.</p>}
+    {plan.preview !== null && <details className="run-review-preview"><summary>Read everything that is sent</summary><pre tabIndex={0} aria-label="Everything that is sent">{plan.preview}</pre></details>}
+    {!one && chosen.length > 0 && <p className="run-review-muted">To read everything that is sent, open one of the runs and ask about it alone.</p>}
     {blind.length > 0 && <p className="run-review-warning">{one ? "This trace does not contain the agent’s instructions. The model cannot tell whether they were followed." : `${plural(blind.length, "trace")} ${blind.length === 1 ? "does" : "do"} not contain the agent’s instructions. The model cannot tell whether they were followed.`}</p>}
     {partial.length > 0 && <p className="run-review-warning">{one ? partial[0].seesTools === "path" ? "Some tool results cannot be read in full, so all results are left out. Questions about them stay open." : "The tool calls cannot be read in full, so they are left out. Questions about them stay open."
       : `${plural(partial.length, "run")} will be sent without some tool evidence, because it cannot be read in full.`}</p>}
