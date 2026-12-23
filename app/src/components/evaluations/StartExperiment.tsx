@@ -252,6 +252,7 @@ export function StartExperiment({ revision, candidates: proposed, name, chosen, 
     <fieldset className="min-w-0 space-y-4" disabled={busy}>
       <div className="space-y-1">
         <p role="status" className="text-13 font-medium">{loading && !report ? "Looking for matching runs…" : `${assignments.size} of ${plural(cases.length, "case")} ${assignments.size === 1 ? "has" : "have"} a run`}</p>
+        {!loading && !!report && !assignments.size && cases.length > 0 && <p className="evaluation-meta">No newer run has the same input as these cases. Run your agent with these inputs while it sends traces to Run Phantom, then refresh. You can also choose any run below.</p>}
         <ChosenRuns rows={[...assignments.values()].flatMap(({ runId }) => roster.byId.get(runId) ?? [])} />
         {!manual && ambiguous > 0 && <p className="evaluation-meta">{plural(ambiguous, "case")} {ambiguous === 1 ? "has" : "have"} more than one matching run. The newest is used.</p>}
         {doubtful > 0 && <p className="evaluation-caution">For {plural(doubtful, "case")}, a newer run could not be read, so the chosen run may not be the newest.</p>}

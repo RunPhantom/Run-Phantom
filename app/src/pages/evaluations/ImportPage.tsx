@@ -49,11 +49,12 @@ export function ImportPage() {
       description="Use a CSV or JSONL file with one case per line, or a JSON file exported from Run Phantom. Nothing is saved until you confirm." />
     {cases ? <ImportCases fileName={cases.name} table={cases.table} onCancel={() => setCases(null)} onImported={imported} />
       : <section aria-label="Dataset file" className="evaluation-panel evaluation-import space-y-4">
-        <Field label="Import dataset file" hint="CSV, JSONL or JSON, up to 2 MiB."><input type="file" accept=".csv,.jsonl,.ndjson,.json,text/csv,application/json" className="text-xs" disabled={busy} onChange={event => {
+        <Field label="Import dataset file"><input type="file" accept=".csv,.jsonl,.ndjson,.json,text/csv,application/json" className="text-xs" disabled={busy} onChange={event => {
           const file = event.target.files?.[0];
           if (file) void perform(() => choose(file));
           event.target.value = "";
         }} /></Field>
+        <p className="evaluation-meta">CSV, JSONL or JSON, up to 2 MiB.</p>
         <Field label="Dataset JSON"><textarea className={`${textareaClass} min-h-36`} maxLength={MAX_IMPORT_BYTES} value={json} onChange={event => setJson(event.target.value)} /></Field>
         <div className="space-y-2">
           <Button disabled={busy || !!blocker} aria-describedby={blocker ? reasonId : undefined} onClick={() => void perform(importJson)}>Import JSON</Button>

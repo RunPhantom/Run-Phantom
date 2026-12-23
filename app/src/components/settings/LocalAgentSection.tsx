@@ -18,10 +18,10 @@ export function LocalAgentSection() {
       <Button type="button" variant="outline" size="sm" disabled={isFetching} onClick={() => void refetch()}><RefreshCw aria-hidden="true" />Check again</Button>
     </div>
     <p className="settings-description mt-2">Run and compare can send dataset cases to an agent on this machine. Only you can allow that, in a file that this page never changes. Checking sends nothing to your agent.</p>
-    {!data && !error && <p role="status" className="settings-description mt-3">Checking the local agent…</p>}
+    {!data && !error && <p className="settings-description mt-3">Checking the local agent…</p>}
     {error && <div role="alert" className="settings-feedback settings-error mt-3"><p>Could not check the local agent. {error.message}</p></div>}
     {file && <dl className="settings-local-agent">
-      <div><dt>Status</dt><dd role="status"><Badge tone={usable ? "success" : file.state === "refused" || file.state === "invalid" ? "danger" : "neutral"}>{usable ? "Ready" : file.state === "ready" ? "No agent ready" : STATES[file.state]}</Badge></dd></div>
+      <div><dt>Status</dt><dd data-agent-status><Badge tone={usable ? "success" : file.state === "refused" || file.state === "invalid" ? "danger" : "neutral"}>{usable ? "Ready" : file.state === "ready" ? "No agent ready" : STATES[file.state]}</Badge></dd></div>
       <div><dt>Policy file</dt><dd><code>{file.path}</code><span>{file.detail}</span></dd></div>
       <div><dt>Required access</dt><dd>A regular file that belongs to you, with mode <code>0600</code>, in a directory that only you can change.</dd></div>
       {data.endpoints.length > 0 && <div><dt>Agents</dt><dd><ul>{data.endpoints.map(item => <li key={item.name}><strong>{item.name}</strong> {item.available ? "Ready. It must be running when you start." : item.reason}</li>)}</ul></dd></div>}

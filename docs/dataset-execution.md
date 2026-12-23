@@ -5,6 +5,10 @@ registered agent, which can call tools and change real systems. The daemon
 cannot undo those actions. It never starts an agent process or calls a model
 judge for this workflow.
 
+This page covers the setup of an agent and a single execution. To run cases
+several times, compare versions or decide a release, see
+[Run and compare dataset cases](dataset-runs.md).
+
 ## Register a test endpoint
 
 On a POSIX host, run your own free test agent on a numeric loopback address.
@@ -69,7 +73,7 @@ Each POST to the agent includes the literal input as `userMessage` and one
 user message, plus `executionId`, `caseId`, a fresh `replayRunId`, an empty
 `context` object and a `datasetExecution` object with attempt index, ID and
 limits. Return HTTP 2xx and a UTF-8 JSON object of at most 64 KiB, for example
-`{"status":"completed"}`. Before responding, export one fresh, finished trace
+`{"status":"completed"}`. Before or soon after responding, export one fresh, finished trace
 to this daemon’s `/v1/traces` with the supplied `replayRunId` in
 `runphantom.replay.run_id`, `runphantom.event.id` or both. An agent set up for
 replay already sends the first. Include the exact input and complete output.
@@ -91,7 +95,9 @@ The local daemon exposes `/api/evaluations/executions`. GET `/capabilities`
 returns the available names and policy digests. POST one JSON object to the
 collection with `datasetId`, `version`, `datasetHash`, `endpointName`, matching
 `policyDigest`, a fresh UUIDv4 `operationKey` and `allowSideEffects: true`.
-For `maxAttempts` above one, include `allowRetrySideEffects: true`. Reuse the
+For `maxAttempts` above one, include `allowRetrySideEffects: true`. Set
+`traceWaitMs` to 2,000–30,000 to wait for steps that arrive after the reply.
+Without it, only what had arrived with the reply is graded. Reuse the
 same key and unchanged request only to recover an acknowledgement. A changed
 policy, frozen request or operation identity requires fresh review.
 

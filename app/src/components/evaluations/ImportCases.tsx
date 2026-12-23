@@ -63,7 +63,7 @@ export function ImportCases({ fileName, table, onCancel, onImported }: { fileNam
       onImported(done);
     } catch (cause) {
       const reason = /already uses this key/.test(message(cause)) ? "A dataset with this name was already prepared for a file. Choose another name." : message(cause);
-      setError(done.length ? `${done.length} of ${datasets.length} datasets were saved. ${reason} Import again to continue with the rest.` : reason);
+      setError(done.length ? `${done.length} of ${datasets.length} datasets were saved. ${reason} You can continue with the rest.` : reason);
     } finally { setBusy(false); }
   }
   const rows = table.rows.slice(0, SHOWN_ROWS), used = FIELDS.filter(({ field }) => match[field] !== undefined);
@@ -98,7 +98,7 @@ export function ImportCases({ fileName, table, onCancel, onImported }: { fileNam
       {datasets.length > 1 && <p className="evaluation-caution">This file has {ready} cases. A dataset holds {EVALUATION_LIMITS.MAX_CASES}, so they become {datasets.length} datasets, in the order of the file.</p>}
       {error && <p role="alert" className="text-13 text-rp-danger">{error}</p>}
       <div className="flex flex-wrap items-center gap-3">
-        <Button loading={busy} disabled={!!outcome.problem} aria-describedby={outcome.problem ? reasonId : undefined} onClick={() => void run()}>Import {plural(ready, "case")}{datasets.length > 1 ? ` as ${datasets.length} datasets` : ""}</Button>
+        <Button loading={busy} disabled={!!outcome.problem} aria-describedby={outcome.problem ? reasonId : undefined} onClick={() => void run()}>{locked ? `Import the remaining ${plural(datasets.length - saved.length, "dataset")}` : `Import ${plural(ready, "case")}${datasets.length > 1 ? ` as ${datasets.length} datasets` : ""}`}</Button>
         <Button variant="ghost" onClick={onCancel}>Choose another file</Button>
         <DisabledReason id={reasonId} reason={!busy && outcome.problem} />
       </div>

@@ -27,6 +27,7 @@ test("the newest captured runs are compared with the last result in four clicks"
   await open(page, url, revision);
   await expect(dialog(page)).toContainText("There is nothing to compare with yet");
   await expect(dialog(page)).toContainText("0 of 4 cases have a run");
+  await expect(dialog(page)).toContainText("No newer run has the same input as these cases.");
   await expect(dialog(page).getByRole("button", { name: /^Grade/ })).toHaveAccessibleDescription("Choose a run for at least one case.");
   await capture(page, name => info.outputPath(name), "captured-empty");
   await page.keyboard.press("Escape");
@@ -175,12 +176,12 @@ test.describe("with a local agent", () => {
     await capture(page, name => info.outputPath(name), "settings-missing", "#settings-local-agent");
     await withAgent(runtime.profile, url, () => "Done.", async calls => {
       const { chmod } = await import("node:fs/promises");
-      await again.click(); await expect(section.getByRole("status")).toHaveText("Ready");
+      await again.click(); await expect(section.locator("[data-agent-status]")).toHaveText("Ready");
       await capture(page, name => info.outputPath(name), "settings-ready", "#settings-local-agent");
       await chmod(policyPath(runtime.profile), 0o644); await again.click();
-      await expect(section.getByRole("status")).toHaveText("File refused"); await expect(section).toContainText("only you can read and write");
+      await expect(section.locator("[data-agent-status]")).toHaveText("File refused"); await expect(section).toContainText("only you can read and write");
       await chmod(policyPath(runtime.profile), 0o600); await writeFile(policyPath(runtime.profile), "{"); await again.click();
-      await expect(section.getByRole("status")).toHaveText("File not valid");
+      await expect(section.locator("[data-agent-status]")).toHaveText("File not valid");
       expect(calls).toHaveLength(0);
     });
   });

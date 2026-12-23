@@ -49,7 +49,7 @@ test("a long JSONL file becomes several datasets, and a failure halfway continue
   await button.click();
   await expect(page.getByRole("alert")).toContainText("1 of 3 datasets were saved. The disk is full.");
   await capture(page, name => info.outputPath(name), "import-halfway", ".evaluation-workspace");
-  await button.click();
+  await page.getByRole("button", { name: "Import the remaining 2 datasets", exact: true }).click();
   await expect(page.getByText("Imported 120 cases as 3 datasets.")).toBeVisible();
   expect((await (await request.get(`${url}/api/evaluations/datasets`)).json() as Dataset[]).map(item => [item.name, item.caseCount]).sort()).toEqual([["orders (1 of 3)", 50], ["orders (2 of 3)", 50], ["orders (3 of 3)", 20]]);
 });

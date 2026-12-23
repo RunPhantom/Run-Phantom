@@ -7,6 +7,13 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Added
 
+- **Run and compare.** One window grades the newest captured runs of a dataset
+  or sends its cases to a local agent, up to ten times each, and compares the
+  result. It waits for steps that arrive after the reply, and marks a trace that
+  grows after it was graded. Cases can be imported from CSV and JSONL and kept
+  in a repository file. `runphantom eval run` decides a release from that file
+  with exit codes 0, 1 and 2.
+  ([#216](https://github.com/RunPhantom/Run-Phantom/pull/216))
 - **Home overview.** Opening Run Phantom now shows how your agents are doing:
   runs, error rate, p95 duration, tokens and cost for the last hour, day, week
   or month, each with a sparkline and a change against the previous window.

@@ -43,11 +43,14 @@ export function RunAndCompare({ revision, candidates, onOpen }: RunAndComparePro
   const capabilities = useQuery({ queryKey: ["evaluations", "execution-capabilities"], queryFn: ({ signal }) => executionApi.capabilities(signal), retry: false, gcTime: 0, staleTime: 0 });
   const ready = capabilities.data?.endpoints.some(item => item.available) ?? false;
   const [source, setSource] = useState<Source>(() => candidates ? "captured" : savedSource());
-  const [name, setName] = useState(() => `${revision.datasetName.slice(0, 80)} · ${stamp()}`);
+  const [suggested] = useState(() => `${revision.datasetName.slice(0, 80)} · ${stamp()}`), [typed, setName] = useState<string | null>(null);
   const [caseChoice, setCaseChoice] = useState("all"), [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const [chosenBaseline, setChosenBaseline] = useState<string | null>(null);
   const [batch, setBatch] = useState<ExecutionBatch | null>(null), [waitingFor, setWaitingFor] = useState<Experiment | null>(null);
-  const listed = experiments.data ?? [], options = comparable(listed, revision);
+  const listed = experiments.data ?? [], taken = new Set(listed.map(item => item.name));
+  // Two results of one minute would otherwise look the same in every list.
+  const name = typed ?? (taken.has(suggested) ? `${suggested} (${Array.from({ length: taken.size + 1 }, (_, index) => index + 2).find(count => !taken.has(`${suggested} (${count})`))})` : suggested);
+  const options = comparable(listed, revision);
   const approved = baselines.data?.find(item => item.endedAt === null), approvedName = approved && listed.find(item => item.id === approved.experimentId)?.name;
   const automatic = approved ? "approved" : options[0]?.id ?? "";
   const baseline = candidates && chosenBaseline === null ? "" : chosenBaseline ?? automatic, baselineId = baseline === "approved" ? approved?.experimentId : baseline || undefined;
