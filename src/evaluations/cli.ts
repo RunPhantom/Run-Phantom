@@ -269,7 +269,7 @@ async function run(flags: Flags, daemon: Daemon, signal: AbortSignal): Promise<n
   if (rubrics && plan.judges) {
     const checks = dataset.cases.flatMap(item => item.rules.flatMap(rule => rule.kind === "rubric" ? [rule] : []));
     const judges = [...new Set(checks.map(rule => `${PROVIDER_NAMES[rule.provider]} (${rule.model})`))], sends = [...new Set(checks.flatMap(rule => judgeInputs(rule, evaluatorVersion(rule))))];
-    say(`  Up to ${plan.judges.maxCalls} judge calls and ${plan.judges.maxCostUsd} USD. For each run, ${listed(judges)} ${judges.length === 1 ? "receives" : "receive"} ${sentText(sends)}.`);
+    say(`  Up to ${plan.judges.maxCalls} judge calls${checks.some(rule => rule.provider !== "local") ? ` and ${plan.judges.maxCostUsd} USD` : ", not priced"}. For each run, ${listed(judges)} ${judges.length === 1 ? "receives" : "receive"} ${sentText(sends)}.`);
   }
   if (!flags.on.has("--allow-side-effects")) stop("Your agent may change real data during these calls. Nothing was sent. Add --allow-side-effects to accept that.");
 

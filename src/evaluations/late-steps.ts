@@ -39,7 +39,7 @@ export function takeBack(experiment: Experiment, affected: (result: CaseResult) 
   for (const result of results) {
     result.snapshot = { ...result.snapshot, complete: false, warnings: [...result.snapshot.warnings, LATE_STEPS] };
     // What the judge used stays on record, because it was spent. Its answers were about another state of the trace.
-    result.checks = result.checks.map(({ requirements: _requirements, ...check }) => ({ ...check, status: "inconclusive", score: null, reason: LATE_STEPS }));
+    result.checks = result.checks.map(({ requirements: _requirements, ...check }) => ({ ...check, ...(check.source === "llm" ? { actual: null } : {}), status: "inconclusive", score: null, reason: LATE_STEPS }));
   }
   if (results.length) aggregate(experiment);
   return results.length > 0;

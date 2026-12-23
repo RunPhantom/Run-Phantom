@@ -330,7 +330,7 @@ test("a result that is taken back keeps its cost and drops its answers", async (
   const experiment = await graded(dataset([[rule()]]));
   expect(experiment.results[0].checks[0].requirements).toHaveLength(2);
   expect(takeBack(experiment, () => true)).toBe(true);
-  expect(experiment.results[0].checks[0]).toMatchObject({ status: "inconclusive", sent: true, usage: { model: "gpt-6-luna" } }); expect(experiment.results[0].checks[0].requirements).toBeUndefined();
+  expect(experiment.results[0].checks[0]).toMatchObject({ status: "inconclusive", actual: null, sent: true, usage: { model: "gpt-6-luna" } }); expect(experiment.results[0].checks[0].requirements).toBeUndefined();
 });
 
 describe("before permission", () => {

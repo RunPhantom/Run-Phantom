@@ -160,6 +160,12 @@ test("write a judge check, allow it, read the answers and try a change", async (
     await expect(page.getByText("1 case without a captured system prompt: Loan 3.")).toBeVisible();
     await expect(page.getByRole("checkbox", { name: "Use the local model. Not priced." })).not.toBeChecked(); await expect(page.getByRole("button", { name: "Judge 3 cases" })).toBeDisabled();
     await page.getByRole("checkbox", { name: "Use the local model. Not priced." }).check(); await expect(page.getByRole("button", { name: "Judge 3 cases" })).toBeEnabled();
+    // A start that is refused because of a review elsewhere says so.
+    expect((await request.post(`${url}/api/evaluations/experiments/${experimentId}/reviews`, { data: { caseId: third, rating: "fail" } })).status()).toBe(201);
+    await page.getByRole("button", { name: "Judge 3 cases" }).click(); await expect(page.getByRole("alert")).toContainText("The reviewed cases changed. Check them again before starting.");
+    await expect(page.getByRole("checkbox", { name: "Use the local model. Not priced." })).not.toBeChecked();
+    expect((await request.post(`${url}/api/evaluations/experiments/${experimentId}/reviews`, { data: { caseId: third, rating: "pass" } })).status()).toBe(201);
+    await page.getByRole("button", { name: "Refresh" }).click(); await page.getByRole("checkbox", { name: "Use the local model. Not priced." }).check(); await expect(page.getByRole("button", { name: "Judge 3 cases" })).toBeEnabled();
     // Going back to the same rubric does not bring an earlier permission back.
     await page.getByRole("textbox", { name: "Requirement 1" }).fill("The reply is kind."); await expect(page.getByRole("button", { name: "Judge 3 cases" })).toBeDisabled();
     await page.getByRole("button", { name: "Undo all changes" }).click(); await expect(page.getByRole("checkbox", { name: "Use the local model. Not priced." })).not.toBeChecked();
@@ -242,9 +248,9 @@ test("a cancelled check that reached the judge says that it was sent", async ({ 
     const { id } = await (await request.post(`${url}/api/evaluations/experiments`, { data: { datasetId: revision.datasetId, version: revision.version, name: "Stopped", judgeConsent: { maxCalls: 1, maxCostUsd: 0 }, assignments: [{ caseId: revision.cases[0].id, runId: runId(TRACES.good) }] } })).json() as Experiment;
     await expect.poll(() => judge.requests.length).toBe(1);
     await page.goto(`${url}/evaluations/experiments/${id}`); const article = page.getByRole("article", { name: "Renew: inconclusive" });
-    await expect(article).toContainText("Waiting for the judge to answer."); await expect(article).not.toContainText("no usable answer");
+    await expect(article).toContainText("Waiting for the judge to answer."); await expect(article).not.toContainText("without an answer");
     expect((await request.post(`${url}/api/evaluations/experiments/${id}/cancel`)).ok()).toBe(true); await page.getByRole("button", { name: "Refresh" }).click();
-    await expect(article).toContainText("Sent to desk-judge on this machine, and no usable answer was recorded."); await expect(article).not.toContainText("Nothing was sent"); await look(page, info, "cancelled");
+    await expect(article).toContainText("Sent to desk-judge on this machine, without an answer that counts."); await expect(article).not.toContainText("Nothing was sent"); await look(page, info, "cancelled");
   } finally { release(); await judge.close(); }
 });
 
