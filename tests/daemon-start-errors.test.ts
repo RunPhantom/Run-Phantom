@@ -255,10 +255,12 @@ test("a failed start keeps a record that it cannot confirm", async () => {
 }, TEST_TIMEOUT_MS);
 
 test.skipIf(process.platform !== "linux")("a daemon that has ended counts as ended while its parent has not collected it", async () => {
-  // The shell becomes a program that never waits for the child it started.
-  const parent = Bun.spawn(["sh", "-c", "sleep 0 & echo $!; exec sleep 60"], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+  // The shell becomes a program that never waits for the child it started. Until then it could collect the child itself.
+  const parent = Bun.spawn(["sh", "-c", "sleep 61 & echo $!; exec sleep 60"], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
   children.push(parent);
   const { value } = await parent.stdout.getReader().read(), pid = Number(new TextDecoder().decode(value));
+  await until(() => readFileSync(`/proc/${parent.pid}/cmdline`, "utf8").startsWith("sleep"));
+  process.kill(pid, "SIGKILL");
   await until(() => / Z /.test(readFileSync(`/proc/${pid}/stat`, "utf8")));
   expect(() => process.kill(pid, 0)).not.toThrow(); expect(alive(pid)).toBe(false);
 }, TEST_TIMEOUT_MS);
