@@ -478,7 +478,7 @@ export function FlameTimeline({ spans, subAgents = EMPTY_AGENTS, onDiveIn, known
         </div>
 
         {/* Chart area — explicit width + horizontal scroll for long runs */}
-        <div className="relative min-w-0 flex-1">
+        <div className="relative isolate min-w-0 flex-1">
         {overflow.before && <div aria-hidden="true" data-timeline-overflow="before" className="pointer-events-none absolute inset-y-0 left-0 z-[100000] w-6" style={{ background: "linear-gradient(to right, var(--rp-surface), transparent)" }} />}
         {overflow.after && <div aria-hidden="true" data-timeline-overflow="after" className="pointer-events-none absolute inset-y-0 right-0 z-[100000] w-6" style={{ background: "linear-gradient(to left, var(--rp-surface), transparent)" }} />}
         <div

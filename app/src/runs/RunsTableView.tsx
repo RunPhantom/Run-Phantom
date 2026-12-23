@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowUp, Bookmark, Pencil, Trash2 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -117,6 +117,8 @@ export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<
     setParams(new URLSearchParams(), { replace: true });
     setSelected(new Set());
     setActiveIndex(-1);
+    // The button that was pressed disappears with the filters.
+    searchRef.current?.focus({ preventScroll: true });
   }, [setParams]);
 
   const openMenu = useCallback((row: RunListRow) => setMenu(previous => previous?.id === row.id ? null : row), []);
@@ -162,7 +164,13 @@ export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<
     const present = new Set(rows.map(row => row.id));
     if ([...selected].some(id => !present.has(id))) setSelected(new Set([...selected].filter(id => present.has(id))));
   }, [rows, selected]);
-  useEffect(() => { if (activeIndex >= rows.length) setActiveIndex(rows.length - 1); }, [activeIndex, rows.length]);
+  // The highlight stays with its run when others arrive above it.
+  const activeId = useRef<string | undefined>(undefined);
+  useLayoutEffect(() => {
+    const at = activeId.current === undefined ? -1 : rows.findIndex(row => row.id === activeId.current);
+    if (at >= 0) setActiveIndex(at); else setActiveIndex(index => Math.min(index, rows.length - 1));
+  }, [rows]);
+  useLayoutEffect(() => { activeId.current = rows[activeIndex]?.id; }, [activeIndex]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const move = useCallback((delta: number) => {
     if (rows.length === 0) return;
@@ -222,7 +230,7 @@ export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<
   const samplesOnly = data.status === "ready" && rows.length > 0 && !filtered && rows.every(isSampleRun);
   const empty = data.status === "ready" && data.total === 0;
   const windowLabel = filters.window ? WINDOW_LABELS[filters.window] : filters.since !== undefined || filters.until !== undefined ? "Custom range" : "All time";
-  const countLabel = data.total === null ? "Loading runs…"
+  const countLabel = data.status === "error" ? "Runs not loaded" : data.total === null ? "Loading runs…"
     : data.total === 0 ? (filtered ? "No matching runs" : "No runs")
     : filtered ? `${plural(data.total, "matching run")}` : plural(data.total, "run");
 
@@ -241,6 +249,7 @@ export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<
             await savedViewsApi.update(activeView.id, { filters, columns: activeView.columns ? columns : null });
             await refreshViews();
             setMessage(`Saved changes to ${activeView.name}`);
+            focusFallback()?.focus({ preventScroll: true });
           } catch (error) { setMessage(error instanceof Error ? error.message : "Could not save the view"); }
         }}>Save changes</Button>
       )}
@@ -262,7 +271,7 @@ export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<
               {activeView && <span className="sr-only">Saved view, {windowLabel.toLowerCase()}. </span>}
               {countLabel}{viewModified && <span className="text-rp-warning"> · unsaved changes</span>}
             </p>
-            {liveState}
+            {data.status !== "error" && liveState}
           </div>
           <RunsToolbar
             filters={filters}
@@ -434,7 +443,7 @@ function RunCards({ rows, flashIds, hasMore, loadingMore, onLoadMore, onOpen, on
   scrollRef: React.RefObject<HTMLDivElement | null>;
 }) {
   return (
-    <div ref={scrollRef} className="sb min-h-0 flex-1 overflow-auto border-t border-rp-line" onScroll={event => onScroll(event.currentTarget.scrollTop)}>
+    <div ref={scrollRef} data-run-cards className="sb relative min-h-0 flex-1 overflow-auto border-t border-rp-line" onScroll={event => onScroll(event.currentTarget.scrollTop)}>
       <ul aria-label="Runs" className="divide-y divide-rp-line-muted">
         {rows.map(row => {
           const status = runStatus(row);

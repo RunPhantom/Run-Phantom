@@ -38,7 +38,9 @@ export function RunRowMenu({ row, shortId, onClose, announce }: {
     // Looked up each time, because the list can move or drop the row while the menu is open.
     const anchor = rowMenuButton(row.id);
     if (!anchor) { close.current(true); return; }
-    const menu = ref.current!.getBoundingClientRect(), from = anchor.getBoundingClientRect();
+    const menu = ref.current!.getBoundingClientRect(), from = anchor.getBoundingClientRect(), list = anchor.closest("[role=grid]")?.parentElement?.getBoundingClientRect();
+    // A menu whose row was scrolled out of sight belongs to nothing on screen.
+    if (list && (from.bottom < list.top || from.top > list.bottom)) { close.current(true); return; }
     const below = from.bottom + GAP_PX;
     const next = {
       top: below + menu.height <= window.innerHeight ? below : Math.max(GAP_PX, from.top - GAP_PX - menu.height),
