@@ -26,7 +26,7 @@ const lastOf = <T extends EndingStep>(steps: readonly T[]): T | undefined =>
 const isAfter = (step: EndingStep, earlier: EndingStep) => endOf(step) > endOf(earlier) || startOf(step) >= endOf(earlier) || endOf(step) === endOf(earlier) && startOf(step) > startOf(earlier);
 
 /** Whether the outermost steps say that the run failed. */
-function crashed({ steps, agents }: EndingEvidence): boolean {
+function crashed({ steps }: EndingEvidence): boolean {
   const roots = steps.filter(step => !step.above.length), outer = roots.filter(step => step.type === "AGENT_ROOT");
   if (outer.length) { if (outer.some(step => step.failed)) return true; }
   else {
@@ -36,8 +36,10 @@ function crashed({ steps, agents }: EndingEvidence): boolean {
     // An attempt that is made again has no reply. One that replied and then failed is followed by other work.
     if (roots.some(step => step.failed && working.has(step.id) && step.type !== "LLM_GENERATION" && step.output?.trim())) return true;
   }
-  // Below a step of another kind, such as a web request, an agent that failed may have been started again.
-  return !!lastOf(steps.filter(step => agents.has(step.id)))?.failed;
+  // An agent can stand below a web request, or below a workflow agent that ends well whatever happened inside. One that failed is made up for only by an agent or a model call that worked after it.
+  const tools = new Set(steps.filter(step => step.type === "TOOL_CALL").map(step => step.id)), outside = steps.filter(step => !step.above.some(id => tools.has(id)));
+  const working = outside.filter(step => !step.failed && (step.type === "AGENT_ROOT" || step.type === "LLM_GENERATION"));
+  return outside.some(step => step.failed && step.type === "AGENT_ROOT" && !working.some(other => !step.above.includes(other.id) && startOf(other) >= endOf(step)));
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
