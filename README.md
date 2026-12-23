@@ -268,6 +268,8 @@ evidence; they are not statistical confidence intervals.
 
 Read the [evaluation guide](./src/evaluations/README.md) for rule semantics,
 versioning, model grading, and repeated-trial requirements.
+To run a dataset file with your own agent, paid or free, and let the exit code
+decide a release, see [Run dataset cases with your own command](./docs/run-your-own-command.md).
 
 ## Keyboard shortcuts
 
