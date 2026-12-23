@@ -534,7 +534,7 @@ describe("responses that the exporter reports as dropped", () => {
   const first = model("first", { "gen_ai.output.messages": parts({ id: "call_0", name: "lookup_order" }) });
   const judge = (attributes: Attributes, more: Partial<Captured>, recorded = true) => {
     const captured = snapshot(agent, ...(recorded ? [first, lookup()] : []), model("last", attributes, { start: 40, end: 50, ...more }));
-    return { hides: captured.warnings.join(" ").includes("may hide a tool request"), verdicts: rules.map(rule => evaluateRule(rule, captured).status) };
+    return { hides: /may hide a tool request|recorded no response content/.test(captured.warnings.join(" ")), verdicts: rules.map(rule => evaluateRule(rule, captured).status) };
   };
   const doubt = { hides: true, verdicts: rules.map(() => "inconclusive") }, settled = { hides: false, verdicts: ["pass", "pass", "pass", "fail"] };
   const reply = JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: "Done." }] }]);
@@ -783,9 +783,13 @@ describe("absence needs a response that was understood in full", () => {
 
   test("a model span without a response proves nothing", () => {
     const empty: Attributes[] = [{}, { "gen_ai.response.finish_reasons": ["stop"] }, { "gen_ai.completion": "" }, { "gen_ai.completion.0.role": "assistant", "gen_ai.completion.0.finish_reason": "stop" }, { "ai.response.text": " " },
-      { "gen_ai.output.messages": "[]" }, { "gen_ai.output.messages": '[{"role":"assistant","parts":[]}]' }, output("{}"), output(JSON.stringify({ choices: [{ message: { role: "assistant", content: "" }, finish_reason: "stop" }], x_groq: { id: "req_1" } })),
+      { "gen_ai.output.messages": "[]" }, { "gen_ai.output.messages": '[{"role":"assistant","finish_reason":"stop"}]' }, { "gen_ai.output.messages": '[{"role":"assistant","finish_reason":"content_filter"}]' }, { "gen_ai.output.messages": '[{"role":"assistant","parts":[]}]' }, output("{}"), output(JSON.stringify({ choices: [{ message: { role: "assistant", content: "" }, finish_reason: "stop" }], x_groq: { id: "req_1" } })),
       output(JSON.stringify({ role: "assistant", content: [{ type: "thinking", thinking: "Refund it.", signature: "s" }] }))];
     for (const attributes of empty) expect([attributes, judge(attributes)]).toEqual([attributes, open]);
+    for (const body of [{}, { index: "0", finish_reason: "stop" }, { index: "0", finish_reason: "stop", message: "{}" }, { message: '{"role":"assistant"}', "gen_ai.system": "openai" }, { index: "0", finish_reason: "content_filter", message: '{"role":"assistant"}' }] as Attributes[]) {
+      expect([body, judge({}, { events: [{ name: "gen_ai.choice", attributes: body }] })]).toEqual([body, open]);
+      expect(judge({}, { failed: true, events: [{ name: "gen_ai.choice", attributes: body }] })).toEqual(open);
+    }
     // Each of these states something: that no tool was called, or a reply in another attribute or medium.
     const stated: Attributes[] = [{ "ai.response.toolCalls": "[]" }, { "gen_ai.completion": "", "ai.response.text": "Done." }, output('{"refund":249}'), output("249"), output(JSON.stringify({ role: "assistant", content: [{ type: "image", source: { type: "base64", data: "aGk=" } }] }))];
     for (const attributes of stated) expect([attributes, judge(attributes)]).toEqual([attributes, settled]);
@@ -798,7 +802,91 @@ describe("absence needs a response that was understood in full", () => {
 
   test("a model call that failed before any response asked for nothing", () => {
     expect(judge({}, { failed: true })).toEqual(settled);
-    for (const attributes of [{ "gen_ai.usage.output_tokens": "12" }, { "gen_ai.response.finish_reasons": ["stop"] }, output('{"role":"assistant","tool_ca')] as Attributes[]) expect([attributes, judge(attributes, { failed: true })]).toEqual([attributes, open]);
+    for (const attributes of [{ "ai.response.msToFirstChunk": "81" }, { "gen_ai.response.id": "resp_1" }, { "ai.response.id": "resp_1" }, { "gen_ai.usage.output_tokens": "12" }, { "gen_ai.response.finish_reasons": ["stop"] }, output('{"role":"assistant","tool_ca')] as Attributes[]) expect([attributes, judge(attributes, { failed: true })]).toEqual([attributes, open]);
+  });
+
+  /** The spans of one model step as each SDK writes them, from the exporter source. */
+  const at = (id: string, attributes: Attributes, more: Partial<Captured> = {}): Captured => ({ id, parent: "root", start: 40, end: 50, attributes, ...more });
+  const event_id = "gcp.vertex.agent.event_id", answer = JSON.stringify({ content: { parts: [{ text: "Done." }], role: "model" }, finish_reason: "STOP" });
+  const outer = (response = answer, id = "e-1") => at("call_llm", { "gen_ai.system": "gcp.vertex.agent", "gen_ai.request.model": "gemini-2.5-flash", [event_id]: id, "gcp.vertex.agent.llm_request": "{}", "gcp.vertex.agent.llm_response": response, "gen_ai.usage.output_tokens": "2" });
+  const generate = (id = "e-1", more: Partial<Captured> = {}, attributes: Attributes = {}) => at("generate", { "gen_ai.operation.name": "generate_content", "gen_ai.request.model": "gemini-2.5-flash", [event_id]: id, "gen_ai.response.finish_reasons": ["stop"], "gen_ai.usage.output_tokens": "2", ...attributes }, { parent: "call_llm", start: 41, end: 49, ...more });
+  const step = (...spans: Captured[]) => verdicts(snapshot(agent, first, lookup(), ...spans));
+  test("the inner span of Google ADK relies on the span that holds the response of the same call", () => {
+    expect(step(outer(), generate())).toEqual(settled);
+    const call = JSON.stringify({ content: { parts: [{ function_call: { id: "c1", args, name: tool } }], role: "model" } });
+    expect(step(outer(call), generate())).toEqual(open);
+    expect(snapshot(agent, first, lookup(), outer(call), generate(), refund({ "gen_ai.tool.call.id": "c1" }, { start: 51, end: 60 }))).toMatchObject({ toolsComplete: true, metrics: { toolCalls: 2 } });
+    // Another call, two calls, no shared id, another amount of output, a parent without the response, and a span further away.
+    const unsure = [[outer(), generate("e-2")], [outer(), generate(), generate("e-1", { id: "again" })], [outer(), generate("")], [outer(), generate("e-1", {}, { "gen_ai.usage.output_tokens": "31" })], [outer("{}"), generate()], [outer(answer.slice(0, -4)), generate()],
+      [outer(JSON.stringify({ ...JSON.parse(answer), partial: true })), generate()], [outer(), generate("e-1", { parent: "root" })], [outer(), at("between", {}, { parent: "call_llm" }), generate("e-1", { parent: "between" })]];
+    for (const spans of unsure) expect(step(...spans)).toEqual(open);
+  });
+
+  test("a streamed step of Google ADK has a new event id for each chunk and still names one call", () => {
+    const facts = { "gcp.vertex.agent.invocation_id": "i-1", "gen_ai.usage.input_tokens": "11", "gen_ai.usage.output_tokens": "2", "gen_ai.response.finish_reasons": '["stop"]' };
+    const whole = { ...outer(), attributes: { ...outer().attributes, ...facts } }, inner = (more: Attributes = {}, place: Partial<Captured> = {}) => generate("e-0", place, { ...facts, ...more });
+    expect(step(whole, inner())).toEqual(settled);
+    const call = JSON.stringify({ content: { parts: [{ function_call: { args, name: tool } }], role: "model" }, partial: false });
+    expect(step({ ...whole, attributes: { ...whole.attributes, "gcp.vertex.agent.llm_response": call } }, inner())).toEqual(open);
+    const unsure = [...Object.keys(facts).flatMap(key => [inner({ [key]: "other" }), inner({ [key]: "" })]).map(span => [span]), [inner(), inner({}, { id: "second" })], [generate("", {}, facts)], [inner({}, { parent: "root" })]];
+    for (const spans of unsure) expect(step(whole, ...spans)).toEqual(open);
+    expect(step(outer(), generate("e-0"))).toEqual(open);
+  });
+
+  test("an id that only numbers the calls of a tool is not the id of a run", () => {
+    const asks = (id: string, name = "lookup_order") => at("asks", { "gen_ai.operation.name": "generate_content", "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "tool_call", id, name, arguments: {} }], finish_reason: "stop" }]) }, { start: 11, end: 12 });
+    const ran = (id: string) => refund({ "gen_ai.tool.name": "lookup_order", "gen_ai.tool.call.id": id }, { id: "ran", start: 13, end: 15 }), done = model("done", { "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: "Done." }] }]) }, { start: 40, end: 50 });
+    const counts = (...spans: Captured[]) => snapshot(agent, ...spans, done).toolsComplete;
+    expect(counts(asks("lookup_order_0"), ran("adk-1"))).toBe(true);
+    expect(counts(asks("lookup_order_0"), ran("lookup_order_0"))).toBe(true);
+    expect(counts(asks("lookup_order_0"), { ...asks("lookup_order_0"), id: "again" }, ran("adk-1"))).toBe(false);
+    expect(counts(asks("issue_refund_0", tool), ran("adk-1"))).toBe(false);
+    for (const id of ["call_0", "lookup_order_", "lookup_order_0a", "lookup_0"]) expect([id, counts(asks(id), ran("adk-1"))]).toEqual([id, false]);
+  });
+
+  test("the request span of a Logfire stream relies on the record of the same request", () => {
+    const request = (more: Attributes = {}, place: Partial<Captured> = {}) => at("request", { "gen_ai.operation.name": "chat", "gen_ai.request.model": "gpt-4.1", request_data: JSON.stringify({ model: "gpt-4.1", stream: true, messages: [asked] }), ...more }, { end: 41, ...place });
+    const record = (message: object, more: Attributes = {}, place: Partial<Captured> = {}) => ({ ...request({ duration: "0.8", response_data: JSON.stringify({ message, usage: { total_tokens: 3 } }), ...more }), id: "record", start: 50, end: 50, ...place });
+    const said = { role: "assistant", content: "Done." };
+    expect(step(request(), record(said))).toEqual(settled);
+    expect(step(request(), record({ role: "assistant", content: null, tool_calls: requested }))).toEqual(open);
+    expect(step(request(), record(said), request({}, { id: "request_2" }), record(said, {}, { id: "record_2" }))).toEqual(settled);
+    const events = JSON.stringify([asked]), replied = JSON.stringify([asked, event("assistant.message", { role: "assistant", content: "Done." })]);
+    expect(step(request({ events }), record(said, { events: replied }))).toEqual(settled);
+    // Newer versions keep only the model in the request, and the record says in words that it is one.
+    const brief = { request_data: '{"model":"gpt-4.1"}', "gen_ai.input.messages": JSON.stringify([asked]) }, words = { "logfire.msg_template": "streaming response from {request_data[model]!r} took {duration:.2f}s" };
+    expect(step(request(brief), record(said, { ...brief, ...words }))).toEqual(settled);
+    expect(step(request(brief), record({ role: "assistant", content: null, tool_calls: requested }, { ...brief, ...words }))).toEqual(open);
+    expect(step(request(brief), request(brief, { id: "request_2" }), record(said, { ...brief, ...words }))).toEqual(open);
+    const other = JSON.stringify({ model: "gpt-4.1", stream: true, messages: [] });
+    const unsure = [[request()], [request(), record(said, { request_data: other })], [request(), request({}, { id: "request_2" }), record(said)], [request(), record(said, {}, { parent: "first" })], [request(), record(said, { "error.type": "ReadTimeout" })],
+      [request({ "gen_ai.input.messages": "[]" }), record(said)], [request({ events: JSON.stringify([asked, asked]) }), record(said, { events: replied })], [request(), record(said, {}, { start: 30, end: 30 })],
+      [request({ request_data: '{"model":"gpt-4.1"}' }), record(said, { request_data: '{"model":"gpt-4.1"}' })]];
+    for (const spans of unsure) expect(step(...spans)).toEqual(open);
+  });
+
+  test("embedding and rerank spans need no reply", () => {
+    for (const kind of ["embedding", "rerank"]) expect(step(at("embed", { "llm.request.type": kind, "gen_ai.prompt.0.content": "refund policy" }))).toEqual(settled);
+    expect(step(at("chat", { "llm.request.type": "chat", "gen_ai.prompt.0.content": "refund policy" }))).toEqual(open);
+  });
+
+  test("a missing response is explained apart from a damaged one", () => {
+    const off = taken({ "gen_ai.response.finish_reasons": ["stop"] }), damaged = taken(output('{"role":"assistant","tool_ca'));
+    expect(off.responseContentMissing).toBe(true);
+    expect(off.warnings.join(" ")).toContain("The exporter recorded no response content for 1 model call");
+    expect(off.warnings.join(" ")).toContain("Turn on content capture in the exporter");
+    expect(off.warnings.join(" ")).not.toContain("redacted, cut");
+    for (const rule of [...rules, tools("exact", "lookup_order"), { kind: "budget", metric: "toolCalls", max: 1 } as Rule]) {
+      expect(evaluateRule(rule, off)).toMatchObject({ status: "inconclusive", reason: expect.stringMatching(/recorded no response content.*Turn on content capture in the exporter/) });
+      expect(evaluateRule(rule, damaged).reason).not.toContain("content capture");
+    }
+    expect(damaged.responseContentMissing).toBeUndefined();
+    expect(damaged.warnings.join(" ")).toContain("redacted, cut");
+    const turn = runScenario({ format: "runphantom-scenario/v1", name: "Refund", turns: [{ user: INPUT, expectedTools: ["lookup_order"], expectedReply: "You would get $249 back.", mock: { calls: [], reply: "" } }] }, [capturedTurn(off, 1, 100)]).turns[0];
+    expect([turn.status, turn.reasons.join(" ")]).toEqual(["inconclusive", expect.stringContaining("Turn on content capture in the exporter")]);
+    // Both are named if both apply, because content capture alone would not settle the check.
+    const both = snapshot(agent, first, lookup(), model("off", {}, { start: 40, end: 50 }), model("cut", output('{"role":"assistant","tool_ca'), { start: 51, end: 60 }));
+    expect(both.warnings.join(" ")).toMatch(/redacted, cut.*Turn on content capture|Turn on content capture.*redacted, cut/);
   });
 
   test("a vendor field is a call only if it pairs a name with arguments or speaks of tools", () => {

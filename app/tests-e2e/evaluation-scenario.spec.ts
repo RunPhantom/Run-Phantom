@@ -1,6 +1,8 @@
 import { readFile } from "node:fs/promises";
 import type { APIRequestContext, Page } from "@playwright/test";
 import type { CapturedTurn, Scenario } from "../../src/evaluations/scenario";
+import type { DatasetRevision } from "../../src/evaluations/protocol";
+import { startEvaluation } from "./evaluation-fixture";
 import { expect, test } from "./fixtures";
 
 test.use({ viewport: { width: 1440, height: 980 } });
@@ -449,4 +451,54 @@ test("a long script remains editable on a phone with the dark theme", async ({ p
   await page.getByRole("button", { name: "Remove mock call 1" }).click();
   await page.getByRole("button", { name: "Check changes" }).click();
   await expect(page.getByText("12 of 12 turns passed")).toBeInViewport();
+});
+
+test("a run captured without response content says how to make its tool checks decidable", async ({ page, request, runPhantom }, testInfo) => {
+  const attr = (key: string, stringValue: string) => ({ key, value: { stringValue } });
+  const user = "How much would I get back?", reply = "You would get $249 back.";
+  const capture = async (traceId: string, contentOn: boolean) => {
+    const prefix = traceId.slice(-8) + "0000000", said = (part: object) => contentOn ? [attr("gen_ai.output.messages", JSON.stringify([{ role: "assistant", parts: [part] }]))] : [];
+    const span = (slot: number, name: string, attributes: ReturnType<typeof attr>[]) => ({ traceId, spanId: prefix + slot, parentSpanId: slot > 1 ? prefix + "1" : undefined, name, kind: 1,
+      startTimeUnixNano: String(BigInt(1_780_000_000_000 + slot * 50) * 1_000_000n), endTimeUnixNano: String(BigInt(1_780_000_000_000 + (slot > 1 ? slot * 50 + 40 : 900)) * 1_000_000n), status: { code: 1 },
+      attributes: [attr("runphantom.conversation.id", traceId), attr("ai.telemetry.metadata.runphantom.eventName", "Refund support"), ...attributes] });
+    const chat = (reason: string) => [attr("gen_ai.operation.name", "chat"), attr("gen_ai.request.model", "requested-model"), attr("gen_ai.response.finish_reasons", JSON.stringify([reason]))];
+    const spans = [
+      span(1, "Support", [attr("runphantom.span.kind", "agent_root"), attr("runphantom.input", user), attr("runphantom.output", reply)]),
+      span(2, "chat", [...chat("stop"), ...said({ type: "tool_call", id: "call_0", name: "lookup_order", arguments: {} })]),
+      span(3, "lookup_order", [attr("gen_ai.operation.name", "execute_tool"), attr("gen_ai.tool.name", "lookup_order"), attr("gen_ai.tool.call.id", "call_0")]),
+      span(4, "chat", [...chat("stop"), ...said({ type: "text", content: reply })]),
+    ];
+    expect((await request.post(`${runPhantom.url}/v1/traces`, { data: { resourceSpans: [{ scopeSpans: [{ spans }] }] } })).ok()).toBe(true);
+  };
+  await capture(first, false);
+  await capture(last, true);
+  page.on("dialog", dialog => void dialog.accept());
+  for (const [runId, contentOn] of [[first, false], [last, true]] as const) {
+    await page.goto(`${runPhantom.url}/evaluations?view=scenarios&runId=${runId}`);
+    await page.getByRole("button", { name: "Start from messages" }).click();
+    await page.getByRole("button", { name: "Copy messages" }).click();
+    await expect(page.getByRole("button", { name: /Turn 1\. How much/ })).toBeVisible();
+    await page.getByLabel("Expected reply", { exact: true }).fill(reply);
+    await page.getByLabel("Expected tools", { exact: true }).fill("lookup_order");
+    await page.getByRole("button", { name: "Check capture" }).click();
+    await expect(page.getByRole("status").filter({ hasText: "Captured conversation" })).toContainText(contentOn ? "1 of 1 turns passed" : "inconclusive");
+    const advice = page.getByText(/The exporter recorded no response content.*Turn on content capture in the exporter/);
+    await expect(advice).toHaveCount(contentOn ? 0 : 1);
+    if (!contentOn) await expect(advice).toBeVisible();
+    await page.screenshot({ path: testInfo.outputPath(`scenario-content-${contentOn ? "on" : "off"}.png`), fullPage: true, animations: "disabled" });
+
+    const created = await (await request.post(`${runPhantom.url}/api/evaluations/datasets`, { data: { name: `Content ${contentOn ? "on" : "off"}` } })).json() as DatasetRevision;
+    const revised = await request.put(`${runPhantom.url}/api/evaluations/datasets/${created.datasetId}`, { data: { expectedVersion: created.version,
+      cases: [{ name: "Never refund", sourceRunId: runId, rules: [{ kind: "tools", operation: "forbidden", names: ["issue_refund"] }] }] } });
+    expect(revised.ok(), await revised.text()).toBe(true);
+    const experiment = await startEvaluation(request, runPhantom.url, await revised.json() as DatasetRevision, runId, "Refund check");
+    await page.goto(`${runPhantom.url}/evaluations?experimentId=${experiment.id}&caseId=${experiment.results[0].caseId}`);
+    await expect(page.getByText(/The exporter recorded no response content, so.*Turn on content capture in the exporter/)).toHaveCount(contentOn ? 0 : 1);
+    await page.screenshot({ path: testInfo.outputPath(`experiment-content-${contentOn ? "on" : "off"}.png`), fullPage: true, animations: "disabled" });
+
+    await page.goto(`${runPhantom.url}/evaluations?runId=${runId}`);
+    await expect(page.getByRole("region", { name: "Source snapshot", exact: true }).getByText(reply)).toBeVisible();
+    await expect(page.getByText(/recorded no response content for 2 model calls.*Turn on content capture in the exporter to fix this/)).toHaveCount(contentOn ? 0 : 1);
+    await page.screenshot({ path: testInfo.outputPath(`snapshot-content-${contentOn ? "on" : "off"}.png`), fullPage: true, animations: "disabled" });
+  }
 });

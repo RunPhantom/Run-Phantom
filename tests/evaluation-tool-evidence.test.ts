@@ -16,12 +16,18 @@ type Layout = "steps" | "one response" | "nested";
 interface World { requests: Call[]; runs: Call[]; layout: Layout; backwards: boolean; hosted?: boolean;
   /** One response is missing in whole, or cut after the requests it starts with. */
   hidden?: { at: number; as: "redacted" | "cut" | "attributes" | "dropped" | "dropped events" | "broken list" | "empty" };
+  /** One model call is described by two spans, and one of them has no reply. In some of these the empty span is another call. */
+  pair?: { at: number; as: typeof SAME_CALL[number] | typeof OTHER_CALL[number]; /** Leave out the empty spans. */ alone?: boolean };
   /** One response lists its calls under invented field names. The number picks the shape. */
   invented?: { at: number; shape: number };
   /** Whether that shape keeps each name beside its arguments in one object. */
   paired?: boolean;
   /** Text of a last response that asks for nothing. */
   reply?: string }
+
+const SAME_CALL = ["adk", "adk, chunks", "stream", "stream, brief request", "two streams"] as const;
+/** An empty span beside or below a full response that belongs to a second call, whose response nobody recorded. */
+const OTHER_CALL = ["adk, second call", "adk, own and second call", "adk, same event twice", "adk, call further down", "adk, chunks and second call", "adk, chunks of a second call", "stream, second request", "stream, equal second request", "stream, brief second request", "stream, other parent", "stream, earlier record"] as const;
 
 const LOOKUP = "lookup_order", REFUND = "issue_refund", OTHER = "web_search", OUTPUT = "final_result";
 const IDS = [null, "x", "y"], NAMES = [LOOKUP, REFUND];
@@ -69,13 +75,41 @@ function invented(calls: Call[], shape: number, paired: boolean): string {
   // The same data as another language prints it.
   return pick(3) === 0 && !text ? json.replace(/"/g, "'").replace(/\btrue\b/g, "True") : json;
 }
+/** The spans of Google ADK and of a Logfire stream for a call with this response, with an empty span as `as` says. */
+function paired(made: SnapshotSpan, calls: Call[], as: NonNullable<World["pair"]>["as"]): SnapshotSpan[] {
+  const start = made.start_time_ms!, end = made.end_time_ms!;
+  if (as.startsWith("adk")) {
+    const parts = calls.length ? calls.map(({ id, name }) => ({ function_call: { ...(id ? { id } : {}), ...(name ? { name } : {}), args: {} } })) : [{ text: "Hello." }];
+    // Each chunk gives the outer span a new event id, so the two share only what the whole call has.
+    const facts = (tokens: number) => ({ "gcp.vertex.agent.invocation_id": "i-1", "gen_ai.usage.input_tokens": 9, "gen_ai.usage.output_tokens": tokens, "gen_ai.response.finish_reasons": ["stop"] }), chunks = as.startsWith("adk, chunks");
+    const outer = { ...made, attributes: JSON.stringify({ ...(chunks ? facts(4) : {}), "gen_ai.system": "gcp.vertex.agent", "gen_ai.request.model": "gemini", "gcp.vertex.agent.event_id": "e-1", "gcp.vertex.agent.llm_response": JSON.stringify({ content: { role: "model", parts } }) }) };
+    const inner = (id: string, event: string, parent = made.id, more: object = {}) => span(`${made.id}-${id}`, "LLM_GENERATION", start, end, { "gen_ai.operation.name": "generate_content", "gen_ai.request.model": "gemini", "gcp.vertex.agent.event_id": event, "gen_ai.response.finish_reasons": ["stop"], ...more }, parent);
+    if (chunks) return [outer, ...as === "adk, chunks of a second call" ? [] : [inner("a", "e-0", made.id, facts(4))], ...as === "adk, chunks" ? [] : [inner("b", "e-2", made.id, facts(7))]];
+    return [outer, ...as === "adk" ? [inner("a", "e-1")] : as === "adk, second call" ? [inner("a", "e-2")] : as === "adk, own and second call" ? [inner("a", "e-1"), inner("b", "e-2")]
+      : as === "adk, same event twice" ? [inner("a", "e-1"), inner("b", "e-1")] : [span(`${made.id}-between`, "INTERNAL", start, end, {}, made.id), inner("a", "e-1", `${made.id}-between`)]];
+  }
+  const request = (id: string, more: object = {}, asked = "Hello", parent = made.parent_span_id, at = start) => span(`${made.id}${id}`, "LLM_GENERATION", at, at, { "gen_ai.operation.name": "chat", "gen_ai.request.model": "gpt", request_data: JSON.stringify({ model: "gpt", stream: true, messages: [{ role: "user", content: asked }] }), ...more }, parent);
+  const brief = as.startsWith("stream, brief") ? { request_data: '{"model":"gpt"}', "gen_ai.input.messages": '[{"role":"user","content":"Hello"}]' } : {}, words = brief.request_data ? { "logfire.msg_template": "streaming response from {request_data[model]!r} took {duration:.2f}s" } : {};
+  const record = (id: string, of: Call[], parent = made.parent_span_id, at = end) => request(id, { ...brief, ...words, duration: 1, response_data: JSON.stringify({ message: { role: "assistant", content: of.length ? null : "Hello.",
+    ...(of.length ? { tool_calls: of.map(({ id, name }) => ({ ...(id ? { id } : {}), type: "function", function: { ...(name ? { name } : {}), arguments: "{}" } })) } : {}) } }) }, "Hello", parent, at);
+  if (as === "stream, brief request") return [request("-a", brief), record("", calls)];
+  if (as === "stream, brief second request") return [request("-a", brief), request("-b", brief), record("", calls)];
+  if (as === "stream") return [request("-a"), record("", calls)];
+  // Two equal requests ran at once, and each has its record.
+  if (as === "two streams") return [request("-a"), request("-b"), record("", calls), record("-c", [])];
+  if (as === "stream, second request") return [request("-a"), request("-b", {}, "And then?"), record("", calls)];
+  if (as === "stream, equal second request") return [request("-a"), request("-b"), record("", calls)];
+  if (as === "stream, other parent") return [span(`${made.id}-between`, "INTERNAL", start, end, {}, made.parent_span_id), request("-a", {}, "Hello", `${made.id}-between`), record("", calls)];
+  return [record("", calls, made.parent_span_id, start), request("-a", {}, "Hello", made.parent_span_id, end)];
+}
 function capture(world: World): Snapshot {
   const groups = world.layout === "one response" ? [world.requests] : world.requests.map(call => [call]);
-  const models = groups.map((calls, index) => {
+  const models = groups.flatMap((calls, index) => {
     const hidden = world.hidden?.at === index ? world.hidden.as : null, whole = (world.hosted ? responses : chat)(calls);
     const text = hidden === "redacted" ? "[REDACTED]" : hidden === "cut" ? whole.slice(0, world.hosted ? -2 : -3) + ',{"type":"tool_ca' : whole;
     const made = span(`m${index}`, "LLM_GENERATION", 2 + index, 90 - index, { "gen_ai.operation.name": "chat", [world.hosted ? "output.value" : "gen_ai.output.messages"]: text },
       world.layout === "nested" && index ? `m${index - 1}` : "root");
+    if (world.pair?.at === index) return paired(made, calls, world.pair.as).filter(({ attributes }) => !world.pair!.alone || /llm_response|response_data/.test(attributes!));
     if (world.invented?.at === index) return { ...made, attributes: JSON.stringify({ "openinference.span.kind": "LLM", "output.value": invented(calls, world.invented.shape, world.paired!) }) };
     // The exporter reports what it left out. Text that is still there does not show that nothing else was.
     if (hidden === "dropped") return { ...made, attributes: JSON.stringify({ "gen_ai.operation.name": "chat", "gen_ai.completion.0.content": "Let me check." }), otlp_evidence: JSON.stringify({ droppedAttributesCount: 2, events: [] }) };
@@ -167,19 +201,22 @@ function possible(world: World): number[] {
   };
   visit(0, world.runs.map(run => ({ ...run, recorded: true, by: [] })));
   const names = world.runs.map(run => run.name!), masks = checks.map(() => 0);
-  const unread = hidden ? [null, null] : [];
+  const unread = hidden || world.pair && OTHER_CALL.some(as => as === world.pair!.as) ? [null, null] : [];
   for (const missing of states.values()) outcomes(names, [...missing, ...unread]).forEach((mask, index) => { masks[index] |= mask; });
   return masks;
 }
 
 interface Tally { worlds: number; verdicts: number; inconclusive: number; avoidable: Record<string, number>; mistakes: number; wrong: string[] }
-const verdicts = new Map<string, Status[]>();
+const verdicts = new Map<number | bigint, Status[]>();
+function verdictsOf(snapshot: Snapshot): Status[] {
+  const key = Bun.hash(JSON.stringify(snapshot)), found = verdicts.get(key) ?? checks.map(check => check.judge(snapshot));
+  verdicts.set(key, found);
+  return found;
+}
 function judge(label: string, worlds: Iterable<World>, judged = checks): Tally {
   const tally: Tally = { worlds: 0, verdicts: 0, inconclusive: 0, avoidable: {}, mistakes: 0, wrong: [] };
   for (const world of worlds) {
-    const snapshot = { ...capture(world), capturedAt: 0 }, masks = possible(world), key = JSON.stringify(snapshot);
-    const found = verdicts.get(key) ?? checks.map(check => check.judge(snapshot));
-    verdicts.set(key, found);
+    const snapshot = { ...capture(world), capturedAt: 0 }, masks = possible(world), found = verdictsOf(snapshot);
     tally.worlds++;
     checks.forEach((check, index) => {
       if (!judged.includes(check)) return;
@@ -215,8 +252,7 @@ describe("tool evidence against an independent oracle", () => {
     const replies = ["Done.", '{"refund": 249}\n\nLet me know if you need more.', '{"refund": 249,}', '{"refund": 249}\n{"refund": 12}', '[{"order":25}] is your only open order.', '{"refund": 249}'];
     let at = 0;
     for (const world of everyWorld(requestKinds, 2, multisets(runKinds, 2))) {
-      const reply = replies[at++ % replies.length], verdictsOf = (snapshot: Snapshot) => checks.map(check => check.judge(snapshot));
-      const [found, expected] = [verdictsOf(capture({ ...world, reply })), verdictsOf(capture(world))];
+      const reply = replies[at++ % replies.length], [found, expected] = [{ ...world, reply }, world].map(world => verdictsOf({ ...capture(world), capturedAt: 0 }));
       if (found.join() !== expected.join()) expect({ world, reply, found }).toEqual({ world, reply, found: expected });
     }
     expect(at).toBeGreaterThan(5_000);
@@ -232,6 +268,23 @@ describe("tool evidence against an independent oracle", () => {
     };
     expect(judge("unreadable", worlds()).wrong).toEqual([]);
   }, 120_000);
+
+  test("an empty span relies on another one only if both are certain to be the same call", () => {
+    const worlds = function* (kinds: readonly NonNullable<World["pair"]>["as"][]) {
+      for (const world of everyWorld(requestKinds, 2, multisets(runKinds, 2))) {
+        for (let at = 0; at < (world.layout === "one response" ? 1 : world.requests.length); at++) for (const as of kinds) if (world.layout !== "nested" || as.startsWith("adk")) yield { ...world, pair: { at, as } };
+      }
+    };
+    expect(judge("pairs, another call", worlds(OTHER_CALL)).wrong).toEqual([]);
+    const tally = judge("pairs, same call", worlds(SAME_CALL));
+    expect(tally.wrong).toEqual([]);
+    expect(tally.worlds).toBeGreaterThan(5_000);
+    // The empty span adds no doubt: the verdicts are those of the same trace without it.
+    for (const world of worlds(SAME_CALL)) {
+      const [found, expected] = [world, { ...world, pair: { ...world.pair!, alone: true } }].map(world => verdictsOf({ ...capture(world), capturedAt: 0 }));
+      if (found.join() !== expected.join()) expect({ world, found }).toEqual({ world, found: expected });
+    }
+  }, 300_000);
 
   test("a response in a shape that nobody has seen never leads to a wrong verdict", () => {
     const named = requestKinds.filter(call => call.name !== null);

@@ -69,6 +69,7 @@ describe("isolated team store", () => {
     const reply = attr("ai.response.text", "You would get $249 back.");
     expect(verdict([], reply)).toBe("pass");
     expect(verdict([{ name: "retry", attributes: [] }], reply)).toBe("pass");
+    expect(verdict([event], reply)).toBe("inconclusive");
     for (const events of [[], [event]]) expect(verdict(events)).toBe("inconclusive");
     expect(verdict([event], attr("gen_ai.output.messages", '[{"role":"assistant","parts":[{"type":"text","content":"You would get $249 back."}]}]'))).toBe("pass");
   });

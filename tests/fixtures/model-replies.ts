@@ -73,6 +73,12 @@ export const VENDOR_RESPONSES: Record<string, unknown> = {
   responsesSchema: { id: "resp_1", object: "response", status: "completed", model: "gpt-5", output: [{ type: "message", id: "msg_1", status: "completed", role: "assistant", content: [{ type: "output_text", text: '{"refund":249}', annotations: [] }] }],
     text: { format: { type: "json_schema", name: "refund_answer", strict: true, schema: { type: "object", properties: { refund: { type: "number" } } } } }, tools: [], tool_choice: "auto" },
   // No source read for the rest.
+  mistralReference: done({}, {}, [{ type: "text", text: "Done." }, { type: "reference", reference_ids: [1, 2] }]),
+  haystackReasoning: { replies: [{ role: "assistant", meta: { finish_reason: "stop" }, name: null, content: [{ reasoning: { reasoning_text: "The order is late.", extra: {} } }, { text: "Done." }] }] },
+  openaiAudio: done({}, { refusal: null, audio: { id: "audio_1", data: "aGk=", expires_at: 1, transcript: "Done." } }, null),
+  anthropicEmptyRefusal: anthropic({ content: [], stop_reason: "refusal", stop_details: { type: "refusal", category: "cyber", explanation: "The request is not allowed." } }),
+  geminiBlockedReply: { candidates: [{ finishReason: "SAFETY", index: 0, safetyRatings: [{ category: "HARM_CATEGORY_HARASSMENT", probability: "HIGH", blocked: true }] }], usageMetadata: { promptTokenCount: 1 } },
+  geminiBlockedPrompt: { promptFeedback: { blockReason: "SAFETY", safetyRatings: [{ category: "HARM_CATEGORY_HARASSMENT", probability: "HIGH" }] }, usageMetadata: { promptTokenCount: 1 }, modelVersion: "gemini-2.5-flash" },
   lmStudio: done({ stats: { tokens_per_second: 51.4, time_to_first_token: 0.1, generation_time: 0.9, stop_reason: "eosFound" }, model_info: { arch: "llama", quant: "Q4_K_M", format: "gguf" }, runtime: { name: "llama.cpp-mac", version: "1.0", supported_formats: ["gguf"] } }),
   fireworks: done({ perf_metrics: { "server-time-to-first-token": "0.1", "fireworks-deployment": "accounts/a" } }),
   azureSearch: done({}, { context: { citations: [{ content: "30 days", title: "Policy", url: "https://a.b", filepath: "policy.md", chunk_id: "0" }], intent: '["refund policy"]' } }),

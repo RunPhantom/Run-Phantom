@@ -76,7 +76,9 @@ A request that is left over puts its tool in doubt. So does any tool it could me
 
 Absence needs proof, so the reader does not look for known dangerous formats. Each part of a response ends as requests that were read, as proven free of requests, or as unreadable. Unreadable data leaves every absent tool in doubt.
 
-- **Empty responses.** A model span without a reply or a call proves nothing, whatever its finish reason says. That includes empty text, an empty message and reasoning without an answer. This holds for wrapper spans too, even if a model span inside them has a reply. Only a call that failed before it had a finish reason or output tokens is exempt. **If your exporter does not record response content, every check that needs an absent tool is inconclusive.** Turn on content capture to use such checks. An explicit empty list of calls, such as `ai.response.toolCalls` with `[]`, is enough.
+- **Empty responses.** A model span without a reply or a call proves nothing, whatever its finish reason says. That includes empty text, an empty message, a `gen_ai.choice` event without content and reasoning without an answer. This holds for wrapper spans too, even if a model span inside them has a reply. An explicit empty list of calls, such as `ai.response.toolCalls` with `[]`, is enough. So is a reply that states why the provider withheld it, such as a Gemini safety block. Three kinds of span need no reply: a call that failed before any of its response arrived (no response id, first chunk, finish reason or output tokens), an embedding or rerank span, and a span whose response is certain to be on another one, as described below.
+- **Content capture.** **If your exporter does not record response content, every check that needs an absent tool is inconclusive.** The check and the source preview then say that the exporter recorded no response content. Turn on content capture in the exporter and capture the run again to decide them.
+- **One call on two spans.** An empty span relies on another span only if both name the same call. Google ADK puts the reply on `call_llm` and opens a `generate_content` span below it: both have the same event id or, for a streamed reply, the same invocation, token counts and finish reason. Logfire ends the span of a streamed request early and writes a "streaming response" record beside it, which has to repeat the request. If the match is not certain, for example with two equal requests and one record, the empty span stays in doubt.
 - **Provider and SDK responses.** Data that opens as a message, a part or a provider reply has to follow that shape. A part of an unknown type makes the response unreadable. An unknown field belongs to the vendor, as `x_groq` does, unless it could be a call: a name in program style beside an object, or a key, type or finish reason of tool use.
 - **JSON answers.** Other JSON is the model's own answer, such as `{"refund": 249}`. It is readable unless a key or a type speaks of tool use, as `tool_name`, `toolName` and `tool-name` do, and no request can be read there.
 - **Text.** Prose, markdown and code are readable. Text is unreadable if it stops inside a JSON document, ends with `[TRUNCATED]`, or shows a call, such as `<tool_call>`, a quoted `"tool_calls"` value or a printed `tool_calls=[...]`. A printed LangChain message has to reach its `id` or a later field. Calls that a prompt taught the model to write are read as requests: ReAct (`Action:` with `Action Input:`), LangChain JSON agents (`action` with `action_input`), harmony (`to=functions.name`), `<invoke name="...">` and Cline's `<use_mcp_tool>`.
@@ -85,16 +87,29 @@ Absence needs proof, so the reader does not look for known dangerous formats. Ea
 - **Masks.** A name with a mask, an ellipsis or a word such as `REDACTED` is unknown. A recorded run with a masked name counts only as written and can be any other tool.
 - **Lists of calls.** An attribute such as `ai.response.toolCalls` has to parse as calls or be empty. Anything else in it is unreadable and settles nothing about the rest of the span.
 - **Repeated keys.** Every value of a repeated JSON key is searched, and a repeated key of tool use makes the response unreadable.
-- **Exporters with their own attributes.** Pydantic AI and Logfire write the exchange to `events`, OpenLIT names requested tools in `gen_ai.tool.name` on the model span, and Google ADK writes `gcp.vertex.agent.llm_response` on a span without a stated role. All of these are read.
+- **Exporters with their own attributes.** Pydantic AI and Logfire write the exchange to `events`, and OpenLIT names requested tools in `gen_ai.tool.name` on the model span. Both are read. So is Google ADK, if its spans hold the replies:
+  - ADK 1.x writes them to `gcp.vertex.agent.llm_response` by default.
+  - ADK 2.x records no replies on its spans by default, so checks are inconclusive. Set `OTEL_SEMCONV_STABILITY_OPT_IN=gen_ai_latest_experimental` and `OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=SPAN_ONLY`, or `ADK_TELEMETRY_SCHEMA_VERSION_OPT_IN=1` for the older spans. The value `true` sends content to log records only, which is not enough.
+  - If the model gives a call no id, ADK numbers it as `lookup_order_0`. Such an id is ignored unless a run repeats it.
 - **Spans around the model.** Calls and results that a chain or agent span lists in `output.value`, `traceloop.entity.output`, `runphantom.output` or Pydantic AI's `all_messages` have to be covered by recorded runs as well.
 
-The price is doubt about some complete replies: JSON about tools or functions (`{"tools": ["hammer"]}`), examples of tool calls, raw lists of stream events, and, for closed lists only, JSON that pairs a name in program style with an object (`{"intent": "refund_request", "entities": {}}`).
+The price is doubt about some complete replies:
+
+- JSON about tools or functions (`{"tools": ["hammer"]}`) and examples of tool calls.
+- Raw lists of stream events, and message parts of a type that is not known.
+- Data nested more than 24 levels deep.
+- For closed lists only, JSON that pairs a name in program style with an object (`{"intent": "refund_request", "entities": {}}`).
+- A streamed ADK reply without token counts, because nothing else ties its two spans together.
+- A streamed request that failed before its first chunk, if the exporter records it as a success with an empty reply, as OpenLLMetry can.
+- Streamed OpenAI Responses calls in older Logfire versions, such as 4.10, which record no reply for them. Version 6.3 does.
 
 These limits can still hide a call:
 
 - A sentence is not searched for names. "Calling issue_refund now" is only text, and so is a call in Base64, percent encoding or another encoding that is not JSON.
+- A call that a prompt taught the model to write as text can be cut before its marker is complete, such as `Action: issue_refund` without `Action Input:`. If the exporter does not mark the cut, it reads as prose.
 - Some models write calls as text in other forms: Cline's own tools (`<issue_refund><amount>`), pythonic calls (`[issue_refund(amount=249)]`), DSPy fields and printed Vertex objects. These put a named tool in doubt, but **allowed** and other closed lists do not see them.
 - Text that a response itself marks as text is what the model said. It can put a named tool in doubt, but **allowed** and other closed lists do not see it. The same holds for JSON answers in reply attributes, for a name without arguments, for a name used as a key, and for a one-word name such as `refund` in an unknown shape.
+- A call listed under a field for sources, such as `citations`, `annotations` or `sources`, is taken as an earlier result that the reply cites. It puts the tool it names in doubt, but **allowed** and other closed lists do not see it.
 - A span around the model counts only for calls in a known shape. Data there that is cut, unknown or only printed gives doubt about a tool only if its text names it as one.
 - Genkit spans (`genkit:output`) and Langfuse spans with only `langfuse.*` attributes are not recognized as model calls, so their tool requests are missed. Send the OpenTelemetry `gen_ai.*` attributes as well.
 - DSPy chain spans with `next_tool_name` or `tool_name_0` are not read. The model span below them usually is.
@@ -106,7 +121,7 @@ One more reading is deliberate: a complete reply that ends with the literal text
 
 One case costs more doubt than it should. A chain whose output keeps earlier turns under `chat_history` or a nested key such as `{"agent": {"messages": []}}`, or ends without a new user message, can count the calls of those turns again.
 
-Every model input that repeats the conversation is read again, so the time grows with its size. On an Apple laptop, a trace of 4,801 spans took roughly 0.1 s without recorded inputs, 0.3 s with 5 earlier steps in each input (6 MB) and 1.2 s with 30 (27 MB).
+Every model input that repeats the conversation is read again, so the time grows with its size. On an Apple laptop, a trace of 4,801 spans took roughly 0.1 s without recorded inputs, 0.3 s with 5 earlier steps in each input (6 MB) and 1.2 s with 30 (27 MB). The slowest trace that we built, 450 inputs that hold nothing but tool calls (18 MB), took 4.5 s on a four-core Linux machine. The daemon answers no other request during that time. The time is linear in the size of the text, and one reply of the largest stored size takes less than 0.1 s.
 
 Names are kept with the snapshot, up to 8 KiB. A trace whose responses state more than that leaves every absent tool in doubt.
 

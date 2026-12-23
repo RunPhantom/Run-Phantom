@@ -20,7 +20,7 @@ export function capturedTurn(snapshot: Snapshot, start: number, end: number): Ca
     runId: snapshot.runId, input: snapshot.input, reply: snapshot.output.value,
     calls: recordedTools(snapshot).map(({ name, error, spanId }) => ({ name, error, spanId })),
     unrecorded: evidence.unrecorded?.length === 0 ? null
-      : { tools: evidence.unrecorded && [...evidence.unrecorded], reason: `${doubtReason(evidence)}.` },
+      : { tools: evidence.unrecorded && [...evidence.unrecorded], reason: `${doubtReason(evidence)}.`, ...(evidence.unrecorded === null && evidence.contentMissing ? { contentMissing: true as const } : {}) },
     ...(evidence.mentioned ? { mentioned: evidence.mentioned } : {}), errors: snapshot.metrics.errorSpans, unavailable: null,
   };
   // The recorded calls belong to this turn even if its reply or their order is unknown, so they can still break the script.

@@ -25,6 +25,8 @@ export interface ToolEvidence {
   unrecorded: readonly string[] | null;
   /** Names that a response states outside any request that could be read. */
   mentioned?: readonly string[];
+  /** Any tool may be missing only because the exporter did not record the answers. */
+  contentMissing?: boolean;
 }
 
 /** Runs with a certain identity. */
@@ -33,7 +35,7 @@ export function recordedTools(snapshot: Snapshot): Snapshot["tools"] {
 }
 export function toolEvidence(snapshot: Snapshot): ToolEvidence {
   return { recorded: recordedTools(snapshot).map(tool => tool.name),
-    unrecorded: snapshot.toolsComplete ? [] : snapshot.unrecordedTools?.length ? snapshot.unrecordedTools : null, mentioned: snapshot.mentionedNames };
+    unrecorded: snapshot.toolsComplete ? [] : snapshot.unrecordedTools?.length ? snapshot.unrecordedTools : null, mentioned: snapshot.mentionedNames, contentMissing: snapshot.responseContentMissing };
 }
 /** Whether a tool may have run more often than its recorded name shows. */
 export function mayHaveMoreRuns({ recorded, unrecorded, mentioned }: ToolEvidence, name: string): boolean {
@@ -43,8 +45,11 @@ export function mayHaveMoreRuns({ recorded, unrecorded, mentioned }: ToolEvidenc
 export function toolState(evidence: ToolEvidence, name: string): ToolState {
   return evidence.recorded.includes(name) ? "ran" : mayHaveMoreRuns(evidence, name) ? "unknown" : "absent";
 }
-export function doubtReason({ recorded, unrecorded, mentioned }: ToolEvidence, names: readonly string[] = []): string {
+/** The user can fix this one, so it never shares its words with damaged evidence. */
+export const CONTENT_MISSING = "The exporter recorded no response content, so the capture cannot show which tools the model requested. Turn on content capture in the exporter to decide this check";
+export function doubtReason({ recorded, unrecorded, mentioned, contentMissing }: ToolEvidence, names: readonly string[] = []): string {
   const spelled = recorded.find(other => names.some(name => other !== name && inNamespace(other, name)));
+  if (unrecorded === null && contentMissing) return CONTENT_MISSING;
   if (unrecorded === null) return "The capture does not show whether every tool the model requested ran";
   if (!unrecorded.length && spelled) return `The recorded tool ${spelled} may be the declared tool under a server namespace`;
   if (!unrecorded.length) return `A model response states ${mentioned?.find(other => names.some(name => mayName(other, name))) ?? "a tool name"}, but not in a request that could be read`;

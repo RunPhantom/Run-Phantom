@@ -22,7 +22,7 @@ export interface CapturedTurn {
   reply: string | null;
   calls: { name: string; error: boolean; spanId: string }[];
   /** Requested tools without a recorded run of their own. Null `tools` means that any tool may be missing. */
-  unrecorded: { tools: string[] | null; reason: string } | null;
+  unrecorded: { tools: string[] | null; reason: string; contentMissing?: true } | null;
   /** Names that a response states outside any request that could be read. */
   mentioned?: readonly string[];
   /** Why the turn cannot pass. Any listed calls are still certain. */

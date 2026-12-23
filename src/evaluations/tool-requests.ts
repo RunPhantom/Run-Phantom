@@ -1,4 +1,4 @@
-import { CALLISH_KEY, firstText, identity, object, parseWhole, readWrapper, ResponseReader, type Entry, type ToolRequest } from "./tool-response";
+import { MAX_KEY, CALLISH_KEY, firstText, identity, object, parseWhole, readWrapper, ResponseReader, type Entry, type ToolRequest } from "./tool-response";
 import { inNamespace } from "./tool-matching";
 import { OTLP_EVIDENCE_LIMITS as STORED } from "../spans/otlp-evidence";
 
@@ -9,6 +9,8 @@ export interface ModelEvents {
   lostAttributes: boolean;
   /** Events were left out and no model event is left, so nothing shows whether one held the response. */
   lostEvents: boolean;
+  /** The span recorded that chunks of a response arrived. */
+  streamed?: boolean;
 }
 export interface SpanRequests {
   /** Calls the model asked for in this span's response. */
@@ -23,6 +25,10 @@ export interface SpanRequests {
   repeated: Set<string>;
   /** Part of the response is missing or was not understood, so it may hide any request. */
   unreadable: boolean;
+  /** The span is a model call without a reply or a call of a tool. It may have asked for any tool. */
+  silent: boolean;
+  /** One attribute holds the whole response of one model call. */
+  full: boolean;
 }
 
 const CALL_LISTS = new Set(["ai.response.toolCalls", "lk.response.function_calls"]);
@@ -161,7 +167,7 @@ function turnCalls(conversation: unknown, names: ToolNames): ToolRequest[] {
 function indexedMessages(attributes: Entry): unknown[][] {
   const conversations = new Map<string, Map<number, Entry & { tool_calls: Entry[] }>>();
   for (const [key, value] of Object.entries(attributes)) {
-    const part = INDEXED_MESSAGE.exec(key);
+    const part = key.length > MAX_KEY ? null : INDEXED_MESSAGE.exec(key);
     if (!part || !Number.isSafeInteger(Number(part[2]))) continue;
     const messages = conversations.get(part[1]) ?? new Map<number, Entry & { tool_calls: Entry[] }>();
     const message = messages.get(Number(part[2])) ?? { tool_calls: [] };
@@ -224,8 +230,9 @@ export function holdsResponse(attributes: Entry): boolean {
     || typeof attributes["gen_ai.request.model"] === "string" && !/embed/i.test(attributes["gen_ai.request.model"]) && keys.some(key => key === "events" || key === "response_data");
 }
 /** Whether the attributes of a failed call show that some of a response had arrived. */
-function answered(attributes: Entry): boolean {
-  return Object.entries(attributes).some(([key, value]) => FINISH_KEY.test(key) || /(?:output|completion)_?tokens$/i.test(key) && Number(value) > 0);
+function answered(attributes: Entry, stored: ModelEvents | null): boolean {
+  return !!stored?.streamed || !!stored?.events.some(event => !INPUT_EVENT.test(event.name))
+    || Object.entries(attributes).some(([key, value]) => /^(?:gen_ai|ai|llm)\.response\.|first_?(?:chunk|token)/i.test(key) || FINISH_KEY.test(key) || /(?:output|completion)_?tokens$/i.test(key) && Number(value) > 0);
 }
 
 /**
@@ -261,7 +268,10 @@ export function readToolRequests(attributes: Entry, stored: ModelEvents | null, 
     } else if (key === "gen_ai.output.messages" || CALL_LISTS.has(key) || generation && !NOT_RESPONSE.test(key) && (RESPONSES.test(key) || REPLIES.test(key) || CALLISH_KEY.test(key) && typeof raw !== "number")) {
       const reader = describe(key, raw);
       // ADK writes a note in place of a response that it could not serialize.
-      if (/llm_response$/.test(key) && typeof raw === "string" && typeof parseWhole(raw) === "string") return "cut";
+      if (/llm_response$/.test(key) && typeof raw === "string") {
+        const response = parseWhole(raw);
+        if (typeof response === "string" || object(response).partial === true) return "cut";
+      }
       return reader.unreadable ? "cut" : reader.recognized ? "response" : "text";
     } else if (generation && WORDS.test(key) && typeof raw === "string") {
       const reader = new ResponseReader();
@@ -278,6 +288,8 @@ export function readToolRequests(attributes: Entry, stored: ModelEvents | null, 
     return null;
   };
   for (const [key, value] of Object.entries(attributes)) {
+    // Such a key can still end in the name of a call, but reading it could take too long.
+    if (key.length > MAX_KEY) { unreadable ||= generation; continue; }
     const part = INDEXED_CALL.exec(key) ?? (generation && !NOT_RESPONSE.test(key) ? LISTED_CALL.exec(key) : null);
     if (part) {
       const field = part[part.length - 1];
@@ -310,11 +322,12 @@ export function readToolRequests(attributes: Entry, stored: ModelEvents | null, 
       append(descriptions, event.name, namedTools(event.attributes));
       continue;
     }
-    const { "gen_ai.event.content": content, ...fields } = event.attributes;
+    const { "gen_ai.event.content": content, ...rest } = event.attributes;
+    const fields = role ? rest : Object.fromEntries(Object.entries(rest).filter(([key]) => !key.startsWith("gen_ai.")));
     const inner = typeof content === "string" ? parseWhole(content) : content;
     const body = inner && typeof inner === "object" && !Array.isArray(inner) ? { ...fields, ...inner } : content === undefined ? fields : { ...fields, content };
     if (role) messages.push({ ...body, role });
-    else cutEvent = describe(event.name, { ...body, role: "assistant", content: body.content ?? null }).unreadable || cutEvent;
+    else cutEvent = describe(event.name, { ...body, role: "assistant" }).unreadable || cutEvent;
   }
   if (messages.length) conversations.push(messages);
   let response = combine(descriptions.values());
@@ -324,10 +337,11 @@ export function readToolRequests(attributes: Entry, stored: ModelEvents | null, 
   }
   names.learn(response);
   // A model always answers something, so a span without a reply or a call left it out. A failed call may have had none.
-  const silent = generation && !said && !response.length && !(failed && !answered(attributes));
+  const silent = generation && !said && !response.length && !(failed && !answered(attributes, stored));
   // Stored event values are capped far below attributes. A cut event matters unless an attribute lists the whole
   // response. Plain text does not, because it can stand beside tool calls that only the event carries.
-  return { response, turns: [...conversations.map(conversation => turnCalls(conversation, names)), ...wrapped].filter(calls => calls.length), mentions, possible, repeated, unreadable: unreadable || cutEvent && !described || silent };
+  return { response, turns: [...conversations.map(conversation => turnCalls(conversation, names)), ...wrapped].filter(calls => calls.length), mentions, possible, repeated, unreadable: unreadable || cutEvent && !described,
+    silent, full: generation && whole && said && !unreadable && !cutEvent && !failed };
 }
 
 function eventValue(value: unknown): unknown {
@@ -347,7 +361,8 @@ function eventAttributes(list: unknown): Entry {
 export const CUT_RESPONSE: SpanEvent = { name: "gen_ai.choice", attributes: { message: "[TRUNCATED]" } };
 /** Model events and reported losses from stored OTLP evidence. Null means that the evidence cannot be read. */
 export function modelEvents(evidence: string | null | undefined): ModelEvents | null {
-  if (!evidence || !/"gen_ai\.|"dropped\w+":\s*[1-9]/.test(evidence)) return { events: [], lostAttributes: false, lostEvents: false };
+  const streamed = /"name":\s?"[^"]{0,80}(?:chunk|first[ _]?token)/i.test(evidence ?? "");
+  if (!evidence || !/"gen_ai\.|"dropped\w+":\s*[1-9]/.test(evidence)) return { events: [], lostAttributes: false, lostEvents: false, streamed };
   let stored: Entry;
   try { stored = object(JSON.parse(evidence)); } catch { return null; }
   const capture = object(stored.capture), lost = (count: unknown) => Number(count) > 0;
@@ -359,5 +374,5 @@ export function modelEvents(evidence: string | null | undefined): ModelEvents | 
   const unexplained = lost(capture.droppedAttributes) && size(stored) < STORED.attributes;
   const incomplete = kept.some(event => !INPUT_EVENT.test(event.name as string) && (unexplained || lost(event.droppedAttributesCount) || size(event) >= STORED.attributes));
   if (events.length && dropped || incomplete) events.push(CUT_RESPONSE);
-  return { events, lostAttributes: lost(stored.droppedAttributesCount), lostEvents: dropped && !events.length };
+  return { events, lostAttributes: lost(stored.droppedAttributesCount), lostEvents: dropped && !events.length, streamed };
 }

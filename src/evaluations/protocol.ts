@@ -90,6 +90,8 @@ export interface Snapshot {
   toolsComplete: boolean;
   /** Set only when every call that may be missing is a request for one of these tools. Absent with incomplete tools means any tool may be missing. */
   unrecordedTools?: string[];
+  /** The only reason why any tool may be missing is that the exporter did not record what the model answered. */
+  responseContentMissing?: true;
   /** Names that a response states outside any request that could be read. They leave a tool with that name in doubt, and no other. */
   mentionedNames?: string[];
   metrics: SnapshotMetrics;

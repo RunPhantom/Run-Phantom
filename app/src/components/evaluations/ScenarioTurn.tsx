@@ -99,7 +99,7 @@ function displayed(text: string | null) {
 export function TurnReport({ turn, result }: { turn: ScenarioTurn; result: TurnResult }) {
   const { actual, expectedInput, reasons } = result;
   const runPath = actual.runId && `/runs/${encodeURIComponent(actual.runId)}`;
-  const unrecorded = actual.unrecorded && (actual.unrecorded.tools ?? ["Unnamed tool"]);
+  const unrecorded = actual.unrecorded && !actual.unrecorded.contentMissing && (actual.unrecorded.tools ?? ["Unnamed tool"]);
   return <>
     {reasons.length > 0 && <ul className="scenario-issues" data-outcome={result.status}>
       {reasons.map((reason, i) => <li key={i}>{reason}</li>)}
@@ -117,7 +117,7 @@ export function TurnReport({ turn, result }: { turn: ScenarioTurn; result: TurnR
         ? <ol>{turn.expectedTools.map((name, i) => <li key={i}><code>{name}</code></li>)}</ol>
         : "No calls"}</dd></div>
       <div><dt>{actual.runId ? "Captured tools" : actual.unavailable ? "Observed tools" : "Mock tools"}</dt>
-        <dd>{!actual.calls.length ? actual.unavailable ? <em>Unavailable</em> : unrecorded ? "No recorded calls" : "No calls" :
+        <dd>{!actual.calls.length ? actual.unavailable ? <em>Unavailable</em> : actual.unrecorded ? "No recorded calls" : "No calls" :
           <ol>{actual.calls.map((call, i) => <li key={i}>
             {call.spanId && runPath ? <Link to={`${runPath}/span/${encodeURIComponent(call.spanId)}`}><code>{call.name}</code></Link> : <code>{call.name}</code>}
             {call.error && <strong className="text-rp-danger"> · Error</strong>}
