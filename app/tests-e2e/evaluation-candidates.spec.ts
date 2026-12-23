@@ -63,9 +63,11 @@ test("candidate matching preserves a chosen response, leaves ambiguous cases ope
   expect(payload.assignments[1]).toMatchObject({ outputSpanId: responseId });
   expect(payload.assignments[2]).toMatchObject({ expectedSnapshotTag: expect.stringMatching(/^[a-f0-9]{64}$/) });
   const results = page.getByRole("region", { name: "Experiment results" });
-  await expect(results.getByRole("article", { name: "Refund: pass" })).toBeVisible();
-  await expect(results.getByRole("article", { name: "Checkout: pass" })).toBeVisible();
-  await expect(results.getByRole("article", { name: "No capture: inconclusive" })).toBeVisible();
+  await expect(results.getByRole("status").first()).toHaveText("completed");
+  for (const [name, words, outcome] of [["Refund", "Passed", "pass"], ["Checkout", "Passed", "pass"], ["No capture", "Could not check", "inconclusive"]]) {
+    await results.getByRole("button", { name: `${words} ${name}`, exact: true }).click();
+    await expect(results.getByRole("article", { name: `${name}: ${outcome}`, exact: true })).toBeVisible();
+  }
 });
 
 test("source runs and earlier runs are labelled for manual use and never filled as a fix", async ({ page, request, runPhantom }, testInfo) => {

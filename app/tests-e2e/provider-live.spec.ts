@@ -109,6 +109,7 @@ for (const [provider, model] of [
     expect(passed.verdict, passed.results[0].checks[0].reason).toBe("pass");
     expect(passed.results[0].checks[0]).toMatchObject({ source: "llm", evaluatorVersion: "rubric:2", status: "pass" });
     expect(passed.results[0].checks[0].score).toBeGreaterThanOrEqual(0.5);
+    await page.getByRole("button", { name: "Passed Checkout result", exact: true }).click();
     await expect(page.getByRole("article", { name: "Checkout result: pass", exact: true })).toBeVisible({ timeout: 10_000 });
     await expect(page.getByLabel("Model judge score", { exact: true })).toBeVisible();
 
@@ -157,7 +158,8 @@ test("live providers: cancelling model grading in the UI retains an interrupted 
   expect(interrupted.results[0].checks.some(check => check.status === "inconclusive")).toBe(true);
   expect(interrupted.verdict).toBe("inconclusive");
   await page.reload();
-  await expect(page.getByRole("combobox", { name: "View experiment", exact: true })).toHaveValue(initial.id);
-  await expect(page.getByRole("region", { name: "Experiment results", exact: true }).getByRole("status")).toHaveText("cancelled");
+  await expect(page).toHaveURL(`${liveUrl}/evaluations/experiments/${initial.id}`);
+  await expect(page.getByRole("region", { name: "Experiment results", exact: true }).getByRole("status").first()).toHaveText("cancelled");
+  await page.getByRole("button", { name: "Could not check Checkout result", exact: true }).click();
   await expect(page.getByRole("article", { name: "Checkout result: inconclusive", exact: true })).toBeVisible();
 });

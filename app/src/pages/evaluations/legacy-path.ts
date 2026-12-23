@@ -1,6 +1,7 @@
 export const EVALUATIONS_PATH = "/evaluations";
 export const DATASETS_PATH = `${EVALUATIONS_PATH}/datasets`;
 export const EXPERIMENTS_PATH = `${EVALUATIONS_PATH}/experiments`;
+export const JUDGE_TRIALS_PATH = `${EVALUATIONS_PATH}/judge-trials`;
 export const COMPARE_PATH = `${EVALUATIONS_PATH}/compare`;
 export const NEW_CASE_PATH = `${EVALUATIONS_PATH}/cases/new`;
 export const CONVERSATIONS_PATH = `${EVALUATIONS_PATH}/conversations`;
@@ -24,6 +25,9 @@ export function withQuery(path: string, params: URLSearchParams | Record<string,
 }
 export function datasetPath(id: string, version?: number | "latest"): string {
   return withQuery(`${DATASETS_PATH}/${encodeURIComponent(id)}`, version ? { version: String(version) } : {});
+}
+export function casePath(datasetId: string, caseId: string, version: number | "latest"): string {
+  return withQuery(`${DATASETS_PATH}/${encodeURIComponent(datasetId)}/cases/${encodeURIComponent(caseId)}`, { version: String(version) });
 }
 export function experimentPath(id: string, caseId?: string): string {
   return withQuery(`${EXPERIMENTS_PATH}/${encodeURIComponent(id)}`, caseId ? { case: caseId } : {});
