@@ -4,6 +4,7 @@ import { isSampleRun } from "../sample-runs";
 import { judgeResponseBytes } from "./judge-request";
 import { loadSnapshot } from "./loader";
 import { normalizeEvaluationInput, type CandidatePreview, type DatasetCase, type Snapshot } from "./protocol";
+import { PROMPT_ONLY_SQL } from "./prompt-run-evidence";
 import { batchPasses, getExperiment, getRevision } from "./store";
 import { EvaluationError, fields, object, parseId } from "./validation";
 
@@ -55,12 +56,6 @@ function sourceTimes(cases: readonly DatasetCase[], baseline: BaselineRuns | nul
     return { after: Math.max(at ?? sourceCapturedAt ?? Infinity, graded), deleted: at === undefined };
   });
 }
-/** A prompt sent from the Playground answers the same question without ever running the agent. */
-function isPromptOnly(runId: string): boolean {
-  return getDrizzleDb().$client.query(`SELECT 1 FROM spans WHERE run_id=? AND parent_span_id IS NULL AND length(CAST(attributes AS BLOB))<=65536
-    AND json_valid(attributes) AND json_extract(attributes,'$."runphantom.playground"') IS NOT NULL LIMIT 1`).get(runId) !== null;
-}
-
 /** One consistent read. Never send the inputs, answers or unrelated run IDs back to the caller. */
 export function previewCandidates(datasetId: string, version: number, selection?: unknown, baselineId?: string): CandidatePreview {
   const db = getDrizzleDb();
@@ -76,7 +71,8 @@ export function previewCandidates(datasetId: string, version: number, selection?
     });
 
     const ids = selection === undefined ? null : requestedRuns(selection, revision.hash, revision.cases.length);
-    const scope = ids ? `WHERE id IN (${ids.map(() => "?").join(",")})` : "ORDER BY last_updated_at DESC, rowid DESC LIMIT ?";
+    // A prompt never ran the agent, and one prompt run could otherwise take most of the places.
+    const scope = ids ? `WHERE id IN (${ids.map(() => "?").join(",")})` : `WHERE NOT ${PROMPT_ONLY_SQL} ORDER BY last_updated_at DESC, rowid DESC LIMIT ?`;
     const recent = db.$client.query(`SELECT CASE WHEN length(CAST(id AS BLOB)) <= 512 THEN id END id,
       started_at startedAt, last_updated_at updatedAt, CASE WHEN length(CAST(metadata AS BLOB)) <= 8192 THEN metadata END metadata,
       COALESCE(length(CAST(metadata AS BLOB)) > 8192, 0) withheld
@@ -108,7 +104,7 @@ export function previewCandidates(datasetId: string, version: number, selection?
       const { id, startedAt, updatedAt, metadata, withheld } = row;
       if (id === null || !Number.isSafeInteger(updatedAt) || withheld) { unchecked(row); continue; }
       if (isSampleRun({ id, metadata })) { result.samples++; continue; }
-      if (ids === null && (baseline?.ids.has(id) || isPromptOnly(id))) continue;
+      if (ids === null && baseline?.ids.has(id)) continue;
       try {
         const snapshot = loadSnapshot(id, undefined, budget);
         if (ids === null && snapshot.origin === "promptRun") continue;

@@ -10,6 +10,16 @@ import { RUNPHANTOM_BIND_HOST } from "./local-access";
 
 const MAX_PORT = 65535;
 
+/** The port an environment variable requires, or undefined when it is unset or blank. */
+export function parsePortSetting(name: string, value: string | undefined): number | undefined {
+  const raw = value?.trim();
+  if (!raw) return undefined;
+  if (!/^[1-9][0-9]{0,4}$/.test(raw) || Number(raw) > MAX_PORT) {
+    throw new Error(`${name} must be a whole number from 1 to ${MAX_PORT}, but it is ${JSON.stringify(value)}.`);
+  }
+  return Number(raw);
+}
+
 export function isPortFree(port: number, host: string = RUNPHANTOM_BIND_HOST): Promise<boolean> {
   return new Promise((resolve) => {
     const server = net.createServer();

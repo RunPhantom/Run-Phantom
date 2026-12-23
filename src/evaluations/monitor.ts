@@ -9,6 +9,7 @@ import { strictEvidenceJson } from "./evidence-reader/json";
 import { readerLimits } from "./evidence-reader/limits";
 import { loadSnapshot } from "./loader";
 import type { MonitorPreview, MonitorRequest, MonitorRow } from "./monitor-protocol";
+import { PROMPT_ONLY_SQL } from "./prompt-run-evidence";
 import { EVALUATION_LIMITS as L, type DatasetCase, type Snapshot } from "./protocol";
 import { evaluateRule } from "./rules";
 import { sanitizeInput } from "./snapshot";
@@ -68,17 +69,19 @@ function frozenCases(request: MonitorRequest): DatasetCase[] {
 
 const status = runStatusSql("r");
 function recentFinished(ids: string[]): Set<string> {
-  // Intersect after selecting the window. An explicit ID cannot reach older history.
-  const rows = db().query(`WITH recent AS MATERIALIZED (
+  // Intersect after selecting the window. An explicit ID cannot reach older history. Prompt runs take no place in it, but one that was asked for gets its own reason.
+  const chosen = ids.map(() => "?").join(",");
+  const rows = db().query(`WITH agents AS (SELECT id,metadata FROM runs WHERE NOT ${PROMPT_ONLY_SQL} ORDER BY last_updated_at DESC, rowid DESC LIMIT ${LIMIT.recent}),
+    recent AS MATERIALIZED (
       SELECT CASE WHEN length(CAST(id AS BLOB))<=512 AND coalesce(length(CAST(metadata AS BLOB)),0)<=${LIMIT.metadataBytes} THEN id END AS id,
         CASE WHEN length(CAST(metadata AS BLOB))<=${LIMIT.metadataBytes} THEN metadata END AS metadata
-      FROM runs ORDER BY last_updated_at DESC, rowid DESC LIMIT ${LIMIT.recent}
+      FROM (SELECT * FROM agents UNION ALL SELECT id,metadata FROM runs WHERE id IN (${chosen}) AND ${PROMPT_ONLY_SQL})
     )
-    SELECT r.id,r.metadata FROM recent r WHERE r.id IN (${ids.map(() => "?").join(",")}) AND CASE
+    SELECT r.id,r.metadata FROM recent r WHERE r.id IN (${chosen}) AND CASE
       WHEN r.metadata IS NOT NULL AND NOT json_valid(r.metadata) THEN 0
       WHEN r.metadata IS NOT NULL AND json_type(r.metadata)!='object' THEN 0
       WHEN EXISTS(SELECT 1 FROM spans WHERE run_id=r.id LIMIT 1 OFFSET ${LIMIT.spans}) THEN 0
-      ELSE ${status.finished} AND ${status.replay} IS NULL END`).all(...ids) as { id: string; metadata: string | null }[];
+      ELSE ${status.finished} AND ${status.replay} IS NULL END`).all(...ids, ...ids) as { id: string; metadata: string | null }[];
   return new Set(rows.filter(row => !isSampleRun(row) && !(row.metadata && hasDuplicateJsonKeys(row.metadata))).map(row => row.id));
 }
 
@@ -149,6 +152,7 @@ function checkRun(runId: string, cases: DatasetCase[], eligible: boolean, reques
   try { snapshot = readableSnapshot(runId); }
   catch (error) { if (error instanceof EvaluationError) return row; throw error; }
   if (!snapshot || snapshot.input === null) return row;
+  if (snapshot.origin === "promptRun") return { ...row, reason: "A prompt run never ran your agent." };
   row.sourceSpanId = snapshot.output.spanId;
   const input = normalizedInput(snapshot.input);
   const matches = cases.filter(item => item.input !== null && normalizedInput(item.input) === input);

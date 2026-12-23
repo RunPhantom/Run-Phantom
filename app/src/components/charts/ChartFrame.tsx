@@ -1,4 +1,5 @@
-import { useId, useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode, useRef, useLayoutEffect, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import { cn } from "@/lib/utils";
 
 export interface LegendItem { label: string; color: string; shape?: "square" | "line"; muted?: boolean }
@@ -100,13 +101,33 @@ export function ChartDataTable({ table }: { table: ChartTable }) {
   );
 }
 
+/** The same readout for a chart in a scrolling box, which would cut it off. It is drawn over the page, beside `x` of the chart. */
+export function FloatingTooltip({ chart, x, children }: { chart: RefObject<HTMLElement | null>; x: number; children: ReactNode }) {
+  const tip = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const place = () => {
+      const from = chart.current?.getBoundingClientRect(), element = tip.current;
+      if (!from || !element) return;
+      const { width, height } = element.getBoundingClientRect(), at = from.left + x;
+      element.style.left = `${at + 12 + width <= window.innerWidth - EDGE_PX ? at + 12 : Math.max(EDGE_PX, at - 12 - width)}px`;
+      element.style.top = `${Math.max(EDGE_PX, Math.min(from.top + 4, window.innerHeight - height - EDGE_PX))}px`;
+    };
+    place();
+    document.addEventListener("scroll", place, true);
+    return () => document.removeEventListener("scroll", place, true);
+  });
+  return createPortal(<div ref={tip} role="presentation" data-chart-tooltip className={cn(TOOLTIP, "fixed z-50 max-w-[calc(100vw-16px)]")}>{children}</div>, document.body);
+}
+const EDGE_PX = 8;
+const TOOLTIP = "pointer-events-none min-w-[148px] rounded-sm border border-rp-line bg-rp-surface px-2.5 py-2 text-12 leading-5 text-rp-ink shadow-e3";
+
 /** Floating readout positioned inside a relatively positioned chart box; flips left near the right edge. */
 export function ChartTooltip({ x, width, children }: { x: number; width: number; children: ReactNode }) {
   const flip = x > width * 0.6;
   return (
     <div
       role="presentation"
-      className="pointer-events-none absolute top-1 z-10 min-w-[148px] rounded-sm border border-rp-line bg-rp-surface px-2.5 py-2 text-12 leading-5 text-rp-ink shadow-e3"
+      className={cn(TOOLTIP, "absolute top-1 z-10")}
       style={flip ? { right: Math.max(0, width - x + 12) } : { left: x + 12 }}
     >
       {children}

@@ -266,7 +266,8 @@ test("copies the brief, or shows it when the browser refuses", async ({ page, co
   await page.getByRole("button", { name: "Copy fix brief" }).click();
   await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Copied" })).toBeFocused();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(answers.brief);
+  // The clipboard of Windows writes its own line endings.
+  expect((await page.evaluate(() => navigator.clipboard.readText())).replaceAll("\r\n", "\n")).toBe(answers.brief);
   await page.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error("refused")); });
   await page.getByRole("button", { name: /Copied|Copy fix brief/ }).click();
   await expect(page.getByRole("dialog", { name: "Copy the fix brief" }).getByLabel("Fix brief")).toHaveValue(answers.brief as string);

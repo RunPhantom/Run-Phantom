@@ -229,3 +229,8 @@
   .case-sheet-body { padding: 16px 16px 16px; }
 }
 @media (prefers-reduced-motion: reduce) { .evidence-skeleton > span { animation: none; } }
+
+/* The same checks outside a case, for example in a live check. The page around it already has the margins. */
+.evaluation-workspace.check-list-editor { display: grid; gap: 12px; max-width: none; padding: 0; }
+.check-list-editor > * { min-width: 0; }
+.check-list-editor > [data-add-check] { justify-self: start; }

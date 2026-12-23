@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { HelpCircle } from "lucide-react";
-import { ago } from "../utils/helpers";
+import { ago, runStatus, runStatusTone } from "../utils/helpers";
+import { Badge } from "@/components/ui/badge";
 import { Dots } from "./Icons";
 import { ToolCallPill } from "./ToolCallPill";
 import { SubAgentBlock } from "./ChatFlow";
@@ -44,6 +45,7 @@ function UserMessage({ content }: { content: string }) {
 }
 
 function TurnDivider({ index, run, onOpen, onHover }: { index: number; run: Run; onOpen: () => void; onHover: (hovering: boolean) => void }) {
+  const status = runStatus(run);
   return (
     <div className="flex items-center gap-3 px-4 pb-2 pt-6">
       <div className="h-px flex-1 bg-rp-line" />
@@ -51,6 +53,7 @@ function TurnDivider({ index, run, onOpen, onHover }: { index: number; run: Run;
         Run {index + 1}
       </span>
       <span className="rp-meta">{ago(run.started_at)}</span>
+      {status.status !== "complete" && <Badge tone={runStatusTone(status.status)} title={status.detail} data-convo-run-status={status.status}>{status.label}</Badge>}
       <button
         className="h-7 rounded-control border border-rp-line bg-rp-surface px-2 text-[12px] font-medium text-rp-blue transition-[background-color,border-color] duration-250 ease-standard hover:border-rp-wash-border hover:bg-rp-wash"
         onMouseEnter={() => onHover(true)}
@@ -144,6 +147,19 @@ export function ConvoDetail({ convoId, onOpenTurn }: { convoId: string; onOpenTu
                 <div className="text-message leading-relaxed text-rp-ink">
                   <Markdown>{evt.content}</Markdown>
                 </div>
+              </div>
+            );
+          }
+
+          if (evt.type === "llm_stop") {
+            return (
+              <div key={`ls${i}`} className="px-4 py-2" style={{ opacity: dimmed ? 0.35 : 1, transition: "opacity 250ms cubic-bezier(.25,.1,.25,1)" }}>
+                {evt.error
+                  ? <div data-convo-error className="max-w-[85%] rounded-sm border border-rp-danger-border bg-rp-danger-soft px-3 py-2">
+                      <p className="text-[12px] font-medium text-rp-danger">The model call failed</p>
+                      <pre tabIndex={0} aria-label="Error message" className="sb mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-words font-mono text-[12px] leading-relaxed text-rp-danger">{evt.error}</pre>
+                    </div>
+                  : <p className="max-w-[85%] text-[13px] leading-6 text-rp-ink-muted">No answer text. Generation stopped early: <span className="font-mono text-rp-ink">{evt.reason}</span>.</p>}
               </div>
             );
           }

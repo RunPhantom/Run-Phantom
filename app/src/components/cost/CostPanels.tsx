@@ -32,7 +32,7 @@ export function CostPanel({ id, title, meta, children, className, footer, label 
 
 export function WindowToggle({ value, onChange }: { value: CostWindow; onChange: (next: CostWindow) => void }) {
   return (
-    <div role="group" aria-label="Time window" className="flex h-8 overflow-hidden rounded-control border border-rp-line bg-rp-surface" data-cost-window>
+    <div role="group" aria-label="Time window" className="flex min-h-8 overflow-hidden rounded-control border border-rp-line bg-rp-surface" data-cost-window>
       {COST_WINDOWS.map(option => (
         <button
           key={option}
@@ -227,7 +227,7 @@ export function SpendOverTime({ report, source, window, view, onViewChange }: {
         summary={summary}
         legend={view === "tokens" ? TOKEN_SERIES.map(item => ({ label: item.label, color: item.color })) : undefined}
         actions={
-          <div role="group" aria-label="Chart measure" className="flex h-7 overflow-hidden rounded-control border border-rp-line">
+          <div role="group" aria-label="Chart measure" className="flex min-h-7 overflow-hidden rounded-control border border-rp-line">
             {(["spend", "tokens"] as const).map(option => (
               <button key={option} type="button" aria-pressed={view === option} onClick={() => onViewChange(option)}
                 className={cn("border-l border-rp-line px-2.5 text-12 transition-colors duration-fast first:border-l-0 focus-visible:relative focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[color:var(--rp-focus)]",
@@ -262,9 +262,10 @@ function bucketNotes(bucket: CostBucket, view: "spend" | "tokens"): string[] | u
   return notes;
 }
 
-function tokenPair(input: number | null, output: number | null): string {
+/** Tokens in and out with their gaps: "1,200 / 80", "1,200 / 80+" when some calls have no counts, "—" when none do. */
+export function tokenCellText(input: number | null, output: number | null, unknown: number): string {
   if (input === null && output === null) return "—";
-  return `${input === null ? "?" : compact(input)} / ${output === null ? "?" : compact(output)}`;
+  return `${input === null ? "?" : compact(input)} / ${output === null ? "?" : compact(output)}${unknown ? "+" : ""}`;
 }
 
 export function ModelTable({ report, source, window, modelHref }: { report: CostAnalyticsReport; source: EstimateSource; window: CostWindow; modelHref?: (model: string) => string }) {
@@ -286,7 +287,7 @@ export function ModelTable({ report, source, window, modelHref }: { report: Cost
         bar={{ header: costHeader, value: row => row.spend ?? 0 }}
         columns={[
           { id: "calls", header: "Calls", cell: row => row.calls.toLocaleString("en-US") },
-          { id: "tokens", header: "Tokens in / out", className: "max-sm:hidden", cell: row => <span title={row.tokenUnknown ? `${row.tokenUnknown} ${row.tokenUnknown === 1 ? "call" : "calls"} without token counts` : undefined}>{tokenPair(row.inputTokens, row.outputTokens)}{row.tokenUnknown ? "+" : ""}</span> },
+          { id: "tokens", header: "Tokens in / out", className: "max-sm:hidden", cell: row => <span title={row.tokenUnknown ? `${row.tokenUnknown} ${row.tokenUnknown === 1 ? "call" : "calls"} without token counts` : undefined}>{tokenCellText(row.inputTokens, row.outputTokens, row.tokenUnknown)}</span> },
           ...(showReported ? [{ id: "reported", header: "Reported", className: "max-md:hidden", cell: (row: ModelRow) => row.reported === null ? <span className="text-rp-ink-subtle">—</span> : fmtCost(row.reported) }] : []),
           { id: "cost", header: costHeader, headerTitle: source === "reported" ? "Cost the calls reported" : "Estimated cost of the calls that could be priced", cell: row => (
             <>

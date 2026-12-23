@@ -1,5 +1,6 @@
 import type { Page, Route } from "@playwright/test";
 import { expect, test } from "./fixtures";
+import type { PlaygroundModelsResponse } from "../src/api/playground";
 import type { PlaygroundCallResult, PlaygroundRunRequest } from "../../src/playground/protocol";
 import { buildPlaygroundOtlp } from "../../src/playground/trace";
 
@@ -29,6 +30,11 @@ function sse(events: Array<[string, unknown]>): string {
 /** Stands in for the provider calls: the daemon's real /api/playground/runs would need live keys. */
 async function mockRuns(page: Page, respond: (body: Record<string, unknown>) => { status?: number; contentType?: string; body: string }) {
   const requests: Record<string, unknown>[] = [];
+  // Run needs a saved key, and this daemon has none.
+  await page.route("**/api/playground/models", async route => {
+    const response = await route.fetch(), models = await response.json() as PlaygroundModelsResponse;
+    await route.fulfill({ response, json: { ...models, providers: models.providers.map(provider => ({ ...provider, configured: true, keySource: provider.keySource ?? "store" })) } });
+  });
   await page.route("**/api/playground/runs", async (route: Route) => {
     const body = route.request().postDataJSON() as Record<string, unknown>;
     requests.push(body);
@@ -54,10 +60,6 @@ test("the editor builds a prompt, validates it and keeps the draft", async ({ pa
 
   const model = page.getByRole("combobox", { name: "Model", exact: true });
   await expect(model).toHaveValue("openai/gpt-5-nano");
-  await expect(page.getByText("No key saved")).toBeVisible();
-  await expect(page.locator("#playground-model-0-key").getByRole("link", { name: "Settings", exact: true })).toHaveAttribute("href", "/settings");
-  await expect(model).toHaveAttribute("aria-describedby", "playground-model-0-key");
-  await expect(model.locator("optgroup").first()).toHaveAttribute("label", "OpenAI · no key");
 
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await expect(page.locator("[data-playground-problem]")).toHaveText("Message 1 is empty. Write a user message or remove it.");
@@ -106,6 +108,39 @@ test("the editor builds a prompt, validates it and keeps the draft", async ({ pa
     params: { maxOutputTokens: 1024 },
     tools: [{ name: "lookup_order", parameters: { type: "object", properties: { id: { type: "string" } } } }],
   });
+});
+
+test("without a saved key Run is disabled and says why", async ({ page, runPhantom }) => {
+  const sent: string[] = []; page.on("request", request => { if (request.url().endsWith("/api/playground/runs")) sent.push(request.url()); });
+  await openPlayground(page, runPhantom.url, { ...baseDraft, messages: [{ id: "a", role: "user", content: "Hi" }], targets: [{ provider: "openai", model: "gpt-5-nano" }, { provider: "anthropic", model: "claude-haiku-4-5-20251001" }] });
+  const model = page.getByRole("combobox", { name: "Model 1", exact: true });
+  await expect(page.getByText("No key saved").first()).toBeVisible();
+  await expect(page.locator("#playground-model-0-key").getByRole("link", { name: "Settings", exact: true })).toHaveAttribute("href", "/settings");
+  await expect(model).toHaveAttribute("aria-describedby", "playground-model-0-key");
+  await expect(model.locator("optgroup").first()).toHaveAttribute("label", "OpenAI · no key");
+  const run = page.getByRole("button", { name: "Run 2 models", exact: true });
+  await expect(run).toBeDisabled(); await expect(run).toHaveAccessibleDescription("Save keys for OpenAI and Anthropic to run these models. Open Settings");
+  await page.getByRole("textbox", { name: "Content of message 1" }).focus(); await page.keyboard.press(`${await modKey(page)}+Enter`);
+  await page.waitForTimeout(200); expect(sent).toEqual([]);
+  await page.getByRole("button", { name: "Remove model 2" }).click(); await expect(page.getByText("Save an OpenAI key to run this model.")).toBeVisible();
+});
+
+test("an answer can be checked with a saved case and saved as a case", async ({ page, runPhantom }) => {
+  await page.request.post(`${runPhantom.url}/api/evaluations/datasets/import`, { data: { format: "runphantom-evaluations/v1", name: "Support", cases: [{ name: "Greeting", input: "Hi", rules: [{ kind: "output", operation: "contains", value: "Hello" }, { kind: "tools", operation: "forbidden", names: ["refund"] }] }] } });
+  const request: PlaygroundRunRequest = { targets: [{ provider: "openai", model: "gpt-5-nano" }], system: "", messages: [{ role: "user", content: "Hi" }], params: { maxOutputTokens: 100 }, tools: [], stream: true, source: null };
+  const traceId = "c".repeat(32), result = callResult({ index: 0, provider: "openai", model: "gpt-5-nano", output: { text: "Hello there", toolCalls: [] }, runId: traceId, spanId: "d".repeat(16) }), now = Date.now();
+  const recorded = await page.request.post(`${runPhantom.url}/v1/traces`, { data: buildPlaygroundOtlp({ request, target: request.targets[0]!, comparisonId: "c", ids: { traceId, rootSpanId: "e".repeat(16), llmSpanId: "d".repeat(16) }, call: { result, startedAt: now - 1200, endedAt: now, sent: { maxOutputTokens: 100, temperature: null, reasoningEffort: null } } }) }); expect(recorded.ok()).toBe(true);
+  await mockRuns(page, () => ({ body: sse([["start", { comparisonId: "c", targets: [] }], ["result", result], ["done", { comparisonId: "c" }]]) }));
+  await openPlayground(page, runPhantom.url, { ...baseDraft, messages: [{ id: "a", role: "user", content: "Hi" }], targets: [{ provider: "openai", model: "gpt-5-nano" }] });
+  await expect(page.getByRole("region", { name: "Apply checks" })).toHaveCount(0);
+  await page.getByRole("button", { name: "Run", exact: true }).click(); await page.getByRole("button", { name: "Apply 2 checks", exact: true }).click();
+  const checks = page.getByRole("article", { name: "Checks for GPT-5 nano" }).getByRole("listitem");
+  await expect(checks.nth(0)).toContainText("Passed"); await expect(checks.nth(1)).toContainText("Could not check");
+  expect((await page.locator("[data-playground-column='0']").boundingBox())!.height).toBeGreaterThan(400);
+  for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 844 }); expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width); }
+  await page.getByRole("link", { name: "Save the answer from GPT-5 nano as a case" }).click(); await expect(page).toHaveURL(new RegExp(`/evaluations/cases/new\\?runId=${traceId}`)); await page.getByRole("radio", { name: "From the run" }).click(); await expect(page.getByRole("region", { name: "From the run", exact: true })).toContainText("Hello there");
+  await page.goBack(); await page.getByRole("button", { name: "Run", exact: true }).click(); await expect(page.getByRole("region", { name: "Apply checks" })).toBeVisible();
+  await page.request.post(`${runPhantom.url}/api/clear`, { data: {} }); await expect(page.getByRole("region", { name: "Apply checks" })).toHaveCount(0); await expect(page.getByRole("link", { name: /as a case$/ })).toHaveCount(0);
 });
 
 test("a key from the daemon's environment is named by its variable, never shown", async ({ page, runPhantom }) => {
@@ -352,6 +387,7 @@ test("Open in Playground offers the replaced draft back", async ({ page, runPhan
 });
 
 test("a failed check moves focus to the field at fault", async ({ page, runPhantom }) => {
+  await mockRuns(page, () => ({ body: "" }));
   await openPlayground(page, runPhantom.url, { ...baseDraft, messages: [{ id: "a", role: "user", content: "Hi" }], toolsEnabled: true, toolsText: "[{\"name\": \"bad name\"}]", targets: [{ provider: "anthropic", model: "claude-haiku-4-5-20251001" }] });
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Tool definitions (JSON)" })).toBeFocused();

@@ -65,7 +65,7 @@ function definition(experiment: Experiment): string {
     }
     const frozen = canonicalCaseDefinitions(experiment.results.map(result => result.case));
     if (createHash("sha256").update(frozen).digest("hex") !== experiment.datasetHash) throw new Error();
-    return JSON.stringify([experiment.datasetId, experiment.datasetVersion, experiment.datasetHash, experiment.evaluationVersion, experiment.snapshotVersion,
+    return JSON.stringify([experiment.datasetId, experiment.datasetVersion, experiment.datasetHash, experiment.evaluationVersion, experiment.snapshotVersion, experiment.origin,
       experiment.results.map(result => [result.caseId, result.checks.map(check => [check.source, check.evaluatorVersion])]).sort((a, b) => String(a[0]) < String(b[0]) ? -1 : String(a[0]) > String(b[0]) ? 1 : 0)]);
   } catch { throw new EvaluationError("Selected experiments require complete identical frozen case definitions and supported versions", 409); }
 }

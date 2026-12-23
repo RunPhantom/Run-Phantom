@@ -1,7 +1,7 @@
 # Model comparisons
 
-Open **Prompts**, select a saved revision and choose **Compare models** beside
-Compile. Choose one to four targets, set the output and temperature limits, and
+Open **Prompts**, select a saved prompt and choose **Compare models** above the
+editor. Choose one to four targets, set the output and temperature limits, and
 confirm **Run comparison**. The saved revision and literal variables are frozen;
 unsaved editor changes are excluded. Merely opening history, compiling or
 exporting never submits a provider request.

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, Download, RefreshCw, Square, Trash2 } from "lucide-react";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
@@ -35,8 +35,8 @@ const outcomes: Record<string, string> = {
 const outcome = (reason: string) => outcomes[reason] ?? `Reason: ${reason.replace(/_/g, " ")}`;
 const failedStates = new Set(["failed", "timeout", "budget_refused", "unavailable", "interrupted", "authority_lost"]);
 const reasons: Record<string, string> = { credentials_unavailable: "Provider access is not configured.", budget_not_configured: "A spending budget is not configured for this server.", overage_fuse: "Observed usage exceeded its reservation. New spending is blocked.", ceiling_reached: "The admitted server budget is fully held or charged." };
-export function Comparison({ client, source, variables, canEdit, canDelete, scopeLabel }: {
-  client: PromptClient; source: PromptRevision | null; variables: Record<string, string>; canEdit: boolean; canDelete: boolean; scopeLabel: string;
+export function Comparison({ client, source, variables, canEdit, canDelete, scopeLabel, checks }: {
+  client: PromptClient; source: PromptRevision | null; variables: Record<string, string>; canEdit: boolean; canDelete: boolean; scopeLabel: string; checks?: (comparisonId: string) => ReactNode;
 }) {
   const key = `${scopeLabel}:${source?.id ?? "history"}:${source?.revision ?? 0}:${source?.templateSha256 ?? ""}`;
   const [view, setView] = useState<View | null>(null), [chosen, setChosen] = useState<string[]>([]);
@@ -162,6 +162,7 @@ export function Comparison({ client, source, variables, canEdit, canDelete, scop
           <ComparisonAccounting attempt={attempt} input={output.input} output={output.outputTokens} rateRevision={current.selected?.request?.rates[attempt.position].revision ?? null} />
         </article>;
       })}</div>
+      {current.selected.request && !pending(current.selected) && checks?.(current.selected.id)}
     </section>}
     {confirm && <div className="prompt-dialog-shade"><div ref={dialog} className="prompt-dialog" role="alertdialog" aria-modal="true" aria-labelledby="comparison-confirm-title" aria-describedby="comparison-confirm-description"><h2 id="comparison-confirm-title">{confirm === "run" ? "Send this saved revision?" : "Clear comparison input and output?"}</h2><p id="comparison-confirm-description">{confirm === "run" ? `Send revision ${source?.revision} with its current literal variables to ${selectedModels.length} selected ${selectedModels.length === 1 ? "model" : "models"} (${selectedModels.map(model => model.model).join(", ")}). The operation cap is $${budget}. Unsaved editor changes are excluded.` : "This permanently removes comparison input and output in this scope. Spend, idempotency receipts and lifetime capacity remain. Saved prompts and captured reports remain available. This cannot be undone."}</p>{confirm === "run" && emptyVariables.length > 0 && <p role="note" className="comparison-error" data-testid="comparison-empty-variables">{emptyVariables.length === 1 ? "This variable is empty" : "These variables are empty"} and will be sent as blank text: {emptyVariables.join(", ")}.</p>}<div className="prompt-actions"><Button size="lg" variant="outline" onClick={() => setConfirm(null)}>Keep working</Button><Button size="lg" onClick={() => { const action = confirm; setConfirm(null); void perform(action === "run" ? run : clear); }}>{confirm === "run" ? "Confirm run comparison" : "Permanently clear comparisons"}</Button></div></div></div>}
   </section>;

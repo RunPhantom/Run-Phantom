@@ -162,7 +162,7 @@ test("Home: a failure opens evaluation or review with the exact run, using the k
   const failure = page.getByRole("listitem").filter({ has: page.locator('[data-needs-a-look="demo_review"]') });
   await failure.locator("[data-needs-a-look]").focus();
   await page.keyboard.press("Tab");
-  await expect(failure.getByRole("link", { name: /^Evaluate / })).toBeFocused();
+  await expect(failure.getByRole("link", { name: /^Create regression case from / })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/evaluations\/cases\/new\?runId=demo_review$/);
   await expect(page.getByRole("heading", { level: 1, name: "Create regression case" })).toBeVisible();
@@ -235,4 +235,69 @@ test("Home: tiles, failures and agents deep-link into Runs with filters", async 
   await page.keyboard.press("h");
   await expect(page).toHaveURL(new RegExp(`${runPhantom.url.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/?$`));
   await expect(page.locator("[data-home-dashboard]")).toBeVisible();
+});
+
+test("failures that share an error pattern are one row, and nothing else is hidden", async ({ page, runPhantom }) => {
+  await replaySamples(runPhantom.url);
+  const group = { key: "k1", signatureVersion: 1, source: "error", agent: "support-agent", step: "issue_refund", errorClass: null, errorCode: null, httpStatus: null, pattern: "Payment provider timed out after <number> ms",
+    messageUse: "compared", runs: 6, firstSeen: Date.now() - 9e6, lastSeen: Date.now() - 6e4, exampleRunIds: ["demo_review"], state: "open" };
+  let days: string | null = null;
+  await page.route("**/api/evaluations/failures?*", route => {
+    days = new URL(route.request().url()).searchParams.get("days");
+    return route.fulfill({ json: { days: Number(days), scannedRuns: 20, failedRuns: 9, ungrouped: 2, hasMore: false, groups: [group, { ...group, key: "k2", step: "lookup_order", runs: 1, state: "returned" }, { ...group, key: "k3", state: "resolved" }] } });
+  });
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await page.goto(runPhantom.url);
+    const panel = page.getByRole("region", { name: "Needs a look" });
+    await expect(panel.locator("[data-failure-group]")).toHaveCount(2);
+    expect(days).toBe("1");
+    await expect(panel.locator("[data-failure-group]").first()).toContainText("Came back");
+    await expect(panel.locator('[data-failure-group="k1"]')).toContainText("6 runs");
+    await expect(panel.locator('[data-failure-group="k1"]')).toContainText("support-agent");
+    await expect(panel.locator('[data-failure-group="k1"]')).toContainText("Payment provider timed out after <number> ms");
+    await expect(panel.getByText("2 failed runs not grouped.", { exact: false })).toBeVisible();
+    await expect(panel.getByRole("link", { name: "All failed runs" })).toHaveAttribute("href", /status=failed/);
+    await expect(panel.getByText("cause", { exact: false })).toHaveCount(0);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0);
+  }
+  // Resolving the last pattern must not bring its runs back one by one.
+  await page.route("**/api/evaluations/failures?*", route => route.fulfill({ json: { days: 1, scannedRuns: 20, failedRuns: 9, ungrouped: 0, hasMore: false, groups: [{ ...group, state: "resolved" }] } }));
+  await page.reload();
+  const panel = page.getByRole("region", { name: "Needs a look" });
+  await expect(panel.getByText("Nothing needs a look. Every error pattern", { exact: false })).toBeVisible();
+  await expect(panel.locator("[data-needs-a-look], [data-failing-tool]")).toHaveCount(0);
+  await page.unroute("**/api/evaluations/failures?*");
+  await page.route("**/api/evaluations/failures?*", route => route.fulfill({ json: { days: 1, scannedRuns: 20, failedRuns: 9, ungrouped: 0, hasMore: false, groups: [group] } }));
+  await page.reload();
+  await page.getByRole("link", { name: "Create regression case from support-agent, issue_refund" }).click();
+  await expect(page).toHaveURL(/\/evaluations\/cases\/new\?runId=demo_review$/);
+});
+
+test("Home does not say that nothing needs a look before it has read every failure", async ({ page, runPhantom }) => {
+  await replaySamples(runPhantom.url);
+  const overview = await (await fetch(`${runPhantom.url}/api/overview?window=24h`)).json() as { recentFailures: unknown[]; topFailingTools: unknown[] };
+  await page.route("**/api/overview?*", route => route.fulfill({ json: { ...overview, recentFailures: [], topFailingTools: [] } }));
+  let answer: object = { status: 500, json: { error: "broken" } };
+  await page.route("**/api/evaluations/failures?*", route => route.fulfill(answer));
+  await page.goto(runPhantom.url);
+  const panel = page.getByRole("region", { name: "Needs a look" });
+  await expect(panel.getByText("No run failed or hit an error", { exact: false })).toBeVisible();
+  await expect(panel.getByText("Nothing needs a look", { exact: false })).toHaveCount(0);
+
+  const report = { days: 1, scannedRuns: 3, failedRuns: 0, ungrouped: 0, hasMore: false, groups: [] as object[] };
+  answer = { json: report };
+  await page.reload();
+  await expect(panel.getByText("Nothing needs a look. No run failed", { exact: false })).toBeVisible();
+
+  // A live check can fail on a run that itself ended well, and its run can have been deleted since.
+  answer = { json: { ...report, groups: [{ key: "c", signatureVersion: 1, source: "standingCheck", agent: "support-agent", step: "Never refund twice", errorClass: null, errorCode: null, httpStatus: null, pattern: null, messageUse: "absent", runs: 1, firstSeen: 1, lastSeen: Date.now(), exampleRunIds: [], state: "open" }] } };
+  await page.reload();
+  await expect(panel.getByText("Live check failed")).toBeVisible();
+  await expect(panel.getByText("Its runs are no longer stored.")).toBeVisible();
+  await expect(panel.getByRole("link", { name: /Create regression case/ })).toHaveCount(0);
+
+  answer = { json: { ...report, groups: [{ key: "broken" }] } };
+  await page.reload();
+  await expect(panel.getByText("No run failed or hit an error", { exact: false })).toBeVisible();
 });

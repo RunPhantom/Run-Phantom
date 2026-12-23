@@ -255,10 +255,13 @@ test("local replay: sidebar rows keep each part on one unclipped line at laptop 
     for (const row of await page.locator("[data-run-id]").all()) {
       const label = `row ${await row.getAttribute("data-run-id")} at ${width}px`;
       const parts = await row.evaluate((rowElement) => Array.from(rowElement.querySelectorAll("*")).flatMap((element) => {
+        if (element.classList.contains("sr-only")) return [];
         const ownText = Array.from(element.childNodes).filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.textContent).join("").trim();
         if (!ownText) return [];
         const box = element.getBoundingClientRect();
-        let clipped = element.scrollWidth > element.clientWidth;
+        // What the user asked, the agent and the id can be long. They end in an ellipsis and keep the whole text in a tooltip.
+        const hasTooltip = element.matches("[data-run-title], [data-run-name], [data-run-short-id]") && !!element.getAttribute("title");
+        let clipped = !hasTooltip && element.scrollWidth > element.clientWidth;
         for (let ancestor = element.parentElement; ancestor && !clipped; ancestor = ancestor.parentElement) {
           if (getComputedStyle(ancestor).overflow === "visible") continue;
           const bounds = ancestor.getBoundingClientRect();
@@ -270,7 +273,7 @@ test("local replay: sidebar rows keep each part on one unclipped line at laptop 
 
       const status = await middle(row.locator("[data-run-list-status]"));
       expect(Math.abs(await middle(row.locator("[data-run-short-id]")) - status), `short id sits on the meta line of ${label}`).toBeLessThan(1);
-      expect(Math.abs(await middle(row.locator("[data-run-age]")) - await middle(row.locator("[data-run-name]"))), `age sits on the title line of ${label}`).toBeLessThan(1);
+      expect(Math.abs(await middle(row.locator("[data-run-age]")) - await middle(row.locator("[data-run-title]"))), `age sits on the title line of ${label}`).toBeLessThan(1);
     }
     await expect(page.getByText("connected", { exact: true })).toBeVisible();
     await page.screenshot({ path: testInfo.outputPath(`replay-row-layout-${width}.png`) });

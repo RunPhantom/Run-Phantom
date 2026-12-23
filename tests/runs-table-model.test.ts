@@ -15,10 +15,12 @@ import {
   modelCell,
   nextSort,
   normalizeColumns,
+  statusCellText,
   toggleColumn,
   tokensCell,
 } from "../app/src/runs/table-model";
 import { RUNS_TABLE_DEFAULT_COLUMNS } from "../src/saved-views-protocol";
+import { deriveRunStatus } from "../src/run-status";
 
 function row(overrides: Partial<RunListRow> = {}): RunListRow {
   return {
@@ -95,29 +97,48 @@ describe("runs table cells", () => {
 
 describe("runs table columns and sort", () => {
   test("column choice keeps canonical order and the run column", () => {
-    expect(toggleColumn(RUNS_TABLE_DEFAULT_COLUMNS, "steps")).toEqual(["status", "run", "agent", "input", "model", "steps", "duration", "tokens", "cost", "errors", "started"]);
+    expect(toggleColumn(RUNS_TABLE_DEFAULT_COLUMNS, "steps")).toEqual(["input", "status", "run", "agent", "model", "steps", "duration", "tokens", "cost", "errors", "started"]);
     const storedBeforeAgent = ["status", "run", "input", "model", "duration", "tokens", "cost", "errors", "started"];
-    expect(normalizeColumns(storedBeforeAgent)).toEqual(storedBeforeAgent);
+    // A choice stored under an older order keeps its columns and follows the current order.
+    expect(normalizeColumns(storedBeforeAgent)).toEqual(["input", "status", "run", "model", "duration", "tokens", "cost", "errors", "started"]);
     expect(toggleColumn(normalizeColumns(storedBeforeAgent), "agent")).toEqual(RUNS_TABLE_DEFAULT_COLUMNS);
     expect(toggleColumn(["run", "cost"], "run")).toEqual(["run", "cost"]);
     expect(normalizeColumns(["cost", "bogus", "cost"])).toEqual(["run", "cost"]);
     expect(normalizeColumns("nope")).toEqual([...RUNS_TABLE_DEFAULT_COLUMNS]);
   });
 
-  test("default columns fit a laptop window beside the sidebar by leaving out Agent, then Input", () => {
+  test("default columns fit a laptop window beside the sidebar by leaving out Agent, then Model, and never Input", () => {
     const rows = [row({ primary_model: "claude-haiku-4-5-20251001", models: ["claude-haiku-4-5-20251001"] })];
-    const tracks = contentTracks(rows, () => "Completed · 1 tool error");
+    const tracks = contentTracks(rows, () => "2 tool errors");
     const at1440 = fitColumns(RUNS_TABLE_DEFAULT_COLUMNS, 1440 - 240, tracks);
     expect(at1440).toContain("input");
     expect(at1440).not.toContain("agent");
     const at1280 = fitColumns(RUNS_TABLE_DEFAULT_COLUMNS, 1280 - 240, tracks);
     expect(at1280).not.toContain("agent");
-    expect(at1280).toEqual(expect.arrayContaining(["status", "run", "model", "duration", "tokens", "cost", "errors", "started"]));
+    expect(at1280).toEqual(expect.arrayContaining(["input", "status", "run", "duration", "tokens", "cost", "errors", "started"]));
     expect(minTableWidth(at1280, tracks)).toBeLessThanOrEqual(1280 - 240);
     expect(fitColumns(RUNS_TABLE_DEFAULT_COLUMNS, 1920 - 240, tracks)).toEqual([...RUNS_TABLE_DEFAULT_COLUMNS]);
   });
 
-  test("a window too narrow even without Input and Agent keeps every chosen column and scrolls sideways", () => {
+  test("a narrow desktop window leaves columns out instead of pushing Input off screen", () => {
+    const tracks = contentTracks([row()], () => "2 tool errors");
+    for (const width of [1200, 1024]) {
+      const fitted = fitColumns(RUNS_TABLE_DEFAULT_COLUMNS, width - 240 - 36, tracks);
+      expect(minTableWidth(fitted, tracks)).toBeLessThanOrEqual(width - 240 - 36);
+      expect(fitted).toEqual(expect.arrayContaining(["input", "status", "run", "duration", "started"]));
+    }
+  });
+
+  test("the column the list is sorted by is never left out", () => {
+    const tracks = contentTracks([row()], () => "2 tool errors");
+    for (const sort of ["cost", "tokens", "errors", "duration"] as const) {
+      const fitted = fitColumns(RUNS_TABLE_DEFAULT_COLUMNS, 1024 - 240 - 36, tracks, sort);
+      expect(fitted).toContain(sort);
+      expect(minTableWidth(fitted, tracks)).toBeLessThanOrEqual(1024 - 240 - 36);
+    }
+  });
+
+  test("a window too narrow even without Agent and Model keeps every chosen column and scrolls sideways", () => {
     expect(fitColumns(RUNS_TABLE_DEFAULT_COLUMNS, 390, {})).toEqual([...RUNS_TABLE_DEFAULT_COLUMNS]);
   });
 
@@ -145,6 +166,17 @@ describe("runs table columns and sort", () => {
     expect(widerContent(wide, { status: 100, model: 104 })).toBe(wide);
     expect(widerContent(wide, { status: 120, model: 180 })).toEqual({ status: 169, model: 180 });
     expect(contentTracksFor(wide)).toEqual({ status: "169px", model: "minmax(135px, 0.8fr)" });
+  });
+
+  test("only a clean finish is left unsaid in a row", () => {
+    const at = 1_000_000_000, said = (evidence: Parameters<typeof deriveRunStatus>[0]) => statusCellText(deriveRunStatus({ last_updated_at: at, span_count: 2, ...evidence }, at + 3_600_000));
+    expect(said({ finished: true })).toBe("");
+    expect(said({ finished: true, error_count: 2, tool_error_count: 2 })).toBe("2 tool errors");
+    expect(said({ finished: true, root_failed: true, error_count: 1 })).toBe("Run failed");
+    expect(said({ finished: false })).toBe("Run interrupted");
+    expect(said({ finished: true, capture_completion: "unavailable" })).toBe("Completion unavailable");
+    expect(said({ finished: false, span_count: 0 })).toBe("No spans recorded");
+    expect(said({ finished: false, replay_outcome: "cancelled" })).toBe("Run cancelled");
   });
 
   test("a header click sorts descending first, then flips", () => {

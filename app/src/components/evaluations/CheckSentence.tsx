@@ -43,13 +43,13 @@ export function CheckSentence({ id, rule, read, result, waiting, snapshot, facts
         <span className="check-row-sentence">{sentence}</span>
       </button>
       {status && (snapshot || status !== "waiting") && <StatusMark status={status} />}
-      <Button variant="ghost" size="icon-sm" className="check-row-remove" disabled={disabled} aria-label={`Remove check ${position}: ${sentence}`} onClick={onRemove}><X aria-hidden="true" /></Button>
+      <Button type="button" variant="ghost" size="icon-sm" className="check-row-remove" disabled={disabled} aria-label={`Remove check ${position}: ${sentence}`} onClick={onRemove}><X aria-hidden="true" /></Button>
     </div>
     {read.ok && result && !waiting && <p className="check-row-reason">{rule.kind === "rubric" ? "A preview never asks a judge." : explainCheck(read.rule, result)} {snapshot && result.status !== "pass" && <StepLinks snapshot={snapshot} spanIds={result.spanIds} newTab />}</p>}
     {!read.ok && (showProblem || problemShown || !editing) && <p className="check-problem" role={showProblem ? "alert" : undefined}>{read.problem}</p>}
     {/* A closed form stays in place, so text that is not part of the check yet is still there and can stop a save. */}
     {opened && Form && <div ref={form} className="check-row-form" style={editing ? undefined : { display: "none" }}><Form rule={expandRule(rule)} onChange={onChange} facts={facts} />
-      <Button variant="outline" size="sm" onClick={() => { setProblemShown(true); onEdit(false); toggle.current?.focus(); }}>Done</Button></div>}
+      <Button type="button" variant="outline" size="sm" onClick={() => { setProblemShown(true); onEdit(false); toggle.current?.focus(); }}>Done</Button></div>}
   </div></li>;
 }
 /** What an incomplete check is about, without pretending to know the missing part. */

@@ -140,6 +140,11 @@ test("a failed forbidden check names the tool that ran", () => {
   expect([status, reason]).toEqual(["fail", "issue_refund was called at step 1."]);
 });
 
+test("a failed forbidden check stays readable when many tools ran", () => {
+  const names = Array.from({ length: 17 }, (_, at) => `${"long_tool_name_".repeat(3)}${at}`);
+  expect(evaluateRule(tools("forbidden", ...names), capture(root, reply, ...names.map(name => call(name)))).reason).toBe(`${names.slice(0, 3).join(", ")} and 14 more were called but must not be.`);
+});
+
 test("a recorded call still breaks a tool path or a limit when no model call was recorded", () => {
   const path = (extra: "forbid" | "allow", ...names: string[]): Rule => ({ kind: "calls", order: "any", extra, calls: names.map(name => ({ name })) });
   const limit = (max: number, tool?: string): Rule => ({ kind: "limit", measure: "toolCalls", max, ...(tool ? { tool } : {}) });

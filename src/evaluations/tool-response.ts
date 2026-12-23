@@ -43,9 +43,23 @@ const HIDDEN = "(?:redacted|masked|filtered|removed|hidden|omitted|elided|scrubb
 const LABEL = `(?:[a-z]{1,20}[ _-])?${HIDDEN}(?:[ _-][^\\[\\]<>(){},:=]{0,80})?`;
 const MARKERS = new RegExp([`\\[{1,3}${LABEL}\\]{1,3}`, `<{1,3}${LABEL}>{1,3}`, `\\{{1,3}${LABEL}\\}{1,3}`,
   // Without square brackets a sentence can hold these words, so the marker has to stand alone.
-  "\\((?:redacted|masked)\\)", "redacted", "__\\w{0,20}(?:redacted|masked)\\w{0,20}__", "\\[object Object\\]", "(?:(?:md5|sha\\d{1,3})[:=-])?(?=\\d{0,127}[a-f])[0-9a-f]{32,128}(?![0-9a-f])"].join("|"), "gi");
-/** Whether the text is a list of markers. They are taken out one by one, because one pattern for the whole list can take exponential time. */
-const isReplaced = (text: string) => { const rest = text.replace(MARKERS, ""); return rest !== text && /^[*#\s,;.]*$/.test(rest); };
+  "\\((?:redacted|masked)\\)", "redacted", "__\\w{0,20}(?:redacted|masked)\\w{0,20}__", "\\[object Object\\]", "(?:(?:md5|sha\\d{1,3})[:=-])?(?=\\d{0,127}[a-f])[0-9a-f]{32,128}(?![0-9a-f])"].join("|"), "iy");
+const BETWEEN_MARKERS = /[*#\s,;.]*/y;
+/**
+ * Whether the text is a list of markers. They are read one by one, because one pattern for the whole list can take exponential
+ * time. No marker starts with a character that can stand between two, so the first text that is neither settles it.
+ */
+function isReplaced(text: string): boolean {
+  for (let at = 0, markers = 0; ; markers++) {
+    BETWEEN_MARKERS.lastIndex = at;
+    at += BETWEEN_MARKERS.exec(text)![0].length;
+    if (at === text.length) return markers > 0;
+    MARKERS.lastIndex = at;
+    const marker = MARKERS.exec(text);
+    if (!marker) return false;
+    at += marker[0].length;
+  }
+}
 /** Whether markers, a mask or a hash replaced the whole value. */
 export function isWithheld(value: unknown): boolean {
   if (typeof value !== "string") return false;
@@ -280,7 +294,7 @@ export class ResponseReader {
     for (const [, name] of (JSON.stringify(item) ?? "").matchAll(/(?<![\w.])([A-Za-z_]\w*)\(/g)) if (isCodeName(name)) this.mentions.add(name);
     if (inner.marked || inner.found.length) for (const name of [...inner.mentions, ...inner.found.map(call => call.name)]) if (name) this.mentions.add(name);
   }
-  private mention(value: string): void { if (value.length <= 128 && NAME.test(value)) this.mentions.add(value); }
+  private mention(value: string): void { if (value.length <= MAX_MENTION && NAME.test(value)) this.mentions.add(value); }
 
   private value(value: unknown, origin: Origin, depth: number, strict = false, slot = false): void {
     if (depth > MAX_DEPTH) { this.unreadable = true; return; }
@@ -483,7 +497,13 @@ function* pieces(text: string, quotes: string): Generator<{ quoted: boolean; tex
   }
   if (start < text.length) yield { quoted: false, text: text.slice(start), unclosed };
 }
+/** False when the text stops in another way than its first character asks for. Then no parser has to build the part before the end. */
+function mayParse(text: string): boolean {
+  const first = text.trimStart()[0], last = text.trimEnd().at(-1);
+  return first === "[" ? last === "]" : first === "{" ? last === "}" : first !== '"' || last === '"';
+}
 function parseJson(text: string): unknown {
+  if (!mayParse(text)) return undefined;
   try { return JSON.parse(text); } catch { /* try without the comma that models often leave before a closing bracket */ }
   if (!/,\s*[}\]]/.test(text)) return undefined;
   try { return JSON.parse([...pieces(text, '"')].map(piece => piece.quoted ? piece.text : piece.text.replace(/,(?=\s*[}\]])/g, "")).join("")); } catch { return undefined; }
@@ -493,7 +513,7 @@ const JSON_START = /^\s*(?:[[{"\d-]|true|false|null)/;
 /** The JSON value that the whole text encodes, also when it was encoded more than once, or else the text. */
 export function parseWhole(text: string): unknown {
   let value: unknown = text;
-  for (let depth = 0; depth < 8 && typeof value === "string" && JSON_START.test(value); depth++) {
+  for (let depth = 0; depth < 8 && typeof value === "string" && JSON_START.test(value) && mayParse(value); depth++) {
     try { value = JSON.parse(value); } catch { return value; }
   }
   return value;
@@ -516,7 +536,7 @@ export function readWrapper(value: unknown): { read: unknown; names: string[]; c
   return { read: documents.length === 1 ? documents[0] : documents, names: unread.flatMap(({ names }) => names), calls: unread.flatMap(({ calls }) => calls) };
 }
 function hasRepeatedKeys(text: string): boolean {
-  if (!JSON_START.test(text)) return false;
+  if (!JSON_START.test(text) || !mayParse(text)) return false;
   let value: unknown = text, encoded = text;
   try { while (typeof value === "string") { encoded = value; value = JSON.parse(value); } } catch { return false; }
   return hasDuplicateJsonKeys(encoded);
@@ -567,20 +587,35 @@ function decode(value: string): Decoded {
 }
 /** Follow the brackets of printed text. `field` is the last name outside of them that has a value. `ends`: nothing was cut. */
 function outline(text: string): { open: boolean; field: string; ends: boolean } {
+  // `bare` is the end of the text outside of the brackets. It is added to in runs, not for every character.
   let depth = 0, field = "", bare = "", unclosed = false;
   for (const piece of pieces(text, "\"'")) {
     unclosed ||= !!piece.unclosed;
     if (piece.quoted) { if (depth <= 0 && bare.endsWith("=")) field = nameBefore(bare) || field; bare = bare.slice(-MAX_KEY) + "''"; continue; }
-    for (const char of piece.text) {
-      if (")]}".includes(char)) depth--;
-      if (depth <= 0) { if (bare.endsWith("=") && char.trim()) field = nameBefore(bare); bare = (bare + char).slice(-MAX_KEY); }
-      if ("([{".includes(char)) depth++;
+    const part = piece.text;
+    let from = depth <= 0 ? 0 : -1, assigned = bare.endsWith("="), value = -1;
+    const keep = (to: number) => {
+      // Only the last value of a run decides, so the names before the others are never looked up.
+      if (value >= 0) { field = nameBefore(bare + part.slice(Math.max(from, value - NAME_CHARS), value)); value = -1; }
+      if (from >= 0 && to > from) bare = (bare + part.slice(Math.max(from, to - MAX_KEY), to)).slice(-MAX_KEY);
+      from = to;
+    };
+    for (let i = 0; i < part.length; i++) {
+      const code = part.charCodeAt(i), closes = code === 41 || code === 93 || code === 125; // ) ] }
+      if (closes && --depth === 0) { from = i; assigned = bare.endsWith("="); }
+      if (depth <= 0) {
+        if (assigned && part[i].trim()) value = i;
+        assigned = code === 61; // =
+      }
+      if ((code === 40 || code === 91 || code === 123) && ++depth === 1) { keep(i + 1); from = -1; } // ( [ {
     }
+    if (depth <= 0) keep(part.length);
   }
   // A last word without a value is a field that was cut.
   return { open: depth > 0, field, ends: depth <= 0 && !unclosed && !/\s[\w.]+=?$/.test(bare.trimEnd()) };
 }
-const nameBefore = (text: string) => /(\w+)=$/.exec(text.slice(-40))?.[1] ?? "";
+const NAME_CHARS = 40;
+const nameBefore = (text: string) => /(\w+)=$/.exec(text.slice(-NAME_CHARS))?.[1] ?? "";
 const isOpen = (text: string) => outline(text).open;
 function isWholeMessage(text: string): boolean { const { ends, field } = outline(text); return ends && LATE_FIELD.test(field); }
 /**
@@ -635,13 +670,32 @@ const TAGS = [/<[|｜/]*\s*(?:\w+:)?(?:tool|function)[-_▁\s]?s?(?:calls?|use)[
 const NO_ACTION = /^\W*(?:final[ _-]?answer|none|n\/a)\W*$/i;
 /** A name next to an object, in either order. */
 const PAIR = /[:=]\s*["']([\w.:/-]+)["']\s*,\s*["']?\w+["']?\s*[:=]\s*(?=\{)|\}\s*,\s*["']?\w+["']?\s*[:=]\s*["']([\w.:/-]+)["']/g;
+const VALUE_CHARS = 200, MAX_MENTION = 128;
+/** The first character of a value that has no quote or bracket, and is no number and none of the words in `NOTHING`. */
+const PLAIN_VALUE = /^[a-eg-mo-sv-z_]$/i, RUN = /[\w.:/-]*/y;
+/** The names of fields that say something even when their value is a plain word. */
+const SPEAKING = new RegExp(`${TOOLISH.source}|(?:type|kind)$`);
+/** Where the text ends without the separators at its end. A pattern would try every one of them in between again. */
+function trimmedEnd(text: string, start: number, end: number): number {
+  while (end > start && ".:/-".includes(text[end - 1])) end--;
+  return end;
+}
 /** Look for a call in text that does not parse. `data` is text that opens like JSON or like a printed object. */
 function readLoose(text: string, data: boolean): { shows: boolean; mentions: string[]; possible: string[] } {
   const mentions: string[] = [];
-  let shows = TAGS.some(tag => tag.test(text)), named = false, args = false;
+  let shows = TAGS.some(tag => tag.test(text)), named = false, args = false, runEnd = 0;
   for (const { index, 0: match, 1: key } of text.matchAll(KEYED)) {
-    const after = text.slice(index + match.length, index + match.length + 200), word = plain(key), kind = /^\\*["'`]?([\w.:/-]+)/.exec(after)?.[1];
-    if (kind) mentions.push(kind.replace(/[.:/-]+$/, ""));
+    const start = index + match.length, word = plain(key);
+    // Most values are plain words. All that they can say is their name, and the names in `a:b:c:d` end together.
+    if (PLAIN_VALUE.test(text[start] ?? "") && !SPEAKING.test(word)) {
+      if (runEnd <= start) { RUN.lastIndex = start; runEnd = start + RUN.exec(text)![0].length; }
+      const end = trimmedEnd(text, start, Math.min(runEnd, start + VALUE_CHARS));
+      if (end - start <= MAX_MENTION) mentions.push(text.slice(start, end));
+      named ||= word === "name";
+      continue;
+    }
+    const after = text.slice(start, start + VALUE_CHARS), kind = /^\\*["'`]?([\w.:/-]+)/.exec(after)?.[1];
+    if (kind) mentions.push(kind.slice(0, trimmedEnd(kind, 0, kind.length)));
     if (/^\\*["'`]?\s*[[{(]/.test(after)) mentions.push(key);
     named ||= word === "name"; args ||= ARGUMENT_KEYS.includes(word) || word === "parameters" ? /^(?:\\*["'`]?\s*[[{]|[*•█<])/.test(after) : false;
     if (SETTINGS.has(word) || NOTHING.test(after)) continue;

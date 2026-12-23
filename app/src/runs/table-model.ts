@@ -10,6 +10,7 @@ import { PRICE_TABLE_AS_OF } from "../../../src/pricing/list-prices";
 import { fmtCost } from "../utils/costs";
 import { fmt, plural } from "../utils/helpers";
 import type { RunListRow } from "../api/runs";
+import type { RunStatusSummary } from "../../../src/run-status";
 
 export { isSampleRun } from "../../../src/sample-runs";
 
@@ -29,14 +30,14 @@ export interface ColumnMeta {
 
 export const COLUMN_META: Record<RunsTableColumn, ColumnMeta> = {
   status: { id: "status", label: "Status", align: "left", track: "172px" },
-  run: { id: "run", label: "Run", align: "left", track: "minmax(240px, 2fr)" },
+  run: { id: "run", label: "Run", align: "left", track: "minmax(184px, 0.9fr)" },
   agent: { id: "agent", label: "Agent", align: "left", track: "minmax(100px, 1fr)" },
-  input: { id: "input", label: "Input", align: "left", track: "minmax(120px, 1.3fr)" },
+  input: { id: "input", label: "Input", align: "left", track: "minmax(220px, 2.4fr)" },
   model: { id: "model", label: "Model", align: "left", track: "minmax(104px, 0.8fr)" },
   steps: { id: "steps", label: "Steps", align: "right", track: "60px" },
   duration: { id: "duration", label: "Duration", sort: "duration", align: "right", track: "minmax(76px, 88px)" },
   tokens: { id: "tokens", label: "Tokens in / out", header: "Tokens", sort: "tokens", align: "right", track: "96px" },
-  cost: { id: "cost", label: "Cost", sort: "cost", align: "right", track: "minmax(100px, 104px)" },
+  cost: { id: "cost", label: "Cost", sort: "cost", align: "right", track: "minmax(108px, 112px)" },
   errors: { id: "errors", label: "Errors", sort: "errors", align: "right", track: "64px" },
   started: { id: "started", label: "Started", sort: "started_at", align: "right", track: "72px" },
 };
@@ -84,7 +85,7 @@ export function contentWidths(rows: readonly RunListRow[], statusLabel: (row: Ru
   }
   const widest = (values: Set<string>, font: string) => Math.max(...[...values].map(value => measure(value, font)));
   return {
-    status: clampPx(CELL_PADDING_PX + STATUS_MARK_PX + SUBPIXEL_SLACK_PX + widest(statuses, STATUS_FONT), 104, 200),
+    status: clampPx(CELL_PADDING_PX + STATUS_MARK_PX + SUBPIXEL_SLACK_PX + widest(statuses, STATUS_FONT), 80, 200),
     model: clampPx(CELL_PADDING_PX + SUBPIXEL_SLACK_PX + widest(models, MODEL_FONT), 104, 220),
   };
 }
@@ -105,19 +106,25 @@ export function contentTracks(rows: readonly RunListRow[], statusLabel: (row: Ru
 }
 
 /**
- * Dropped in this order when the window is too narrow for every chosen column; Run keeps its width instead. Agent goes
- * first because it usually repeats the run name, while Input is the only column showing what the run was asked.
+ * Dropped in this order when the window is too narrow for every chosen column. Agent goes first because it usually
+ * repeats the run name, and Errors before Tokens because Status names them. Input is never dropped: it is the only column
+ * that shows what the run was asked.
  */
-const NARROW_DROP_ORDER: readonly RunsTableColumn[] = ["agent", "input"];
+const NARROW_DROP_ORDER: readonly RunsTableColumn[] = ["agent", "model", "errors", "tokens", "steps", "cost", "duration", "started"];
+/** Agent is shown only when Input can still be this much wider than its minimum. */
+const INPUT_ROOM_PX = 120;
 
 /**
- * The chosen columns that fit `available` px. Agent, then Input, are left out while the rest would overflow. When even
- * that does not fit (phones), every chosen column stays and the table scrolls sideways as before.
+ * The chosen columns that fit `available` px. When too little can be left out (phones), every chosen column stays and the
+ * table scrolls sideways.
  */
-export function fitColumns(columns: readonly RunsTableColumn[], available: number, tracks?: Partial<Record<RunsTableColumn, string>>): RunsTableColumn[] {
+export function fitColumns(columns: readonly RunsTableColumn[], available: number, tracks?: Partial<Record<RunsTableColumn, string>>, sort?: RunsViewSort): RunsTableColumn[] {
   let fitted = [...columns];
   for (const column of NARROW_DROP_ORDER) {
-    if (minTableWidth(fitted, tracks) <= available) return fitted;
+    // Without the column it is sorted by, the order of the list looks random.
+    if (sort && COLUMN_META[column].sort === sort) continue;
+    const room = column === "agent" && fitted.includes("agent") && fitted.includes("input") ? INPUT_ROOM_PX : 0;
+    if (minTableWidth(fitted, tracks) + room <= available) return fitted;
     fitted = fitted.filter(item => item !== column);
   }
   return minTableWidth(fitted, tracks) <= available ? fitted : [...columns];
@@ -137,10 +144,8 @@ const DENSITY_KEY = "runphantom:runs-table:density:v1";
 
 export function normalizeColumns(value: unknown): RunsTableColumn[] {
   if (!Array.isArray(value)) return [...RUNS_TABLE_DEFAULT_COLUMNS];
-  const columns = value.filter((item, index): item is RunsTableColumn =>
-    (RUNS_TABLE_COLUMNS as readonly unknown[]).includes(item) && value.indexOf(item) === index);
-  for (const required of RUNS_TABLE_REQUIRED_COLUMNS) if (!columns.includes(required)) columns.unshift(required);
-  return columns;
+  // Nobody can reorder columns by hand, so a list stored under an older order follows the current one.
+  return RUNS_TABLE_COLUMNS.filter(column => value.includes(column) || RUNS_TABLE_REQUIRED_COLUMNS.includes(column));
 }
 
 export function loadColumns(): RunsTableColumn[] {
@@ -250,6 +255,20 @@ export function agentCell(row: Pick<RunListRow, "agent" | "facts_unavailable">):
 export function errorsCell(row: Pick<RunListRow, "error_count">): CellText {
   if (!row.error_count) return { text: "—", title: "No step ended in an error" };
   return { text: String(row.error_count), title: `${plural(row.error_count, "step")} ended in an error` };
+}
+
+/**
+ * What a row says about its status. A clean finish says nothing, so every other outcome stands out, and errors in a
+ * finished run are named without repeating that it finished.
+ */
+export function statusCellText(status: Pick<RunStatusSummary, "status" | "label">): string {
+  return status.status === "complete" ? "" : status.status === "completed_with_errors" ? status.label.replace(/^Completed · /, "") : status.label;
+}
+
+/** The same for a whole row: a run that has not finished cleanly by itself can have errors too. */
+export function rowStatusText(row: RunListRow, status: RunStatusSummary): string {
+  const text = statusCellText(status);
+  return row.error_count && ["live", "quiet", "interrupted"].includes(status.status) ? `${text} · ${plural(row.error_count, "error")}` : text;
 }
 
 /** "gpt-5-nano-2025-08-07" reads as "gpt-5-nano" in a narrow cell; the tooltip keeps the exact id. */

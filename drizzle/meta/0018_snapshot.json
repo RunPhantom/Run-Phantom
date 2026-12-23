@@ -1,7 +1,7 @@
 {
   "version": "6",
   "dialect": "sqlite",
-  "id": "84629a07-12e3-4fe8-b962-28b4549fafaf",
+  "id": "5f648b8d-762b-4e24-955d-994334038a5d",
   "prevId": "4a575f87-3518-4dc5-b096-98527b7158a6",
   "tables": {
     "annotations": {
@@ -78,42 +78,6 @@
       "compositePrimaryKeys": {},
       "uniqueConstraints": {},
       "checkConstraints": {}
-    },
-    "code_versions": {
-      "name": "code_versions",
-      "columns": {
-        "digest": {
-          "name": "digest",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "record": {
-          "name": "record",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {},
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {
-        "code_versions_record": {
-          "name": "code_versions_record",
-          "value": "length(\"code_versions\".\"digest\")=64 AND json_valid(\"code_versions\".\"record\") AND length(cast(\"code_versions\".\"record\" AS BLOB))<=16777216"
-        }
-      }
     },
     "coding_hook_entities": {
       "name": "coding_hook_entities",
@@ -3345,90 +3309,6 @@
         }
       }
     },
-    "evaluation_fix_checks": {
-      "name": "evaluation_fix_checks",
-      "columns": {
-        "id": {
-          "name": "id",
-          "type": "text",
-          "primaryKey": true,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "operation_key": {
-          "name": "operation_key",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "request_digest": {
-          "name": "request_digest",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "status": {
-          "name": "status",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        },
-        "run_id": {
-          "name": "run_id",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "record": {
-          "name": "record",
-          "type": "text",
-          "primaryKey": false,
-          "notNull": false,
-          "autoincrement": false
-        },
-        "created_at": {
-          "name": "created_at",
-          "type": "integer",
-          "primaryKey": false,
-          "notNull": true,
-          "autoincrement": false
-        }
-      },
-      "indexes": {
-        "evaluation_fix_checks_operation": {
-          "name": "evaluation_fix_checks_operation",
-          "columns": [
-            "operation_key"
-          ],
-          "isUnique": true
-        },
-        "evaluation_fix_checks_run": {
-          "name": "evaluation_fix_checks_run",
-          "columns": [
-            "run_id",
-            "\"created_at\" desc"
-          ],
-          "isUnique": false
-        }
-      },
-      "foreignKeys": {},
-      "compositePrimaryKeys": {},
-      "uniqueConstraints": {},
-      "checkConstraints": {
-        "evaluation_fix_checks_digest": {
-          "name": "evaluation_fix_checks_digest",
-          "value": "length(\"evaluation_fix_checks\".\"request_digest\")=64"
-        },
-        "evaluation_fix_checks_status": {
-          "name": "evaluation_fix_checks_status",
-          "value": "\"evaluation_fix_checks\".\"status\" IN ('running','completed','cancelled','interrupted')"
-        }
-      }
-    },
     "evaluation_judge_index": {
       "name": "evaluation_judge_index",
       "columns": {
@@ -5510,8 +5390,8 @@
         }
       }
     },
-    "run_code_versions": {
-      "name": "run_code_versions",
+    "run_arrivals": {
+      "name": "run_arrivals",
       "columns": {
         "run_id": {
           "name": "run_id",
@@ -5520,15 +5400,29 @@
           "notNull": true,
           "autoincrement": false
         },
-        "digest": {
-          "name": "digest",
-          "type": "text",
+        "first_at": {
+          "name": "first_at",
+          "type": "integer",
           "primaryKey": false,
           "notNull": true,
           "autoincrement": false
         },
-        "recorded_at": {
-          "name": "recorded_at",
+        "last_at": {
+          "name": "last_at",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "writes": {
+          "name": "writes",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "checked_writes": {
+          "name": "checked_writes",
           "type": "integer",
           "primaryKey": false,
           "notNull": true,
@@ -5536,18 +5430,19 @@
         }
       },
       "indexes": {
-        "run_code_versions_digest": {
-          "name": "run_code_versions_digest",
+        "run_arrivals_unchecked": {
+          "name": "run_arrivals_unchecked",
           "columns": [
-            "digest"
+            "last_at"
           ],
-          "isUnique": false
+          "isUnique": false,
+          "where": "\"run_arrivals\".\"writes\"<>\"run_arrivals\".\"checked_writes\""
         }
       },
       "foreignKeys": {
-        "run_code_versions_run_id_runs_id_fk": {
-          "name": "run_code_versions_run_id_runs_id_fk",
-          "tableFrom": "run_code_versions",
+        "run_arrivals_run_id_runs_id_fk": {
+          "name": "run_arrivals_run_id_runs_id_fk",
+          "tableFrom": "run_arrivals",
           "tableTo": "runs",
           "columnsFrom": [
             "run_id"
@@ -5556,19 +5451,6 @@
             "id"
           ],
           "onDelete": "cascade",
-          "onUpdate": "no action"
-        },
-        "run_code_versions_digest_code_versions_digest_fk": {
-          "name": "run_code_versions_digest_code_versions_digest_fk",
-          "tableFrom": "run_code_versions",
-          "tableTo": "code_versions",
-          "columnsFrom": [
-            "digest"
-          ],
-          "columnsTo": [
-            "digest"
-          ],
-          "onDelete": "no action",
           "onUpdate": "no action"
         }
       },
@@ -5665,6 +5547,14 @@
           ],
           "isUnique": false,
           "where": "\"runs\".\"event_id\" IS NOT NULL"
+        },
+        "idx_runs_convo_id": {
+          "name": "idx_runs_convo_id",
+          "columns": [
+            "convo_id"
+          ],
+          "isUnique": false,
+          "where": "\"runs\".\"convo_id\" IS NOT NULL"
         }
       },
       "foreignKeys": {},
@@ -6240,6 +6130,92 @@
         }
       }
     },
+    "standing_unchecked": {
+      "name": "standing_unchecked",
+      "columns": {
+        "check_id": {
+          "name": "check_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "revision": {
+          "name": "revision",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "standing_unchecked_run": {
+          "name": "standing_unchecked_run",
+          "columns": [
+            "run_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "standing_unchecked_check_id_standing_checks_id_fk": {
+          "name": "standing_unchecked_check_id_standing_checks_id_fk",
+          "tableFrom": "standing_unchecked",
+          "tableTo": "standing_checks",
+          "columnsFrom": [
+            "check_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "standing_unchecked_run_id_runs_id_fk": {
+          "name": "standing_unchecked_run_id_runs_id_fk",
+          "tableFrom": "standing_unchecked",
+          "tableTo": "runs",
+          "columnsFrom": [
+            "run_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "standing_unchecked_check_id_run_id_pk": {
+          "columns": [
+            "check_id",
+            "run_id"
+          ],
+          "name": "standing_unchecked_check_id_run_id_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "standing_unchecked_reason": {
+          "name": "standing_unchecked_reason",
+          "value": "\"standing_unchecked\".\"reason\" IN ('missed','unknownAgent')"
+        }
+      }
+    },
     "verification_flows": {
       "name": "verification_flows",
       "columns": {
@@ -6672,13 +6648,6 @@
         }
       },
       "evaluation_case_history": {
-        "columns": {
-          "\"created_at\" desc": {
-            "isExpression": true
-          }
-        }
-      },
-      "evaluation_fix_checks_run": {
         "columns": {
           "\"created_at\" desc": {
             "isExpression": true

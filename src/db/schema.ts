@@ -18,6 +18,7 @@ export const runs = sqliteTable(
   (table) => [
     index("idx_runs_last_updated").on(table.last_updated_at),
     index("idx_runs_event_id").on(table.event_id).where(sql`${table.event_id} IS NOT NULL`),
+    index("idx_runs_convo_id").on(table.convo_id).where(sql`${table.convo_id} IS NOT NULL`),
   ],
 );
 
@@ -865,6 +866,42 @@ export const standing_results = sqliteTable("standing_results", {
   index("standing_results_run").on(t.run_id),
   check("standing_results_status", sql`${t.status} IN ('pass','fail','inconclusive')`),
 ]);
+
+/**
+ * When the steps of each run reached this machine, by its own clock, and how often the run was written. Triggers keep it in the
+ * transaction that stores the steps. They count updates of `runs.last_updated_at`, which every way of capturing steps sets once
+ * for each batch. A trigger on `spans` would be compiled again for every step and slow capture down.
+ */
+export const run_arrivals = sqliteTable("run_arrivals", {
+  run_id: text("run_id").primaryKey().references(() => runs.id, { onDelete: "cascade" }),
+  first_at: integer("first_at").notNull(),
+  last_at: integer("last_at").notNull(),
+  writes: integer("writes").notNull(),
+  /** `writes` when live checks last finished with the run. Any other number means that they have not seen its newest steps. */
+  checked_writes: integer("checked_writes").notNull(),
+}, t => [
+  index("run_arrivals_unchecked").on(t.last_at).where(sql`${t.writes}<>${t.checked_writes}`),
+]);
+
+/** Runs that a live check has to count but never checked, and why. Kept apart, so that they never push out a real result. */
+export const standing_unchecked = sqliteTable("standing_unchecked", {
+  check_id: text("check_id").notNull().references(() => standing_checks.id, { onDelete: "cascade" }),
+  revision: integer("revision").notNull(),
+  run_id: text("run_id").notNull().references(() => runs.id, { onDelete: "cascade" }),
+  reason: text("reason").notNull(),
+}, t => [
+  primaryKey({ columns: [t.check_id, t.run_id] }),
+  index("standing_unchecked_run").on(t.run_id),
+  check("standing_unchecked_reason", sql`${t.reason} IN ('missed','unknownAgent')`),
+]);
+
+/** The newest answer of a model judge about a whole run. The facts of a review are never stored, because they are read from the trace. */
+export const run_reviews = sqliteTable("run_reviews", {
+  run_id: text("run_id").primaryKey().references(() => runs.id, { onDelete: "cascade" }),
+  run_updated_at: integer("run_updated_at").notNull(),
+  record: text("record").notNull(),
+  reviewed_at: integer("reviewed_at").notNull(),
+}, t => [check("run_reviews_size", sql`json_valid(${t.record}) AND length(cast(${t.record} AS BLOB))<=65536`)]);
 
 export const failure_marks = sqliteTable("failure_marks", {
   signature_key: text("signature_key").primaryKey(),

@@ -93,6 +93,21 @@ async function accept(page: Page, team: TeamFixture, token: string, email: strin
   await page.goto(`${team.url}/team/invite`); await page.getByLabel("Invitation code").fill(token); await page.getByLabel("Email", { exact: true }).fill(email); await page.getByLabel("Password").fill(password); await page.getByRole("button", { name: "Accept invitation", exact: true }).click(); await expect(page).toHaveURL(/\/team\/projects\/[^/]+$/);
 }
 
+test("a failed trace marks the steps that failed", async ({ page, team }) => {
+  const project = await setup(page, team); const credential = await mutate<{ token: string }>(page.request, team.url, `/projects/${project}/keys`, { label: "Failure producer" });
+  const started = Date.now() - 60_000, step = (n: number, name: string, code: number, parent?: number) => ({ traceId: id(9), spanId: id(n).slice(-16), ...(parent ? { parentSpanId: id(parent).slice(-16) } : {}), name,
+    startTimeUnixNano: String(BigInt(started + n) * 1_000_000n), endTimeUnixNano: String(BigInt(started + n + 50) * 1_000_000n), status: { code }, attributes: [] });
+  const response = await page.request.post(`${team.url}/api/team/ingest/v1/traces`, { headers: { Authorization: `Bearer ${credential.token}` },
+    data: { resourceSpans: [{ scopeSpans: [{ spans: [step(301, "Checkout", 1), step(302, "find_order", 1, 301), step(303, "issue_refund", 2, 301)] }] }] } });
+  expect(response.ok(), await response.text()).toBe(true);
+  await page.goto(`${team.url}/team/projects/${project}/traces/${id(9)}`);
+  const steps = page.locator(".team-span-button");
+  await expect(steps).toHaveCount(3);
+  await expect(steps.filter({ hasText: "failed" })).toHaveText([/issue_refund/]);
+  await steps.filter({ hasText: "issue_refund" }).click();
+  await expect(page.getByRole("heading", { name: "issue_refund", exact: true }).locator("xpath=following-sibling::p[1]")).toContainText("failed");
+});
+
 test("team workspace completes setup, role-based sharing, inert evidence, checks and credential lifecycle", async ({ page, browser, team }) => {
   test.setTimeout(180_000);
   const localRequests: string[] = [], external: string[] = [], errors: string[] = [];

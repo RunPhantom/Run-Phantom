@@ -14,7 +14,7 @@ export const CHECK_GROUPS: CheckGroup[] = [
     { id: "equals", label: "Response is exactly some text", hint: "Only for replies that never vary.", words: "same equal output", create: () => ({ kind: "value", from: { in: "response" }, test: { is: "equals", value: undefined } }) },
     { id: "pattern", label: "Response matches a pattern", hint: "Text with slots, for example {any}${number}{any}.", words: "regex format slot output", create: () => ({ kind: "value", from: { in: "response" }, test: { is: "pattern", pattern: "" } }) },
     { id: "json-field", label: "A field in the response JSON has a value", hint: "Compare text, a number, true or false, or a list.", words: "path property equals between range", create: facts => ({ kind: "value", from: { in: "responseJson", path: facts.responseFields[0] ?? "" }, test: { is: "equals", value: undefined } }) },
-    { id: "shape", label: "Response JSON has the right shape", hint: "Learn the fields and types from this run.", words: "schema structure fields types", create: () => ({ kind: "shape", from: { in: "responseJson", path: "" }, shape: { type: "object", fields: {} } }) },
+    { id: "shape", label: "Response JSON has the right shape", hint: "List the fields and their types.", words: "schema structure fields types", create: () => ({ kind: "shape", from: { in: "responseJson", path: "" }, shape: { type: "object", fields: {} } }) },
     { id: "json", label: "Response is valid JSON", hint: "Any JSON value is fine.", words: "parse", create: () => ({ kind: "json" }) },
   ] },
   { title: "Tools", options: [
@@ -42,10 +42,10 @@ export const CHECK_GROUPS: CheckGroup[] = [
   ] },
 ];
 
-export function findChecks(query: string): CheckGroup[] {
+export function findChecks(query: string, without: readonly string[] = []): CheckGroup[] {
   const wanted = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  return CHECK_GROUPS.map(group => ({ ...group, options: group.options.filter(({ label, hint, words }) => {
+  return CHECK_GROUPS.map(group => ({ ...group, options: group.options.filter(({ id, label, hint, words }) => {
     const text = `${group.title} ${label} ${hint} ${words}`.toLowerCase();
-    return wanted.every(word => text.includes(word));
+    return !without.includes(id) && wanted.every(word => text.includes(word));
   }) })).filter(group => group.options.length);
 }
