@@ -119,6 +119,10 @@ describe("captured conversation scoring", () => {
     db.query("INSERT INTO runs(id,name,convo_id,started_at,last_updated_at) VALUES(?,?,?,?,?)").run(id, id, conversation, start, start + 100);
     db.query(`INSERT INTO spans(run_id,id,name,span_type,status,input_payload,output_payload,start_time_ms,end_time_ms,attributes)
       VALUES(?,'root','agent','AGENT_ROOT','OK',?,?,?,?,'{}')`).run(id, user, reply, start, start + 100);
+    // Without a recorded model call, no turn can show that a tool did not run.
+    db.query(`INSERT INTO spans(run_id,id,name,span_type,status,parent_span_id,start_time_ms,end_time_ms,attributes)
+      VALUES(?,'reply','chat','LLM_GENERATION','OK','root',?,?,?)`).run(id, start + 1, start + 2,
+      JSON.stringify({ "gen_ai.operation.name": "chat", "gen_ai.output.messages": '[{"role":"assistant","parts":[{"type":"text","content":"Let me check."}]}]' }));
     tools.forEach((name, i) => {
       db.query(`INSERT INTO spans(run_id,id,name,span_type,status,parent_span_id,input_payload,start_time_ms,end_time_ms,attributes)
         VALUES(?,?,?,'TOOL_CALL','OK','root','{"internal":"unused-argument"}',?,?,?)`)

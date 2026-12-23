@@ -20,7 +20,7 @@ export function runWith(calls: Array<Partial<Call> & { name: string }> = [], cha
   return {
     version: 1, runId: "run-1", runName: "Refund", capturedAt: 1000, complete: true, warnings: [], input: "Please refund order 4471",
     output: { value: "I refunded $129 to your card.", spanId: "reply", source: "agentRoot", complete: true },
-    tools, toolsComplete: true, toolInventory: "reconciled", modelCalls: 2,
+    tools, toolsComplete: true, toolInventory: "reconciled", agentCalls: "recorded", modelCalls: 2,
     metrics: { inputTokens: 1, outputTokens: 1, totalTokens: 2, durationMs: 500, costUsd: 0, toolCalls: tools.length, errorSpans: 0 },
     models: [], redacted: false, truncated: false, ...changes,
   };

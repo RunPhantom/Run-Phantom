@@ -276,7 +276,7 @@ describe("labels and schema", () => {
   test("the schema lists the kind, sources and tests that parse accepts", () => {
     const text = JSON.stringify(valueCheck.schema);
     for (const word of ["value", "response", "responseJson", "toolArgument", "toolResult", "equals", "oneOf", "contains", "notContains", "startsWith", "endsWith", "containsAny", "pattern", "atLeast", "atMost", "between", "length", "type", "exists"]) expect(text).toContain(`"${word}"`);
-    expect(valueCheck).toMatchObject({ kind: "value", version: "value:1", schema: { type: "object", additionalProperties: false, required: ["kind", "from", "test"] } });
+    expect(valueCheck).toMatchObject({ kind: "value", version: "value:2", schema: { type: "object", additionalProperties: false, required: ["kind", "from", "test"] } });
   });
 });
 
