@@ -109,8 +109,8 @@ function validReport(value: unknown, id: string, baseline?: string, metrics = fa
 
 function validMissing(value: EvaluationReport["missing"]): boolean {
   return value === undefined || Array.isArray(value) && value.length > 0 && value.length <= L.MAX_CASES && value.every(item => !!item && typeof item === "object"
-    && Object.keys(item).sort().join() === "id,name,reason" && [item.id, item.name].every(text => typeof text === "string" && text.length > 0 && text.length <= 128)
-    && ["newCase", "noRun", "notSelected"].includes(item.reason));
+    && Object.keys(item).filter(key => key !== "detail").sort().join() === "id,name,reason" && [item.id, item.name].every(text => typeof text === "string" && text.length > 0 && text.length <= 128)
+    && ["newCase", "noRun", "notSelected"].includes(item.reason) && (item.detail === undefined || typeof item.detail === "string" && item.detail.length > 0 && item.detail.length <= L.MAX_REASON));
 }
 /** A decision made from evidence is trusted only when the same evidence, which must describe the same cases, gives it again. */
 function validDecision(report: EvaluationReport, id: string, baseline?: string): boolean {

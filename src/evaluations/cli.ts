@@ -195,8 +195,9 @@ async function findBaseline(daemon: Daemon, wanted: string, revision: DatasetRev
   const current = (await daemon.find<Baseline[]>(`${EVALUATIONS}/datasets/${encodeURIComponent(datasetId)}/baselines`))?.find(item => item.endedAt === null) ?? stop(none);
   if (current.version === version && current.hash === hash) return wanted;
   const experiments = await daemon.read<ExperimentSummary[]>(`${EVALUATIONS}/experiments`);
-  const regraded = experiments.some(item => item.derivedFrom?.experimentId === current.experimentId && item.status === "completed" && item.datasetVersion === version && item.datasetHash === hash);
-  return regraded ? wanted : stop(`The approved baseline used revision ${current.version}, and this run uses revision ${version}. Regrade it in the app first.`);
+  // Newest first. The daemon uses only that one, so an older one must not let the agent calls start.
+  const newest = experiments.find(item => item.derivedFrom?.experimentId === current.experimentId && item.derivedFrom.mode === "rules" && item.datasetVersion === version && item.datasetHash === hash);
+  return newest?.status === "completed" && newest.error === null ? wanted : stop(`The approved baseline used revision ${current.version}, and this run uses revision ${version}. Regrade it in the app first.`);
 }
 
 /** One verdict per case from every pass. `evidence.policy` already holds what the flags added. */
