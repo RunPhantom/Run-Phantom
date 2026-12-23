@@ -1,4 +1,4 @@
-import { EVALUATION_LIMITS as L, type Rule, type DatasetCaseDraft, type DatasetCase, type DatasetExport, type ExperimentDraft, type JudgeConsent } from "./protocol";
+import { type Assignment, EVALUATION_LIMITS as L, type Rule, type DatasetCaseDraft, type DatasetCase, type DatasetExport, type ExperimentDraft, type JudgeConsent } from "./protocol";
 import { isSensitiveKey } from "../verification/redaction";
 import { checkFor, isNewCodeKind } from "./checks";
 import { NOT_AVAILABLE } from "./checks/pending";
@@ -139,11 +139,9 @@ function parseOption(value: Record<string, unknown>, name: string): true | undef
   if (!Object.hasOwn(value, name)) return undefined;
   return value[name] === true || error(`${name} must be true or left out`);
 }
-export function parseExperimentDraft(value: unknown): ExperimentDraft {
-  const obj = object(value); fields(obj, ["datasetId", "version", "name", "assignments", "allowModelJudges", "judgeConsent", "reuseJudgeResults", "allowMissing", "caseIds"]);
+export function parseAssignments(value: unknown): Assignment[] {
   const seen = new Set<string>();
-  const allowMissing = parseOption(obj, "allowMissing"), reuseJudgeResults = parseOption(obj, "reuseJudgeResults");
-  const assignments = array(obj.assignments, "candidate assignments", L.MAX_CASES, 1).map((raw) => {
+  return array(value, "candidate assignments", L.MAX_CASES, 1).map((raw) => {
     const assignment = object(raw, "assignment"); fields(assignment, ["caseId", "runId", "outputSpanId", "expectedUpdatedAt", "expectedSnapshotTag"], "assignment");
     const caseId = parseId(assignment.caseId);
     if (seen.has(caseId)) error("duplicate case assignment"); seen.add(caseId);
@@ -156,6 +154,11 @@ export function parseExperimentDraft(value: unknown): ExperimentDraft {
       ...(Object.prototype.hasOwnProperty.call(assignment, "expectedUpdatedAt") ? { expectedUpdatedAt: number(assignment.expectedUpdatedAt, "expectedUpdatedAt", true) } : {}),
       ...(typeof tag === "string" ? { expectedSnapshotTag: tag } : {}) };
   });
+}
+export function parseExperimentDraft(value: unknown): ExperimentDraft {
+  const obj = object(value); fields(obj, ["datasetId", "version", "name", "assignments", "allowModelJudges", "judgeConsent", "reuseJudgeResults", "allowMissing", "caseIds"]);
+  const allowMissing = parseOption(obj, "allowMissing"), reuseJudgeResults = parseOption(obj, "reuseJudgeResults");
+  const assignments = parseAssignments(obj.assignments);
   if (Object.prototype.hasOwnProperty.call(obj, "allowModelJudges") && typeof obj.allowModelJudges !== "boolean") error("allowModelJudges must be boolean");
   let caseIds: string[] | undefined;
   if (Object.hasOwn(obj, "caseIds")) {

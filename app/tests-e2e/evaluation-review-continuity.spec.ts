@@ -15,11 +15,13 @@ async function startCases(request: APIRequestContext, url: string, names: string
   return startEvaluation(request, url, await update.json(), EVALUATION_RUNS.baseline, experiment);
 }
 
+const caseRow = (page: Page, name: string) => page.getByRole("region", { name: "Experiment results", exact: true }).getByRole("table").getByRole("button", { name: `Passed ${name}`, exact: true });
+
 async function openExperiment(page: Page, url: string, name = "Release check") {
   await page.goto(`${url}/evaluations/experiments`);
   await page.getByRole("button", { name: `Open experiment ${name}`, exact: true }).click();
   const form = page.getByRole("region", { name: "Human review", exact: true });
-  await expect(form).toBeVisible();
+  await expect(page.getByRole("region", { name: "Review coverage" })).toBeVisible();
   return {
     form,
     coverage: page.getByRole("region", { name: "Review coverage" }),
@@ -34,7 +36,9 @@ test("saving from a filter names the reviewed case and moves on to the next one 
   await startCases(request, runPhantom.url, ["Shape", "Value", "Total"]);
   const { form, coverage, reviewCase, rating, note, save } = await openExperiment(page, runPhantom.url);
   await coverage.getByRole("button", { name: "Unreviewed 3" }).click();
-  await page.getByRole("button", { name: "Review case Value" }).click();
+  await caseRow(page, "Value").click();
+  await expect(page.getByRole("article", { name: "Value: pass" }).getByRole("heading", { name: "Value", exact: true })).toBeFocused();
+  await page.keyboard.press("p");
   await expect(rating).toBeFocused();
   for (const [reviewed, next] of [["Value", "Total"], ["Total", "Shape"]]) {
     await note.fill(`Checked ${reviewed}`);
@@ -53,7 +57,8 @@ test("saving from a filter names the reviewed case and moves on to the next one 
 test("saving a case that stays listed keeps keyboard focus in the review form", async ({ page, request, runPhantom }) => {
   await startCases(request, runPhantom.url, ["Shape", "Value"]);
   const { form, reviewCase, note, save } = await openExperiment(page, runPhantom.url);
-  await reviewCase.selectOption({ label: "Shape" });
+  await caseRow(page, "Shape").click();
+  await expect(reviewCase.locator("option:checked")).toHaveText("Shape");
   await note.fill("Totals match the receipt.");
   let fail = true;
   await page.route("**/experiments/*/reviews", route => fail && route.request().method() === "POST" ? route.fulfill(UNAVAILABLE) : route.continue());
@@ -70,8 +75,9 @@ test("saving a case that stays listed keeps keyboard focus in the review form", 
 test("a filter that empties out stays off until it is chosen again", async ({ page, request, runPhantom }) => {
   await startCases(request, runPhantom.url, ["Shape", "Value", "Total"]);
   const { coverage, reviewCase, rating, save } = await openExperiment(page, runPhantom.url);
-  const results = page.getByRole("region", { name: "Experiment results" }).getByRole("article");
-  await reviewCase.selectOption({ label: "Shape" });
+  const results = page.getByRole("region", { name: "Experiment results" }).getByRole("table").getByRole("rowheader");
+  await expect(results).toHaveCount(3);
+  await caseRow(page, "Shape").click();
   await rating.selectOption("fail");
   await save.click();
   await coverage.getByRole("button", { name: "Disagreements 1" }).click();
@@ -91,7 +97,7 @@ test("a filter that empties out stays off until it is chosen again", async ({ pa
 test("unfinished review notes survive a short daemon outage", async ({ page, request, runPhantom }) => {
   await startCases(request, runPhantom.url, ["Shape", "Value"]);
   const { form, reviewCase, rating, note } = await openExperiment(page, runPhantom.url);
-  await reviewCase.selectOption({ label: "Shape" });
+  await caseRow(page, "Shape").click();
   await rating.selectOption("fail");
   await note.fill("Shape is missing the refund line.");
   await reviewCase.selectOption({ label: "Value" });
@@ -115,7 +121,8 @@ test("refreshing during an outage keeps the last results and unfinished notes", 
   const { reviewCase, note, save } = await openExperiment(page, runPhantom.url);
   const results = page.getByRole("region", { name: "Experiment results" });
   const refresh = page.getByRole("button", { name: "Refresh", exact: true });
-  await reviewCase.selectOption({ label: "Shape" });
+  await caseRow(page, "Shape").click();
+  await expect(reviewCase.locator("option:checked")).toHaveText("Shape");
   await note.fill("Shape is missing the refund line.");
   // With every dataset deleted, only the experiment list keeps this panel open.
   expect((await request.delete(`${runPhantom.url}/api/evaluations/datasets/${datasetId}`)).ok()).toBe(true);
@@ -142,7 +149,8 @@ test("clearing the workspace erases unfinished review notes", async ({ page, req
   await startCases(request, runPhantom.url, ["Shape"]);
   const { form, reviewCase, note } = await openExperiment(page, runPhantom.url);
   await expect(page.locator("[data-connection-status]")).toHaveAttribute("data-connection-status", "connected");
-  await reviewCase.selectOption({ label: "Shape" });
+  await caseRow(page, "Shape").click();
+  await expect(reviewCase.locator("option:checked")).toHaveText("Shape");
   await note.fill("Private customer detail");
   expect((await request.post(`${runPhantom.url}/api/clear`)).ok()).toBe(true);
   await expect(form).toHaveCount(0);
@@ -165,7 +173,8 @@ test("a workspace clear missed during an outage erases unfinished review notes o
   const form = page.locator('section[aria-label="Human review"]');
   const connection = page.locator("[data-connection-status]");
   await expect(connection).toHaveAttribute("data-connection-status", "connected");
-  await reviewCase.selectOption({ label: "Shape" });
+  await caseRow(page, "Shape").click();
+  await expect(reviewCase.locator("option:checked")).toHaveText("Shape");
   await note.fill("Private customer detail");
 
   online = false;
@@ -186,27 +195,30 @@ test("long case and experiment names wrap inside a narrow screen", async ({ page
   const caseName = "mcp__linear_server__update_pull_request_review_finding_status".repeat(2).slice(0, 100);
   const experimentName = `nightly_${"checkout_regression_".repeat(5)}`.slice(0, 100);
   await startCases(request, runPhantom.url, [caseName], experimentName);
-  const { form, reviewCase, save } = await openExperiment(page, runPhantom.url, experimentName);
-  await reviewCase.selectOption({ label: caseName });
+  const { form, save } = await openExperiment(page, runPhantom.url, experimentName);
+  await caseRow(page, caseName).click();
   await save.click();
   await expect(form.getByRole("status")).toBeVisible();
   await form.getByText("Review history (1)").click();
-  const results = page.getByRole("region", { name: "Experiment results" });
-  for (const width of [390, 320]) {
+  // At these widths the open case is a modal, which hides the results behind it from role locators.
+  const areas = { results: page.locator('section[aria-label="Experiment results"]'), case: page.getByRole("article", { name: `${caseName}: pass` }) };
+  for (const width of [390, 320]) for (const [name, area] of Object.entries(areas)) {
     await page.setViewportSize({ width, height: 800 });
-    const overflowing = await results.evaluate(section => {
+    await expect(page.getByRole("dialog", { name: "Case details" })).toBeVisible();
+    await area.locator("details", { hasText: "Review history (1)" }).evaluateAll(items => items.forEach(item => { (item as HTMLDetailsElement).open = true; }));
+    const overflowing = await area.evaluate(section => {
       const edge = section.getBoundingClientRect().right + 0.5;
       const texts = document.createTreeWalker(section, NodeFilter.SHOW_TEXT);
       const found: string[] = [];
       while (texts.nextNode()) {
         const parent = texts.currentNode.parentElement!;
-        if (parent.closest("select, details:not([open])")) continue;
+        if (parent.closest("select, details:not([open]), .sr-only")) continue;
         const range = document.createRange();
         range.selectNodeContents(texts.currentNode);
         if ([...range.getClientRects()].some(box => box.width && box.right > edge)) found.push(`${parent.tagName}: ${texts.currentNode.textContent}`);
       }
       return found;
     });
-    expect(overflowing, `text past the results edge at ${width}px`).toEqual([]);
+    expect(overflowing, `text past the ${name} edge at ${width}px`).toEqual([]);
   }
 });

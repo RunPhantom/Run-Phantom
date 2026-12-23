@@ -21,7 +21,11 @@ async function seed(page: Page, url: string, names = ["Checkout result"]) {
   return await saved.json() as DatasetRevision;
 }
 
-async function reviewForm(page: Page) {
+const caseRow = (page: Page, name: string) => page.getByRole("region", { name: "Experiment results", exact: true }).getByRole("table").getByRole("button", { name, exact: true });
+
+/** Opens a case from the results table and returns its review form. */
+async function reviewForm(page: Page, row: string) {
+  await caseRow(page, row).click();
   const form = page.getByRole("region", { name: "Human review", exact: true });
   await expect(form).toBeVisible();
   return { form, reviewCase: form.getByRole("combobox", { name: "Review case" }), note: form.getByRole("textbox", { name: "Review note" }) };
@@ -66,12 +70,12 @@ test("an unfinished review note survives a look at the evidence and warns before
   const experiment = await startEvaluation(request, url, revision, EVALUATION_RUNS.rejected, "Declined");
   await page.goto(`${url}/evaluations/experiments/${experiment.id}`);
   await connected(page);
-  const { form, reviewCase, note } = await reviewForm(page);
-  await reviewCase.selectOption({ label: "Checkout result" });
+  const { form, reviewCase, note } = await reviewForm(page, "Failed Checkout result");
+  await expect(reviewCase.locator("option:checked")).toHaveText("Checkout result");
   expect(await unloadBlocked(page)).toBe(false);
   await note.fill("The reason is missing.");
   expect(await unloadBlocked(page)).toBe(true);
-  const step = page.getByRole("link", { name: /^Open step/ }).first();
+  const step = page.getByRole("link", { name: "Open the response step" }).first();
   await step.click();
   await expect(page).toHaveURL(new RegExp(`/runs/${EVALUATION_RUNS.rejected}`));
   expect(await unloadBlocked(page)).toBe(true);
@@ -99,8 +103,8 @@ test("a clear missed while offline drops a review note that is out of sight", as
   const experiment = await startEvaluation(request, url, await seed(page, url), EVALUATION_RUNS.rejected, "Declined");
   await page.goto(`${url}/evaluations/experiments/${experiment.id}`);
   await connected(page);
-  const { reviewCase, note } = await reviewForm(page);
-  await reviewCase.selectOption({ label: "Checkout result" });
+  const { reviewCase, note } = await reviewForm(page, "Failed Checkout result");
+  await expect(reviewCase.locator("option:checked")).toHaveText("Checkout result");
   await note.fill("Private customer detail");
   await tab(page, "Live checks").click();
   await expect(title(page, "Live checks")).toBeVisible();
@@ -161,21 +165,30 @@ test("Back returns to the same place in a list, and a new page starts at its top
   await open.evaluate((button: HTMLElement) => button.click());
   await expect(title(page, "Experiment results")).toBeVisible();
   expect(await scrollTop(page)).toBe(0);
+  await caseRow(page, "Passed Checkout result").click();
   await expect(page.getByRole("region", { name: "Human review" })).toBeVisible();
-  await page.getByRole("link", { name: /^Open step/ }).first().scrollIntoViewIfNeeded();
-  const reading = await scrollTop(page);
-  expect(reading).toBeGreaterThan(0);
-  await page.getByRole("link", { name: /^Open step/ }).first().evaluate((link: HTMLElement) => link.click());
+  // On a wide screen the case scrolls in its own panel, so a reader's place is the offset of the page and of the panel.
+  const article = page.getByRole("article", { name: /^Checkout result/ });
+  const place = async () => ({ page: await scrollTop(page), panel: await article.evaluate(element => element.scrollTop) });
+  const run = article.getByRole("link", { name: "Open run" });
+  await expect(article.getByRole("heading", { name: "Checkout result", exact: true })).toBeFocused();
+  await run.scrollIntoViewIfNeeded();
+  const reading = await place();
+  expect(reading.panel).toBeGreaterThan(0);
+  await run.evaluate((link: HTMLElement) => link.click());
   await expect(page).toHaveURL(/\/runs\//);
   await page.goBack();
-  await expect.poll(() => scrollTop(page)).toBe(reading);
+  await expect(article).toBeVisible();
+  await expect.poll(place).toEqual(reading);
+  await page.goBack();
+  await expect(article).toHaveCount(0);
   await page.goBack();
   await expect(open).toBeVisible();
   await expect.poll(() => scrollTop(page)).toBe(230);
 
   // A link that names a case moves to it once. Back returns to where the reader was instead.
   await page.goto(`${url}/evaluations/experiments/${experiment.id}?case=${revision.cases[0].id}`);
-  await expect(page.getByRole("article", { name: /^Checkout result/ })).toBeFocused();
+  await expect(article.getByRole("heading", { name: "Checkout result", exact: true })).toBeFocused();
   const review = page.getByRole("region", { name: "Human review" });
   await review.scrollIntoViewIfNeeded();
   await page.locator("[data-workspace-route]").evaluate(element => { element.scrollTop = element.scrollHeight; });
@@ -219,13 +232,15 @@ test("the focus ring of a linked case stays clear of its text", async ({ page, r
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
     const article = page.getByRole("article", { name: /^Checkout result/ });
-    await expect(article).toBeFocused();
+    const heading = article.getByRole("heading", { name: "Checkout result", exact: true });
+    await expect(heading).toBeFocused();
     await page.keyboard.press("Shift");
-    const ring = await article.evaluate(element => {
+    const ring = await heading.evaluate(element => {
       const style = getComputedStyle(element), box = element.getBoundingClientRect(), offset = parseFloat(style.outlineOffset);
-      const panel = element.closest(".evaluation-panel")!.getBoundingClientRect();
-      const text = element.querySelector("h3")!.getBoundingClientRect(), last = element.lastElementChild!.getBoundingClientRect();
-      return { style: style.outlineStyle, left: text.left - (box.left - offset), bottom: box.bottom + offset - last.bottom, inside: box.left - offset - parseFloat(style.outlineWidth) - panel.left };
+      const panel = element.closest("article")!.getBoundingClientRect(), range = document.createRange();
+      range.selectNodeContents(element);
+      const text = range.getBoundingClientRect();
+      return { style: style.outlineStyle, left: text.left - (box.left - offset), bottom: box.bottom + offset - text.bottom, inside: box.left - offset - parseFloat(style.outlineWidth) - panel.left };
     });
     expect(ring.style).toBe("solid");
     expect(ring.left).toBeGreaterThanOrEqual(3);

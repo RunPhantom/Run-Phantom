@@ -41,6 +41,9 @@ export function datasetSettings(id: string): { key: string | null; gate: GatePol
   if (problem !== null) throw new EvaluationError(`The saved gate of this dataset is not valid. ${problem}`, 409);
   return { key: row.key, gate: gate as GatePolicy };
 }
+export function approvedExperimentId(datasetId: string): string | null {
+  return getDrizzleDb().select({ id: baselines.experiment_id }).from(baselines).where(and(eq(baselines.dataset_id, datasetId), isNull(baselines.ended_at))).get()?.id ?? null;
+}
 /** Existing keys stay, because a repository file refers to them. */
 function withKeys(cases: DatasetCase[]): DatasetCase[] {
   const newKey = keyMaker(cases.flatMap(item => item.key ?? []));
@@ -144,7 +147,7 @@ export function batchPasses(batchId: string): Experiment[] {
     .sort((a, b) => (a.batch?.pass ?? 0) - (b.batch?.pass ?? 0));
 }
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
-function indexCases(tx: DatasetTransaction, experiment: Experiment): void {
+export function indexCases(tx: DatasetTransaction, experiment: Experiment): void {
   const shared = { experiment_id: experiment.id, dataset_id: experiment.datasetId, version: experiment.datasetVersion, created_at: experiment.createdAt,
     batch_id: experiment.batch?.id ?? null, pass: experiment.batch?.pass ?? null };
   const rows = [...experiment.results.map((result): typeof caseIndex.$inferInsert => {

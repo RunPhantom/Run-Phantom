@@ -85,6 +85,7 @@ export function boundRuleResult(result: RuleResult): RuleResult {
   return out;
 }
 
+export const UNPROVEN_TOOLS = "The saved run does not show whether a tool step is missing. A run graded on this revision can decide this check.";
 /** Evaluate only declarative local rules. Model rubrics are dispatched by the explicitly opted-in service. */
 export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEvidence?: true } = {}): RuleResult {
   const make = (status: Status, reason: string, actual: unknown = null, expected: unknown = rule, spanIds: string[] = []): RuleResult =>
@@ -97,7 +98,11 @@ export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEv
   if (gap !== null) return unknown(gap);
   // Evidence saved before missing tool steps were looked for could certify that a tool was never called.
   if (options.frozenEvidence && readsTools(rule) && snapshot.toolInventory !== "reconciled") {
-    return unknown("Saved before Run Phantom checked for missing tool steps. Run this case once more.");
+    if (isNewCodeRule(rule)) return unknown(UNPROVEN_TOOLS);
+    // A recorded call stays a fact. Read as if any other tool could be missing, only what the recorded calls prove is left.
+    const { unrecordedTools: _requested, mentionedNames: _mentioned, responseContentMissing: _silent, ...rest } = snapshot;
+    const proven = evaluateRule(rule, { ...rest, toolsComplete: false, metrics: { ...snapshot.metrics, toolCalls: null } });
+    return proven.status === "inconclusive" ? unknown(UNPROVEN_TOOLS) : proven;
   }
   if (isNewCodeRule(rule)) {
     const { status, reason, actual = null, expected = rule, spanIds = [] } = checkFor(rule.kind).evaluate(rule, snapshot);

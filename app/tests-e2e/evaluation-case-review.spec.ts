@@ -37,7 +37,7 @@ test("one summary request per page and keyboard review of frozen evidence", asyn
   const cases = pane.getByRole("list", { name: "Compared cases" }).getByRole("button");
   await cases.first().press("ArrowDown");
   await expect(cases.last()).toBeFocused();
-  await expect(pane.getByText("No rule verdict changed.")).toBeVisible();
+  await expect(pane.getByText("No check changed.")).toBeVisible();
   await cases.last().press("k");
   await expect(cases.first()).toHaveAttribute("aria-pressed", "true");
   await page.setViewportSize({ width: 390, height: 844 });
@@ -72,10 +72,7 @@ test("compare repeated tool calls without revealing arguments and jump to the ex
   await page.goto(url + "/evaluations/compare");
   const pane = page.getByRole("region", { name: "Experiment comparison", exact: true });
   const review = pane.getByRole("region", { name: "Tool path comparison" });
-  const compare = async (id: string) => {
-    await pane.getByRole("combobox", { name: "Compare candidate" }).selectOption(id);
-    await pane.getByRole("button", { name: "Compare experiments", exact: true }).click();
-  };
+  const compare = (id: string) => pane.getByRole("combobox", { name: "Compare candidate" }).selectOption(id);
   await pane.getByRole("combobox", { name: "Compare baseline" }).selectOption(baseline.id);
   await compare(tied.id);
   await expect(review).toContainText("tied or overlapping");
@@ -86,6 +83,7 @@ test("compare repeated tool calls without revealing arguments and jump to the ex
   await expect(review).toContainText("First observed change at step 2");
   await expect(review).toContainText("The candidate passed different arguments.");
   await expect(pane.locator(".evaluation-review-focus")).not.toContainText(/private-control|private-change/);
+  await expect(pane.locator(".evaluation-review-focus")).toContainText("submit_order argument check");
   await expect(pane.locator("del")).toContainText("paid");
   await expect(pane.locator("ins")).toContainText("declined");
   await expect(pane.locator('.evaluation-tool-path a[aria-current="step"]')).toHaveCount(2);
@@ -96,7 +94,14 @@ test("compare repeated tool calls without revealing arguments and jump to the ex
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 960 });
     await pane.getByRole("list", { name: "Compared cases" }).getByRole("button").focus();
-    await page.keyboard.press("Tab");
+    const evidence = pane.getByRole("group", { name: "Case evidence" });
+    for (const stop of [
+      evidence.getByRole("link", { name: "Open submit_order", exact: true }),
+      review.getByRole("link", { name: "Baseline step 2, submit_order" }),
+    ]) {
+      await page.keyboard.press("Tab");
+      await expect(stop).toBeFocused();
+    }
     await page.keyboard.press("Tab");
     await expect(jump).toBeFocused();
     await expect(jump).toBeInViewport();

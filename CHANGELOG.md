@@ -7,6 +7,12 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Added
 
+- **Approved baselines, regrading and one release gate.** Approve a result as
+  the baseline of its dataset, change checks and regrade saved evidence without
+  running the agent again, and read one release decision that the page, the
+  report and the command share. Results are one row per case, and each case has
+  a history that marks changed inputs and checks.
+  ([#219](https://github.com/RunPhantom/Run-Phantom/pull/219))
 - **Home overview.** Opening Run Phantom now shows how your agents are doing:
   runs, error rate, p95 duration, tokens and cost for the last hour, day, week
   or month, each with a sparkline and a change against the previous window.

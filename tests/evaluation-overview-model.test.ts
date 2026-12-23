@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { createRequire } from "node:module";
-import { DatasetsTable, PassRateHistogram } from "../app/src/components/evaluations/EvaluationOverview";
-import { datasetRows, experimentRefreshInterval, passRateBins, percent, previousComparable } from "../app/src/components/evaluations/overview-model";
+import { DatasetRows } from "../app/src/components/evaluations/EvaluationOverview";
+import { datasetRows, experimentRefreshInterval, experimentRows, percent, previousComparable } from "../app/src/components/evaluations/overview-model";
 import type { Dataset, ExperimentSummary } from "../src/evaluations/protocol";
 
 function experiment(id: string, overrides: Partial<ExperimentSummary> = {}): ExperimentSummary {
@@ -52,35 +52,25 @@ describe("evaluation overview model", () => {
     expect(previousComparable(list[1], list)).toBeNull();
   });
 
-  test("bins finished pass rates into ten buckets with 100% in the last one", () => {
-    const bins = passRateBins([
-      experiment("all", { summary: { total: 2, pass: 2, fail: 0, inconclusive: 0, passRate: 1 } }),
-      experiment("none", { summary: { total: 2, pass: 0, fail: 2, inconclusive: 0, passRate: 0 } }),
-      experiment("third", { summary: { total: 3, pass: 1, fail: 2, inconclusive: 0, passRate: 1 / 3 } }),
-      experiment("running", { status: "running" }),
-      experiment("empty", { summary: { total: 0, pass: 0, fail: 0, inconclusive: 0, passRate: 0 } }),
-    ]);
-    expect(bins).toHaveLength(10);
-    expect(bins.map(bin => bin.count)).toEqual([1, 0, 0, 1, 0, 0, 0, 0, 0, 1]);
-    expect(passRateBins([experiment("running", { status: "running" })])).toEqual([]);
-  });
-
   test("formats pass rates to one decimal place", () => {
     expect(percent(1 / 3)).toBe("33.3%");
     expect(percent(1)).toBe("100%");
   });
 
-  test("the perfect count excludes 90% and 98% results in the same chart bin as 100%", () => {
-    const experiments = [
-      experiment("perfect"),
-      experiment("one failed", { verdict: "fail", summary: { total: 10, pass: 9, fail: 1, inconclusive: 0, passRate: 0.9 } }),
-      experiment("one ungraded", { verdict: "inconclusive", summary: { total: 50, pass: 49, fail: 0, inconclusive: 1, passRate: 0.98 } }),
-      experiment("cancelled", { status: "cancelled" }),
-      experiment("empty", { summary: { total: 0, pass: 0, fail: 0, inconclusive: 0, passRate: 0 } }),
+  test("skips partial, regraded, prompt and interrupted results, and other passes of the same batch", () => {
+    const batch = (pass: number) => ({ batch: { id: "b", pass, passes: 2, minPassing: 2 } });
+    const list = [
+      experiment("full", { createdAt: 100 }), experiment("partial", { createdAt: 110, partial: { missing: [] } }), experiment("prompt", { createdAt: 120, origin: "promptRun" }),
+      experiment("regrade", { createdAt: 130, derivedFrom: { experimentId: "full", mode: "rules", removedCases: [] } }), experiment("broken", { createdAt: 140, error: "Interrupted" }),
+      experiment("one", { createdAt: 150, ...batch(1) }), experiment("two", { createdAt: 160, ...batch(2) }),
     ];
-    expect(passRateBins(experiments)[9].count).toBe(3);
-    const html = renderToStaticMarkup(createElement(PassRateHistogram, { experiments }));
-    expect(html).toContain("3 finished experiments. 1 passed every case.");
+    expect(previousComparable(list[6], list)?.id).toBe("full");
+  });
+
+  test("lists a batch once, with every pass in order", () => {
+    const batch = (pass: number, passes = 2) => ({ batch: { id: `b${passes}`, pass, passes, minPassing: passes } });
+    const rows = experimentRows([experiment("two", batch(2)), experiment("single", batch(1, 1)), experiment("one", batch(1)), experiment("plain")]);
+    expect(rows.map(row => [row.experiment.id, row.passes.length])).toEqual([["one", 2], ["single", 1], ["plain", 1]]);
   });
 
   test("the experiment list polls fast for outstanding work, slowly when idle or failing, and never stops", () => {
@@ -93,13 +83,10 @@ describe("evaluation overview model", () => {
     }
   });
 
-  test("an absent dataset in a capped experiment list does not imply it was never run", () => {
-    const experiments = Array.from({ length: 50 }, (_, i) => experiment(String(i)));
-    const html = renderToStaticMarkup(createElement(DatasetsTable, {
-      datasets: [dataset("d2")], experiments, selectedId: "", onOpen() {},
-    }));
-    expect(html).toContain("None in newest 50");
-    expect(html).not.toContain("Not run yet");
-    expect(html).not.toContain("0 experiments");
+  test("a full experiment list does not claim that a dataset was never run", () => {
+    const render = (count: number) => renderToStaticMarkup(createElement(DatasetRows, { datasets: [dataset("d2")], experiments: Array.from({ length: count }, (_, i) => experiment(String(i))), overview: [], onOpen() {} }));
+    expect(render(200)).toContain("No saved result");
+    expect(render(200)).not.toContain("Not run yet");
+    expect(render(3)).toContain("Not run yet");
   });
 });

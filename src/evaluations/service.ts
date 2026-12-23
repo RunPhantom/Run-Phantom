@@ -14,7 +14,8 @@ import { fitSnapshotExtras } from "./snapshot-extras";
 import { assertV1CanCarry } from "./dataset-file";
 import { NOT_AVAILABLE } from "./checks/pending";
 import { hasAdditions } from "./batch-fold";
-import { comparePasses, type ComparisonSide, type MeasureCase } from "./compare-new-cases";
+import { comparePasses, comparisonProblem, type ComparisonSide, type MeasureCase } from "./compare-new-cases";
+import { gateEvidence, type GateEvidence } from "./gate";
 import { createEvaluationReport, type EvaluationReport } from "./report";
 import * as store from "./store";
 
@@ -73,7 +74,7 @@ function finishUnstarted(experiment: Experiment, completedChecks: number, reason
   experiment.completedAt = Date.now(); experiment.error = reason; aggregate(experiment);
 }
 type Judge = typeof evaluateRubric;
-interface Job { token: string; generation: number; abort: AbortController; judge: Judge; reuse: boolean; timer?: ReturnType<typeof setTimeout>; frozenCaseIds?: ReadonlySet<string> }
+interface Job { token: string; generation: number; abort: AbortController; judge: Judge; reuse: boolean; timer?: ReturnType<typeof setTimeout>; frozenCaseIds?: ReadonlySet<string>; finishedChecks?: PreparedExperiment["finishedChecks"] }
 export interface EvaluationHooks {
   /** Called before anything is stored. Throws to refuse, or returns a judge that keeps to the limits. While it is absent, every request with a judge limit is refused. */
   consent?(consent: JudgeConsent, experimentId: string): Judge;
@@ -88,6 +89,8 @@ export interface PreparedExperiment extends JudgeChoice {
   missing?: Array<{ caseId: string; caseName: string; reason: MissingReason }>;
   /** Cases whose evidence comes from an earlier experiment. Tool checks on them need evidence that was searched for missing tool steps. */
   frozenCaseIds?: Iterable<string>;
+  /** Judge answers that an earlier experiment already paid for, by case and check position. They are kept, not asked again. */
+  finishedChecks?: ReadonlyMap<string, ReadonlyArray<RuleResult | null>>;
   origin: Pick<Experiment, "batch" | "derivedFrom" | "origin">;
 }
 const MAX_QUEUED = 20;
@@ -199,13 +202,19 @@ export class EvaluationService {
     if (this.closed) throw new EvaluationError("Evaluation service is closed", 409);
     const { batch, derivedFrom, origin } = prepared.origin;
     if (!batch && !derivedFrom && !origin) throw new EvaluationError("A queued experiment needs its origin");
-    if (this.queue.length >= MAX_QUEUED) throw new EvaluationError("Too many experiments are waiting. Wait for one to finish.", 409);
-    const id = randomUUID(), judge = this.chooseJudge(id, prepared.results.map(result => result.case), prepared);
+    this.assertRoom(1);
+    const id = randomUUID(), kept = prepared.finishedChecks;
+    const judge = this.chooseJudge(id, prepared.results.map(({ caseId, inputMatch, case: item }) => ({ ...item, rules: inputMatch === "match" ? item.rules.filter((_, index) => !kept?.get(caseId)?.[index]) : [] })), prepared);
     const { experiment, job } = this.insert(id, prepared, judge);
-    job.frozenCaseIds = new Set(prepared.frozenCaseIds);
+    job.frozenCaseIds = new Set(prepared.frozenCaseIds); job.finishedChecks = kept;
     const finished = new Promise<void>(resolve => { this.queue.push({ id: experiment.id, finished: resolve }); });
     void this.drain();
     return { experiment: structuredClone(experiment), finished };
+  }
+  /** For work that needs several places or none. */
+  assertRoom(count: number): void {
+    if (this.closed) throw new EvaluationError("Evaluation service is closed", 409);
+    if (this.queue.length + count > MAX_QUEUED) throw new EvaluationError("Too many experiments are waiting. Wait for one to finish.", 409);
   }
   private async drain(): Promise<void> {
     if (this.draining) return;
@@ -255,7 +264,9 @@ export class EvaluationService {
         if (!this.valid(id, job)) return;
         const rule = result.case.rules[i];
         let check: RuleResult;
+        const kept = job.finishedChecks?.get(result.caseId)?.[i];
         if (result.inputMatch !== "match") check = pending(rule, result.inputMatch === "mismatch" ? "Candidate input does not match the frozen case input" : "Case or candidate input is unavailable");
+        else if (kept) check = kept;
         else if (rule.kind === "rubric") {
           try {
             check = (job.reuse ? this.hooks.reuse?.(rule, result) : null)
@@ -265,7 +276,8 @@ export class EvaluationService {
         } else check = evaluateRule(rule, result.snapshot, job.frozenCaseIds?.has(result.caseId) ? { frozenEvidence: true } : {});
         if (!this.valid(id, job)) return;
         result.checks[i] = boundRuleResult(check); completedChecks++; aggregate(experiment);
-        if (!store.updateExperiment(experiment, job.token, completedChecks)) return;
+        // A regrade can finish within a second, and writing megabytes after every check would take most of it. A paid answer is saved at once.
+        if ((!job.frozenCaseIds || rule.kind === "rubric") && !store.updateExperiment(experiment, job.token, completedChecks)) return;
         // Yield between persisted checks so cancellation and other daemon requests remain responsive.
         await new Promise<void>((resolve) => setImmediate(resolve));
       }
@@ -306,14 +318,16 @@ export class EvaluationService {
     const draft = parseReviewDraft(body);
     return store.addReview(parseId(id), { ...draft, note: safeText(draft.note) });
   }
-  compareSummaries(value: unknown) {
+  /** `resolve` turns a name for a baseline into the experiment that stands for it. */
+  compareSummaries(value: unknown, resolve: (baseline: string, candidate: string) => string = baseline => baseline) {
     // Newest first. Adjacent rows usually share one experiment. Keep just that
     // baseline, not an entire page of potentially multi-megabyte snapshots.
     let previous: Experiment | undefined;
     return parseComparisonPairs(value).map(({ baseline, candidate }) => {
       try {
+        const before = resolve(baseline, candidate);
         const right = previous?.id === candidate ? previous : store.getExperiment(candidate);
-        previous = store.getExperiment(baseline);
+        previous = store.getExperiment(before);
         return this.compareResults(previous, right).summary;
       } catch (cause) {
         if (cause instanceof EvaluationError && [404, 409].includes(cause.status)) return null;
@@ -329,6 +343,12 @@ export class EvaluationService {
   /** Every pass of its batch, because one pass alone never decides a case. */
   private side(experiment: Experiment): ComparisonSide {
     return { id: experiment.id, passes: experiment.batch ? store.batchPasses(experiment.batch.id) : [experiment] };
+  }
+  /** The facts that the page and the report decide from. `comparison` is null when the two cannot be compared, and the evidence says why. */
+  decision(id: string, baselineId: string | null): { evidence: GateEvidence; comparison: Comparison | null } {
+    const experiment = store.getExperiment(parseId(id)), baseline = baselineId === null ? null : store.getExperiment(parseId(baselineId));
+    const candidate = this.side(experiment), before = baseline && this.side(baseline);
+    return { evidence: gateEvidence(candidate, before, measureCase), comparison: before && comparisonProblem(before, candidate) === null ? comparePasses(before, candidate, measureCase) : null };
   }
   report(id: string, baselineId?: string, detailed = false): EvaluationReport {
     const experiment = store.getExperiment(parseId(id));
@@ -346,9 +366,11 @@ export class EvaluationService {
     return createEvaluationReport(experiment, comparison, undefined, evidence);
   }
   private compareResults(baseline: Experiment, candidate: Experiment): Comparison {
-    if (hasAdditions(baseline) || hasAdditions(candidate)) return comparePasses(this.side(baseline), this.side(candidate), measureCase);
-    const baselineId = baseline.id, candidateId = candidate.id;
     const byCase = new Map(candidate.results.map(result => [result.caseId, result]));
+    // One captured run on both sides proves no change, which only the shared comparison knows.
+    const sameRun = baseline.id !== candidate.id && baseline.results.some(result => byCase.get(result.caseId)?.runId === result.runId);
+    if (sameRun || hasAdditions(baseline) || hasAdditions(candidate)) return comparePasses(this.side(baseline), this.side(candidate), measureCase);
+    const baselineId = baseline.id, candidateId = candidate.id;
     const compatible = baseline.status === "completed" && candidate.status === "completed" &&
       baseline.evaluationVersion === candidate.evaluationVersion && baseline.snapshotVersion === candidate.snapshotVersion &&
       baseline.datasetId === candidate.datasetId && baseline.datasetVersion === candidate.datasetVersion && baseline.datasetHash === candidate.datasetHash &&
