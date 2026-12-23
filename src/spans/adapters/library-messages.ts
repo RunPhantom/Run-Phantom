@@ -17,15 +17,22 @@ export const present = (value: unknown) => value !== undefined && value !== null
 const ROLES: Record<string, string> = { model: "assistant", human: "user", ai: "assistant", developer: "system", function: "tool" };
 
 const TEXT_BLOCK = new Set(["text", "input_text", "output_text"]);
-const BLOCK_TYPE = new Set([...TEXT_BLOCK, "tool_call", "tool_use", "function_call", "tool_call_response", "tool_result", "function_call_output", "reasoning", "thinking", "redacted_thinking",
-  "image", "image_url", "input_image", "audio", "input_audio", "file", "input_file", "document", "video", "uri", "blob"]);
+/** What a block of each type has to hold. A reply in JSON can have a `type` with the same name. */
+const BLOCK_FIELDS: [types: string[], fields: string[]][] = [
+  [[...TEXT_BLOCK], ["text", "content"]],
+  [["tool_call", "tool_use", "function_call", "server_tool_call", "server_tool_use"], ["name"]],
+  [["tool_call_response", "tool_result", "function_call_output"], ["id", "tool_use_id", "call_id", "response", "result", "content", "output"]],
+  [["reasoning", "thinking", "redacted_thinking"], ["content", "text", "thinking", "data", "summary", "signature"]],
+  [["image", "image_url", "input_image", "audio", "input_audio", "file", "input_file", "document", "video", "uri", "blob"], ["source", "image", "image_url", "input_audio", "file", "file_id", "file_data", "uri", "url", "data", "blob", "mime_type", "modality"]],
+];
+const FIELDS_OF = new Map(BLOCK_FIELDS.flatMap(([types, fields]) => types.map(type => [type, fields] as const)));
 const CARRIERS = ["functionCall", "function_call", "functionResponse", "function_response", "toolUse", "toolResult"];
 
 /** Whether an object is one block of a message, as Gemini, Bedrock, Anthropic, OpenAI or the GenAI conventions write it. */
 function isBlock(value: unknown): value is Row {
   const item = row(value);
   if (!item) return false;
-  if (typeof item.type === "string") return BLOCK_TYPE.has(item.type);
+  if (typeof item.type === "string") return FIELDS_OF.get(item.type)?.some(field => item[field] !== undefined) ?? false;
   if (CARRIERS.some(key => row(item[key]))) return true;
   return typeof item.text === "string" && Object.keys(item).every(key => ["text", "thought", "thoughtSignature", "thought_signature"].includes(key));
 }
@@ -50,13 +57,16 @@ function textOf(blocks: unknown): unknown {
   return texts.length && texts.every(item => typeof item === "string") ? texts.join("\n") : blocks;
 }
 
-/** The blocks of a message. Any other JSON, such as a reply in JSON, is what was said and stays word for word. */
+/**
+ * The blocks of a message. Any other JSON, such as a reply in JSON, is what was said and stays word for word. A block of
+ * a kind that is not known is kept, but its data is not text that anyone said.
+ */
 function parts(content: unknown): Row[] {
   if (!present(content)) return [];
   const value = decode(content);
   if (value === null) return [];
-  if (Array.isArray(value) && (typeof content === "string" ? value.length > 0 && value.every(isBlock) : true)) {
-    return value.filter(present).map(item => isBlock(item) ? block(item) : text(item));
+  if (Array.isArray(value) && (typeof content !== "string" || value.some(isBlock))) {
+    return value.filter(present).map(item => isBlock(item) ? block(item) : typeof item === "object" ? { type: "other", value: item } : text(item));
   }
   return [isBlock(value) ? block(value) : text(content)];
 }

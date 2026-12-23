@@ -187,6 +187,10 @@ function normalizeLegacyIndexedGenAiMessages(attrs: Record<string, string | numb
     .filter(Boolean)
     .join("\n\n") || undefined;
 
+  if (!system.length) {
+    const instructions = attrs["gen_ai.system_instructions"], stated = typeof instructions === "string" ? normalizeSystemInstructions(parseJsonOrRaw(instructions)) : "";
+    if (stated) system.push(stated);
+  }
   if (messages.length === 0 && system.length === 0 && !outputPayload) return null;
   return {
     messages,

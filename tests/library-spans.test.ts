@@ -68,10 +68,31 @@ describe("a conversation recorded in span events", () => {
   });
   test.each([
     ["{\"type\":\"refund\",\"amount\":5}"], ["[{\"name\":\"x\"}]"], ["{\"role\":\"admin\",\"name\":\"x\"}"], ["{\"text\":\"hello\",\"lang\":\"en\"}"], ["{\"content\":\"hello\",\"score\":2}"], ["[\"a\",\"b\"]"], ["[]"], ["true"],
+    ["{\"type\":\"document\",\"title\":\"x\"}"], ["[{\"type\":\"file\",\"path\":\"x\"}]"],
   ])("a reply in JSON is kept word for word: %s", reply => {
     const wrapped = JSON.stringify({ role: "assistant", content: reply });
     for (const message of [reply, wrapped]) expect(read(CHAT, [["gen_ai.choice", { message }]]).outputPayload).toBe(reply);
     expect(llm(read(CHAT, [["gen_ai.user.message", { content: reply }]])).userMessage).toBe(reply);
+  });
+  test.each([["as text", JSON.stringify], ["as values", (value: Value) => value]] as [string, (value: Value) => Value][])("blocks of an unknown kind are no part of the reply, %s", (_, wrap) => {
+    const reply = (blocks: Value) => read(CHAT, [["gen_ai.choice", { message: wrap(blocks) }]]);
+    expect(reply([{ reasoningContent: { reasoningText: { text: "secret thought" } } }, { text: ANSWER }]).outputPayload).toBe(ANSWER);
+    expect(reply([{ type: "server_tool_use", id: "s", name: "web_search", input: {} }, { type: "text", text: ANSWER }]).outputPayload).toBe(ANSWER);
+    const asks = reply([{ reasoningContent: { reasoningText: { text: "secret thought" } } }, { toolUse: { toolUseId: "t", name: "lookup", input: {} } }]);
+    expect(asks.outputPayload).toBeUndefined();
+    expect(requested(asks).map(call => call.name)).toEqual(["lookup"]);
+    expect(llm(read(CHAT, [["gen_ai.user.message", { content: wrap([{ text: QUESTION }, { cachePoint: { type: "default" } }]) }]])).userMessage).toBe(QUESTION);
+  });
+  test("an agent input that is more than text stays unknown, and a tool result is no question", () => {
+    const agent = (...messages: Value[]) => read({ "gen_ai.operation.name": "invoke_agent", "gen_ai.input.messages": JSON.stringify(messages) }).inputPayload;
+    const asked = { role: "user", parts: [{ type: "text", content: QUESTION }] };
+    expect(agent({ role: "user", parts: [{ type: "text", content: QUESTION }, { type: "uri", modality: "image", uri: "https://example.test/a.png" }] })).toBeUndefined();
+    expect(agent({ role: "user", parts: [{ type: "text", content: QUESTION }, { type: "blob", modality: "image", content: "AAAA" }] })).toBeUndefined();
+    expect(agent(asked, { role: "user", parts: [{ type: "tool_call_response", id: "c", response: "found" }] })).toBe(QUESTION);
+    expect(agent({ role: "user", content: QUESTION })).toBe(QUESTION);
+  });
+  test("instructions beside numbered messages", () => {
+    expect(said(read({ "llm.request.type": "chat", "gen_ai.system_instructions": JSON.stringify([{ type: "text", content: "Be brief" }]), "gen_ai.prompt.0.role": "user", "gen_ai.prompt.0.content": QUESTION }))).toMatchObject({ system: "Be brief", messages: [["user", QUESTION]] });
   });
   test("one side in an event and the other in an attribute", () => {
     const base = { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "lookup" };

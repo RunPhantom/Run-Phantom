@@ -60,6 +60,14 @@ export function libraryToolPayload(input: AdapterInput): { arguments?: unknown; 
 
 const isGeminiCli = (attrs: AdapterInput["attrs"]) => attrs["gen_ai.agent.name"] === "gemini-cli";
 
+/** The last user message, or undefined if a user sent more than text. The text alone would match an evaluation case without the image. */
+function question(messages: readonly Row[]): string | undefined {
+  const turns = messages.filter(({ role }) => role === "user").map(({ content, parts }) => typeof content === "string" ? [{ type: "text", content }]
+    : list(parts ?? content).filter(({ type }) => type !== "tool_call_response" && type !== "tool_result")).filter(blocks => blocks.length);
+  if (!turns.flat().every((block: Row) => block.type === "text" || block.type === undefined && typeof block.text === "string")) return undefined;
+  return readGenAiConversation([{ role: "user", parts: turns.at(-1) }], null, null).userMessage || undefined;
+}
+
 /**
  * What a step around model calls was asked and answered, as text. Evaluations compare this input word for word with the
  * input of a case, so it is the last user message and not the message list.
@@ -72,9 +80,9 @@ export function surroundingPayload(spanType: AdapterInput["spanType"], attrs: Ad
   }
   if (spanType !== "AGENT_ROOT") return {};
   const found = eventConversation(events);
-  const read = readGenAiConversation(found.input.length ? found.input : list(attrs["gen_ai.input.messages"]), found.output.length ? found.output : list(attrs["gen_ai.output.messages"]), null);
+  const read = readGenAiConversation([], found.output.length ? found.output : list(attrs["gen_ai.output.messages"]), null);
   const final = attrs.final_result;
-  return { input: read.userMessage || undefined, output: read.output ?? (present(final) && attrs["gen_ai.agent.name"] !== undefined ? String(final) : undefined) };
+  return { input: question(found.input.length ? found.input : list(attrs["gen_ai.input.messages"])), output: read.output ?? (present(final) && attrs["gen_ai.agent.name"] !== undefined ? String(final) : undefined) };
 }
 
 /** The kind of a step whose library does not use the GenAI operation names. */
