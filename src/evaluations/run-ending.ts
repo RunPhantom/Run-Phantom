@@ -1,3 +1,4 @@
+import { isReplyless } from "./own-model-calls";
 import { finishReasons, readFinish, readReply } from "./run-review/conversation";
 import type { RuleResult, RunEnding, Snapshot } from "./protocol";
 
@@ -69,7 +70,8 @@ function isWrittenBy([whole, ...parts]: readonly string[], written: string): boo
  */
 export function runEnding(evidence: EndingEvidence): RunEnding {
   if (crashed(evidence)) return "failed";
-  const { steps, reply } = evidence, models = steps.filter(step => step.type === "LLM_GENERATION");
+  // A picture, sound or a label after a failed or cut reply does not make up for it. Alone, such a call is the work of the agent.
+  const { steps, reply } = evidence, asked = steps.filter(step => step.type === "LLM_GENERATION"), replying = asked.filter(step => !isReplyless(step.attributes, step.output)), models = replying.length ? replying : asked;
   const outer = new Set(models.flatMap(step => step.above)), tools = new Set(steps.filter(step => step.type === "TOOL_CALL").map(step => step.id));
   const calls = models.map(step => {
     const finish = step.attributes ? readFinish(step.attributes, step.output) : [];

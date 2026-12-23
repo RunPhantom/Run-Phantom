@@ -110,6 +110,26 @@ const broken: Record<string, [RunEnding, ReturnType<typeof run>]> = {
   "a title was made after the cut reply": ["cutOff", run([model("a", 10, "length", CUT), model("title", 30, "stop", "Refund for 4471")], { output_payload: CUT })],
 };
 
+/** Calls that can only return pictures, sound or labels. None of them can answer for the agent. */
+const side: Record<string, (id: string, at: number, more?: Partial<Row>) => Row> = {
+  speech: (id, at, more) => ({ id, at, name: "ai.generateSpeech", span_type: "LLM_GENERATION", attributes: { "ai.operationId": "ai.generateSpeech", "ai.model.id": "tts-1" }, ...more }),
+  picture: (id, at, more) => ({ id, at, name: "chat", span_type: "LLM_GENERATION", attributes: { "gen_ai.operation.name": "chat", "gen_ai.request.model": "dall-e-3" }, ...more }),
+  moderation: (id, at, more) => ({ id, at, name: "OpenAI", span_type: "LLM_GENERATION", output_payload: MODERATED, attributes: { "openinference.span.kind": "LLM", "llm.model_name": "omni-moderation-latest", "output.value": MODERATED }, ...more }),
+};
+const MODERATED = J({ id: "modr-1", model: "omni-moderation-latest", results: [{ flagged: false }] });
+describe("a call that cannot reply says nothing about the reply", () => {
+  for (const [kind, call] of Object.entries(side)) test(kind, () => {
+    const sorry = { output_payload: "Sorry, something went wrong." }, silent = { output_payload: null };
+    expect(run([limited("a", 10), call("s", 20)], sorry).ending).toBe("modelFailed");
+    const cut = run([model("a", 10, "length", CUT), call("s", 20)], silent);
+    expect(cut.ending).toBe("cutOff");
+    expect(cut.output.value).toBe(CUT);
+    // The other way round, a good reply stays one when the call beside it fails.
+    expect(run([model("a", 10, "stop"), call("s", 20, { status: "ERROR" })]).ending).toBe("finished");
+    // Where nothing else was asked, it is the work of the agent.
+    expect(run([call("s", 20, { status: "ERROR" })], silent).ending).toBe("modelFailed");
+  });
+});
 describe("a run that finished", () => {
   for (const [name, snapshot] of Object.entries(finished)) test(name, () => {
     expect(snapshot.complete).toBe(true);

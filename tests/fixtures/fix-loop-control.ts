@@ -188,7 +188,7 @@ await run({
   /** The agent caught its own error, or answered nothing, and still says "done". */
   async hidden() {
     const NOT: Rule = { kind: "output", operation: "notContains", value: "I refunded it" }, source = rules(await captured(), [NOT]);
-    for (const act of [{ reply: "Sorry, something went wrong.", error: "TypeError: boom" }, { reply: "", error: "TypeError: boom" }, { reply: "" }]) {
+    for (const act of [{ reply: "Sorry, something went wrong.", error: "TypeError: boom" }, { reply: "", error: "TypeError: boom" }, { reply: "" }, { reply: '""' }]) {
       behave(act);
       const view = await check(source, 1);
       assert.deepEqual(summary(view), ["couldNotCheck", "Could not check 1 of 1"], JSON.stringify(act));

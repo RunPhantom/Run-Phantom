@@ -22,6 +22,7 @@ import { EVIDENCE_RUBRIC_EVALUATOR_VERSION } from "./evaluator-versions";
 import { summarizeJudgeSpend } from "./judge-usage";
 import { loadSnapshot } from "./loader";
 import { ownCommandOf } from "./own-command";
+import { isEmptyReply } from "./empty-reply";
 import { EVALUATION_LIMITS, type CaseResult, type DatasetCase, type DatasetCaseDraft, type RubricRule, type RuleResult, type Snapshot, type Status } from "./protocol";
 import { boundRuleResult, evaluateRule, evaluatorVersion } from "./rules";
 import { endingGap, withholdPass } from "./run-ending";
@@ -507,7 +508,7 @@ export class FixCheckRunner {
 
   /** Why the trace itself shows that the agent did not get to its end, or null. An agent may catch its own error and still answer "done". */
   #brokenOff(snapshot: Snapshot): string | null {
-    return endingGap(snapshot) ?? (snapshot.output.value !== null && !snapshot.output.value.trim() ? "The run ended without a reply, so passing its checks proves nothing." : null);
+    return endingGap(snapshot) ?? (isEmptyReply(snapshot.output.value) ? "The run ended without a reply, so passing its checks proves nothing." : null);
   }
 
   /** Known only when an earlier check already repeated this input on the code that the original run used. */
