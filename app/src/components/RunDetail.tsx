@@ -594,8 +594,8 @@ function ViewHeader({
                   <span data-action-label>Debug</span>
                 </button>
                 <ReviewRunButton runId={run.id} className={HEADER_ACTION} labelClassName="max-md:sr-only" />
-                <CreateCaseButton runId={run.id} className={HEADER_ACTION} compact={status.status === "failed"} />
-                <FixCheckButton runId={run.id} runFailed={status.status === "failed"} className={HEADER_ACTION} />
+                <CreateCaseButton runId={run.id} className={HEADER_ACTION} />
+                <FixCheckButton runId={run.id} runFailed={status.status === "failed"} className={HEADER_ACTION} labelClassName="max-md:sr-only" />
                 {onFork && (() => {
                   return <>
                   <div className="rp-clipped-ring flex h-8 items-stretch overflow-hidden rounded-control md:h-7 [@media(pointer:coarse)]:h-11">
@@ -613,7 +613,7 @@ function ViewHeader({
                       }}
                     >
                       <RotateCcw aria-hidden="true" className="size-3.5" />
-                      Replay
+                      <span className="max-md:sr-only">Replay</span>
                     </button>
                     <button
                       ref={replayOptionsButtonRef}

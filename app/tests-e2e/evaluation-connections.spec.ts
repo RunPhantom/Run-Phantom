@@ -51,5 +51,5 @@ test("chosen runs can be reviewed together, and without a key nothing can be sen
   await page.getByRole("region", { name: "Selected runs" }).getByRole("button", { name: "Review" }).click();
   await expect(page.getByRole("dialog", { name: "Review of 2 runs" })).toBeVisible();
   await page.goto(`${url}/runs/${EVALUATION_RUNS.rejected}?review=open`);
-  await expect(page.getByRole("dialog", { name: "Review of this run" })).toContainText("No OpenAI key is saved. Add one before you ask a model.");
+  await expect(page.getByRole("dialog", { name: "Review of this run" })).toContainText("Add an OpenAI key in Settings to use the AI review.");
 });
