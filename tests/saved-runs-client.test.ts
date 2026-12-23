@@ -35,7 +35,7 @@ function answer({ method, path, body }: Call): Response {
   if (method === "PUT") server.events = [...server.events.filter(e => e.id !== name), body as unknown as SavedEvent];
   else {
     if (!server.events.some(e => e.id === name)) return json({ error: "Not saved" }, 404);
-    server.events = server.events.map(e => e.id === name ? { ...e, ...body, folder: (body!.folder ?? undefined) as string | undefined } : e);
+    server.events = server.events.map(e => e.id === name ? { ...e, ...body, folder: ("folder" in body! ? body.folder ?? undefined : e.folder) as string | undefined } : e);
   }
   addFolder(body!.folder);
   return json({ event: server.events.find(e => e.id === name) });
@@ -82,7 +82,7 @@ describe("a refused change to saved runs", () => {
     ["delete folder", api => api.removeFolder("Kept"), "The folder “Kept” could not be deleted"],
   ];
   for (const [refusal, reason] of [[500, "disk full"], ["drop", "the local service could not be reached"]] as const) {
-    test.each(changes)(`${refusal}: %s shows at once, then restores what is stored and says why`, async (_name, change, message) => {
+    test.each(changes)(`${refusal}: %s shows at once, then restores what is stored and says why`, async (name, change, message) => {
       const api = await loadedClient();
       const before = { events: api.getSavedEvents(), folders: api.getFolders() };
       // With the connection gone the reload fails too, so the client must restore from what it already knew.
@@ -93,7 +93,8 @@ describe("a refused change to saved runs", () => {
       await settle();
       expect({ events: api.getSavedEvents(), folders: api.getFolders() }).toEqual(before);
       expect(api.getSavedChangeError()).toBe(`${message}: ${reason}.`);
-      expect(mutations()).toHaveLength(1);
+      // A save reads the list first and sends nothing when that fails.
+      expect(mutations()).toHaveLength(name === "save" && refusal === "drop" ? 0 : 1);
     });
   }
 
@@ -271,6 +272,76 @@ describe("a bulk move", () => {
     expect(all.filter(id => folderOf(api, id) !== "New")).toEqual(all.filter(id => id.endsWith("7")));
     expect(api.getSavedEvents().find(event => event.id === "r7")?.summary).toBe("Later");
     expect(api.getSavedChangeError()).toBe("20 of 200 saved runs could not be moved: disk full.");
+  });
+});
+
+describe("saving a run that is already stored", () => {
+  const note = { id: "n", kind: "note", note: "Look here", source: "user", span_id: null, created_at: 1 };
+  const kept = { summary: "Provider summary", properties: { summary_source: "provider", local_summary: "Steps" } };
+  const rebuilt = (folder?: string, annotation?: typeof note): SavedEvent => ({
+    ...run("a", folder), summary: "Local summary", saved_at: 500,
+    properties: { summary_source: "local", local_summary: "Local summary", ...(annotation ? { annotation_preview: annotation } : {}) },
+  });
+  const stored = () => server.events.find(event => event.id === "a");
+  beforeEach(() => { server.events = [{ ...run("a", "Kept"), ...kept }, run("b")]; });
+
+  const states: Array<[string, () => Promise<Client>]> = [
+    ["still loading", async () => {
+      let first = true;
+      intercept = call => { if (call.method === "GET" && first) { first = false; return new Promise(() => {}); } };
+      return client();
+    }],
+    ["failed", async () => {
+      intercept = () => 500;
+      const api = await client();
+      await settle();
+      intercept = () => {};
+      return api;
+    }],
+    ["older than another tab's save", async () => {
+      const entry = stored()!;
+      server.events = [run("b")];
+      const api = await client();
+      await settle();
+      server.events = [entry, run("b")];
+      return api;
+    }],
+  ];
+  test.each(states)("keeps its folder and summary when the list is %s", async (_state, open) => {
+    const api = await open();
+    const before = structuredClone(stored());
+    expect(await api.saveEvent(rebuilt())).toBe(true);
+    expect(stored()).toEqual(before);
+    await settle();
+    expect(folderOf(api, "a")).toBe("Kept");
+    expect(await api.saveEvent(rebuilt(undefined, note))).toBe(true);
+    expect(stored()).toMatchObject({ folder: "Kept", summary: kept.summary, saved_at: 500, properties: { ...kept.properties, annotation_preview: note } });
+    expect(await api.saveEvent(rebuilt("New"))).toBe(true);
+    expect(stored()).toMatchObject({ folder: "New", summary: kept.summary, properties: { ...kept.properties, annotation_preview: note } });
+    expect(mutations().map(call => call.method)).toEqual(["PATCH", "PATCH"]);
+  });
+
+  test("keeps it when a note follows before the first save is answered", async () => {
+    intercept = () => 500;
+    const api = await client();
+    await settle();
+    intercept = () => {};
+    expect(await Promise.all([api.saveEvent(rebuilt()), api.saveEvent(rebuilt(undefined, note))])).toEqual([true, true]);
+    expect(stored()).toMatchObject({ folder: "Kept", summary: kept.summary, properties: { ...kept.properties, annotation_preview: note } });
+  });
+
+  test("sends nothing and says so while the list cannot be read", async () => {
+    intercept = call => call.method === "GET" ? 500 : undefined;
+    const api = await client();
+    await settle();
+    const before = structuredClone(server);
+    expect(await api.saveEvent(rebuilt())).toBe(false);
+    expect(api.getSavedChangeError()).toBe("The run could not be saved: disk full.");
+    await settle();
+    expect(await api.saveEvent(rebuilt(undefined, note))).toBe(false);
+    expect(api.getSavedChangeError()).toBe("The note is on the run, but Saved could not be updated: disk full.");
+    expect(server).toEqual(before);
+    expect(mutations()).toEqual([]);
   });
 });
 

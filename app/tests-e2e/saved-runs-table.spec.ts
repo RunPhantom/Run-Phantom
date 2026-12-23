@@ -307,3 +307,48 @@ test("saved runs: a change that is never answered is reported and does not hold 
   await expect.poll(async () => (await (await request.get(`${runPhantom.url}/api/saved-runs/events/${FIXTURE_SAVED_SIBLING_RUN_ID}`)).json()).event?.folder).toBe("Archive");
   await expect(table.locator(`tr[data-saved-id="${FIXTURE_SAVED_SIBLING_RUN_ID}"]`)).toContainText("Archive");
 });
+
+for (const action of ["Save", "a note"] as const) {
+  test(`saved runs: ${action} never replaces a stored entry while the saved list is unknown`, async ({ page, request, runPhantom }) => {
+    await seedSaved(runPhantom.url, request);
+    const url = `${runPhantom.url}/api/saved-runs/events/${FIXTURE_PRIMARY_RUN_ID}`;
+    const kept = { summary: "Provider summary worth keeping.", folder: "Archive", properties: { summary_source: "provider", local_summary: "Recorded steps." } };
+    expect((await request.patch(url, { data: kept })).ok()).toBe(true);
+    const stored = async () => (await (await request.get(url)).json()).event as Record<string, unknown>;
+    const before = await stored();
+    expect(before).toMatchObject(kept);
+    let failing = true, reads = 0;
+    await page.route(/\/api\/saved-runs$/, route => ++reads && failing ? route.fulfill({ status: 500, json: { error: "disk full" } }) : route.continue());
+    const act = async (note: string) => {
+      if (action === "Save") return page.getByRole("button", { name: "Save", exact: true }).click();
+      await page.getByRole("button", { name: "More actions" }).click();
+      await page.getByRole("menuitem", { name: "Annotate", exact: true }).click();
+      const composer = page.getByRole("dialog", { name: "Annotate run", exact: true });
+      await composer.getByRole("textbox", { name: "Annotation note", exact: true }).fill(note);
+      await composer.getByRole("button", { name: "Add annotation", exact: true }).click();
+      await expect(page.locator('[aria-label="Run annotations"]')).toContainText(note);
+    };
+
+    await page.goto(`${runPhantom.url}/runs/${FIXTURE_PRIMARY_RUN_ID}`);
+    await act("Written while the list was down");
+    await expect(page.locator("[data-saved-runs-alert]")).toHaveText(action === "Save" ? "The run could not be saved: disk full."
+      : "The note is on the run, but Saved could not be updated: disk full.");
+    await page.waitForLoadState("networkidle");
+    expect(await stored()).toEqual(before);
+    if (action === "a note") {
+      const notes = await (await request.get(`${runPhantom.url}/api/annotations?run_id=${FIXTURE_PRIMARY_RUN_ID}`)).json();
+      expect(JSON.stringify(notes)).toContain("Written while the list was down");
+    }
+
+    failing = false;
+    reads = 0;
+    await page.keyboard.press("Escape");
+    await act("Written after it came back");
+    await expect(page.getByRole("button", { name: "Saved", exact: true })).toBeVisible();
+    await expect(page.locator("[data-saved-runs-alert]")).toHaveCount(0);
+    // The button changes at once; the second read is the reload that follows the finished save.
+    await expect.poll(() => reads).toBe(2);
+    if (action === "Save") expect(await stored()).toEqual(before);
+    else expect(await stored()).toMatchObject({ ...kept, properties: { ...kept.properties, annotation_preview: { note: "Written after it came back" } } });
+  });
+}

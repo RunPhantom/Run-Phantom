@@ -1324,23 +1324,11 @@ export function RunDetail({ runId, routeBase, initialData, isReplay, onForkStart
     if (!currentData?.run) return;
     autoSavedAnnotationIdsRef.current.add(annotation.id);
 
-    const preview = annotationToSavedPreview(annotation);
-    const existing = getSavedEvents().find(e => e.id === annotation.run_id);
-    if (existing) {
-      void updateSavedEvent(annotation.run_id, {
-        saved_at: Date.now(),
-        properties: {
-          ...(existing.properties ?? {}),
-          annotation_preview: preview,
-        },
-      });
-    } else {
-      void saveEvent(buildSavedEventFromRun({
-        run: currentData.run,
-        spans: currentData.spans,
-        annotationPreview: preview,
-      }));
-    }
+    void saveEvent(buildSavedEventFromRun({
+      run: currentData.run,
+      spans: currentData.spans,
+      annotationPreview: annotationToSavedPreview(annotation),
+    }));
   }, []);
 
   const createAnnotationAndSave = useCallback(async (

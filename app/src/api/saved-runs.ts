@@ -347,14 +347,37 @@ export function removeFolder(name: string): Promise<boolean> {
     () => savedRequest(`/api/saved-runs/folders/${encodeURIComponent(name)}`, jsonInit("DELETE")));
 }
 
+/** What saving `event` adds to an entry that is already stored: a chosen folder and a new note. The rest is kept. */
+function savedAdditions(existing: SavedEvent, event: SavedEvent): Partial<SavedEvent> | null {
+  const patch: Partial<SavedEvent> = {};
+  if (event.folder && event.folder !== existing.folder) patch.folder = event.folder;
+  const note = event.properties?.annotation_preview;
+  if (note) {
+    patch.saved_at = event.saved_at;
+    patch.properties = { ...existing.properties, annotation_preview: note };
+  }
+  return Object.keys(patch).length > 0 ? patch : null;
+}
+
 export async function saveEvent(event: SavedEvent): Promise<boolean> {
-  if (state.events.some(e => e.id === event.id)) return true;
-  return mutate("The run could not be saved",
+  const shown = state.events.find(e => e.id === event.id);
+  if (shown && !savedAdditions(shown, event)) return true;
+  const path = `/api/saved-runs/events/${encodeURIComponent(event.id)}`;
+  return mutate(event.properties?.annotation_preview ? "The note is on the run, but Saved could not be updated" : "The run could not be saved",
     data => ({
-      events: data.events.some(e => e.id === event.id) ? data.events : [event, ...data.events],
+      events: data.events.some(e => e.id === event.id)
+        ? data.events.map(e => e.id === event.id ? { ...e, ...savedAdditions(e, event) } : e)
+        : [event, ...data.events],
       folders: withFolder(data.folders, event.folder),
     }),
-    () => savedRequest(`/api/saved-runs/events/${encodeURIComponent(event.id)}`, jsonInit("PUT", event)));
+    async () => {
+      // PUT replaces the whole entry, and this page's list may be missing or old, so read what is stored first.
+      stored = parseServerPayload(await savedRequest("/api/saved-runs"));
+      const existing = stored.events.find(e => e.id === event.id);
+      if (!existing) return savedRequest(path, jsonInit("PUT", event));
+      const additions = savedAdditions(existing, event);
+      return additions && savedRequest(path, jsonInit("PATCH", additions));
+    });
 }
 
 /** The server drops the run's cached trace together with the bookmark. */
