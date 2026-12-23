@@ -3,23 +3,29 @@ import { DisabledReason } from "./field";
 import { Button } from "../ui/button";
 import { evaluationsApi, type ExperimentSummary, type TrialAnalysis } from "../../api/evaluations";
 import { MAX_TRIALS } from "../../../../src/evaluations/trials-protocol";
-import { useRunPhantomEvent } from "../../hooks/use-runphantom-ws";
 import { plural } from "../../utils/helpers";
 import { TrialMatrix } from "./TrialMatrix";
 
-export function RepeatedTrials({ experiments, onOpen }: { experiments: ExperimentSummary[]; onOpen: (id: string, caseId?: string) => void }) {
+export function RepeatedTrials({ experiments, selected, onSelect, onOpen }: {
+  experiments: ExperimentSummary[]; selected: string[]; onSelect: (ids: string[]) => void; onOpen: (id: string, caseId?: string) => void;
+}) {
   const reasonId = useId();
-  const [selected, setSelected] = useState<string[]>([]);
   const [analysis, setAnalysis] = useState<TrialAnalysis | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const generation = useRef(0);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => { generation.current++; request.current?.abort(); }, []);
-  useRunPhantomEvent("clear", () => select());
+  const restore = useRef(selected.length >= 2);
+  useEffect(() => {
+    // Coming back from a case, or opening a shared link, shows the analysis it was reading.
+    if (!restore.current) return;
+    restore.current = false;
+    void analyze();
+  });
   function select(id?: string) {
     generation.current++; request.current?.abort(); setBusy(false); setAnalysis(null); setError("");
-    setSelected(current => !id ? [] : current.includes(id) ? current.filter(value => value !== id) : [...current, id]);
+    onSelect(!id ? [] : selected.includes(id) ? selected.filter(value => value !== id) : [...selected, id]);
   }
   async function analyze() {
     const current = ++generation.current; request.current?.abort();
@@ -42,8 +48,7 @@ export function RepeatedTrials({ experiments, onOpen }: { experiments: Experimen
   }
   const first = experiments.find(item => item.id === selected[0]);
   return <section aria-label="Repeated trial analysis" className="col-span-full space-y-4">
-    <div className="space-y-1">
-      <h2>Repeated trials</h2>
+    <div>
       <p className="text-13 text-rp-ink-soft">Compare 2–{MAX_TRIALS} finished experiments on the same revision and rule versions. Use a different run for each attempt at a case.</p>
     </div>
     <fieldset className="min-w-0">

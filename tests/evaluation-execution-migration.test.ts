@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { migrateDatabase } from "../src/db/migrate";
 import { EXECUTION_STORAGE_SQL } from "./helpers/execution-storage";
+import { upgradedCatalogSql } from "./helpers/saved-rows";
 
 const migrations = path.resolve(import.meta.dir, "../drizzle");
 
@@ -25,7 +26,7 @@ test("execution migration preserves the previous catalog and rolls back an incom
     db.exec("PRAGMA legacy_alter_table=OFF; PRAGMA foreign_keys=ON");
     db.exec("INSERT INTO runs (id,name,started_at,last_updated_at) VALUES ('original','Saved run',1,2)");
     db.exec("INSERT INTO evaluation_datasets VALUES ('frozen','Preserved dataset',1,0,1)");
-    const catalog = () => db.query("SELECT name,sql FROM sqlite_master ORDER BY name").all() as Array<{ name: string }>;
+    const catalog = () => db.query("SELECT name,sql FROM sqlite_master ORDER BY name").all() as Array<{ name: string; sql: string | null }>;
     const receipts = () => db.query("SELECT hash,created_at FROM __drizzle_migrations ORDER BY created_at").all();
     const before = catalog(), history = receipts();
     writeFileSync(target, JSON.stringify({ ...journal, entries: journal.entries.slice(0, 17) }));
@@ -35,7 +36,9 @@ test("execution migration preserves the previous catalog and rolls back an incom
     expect(receipts()).toEqual(history);
     migrateDatabase(db, migrations);
     const names = new Set(before.map(row => row.name));
-    expect(catalog().filter(row => names.has(row.name))).toEqual(before);
+    // 0017 only adds two nullable columns at the end of this table. Everything else must be the same text.
+    const upgraded = before.map(upgradedCatalogSql);
+    expect(catalog().filter(row => names.has(row.name))).toEqual(upgraded);
     expect(receipts().slice(0, 16)).toEqual(history);
     expect(receipts()).toHaveLength(journal.entries.length);
     expect(db.query("SELECT name FROM runs").all()).toEqual([{ name: "Saved run" }]);

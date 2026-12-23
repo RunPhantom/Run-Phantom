@@ -24,13 +24,16 @@ export function initializeComparisonScope(owner: PromptOwner): void {
     if (owner.database.query("PRAGMA foreign_key_check").all().length) throw new ComparisonError("integrity");
   }).immediate();
 }
+export function comparisonBudgets(options: ComparisonRuntimeOptions = {}): Readonly<Record<ComparisonProvider, number>> {
+  return options.budgets ?? { openai: comparisonBudgetMicrousd(process.env.RUNPHANTOM_COMPARISON_OPENAI_BUDGET_USD),
+    anthropic: comparisonBudgetMicrousd(process.env.RUNPHANTOM_COMPARISON_ANTHROPIC_BUDGET_USD) };
+}
 /** One native lease and coordinator per actual owner database. Budgets default to zero. */
 export async function createComparisonRuntime(database: Database, options: ComparisonRuntimeOptions = {}) {
   const live = await acquireComparisonOwner(database.filename);
   try {
     const client = options.client ?? createComparisonProviderClient();
-    const budgets = options.budgets ?? { openai: comparisonBudgetMicrousd(process.env.RUNPHANTOM_COMPARISON_OPENAI_BUDGET_USD),
-      anthropic: comparisonBudgetMicrousd(process.env.RUNPHANTOM_COMPARISON_ANTHROPIC_BUDGET_USD) };
+    const budgets = comparisonBudgets(options);
     // One recovery occurs only after real kernel acquisition, before admitting any HTTP request.
     ComparisonStore.recoverPendingDatabase(database, live);
     const coordinator = new ComparisonCoordinator(live, client);

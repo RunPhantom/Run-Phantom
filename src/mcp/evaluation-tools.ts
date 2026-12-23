@@ -1,5 +1,7 @@
 import { ErrorCode, McpError, type Tool } from "@modelcontextprotocol/sdk/types.js";
 import { parseDatasetExport, parseDatasetUpdate } from "../evaluations/validation";
+import { availableChecks } from "../evaluations/checks";
+import { EVALUATION_LIMITS } from "../evaluations/protocol";
 import { parseTrialSelection } from "../evaluations/trials";
 import { EVIDENCE_LIMITS, EvidenceError } from "../evaluations/evidence-protocol";
 import { evidenceArray, evidenceObject, evidenceText, parseEvidenceImportRequest } from "../evaluations/evidence-validation";
@@ -7,7 +9,7 @@ import { EVIDENCE_HEADER_BYTES, EVIDENCE_IMPORT_CONTENT_TYPE } from "../evaluati
 import { readBoundedStream } from "../evaluations/evidence-worker";
 
 const text = { type: "string", minLength: 1, maxLength: 128 };
-const version = { type: "integer", minimum: 1, maximum: 20 };
+const version = { type: "integer", minimum: 1, maximum: EVALUATION_LIMITS.MAX_REVISIONS };
 const object = (properties: Record<string, unknown>, required: string[]) => ({ type: "object", properties, required, additionalProperties: false });
 const rule = { oneOf: [
   object({ kind: { const: "output" }, operation: { enum: ["equals", "contains", "notContains"] }, value: { type: "string", maxLength: 4096 } }, ["kind", "operation", "value"]),
@@ -19,9 +21,14 @@ const rule = { oneOf: [
   object({ kind: { const: "budget" }, metric: { enum: ["inputTokens", "outputTokens", "totalTokens", "durationMs", "costUsd", "toolCalls"] }, max: { type: "number", minimum: 0 } }, ["kind", "metric", "max"]),
   object({ kind: { const: "errors" }, max: { type: "integer", minimum: 0 } }, ["kind", "max"]),
   object({ kind: { const: "rubric" }, provider: { enum: ["openai", "anthropic"] }, model: text, rubric: { type: "string", minLength: 1, maxLength: 2000 }, threshold: { type: "number", minimum: 0, maximum: 1 } }, ["kind", "provider", "model", "rubric", "threshold"]),
+  ...availableChecks().map(check => check.schema),
 ] };
-const cases = { type: "array", maxItems: 50, items: object({ id: text, name: text, input: { type: "string", maxLength: 16384 }, sourceRunId: text, sourceSpanId: text, tags: { type: "array", maxItems: 8, items: { type: "string", minLength: 1, maxLength: 64 } }, rules: { type: "array", minItems: 1, maxItems: 8, items: rule } }, ["name", "rules"]) };
-const portable = object({ format: { const: "runphantom-evaluations/v1" }, name: text, cases }, ["format", "name", "cases"]);
+const caseFields = { id: text, name: text, input: { type: "string", maxLength: 16384 }, sourceRunId: text, sourceSpanId: text, tags: { type: "array", maxItems: 8, items: { type: "string", minLength: 1, maxLength: 64 } }, rules: { type: "array", minItems: 1, maxItems: 8, items: rule } };
+const caseList = (properties: Record<string, unknown>) => ({ type: "array", maxItems: 50, items: object(properties, ["name", "rules"]) });
+const cases = caseList({ ...caseFields,
+  key: { type: "string", pattern: "^[a-z0-9][a-z0-9._-]{0,63}$", description: "Stable name of this case in a repository file. Leave it out of an update to keep the saved one." },
+  expectedAnswer: { type: "string", maxLength: 4096, description: "Leave it out of an update to keep the saved answer. An empty string removes it." } });
+const portable = object({ format: { const: "runphantom-evaluations/v1" }, name: text, cases: caseList(caseFields) }, ["format", "name", "cases"]);
 
 export const EVALUATION_TOOLS: Tool[] = [
   { name: "eval_evidence", description: "Import bounded report bytes into an existing local run/experiment/check, edit a separate anchored inventory with CAS, poll/cancel durable jobs, export minimized observations, explicitly download raw bytes, reparse retained own bytes or remove raw/normalized retention separately. Imports use the same versioned binary HTTP transport and actual daemon queue. No server paths or URLs. Attestation assertions are unverified; unknown observations never prove execution. Upload UI and team scope are separate features.", inputSchema: { type: "object", required: ["action"], additionalProperties: false, properties: {
@@ -45,7 +52,7 @@ function required(args: Record<string, unknown>, name: string): string {
 function optionalVersion(args: Record<string, unknown>, name: string): number | undefined {
   const value = args[name];
   if (value === undefined) return undefined;
-  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > 20) throw new McpError(ErrorCode.InvalidParams, `${name} must be a revision number from 1 to 20`);
+  if (typeof value !== "number" || !Number.isInteger(value) || value < 1 || value > EVALUATION_LIMITS.MAX_REVISIONS) throw new McpError(ErrorCode.InvalidParams, `${name} must be a revision number from 1 to ${EVALUATION_LIMITS.MAX_REVISIONS}`);
   return value;
 }
 async function request(url: string, path: string, method = "GET", body?: unknown) {

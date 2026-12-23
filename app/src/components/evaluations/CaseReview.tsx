@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { ArrowUpRight, Split } from "lucide-react";
@@ -118,8 +118,9 @@ function Evidence({ left, right, names }: { left: Result; right: Result; names: 
   </>;
 }
 
-export function CaseReview({ cases, baseline, candidate }: { cases: Row[]; baseline: string; candidate: string }) {
-  const [selection, setSelection] = useState("");
+export function CaseReview({ cases, baseline, candidate, selected: selection, onSelect }: {
+  cases: Row[]; baseline: string; candidate: string; selected: string; onSelect: (caseId: string) => void;
+}) {
   const a = useFrozen(baseline), b = useFrozen(candidate);
   const selected = cases.find(item => item.caseId === selection) ?? cases[0];
   const left = a.data?.results.find(item => item.caseId === selected.caseId);
@@ -128,7 +129,7 @@ export function CaseReview({ cases, baseline, candidate }: { cases: Row[]; basel
   return <div className="evaluation-case-review">
     <ul aria-label="Compared cases">{cases.map((item, index) =>
       <li key={item.caseId}>
-        <button type="button" aria-pressed={selected === item} onClick={() => setSelection(item.caseId)}
+        <button type="button" aria-pressed={selected === item} onClick={() => onSelect(item.caseId)}
           onKeyDown={event => {
             if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
             const direction = ["ArrowDown", "j"].includes(event.key) ? 1 : ["ArrowUp", "k"].includes(event.key) ? -1 : 0;
@@ -136,7 +137,7 @@ export function CaseReview({ cases, baseline, candidate }: { cases: Row[]; basel
             event.preventDefault();
             const next = index + direction;
             if (!cases[next]) return;
-            setSelection(cases[next].caseId);
+            onSelect(cases[next].caseId);
             event.currentTarget.closest("ul")?.querySelectorAll("button")[next]?.focus();
           }}>
           <strong>{item.caseName}<span className="sr-only">: </span><span data-change={item.change}>{item.change}</span></strong>

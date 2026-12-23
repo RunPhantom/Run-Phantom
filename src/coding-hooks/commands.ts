@@ -1,17 +1,25 @@
 import { Database } from "bun:sqlite";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { closeDb, getDbPath, getDrizzleDb } from "../db";
 import { capabilityOwnerKey } from "./capability";
 import { executeHookManagement, parseHookManagementCommand, type HookManagementCommand } from "./configuration";
-import { ClaudeHookManagement } from "./management";
+import { ClaudeHookManagement, installationIdForSettings } from "./management";
 import { CodingHookStore } from "./store";
 import { parseTransitionV2 } from "./context-v2";
 import { hookVendorForSettings } from "./shared";
+import { IS_PACKAGED_RUNTIME } from "../version";
 import { HookRefusal, hookDigest, isHex } from "./protocol";
 
 const HOOKS_USAGE = "usage: runphantom hooks install|uninstall|doctor|unregister claude|cursor [--global|--local] [--cwd PATH] [--full --consent-full]\n       runphantom hooks install|doctor|uninstall codex --local --cwd PATH [--full --consent-full] [--port PORT]";
+/** The daemon refuses these paths too, but only with a status code. */
+function requireProjectFolder(workspace: string): void {
+  let real: string;
+  try { real = realpathSync(workspace); } catch { throw new Error(`Project folder not found: ${workspace}\nPass your project's absolute path with --cwd. Nothing was changed.`); }
+  if (!statSync(real).isDirectory()) throw new Error(`Not a folder: ${workspace}\nPass your project's absolute path with --cwd. Nothing was changed.`);
+  if (process.platform !== "win32" && real !== workspace) throw new Error(`${workspace} goes through a symlink. Use the real path instead: --cwd ${real}`);
+}
 function command(argv: string[]): HookManagementCommand {
   const action = argv[0]; if (!["install", "uninstall", "doctor", "unregister"].includes(action) || !["claude", "cursor"].includes(argv[1])) throw new Error(HOOKS_USAGE);
   let scope = "global", workspace = process.cwd(), captureMode = "metadata", fullConsent = false;
@@ -21,8 +29,10 @@ function command(argv: string[]): HookManagementCommand {
     else if (argv[i] === "--cwd" && argv[i + 1]) workspace = path.resolve(argv[++i]);
     else if (argv[i] === "--full") captureMode = "full";
     else if (argv[i] === "--consent-full") fullConsent = true;
-    else throw new Error("unknown hooks management argument");
+    else throw new Error(`unknown hooks argument: ${argv[i]}\n${HOOKS_USAGE}`);
   }
+  if (captureMode === "full" && (scope !== "local" || !fullConsent)) throw new Error("Recording prompts and replies needs all three flags: --local --full --consent-full");
+  if (action === "install" || action === "doctor") requireProjectFolder(workspace);
   return parseHookManagementCommand({ action, scope, workspace, captureMode, fullConsent, ...(argv[1] === "cursor" ? { vendor: "cursor" } : {}) });
 }
 function managementPort(): number {
@@ -95,6 +105,20 @@ function activationIds(argv: string[]): string[] {
   for (let offset = 2; offset < argv.length; offset += 2) { if (argv[offset] !== "--installation-id" || !isHex(argv[offset + 1], 32)) throw new Error("Invalid selected hook installations"); ids.push(argv[offset + 1]); }
   return ids;
 }
+/** Names the install command when `doctor` failed because this scope was never installed; null for any other failure. */
+async function missingInstallation(argv: string[]): Promise<string | null> {
+  let input: HookManagementCommand;
+  try { input = command(argv); } catch { return null; }
+  const global = input.scope === "global", home = realpathSync(os.homedir()), vendor = argv[1];
+  let id: string;
+  if (vendor === "cursor") id = (await import("./cursor-install")).cursorInstallationId(input.scope, path.join(global ? home : input.workspace, ".cursor/hooks.json"));
+  else id = installationIdForSettings(input.scope, global ? path.join(path.resolve(process.env.CLAUDE_CONFIG_DIR || path.join(home, ".claude")), "settings.json") : path.join(input.workspace, ".claude/settings.local.json"));
+  const installed = new CodingHookStore(getDrizzleDb().$client).readInstallation(id);
+  if (installed && (!global || installed.registrations.some(value => value.registeredWorkspace === input.workspace))) return null;
+  const absent = `No ${vendor} hooks are installed for this project.`;
+  if (process.platform === "win32") return `${absent} Session capture is not available on Windows.`;
+  return `${absent} Add them with:\n  ${IS_PACKAGED_RUNTIME ? "runphantom" : "bun x runphantom-dev"} hooks install ${vendor} --${input.scope} --cwd '${input.workspace.replace(/'/g, "'\\''")}'`;
+}
 export async function cmdCodingHooks(argv: string[], start?: HookDaemonStarter): Promise<number> {
   if (["-h", "--help", "help"].includes(argv[0])) { console.log(HOOKS_USAGE); return 0; }
   if (argv[1] === "codex") {
@@ -102,7 +126,13 @@ export async function cmdCodingHooks(argv: string[], start?: HookDaemonStarter):
     return cmdCodexHooks(argv);
   }
   try { console.log(JSON.stringify(await (argv[0] === "activate-context-v2" ? manageClaudeContextActivation(activationIds(argv)) : manageClaudeHooks(command(argv), start)))); return 0; }
-  catch (error) { console.error(error instanceof Error ? error.message : "Hook management unavailable"); return 64; }
+  catch (error) {
+    // An unreadable database fails this lookup too; the original error is then the one to show.
+    const missing = argv[0] === "doctor" ? await missingInstallation(argv).catch(() => null) : null;
+    if (missing) console.error(missing);
+    else console.error(error instanceof Error ? error.message : "Hook management unavailable");
+    return 64;
+  }
   finally { closeDb(); }
 }
 /** Existing uninstall must revoke owned hook policies before deleting the binary or local state. */

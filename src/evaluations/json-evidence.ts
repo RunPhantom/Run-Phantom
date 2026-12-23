@@ -11,8 +11,11 @@ function decimal(token: string): string {
   if (!digits) return "0";
   const exponent = Number(parts[4] ?? 0) - (parts[3]?.length ?? 0);
   if (!Number.isSafeInteger(exponent)) throw new LossyJsonNumberError();
-  const trailing = /0+$/.exec(digits)?.[0].length ?? 0;
-  if (trailing) digits = digits.slice(0, -trailing);
+  // Counted from the end. /0+$/ starts again at every zero, so one long number could block the process for minutes.
+  let end = digits.length;
+  while (digits[end - 1] === "0") end--;
+  const trailing = digits.length - end;
+  digits = digits.slice(0, end);
   return `${parts[1]}${digits}e${exponent + trailing}`;
 }
 

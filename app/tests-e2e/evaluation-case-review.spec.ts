@@ -20,7 +20,7 @@ test("one summary request per page and keyboard review of frozen evidence", asyn
   page.on("request", req => {
     if (req.url().includes("/api/evaluations/compare")) calls.push(new URL(req.url()).pathname);
   });
-  await page.goto(url + "/evaluations");
+  await page.goto(url + "/evaluations/experiments");
   const show = page.getByRole("button", { name: "Show 1 regression against Approved" });
   await expect(show).toBeVisible();
   expect(calls).toEqual(["/api/evaluations/compare-summaries"]);
@@ -69,7 +69,7 @@ test("compare repeated tool calls without revealing arguments and jump to the ex
   const start = (kind: keyof typeof EVALUATION_RUNS) => startEvaluation(request, url, revision, EVALUATION_RUNS[kind], kind);
   const baseline = await start("baseline"), changed = await start("rejected");
   const tied = await start("repaired"), other = await start("mismatch");
-  await page.goto(url + "/evaluations");
+  await page.goto(url + "/evaluations/compare");
   const pane = page.getByRole("region", { name: "Experiment comparison", exact: true });
   const review = pane.getByRole("region", { name: "Tool path comparison" });
   const compare = async (id: string) => {
@@ -123,7 +123,7 @@ test("a changed input stays visible when the same step also records a new error"
   ]);
   await startEvaluation(request, url, revision, EVALUATION_RUNS.baseline, "Approved");
   await startEvaluation(request, url, revision, EVALUATION_RUNS.rejected, "Wrong order");
-  await page.goto(url + "/evaluations");
+  await page.goto(url + "/evaluations/experiments");
   await page.getByRole("button", { name: "Show 1 regression against Approved" }).click();
   const pane = page.getByRole("region", { name: "Experiment comparison", exact: true });
   const review = pane.getByRole("region", { name: "Tool path comparison" });

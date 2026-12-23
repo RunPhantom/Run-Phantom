@@ -6,6 +6,8 @@ import { mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "
 import { createServer as createEndpoint, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { skipDiskFlushes } from "./helpers/skip-disk-flushes";
+import { childWaitMs } from "./helpers/state-wait";
 
 type ReplayEvent = { type: string; replayRunId?: string; code?: string };
 type Attempt = { body: { replayRunId: string; sourceRunId: string }; response: ServerResponse };
@@ -13,8 +15,9 @@ const pause = () => new Promise<void>(resolve => setTimeout(resolve, 10));
 
 async function qualify(scenario: string) {
   const { createServer } = await import("../src/server");
-  const { closeDb, findRunByEventId } = await import("../src/db");
+  const { closeDb, findRunByEventId, getDrizzleDb } = await import("../src/db");
   const { getReplayTrace, _replayTraceMapSize } = await import("../src/replay-map");
+  skipDiskFlushes(getDrizzleDb().$client);
   const daemon = await createServer(0);
   daemon.server.listen(0, "127.0.0.1"); await once(daemon.server, "listening");
   const base = `http://127.0.0.1:${daemon.port}`;
@@ -216,7 +219,7 @@ if (process.argv.includes("--replay-qualification-child")) {
       });
       let output = "";
       child.stdout.on("data", data => { output += String(data); }); child.stderr.on("data", data => { output += String(data); });
-      const deadline = setTimeout(() => child.kill("SIGKILL"), 10_000);
+      const deadline = setTimeout(() => child.kill("SIGKILL"), childWaitMs(10_000));
       try {
         const [code] = await once(child, "close");
         if (process.env.F09_EVIDENCE_PATH) writeFileSync(path.join(process.env.F09_EVIDENCE_PATH, `${scenario}-${phase}.log`), output);
@@ -227,5 +230,5 @@ if (process.argv.includes("--replay-qualification-child")) {
       await runChild(scenario);
       if (scenario !== "ambiguous-deadline") await runChild("restart");
     } finally { rmSync(directory, { recursive: true, force: true }); }
-  }, 15_000);
+  }, childWaitMs(15_000));
 }

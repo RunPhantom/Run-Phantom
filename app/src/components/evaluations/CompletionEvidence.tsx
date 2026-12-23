@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { claimsApi, CompletionRequestError } from "../../api/claims";
 import type { CompletionHistory, CompletionSavedReport } from "../../../../src/claims/protocol";
 import type { EvidenceSetView } from "../../../../src/evaluations/evidence-protocol";
@@ -13,9 +13,16 @@ const labels = { ambiguous_text: "Ambiguous text", unsupported_claim: "Unlinked 
 const categories = { prose: "Prose", negated: "Negation", conditional: "Conditional", quoted: "Quotation", code: "Code", unchecked_task: "Unchecked task", checked_task: "Checked task", question: "Question", structured: "Operator-linked statement" };
 const outcomes = { reports_pass: "Reports pass", reports_fail: "Reports failure", no_tests: "No tests", unknown: "Unknown" };
 
-export function CompletionEvidence({ view, onRefusal }: { view: EvidenceSetView; onRefusal: (message: string) => void }) {
-  const [enabled, setEnabled] = useState(enabledPreference), [summary, setSummary] = useState(""), [statement, setStatement] = useState(""), [sourceId, setSourceId] = useState("");
+export interface CompletionDraft { summary: string; statement: string }
+
+export function CompletionEvidence({ view, draft: heldDraft, onDraft, onRefusal }: { view: EvidenceSetView;
+  /** Read once, on mount. The evidence source is left out because it names a source in one revision. */
+  draft: CompletionDraft | null; onDraft: (draft: CompletionDraft | null) => void; onRefusal: (message: string) => void }) {
+  const [enabled, setEnabled] = useState(enabledPreference), [summary, setSummary] = useState(enabled && heldDraft?.summary || ""), [statement, setStatement] = useState(enabled && heldDraft?.statement || ""), [sourceId, setSourceId] = useState("");
   const [saved, setSaved] = useState<CompletionSavedReport | null>(null), [history, setHistory] = useState<CompletionHistory | null>(null), [historyOpen, setHistoryOpen] = useState(false), [selected, setSelected] = useState(""), [offset, setOffset] = useState(0), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const draft = JSON.stringify([summary, statement, sourceId]), [retainedDraft, setRetainedDraft] = useState("");
+  const unsaved = !!(summary.trim() || statement.trim()) && draft !== retainedDraft;
+  useLayoutEffect(() => onDraft(unsaved ? { summary, statement } : null), [unsaved, summary, statement, onDraft]);
   const generation = useRef(0), controllers = useRef(new Set<AbortController>()), retainedId = useRef(""), activeSelection = useRef(""), historyVisible = useRef(false), mounted = useRef(true), refusal = useRef(onRefusal); refusal.current = onRefusal;
   const attachment = view.revision.attachment, available = view.sources.filter(source => source.normalizedAvailable), context = JSON.stringify([attachment, view.revision.id, view.revision.revision]);
   function cancel() { generation.current++; for (const controller of controllers.current) controller.abort(); controllers.current.clear(); retainedId.current = ""; activeSelection.current = ""; setSelected(""); setSaved(null); setBusy(false); }
@@ -58,7 +65,7 @@ export function CompletionEvidence({ view, onRefusal }: { view: EvidenceSetView;
     if (new TextEncoder().encode(summary).byteLength > 16 * 1024 || new TextEncoder().encode(statement).byteLength > 512) { setError("Keep the full summary within 16 KiB and a linked statement within 512 UTF-8 bytes. Text is never silently clipped for retention."); return; }
     if (statement.trim() && !sourceId) { setError("Select the exact source for the linked statement."); return; }
     setBusy(true);
-    await read(signal => claimsApi.create({ enabled: true, attachment, setId: view.revision.id, revision: view.revision.revision, summary, assertions: statement.trim() ? [{ text: statement, reference: { setId: view.revision.id, revision: view.revision.revision, sourceId } }] : [] }, crypto.randomUUID(), signal), next => { retainedId.current = next.id; setSaved(next); activeSelection.current = next.id; setSelected(next.id); setOffset(0); historyVisible.current = true; setHistoryOpen(true); }, false);
+    await read(signal => claimsApi.create({ enabled: true, attachment, setId: view.revision.id, revision: view.revision.revision, summary, assertions: statement.trim() ? [{ text: statement, reference: { setId: view.revision.id, revision: view.revision.revision, sourceId } }] : [] }, crypto.randomUUID(), signal), next => { setRetainedDraft(draft); retainedId.current = next.id; setSaved(next); activeSelection.current = next.id; setSelected(next.id); setOffset(0); historyVisible.current = true; setHistoryOpen(true); }, false);
   }
   async function exportSaved() {
     if (!saved || busy) return; setBusy(true); const id = saved.id;

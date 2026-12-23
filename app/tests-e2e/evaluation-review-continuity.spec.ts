@@ -16,7 +16,7 @@ async function startCases(request: APIRequestContext, url: string, names: string
 }
 
 async function openExperiment(page: Page, url: string, name = "Release check") {
-  await page.goto(`${url}/evaluations`);
+  await page.goto(`${url}/evaluations/experiments`);
   await page.getByRole("button", { name: `Open experiment ${name}`, exact: true }).click();
   const form = page.getByRole("region", { name: "Human review", exact: true });
   await expect(form).toBeVisible();
@@ -102,7 +102,7 @@ test("unfinished review notes survive a short daemon outage", async ({ page, req
   await expect(page.getByText("Showing the experiments loaded before this error.")).toBeVisible({ timeout: 15_000 });
   await expect(form).toBeVisible();
   await page.unroute(list);
-  await expect(page.getByRole("button", { name: "Open experiment Release check" })).toBeVisible({ timeout: 15_000 });
+  await expect(page.getByText("Showing the experiments loaded before this error.")).toHaveCount(0, { timeout: 15_000 });
 
   await expect(note).toHaveValue("Value looks rounded.");
   await reviewCase.selectOption({ label: "Shape" });
@@ -120,7 +120,8 @@ test("refreshing during an outage keeps the last results and unfinished notes", 
   // With every dataset deleted, only the experiment list keeps this panel open.
   expect((await request.delete(`${runPhantom.url}/api/evaluations/datasets/${datasetId}`)).ok()).toBe(true);
   await refresh.click();
-  await expect(page.getByText("No datasets remain.")).toBeVisible();
+  await expect.poll(async () => (await request.get(`${runPhantom.url}/api/evaluations/datasets`)).json()).toEqual([]);
+  await expect(note).toHaveValue("Shape is missing the refund line.");
 
   await page.route("**/api/evaluations/**", route => route.fulfill(UNAVAILABLE));
   await refresh.click();
@@ -146,7 +147,8 @@ test("clearing the workspace erases unfinished review notes", async ({ page, req
   expect((await request.post(`${runPhantom.url}/api/clear`)).ok()).toBe(true);
   await expect(form).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Experiment results" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Create a dataset", exact: true })).toBeVisible();
+  await expect(page).toHaveURL(`${runPhantom.url}/evaluations/experiments`);
+  await expect(page.getByText(/^No experiments yet\./)).toBeVisible();
 });
 
 test("a workspace clear missed during an outage erases unfinished review notes on reconnect", async ({ page, request, runPhantom }) => {

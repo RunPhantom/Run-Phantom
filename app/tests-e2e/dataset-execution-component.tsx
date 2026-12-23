@@ -3,7 +3,7 @@ import { createRoot } from "react-dom/client";
 import { MemoryRouter } from "react-router-dom";
 import "@fontsource-variable/inter/wght.css";
 import "../src/index.css";
-import "../src/components/evaluations/evaluation-workspace.css";
+import "../src/components/evaluations/styles";
 import { DatasetExecution, type DatasetExecutionClient } from "../src/components/evaluations/DatasetExecution";
 import type { ExperimentCandidates } from "../src/components/evaluations/experiment-candidates";
 import type { DatasetRevision } from "../../src/evaluations/protocol";

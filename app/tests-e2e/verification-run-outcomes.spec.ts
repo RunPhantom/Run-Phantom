@@ -95,8 +95,7 @@ test("a passing refund claim can disagree with a real linked application respons
   await page.keyboard.press("Escape");
   await expect(more).toBeFocused();
 
-  await page.goto(`${url}/evaluations`);
-  await page.getByRole("combobox", { name: "View experiment", exact: true }).selectOption(experiment.id);
+  await page.goto(`${url}/evaluations/experiments/${experiment.id}`);
   const result = page.getByRole("article", { name: "Checkout result: pass", exact: true });
   const trigger = result.getByRole("button", { name: "Outcome evidence" });
   await trigger.press("Enter");

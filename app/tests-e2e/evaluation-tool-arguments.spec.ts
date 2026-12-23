@@ -61,6 +61,7 @@ test("tool arguments: user declares every/any, detects wrong calls and downloads
   expect(saved.cases[0].rules).toEqual([{ kind: "toolArgument", name: "refund", path: "customer.id", equals: "customer-1", match: "all" }]);
   const results = page.getByRole("region", { name: "Experiment results", exact: true });
   const start = async (kind: keyof typeof runs, outcome: "pass" | "fail" | "inconclusive", name = kind) => {
+    await page.goto(`${runPhantom.url}/evaluations/datasets/${datasetId}`);
     await page.getByRole("button", { name: "New experiment", exact: true }).click();
     const controls = page.getByRole("region", { name: "Start experiment", exact: true });
     await controls.getByRole("textbox", { name: "Experiment name", exact: true }).fill(name);
@@ -94,6 +95,7 @@ test("tool arguments: user declares every/any, detects wrong calls and downloads
   }
   await start("missing", "inconclusive");
   await start("mixed", "fail");
+  await page.goto(`${runPhantom.url}/evaluations/datasets/${datasetId}`);
   await page.getByRole("button", { name: "Edit case Correct refund recipient", exact: true }).click();
   await expect(rule.getByRole("textbox", { name: "Tool name", exact: true })).toHaveValue("refund");
   await expect(rule.getByRole("textbox", { name: /^JSON property path/ })).toHaveValue("customer.id");
@@ -103,15 +105,17 @@ test("tool arguments: user declares every/any, detects wrong calls and downloads
   await expect(page.getByRole("combobox", { name: "Revision", exact: true })).toHaveValue("3");
   await start("mixed", "pass", "mixed");
   await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${runPhantom.url}/evaluations/datasets/${datasetId}`);
   await page.getByRole("button", { name: "Edit case Correct refund recipient", exact: true }).click();
   await rule.scrollIntoViewIfNeeded();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   await rule.screenshot({ path: testInfo.outputPath("tool-argument-editor-mobile.png") });
   await page.reload();
-  await dataset.selectOption(datasetId);
+  await expect(dataset).toHaveValue(datasetId);
   await page.getByRole("button", { name: "Edit case Correct refund recipient", exact: true }).click();
   await expect(rule.getByRole("combobox", { name: /^Matching calls/ })).toHaveValue("any");
   const datasetsBefore = await (await request.get(`${runPhantom.url}/api/evaluations/datasets`)).json();
+  await page.getByRole("navigation", { name: "Evaluation workspaces" }).getByRole("link", { name: "Datasets", exact: true }).click();
   await page.getByRole("button", { name: "New dataset", exact: true }).click();
   await page.getByText("Import a dataset file instead", { exact: true }).click();
   for (const [invalid, reason] of invalidExpectations) {
@@ -120,7 +124,7 @@ test("tool arguments: user declares every/any, detects wrong calls and downloads
     await expect(page.getByRole("alert").filter({ hasText: reason })).toBeVisible();
   }
   expect(await (await request.get(`${runPhantom.url}/api/evaluations/datasets`)).json()).toEqual(datasetsBefore);
-  await page.keyboard.press("Escape");
+  await page.goto(`${runPhantom.url}/evaluations/datasets/${datasetId}`);
   await expect(dataset).toHaveValue(datasetId);
 });
 
