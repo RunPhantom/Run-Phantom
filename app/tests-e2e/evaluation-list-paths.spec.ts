@@ -32,7 +32,7 @@ for (const [theme, width] of [["light", 1440], ["dark", 1440], ["light", 390], [
   await expect(id).toHaveAttribute("aria-pressed", "false");
   await expect(id).toContainText("ignored");
   await expect(check).toContainText("Passed");
-  await id.scrollIntoViewIfNeeded();
+  await id.evaluate(element => element.scrollIntoView({ block: "center" }));
   await page.screenshot({ path: info.outputPath(`ignored-${theme}-${width}.png`) });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
   await caseEditor(page).getByRole("textbox", { name: "Case name", exact: true }).fill("The order has the right items");

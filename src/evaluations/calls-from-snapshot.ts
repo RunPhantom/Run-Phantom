@@ -35,14 +35,26 @@ export function callsFromSnapshot(snapshot: Snapshot, { order, args, ignore = []
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-function differing(a: unknown, b: unknown, path: string, found: string[]): void {
-  // A list of the same length changed inside its entries, so what stayed the same in them is still compared.
-  if (path && Array.isArray(a) && Array.isArray(b) && a.length === b.length) { a.forEach((entry, index) => differing(entry, b[index], `${path}.${EVERY_ENTRY}`, found)); return; }
+const MAX_PATHS = 20;
+/** Adds the paths that differ. Returns false when a change stands under a name that no path can write. */
+function differing(a: unknown, b: unknown, path: string, found: string[]): boolean {
+  if (path && Array.isArray(a) && Array.isArray(b) && a.length === b.length) {
+    // Paths into the entries keep the rest of them compared. Without a full set of paths, the whole list is left out.
+    const inside: string[] = [], named = a.map((entry, index) => differing(entry, b[index], `${path}.${EVERY_ENTRY}`, inside)).every(Boolean);
+    found.push(...named && new Set(inside).size <= MAX_PATHS ? new Set(inside) : [path]);
+    return true;
+  }
   if (isRecord(a) && isRecord(b)) {
-    for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) if (key && !key.includes(".")) {
-      differing(Object.hasOwn(a, key) ? a[key] : undefined, Object.hasOwn(b, key) ? b[key] : undefined, path ? `${path}.${key}` : key, found);
+    let named = true;
+    for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) {
+      const [left, right] = [Object.hasOwn(a, key) ? a[key] : undefined, Object.hasOwn(b, key) ? b[key] : undefined];
+      if (!key || key.includes(".")) { if (JSON.stringify(left) !== JSON.stringify(right)) named = false; }
+      else if (!differing(left, right, path ? `${path}.${key}` : key, found)) named = false;
     }
-  } else if (path && JSON.stringify(a) !== JSON.stringify(b)) found.push(path);
+    return named;
+  }
+  if (path && JSON.stringify(a) !== JSON.stringify(b)) found.push(path);
+  return true;
 }
 /**
  * Values such as request IDs change on every run. Two runs with the same input and the same tools in the same order show
@@ -54,6 +66,6 @@ export function changingPaths(good: Snapshot, other: Snapshot): string[][] {
   return a.map((call, index) => {
     const found: string[] = [];
     if ([call, b[index]].every((item: TimedCall) => evidenceLoss(item.arguments) === null)) differing(call.arguments!.value, b[index].arguments!.value, "", found);
-    return [...new Set(found)].slice(0, 20);
+    return [...new Set(found)].slice(0, MAX_PATHS);
   });
 }

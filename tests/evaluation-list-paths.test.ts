@@ -50,6 +50,7 @@ describe("ignoring a field in every entry of a list", () => {
     expect(evaluatorVersion(path(expected, ["items.0.lineId"]))).toBe("calls:2");
     expect(evaluatorVersion(path({ rate: 1 }, ["a*b"]))).toBe("calls:2");
     expect(evaluateRule(rule, order(expected.items)).evaluatorVersion).toBe("calls:3");
+    for (const calls of [null, [null], [{ args: null }]]) expect(evaluatorVersion({ kind: "calls", order: "same", extra: "forbid", calls } as unknown as Rule)).toBe("calls:2");
     expect(isSavedVersionKnown({ evaluatorVersion: "calls:3" })).toBe(true);
   });
 });
@@ -66,7 +67,16 @@ describe("a tool path from two good runs", () => {
     expect(evaluateRule(rule, order([line("A", 1, "n1"), line("B", 2, "n2")])).status).toBe("pass");
     expect(evaluateRule(rule, order([line("A", 100, "n1"), line("B", 2, "n2")])).status).toBe("fail");
   });
-  test("ignores the whole list only when its length changed", () => {
+  test("ignores the whole list when a change in it cannot be named, or not in full", () => {
+    const wide = (value: string) => [Object.fromEntries(Array.from({ length: 21 }, (_, index) => [`f${index}`, value]))];
+    for (const [one, two] of [[order([{ "user.id": "1", n: 1 }]), order([{ "user.id": "2", n: 1 }])], [order(wide("a")), order(wide("b"))]]) {
+      const { ignore, rule } = learn(one, two);
+      expect(ignore).toEqual([["items"]]);
+      expect(evaluateRule(rule, two).status).toBe("pass");
+    }
+    expect(learn(order([{ "user.id": "1", id: 1 }]), order([{ "user.id": "1", id: 2 }])).ignore).toEqual([["items.*.id"]]);
+  });
+  test("ignores the whole list when its length changed", () => {
     expect(learn(order([1]), order([1, 2])).ignore).toEqual([["items"]]);
     expect(learn(order(["a", "b"]), order(["c", "d"])).ignore).toEqual([["items.*"]]);
     expect(learn(order([[1], [2]]), order([[1], [3]])).ignore).toEqual([["items.*.*"]]);

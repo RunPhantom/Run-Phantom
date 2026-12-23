@@ -183,7 +183,8 @@ function label({ order, extra, calls }: CallsRule): string {
 
 export const callsCheck: CheckModule<CallsRule> = {
   kind: "calls", version: "calls:2", parse,
-  versionOf: rule => rule.calls.some(({ args }) => args?.ignore?.some(path => path.split(".").includes(EVERY_ENTRY))) ? CALLS_WITH_ENTRIES_VERSION : "calls:2",
+  // A damaged saved rule still needs a version, so that its result can say what is wrong.
+  versionOf: ({ calls }) => Array.isArray(calls) && calls.some(call => call?.args?.ignore?.some(path => path.split(".").includes(EVERY_ENTRY))) ? CALLS_WITH_ENTRIES_VERSION : "calls:2",
   evaluate: countedOnce(evaluate), label,
   schema: { type: "object", required: ["kind", "order", "extra", "calls"], additionalProperties: false, properties: {
     kind: { const: "calls" }, order: { enum: ["same", "any"], description: "same compares the order. any pairs each expected call with its own real call." },
