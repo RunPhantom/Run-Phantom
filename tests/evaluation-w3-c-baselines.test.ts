@@ -172,6 +172,15 @@ describe("false passes", () => {
     const markdown = await fetch(`${app.base}/api/evaluations/experiments/${after.id}/report?baseline=${before.id}&format=markdown`);
     expect(markdown.status).toBe(200); expect(await markdown.text()).toContain("**FAIL**");
   }, 30_000);
+  test("a case that says why it has no run gets the same answer from the page and the command", async () => {
+    run("a"); const first = dataset([{}, {}]), detail = "The agent replied, but no trace with the ID of this call arrived.";
+    const { experiment, finished } = app.service.enqueue({ name: "Agent run", revision: first, results: [pendingCase(first.cases[0], "a", loadSnapshot("a"))], missing: [{ caseId: first.cases[1].id, caseName: "Case 2", reason: "noRun", detail }],
+      origin: { batch: { id: "one", pass: 1, passes: 1, minPassing: 1 } } });
+    await finished;
+    const page = decideGate((await release(experiment.id)).evidence); expect(page).toMatchObject({ decision: "blocked", exitCode: 1 });
+    for (const format of ["json", "junit", "markdown"]) expect({ format, code: (await app.command(experiment.id, "--format", format)).code }).toEqual({ format, code: page.exitCode });
+    expect((await app.command(experiment.id)).stdout).toContain(detail);
+  }, 20_000);
   test("changing the gate later leaves old reports identical", async () => {
     run("a"); run("b", "Refused"); run("c"); run("d", "Refused"); const first = dataset([{}, {}]);
     await api(`/datasets/${first.datasetId}/gate`, { minPassRate: 1, mustPassTags: [] }, "PUT");
