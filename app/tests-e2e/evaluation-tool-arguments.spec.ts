@@ -25,7 +25,10 @@ async function seed(request: APIRequestContext, daemon: string) {
       ] });
     const spans = [{ traceId, spanId: spanId(1), name: `Refund ${kind}`, kind: 1, startTimeUnixNano: time(0), endTimeUnixNano: time(100), status: { code: 1 }, attributes: [
       attribute("runphantom.span.kind", "agent_root"), attribute("runphantom.input", input), attribute("runphantom.output", "Refund accepted."),
-    ] }, tool(2, kind === "missing" ? null : kind === "wrong" ? "other-customer" : "customer-1"), ...(kind === "mixed" ? [tool(3, "other-customer")] : [])];
+    ] }, tool(2, kind === "missing" ? null : kind === "wrong" ? "other-customer" : "customer-1"), ...(kind === "mixed" ? [tool(3, "other-customer")] : []),
+    // Without a recorded model call, no check can tell that another tool did not run.
+    { traceId, spanId: spanId(9), parentSpanId: spanId(1), name: "chat", kind: 1, startTimeUnixNano: time(5), endTimeUnixNano: time(10), status: { code: 1 }, attributes: [
+      attribute("gen_ai.operation.name", "chat"), attribute("gen_ai.output.messages", '[{"role":"assistant","parts":[{"type":"text","content":"Let me check."}]}]')] }];
     expect((await request.post(`${daemon}/v1/traces`, { data: { resourceSpans: [{ scopeSpans: [{ spans }] }] } })).ok()).toBe(true);
   }
 }
@@ -69,7 +72,7 @@ test("tool arguments: user declares every/any, detects wrong calls and downloads
     await expect(results.getByRole("article", { name: `Correct refund recipient: ${outcome}`, exact: true })).toBeVisible();
     const id = new URL(page.url()).pathname.split("/").pop()!;
     const experiment = await (await request.get(`${runPhantom.url}/api/evaluations/experiments/${id}`)).json() as Experiment;
-    expect(experiment.results[0].checks[0].evaluatorVersion).toBe("toolargs:2");
+    expect(experiment.results[0].checks[0].evaluatorVersion).toBe("toolargs:3");
     return experiment;
   };
   await start("good", "pass");
@@ -143,6 +146,6 @@ test("tool limits survive save, capture grading and portable export", async ({ p
   expect(exported.cases[0].rules).toEqual([{ kind: "toolCount", name: "refund", groupBy: "customer.id", max: 1 }]);
   const graded = await startEvaluation(request, runPhantom.url, revision, runs.mixed, "Different customers");
   expect(graded.verdict).toBe("pass");
-  expect(graded.results[0].checks[0].evaluatorVersion).toBe("toolcount:1");
+  expect(graded.results[0].checks[0].evaluatorVersion).toBe("toolcount:2");
   expect((await startEvaluation(request, runPhantom.url, revision, runs.missing, "No identifier")).verdict).toBe("inconclusive");
 });

@@ -39,7 +39,7 @@ export function RunEvidence({ snapshot, onAdd, disabled }: { snapshot: Snapshot;
   return <fieldset disabled={disabled} className="evidence">
     <section aria-label="Captured input"><h4>User</h4><p className="evidence-text">{input === "" ? "(empty)" : input ?? "The input of this run cannot be read."}</p></section>
     <section aria-label="Tool steps"><h4>Tool steps</h4>
-      {!tools.length ? <p className="evidence-lost">{snapshot.toolsComplete ? "This run called no tools." : "Tool steps are missing or unreadable in this run."}</p>
+      {!tools.length ? <p className="evidence-lost">{snapshot.toolsComplete ? "This run called no tools." : snapshot.modelCallMissing ? "No tool steps were recorded." : "Tool steps are missing or unreadable in this run."}</p>
         : <ol className="evidence-steps">{tools.map((tool, index) => {
           const key = tool.arguments?.status === "available" ? JSON.stringify([tool.name, tool.arguments.value]) : null, first = key === null ? undefined : seen.get(key);
           if (key !== null && first === undefined) seen.set(key, index + 1);
