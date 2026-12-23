@@ -42,6 +42,16 @@ describe("regrading", () => {
     const gated = await regrade(before.id, first.version);
     expect(gated.id).not.toBe(one.id); expect(gated.gate).toEqual({ minPassRate: .5, mustPassTags: [] });
   });
+  test("a regrade from before a rule became stricter is not given back as a pass", async () => {
+    run("a"); const first = dataset([{ rules: [never("issue_refund")] }]), before = await grade(first, ["a"]), old = await regrade(before.id, first.version);
+    expect(old.verdict).toBe("pass");
+    // Both were saved by a version that did not record how a run ended, and the reply was cut off.
+    sql().exec(`UPDATE spans SET attributes='{"gen_ai.response.finish_reasons":["length"]}' WHERE id='model'`);
+    for (const { id } of [before, old]) markUnreconciled(id, "ending");
+    const again = await regrade(before.id, first.version);
+    expect(again).toMatchObject({ verdict: "inconclusive", results: [{ snapshot: { ending: "cutOff" } }] });
+    expect((await regrade(before.id, first.version)).id).toBe(again.id);
+  });
   test("old tool evidence is not certified again", async () => {
     run("a"); const first = dataset([{ rules: [never("issue_refund")] }]), before = await grade(first, ["a"]);
     expect(before.verdict).toBe("pass");

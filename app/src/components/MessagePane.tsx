@@ -12,6 +12,7 @@ import { buildSlashItems, type SlashItem } from "./slash-items";
 import { ConnectionIndicator } from "./ConnectionIndicator";
 import { AcpProviderState } from "./AcpProviderState";
 import { Markdown } from "./Markdown";
+import { escapeEmptyOrderedListMarkers } from "../utils/markdown-normalize";
 import { RunPhantomMark } from "./RunPhantomMark";
 import { Tooltip, TooltipContent, TooltipTrigger } from "./ui/tooltip";
 import { useRegisterCommands, useRegisterShortcuts } from "../shell/commands";
@@ -2187,11 +2188,7 @@ function isRecord(value: unknown): value is Record<string, any> {
 }
 
 function MessageText({ text }: { text: string }) {
-  return <Markdown>{escapeEmptyOrderedListMarkers(linkifyDeepRefs(text))}</Markdown>;
-}
-
-function escapeEmptyOrderedListMarkers(text: string): string {
-  return text.replace(/^(\s*\d+)\.\s*$/gm, "$1\\.");
+  return <Markdown source={text}>{escapeEmptyOrderedListMarkers(linkifyDeepRefs(text))}</Markdown>;
 }
 
 function parseAssistantBlocks(message: ClaudeChatMessage): AssistantMessageBlock[] {

@@ -43,6 +43,9 @@ const finished: Record<string, ReturnType<typeof run>> = {
 const answers = (reply: string, more: Partial<Row> = {}): Row => model("a", 10, "stop", reply, more);
 const openInference = (id: string, at: number, output: unknown, more: Partial<Row> = {}): Row => ({ id, at, name: "ChatOpenAI", span_type: "LLM_GENERATION", ...more, attributes: { "openinference.span.kind": "LLM", "output.value": typeof output === "string" ? output : J(output) } });
 const LOOK = "Let me look up order 4471 for you first.", asks = (id: string, at: number): Row => model(id, at, "tool_calls", LOOK, { attributes: { "gen_ai.output.messages": J([{ role: "assistant", parts: [{ type: "text", content: LOOK }, { type: "tool_call", id: "c1", name: "lookup_order", arguments: {} }] }]) } });
+type Record2 = { id: string; at?: number; end: number; finish?: string };
+/** Two model steps in a trace whose outermost step holds no reply. */
+const twice = (...records: Record2[]) => run(records.map(({ id, at = 10, end, finish }, index) => model(`m${index}`, at + index, finish, CUT, { end, attributes: { "gen_ai.response.id": id, "otel.scope.name": `library-${index}` } })), { output_payload: null });
 const PLAN = "First look up the order, then check the payment, then refund it, and at the end write a short answer to the customer.";
 const FORM = J({ status: "incomplete", missing: ["phone number"] }), LONG = "I refunded order 4471 and sent you a mail.";
 Object.assign(finished, {
@@ -57,6 +60,8 @@ Object.assign(finished, {
   "an inner agent that failed, and the outer one went on": run([{ id: "inner", at: 5, end: 20, name: "research", span_type: "AGENT_ROOT", status: "ERROR" }, model("a", 30, "stop", LONG)], { output_payload: LONG }),
   "an agent inside a tool that failed, and the outer one went on": run([tool("t", 5, { end: 25 }), { id: "inner", at: 6, end: 20, name: "research", span_type: "AGENT_ROOT", status: "ERROR", parent_span_id: "t" }, model("a", 30, "stop", LONG)], { output_payload: LONG }),
   "an agent inside a silent workflow agent": run([{ id: "inner", at: 5, end: 90, name: "support", span_type: "AGENT_ROOT", output_payload: LONG }, model("a", 10, "stop", LONG, { parent_span_id: "inner" })], { output_payload: null }),
+  "a later call that repeats the ID of a cut one": twice({ id: "chatcmpl-1", end: 40, finish: "length" }, { id: "chatcmpl-1", at: 40, end: 60, finish: "stop" }),
+  "a call beside a cut one with an ID of its own": twice({ id: "resp-1", end: 40, finish: "length" }, { id: "resp-2", end: 45, finish: "stop" }),
   "a title that was cut below a chain": run([model("a", 10, "stop", LONG, { parent_span_id: "chain" }), model("title", 30, "length", "Refund for", { parent_span_id: "chain" }), { id: "chain", at: 0, end: 90, name: "LangGraph", span_type: "TRACE", output_payload: J({ messages: [{ role: "user", content: INPUT }, { role: "assistant", content: LONG }] }) }], null),
   "an early classifier whose word ends the reply": run([model("class", 5, "length", "4471"), model("a", 10, "stop", "I refunded order 4471")], { output_payload: "I refunded order 4471" }),
   "a cut first attempt below a web request": run([{ id: "one", at: 10, end: 30, name: "agent", span_type: "AGENT_ROOT", attributes: { "ai.response.finishReason": "length" } }, { id: "two", at: 40, end: 90, name: "agent", span_type: "AGENT_ROOT", output_payload: LONG }, model("a", 50, "stop", LONG, { parent_span_id: "two" })], { span_type: "INTERNAL", name: "POST /chat" }),
@@ -99,6 +104,7 @@ const broken: Record<string, [RunEnding, ReturnType<typeof run>]> = {
   "a chain that replied and failed before a title was made": ["failed", run([{ id: "chain", at: 0, end: 50, name: "workflow", span_type: "TRACE", status: "ERROR", output_payload: LONG }, model("a", 10, "stop", LONG, { parent_span_id: "chain" }), model("title", 60, "stop", "Refund")], null)],
   ...Object.fromEntries(([["Gemini", { content: { parts: [{ text: CUT }], role: "model" }, finish_reason: "MAX_TOKENS" }], ["Bedrock", { output: { message: { role: "assistant", content: [{ text: CUT }] } }, stopReason: "max_tokens", usage: {} }], ["LlamaIndex", { message: { role: "assistant", content: CUT }, raw: { choices: [{ finish_reason: "length" }] } }],
     ["an AI SDK result", { text: CUT, finishReason: "length", usage: { totalTokens: 9 } }], ["an unnamed Responses object", { output: [], status: "incomplete", incomplete_details: { reason: "max_output_tokens" } }]] as Array<[string, unknown]>).map(([name, response]) => [`the envelope of ${name}`, ["cutOff", run([openInference("a", 10, response)], { output_payload: CUT })]])),
+  ...Object.fromEntries((["first", "last"] as const).map(which => [`two libraries recorded a cut call, and only the one that ends ${which} says so`, ["cutOff", twice({ id: "resp-1", end: 40, finish: which === "first" ? "length" : undefined }, { id: "resp-1", end: 45, finish: which === "last" ? "length" : undefined })]])),
   "Vertex AI": ["cutOff", run([model("a", 10, "FINISH_REASON_MAX_TOKENS", CUT)], { output_payload: CUT })],
   "Ollama": ["cutOff", run([openInference("a", 10, { model: "llama", message: { role: "assistant", content: CUT }, done: true, done_reason: "length" })], { output_payload: CUT })],
   "Cohere": ["cutOff", run([model("a", 10, "ERROR_LIMIT", CUT)], { output_payload: CUT })],
@@ -110,6 +116,26 @@ const broken: Record<string, [RunEnding, ReturnType<typeof run>]> = {
   "a title was made after the cut reply": ["cutOff", run([model("a", 10, "length", CUT), model("title", 30, "stop", "Refund for 4471")], { output_payload: CUT })],
 };
 
+/** Calls that can only return pictures, sound or labels. None of them can answer for the agent. */
+const side: Record<string, (id: string, at: number, more?: Partial<Row>) => Row> = {
+  speech: (id, at, more) => ({ id, at, name: "ai.generateSpeech", span_type: "LLM_GENERATION", attributes: { "ai.operationId": "ai.generateSpeech", "ai.model.id": "tts-1" }, ...more }),
+  picture: (id, at, more) => ({ id, at, name: "chat", span_type: "LLM_GENERATION", attributes: { "gen_ai.operation.name": "chat", "gen_ai.request.model": "dall-e-3" }, ...more }),
+  moderation: (id, at, more) => ({ id, at, name: "OpenAI", span_type: "LLM_GENERATION", output_payload: MODERATED, attributes: { "openinference.span.kind": "LLM", "llm.model_name": "omni-moderation-latest", "output.value": MODERATED }, ...more }),
+};
+const MODERATED = J({ id: "modr-1", model: "omni-moderation-latest", results: [{ flagged: false }] });
+describe("a call that cannot reply says nothing about the reply", () => {
+  for (const [kind, call] of Object.entries(side)) test(kind, () => {
+    const sorry = { output_payload: "Sorry, something went wrong." }, silent = { output_payload: null };
+    expect(run([limited("a", 10), call("s", 20)], sorry).ending).toBe("modelFailed");
+    const cut = run([model("a", 10, "length", CUT), call("s", 20)], silent);
+    expect(cut.ending).toBe("cutOff");
+    expect(cut.output.value).toBe(CUT);
+    // The other way round, a good reply stays one when the call beside it fails.
+    expect(run([model("a", 10, "stop"), call("s", 20, { status: "ERROR" })]).ending).toBe("finished");
+    // Where nothing else was asked, it is the work of the agent.
+    expect(run([call("s", 20, { status: "ERROR" })], silent).ending).toBe("modelFailed");
+  });
+});
 describe("a run that finished", () => {
   for (const [name, snapshot] of Object.entries(finished)) test(name, () => {
     expect(snapshot.complete).toBe(true);

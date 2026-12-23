@@ -8,7 +8,7 @@ import { snapshotTag } from "./candidates";
 import { loadSnapshot } from "./loader";
 import { normalizeEvaluationInput, type Assignment, type CaseResult, type DatasetCase, type DatasetRevision, type Experiment, type MissingCase, type RegradePlan, type RegradeRequest, type Rule, type RuleResult, type Snapshot } from "./protocol";
 import { evaluateRule, UNPROVEN_TOOLS } from "./rules";
-import { endingUnknown, UNKNOWN_ENDING } from "./run-ending";
+import { endingUnknown, UNKNOWN_ENDING, withholdPass } from "./run-ending";
 import { stepsConfirmed } from "./tool-evidence";
 import { EvaluationRefusal, listNames } from "./refusal";
 import { pendingCase, type EvaluationService, type PreparedExperiment } from "./service";
@@ -210,10 +210,12 @@ function findSame({ requested, revision }: Source, request: RegradeRequest): str
       if (all.length !== batch.passes || all.some(pass => pass.status === "cancelled" || pass.error !== null)) return null;
     }
     const { results } = store.getExperiment(summary.id), before = new Map(requested.results.map(result => [result.caseId, result.runId]));
+    // A rule can have become stricter since. A saved pass that the same evidence no longer gives must not come back.
+    const holds = (rule: Rule, check: RuleResult, snapshot: Snapshot, frozen: boolean) => check.status !== "pass" || (isJudge(rule) ? withholdPass(check, snapshot, true) : evaluateRule(rule, snapshot, frozen || endingUnknown(snapshot) ? { frozenEvidence: true } : {})).status === "pass";
     return results.every(({ caseId, runId, snapshot, checks, case: { rules } }) => {
       const choice = assigned.get(caseId);
       const same = choice ? runId === choice.runId && (choice.outputSpanId === undefined ? snapshot.output.source !== "selected" : snapshot.output.source === "selected" && snapshot.output.spanId === choice.outputSpanId) && isUnchanged(choice, snapshot) : runId === before.get(caseId);
-      return same && checks.every((check, index) => check.evaluatorVersion === evaluatorVersion(rules[index]) && (request.mode === "unfinished" || request.reuseJudgeResults || !check.reusedFrom));
+      return same && checks.every((check, index) => holds(rules[index], check, snapshot, !choice) && check.evaluatorVersion === evaluatorVersion(rules[index]) && (request.mode === "unfinished" || request.reuseJudgeResults || !check.reusedFrom));
     }) && [...assigned.keys()].every(caseId => results.some(result => result.caseId === caseId)) ? summary.id : null;
   }
   return null;

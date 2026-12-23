@@ -4,8 +4,8 @@ import { code } from "@streamdown/code";
 import { math } from "@streamdown/math";
 import { defaultRehypePlugins, parseMarkdownIntoBlocks, Streamdown } from "streamdown";
 import { Copy, Check } from "lucide-react";
-import { assertTreeWithinLimits, limitMaths, markdownHold, MAX_FORMULA_LENGTH, MAX_REQUESTED_LENGTH, type TreeNode } from "../utils/markdown-guard";
-import { normalizeMarkdownBullets } from "../utils/markdown-normalize";
+import { assertTreeWithinLimits, limitMaths, markdownHold, MAX_FORMULA_LENGTH, MAX_MATHS_LENGTH, MAX_REQUESTED_LENGTH, type TreeNode } from "../utils/markdown-guard";
+import { escapeXmlTags, normalizeMarkdownBullets } from "../utils/markdown-normalize";
 import { Button } from "./ui/button";
 
 type Pluggable = NonNullable<React.ComponentProps<typeof Streamdown>["rehypePlugins"]>[number];
@@ -13,13 +13,31 @@ type Pluggable = NonNullable<React.ComponentProps<typeof Streamdown>["rehypePlug
 // Repairing unfinished syntax while text streams in rescans the whole text for every bracket.
 const MAX_REPAIR_LENGTH = 8_000;
 
-// Each block gets its own parser run and its own limits. One run is cheaper for thousands of tiny blocks, and counts all
-// the maths in a message together. A class attribute can turn raw HTML into maths.
 const MAX_BLOCKS = 500;
+const FENCE = /^ {0,3}(?:`{3}|~{3})(?!\s*[m&])/i;
+/**
+ * Each block gets its own parser run and its own limits. One run is cheaper for thousands of tiny blocks, and counts the
+ * maths in them together. A block with raw HTML always keeps its own run, because a tag that never closes can hide
+ * everything after it.
+ */
 function splitBlocks(text: string): string[] {
   const blocks = parseMarkdownIntoBlocks(text);
-  const maths = blocks.reduce((length, block) => length + (/\$\$|[`~]{3}\s*[m&]|class(?:name)?\s*=/i.test(block) ? block.length : 0), 0);
-  return blocks.length > MAX_BLOCKS || maths > MAX_FORMULA_LENGTH ? [text] : blocks;
+  // A class attribute can turn raw HTML into maths. In a code block it is only text.
+  const canHoldMaths = (block: string) => !FENCE.test(block) && /\$\$|[`~]{3}\s*[m&]|class(?:name)?\s*=/i.test(block);
+  const lengthOf = (list: string[]) => list.filter(canHoldMaths).reduce((length, block) => length + block.length, 0);
+  const maths = lengthOf(blocks), html = blocks.filter(block => block.includes("<"));
+  if (blocks.length <= MAX_BLOCKS && maths <= MAX_FORMULA_LENGTH) return blocks;
+  // The message is then shown as plain text.
+  if (lengthOf(html.filter(block => /language-math|math-(?:display|inline)|\$\$/i.test(block))) > MAX_MATHS_LENGTH) throw new Error("Message has too much maths to format");
+  if (html.length > 2 * MAX_BLOCKS) throw new Error("Message has too many parts to format");
+  const runs: string[] = [];
+  let joined = false;
+  for (const block of blocks) {
+    const alone = block.includes("<");
+    if (joined && !alone) runs[runs.length - 1] += block; else runs.push(block);
+    joined = !alone;
+  }
+  return runs;
 }
 
 const [katex, katexOptions] = math.rehypePlugin as [(options: object) => (tree: TreeNode, file: unknown) => void, object];
@@ -89,11 +107,6 @@ const components = {
 
 const linkSafety = { enabled: true, allowedSchemes: ["http", "https", "mailto"] };
 
-/** Convert self-closing XML tags like <User text="abc" id="xyz"/> to inline code */
-function escapeXmlTags(text: string): string {
-  return text.replace(/<([A-Z]\w*)\s[^>]{0,2000}\/>/g, (match) => `\`${match}\``);
-}
-
 function PlainMessage({ text, note, onFormat }: { text: string; note: string; onFormat?: () => void }) {
   return (
     <div data-markdown-plain>
@@ -124,7 +137,8 @@ class FormattingBoundary extends Component<{ text: string; children: ReactNode }
   }
 }
 
-export function Markdown({ children }: { children: string }) {
+/** `source` is the captured text, for callers that change it before it is formatted. Plain text always shows the source. */
+export function Markdown({ children, source = children }: { children: string; source?: string }) {
   const [requested, setRequested] = useState<string | null>(null);
   const container = useRef<HTMLDivElement>(null);
   const cleaned = useMemo(
@@ -141,12 +155,12 @@ export function Markdown({ children }: { children: string }) {
     <div ref={container} tabIndex={hold ? -1 : undefined} className="outline-none">
       {plain ? (
         <PlainMessage
-          text={children}
+          text={source}
           note={`Formatting is off because this message is large or deeply nested.${hold === "slow" ? " Showing it may freeze the page for a while." : ""}`}
           onFormat={hold === "slow" ? format : undefined}
         />
       ) : (
-        <FormattingBoundary text={children}>
+        <FormattingBoundary text={source}>
           <div className="streamdown">
             <Streamdown
               plugins={plugins}

@@ -289,7 +289,9 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     else if (rootOutputs.length > 1) warn("Multiple agent roots contain output; select the intended response span.");
     else if (generationProvenanceKnown) {
       const mainAncestors = new Set(mainGenerations.flatMap((view) => ancestry.get(view.row.id)!.map((ancestor) => ancestor.row.id)));
-      const leaves = mainGenerations.filter((view) => view.complete && !mainAncestors.has(view.row.id));
+      // A label or a picture that comes last is not what the agent answered.
+      const replying = mainGenerations.filter((view) => !isReplyless(view.attrs, view.output));
+      const leaves = (replying.length ? replying : mainGenerations).filter((view) => view.complete && !mainAncestors.has(view.row.id));
       const lastEnded = [...leaves].sort((a, b) => b.ended! - a.ended!).slice(0, 2);
       const terminal = leaves.filter((view) => {
         const latestOther = lastEnded[0] === view ? lastEnded[1] : lastEnded[0];
@@ -410,7 +412,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     requests: group.length, errorSpans: group.every((view) => view.statusKnown) ? group.filter((view) => view.error).length : null,
     inputTokens: metric(group, "inputTokens"), outputTokens: metric(group, "outputTokens"), costUsd: metric(group, "cost") }));
   if (groups.size > models.length) { truncated = true; warn("Provider/model evidence list was bounded."); }
-  const ending = runEnding({ agents: new Set([...agentRoots, ...(innerAgent ? [innerAgent] : [])].map((view) => view.row.id)), // The last own model call only stands in for a reply that nobody recorded.
+  const ending = runEnding({ agents: new Set((innerAgent ? [innerAgent] : agentRoots).map((view) => view.row.id)), // The last own model call only stands in for a reply that nobody recorded.
     reply: source === "agentRoot" || source === "selected" ? { value: selected!.output, spanId: selected!.row.id } : { value: roots.length === 1 && roots[0].row.span_type !== "LLM_GENERATION" ? roots[0].output ?? (typeof roots[0].attrs["output.value"] === "string" ? roots[0].attrs["output.value"] : null) : null, spanId: null },
     steps: views.map((view) => ({ id: view.row.id, type: view.row.span_type, failed: view.error, started: view.started, ended: view.ended, above: ancestry.get(view.row.id)!.map((ancestor) => ancestor.row.id),
       attributes: view.attrsAvailable ? view.attrs : wholeAttributes(view.row), output: view.output })) });

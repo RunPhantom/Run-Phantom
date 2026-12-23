@@ -43,6 +43,12 @@ describe("a run of the OpenAI Agents SDK, as OpenInference records it", () => {
     expect(evaluateRule(says("refunded"), seen).status).toBe("fail");
   });
 
+  test("reads why the inner agent stopped, and not only the workflow around it", () => {
+    const stopped = (reason: string) => snapshot(run().map(step => step.id === 3 ? { ...step, values: { ...step.values, "gen_ai.response.finish_reasons": reason } } : step));
+    expect(stopped("stop")).toMatchObject({ ending: "finished", output: { value: REPLY } });
+    expect(stopped("length")).toMatchObject({ ending: "cutOff", output: { value: REPLY } });
+  });
+
   test("proves which tools were not called, although each reply counts the hosted tools", () => {
     const seen = snapshot(run());
     expect(evaluateRule(never("issue_refund"), seen).status).toBe("pass");
