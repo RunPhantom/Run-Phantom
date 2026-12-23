@@ -100,7 +100,7 @@ export function createEvaluationRouter(service: EvaluationService, evidence?: { 
     if (req.query.include !== undefined && (req.query.include !== "metrics" || format !== "json" || !baseline)) {
       throw new EvaluationError("include=metrics requires a baseline and JSON format");
     }
-    const report = service.report(id, baseline, format === "markdown" || req.query.include === "metrics");
+    const report = service.report(id, baseline, format === "markdown" || req.query.include === "metrics", req.query.baseline === "approved");
     res.setHeader("Cache-Control", "no-store");
     if (format === "junit") res.type("application/xml").send(evaluationReportJUnit(report));
     else if (format === "markdown") res.type("text/markdown").send(releaseReport(report).markdown);

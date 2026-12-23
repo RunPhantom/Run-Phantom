@@ -17,6 +17,7 @@ import { hasAdditions } from "./batch-fold";
 import { CHECKS_CHANGED, comparePasses, comparisonProblem, type ComparisonSide, type MeasureCase } from "./compare-new-cases";
 import { gateEvidence, type GateEvidence } from "./gate";
 import { createEvaluationReport, type EvaluationReport } from "./report";
+import { isOutdated } from "./outdated";
 import * as store from "./store";
 
 const safeText = (text: string) => sanitizeSnapshotText(text).value ?? "[UNAVAILABLE]";
@@ -375,15 +376,19 @@ export class EvaluationService {
   private side(experiment: Experiment): ComparisonSide {
     return { id: experiment.id, passes: experiment.batch ? store.batchPasses(experiment.batch.id) : [experiment] };
   }
+  /** Two named experiments are history, and their report never changes. The approved baseline asks about the dataset as it is now. */
+  private candidate(experiment: Experiment, againstApproved: boolean): ComparisonSide {
+    return { ...this.side(experiment), ...(againstApproved && isOutdated(experiment) ? { outdated: true } : {}) };
+  }
   /** The facts that the page and the report decide from. `comparison` is null when the two cannot be compared, and the evidence says why. */
-  decision(id: string, baselineId: string | null): { evidence: GateEvidence; comparison: Comparison | null } {
+  decision(id: string, baselineId: string | null, againstApproved = false): { evidence: GateEvidence; comparison: Comparison | null } {
     const experiment = store.getExperiment(parseId(id)), baseline = baselineId === null ? null : store.getExperiment(parseId(baselineId));
-    const candidate = this.side(experiment), before = baseline && this.side(baseline);
+    const candidate = this.candidate(experiment, againstApproved), before = baseline && this.side(baseline);
     return { evidence: gateEvidence(candidate, before, measureCase), comparison: before && comparisonProblem(before, candidate) === null ? comparePasses(before, candidate, measureCase) : null };
   }
   /** Cases without a run are collected last, but a reader counts positions in the dataset. */
-  report(id: string, baselineId?: string, detailed = false): EvaluationReport {
-    const report = this.createReport(id, baselineId, detailed);
+  report(id: string, baselineId?: string, detailed = false, againstApproved = false): EvaluationReport {
+    const report = this.createReport(id, baselineId, detailed, againstApproved);
     if (!report.evidence) return report;
     const { datasetId, datasetVersion } = store.getExperiment(id);
     let order: Map<string, number>;
@@ -392,12 +397,12 @@ export class EvaluationService {
     const at = (caseId: string) => order.get(caseId) ?? order.size;
     return { ...report, evidence: { ...report.evidence, cases: [...report.evidence.cases].sort((a, b) => at(a.caseId) - at(b.caseId)) } };
   }
-  private createReport(id: string, baselineId: string | undefined, detailed: boolean): EvaluationReport {
+  private createReport(id: string, baselineId: string | undefined, detailed: boolean, againstApproved: boolean): EvaluationReport {
     const experiment = store.getExperiment(parseId(id));
     if (baselineId === undefined) return createEvaluationReport(experiment, undefined, undefined, { candidate: this.side(experiment), baseline: null, measure: measureCase });
     if (baselineId === id) throw new EvaluationError("Choose two different experiments to compare", 409);
     const baseline = store.getExperiment(parseId(baselineId));
-    const evidence = { candidate: this.side(experiment), baseline: this.side(baseline), measure: measureCase };
+    const evidence = { candidate: this.candidate(experiment, againstApproved), baseline: this.side(baseline), measure: measureCase };
     if (!hasAdditions(experiment) && !hasAdditions(baseline)) {
       return createEvaluationReport(experiment, this.compareResults(baseline, experiment), detailed ? baseline : undefined, evidence);
     }

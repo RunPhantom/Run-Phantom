@@ -93,6 +93,29 @@ function batchVerdicts(batchId: string, summaries: readonly ExperimentSummary[])
   return verdicts;
 }
 
+/** The verdicts of one result. A batch counts each case once, and a case without a run is unknown. */
+export function verdictCounts(item: ExperimentSummary, summaries: readonly ExperimentSummary[]): Record<Status, number> & { total: number } {
+  if (!item.batch) { const { pass, fail, inconclusive, total } = item.summary; return { pass, fail, inconclusive, total }; }
+  const counts = { pass: 0, fail: 0, inconclusive: 0, total: 0 };
+  for (const status of batchVerdicts(item.batch.id, summaries).values()) { counts[status]++; counts.total++; }
+  return counts;
+}
+
+/** What stands for a full run now: its newest finished regrade on the current checks, or the run itself. */
+export function currentResult(run: ExperimentSummary, summaries: readonly ExperimentSummary[], isOutdated: (item: ExperimentSummary) => boolean): ExperimentSummary {
+  const family = new Set(run.batch ? summaries.filter(item => item.batch?.id === run.batch!.id).map(item => item.id) : [run.id]);
+  const finished = (item: ExperimentSummary) => item.status === "completed" && item.error === null;
+  let current = run;
+  // Oldest first, so a regrade of a regrade finds its source.
+  for (const item of [...summaries].reverse()) {
+    if (!item.derivedFrom || !family.has(item.derivedFrom.experimentId)) continue;
+    family.add(item.id);
+    const whole = item.batch ? summaries.filter(other => other.batch?.id === item.batch!.id && finished(other)).length === item.batch.passes : finished(item);
+    if (whole && !isOutdated(item)) current = item;
+  }
+  return current;
+}
+
 export function datasetHistory(datasetId: string, limit: number, summaries: readonly ExperimentSummary[] = store.listExperiments()): DatasetHistory {
   store.datasetSettings(parseId(datasetId));
   const chosen = fullRuns(datasetId, summaries).slice(0, limit), columns = chosen.map((item): Verdicts => {

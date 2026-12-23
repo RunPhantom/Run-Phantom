@@ -3,7 +3,9 @@ import { EvaluationError } from "./validation-primitives";
 import { countRuns, foldPasses, provenCheck, provenVerdict, provenWithout, runsVerdict, type FoldedCase, type FoldedPasses, type PassProblem, type ReadRun, type RunRecord } from "./batch-fold";
 
 /** The experiment that was asked about, and every pass of its batch. An ordinary experiment is its own only pass. */
-export interface ComparisonSide { id: string; passes: readonly Experiment[] }
+export interface ComparisonSide { id: string; passes: readonly Experiment[];
+  /** The dataset asks for something else now. Set for the candidate only, because the baseline must match the candidate anyway. */
+  outdated?: boolean }
 type Row = Comparison["cases"][number];
 export type MeasureCase = (baseline: CaseResult, candidate: CaseResult) => Row["deltas"];
 export type ComparisonProblem = PassProblem | "sameExperiment" | "promptAgainstAgent" | "differentRevision" | "differentCheckVersions" | "partialBaseline" | "caseList";
