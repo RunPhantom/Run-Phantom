@@ -6,6 +6,7 @@ import { normalizeEvaluationInput, type DatasetCase } from "../../../../src/eval
 import { isSampleRun } from "../../../../src/sample-runs";
 import { PRICE_TABLE_AS_OF } from "../../../../src/pricing/list-prices";
 import { evaluationsApi, type DatasetRevision, type Experiment, type Snapshot } from "../../api/evaluations";
+import { executionApi } from "../../api/evaluations-d";
 import { useRuns } from "../../hooks/use-runs";
 import { ago, plural, runDisplayName } from "../../utils/helpers";
 import type { Run } from "../../utils/types";
@@ -20,10 +21,9 @@ import { ResponseSpanSelect, SnapshotPreview } from "./SnapshotPreview";
 
 const OPTION_LIMIT = 40;
 
-export function startBlocker(revision: DatasetRevision, name: string, assigned: (caseId: string) => boolean, needsConsent: boolean): string | null {
-  if (!revision.cases.length) return "Add a case and save a new revision first.";
-  const missing = revision.cases.filter(item => !assigned(item.id)).length;
-  if (missing) return `Choose a run for ${plural(missing, "more case")}.`;
+export function startBlocker(cases: readonly DatasetCase[], name: string, assigned: (caseId: string) => boolean, needsConsent: boolean): string | null {
+  if (!cases.length) return "Choose at least one case.";
+  if (!cases.some(item => assigned(item.id))) return "Choose a run for at least one case.";
   if (!name.trim()) return "Name the experiment to start it.";
   if (needsConsent) return "Allow the model grader to receive the selected data before starting.";
   return null;
@@ -38,7 +38,7 @@ function checkSnapshot(item: DatasetCase, snapshot: Snapshot & { snapshotTag: st
 function rosterFor(runs: readonly Run[]) {
   const updated = new Map(runs.map(run => [run.id, run.last_updated_at]));
   const rows = runs.map(run => ({
-    id: run.id, sample: isSampleRun(run), startedAt: run.started_at, updatedAt: run.last_updated_at,
+    id: run.id, name: runDisplayName(run), sample: isSampleRun(run), startedAt: run.started_at, updatedAt: run.last_updated_at,
     label: [run.id.slice(-6), runDisplayName(run), run.model, runOutcome(run), ago(run.started_at)].filter(Boolean).join(" · "),
     search: [run.id, run.name, run.display_name, run.event_name, run.model].join(" ").toLowerCase(),
   }));
@@ -92,14 +92,35 @@ function JudgePreview({ plan }: { plan: ReturnType<typeof judgePlan> }) {
   </section>;
 }
 
-export function StartExperiment({ revision, candidates: proposed, onStarted }: {
-  revision: DatasetRevision; candidates?: ExperimentCandidates; onStarted: (experiment: Experiment) => void;
-}) {
+const clock = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+
+/** Which runs were chosen, in one glance: their names, and when they ran. */
+function ChosenRuns({ rows }: { rows: Array<{ name: string; startedAt: number }> }) {
+  if (!rows.length) return null;
+  const names = new Map<string, number>(), times = rows.map(row => row.startedAt);
+  for (const { name } of rows) names.set(name, (names.get(name) ?? 0) + 1);
+  const first = Math.min(...times), last = Math.max(...times);
+  return <>
+    <p className="evaluation-meta">{[...names].slice(0, 3).map(([name, count]) => names.size > 1 ? `${name} (${count})` : name).join(", ")}{names.size > 3 && ` and ${names.size - 3} more`} · {first === last ? clock.format(first) : clock.formatRange(first, last)}</p>
+    {names.size > 1 && <p className="evaluation-caution">These runs have {names.size} different names. Check that they come from the same version of your agent.</p>}
+  </>;
+}
+
+export interface CapturedRunsProps {
+  revision: DatasetRevision; candidates?: ExperimentCandidates; name: string;
+  /** Cases to grade. The others are listed as left out. */
+  chosen: ReadonlySet<string>;
+  /** The experiment to compare with. Its own runs, and anything older, are never offered. */
+  baselineId?: string;
+  onStarted: (experiment: Experiment) => void;
+}
+/** Grades runs that were captured already. It picks the newest matching run for each case and never calls the agent. */
+export function StartExperiment({ revision, candidates: proposed, name, chosen, baselineId, onStarted }: CapturedRunsProps) {
   const runs = useRuns();
   const reasonId = useId();
-  const [name, setName] = useState("");
   const [search, setSearch] = useState("");
   const [manual, setAssignments] = useState<Map<string, Selection> | null>(null);
+  const [reviewing, setReviewing] = useState(!!proposed);
   const [preview, setPreview] = useState<{ caseId: string; snapshot: Snapshot } | null>(null);
   const [approval, setApproval] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -109,9 +130,9 @@ export function StartExperiment({ revision, candidates: proposed, onStarted }: {
 
   const requested = useMemo(() => registeredRunIds(revision, proposed), [revision, proposed]);
   const candidates = useQuery({
-    queryKey: ["evaluations", "candidates", revision.datasetId, revision.version, revision.hash, requested],
+    queryKey: ["evaluations", "candidates", revision.datasetId, revision.version, revision.hash, requested, baselineId],
     queryFn: async ({ signal }) => {
-      if (!requested) return evaluationsApi.candidates(revision.datasetId, revision.version, signal);
+      if (!requested) return executionApi.candidates(revision.datasetId, revision.version, baselineId, signal);
       const [verified, current] = await Promise.all([
         evaluationsApi.verifyCaptures(revision, requested, signal), runs.refetch({ cancelRefetch: false }),
       ]);
@@ -130,8 +151,15 @@ export function StartExperiment({ revision, candidates: proposed, onStarted }: {
   const sources = useMemo(() => sourceRuns(revision), [revision]);
   const verified = useMemo(() => verifiedCaptures(revision, requested, report, roster.eligible), [revision, requested, report, roster]);
   // A manual edit, even clearing a field, always wins over a late handoff.
-  const assignments = useMemo<Map<string, Selection>>(() => manual ?? verified ?? new Map<string, Selection>(), [manual, verified]);
-  const fillable = proposed && !verified ? 0 : choices.filter((choice, index) => choice.suggestion && !assignments.has(revision.cases[index].id)).length;
+  const newest = useMemo(() => new Map(proposed ? [] : revision.cases.flatMap((item, index): Array<[string, Selection]> => {
+    const match = choices[index].newest;
+    return match ? [[item.id, { runId: match.runId, updatedAt: match.updatedAt, outputSpanId: "" }]] : [];
+  })), [proposed, revision, choices]);
+  const every: ReadonlyMap<string, Selection> = manual ?? verified ?? newest;
+  const assignments = useMemo<Map<string, Selection>>(() => new Map([...every].filter(([id]) => chosen.has(id))), [every, chosen]);
+  const cases = useMemo(() => revision.cases.filter(item => chosen.has(item.id)), [revision, chosen]);
+  const fillable = cases.filter(item => newest.has(item.id) && !assignments.has(item.id)).length;
+  const missing = cases.filter(item => !assignments.has(item.id)).length;
   const stale = Array.from(assignments.values()).some(row => roster.updated.get(row.runId) !== row.updatedAt);
   const evidence = useMemo(() => revision.cases.map((item, index) => {
     const selection = assignments.get(item.id);
@@ -140,14 +168,17 @@ export function StartExperiment({ revision, candidates: proposed, onStarted }: {
     if (selection.outputSpanId) return null;
     return choices[index].matches.find(row => row.runId === selection.runId && row.updatedAt === selection.updatedAt);
   }), [revision, choices, assignments, roster]);
-  const plan = useMemo(() => judgePlan(revision, evidence.map(row => row?.responseBytes ?? null)), [revision, evidence]);
+  const plan = useMemo(() => {
+    const graded = revision.cases.flatMap((item, index) => assignments.has(item.id) ? [{ item, bytes: evidence[index]?.responseBytes ?? null }] : []);
+    return judgePlan({ ...revision, cases: graded.map(row => row.item) }, graded.map(row => row.bytes));
+  }, [revision, assignments, evidence]);
   const approvalKey = JSON.stringify(evidence.map(row => row?.snapshotTag));
   const needsPreview = revision.cases.some((item, index) => assignments.has(item.id) && !evidence[index]?.snapshotTag &&
     item.rules.some(rule => rule.kind === "rubric"));
   const allowModelJudges = !stale && !needsPreview && approval === approvalKey;
   const blocker = stale ? "Preview changed runs or choose replacements before starting."
     : needsPreview ? "Preview each unverified response before approving judge calls."
-    : startBlocker(revision, name, caseId => assignments.has(caseId), !!plan.calls && !allowModelJudges);
+    : startBlocker(cases, name, caseId => assignments.has(caseId), !!plan.calls && !allowModelJudges);
 
   function update(next: Map<string, Selection>) {
     setAssignments(next);
@@ -157,12 +188,7 @@ export function StartExperiment({ revision, candidates: proposed, onStarted }: {
   }
 
   function fill() {
-    const next = new Map(assignments);
-    revision.cases.forEach((item, index) => {
-      const match = choices[index].suggestion;
-      if (!next.has(item.id) && match) next.set(item.id, { runId: match.runId, updatedAt: match.updatedAt, outputSpanId: "" });
-    });
-    update(next);
+    update(new Map([...newest, ...every]));
   }
 
   async function perform(work: (signal: AbortSignal) => Promise<void>) {
@@ -184,7 +210,7 @@ export function StartExperiment({ revision, candidates: proposed, onStarted }: {
     void perform(async signal => {
       const snapshot = await evaluationsApi.snapshot(selection.runId, selection.outputSpanId || undefined, signal);
       if (signal.aborted) return;
-      update(new Map(assignments).set(item.id, { ...selection, updatedAt: roster.updated.get(selection.runId)!, checked: checkSnapshot(item, snapshot) }));
+      update(new Map(every).set(item.id, { ...selection, updatedAt: roster.updated.get(selection.runId)!, checked: checkSnapshot(item, snapshot) }));
       setPreview({ caseId: item.id, snapshot });
     });
   }
@@ -195,11 +221,12 @@ export function StartExperiment({ revision, candidates: proposed, onStarted }: {
       setApproval(null);
       const started = await evaluationsApi.start({
         datasetId: revision.datasetId, version: revision.version, name: name.trim(),
-        assignments: revision.cases.map((item, index) => {
-          const { runId, outputSpanId, updatedAt } = assignments.get(item.id)!;
-          return { caseId: item.id, runId, expectedUpdatedAt: updatedAt, expectedSnapshotTag: evidence[index]?.snapshotTag,
-            ...(outputSpanId ? { outputSpanId } : {}) };
+        assignments: revision.cases.flatMap((item, index) => {
+          const selection = assignments.get(item.id);
+          return selection ? [{ caseId: item.id, runId: selection.runId, expectedUpdatedAt: selection.updatedAt, expectedSnapshotTag: evidence[index]?.snapshotTag,
+            ...(selection.outputSpanId ? { outputSpanId: selection.outputSpanId } : {}) }] : [];
         }),
+        ...(assignments.size < revision.cases.length ? { allowMissing: true as const } : {}), ...(cases.length < revision.cases.length ? { caseIds: cases.map(item => item.id) } : {}),
         ...(plan.calls ? { allowModelJudges } : {}),
       }, signal);
       if (!signal.aborted) onStarted(started);
@@ -207,6 +234,8 @@ export function StartExperiment({ revision, candidates: proposed, onStarted }: {
   }
 
   const loading = candidates.isFetching || runs.isFetching;
+  const chosenChoices = revision.cases.flatMap((item, index) => assignments.get(item.id)?.runId === choices[index].newest?.runId && assignments.has(item.id) ? [choices[index]] : []);
+  const ambiguous = chosenChoices.filter(choice => choice.newer.length > 1).length, doubtful = chosenChoices.filter(choice => choice.newestInDoubt).length;
   let matchStatus: string;
   if (loading) matchStatus = requested ? "Checking selected captures…" : "Checking recent runs…";
   else if (runs.isError) matchStatus = "Could not load runs. Refresh to try again.";
@@ -217,16 +246,22 @@ export function StartExperiment({ revision, candidates: proposed, onStarted }: {
   else {
     const samples = report.samples ? ` · ${plural(report.samples, "sample")} skipped` : "";
     const unavailable = report.unavailable ? ` · ${report.unavailable} unavailable` : "";
-    matchStatus = `Checked ${report.hasMore ? "the latest " : ""}${plural(report.inspected, "run")}${samples}${unavailable}. Fill skips source runs, runs that started before the source finished and cases with multiple matches.`;
+    matchStatus = `Checked ${report.hasMore ? "the latest " : ""}${plural(report.inspected, "run")}${samples}${unavailable}. Source runs, runs of the baseline and older runs are never chosen for you.`;
   }
   return <section aria-label="Start experiment" className="space-y-4 [overflow-wrap:anywhere]">
     <fieldset className="min-w-0 space-y-4" disabled={busy}>
-      <Field label="Experiment name"><Input value={name} onChange={event => setName(event.target.value)} maxLength={128} placeholder="Baseline checkout" /></Field>
-      <div className="space-y-2">
+      <div className="space-y-1">
+        <p role="status" className="text-13 font-medium">{loading && !report ? "Looking for matching runs…" : `${assignments.size} of ${plural(cases.length, "case")} ${assignments.size === 1 ? "has" : "have"} a run`}</p>
+        <ChosenRuns rows={[...assignments.values()].flatMap(({ runId }) => roster.byId.get(runId) ?? [])} />
+        {!manual && ambiguous > 0 && <p className="evaluation-meta">{plural(ambiguous, "case")} {ambiguous === 1 ? "has" : "have"} more than one matching run. The newest is used.</p>}
+        {doubtful > 0 && <p className="evaluation-caution">For {plural(doubtful, "case")}, a newer run could not be read, so the chosen run may not be the newest.</p>}
+        {!loading && missing > 0 && assignments.size > 0 && <p className="evaluation-caution">{plural(missing, "case")} {missing === 1 ? "has" : "have"} no run. {missing === 1 ? "It" : "They"} will show as “Could not check” and block the release gate.</p>}
+      </div>
+      <details open={reviewing || !loading && !assignments.size} onToggle={event => setReviewing(event.currentTarget.open)}><summary>Review choices</summary><div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <span role="status" className="text-13 font-medium">{assignments.size} of {revision.cases.length} assigned</span>
+          <span className="evaluation-meta">Change the run or the response for any case.</span>
           <div className="flex items-center gap-1">
-            <Button size="sm" variant="outline" disabled={loading || !fillable} onClick={fill}>Fill exact matches{fillable > 0 && <span aria-hidden="true" className="text-rp-blue">({fillable})</span>}</Button>
+            <Button size="sm" variant="outline" disabled={loading || !fillable} onClick={fill}>Use newest runs{fillable > 0 && <span aria-hidden="true" className="text-rp-blue">({fillable})</span>}</Button>
             <Button size="icon" variant="ghost" aria-label="Refresh matches" title="Refresh matches" disabled={loading}
               onClick={() => { setApproval(null); if (!requested) void runs.refetch(); void candidates.refetch(); }}>
               <RefreshCw aria-hidden="true" className={loading ? "animate-spin motion-reduce:animate-none" : ""} />
@@ -242,11 +277,12 @@ export function StartExperiment({ revision, candidates: proposed, onStarted }: {
       </Field>}
       <div className="divide-y divide-rp-line border-y border-rp-line">
         {revision.cases.map((item, index) => {
+          if (!chosen.has(item.id)) return null;
           const selection = assignments.get(item.id);
           return <div key={item.id} className="space-y-3 py-4">
             <CandidateSelect item={item} choice={choices[index]} sources={sources} selection={selection} roster={roster} visible={visible} ready={!!report}
               onChange={runId => {
-                const next = new Map(assignments);
+                const next = new Map(every);
                 if (runId) next.set(item.id, { runId, outputSpanId: "", updatedAt: roster.updated.get(runId)! });
                 else next.delete(item.id);
                 update(next);
@@ -254,7 +290,7 @@ export function StartExperiment({ revision, candidates: proposed, onStarted }: {
             {selection && <div className="flex flex-wrap items-start gap-x-3 gap-y-2">
               <div className="min-w-0 flex-[1_1_16rem]">
                 <ResponseSpanSelect runId={selection.runId} value={selection.outputSpanId} label={`Response span for ${item.name}`}
-                  onChange={outputSpanId => update(new Map(assignments).set(item.id, { ...selection, outputSpanId, checked: undefined }))} />
+                  onChange={outputSpanId => update(new Map(every).set(item.id, { ...selection, outputSpanId, checked: undefined }))} />
               </div>
               <Button variant="outline" size="sm" className="sm:mt-6" aria-label={`Preview candidate for ${item.name}`}
                 disabled={!roster.updated.has(selection.runId)} onClick={() => inspect(item, selection)}>Preview candidate</Button>
@@ -263,10 +299,11 @@ export function StartExperiment({ revision, candidates: proposed, onStarted }: {
           </div>;
         })}
       </div>
+      </details>
       {plan.calls > 0 && <>
         <JudgePreview plan={plan} />
         <label className="flex items-start gap-2 text-13 leading-relaxed">
-          <input type="checkbox" className="mt-0.5" checked={allowModelJudges} disabled={stale || needsPreview || assignments.size !== revision.cases.length}
+          <input type="checkbox" className="mt-0.5" checked={allowModelJudges} disabled={stale || needsPreview || !assignments.size}
             onChange={event => setApproval(event.target.checked ? approvalKey : null)} />
           <span>Allow model judges to send selected trace data to the chosen providers
             <span className="mt-1 block text-xs text-rp-ink-muted">Each judge receives the case input, response and rubric using your saved key. You pay for these calls. Approval applies to this experiment only.</span>
@@ -275,7 +312,7 @@ export function StartExperiment({ revision, candidates: proposed, onStarted }: {
       </>}
       {error && <p role="alert" className="text-13 text-rp-danger">{error}</p>}
       <div className="flex flex-wrap items-center gap-3">
-        <Button disabled={!!blocker} aria-describedby={blocker ? reasonId : undefined} onClick={start}>Start experiment</Button>
+        <Button disabled={!!blocker} aria-describedby={blocker ? reasonId : undefined} onClick={start}>{baselineId ? "Compare" : "Grade"} {plural(assignments.size, "run")}</Button>
         <DisabledReason id={reasonId} reason={!busy && blocker} />
         {busy && <p role="status" className="text-13">Reading the chosen runs…</p>}
       </div>

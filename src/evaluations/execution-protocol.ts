@@ -19,7 +19,10 @@ export interface ExecutionCapabilities {
   reason: string;
   endpoints: Array<{ name: string; available: boolean; reason: string; maximumAttemptCostUsd: number; policyDigest: string }>;
   retained: RetainedExecutions;
+  policyFile: PolicyFile;
 }
+/** The file that only its owner writes. The state says what keeps it from being used, without repeating what is in it. */
+export interface PolicyFile { path: string; state: "unsupported" | "missing" | "refused" | "invalid" | "disabled" | "ready"; detail: string }
 /** What the profile keeps now. Deleting a dataset or clearing the workspace frees both. */
 export interface RetainedExecutions { executions: { used: number; limit: number }; attempts: { used: number; limit: number } }
 export interface ExecutionSummary {

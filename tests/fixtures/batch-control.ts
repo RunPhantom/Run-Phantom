@@ -67,17 +67,20 @@ await play({
     assert.equal(executionCandidates(marked, revision), null);
   },
 
-  /** Two runs claim one call while the daemon waits. One of them is gone again before the wait ends. */
+  /** Two runs claim one call while the daemon waits, and one of them is gone again long before the wait ends. */
   async claims() {
+    let open = true;
     agent.reply = async body => {
-      await sendRoot(newTrace(body), body.userMessage);
+      const trace = newTrace(body);
+      if (body.userMessage === "Order 2") { later(4000, async () => { assert.equal(open, false, "the second claim is gone before the wait ends"); await sendRoot(trace, body.userMessage); }); return; }
+      await sendRoot(trace, body.userMessage);
       const other = newTrace(body);
       later(600, () => sendRoot(other, body.userMessage));
-      later(1500, () => api(`/api/runs/${other.id}`, 200, undefined, "DELETE"));
+      later(1500, async () => { await api(`/api/runs/${other.id}`, 200, undefined, "DELETE"); open = false; });
     };
-    const revision = await importDataset(file(1)), graded = await run(revision, { traceWaitMs: 10_000 });
+    const revision = await importDataset(file(2)), graded = await run(revision, { traceWaitMs: 10_000 });
     await Promise.all(after);
-    assert.deepEqual(statuses(graded), ["inconclusive"]);
+    assert.deepEqual(statuses(graded), ["inconclusive", "pass"]);
     assert.deepEqual((await experiment(graded.experimentIds[0])).partial?.missing.map(item => item.reason), ["noRun"]);
     const execution = await api<DatasetExecution>(`/api/evaluations/executions/${graded.executionIds[0]}`);
     assert.match(execution.cases[0].grading.reason, /more than one/);

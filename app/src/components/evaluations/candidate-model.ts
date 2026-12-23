@@ -72,6 +72,9 @@ export function selectionStatus(item: DatasetCase, choice: Choices, selection: S
     const match = choice.matches.find(row => row.runId === selection.runId);
     if (match?.updatedAt !== selection.updatedAt) return "Preview to verify input";
     if (selection.outputSpanId) return "Exact input · custom response" + hint;
+    if (choice.newest?.runId === selection.runId && (choice.newer.length > 1 || choice.newestInDoubt)) {
+      return choice.newestInDoubt ? "Exact input · a newer run could not be read" : `Newest of ${choice.newer.length} matching runs`;
+    }
     return (match.responseBytes === null ? "Exact input · check response" : "Exact input") + hint;
   }
   if (item.input === null) return "Case input unavailable";
