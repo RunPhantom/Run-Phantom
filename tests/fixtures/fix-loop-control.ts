@@ -142,6 +142,40 @@ await run({
       assert.equal(calls.length - before, 1);
     }
   },
+  /** The agent caught its own error, or answered nothing, and still says "done". */
+  async hidden() {
+    const NOT: Rule = { kind: "output", operation: "notContains", value: "I refunded it" }, source = rules(await captured(), [NOT]);
+    for (const act of [{ reply: "Sorry, something went wrong.", error: "TypeError: boom" }, { reply: "", error: "TypeError: boom" }, { reply: "" }]) {
+      behave(act);
+      const view = await check(source, 1);
+      assert.deepEqual(summary(view), ["couldNotCheck", "Could not check 1 of 1"], JSON.stringify(act));
+      assert.match(view.repeats[0].problem!, act.error ? /ended in an error/ : /without a reply/);
+    }
+    // The same error still proves a failure.
+    behave({ ...failing, error: "TypeError: boom" });
+    assert.deepEqual(summary(await check(source, 1)), ["stillFailing", "Still failing 1 of 1"]);
+  },
+  /** Text of a deleted run must not come back with the next write of a check that is still going. */
+  async deleted() {
+    const runId = await captured(), stored = () => JSON.stringify(db().query("SELECT record FROM evaluation_fix_checks").all());
+    behave([{ ...passing, reply: "Shall I refund? PRIVATEWORD" }, passing] as never);
+    const started = await request<FixCheckView>(base, 202, ask(rules(runId), 2));
+    let first: string | null = null;
+    while (!first) { await Bun.sleep(50); first = (await request<FixCheckView>(`${base}/${started.id}`)).repeats[0]?.runId ?? null; }
+    assert.ok(stored().includes("PRIVATEWORD"));
+    await request(`/api/runs/${first}`, 200, undefined, "DELETE");
+    assert.ok(!stored().includes("PRIVATEWORD"));
+    const view = await finished(started.id);
+    assert.ok(!stored().includes("PRIVATEWORD"), "the end of the check does not write it again");
+    assert.deepEqual([view.repeats[0].checks, view.repeats[1].checks.length], [[], 1]);
+    assert.match(view.repeats[0].problem!, /was deleted/);
+    // The original goes while its check runs.
+    const other = await request<FixCheckView>(base, 202, ask(rules(runId), 1));
+    await request(`/api/runs/${runId}`, 200, undefined, "DELETE");
+    const status = () => db().query("SELECT status,run_id run,record FROM evaluation_fix_checks WHERE id=?").get(other.id) as { status: string; run: string | null; record: string | null };
+    for (const end = Date.now() + 40_000; status().status === "running" && Date.now() < end;) await Bun.sleep(100);
+    assert.deepEqual([status().status === "running", status().run, status().record], [false, null, null]);
+  },
   async claims() {
     const twice = await captured({ steps: [{ name: "issue_refund" }, { name: "issue_refund" }] }), source = rules(twice, [REFUND_ONCE]);
     const old = await captured({ steps: [{ name: "issue_refund" }] });

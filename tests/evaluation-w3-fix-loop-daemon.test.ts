@@ -11,6 +11,8 @@ const scenarios = {
   late: "steps that arrive late change the answer, also after it was given",
   errors: "an agent that fails is still judged by its trace, and one without a trace proves nothing",
   broken: "an agent that broke off or never answered cannot pass a check for something that must not happen",
+  hidden: "a repeat that ended in an error or without a reply is never a fix",
+  deleted: "what a deleted run held leaves the check, also while it is running",
   claims: "an older run, or a second trace for the same run, is never taken for a new one",
   judged: "a model judge is asked no more often than was agreed",
   limits: "a judge with requirements needs a limit, stays inside it and tells one failure from another",

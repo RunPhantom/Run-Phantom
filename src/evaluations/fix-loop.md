@@ -18,11 +18,11 @@ Three connected features for one failed run: check the fix, see what changed in 
 - It leaves out the recorded system prompt, system messages and model options. The agent must use its own when they are absent. Otherwise a changed prompt would never be tested.
 - It uses the code on disk. Run Phantom cannot see what an agent process loaded earlier, so restart one that does not reload changes.
 - Runs go one after another. It stops when a run leaves no trace, when the agent runs out of time, or when a file is written, even if the edit is taken back. A file that the agent writes itself belongs in `.gitignore`.
-- A run that the agent did not finish can prove a failure but never a pass, because it may have stopped before the mistake.
+- A run that the agent did not finish can prove a failure but never a pass, because it may have stopped before the mistake. The same holds for a run whose trace ends in an error or whose reply is empty, whatever the agent answered.
 - A run that existed before the call, or that shares its ID with a second trace, does not count.
 - It waits for late steps and grades a run again when they arrive. When steps arrive after the answer, that run counts as unknown. A model judge answers once per run and stays inside the call and cost limits that were agreed. A check with several requirements that now breaks another one counts as a different failure.
 - It never switches a branch and never changes the release gate.
-- Only one check runs at a time. The newest 100 results are kept. A request keeps its identity after its result is removed, so it cannot run twice. A result keeps the values that the checks compared. Deleting the original run deletes them.
+- Only one check runs at a time. The newest 100 results are kept. A request keeps its identity after its result is removed, so it cannot run twice. A result keeps the values that the checks compared. Deleting the original run deletes them. Deleting a repeat deletes what its checks read, and keeps its verdict.
 
 `runphantom eval prove --experiment ID --case ID` does the same from a terminal and exits with 0 only when every run passed, 1 when it still fails, and 2 when nothing was decided. It asks a person first, or needs `--allow-side-effects`.
 

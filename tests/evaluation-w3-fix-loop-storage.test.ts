@@ -7,6 +7,7 @@ import { clearAll, closeDb, deleteRun, getDrizzleDb } from "../src/db";
 import { migrateDatabase } from "../src/db/migrate";
 import type { CodeVersion } from "../src/evaluations/code-change";
 import { compareExperimentCode, readRunCode, saveRunCode } from "../src/evaluations/code-version-store";
+import { RUN_DELETED } from "../src/evaluations/fix-check-runner";
 import { caseResult, experiment } from "./helpers/evaluation-w3-c";
 
 const migrations = path.resolve(import.meta.dir, "../drizzle"), digest = "a".repeat(64);
@@ -66,6 +67,21 @@ test("deleting the original run removes what its fix checks kept", () => {
   addRun("run"); addCheck("done", "completed", '{"secret":"PRIVATE"}'); addCheck("running");
   deleteRun("run");
   expect(db().query("SELECT id,run_id,record FROM evaluation_fix_checks ORDER BY id").all()).toEqual([{ id: "done", run_id: null, record: null }, { id: "running", run_id: "run", record: "{}" }]);
+});
+
+test("deleting a repeat removes what its checks read and keeps the verdict", () => {
+  const repeat = (runId: string | null) => ({ runId, status: "pass", failure: null, problem: null, checks: [{ status: "pass", actual: `PRIVATE ${runId}` }], costUsd: 0.5 });
+  const record = { runId: "run", checks: [{ actual: "original" }], repeats: [repeat("one"), repeat(null), repeat("two")], result: { headline: "Fixed 2 of 3", repeats: [{ runId: "one", problem: "PRIVATE one" }, { runId: null, problem: null }, { runId: "two", problem: null }] } };
+  for (const id of ["run", "one", "two", "unrelated"]) addRun(id);
+  addCheck("done", "completed", JSON.stringify(record)); addCheck("running", "running", JSON.stringify(record)); addCheck("cleared", "completed", null);
+  const read = (id: string) => (db().query("SELECT record FROM evaluation_fix_checks WHERE id=?").get(id) as { record: string }).record;
+  deleteRun("unrelated");
+  expect(JSON.parse(read("done"))).toEqual(record);
+  deleteRun("one");
+  for (const id of ["done", "running"]) {
+    expect(read(id)).not.toContain("PRIVATE one");
+    expect(JSON.parse(read(id))).toEqual({ ...record, repeats: [{ ...repeat("one"), checks: [], problem: RUN_DELETED }, repeat(null), repeat("two")], result: { ...record.result, repeats: [{ runId: "one", problem: RUN_DELETED }, ...record.result.repeats.slice(1)] } });
+  }
 });
 
 test("an experiment has a code version only when all its runs agree on one", () => {
