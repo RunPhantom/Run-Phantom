@@ -1,4 +1,4 @@
-import { useId, useMemo, useRef, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { callsFromSnapshot, changingPaths } from "../../../../src/evaluations/calls-from-snapshot";
@@ -14,9 +14,10 @@ import { plural, runDisplayName } from "../../utils/helpers";
 import { Button } from "../ui/button";
 import { Input, Select } from "../ui/input";
 import { SegmentedControl } from "../ui/tabs";
-import { CaseConflict, datasetForAgent, rememberDataset, saveExistingCase, saveNewCase } from "./case-save";
+import { CaseConflict, datasetForAgent, rememberDataset, saveExistingCase, saveNewCase, type Unanswered } from "./case-save";
 import { CheckPicker } from "./CheckPicker";
 import { CheckSentence } from "./CheckSentence";
+import { splitTags } from "./dataset-cases";
 import { caseNameFor, checkSentence, readCheck } from "./check-text";
 import { runOptionLabel } from "./EvaluationOverview";
 import { Field } from "./field";
@@ -29,25 +30,26 @@ import { useCheckPreview } from "./use-check-preview";
 export type CaseSource =
   | { kind: "new"; runId: string; toolSpanId: string; datasetId: string }
   | { kind: "saved"; datasetId: string; item: DatasetCase; readOnly: boolean };
-interface Check { id: string; rule: Rule }
+/** `saved` is the check as it was opened. */
+interface Check { id: string; rule: Rule; saved?: Rule }
 const NEW_DATASET = "new";
 /** Changing any of these in the address opens another case. "case" is what a sheet closes. */
-const BELONGS_TO = ["runId", "toolSpanId", "case"] as const;
+const BELONGS_TO = ["runId", "toolSpanId", "version", "case"] as const;
 
-export function CaseEditor({ source, datasets, onSaved, onCancel }: {
-  source: CaseSource; datasets: readonly Dataset[]; onSaved: (revision: DatasetRevision, caseId: string, created: boolean) => void; onCancel: () => void;
+export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
+  source: CaseSource; datasets: readonly Dataset[]; onSaved: (revision: DatasetRevision, caseId: string, created: boolean) => void; onCancel: () => void; onChanged?: (changed: boolean) => void;
 }) {
   const saved = source.kind === "saved" ? source.item : null, linked = source.kind === "new" ? source : null, readOnly = source.kind === "saved" && source.readOnly;
   const [name, setName] = useState<string | null>(saved?.name ?? null);
   const [runId, setRunId] = useState(saved ? saved.sourceRunId ?? "" : linked!.runId), [spanId, setSpanId] = useState(saved?.sourceSpanId ?? "");
   const [ownInput, setOwnInput] = useState(saved ? saved.input !== null : !linked!.runId), [input, setInput] = useState(saved?.input ?? "");
-  const [tags, setTags] = useState(saved?.tags.join(", ") ?? ""), [answer, setAnswer] = useState(saved?.expectedAnswer ?? "");
-  const [edited, setChecks] = useState<Check[] | null>(saved ? saved.rules.map((rule, index) => ({ id: `saved-${index}`, rule })) : null);
+  const [tags, setTags] = useState<string | null>(null), [answer, setAnswer] = useState(saved?.expectedAnswer ?? "");
+  const [edited, setChecks] = useState<Check[] | null>(saved ? saved.rules.map((rule, index) => ({ id: `saved-${index}`, rule, saved: rule })) : null);
   const [editing, setEditing] = useState<string | null>(null), [goodChoice, setGoodChoice] = useState<string | null>(null);
   const [datasetChoice, setDatasetChoice] = useState<string | null>(null), [newName, setNewName] = useState<string | null>(null);
   const [pane, setPane] = useState<"checks" | "run">("checks"), [picking, setPicking] = useState(false), [asked, setAsked] = useState(false);
   const [busy, setBusy] = useState(false), [problem, setProblem] = useState<{ text: string; conflict?: CaseConflict } | null>(null), [announcement, setAnnouncement] = useState("");
-  const nextId = useRef(0), root = useRef<HTMLDivElement>(null), nameField = useRef<HTMLInputElement>(null), pickerFocus = useReturnFocus(), picked = useRef(false), reasonId = useId();
+  const nextId = useRef(0), unanswered = useRef<Unanswered>(new Map()), root = useRef<HTMLDivElement>(null), nameField = useRef<HTMLInputElement>(null), pickerFocus = useReturnFocus(), picked = useRef(false), reasonId = useId();
   const cache = useQueryClient(), runs = useRuns();
 
   const evidence = useQuery({ queryKey: ["evaluations", "case-source", runId, spanId], enabled: !!runId, retry: false, staleTime: 0, gcTime: 0,
@@ -64,7 +66,7 @@ export function CaseEditor({ source, datasets, onSaved, onCancel }: {
   const suggestions = useMemo(() => snapshot ? suggestChecks(snapshot, compared, linkedTool) : [], [snapshot, compared, linkedTool]);
   const settled = !runId || evidence.isError || !!snapshot && !goodRuns.isLoading && !goodSnapshot.isLoading;
   const automatic = useMemo(() => settled ? suggestions.filter(item => item.selected).slice(0, L.MAX_RULES).map((item, index): Check => ({ id: `auto-${index}-${item.rule.kind}`, rule: item.rule })) : [], [settled, suggestions]);
-  const checks = edited ?? automatic, reads = checks.map(check => readCheck(check.rule)), ready = reads.flatMap(read => read.ok ? [read.rule] : []);
+  const checks = edited ?? automatic, reads = checks.map(check => readCheck(check.rule, check.saved)), ready = reads.flatMap(read => read.ok ? [read.rule] : []);
   const facts = useMemo(() => runFacts(snapshot, compared), [snapshot, compared]);
   const preview = useCheckPreview(runId, spanId, snapshot?.snapshotTag ?? "", ready);
 
@@ -76,12 +78,13 @@ export function CaseEditor({ source, datasets, onSaved, onCancel }: {
   const suggestedName = !saved && checks.length && edited === null ? caseNameFor(checks[0].rule, failedTools).slice(0, L.MAX_NAME) : "", [frozenName, setFrozenName] = useState("");
   const caseName = name ?? (suggestedName || frozenName);
 
-  const tagList = tags.split(",").map(tag => tag.trim()).filter(Boolean);
+  const savedTags = saved?.tags ?? [], tagList = tags === null ? savedTags : splitTags(tags, savedTags);
   const draft = (rules: Rule[]): DatasetCaseDraft => ({ name: caseName.trim(), ...(runId ? { sourceRunId: runId } : {}), ...(runId && spanId ? { sourceSpanId: spanId } : {}), ...(ownInput ? { input } : {}), tags: tagList, rules, ...(saved || answer ? { expectedAnswer: answer } : {}) });
   const changed = saved ? JSON.stringify([caseName, runId, spanId, ownInput, ownInput ? input : "", tagList, answer, checks.map(check => check.rule)])
       !== JSON.stringify([saved.name, saved.sourceRunId ?? "", saved.sourceSpanId ?? "", saved.input !== null, saved.input ?? "", saved.tags, saved.expectedAnswer ?? "", saved.rules])
-    : name !== null || edited !== null || !!tags || !!answer || !!input || newName !== null || datasetChoice !== null || runId !== linked!.runId;
+    : name !== null || edited !== null || !!tagList.length || !!answer || !!input || newName !== null || datasetChoice !== null || runId !== linked!.runId;
   useUnsavedWork(changed || busy, busy ? "case, which is still being saved," : "unsaved case", BELONGS_TO);
+  useLayoutEffect(() => { onChanged?.(changed || busy); }, [onChanged, changed, busy]);
 
   function change(update: (list: Check[]) => Check[]) {
     // The first edit takes over the suggestions, so a late answer can no longer replace them.
@@ -117,6 +120,12 @@ export function CaseEditor({ source, datasets, onSaved, onCancel }: {
 
   async function save(overwrite = false) {
     if (busy || readOnly) return;
+    const active = document.activeElement;
+    if (active instanceof HTMLElement && root.current?.contains(active) && "commitOnBlur" in active.dataset) {
+      active.blur();
+      requestAnimationFrame(() => void latestSave.current(overwrite));
+      return;
+    }
     setAsked(true);
     const stop = (text: string, focus?: () => void) => { setProblem({ text }); if (focus) requestAnimationFrame(focus); };
     if (!caseName.trim()) return stop("Name this case.", () => nameField.current?.focus());
@@ -124,6 +133,8 @@ export function CaseEditor({ source, datasets, onSaved, onCancel }: {
     if (ownInput && !runId && !input.trim()) return stop("Write the input that the agent gets.");
     if (runId && !snapshot && !saved) return stop(evidence.isError ? "The source run could not be read. Choose another run or try again." : "The source run is still loading.");
     if (!checks.length) return stop("Add at least one check. A case without checks cannot fail.");
+    const loose = root.current?.querySelector<HTMLElement>("[data-unfinished]"), looseCheck = loose?.closest<HTMLElement>("[data-check]")?.dataset.check;
+    if (loose && looseCheck) { setPane("checks"); setEditing(looseCheck); return stop(loose.dataset.unfinished!, () => loose.focus()); }
     const wrong = reads.findIndex(read => !read.ok);
     if (wrong >= 0) { setPane("checks"); setEditing(checks[wrong].id); return stop(`Finish check ${wrong + 1} or remove it.`); }
     if (tagList.length > L.MAX_TAGS || tagList.some(tag => tag.length > 64)) return stop(`Use at most ${L.MAX_TAGS} tags of up to 64 characters.`);
@@ -141,13 +152,15 @@ export function CaseEditor({ source, datasets, onSaved, onCancel }: {
         setDatasetChoice(target);
         void cache.invalidateQueries({ queryKey: ["evaluations", "datasets"] });
       }
-      const result = await saveNewCase(target, draft(ready));
+      const result = await saveNewCase(target, draft(ready), unanswered.current);
       if (agent) rememberDataset(agent, target);
       onSaved(result.revision, result.caseId, true);
     } catch (cause) {
       setProblem({ text: cause instanceof Error ? cause.message : "The case could not be saved. Try again.", ...(cause instanceof CaseConflict ? { conflict: cause } : {}) });
     } finally { setBusy(false); }
   }
+  const latestSave = useRef(save);
+  latestSave.current = save;
   const openPicker = () => { if (full || readOnly) return; picked.current = false; pickerFocus.remember(); setPicking(true); };
   useRegisterShortcuts([
     { id: "case:add-check", keys: "a", scope: "Case editor", description: "Add a check", handler: openPicker },
@@ -169,7 +182,7 @@ export function CaseEditor({ source, datasets, onSaved, onCancel }: {
         {datasets.map(item => <option key={item.id} value={item.id} disabled={item.caseCount >= L.MAX_CASES}>{item.name} · {item.caseCount >= L.MAX_CASES ? "full" : plural(item.caseCount, "case")}</option>)}
         <option value={NEW_DATASET}>New dataset…</option></Select></Field>}
       {!saved && datasetId === NEW_DATASET && <Field label="Dataset name"><Input value={datasetName} maxLength={L.MAX_NAME} placeholder="Support agent" onChange={event => { setNewName(event.target.value); setProblem(null); }} /></Field>}
-      <Field label="Source run"><Select value={runId} onChange={event => { setRunId(event.target.value); setSpanId(""); setGoodChoice(null); setProblem(null); setOwnInput(!event.target.value); }}>
+      <Field label="Source run"><Select value={runId} onChange={event => { setRunId(event.target.value); setSpanId(""); setGoodChoice(null); setProblem(null); setOwnInput(!event.target.value || ownInput && !!input.trim()); }}>
         <option value="">No run. I write the input myself</option>
         {runId && !runs.data?.some(item => item.id === runId) && <option value={runId}>{runGone ? "Deleted run" : snapshot?.runName ?? "This run"}</option>}
         {runs.data?.map(item => <option key={item.id} value={item.id}>{runOptionLabel(item)}</option>)}</Select></Field>
@@ -192,7 +205,7 @@ export function CaseEditor({ source, datasets, onSaved, onCancel }: {
         <div className="case-checks-head"><h3>Checks</h3><span className="evaluation-meta">{checkCount}</span></div>
         {!settled ? <p role="status" className="evaluation-hint">Looking for what went wrong in this run…</p>
           : !checks.length ? <p className="check-empty">Add at least one check. A case without checks cannot fail.</p> : null}
-        {!!checks.length && <ol className="check-list">{checks.map((check, index) => <CheckSentence key={check.id} position={index + 1} rule={check.rule} read={reads[index]} snapshot={snapshot} facts={facts} disabled={busy || readOnly}
+        {!!checks.length && <ol className="check-list">{checks.map((check, index) => <CheckSentence key={check.id} id={check.id} position={index + 1} rule={check.rule} read={reads[index]} snapshot={snapshot} facts={facts} disabled={busy || readOnly}
           result={reads[index].ok ? preview.resultOf(reads[index].rule) : null} waiting={!!snapshot && preview.waiting} editing={editing === check.id} showProblem={asked}
           onEdit={open => setEditing(open ? check.id : null)} onChange={rule => change(list => list.map(item => item.id === check.id ? { ...item, rule } : item))}
           onRemove={() => { change(list => list.filter(item => item.id !== check.id)); setAnnouncement("Check removed."); requestAnimationFrame(() => root.current?.querySelector<HTMLElement>("[data-add-check]")?.focus()); }} />)}</ol>}
@@ -216,12 +229,12 @@ export function CaseEditor({ source, datasets, onSaved, onCancel }: {
     <fieldset disabled={busy || readOnly} className="case-more">
       <details open={ownInput && !saved || undefined}><summary>Input{ownInput ? "" : " · from the run"}</summary><div className="space-y-3">
         {!!runId && <label className="check-toggle"><input type="checkbox" checked={ownInput} onChange={event => { setOwnInput(event.target.checked); if (event.target.checked && !input) setInput(snapshot?.input ?? ""); }} />Use my own input instead of the run’s input</label>}
-        {ownInput && <Field label="Input" hint="An experiment only grades runs with exactly this input. Line endings do not matter."><textarea className="check-textarea" rows={3} maxLength={L.MAX_TEXT_BYTES} value={input} onChange={event => { setInput(event.target.value); setProblem(null); }} /></Field>}
+        {ownInput && <Field label="Input" hint="An experiment only grades runs with exactly this input. Line endings do not matter."><textarea className="check-textarea" rows={3} value={input} onChange={event => { setInput(event.target.value); setProblem(null); }} /></Field>}
       </div></details>
       <details><summary>Tags, expected answer and response step</summary><div className="case-basics">
-        <Field label="Tags" hint={`Up to ${L.MAX_TAGS}, separated by commas.`}><Input value={tags} onChange={event => setTags(event.target.value)} placeholder="refunds, must-pass" /></Field>
+        <Field label="Tags" hint={`Up to ${L.MAX_TAGS}, separated by commas.`}><Input value={tags ?? savedTags.join(", ")} onChange={event => setTags(event.target.value)} placeholder="refunds, must-pass" /></Field>
         {runId && <ResponseSpanSelect runId={runId} value={spanId} onChange={setSpanId} label="Response step" />}
-        <Field label="Expected answer" hint="What a good reply says. Shown beside the reply when you review a result."><textarea className="check-textarea" rows={3} maxLength={L.MAX_EXPECTED} value={answer} onChange={event => setAnswer(event.target.value)} /></Field>
+        <Field label="Expected answer" hint="What a good reply says. Shown beside the reply when you review a result."><textarea className="check-textarea" rows={3} value={answer} onChange={event => setAnswer(event.target.value)} /></Field>
       </div></details>
     </fieldset>
 
@@ -253,7 +266,7 @@ function Verdict({ graded, waiting, snapshot, failing }: { graded: ReadonlyArray
   if (waiting) return <p className="case-verdict">Testing the checks on this run…</p>;
   const count = (status: string | null) => graded.filter(item => item === status).length, [fail, unknown, unfinished] = [count("fail"), count("inconclusive"), count(null)], total = graded.length - unfinished;
   const tail = `${unknown && fail ? ` ${unknown} could not be checked.` : ""}${unfinished ? ` ${plural(unfinished, "check")} still ${unfinished === 1 ? "needs" : "need"} something.` : ""}`;
-  const text = fail ? `${fail} of ${total} ${total === 1 ? "check" : "checks"} ${fail === 1 ? "fails" : "fail"} on this run${failing ? ", as expected for a regression case" : ""}.`
+  const text = fail ? `${fail} of ${total} ${total === 1 ? "check" : "checks"} failed on this run${failing ? ", as expected for a regression case" : ""}.`
     : unknown ? `${unknown} of ${total} ${total === 1 ? "check" : "checks"} could not decide anything on this run.`
       : failing ? "Every check passes on this run, so this case would not have caught the failure." : `${total === 1 ? "The check passes" : `All ${total} checks pass`} on this run.`;
   return <p role="status" className="case-verdict" data-tone={!fail && (failing || unknown) ? "warning" : undefined}>{text}{tail}</p>;

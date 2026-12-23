@@ -65,6 +65,7 @@ export function DatasetCases({ revision, readOnly, caseHref, addHref, importHref
         if (!edit) return;
         const change = edit.kind === "delete" ? edit : { ...edit, tag: edit.tag.trim() };
         if (change.kind !== "delete" && !change.tag) throw new Error("Enter a tag.");
+        if (change.kind === "addTag" && change.tag.includes(",")) throw new Error("Add one tag at a time. A tag cannot contain a comma.");
         const next = await saveBulkEdit(revision.datasetId, new Set(chosen.map(item => item.id)), change);
         setSelected(new Set());
         onSaved(next, change.kind === "delete" ? `Deleted ${plural(chosen.length, "case")}. Saved as revision ${next.version}.` : `Saved ${plural(chosen.length, "case")} as revision ${next.version}.`);

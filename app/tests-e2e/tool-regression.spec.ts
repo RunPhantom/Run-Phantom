@@ -51,7 +51,7 @@ test("a failed tool becomes a case that fails before the fix and passes after it
   await expect(check).toContainText("No step fails");
   await expect(check).toContainText("Failed");
   await expect(check.getByRole("link", { name: "Open issue_refund" })).toHaveAttribute("href", sourcePath);
-  await expect(editor).toContainText("1 of 1 check fails on this run, as expected for a regression case.");
+  await expect(editor).toContainText("1 of 1 check failed on this run, as expected for a regression case.");
   for (const width of [390, 1440]) {
     await page.setViewportSize({ width, height: 900 });
     await page.screenshot({ path: info.outputPath(`regression-${width}.png`) });

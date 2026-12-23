@@ -45,7 +45,7 @@ export function EvaluationsEmptyState({ onCreate }: { onCreate: () => void }) {
         <p className="rp-type-prose mt-2 text-rp-ink-muted">A dataset holds test cases taken from real runs. Grade new runs against it and see which cases got better or worse.</p>
         <div className="mt-5 flex flex-wrap items-center gap-3">
           <Button onClick={onCreate}><Plus aria-hidden="true" />Create a dataset</Button>
-          <span className="text-13 text-rp-ink-muted">or open a run and choose <strong className="font-medium text-rp-ink">Evaluate run</strong> from its menu. <Link to="/runs" className="text-rp-blue underline-offset-4 hover:underline">Go to Runs</Link></span>
+          <span className="text-13 text-rp-ink-muted">or open a run and choose <strong className="font-medium text-rp-ink">Create regression case</strong>. <Link to="/runs" className="text-rp-blue underline-offset-4 hover:underline">Go to Runs</Link></span>
         </div>
       </section>
     </div>

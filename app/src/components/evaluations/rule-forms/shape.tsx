@@ -50,13 +50,13 @@ function ShapeForm({ rule: given, onChange, facts }: RuleFormProps) {
   </FormGrid>;
 }
 
-function ShapeNode({ shape, label, onChange, onRename, onRemove }: { shape: Shape; label: string; onChange: (shape: Shape) => void; onRename?: (name: string) => boolean; onRemove?: () => void }) {
-  const [name, setName] = useState(label), [taken, setTaken] = useState(false), [added, setAdded] = useState("");
+function ShapeNode({ shape, label, onChange, onRename, isTaken, onRemove }: { shape: Shape; label: string; onChange: (shape: Shape) => void; onRename?: (name: string) => void; isTaken?: (name: string) => boolean; onRemove?: () => void }) {
+  const [name, setName] = useState(label), [added, setAdded] = useState("");
   const flag = (key: "optional" | "nullable", on: boolean) => { const { [key]: _old, ...rest } = shape; onChange((on ? { ...rest, [key]: true } : rest) as Shape); };
-  const shown = onRename ? name : label;
+  const shown = onRename ? name : label, taken = name !== label && (!name.trim() || !!isTaken?.(name));
   return <div className="check-shape-node" role="group" aria-label={shown}>
     <div className="check-shape-row">
-      {onRename ? <Input aria-label="Field name" className="font-mono" value={name} maxLength={128} aria-invalid={taken} onChange={event => setName(event.target.value)} onBlur={() => { if (name === label) return; const ok = !!name.trim() && onRename(name); setTaken(!ok); }} />
+      {onRename ? <Input aria-label="Field name" className="font-mono" value={name} maxLength={128} aria-invalid={taken} data-commit-on-blur data-unfinished={taken ? "Another field already has this name, or the name is empty." : undefined} onChange={event => setName(event.target.value)} onBlur={() => { if (name !== label && !taken) onRename(name); }} />
         : <span className="check-shape-name">{label}</span>}
       <Select aria-label={`Type of ${shown}`} value={shape.type} onChange={event => onChange(newShape(event.target.value as Shape["type"], shape))}>{TYPES.map(([type, text]) => <option key={type} value={type}>{text}</option>)}</Select>
       {onRemove && <Button variant="ghost" size="icon-sm" aria-label={`Remove field ${shown}`} onClick={onRemove}><X aria-hidden="true" /></Button>}
@@ -69,13 +69,10 @@ function ShapeNode({ shape, label, onChange, onRename, onRemove }: { shape: Shap
     {shape.type === "object" && <div className="check-shape-children">
       {Object.entries(shape.fields).map(([field, child]) => <ShapeNode key={field} shape={child} label={field} onChange={next => onChange({ ...shape, fields: { ...shape.fields, [field]: next } })}
         onRemove={() => { const { [field]: _gone, ...fields } = shape.fields; onChange({ ...shape, fields }); }}
-        onRename={next => {
-          if (Object.hasOwn(shape.fields, next)) return false;
-          onChange({ ...shape, fields: Object.fromEntries(Object.entries(shape.fields).map(([key, value]) => [key === field ? next : key, value])) });
-          return true;
-        }} />)}
+        isTaken={next => Object.hasOwn(shape.fields, next)}
+        onRename={next => onChange({ ...shape, fields: Object.fromEntries(Object.entries(shape.fields).map(([key, value]) => [key === field ? next : key, value])) })} />)}
       <div className="flex flex-wrap items-center gap-2">
-        <Input aria-label={`New field in ${shown}`} className="check-new-field font-mono" placeholder="New field" value={added} maxLength={128} onChange={event => setAdded(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); addField(); } }} />
+        <Input aria-label={`New field in ${shown}`} className="check-new-field font-mono" placeholder="New field" data-unfinished={added.trim() ? `Add the field “${added.trim()}” or clear it.` : undefined} value={added} maxLength={128} onChange={event => setAdded(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); addField(); } }} />
         <Button variant="outline" size="sm" disabled={!added.trim() || Object.hasOwn(shape.fields, added.trim())} onClick={addField}><Plus aria-hidden="true" />Add field</Button>
         <label className="check-toggle"><input type="checkbox" checked={shape.extra !== "forbid"} onChange={event => { const { extra: _old, ...rest } = shape; onChange(event.target.checked ? rest : { ...rest, extra: "forbid" }); }} />Other fields are fine</label>
       </div>

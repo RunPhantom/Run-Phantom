@@ -1,5 +1,7 @@
+import { useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { CaseEditor } from "../../components/evaluations/CaseEditor";
+import type { DatasetCase, DatasetRevision } from "../../../../src/evaluations/protocol";
 import { CaseHistory } from "../../components/evaluations/CaseHistory";
 import { LeaveGuard } from "../../components/evaluations/leave-guard";
 import { useKeepWork } from "../../components/evaluations/unsaved-work";
@@ -48,8 +50,13 @@ function SavedCase({ datasetId, caseId }: { datasetId: string; caseId: string })
   const [params, setParams] = useSearchParams(), navigate = useNavigate(), keepWork = useKeepWork();
   const versions = params.getAll("version");
   const workspace = useDatasetWorkspace({ ids: [datasetId], versions: versions.length ? versions : ["latest"] });
-  const { datasets, visibleRevision: revision, latestVersion, historical } = workspace;
-  const item = revision?.cases.find(entry => entry.id === caseId), back = datasetPath(datasetId, historical ? revision?.version : "latest");
+  const { datasets, visibleRevision, latestVersion } = workspace, address = versions.join("\n");
+  const read = visibleRevision?.cases.find(entry => entry.id === caseId), [changed, setChanged] = useState(false);
+  const [opened, setOpened] = useState<{ address: string; revision: DatasetRevision; item: DatasetCase; historical: boolean } | null>(null);
+  // A reconnect reads everything again. What someone is editing stays open through a newer revision or a failed read, and saving compares the two.
+  const held = changed && opened?.address === address ? opened : null;
+  if (!held && visibleRevision && read && (opened?.revision !== visibleRevision || opened.item !== read || opened.address !== address || opened.historical !== workspace.historical)) setOpened({ address, revision: visibleRevision, item: read, historical: workspace.historical });
+  const revision = held?.revision ?? visibleRevision, item = held?.item ?? read, historical = held?.historical ?? workspace.historical, back = datasetPath(datasetId, historical ? revision?.version : "latest");
   const saved = useSavedRevision(next => {
     const path = datasetPath(next.datasetId, "latest");
     keepWork(() => void navigate(path, { state: returnToDataset }));
@@ -57,7 +64,7 @@ function SavedCase({ datasetId, caseId }: { datasetId: string; caseId: string })
   });
   return <div className="evaluation-workspace">
     <PageHeader title={item?.name ?? "Case"} className="evaluation-header" eyebrow={<Link to={back}>{revision?.datasetName ?? workspace.dataset?.name ?? "Dataset"}</Link>}
-      description={revision ? historical ? `Revision ${revision.version}. The latest is ${latestVersion}.` : `Revision ${revision.version}, the latest` : undefined} />
+      description={revision ? historical || latestVersion > revision.version ? `Revision ${revision.version}. The latest is ${latestVersion}.` : `Revision ${revision.version}, the latest` : undefined} />
     <DatasetAlert workspace={workspace} onRefresh={() => void workspace.refetch()} />
     <WorkspaceNotice />
     {historical && item && <div role="status" className="evaluation-notice"><span>You are viewing revision {revision!.version}. Go to the latest one to make changes.</span>
@@ -65,7 +72,7 @@ function SavedCase({ datasetId, caseId }: { datasetId: string; caseId: string })
     {(datasets.isLoading || workspace.revision.isLoading) && <p role="status" className="evaluation-meta">Loading this case…</p>}
     {revision && !item && <div role="alert" className="evaluation-alert"><span>This case is not in revision {revision.version}.</span><Link to={datasetPath(datasetId, revision.version)}>See its cases</Link></div>}
     {revision && item && <>
-      <section aria-label="Case" className="evaluation-panel"><CaseEditor key={`${revision.version}`} source={{ kind: "saved", datasetId, item, readOnly: historical }} datasets={datasets.data ?? []}
+      <section aria-label="Case" className="evaluation-panel"><CaseEditor key={`${revision.version}`} source={{ kind: "saved", datasetId, item, readOnly: historical }} datasets={datasets.data ?? []} onChanged={setChanged}
         onSaved={next => saved(next, `Saved in ${next.datasetName}, revision ${next.version}.`)} onCancel={() => void navigate(back)} /></section>
       <CaseHistory datasetId={datasetId} caseId={caseId} /></>}
   </div>;

@@ -51,7 +51,7 @@
 .evidence-payload { display: grid; grid-template-columns: 48px minmax(0, 1fr); align-items: start; gap: 0 8px; margin-top: 2px; padding-left: 16px; }
 .evidence-payload > :not(.evidence-label) { grid-column: 2; }
 .evidence-label { padding-top: 3px; color: var(--rp-ink-subtle); font-size: 11px; line-height: 18px; }
-.evidence-fields { display: grid; margin: 0; padding: 0; list-style: none; }
+.evidence-fields { display: grid; grid-template-columns: minmax(0, 1fr); margin: 0; padding: 0; list-style: none; }
 .evaluation-workspace .case-pane .evidence button, .evidence button { min-height: 0; text-align: left; border-radius: var(--rp-radius-sm); }
 .evidence-fields button, .evidence-tool { display: flex; align-items: baseline; gap: 8px; max-width: 100%; padding: 2px 6px; margin-left: -6px; color: var(--rp-ink); transition: background-color var(--rp-dur-standard) var(--rp-ease-standard); }
 .evidence-fields button { width: calc(100% + 6px); }
@@ -95,6 +95,8 @@
 .check-wide { grid-column: 1 / -1; }
 .check-field { display: flex; min-width: 0; flex-direction: column; gap: 6px; }
 .check-value-field { display: grid; gap: 14px 16px; grid-template-columns: minmax(0, 130px) minmax(0, 1fr); }
+.check-values { display: grid; gap: 10px; }
+.check-value-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; }
 .check-textarea { width: 100%; min-width: 0; padding: 8px 12px; border: 1px solid var(--rp-line); border-radius: var(--rp-radius-sm); background: var(--rp-surface); color: var(--rp-ink); font-size: 13px; line-height: 20px; resize: vertical; transition: border-color var(--rp-dur-standard) var(--rp-ease-standard); }
 .check-textarea:hover { border-color: var(--rp-n10); }
 .check-textarea:focus-visible { border-color: var(--rp-blue); outline: none; }
@@ -215,6 +217,7 @@
   .check-toggle { min-height: 44px; }
   .check-call-head { flex-wrap: wrap; }
   .check-call-head > input { flex: 1 1 calc(100% - 70px); }
+  .check-value-row > .check-value-field { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .check-shape-row > input { flex-basis: 100%; }
   .check-shape-row > select { flex: 1 1 120px; }
   .case-footer { margin: 0 -16px -16px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); }

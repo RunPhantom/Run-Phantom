@@ -1,5 +1,7 @@
 import { useId, useState, type ComponentType, type ReactNode } from "react";
+import { Plus, X } from "lucide-react";
 import type { Rule } from "../../../../../src/evaluations/protocol";
+import { Button } from "../../ui/button";
 import { Input, Select } from "../../ui/input";
 import type { RunFacts } from "../run-facts";
 
@@ -33,9 +35,11 @@ export function ToolField({ value, facts, onChange, label = "Tool", hint }: { va
 
 /** Keeps what was typed, so a half-written number is not rewritten under the cursor. An empty field is `undefined`. */
 export function NumberField({ label, hint, value, onChange, step = "any", min }: { label: string; hint?: string; value: number | undefined; onChange: (value: number | undefined) => void; step?: string; min?: number }) {
-  const [text, setText] = useState(value === undefined || !Number.isFinite(value) ? "" : String(value));
+  const [text, setText] = useState(value === undefined || !Number.isFinite(value) ? "" : String(value)), [unreadable, setUnreadable] = useState(false);
   return <label className="check-field"><span className="rp-field-label">{label}</span>
-    <Input type="number" inputMode="decimal" step={step} min={min} value={text} onChange={event => {
+    <Input type="number" inputMode="decimal" step={step} min={min} value={text} aria-invalid={unreadable || undefined} data-unfinished={unreadable ? `“${label}” is not a number.` : undefined} onChange={event => {
+      // The browser reports half a number, such as "2e", as an empty field.
+      setUnreadable(event.target.validity.badInput);
       setText(event.target.value);
       onChange(event.target.value.trim() === "" ? undefined : Number(event.target.value));
     }} />
@@ -70,8 +74,21 @@ export function ValueField({ label, value, onChange, parse }: { label: string; v
       </Select></label>
     {type !== "null" && <label className="check-field"><span className="rp-field-label">{label}</span>
       {type === "boolean" ? <Select value={text === "true" ? "true" : "false"} onChange={event => { setText(event.target.value); read(type, event.target.value); }}><option value="true">true</option><option value="false">false</option></Select>
-        : type === "json" ? <textarea className="check-textarea font-mono" rows={3} maxLength={4096} value={text} aria-invalid={!!problem} aria-describedby={problem ? problemId : undefined} onChange={event => { setText(event.target.value); read(type, event.target.value); }} />
-          : <Input value={text} maxLength={4096} inputMode={type === "number" ? "decimal" : undefined} aria-invalid={!!problem} aria-describedby={problem ? problemId : undefined} onChange={event => { setText(event.target.value); read(type, event.target.value); }} />}
+        : type === "json" || type === "text" ? <textarea className={`check-textarea${type === "json" ? " font-mono" : ""}`} rows={type === "json" || text.includes("\n") ? 3 : 1} value={text} aria-invalid={!!problem} aria-describedby={problem ? problemId : undefined} onChange={event => { setText(event.target.value); read(type, event.target.value); }} />
+          : <Input value={text} maxLength={4096} inputMode="decimal" aria-invalid={!!problem} aria-describedby={problem ? problemId : undefined} onChange={event => { setText(event.target.value); read(type, event.target.value); }} />}
       {problem && <span id={problemId} className="check-problem">{problem}</span>}</label>}
+  </div>;
+}
+
+/** One row for each value, so a value may hold a line break, be empty, or be text that looks like a number. */
+export function ListField<T>({ label, hint, values, onChange, blank, max, children }: {
+  label: string; hint: string; values: readonly T[]; onChange: (values: T[]) => void; blank: T; max: number; children: (value: T, label: string, onChange: (value: T) => void) => ReactNode;
+}) {
+  const [keys, setKeys] = useState(() => values.map((_, index) => index)), [next, setNext] = useState(values.length);
+  return <div role="group" aria-label={label} className="check-wide check-values">
+    {values.map((value, index) => <div key={keys[index]} className="check-value-row">
+      {children(value, `${label} ${index + 1}`, changed => onChange(values.map((item, at) => at === index ? changed : item)))}
+      <Button variant="ghost" size="icon-sm" aria-label={`Remove ${label.toLowerCase()} ${index + 1}`} onClick={() => { onChange(values.filter((_, at) => at !== index)); setKeys(keys.filter((_, at) => at !== index)); }}><X aria-hidden="true" /></Button></div>)}
+    <div className="flex flex-wrap items-center gap-2">{values.length < max && <Button variant="outline" size="sm" onClick={() => { onChange([...values, blank]); setKeys([...keys, next]); setNext(next + 1); }}><Plus aria-hidden="true" />Add another</Button>}<span className="rp-field-hint">{hint}</span></div>
   </div>;
 }

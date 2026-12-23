@@ -3,6 +3,7 @@ import { readCaptureReceipt } from "../spans/adapters/capture-visibility";
 import { sanitizeWithReport } from "../verification/serialization";
 import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 import { EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type CaseResult, type ReportedCheck, type Rule, type Snapshot, type SnapshotSpan, type ToolResultEvidence } from "./protocol";
+import { toolCoverageGap, type ToolEvidenceSpan } from "./requested-tools";
 import { isToolName } from "./validation-primitives";
 
 export const SNAPSHOT_EXTRAS_READY = true;
@@ -13,6 +14,8 @@ const size = (value: unknown) => encoder.encode(typeof value === "string" ? valu
 export interface CapturedSpan {
   row: SnapshotSpan; complete: boolean; output: string | null; outputSource: ToolResultEvidence["source"];
   attributes: Record<string, unknown>; ancestors: readonly string[];
+  /** The span as the older tool checks see it: its attributes, without payloads and events. */
+  request: ToolEvidenceSpan;
 }
 export type CleanText = (value: unknown) => { value: string | null; redacted: boolean; truncated: boolean };
 
@@ -21,7 +24,7 @@ export type CleanText = (value: unknown) => { value: string | null; redacted: bo
  * room that is left, so it can never push out evidence that older checks rely on. Nothing here marks the snapshot as cut:
  * the state of a tool result stays on its own call, and a large result does not make a healthy run unusable.
  */
-export function addSnapshotExtras(snapshot: Snapshot, requestsMatched: boolean, spans: readonly CapturedSpan[], clean: CleanText): Snapshot {
+export function addSnapshotExtras(snapshot: Snapshot, spans: readonly CapturedSpan[], clean: CleanText): Snapshot {
   let room = L.MAX_SNAPSHOT - size(snapshot);
   const add = <K extends "toolInventory" | "modelCalls" | "reportedChecks">(key: K, value: Snapshot[K]): boolean => {
     const cost = size({ [key]: value });
@@ -29,7 +32,7 @@ export function addSnapshotExtras(snapshot: Snapshot, requestsMatched: boolean, 
     snapshot[key] = value; room -= cost;
     return true;
   };
-  if (requestsMatched) add("toolInventory", "reconciled");
+  if (requestsAreMatched(spans)) add("toolInventory", "reconciled");
   add("modelCalls", snapshot.complete ? countModelCalls(spans) : null);
   const reported = readReportedChecks(spans, clean);
   while (!add("reportedChecks", reported) && reported.items.length) { reported.items.pop(); reported.complete = false; }
@@ -47,6 +50,58 @@ export function addSnapshotExtras(snapshot: Snapshot, requestsMatched: boolean, 
     tool.result = result; room -= cost(result);
   }
   return snapshot;
+}
+
+/** Events that hold a reply. The others repeat the prompt, with the tools that earlier turns asked for. */
+const REPLY_EVENTS = new Set(["gen_ai.choice", "gen_ai.content.completion", "gen_ai.client.inference.operation.details"]);
+const NOT_A_REPLY = /(?:^|\.)(?:input|prompt|request|system)/;
+const REPLY_KEYS = /^(?:gen_ai\.output\.messages|ai\.response\.toolCalls|lk\.response\.function_calls|output\.value|traceloop\.entity\.output|runphantom\.output|gen_ai\.completion(?:\.\d+\.content)?)$/;
+
+/**
+ * Whether every tool that the model asked for has a step. Older checks read only attributes, and trust a trace that
+ * records some tools even when a reply is cut. Newer checks also need every reply to be readable, wherever it was captured.
+ */
+function requestsAreMatched(spans: readonly CapturedSpan[]): boolean {
+  if (toolCoverageGap(spans.map(span => span.request))) return false;
+  const models = spans.filter(({ row }) => row.span_type === "LLM_GENERATION");
+  // Without a model step, the output of the run is the only place that can show a request.
+  const replying = new Set(models.length ? models : spans.filter(({ row }) => row.span_type !== "TOOL_CALL" && !row.parent_span_id));
+  let readable = true;
+  const merged = spans.map((span): ToolEvidenceSpan => {
+    if (!replying.has(span)) return span.request;
+    const { row, output, attributes, request } = span, events = readReplyEvents(row);
+    if (!request.attributes || row.unavailable?.output || row.output_payload !== null && output === null || !events) { readable = false; return request; }
+    const replies = [...Object.entries(attributes).flatMap(([key, value]) => REPLY_KEYS.test(key) ? [value] : []), output, ...events];
+    if (replies.some(isCut)) { readable = false; return request; }
+    // These names are read as further descriptions of the same reply, so a request in several places counts once.
+    return { ...request, type: "LLM_GENERATION", attributes: { ...attributes, "gen_ai.completion.998.content": JSON.stringify(decoded(events)), "gen_ai.completion.999.content": JSON.stringify(decoded(output)) } };
+  });
+  return readable && !toolCoverageGap(merged);
+}
+/** Returns null when an event with a reply may be missing. */
+function readReplyEvents({ otlp_evidence: raw, unavailable }: SnapshotSpan): Array<Record<string, unknown>> | null {
+  if (unavailable?.otlpEvidence) return null;
+  if (!raw || !/"gen_ai\.(?:choice|content\.completion|client\.inference)|"dropped(?:Events|EventsCount)":[1-9]/.test(raw)) return [];
+  const evidence = size(raw) > OTLP_EVIDENCE_LIMITS.bytes ? undefined : readCaptureReceipt(raw);
+  if (!evidence || evidence.capture.droppedEvents || evidence.droppedEventsCount) return null;
+  const events = evidence.events.filter(event => REPLY_EVENTS.has(event.name));
+  return events.some(event => event.droppedAttributesCount) ? null
+    : events.map(event => Object.fromEntries(event.attributes.filter(({ key }) => !NOT_A_REPLY.test(key)).map(({ key, value }) => [key, plain(value) ?? value])));
+}
+/** Half a JSON document can hide a request. Prose cannot. */
+function isCut(value: unknown): boolean {
+  if (value && typeof value === "object") return Object.values(value).some(isCut);
+  if (typeof value !== "string") return false;
+  if (UNAVAILABLE_EVIDENCE.exec(value)?.[0] === value.trim()) return true;
+  if (!CUT_JSON.test(value)) return false;
+  try { JSON.parse(value); return false; } catch { return true; }
+}
+/** Some exporters write JSON inside a JSON string. */
+function decoded(value: unknown, depth = 0): unknown {
+  if (depth > 12) return value;
+  if (typeof value === "string") { try { const inner: unknown = JSON.parse(value); return inner && typeof inner === "object" || typeof inner === "string" ? decoded(inner, depth + 1) : value; } catch { return value; } }
+  if (Array.isArray(value)) return value.map(item => decoded(item, depth + 1));
+  return value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, decoded(item, depth + 1)])) : value;
 }
 const cost = (result: ToolResultEvidence) => size({ result });
 const shed = ({ source }: ToolResultEvidence): ToolResultEvidence => ({ status: "shed", source, format: null, value: null });

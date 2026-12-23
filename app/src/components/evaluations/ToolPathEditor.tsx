@@ -49,7 +49,7 @@ export function ToolPathEditor({ rule: given, onChange, facts }: RuleFormProps) 
     <p role="status" className="sr-only">{announcement}</p>
     {calls.length < L.MAX_EXPECTED_CALLS ? <div className="space-y-2">
       {!!facts.tools.length && <ul className="check-chips">{facts.tools.map(name => <li key={name}><button type="button" className="check-chip check-chip-add" onClick={() => add(name)}><Plus aria-hidden="true" /><code>{name}</code></button></li>)}</ul>}
-      <div className="flex gap-2"><Input aria-label="Another call" value={added} maxLength={128} placeholder="Another call" onChange={event => setAdded(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); add(added); } }} />
+      <div className="flex gap-2"><Input aria-label="Another call" value={added} maxLength={128} placeholder="Another call" data-unfinished={added.trim() ? `Add the call “${added.trim()}” or clear it.` : undefined} onChange={event => setAdded(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); add(added); } }} />
         <Button variant="outline" disabled={!added.trim()} onClick={() => add(added)}>Add call</Button></div>
     </div> : <p className="evaluation-hint">A tool path holds up to {L.MAX_EXPECTED_CALLS} calls.</p>}
   </div>;
@@ -57,13 +57,14 @@ export function ToolPathEditor({ rule: given, onChange, facts }: RuleFormProps) 
 
 function CallArguments({ call, number, onChange }: { call: CallExpectation; number: number; onChange: (call: CallExpectation) => void }) {
   const { args } = call, mode: Mode = args?.match ?? "none", ignored = args?.ignore ?? [];
-  const [text, setText] = useState<string | null>(null), [problem, setProblem] = useState("");
+  const [kept, setKept] = useState(args), [text, setText] = useState<string | null>(null), [problem, setProblem] = useState("");
   const fields = args ? fieldsOf(args.value) : [], gone = ignored.filter(path => !fields.some(field => field.path === path));
   const setArgs = (next: NonNullable<CallExpectation["args"]>) => onChange({ name: call.name, args: { match: next.match, value: next.value, ...(next.ignore?.length ? { ignore: next.ignore } : {}) } });
   const toggle = (path: string) => setArgs({ ...args!, ignore: ignored.includes(path) ? ignored.filter(item => item !== path) : [...ignored, path] });
   return <div className="check-call-body">
     <label className="check-call-mode"><span className="rp-field-label">Compare</span>
-      <Select aria-label={`Arguments of call ${number}`} value={mode} onChange={event => { const match = event.target.value as Mode; if (match === "none") onChange({ name: call.name }); else setArgs({ match, value: args?.value ?? {}, ignore: ignored }); }}>
+      <Select aria-label={`Arguments of call ${number}`} value={mode} onChange={event => { const match = event.target.value as Mode; const known = args ?? kept;
+        if (match === "none") { setKept(args); onChange({ name: call.name }); } else setArgs({ match, value: known ? known.value : {}, ignore: known?.ignore }); }}>
         <option value="exact">All arguments</option><option value="partial">These arguments</option><option value="none">The name only</option></Select></label>
     {args && <>
       {fields.length + gone.length > 0 && <ul className="check-chips" aria-label={`Compared arguments of call ${number}`}>{[...fields, ...gone.map(path => ({ path, value: undefined }))].map(({ path, value }) => <li key={path}>
@@ -72,7 +73,7 @@ function CallArguments({ call, number, onChange }: { call: CallExpectation; numb
       {!fields.length && !problem && <p className="evaluation-hint">{mode === "exact" ? "Expects no arguments. Enter some below to change that." : "No arguments yet. Enter them below."}</p>}
       <details open={!fields.length && text === null ? true : undefined}><summary>Edit the values</summary>
         <label className="check-field"><span className="sr-only">Arguments of call {number} as JSON</span>
-          <textarea className="check-textarea font-mono" rows={4} maxLength={4096} aria-invalid={!!problem} value={text ?? JSON.stringify(args.value, null, 2)} onChange={event => {
+          <textarea className="check-textarea font-mono" rows={4} aria-invalid={!!problem} value={text ?? JSON.stringify(args.value, null, 2)} onChange={event => {
             setText(event.target.value);
             try { setArgs({ ...args, value: parseUniqueJsonEvidence(event.target.value) }); setProblem(""); }
             catch (error) { 

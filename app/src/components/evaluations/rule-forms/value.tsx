@@ -1,8 +1,9 @@
 import type { ValueRule, ValueSource, ValueTest } from "../../../../../src/evaluations/protocol";
+import { VALUE_LIMITS } from "../../../../../src/evaluations/checks/value";
 import { parseUniqueJsonEvidence } from "../../../../../src/evaluations/json-evidence";
 import { Select } from "../../ui/input";
 import type { RunFacts } from "../run-facts";
-import { FormGrid, NumberField, SuggestField, ToolField, ValueField, type RuleForm, type RuleFormProps } from "./form";
+import { FormGrid, ListField, NumberField, SuggestField, ToolField, ValueField, type RuleForm, type RuleFormProps } from "./form";
 
 type Is = ValueTest["is"];
 const TESTS: Array<[Is, string]> = [["contains", "contains"], ["notContains", "does not contain"], ["equals", "is exactly"], ["containsAny", "contains any of"], ["oneOf", "is one of"], ["startsWith", "starts with"], ["endsWith", "ends with"],
@@ -20,7 +21,7 @@ function newTest(is: Is, before: ValueTest): ValueTest {
     case "containsAny": return { is, texts: [text], ...fold };
     case "pattern": return { is, pattern: "", ...fold };
     case "equals": return { is, value: text || blank };
-    case "oneOf": return { is, values: text ? [text] : [] };
+    case "oneOf": return { is, values: [text || blank] };
     case "atLeast": case "atMost": return { is, number: blank as number };
     case "between": return { is, min: blank as number, max: blank as number };
     case "type": return { is, type: "string" };
@@ -66,22 +67,21 @@ function ValueForm({ rule: given, onChange, facts }: RuleFormProps) {
     onChange(merged);
   };
   const change = (next: object) => set({ test: { ...test, ...next } as ValueTest });
-  const lines = (values: readonly unknown[]) => values.map(value => typeof value === "string" ? value : JSON.stringify(value)).join("\n");
   return <FormGrid>
     <SourceFields from={from} facts={facts} allowText onChange={next => set({ from: next })} everyCall={test.is === "notContains"} />
     <label className="check-field"><span className="rp-field-label">Condition</span>
       <Select value={test.is} onChange={event => set({ test: newTest(event.target.value as Is, test) })}>
         {TESTS.filter(([is]) => from.in !== "response" || !NEED_JSON.includes(is)).map(([is, label]) => <option key={is} value={is}>{label}</option>)}
       </Select></label>
-    {"text" in test && <label className="check-field check-wide"><span className="rp-field-label">Text</span><textarea className="check-textarea" rows={2} maxLength={4096} value={test.text} onChange={event => change({ text: event.target.value })} /></label>}
-    {"texts" in test && <label className="check-field check-wide"><span className="rp-field-label">Texts</span><textarea className="check-textarea" rows={3} value={lines(test.texts)} onChange={event => change({ texts: event.target.value.split("\n") })} /><span className="rp-field-hint">One per line. Any one of them is enough.</span></label>}
+    {"text" in test && <label className="check-field check-wide"><span className="rp-field-label">Text</span><textarea className="check-textarea" rows={2} value={test.text} onChange={event => change({ text: event.target.value })} /></label>}
+    {"texts" in test && <ListField key={test.is} label="Text" hint="Any one of them is enough." values={test.texts} blank="" max={VALUE_LIMITS.MAX_CHOICES} onChange={texts => change({ texts })}>{(text, label, set) => <TextArea label={label} value={text} onChange={set} />}</ListField>}
     {test.is === "pattern" && <label className="check-field check-wide"><span className="rp-field-label">Pattern</span><textarea className="check-textarea font-mono" rows={2} maxLength={256} placeholder="{any}${number}{any}" value={test.pattern} onChange={event => change({ pattern: event.target.value })} />
       <span className="rp-field-hint">Must match the whole text. Use <code>{"{number}"}</code> <code>{"{integer}"}</code> <code>{"{word}"}</code> <code>{"{space}"}</code> <code>{"{any}"}</code>. Write {"{{"} for a brace.</span></label>}
-    {test.is === "equals" && (from.in === "response"
-      ? <label className="check-field check-wide"><span className="rp-field-label">Text</span><textarea className="check-textarea" rows={2} maxLength={4096} value={typeof test.value === "string" ? test.value : ""} onChange={event => change({ value: event.target.value })} /><span className="rp-field-hint">Leave it empty to expect an empty response.</span></label>
+    {test.is === "equals" && (from.in === "response" && isText(test.value)
+      ? <label className="check-field check-wide"><span className="rp-field-label">Text</span><textarea className="check-textarea" rows={2} value={test.value ?? ""} onChange={event => change({ value: event.target.value })} /><span className="rp-field-hint">Leave it empty to expect an empty response.</span></label>
       : <div className="check-wide"><ValueField label="Expected value" value={test.value} parse={parseUniqueJsonEvidence} onChange={value => change({ value })} /></div>)}
-    {test.is === "oneOf" && <label className="check-field check-wide"><span className="rp-field-label">Expected values</span><textarea className="check-textarea" rows={3} value={lines(test.values)} onChange={event => change({ values: event.target.value.split("\n").filter(Boolean).map(line => from.in === "response" ? line : looseValue(line)) })} />
-      <span className="rp-field-hint">{from.in === "response" ? "One per line." : "One per line. A number, true, false or null is read as such. Put it in quotes to expect text."}</span></label>}
+    {test.is === "oneOf" && <ListField key={`${test.is}-${from.in === "response"}`} label="Expected value" hint="Any one of them is enough." values={test.values} blank={blank} max={VALUE_LIMITS.MAX_CHOICES} onChange={values => change({ values })}>
+      {(value, label, set) => from.in === "response" && isText(value) ? <TextArea label={label} value={value ?? ""} onChange={set} /> : <ValueField label={label} value={value} parse={parseUniqueJsonEvidence} onChange={set} />}</ListField>}
     {(test.is === "atLeast" || test.is === "atMost") && <NumberField key={test.is} label="Number" value={test.number} onChange={value => change({ number: value })} />}
     {test.is === "between" && <><NumberField label="From" value={test.min} onChange={min => change({ min })} /><NumberField label="To" value={test.max} onChange={max => change({ max })} /></>}
     {test.is === "length" && <><NumberField label="At least" min={0} step="1" value={test.min} onChange={min => set({ test: bounds(min, test.max) })} /><NumberField label="At most" min={0} step="1" value={test.max} onChange={max => set({ test: bounds(test.min, max) })} /></>}
@@ -93,9 +93,9 @@ function ValueForm({ rule: given, onChange, facts }: RuleFormProps) {
   </FormGrid>;
 }
 const bounds = (min?: number, max?: number): ValueTest => ({ is: "length", ...(min === undefined ? {} : { min }), ...(max === undefined ? {} : { max }) });
-function looseValue(line: string): unknown {
-  if (!/^(?:-?\d|"|true$|false$|null$)/.test(line.trim())) return line;
-  try { return parseUniqueJsonEvidence(line); } catch { return line; }
+const isText = (value: unknown): value is string | undefined => value === undefined || typeof value === "string";
+function TextArea({ label, value, onChange }: { label: string; value: string; onChange: (value: string) => void }) {
+  return <textarea aria-label={label} className="check-textarea" rows={value.includes("\n") ? 3 : 1} value={value} onChange={event => onChange(event.target.value)} />;
 }
 
 export const valueForm: RuleForm<"value"> = { kind: "value", title: "Value", ready: true, create: () => ({ kind: "value", from: { in: "response" }, test: { is: "contains", text: "" } }), Form: ValueForm };

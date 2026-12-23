@@ -333,13 +333,13 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     return { spanId: view.row.id, name: name ?? "Unavailable", startedAt: view.started, endedAt: view.ended, error: view.error, arguments: argumentsEvidence };
   }).sort((a, b) => (a.startedAt ?? Infinity) - (b.startedAt ?? Infinity));
   if (tools.length !== toolRows.length) { toolsComplete = false; truncated = true; warn("Tool evidence list was bounded; name/order assertions are unavailable."); }
-  const readCoverage = (payloads: boolean) => toolCoverageGap(views.map((view) => {
+  const requests = views.map((view) => {
     const ancestors = ancestry.get(view.row.id)!, tool = ancestors.findIndex((ancestor) => ancestor.row.span_type === "TOOL_CALL");
-    return { id: view.row.id, type: view.row.span_type, attributes: !view.attrsAvailable ? null : payloads && view.row.span_type === "LLM_GENERATION" && view.output !== null ? { "runphantom.output": view.output, ...view.attrs } : view.attrs,
+    return { id: view.row.id, type: view.row.span_type, attributes: view.attrsAvailable ? view.attrs : null,
       toolName: view.normalized.kind === "tool" ? view.normalized.name : view.row.name,
       enclosing: (tool < 0 ? ancestors : ancestors.slice(0, tool)).map((ancestor) => ancestor.row.id) };
-  }));
-  const coverageGap = readCoverage(false);
+  });
+  const coverageGap = toolCoverageGap(requests);
   if (coverageGap) {
     toolsComplete = false;
     warn(coverageGap === "unrecorded" ? "The model requested a tool that has no recorded execution. Tool checks are unavailable."
@@ -377,9 +377,8 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     warn("Snapshot evidence was shortened to its storage limit; independent numeric measurements remain intact.");
   }
   if (bytes(JSON.stringify(snapshot)) > L.MAX_SNAPSHOT) throw new EvaluationError("Snapshot exceeds its storage limit", 413);
-  // Some runs hold a tool request only in the payload of the model's reply. Checks that read the inventory must see it too.
-  addSnapshotExtras(snapshot, !coverageGap && !readCoverage(true), views.map(({ row, complete, output, outputSource, attrs }) =>
-    ({ row, complete, output, outputSource, attributes: attrs, ancestors: ancestry.get(row.id)!.map((ancestor) => ancestor.row.id) })), sanitizeSnapshotText);
+  addSnapshotExtras(snapshot, views.map(({ row, complete, output, outputSource, attrs }, index) =>
+    ({ row, complete, output, outputSource, attributes: attrs, request: requests[index], ancestors: ancestry.get(row.id)!.map((ancestor) => ancestor.row.id) })), sanitizeSnapshotText);
   // Existing output/tools/metrics and verdict semantics take priority over optional provenance storage.
   const remaining = L.MAX_SNAPSHOT - bytes(JSON.stringify(snapshot)) - 32;
   if (remaining > 0) {

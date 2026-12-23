@@ -21,12 +21,13 @@ function StepLinks({ snapshot, spanIds, newTab }: { snapshot: Snapshot; spanIds:
   return <>{steps.map(({ id, name, step }) => <Link key={id} className="check-step-link" to={`/runs/${encodeURIComponent(snapshot.runId)}/span/${encodeURIComponent(id)}`} {...(newTab ? { target: "_blank", rel: "noreferrer" } : {})}>Open {name}{repeated && ` (step ${step})`}</Link>)}</>;
 }
 
-export function CheckSentence({ rule, read, result, waiting, snapshot, facts, editing, showProblem, onEdit, onChange, onRemove, disabled, position }: {
-  rule: Rule; read: CheckedRule; result: RuleResult | null; waiting: boolean; snapshot: Snapshot | null; facts: RunFacts; editing: boolean; showProblem: boolean;
+export function CheckSentence({ id, rule, read, result, waiting, snapshot, facts, editing, showProblem, onEdit, onChange, onRemove, disabled, position }: {
+  id: string; rule: Rule; read: CheckedRule; result: RuleResult | null; waiting: boolean; snapshot: Snapshot | null; facts: RunFacts; editing: boolean; showProblem: boolean;
   onEdit: (open: boolean) => void; onChange: (rule: Rule) => void; onRemove: () => void; disabled?: boolean; position: number;
 }) {
   const Form = formFor(rule), form = useRef<HTMLDivElement>(null), toggle = useRef<HTMLButtonElement>(null);
-  const [problemShown, setProblemShown] = useState(false);
+  const [problemShown, setProblemShown] = useState(false), [opened, setOpened] = useState(editing);
+  if (editing && !opened) setOpened(true);
   const sentence = read.ok ? checkSentence(read.rule) : unfinished(rule);
   const wasEditing = useRef(false);
   useEffect(() => {
@@ -34,9 +35,9 @@ export function CheckSentence({ rule, read, result, waiting, snapshot, facts, ed
     if (!editing && wasEditing.current && document.activeElement === document.body) toggle.current?.focus();
     wasEditing.current = editing;
   }, [editing]);
-  const status = !read.ok ? null : waiting || !result ? "waiting" as const : result.status;
+  const status = !read.ok ? null : waiting ? "waiting" as const : result?.status ?? null;
   const label = `Check ${position}`;
-  return <li><div className="check-row" data-status={status ?? "unfinished"} aria-label={label} role="group">
+  return <li><div className="check-row" data-check={id} data-status={status ?? (read.ok ? "untested" : "unfinished")} aria-label={label} role="group">
     <div className="check-row-head">
       <button ref={toggle} type="button" className="check-row-toggle" aria-expanded={Form ? editing : undefined} disabled={disabled || !Form} title={Form ? editing ? "Close this check" : "Edit this check" : undefined} onClick={() => { if (editing) setProblemShown(true); onEdit(!editing); }}>
         <span className="check-row-sentence">{sentence}</span>
@@ -46,7 +47,8 @@ export function CheckSentence({ rule, read, result, waiting, snapshot, facts, ed
     </div>
     {read.ok && result && !waiting && <p className="check-row-reason">{rule.kind === "rubric" ? "A preview never asks a judge." : explainCheck(read.rule, result)} {snapshot && result.status !== "pass" && <StepLinks snapshot={snapshot} spanIds={result.spanIds} newTab />}</p>}
     {!read.ok && (showProblem || problemShown || !editing) && <p className="check-problem" role={showProblem ? "alert" : undefined}>{read.problem}</p>}
-    {editing && Form && <div ref={form} className="check-row-form"><Form rule={expandRule(rule)} onChange={onChange} facts={facts} />
+    {/* A closed form stays in place, so text that is not part of the check yet is still there and can stop a save. */}
+    {opened && Form && <div ref={form} className="check-row-form" style={editing ? undefined : { display: "none" }}><Form rule={expandRule(rule)} onChange={onChange} facts={facts} />
       <Button variant="outline" size="sm" onClick={() => { setProblemShown(true); onEdit(false); toggle.current?.focus(); }}>Done</Button></div>}
   </div></li>;
 }

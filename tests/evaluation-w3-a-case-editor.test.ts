@@ -6,7 +6,7 @@ import { formatDatasetFile, readDatasetFile, type CaseReaders } from "../src/eva
 import { savedDraft } from "../app/src/components/evaluations/case-save";
 import { CHECK_GROUPS, findChecks } from "../app/src/components/evaluations/check-picker-options";
 import { caseNameFor, checkSentence, expandRule, explainCheck, readCheck, simplifyRule } from "../app/src/components/evaluations/check-text";
-import { applyBulkEdit, checksSummary, filterCases, firstLine } from "../app/src/components/evaluations/dataset-cases";
+import { applyBulkEdit, checksSummary, filterCases, firstLine, splitTags } from "../app/src/components/evaluations/dataset-cases";
 import { formFor } from "../app/src/components/evaluations/rule-forms";
 import { fieldsOf, runFacts } from "../app/src/components/evaluations/run-facts";
 import { everyRule, savedCase } from "./helpers/evaluation-w3-d";
@@ -54,6 +54,22 @@ describe("a check in the form", () => {
     }
     expect(readCheck({ kind: "calls", order: "same", extra: "forbid", calls: [{ name: "a", args: { match: "exact", value: undefined } }] })).toEqual({ ok: false, problem: "Correct the arguments of every call." });
   });
+});
+
+test("a saved check keeps its kind and text until someone edits it", () => {
+  const rule: Rule = { kind: "value", from: { in: "toolArgument", tool: "refund", path: "a", calls: "every" }, test: { is: "equals", value: 1 } };
+  expect(readCheck(rule, rule)).toEqual({ ok: true, rule });
+  const edited: Rule = { ...rule, test: { is: "equals", value: 2 } };
+  expect(readCheck(edited, rule)).toEqual({ ok: true, rule: edited });
+  expect(readCheck(edited)).toMatchObject({ ok: true, rule: { kind: "toolArgument" } });
+  const limit: Rule = { kind: "limit", measure: "toolCalls", max: 1 };
+  expect(readCheck({ ...limit, max: 2 }, limit)).toMatchObject({ rule: { kind: "limit" } });
+});
+
+test("a saved tag that holds a comma stays whole", () => {
+  expect(splitTags("a, b, c", ["a, b", "c"])).toEqual(["a, b", "c"]);
+  expect(splitTags("x, a, b, c", ["a, b"])).toEqual(["x", "a, b", "c"]);
+  expect(splitTags("a, bc,, d ", ["a, b"])).toEqual(["a", "bc", "d"]);
 });
 
 describe("the words of a check", () => {

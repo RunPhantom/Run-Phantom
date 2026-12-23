@@ -38,3 +38,17 @@ export async function saveBulkEdit(datasetId: string, ids: ReadonlySet<string>, 
   if (crowded.length) throw new Error(`${plural(crowded.length, "case")} already ${crowded.length === 1 ? "has" : "have"} 8 tags, the maximum.`);
   return evaluationsApi.saveRevision(datasetId, latest.version, next.map(savedDraft));
 }
+
+/** Reads tags separated by commas. A saved tag may hold a comma itself, and stays whole while its text is untouched. */
+export function splitTags(text: string, saved: readonly string[]): string[] {
+  const whole = saved.filter(tag => tag.includes(",")).sort((a, b) => b.length - a.length), tags: string[] = [];
+  let rest = text;
+  while (rest) {
+    rest = rest.trimStart();
+    const known = whole.find(tag => rest.startsWith(tag) && /^\s*(?:,|$)/.test(rest.slice(tag.length)));
+    const comma = rest.indexOf(",", known?.length ?? 0), end = comma < 0 ? rest.length : comma;
+    tags.push(rest.slice(0, end).trim());
+    rest = rest.slice(end + 1);
+  }
+  return tags.filter(Boolean);
+}

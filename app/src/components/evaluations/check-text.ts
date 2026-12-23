@@ -108,21 +108,25 @@ function missingPart(rule: Rule): string | null {
 }
 function missingTest(test: ValueRule["test"]): string | null {
   if ("text" in test && !test.text.trim()) return "Enter the text to look for.";
-  if ("texts" in test && !test.texts.some(text => text.trim())) return "Enter at least one text to look for.";
+  if ("texts" in test && (!test.texts.length || test.texts.some(text => !text.trim()))) return "Enter every text or remove the empty ones.";
   if (test.is === "pattern" && !test.pattern.trim()) return "Enter a pattern.";
   if (test.is === "equals" && test.value === undefined) return "Enter the expected value.";
-  if (test.is === "oneOf" && !test.values.length) return "Enter at least one expected value.";
+  if (test.is === "oneOf" && (!test.values.length || test.values.includes(undefined))) return "Enter every expected value or remove the empty ones.";
   const numbers = test.is === "atLeast" || test.is === "atMost" ? [test.number] : test.is === "between" ? [test.min, test.max] : [];
   if (numbers.some(value => typeof value !== "number" || !Number.isFinite(value))) return "Enter a number.";
   return test.is === "length" && test.min === undefined && test.max === undefined ? "Enter a length." : null;
 }
 
 export type CheckedRule = { ok: true; rule: Rule } | { ok: false; problem: string };
-/** The rule that would be saved, or what is still wrong with it. */
-export function readCheck(draft: Rule): CheckedRule {
+/**
+ * The rule that would be saved, or what is still wrong with it. `saved` is the check before any edit. It stays exactly as
+ * it was until someone changes it, and a check of a newer kind keeps its kind, because the older kinds ask for less evidence.
+ */
+export function readCheck(draft: Rule, saved?: Rule): CheckedRule {
+  if (draft === saved) return { ok: true, rule: draft };
   const missing = missingPart(draft);
   if (missing) return { ok: false, problem: missing };
-  try { return { ok: true, rule: parseRule(simplifyRule(draft)) }; }
+  try { return { ok: true, rule: parseRule(saved && isNewCodeRule(saved) ? draft : simplifyRule(draft)) }; }
   catch (error) { return { ok: false, problem: sentence(error instanceof Error ? error.message : "This check is not complete") }; }
 }
 const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1).replace(/\.$/, "")}.`;

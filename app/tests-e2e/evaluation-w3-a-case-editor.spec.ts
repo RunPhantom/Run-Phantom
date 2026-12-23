@@ -29,7 +29,7 @@ for (const [theme, width] of themes) test(`a double refund becomes a case from t
   await expect(sheet.getByRole("textbox", { name: "Case name", exact: true })).toHaveValue("issue_refund is called more than once");
   await expect(row(page, 1)).toContainText("issue_refund is called at most once with the same orderId");
   await expect(row(page, 1)).toContainText("issue_refund was called 2 times with the same orderId. The limit is 1.");
-  await expect(sheet).toContainText("1 of 1 check fails on this run, as expected for a regression case.");
+  await expect(sheet).toContainText("1 of 1 check failed on this run, as expected for a regression case.");
   await page.screenshot({ path: info.outputPath(`sheet-${theme}-${width}.png`) });
   expect(await sheet.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await sheet.getByRole("button", { name: "Save case" }).click();
@@ -93,7 +93,7 @@ for (const width of [1440, 390]) test(`every part of the run offers its own chec
     await expect(row(page, position)).toContainText(result);
   }
   await expect(row(page, 5)).toContainText("It said “The ledger shows two refunds for order 4471”.");
-  await expect(caseEditor(page)).toContainText("2 of 6 checks fail on this run");
+  await expect(caseEditor(page)).toContainText("2 of 6 checks failed on this run");
   await page.screenshot({ path: info.outputPath(`checks-${width}.png`) });
   await noSideways(page, width);
   await saveCase(page, "Support agent cases", 2);

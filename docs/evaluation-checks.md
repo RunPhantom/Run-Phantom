@@ -1,0 +1,95 @@
+# Evaluation checks
+
+A case is one input with the checks a good run must pass. Each check says
+**Passed**, **Failed** or **Could not check**. The last one means that the
+captured run did not hold enough evidence to decide. It never counts as a pass.
+
+## Create a case from a run
+
+Open a run and choose **Create regression case**. The input is copied from the
+run, and Run Phantom suggests checks from what happened in it. If a passing run
+with the same input exists, you can compare with it: the suggestions then name
+the calls that differ.
+
+Each check shows its result for the open run while you edit. This preview uses
+the same code as an experiment, saves nothing and never asks a model. A case
+made from a bad run should have at least one failed check. If every check
+passes, the case would not have caught the problem.
+
+Saving adds one revision to the dataset. If someone else changed that case in
+the meantime, you choose which version to keep.
+
+## Checks
+
+| Check | What it compares |
+| --- | --- |
+| Response | Exact text, contains, does not contain, starts or ends with, or a pattern. |
+| JSON field | One field of the response: equal, one of several values, a range, a length, a type, or that it exists. |
+| Shape | Fields and types of a response, tool input or tool result. Learn it from a run, then edit it. |
+| Tool is called, never called, or the only one allowed | Tool names. Calls that ended in an error count too. |
+| Tool path | The calls in order or in any order, with all, some or none of their arguments. Extra calls can be refused. |
+| Number of calls | At most a number of calls, for the whole run or for each value of one argument, such as one refund for each order. |
+| Tool input or result | One field, for every call, at least one call or the last call. |
+| Limits | Tokens, time, reported cost, model calls, tool calls, or the time that tools take. |
+| Steps that fail | None, or a fixed number. |
+| Your own check | A result that your code adds to the trace. See below. |
+| Model judge | A score from a model. An experiment asks before it sends data to a provider. |
+
+Some rules apply to all of them:
+
+- Text and numbers are different. The text `"129"` does not equal the number `129`.
+- A field path uses dots, such as `order.items.0.sku`. A path that is not there fails the check.
+- If the model asked for a tool and the trace has no step for it, checks on tools cannot be decided. The newer checks
+  (tool path, tool input or result, shape and limits) also need every model reply to be readable. A reply that an
+  exporter cut, or that is larger than 64 KiB, might hide such a request.
+- Unreadable, redacted or cut-off values cannot be checked. They are never treated as empty.
+- The reasons in JSON and JUnit reports contain no captured text. The app shows the recorded value next to a failed check.
+
+### Patterns
+
+A pattern is text with slots. It must match the whole text, so add `{any}` at
+both ends to find something inside a longer reply:
+
+```text
+{any}refunded ${number}{any}
+```
+
+The slots are `{number}`, `{integer}`, `{word}`, `{space}` and `{any}`. Write
+`{{` and `}}` for braces. A pattern reads at most 16 KiB of text. This is not a
+regular expression, so no pattern can stall the daemon.
+
+## Report a check from your own code
+
+Your agent can report a result that only your code can know, such as whether a
+ledger matches. Add an OpenTelemetry span event named `runphantom.check` to any
+span of the run:
+
+```ts
+span.addEvent("runphantom.check", {
+  "runphantom.check.name": "refund-matches-ledger",
+  "runphantom.check.result": "pass",
+  "runphantom.check.score": 1,
+  "runphantom.check.reason": "One ledger entry of 129.00",
+  "runphantom.check.version": "3",
+});
+```
+
+| Attribute | Value |
+| --- | --- |
+| `runphantom.check.name` | Required. At most 128 bytes on one line. |
+| `runphantom.check.result` | Required. `pass`, `fail` or `inconclusive`. |
+| `runphantom.check.score` | Optional. A number from 0 to 1. |
+| `runphantom.check.reason` | Optional. The first 240 characters are kept and shown in the app. |
+| `runphantom.check.version` | Optional. At most 64 characters. A case can require one version. |
+
+Report each check once in a run. A check that is reported twice cannot be
+decided, even if the last report passed. Otherwise an agent could repeat a
+check until it passes. An export that sends the same span again replaces the first
+copy, so only the last report of that span is known. If a run has more than 32 reports, none of them can be decided.
+
+## In a dataset file or through MCP
+
+The same checks work in dataset files and in the `eval_dataset` MCP tool. The
+tool's description lists every kind with its fields. The case editor saves a new
+check as an older kind when that kind can express it. A saved check stays as it is
+until someone edits it.

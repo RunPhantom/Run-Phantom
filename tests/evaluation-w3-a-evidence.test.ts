@@ -87,6 +87,45 @@ describe("a tool that the model asked for and no step shows", () => {
     expect(captured).not.toHaveProperty("toolInventory");
     for (const rule of never.filter(item => ["limit", "calls", "value", "shape"].includes(item.kind))) expect(evaluateRule(rule, captured).status).toBe("inconclusive");
   });
+  describe("one tool has a step and another only a trace of its request", () => {
+    const asked = (text = "") => JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: text }, { type: "tool_call", id: "c1", name: "lookup", arguments: {} }, { type: "tool_call", id: "c2", name: "issue_refund", arguments: {} }] }]);
+    const lookup: Step = { id: "lookup", start: 10, end: 20, attributes: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "lookup", "gen_ai.tool.call.arguments": "{}" } };
+    const event = (name: string, attributes: Record<string, Value>): Event => ({ name, attributes: Object.entries(attributes) });
+    const sources: Array<[string, Step, string?]> = [
+      ["a message that the exporter cut", model("ask", { "gen_ai.output.messages": asked().slice(0, 150) })],
+      ["a list of calls that the exporter cut", model("ask", { "ai.response.toolCalls": '[{"toolCallId":"c1","toolName":"lookup","input":"{}"},{"toolCallId":"c2","toolName":"issue' })],
+      ["attributes too large to load", model("ask", { "gen_ai.output.messages": asked("x".repeat(L.MAX_PAYLOAD_BYTES)) })],
+      ["a payload too large to load", model("ask"), asked("x".repeat(L.MAX_PAYLOAD_BYTES))],
+      ["a cut payload", model("ask"), asked().slice(0, 150)],
+      ["a payload beside another recorded reply", model("ask", { "runphantom.output": "Done." }), asked()],
+      ["a payload with JSON in a JSON string", model("ask"), JSON.stringify(asked())],
+      ["a choice event", model("ask", {}, { events: [event("gen_ai.choice", { finish_reason: "tool_calls", message: '{"tool_calls":[{"id":"c1","function":{"name":"lookup"}},{"id":"c2","function":{"name":"issue_refund"}}]}' })] })],
+      ["an event with the details of the call", model("ask", {}, { events: [event("gen_ai.client.inference.operation.details", { "gen_ai.output.messages": asked() })] })],
+      ["events that were dropped", model("ask", {}, { droppedEventsCount: 1 })],
+    ];
+    for (const [name, step, payload] of sources) test(name, () => {
+      for (const steps of [[agent(), step, lookup], [agent(), step]]) {
+        snapshot(...steps);
+        if (payload) sql().query("UPDATE spans SET output_payload=? WHERE id='ask'").run(payload);
+        const captured = loadSnapshot("run");
+        expect(captured).not.toHaveProperty("toolInventory");
+        for (const rule of never.filter(item => ["limit", "calls", "value", "shape"].includes(item.kind))) expect(evaluateRule(rule, captured).status).toBe("inconclusive");
+      }
+    });
+    test("requests of earlier turns, and one request described in several places, do not count again", () => {
+      const once = '[{"role":"assistant","tool_calls":[{"id":"c1","type":"function","function":{"name":"lookup","arguments":"{}"}}]}]';
+      const step = model("ask", { "gen_ai.output.messages": once }, { events: [event("gen_ai.choice", { finish_reason: "tool_calls", message: once }), event("gen_ai.assistant.message", { tool_calls: '[{"id":"old","function":{"name":"issue_refund"}}]' }),
+        event("gen_ai.client.inference.operation.details", { "gen_ai.input.messages": asked(), "gen_ai.output.messages": once })] });
+      snapshot(agent(), step, lookup);
+      sql().query("UPDATE spans SET output_payload=? WHERE id='ask'").run(once);
+      const captured = loadSnapshot("run");
+      expect(captured.toolInventory).toBe("reconciled");
+      expect(evaluateRule(never[0], captured).status).toBe("pass");
+    });
+    test("a run without a model step is judged by its own output", () => {
+      expect(snapshot(agent({ attributes: { "runphantom.span.kind": "agent_root", "runphantom.input": INPUT, "runphantom.output": asked() } }))).not.toHaveProperty("toolInventory");
+    });
+  });
   test("a run without any request can say that no tool ran", () => {
     const captured = snapshot(agent(), model("ask", { "gen_ai.output.messages": '[{"role":"assistant","parts":[{"type":"text","content":"No."}]}]' }));
     expect(captured.toolInventory).toBe("reconciled");
