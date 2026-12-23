@@ -7,21 +7,34 @@ import { REPORT_FORMAT, MAX_REPORT_BYTES, evaluationReportJUnit, type Evaluation
 import { parseCapturedAgentDefinitions } from "../src/agent-definitions";
 import { runVerdict } from "../src/evaluations/batch-fold";
 import { isKnownVersion } from "../src/evaluations/evaluator-versions";
-import { decideGate } from "../src/evaluations/gate";
+import { decideGate, removedSentence } from "../src/evaluations/gate";
 import { parseJsonEvidence } from "../src/evaluations/json-evidence";
 import { releaseReport, RELEASE_METRICS, type ReleaseLimits } from "../src/evaluations/release-report";
 
-const HELP = `Usage: bun scripts/check-evaluation.ts --experiment ID [--baseline ID] [--url http://127.0.0.1:5947] [--format json|junit|markdown] [--output FILE]
+const HELP = `Usage: bun scripts/check-evaluation.ts --experiment ID [--baseline ID|approved] [--url http://127.0.0.1:5947] [--format json|junit|markdown] [--output FILE]
        [--max-duration-increase-ms N] [--max-token-increase N] [--max-cost-increase-usd N]
 
 Checks a frozen experiment without rerunning agents or calling providers.
 A limit applies to each case against a distinct baseline. Missing measurements fail the limit.
+--baseline approved uses the baseline approved for the dataset on that daemon. A fresh CI machine has none.
 Use nonnegative decimal values and whole tokens. Markdown omits free text and trace identities.
 Exit 0 means the evidence gate and all limits passed.
 Exit 1 means the gate failed. Exit 2 means no decision: only some cases were run, invalid arguments,
 an incompatible comparison or an operational failure.
 Without --output, the report is written to stdout. Diagnostics go to stderr.
 See src/evaluations/release-gates.md for examples.`;
+
+const APPROVED_REFUSALS: Readonly<Record<string, string>> = {
+  noBaseline: "This dataset has no approved baseline on that daemon. Approve one there, or pass an experiment ID.",
+  needsRegrade: "The approved baseline used other checks. Open the comparison in Run Phantom and regrade it first.",
+  needsConsent: "Regrading the approved baseline needs model judge calls. Open the comparison in Run Phantom to allow them.",
+  candidateOutdated: "This experiment used an older revision or older checks than the baseline. Regrade it in Run Phantom first.",
+};
+function approvedId(report: unknown): string | undefined {
+  const { comparison, evidence } = (report && typeof report === "object" ? report : {}) as Partial<EvaluationReport>;
+  const id = comparison?.baselineId ?? evidence?.baselineId;
+  return typeof id === "string" && id ? id : undefined;
+}
 
 async function readReport(response: Response): Promise<unknown> {
   if (!response.body) throw new Error("Daemon returned an empty response");
@@ -154,9 +167,15 @@ export async function checkEvaluation(args: string[]): Promise<number> {
     if (baseline) url.searchParams.set("baseline", baseline);
     if (metrics) url.searchParams.set("include", "metrics");
     const response = await fetch(url, { signal: AbortSignal.timeout(15_000), redirect: "error" });
+    if (response.status === 409 && baseline === "approved") {
+      const refusal = await readReport(response).catch(() => null), code = refusal && typeof refusal === "object" && "code" in refusal ? String(refusal.code) : "";
+      throw new Error(`No decision. ${Object.hasOwn(APPROVED_REFUSALS, code) ? APPROVED_REFUSALS[code] : "The approved baseline cannot be compared with this experiment."}`);
+    }
     if (!response.ok) throw new Error(`Evaluation report request failed (HTTP ${response.status}); check experiment and baseline compatibility`);
     const received = await readReport(response);
-    if (!validReport(received, id, baseline, metrics)) throw new Error("Daemon returned an invalid evaluation report");
+    // The daemon chooses the experiment behind "approved", and the evidence must then name one other than the candidate.
+    const chosen = baseline === "approved" ? approvedId(received) : baseline;
+    if (baseline === "approved" && (!chosen || chosen === id) || !validReport(received, id, chosen, metrics)) throw new Error("Daemon returned an invalid evaluation report");
     const release = format === "markdown" || hasLimits ? releaseReport(received, limits) : undefined;
     const report = release?.report ?? received;
     const output = format === "markdown" ? release!.markdown : format === "junit" ? evaluationReportJUnit(report) : `${JSON.stringify(report, null, 2)}\n`;
@@ -165,6 +184,9 @@ export async function checkEvaluation(args: string[]): Promise<number> {
       try { await writeFile(values["--output"], output, { flag: "wx" }); }
       catch { throw new Error("Could not create the report file. Choose a new writable path."); }
     } else process.stdout.write(output);
+    const removed = report.evidence?.removedCases ?? [];
+    // Quoted on one line, so a case name cannot start a command for the CI log.
+    if (removed.length) console.error(`${removedSentence(removed.length)}: ${removed.map(name => JSON.stringify(name)).join(", ")}`);
     const undecided = report.gate.decision === "noDecision";
     console.error(report.gate.pass ? "Evaluation gate passed." : undecided ? "No decision. See the report for the reason." : "Evaluation gate failed. See the report for details.");
     return report.gate.pass ? 0 : undecided ? 2 : 1;

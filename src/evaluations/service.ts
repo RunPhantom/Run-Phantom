@@ -13,7 +13,8 @@ import { copyCaseExtras } from "./case-extras";
 import { assertV1CanCarry } from "./dataset-file";
 import { NOT_AVAILABLE } from "./checks/pending";
 import { hasAdditions } from "./batch-fold";
-import { comparePasses, type ComparisonSide, type MeasureCase } from "./compare-new-cases";
+import { comparePasses, comparisonProblem, type ComparisonSide, type MeasureCase } from "./compare-new-cases";
+import { gateEvidence, type GateEvidence } from "./gate";
 import { createEvaluationReport, type EvaluationReport } from "./report";
 import * as store from "./store";
 
@@ -72,7 +73,7 @@ function finishUnstarted(experiment: Experiment, completedChecks: number, reason
   experiment.completedAt = Date.now(); experiment.error = reason; aggregate(experiment);
 }
 type Judge = typeof evaluateRubric;
-interface Job { token: string; generation: number; abort: AbortController; judge: Judge; reuse: boolean; timer?: ReturnType<typeof setTimeout>; frozenCaseIds?: ReadonlySet<string> }
+interface Job { token: string; generation: number; abort: AbortController; judge: Judge; reuse: boolean; timer?: ReturnType<typeof setTimeout>; frozenCaseIds?: ReadonlySet<string>; finishedChecks?: PreparedExperiment["finishedChecks"] }
 export interface EvaluationHooks {
   /** Called before anything is stored. Throws to refuse, or returns a judge that keeps to the limits. While it is absent, every request with a judge limit is refused. */
   consent?(consent: JudgeConsent, experimentId: string): Judge;
@@ -87,6 +88,8 @@ export interface PreparedExperiment extends JudgeChoice {
   missing?: Array<{ caseId: string; caseName: string; reason: MissingReason }>;
   /** Cases whose evidence comes from an earlier experiment. Tool checks on them need evidence that was searched for missing tool steps. */
   frozenCaseIds?: Iterable<string>;
+  /** Judge answers that an earlier experiment already paid for, by case and check position. They are kept, not asked again. */
+  finishedChecks?: ReadonlyMap<string, ReadonlyArray<RuleResult | null>>;
   origin: Pick<Experiment, "batch" | "derivedFrom" | "origin">;
 }
 const MAX_QUEUED = 20;
@@ -196,9 +199,10 @@ export class EvaluationService {
     const { batch, derivedFrom, origin } = prepared.origin;
     if (!batch && !derivedFrom && !origin) throw new EvaluationError("A queued experiment needs its origin");
     if (this.queue.length >= MAX_QUEUED) throw new EvaluationError("Too many experiments are waiting. Wait for one to finish.", 409);
-    const id = randomUUID(), judge = this.chooseJudge(id, prepared.results.map(result => result.case), prepared);
+    const id = randomUUID(), kept = prepared.finishedChecks;
+    const judge = this.chooseJudge(id, prepared.results.map(({ caseId, case: item }) => ({ ...item, rules: item.rules.filter((_, index) => !kept?.get(caseId)?.[index]) })), prepared);
     const { experiment, job } = this.insert(id, prepared, judge);
-    job.frozenCaseIds = new Set(prepared.frozenCaseIds);
+    job.frozenCaseIds = new Set(prepared.frozenCaseIds); job.finishedChecks = kept;
     const finished = new Promise<void>(resolve => { this.queue.push({ id: experiment.id, finished: resolve }); });
     void this.drain();
     return { experiment: structuredClone(experiment), finished };
@@ -250,7 +254,9 @@ export class EvaluationService {
         if (!this.valid(id, job)) return;
         const rule = result.case.rules[i];
         let check: RuleResult;
+        const kept = job.finishedChecks?.get(result.caseId)?.[i];
         if (result.inputMatch !== "match") check = pending(rule, result.inputMatch === "mismatch" ? "Candidate input does not match the frozen case input" : "Case or candidate input is unavailable");
+        else if (kept) check = kept;
         else if (rule.kind === "rubric") {
           try {
             check = (job.reuse ? this.hooks.reuse?.(rule, result) : null)
@@ -301,14 +307,16 @@ export class EvaluationService {
     const draft = parseReviewDraft(body);
     return store.addReview(parseId(id), { ...draft, note: safeText(draft.note) });
   }
-  compareSummaries(value: unknown) {
+  /** `resolve` turns a name for a baseline into the experiment that stands for it. */
+  compareSummaries(value: unknown, resolve: (baseline: string, candidate: string) => string = baseline => baseline) {
     // Newest first. Adjacent rows usually share one experiment. Keep just that
     // baseline, not an entire page of potentially multi-megabyte snapshots.
     let previous: Experiment | undefined;
     return parseComparisonPairs(value).map(({ baseline, candidate }) => {
       try {
+        const before = resolve(baseline, candidate);
         const right = previous?.id === candidate ? previous : store.getExperiment(candidate);
-        previous = store.getExperiment(baseline);
+        previous = store.getExperiment(before);
         return this.compareResults(previous, right).summary;
       } catch (cause) {
         if (cause instanceof EvaluationError && [404, 409].includes(cause.status)) return null;
@@ -324,6 +332,12 @@ export class EvaluationService {
   /** Every pass of its batch, because one pass alone never decides a case. */
   private side(experiment: Experiment): ComparisonSide {
     return { id: experiment.id, passes: experiment.batch ? store.batchPasses(experiment.batch.id) : [experiment] };
+  }
+  /** The facts that the page and the report decide from. `comparison` is null when the two cannot be compared, and the evidence says why. */
+  decision(id: string, baselineId: string | null): { evidence: GateEvidence; comparison: Comparison | null } {
+    const experiment = store.getExperiment(parseId(id)), baseline = baselineId === null ? null : store.getExperiment(parseId(baselineId));
+    const candidate = this.side(experiment), before = baseline && this.side(baseline);
+    return { evidence: gateEvidence(candidate, before, measureCase), comparison: before && comparisonProblem(before, candidate) === null ? comparePasses(before, candidate, measureCase) : null };
   }
   report(id: string, baselineId?: string, detailed = false): EvaluationReport {
     const experiment = store.getExperiment(parseId(id));

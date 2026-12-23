@@ -144,7 +144,7 @@ export function batchPasses(batchId: string): Experiment[] {
     .sort((a, b) => (a.batch?.pass ?? 0) - (b.batch?.pass ?? 0));
 }
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
-function indexCases(tx: DatasetTransaction, experiment: Experiment): void {
+export function indexCases(tx: DatasetTransaction, experiment: Experiment): void {
   const shared = { experiment_id: experiment.id, dataset_id: experiment.datasetId, version: experiment.datasetVersion, created_at: experiment.createdAt,
     batch_id: experiment.batch?.id ?? null, pass: experiment.batch?.pass ?? null };
   const rows = [...experiment.results.map((result): typeof caseIndex.$inferInsert => {

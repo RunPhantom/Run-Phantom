@@ -5,6 +5,8 @@ import { loadSnapshot, listResponseSpans } from "./loader";
 import { previewCandidates, snapshotTag } from "./candidates";
 import { loadScenarioTurns } from "./scenario-capture";
 import { isLoopbackRemoteAddress } from "../local-access";
+import { approvedFor, resolveBaseline } from "./baselines";
+import { EvaluationRefusal } from "./refusal";
 import * as store from "./store";
 import { redactText } from "../verification/serialization";
 import { evaluationReportJUnit } from "./report";
@@ -23,10 +25,6 @@ function version(value: unknown): number | undefined {
   if (value === undefined) return undefined;
   if (typeof value !== "string" || !/^[1-9]\d*$/.test(value)) throw new EvaluationError("version must be a positive integer");
   return parseVersion(Number(value));
-}
-function baselineId(value: unknown): string {
-  if (value === "approved") throw new EvaluationError("Approved baselines are not available yet");
-  return parseId(value);
 }
 export function createEvaluationRouter(service: EvaluationService, evidence?: { service: EvidenceImportService; owner: EvidenceOwner }, extensions?: { mount(router: express.Router): void }): express.Router {
   const router = express.Router();
@@ -86,14 +84,17 @@ export function createEvaluationRouter(service: EvaluationService, evidence?: { 
     res.json(analyzeScoreDistribution(parseDistributionRequest(req.body), store.readDistributionSelection));
   }));
   router.post("/experiments", route((req, res) => res.status(202).json(service.start(req.body))));
-  router.post("/compare-summaries", route((req, res) => res.json(service.compareSummaries(req.body))));
-  router.get("/compare", route((req, res) => res.json(service.compare(baselineId(req.query.baseline), parseId(req.query.candidate)))));
+  router.post("/compare-summaries", route((req, res) => res.json(service.compareSummaries(req.body, (baseline, candidate) => baseline === "approved" ? approvedFor(candidate) : baseline))));
+  router.get("/compare", route((req, res) => {
+    const candidate = parseId(req.query.candidate);
+    res.json(service.compare(resolveBaseline(req.query.baseline, candidate), candidate));
+  }));
   router.get("/experiments/:id", route((req, res) => res.json(service.getExperiment(parseId(req.params.id)))));
   router.get("/experiments/:id/report", route((req, res) => {
     const format = req.query.format ?? "json";
     if (format !== "json" && format !== "junit" && format !== "markdown") throw new EvaluationError("format must be json, junit or markdown");
     const id = parseId(req.params.id);
-    const baseline = req.query.baseline === undefined ? undefined : baselineId(req.query.baseline);
+    const baseline = req.query.baseline === undefined ? undefined : resolveBaseline(req.query.baseline, id);
     if (req.query.include !== undefined && (req.query.include !== "metrics" || format !== "json" || !baseline)) {
       throw new EvaluationError("include=metrics requires a baseline and JSON format");
     }
@@ -109,7 +110,8 @@ export function createEvaluationRouter(service: EvaluationService, evidence?: { 
   extensions?.mount(router);
   router.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
     const expected = error instanceof EvaluationError;
-    res.status(expected ? error.status : 500).json({ error: expected ? redactText(error.message) : "Evaluation request failed" });
+    res.status(expected ? error.status : 500).json({ error: expected ? redactText(error.message) : "Evaluation request failed",
+      ...(error instanceof EvaluationRefusal ? { code: error.code, ...(error.cases.length ? { cases: error.cases.map(name => redactText(name)) } : {}) } : {}) });
   });
   return router;
 }

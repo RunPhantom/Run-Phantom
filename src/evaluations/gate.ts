@@ -120,6 +120,9 @@ const countOf = (value: number, one: string, many = `${one}s`) => `${value} ${va
 const percent = (rate: number) => `${Number((rate * 100).toPrecision(12))}%`;
 const EXIT_CODES = { passes: 0, blocked: 1, noDecision: 2 } as const;
 
+/** Removing a case can be right, so it never blocks, but nobody should have to discover it. */
+export const removedSentence = (count: number) => `${countOf(count, "case was", "cases were")} removed since the baseline`;
+
 /** For a gate that has no evidence to look at, such as a missing baseline or a refused comparison. */
 export function noDecision(reason: string): GateResult {
   return { decision: "noDecision", exitCode: EXIT_CODES.noDecision, summary: reason, reasons: [reason.slice(0, L.MAX_REASON)], requirements: [],
