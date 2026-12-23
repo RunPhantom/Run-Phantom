@@ -21,10 +21,10 @@ export function newTurn(user = "", rules: Rule[] = [], saved = false): TurnDraft
 }
 export const emptyDraft = (): ConversationDraft => ({ name: "", turns: [newTurn("", [NO_ERRORS])] });
 
-/** The first exact or contains check becomes the expected reply. Every other check stays in the list. */
+/** The first exact or contains check becomes the expected reply, unless it expects an empty one, which that field cannot say. Every other check stays in the list. */
 export function draftOf({ name, turns }: ScenarioV2): ConversationDraft {
   return { name, turns: turns.map(({ user, rules }) => {
-    const index = rules.findIndex(rule => rule.kind === "output" && rule.operation !== "notContains"), found = rules[index];
+    const index = rules.findIndex(rule => rule.kind === "output" && rule.operation !== "notContains" && rule.value !== ""), found = rules[index];
     const checks = rules.filter((_, position) => position !== index);
     return { ...newTurn(user, checks, true), ...(found?.kind === "output" ? { mode: found.operation as ReplyMode, reply: found.value } : {}) };
   }) };

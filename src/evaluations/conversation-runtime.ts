@@ -39,7 +39,7 @@ export class ConversationRuntime {
   }
 
   /** The last daemon may have ended before it looked at a change, so every saved pass is looked at once. */
-  #watchSaved(): void { for (const { run, evidence } of this.#store.passes()) this.#passes.passed(run.id, run.conversationId, evidence); }
+  #watchSaved(): void { for (const { run, evidence } of this.#store.passes()) this.#passes.passed(run.id, run.conversationId, evidence); this.#passes.recall(); }
   /** Called after new steps were stored. */
   runsUpdated(runIds: readonly string[]): void { this.#passes.runsUpdated(runIds); }
 
@@ -151,7 +151,7 @@ export class ConversationRuntime {
   finishClear(): void { this.#stopping = false; this.#passes.forget(); }
   async close(): Promise<void> {
     for (const id of await this.#drain()) try { this.#store.stop(id, "interrupted"); } catch { /* The next start recovers it. */ }
-    this.#passes.forget();
+    this.#passes.close();
     for (const timer of this.#retries) clearTimeout(timer);
     this.#retries.clear();
   }

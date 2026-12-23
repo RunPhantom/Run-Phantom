@@ -178,14 +178,15 @@ test("start from a captured run and from a scenario file", async ({ page, runPha
     run = await exportTurn(runPhantom.url, { replayRunId: `turn-${index}`, conversationId: "captured", userMessage, messages: [], conversationTurn: { index } }, { reply: "Wrong answer" });
     await page.waitForTimeout(20);
   }
-  await page.goto(`${runPhantom.url}/evaluations/conversations/new?from=run`);
+  await page.goto(`${runPhantom.url}/evaluations/conversations/new`);
+  await page.getByLabel("Name", { exact: true }).fill("Kept name"); await page.getByRole("button", { name: "Start from a captured run" }).click();
   const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Run in conversation").selectOption(run);
   await page.screenshot({ path: testInfo.outputPath("from-run.png"), animations: "disabled" });
-  await dialog.getByRole("button", { name: "Start from messages" }).click();
+  await dialog.getByRole("button", { name: "Start from messages" }).click(); await page.getByRole("button", { name: "Replace" }).click();
   await expect(page.getByLabel(/^User says/)).toHaveCount(2); await expect(page.getByLabel("User says, turn 2")).toHaveValue("Yes, cancel it.");
+  await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Kept name");
   await expect(page.getByText("Wrong answer")).toHaveCount(0);
-  await expect(page.getByLabel("Name", { exact: true })).toBeFocused();
 
   await page.goto(`${runPhantom.url}/evaluations/conversations`);
   await page.getByRole("link", { name: "Open a scenario file" }).click();
@@ -486,4 +487,19 @@ test("a reply that is not checked is not kept in silence, and a slow read never 
   await page.getByRole("link", { name: refund.name }).click(); await began; await page.getByLabel("User says, turn 1").fill("New text"); await page.keyboard.press("ControlOrMeta+s");
   const notice = page.getByText(/^Saved as revision \d\.$/); await expect(notice).toBeVisible(); release(); await page.waitForTimeout(500);
   await expect(page.getByLabel("User says, turn 1")).toHaveValue("New text"); await expect(page.getByLabel("Revision", { exact: true }).locator("option").first()).toHaveText(/^Revision [23] \(latest\)$/);
+});
+
+test("an empty reply can be expected, the check limit is honest, and a long name fits every dialog", async ({ page, request, runPhantom }, testInfo) => {
+  const long = "Verylongwordwithoutbreak".repeat(5), url = `${runPhantom.url}/evaluations/conversations`;
+  const { scenarioId } = await saveConversation(request, runPhantom.url, { format: "runphantom-scenario/v2", name: long, turns: [{ user: "Hi", rules: [{ kind: "output", operation: "equals", value: "" }] }] });
+  await page.goto(`${url}/${scenarioId}`); await page.getByLabel("User says, turn 1").fill("Hello"); await page.getByRole("button", { name: "Save", exact: true }).click(); await expect(page.getByText("Saved as revision 2.")).toBeVisible();
+  const add = page.getByRole("button", { name: "Add check, turn 1" });
+  for (let count = 0; count < 6; count++) { await add.click(); await page.getByRole("button", { name: /^Response is valid JSON/ }).click(); }
+  await page.getByRole("button", { name: "No tool is called, turn 1" }).focus(); await page.keyboard.press("Enter"); await expect(page.getByText("8 of 8 checks used.")).toBeVisible(); await expect(add).toBeFocused();
+  await page.keyboard.press("Enter"); await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByRole("radio", { name: "Contains" }).click(); await expect(page.getByText("With an expected reply, 7 other checks fit. Remove 1 to save.")).toBeVisible();
+  await page.goto(url); await page.setViewportSize({ width: 390, height: 844 });
+  const cut = (title: Element) => title.scrollWidth > title.clientWidth + 1;
+  await page.getByRole("button", { name: `Delete ${long}` }).click(); expect(await page.getByRole("alertdialog").getByRole("heading").evaluate(cut)).toBe(false); await page.screenshot({ path: testInfo.outputPath("long-delete.png"), animations: "disabled" });
+  await page.keyboard.press("Escape"); await page.goto(`${url}/${scenarioId}`); await page.getByRole("button", { name: "Play conversation" }).click(); expect(await page.getByRole("dialog").getByRole("heading").first().evaluate(cut)).toBe(false);
 });

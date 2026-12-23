@@ -41,7 +41,7 @@ const DialogContent = React.forwardRef<
       {...props}
     >
       <div className={cn("min-w-0", !hideClose && "pr-10")}>
-        <DialogPrimitive.Title className="rp-subsection-title">{title}</DialogPrimitive.Title>
+        <DialogPrimitive.Title className="rp-subsection-title [overflow-wrap:anywhere]">{title}</DialogPrimitive.Title>
         {description && (
           <DialogPrimitive.Description className="mt-1.5 text-[13px] leading-[1.7] text-rp-ink-muted">{description}</DialogPrimitive.Description>
         )}
