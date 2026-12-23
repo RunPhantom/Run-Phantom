@@ -19,10 +19,11 @@ import { openInBrowser } from "./open-browser";
 import { SOURCE_ENTRY } from "./source-paths";
 import { cmdCodingHooks } from "./coding-hooks/commands";
 import { CodingHookOwnerRefusal } from "./coding-hooks/owner";
+import { findRecordedDaemon, getRunPhantomHealth, pidFile, portFile, processAlive, readPid, readPort, type RecordedDaemon } from "./daemon-process";
 
 const STATE_DIR = path.join(os.homedir(), ".runphantom");
-const PID_PATH = path.join(STATE_DIR, "runphantom.pid");
-const PORT_PATH = path.join(STATE_DIR, "runphantom.port");
+const PID_PATH = pidFile(STATE_DIR);
+const PORT_PATH = portFile(STATE_DIR);
 const LOG_PATH = path.join(STATE_DIR, "runphantom.log");
 const DEFAULT_PORT = 5947;
 const MAX_PORT = 65535;
@@ -32,7 +33,23 @@ const DEFAULT_BIND_HOST = RUNPHANTOM_BIND_HOST;
 const STOP_COMMAND = IS_PACKAGED_RUNTIME ? "runphantom stop" : "bun x runphantom-dev stop";
 
 /** An expected failure whose message is all the user needs, so it is printed without a stack. */
-class CliError extends Error {}
+class CliError extends Error {
+  constructor(message: string, readonly status = 1) { super(message); }
+}
+
+/**
+ * Causes a launched daemon reports to its launcher as an exit status. The log is shared with other daemons and can
+ * hold captured text, so the launcher never quotes it.
+ */
+const LAUNCHED_ENV = "RUNPHANTOM_LAUNCHED";
+const DATABASE_IN_USE = 81;
+const DATABASE_FOLDER = 82;
+async function startFailure(status: number): Promise<string | null> {
+  if (status !== DATABASE_IN_USE && status !== DATABASE_FOLDER) return null;
+  const { DatabaseFolderError, getDbPath } = await import("./db");
+  return status === DATABASE_FOLDER ? new DatabaseFolderError(path.dirname(getDbPath())).message
+    : `Another Run Phantom daemon is already using ${getDbPath()}; stop it with \`${STOP_COMMAND}\`, or press Ctrl+C in its terminal, then try again. To run both, set RUNPHANTOM_DB_PATH to a different file.`;
+}
 
 function getConfiguredBindHost(): string {
   const raw = process.env[BIND_HOST_ENV]?.trim();
@@ -60,9 +77,15 @@ async function runBackend(): Promise<void> {
   const requestedPort = getConfiguredPort();
   const port = hasExplicitPort() ? requestedPort : await findFreePort(requestedPort);
   const bindHost = getConfiguredBindHost();
-  const { server, close } = await createServer(port).catch((error: unknown) => {
-    if (!(error instanceof CodingHookOwnerRefusal) || error.reason !== "occupied") throw error;
-    throw new CliError(`Another Run Phantom daemon is already using ${getDbPath()}; stop it with \`${STOP_COMMAND}\`, or press Ctrl+C in its terminal, then try again. To run both, set RUNPHANTOM_DB_PATH to a different file.`);
+  const launched = process.env[LAUNCHED_ENV] === "1";
+  delete process.env[LAUNCHED_ENV];
+  const { server, close } = await createServer(port).catch(async (error: unknown) => {
+    const { DatabaseFolderError } = await import("./db");
+    const status = error instanceof DatabaseFolderError ? DATABASE_FOLDER
+      : error instanceof CodingHookOwnerRefusal && error.reason === "occupied" ? DATABASE_IN_USE : null;
+    const message = status && await startFailure(status);
+    if (!message) throw error;
+    throw new CliError(message, launched ? status : 1);
   });
 
   // The daemon is detached with stdio redirected to a log file, so anything that
@@ -169,14 +192,15 @@ async function ensureDaemonRunning(): Promise<EnsureDaemonResult> {
 
   if (selection.alreadyRunning) {
     try { fs.writeFileSync(PORT_PATH, String(port)); } catch {}
-    return { alreadyRunning: true, pid: readPid(), requestedPort, port };
+    const pid = readPid(STATE_DIR);
+    // Beside a dead pid, `stop` could not tell that the port leads to this daemon.
+    if (pid && !processAlive(pid)) try { fs.unlinkSync(PID_PATH); } catch {}
+    return { alreadyRunning: true, pid: readPid(STATE_DIR), requestedPort, port };
   }
 
-  const stale = readPid();
-  if (stale && !processAlive(stale)) {
-    try { fs.unlinkSync(PID_PATH); } catch {}
-    try { fs.unlinkSync(PORT_PATH); } catch {}
-  }
+  // Until the new daemon answers, the state files may still be the only way to stop another one.
+  const recorded = await findRecordedDaemon(STATE_DIR);
+  const keepRecord = recorded.pid !== null || (recorded.doubt !== null && recorded.strayPid === null);
 
   const logFd = fs.openSync(LOG_PATH, "a");
   // A compiled release re-executes itself; source mode re-executes Bun with
@@ -187,28 +211,58 @@ async function ensureDaemonRunning(): Promise<EnsureDaemonResult> {
   const child = spawn(process.execPath, childArgs, {
     detached: true,
     stdio: ["ignore", logFd, logFd],
-    env: { ...process.env, [PORT_ENV]: String(port) },
+    env: { ...process.env, [PORT_ENV]: String(port), [LAUNCHED_ENV]: "1" },
   });
-  // Guard the async 'error' event: unhandled it would abort the launcher with a
-  // bare stack instead of the health-check timeout message below.
-  child.on("error", (err) => {
-    console.error(`[runphantom] failed to start daemon process: ${(err as Error).message}`);
+  let failure: string | undefined, exitCode = 0;
+  // Unhandled, the async 'error' event would abort the launcher with a bare stack.
+  child.on("error", (err) => { failure = `Run Phantom could not be started: ${err.message}`; });
+  child.on("exit", (code, signal) => {
+    exitCode = code ?? 0;
+    failure ??= `Run Phantom ${signal ? `was stopped by ${signal}` : `exited with code ${code}`} before it was ready.`;
   });
-  fs.writeFileSync(PID_PATH, String(child.pid));
-  fs.writeFileSync(PORT_PATH, String(port));
+  // Recording a slow start straight away lets `stop` reach it.
+  if (!keepRecord && child.pid) recordDaemon(child.pid, port);
   child.unref();
 
   // 30s — cold-start sqlite migration replay + bun import on a loaded CI
   // worker can run for several seconds before /health responds.
-  for (let i = 0; i < 300; i++) {
+  for (let left = 300; left > 0; left--) {
     await sleep(100);
-    if (await isHealthy(port)) {
-      return { alreadyRunning: false, pid: child.pid ?? null, requestedPort, port };
+    const health = await getRunPhantomHealth(port);
+    if (health && child.pid && health.pid === child.pid) {
+      recordDaemon(child.pid, port);
+      return { alreadyRunning: false, pid: child.pid, requestedPort, port };
     }
+    if (health) {
+      // Another daemon took the port first. Its pid is its own launcher's to record.
+      child.kill();
+      forgetDaemon(child.pid);
+      if (!keepRecord) fs.writeFileSync(PORT_PATH, String(port));
+      return { alreadyRunning: true, pid: null, requestedPort, port };
+    }
+    // Two launchers can race for one database; the loser waits briefly for the winner to answer.
+    if (failure) left = Math.min(left, 20);
   }
+  if (failure) {
+    forgetDaemon(child.pid);
+    throw new Error(`${await startFailure(exitCode) ?? failure} Log: ${LOG_PATH}`);
+  }
+  // The files name another daemon, so `stop` could never reach this one.
+  if (keepRecord) child.kill();
   throw new Error(
-    `Run Phantom did not respond on :${port} within 30s — tail ${LOG_PATH} for details`
+    `Run Phantom did not respond on :${port} within 30s${keepRecord ? " and was stopped" : ""} — tail ${LOG_PATH} for details`
   );
+}
+
+function recordDaemon(pid: number, port: number): void {
+  fs.writeFileSync(PID_PATH, String(pid));
+  fs.writeFileSync(PORT_PATH, String(port));
+}
+
+function forgetDaemon(pid: number | undefined): void {
+  if (readPid(STATE_DIR) !== pid) return;
+  try { fs.unlinkSync(PID_PATH); } catch {}
+  try { fs.unlinkSync(PORT_PATH); } catch {}
 }
 
 async function cmdStart(): Promise<number> {
@@ -223,27 +277,29 @@ async function cmdStart(): Promise<number> {
   }
 }
 
-async function cmdStop(portHint?: number): Promise<number> {
-  let pid = readPid();
+async function cmdStop(foundPort?: number): Promise<number> {
+  let found = await findRecordedDaemon(STATE_DIR, foundPort), startup: ReturnType<typeof stopRunPhantomStartup> | undefined;
+  if (!found.pid) {
+    // The login service runs a daemon that no file names, so look again once it has stopped.
+    startup = stopRunPhantomStartup();
+    if (found.doubt) found = await findRecordedDaemon(STATE_DIR, foundPort);
+  }
+  const { pid, doubt, strayPid } = found;
+  if (strayPid) {
+    console.error(`Run Phantom was not stopped: ${doubt}. If it is Run Phantom, stop it yourself; otherwise delete ${PID_PATH}.`);
+    return 1;
+  }
   if (!pid) {
-    const port = portHint ?? readPort();
-    const health = port ? await getRunPhantomHealth(port) : null;
-    if (typeof health?.pid === "number" && processAlive(health.pid)) {
-      pid = health.pid;
+    const stale = readPid(STATE_DIR);
+    if (startup?.ok && !startup.skipped) console.log(startup.message);
+    else if (stale || !doubt) console.log(`Run Phantom is not running (${stale ? `stale pid ${stale}` : "no pid file"})`);
+    if (doubt) {
+      // Both files stay, so that running `stop` again reaches the same answer.
+      console.error(`Nothing was signalled: ${doubt}. If it is Run Phantom, press Ctrl+C in its terminal; otherwise delete ${PORT_PATH}.`);
+      return 0;
     }
-  }
-  if (!pid) {
-    const startup = stopRunPhantomStartup();
-    console.log(startup.ok && !startup.skipped ? startup.message : "Run Phantom is not running (no pid file)");
-    try { fs.unlinkSync(PORT_PATH); } catch {}
-    return 0;
-  }
-  if (!processAlive(pid)) {
-    console.log(`Run Phantom is not running (stale pid ${pid}); cleaning up`);
     try { fs.unlinkSync(PID_PATH); } catch {}
     try { fs.unlinkSync(PORT_PATH); } catch {}
-    const startup = stopRunPhantomStartup();
-    if (startup.ok && !startup.skipped) console.log(startup.message);
     return 0;
   }
   try {
@@ -291,15 +347,17 @@ This deletes local traces and saved data after confirmation.
     console.error((err as Error).message);
     return 1;
   }
-  if (selection.alreadyRunning) {
-    console.error(`Run Phantom is running on :${selection.port}, stopping it first…`);
-    const stopCode = await cmdStop(selection.port);
+  // A busy daemon does not answer, but it still owns the database.
+  const mayRun = ({ pid, doubt, strayPid }: RecordedDaemon) => Boolean(pid || (doubt && !strayPid));
+  if (selection.alreadyRunning || mayRun(await findRecordedDaemon(STATE_DIR))) {
+    console.error("Run Phantom is running, stopping it first…");
+    const stopCode = await cmdStop(selection.alreadyRunning ? selection.port : undefined);
     if (stopCode !== 0) {
       console.error("failed to stop Run Phantom; aborting reset");
       return stopCode;
     }
-    if (await isHealthy(selection.port)) {
-      console.error(`Run Phantom is still running on :${selection.port}; aborting reset`);
+    if (await isHealthy(selection.port) || mayRun(await findRecordedDaemon(STATE_DIR))) {
+      console.error("Run Phantom may still be running; aborting reset");
       return 1;
     }
   }
@@ -333,7 +391,7 @@ This deletes local traces and saved data after confirmation.
 }
 
 async function cmdStatus(): Promise<number> {
-  const pid = readPid();
+  const { pid } = await findRecordedDaemon(STATE_DIR);
   const requestedPort = getConfiguredPort();
   let selection: RunPhantomPortSelection;
   try {
@@ -352,8 +410,8 @@ async function cmdStatus(): Promise<number> {
     console.log(`running on :${port} (no pid file — started externally)`);
     return 0;
   }
-  if (pid && processAlive(pid)) {
-    const unhealthyPort = readPort() ?? requestedPort;
+  if (pid) {
+    const unhealthyPort = readPort(STATE_DIR) ?? requestedPort;
     console.log(`pid ${pid} alive but /health on :${unhealthyPort} not responding`);
     console.log("hint: runphantom stop && runphantom start");
     return 2;
@@ -530,48 +588,6 @@ function writeEnvLine(file: string, line: string, opts: { force: boolean }): Env
   return { kind: "wrote" };
 }
 
-function readPid(): number | null {
-  try {
-    const raw = fs.readFileSync(PID_PATH, "utf8").trim();
-    const pid = parseInt(raw, 10);
-    return Number.isFinite(pid) && pid > 0 ? pid : null;
-  } catch {
-    return null;
-  }
-}
-
-function readPort(): number | null {
-  try {
-    const raw = fs.readFileSync(PORT_PATH, "utf8").trim();
-    const port = parseInt(raw, 10);
-    return Number.isInteger(port) && port >= 1 && port <= MAX_PORT ? port : null;
-  } catch {
-    return null;
-  }
-}
-
-function processAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-async function getRunPhantomHealth(port: number): Promise<{ service?: string; pid?: number } | null> {
-  try {
-    const res = await fetch(`http://127.0.0.1:${port}/health`, {
-      signal: AbortSignal.timeout(500),
-    });
-    if (!res.ok) return null;
-    const body = await res.json() as { service?: string; pid?: number };
-    return body.service === "runphantom" ? body : null;
-  } catch {
-    return null;
-  }
-}
-
 async function isHealthy(port: number): Promise<boolean> {
   return Boolean(await getRunPhantomHealth(port));
 }
@@ -619,7 +635,7 @@ async function selectConfiguredRunPhantomPort(): Promise<RunPhantomPortSelection
 }
 
 async function selectRunPhantomPort(startPort: number): Promise<RunPhantomPortSelection> {
-  const savedPort = hasExplicitPort() ? null : readPort();
+  const savedPort = hasExplicitPort() ? null : readPort(STATE_DIR);
   if (savedPort && await isHealthy(savedPort)) {
     return { alreadyRunning: true, port: savedPort };
   }
@@ -820,7 +836,7 @@ async function dispatchRunPhantom(verb: string | undefined, rest: string[]): Pro
       process.exit(await dispatchReplay(process.argv[3], process.argv.slice(4)));
       break;
     case "eval":
-      process.exit(await (await import("./evaluations/cli")).cmdEval(process.argv.slice(3), process.env.RUNPHANTOM_URL ?? `http://127.0.0.1:${hasExplicitPort() ? getConfiguredPort() : readPort() ?? DEFAULT_PORT}`));
+      process.exit(await (await import("./evaluations/cli")).cmdEval(process.argv.slice(3), process.env.RUNPHANTOM_URL ?? `http://127.0.0.1:${hasExplicitPort() ? getConfiguredPort() : readPort(STATE_DIR) ?? DEFAULT_PORT}`));
       break;
     case "uninstall":
       process.exit(await cmdUninstall(process.argv.slice(3)));
@@ -842,5 +858,5 @@ async function dispatchRunPhantom(verb: string | undefined, rest: string[]): Pro
   }
 })().catch((err) => {
   console.error(err instanceof CliError ? err.message : err);
-  process.exit(1);
+  process.exit(err instanceof CliError ? err.status : 1);
 });
