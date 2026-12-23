@@ -76,7 +76,7 @@ export function readComparisons(pairs: readonly Pair[], without: number, summari
     ...between ? [`${plural(between, "dataset")} ${between === 1 ? "has" : "have"} an experiment in between that could not be used, for example because it lacks results for some cases.`] : [],
     ...cases ? [`${plural(cases, "case")} could not be compared.`] : [],
   ];
-  return { regressed, gaps, clean: regressed.length || gaps.length ? null : pairs.length ? "No case got worse in the latest experiment of a dataset." : "No dataset has two finished experiments to compare." };
+  return { regressed, gaps, clean: regressed.length || gaps.length ? null : pairs.length ? "No case that passed before fails in the latest experiment of a dataset." : "No dataset has two finished experiments to compare." };
 }
 
 async function regressionSources(signal: AbortSignal): Promise<Found> {

@@ -176,3 +176,15 @@ test("E goes into the sub-agent card that has focus, open or closed", async ({ p
   await page.keyboard.press("e");
   await expect(pill(page, "mail").getByRole("button")).toBeFocused();
 });
+
+test("an open fold stays open and focused when the items above it change", async ({ page, runPhantom }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await sendRun(runPhantom.url, RUN, 3000, [1, 2, 3, 4].map(index => search(index)));
+  await page.goto(`${runPhantom.url}/runs/${RUN}`);
+  const fold = page.locator('[data-folded-calls="search_docs"]');
+  await fold.getByRole("button", { name: /Show all 4 calls$/ }).click();
+  await sendRun(runPhantom.url, RUN, 3000, conversation([]));
+  await expect(page.getByText("I will search the policy.")).toBeVisible();
+  await expect(page.locator("[data-tool-span-id]")).toHaveCount(4);
+  await expect(fold.getByRole("button", { name: /Fold$/ })).toBeFocused();
+});

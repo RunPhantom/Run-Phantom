@@ -25,6 +25,6 @@ describe("failure groups on Home", () => {
   test("nothing needs a look only when a whole report was read and nothing in it is open", () => {
     expect(nothingOpen(report([]))).toBe(true);
     expect(nothingOpen(report([group("a", { state: "resolved" })]))).toBe(true);
-    for (const value of [null, undefined, report([group("a")]), { ...report([]), hasMore: true }, { ...report([]), ungrouped: 1 }]) expect(nothingOpen(value)).toBe(false);
+    for (const value of [null, undefined, report([group("a")]), report([group("a", { runs: 0 })]), { ...report([]), hasMore: true }, { ...report([]), ungrouped: 1 }]) expect(nothingOpen(value)).toBe(false);
   });
 });
