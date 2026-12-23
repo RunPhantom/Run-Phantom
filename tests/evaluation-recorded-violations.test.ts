@@ -66,6 +66,10 @@ describe("a saved run that nobody checked for missing steps", () => {
     }
     expect(evaluateRule(limit("toolCalls", { max: 0 }), without(twice, "agentCalls", "toolInventory"), { frozenEvidence: true }).status).toBe("fail");
   });
+  test("a name under a server namespace may be the declared tool, so it breaks no path", () => {
+    const spaced = capture(root, says, span("mcp", "TOOL_CALL", { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "mcp__orders__lookup_order" }));
+    for (const [snapshot, options] of [[spaced, {}], [without(spaced, "agentCalls"), { frozenEvidence: true as const }]] as const) expect(evaluateRule(path("forbid", { name: "lookup_order" }), snapshot, options).status).toBe("inconclusive");
+  });
   test("a masked name breaks no path", () => {
     const masked = capture(root, says, span("hidden", "TOOL_CALL", { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "****" }));
     expect(evaluateRule(path("forbid", { name: "issue_refund" }), without(masked, "agentCalls"), { frozenEvidence: true }).status).toBe("inconclusive");

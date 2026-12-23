@@ -180,15 +180,8 @@ function withoutPlace(call: ToolRequest, ids: ReadonlySet<string | null>): ToolR
   return id !== null && name !== null && !ids.has(id) && id.startsWith(`${name}_`) && /^\d{1,3}$/.test(id.slice(name.length + 1)) ? { ...call, id: null } : call;
 }
 
-/**
- * What the recorded runs may lack, or null when they cover everything the model asked for. The evidence rule in
- * `tool-evidence.ts` turns this into a state for each tool. Recorded runs stay certain either way.
- */
-export function toolCoverageGap(spans: readonly ToolEvidenceSpan[]): ToolGap | null {
-  const executed: ToolRequest[] = spans.filter(span => span.type === "TOOL_CALL")
-    .map(span => ({ id: callId(...CALL_IDS.map(key => span.attributes?.[key])), name: span.toolName }));
-  const names = new ToolNames();
-  const readings = spans.filter(span => span.type !== "TOOL_CALL").map(span => {
+function readModelSpans(spans: readonly ToolEvidenceSpan[], names: ToolNames) {
+  return spans.filter(span => span.type !== "TOOL_CALL").map(span => {
     const roleless = (span.type === "INTERNAL" || span.type === null) && !ROLES.some(key => span.attributes?.[key] !== undefined);
     const role = roleless && span.attributes ? statedRole(span.attributes) : null;
     const root = rootAnswer(span);
@@ -198,8 +191,23 @@ export function toolCoverageGap(spans: readonly ToolEvidenceSpan[]): ToolGap | n
     const reading = span.attributes ? readToolRequests(span.attributes, events, generation, names, span.output, span.failed, roleless) : { response: [], turns: [], mentions: new Set<string>(), possible: new Set<string>(), repeated: new Set<string>(), called: new Set<string>(), unreadable: generation, silent: false, full: false, prepares: false };
     const replies = !generation || !isReplyless(span.attributes, span.output);
     if (role === "tool") reading.called.add(span.label);
-    return { span, generation, silentRoot: root === "silent", asked: generation && replies && !reading.prepares && !span.delegated, ...reading, unreadable: reading.unreadable || unclassified, silent: reading.silent && replies };
+    return { span, generation, silentRoot: root === "silent", replies, asked: generation && replies && !reading.prepares && !span.delegated, ...reading, unreadable: reading.unreadable || unclassified, silent: reading.silent && replies };
   });
+}
+/** The model calls of the agents in a run, with what each of them shows about its reply. Calls inside a tool or a subagent are left out. */
+export function agentModelCalls(spans: readonly ToolEvidenceSpan[]): Array<{ id: string; /** It wrote something other than a request for a tool. */ answered: boolean }> {
+  return readModelSpans(spans, new ToolNames()).flatMap(({ asked, span, silent, response, unreadable }) => asked ? [{ id: span.id, answered: !silent && !response.length && !unreadable && !span.failed }] : []);
+}
+
+/**
+ * What the recorded runs may lack, or null when they cover everything the model asked for. The evidence rule in
+ * `tool-evidence.ts` turns this into a state for each tool. Recorded runs stay certain either way.
+ */
+export function toolCoverageGap(spans: readonly ToolEvidenceSpan[]): ToolGap | null {
+  const executed: ToolRequest[] = spans.filter(span => span.type === "TOOL_CALL")
+    .map(span => ({ id: callId(...CALL_IDS.map(key => span.attributes?.[key])), name: span.toolName }));
+  const names = new ToolNames();
+  const readings = readModelSpans(spans, names);
   const twins = sameResponse(readings), pieces = fragments(readings), groups = [...twins, ...pieces], repeated = answeredElsewhere(readings, twins, pieces), asked = readings.some(reading => reading.asked),
     // A root that also states a model operation leaves the reply to the other model calls, if there are any.
     silent = readings.filter(reading => reading.silent && !repeated.has(reading.span.id) || reading.silentRoot && (!asked || wroteMore(reading.span, readings))).length;

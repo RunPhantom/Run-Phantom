@@ -28,6 +28,9 @@ const REPLYLESS: Record<string, SnapshotSpan> = {
   "a moderation reply without a label": span("moderate", "LLM_GENERATION", {}, { output_payload: flagged }),
   "a transcription": span("listen", "LLM_GENERATION", { "gen_ai.request.model": "whisper-1" }, { output_payload: "Close my account" }),
   "speech": span("speak", "LLM_GENERATION", { "gen_ai.request.model": "gpt-4o-mini-tts" }, { output_payload: "audio" }),
+  "an open image model": span("draw", "LLM_GENERATION", { "gen_ai.operation.name": "chat", "gen_ai.request.model": "black-forest-labs/flux-1.1-pro" }, { output_payload: "a picture" }),
+  "a video": span("film", "LLM_GENERATION", { "ai.operationId": "ai.generateVideo", "ai.model.id": "sora-2" }, { output_payload: "a film" }),
+  "another embedding model": span("embed", "LLM_GENERATION", { "gen_ai.request.model": "voyage-3" }, { output_payload: "[0.1]" }),
   "an embedding with only a model name": span("embed", "LLM_GENERATION", { "gen_ai.request.model": "text-embedding-3-small" }, { output_payload: "[0.1,0.2]" }),
 };
 describe("a model call that can never ask for a tool", () => {
@@ -44,6 +47,7 @@ describe("a model call that can never ask for a tool", () => {
   test("a chat about pictures, sound or links is an ordinary answer", () => {
     for (const call of [
       chat({ "gen_ai.request.model": "gpt-4o-audio-preview" }), chat({ "gen_ai.request.model": "gemini-2.5-flash" }), chat({ "gen_ai.request.model": "accounts/fireworks/models/llama-v3p2-11b-vision-instruct" }),
+      ...["my-embedded-support-llm", "ft:gpt-4o:acme:rerank-helper:abc", "accounts/acme/models/whisper-support-chat", "imagine-7b", "gpt-4o", "claude-sonnet-5"].map(model => chat({ "gen_ai.request.model": model })),
       chat({ "http.url": "https://api.openai.com/v1/chat/completions" }), chat({ url: "https://gateway.example/images-team/v1/chat/completions" }),
       span("chat", "LLM_GENERATION", {}, { output_payload: '{"data":[{"url":"https://shop.example/1"}]}' }), span("chat", "LLM_GENERATION", {}, { output_payload: '{"results":[{"flagged":true}]}' }),
       span("chat", "INTERNAL", { "logfire.msg_template": "Chat Completion with {gen_ai.request.model!r}", "gen_ai.request.model": "gpt-4o", request_data: JSON.stringify({ model: "gpt-4o", messages: [{ role: "user", content: "draw an image" }] }), response_data: JSON.stringify({ message: { role: "assistant", content: REPLY } }) }),
@@ -59,8 +63,9 @@ describe("a model call that belongs to another agent", () => {
   test("a nested agent with its own name does not answer for the outer one", () => {
     const captured = capture(root(named("support")), inner(named("billing")), below());
     expect(captured).toMatchObject({ toolsComplete: false, modelCallMissing: true, agentCalls: "missing" });
-    expect(captured.warnings.join(" ")).toMatch(/model calls.*another agent/i);
+    expect(captured.warnings.join(" ")).toMatch(/only for an agent with another name/i);
     expect(evaluateRule(forbidden, captured)).toMatchObject({ status: "inconclusive", reason: expect.stringContaining("No model call was recorded for the agent") });
+    expect(evaluateRule(forbidden, captured).reason).toContain("give both agent steps one name");
     expect(verdict(root({}, { name: "invoke_agent support" }), inner({}, { name: "invoke_agent billing" }), below()).status).toBe("inconclusive");
     expect(verdict(root({ "agent.name": "support" }), inner({ "agent.name": "billing" }), below({ "otel.scope.name": "openai" })).status).toBe("inconclusive");
   });
@@ -71,7 +76,8 @@ describe("a model call that belongs to another agent", () => {
     expect(verdict(root(named("support")), chat({}, { id: "own", start_time_ms: 5, end_time_ms: 9 }), inner(named("billing")), below()).status).toBe("pass");
   });
   test("a wrapper around the same agent keeps its answer", () => {
-    for (const [outer, nested] of [[{}, {}], [{}, named("billing")], [named("billing"), {}], [named("billing"), named("billing")]] as const) {
+    for (const [outer, nested] of [[{}, {}], [{}, named("billing")], [named("billing"), {}], [named("billing"), named("billing")],
+      [named("support"), named("support_agent")], [named("Support Agent"), named("support-agent")], [named("support"), named("agent")], [named("SupportAgent"), named("support")]] as const) {
       expect([outer, nested, verdict(root(outer), inner(nested), below()).status]).toEqual([outer, nested, "pass"]);
     }
   });

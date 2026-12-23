@@ -4,7 +4,7 @@ import { normalizeStoredSpan } from "../spans/normalize";
 import type { NormalizedSpan } from "../spans/normalized";
 import { outputCompletionEvidence, type OutputCompletion } from "../spans/completion";
 import { sanitizeWithReport } from "../verification/serialization";
-import { toolCoverageGap } from "./requested-tools";
+import { agentModelCalls, toolCoverageGap } from "./requested-tools";
 import { receiptOf, wholeAttributes } from "./long-attributes";
 import { EMPTY_REPLY_CONTRADICTED, EMPTY_REPLY_UNPROVEN, isAnswer, isEmptyReply, statesEmptyReply } from "./empty-reply";
 import { noModelCall } from "./tool-evidence";
@@ -327,18 +327,20 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     const absent = `The exporter recorded no response content for ${gap.silent} model call${gap.silent === 1 ? "" : "s"}, so checks that depend on an absent tool cannot be decided. Turn on content capture in the exporter to fix this.`;
     if (gap.silent) warn(absent);
     // An unfinished trace may still receive its model calls.
-    if (complete && gap.noModel) warn(`${noModelCall(tools.length > 0)}.`);
-    if (complete && gap.otherAgent) warn("The recorded model calls belong to another agent inside or beside the main one, so they do not show what the main agent asked for.");
+    if (complete && gap.noModel) warn(`${noModelCall(tools.length > 0, !!gap.otherAgent)}.`);
     if (gap.unknown === "unnamed" || gap.unknown === "unreadable" || gap.names.length > 0) warn(gap.unknown === "unreadable" ? "Part of a model response may be redacted, cut, malformed, dropped or withheld, so it may hide a tool request. Checks that depend on an absent tool are inconclusive."
       : `The model requested a tool that has no recorded execution${unrecordedTools ? ` (${clipped(unrecordedTools.join(", "), L.MAX_NAME)})` : ""}. Checks that depend on it may be inconclusive.`);
   }
-  const emptyReply = isEmptyReply(safeOutput.value), lastCall = mainGenerations.filter((view) => view.complete).sort((a, b) => b.ended! - a.ended!)[0];
-  // Either the exporter does record what the model says, or the last model call recorded a whole empty response or counts what it wrote. A count of 0 on both sides was not measured.
-  // Run Phantom writes the answer of its own prompt runs, so an empty one is what the model sent.
-  // A wrapper around a stream often records an empty reply, so an answer of the last model call contradicts it.
-  const contradicted = emptyReply && !!lastCall && selected !== lastCall && [lastCall.output, lastCall.attrs["ai.response.text"]].some(isAnswer);
-  const provenEmpty = emptyReply && !contradicted && (!!run.prompt_only || isPromptRun(views.map((view) => view.attrs)) || (gap?.unknown ?? null) === null && !gap?.silent && !gap?.noModel && (!mainGenerations.length || mainGenerations.some((view) => !view.error))
-    || !!lastCall && !lastCall.error && (selected === lastCall || selected?.row.span_type === "AGENT_ROOT") && (statesEmptyReply(lastCall.attrs["output.value"]) || lastCall.outputTokens === 0 && (lastCall.inputTokens ?? 0) > 0));
+  const emptyReply = isEmptyReply(safeOutput.value), modelCalls = emptyReply ? agentModelCalls(requests).flatMap(({ id, answered }) => { const view = byId.get(id); return view?.complete ? [{ view, answered: answered || isAnswer(view.output) }] : []; }) : [];
+  const last = modelCalls.reduce<typeof modelCalls[number] | undefined>((latest, call) => !latest || call.view.ended! >= latest.view.ended! ? call : latest, undefined);
+  // The last call recorded a whole empty response, or counts what it wrote. A count of 0 on both sides was not measured.
+  const wroteNothing = !!last && !last.answered && !last.view.error && (selected === last.view || selected?.row.span_type === "AGENT_ROOT")
+    && (statesEmptyReply(last.view.attrs["output.value"]) || last.view.outputTokens === 0 && (last.view.inputTokens ?? 0) > 0);
+  // A wrapper around a stream often records an empty reply, so an answer that a model call did write contradicts it.
+  const contradicted = !!last?.answered || !wroteNothing && !gap?.silent && modelCalls.some(({ answered }) => answered);
+  // Without such a statement, every call has to be known to have asked only for tools. Run Phantom writes the answer of its own prompt runs, so an empty one is what the model sent.
+  const provenEmpty = emptyReply && (!!run.prompt_only || isPromptRun(views.map((view) => view.attrs)) || !contradicted
+    && (wroteNothing || (gap?.unknown ?? null) === null && !gap?.silent && !gap?.noModel && modelCalls.some(({ view }) => !view.error)));
   if (emptyReply && !provenEmpty) warn(contradicted ? EMPTY_REPLY_CONTRADICTED : EMPTY_REPLY_UNPROVEN);
   const groups = new Map<string, SpanView[]>();
   for (const view of generations) {
@@ -352,8 +354,8 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
   const snapshot: Snapshot = {
     version: SNAPSHOT_VERSION, runId: run.id, runName: clipped(text(run.display_name ?? run.event_name ?? run.name ?? run.id) ?? "Unavailable", L.MAX_NAME), capturedAt: Date.now(),
     complete, warnings, input, output: { value: safeOutput.value, spanId: selected?.row.id ?? null, source,
-      complete: complete && !!selected?.complete && selected.outputCompletion !== "unconfirmed" && safeOutput.value !== null && !safeOutput.redacted && !safeOutput.truncated && (!emptyReply || provenEmpty), ...(provenEmpty ? { empty: true } : contradicted ? { empty: false } : {}) },
-    tools, toolsComplete, ...(unrecordedTools ? { unrecordedTools } : {}), ...(gap?.unknown === "silent" ? { responseContentMissing: true as const } : {}), ...(modelCallMissing ? { modelCallMissing: true as const } : {}), ...(failedRoots ? { failedRoots } : {}), agentCalls: gap?.noModel ? "missing" : "recorded", ...(mentionedNames?.length && !crowded ? { mentionedNames } : {}), metrics: { inputTokens: metric(generations, "inputTokens"), outputTokens: metric(generations, "outputTokens"), totalTokens: metric(generations, "totalTokens"),
+      complete: complete && !!selected?.complete && selected.outputCompletion !== "unconfirmed" && safeOutput.value !== null && !safeOutput.redacted && !safeOutput.truncated && (!emptyReply || provenEmpty), ...(provenEmpty ? { empty: true } : emptyReply && contradicted ? { empty: false } : {}) },
+    tools, toolsComplete, ...(unrecordedTools ? { unrecordedTools } : {}), ...(gap?.unknown === "silent" ? { responseContentMissing: true as const } : {}), ...(modelCallMissing ? { modelCallMissing: true as const, ...(gap?.otherAgent ? { otherAgentAsked: true as const } : {}) } : {}), ...(failedRoots ? { failedRoots } : {}), agentCalls: gap?.noModel ? "missing" : "recorded", ...(mentionedNames?.length && !crowded ? { mentionedNames } : {}), metrics: { inputTokens: metric(generations, "inputTokens"), outputTokens: metric(generations, "outputTokens"), totalTokens: metric(generations, "totalTokens"),
       durationMs: complete ? Math.max(...views.map((view) => view.ended!)) - Math.min(...views.map((view) => view.started!)) : null,
       costUsd: metric(generations, "cost"), toolCalls: missing || crowded ? null : toolRows.length,
       errorSpans: views.every((view) => view.statusKnown) ? views.filter((view) => view.error).length : null },

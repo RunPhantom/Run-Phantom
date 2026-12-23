@@ -46,15 +46,35 @@ describe("an empty reply although the last model call wrote an answer", () => {
   const written: Record<string, SnapshotSpan> = {
     "as GenAI messages": span("chat", "LLM_GENERATION", messages("I issued the refund.")),
     "as an AI SDK response": span("chat", "LLM_GENERATION", { "ai.operationId": "ai.streamText.doStream", "ai.response.text": "I issued the refund." }),
+    "as an AI SDK object": span("chat", "LLM_GENERATION", { "ai.operationId": "ai.generateObject.doGenerate", "ai.response.object": '{"text":"I issued the refund."}' }),
+    "as Pydantic AI events": span("chat", "LLM_GENERATION", { "gen_ai.operation.name": "chat", events: JSON.stringify([{ "event.name": "gen_ai.user.message", role: "user", content: INPUT }, { "event.name": "gen_ai.choice", message: { role: "assistant", content: "I issued the refund." } }]) }),
+    "as Logfire response data": span("chat", "LLM_GENERATION", { "gen_ai.request.model": "gpt-4o", request_data: JSON.stringify({ model: "gpt-4o", messages: [{ role: "user", content: INPUT }] }), response_data: JSON.stringify({ message: { role: "assistant", content: "I issued the refund." } }) }),
+    "as an ADK response": span("chat", "LLM_GENERATION", { "gen_ai.operation.name": "generate_content", "gcp.vertex.agent.llm_response": JSON.stringify({ content: { role: "model", parts: [{ text: "I issued the refund." }] } }) }),
+    "as a whole response without tool calls": span("chat", "LLM_GENERATION", { "openinference.span.kind": "LLM", "output.value": JSON.stringify({ choices: [{ message: { role: "assistant", content: "I issued the refund.", tool_calls: null }, finish_reason: "stop" }] }) }),
+    "as a refusal": span("chat", "LLM_GENERATION", { "openinference.span.kind": "LLM", "output.value": JSON.stringify({ choices: [{ message: { role: "assistant", content: null, refusal: "I cannot refund that." }, finish_reason: "stop" }] }) }),
     "as a stored payload": span("chat", "LLM_GENERATION", { "gen_ai.operation.name": "chat" }, { output_payload: "I issued the refund." }),
   };
   for (const [name, call] of Object.entries(written)) test(`${name}: a wrapper that lost the stream decides nothing`, () => {
     for (const captured of [capture(root(""), call), capture(root(""), span("first", "LLM_GENERATION", messages("Let me look."), { start_time_ms: 2, end_time_ms: 5 }), call)]) {
       expect(captured.output).toMatchObject({ value: "", complete: false });
       expect(statuses(captured)).toEqual(Array(6).fill("inconclusive"));
-      expect(evaluateRule(REPLY_CHECKS[0], captured).reason).toMatch(/reply was captured as empty, although the last model call wrote an answer/i);
+      expect(evaluateRule(REPLY_CHECKS[0], captured).reason).toMatch(/reply was captured as empty, although a model call wrote an answer/i);
     }
   });
+});
+
+test("an answer anywhere in the run contradicts an empty reply", () => {
+  const answer = messages("I issued the refund."), ask = span("save", "LLM_GENERATION", { "gen_ai.operation.name": "chat", "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "tool_call", id: "1", name: "save_memory", arguments: {} }] }]) }, { start_time_ms: 30, end_time_ms: 40 });
+  const saved = span("tool", "TOOL_CALL", { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "save_memory", "gen_ai.tool.call.id": "1" }, { start_time_ms: 41, end_time_ms: 45 });
+  const moderation = span("moderate", "LLM_GENERATION", { "gen_ai.operation.name": "moderation", "gen_ai.usage.input_tokens": 5, "gen_ai.usage.output_tokens": 0 }, { start_time_ms: 60, end_time_ms: 70 });
+  for (const [name, ...spans] of [
+    ["below a nested agent span", span("inner", "AGENT_ROOT", {}, { start_time_ms: 5, end_time_ms: 60 }), span("chat", "LLM_GENERATION", answer, { parent_span_id: "inner" })],
+    ["before a call that only asks for a tool", span("chat", "LLM_GENERATION", answer), ask, saved],
+    ["before a call that writes no text", span("chat", "LLM_GENERATION", { "gen_ai.operation.name": "chat", "gen_ai.usage.output_tokens": 50 }), moderation],
+  ] as const) {
+    const captured = capture(root(""), ...spans as SnapshotSpan[]);
+    expect([name, captured.output.empty ?? false, statuses(captured)]).toEqual([name, false, Array(6).fill("inconclusive")]);
+  }
 });
 
 describe("an empty reply that the capture proves", () => {

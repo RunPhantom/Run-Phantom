@@ -119,7 +119,7 @@ export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEv
       return make("fail", `Tools were called at least ${recorded} times. The limit is ${rule.max}.`, recorded, rule.max, snapshot.tools.map((tool) => tool.spanId));
     }
     if (actual === null || !Number.isFinite(actual)) return unknown(rule.metric === "toolCalls" && snapshot.responseContentMissing ? `${CONTENT_MISSING}.`
-      : rule.metric === "toolCalls" && snapshot.modelCallMissing ? `${noModelCall(recorded > 0)}.` : explainBudget(rule, null));
+      : rule.metric === "toolCalls" && snapshot.modelCallMissing ? `${noModelCall(recorded > 0, snapshot.otherAgentAsked)}.` : explainBudget(rule, null));
     return make(actual <= rule.max ? "pass" : "fail", explainBudget(rule, actual), actual, rule.max);
   }
   if (rule.kind === "errors") {

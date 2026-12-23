@@ -1,5 +1,6 @@
 import type { CallExpectation, CallsRule, CheckModule, CheckOutcome, Snapshot } from "../protocol";
 import { array, expectation, fields, object } from "../validation-primitives";
+import { inNamespace } from "../tool-matching";
 import { firstDifference, ignoreTree, type Difference } from "./json-difference";
 import { holdsMask } from "./masks";
 import { maximumPairing } from "./pairing";
@@ -51,6 +52,8 @@ function compareCalls(expected: readonly CallExpectation[], calls: readonly Time
 
 /** A recorded call that no expected path has room for, whatever else ran. */
 function unexpectedCall(expected: readonly CallExpectation[], calls: readonly TimedCall[]): Pick<CheckOutcome, "reason" | "spanIds"> & Partial<Pick<CheckOutcome, "actual" | "expected">> | null {
+  // A server can put its namespace before the declared name, and then nobody can say which tool it was.
+  if (calls.some(call => expected.some(({ name }) => name !== call.name && inNamespace(name, call.name)))) return null;
   for (const { name } of calls) {
     const same = calls.filter(call => call.name === name), want = expected.filter(other => other.name === name).length;
     if (same.length > want) return { actual: calls.map(call => call.name), spanIds: cite(same),
