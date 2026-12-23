@@ -142,7 +142,7 @@ test("a result table fits ten cases, opens details beside it and keeps focus", a
     await row.focus(); await tab.keyboard.press("Enter");
     const detail = tab.getByRole("article", { name: "Never refund twice: fail" });
     await expect(detail.getByRole("heading", { name: "Never refund twice" })).toBeFocused();
-    await expect(detail).toContainText("Observed 2 attempt(s) against a limit of 1");
+    await expect(detail).toContainText("issue_refund was called 2 times. The limit is 1.");
     await tab.screenshot({ path: info.outputPath(`panel-${mode}-${width}.png`) });
     if (wide) await tab.keyboard.press("j"); else await detail.getByRole("button", { name: "Next case" }).press("Enter");
     await expect(tab.getByRole("article", { name: "Late parcel gets an apology: fail" })).toBeVisible();
@@ -330,7 +330,7 @@ test("choosing a case keeps the whole list when nothing regressed", async ({ pag
 test("a baseline case that no other run can complete says what to do instead", async ({ page, request, runPhantom: { url } }) => {
   const rules = [{ kind: "tools" as const, operation: "forbidden" as const, names: ["issue_refund"] }], input = "Refund it.", capture = (tools: string[]) => captureRun(request, url, { input, reply: "Done.", tools });
   const dataset = await createDataset(request, url, "Refunds", [{ name: "No refund yet", input, rules }]), before = await gradeRuns(request, url, dataset, [await capture(["issue_refund"])], "old"); await approve(request, url, before);
-  const next = await editDataset(request, url, dataset, cases => cases.map(item => ({ ...item, name: "No early refund", rules: [{ kind: "tools" as const, operation: "forbidden" as const, names: ["send_voucher"] }] }))), after = await gradeRuns(request, url, next, [await capture([])], "new");
+  const next = await editDataset(request, url, dataset, cases => cases.map(item => ({ ...item, name: "No early refund", rules: [{ kind: "budget" as const, metric: "costUsd" as const, max: 1 }] }))), after = await gradeRuns(request, url, next, [await capture([])], "new");
   await page.goto(`${url}/evaluations/compare?candidate=${after.id}&baseline=approved`);
   await expect(comparison(page)).toContainText("1 baseline case cannot be completed with another run, because the saved run already failed a check or was judged: No early refund.");
   await expect(comparison(page).getByRole("button", { name: "Add baseline runs" })).toHaveCount(0);
