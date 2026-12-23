@@ -20,7 +20,7 @@ import migration0014Path from "../../drizzle/0014_prompt_comparisons.sql" with {
 import migration0015Path from "../../drizzle/0015_semantic_snapshots.sql" with { type: "file" };
 import migration0016Path from "../../drizzle/0016_dataset_execution.sql" with { type: "file" };
 import migration0017Path from "../../drizzle/0017_evaluation_wave3.sql" with { type: "file" };
-import migration0018Path from "../../drizzle/0018_run_arrivals.sql" with { type: "file" };
+import migration0018Path from "../../drizzle/0018_live_checks.sql" with { type: "file" };
 
 export const embeddedMigrationJournal = {
   "version": "7",
@@ -155,8 +155,8 @@ export const embeddedMigrationJournal = {
     {
       "idx": 18,
       "version": "6",
-      "when": 1797994010103,
-      "tag": "0018_run_arrivals",
+      "when": 1798002294909,
+      "tag": "0018_live_checks",
       "breakpoints": true
     }
   ]
@@ -236,7 +236,7 @@ export const embeddedMigrationFiles = [
     sourcePath: migration0017Path,
   },
   {
-    relativePath: "0018_run_arrivals.sql",
+    relativePath: "0018_live_checks.sql",
     sourcePath: migration0018Path,
   },
 ] as const;
