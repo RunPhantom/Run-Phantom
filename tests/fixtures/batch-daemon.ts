@@ -67,8 +67,11 @@ export async function send(trace: Trace, name: string, spanId: string, attribute
   await api("/v1/traces", 200, { resourceSpans: [{ scopeSpans: [{ spans: [{ traceId: trace.id, spanId, parentSpanId, name, kind: 1, status: { code: 1 }, startTimeUnixNano: time, endTimeUnixNano: time,
     attributes: Object.entries(values).map(([key, stringValue]) => ({ key, value: { stringValue } })) }] }] }] });
 }
-/** The finished root step, which carries what the agent was asked and what it answered. */
-export const sendRoot = (trace: Trace, input: string, output = "ok") => send(trace, "Agent", trace.root, { "runphantom.span.kind": "agent_root", "runphantom.input": input, "runphantom.output": output });
+/** The finished root step, which carries what the agent was asked and what it answered. The model step before it shows that no other tool was asked for. */
+export const sendRoot = async (trace: Trace, input: string, output = "ok") => {
+  await send(trace, "chat", trace.root.replace(/.$/, last => last === "0" ? "1" : "0"), { "gen_ai.operation.name": "chat", "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: output }] }]) }, trace.root);
+  await send(trace, "Agent", trace.root, { "runphantom.span.kind": "agent_root", "runphantom.input": input, "runphantom.output": output });
+};
 export const sendTool = (trace: Trace, tool: string) => send(trace, tool, hex(16), { "ai.operationId": "ai.toolCall", "ai.toolCall.name": tool, "ai.toolCall.args": "{}", "ai.toolCall.result": "{}" }, trace.root);
 export const answer = (output: string | ((body: Dispatch, count: number) => string) = "ok"): Reply => (body, count) => sendRoot(newTrace(body), body.userMessage, typeof output === "string" ? output : output(body, count));
 

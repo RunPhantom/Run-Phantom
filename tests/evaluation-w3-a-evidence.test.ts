@@ -157,7 +157,7 @@ describe("a tool that the model asked for and no step shows", () => {
 
 describe("tool results", () => {
   const result = (value: unknown, more: Partial<Step> = {}) => snapshot(agent(), refund("refund", { order: 1 }, value, more)).tools[0].result;
-  const status = (check: Rule & { kind: "value" }, ...values: unknown[]) => grade(check, agent(), ...values.map((value, index) => refund(`r${index}`, {}, value, { start: 10 + index * 10, end: 15 + index * 10 }))).status;
+  const status = (check: Rule & { kind: "value" }, ...values: unknown[]) => grade(check, agent(), model("ask"), ...values.map((value, index) => refund(`r${index}`, {}, value, { start: 10 + index * 10, end: 15 + index * 10 }))).status;
   const field = (test: (Rule & { kind: "value" })["test"], path = "status"): Rule & { kind: "value" } => ({ kind: "value", from: { in: "toolResult", tool: "issue_refund", path, calls: "every" }, test });
   test("are read as JSON when they parse and as text otherwise", () => {
     expect(result({ status: "pending" })).toEqual({ status: "available", source: "outputPayload", format: "json", value: { status: "pending" } });
@@ -285,7 +285,7 @@ const kinds: Rule[] = [
 ];
 
 test("preview and experiment give the same results, and a preview stores nothing", async () => {
-  capture("twice", [agent({ events: [report({ name: "ledger", result: "pass", score: .4 })] }), refund("a", { orderId: "4471", requestId: "1" }, { status: "ok" }), refund("b", { orderId: "4471", requestId: "2" }, { status: "pending" }, { start: 30, end: 40 })]);
+  capture("twice", [agent({ events: [report({ name: "ledger", result: "pass", score: .4 })] }), model("ask"), refund("a", { orderId: "4471", requestId: "1" }, { status: "ok" }), refund("b", { orderId: "4471", requestId: "2" }, { status: "pending" }, { start: 30, end: 40 })]);
   const rules = [...kinds, { kind: "errors", max: 0 }, { kind: "toolCount", name: "issue_refund", groupBy: "orderId", max: 1 }] as Rule[], before = sql().query("SELECT total_changes() n").get();
   const preview = await api("/checks/preview", { runId: "twice", rules });
   expect(preview.status).toBe(200);
@@ -331,7 +331,7 @@ describe("good runs", () => {
 
 test("a reason never carries captured text into a report", async () => {
   const marker = "MARKER-7f3a";
-  capture("leaky", [{ ...agent({ events: [report({ name: "ledger", result: "fail", reason: marker })] }), attributes: { "runphantom.span.kind": "agent_root", "runphantom.input": INPUT, "runphantom.output": `{"status":"${marker}"}` } }, refund("a", { orderId: marker, status: marker }, { status: marker }, { code: 2 })]);
+  capture("leaky", [{ ...agent({ events: [report({ name: "ledger", result: "fail", reason: marker })] }), attributes: { "runphantom.span.kind": "agent_root", "runphantom.input": INPUT, "runphantom.output": `{"status":"${marker}"}` } }, model("ask"), refund("a", { orderId: marker, status: marker }, { status: marker }, { code: 2 })]);
   const rules: Rule[] = [...kinds, { kind: "jsonPath", path: "status", equals: "ok" }, { kind: "toolArgument", name: "issue_refund", path: "status", equals: "ok", match: "all" }, { kind: "output", operation: "equals", value: "ok" }];
   const saved = await experiment(rules, "leaky"), json = service.report(saved.id, undefined, true);
   expect(saved.results[0].checks.filter(check => check.status === "fail").length).toBeGreaterThan(5);

@@ -32,6 +32,9 @@ export function trace(run: string, steps: Step[], start: number) {
 }
 export const root = (agent = "support-agent", changes: Partial<Step> = {}): Step => ({ id: "root", name: "Answer", ms: 100, attributes: agentRoot(agent), ...changes });
 
+/** What the model answered. Without it nobody can know that a tool was not asked for. */
+export const model = (answer = "Done."): Step => ({ id: "model", parent: "root", name: "chat", attributes: { "gen_ai.operation.name": "chat", "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: answer }] }]) } });
+
 /** A daemon whose live checks run on a clock the test moves. */
 export class LiveDaemon {
   now = Date.now();

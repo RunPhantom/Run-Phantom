@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { failureFields } from "../src/evaluations/failure-patterns";
 import type { FailurePattern, FailurePatterns } from "../src/evaluations/standing-protocol";
-import { agentRoot, LiveDaemon, root, runId, tool, type Step } from "./helpers/evaluation-w3-f";
+import { agentRoot, LiveDaemon, root, model, runId, tool, type Step } from "./helpers/evaluation-w3-f";
 
 let live: LiveDaemon;
 beforeEach(async () => { live = await new LiveDaemon().start(); });
@@ -80,8 +80,8 @@ test("a pattern comes back, or stays fixed, by when runs arrive and not by the c
 
 test("a failing live check forms its own pattern even when no step failed", async () => {
   await live.check([{ kind: "tools", operation: "required", names: ["check_policy"] }, { kind: "errors", max: 0 }], { name: "Policy first" });
-  for (const name of ["one", "two"]) await live.ingest(name, [root()]);
-  await live.ingest("other", [root("code-agent")]);
+  for (const name of ["one", "two"]) await live.ingest(name, [root(), model()]);
+  await live.ingest("other", [root("code-agent"), model()]);
   live.pass(2_000);
   live.pass(5_000);
   const { groups, failedRuns, ungrouped } = await failures();
