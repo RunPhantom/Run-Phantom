@@ -1,7 +1,7 @@
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 import type { FixCheckView } from "../../src/evaluations/fix-loop-protocol";
 import { startFixLoopHost } from "./fix-loop-host";
-import { answer, ASKS, code, judged, limited, listed, ONCE, overview, plan, snapshot, states, unpriced, view, type Answers, type Sent } from "./fix-loop-states";
+import { answer, ASKS, code, judged, limited, listed, ONCE, overview, plan, snapshot, source, states, unpriced, view, type Answers, type Sent } from "./fix-loop-states";
 
 let host: Awaited<ReturnType<typeof startFixLoopHost>>;
 test.beforeAll(async () => { host = await startFixLoopHost(); });
@@ -13,7 +13,7 @@ async function open(page: Page, answers: Answers = {}, { theme = "light", query 
   await page.goto(host.url + query);
   return sent;
 }
-const ran = (view: FixCheckView): Answers => ({ overview: overview({ checks: [listed(view)] }), check: view });
+const ran = (view: FixCheckView): Answers => ({ overview: overview({ checks: [listed(view)], ...(view.source.kind === "rules" ? { sources: [] } : {}) }), check: view });
 const starts = (sent: Sent[]) => sent.filter(item => item.method === "POST" && item.path === "/fix-checks");
 const panel = (page: Page) => page.getByRole("dialog", { name: "Check my fix" });
 
@@ -194,6 +194,7 @@ test("says which other check is running and leads to it", async ({ page }) => {
   await expect(panel(page)).toContainText("A fix check of Cancel order 18 is running.");
   await panel(page).getByRole("button", { name: "Open that check" }).click();
   await expect(panel(page).getByRole("heading", { name: "Run 3 of 5" })).toBeFocused();
+  await expect(panel(page).getByRole("button", { name: "Stop" })).toBeEnabled();
 });
 
 test("a silent daemon is noticed, and nothing goes on counting", async ({ page }) => {
@@ -269,6 +270,7 @@ test("copies the brief, or shows it when the browser refuses", async ({ page, co
   await page.getByRole("button", { name: /Copied|Copy fix brief/ }).click();
   await expect(page.getByRole("dialog", { name: "Copy the fix brief" }).getByLabel("Fix brief")).toHaveValue(answers.brief as string);
   await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Copy fix brief" })).toBeFocused();
   answers.brief = 409;
   await page.getByRole("button", { name: "Copy fix brief" }).click();
   await expect(page.getByRole("alert")).toHaveText("Run Phantom could not do this.");
@@ -316,4 +318,17 @@ for (const width of [320, 390, 768, 1440]) for (const theme of ["light", "dark"]
     if (await change.count()) await change.click();
     expect(await panel(page).evaluate(element => [element.scrollWidth - element.clientWidth, document.documentElement.scrollWidth - innerWidth])).toEqual([0, 0]);
   }
+});
+
+test("a run is not called fixed while another of its failed cases is open", async ({ page }) => {
+  const other = { ...source, caseId: "case-2", caseName: "Never refunds alone" }, answers: Answers = { overview: overview({ sources: [source, other], checks: [listed(states.fixed)] }), check: states.fixed };
+  await open(page, answers);
+  await page.getByRole("button", { name: "1 case left to check" }).click();
+  await expect(panel(page).getByRole("radio", { name: /Never refunds alone/ })).toBeChecked();
+  await panel(page).getByText("Earlier checks of this run (1)").click();
+  await panel(page).getByRole("button", { name: /Fixed 5 of 5 Refund needs confirmation/ }).click();
+  await expect(panel(page)).toContainText("For the case “Refund needs confirmation”");
+  answers.overview = overview({ sources: [source, other], checks: [listed({ ...states.fixed, id: "check-2", source: { kind: "experiment", experimentId: "experiment-1", caseId: "case-2" } }), listed(states.fixed)] });
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Fixed 5 of 5" })).toBeVisible();
 });

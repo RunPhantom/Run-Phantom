@@ -4,7 +4,7 @@
  */
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline/promises";
-import { EVALUATION_LIMITS } from "./protocol";
+import { EVALUATION_LIMITS, type JudgeInput } from "./protocol";
 import { FIX_CHECK_LIMITS as L, type FixCheckPlan, type FixCheckSource, type FixCheckView } from "./fix-loop-protocol";
 
 export const PROVE_HELP = `Usage: runphantom eval prove --experiment ID --case ID [--runs N] [--allow-side-effects] [--allow-judges [--max-judge-cost-usd X]] [--url URL]
@@ -33,6 +33,7 @@ export interface ProveIo {
 class Refused extends Error {}
 /** What came from a run may hold terminal control characters. */
 const plain = (text: string) => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").slice(0, 600);
+const SENT: Readonly<Record<JudgeInput, string>> = { request: "the input", systemPrompt: "your agent's system prompt", messages: "the messages", response: "the response", toolPath: "tool names, arguments and failures", toolResults: "tool results", expectedAnswer: "the expected answer", requirements: "your requirements" };
 const times = (count: number, noun = "time") => count === 1 ? noun === "time" ? "once" : `1 ${noun}` : `${count} ${noun}s`;
 
 interface Options { source: FixCheckSource; runs: number; sideEffects: boolean; judges: boolean; judgeCostUsd: number | null; url: string }
@@ -79,7 +80,9 @@ async function prove({ source, runs, sideEffects, judges, judgeCostUsd, url }: O
   if (plan.problem) throw new Refused(plain(plan.problem));
   const calls = plan.judge.perRun * runs + plan.judge.original;
   io.err(`This runs ${plain(plan.agent)} ${times(runs)}. It may call paid models and change real data.`);
-  if (calls) io.err(`It also makes up to ${times(calls, "call")} to a model judge, which sends it the answers of these runs.`);
+  if (calls) io.err(`It also makes up to ${times(calls, "call")} to a model judge.`);
+  if (calls) for (const { provider, model, sends } of plan.judge.limit?.targets ?? []) io.err(`${provider === "local" ? "Stays on this computer" : "Sent"}: ${sends.map(item => SENT[item]).join(", ")} ${provider === "local" ? "is read by" : "to"} ${provider === "openai" ? "OpenAI" : provider === "anthropic" ? "Anthropic" : "the local model"}, ${plain(model)}.`);
+  if (calls && !plan.judge.limit) io.err(`Sent to it: ${["request", "response", "requirements"].map(item => SENT[item as JudgeInput]).join(", ")}.`);
   if (calls && !judges) throw new Refused("A check uses a model judge. Add --allow-judges to allow its calls.");
   const { limit } = plan.judge;
   if (calls && limit && judgeCostUsd === null) {

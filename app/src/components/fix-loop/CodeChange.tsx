@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ChevronRight, FileCode2 } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -22,7 +22,8 @@ export function codeSentence({ status, count, complete, before, after }: CodeCha
 const version = (label: string, value: CodeChangeView["before"]) => value && <span>{label} <code className="font-mono text-[11px]" title={value.commit}>{value.commit.slice(0, 7)}</code>{value.dirty && " with uncommitted changes"}</span>;
 
 export function CodeChange({ change, sides, problem }: { change: CodeChangeView; sides: CodeSides; problem?: string | null }) {
-  const [open, setOpen] = useState(false), [all, setAll] = useState(false), id = useId();
+  const [open, setOpen] = useState(false), [all, setAll] = useState(false), id = useId(), next = useRef<HTMLLIElement>(null);
+  useEffect(() => { if (all) next.current?.focus(); }, [all]);
   const files = all ? change.files : change.files.slice(0, FIRST), hidden = change.count - files.length;
   const sentence = codeSentence(change, sides), extra = change.status === "changed" && !change.complete ? "Some files could not be compared." : null;
   return <div className="min-w-0 text-[13px] leading-5">
@@ -32,7 +33,7 @@ export function CodeChange({ change, sides, problem }: { change: CodeChangeView;
     {(change.before || change.after) && <p className="mt-0.5 flex flex-wrap gap-x-3 pl-6 text-xs text-rp-ink-muted">{version(`${sides.labels?.[0] ?? "Before"}:`, change.before)}{version(`${sides.labels?.[1] ?? "Now"}:`, change.after)}</p>}
     {open && change.files.length > 0 && <div id={id} className="mt-2 pl-6">
       <ul className="divide-y divide-rp-line-muted rounded-sm border border-rp-line">
-        {files.map(file => <li key={file.path} className="flex items-start gap-3 px-3 py-1.5"><code className="min-w-0 flex-1 break-all font-mono text-xs leading-5">{file.path}</code>
+        {files.map((file, index) => <li key={file.path} ref={index === FIRST ? next : undefined} tabIndex={index === FIRST ? -1 : undefined} className="flex items-start gap-3 px-3 py-1.5"><code className="min-w-0 flex-1 break-all font-mono text-xs leading-5">{file.path}</code>
           <span className="shrink-0 text-xs leading-5 text-rp-ink-muted">{KIND[file.kind] && `${KIND[file.kind]} · `}{CHANGE[file.change]}</span></li>)}
       </ul>
       {hidden > 0 && (all ? <p className="mt-2 text-xs text-rp-ink-muted">{plural(hidden, "more file")} not listed.</p>

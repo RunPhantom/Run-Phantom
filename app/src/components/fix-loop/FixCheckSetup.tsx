@@ -10,6 +10,8 @@ import { Button } from "../ui/button";
 import { Select } from "../ui/input";
 import { Skeleton } from "../ui/skeleton";
 import { CopyFixBrief } from "./CopyFixBrief";
+import { ceilUsd, usd } from "../evaluations/judge-text";
+import type { FailedCase } from "./answers";
 import { JudgeAgreement, judgeCalls, judgeQuestion, type Agreement } from "./JudgeAgreement";
 import { write, type SetupDraft, type Written } from "./draft";
 import { OwnChecks } from "./OwnChecks";
@@ -25,11 +27,12 @@ const keyOf = (source: CheckSource | Exclude<FixCheckSource, { kind: "rules" }>)
 const toSource = (source: CheckSource, runId: string): FixCheckSource => source.kind === "experiment" ? { kind: "experiment", experimentId: source.experimentId, caseId: source.caseId } : { kind: "case", runId, datasetId: source.datasetId, caseId: source.caseId };
 const errorText = (error: unknown) => error instanceof Error ? error.message : "Run Phantom did not answer.";
 
-export function FixCheckSetup({ runId, sources, draft, onDraft, onStarted, onShow }: { runId: string; sources: CheckSource[]; draft: SetupDraft; onDraft: (change: (draft: SetupDraft) => SetupDraft) => void; onStarted: (view: FixCheckView) => void; onShow: (check: { id: string; runId: string }) => void }) {
+export function FixCheckSetup({ runId, sources, draft, onDraft, onStarted, onShow, first }: { /** The failed result to start with. */ first?: FailedCase; runId: string; sources: CheckSource[]; draft: SetupDraft; onDraft: (change: (draft: SetupDraft) => SetupDraft) => void; onStarted: (view: FixCheckView) => void; onShow: (id: string) => void }) {
   const written = draft.written ?? NONE, { runs } = draft, [loose, setLoose] = useState(false);
   const change = (values: Partial<SetupDraft>) => onDraft(current => ({ ...current, ...values })), setWritten = (next: (list: Written[]) => Written[]) => onDraft(current => ({ ...current, written: next(current.written ?? NONE) }));
   const suggest = useCallback((rules: Rule[]) => onDraft(current => current.written ? current : { ...current, written: rules.map(write) }), [onDraft]);
-  const chosen = draft.chosen !== undefined && (draft.chosen === OWN || sources.some(item => keyOf(item) === draft.chosen)) ? draft.chosen : sources[0] ? keyOf(sources[0]) : OWN;
+  const wanted = first && sources.map(keyOf).find(key => key === keyOf({ kind: "experiment", ...first }));
+  const chosen = draft.chosen !== undefined && (draft.chosen === OWN || sources.some(item => keyOf(item) === draft.chosen)) ? draft.chosen : wanted ?? (sources[0] ? keyOf(sources[0]) : OWN);
   const ids = { runs: useId(), why: useId(), group: useId() };
 
   const reads = useMemo(() => written.map(item => readCheck(expandRule(item.rule))), [written]);
@@ -45,11 +48,11 @@ export function FixCheckSetup({ runId, sources, draft, onDraft, onStarted, onSho
     refetchInterval: query => query.state.data?.busy ? 2000 : false });
   const current = !!plan.data && !plan.isPlaceholderData && settled === source;
   const calls = plan.data ? judgeCalls(plan.data.judge, runs) : 0, question = calls ? judgeQuestion(plan.data!, runs) : "";
-  const [answer, setAnswer] = useState<{ question: string; value: Agreement | null }>({ question: "", value: null }), agreed = answer.question === question ? answer.value : null, busy = plan.data?.busy ?? null;
+  const [answer, setAnswer] = useState<{ question: string; value: Agreement | null }>({ question: "", value: null }), agreed = answer.question === question ? answer.value : null, busy = plan.data?.busy ?? null, minimum = plan.data?.judge.limit?.minimumUsd ?? 0;
   // One key per question that the person agreed to, so a repeated press or a lost answer cannot run the agent twice.
   const request = useMemo<FixCheckRequest | null>(() => source ? { source, runs, operationKey: operationKey(), allowSideEffects: true, ...(agreed === "unlimited" ? { allowModelJudges: true as const } : agreed ? { judgeConsent: agreed } : {}) } : null, [source, runs, agreed]);
   const start = useMutation({ mutationFn: (value: FixCheckRequest) => fixLoopApi.start(value), retry: (count, error) => count < 1 && !(error instanceof ApiError), onSuccess: onStarted });
-  const reason = own && built.problem ? built.problem : plan.isError ? errorText(plan.error) : !current ? "Reading the original run." : plan.data!.problem ?? (busy ? `A fix check of ${busy.runName} is running. Only one can run at a time.` : calls && !agreed ? "Agree to the model judge first." : null);
+  const reason = own && built.problem ? built.problem : plan.isError ? errorText(plan.error) : !current ? "Reading the original run." : plan.data!.problem ?? (busy ? `A fix check of ${busy.runName} is running. Only one can run at a time.` : calls && !agreed ? "Agree to the model judge first." : agreed && agreed !== "unlimited" && agreed.maxCostUsd < minimum ? `Raise the cost limit to at least ${usd(ceilUsd(minimum))}. Less cannot pay for grading one run.` : null);
 
   const blocked = plan.isError || current && (!!plan.data?.problem || !!busy);
   return <>
@@ -76,7 +79,7 @@ export function FixCheckSetup({ runId, sources, draft, onDraft, onStarted, onSho
     <div className="sticky bottom-0 mt-auto border-t border-rp-line bg-rp-surface px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6">
       <p className="text-[13px] leading-5 text-rp-ink"><strong className="font-medium">This runs your agent {times(runs)}.</strong> It may call paid models and change real data.</p>
       <Button className="mt-3 w-full sm:w-auto [@media(pointer:coarse)]:min-h-11" disabled={!!reason || !request} loading={start.isPending} aria-describedby={reason ? ids.why : undefined} onClick={() => { if (request) start.mutate(request); }}>Run my agent {times(runs)}</Button>
-      {reason && <p id={ids.why} role={blocked ? "status" : undefined} className={`mt-2 flex items-start gap-1.5 text-xs leading-5 ${blocked ? "text-rp-ink" : "text-rp-ink-muted"}`}>{blocked && <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-rp-warning" />}<span className="min-w-0 break-words">{reason}{busy && current && !plan.data!.problem && <> <button type="button" onClick={() => onShow(busy)} className="font-medium text-rp-blue hover:underline [@media(pointer:coarse)]:min-h-11">Open that check</button></>}</span></p>}
+      {reason && <p id={ids.why} role={blocked ? "status" : undefined} className={`mt-2 flex items-start gap-1.5 text-xs leading-5 ${blocked ? "text-rp-ink" : "text-rp-ink-muted"}`}>{blocked && <TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-rp-warning" />}<span className="min-w-0 break-words">{reason}{busy && current && !plan.data!.problem && <> <button type="button" onClick={() => onShow(busy.id)} className="font-medium text-rp-blue hover:underline [@media(pointer:coarse)]:min-h-11">Open that check</button></>}</span></p>}
       {start.isError && <p role="alert" className="mt-2 text-xs leading-5 text-rp-danger">{errorText(start.error)}</p>}
     </div>
   </>;

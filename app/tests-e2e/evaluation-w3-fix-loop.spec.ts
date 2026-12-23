@@ -59,9 +59,9 @@ test("a failed case can be checked and handed to a coding agent, and a compariso
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await withRepository(runtime.profile, url, async ({ edit }) => {
     const shot = (name: string) => info.outputPath(name), json = async <T>(response: Promise<{ json(): Promise<unknown> }>) => await (await response).json() as T;
-    const revision = await json<DatasetRevision>(request.post(`${url}/api/evaluations/datasets/import`, { data: { format: "runphantom-evaluations/v1", name: "Support agent", cases: [{ name: "Refund needs confirmation", input: INPUT, tags: [], rules: [ASKS] }] } }));
+    const revision = await json<DatasetRevision>(request.post(`${url}/api/evaluations/datasets/import`, { data: { format: "runphantom-evaluations/v1", name: "Support agent", cases: [{ name: "Refund needs confirmation", input: INPUT, tags: [], rules: [ASKS] }, { name: "Answers in one line", input: INPUT, tags: [], rules: [{ kind: "output", operation: "contains", value: "4471" }] }] } }));
     const grade = async (runId: string, name: string) => {
-      const { id } = await json<Experiment>(request.post(`${url}/api/evaluations/experiments`, { data: { datasetId: revision.datasetId, name, assignments: [{ caseId: revision.cases[0].id, runId }] } }));
+      const { id } = await json<Experiment>(request.post(`${url}/api/evaluations/experiments`, { data: { datasetId: revision.datasetId, name, assignments: revision.cases.map(item => ({ caseId: item.id, runId })) } }));
       await expect.poll(async () => (await json<Experiment>(request.get(`${url}/api/evaluations/experiments/${id}`))).status).toBe("completed");
       return id;
     };
@@ -82,6 +82,11 @@ test("a failed case can be checked and handed to a coding agent, and a compariso
     await page.keyboard.press("Escape");
     await expect(details.getByRole("button", { name: "Fixed 1 of 1", exact: true })).toBeFocused();
     await page.setViewportSize({ width: 1440, height: 900 });
+    // The same run failed this case too, and nobody has checked it again.
+    await page.goto(`${url}/evaluations/experiments/${before}?case=${revision.cases[1].id}`);
+    await details.getByRole("button", { name: "Check my fix", exact: true }).click();
+    await expect(panel(page).getByRole("radio", { name: /Answers in one line/ })).toBeChecked();
+    await page.keyboard.press("Escape");
 
     const checks = await json<{ checks: Array<{ id: string }> }>(request.get(`${url}/api/evaluations/fix-checks?runId=${(await json<Experiment>(request.get(`${url}/api/evaluations/experiments/${before}`))).results[0].runId}`));
     const { repeats } = await json<{ repeats: Array<{ runId: string }> }>(request.get(`${url}/api/evaluations/fix-checks/${checks.checks[0].id}`));
