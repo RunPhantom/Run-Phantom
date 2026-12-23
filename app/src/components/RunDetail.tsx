@@ -25,7 +25,7 @@ import { Button as UiButton, buttonVariants } from "@/components/ui/button";
 import { Badge as UiBadge, badgeVariants } from "@/components/ui/badge";
 import { fieldClassName } from "@/components/ui/input";
 import { plural, runDisplayName, runStatusTone, isoTimestamp, safeDecodeParam } from "../utils/helpers";
-import { deriveRunStatus, runErrorEvidenceFromSpans, runInProgress, RUN_QUIET_AFTER_MS, type RunStatusEvidence, type RunStatusSummary } from "../../../src/run-status";
+import { countedErrorSpans, deriveRunStatus, runErrorEvidenceFromSpans, runInProgress, RUN_QUIET_AFTER_MS, type RunStatusEvidence, type RunStatusSummary } from "../../../src/run-status";
 import { useRunStatus } from "../hooks/use-run-status";
 import { localRunSummary } from "../utils/run-summary";
 import { buildReplayModelOptions } from "../utils/replay-models";
@@ -1459,7 +1459,7 @@ export function RunDetail({ runId, routeBase, initialData, isReplay, onForkStart
       spans: headerSpans.length,
       tools: countedToolSpans(headerSpans, agentRootIds).length,
       llms: headerSpans.filter(s => s.span_type?.includes("LLM")).length,
-      errors: headerSpans.filter(s => s.status === "ERROR").length,
+      errors: countedErrorSpans(headerSpans).length,
       dur: headerRun.last_updated_at - headerRun.started_at,
       agents: subAgentCount,
       inTokens: tokens.reduce((sum, value) => sum + value.inTok, 0),

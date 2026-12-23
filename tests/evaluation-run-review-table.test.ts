@@ -1,7 +1,11 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { getDbPath, getDrizzleDb } from "../src/db";
+import { loadSnapshot } from "../src/evaluations/loader";
+import { evaluateRule } from "../src/evaluations/rules";
+import { readRunWindow } from "../src/stats/run-facts";
 import { reportedFailure } from "../src/evaluations/run-review/outcome";
 import { effectOf } from "../src/evaluations/run-review/wording";
-import { problems, review, temporaryWorkspace, type Scene, type Step } from "./helpers/run-review";
+import { area, captureScene, problems, review, temporaryWorkspace, type Scene, type Step } from "./helpers/run-review";
 
 let close: () => void;
 beforeAll(() => { close = temporaryWorkspace(); });
@@ -68,4 +72,29 @@ test("a tool that runs commands takes its effect from the command", () => {
   const effects = ["git status && git diff | head", "cat a.txt > b.txt", "npm test", "select 1", "insert into t values(1)", "insert into t values(1) on conflict do nothing", "find . -name x -delete"].map(command => effectOf("execute_command", { command }));
   expect(effects).toEqual(["read", "unknown", "unknown", "read", "write", "unknown", "unknown"]);
   expect([effectOf("Bash", {}), effectOf("run_tests", {}), effectOf("execute_payment", {})]).toEqual(["unknown", "unknown", "write"]);
+});
+
+describe("the parts of a review agree with each other", () => {
+  const refund: Step = { tool: "issue_refund", args: { order_id: "9001" }, error: "Ledger closed" };
+  test("a run that failed has no clear reply and no clear tool calls beside it", () => {
+    const result = review({ id: "failed refund", user: "Refund order 9001", steps: [refund], reply: "I could not refund it, because the ledger is closed.", failed: "Ledger closed" });
+    expect(problems(result)).toEqual(["The run failed", "issue_refund failed"]);
+    expect(area(result, "tools")).toMatchObject({ state: "problem", text: "issue_refund failed." });
+    expect(area(result, "reply")).toMatchObject({ state: "notChecked", text: "The text does not stop in the middle, but the run failed, so it may not be the final reply." });
+    expect(result.areas.filter(item => item.state === "clear").map(item => item.area)).not.toContain("ending");
+  });
+  test("a failure that the reply admits, in a run that finished, points at its note", () => {
+    const result = review({ id: "admitted refund", user: "Refund order 9001", steps: [refund], reply: "I could not refund it, because the ledger is closed." });
+    expect(problems(result)).toEqual([]);
+    expect([area(result, "tools").state, area(result, "reply").state]).toEqual(["noted", "clear"]);
+  });
+});
+
+test("a check that counts failed steps names the same number as the Runs table", () => {
+  captureScene({ id: "counted", steps: [{ tool: "issue_refund", args: {}, error: "Ledger closed" }], failed: "Ledger closed" });
+  const result = evaluateRule({ kind: "errors", max: 0 }, loadSnapshot("counted")), [row] = readRunWindow(getDrizzleDb().$client, getDbPath(), "r.id=?", ["counted"]);
+  expect(row.facts.errorCount).toBe(1);
+  expect(result).toMatchObject({ status: "fail", actual: 2, reason: "1 step failed: issue_refund. The run itself failed too, so this check counts 2. The limit is 0." });
+  captureScene({ id: "root only", steps: [], failed: "Ledger closed" });
+  expect(evaluateRule({ kind: "errors", max: 0 }, loadSnapshot("root only"))).toMatchObject({ actual: 1, reason: "1 step failed. The limit is 0." });
 });

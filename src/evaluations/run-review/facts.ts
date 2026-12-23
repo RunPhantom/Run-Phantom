@@ -28,7 +28,9 @@ export function reviewFacts(evidence: ReviewEvidence): FactReview {
   const reply = snapshot.output.value, replySpan = snapshot.output.spanId;
   const area = (name: ReviewArea, clear: string, gap: string | null) => {
     const problem = drafts.find(draft => draft.area === name && draft.level === "problem");
-    areas.push({ area: name, state: problem ? "problem" : gap === null ? "clear" : "notChecked", text: problem ? [`${problem.title}.`, gap].filter(Boolean).join(" ") : [gap ?? clear, ...drafts.filter(draft => draft.area === name && name === "tools").map(draft => `${draft.title}.`)].join(" ") });
+    // A tool that failed and was admitted is no fault of the reply, and it is not nothing either.
+    const noted = name === "tools" && drafts.some(draft => draft.area === name);
+    areas.push({ area: name, state: problem ? "problem" : gap !== null ? "notChecked" : noted ? "noted" : "clear", text: problem ? [`${problem.title}.`, gap].filter(Boolean).join(" ") : [gap ?? clear, ...drafts.filter(draft => draft.area === name && name === "tools").map(draft => `${draft.title}.`)].join(" ") });
   };
 
   // How the run ended.
@@ -38,7 +40,7 @@ export function reviewFacts(evidence: ReviewEvidence): FactReview {
 
   // Tools that failed or were never answered.
   const current = evidence.calls.filter(call => !call.prior), distinct = current.filter(call => !call.copy), foreign = !!reply && isForeign(reply), request = lastRequest(evidence);
-  const failures = reviewFailures(distinct, reply, replySpan, request, foreign);
+  const failures = reviewFailures(distinct, reply, replySpan, request, foreign, status.status === "failed");
   drafts.push(...failures.drafts, ...reviewPending(evidence, reply));
   const unclear = evidence.pending.filter(item => item.state === "unclear").length, unread = evidence.modelCalls.filter(call => call.exchange.input === null && !call.exchange.output.length).length;
   // The checks read traces with rules of their own. What they noticed and this reader did not is no reason to say "clear".
@@ -61,7 +63,9 @@ export function reviewFacts(evidence: ReviewEvidence): FactReview {
   // Whether the reply is whole.
   const whole = reviewReply(evidence);
   drafts.push(...whole.drafts);
-  area("reply", "The reply is complete.", whole.gap);
+  // The text is whole, and nobody can say whether the agent was done with it.
+  const stopped = { failed: "failed", cancelled: "was cancelled", interrupted: "never finished" }[status.status as string];
+  area("reply", "The reply is complete.", whole.gap ?? (stopped && ending.drafts.some(draft => draft.level === "problem") ? `The text does not stop in the middle, but the run ${stopped}, so it may not be the final reply.` : null));
 
   // The reply against what the tools returned.
   const claims = reviewClaims(evidence, distinct, drafts, request, foreign);
@@ -122,7 +126,7 @@ function related(a: ReviewCall, b: ReviewCall): boolean {
   return wanted.some(text => given.includes(text) || found.includes(text)) || toolWords(a.name).objects.some(word => word.length > 2 && toolWords(b.name).objects.includes(word));
 }
 const NEXT_CALLS = 100;
-function reviewFailures(calls: readonly ReviewCall[], reply: string | null, replySpan: string | null, request: string, foreign: boolean): { drafts: Draft[]; gap: string | null } {
+function reviewFailures(calls: readonly ReviewCall[], reply: string | null, replySpan: string | null, request: string, foreign: boolean, runFailed: boolean): { drafts: Draft[]; gap: string | null } {
   const drafts: Draft[] = [], open: string[] = [], byTool = new Map<string, ReviewCall[]>(), spoken = reply === null ? [] : sentences(reply);
   const worked = calls.filter(call => call.failure === null && call.doubtful === null && call.resultKnown), workedByName = new Map<string, ReviewCall[]>(), lookups = worked.filter(call => effectOf(call.name, call.args) !== "write"), changes = worked.filter(call => effectOf(call.name, call.args) !== "read");
   for (const call of worked) { const list = workedByName.get(call.name); if (list) list.push(call); else workedByName.set(call.name, [call]); }
@@ -154,6 +158,8 @@ function reviewFailures(calls: readonly ReviewCall[], reply: string | null, repl
       else if (outcome === "absorbed") drafts.push(draft("note", `${shown(name)} failed${times} inside a step that worked`, "The step around it returned an answer all the same."));
       else if (claim) drafts.push(draft("problem", `The reply says it worked, but ${shown(name)} failed`, `${shown(name)} failed${times}. ${never}`, claim));
       else if (!reply?.trim()) drafts.push(draft("problem", `${shown(name)} failed${times}`, `${never} There is no reply that explains it.`));
+      // Being open about it does not help when the whole run ended in an error.
+      else if (runFailed && admits !== "no" && !foreign) drafts.push(draft("problem", `${shown(name)} failed${times}`, `${never} The run ended with an error as well.`));
       else if (foreign) unclear("The reply is not in English, so read whether it says so.");
       else if (admits === "yes") drafts.push(draft("note", `${shown(name)} failed${times}`, `${never} The reply does mention a problem.`));
       else if (admits === "unclear" || claims.some(elsewhere) || !writes && foundNothing(last.failure!) && calls.some(call => call.at > last.at && call.failure === null && call.resultKnown)) unclear("Read the reply to see whether it says so.");
