@@ -51,7 +51,7 @@ export function reviewFacts(evidence: ReviewEvidence): FactReview {
   const repeated = reviewRepeats(distinct, evidence, request);
   drafts.push(...repeated.drafts);
   const unknownArgs = distinct.filter(call => !call.argsKnown).length;
-  area("repeats", repeated.any ? "Some calls were repeated. The notes say which." : distinct.length > 1 ? "No tool was called twice with the same input." : distinct.length ? "Only one tool was called." : "No tool call was found.",
+  area("repeats", repeated.any ? `Some calls were repeated. ${repeated.drafts.length ? "The notes say which." : "The first try failed, or the answers differed."}` : distinct.length > 1 ? "No tool was called twice with the same input." : distinct.length ? "Only one tool was called." : "No tool call was found.",
     repeated.gap ?? (unknownArgs > 1 ? `The input of ${plural(unknownArgs, "tool call")} was not recorded.` : !distinct.length && unread ? "It is not clear whether tools were used." : null));
 
   // Whether the reply is whole.

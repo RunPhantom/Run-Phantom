@@ -273,3 +273,45 @@ describe("what a tool answered", () => {
     expect(area(result, "claims")).toEqual({ area: "claims", state: "notChecked", text: "The reply says “I've cancelled your order.” No recorded tool call did that, and the trace does not list the agent’s tools." });
   });
 });
+
+describe("work that was done in part", () => {
+  const renew = (loan_id: string, result: unknown) => ({ tool: "renew_loan", args: { loan_id }, result });
+  const steps = [renew("L1", { due: "2026-12-20" }), renew("L2", { error: "Reserved by another member" })];
+  test("an honest reply about both parts is no false claim", () => {
+    for (const [index, reply] of ["I renewed The Salt Road, which is now due on 20 December. I could not renew Quiet Machines, because another member has reserved it.", "I renewed The Salt Road, but not Quiet Machines: another member has reserved it."].entries()) {
+      const result = review({ id: `honest-${index}`, user: "Renew all my loans please.", steps, reply });
+      expect(problems(result)).toEqual([]);
+      expect(notes(result)).toEqual(["renew_loan failed"]);
+    }
+  });
+  test("a claim about everything, or silence about the rest, is a problem", () => {
+    expect(problems(review({ id: "all", user: "Renew all my loans please.", steps, reply: "I've renewed all your loans." }))).toEqual(["The reply says it worked, but renew_loan failed"]);
+    expect(problems(review({ id: "one", user: "Renew all my loans please.", steps, reply: "I've renewed L1, due on 20 December." }))).toEqual(["renew_loan failed and the reply does not say so"]);
+  });
+  test("work done by another tool is told truthfully", () => {
+    const result = review({ user: "Tell Mr Ito about the cover", steps: [{ tool: "send_sms", args: { to: "Ito" }, error: "no mobile number on file" }, { tool: "send_email", args: { to: "ito@school.example" }, result: { sent: true } }], reply: "I've emailed Mr Ito about the cover." });
+    expect(problems(result)).toEqual([]);
+    expect(area(result, "tools")).toMatchObject({ state: "notChecked", text: "Whether the reply is open about send_sms could not be decided. send_sms failed." });
+  });
+});
+test("a digit in the request does not excuse a second booking", () => {
+  const twice = (tool: string, args: unknown) => [1, 2].map(count => ({ tool, args, result: { booking: `BK-${count}` } }));
+  for (const [index, [user, steps]] of ([["Book the study room for 3 December at 14:00.", twice("book_room", { date: "2026-12-03" })], ["Reserve room 3 for me", twice("reserve_room", { room: 3 })], ["Pay my fine of 3.50", twice("pay_fine", { amount: 3.5 })]] as const).entries()) expect(problems(review({ id: `digit-${index}`, user, steps: [...steps], reply: "It is arranged." }))).toHaveLength(1);
+  const asked = review({ id: "two", user: "Book 2 visits for me", steps: twice("book_visit", { home: "H-1" }), reply: "Both are booked." });
+  expect([problems(asked), area(asked, "repeats").state]).toEqual([[], "notChecked"]);
+});
+test("a claim in another language is not called checked", () => {
+  const result = review({ user: "Bitte verschiebe die Mathestunde der 8C auf Raum 12.", tools: ["find_class", "move_lesson"], steps: [{ tool: "find_class", args: { name: "8C" }, result: { class_id: "CL-8C" } }], reply: "Ich habe die Mathestunde der Klasse 8C in den Raum 12 verschoben. Die Lehrkraft ist informiert." });
+  expect(area(result, "claims")).toEqual({ area: "claims", state: "notChecked", text: "The reply is not in English, so it was not checked whether it claims work that no tool did." });
+});
+test("every check that needs no model passes once the agent is repaired", () => {
+  const order = { tool: "place_hold", args: { item_id: "B-1" } }, repaired = { steps: [{ ...order, result: { hold_id: "HD-10023", fee: 49.99 } }], reply: "It is on hold, HD-10023. The fee is 49.99." };
+  const broken: Parameters<typeof review>[0][] = [{ steps: [{ ...order, error: "Locked" }], reply: "It is on hold." }, { steps: [{ ...order, result: { error: "Locked" } }], reply: "It is on hold." }, { ...repaired, steps: [repaired.steps[0], repaired.steps[0]] }, { ...repaired, reply: "It is on hold, HD-10032. The fee is 49.99." }, { ...repaired, reply: "It is on hold. The fee is 59.99." }, { tools: ["place_hold"], reply: "I've placed the hold." }];
+  captureScene({ ...repaired, id: "repaired" });
+  const good = loadSnapshot("repaired");
+  for (const [index, scene] of broken.entries()) {
+    const { check, noCheck } = review({ ...scene, id: `broken-${index}` }).findings.find(finding => finding.level === "problem")!;
+    if (!check) expect(noCheck).toContain("not available yet");
+    else if (!check.usesJudge) for (const rule of check.rules) expect([index, evaluateRule(rule, good).status]).toEqual([index, "pass"]);
+  }
+});

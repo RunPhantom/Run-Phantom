@@ -65,7 +65,7 @@
 .run-review-create a { color: var(--rp-blue); text-decoration: underline; text-underline-offset: 3px; }
 .run-review-create .run-review-actions { margin-top: 4px; }
 .run-review-notes summary { cursor: pointer; }
-.run-review-notes summary h3 { display: inline; font-size: 13px; font-weight: 600; }
+.run-review-notes summary h3 { display: inline; font-variant-numeric: lining-nums; font-size: 13px; font-weight: 600; }
 .run-review-notes[open] summary { margin-bottom: 10px; }
 .run-review-notes summary:focus-visible, .run-review-preview summary:focus-visible, .run-review-preview pre:focus-visible, .run-review-ai-state a:focus-visible, .run-review-plan a:focus-visible, .run-review-create a:focus-visible, .run-review-filter button:focus-visible, .run-review-list button:focus-visible { outline: 2px solid var(--rp-focus); outline-offset: 2px; border-radius: 2px; }
 
