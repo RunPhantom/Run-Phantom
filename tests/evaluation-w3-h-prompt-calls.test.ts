@@ -179,7 +179,7 @@ describe("a message list that was cut short", () => {
       const { messages: read, messagesComplete } = only({ "gen_ai.input.messages": text.slice(0, length) });
       // Too little to read is a prompt that was not captured.
       if (read) expect(messagesComplete).toBe(false);
-      else expect(length).toBeLessThan(20);
+      else expect(length).toBeLessThan(text.indexOf("Be "));
       for (const message of read ?? []) expect(message.content).not.toContain('"role"');
       if (length > text.indexOf('{"role":"user"')) expect(read![0]).toEqual({ role: "system", content: 'Be "brief".' });
     }
