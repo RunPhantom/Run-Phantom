@@ -87,6 +87,25 @@ export function databaseInUse(databasePath: string): boolean {
   } catch (error) { return (error as { code?: string }).code === "SQLITE_BUSY"; } finally { lock?.close(); }
 }
 
+/** Windows can keep the files of a process open for a moment after it has ended. */
+export async function databaseReleased(databasePath: string, timeoutMs = 3_000): Promise<boolean> {
+  for (const deadline = Date.now() + timeoutMs; databaseInUse(databasePath);) {
+    if (Date.now() >= deadline) return false;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  return true;
+}
+/** For the same reason, a file that cannot be removed yet is tried again for a while. */
+export async function removeReleased(target: string, timeoutMs = 3_000): Promise<void> {
+  for (const deadline = Date.now() + timeoutMs; ;) {
+    try { rmSync(target, { recursive: true, force: true }); return; }
+    catch (error) {
+      if (process.platform !== "win32" || !["EBUSY", "EPERM", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "") || Date.now() >= deadline) throw error;
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+}
+
 export const pidFile = (stateDir: string) => path.join(stateDir, "runphantom.pid");
 export const portFile = (stateDir: string) => path.join(stateDir, "runphantom.port");
 

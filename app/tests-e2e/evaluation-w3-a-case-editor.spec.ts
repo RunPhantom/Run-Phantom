@@ -295,8 +295,12 @@ test("a suggested dataset name that arrives late never mixes with a typed one", 
   await page.goto(newCase(url, "failed"));
   await expect(row(page, 1)).toContainText("Failed");
   const name = page.getByRole("textbox", { name: "Dataset name", exact: true });
-  await expect(name).toBeDisabled();
+  // The suggestion must not appear under the cursor, also before the first letter.
+  await name.focus();
   release();
+  await expect(page.getByRole("button", { name: "Save case", exact: true })).toBeEnabled();
+  await expect(name).toHaveValue("");
+  await name.blur();
   await expect(name).toHaveValue("Billing agent cases");
   await name.fill("Refund attempts");
   await saveCase(page, "Refund attempts", 2);

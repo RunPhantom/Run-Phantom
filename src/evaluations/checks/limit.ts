@@ -41,13 +41,14 @@ function evaluate(rule: LimitRule, snapshot: Snapshot): CheckOutcome {
   return { status: "pass", reason: measured.sentence, ...outcome };
 }
 
-function measureModelCalls({ max }: LimitRule, { complete, modelCalls, agentCalls }: Snapshot): Measured | string {
+function measureModelCalls({ max }: LimitRule, { complete, modelCalls, agentCalls, otherAgentAsked }: Snapshot): Measured | string {
   if (!complete) return "The trace has no finished end, so later model calls may be missing.";
   // Recorded calls stay a fact, so enough of them break a maximum even in a run that nobody checked for missing ones.
   if (modelCalls === undefined || agentCalls === undefined && !(modelCalls !== null && max !== undefined && modelCalls > max)) return "Saved before Run Phantom counted model calls. Run this case once more.";
   if (modelCalls === null || !Number.isSafeInteger(modelCalls) || modelCalls < 0) return "The number of model calls is not available.";
   // A run without a recorded call may still have made some. Calls inside a tool are not those of the agent, but enough of them break a maximum.
-  if (modelCalls === 0 || agentCalls === "missing" && !(max !== undefined && modelCalls > max)) return "No model call was recorded for the agent, so the number of calls is not known. Turn on tracing of model calls in the exporter and capture the run again.";
+  if (modelCalls === 0 || agentCalls === "missing" && !(max !== undefined && modelCalls > max)) return otherAgentAsked ? "Model calls were recorded only for an agent with another name, so the number of calls of this agent is not known. Trace the model calls of the main agent as well, or give both agent steps one name if they are the same agent."
+    : "No model call was recorded for the agent, so the number of calls is not known. Turn on tracing of model calls in the exporter and capture the run again.";
   return { value: exactNumber(modelCalls), sentence: `The model was called ${plural(modelCalls, "time")}.`, spanIds: [] };
 }
 

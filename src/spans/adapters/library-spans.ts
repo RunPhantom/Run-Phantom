@@ -82,7 +82,7 @@ export function surroundingPayload(spanType: AdapterInput["spanType"], attrs: Ad
   const found = eventConversation(events);
   const read = readGenAiConversation([], finalReply(found.output.length ? found.output : list(attrs["gen_ai.output.messages"])), null);
   const final = attrs.final_result;
-  return { input: question(found.input.length ? found.input : list(attrs["gen_ai.input.messages"])), output: read.output ?? (present(final) && attrs["gen_ai.agent.name"] !== undefined ? String(final) : undefined) };
+  return { input: question(found.input.length ? found.input : list(attrs["gen_ai.input.messages"])), output: (read.output?.trim() ? read.output : undefined) ?? (present(final) && attrs["gen_ai.agent.name"] !== undefined ? String(final) : undefined) };
 }
 
 /**

@@ -129,6 +129,17 @@ test.each<[string, Step["events"]]>([
   expect(judge(tools("forbidden"), agent({ events }), model())).toBe("inconclusive");
 });
 
+test("of two agents that state their replies in events, the one with the last word counts", () => {
+  const one = (own: number, at: number, reply: string): Step[] => [agent({ id: own, parent: 9, at, end: at + 90, events: [["gen_ai.choice", { message: reply }]] }), model({ id: own + 1, parent: own, at: at + 1, end: at + 80, events: [["gen_ai.choice", { message: reply }]] })];
+  expect(snapshot({ id: 9, at: 0, end: 300 }, ...one(1, 0, "This is about billing."), ...one(3, 100, "fine")).output).toMatchObject({ value: "fine", source: "terminalGeneration", complete: true });
+});
+
+test("an agent that stopped on a request for a tool has no reply of its own", () => {
+  const asks = { message: { role: "assistant", content: "I will refund it", tool_calls: call } };
+  const steps = [agent({ events: [["gen_ai.choice", asks]] }), model({ events: [["gen_ai.choice", asks]] })];
+  for (const rule of [text("contains", "refund"), tools("forbidden")]) expect(judge(rule, ...steps)).toBe("inconclusive");
+});
+
 test("the reply of an agent that recorded its whole turn is what it said after the last tool", () => {
   const turn = [{ role: "assistant", parts: [{ type: "text", content: "I refunded nothing yet, checking" }, { type: "tool_call", id: "c1", name: "look", arguments: {} }] }, { role: "tool", parts: [{ type: "tool_call_response", id: "c1", response: "refunded" }] }, { role: "assistant", parts: [{ type: "text", content: "fine" }] }];
   const steps = [agent({ values: { "gen_ai.output.messages": turn } }), model()];

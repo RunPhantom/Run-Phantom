@@ -4,8 +4,9 @@ import { once } from "node:events";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { limit } from "./helpers/limit";
 
-// Most of the time is spent waiting for late steps, so the scenarios run side by side. Bun runs 20 at once. The first four are short and make room for the rest.
+// Most of the time is spent waiting for late steps, so the scenarios run side by side, six at once as in `playScenarios`. The first four are short and make room for the rest.
 const scenarios = {
   refusals: "what cannot be checked is refused before the agent runs",
   traced: "a comparison and the brief name the files that changed between two repeats",
@@ -34,7 +35,8 @@ const scenarios = {
   expected: "a judge reads the expected answer of the case",
   proven: "a repeat that ended in an error can still prove a failure",
 };
-for (const [scenario, title] of Object.entries(scenarios)) test.concurrent.skipIf(process.platform === "win32")(title, async () => {
+const inTurn = limit(6);
+for (const [scenario, title] of Object.entries(scenarios)) test.concurrent.skipIf(process.platform === "win32")(title, () => inTurn(async () => {
   const home = mkdtempSync(path.join(realpathSync(tmpdir()), "rp-fix-loop-"));
   const child = spawn(process.execPath, ["--no-env-file", path.resolve(import.meta.dir, "fixtures/fix-loop-control.ts"), scenario], {
     cwd: path.resolve(import.meta.dir, ".."), env: { HOME: home, USERPROFILE: home, PATH: process.env.PATH, RUNPHANTOM_DB_PATH: path.join(home, "db", "fixture.db"),
@@ -49,4 +51,4 @@ for (const [scenario, title] of Object.entries(scenarios)) test.concurrent.skipI
     expect(code, output).toBe(0);
     expect(output).toContain(`passed ${scenario}`);
   } finally { clearTimeout(deadline); rmSync(home, { recursive: true, force: true }); }
-}, 120_000);
+}), 600_000);

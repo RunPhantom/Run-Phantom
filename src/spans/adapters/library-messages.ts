@@ -144,12 +144,10 @@ export const list = (value: unknown): Row[] => { const items = decode(value); re
 
 const spoken = (value: unknown, role: string): Row[] => rows(list(value).map(item => message(roleOf(item.role ?? role), item)));
 
-/** An agent can record its whole turn. Its reply is what it said after the last tool, not what it said on the way. */
+/** An agent can record its whole turn. Its reply is the last message, unless that ends with a request for a tool. The same rule as `lastGenAiReply`. */
 export function finalReply(messages: readonly Row[]): Row[] {
-  const speaker = (item: Row) => roleOf(item.role ?? "assistant");
-  const usesTool = (item: Row) => speaker(item) === "tool" || list(message(speaker(item), item)?.parts).some(({ type }) => /tool|function/.test(String(type)));
-  const after = messages.slice(messages.map(usesTool).lastIndexOf(true) + 1);
-  return (after.length ? after : messages.slice(-1)).filter(item => speaker(item) === "assistant");
+  const last = messages.at(-1), role = roleOf(last?.role ?? "assistant");
+  return last && role === "assistant" && list(message(role, last)?.parts).at(-1)?.type !== "tool_call" ? [last] : [];
 }
 
 /** A message list, or the text alone. */

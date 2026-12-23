@@ -201,6 +201,13 @@ function readModelSpans(spans: readonly ToolEvidenceSpan[], names: ToolNames) {
 /** Whether a model call wrote words, in whichever attribute or event its exporter keeps them. */
 export const wroteWords = ({ attributes, events, output }: ToolEvidenceSpan): boolean => holdsWords(output ?? null)
   || [...Object.entries(attributes ?? {}), ...(events?.events ?? []).flatMap(event => /^gen_ai\.(?:user|system|assistant|tool)\.message$/.test(event.name) ? [] : Object.entries(event.attributes))].some(([key, value]) => isResponseKey(key) && holdsWords(value, isReplyText(key) ? 1 : 0));
+/** Tools through which a framework returns the final answer. Pydantic AI adds the name of the type if there are several. */
+const OUTPUT_TOOL = /^final_(?:result|answer|output)(?:_|$)/;
+/** Whether every tool that this model call asked for is one of those. */
+export function asksOnlyForOutput(span: ToolEvidenceSpan): boolean {
+  const response = readModelSpans([span], new ToolNames())[0]?.response ?? [];
+  return response.length > 0 && response.every(({ name }) => name !== null && OUTPUT_TOOL.test(name));
+}
 /** The model calls of the agents in a run, with what each of them shows about its reply. Calls inside a tool or a subagent are left out. */
 export function agentModelCalls(spans: readonly ToolEvidenceSpan[]): Array<{ id: string; /** It wrote something other than a request for a tool. */ answered: boolean }> {
   return readModelSpans(spans, new ToolNames()).flatMap(({ asked, span, silent, response, unreadable }) => asked ? [{ id: span.id, answered: !silent && !response.length && !unreadable && !span.failed || wroteWords(span) }] : []);

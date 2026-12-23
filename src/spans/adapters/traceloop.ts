@@ -162,6 +162,20 @@ export function readGenAiConversation(input: unknown, output: unknown, system: u
   return { messages, userMessage: lastUserText(messages), systemPrompt, output: outputText };
 }
 
+/**
+ * The reply that an agent step states as messages. Such a step can list the whole conversation, so only its last message is
+ * the reply, and only if it does not end with a request for a tool.
+ */
+export function lastGenAiReply(messages: unknown): string | undefined {
+  if (typeof messages !== "string") return undefined;
+  const parsed = parseJsonOrRaw(messages), last: unknown = Array.isArray(parsed) ? parsed.at(-1) : undefined;
+  if (!last || typeof last !== "object" || /^(?:user|system|tool)$/.test(String((last as Record<string, unknown>).role))) return undefined;
+  const { parts, content, tool_calls: calls, function_call: call } = last as Record<string, unknown>, list: unknown[] = Array.isArray(parts) ? parts : Array.isArray(content) ? content : [];
+  if (call || Array.isArray(calls) && calls.length || /^(?:tool[-_]?(?:call|use)|function_?call)$/i.test(String((list.at(-1) as Record<string, unknown> | undefined)?.type))) return undefined;
+  const text = genAiHasTextContent(last) ? genAiTextContent(last) : "";
+  return text.trim() ? text : undefined;
+}
+
 function normalizeLegacyIndexedGenAiMessages(attrs: Record<string, string | number | boolean>) {
   const promptIndexes = indexedAttrNumbers(attrs, "gen_ai.prompt.");
   const completionIndexes = indexedAttrNumbers(attrs, "gen_ai.completion.");
@@ -183,6 +197,7 @@ function normalizeLegacyIndexedGenAiMessages(attrs: Record<string, string | numb
   }
 
   const outputPayload = completionIndexes
+    .filter((index) => !/^(?:thinking|reasoning)$/.test(String(attrs[`gen_ai.completion.${index}.role`])))
     .map((index) => normalizeLegacyOutputContent(attrs[`gen_ai.completion.${index}.content`]))
     .filter(Boolean)
     .join("\n\n") || undefined;
@@ -326,7 +341,8 @@ function genAiTextPartContent(part: unknown): string {
   ) {
     return "";
   }
-  if (obj.type === "text") return extractContent(obj);
+  // What the model thought and the bytes of a file are no words of its reply.
+  if (obj.thought === true || typeof obj.type === "string" && /^(?:redacted_)?(?:reasoning|thinking|thought)|^(?:blob|file|uri|image|audio|video)$/.test(obj.type)) return "";
   return extractContent(obj);
 }
 

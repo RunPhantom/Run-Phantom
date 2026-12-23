@@ -131,7 +131,7 @@ export function judgeEvidence(rule: RubricRule, snapshot: Snapshot, input: strin
     const inventory = toolInventory(snapshot);
     if (inventory.gap !== null) return gap(inventory.gap);
     calls = inventory.calls;
-    if (snapshot.tools.some(tool => tool.sameCallAs !== undefined)) return gap("Two steps carry the same call ID at the same time, so the judge could count one call twice");
+    if (snapshot.tools.some(tool => tool.sameCallAs !== undefined)) return gap("Two steps may be two records of one call, so the judge could count one call twice");
     for (const { name, arguments: args, result } of calls) {
       const missing = evidenceLoss(args), noResult = rule.evidence.toolResults ? evidenceLoss(result) : null;
       if (missing) return gap(`The arguments of ${name} ${missing}`);

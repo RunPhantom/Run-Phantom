@@ -95,13 +95,12 @@ describe("a run of the OpenAI Agents SDK, as OpenInference records it", () => {
   const reply = JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: "Refused." }] }]);
   const spoken = ["gen_ai.output.messages", "gen_ai.completion.0.content", "llm.output_messages.0.message.content", "ai.response.text", "pydantic_ai.all_messages", "final_result", "mlflow.spanOutputs", "langfuse.observation.output", "gcp.vertex.agent.llm_response", "gen_ai.request.model", "langfuse.observation.type", "my.own.answer"];
   test.each(spoken)("chooses nothing when a step outside the inner agent states %s", key => {
-    // The outer agent can state its own reply under this key. The next test covers that.
+    // A reply that the outer agent states as its own is the reply of the run. The one of the inner agent never is then.
     for (const id of key === "gen_ai.output.messages" ? [2] : [1, 2]) expect(snapshot(with_(id, { [key]: reply })), `step ${id}`).toMatchObject({ input: null, output: { value: null, source: "unavailable" } });
   });
-  test("takes the reply that the outer agent states, never the one of the inner agent", () => {
-    const seen = snapshot(with_(1, { "gen_ai.output.messages": reply }));
-    expect(seen).toMatchObject({ input: null, output: { value: "Refused.", spanId: spanId(1), source: "agentRoot" } });
-    expect(evaluateRule(says("in transit"), seen).status).toBe("fail");
+  test.each([["output.value", "Refused."], ["gen_ai.output.messages", reply]])("takes the reply that the outer agent itself states in %s", (key, value) => {
+    expect(snapshot(with_(1, { [key]: value }))).toMatchObject({ input: null, output: { value: "Refused.", spanId: spanId(1), source: "agentRoot" } });
+    expect(evaluateRule(says("in transit"), snapshot(with_(1, { [key]: value }))).status).toBe("fail");
   });
   test.each<[Values]>([[{ "gen_ai.operation.name": "chat" }], [{ "gen_ai.operation.name": "execute_tool" }], [{ "gen_ai.operation.name": "generate_content" }], [{ "openinference.span.kind": "GENERATION" }], [{ "openinference.span.kind": "llm" }], [{ "openinference.span.kind": "weird" }]])("chooses nothing when a step outside the inner agent calls itself %j", values => {
     // Without the kind of an agent, the outermost step is no agent, and the inner one is the only agent of the run.

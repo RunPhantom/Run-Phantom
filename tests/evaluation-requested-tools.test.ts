@@ -604,7 +604,9 @@ describe("responses that the exporter reports as dropped", () => {
         { ...openInferenceSpan, "output.value": JSON.stringify({ choices: [{ message: { role: "assistant", content: "Done." }, finish_reason: "stop" }] }) },
         { "openinference.span.kind": "LLM", "output.value": JSON.stringify({ candidates: [{ content: { parts: [{ text: "Done." }] } }] }) },
         { "openinference.span.kind": "LLM", "output.value": JSON.stringify({ output: { message: { role: "assistant", content: [{ text: "Done." }] } } }) }]) {
-        expect([attributes, judge(attributes, { dropped: { attributes: 5 } }, recorded)]).toEqual([attributes, settled]);
+        // The reason why the model stopped may be among the dropped ones, and then nobody knows whether the run finished.
+        expect([attributes, judge({ ...attributes, "gen_ai.response.finish_reasons": ["stop"] }, { dropped: { attributes: 5 } }, recorded)]).toEqual([attributes, settled]);
+        expect([attributes, judge(attributes, { dropped: { attributes: 5 } }, recorded)]).toEqual([attributes, /"?(?:finish_?reason|stop_?reason)/i.test(JSON.stringify(attributes)) ? settled : { ...settled, verdicts: ["inconclusive", "inconclusive", "inconclusive", "fail"] }]);
       }
     }
     // One of two calls survived, and the recorded run covers it.
@@ -1116,7 +1118,7 @@ describe("absence needs a response that was understood in full", () => {
   const accepted = new Map<string, string>([["hammer", "talks about tools"], ["toolUsed", "talks about tools"], ["functionJson", "talks about functions"], ["exampleTools", "shows a tool call"],
     ["jsonIntent", "pairs a name with an object"], ["packagej", "pairs a name with an object"], ["anthropicStream", "raw stream events"]]);
   /** The response is understood, and says that the provider ended the reply early. */
-  const stopped = new Set(["refusal", "anthropicRefusal", "anthropicEmptyRefusal", "geminiBlockedReply", "openaiCompletion"]);
+  const stopped = new Set(["refusal", "anthropicRefusal", "anthropicEmptyRefusal", "geminiBlockedReply", "geminiBlockedPrompt", "openaiCompletion"]);
   test("complete replies and SDK responses stay decisive, apart from the listed ones", () => {
     const doubtful = new Set<string>();
     let judged = 0, open = 0;

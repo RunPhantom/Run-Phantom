@@ -168,8 +168,8 @@ export interface AgentContext {
   /** `earlier` came before the graded input. `later` was said from then on, before the final reply. */
   messages: { status: "available" | "unreadable" | "shed"; earlier: AgentMessage[]; later: Array<AgentMessage & { at: number; /** Stood in another model call of the agent. Who wrote it is not known. */ side?: true }> };
 }
-/** `failed`: the step for the whole run ended with an error. `modelFailed`: a model call failed and no later one worked. `cutOff` and `filtered`: the model stopped before its reply was whole. `unreadable`: the last model call cannot be read. */
-export type RunEnding = "finished" | "failed" | "modelFailed" | "cutOff" | "filtered" | "unreadable";
+/** `failed`: the step for the whole run ended with an error. `modelFailed`: a model call failed and no later one worked. `cutOff` and `filtered`: the model stopped before its reply was whole. `paused`: it asked to go on later. `unanswered`: the last model call asked for a tool, and nobody recorded a reply after it. `unreadable`: the last model call cannot be read. */
+export type RunEnding = "finished" | "failed" | "modelFailed" | "cutOff" | "filtered" | "paused" | "unanswered" | "unreadable";
 export interface Snapshot {
   version: typeof SNAPSHOT_VERSION; runId: string; runName: string; capturedAt: number;
   complete: boolean; warnings: string[]; input: string | null;
@@ -179,7 +179,9 @@ export interface Snapshot {
     /** Set when a mask hides part of the text. Absent in older snapshots, so their results stay as they were. */
     masked?: true;
     /** Set when the reply is empty and the capture proves that the agent wrote nothing. False when a model call wrote an answer that the reply lacks. Unless it is true, an empty reply decides nothing. */
-    empty?: boolean };
+    empty?: boolean;
+    /** Why the text is not the reply: the capture cut it, a hash stands in its place, or it is only an empty wrapper. */
+    doubt?: "cut" | "hashed" | "empty" };
   tools: Array<{ spanId: string; name: string; startedAt: number | null; endedAt: number | null; error: boolean; arguments?: ToolArgumentEvidence; result?: ToolResultEvidence;
     /** An earlier step with the same call ID that ran at the same time. */
     sameCallAs?: string }>;

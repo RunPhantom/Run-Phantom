@@ -48,7 +48,7 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
   const [tags, setTags] = useState<string | null>(null), [answer, setAnswer] = useState(saved?.expectedAnswer ?? "");
   const [edited, setChecks] = useState<Check[] | null>(saved ? saved.rules.map((rule, index) => ({ id: `saved-${index}`, rule, saved: rule })) : null);
   const [editing, setEditing] = useState<string | null>(null), [goodChoice, setGoodChoice] = useState<string | null>(null);
-  const [datasetChoice, setDatasetChoice] = useState<string | null>(null), [newName, setNewName] = useState<string | null>(null);
+  const [datasetChoice, setDatasetChoice] = useState<string | null>(null), [newName, setNewName] = useState<string | null>(null), [naming, setNaming] = useState(false);
   const [pane, setPane] = useState<"checks" | "run">("checks"), [picking, setPicking] = useState(false), [asked, setAsked] = useState(false);
   const [busy, setBusy] = useState(false), [problem, setProblem] = useState<{ text: string; conflict?: CaseConflict } | null>(null), [announcement, setAnnouncement] = useState("");
   const nextId = useRef(0), unanswered = useRef<Unanswered>(new Map()), unansweredDataset = useRef<ReadonlySet<string> | null>(null), root = useRef<HTMLDivElement>(null), nameField = useRef<HTMLInputElement>(null), pickerFocus = useReturnFocus(), picked = useRef(false), reasonId = useId();
@@ -79,7 +79,8 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
   // Until the agent is known, the dataset that is filled in may be the wrong one.
   const lookingUp = !saved && !!runId && (runs.isLoading || older.isLoading), findingAgent = lookingUp && (datasetChoice === null || datasetChoice === NEW_DATASET && newName === null);
   const datasetId = datasetChoice ?? (datasets.some(item => item.id === linkedDataset) ? linkedDataset : datasetToOffer(agent, datasets, knownAgents)) ?? NEW_DATASET, dataset = datasets.find(item => item.id === datasetId);
-  const datasetName = newName ?? (agent ? `${agent} cases`.slice(0, L.MAX_NAME) : "");
+  // A suggestion that arrives while someone is in the field would mix with what they type, so it waits until they leave.
+  const datasetName = newName ?? (naming ? "" : agent ? `${agent} cases`.slice(0, L.MAX_NAME) : "");
   const failedTools = [...new Set(snapshot?.tools.filter(tool => tool.error && tool.name !== "Unavailable").map(tool => tool.name))];
   const suggestedName = !saved && checks.length && edited === null ? caseNameFor(checks[0].rule, failedTools).slice(0, L.MAX_NAME) : "", [frozenName, setFrozenName] = useState("");
   const caseName = name ?? (suggestedName || frozenName);
@@ -183,7 +184,7 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
       {!saved && <Field label="Dataset"><Select value={datasetId} onChange={event => { setDatasetChoice(event.target.value); setProblem(null); }}>
         {datasets.map(item => <option key={item.id} value={item.id} disabled={item.caseCount >= L.MAX_CASES}>{item.name} · {item.caseCount >= L.MAX_CASES ? "full" : plural(item.caseCount, "case")}</option>)}
         <option value={NEW_DATASET}>New dataset…</option></Select></Field>}
-      {!saved && datasetId === NEW_DATASET && <Field label="Dataset name"><Input value={datasetName} disabled={newName === null && (lookingUp || !agent && evidence.isLoading)} maxLength={L.MAX_NAME} placeholder="Support agent" onChange={event => { setNewName(event.target.value); setProblem(null); }} /></Field>}
+      {!saved && datasetId === NEW_DATASET && <Field label="Dataset name"><Input value={datasetName} maxLength={L.MAX_NAME} placeholder="Support agent" onFocus={() => { setNaming(lookingUp || !agent && evidence.isLoading); }} onBlur={() => { setNaming(false); }} onChange={event => { setNewName(event.target.value); setProblem(null); }} /></Field>}
       <Field label="Source run"><Select value={runId} onChange={event => { setRunId(event.target.value); setSpanId(""); setGoodChoice(null); setProblem(null); setOwnInput(!event.target.value || ownInput && !!input.trim()); }}>
         <option value="">No run. I write the input myself</option>
         {runId && !runs.data?.some(item => item.id === runId) && <option value={runId}>{runGone ? "Deleted run" : snapshot?.runName ?? "This run"}</option>}

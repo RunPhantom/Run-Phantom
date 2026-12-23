@@ -23,7 +23,7 @@ import {
   stopRunPhantomStartup,
   type RunPhantomStartupDisableOptions,
 } from "./runphantom-startup";
-import { databaseInUse, findRecordedDaemon, pidFile, portFile, processAlive } from "./daemon-process";
+import { databaseInUse, databaseReleased, findRecordedDaemon, pidFile, portFile, processAlive, removeReleased } from "./daemon-process";
 import { VERSION } from "./version";
 
 interface ParsedUninstallArgs {
@@ -161,6 +161,9 @@ async function stopRunPhantomDaemon(opts: Pick<RunUninstallOptions, "platform" |
       removeFile(pidFile(stateDir(opts.homeDir)), "Run Phantom pid file", opts);
       removeFile(portFile(stateDir(opts.homeDir)), "Run Phantom port file", opts);
       opts.removed.push(`stopped Run Phantom daemon pid ${pid}`);
+      // The login service may run a second daemon, on the default database.
+      if (databaseInUse(database)) stopRunPhantomStartup(opts);
+      if (!await databaseReleased(database)) opts.failures.push(`another Run Phantom daemon is still using ${database}. Stop it, for example with Ctrl+C in its terminal, then run uninstall again`);
       return;
     }
     await sleep(100);
@@ -186,18 +189,18 @@ function removeFile(
   }
 }
 
-function removePath(
+async function removePath(
   target: string,
   label: string,
   opts: { dryRun: boolean; removed: string[]; failures: string[] },
-): void {
+): Promise<void> {
   if (opts.dryRun) {
     opts.removed.push(`would remove ${label}: ${target}`);
     return;
   }
   try {
     if (!fs.existsSync(target)) return;
-    fs.rmSync(target, { recursive: true, force: true });
+    await removeReleased(target);
     opts.removed.push(`removed ${label}: ${target}`);
   } catch (err) {
     opts.failures.push(`failed to remove ${label} ${target}: ${(err as Error).message}`);
@@ -276,22 +279,22 @@ function loadEntries(opts: {
   }
 }
 
-function removeSkillsForEntry(
+async function removeSkillsForEntry(
   entry: InstallRegistryEntry,
   opts: { dryRun: boolean; removed: string[]; failures: string[] },
-): void {
+): Promise<void> {
   if (!isSkillAgentType(entry.agent)) return;
 
   const isGlobal = entry.scope === "global";
   const cwd = entry.cwd ?? process.cwd();
   for (const skill of SKILLS) {
     const name = sanitizeName(skill);
-    removePath(
+    await removePath(
       path.join(getCanonicalSkillsDir(isGlobal, cwd), name),
       `${entry.scope} canonical skill ${name}`,
       opts,
     );
-    removePath(
+    await removePath(
       path.join(getSkillAgentDir(entry.agent, { global: isGlobal, cwd }), name),
       `${entry.agent} skill ${name}`,
       opts,
@@ -394,10 +397,10 @@ function escapeRegExp(input: string): string {
   return input.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function wipeState(
+async function wipeState(
   homeDir: string,
   opts: { dryRun: boolean; removed: string[]; failures: string[] },
-): void {
+): Promise<void> {
   const root = stateDir(homeDir);
   const db = path.join(root, "runphantom.db");
   const targets = [
@@ -417,13 +420,13 @@ function wipeState(
     path.join(root, "active-workspace.json"),
   ];
 
-  for (const target of targets) removePath(target, "Run Phantom state", opts);
+  for (const target of targets) await removePath(target, "Run Phantom state", opts);
 
   // Replay command logs use the project basename in the filename, so glob.
   try {
     for (const entry of fs.readdirSync(root)) {
       if (/^replay-.*\.log$/.test(entry)) {
-        removePath(path.join(root, entry), "Run Phantom state", opts);
+        await removePath(path.join(root, entry), "Run Phantom state", opts);
       }
     }
   } catch {
@@ -490,7 +493,7 @@ export async function runUninstall(opts: RunUninstallOptions = {}): Promise<RunU
   const { entries, registryLoaded } = loadEntries({ registryFile, homeDir, cwd, warnings });
   for (const entry of entries) {
     removeMcpForEntry(entry, homeDir, { dryRun, removed, failures });
-    removeSkillsForEntry(entry, { dryRun, removed, failures });
+    await removeSkillsForEntry(entry, { dryRun, removed, failures });
   }
 
   if (failures.length === 0 && registryLoaded) {
@@ -502,7 +505,7 @@ export async function runUninstall(opts: RunUninstallOptions = {}): Promise<RunU
   removeShellPathBlocks(homeDir, { dryRun, removed, failures });
 
   if (wipe && !daemonStopFailed && !hookCleanupFailed) {
-    wipeState(homeDir, { dryRun, removed, failures });
+    await wipeState(homeDir, { dryRun, removed, failures });
   } else if (wipe) {
     warnings.push("skipped local state wipe because daemon or hook cleanup did not complete");
   }

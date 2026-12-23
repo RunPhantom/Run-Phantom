@@ -61,7 +61,7 @@ Some rules apply to all of them:
 - Unreadable, redacted, masked or cut-off values cannot be checked. They are never treated as empty.
 - A mask is a marker in brackets such as `[REDACTED]`, `<masked>` or `<EMAIL_ADDRESS>`, four or more stars, or a crossed-out
   group such as `XXX-XX-1234` or `***-**-1234`, and the word `REDACTED` in capitals. A mask in another form is read as ordinary text. Text beside a mask still counts.
-- If two steps carry the same call ID at the same time, a check that counts calls decides only when one call and two calls give the same answer.
+- If two steps may be two records of one call, a check that counts calls decides only when one call and two calls give the same answer. That is so if they ran at the same time and share a call ID, or come from two tracing libraries with the same tool and input.
 - The reasons in JSON and JUnit reports contain no captured text. The app shows the recorded value next to a failed check.
 
 ### Patterns

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { plural, shown } from "../checks/parsing";
-import { BROKEN_OFF, CUT_OFF, FILTERED } from "../run-ending";
+import { BROKEN_OFF, CUT_OFF, endingGap, FILTERED } from "../run-ending";
 import { sanitizeSnapshotText } from "../snapshot";
 import { calledOnce, checkThatFails, isCalled, noFailedStep, replyContains, replyLacks, requirementCheck, type Candidate } from "./checks";
 import { canonical, namedSteps, type ReviewCall, type ReviewEvidence } from "./evidence";
@@ -35,9 +35,13 @@ export function reviewFacts(evidence: ReviewEvidence): FactReview {
   };
 
   // How the run ended.
-  const ending = reviewEnding(evidence);
+  const ending = reviewEnding(evidence), whole = reviewReply(evidence), broke = endingGap(snapshot), last = evidence.modelCalls.at(-1)?.spanId;
   drafts.push(...ending.drafts);
-  area("ending", "The run finished.", ending.gap);
+  // The checks know more places where a trace says that the agent broke off.
+  // An open request has a finding of its own, which knows whether the tool needs an answer at all.
+  const open = snapshot.ending === "unanswered";
+  if (broke && !open && ![...ending.drafts, ...whole.drafts].some(draft => draft.level === "problem")) drafts.push({ area: "ending", level: "problem", title: "The agent did not finish", detail: broke, spanIds: last ? [last] : [], check: { check: null, noCheck: NEEDS_NO_CHECK } });
+  area("ending", "The run finished.", ending.gap ?? (open ? broke : null));
 
   // Tools that failed or were never answered.
   const current = evidence.calls.filter(call => !call.prior), distinct = current.filter(call => !call.copy), foreign = !!reply && isForeign(reply), request = lastRequest(evidence);
@@ -62,7 +66,6 @@ export function reviewFacts(evidence: ReviewEvidence): FactReview {
     repeated.gap ?? (unknownArgs > 1 ? `The input of ${plural(unknownArgs, "tool call")} was not recorded.` : !distinct.length && unread ? "It is not clear whether tools were used." : null));
 
   // Whether the reply is whole.
-  const whole = reviewReply(evidence);
   drafts.push(...whole.drafts);
   // The text is whole, and nobody can say whether the agent was done with it.
   const stopped = { failed: "failed", cancelled: "was cancelled", interrupted: "never finished" }[status.status as string];
@@ -261,11 +264,11 @@ function reviewRepeats(calls: readonly ReviewCall[], { modelCalls }: ReviewEvide
   }
   const twice = [...new Set(calls.filter(call => call.twice).map(call => shown(call.name)))].slice(0, 3).join(", ");
   const gaps = [open.length ? `Whether ${[...new Set(open)].join(", ")} was meant to run more than once could not be decided.` : "",
-    twice ? `Several steps for ${twice} carry the same call ID at the same time. They were read as one call that more than one tracing library recorded.` : ""].filter(Boolean);
+    twice ? `Several steps for ${twice} ran at the same time and look like one call. They were read as one call that more than one tracing library recorded.` : ""].filter(Boolean);
   return { drafts, gap: gaps.length ? gaps.join(" ") : null, any: [...groups.values()].some(group => group.length > 1) };
 }
 
-const NORMAL = /^(?:stop|stop_sequence|end_turn|eos(?:_token)?|end_of_text|completed?|finished|done|success|tool[-_ ]?(?:use|calls?)|function_call|pause_turn|other|unknown|null|unspecified|finish_reason_unspecified)$/;
+const NORMAL = /^(?:stop|stop_sequence|end_turn|eos(?:_token)?|end_of_text|completed?|finished|done|success|tool[-_ ]?(?:use|calls?)|function_call|other|unknown|null|unspecified|finish_reason_unspecified)$/;
 const COMPLETE_REPLY = "The reply is complete. It does not stop in the middle of a sentence, a list or a code block.";
 /** A reply that stops on one of these was going to continue. */
 const UNFINISHED_TEXT = /(?:[,({[–—]|\b(?:and|or|the|because))\s*$/i, NEEDS_A_NOUN = /\b(?:and|or|of|with|is|for|in|to|as|from|by)\s+an?\s*$/, MAY_BE_UNFINISHED = /\b(?:a|an|to|of|with|for|by|from|your|is|are|that|which)\s*$/;
