@@ -17,13 +17,7 @@ const unfinished = () => [
   ...["app/src/pages/evaluations", "app/src/components/evaluations", "app/src/components/settings"]
     .flatMap(folder => empty(folder, /\.tsx$/, /^export const \w+ = \(.*\) => null;\s*$/)),
 ];
-/** Remove a line in the same change that finishes the part. */
-const KNOWN_UNFINISHED = [
-  "src/evaluations/extensions/e.ts",
-  "app/src/api/evaluations-e.ts",
-];
 
-// RUNPHANTOM_FINAL_BUILD=1 is for the last build of this wave, which must have nothing left in the list.
-test("the list of unfinished parts is exact, and empty in a final build", () => {
-  expect(unfinished()).toEqual(process.env.RUNPHANTOM_FINAL_BUILD === "1" ? [] : KNOWN_UNFINISHED);
+test("no part of the evaluation suite is a placeholder", () => {
+  expect(unfinished()).toEqual([]);
 });

@@ -2,7 +2,7 @@ import type { RouteObject } from "react-router-dom";
 import { RouteError } from "../../components/RouteError";
 import { CasePage } from "./CasePage";
 import { ComparePage } from "./ComparePage";
-import { ConversationsPage } from "./ConversationsPage";
+import { ConversationDetail, ConversationsPage, PlayedForm, PlayedResult, ScenarioFile } from "./ConversationsPage";
 import { DatasetPage } from "./DatasetPage";
 import { DatasetsPage } from "./DatasetsPage";
 import { ErrorPatternsPage } from "./ErrorPatternsPage";
@@ -34,6 +34,10 @@ export const evaluationRoute: RouteObject = {
     { path: "judge-trials/:trialId", element: <JudgeTrialPage /> },
     { path: "compare", element: <ComparePage /> },
     { path: "conversations", element: <ConversationsPage /> },
+    { path: "conversations/file", element: <ScenarioFile /> },
+    { path: "conversations/played", element: <PlayedForm /> },
+    { path: "conversations/played/:runId", element: <PlayedResult /> },
+    { path: "conversations/:scenarioId", element: <ConversationDetail /> },
     { path: "live", element: <LivePage /> },
     { path: "live/patterns", element: <ErrorPatternsPage /> },
     { path: "live/patterns/:signature", element: <ErrorPatternsPage /> },

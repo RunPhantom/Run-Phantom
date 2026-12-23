@@ -10,6 +10,7 @@ import { EvaluationWorkspaceContext, useNotice, type EvaluationWorkspace } from 
 /** The same tab without the selection it was showing. */
 function clearedPath(pathname: string): string {
   if (pathname === NEW_CASE_PATH || matchPath(`${DATASETS_PATH}/:datasetId/*`, pathname)?.params.datasetId && pathname !== `${DATASETS_PATH}/import`) return DATASETS_PATH;
+  if (matchPath(`${CONVERSATIONS_PATH}/*`, pathname)?.params["*"] && pathname !== `${CONVERSATIONS_PATH}/file`) return CONVERSATIONS_PATH;
   if (matchPath(`${EXPERIMENTS_PATH}/:experimentId`, pathname) && pathname !== `${EXPERIMENTS_PATH}/repeats`) return EXPERIMENTS_PATH;
   return pathname;
 }
@@ -59,7 +60,7 @@ export function EvaluationsLayout() {
     isCurrent: () => mounted.current && generation.current === workspace.key, notify, notice,
   }), [workspace.key, notify, notice]);
   // A scenario script is the user's own work, so a clear must not remount it. It drops its captured data itself.
-  const keepsWork = location.pathname === CONVERSATIONS_PATH;
+  const keepsWork = location.pathname === `${CONVERSATIONS_PATH}/file` || location.pathname === CONVERSATIONS_PATH && new URLSearchParams(location.search).has("runId");
   return <EvaluationWorkspaceContext.Provider value={value}>
     <EvaluationNavigation />
     <div ref={page} className="evaluation-page">
