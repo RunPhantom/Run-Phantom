@@ -3,7 +3,7 @@ import { EVALUATION_VERSION, SNAPSHOT_VERSION, type RuleResult, type Status } fr
 import { snapshotRun } from "../evaluations/snapshot";
 import { boundRuleResult, evaluatorVersion, evaluateRule } from "../evaluations/rules";
 import { EvaluationError, fields, object, parseRule } from "../evaluations/validation";
-import { TEAM_CHECK_FORMAT, TEAM_LIMITS as L, type Check, type CheckCreate, type CheckReport, type CheckSummary, type PageQuery } from "./protocol";
+import { isSharedRule, TEAM_CHECK_FORMAT, TEAM_LIMITS as L, type Check, type CheckCreate, type CheckReport, type CheckSummary, type PageQuery } from "./protocol";
 import { TeamError } from "./errors";
 import { redactTeamText } from "./ingest";
 import type { ProjectContext, TeamStore } from "./store";
@@ -22,7 +22,7 @@ export function parseCheckCreate(body: unknown): CheckCreate {
     const candidateRunIds = value.candidateRunIds.map(runId);
     if (new Set(candidateRunIds).size !== candidateRunIds.length) throw new Error();
     const rules = value.rules.map(raw => {
-      const rule = parseRule(raw); if (rule.kind === "rubric") throw new Error(); return rule;
+      const rule = parseRule(raw); if (!isSharedRule(rule)) throw new Error(); return rule;
     });
     const definition = { name: value.name, referenceRunId: runId(value.referenceRunId), candidateRunIds, rules };
     const encoded = JSON.stringify(definition);

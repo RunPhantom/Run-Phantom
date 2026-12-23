@@ -1,3 +1,4 @@
+import { savedRows, upgradedCatalogSql } from "./helpers/saved-rows";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
@@ -23,7 +24,7 @@ function prefix(last: number, suffix = "prefix") {
 }
 function apply(folder: string) { db.exec("PRAGMA legacy_alter_table=ON; PRAGMA foreign_keys=OFF"); try { migrateDatabase(db, folder); } finally { db.exec("PRAGMA foreign_keys=ON; PRAGMA legacy_alter_table=OFF"); } }
 function witness() {
-  const objects = db.query("SELECT type,name,sql FROM sqlite_master ORDER BY name").all() as { name: string; type: string }[];
+  const objects = db.query("SELECT type,name,sql FROM sqlite_master ORDER BY name").all() as { name: string; type: string; sql: string | null }[];
   return { objects, tables: Object.fromEntries(objects.filter(row => row.type === "table").map(row => {
     const name = '"' + row.name.replaceAll('"', '""') + '"';
     return [row.name, db.query(`SELECT * FROM ${name} ORDER BY ${db.query(`PRAGMA table_info(${name})`).all().map((_column, index) => index + 1).join(",")}`).all()];
@@ -32,7 +33,7 @@ function witness() {
 function seed() {
   db.exec("INSERT INTO runs(id,name,started_at,last_updated_at) VALUES('comparison-preserved-run','Original source',1,2)");
   db.query("INSERT INTO spans(run_id,id,name,input_payload,output_payload) VALUES('comparison-preserved-run','root','Original',?,?)").run("exact α\n", "exact β\t");
-  db.exec("INSERT INTO evaluation_datasets VALUES('frozen-dataset','Original dataset',1,0,1)");
+  db.exec("INSERT INTO evaluation_datasets(id,name,latest_version,case_count,created_at) VALUES('frozen-dataset','Original dataset',1,0,1)");
   db.query("INSERT INTO evaluation_revisions VALUES('frozen-dataset',1,?,'[]',1)").run(digest("[]"));
   db.exec("INSERT INTO evaluation_experiments VALUES('frozen-experiment','completed','original-token',1,'{\"machine\":\"unchanged\"}','{\"verdict\":\"FAIL\"}',1,2)");
   db.query("INSERT INTO review_queues VALUES('retained-queue','Original queue','[]',?,1,1)").run(digest("[]"));
@@ -44,10 +45,10 @@ test("actual canonical14 preserves the complete prefix13 catalog, every physical
   apply(prefix(13)); const source = seed(), before = witness(), filename = db.filename, inode = statSync(filename).ino;
   expect((before.tables.__drizzle_migrations as unknown[]).length).toBe(14); apply(migrations);
   const after = witness(), oldNames = new Set(before.objects.map(row => row.name));
-  expect(after.objects.filter(row => oldNames.has(row.name))).toEqual(before.objects);
+  expect(after.objects.filter(row => oldNames.has(row.name))).toEqual(before.objects.map(upgradedCatalogSql));
   for (const [table, rows] of Object.entries(before.tables)) {
     if (table === "__drizzle_migrations") expect((after.tables[table] as { created_at: number }[]).filter(row => row.created_at < 1791766000005) as unknown[]).toEqual(rows);
-    else expect(after.tables[table]).toEqual(rows);
+    else expect(table === "evaluation_datasets" ? savedRows(db, table) : after.tables[table]).toEqual(rows);
   }
   const history = db.query("SELECT hash,created_at FROM __drizzle_migrations ORDER BY created_at").all();
   expect(history).toEqual(currentHistory()); expect(history[14]).toEqual({ hash: "5739e20dc98a32fbb5db8c08833c78f4cb665fef1593e1e1ea80b36a48160726", created_at: 1791766000005 });

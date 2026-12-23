@@ -22,7 +22,7 @@ for (const caseCount of [1, 2]) test(`explicit repeated trials preserve mixed ou
     await expect.poll(async () => (await (await request.get(`${runPhantom.url}/api/evaluations/experiments/${value.id}`)).json() as Experiment).status).toBe("completed");
     trials.push({ id: value.id, name });
   }
-  await page.goto(`${runPhantom.url}/evaluations`);
+  await page.goto(`${runPhantom.url}/evaluations/experiments/repeats`);
   const panel = page.getByRole("region", { name: "Repeated trial analysis" });
   for (const trial of trials.slice(0, 3)) await panel.getByRole("checkbox", { name: new RegExp(`^${trial.name} ·`) }).check();
   await panel.getByRole("button", { name: "Analyze selected trials" }).click();
@@ -40,6 +40,8 @@ for (const caseCount of [1, 2]) test(`explicit repeated trials preserve mixed ou
   await expect(page.getByRole("combobox", { name: "View experiment", exact: true })).toHaveValue(trials[0].id);
   await expect(page.getByRole("region", { name: "Experiment results", exact: true })).toContainText(caseCount === 1 ? "1 / 1 case passed" : "2 / 2 cases passed");
   await page.getByRole("region", { name: "Experiment results", exact: true }).getByText(caseCount === 1 ? "1 / 1 case passed" : "2 / 2 cases passed").screenshot({ path: testInfo.outputPath(`experiment-summary-${caseCount}-cases.png`) });
+  await page.goBack();
+  await expect(panel.getByLabel("Repeated trial results")).toBeVisible();
   await panel.getByRole("checkbox", { name: /^Trial 4 ·/ }).check();
   await expect(panel.getByLabel("Repeated trial results")).toHaveCount(0);
   await panel.getByRole("button", { name: "Analyze selected trials" }).click();
@@ -74,7 +76,7 @@ test("trial matrix isolates repeated check failures and reviewed disagreements a
     } });
     expect(saved.status()).toBe(201);
   }
-  await page.goto(url + "/evaluations");
+  await page.goto(url + "/evaluations/experiments/repeats");
   const panel = page.getByRole("region", { name: "Repeated trial analysis" });
   for (const trial of trials) await panel.getByRole("checkbox", { name: new RegExp(`^${trial.name} ·`) }).check();
   await panel.getByRole("button", { name: "Analyze selected trials" }).click();
@@ -113,7 +115,9 @@ test("trial matrix isolates repeated check failures and reviewed disagreements a
     await expect(details).toHaveCount(0);
     await expect(page.getByRole("combobox", { name: "View experiment", exact: true })).toHaveValue(trial.id);
     await expect(page.getByRole("region", { name: "Experiment results", exact: true }).getByRole("heading", { name: trial.name, exact: true })).toBeVisible();
-    expect(await page.evaluate(() => document.activeElement === document.body)).toBe(false);
+    await expect(page.getByRole("article", { name: /^No submission before approval/ })).toBeFocused();
+    await page.goBack();
+    await expect(inspect).toBeVisible();
   }
   await result.getByRole("button", { name: "All cases 4" }).click();
   await expect(matrix.getByRole("row")).toHaveCount(5);
@@ -169,7 +173,7 @@ test("trial pagination resets when filtering and the picker guards against a dif
   const current = await response.json() as DatasetRevision;
   await startEvaluation(request, url, current, EVALUATION_RUNS.baseline, "Capture A");
   await startEvaluation(request, url, current, EVALUATION_RUNS.rejected, "Capture B");
-  await page.goto(url + "/evaluations");
+  await page.goto(url + "/evaluations/experiments/repeats");
   const panel = page.getByRole("region", { name: "Repeated trial analysis" });
   const old = panel.getByRole("checkbox", { name: /^Old revision ·/ });
   await expect(old).toBeEnabled();
@@ -211,7 +215,7 @@ test("review links keep the source run and a workspace clear removes every retai
   const panel = page.getByRole("region", { name: "Repeated trial analysis" });
   const result = page.getByLabel("Repeated trial results");
   const analyze = async () => {
-    await page.goto(url + "/evaluations");
+    await page.goto(url + "/evaluations/experiments/repeats");
     for (const name of ["Before update", "After update"]) await panel.getByRole("checkbox", { name: new RegExp(`^${name} ·`) }).check();
     await panel.getByRole("button", { name: "Analyze selected trials" }).click();
   };

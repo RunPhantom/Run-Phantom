@@ -1,0 +1,79 @@
+import type { CheckModule, CheckOutcome, LimitRule, Snapshot } from "../protocol";
+import { fields, number } from "../validation-primitives";
+import { compareExact, exactNumber, sumExact, toNumber, type ExactNumber } from "./exact-number";
+import { boundsLabel, oneOf, parseToolName, plural, refuse, shown } from "./parsing";
+import { cite, toolInventory, type TimedCall } from "./tool-evidence";
+
+const MEASURES = ["modelCalls", "toolCalls", "toolTimeTotalMs", "toolTimeSlowestMs"] as const;
+
+function parse(value: Record<string, unknown>): LimitRule {
+  fields(value, ["kind", "measure", "tool", "min", "max"], "limit rule");
+  const measure = oneOf(value.measure, MEASURES, "measure"), counts = measure === "modelCalls" || measure === "toolCalls";
+  const rule: LimitRule = { kind: "limit", measure };
+  if (Object.hasOwn(value, "tool")) {
+    if (measure === "modelCalls") return refuse("A limit on model calls cannot name a tool");
+    rule.tool = parseToolName(value.tool);
+  }
+  if (Object.hasOwn(value, "min")) rule.min = number(value.min, "min", counts);
+  if (Object.hasOwn(value, "max")) rule.max = number(value.max, "max", counts);
+  if (rule.max === undefined && !rule.min) return refuse(rule.min === 0 ? "A minimum of 0 accepts every run" : "A limit needs a minimum or a maximum");
+  if (rule.min !== undefined && rule.max !== undefined && rule.min > rule.max) return refuse("min cannot be above max");
+  return rule;
+}
+
+interface Measured { value: ExactNumber; sentence: string; spanIds: string[] }
+
+function evaluate(rule: LimitRule, snapshot: Snapshot): CheckOutcome {
+  const { kind: _kind, measure: _measure, tool: _tool, ...expected } = rule;
+  const measured = rule.measure === "modelCalls" ? measureModelCalls(snapshot) : measureTools(rule, snapshot);
+  if (typeof measured === "string") return { status: "inconclusive", reason: measured, expected };
+  const actual = toNumber(measured.value), outcome = { actual, expected, spanIds: measured.spanIds };
+  const against = (limit: number) => compareExact(measured.value, exactNumber(limit));
+  if (rule.min !== undefined && against(rule.min) < 0) return { status: "fail", reason: `${measured.sentence} The minimum is ${rule.min}.`, ...outcome };
+  if (rule.max !== undefined && against(rule.max) > 0) return { status: "fail", reason: `${measured.sentence} The maximum is ${rule.max}.`, ...outcome };
+  return { status: "pass", reason: measured.sentence, ...outcome };
+}
+
+function measureModelCalls({ complete, modelCalls }: Snapshot): Measured | string {
+  if (!complete) return "The trace has no finished end, so later model calls may be missing.";
+  if (modelCalls === undefined) return "Saved before Run Phantom counted model calls. Run this case once more.";
+  if (modelCalls === null || !Number.isSafeInteger(modelCalls) || modelCalls < 0) return "The number of model calls is not available.";
+  return { value: exactNumber(modelCalls), sentence: `The model was called ${plural(modelCalls, "time")}.`, spanIds: [] };
+}
+
+function measureTools({ measure, tool }: LimitRule, snapshot: Snapshot): Measured | string {
+  const inventory = toolInventory(snapshot);
+  if (inventory.gap !== null) return inventory.gap;
+  const calls = tool === undefined ? inventory.calls : inventory.calls.filter(call => call.name === tool);
+  const spanIds = cite(calls), name = tool === undefined ? undefined : shown(tool);
+  if (measure === "toolCalls") {
+    return { value: exactNumber(calls.length), sentence: `${name === undefined ? "Tools were" : `${name} was`} called ${plural(calls.length, "time")}.`, spanIds };
+  }
+  if (!calls.length && name !== undefined) return `${name} was never called, so it has no time to compare.`;
+  if (measure === "toolTimeTotalMs") {
+    const value = sumExact(calls.map(duration));
+    return { value, sentence: `${name === undefined ? "Tool calls" : `Calls to ${name}`} took ${toNumber(value)} ms in total.`, spanIds };
+  }
+  if (!calls.length) return { value: exactNumber(0), sentence: "No tool was called.", spanIds };
+  let slowest = calls[0];
+  for (const call of calls) if (compareExact(duration(call), duration(slowest)) > 0) slowest = call;
+  return { value: duration(slowest), sentence: `The slowest ${name ?? "tool"} call took ${toNumber(duration(slowest))} ms.`, spanIds: [slowest.spanId] };
+}
+function duration({ startedAt, endedAt }: TimedCall): ExactNumber {
+  const start = exactNumber(startedAt);
+  return sumExact([exactNumber(endedAt), { units: -start.units, scale: start.scale }]);
+}
+
+function label({ measure, tool, min, max }: LimitRule): string {
+  const subject = { modelCalls: "Model calls", toolCalls: tool ? `${tool} calls` : "Tool calls", toolTimeTotalMs: tool ? `Total ${tool} time` : "Total tool time", toolTimeSlowestMs: `Slowest ${tool ?? "tool"} call` }[measure];
+  return `${subject}: ${boundsLabel({ min, max })}${measure === "toolTimeTotalMs" || measure === "toolTimeSlowestMs" ? " ms" : ""}`;
+}
+
+const bound = { type: "number", minimum: 0, description: "Counts need a whole number. At least one bound is required." };
+export const limitCheck: CheckModule<LimitRule> = {
+  kind: "limit", version: "limit:1", parse, evaluate, label,
+  schema: { type: "object", required: ["kind", "measure"], additionalProperties: false, properties: {
+    kind: { const: "limit" }, measure: { enum: MEASURES, description: "Counts and times include calls that ended in an error. A time limit on a tool that never ran is inconclusive." },
+    tool: { type: "string", minLength: 1, maxLength: 128, description: "Only for the three tool measures. Leave out to measure every tool." }, min: bound, max: bound,
+  } },
+};

@@ -2,6 +2,7 @@ import type { Database, SQLQueryBindings } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import { strictEvidenceJson } from "../evaluations/evidence-reader/json";
 import { readerLimits } from "../evaluations/evidence-reader/limits";
+import { SHARED_SPEND_SQL } from "../evaluations/spend";
 import { freezeRateRevision } from "../pricing/rates";
 import { PromptRegistry, type PromptOwner } from "./registry";
 import { promptId, promptInteger, promptObject, promptText, type PromptCapability, type PromptFence } from "./protocol";
@@ -128,9 +129,15 @@ export class ComparisonStore {
     return this.#get<{ n: number }>(`SELECT coalesce(sum(max(0,${Buffer.byteLength("authority_lost") + Buffer.byteLength("privacy_removed")}-${bytes("status")}-coalesce(${bytes("reason")},0))),0) n FROM prompt_comparison_attempts WHERE status IN('queued','running') AND NOT(scope_key=? AND comparison_id=? AND (? IS NULL OR position=?))`, this.#scope, id, position, position)!.n;
   }
   #budgetTotals() {
+    // The Team facade keeps its own database, which has no evaluation spending.
+    const shared = this.#get<{ n: number }>("SELECT count(*) n FROM sqlite_master WHERE type='table' AND name='provider_spend'")!.n > 0;
     const totals = {} as Record<ComparisonProvider, { chargeMicrousd: number; holdMicrousd: number; breached: boolean; ceilingMicrousd: number }>;
     for (const provider of ["openai", "anthropic"] as const) {
       const row = this.#get<{ charge: number; hold: number; breach: number }>("SELECT coalesce(sum(charge_microusd),0) charge,coalesce(sum(hold_microusd),0) hold,coalesce(max(budget_breach),0) breach FROM prompt_comparison_attempts WHERE provider=?", provider)!;
+      if (shared) {
+        const evaluations = this.#get<{ charge: number; hold: number }>(SHARED_SPEND_SQL, provider)!;
+        row.charge += evaluations.charge; row.hold += evaluations.hold;
+      }
       if (!Number.isSafeInteger(row.charge + row.hold)) throw new ComparisonError("integrity");
       totals[provider] = { chargeMicrousd: row.charge, holdMicrousd: row.hold, breached: row.breach === 1, ceilingMicrousd: this.#options.budgets[provider] };
     }

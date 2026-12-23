@@ -7,6 +7,7 @@ import path from "node:path";
 import { ExampleTrace } from "../examples/shared/runphantom";
 import { spanErrorReason } from "../app/src/utils/helpers";
 import type { Span } from "../app/src/utils/types";
+import { childWaitMs } from "./helpers/state-wait";
 
 // A provider rejection as the OpenAI SDK reports it; the examples copy it into
 // both the span status message and the object-shaped output.
@@ -29,13 +30,13 @@ beforeAll(async () => {
       RUNPHANTOM_BIND_HOST: "127.0.0.1", RUNPHANTOM_SECRET_STORE_PATH: path.join(directory, "secrets.json"), RUNPHANTOM_CLAUDE_CLI_CHAT: "0" },
   });
   url = `http://127.0.0.1:${port}`;
-  for (let attempt = 0; attempt < 400; attempt++) {
+  for (let attempt = 0; attempt < childWaitMs(10_000) / 25; attempt++) {
     if (daemon.exitCode !== null) throw new Error(`Fixture daemon exited: ${daemon.exitCode}`);
     try { if ((await fetch(`${url}/health`)).ok) return; } catch { /* process starting */ }
     await Bun.sleep(25);
   }
   throw new Error("Fixture daemon failed to start");
-}, 30_000);
+}, childWaitMs(30_000));
 
 afterAll(async () => {
   if (daemon && daemon.exitCode === null) {

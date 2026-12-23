@@ -82,7 +82,7 @@ for (const [provider, model] of [
       kind: "rubric", provider, model, threshold: 0.5,
       rubric: 'Score 1 if the candidate is a JSON object whose status is exactly "paid". Score 0 if status is anything else, including "declined". Judge only this condition. Explain the observed status briefly.',
     }], `Live ${provider} checkout rubric`);
-    await page.goto(`${liveUrl}/evaluations`);
+    await page.goto(`${liveUrl}/evaluations/datasets/${revision.datasetId}`);
     await page.getByRole("combobox", { name: "Dataset", exact: true }).selectOption(revision.datasetId);
     await page.getByRole("button", { name: "New experiment", exact: true }).click();
     await page.getByLabel("Experiment name", { exact: true }).fill(`Live ${provider} accepted checkout`);
@@ -133,7 +133,7 @@ test("live providers: cancelling model grading in the UI retains an interrupted 
     model: process.env.RUNPHANTOM_LIVE_ANTHROPIC_MODEL ?? "claude-haiku-4-5-20251001",
     rubric: "Score 1 if the output describes a paid checkout and 0 otherwise. Explain the observed checkout status.", threshold: 0.5,
   })), "Live cancellable grading");
-  await page.goto(`${liveUrl}/evaluations`);
+  await page.goto(`${liveUrl}/evaluations/datasets/${revision.datasetId}`);
   await page.getByRole("combobox", { name: "Dataset", exact: true }).selectOption(revision.datasetId);
   await page.getByRole("button", { name: "New experiment", exact: true }).click();
   await page.getByLabel("Experiment name", { exact: true }).fill("Live interrupted grading");
@@ -157,7 +157,7 @@ test("live providers: cancelling model grading in the UI retains an interrupted 
   expect(interrupted.results[0].checks.some(check => check.status === "inconclusive")).toBe(true);
   expect(interrupted.verdict).toBe("inconclusive");
   await page.reload();
-  await page.getByRole("combobox", { name: "View experiment", exact: true }).selectOption(initial.id);
+  await expect(page.getByRole("combobox", { name: "View experiment", exact: true })).toHaveValue(initial.id);
   await expect(page.getByRole("region", { name: "Experiment results", exact: true }).getByRole("status")).toHaveText("cancelled");
   await expect(page.getByRole("article", { name: "Checkout result: inconclusive", exact: true })).toBeVisible();
 });

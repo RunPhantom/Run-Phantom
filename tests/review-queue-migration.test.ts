@@ -1,3 +1,4 @@
+import { savedRows, upgradedCatalogSql } from "./helpers/saved-rows";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
@@ -9,6 +10,7 @@ import { migrateDatabase } from "../src/db/migrate";
 import { createReviewQueue, insertReviewItem } from "../src/review-queues/store";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
 import * as typedSchema from "../src/db/schema";
+import { CHILD_TEST_MS, childWaitMs } from "./helpers/state-wait";
 
 const checkout = path.resolve(import.meta.dir,".."), migrations = path.join(checkout,"drizzle");
 const journal = JSON.parse(readFileSync(path.join(migrations,"meta/_journal.json"),"utf8"));
@@ -24,11 +26,11 @@ function apply(db: Database, folder: string) { db.exec("PRAGMA legacy_alter_tabl
 function seed(db: Database) {
   db.exec("INSERT INTO runs(id,name,started_at,last_updated_at) VALUES('retained-source','Original source',1,2)");
   db.query("INSERT INTO spans(run_id,id,name,span_type,status,input_payload,output_payload,attributes,start_time_ms,end_time_ms) VALUES('retained-source','root','Original response','AGENT_ROOT','OK',?,?,'{}',1,2)").run('Input α\\n','Frozen output β\\t');
-  db.exec("INSERT INTO evaluation_datasets VALUES('retained-dataset','Original dataset',1,0,1)");
+  db.exec("INSERT INTO evaluation_datasets(id,name,latest_version,case_count,created_at) VALUES('retained-dataset','Original dataset',1,0,1)");
   db.query("INSERT INTO evaluation_revisions VALUES('retained-dataset',1,?,'[]',1)").run(createHash("sha256").update("[]").digest("hex"));
   db.exec("INSERT INTO evaluation_experiments VALUES('retained-experiment','completed','original-token',1,'{\"machine\":\"unchanged\"}','{\"verdict\":\"FAIL\"}',1,2)");
 }
-function retained(db: Database) { return JSON.stringify(["runs","spans","evaluation_datasets","evaluation_revisions","evaluation_experiments"].map(table=>db.query(`SELECT * FROM ${table}`).all())); }
+function retained(db: Database) { return JSON.stringify(["runs","spans","evaluation_datasets","evaluation_revisions","evaluation_experiments"].map(table => savedRows(db, table))); }
 function history(db: Database) { return db.query("SELECT hash,created_at FROM __drizzle_migrations ORDER BY created_at").all(); }
 
 test("canonical idx11 preserves approved row semantics with only the authorized named-index amendment and preserves every prior snapshot table", () => {
@@ -57,9 +59,9 @@ test("actual fresh source migration installs all three review tables and eight n
 });
 test("actual prefix10 upgrade preserves prior source, frozen dataset, experiment and schema bytes across reopen", () => {
   const old=new Database(process.env.RUNPHANTOM_DB_PATH!); apply(old,prefix(10)); seed(old);
-  const original=retained(old), receipts=history(old),objects=old.query("SELECT type,name,sql FROM sqlite_master ORDER BY name").all() as Array<{ name:string }>;
+  const original=retained(old), receipts=history(old),objects=old.query("SELECT type,name,sql FROM sqlite_master ORDER BY name").all() as Array<{ name:string; sql: string | null }>;
   old.close(true); let db=getDrizzleDb().$client; expect(retained(db)).toBe(original); expect(history(db).slice(0,11)).toEqual(receipts); expect(history(db)).toHaveLength(journal.entries.length);
-  const names=new Set(objects.map(row=>row.name)); expect(db.query("SELECT type,name,sql FROM sqlite_master ORDER BY name").all().filter(row=>names.has((row as {name:string}).name))).toEqual(objects);
+  const names=new Set(objects.map(row=>row.name)); expect(db.query("SELECT type,name,sql FROM sqlite_master ORDER BY name").all().filter(row=>names.has((row as {name:string}).name))).toEqual(objects.map(upgradedCatalogSql));
   const queue=createReviewQueue({ name:"Migrated curation" }),item=insertReviewItem(queue.id,{ runId:"retained-source" }); expect(item.source.output).toBe("Frozen output β\\t");
   const frozen=db.query("SELECT source_json,source_hash,draft_json,revision,ordinal FROM review_queue_items").all(),allHistory=history(db); closeDb();db=getDrizzleDb().$client;
   expect(retained(db)).toBe(original); expect(history(db)).toEqual(allHistory); expect(db.query("SELECT source_json,source_hash,draft_json,revision,ordinal FROM review_queue_items").all()).toEqual(frozen); expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);
@@ -76,10 +78,10 @@ test("actual source upgrade and frozen review intake survive a genuine second Bu
   const imports=`import {getDrizzleDb,closeDb} from ${JSON.stringify(path.join(checkout,"src/db.ts"))}; import {createReviewQueue,insertReviewItem} from ${JSON.stringify(path.join(checkout,"src/review-queues/store.ts"))};`;
   const script=path.join(directory,"source-reopen.ts");
   writeFileSync(script,imports+`const db=getDrizzleDb().$client; if(process.argv[2]==="write"){const queue=createReviewQueue({name:"Process curation"});insertReviewItem(queue.id,{runId:"retained-source"});}console.log(JSON.stringify({pid:process.pid,history:db.query("SELECT hash,created_at FROM __drizzle_migrations ORDER BY created_at").all(),items:db.query("SELECT * FROM review_queue_items ORDER BY id").all(),queues:db.query("SELECT * FROM review_queues ORDER BY id").all(),foreignKeys:db.query("PRAGMA foreign_key_check").all()}));closeDb();`);
-  const invoke=(action:string)=>{ const result=Bun.spawnSync([process.execPath,script,action],{ cwd:directory,env:{ ...process.env,OPENAI_API_KEY:"",ANTHROPIC_API_KEY:"",RUNPHANTOM_CLAUDE_CLI_CHAT:"0" },timeout:10000 });expect(result.exitCode).toBe(0);return JSON.parse(new TextDecoder().decode(result.stdout)); };
+  const invoke=(action:string)=>{ const result=Bun.spawnSync([process.execPath,script,action],{ cwd:directory,env:{ ...process.env,OPENAI_API_KEY:"",ANTHROPIC_API_KEY:"",RUNPHANTOM_CLAUDE_CLI_CHAT:"0" },timeout:childWaitMs(10_000) });expect(result.exitCode).toBe(0);return JSON.parse(new TextDecoder().decode(result.stdout)); };
   const first=invoke("write"),second=invoke("read");expect(first.pid).not.toBe(second.pid);expect(first.pid).not.toBe(process.pid);expect(second.history).toHaveLength(journal.entries.length);expect(second.history).toEqual(first.history);expect(second.items).toEqual(first.items);expect(second.items).toHaveLength(1);expect(second.queues).toEqual(first.queues);expect(second.foreignKeys).toEqual([]);
   expect(retained(getDrizzleDb().$client)).toBe(original);
-});
+}, CHILD_TEST_MS);
 test("the existing clear transaction deletes actual queue rows and cascades their frozen sources", () => {
   const db=getDrizzleDb().$client;seed(db);const queue=createReviewQueue({ name:"Clear source owner" });insertReviewItem(queue.id,{ runId:"retained-source" });
   clearAll();expect(db.query("SELECT * FROM review_queues").all()).toEqual([]);expect(db.query("SELECT * FROM review_queue_items").all()).toEqual([]);expect(db.query("SELECT * FROM review_queue_promotions").all()).toEqual([]);expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);expect(history(db)).toHaveLength(journal.entries.length);
