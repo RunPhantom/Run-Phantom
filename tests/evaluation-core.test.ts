@@ -204,7 +204,10 @@ describe("declarative evaluation rules", () => {
     expect(evaluateRule({ kind: "json" }, complete()).status).toBe("fail");
     expect(evaluateRule({ kind: "output", operation: "equals", value: "" }, snapshotRun(run, [root({ output_payload: "" })])).status).toBe("inconclusive");
     const recorded = span("generation", { attributes: JSON.stringify({ "gen_ai.completion": "Nothing to say." }) });
-    expect(evaluateRule({ kind: "output", operation: "equals", value: "" }, snapshotRun(run, [root({ output_payload: "" }), recorded])).status).toBe("pass");
+    // The model wrote an answer that the root lacks, so the root may only have failed to record it.
+    expect(evaluateRule({ kind: "output", operation: "equals", value: "" }, snapshotRun(run, [root({ output_payload: "" }), recorded])).status).toBe("inconclusive");
+    const nothing = span("generation", { output_payload: null, attributes: JSON.stringify({ "gen_ai.usage.input_tokens": 12, "gen_ai.usage.output_tokens": 0 }) });
+    expect(evaluateRule({ kind: "output", operation: "equals", value: "" }, snapshotRun(run, [root({ output_payload: "" }), nothing])).status).toBe("pass");
   });
   test("every budget supports pass/fail and missing measurements remain inconclusive", () => {
     const snapshot = complete();
