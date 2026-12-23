@@ -285,7 +285,7 @@ function ReplayRegistryNotice({ status, inRow = false, onRetry }: {
   onRetry: () => Promise<void>;
 }) {
   return (
-    <div role={status === "pending" ? "status" : "alert"} className={cn("text-[12px]", status === "error" ? "text-rp-danger" : "text-rp-ink-muted", inRow && status === "pending" && "max-sm:sr-only")}>
+    <div role={status === "pending" ? "status" : "alert"} className={cn("text-[12px]", status === "error" ? "text-rp-danger" : "text-rp-ink-muted", inRow && status === "pending" && "sr-only")}>
       {status === "pending" ? "Checking agent replay setup…" : <>
         Could not load agent replay setup.{" "}
         <button type="button" aria-label="Retry agent replay setup" className="font-medium text-rp-blue underline-offset-4 hover:underline" onClick={() => { void onRetry(); }}>Retry</button>
@@ -605,7 +605,7 @@ function ViewHeader({
                   <div className="rp-clipped-ring flex h-8 items-stretch overflow-hidden rounded-control md:h-7 [@media(pointer:coarse)]:h-11">
                     <button
                       disabled={active || replayUnavailable || agentRegistryStatus !== "success"}
-                      title={active ? "Replay is available once the run finishes" : undefined}
+                      title={active ? "Replay is available once the run finishes" : agentRegistryStatus === "pending" ? "Checking agent replay setup…" : undefined}
                       className="rp-primary-control flex items-center justify-center gap-1.5 border border-rp-blue bg-rp-blue px-3 [@media(pointer:coarse)]:min-w-11 text-[12px] font-medium text-white transition-[background-color,border-color] duration-250 ease-standard hover:border-rp-blue-hover hover:bg-rp-blue-hover disabled:cursor-not-allowed disabled:border-rp-line disabled:bg-[color:var(--rp-n4)] disabled:text-rp-ink-muted"
                       onClick={() => {
                         if (active || replayUnavailable || agentRegistryStatus !== "success") return;
