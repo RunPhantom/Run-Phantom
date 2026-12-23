@@ -20,8 +20,10 @@ import {
 import { findOwnedMcpEntries, removeOwnedMcpEntries } from "./install/owned-mcp";
 import {
   disableRunPhantomStartup,
+  stopRunPhantomStartup,
   type RunPhantomStartupDisableOptions,
 } from "./runphantom-startup";
+import { findRecordedDaemon, pidFile, portFile, processAlive } from "./daemon-process";
 import { VERSION } from "./version";
 
 interface ParsedUninstallArgs {
@@ -107,58 +109,38 @@ function defaultRegistryFile(homeDir: string): string {
   return path.join(stateDir(homeDir), "install-registry.json");
 }
 
-function pidPath(homeDir: string): string {
-  return path.join(stateDir(homeDir), "runphantom.pid");
-}
-
-function portPath(homeDir: string): string {
-  return path.join(stateDir(homeDir), "runphantom.port");
-}
-
-function processAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function readPid(homeDir: string): number | null {
-  try {
-    const raw = fs.readFileSync(pidPath(homeDir), "utf8").trim();
-    const pid = Number(raw);
-    return Number.isInteger(pid) && pid > 0 ? pid : null;
-  } catch {
-    return null;
-  }
-}
-
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function stopRunPhantomDaemon(opts: {
+async function stopRunPhantomDaemon(opts: Pick<RunUninstallOptions, "platform" | "runCommand"> & {
   homeDir: string;
   dryRun: boolean;
   removed: string[];
   failures: string[];
   timeoutMs: number;
 }): Promise<void> {
-  const pid = readPid(opts.homeDir);
+  let found = await findRecordedDaemon(stateDir(opts.homeDir));
+  if (found.doubt && !opts.dryRun) {
+    // The login service runs a daemon that no file names, so look again once it has stopped.
+    stopRunPhantomStartup(opts);
+    found = await findRecordedDaemon(stateDir(opts.homeDir));
+  }
+  const { pid, doubt, strayPid } = found;
+  // A dry run stops nothing, so it cannot tell whether the login service is what answers.
+  if (doubt && (strayPid || !opts.dryRun)) {
+    const record = (strayPid ? pidFile : portFile)(stateDir(opts.homeDir));
+    opts.failures.push(`nothing was signalled: ${doubt}. If it is Run Phantom, stop it yourself; otherwise delete ${record}. Then run uninstall again`);
+    return;
+  }
   if (!pid) {
-    removeFile(portPath(opts.homeDir), "stale Run Phantom port file", opts);
+    removeFile(pidFile(stateDir(opts.homeDir)), "stale Run Phantom pid file", opts);
+    removeFile(portFile(stateDir(opts.homeDir)), "stale Run Phantom port file", opts);
     return;
   }
 
   if (opts.dryRun) {
     opts.removed.push(`would stop Run Phantom daemon pid ${pid}`);
-    return;
-  }
-
-  if (!processAlive(pid)) {
-    removeFile(pidPath(opts.homeDir), "stale Run Phantom pid file", opts);
-    removeFile(portPath(opts.homeDir), "stale Run Phantom port file", opts);
     return;
   }
 
@@ -172,8 +154,8 @@ async function stopRunPhantomDaemon(opts: {
   const deadline = Date.now() + opts.timeoutMs;
   while (Date.now() < deadline) {
     if (!processAlive(pid)) {
-      removeFile(pidPath(opts.homeDir), "Run Phantom pid file", opts);
-      removeFile(portPath(opts.homeDir), "Run Phantom port file", opts);
+      removeFile(pidFile(stateDir(opts.homeDir)), "Run Phantom pid file", opts);
+      removeFile(portFile(stateDir(opts.homeDir)), "Run Phantom port file", opts);
       opts.removed.push(`stopped Run Phantom daemon pid ${pid}`);
       return;
     }
@@ -420,8 +402,8 @@ function wipeState(
     `${db}-shm`,
     path.join(root, "runphantom.log"),
     path.join(root, "runphantom.startup.log"),
-    pidPath(homeDir),
-    portPath(homeDir),
+    pidFile(stateDir(homeDir)),
+    portFile(stateDir(homeDir)),
     path.join(root, "bundles"),
     path.join(root, "migrations"),
     path.join(root, "updates"),
@@ -481,6 +463,8 @@ export async function runUninstall(opts: RunUninstallOptions = {}): Promise<RunU
   const failures: string[] = [];
 
   await stopRunPhantomDaemon({
+    platform: opts.platform,
+    runCommand: opts.runCommand,
     homeDir,
     dryRun,
     removed,
@@ -518,8 +502,8 @@ export async function runUninstall(opts: RunUninstallOptions = {}): Promise<RunU
     warnings.push("skipped local state wipe because daemon or hook cleanup did not complete");
   }
 
-  if (!hookCleanupFailed) removeBinary(opts.execPath ?? process.execPath, homeDir, { dryRun, removed, warnings, failures });
-  else warnings.push("kept the Run Phantom binary for hook cleanup retry");
+  if (!daemonStopFailed && !hookCleanupFailed) removeBinary(opts.execPath ?? process.execPath, homeDir, { dryRun, removed, warnings, failures });
+  else warnings.push("kept the Run Phantom binary because daemon or hook cleanup must be retried");
 
   if (!dryRun) cleanupEmptyStateDirs(homeDir);
 
