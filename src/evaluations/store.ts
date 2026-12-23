@@ -2,7 +2,7 @@ import { parseCapturedAgentDefinitions } from "../agent-definitions";
 import { randomUUID, createHash } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, count, sql } from "drizzle-orm";
 import { getDrizzleDb } from "../db";
-import { evaluation_datasets as datasets, evaluation_revisions as revisions, evaluation_experiments as experiments, evaluation_reviews as reviews, evaluation_case_index as caseIndex, evaluation_baselines as baselines } from "../db/schema";
+import { evaluation_datasets as datasets, evaluation_revisions as revisions, evaluation_experiments as experiments, evaluation_reviews as reviews, evaluation_case_index as caseIndex, evaluation_baselines as baselines, evaluation_judge_index as judgeIndex } from "../db/schema";
 import { canonicalCaseDefinitions, EvaluationError, parseDatasetExport } from "./validation";
 import { EVALUATION_LIMITS as L, type Dataset, type DatasetCase, type DatasetRevision, type Experiment, type ExperimentSummary, type GatePolicy, type JudgeSpend, type Review, normalizeEvaluationInput } from "./protocol";
 import { MAX_TRIAL_ACQUISITION_BYTES, parseTrialSelection, type TrialRatings } from "./trials";
@@ -40,6 +40,9 @@ export function datasetSettings(id: string): { key: string | null; gate: GatePol
   const problem = gatePolicyProblem(gate);
   if (problem !== null) throw new EvaluationError(`The saved gate of this dataset is not valid. ${problem}`, 409);
   return { key: row.key, gate: gate as GatePolicy };
+}
+export function approvedExperimentId(datasetId: string): string | null {
+  return getDrizzleDb().select({ id: baselines.experiment_id }).from(baselines).where(and(eq(baselines.dataset_id, datasetId), isNull(baselines.ended_at))).get()?.id ?? null;
 }
 /** Existing keys stay, because a repository file refers to them. */
 function withKeys(cases: DatasetCase[]): DatasetCase[] {
@@ -144,7 +147,7 @@ export function batchPasses(batchId: string): Experiment[] {
     .sort((a, b) => (a.batch?.pass ?? 0) - (b.batch?.pass ?? 0));
 }
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
-function indexCases(tx: DatasetTransaction, experiment: Experiment): void {
+export function indexCases(tx: DatasetTransaction, experiment: Experiment): void {
   const shared = { experiment_id: experiment.id, dataset_id: experiment.datasetId, version: experiment.datasetVersion, created_at: experiment.createdAt,
     batch_id: experiment.batch?.id ?? null, pass: experiment.batch?.pass ?? null };
   const rows = [...experiment.results.map((result): typeof caseIndex.$inferInsert => {
@@ -156,6 +159,10 @@ function indexCases(tx: DatasetTransaction, experiment: Experiment): void {
   }), ...(experiment.partial?.missing ?? []).map(({ caseId, reason }): typeof caseIndex.$inferInsert => ({ ...shared, case_id: caseId, status: null, missing_reason: reason,
     origin: experiment.origin ?? "agentRun", evaluator_versions: "[]" }))];
   if (rows.length) tx.insert(caseIndex).values(rows).onConflictDoNothing().run();
+  // A reused answer keeps the date of its original, so reusing one never extends how long it counts.
+  const judged = experiment.results.flatMap(({ caseId, checks }) => checks.flatMap((check, index) => check.judgeKey && !check.reusedFrom && check.status !== "inconclusive"
+    ? { judge_key: check.judgeKey, experiment_id: experiment.id, case_id: caseId, check_index: index, judged_at: experiment.completedAt ?? experiment.createdAt } : []));
+  if (judged.length) tx.insert(judgeIndex).values(judged).onConflictDoNothing().run();
 }
 
 export function insertExperiment(experiment: Experiment, token: string): void {

@@ -55,8 +55,8 @@ import { usePrefersReducedMotion } from "../hooks/use-prefers-reduced-motion";
 import { useDialogFocus } from "../hooks/use-dialog-focus";
 import { useIsPhone } from "../hooks/use-mobile";
 import { StatsLine, runStatsFor, type RunStats } from "./run-detail/RunStats";
-import { CreateCaseButton } from "./evaluations/CreateCaseButton";
 import { AttachedReportsLink, HEADER_ACTION, MoreMenu } from "./run-detail/RunActionsMenu";
+import { CreateCaseButton } from "./evaluations/CreateCaseButton";
 import { countedToolSpans, failureSentence, type FailureSentence } from "./run-detail/trace-model";
 import "./run-detail/run-detail.css";
 
@@ -560,7 +560,7 @@ function ViewHeader({
               </span>
             </div>
             {run && (
-              <div ref={optionsRef} data-run-actions className="relative flex min-w-0 flex-wrap items-center gap-1.5 max-md:w-full">
+              <div ref={optionsRef} data-run-actions className="relative flex min-w-0 flex-wrap items-center gap-1.5 max-md:w-full max-md:gap-1">
                 {/* On a phone Save and Debug are in the More menu, so the actions people came for fit on one row. */}
                 <button
                   ref={saveBtnRef}
@@ -591,7 +591,7 @@ function ViewHeader({
                   <MessageCircle aria-hidden="true" />
                   <span data-action-label>Debug</span>
                 </button>
-                <CreateCaseButton runId={run.id} />
+                <CreateCaseButton runId={run.id} className={HEADER_ACTION} />
                 {onFork && (() => {
                   return <>
                   <div className="rp-clipped-ring flex h-8 items-stretch overflow-hidden rounded-control md:h-7 [@media(pointer:coarse)]:h-11">

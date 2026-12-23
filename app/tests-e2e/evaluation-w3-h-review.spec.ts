@@ -26,7 +26,7 @@ for (const width of [1440, 390]) {
     await page.getByRole("button", { name: "Add regressions and live check failures" }).click();
     const picker = page.getByRole("region", { name: "Regressions and live check failures" });
     await expect(picker.getByRole("combobox", { name: "Failures from" })).toContainText("Checkout reference: 1 regression in Version 1.3 since Version 1.2");
-    await expect(picker.getByText('Expected "paid", got', { exact: false })).toBeVisible();
+    await expect(picker.getByText("not “paid”", { exact: false })).toBeVisible();
     await picker.getByRole("button", { name: "Add 1 run" }).focus();
     await page.keyboard.press("Enter");
     await expect(page.getByText("1 run is now in this queue.")).toBeVisible();

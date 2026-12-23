@@ -500,3 +500,18 @@ test("the sorted column stays in a narrow window, and closing a row menu does no
   await rows(page).nth(2).click({ position: { x: 120, y: 12 } });
   await expect(page).toHaveURL(/\/runs\/[0-9a-f]{32}/);
 });
+
+test("Create regression case is readable in the run header and opens beside the run", async ({ page, runPhantom }) => {
+  await seedThree(runPhantom.url);
+  for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto(`${runPhantom.url}/runs/${BROKEN}`);
+    const create = page.getByRole("button", { name: "Create regression case" });
+    await expect(create.getByText("Create regression case")).toBeInViewport({ ratio: 1 });
+    const [first, last] = [await create.boundingBox(), await page.getByRole("button", { name: "More actions" }).boundingBox()];
+    expect(Math.abs(first!.y - last!.y)).toBeLessThan(8);
+    await create.click();
+    await expect(page.getByRole("dialog", { name: "Create regression case" })).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/runs/${BROKEN}$`));
+  }
+});

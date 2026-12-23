@@ -1,13 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { latestPairs, readComparisons, readTrends, regressedRuns } from "../app/src/components/review-queues/failure-sources";
 import { passFailField } from "../app/src/components/review-queues/pass-fail";
-import type { Comparison, Experiment, ExperimentSummary, StandingTrend } from "../src/evaluations/protocol";
+import type { Comparison, Experiment, ExperimentSummary, Rule, StandingTrend } from "../src/evaluations/protocol";
 import type { ReviewField } from "../src/review-queues/protocol";
 
-const experiment = (id: string, createdAt: number, changes: Partial<ExperimentSummary> = {}) => ({ id, name: id, datasetId: "d", datasetName: "Support", datasetVersion: 1, datasetHash: "h", evaluationVersion: 1, snapshotVersion: 1, status: "completed", createdAt, ...changes }) as ExperimentSummary;
+const experiment = (id: string, createdAt: number, changes: Partial<ExperimentSummary> = {}) => ({ id, name: id, datasetId: "d", datasetName: "Support", datasetVersion: 1, datasetHash: "h", evaluationVersion: 1, snapshotVersion: 1, status: "completed", error: null, createdAt, ...changes }) as ExperimentSummary;
 const compared = (caseId: string, change: Comparison["cases"][number]["change"]) => ({ caseId, caseName: caseId, baseline: "pass", candidate: "fail", change, deltas: { totalTokens: null, durationMs: null, costUsd: null } }) as Comparison["cases"][number];
 const result = (caseId: string, runId: string, output: { source: string; spanId: string | null } = { source: "agentRoot", spanId: "root" }) =>
-  ({ caseId, caseName: `Case ${caseId}`, runId, status: "fail", checks: [{ status: "pass", reason: "fine" }, { status: "fail", reason: "issue_refund was called 2 times." }], snapshot: { output } }) as unknown as Experiment["results"][number];
+  ({ caseId, caseName: `Case ${caseId}`, runId, status: "fail", checks: [{ status: "pass", reason: "fine" }, { status: "fail", reason: "issue_refund was called 2 times." }], case: { rules: [{ kind: "json" }, { kind: "toolCount", name: "issue_refund", max: 1 }] }, snapshot: { output } }) as unknown as Experiment["results"][number];
 
 const ids = (all: ExperimentSummary[]) => latestPairs(all).pairs.map(({ baseline, candidate, older }) => [baseline.id, candidate.id, older]);
 
@@ -46,12 +46,12 @@ describe("regressions offered for review", () => {
     expect(readComparisons(pairs, 2, [summary({ regressions: 1 })])).toMatchObject({ clean: null, gaps: ["The experiments of 2 datasets could not be compared."], regressed: [{ count: 1 }] });
     expect(readComparisons([], 0, []).clean).toBe("No dataset has two finished experiments to compare.");
   });
-  test("a reason that only names the method gives way to the two values", () => {
-    const failing = (check: object) => regressedRuns({ cases: [compared("1", "regression")] } as Comparison, [{ results: [{ ...result("1", "r1"), checks: [{ status: "fail", reason: "Compared the selected JSON value using structural equality", ...check }] }] as Experiment["results"] }])[0]!.reason;
-    expect(failing({ expected: "paid", actual: "declined" })).toBe('Expected "paid", got "declined".');
-    expect(failing({ expected: { a: 1 }, actual: "declined" })).toBe("Passed before, fails now.");
-    expect(failing({ reason: "Applied contains to the selected captured response", expected: "Done", actual: "No" })).toBe('The answer does not contain "Done".');
-    expect(failing({ reason: "Applied notContains to the selected captured response", expected: "sorry", actual: "sorry" })).toBe('The answer contains "sorry".');
+  test("the reason says what failed, also for results saved with older words", () => {
+    const failing = (rule: Rule, check: object) => regressedRuns({ cases: [compared("1", "regression")] } as Comparison, [{ results: [{ ...result("1", "r1"), case: { rules: [rule] }, checks: [{ status: "fail", ...check }] } as unknown as Experiment["results"][number]] }])[0]!.reason;
+    const status: Rule = { kind: "jsonPath", path: "status", equals: "paid" };
+    expect(failing(status, { reason: "Compared the selected JSON value using structural equality", expected: "paid", actual: "declined" })).toBe("Not met: Response field status is “paid”.");
+    expect(failing(status, { reason: "Response JSON, status is not the expected value.", expected: "paid", actual: "declined" })).toBe("Response JSON, status is not the expected value. It was “declined”, not “paid”.");
+    expect(failing({ kind: "output", operation: "contains", value: "Done" }, { reason: "Applied contains to the selected captured response", expected: "Done", actual: "No" })).toBe("Not met: Response contains “Done”.");
   });
   test("the passes of a batch are one experiment, and only their failed runs are offered", () => {
     const pass = (id: string, createdAt: number, batch: string) => experiment(id, createdAt, { batch: { id: batch, pass: 1, passes: 3, minPassing: 3 } });

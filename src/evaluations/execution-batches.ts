@@ -5,11 +5,12 @@ import type { CapturedCase, CoordinatorOptions } from "./execution-coordinator";
 import { EXECUTION_LIMITS as L, type ExecutionRequest } from "./execution-protocol";
 import type { AdmittedPass, ExecutionRuntime } from "./execution-runtime";
 import { parseExecutionRequest, parseTraceWait } from "./executor";
+import { COST_LIMIT_REACHED } from "./judge-consent";
+import { judgeProblem } from "./judge-estimate";
 import { LateStepWatch, type GradedCase } from "./late-watch";
-import type { BatchRequest, DatasetCase, DatasetRevision, ExecutionBatch, Experiment, GatePolicy, JudgeConsent, MissingCase, Status } from "./protocol";
+import type { BatchRequest, DatasetCase, DatasetRevision, ExecutionBatch, Experiment, GatePolicy, MissingCase, Status } from "./protocol";
 import { pendingCase, type EvaluationService } from "./service";
 import { sanitizeSnapshotText } from "./snapshot";
-import type { SpendLedger } from "./spend";
 import { batchPasses, datasetSettings, getExperiment } from "./store";
 import { boundedText, EvaluationError, fields, object, parseId, parseJudgeConsent } from "./validation";
 
@@ -22,7 +23,7 @@ interface BatchRecord {
   /** What was graded: the pass, the case and its trace at that moment. */
   graded: GradedCase[];
 }
-export interface BatchContext { database: Database; evaluations: EvaluationService; executions: ExecutionRuntime; spend: SpendLedger }
+export interface BatchContext { database: Database; evaluations: EvaluationService; executions: ExecutionRuntime }
 
 const FIELDS = ["datasetId", "version", "datasetHash", "endpointName", "policyDigest", "operationKey", "runsPerCase", "minPassing", "concurrency", "callTimeoutMs", "traceWaitMs", "traceWaitFull",
   "allowSideEffects", "allowRepeatSideEffects", "judgeConsent", "caseIds", "rerunFailedFrom", "name"];
@@ -86,11 +87,11 @@ interface Plan { id: string; request: BatchRequest; revision: DatasetRevision; c
  * and only one batch runs at a time. There are no automatic retries, because a retry would hide an unreliable agent.
  */
 export class BatchRunner {
-  readonly #db: Database; readonly #evaluations: EvaluationService; readonly #executions: ExecutionRuntime; readonly #spend: SpendLedger;
+  readonly #db: Database; readonly #evaluations: EvaluationService; readonly #executions: ExecutionRuntime;
   #job: Job | null = null;
   readonly #watch: LateStepWatch;
-  constructor({ database, evaluations, executions, spend }: BatchContext) {
-    this.#db = database; this.#evaluations = evaluations; this.#executions = executions; this.#spend = spend;
+  constructor({ database, evaluations, executions }: BatchContext) {
+    this.#db = database; this.#evaluations = evaluations; this.#executions = executions;
     // A batch of an earlier daemon stays stopped. Its agent may have acted, so nothing is sent again.
     for (const { id } of database.query("SELECT id FROM dataset_execution_batches WHERE status='running'").all() as Array<{ id: string }>) {
       this.#finish(id, "interrupted", "Run Phantom restarted during this batch. Nothing was sent again.");
@@ -141,6 +142,8 @@ export class BatchRunner {
     // The judge comes last, but a refusal must come before the agent has done anything.
     if (hasRubric(chosen)) {
       if (!request.judgeConsent) throw new EvaluationError("Some chosen cases use a model judge. Set a limit for its calls and cost first.");
+      const problem = chosen.flatMap(item => item.rules).map(rule => rule.kind === "rubric" ? judgeProblem(rule) : null).find(Boolean);
+      if (problem) throw new EvaluationError(`${problem}. No agent call was made.`);
       this.#evaluations.chooseJudge(id, chosen, { judgeConsent: request.judgeConsent });
     }
     const selected = new Set(chosen.map(item => item.id)), minPassing = request.minPassing ?? request.runsPerCase;
@@ -187,7 +190,7 @@ export class BatchRunner {
     // The caller gets its answer before the first request goes out.
     await Promise.resolve();
     try {
-      let left = request.judgeConsent;
+      let judgeCalls = 0;
       for (let pass = 1; pass <= request.runsPerCase; pass++) {
         let next: CapturedPass | null = null;
         const admitted = pass === 1 ? first : await this.#admitWhenFree(plan, job, (cases, problems) => { next = { cases, problems }; });
@@ -198,8 +201,11 @@ export class BatchRunner {
         signal.throwIfAborted();
         this.#executions.assertCurrent(job.generation);
         job.execution = null;
-        if (!captured) throw new EvaluationError(`Pass ${pass} of ${request.runsPerCase} did not finish`, 409);
-        left = await this.#grade(plan, job, pass, captured, left);
+        if (!captured) throw new EvaluationError(`Run ${pass} of ${request.runsPerCase} did not finish`, 409);
+        const used = await this.#grade(plan, job, pass, captured);
+        judgeCalls += used.calls;
+        if (pass < request.runsPerCase && used.costReached) throw new EvaluationError("The cost limit for the judge was reached before the last run", 409);
+        if (pass < request.runsPerCase && request.judgeConsent && judgeCalls >= request.judgeConsent.maxCalls) throw new EvaluationError("The limit for judge calls was reached before the last run", 409);
       }
       this.#finish(id, "completed", null);
     } catch (cause) {
@@ -212,15 +218,17 @@ export class BatchRunner {
     }
   }
 
-  /** Saves one pass as an experiment and waits for its checks. Returns what the judge may still use. */
-  async #grade({ id, request, revision, chosen, missing, gate, name, minPassing }: Plan, job: Job, pass: number, { cases: captured, problems }: CapturedPass, consent: JudgeConsent | undefined): Promise<JudgeConsent | undefined> {
+  /** Saves one pass as an experiment and waits for its checks. Returns what its judge used. */
+  async #grade({ id, request, revision, chosen, missing, gate, name, minPassing }: Plan, job: Job, pass: number, { cases: captured, problems }: CapturedPass): Promise<{ calls: number; costReached: boolean }> {
     const graded = captured.map(({ caseId, graded }): GradedCase => ({ pass, caseId, ...graded }));
-    const byCase = new Map(captured.map(item => [item.caseId, item])), judged = hasRubric(chosen);
+    const byCase = new Map(captured.map(item => [item.caseId, item]));
     const { experiment, finished } = this.#db.transaction(() => {
-      const queued = this.#evaluations.enqueue({ name: request.runsPerCase > 1 ? `${name} · pass ${pass} of ${request.runsPerCase}` : name, revision, gate,
+      const queued = this.#evaluations.enqueue({ name: request.runsPerCase > 1 ? `${name} · run ${pass} of ${request.runsPerCase}` : name, revision, gate,
         results: chosen.flatMap(item => { const run = byCase.get(item.id); return run ? [pendingCase(item, run.graded.runId, run.snapshot)] : []; }),
         missing: revision.cases.flatMap(item => missing.find(left => left.caseId === item.id) ?? (byCase.has(item.id) ? [] : [{ caseId: item.id, caseName: item.name, reason: "noRun" as const, ...(problems.has(item.id) ? { detail: problems.get(item.id)! } : {}) }])),
-        origin: { batch: { id, pass, passes: request.runsPerCase, minPassing } }, ...(judged && consent ? { judgeConsent: consent } : {}) });
+        origin: { batch: { id, pass, passes: request.runsPerCase, minPassing } },
+        // One limit covers every pass, because the judge counts all of them under the ID of the batch.
+        ...(hasRubric(chosen) && request.judgeConsent ? { judgeConsent: request.judgeConsent } : {}) });
       this.#update(id, record => {
         record.graded.push(...graded);
         return { experimentId: queued.experiment.id };
@@ -233,12 +241,9 @@ export class BatchRunner {
     void finished.then(() => { if (!job.abort.signal.aborted) this.#watch.settle(id); });
     await stopOr(job.abort.signal, finished);
     job.experiment = null;
-    if (!judged || !consent) return consent;
-    // One limit covers every pass, so each one gets only what the passes before it left.
-    const spent = getExperiment(experiment.id).summary.judgeSpend, { chargedMicrousd, heldMicrousd } = this.#spend.operation(experiment.id);
-    const calls = consent.maxCalls - (spent?.calls ?? 0), cost = consent.maxCostUsd - Math.max((chargedMicrousd + heldMicrousd) / 1_000_000, spent?.costUsd ?? 0);
-    if (pass < request.runsPerCase && calls < 1) throw new EvaluationError("The limit for judge calls was reached before the last pass", 409);
-    return { maxCalls: Math.max(1, calls), maxCostUsd: Math.max(0, cost) };
+    if (!request.judgeConsent || !hasRubric(chosen)) return { calls: 0, costReached: false };
+    const checks = getExperiment(experiment.id).results.flatMap(result => result.checks);
+    return { calls: checks.filter(check => check.sent || check.usage).length, costReached: checks.some(check => check.reason === COST_LIMIT_REACHED) };
   }
 
   #stopExecution(job: Job): void {

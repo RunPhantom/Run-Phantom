@@ -2,7 +2,8 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Play } from "lucide-react";
-import type { BatchRequest, DatasetCase, ExecutionBatch } from "../../../../src/evaluations/protocol";
+import { EVALUATION_LIMITS, type BatchRequest, type DatasetCase, type ExecutionBatch } from "../../../../src/evaluations/protocol";
+import { judgeConsentText, judgeTargets, tooManyCalls } from "./judge-text";
 import { evaluationsApi, type DatasetRevision, type Experiment, type ExperimentSummary } from "../../api/evaluations";
 import { executionApi } from "../../api/evaluations-d";
 import { comparePath, resultPath as experimentPath } from "./run-paths";
@@ -12,6 +13,7 @@ import { Input } from "../ui/input";
 import { BatchProgress } from "./BatchProgress";
 import type { ExperimentCandidates } from "./experiment-candidates";
 import { DisabledReason, Field, Select } from "./field";
+import { sentText } from "./judge-text";
 import { StartExperiment } from "./StartExperiment";
 
 type Source = "agent" | "captured";
@@ -36,7 +38,7 @@ function comparable(experiments: readonly ExperimentSummary[], { datasetId, vers
     && !item.partial && !item.derivedFrom && !item.origin && (!item.batch || item.batch.pass === 1 && finished.get(item.batch.id) === item.batch.passes)).sort((a, b) => b.createdAt - a.createdAt).slice(0, BASELINE_OPTIONS);
 }
 /** The first pass stands for the whole batch, so its own number would mislead. */
-const titleOf = ({ name, batch }: ExperimentSummary) => batch && batch.passes > 1 ? name.replace(` · pass ${batch.pass} of ${batch.passes}`, "") : name;
+const titleOf = ({ name, batch }: ExperimentSummary) => batch && batch.passes > 1 ? name.replace(` · run ${batch.pass} of ${batch.passes}`, "") : name;
 /** The newest result that asked about every case. A case without a usable run did not pass either, so it must stay on offer. */
 const rerunnable = (experiments: readonly ExperimentSummary[], { datasetId, version, hash }: DatasetRevision) => experiments.filter(item => item.datasetId === datasetId && item.datasetVersion === version && item.datasetHash === hash
   && item.status === "completed" && !item.error && !item.derivedFrom && !item.origin && !item.partial?.missing.some(({ reason }) => reason === "notSelected")
@@ -172,11 +174,11 @@ function AgentRun({ revision, name, chosen, capabilities, rerunOf, onStarted }: 
   const endpoint = available.find(item => item.name === endpointName), cases = revision.cases.filter(item => chosen.has(item.id));
   const withheld = cases.filter(item => item.input === null || item.sourceRedacted || item.sourceTruncated).length;
   const judges = cases.flatMap(item => item.rules.flatMap(rule => rule.kind === "rubric" ? [`${rule.provider === "openai" ? "OpenAI" : rule.provider === "anthropic" ? "Anthropic" : "A local model"}, ${rule.model}`] : []));
-  const calls = cases.length * runs, judgeCalls = judges.length * runs, cost = Number(maxCost), costValid = !!maxCost.trim() && cost >= 0 && cost <= 5;
+  const calls = cases.length * runs, judgeCalls = judges.length * runs, priced = cases.some(item => item.rules.some(rule => rule.kind === "rubric" && rule.provider !== "local")), cost = priced ? Number(maxCost) : 0, costValid = (!priced || !!maxCost.trim()) && cost >= 0 && cost <= 5;
   // Consent covers exactly what is on the screen. Any change asks again.
   const terms = JSON.stringify([endpoint?.policyDigest, [...chosen].sort(), runs, revision.hash]), judgeTerms = JSON.stringify([terms, judgeCalls, maxCost]);
   const blocker = !cases.length ? "Choose at least one case." : withheld === cases.length ? "None of the saved inputs can be sent." : !endpoint ? "Choose an available agent." : !name.trim() ? "Name the experiment to start it."
-    : accepted !== terms ? "Accept that your agent may change real data." : judgeCalls && !costValid ? "Set a cost limit from 0 to 5 USD." : judgeCalls && judgeAccepted !== judgeTerms ? "Allow the judge to receive the responses." : null;
+    : accepted !== terms ? "Accept that your agent may change real data." : judgeCalls > EVALUATION_LIMITS.MAX_JUDGE_CALLS ? tooManyCalls(judgeCalls) : judgeCalls && !costValid ? "Set a cost limit from 0 to 5 USD." : judgeCalls && judgeAccepted !== judgeTerms ? "Allow the judge to receive the responses." : null;
 
   async function start() {
     if (busy || blocker || !endpoint) return;
@@ -210,9 +212,9 @@ function AgentRun({ revision, name, chosen, capabilities, rerunOf, onStarted }: 
       <label className="evaluation-consent"><input type="checkbox" checked={accepted === terms} disabled={!cases.length || !endpoint} onChange={event => setAccepted(event.target.checked ? terms : "")} />
         <span>My agent may change real data during these calls{runs > 1 ? `, and repeat each change up to ${runs} times` : ""}. I accept that.</span></label>
       {judgeCalls > 0 && <>
-        <Field label="Judge cost limit in USD" hint={`${[...new Set(judges)].join(" and ")}. ${plural(judgeCalls, "call")} at most.`}><Input inputMode="decimal" value={maxCost} onChange={event => setMaxCost(event.target.value)} /></Field>
+        {priced && <Field label="Judge cost limit in USD" hint={`${[...new Set(judges)].join(" and ")}. ${plural(judgeCalls, "call")} at most.`}><Input inputMode="decimal" value={maxCost} onChange={event => setMaxCost(event.target.value)} /></Field>}
         <label className="evaluation-consent"><input type="checkbox" checked={judgeAccepted === judgeTerms} disabled={!costValid} onChange={event => setJudgeAccepted(event.target.checked ? judgeTerms : "")} />
-          <span>Send the input, response and rubric of each run to the judge. Up to ${costValid ? cost : "…"}.</span></label>
+          <span>{judgeConsentText(judgeTargets(cases.flatMap(item => item.rules)))}{priced ? ` Up to $${costValid ? cost : "…"}.` : " It is not priced."}</span></label>
       </>}
     </div>
     {error && <p role="alert" className="text-13 text-rp-danger">{error}</p>}

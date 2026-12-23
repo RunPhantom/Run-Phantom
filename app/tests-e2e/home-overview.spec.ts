@@ -165,7 +165,7 @@ test("Home: a failure opens evaluation or review with the exact run, using the k
   await expect(failure.getByRole("link", { name: /^Create regression case from / })).toBeFocused();
   await page.keyboard.press("Enter");
   await expect(page).toHaveURL(/\/evaluations\/cases\/new\?runId=demo_review$/);
-  await expect(page.getByRole("region", { name: "Run to evaluate" })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Create regression case" })).toBeVisible();
   await page.goBack();
   await failure.getByRole("link", { name: /^Review / }).press("Enter");
   await expect(page).toHaveURL(/\/review-queues\?runId=demo_review$/);

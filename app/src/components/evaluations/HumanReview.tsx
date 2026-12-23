@@ -1,5 +1,7 @@
 import { useEffect, useId, useRef, useState, type RefObject } from "react";
+import { Link } from "react-router-dom";
 import type { Experiment, Review } from "../../api/evaluations";
+import { JUDGE_TRIALS_PATH, withQuery } from "../../pages/evaluations/legacy-path";
 import type { ReviewDraft as Draft } from "./drafts";
 import { Button } from "../ui/button";
 import { DisabledReason, Field, Select } from "./field";
@@ -42,6 +44,8 @@ export function HumanReview({ cases, visible, selected, onSelect, drafts, onDraf
   const names = new Map(cases.map(row => [row.caseId, row.caseName]));
   const caseId = visible.some(row => row.caseId === selected) ? selected : "";
   const draft = drafts.get(caseId) ?? empty;
+  const reviewed = new Set(reviews?.map(review => review.caseId));
+  const trialSource = !active && !error && cases.some(row => row.case.rules.length === 1 && row.case.rules[0].kind === "rubric" && reviewed.has(row.caseId)) ? reviews?.[0]?.experimentId : undefined;
   const blocker = active ? "Wait for the experiment to finish before reviewing it."
     : error ? "Refresh the review history before saving."
       : !reviews ? "Loading reviews…" : !caseId ? "Choose the case you reviewed." : null;
@@ -95,6 +99,7 @@ export function HumanReview({ cases, visible, selected, onSelect, drafts, onDraf
           className={`min-w-0 text-13 [overflow-wrap:anywhere] ${feedback.role === "alert" ? "text-rp-danger" : ""}`}>{feedback.message}</p>}
       </div>
     </fieldset>
+    {trialSource && <p className="text-13 text-rp-ink-muted"><Link to={withQuery(JUDGE_TRIALS_PATH, { experiments: trialSource })}>Try a changed rubric on the reviewed cases</Link> to see whether it agrees with you more often.</p>}
     {error ? <div role="alert" className="evaluation-alert">
       <span>Review history is unavailable. {error.message}</span>
       <Button ref={retryButton} size="sm" variant="outline" onClick={onRetry}>Retry reviews</Button>

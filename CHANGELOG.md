@@ -7,6 +7,12 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Added
 
+- **Approved baselines, regrading and one release gate.** Approve a result as
+  the baseline of its dataset, change checks and regrade saved evidence without
+  running the agent again, and read one release decision that the page, the
+  report and the command share. Results are one row per case, and each case has
+  a history that marks changed inputs and checks.
+  ([#219](https://github.com/RunPhantom/Run-Phantom/pull/219))
 - **Run and compare.** One window grades the newest captured runs of a dataset
   or sends its cases to a local agent, up to ten times each, and compares the
   result. It waits for steps that arrive after the reply, and takes a result back

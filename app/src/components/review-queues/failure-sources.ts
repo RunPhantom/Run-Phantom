@@ -1,7 +1,8 @@
-import type { Comparison, Experiment, ExperimentSummary, RuleResult, StandingCheck, StandingTrend } from "../../../../src/evaluations/protocol";
+import type { CaseResult, Comparison, Experiment, ExperimentSummary, StandingCheck, StandingTrend } from "../../../../src/evaluations/protocol";
 import { evaluationsApi } from "../../api/evaluations";
 import { apiJsonOrNull } from "../../api/request";
 import { plural } from "../../utils/helpers";
+import { checkSentence, explainCheck } from "../evaluations/check-text";
 import { previousComparable } from "../evaluations/overview-model";
 
 export interface FailureCandidate { runId: string; outputSpanId?: string; title: string; reason: string }
@@ -34,28 +35,23 @@ export function latestPairs(experiments: readonly ExperimentSummary[]): { pairs:
   return { pairs: pairs.sort((left, right) => right.candidate.createdAt - left.candidate.createdAt), without };
 }
 
-const shown = (value: unknown) => typeof value === "string" ? `"${value}"` : typeof value === "number" || typeof value === "boolean" || value === null ? String(value) : null;
-
-/** Some checks only say how they compared. Then the two values tell more, when they are short enough to read. */
-function failureReason(checks: readonly Pick<RuleResult, "status" | "reason" | "expected" | "actual">[]): string {
-  const failed = checks.find(check => check.status === "fail"), text = failed && /^Applied (equals|contains|notContains) to /.exec(failed.reason)?.[1];
-  if (text && typeof failed.expected === "string") {
-    const value = `"${failed.expected.length > 100 ? `${failed.expected.slice(0, 100)}…` : failed.expected}"`;
-    return text === "equals" ? `The answer is not ${value}.` : text === "contains" ? `The answer does not contain ${value}.` : `The answer contains ${value}.`;
-  }
-  if (failed && !failed.reason.startsWith("Compared ")) return failed.reason;
-  const expected = failed && shown(failed.expected), actual = failed && shown(failed.actual);
-  return expected && actual && expected.length + actual.length <= 200 ? `Expected ${expected}, got ${actual}.` : "Passed before, fails now.";
+/** Results saved before checks explained themselves only name the method, so the check that was not met says more. */
+function failureReason({ checks, case: { rules } }: Pick<CaseResult, "checks" | "case">): string {
+  const at = checks.findIndex(check => check.status === "fail"), failed = checks[at], rule = rules[at];
+  if (!failed) return "Passed before, fails now.";
+  if (!rule) return failed.reason;
+  return /^(Compared|Applied) /.test(failed.reason) ? `Not met: ${checkSentence(rule)}.` : explainCheck(rule, failed);
 }
 
 /** The candidate's failed runs of every case that got worse, over all of its passes. A case that could not be compared is not a regression. */
 export function regressedRuns(comparison: Comparison, passes: readonly Pick<Experiment, "results">[]): FailureCandidate[] {
   const worse = new Set(comparison.cases.filter(item => item.change === "regression").map(item => item.caseId)), seen = new Set<string>();
-  return passes.flatMap(pass => pass.results).flatMap(({ caseId, caseName, runId, status, checks, snapshot }): FailureCandidate[] => {
+  return passes.flatMap(pass => pass.results).flatMap((result): FailureCandidate[] => {
+    const { caseId, caseName, runId, status, snapshot } = result;
     const outputSpanId = snapshot.output.source === "selected" && snapshot.output.spanId ? snapshot.output.spanId : undefined, key = JSON.stringify([runId, outputSpanId]);
     if (status !== "fail" || !worse.has(caseId) || seen.has(key)) return [];
     seen.add(key);
-    return [{ runId, ...(outputSpanId ? { outputSpanId } : {}), title: caseName, reason: failureReason(checks) }];
+    return [{ runId, ...(outputSpanId ? { outputSpanId } : {}), title: caseName, reason: failureReason(result) }];
   });
 }
 
