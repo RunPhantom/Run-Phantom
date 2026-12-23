@@ -199,7 +199,10 @@ but they cannot be compared with newer ones, and the comparison says so. Model
 rubrics use `rubric:2` so that stricter handling of duplicate fields, rounded
 scores and contradictory completion markers stays visible in the evidence.
 The CLI still reads historical `code:1`, `code:2`, `rubric:1`, `toolargs:1`,
-`toolargs:2`, `toolcount:1` and `trajectory:1` results. Comparisons and repeated trials require the same
+`toolargs:2`, `toolcount:1`, `trajectory:1`, `calls:1`, `limit:1`, `value:1` and
+`shape:1` results. A regrade does not certify older tool evidence: a run saved before
+Run Phantom looked for a model call keeps its recorded failures, and any check that
+needs an absent tool asks for a new run. Comparisons and repeated trials require the same
 evaluator version for each corresponding rule. Re-evaluate both sides of a
 comparison when a rule version has changed.
 

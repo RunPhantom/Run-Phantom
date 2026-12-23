@@ -31,6 +31,8 @@ export interface ToolEvidence {
   modelCallMissing?: boolean;
 }
 
+/** A saved snapshot shows that a tool did not run only if it was checked for unrecorded requests and for a model call of the agent. */
+export const stepsConfirmed = ({ toolInventory, agentCalls }: Snapshot): boolean => toolInventory === "reconciled" && agentCalls !== undefined;
 /** Runs with a certain identity. */
 export function recordedTools(snapshot: Snapshot): Snapshot["tools"] {
   return snapshot.toolsComplete ? snapshot.tools : snapshot.tools.filter(tool => isToolName(tool.name) && tool.name !== "Unavailable");

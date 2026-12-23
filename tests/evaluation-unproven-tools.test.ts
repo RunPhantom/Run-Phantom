@@ -162,6 +162,9 @@ test("a limit on model calls needs a recorded model call", () => {
   for (const captured of [capture(root), capture(root, call("search"), inner)]) for (const bounds of [{ max: 3 }, { min: 2 }]) {
     expect(evaluateRule(limit(bounds), captured)).toMatchObject({ status: "inconclusive", reason: expect.stringContaining("No model call was recorded for the agent") });
   }
+  // Other damage in the same trace does not hide that the calls of the agent are missing.
+  const masked = call("hidden", { attributes: '{"gen_ai.operation.name":"execute_tool","gen_ai.tool.name":"****"}' });
+  for (const bounds of [{ max: 3 }, { min: 2 }]) expect(evaluateRule(limit(bounds), capture(root, call("search"), inner, masked)).status).toBe("inconclusive");
   // Calls that were recorded can still break a maximum.
   expect(evaluateRule(limit({ max: 0 }), capture(root, call("search"), inner)).status).toBe("fail");
   expect(evaluateRule(limit({ max: 1 }), capture(root, reply)).status).toBe("pass");
