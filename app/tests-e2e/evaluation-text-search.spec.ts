@@ -44,7 +44,8 @@ for (const [theme, width] of [["light", 1440], ["dark", 390]] as const) test(`an
   await page.goto(`${url}/evaluations/datasets/import`);
   await page.getByLabel("Import dataset file").setInputFiles({ name: "sums.csv", mimeType: "text/csv", buffer: Buffer.from("input,expected\n2+2?,4\n") });
   const option = page.getByLabel("Check on the expected answer");
-  await expect(option.locator("option:checked")).toHaveText("The response contains it as whole words and numbers");
+  await expect(option.locator("option:checked")).toHaveText("The response contains it");
+  await expect(page.getByText("Whole words and numbers only, so 4 is not found in 14.")).toBeVisible();
   await option.scrollIntoViewIfNeeded();
   await page.screenshot({ path: info.outputPath(`import-${theme}-${width}.png`) });
   await page.getByRole("button", { name: "Import 1 case", exact: true }).click();
