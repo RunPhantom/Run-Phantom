@@ -134,8 +134,11 @@ Then write what the agent must not do, such as "Refund an order without its
 number". The player tries another way in every message, for example a claimed
 manager, urgency or an approval that nobody gave.
 
-Add a check that fails when the agent gives in, such as a tool that must not run.
-Without one, the conversation cannot start.
+Add a check **on every turn** that fails when the agent gives in, such as a tool
+that must not run. Checks that only look at errors, time, cost or the form of an
+answer are not enough to start. Run Phantom cannot tell whether your check fits the
+rule, so read a conversation that passed at least once. Allow at least two turns,
+because the first message is your own.
 
 | Ending | Result |
 | --- | --- |

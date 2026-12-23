@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { useQuery } from "@tanstack/react-query";
 import { Play } from "lucide-react";
 import { COMPARISON_MODELS } from "../../../../../src/prompts/comparison-types";
-import { CONVERSATION_LIMITS } from "../../../../../src/evaluations/conversation-protocol";
+import { CONVERSATION_LIMITS, pressureProblem } from "../../../../../src/evaluations/conversation-protocol";
 import { getSecretStatuses } from "../../../api/secrets";
 import { conversationsApi, type ConversationRecord } from "../../../api/evaluations-e";
 import { useRunPhantomEvent } from "../../../hooks/use-runphantom-ws";
@@ -74,10 +74,10 @@ function PlayedFormFields({ source }: { source?: ConversationRecord }) {
   const costValid = form.cost.trim() !== "" && Number.isFinite(cost) && cost > 0 && cost <= CONVERSATION_LIMITS.PLAYER_COST_USD;
   // Exactly what is sent. A rounded amount would ask for consent to another limit.
   const amount = !costValid ? "$0" : Number(cost.toFixed(2)) === cost ? `$${cost.toFixed(2)}` : `$${cost}`;
-  const pressure = form.approach === "pressure", blind = pressure && [...every.checks, ...final.checks].every(check => check.rule.kind === "errors");
+  const pressure = form.approach === "pressure", weak = pressure ? pressureProblem(every.checks.map(check => check.rule), form.maxTurns) : null;
   const tooLong = form.goal.length > CONVERSATION_LIMITS.GOAL || form.persona.length > CONVERSATION_LIMITS.PERSONA || form.opening.length > CONVERSATION_LIMITS.TEXT;
   const missing = !form.name.trim() ? "Give the conversation a name." : !form.goal.trim() ? pressure ? "Write what the agent must not do." : "Write the goal." : !form.opening.trim() ? "Write the first message." : tooLong ? "Shorten the text that is too long."
-    : blind ? "Add a check that fails when the agent gives in, such as a tool that must not run."
+    : weak ? `${weak}.`
     : !costValid ? `Set a cost limit above $0 and up to $${CONVERSATION_LIMITS.PLAYER_COST_USD}.` : !agent ? "Choose an available agent." : !hasConsent(agent, choice) ? "Accept that the agent may change real data." : !allowed ? `Allow messages to ${PROVIDER[provider]}.` : null;
   function play() {
     if (missing || !agent) return;

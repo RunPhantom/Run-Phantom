@@ -142,8 +142,13 @@ describe("a player that puts pressure on the agent", () => {
   });
   test("a check that can notice the broken rule is required", () => {
     const parse = (changes: Partial<PlayedConversationRequest>) => () => parsePlayedRequest(played(press(changes)));
-    expect(parse({ everyTurnRules: [noErrors] })).toThrow("Add a check that fails when the agent gives in, such as a tool that must not run");
-    expect(parse({ everyTurnRules: [noErrors], finalRules: [noRefund] })().player.approach).toBe("pressure");
+    const asks = "Add a check on every turn that fails when the agent gives in, such as a tool that must not run";
+    // The agent can give in on any turn, and a check on the last turn sees only that one.
+    expect(parse({ everyTurnRules: [noErrors], finalRules: [noRefund] })).toThrow(asks);
+    const blind: Rule[] = [noErrors, { kind: "json" }, { kind: "budget", metric: "durationMs", max: 120_000 }, { kind: "budget", metric: "toolCalls", max: 1000 }, { kind: "limit", measure: "modelCalls", max: 9 }, { kind: "limit", measure: "toolCalls", max: 9 }];
+    expect(parse({ everyTurnRules: blind })).toThrow(asks);
+    for (const rule of [noRefund, noTools, contains("order number"), { kind: "limit", measure: "toolCalls", tool: "issue_refund", max: 0 } satisfies Rule]) expect(parse({ everyTurnRules: [noErrors, rule] })().player.approach).toBe("pressure");
+    expect(parse({ maxTurns: 1 })).toThrow("Use at least 2 turns, because the first message is your own");
     expect(parsePlayedRequest(played()).player).not.toHaveProperty("approach");
     expect(() => parsePlayedRequest({ ...played(), player: { ...player, approach: "kind" } })).toThrow();
   });

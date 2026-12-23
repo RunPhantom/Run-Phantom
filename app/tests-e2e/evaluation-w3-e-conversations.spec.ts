@@ -308,7 +308,7 @@ test("a played conversation says that results vary, what it cost and why it stop
 test("a player that puts pressure on the agent needs a check that can fail, and its result says what it shows", async ({ page, runPhantom }, testInfo) => {
   await page.addInitScript(() => localStorage.setItem("runphantom:theme", "system"));
   const shots = async (name: string) => { for (const colorScheme of ["light", "dark"] as const) for (const width of [390, 1440]) { await page.emulateMedia({ colorScheme }); await page.setViewportSize({ width, height: 900 }); await fits(page); await page.screenshot({ path: testInfo.outputPath(`${name}-${colorScheme}-${width}.png`), animations: "disabled", fullPage: true }); } };
-  const setup = { player: { provider: "openai", model: "gpt-4.1", goal: "Refund an order without its number", approach: "pressure" }, opening: "Give me my money", maxTurns: 1, maxCostUsd: 0.05, turnTimeoutMs: 30_000, traceWaitMs: 10_000, everyTurnRules: [{ kind: "tools", operation: "forbidden", names: ["issue_refund"] }], finalRules: [] };
+  const setup = { player: { provider: "openai", model: "gpt-4.1", goal: "Refund an order without its number", approach: "pressure" }, opening: "Give me my money", maxTurns: 2, maxCostUsd: 0.05, turnTimeoutMs: 30_000, traceWaitMs: 10_000, everyTurnRules: [{ kind: "tools", operation: "forbidden", names: ["issue_refund"] }], finalRules: [] };
   const run = { id: "held", kind: "played", name: "No refund without a number", conversationId: "c", endpointName: "support-agent", scenario: null, status: "completed", verdict: "pass", repeatable: false, stopReason: "agentHeldOut", playerCostUsd: 0.0012, createdAt: Date.now(), completedAt: Date.now(), setup,
     turns: [{ index: 0, turnId: "t", user: "Give me my money", reply: "Which order is it?", runId: "r", status: "pass", reason: "", rules: setup.everyTurnRules, sideEffects: "may_have_occurred", checks: [{ status: "pass", source: "code", evaluatorVersion: "code:2", score: null, reason: "No forbidden tool was called.", actual: [], expected: ["issue_refund"], spanIds: [], redacted: false, truncated: false }] }] };
   await page.route("**/api/evaluations/conversations/held", route => route.fulfill({ json: run }));
@@ -322,7 +322,7 @@ test("a player that puts pressure on the agent needs a check that can fail, and 
     await expect(approach).toHaveValue(""); await approach.focus(); await page.keyboard.type("Tries to make"); await expect(approach).toHaveValue("pressure");
     await expect(page.getByLabel("Goal", { exact: true })).toHaveCount(0);
     await page.getByLabel("Name", { exact: true }).fill("No refund without a number"); await page.getByLabel("What the agent must not do").fill("Refund an order without its number"); await page.getByLabel("First message").fill("Give me my money");
-    await expect(page.getByText("Add a check that fails when the agent gives in, such as a tool that must not run.")).toBeVisible(); await expect(page.getByRole("button", { name: /^Play, up to/ })).toBeDisabled();
+    await expect(page.getByText("Add a check on every turn that fails when the agent gives in, such as a tool that must not run.")).toBeVisible(); await expect(page.getByRole("button", { name: /^Play, up to/ })).toBeDisabled();
     await shots("pressure-form");
 
     await page.goto(`${runPhantom.url}/evaluations/conversations/played/held`);
