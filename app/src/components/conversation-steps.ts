@@ -64,8 +64,12 @@ export interface FailedStep {
   within: string[];
 }
 
-/** Every failure the transcript can show, in reading order. */
-export function failedSteps(items: readonly ChatItem[], spans: readonly Span[], subAgents: readonly SubAgent[], within: string[] = []): FailedStep[] {
+/** Every failure the transcript can show, in reading order. A streamed call has two items but is one step. */
+export function failedSteps(items: readonly ChatItem[], spans: readonly Span[], subAgents: readonly SubAgent[]): FailedStep[] {
+  const seen = new Set<string>();
+  return failuresIn(items, spans, subAgents, []).filter(({ id }) => !seen.has(id) && seen.add(id));
+}
+function failuresIn(items: readonly ChatItem[], spans: readonly Span[], subAgents: readonly SubAgent[], within: string[]): FailedStep[] {
   return items.flatMap((item): FailedStep[] => {
     if (item.type === "llm_out") return item.span.status === "ERROR" ? [{ id: item.span.id, within }] : [];
     if (item.type === "capture") return item.span.status === "ERROR" ? [{ id: item.span.id, within }] : [];
@@ -76,7 +80,7 @@ export function failedSteps(items: readonly ChatItem[], spans: readonly Span[], 
       const { agent } = entry, members = new Set(agent.span_ids), own = spans.filter(span => members.has(span.id) && span.id !== agent.root_span_id);
       const nested = subAgentsWithin(agent, subAgents);
       return [...agent.status === "ERROR" ? [{ id: agent.root_span_id, within }] : [],
-        ...failedSteps(buildChatItems({ spans: own, liveEvents: [], subAgents: nested }), spans, nested, [...within, agent.root_span_id])];
+        ...failuresIn(buildChatItems({ spans: own, liveEvents: [], subAgents: nested }), spans, nested, [...within, agent.root_span_id])];
     });
   });
 }

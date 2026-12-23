@@ -118,3 +118,22 @@ test("E focuses the failed step itself, also a failed first answer and a failed 
   await page.keyboard.press("e");
   await expect(page.locator(`[data-failed-step="${spanId("find")}"], [data-tool-span-id="${spanId("find")}"] > button`)).toBeFocused();
 });
+
+test("E moves on from a failed streamed answer, and an open fold stays open when a slow call arrives late", async ({ page, runPhantom }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await sendRun(runPhantom.url, RUN, MINUTE, [
+    { id: "root", name: "research-agent", kind: "agent", at: 0, ms: 4000 },
+    { id: "ask", parent: "root", name: "chat", kind: "model", at: 10, ms: 40, messages: [textMessage("user", "Read it")], output: "Partial", error: "Rate limited", attributes: { "gen_ai.request.stream": "true" } },
+    ...[1, 2, 3, 4].map(index => search(index, index === 4 ? { error: "Offline" } : {})),
+  ]);
+  await page.goto(`${runPhantom.url}/runs/${RUN}`);
+  const fold = page.locator('[data-folded-calls="search_docs"]');
+  await expect(fold).toBeVisible();
+  await page.keyboard.press("e");
+  await page.keyboard.press("e");
+  await expect(pill(page, "s4").getByRole("button")).toBeFocused();
+  await fold.getByRole("button", { name: /Show all 4 calls$/ }).click();
+  await sendRun(runPhantom.url, RUN, MINUTE, [search(0, { at: 60, ms: 3000 })]);
+  await expect(page.locator("[data-tool-span-id]")).toHaveCount(5);
+  await expect(fold.getByRole("button", { name: /Fold$/ })).toBeFocused();
+});
