@@ -14,7 +14,7 @@ beforeAll(async () => {
 });
 afterAll(async () => { await fixture.cleanup(); });
 
-interface Outline { run: { span_count: number }; spans: Array<{ id: string }>; spans_omitted?: number; errors: Array<{ span_id: string }>; summary: { tool_calls: { total: number } } }
+interface Outline { run: { span_count: number }; spans: Array<{ id: string }>; spans_omitted?: number; errors: Array<{ span_id: string }>; errors_total: number; summary: { tool_calls: { total: number; by_name: Array<{ name: string }>; names_omitted?: number } } }
 async function outline(args: object = {}): Promise<{ text: string; value: Outline }> {
   const result = await fixture.client!.callTool({ name: "get_run_outline", arguments: { run_id: RUN, ...args } }), { text } = (result.content as Array<{ text: string }>)[0];
   return { text, value: JSON.parse(text) as Outline };
@@ -42,4 +42,21 @@ test("the page still gets every step, and a wrong limit is refused", async () =>
   const get = (query: string) => fetch(`${fixture.url}/api/runs/${RUN}/outline${query}`), all = await (await get("")).json() as Outline;
   expect([all.spans.length, all.spans_omitted]).toEqual([STEPS, undefined]);
   for (const wrong of ["0", "-1", "1.5", "x", ""]) expect((await get(`?max_spans=${wrong}`)).status).toBe(400);
+});
+
+test("an agent learns how many steps failed when the list of failures is cut", async () => {
+  getDrizzleDb().$client.exec("UPDATE spans SET status='ERROR' WHERE run_id='long-run' AND start_time_ms BETWEEN 600 AND 699");
+  try {
+    const { value } = await outline();
+    expect([value.errors.length, value.errors_total]).toEqual([50, 101]);
+  } finally { getDrizzleDb().$client.exec("UPDATE spans SET status='OK' WHERE run_id='long-run' AND start_time_ms BETWEEN 600 AND 699"); }
+});
+
+test("a run with very many tool names stays readable, and names with failures come first", async () => {
+  getDrizzleDb().$client.exec("UPDATE spans SET name='unique_'||id WHERE run_id='long-run' AND span_type='TOOL_CALL'");
+  const { text, value } = await outline();
+  expect(text.length).toBeLessThan(120_000);
+  expect([value.summary.tool_calls.by_name.length, value.summary.tool_calls.names_omitted, value.summary.tool_calls.by_name[0].name]).toEqual([50, STEPS - 51, `unique_step-${FAILED}`]);
+  const page = await (await fetch(`${fixture.url}/api/runs/${RUN}/outline`)).json() as Outline;
+  expect([page.summary.tool_calls.by_name.length, page.summary.tool_calls.names_omitted]).toEqual([STEPS - 1, undefined]);
 });

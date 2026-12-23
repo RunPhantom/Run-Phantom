@@ -103,7 +103,7 @@ const TOOLS = [
   },
   {
     name: "get_run_outline",
-    description: "Return a structural overview for one run. Required: run_id. Includes totals, span type counts, tool call counts with representative input/output previews, first/final LLM previews, a flat span list with depth/name/type/status/tokens/previews (a long run keeps its first and last steps, and spans_omitted counts the rest), live-event histogram, detected sub-agents, error spans shortlist, and annotations. It intentionally does not dump full payloads. Use when you need to understand a run's shape before deciding whether search_run, query_traces, get_span_context, or get_span_payload is needed.",
+    description: "Return a structural overview for one run. Required: run_id. Includes totals, span type counts, tool call counts with representative input/output previews, first/final LLM previews, a flat span list with depth/name/type/status/tokens/previews (a long run keeps its first and last steps, and spans_omitted counts the rest), live-event histogram, detected sub-agents, error spans shortlist (the first 50; errors_total counts all), and annotations. It intentionally does not dump full payloads. Use when you need to understand a run's shape before deciding whether search_run, query_traces, get_span_context, or get_span_payload is needed.",
     inputSchema: {
       type: "object",
       required: ["run_id"],
