@@ -1,0 +1,9 @@
+import { playScenarios } from "./helpers/scenarios";
+
+playScenarios("eval-cli-control", {
+  codes: "the command returns 0, 1 and 2 for a pass, a block and no decision, and sends nothing before consent",
+  gate: "runs per case, must-pass tags and every report format show one verdict from all passes",
+  baseline: "a baseline agent, an earlier experiment and a missing baseline are compared or refused",
+  sync: "a file that drops a case names it, and changes nothing until someone accepts that",
+  stopped: "late steps and Ctrl+C end without a decision",
+});
