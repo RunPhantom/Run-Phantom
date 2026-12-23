@@ -27,6 +27,7 @@ export class ConversationRuntime {
   readonly #store: ConversationStore;
   readonly #jobs = new Map<string, Job>();
   readonly #passes: PassWatch;
+  readonly #retries = new Set<ReturnType<typeof setTimeout>>();
   #stopping = false;
 
   constructor(private readonly options: ConversationRuntimeOptions) {
@@ -107,22 +108,30 @@ export class ConversationRuntime {
       repeatable: kind === "scripted", stopReason: null, playerCostUsd: null, createdAt: Date.now(), completedAt: null }, admission);
     if (reused) return this.#priced(run);
 
-    this.#passes.begin(id, run.conversationId);
     const controller = new AbortController(), assertCurrent = () => authority.assertCurrent(generation);
     const done = playConversation(structuredClone(run), { db, agent, script, signal: controller.signal, waitForTraces, assertCurrent, publish: (next, evidence) => {
+        this.#passes.playing(id, next.conversationId, next.turns.map(turn => turn.turnId));
         const saved = this.#store.publish(next, token, evidence);
         if (saved && next.verdict === "pass") this.#passes.passed(id, next.conversationId, evidence);
         return saved;
       },
       turnTimeoutMs: request.turnTimeoutMs ?? C.TURN_MS, traceWaitMs: timing?.waitMs ?? request.traceWaitMs ?? C.WAIT_MS, quietMs: timing?.quietMs ?? C.QUIET_MS })
-      .catch(() => {
-        // After a clear or a lost lease nothing may be written. The clear, or the next start, ends the record.
-        try { assertCurrent(); this.#store.stop(id, "interrupted"); } catch { /* The next owner recovers it. */ }
-      }).finally(() => { this.#jobs.delete(id); this.#passes.ended(id); });
+      .catch(() => this.#interrupt(id, assertCurrent)).finally(() => { this.#jobs.delete(id); this.#passes.ended(id); });
     this.#jobs.set(id, { controller, done });
     return this.#priced(run);
   }
 
+  /** Without this, a conversation that nobody plays any more would keep every other one waiting. */
+  #interrupt(id: string, assertCurrent: () => void): void {
+    // After a clear or a lost lease nothing may be written. The clear, or the next start, ends the record.
+    try { assertCurrent(); } catch { return; }
+    try { this.#store.stop(id, "interrupted"); }
+    catch (error) {
+      if (error instanceof EvaluationError) return;
+      const timer = setTimeout(() => { this.#retries.delete(timer); this.#interrupt(id, assertCurrent); }, 1000);
+      this.#retries.add(timer);
+    }
+  }
   cancel(id: string, generation: symbol): ConversationRecord {
     this.options.authority.assertCurrent(generation);
     try { return this.#priced(this.#store.stop(id, "cancelled")); }
@@ -137,10 +146,13 @@ export class ConversationRuntime {
     await Promise.allSettled(active.map(([, job]) => job.done));
     return active.map(([id]) => id);
   }
-  async beginClear(): Promise<void> { await this.#drain(); this.#passes.forget(); }
-  finishClear(): void { this.#stopping = false; this.#watchSaved(); }
+  async beginClear(): Promise<void> { await this.#drain(); }
+  /** Not called when the clear failed. Every saved pass is still there then, and still watched. */
+  finishClear(): void { this.#stopping = false; this.#passes.forget(); }
   async close(): Promise<void> {
     for (const id of await this.#drain()) try { this.#store.stop(id, "interrupted"); } catch { /* The next start recovers it. */ }
     this.#passes.forget();
+    for (const timer of this.#retries) clearTimeout(timer);
+    this.#retries.clear();
   }
 }

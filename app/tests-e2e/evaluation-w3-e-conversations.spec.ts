@@ -185,6 +185,7 @@ test("start from a captured run and from a scenario file", async ({ page, runPha
   await dialog.getByRole("button", { name: "Start from messages" }).click();
   await expect(page.getByLabel(/^User says/)).toHaveCount(2); await expect(page.getByLabel("User says, turn 2")).toHaveValue("Yes, cancel it.");
   await expect(page.getByText("Wrong answer")).toHaveCount(0);
+  await expect(page.getByLabel("Name", { exact: true })).toBeFocused();
 
   await page.goto(`${runPhantom.url}/evaluations/conversations`);
   await page.getByRole("link", { name: "Open a scenario file" }).click();
@@ -195,7 +196,7 @@ test("start from a captured run and from a scenario file", async ({ page, runPha
   await page.getByRole("button", { name: "Save as conversation" }).click();
   const saved = page.getByRole("status").filter({ hasText: "was saved as a conversation" });
   await expect(saved).toContainText("Left out: 1 mock tool step and 1 scripted reply");
-  for (const width of [390, 1440]) { await page.setViewportSize({ width, height: 900 }); await fits(page); await page.screenshot({ path: testInfo.outputPath(`file-saved-${width}.png`), animations: "disabled" }); }
+  for (const width of [390, 1440]) { await page.setViewportSize({ width, height: 900 }); await fits(page); expect((await saved.getByRole("link", { name: "Open it" }).boundingBox())!.height).toBeLessThan(30); await page.screenshot({ path: testInfo.outputPath(`file-saved-${width}.png`), animations: "disabled" }); }
   await saved.getByRole("link", { name: "Open it" }).click();
   await expect(page.getByLabel("Exact reply of turn 1")).toHaveValue("Shall I?");
   for (const name of ["No tool is called", "No step fails"]) await expect(page.getByRole("list", { name: "Checks, turn 1" })).toContainText(name);
@@ -470,4 +471,19 @@ test("a clear says that a half-filled player setup was removed", async ({ page, 
   await page.goto(`${runPhantom.url}/evaluations/conversations/played`); await page.getByLabel("Goal", { exact: true }).fill("Get a refund");
   expect((await request.post(`${runPhantom.url}/api/clear`)).ok()).toBe(true);
   await expect(page).toHaveURL(/\/evaluations\/conversations$/); await expect(page.getByText("The workspace was cleared. The conversation you were setting up was removed.")).toBeVisible();
+});
+
+test("a reply that is not checked is not kept in silence, and a slow read never brings old text back", async ({ page, request, runPhantom }) => {
+  const { scenarioId } = await saveConversation(request, runPhantom.url), url = `${runPhantom.url}/evaluations/conversations`; await page.goto(`${url}/${scenarioId}`);
+  const first = page.getByRole("list", { name: "Script" }).locator("> li").first();
+  await first.getByRole("radio", { name: "Contains" }).click(); await first.getByLabel("Text in the reply of turn 1").fill("A long sentence"); await first.getByRole("radio", { name: "Not checked" }).click();
+  await expect(first.getByText("Saving removes the reply you wrote, because it is not checked.")).toBeVisible();
+  await page.getByRole("button", { name: "Save", exact: true }).click(); await expect(page.getByRole("button", { name: "Saved", exact: true })).toBeVisible();
+  await first.getByRole("radio", { name: "Contains" }).click(); await expect(first.getByLabel("Text in the reply of turn 1")).toHaveValue(""); await first.getByRole("radio", { name: "Not checked" }).click();
+  let release = () => {}, reading = () => {}; const held = new Promise<void>(resolve => { release = resolve; }), began = new Promise<void>(resolve => { reading = resolve; });
+  await page.getByRole("link", { name: "Conversations", exact: true }).first().click(); await expect(page.getByRole("link", { name: refund.name })).toBeVisible(); await page.waitForTimeout(2500);
+  await page.route(`**/api/evaluations/scenarios/${scenarioId}`, async route => { if (route.request().method() !== "GET") return route.continue(); const response = await route.fetch(); reading(); await held; await route.fulfill({ response }).catch(() => {}); });
+  await page.getByRole("link", { name: refund.name }).click(); await began; await page.getByLabel("User says, turn 1").fill("New text"); await page.keyboard.press("ControlOrMeta+s");
+  const notice = page.getByText(/^Saved as revision \d\.$/); await expect(notice).toBeVisible(); release(); await page.waitForTimeout(500);
+  await expect(page.getByLabel("User says, turn 1")).toHaveValue("New text"); await expect(page.getByLabel("Revision", { exact: true }).locator("option").first()).toHaveText(/^Revision [23] \(latest\)$/);
 });

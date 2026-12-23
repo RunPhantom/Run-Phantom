@@ -1,10 +1,11 @@
 import type { Database } from "bun:sqlite";
 import { getReplayTraces } from "../replay-map";
-import { conversationOf, type TurnEvidence } from "./turn-evidence";
+import { idsNamedIn, type TurnEvidence } from "./turn-evidence";
 import { EvaluationError } from "./validation";
 
 interface Watched { conversationId: string; runIds: ReadonlySet<string>; turnIds: ReadonlySet<string>; carriers: Set<string>; passed: boolean }
-const RETRY_MS = 1000;
+/** A growing trace is read again after every batch of its steps, so that may take only this part of the time. */
+const RETRY_MS = 1000, REST = 20;
 
 /**
  * Looks at a saved pass again as soon as a trace that concerns it changes. Without this, a change that nobody saw would be
@@ -15,16 +16,17 @@ export class PassWatch {
   readonly #updated = new Set<string>();
   readonly #waiting = new Set<string>();
   #timer: ReturnType<typeof setTimeout> | null = null;
+  #restUntil = 0;
 
   /**
    * `look` withdraws the result when its evidence no longer stands and says whether it is still a pass. `carriers` are the
-   * runs that reported its conversation ID in any step, which the run itself does not always show.
+   * runs that name its conversation or a turn in any step, which the run itself does not always show.
    */
   constructor(private readonly db: Database, private readonly look: (id: string, carriers: readonly string[]) => boolean) {}
 
-  /** Traces are noted from the first message on, because one can arrive before the last turn is checked. */
-  begin(id: string, conversationId: string): void {
-    this.#watched.set(id, { conversationId, runIds: new Set(), turnIds: new Set(), carriers: new Set(), passed: false });
+  /** Called before each message, because another trace can arrive before the last turn is checked. */
+  playing(id: string, conversationId: string, turnIds: readonly string[]): void {
+    this.#watched.set(id, { conversationId, runIds: new Set(), turnIds: new Set(turnIds), carriers: this.#watched.get(id)?.carriers ?? new Set(), passed: false });
   }
   passed(id: string, conversationId: string, evidence: readonly TurnEvidence[]): void {
     const carriers = this.#watched.get(id)?.carriers ?? new Set<string>();
@@ -37,7 +39,7 @@ export class PassWatch {
   runsUpdated(runIds: readonly string[]): void {
     if (!this.#watched.size) return;
     for (const id of runIds) this.#updated.add(id);
-    this.#schedule(0);
+    this.#schedule(Math.max(0, this.#restUntil - performance.now()));
   }
   forget(): void {
     if (this.#timer) clearTimeout(this.#timer);
@@ -64,12 +66,12 @@ export class PassWatch {
   /** Finds the results that the updated runs concern. */
   #sort(): void {
     if (!this.#updated.size) return;
-    const updated = [...this.#updated].map(id => ({ id, event: (this.db.query("SELECT event_id event FROM runs WHERE id=?").get(id) as { event: string | null } | null)?.event, conversation: conversationOf(this.db, id) }));
+    const started = performance.now(), updated = [...this.#updated].map(id => ({ id, names: idsNamedIn(this.db, id) }));
     for (const [id, { conversationId, runIds, turnIds, carriers }] of this.#watched) {
-      for (const run of updated) if (run.conversation === conversationId) carriers.add(run.id);
-      if (updated.some(run => runIds.has(run.id) || carriers.has(run.id) || !!run.event && turnIds.has(run.event))
-        || [...turnIds].some(turnId => getReplayTraces(turnId).some(runId => this.#updated.has(runId)))) this.#waiting.add(id);
+      for (const run of updated) if (!runIds.has(run.id) && (run.names.has(conversationId) || [...turnIds].some(turnId => run.names.has(turnId)))) carriers.add(run.id);
+      if (updated.some(run => runIds.has(run.id) || carriers.has(run.id)) || [...turnIds].some(turnId => getReplayTraces(turnId).some(runId => this.#updated.has(runId)))) this.#waiting.add(id);
     }
     this.#updated.clear();
+    const ended = performance.now(); this.#restUntil = ended + Math.min(RETRY_MS, (ended - started) * REST);
   }
 }

@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { conversationFromScenario } from "../../../../../src/evaluations/conversation-protocol";
@@ -14,14 +14,14 @@ const names = new Intl.ListFormat("en", { type: "conjunction" });
 
 export function ScenarioFile() {
   const isCurrent = useIsCurrent(), queryClient = useQueryClient(), [saved, setSaved] = useState<{ id: string; name: string; leftOut: string[] } | null>(null), link = useRef<HTMLAnchorElement>(null);
+  // The button is disabled while it saves, which drops its focus.
+  useEffect(() => { if (saved) link.current?.focus(); }, [saved]);
   useRunPhantomEvent("clear", () => setSaved(null));
   async function save(script: Scenario) {
     setSaved(null);
     const { scenario, leftOut } = conversationFromScenario(script), { scenarioId } = await conversationsApi.create(scenario);
     if (!isCurrent()) return;
     setSaved({ id: scenarioId, name: scenario.name, leftOut });
-    // The button is disabled while it saves, which drops its focus.
-    requestAnimationFrame(() => link.current?.focus());
     void queryClient.invalidateQueries({ queryKey: ["evaluations", "conversations"] });
   }
   return <>
