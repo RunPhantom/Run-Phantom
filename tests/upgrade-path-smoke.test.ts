@@ -257,8 +257,9 @@ if (process.argv[2] === "stop") process.kill(${unrelated.child.pid}, "SIGTERM");
     } finally { await new Promise<void>(resolve => server.close(() => resolve())); f.cleanup(); }
   }, testTimeout);
 
+  // These wait for grace periods to end. Each has its own directory, port and processes, so they wait side by side.
   for (const phase of ["shutdown", "version", "seed", "http"] as const) {
-    test(`TERM during ${phase} reaps owned children within a bound`, async () => {
+    test.concurrent(`TERM during ${phase} reaps owned children within a bound`, async () => {
       const f = fixture(), unrelated = await unrelatedProcess();
       const marker = path.join(f.directory, "interrupt-ready");
       const operationPid = path.join(f.directory, "operation.pid");
@@ -339,7 +340,7 @@ exec /usr/bin/curl "$@"
   }
 
   for (const failure of ["startup", "seed", "stubborn-seed", "slow-stubborn-seed"] as const) {
-    test(`${failure} failure removes only owned state and foreground process`, async () => {
+    test.concurrent(`${failure} failure removes only owned state and foreground process`, async () => {
       const f = fixture(), unrelated = await unrelatedProcess();
       try {
         f.binary(`

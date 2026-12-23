@@ -15,7 +15,7 @@ import { loadSnapshot } from "./loader";
 import { checkVariables, fillPrompt, parseVariables, sharedInstructions, type FilledCase } from "./prompt-run-fill";
 import { promptRunTrace } from "./prompt-run-trace";
 import { PROMPT_RUN_LIMITS as P, type PromptRunPreviewView, type PromptRunView } from "./prompt-runs-protocol";
-import { EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type AgentContext, type CaseResult, type DatasetCase, type DatasetRevision, type JudgeConsent, type JudgeInput, type PromptRun, type PromptRunPreviewRequest, type PromptRunRequest, type RubricRule, type Snapshot } from "./protocol";
+import { EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type AgentContext, type CaseResult, type DatasetCase, type DatasetRevision, type JudgeConsent, type PromptRun, type PromptRunPreviewRequest, type PromptRunRequest, type RubricRule, type Snapshot } from "./protocol";
 import { pendingCase, type EvaluationService } from "./service";
 import { SHARED_SPEND_SQL, worstCaseMicrousd, type SpendLedger, type SpendReservation } from "./spend";
 import { sanitizeSnapshotText } from "./snapshot";
