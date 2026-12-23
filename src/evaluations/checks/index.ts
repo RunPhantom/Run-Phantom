@@ -7,8 +7,8 @@ import { shapeCheck } from "./shape";
 import { valueCheck } from "./value";
 
 type NewKind = NewCodeRule["kind"];
-/** Snapshots do not hold the evidence these need yet. Remove a kind here, and nowhere else, to make it available. */
-export const PENDING_CHECKS: ReadonlySet<NewKind> = new Set<NewKind>(["calls", "value", "shape", "limit", "reported"]);
+/** Kinds that cannot be saved yet. Remove a kind here, and nowhere else, to make it available. */
+export const PENDING_CHECKS: ReadonlySet<NewKind> = new Set<NewKind>();
 const open = <R extends NewCodeRule>(check: CheckModule<R>): CheckModule<R> => PENDING_CHECKS.has(check.kind) ? pending(check) : check;
 
 export const CHECKS: CheckRegistry = {

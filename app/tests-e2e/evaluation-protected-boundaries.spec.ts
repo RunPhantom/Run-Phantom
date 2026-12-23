@@ -7,6 +7,7 @@ import type { EvaluationReport } from "../../src/evaluations/report";
 import type { Page } from "@playwright/test";
 
 const hash = (text: string) => createHash("sha256").update(text).digest("hex");
+const words = { pass: "Passed", fail: "Failed", inconclusive: "Could not check" } as const;
 
 test("protected evaluations: user sees missing graph/modality evidence and downloads unchanged frozen reports after source edits", async ({ page, request, runPhantom }, testInfo) => {
   await seedEvaluationRuns(request, runPhantom.url);
@@ -36,12 +37,17 @@ test("protected evaluations: user sees missing graph/modality evidence and downl
   expect(loaded?.status(), "The completed production build must serve the evaluation document").toBe(200);
   expect(loaded?.headers()["content-type"]).toContain("text/html");
   await expect(page.getByRole("heading", { name: "Evaluations", exact: true })).toBeVisible();
-  await page.goto(`${runPhantom.url}/evaluations/experiments/${complete.id}`);
   const results = page.getByRole("region", { name: "Experiment results", exact: true });
+  const open = async ({ id, verdict }: Experiment) => {
+    await page.goto(`${runPhantom.url}/evaluations/experiments/${id}`);
+    await results.getByRole("button", { name: `${words[verdict!]} Checkout result`, exact: true }).click();
+    await expect(page.getByRole("article", { name: `Checkout result: ${verdict}`, exact: true })).toBeVisible();
+  };
+  const reports = results.getByText("Reports and CI", { exact: true });
   const before = new Map<string, string>();
   for (const experiment of [complete, incomplete, image]) {
-    await page.getByRole("combobox", { name: "View experiment", exact: true }).selectOption(experiment.id);
-    await expect(results.getByRole("article", { name: `Checkout result: ${experiment.verdict}`, exact: true })).toBeVisible();
+    await open(experiment);
+    await reports.click();
     await expect(results.getByText(new RegExp(`${experiment.summary.pass} / 1 case passed`))).toBeVisible();
     const pending = page.waitForEvent("download");
     await results.getByRole("button", { name: "Download JSON report", exact: true }).click();
@@ -75,26 +81,31 @@ test("protected evaluations: user sees missing graph/modality evidence and downl
   expect(reopened?.status(), "Reload requires the production assets to remain available throughout acceptance").toBe(200);
   expect(reopened?.headers()["content-type"]).toContain("text/html");
   await expect(page.getByRole("heading", { name: "Experiment results", exact: true })).toBeVisible();
-  await page.goto(`${runPhantom.url}/evaluations/cases/new`);
+  await page.goto(`${runPhantom.url}/evaluations/datasets/${reference.datasetId}`);
   const datasets = page.getByRole("combobox", { name: "Dataset", exact: true });
-  await datasets.selectOption(reference.datasetId);
   await expect(datasets).toHaveValue(reference.datasetId);
   const revisions = page.getByRole("combobox", { name: "Revision", exact: true });
   await expect(revisions).toHaveValue(String(reference.version + 1));
   await revisions.selectOption(String(reference.version));
   await expect(revisions).toHaveValue(String(reference.version));
   const cases = page.getByRole("region", { name: "Dataset cases", exact: true });
-  await expect(cases.getByText("This is an immutable historical revision. Select the latest revision to make changes.", { exact: true })).toBeVisible();
-  await expect(cases.getByRole("heading", { name: "Checkout result", exact: true })).toBeVisible();
+  await expect(page.getByText(/and only that one can be changed\.$/)).toBeVisible();
+  await expect(cases.getByRole("checkbox")).toHaveCount(0);
+  await cases.getByRole("link", { name: /^Checkout result/ }).click();
+  await expect(page.getByRole("textbox", { name: "Case name", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Save case", exact: true })).toHaveCount(0);
   await page.goto(`${runPhantom.url}/evaluations/experiments/${image.id}`);
-  const savedExperiments = page.getByRole("combobox", { name: "View experiment", exact: true });
-  await expect(savedExperiments.locator("option")).toHaveCount(4);
+  await expect(results.getByRole("heading", { name: image.name, exact: true })).toBeVisible();
+  const saved = page.getByRole("region", { name: "Experiment list", exact: true }).getByRole("button", { name: /^Open experiment / });
   for (const frozen of [complete, incomplete, image]) {
-    await expect(savedExperiments.locator("option").filter({ hasText: frozen.name })).toHaveAttribute("value", frozen.id);
-    await savedExperiments.selectOption(frozen.id);
-    await expect(savedExperiments).toHaveValue(frozen.id);
+    await page.goto(`${runPhantom.url}/evaluations/experiments`);
+    await expect(saved).toHaveCount(3);
+    await page.getByRole("button", { name: `Open experiment ${frozen.name}`, exact: true }).click();
+    await expect(page).toHaveURL(`${runPhantom.url}/evaluations/experiments/${frozen.id}`);
     await expect(results.getByRole("heading", { name: frozen.name, exact: true })).toBeVisible();
+    await results.getByRole("button", { name: `${words[frozen.verdict!]} Checkout result`, exact: true }).click();
     await expect(results.getByRole("article", { name: `Checkout result: ${frozen.verdict}`, exact: true })).toBeVisible();
+    await reports.click();
     const pending = page.waitForEvent("download");
     await results.getByRole("button", { name: "Download JSON report", exact: true }).click();
     const download = await pending, destination = testInfo.outputPath(`${frozen.id}.after.json`);
@@ -103,11 +114,18 @@ test("protected evaluations: user sees missing graph/modality evidence and downl
     const persisted = await request.get(`${runPhantom.url}/api/evaluations/experiments/${frozen.id}`);
     expect(await persisted.json() as Experiment).toEqual(frozen);
   }
-  await page.getByRole("combobox", { name: "View experiment", exact: true }).selectOption(complete.id);
   await page.setViewportSize({ width: 390, height: 844 });
-  const passedArticle = results.getByRole("article", { name: "Checkout result: pass", exact: true });
-  // A newly opened experiment starts at the top of the page, so scroll only once it is shown.
-  await expect(passedArticle).toBeVisible();
+  await open(complete);
+  const passedArticle = page.getByRole("dialog", { name: "Case details", exact: true }).getByRole("article", { name: "Checkout result: pass", exact: true });
+  const check = passedArticle.getByRole("listitem").filter({ hasText: 'Output equals' });
+  await expect(passedArticle.getByText("Passed", { exact: true }).first()).toBeInViewport({ ratio: 1 });
+  await expect(check.getByText("Passed", { exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(check.getByText(complete.results[0].checks[0].reason, { exact: true })).toBeInViewport({ ratio: 1 });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
+  await page.screenshot({ path: testInfo.outputPath("protected-evidence-frozen-case-mobile.png") });
+  await page.keyboard.press("Escape");
+  await expect(passedArticle).toHaveCount(0);
+  await reports.click();
   await results.evaluate(element => {
     element.scrollIntoView({ block: "start", behavior: "instant" });
     let scroller = element.parentElement;
@@ -115,10 +133,7 @@ test("protected evaluations: user sees missing graph/modality evidence and downl
     scroller?.scrollBy({ top: -56, behavior: "instant" });
   });
   await expect(results.getByRole("heading", { name: "Complete text control", exact: true })).toBeInViewport({ ratio: 1 });
-  await expect(passedArticle).toBeVisible();
-  await expect(passedArticle.getByText("Pass", { exact: true })).toBeInViewport({ ratio: 1 });
-  await expect(passedArticle.getByLabel("Code check score", { exact: true })).toHaveText("Score: 1");
-  await expect(passedArticle.getByLabel("Code check score", { exact: true })).toBeInViewport({ ratio: 1 });
+  await expect(results.getByRole("button", { name: "Passed Checkout result", exact: true })).toBeInViewport({ ratio: 1 });
   await expect(results.getByRole("button", { name: "Download JSON report", exact: true })).toBeInViewport({ ratio: 1 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   await page.screenshot({ path: testInfo.outputPath("protected-evidence-frozen-mobile.png") });
@@ -131,39 +146,26 @@ test("protected evaluations: two user tabs reject a stale save and reload the ac
   const other = await page.context().newPage();
   try {
     for (const tab of [page, other]) {
-      await tab.goto(`${runPhantom.url}/evaluations/cases/new`);
-      await tab.getByRole("combobox", { name: "Dataset", exact: true }).selectOption(revision.datasetId);
-      await expect(tab.getByRole("combobox", { name: "Revision", exact: true })).toHaveValue(String(revision.version));
-      await tab.getByRole("button", { name: "Edit case Checkout result", exact: true }).click();
+      await tab.goto(`${runPhantom.url}/evaluations/datasets/${revision.datasetId}/cases/${revision.cases[0].id}`);
       await tab.getByRole("textbox", { name: "Case name", exact: true }).fill(tab === page ? "Client A accepted" : "Client B stale");
-      await tab.getByRole("button", { name: "Update case draft", exact: true }).click();
     }
-    async function save(tab: Page) {
-      const response = tab.waitForResponse(reply => reply.request().method() === "PUT" && reply.url().endsWith(`/api/evaluations/datasets/${revision.datasetId}`));
-      await tab.getByRole("button", { name: "Save new revision", exact: true }).click();
-      return response;
-    }
-    expect((await save(page)).status()).toBe(201);
-    await expect(page.getByRole("combobox", { name: "Revision", exact: true })).toHaveValue(String(revision.version + 1));
-    expect((await save(other)).status()).toBe(409);
-    const editor = other.getByRole("region", { name: "Dataset cases", exact: true });
-    const conflict = editor.getByRole("alert"), staleDraft = editor.getByRole("heading", { name: "Client B stale", exact: true });
-    await expect(conflict).toHaveText("Dataset changed; reload before saving");
-    await expect(staleDraft).toBeVisible();
+    const save = (tab: Page) => tab.getByRole("button", { name: "Save case", exact: true }).click();
+    await save(page);
+    await expect(page.getByText(`Saved in Two client edits, revision ${revision.version + 1}.`)).toBeVisible();
+    await save(other);
+    const conflict = other.getByRole("alert"), staleDraft = other.getByRole("textbox", { name: "Case name", exact: true });
+    await expect(conflict).toHaveText(`This case was changed elsewhere and is now in revision ${revision.version + 1}. Your changes are not saved.`);
+    await expect(staleDraft).toHaveValue("Client B stale");
     const accepted = await request.get(`${runPhantom.url}/api/evaluations/datasets/${revision.datasetId}`);
     const current = await accepted.json() as DatasetRevision;
     expect(current.version).toBe(revision.version + 1);
     expect(current.cases[0].name).toBe("Client A accepted");
-    await editor.evaluate(element => element.scrollIntoView({ block: "start", behavior: "instant" }));
-    await expect(conflict).toBeVisible();
     await expect(conflict).toBeInViewport({ ratio: 1 });
-    await expect(staleDraft).toBeInViewport({ ratio: 1 });
     await other.screenshot({ path: testInfo.outputPath("protected-revision-conflict.png") });
     await testInfo.attach("protected-revision-conflict", { path: testInfo.outputPath("protected-revision-conflict.png"), contentType: "image/png" });
+    other.on("dialog", dialog => void dialog.accept());
     await other.reload();
-    await expect(other.getByRole("combobox", { name: "Revision", exact: true })).toHaveValue(String(current.version));
-    await expect(editor.getByRole("heading", { name: "Client A accepted", exact: true })).toBeVisible();
-    await expect(editor.getByRole("heading", { name: "Client B stale", exact: true })).toHaveCount(0);
+    await expect(staleDraft).toHaveValue("Client A accepted");
     expect((await request.get(`${runPhantom.url}/api/evaluations/datasets/${revision.datasetId}?version=${current.version + 1}`)).status()).toBe(404);
   } finally { await other.close(); }
 });

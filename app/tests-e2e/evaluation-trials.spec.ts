@@ -1,7 +1,17 @@
 import { readFile } from "node:fs/promises";
+import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
 import { seedEvaluationRuns, createEvaluationDataset, startEvaluation, EVALUATION_RUNS } from "./evaluation-fixture";
 import type { DatasetRevision, Experiment } from "../../src/evaluations/protocol";
+
+/** Ticks experiments in the experiment list and opens them as repeats. */
+async function viewAsRepeats(page: Page, url: string, names: readonly string[]) {
+  await page.goto(`${url}/evaluations/experiments`);
+  for (const name of names) await page.getByRole("checkbox", { name: `Select ${name}`, exact: true }).check();
+  const selection = page.getByRole("group", { name: "Selected experiments", exact: true });
+  await expect(selection.getByRole("status").first()).toHaveText(`${names.length} selected`);
+  await selection.getByRole("button", { name: "View as repeats", exact: true }).click();
+}
 
 for (const caseCount of [1, 2]) test(`explicit repeated trials preserve mixed outcomes and export the displayed selection (${caseCount} cases)`, async ({ page, request, runPhantom }, testInfo) => {
   await seedEvaluationRuns(request, runPhantom.url);
@@ -22,10 +32,8 @@ for (const caseCount of [1, 2]) test(`explicit repeated trials preserve mixed ou
     await expect.poll(async () => (await (await request.get(`${runPhantom.url}/api/evaluations/experiments/${value.id}`)).json() as Experiment).status).toBe("completed");
     trials.push({ id: value.id, name });
   }
-  await page.goto(`${runPhantom.url}/evaluations/experiments/repeats`);
+  await viewAsRepeats(page, runPhantom.url, trials.slice(0, 3).map(trial => trial.name));
   const panel = page.getByRole("region", { name: "Repeated trial analysis" });
-  for (const trial of trials.slice(0, 3)) await panel.getByRole("checkbox", { name: new RegExp(`^${trial.name} ·`) }).check();
-  await panel.getByRole("button", { name: "Analyze selected trials" }).click();
   const result = panel.getByLabel("Repeated trial results");
   await expect(result).toContainText(`3 selected trials · ${caseCount === 1 ? "1 case" : "2 cases"} · ${3 * caseCount} case-trial outcomes`);
   await expect(result).toContainText(`Pass: ${caseCount} · Fail: ${caseCount} · Inconclusive: ${caseCount}`);
@@ -37,15 +45,17 @@ for (const caseCount of [1, 2]) test(`explicit repeated trials preserve mixed ou
   expect(report.summary).toMatchObject({ pass: caseCount, fail: caseCount, inconclusive: caseCount, total: 3 * caseCount }); expect(text).not.toContain("Describe the result of this checkout.");
   await result.screenshot({ path: testInfo.outputPath(`repeated-trial-results-${caseCount}-cases.png`) });
   await result.getByRole("button", { name: "Trial 1: pass", exact: true }).first().click();
-  await expect(page.getByRole("combobox", { name: "View experiment", exact: true })).toHaveValue(trials[0].id);
+  await expect(page).toHaveURL(`${runPhantom.url}/evaluations/experiments/${trials[0].id}?case=${revision.cases[0].id}`);
+  await expect(page.getByRole("article", { name: "Checkout result: pass", exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Experiment results", exact: true })).toContainText(caseCount === 1 ? "1 / 1 case passed" : "2 / 2 cases passed");
   await page.getByRole("region", { name: "Experiment results", exact: true }).getByText(caseCount === 1 ? "1 / 1 case passed" : "2 / 2 cases passed").screenshot({ path: testInfo.outputPath(`experiment-summary-${caseCount}-cases.png`) });
   await page.goBack();
   await expect(panel.getByLabel("Repeated trial results")).toBeVisible();
-  await panel.getByRole("checkbox", { name: /^Trial 4 ·/ }).check();
-  await expect(panel.getByLabel("Repeated trial results")).toHaveCount(0);
-  await panel.getByRole("button", { name: "Analyze selected trials" }).click();
+  await viewAsRepeats(page, runPhantom.url, trials.map(trial => trial.name));
   await expect(panel.getByRole("alert")).toContainText("same captured run");
+  await expect(panel.getByRole("alert").getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(panel.getByLabel("Repeated trial results")).toHaveCount(0);
+  await expect(panel.getByRole("button", { name: "Download trial analysis JSON" })).toHaveCount(0);
   await page.setViewportSize({ width: 390, height: 844 });
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
 });
@@ -76,10 +86,8 @@ test("trial matrix isolates repeated check failures and reviewed disagreements a
     } });
     expect(saved.status()).toBe(201);
   }
-  await page.goto(url + "/evaluations/experiments/repeats");
+  await viewAsRepeats(page, url, trials.map(trial => trial.name));
   const panel = page.getByRole("region", { name: "Repeated trial analysis" });
-  for (const trial of trials) await panel.getByRole("checkbox", { name: new RegExp(`^${trial.name} ·`) }).check();
-  await panel.getByRole("button", { name: "Analyze selected trials" }).click();
   const result = panel.getByLabel("Repeated trial results");
   const matrix = result.getByRole("table", { name: "Case outcomes by experiment" });
   await expect(matrix.getByRole("row")).toHaveCount(5);
@@ -113,9 +121,12 @@ test("trial matrix isolates repeated check failures and reviewed disagreements a
     await inspect.press("Enter");
     await details.getByRole("button", { name: `Open experiment ${trial.name}`, exact: true }).press("Enter");
     await expect(details).toHaveCount(0);
-    await expect(page.getByRole("combobox", { name: "View experiment", exact: true })).toHaveValue(trial.id);
+    await expect(page).toHaveURL(`${url}/evaluations/experiments/${trial.id}?case=${revision.cases[1].id}`);
+    const opened = page.getByRole("dialog", { name: "Case details", exact: true }).getByRole("article", { name: "No submission before approval: fail", exact: true });
+    await expect(opened.getByRole("heading", { name: "No submission before approval", exact: true })).toBeFocused();
+    await page.keyboard.press("Escape");
     await expect(page.getByRole("region", { name: "Experiment results", exact: true }).getByRole("heading", { name: trial.name, exact: true })).toBeVisible();
-    await expect(page.getByRole("article", { name: /^No submission before approval/ })).toBeFocused();
+    await expect(page.getByRole("button", { name: "Failed No submission before approval", exact: true })).toBeFocused();
     await page.goBack();
     await expect(inspect).toBeVisible();
   }
@@ -147,14 +158,24 @@ test("trial matrix isolates repeated check failures and reviewed disagreements a
   const report = JSON.parse(text);
   expect(report.cases).toHaveLength(4);
   expect(report.reviews).toEqual({ agree: 1, falsePass: 1, falseFail: 1, excluded: 1 });
-  await panel.getByRole("button", { name: "Analyze selected trials" }).click();
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await expect(result).toContainText("2 of 3 agreed");
   await expect(result).toContainText("0 false passes");
   await expect(result).not.toContainText("Updated private rating");
+  await expect(matrix.getByRole("row")).toHaveCount(2);
+  await result.getByRole("button", { name: "All cases 4" }).click();
   await expect(matrix.getByRole("row")).toHaveCount(5);
-  await panel.getByRole("button", { name: "Clear selection" }).click();
+  await page.goto(url + "/evaluations/experiments");
+  const selection = page.getByRole("group", { name: "Selected experiments", exact: true });
+  await page.getByRole("checkbox", { name: "Select Before update", exact: true }).check();
+  await expect(selection.getByRole("status").first()).toHaveText("1 selected");
+  await expect(selection.getByRole("button", { name: "View as repeats", exact: true })).toHaveCount(0);
+  await selection.getByRole("button", { name: "Clear selection", exact: true }).click();
+  await expect(selection).toHaveCount(0);
+  await expect(page.getByRole("checkbox", { name: "Select Before update", exact: true })).not.toBeChecked();
+  await page.goto(`${url}/evaluations/experiments/repeats?ids=${trials[0].id}`);
+  await expect(panel).toContainText("Choose at least two finished experiments in the list");
   await expect(result).toHaveCount(0);
-  await expect(panel.getByRole("button", { name: "Analyze selected trials" })).toBeDisabled();
 });
 
 test("trial pagination resets when filtering and the picker guards against a different revision", async ({ page, request, runPhantom }) => {
@@ -173,15 +194,14 @@ test("trial pagination resets when filtering and the picker guards against a dif
   const current = await response.json() as DatasetRevision;
   await startEvaluation(request, url, current, EVALUATION_RUNS.baseline, "Capture A");
   await startEvaluation(request, url, current, EVALUATION_RUNS.rejected, "Capture B");
-  await page.goto(url + "/evaluations/experiments/repeats");
   const panel = page.getByRole("region", { name: "Repeated trial analysis" });
-  const old = panel.getByRole("checkbox", { name: /^Old revision ·/ });
-  await expect(old).toBeEnabled();
-  await panel.getByRole("checkbox", { name: /^Capture B ·/ }).check();
-  await expect(old).toBeDisabled();
-  await panel.getByRole("checkbox", { name: /^Capture A ·/ }).check();
-  await panel.getByRole("button", { name: "Analyze selected trials" }).click();
   const result = panel.getByLabel("Repeated trial results");
+  await viewAsRepeats(page, url, ["Capture B", "Old revision"]);
+  await expect(panel.getByRole("alert")).toContainText("identical dataset revisions");
+  await expect(result).toHaveCount(0);
+  await panel.getByRole("alert").getByRole("link", { name: "Choose experiments", exact: true }).click();
+  await expect(page.getByRole("checkbox", { name: "Select Old revision", exact: true })).toBeEnabled();
+  await viewAsRepeats(page, url, ["Capture B", "Capture A"]);
   await expect(result).toContainText("1–8 of 9 cases");
   await expect(result.getByRole("button", { name: "Previous cases" })).toBeDisabled();
   await result.getByRole("button", { name: "Next cases" }).click();
@@ -198,11 +218,9 @@ test("trial pagination resets when filtering and the picker guards against a dif
     delete report.reviews;
     await route.fulfill({ response, json: report });
   }, { times: 1 });
-  await panel.getByRole("button", { name: "Analyze selected trials" }).click();
+  await page.getByRole("button", { name: "Refresh", exact: true }).click();
   await expect(panel.getByRole("alert")).toContainText("Update the Run Phantom daemon");
   await expect(result).toHaveCount(0);
-  await panel.getByRole("button", { name: "Clear selection" }).click();
-  await expect(old).toBeEnabled();
 });
 
 test("review links keep the source run and a workspace clear removes every retained result", async ({ page, request, runPhantom }) => {
@@ -212,13 +230,8 @@ test("review links keep the source run and a workspace clear removes every retai
   await startEvaluation(request, url, revision, EVALUATION_RUNS.baseline, "Before update");
   await startEvaluation(request, url, revision, EVALUATION_RUNS.rejected, "After update");
   expect((await request.post(`${url}/api/review-queues`, { data: { name: "Checkout failures" } })).status()).toBe(201);
-  const panel = page.getByRole("region", { name: "Repeated trial analysis" });
   const result = page.getByLabel("Repeated trial results");
-  const analyze = async () => {
-    await page.goto(url + "/evaluations/experiments/repeats");
-    for (const name of ["Before update", "After update"]) await panel.getByRole("checkbox", { name: new RegExp(`^${name} ·`) }).check();
-    await panel.getByRole("button", { name: "Analyze selected trials" }).click();
-  };
+  const analyze = () => viewAsRepeats(page, url, ["Before update", "After update"]);
   await analyze();
   await result.getByRole("button", { name: "Inspect Checkout result" }).click();
   await page.getByRole("dialog").getByRole("listitem").filter({ hasText: "After update" }).getByRole("link", { name: "Review in queue" }).click();
@@ -233,5 +246,7 @@ test("review links keep the source run and a workspace clear removes every retai
   await expect(page.getByRole("dialog")).toHaveCount(0);
   await expect(result).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Download trial analysis JSON" })).toHaveCount(0);
+  await page.goto(url + "/evaluations/experiments");
+  await expect(page.getByText(/^No experiments yet\./)).toBeVisible();
   await expect(page.getByRole("checkbox", { name: /update/ })).toHaveCount(0);
 });

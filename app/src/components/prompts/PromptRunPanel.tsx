@@ -11,7 +11,7 @@ import { ago } from "../../utils/helpers";
 import { Button } from "../ui/button";
 import { Field, Input, Select } from "../ui/input";
 import type { PromptRevision } from "./client";
-import { costText, formProblem, initialForm, modelKey, startProblem, suggestedLimit, targetOf, usd, usesTemperature, type RunForm } from "./prompt-run-form";
+import { costText, formProblem, initialForm, judgeText, modelKey, startProblem, suggestedLimit, targetOf, usd, usesTemperature, type RunForm } from "./prompt-run-form";
 import { promptRunsKey, PromptRunResult, PromptRunStatus } from "./PromptRunResult";
 import "./prompt-runs.css";
 
@@ -97,9 +97,9 @@ function RunSetup({ source, datasets, initial, onStarted }: { source: PromptRevi
     <div className="prompt-run-start">
       <Field label="Cost limit (USD)" htmlFor={`${id}-limit`} hint="Calls stop before this amount could be passed."><div className="prompt-limit"><Input ref={limitField} id={`${id}-limit`} inputMode="decimal" value={limit} onChange={event => setLimit(event.target.value)} />{suggestion !== null && Number(limit) !== suggestion && <Button size="lg" variant="outline" onClick={() => { setLimit(String(suggestion)); limitField.current?.focus(); }}>Allow up to ${suggestion.toFixed(2)}</Button>}</div></Field>
       {!!current?.judgeCalls && <fieldset className="prompt-consent"><legend>Model judge</legend>
-        <p>{current.judgeCalls === 1 ? "1 check is" : `${current.judgeCalls} checks are`} decided by another model. It receives the case input, the answer and the written rule.</p>
+        <p>{current.judgeCalls === 1 ? "1 check is" : `${current.judgeCalls} checks are`} decided by another model after the answers arrive.</p>
         <Field label="Judge limit (USD)" htmlFor={`${id}-judge`}><Input id={`${id}-judge`} inputMode="decimal" value={judge.limit} onChange={event => setJudge({ given: false, limit: event.target.value })} /></Field>
-        <label><input type="checkbox" checked={judge.given} onChange={event => setJudge(value => ({ ...value, given: event.target.checked }))} />Send these answers to the judge, up to {current.judgeCalls} {current.judgeCalls === 1 ? "call" : "calls"} and ${judge.limit}.</label>
+        <label><input type="checkbox" checked={judge.given} onChange={event => setJudge(value => ({ ...value, given: event.target.checked }))} /><span>{judgeText(revision.data?.cases.flatMap(item => item.rules) ?? [])} Up to {current.judgeCalls} {current.judgeCalls === 1 ? "call" : "calls"} and ${judge.limit}.</span></label>
       </fieldset>}
       <div className="prompt-start-action"><Button size="lg" loading={start.isPending} disabled={!!blocked} aria-describedby={blocked ? `${id}-blocked` : undefined} onClick={send}><ArrowRight aria-hidden="true" />{current ? `Send ${current.calls === 1 ? "1 prompt" : `${current.calls} prompts`}` : "Send prompts"}</Button>
         {blocked && <p id={`${id}-blocked`} className="prompt-save-reason">{blocked}{current?.blocked?.includes("key is saved") && <> <Link to="/settings">Open Settings</Link></>}</p>}</div>

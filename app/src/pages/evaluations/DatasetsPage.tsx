@@ -41,7 +41,7 @@ export function DatasetsPage() {
     {datasets.isLoading ? <p role="status" className="evaluation-meta">Loading datasets…</p>
       : datasets.isError ? <p className="evaluation-meta">Datasets are unavailable. Refresh evaluations to try again.</p>
         : !list.length ? <div className="evaluation-empty">
-          <p>No datasets yet. Create one, import cases from a CSV or JSONL file, or open a run and choose Evaluate run from its menu.</p>
+          <p>No datasets yet. Create one, import cases from a CSV or JSONL file, or open a run and choose Create regression case.</p>
           <span className="flex flex-wrap gap-2"><Button onClick={create.open}>Create a dataset</Button><Button asChild variant="outline"><Link to={`${DATASETS_PATH}/import`}>Import cases</Link></Button></span>
         </div>
           : <section aria-label="Saved datasets" className="space-y-3">

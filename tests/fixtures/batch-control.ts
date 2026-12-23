@@ -370,7 +370,8 @@ await play({
 
     const rubric = await importDataset(file(1, { rules: [isOk, { kind: "rubric", provider: "openai", model: "gpt-4.1-mini", rubric: "Polite?", threshold: 1 }] }));
     await api(BATCHES, 400, await request(rubric));
-    await api(BATCHES, 400, await request(rubric, { judgeConsent: { maxCalls: 1, maxCostUsd: 1 } }));
+    const unpriced = await importDataset(file(1, { rules: [isOk, { kind: "rubric", provider: "openai", model: "nobody-priced-this", rubric: "Polite?", threshold: 1 }] }));
+    await api(BATCHES, 400, await request(unpriced, { judgeConsent: { maxCalls: 1, maxCostUsd: 1 } }));
     const good = await request(revision);
     for (const change of [{ runsPerCase: 0 }, { runsPerCase: 11, allowRepeatSideEffects: true }, { runsPerCase: 2 }, { minPassing: 2 }, { callTimeoutMs: 120_001 }, { traceWaitMs: 2999 }, { traceWaitMs: 30_001 }, { concurrency: 3 }, { allowSideEffects: false },
       { caseIds: [] }, { caseIds: ["unknown"] }, { caseIds: [revision.cases[0].id], rerunFailedFrom: "x" }, { extra: 1 }, { operationKey: "x" }, { name: null }]) await api(BATCHES, 400, { ...good, ...change });
@@ -381,6 +382,35 @@ await play({
     agent.reply = async (body, count) => { await answer("ok")(body, count); if (count === sent + 53) policy(["local"], true, "r2"); };
     const changed = await run(revision, { runsPerCase: 2, allowRepeatSideEffects: true, concurrency: 1 });
     assert.equal(changed.status, "interrupted"); assert.match(changed.problem!, /policy changed/); assert.equal(calls.length, sent + 53);
+  },
+
+  /** Exactly enough calls, and a cost limit that holds only when nothing is counted twice. */
+  async judged() {
+    const real = globalThis.fetch; let asked = 0;
+    process.env.OPENAI_API_KEY = "synthetic-batch-key";
+    globalThis.fetch = ((url: string, init: RequestInit) => {
+      if (!String(url).startsWith("https://")) return real(url, init);
+      asked++;
+      return Promise.resolve(Response.json({ model: "gpt-6-luna", usage: { prompt_tokens: 20_000, completion_tokens: 1000 }, choices: [{ finish_reason: "stop", message: { role: "assistant", content: JSON.stringify({ requirements: [{ id: "R1", note: "Polite", step: 0, met: "yes" }] }) } }] }));
+    }) as typeof fetch;
+    try {
+      agent.reply = answer("ok");
+      const revision = await importDataset(file(1, { rules: [isOk, { kind: "rubric", provider: "openai", model: "gpt-6-luna", rubric: "Polite", threshold: 1, evidence: {}, requirements: [{ id: "polite", text: "The reply is polite." }] }] }));
+      const repeated = (judgeConsent: object) => run(revision, { runsPerCase: 3, allowRepeatSideEffects: true, judgeConsent });
+      const exact = await repeated({ maxCalls: 3, maxCostUsd: 1 });
+      assert.deepEqual([exact.status, exact.problem, exact.cases[0].pass, asked], ["completed", null, 3, 3]);
+      const { reserved, charged } = db().query("SELECT reserved_microusd reserved,charged_microusd charged FROM provider_spend WHERE operation_id=? LIMIT 1").get(exact.id) as { reserved: number; charged: number };
+      assert.equal((await repeated({ maxCalls: 3, maxCostUsd: (reserved + 2 * charged) / 1_000_000 })).cases[0].pass, 3);
+      const short = await repeated({ maxCalls: 3, maxCostUsd: (reserved + 2 * charged - 1) / 1_000_000 });
+      assert.deepEqual([short.cases[0].pass, short.cases[0].inconclusive, asked], [2, 1, 8]);
+      // The agent can change real data, so it is not called for a pass that can no longer be judged.
+      const acted = calls.length, poor = await repeated({ maxCalls: 3, maxCostUsd: (reserved + charged - 1) / 1_000_000 });
+      assert.equal(poor.status, "interrupted"); assert.match(poor.problem!, /cost limit for the judge/); assert.deepEqual([calls.length - acted, asked], [2, 9]);
+      const before = calls.length, stopped = await repeated({ maxCalls: 2, maxCostUsd: 1 });
+      assert.equal(stopped.status, "interrupted"); assert.match(stopped.problem!, /limit for judge calls/); assert.deepEqual([calls.length - before, asked], [2, 11]);
+      const idle = calls.length; delete process.env.OPENAI_API_KEY;
+      await api(BATCHES, 400, await request(revision, { judgeConsent: { maxCalls: 1, maxCostUsd: 1 } })); assert.equal(calls.length, idle);
+    } finally { globalThis.fetch = real; delete process.env.OPENAI_API_KEY; }
   },
 
   /** A profile that already holds everything it may keep. Limits that counted a lifetime would end dataset execution here for good. */

@@ -6,11 +6,12 @@ import { ComparisonProviderError, type createComparisonProviderClient } from "..
 import { createLocalPromptRegistry } from "../prompts/registry";
 import { estimateComparisonUsage } from "../prompts/spend-ledger";
 import { readsTools } from "./checks";
+import { judgeProblem } from "./judge-estimate";
 import { loadSnapshot } from "./loader";
-import { checkVariables, fillPrompt, parseVariables, type FilledCase } from "./prompt-run-fill";
+import { checkVariables, fillPrompt, parseVariables, sharedInstructions, type FilledCase } from "./prompt-run-fill";
 import { promptRunTrace } from "./prompt-run-trace";
 import { PROMPT_RUN_LIMITS as P, type PromptRunPreviewView, type PromptRunView } from "./prompt-runs-protocol";
-import { EVALUATION_LIMITS as L, type CaseResult, type DatasetCase, type DatasetRevision, type JudgeConsent, type PromptRun, type PromptRunPreviewRequest, type PromptRunRequest } from "./protocol";
+import { EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type AgentContext, type CaseResult, type DatasetCase, type DatasetRevision, type JudgeConsent, type PromptRun, type PromptRunPreviewRequest, type PromptRunRequest } from "./protocol";
 import { pendingCase, type EvaluationService } from "./service";
 import { SHARED_SPEND_SQL, worstCaseMicrousd, type SpendLedger, type SpendReservation } from "./spend";
 import { getRevision } from "./store";
@@ -137,8 +138,9 @@ export class PromptRuns {
     return other.breach ? 0 : Math.max(0, this.context.host.ceilings[provider] - own.charge - own.hold - other.amount);
   }
   /** What the experiment will hold, with the longest possible answers. Found out afterwards, this would waste every call. */
-  static #frozenBytes({ options }: PromptRunPreviewRequest, { dataset: { cases } }: Plan): number {
-    return cases.reduce((sum, item) => sum + Buffer.byteLength(JSON.stringify({ case: item, input: item.input })) + options.maxOutputTokens * 6 + 2048, 0);
+  static #frozenBytes({ options }: PromptRunPreviewRequest, { prompt, dataset: { cases } }: Plan): number {
+    const instructions = Buffer.byteLength(JSON.stringify(prompt.template));
+    return cases.reduce((sum, item) => sum + Buffer.byteLength(JSON.stringify({ case: item, input: item.input })) + options.maxOutputTokens * 6 + instructions + 2048, 0);
   }
   #blocked(request: PromptRunPreviewRequest, plan: Plan): string | null {
     const { target: { provider } } = request, { callMicrousd } = plan;
@@ -157,6 +159,8 @@ export class PromptRuns {
     if (sent.length > 1 && !Object.values(request.variables).some(variable => variable.from !== "text")) warnings.push("No variable uses the case input, so every case sends the same prompt.");
     const toolCases = cases.filter(item => item.rules.some(rule => readsTools(rule) || rule.kind === "reported")).length;
     if (toolCases) warnings.push(`${toolCases === 1 ? "1 case has" : `${toolCases} cases have`} checks on tools or your own code. A prompt runs neither, so those checks show as Could not check.`);
+    const problems = new Set(PromptRuns.#judged(plan).flatMap(item => item.rules.flatMap(rule => rule.kind === "rubric" ? judgeProblem(rule) ?? [] : [])));
+    for (const problem of problems) warnings.push(`A model judge cannot run now, so its checks will show as Could not check. ${problem.replace(/\.?$/, ".")}`);
     return { cases: cases.length, calls: sent.length, samples: sent.slice(0, P.samples), refused: cases.flatMap((item, index) => filled[index].reason === null ? [] : [{ caseId: item.id, reason: filled[index].reason }]),
       judgeCalls: PromptRuns.#judged(plan).reduce((sum, item) => sum + item.rules.filter(rule => rule.kind === "rubric").length, 0),
       lowestCallUsd: sent.length ? Math.min(...callMicrousd.filter(amount => amount > 0)) / 1_000_000 : 0,
@@ -269,12 +273,15 @@ export class PromptRuns {
     this.#save(job.id, "running", record);
   }
   async #grade(job: Job): Promise<void> {
-    const { record, plan: { dataset } } = job, results: CaseResult[] = [], missing: Array<{ caseId: string; caseName: string; reason: "noRun" }> = [];
+    const { record, plan: { prompt, dataset } } = job, instructions = sharedInstructions(prompt, job.request.variables);
+    // A judge asks for the rules that the model was given. Here they are the prompt itself and not a system prompt.
+    const context: AgentContext = { systemPrompt: UNAVAILABLE_EVIDENCE.test(instructions) ? { status: "unreadable", values: [] } : { status: "available", values: [instructions] }, messages: { status: "available", earlier: [], later: [] } };
+    const results: CaseResult[] = [], missing: Array<{ caseId: string; caseName: string; reason: "noRun" }> = [];
     for (const [index, { runId, caseId, caseName }] of record.cases.entries()) {
       try {
         if (!runId) throw new EvaluationError("No run", 404);
         // This run was made from the case, so its input is known even where a snapshot cannot tell plain JSON from a chat.
-        results.push(pendingCase(dataset.cases[index], runId, { ...loadSnapshot(runId), input: dataset.cases[index].input }));
+        results.push(pendingCase(dataset.cases[index], runId, { ...loadSnapshot(runId), input: dataset.cases[index].input, context }));
       } catch (cause) {
         if (!(cause instanceof EvaluationError)) throw cause;
         missing.push({ caseId, caseName, reason: "noRun" });

@@ -36,6 +36,10 @@ function variableText(input: string, variable: PromptVariable): string {
   if (!found || value === null || value === undefined) return refuse(`The input has no value at ${variable.path}.`);
   return typeof value === "string" ? value : JSON.stringify(value);
 }
+/** What the model was told in every case. Only the parts that come from a case keep their placeholder. */
+export function sharedInstructions(prompt: PromptRevision, variables: Record<string, PromptVariable>): string {
+  return literalPromptCompilation(prompt.template, Object.fromEntries(prompt.variableNames.map(name => { const variable = variables[name]; return [name, variable.from === "text" ? variable.text : `{{${name}}}`]; })));
+}
 export type FilledCase = { text: string; reason: null } | { text: null; reason: string };
 /** Never shortens a value. A case that does not fit is refused, so that no answer is graded against half a question. */
 export function fillPrompt(prompt: PromptRevision, item: DatasetCase, variables: Record<string, PromptVariable>): FilledCase {
