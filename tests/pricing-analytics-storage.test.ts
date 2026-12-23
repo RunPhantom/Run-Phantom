@@ -181,6 +181,13 @@ describe("actual local SQLite analytics acquisition", () => {
     expect(result.reportedUsd.completeTotal).toBeCloseTo(.123 * calls, 9);
     expect(result.estimatedUsd.completeTotal).toBeCloseTo(.0051 * calls, 9);
   });
+  test.each([6_000, 100_000])("long decimals beside a %p character prompt keep the call's tokens and exact cost", length => {
+    const db = local();
+    db.query("UPDATE spans SET attributes=?").run(JSON.stringify({ "ai.prompt": "p".repeat(length), "runphantom.usage.tier": "standard", "ai.response.avgOutputTokensPerSecond": 37.81512605042017, 'odd"key.\\': 412.3456789999999, "gen_ai.usage.cost_usd": 0.5758920000000001 }));
+    const result = getLocalCostAnalytics(input);
+    expect(result.reportedUsd.completeTotal).toBe(0.5758920000000001);
+    expect(result.tokens.input.completeTotal).toBe(200);
+  });
   test.each([
     ["repeated keys", (prompt: string) => `{"ai.prompt":${JSON.stringify(prompt)},"gen_ai.usage.cost_usd":1,"gen_ai.usage.cost_usd":2}`],
     ["text that is not JSON", (prompt: string) => `{"ai.prompt":${JSON.stringify(prompt)}`],

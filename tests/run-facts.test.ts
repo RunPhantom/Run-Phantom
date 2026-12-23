@@ -74,7 +74,7 @@ describe("run cost and tokens agree with the Cost page aggregation", () => {
 
   test("a prompt longer than the attribute limit keeps the call's tokens and cost", () => {
     const attributes = (prompt: string) => JSON.stringify({ "ai.prompt": prompt, "gen_ai.response.model": "gpt-4o-mini-2024-07-18", "gen_ai.usage.input_tokens": 41_000, "gen_ai.usage.output_tokens": 900,
-      "gen_ai.usage.cache_read.input_tokens": 40_000, "runphantom.usage.input_includes_cache": true });
+      "gen_ai.usage.cache_read.input_tokens": 40_000, "runphantom.usage.input_includes_cache": true, "ai.response.msToFirstChunk": 412.3456789999999 });
     for (const [id, length] of [["prompt-short", 10], ["prompt-long", 70_000], ["prompt-huge", 900_000]] as const) {
       run(id); span(id, "llm", { model: "gpt-4o-mini-2024-07-18", input: 41_000, output: 900, attributes: attributes("p".repeat(length)) });
     }

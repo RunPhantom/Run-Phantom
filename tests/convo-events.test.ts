@@ -151,6 +151,22 @@ describe("a model call that failed in a conversation", () => {
   test("is not presented as the agent's reply when the error text is its output", () => {
     expect(shape([failed({ output_payload: "Error: overloaded" })])).toMatchObject([{ type: "user_msg" }, { type: "llm_stop", error: "Error: overloaded" }]);
   });
+  test("is told once when the run's own output repeats it, and a helper's output is not a reply", () => {
+    const call = failed({ output_payload: "Error: overloaded" });
+    const root = (output: string) => span({ id: "root", span_type: "AGENT_ROOT", start_time_ms: 990, output_payload: output });
+    const replies = (spans: never[]) => shape(spans).filter(event => event.type === "llm_out");
+    expect(replies([root("Error: overloaded"), call])).toEqual([]);
+    expect(replies([call, span({ id: "helper", span_type: "INTERNAL", start_time_ms: 1100, output_payload: '{"docs":12}' })])).toEqual([]);
+    expect(replies([root("Sorry, please try again later."), call])).toMatchObject([{ content: "Sorry, please try again later." }]);
+  });
+  test("shows both the reported reason and the output of a call that broke off", () => {
+    expect(shape([failed({ output_payload: "The router needs", attributes: JSON.stringify({ "otel.status.message": "stream reset" }) })]))
+      .toMatchObject([{ type: "user_msg" }, { type: "llm_stop", error: "stream reset\n\nRecorded output:\nThe router needs" }]);
+  });
+  test("a run that is still going says so after the error", () => {
+    expect(shape([failed({ output_payload: "Error: overloaded" })], { id: "r1", name: "agent", started_at: Date.now(), last_updated_at: Date.now(), finished: 0 } as never))
+      .toMatchObject([{ type: "user_msg" }, { type: "llm_stop" }, { type: "active" }]);
+  });
   test("a call cut off before any answer says why", () => {
     expect(shape([span({ id: "llm", span_type: "LLM_GENERATION", start_time_ms: 1000, input_payload: prompt, attributes: null }) as never])).toMatchObject([{ type: "user_msg" }]);
     const cut = { ...(span({ id: "llm", span_type: "LLM_GENERATION", start_time_ms: 1000, input_payload: prompt }) as object), attributes: JSON.stringify({ "gen_ai.response.finish_reasons": ["length"] }) } as never;

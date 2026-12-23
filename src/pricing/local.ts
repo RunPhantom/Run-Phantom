@@ -3,6 +3,8 @@ import { buildCostAnalyticsReport, type CostAnalyticsReport } from "../team/pric
 import { PROJECT_ATTRIBUTES_ABOVE_BYTES, shortAttributesSql } from "./attribute-projection";
 import { ANALYTICS_LIMITS, CostAnalyticsError, parseCostAnalyticsRequest, type AnalyticsSpan } from "./analytics";
 
+/** Model call attributes SQLite may scan in one request, which holds up the daemon while it runs. */
+const SCANNED_ATTRIBUTE_BYTES = 512 * 1024 * 1024;
 const tooLarge = () => new CostAnalyticsError("too_large", "Cost analytics exceeds a complete-population limit; select a smaller window");
 
 /** Every selected run supplies full ancestry, including parents outside the time window. */
@@ -14,8 +16,8 @@ export function getLocalCostAnalytics(input: unknown): CostAnalyticsReport {
     // Only a model call's attributes are read, and never its prompt, so a busy day is not refused for the text it captured.
     const attributes = `CASE WHEN span_type='LLM_GENERATION' THEN CASE WHEN octet_length(attributes)>${PROJECT_ATTRIBUTES_ABOVE_BYTES} THEN ${shortAttributesSql("attributes")} ELSE attributes END END`;
     const identityBytes = ["'local'", "run_id", "id", "parent_span_id", "span_type", "model", "provider"].map(field => `length(CAST(COALESCE(${field},'') AS BLOB))`).join("+");
-    const size = db.query(`SELECT COUNT(*) AS n,COALESCE(SUM(${identityBytes}),0) AS bytes FROM spans WHERE ${selection}`).get(request.from, request.to) as { n: number; bytes: number };
-    if (!Number.isSafeInteger(size.n) || !Number.isSafeInteger(size.bytes) || size.n > ANALYTICS_LIMITS.spans || size.bytes > ANALYTICS_LIMITS.projectionBytes) throw tooLarge();
+    const size = db.query(`SELECT COUNT(*) AS n,COALESCE(SUM(${identityBytes}),0) AS bytes,COALESCE(SUM(CASE WHEN span_type='LLM_GENERATION' THEN octet_length(attributes) END),0) AS scanned FROM spans WHERE ${selection}`).get(request.from, request.to) as { n: number; bytes: number; scanned: number };
+    if (!Number.isSafeInteger(size.n) || !Number.isSafeInteger(size.bytes) || size.n > ANALYTICS_LIMITS.spans || size.bytes > ANALYTICS_LIMITS.projectionBytes || size.scanned > SCANNED_ATTRIBUTE_BYTES) throw tooLarge();
     const spans: AnalyticsSpan[] = [];
     let attributeBytes = 0;
     for (const span of db.query(`SELECT 'local' AS projectId,run_id AS runId,id,parent_span_id AS parentSpanId,span_type AS kind,start_time_ms AS startedAt,model,provider,input_tokens AS inputTokens,output_tokens AS outputTokens,${attributes} AS attributes FROM spans WHERE ${selection} ORDER BY run_id,id`).iterate(request.from, request.to) as Iterable<AnalyticsSpan>) {
