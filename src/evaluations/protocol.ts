@@ -5,7 +5,7 @@ export const SNAPSHOT_VERSION = 1 as const;
 export const UNAVAILABLE_EVIDENCE = /\[(?:REDACTED|TRUNCATED|UNSERIALIZABLE|CIRCULAR|UNAVAILABLE)\]|__REDACTED__/i;
 export const EVALUATION_LIMITS = {
   MAX_SPANS: 5000, MAX_TRACE_DEPTH: 128, MAX_PAYLOAD_BYTES: 64 * 1024, MAX_ACQUIRED_PAYLOAD_BYTES: 32 * 1024 * 1024, MAX_DATASETS: 50, MAX_REVISIONS: 200, MAX_REVISION_BYTES: 32 * 1024 * 1024,
-  MAX_CASES: 50, MAX_RULES: 8, MAX_TAGS: 8, MAX_NAME: 128, MAX_EXPECTED: 4096,
+  MAX_CASES: 50, MAX_RULES: 8, MAX_TAGS: 8, MAX_NAME: 128, MAX_UNRECORDED_TOOLS: 20, MAX_MENTIONED_BYTES: 8 * 1024, MAX_EXPECTED: 4096,
   MAX_RUBRIC: 2000, MAX_NOTE: 2000, MAX_REQUEST: 2 * 1024 * 1024, MAX_SNAPSHOT: 64 * 1024,
   MAX_TEXT_BYTES: 16 * 1024, MAX_FROZEN_EXPERIMENT: 3 * 1024 * 1024, MAX_RESULT_BYTES: 2048,
   MAX_TOOL_ARGUMENT_BYTES: 8 * 1024, MAX_TOOL_ARGUMENT_TOTAL_BYTES: 16 * 1024,
@@ -110,10 +110,12 @@ export interface CandidatePreview {
    * started after the case's source finished, or if that source is gone. Matches no newer than this may not be the only ones.
    */
   uncheckedAt: (number | null)[];
+  /** For the same unread runs, the latest start. A run counts as newer by its start, and a short one can end before an older one does. */
+  uncheckedStartedAt: (number | null)[];
   /** Cases whose source run no longer exists. Only a run that started after the case was saved is known to be newer. */
   deletedSourceCaseIndexes: number[];
   /** newerCaseIndexes is the subset of caseIndexes with no source run, or whose source is known to have finished before this run started. */
-  matches: Array<{ runId: string; updatedAt: number; caseIndexes: number[]; newerCaseIndexes: number[]; responseBytes: number | null; snapshotTag: string }>;
+  matches: Array<{ runId: string; updatedAt: number; caseIndexes: number[]; newerCaseIndexes: number[]; responseBytes: number | null; snapshotTag: string; startedAt: number }>;
 }
 export const normalizeEvaluationInput = (input: string) => input.replace(/\r\n/g, "\n");
 
@@ -150,7 +152,14 @@ export interface Snapshot {
   complete: boolean; warnings: string[]; input: string | null;
   output: { value: string | null; spanId: string | null; source: "agentRoot" | "selected" | "terminalGeneration" | "unavailable"; complete: boolean };
   tools: Array<{ spanId: string; name: string; startedAt: number | null; endedAt: number | null; error: boolean; arguments?: ToolArgumentEvidence; result?: ToolResultEvidence }>;
-  toolsComplete: boolean; metrics: SnapshotMetrics;
+  toolsComplete: boolean;
+  /** Set only when every call that may be missing is a request for one of these tools. Absent with incomplete tools means any tool may be missing. */
+  unrecordedTools?: string[];
+  /** The only reason why any tool may be missing is that the exporter did not record what the model answered. */
+  responseContentMissing?: true;
+  /** Names that a response states outside any request that could be read. They leave a tool with that name in doubt, and no other. */
+  mentionedNames?: string[];
+  metrics: SnapshotMetrics;
   models: Array<{ provider: string; model: string; requests: number; errorSpans: number | null; inputTokens: number | null; outputTokens: number | null; costUsd: number | null }>;
   redacted: boolean; truncated: boolean;
   agentDefinitions?: CapturedAgentDefinitions;
@@ -187,6 +196,8 @@ export interface CaseResult {
 }
 /** A case whose input changed is never missing. It stays in the result as inconclusive, so it cannot disappear from a comparison. */
 export type MissingReason = "newCase" | "noRun" | "notSelected";
+/** `detail` says why a run that was asked for could not be used. */
+export interface MissingCase { caseId: string; caseName: string; reason: MissingReason; detail?: string }
 export interface JudgeConsent { maxCalls: number; maxCostUsd: number }
 export interface GatePolicy { minPassRate: number; mustPassTags: string[] }
 export interface Experiment {
@@ -198,7 +209,7 @@ export interface Experiment {
   /** `removedCases` holds the names of cases the source had and this revision does not. */
   derivedFrom?: { experimentId: string; mode: "rules" | "unfinished"; removedCases: string[] };
   /** Cases of the revision that this experiment has no result for. */
-  partial?: { missing: Array<{ caseId: string; caseName: string; reason: MissingReason }> };
+  partial?: { missing: MissingCase[] };
   /** Set when this experiment is one pass of a batch. */
   batch?: { id: string; pass: number; passes: number; minPassing: number };
   gate?: GatePolicy;
@@ -251,6 +262,8 @@ export interface SyncRequest { dataset: DatasetFileV2; apply?: true; expectedVer
 export interface SyncResult {
   datasetId: string | null; fromVersion: number | null; toVersion: number | null; applied: boolean;
   added: string[]; changed: string[]; removed: string[]; unchanged: number; gateChanged: boolean;
+  /** Both sides of a changed gate and a changed name. Absent when they are equal. */
+  gate?: { from: GatePolicy | null; to: GatePolicy | null }; name?: { from: string; to: string };
 }
 export interface AdoptKeysRequest { key: string; expectedVersion: number }
 
@@ -299,18 +312,33 @@ export interface BatchRequest {
   runsPerCase: number; minPassing?: number; concurrency: number;
   /** Per agent call. A single execution's `timeoutMs` covers all its cases together, which 50 slow cases cannot meet. */
   callTimeoutMs: number; traceWaitMs?: number;
+  /** Always use the whole wait. Without it the wait ends once every trace looks finished. */
+  traceWaitFull?: true;
   allowSideEffects: true; allowRepeatSideEffects?: true;
   /** Covers every pass. Required when any chosen case has a judge check. */
   judgeConsent?: JudgeConsent;
   /** Send one of these or neither. `rerunFailedFrom` is an experiment of the same revision and hash; the daemon derives the cases. */
   caseIds?: string[]; rerunFailedFrom?: string;
+  /** For the saved experiments. Without it they are named after the agent and the time. */
+  name?: string;
 }
 export interface ExecutionBatch {
   id: string; datasetId: string; version: number; datasetHash: string; endpointName: string; runsPerCase: number; minPassing: number;
   status: "running" | "completed" | "cancelled" | "interrupted"; createdAt: number; completedAt: number | null;
   /** One experiment per pass, made by the daemon when that pass ends. The case verdicts below come from these. */
   executionIds: string[]; experimentIds: string[]; omittedCases: number; rerunOf: string | null;
-  cases: Array<{ caseId: string; caseName: string; pass: number; fail: number; inconclusive: number; status: Status }>;
+  cases: Array<{ caseId: string; caseName: string; pass: number; fail: number; inconclusive: number; status: Status; needed: number;
+    /** New steps arrived in a trace after it was graded, so that run counts as unknown. */
+    lateSteps?: true;
+    /** Why runs of this case could not be used, each reason once. */
+    problems?: string[] }>;
+  name: string;
+  /** Why the batch stopped before its last pass, or null. */
+  problem: string | null;
+  /** The saved pass and the case that show why the batch has its verdict, or null while no saved pass shows it. */
+  explainedBy: { experimentId: string; caseId: string | null } | null;
+  /** The pass that is running. `waiting` is set once every call has ended and late steps may still arrive. */
+  progress?: { pass: number; answered: number; total: number; waiting: boolean };
 }
 
 export interface CheckPreviewRequest { runId: string; outputSpanId?: string; rules: Rule[] }

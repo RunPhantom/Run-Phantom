@@ -3,7 +3,7 @@ import { Check, Folder, FolderPlus, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button";
 import { fieldClassName } from "@/components/ui/input";
-import { addFolder, getFolderColor, useSavedRuns } from "../api/saved-runs";
+import { getFolderColor, useSavedRuns } from "../api/saved-runs";
 
 function FolderRow({ label, value, selected, icon, onSelect }: {
   label: string;
@@ -29,6 +29,7 @@ function FolderRow({ label, value, selected, icon, onSelect }: {
   );
 }
 
+/** Storing a run under a new folder name creates the folder, so `onSave` is the only change sent. */
 export function SavePopover({ onSave, onClose, anchorRef, currentFolder, onUnsave }: {
   onSave: (folder?: string) => void;
   onClose: () => void;
@@ -106,9 +107,9 @@ export function SavePopover({ onSave, onClose, anchorRef, currentFolder, onUnsav
         <div className="flex gap-1.5 p-1">
           <input autoFocus aria-label="New folder name" className={cn(fieldClassName, "h-8 flex-1 px-2 text-[13px]")}
             placeholder="Folder name..." value={newFolder} onChange={e => setNewFolder(e.target.value)}
-            onKeyDown={e => { if (e.key === "Enter" && newFolder.trim()) { addFolder(newFolder.trim()); onSave(newFolder.trim()); onClose(); } }} />
+            onKeyDown={e => { if (e.key === "Enter" && newFolder.trim()) { onSave(newFolder.trim()); onClose(); } }} />
           <button className={buttonVariants({ variant: "primary", size: "sm" })}
-            onClick={() => { if (newFolder.trim()) { addFolder(newFolder.trim()); onSave(newFolder.trim()); onClose(); } }}>
+            onClick={() => { if (newFolder.trim()) { onSave(newFolder.trim()); onClose(); } }}>
             {isSaved ? "Move" : "Save"}
           </button>
         </div>

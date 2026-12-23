@@ -1,12 +1,13 @@
 import type { Database } from "bun:sqlite";
 import type { Router } from "express";
+import type { ExecutionRuntime } from "../execution-runtime";
 import type { GenerationAuthority, GuardedRoutes } from "../guarded-router";
 import type { EvaluationService } from "../service";
 import type { SpendLedger } from "../spend";
 import type { WaitForTraces } from "../trace-wait";
 
 export interface ExtensionContext {
-  database: Database; evaluations: EvaluationService; authority: GenerationAuthority; spend: SpendLedger; waitForTraces: WaitForTraces;
+  database: Database; evaluations: EvaluationService; authority: GenerationAuthority; executions: ExecutionRuntime; spend: SpendLedger; waitForTraces: WaitForTraces;
 }
 /** `path` is below /api/evaluations. The guard needs the path and the body limit, so a lane cannot mount a router without them. */
 export type MountGuarded = (path: `/${string}`, bodyLimit: number, register: (routes: GuardedRoutes) => void) => void;

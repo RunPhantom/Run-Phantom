@@ -88,6 +88,9 @@ async function finished(service: EvaluationService, id: string) {
   throw new Error("The frozen experiment did not finish");
 }
 
+/** Snapshots taken since then also list tool names that a reply mentions. Nothing else may differ from the frozen build. */
+const withoutMentions = <T>(value: T): T => JSON.parse(JSON.stringify(value, (key, item) => key === "mentionedNames" ? undefined : item));
+
 /** Creates the saved rows a workspace holds, plus everything computed while creating them. */
 export async function buildFrozenResults() {
   setSystemTime(new Date(NOW));
@@ -95,7 +98,7 @@ export async function buildFrozenResults() {
   try {
     seedRuns();
     const snapshots = Object.fromEntries(["baseline", "candidate", "plain", "unfinished", "withheld", "oversized", "requested"]
-      .map(id => { const snapshot = loadSnapshot(id); return [id, { digest: sha(JSON.stringify(snapshot)), ...(id === "oversized" ? {} : { snapshot }) }]; }));
+      .map(id => { const snapshot = withoutMentions(loadSnapshot(id)); return [id, { digest: sha(JSON.stringify(snapshot)), ...(id === "oversized" ? {} : { snapshot }) }]; }));
     const created = service.createDataset({ name: "Refunds" });
     const revision = service.updateDataset(created.datasetId, { expectedVersion: 1, cases });
     const start = (name: string, refund: string, hello: string) => service.start({ datasetId: revision.datasetId, name, allowModelJudges: true,
@@ -116,11 +119,12 @@ export async function buildFrozenResults() {
     const rows = {
       datasets: db.query("SELECT id,name,latest_version,case_count,created_at FROM evaluation_datasets").all(),
       revisions: db.query("SELECT dataset_id,version,hash,cases,created_at FROM evaluation_revisions ORDER BY version").all(),
-      experiments: db.query("SELECT id,status,job_token,completed_checks,data,summary,created_at,completed_at FROM evaluation_experiments ORDER BY rowid").all(),
+      experiments: (db.query("SELECT id,status,job_token,completed_checks,data,summary,created_at,completed_at FROM evaluation_experiments ORDER BY rowid").all() as Array<{ data: string }>)
+        .map(row => ({ ...row, data: JSON.stringify(withoutMentions(JSON.parse(row.data))) })),
     };
     return normalize({ ids, datasetId: revision.datasetId, rows, snapshots, judgeRequests: requests, anthropicRequest: anthropic,
       monitor: previewMonitor({ datasetId: revision.datasetId, version: 2, runIds: ["candidate", "plain"], samplePercent: 100 }),
-      execution: { ...execution, id: undefined }, readings: readFrozenResults(service, revision.datasetId, ids) });
+      execution: { ...execution, id: undefined }, readings: withoutMentions(readFrozenResults(service, revision.datasetId, ids)) });
   } finally { service.close(); setSystemTime(); }
 }
 

@@ -27,6 +27,8 @@ export default defineConfig({
   },
   server: {
     port: uiPort,
+    // The daemon only accepts changes from RUNPHANTOM_UI_PORT, so a silently moved UI would answer 403.
+    strictPort: true,
     proxy: {
       "/api": backendUrl,
       "/v1": backendUrl,

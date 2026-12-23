@@ -1,4 +1,4 @@
-import type { AdoptKeysRequest, DatasetCase, DatasetCaseDraft, DatasetFileV2, SyncRequest, SyncResult } from "./protocol";
+import type { AdoptKeysRequest, DatasetCase, DatasetCaseDraft, DatasetFileV2, GatePolicy, SyncRequest, SyncResult } from "./protocol";
 import { EvaluationError, fields, object } from "./validation-primitives";
 import { canonicalCase, canonicalGate, isStableKey, KEY_RULE, keyMaker, parseDatasetFile, requireSavedKey, savedFileCase, type CaseReaders, type FileCase, type SavedDataset } from "./dataset-file";
 
@@ -10,8 +10,8 @@ export interface SyncPlan {
   datasetId: string | null; fromVersion: number | null;
   added: SyncedCase[]; changed: ChangedCase[]; removed: Array<SyncedCase & { caseId: string }>; unchanged: number;
   gateChanged: boolean;
-  /** `SyncResult` has no field for this, and a sync does not rename the dataset. */
   nameChanged: boolean;
+  gate: { from: GatePolicy | null; to: GatePolicy | null }; name: { from: string; to: string };
   /** False when saving would only repeat the current revision. A gate change alone needs none. */
   needsRevision: boolean;
   /** The whole next revision, in file order, for the same path as a browser save. */
@@ -77,16 +77,18 @@ export function planSync(saved: SavedDataset | null, file: DatasetFileV2, expect
     return updated(prior, item);
   });
   const removed = [...remaining].map(([key, item]) => ({ key, name: item.name, caseId: item.id }));
-  const gates = [saved?.gate, file.gate].map(gate => JSON.stringify(gate ? canonicalGate(gate) : null));
+  const [from, to] = [saved?.gate, file.gate].map(gate => gate ? canonicalGate(gate) : null);
   return { datasetId: saved?.datasetId ?? null, fromVersion: saved?.version ?? null, added, changed, removed, unchanged,
-    gateChanged: gates[0] !== gates[1], nameChanged: saved !== null && saved.name !== file.name,
+    gateChanged: JSON.stringify(from) !== JSON.stringify(to), gate: { from, to },
+    nameChanged: saved !== null && saved.name !== file.name, name: { from: saved?.name ?? file.name, to: file.name },
     needsRevision: !saved || added.length + changed.length + removed.length > 0, cases };
 }
 /** `written` is null for a preview, which must not name a version that does not exist. Cases are listed by key. */
 export function syncResult(plan: SyncPlan, written: { datasetId: string; version: number } | null): SyncResult {
   const keys = (items: readonly SyncedCase[]) => items.map(item => item.key);
   return { datasetId: written?.datasetId ?? plan.datasetId, fromVersion: plan.fromVersion, toVersion: written?.version ?? null, applied: written !== null,
-    added: keys(plan.added), changed: keys(plan.changed), removed: keys(plan.removed), unchanged: plan.unchanged, gateChanged: plan.gateChanged };
+    added: keys(plan.added), changed: keys(plan.changed), removed: keys(plan.removed), unchanged: plan.unchanged, gateChanged: plan.gateChanged,
+    ...(plan.gateChanged ? { gate: plan.gate } : {}), ...(plan.nameChanged ? { name: plan.name } : {}) };
 }
 
 /** Every case of the next revision, with nothing changed but its key. */

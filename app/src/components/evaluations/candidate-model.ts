@@ -26,11 +26,18 @@ export function candidateChoices(revision: DatasetRevision, preview: CandidatePr
     const newer = alternatives.filter(match => match.newerCaseIndexes.includes(index));
     const single = newer.length === 1 ? newer[0] : undefined;
     const unreadAt = compatible ? preview.uncheckedAt[index] ?? null : null;
-    const unchecked = unreadAt !== null && (single ? unreadAt >= single.updatedAt : !newer.length);
+    const unreadStart = compatible ? preview.uncheckedStartedAt[index] ?? null : null;
+    const mayFollow = (match: Match) => unreadStart !== null && unreadStart >= match.startedAt;
+    const unchecked = unreadAt !== null && (single ? unreadAt >= single.updatedAt || mayFollow(single) : !newer.length);
     const suggestion = single && !unchecked && single.responseBytes !== null && updated.get(single.runId) === single.updatedAt ? single : undefined;
+    // Several people or versions may answer one question. The one that started last is the version under test.
+    const latest = newer.reduce<Match | undefined>((best, match) => !best || match.startedAt > best.startedAt || match.startedAt === best.startedAt && match.updatedAt > best.updatedAt ? match : best, undefined);
+    const newest = latest && updated.get(latest.runId) === latest.updatedAt ? latest : undefined;
     // Without its source run, a case cannot tell an older match from a newer one.
     const rest = alternatives.filter(match => !newer.includes(match)), sourceDeleted = deleted.has(index);
-    return { matches: matches[index], alternatives, newer, earlier: sourceDeleted ? [] : rest, undated: sourceDeleted ? rest : [], sourceDeleted, single, unread: unreadAt !== null, unchecked, suggestion };
+    return { matches: matches[index], alternatives, newer, earlier: sourceDeleted ? [] : rest, undated: sourceDeleted ? rest : [], sourceDeleted, single, unread: unreadAt !== null, unchecked, suggestion, newest,
+      /** A run that could not be read may be newer still, so `newest` must not be called that. */
+      newestInDoubt: !!newest && mayFollow(newest) };
   });
 }
 
@@ -67,6 +74,9 @@ export function selectionStatus(item: DatasetCase, choice: Choices, selection: S
     const match = choice.matches.find(row => row.runId === selection.runId);
     if (match?.updatedAt !== selection.updatedAt) return "Preview to verify input";
     if (selection.outputSpanId) return "Exact input · custom response" + hint;
+    if (choice.newest?.runId === selection.runId && (choice.newer.length > 1 || choice.newestInDoubt)) {
+      return choice.newestInDoubt ? "Exact input · a newer run could not be read" : `Newest of ${choice.newer.length} matching runs`;
+    }
     return (match.responseBytes === null ? "Exact input · check response" : "Exact input") + hint;
   }
   if (item.input === null) return "Case input unavailable";
