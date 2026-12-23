@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import type { StandingCheckView, StandingPreview } from "../src/evaluations/standing-protocol";
 import { STANDING_LIMITS } from "../src/evaluations/standing-protocol";
-import { agentRoot, LiveDaemon, modelCall, root, runId, tool, totals } from "./helpers/evaluation-w3-f";
+import { agentRoot, LiveDaemon, model, modelCall, root, runId, tool, totals } from "./helpers/evaluation-w3-f";
 
 let live: LiveDaemon;
 beforeEach(async () => { live = await new LiveDaemon().start(); });
@@ -68,6 +68,18 @@ test("a crashed run with no reply fails the checks that do not need one", async 
   live.pass(2_000);
   expect(totals(await live.trend(errors.id))).toEqual({ ...NONE, fail: 1 });
   expect(totals(await live.trend(reply.id))).toEqual({ ...NONE, inconclusive: 1 });
+});
+
+test("a run whose model call failed or that crashed at the second attempt is never a pass", async () => {
+  const never = await live.check([{ kind: "tools", operation: "forbidden", names: ["refund"] }], { name: "Never refunds" });
+  await live.ingest("limited", [root(), { ...model(), error: "429 You exceeded your current quota" }]);
+  live.pass(2_000);
+  await live.ingest("again", [root(), model(), root("support-agent", { id: "second", at: 200, error: "Process exited" })]);
+  live.pass(2_000);
+  expect(totals(await live.trend(never.id))).toEqual({ ...NONE, inconclusive: 2 });
+  await live.ingest("good", [root(), model()]);
+  live.pass(2_000);
+  expect(totals(await live.trend(never.id))).toEqual({ ...NONE, inconclusive: 2, pass: 1 });
 });
 
 test("runs that do not fit in the queue are counted as missed, and their old result goes with them", async () => {

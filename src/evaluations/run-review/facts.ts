@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { plural, shown } from "../checks/parsing";
+import { BROKEN_OFF, CUT_OFF, FILTERED } from "../run-ending";
 import { sanitizeSnapshotText } from "../snapshot";
 import { calledOnce, checkThatFails, isCalled, noFailedStep, replyContains, replyLacks, requirementCheck, type Candidate } from "./checks";
 import { canonical, namedSteps, type ReviewCall, type ReviewEvidence } from "./evidence";
@@ -87,7 +88,7 @@ const NEEDS_NO_CHECK = "No check is needed. A check never passes on a run that d
 function reviewEnding({ status, rootError, modelCalls, snapshot }: ReviewEvidence): { drafts: Draft[]; gap: string | null } {
   const drafts: Draft[] = [], root = rootError ? [rootError.spanId] : [];
   const last = modelCalls.at(-1), lastStep = last?.spanId;
-  const answered = !!last && last.failed === null && last.exchange.output.some(part => part.type === "text") && !last.exchange.output.some(part => part.type === "request") && !last.exchange.finish.some(reason => LENGTH.test(reason));
+  const answered = !!last && last.failed === null && last.exchange.output.some(part => part.type === "text") && !last.exchange.output.some(part => part.type === "request") && !last.exchange.finish.some(reason => CUT_OFF.test(reason));
   if (status.status === "failed") drafts.push({ area: "ending", level: "problem", title: "The run failed", detail: "The step that stands for the whole run ended with an error.", found: rootError?.message ?? null, spanIds: root, candidates: [noFailedStep()] });
   else if (status.status === "cancelled") drafts.push({ area: "ending", level: "problem", title: "The run was cancelled", detail: "It was stopped before it finished.", spanIds: root, check: { check: null, noCheck: NEEDS_NO_CHECK } });
   // The outer step is sent last, so it is also missing when another service holds it. A whole answer shows that the work was done.
@@ -256,8 +257,6 @@ function reviewRepeats(calls: readonly ReviewCall[], { modelCalls }: ReviewEvide
   return { drafts, gap: open.length ? `Whether ${[...new Set(open)].join(", ")} was meant to run more than once could not be decided.` : null, any: [...groups.values()].some(group => group.length > 1) };
 }
 
-const LENGTH = /^(?:length|max_?tokens|max_?output_?tokens|model_length|max_?length|token_limit|incomplete|(?:model_)?context_window(?:_exceeded)?|context_length_exceeded)$/, FILTER = /^(?:content[-_]?filter(?:ed)?|safety|recitation|blocklist|prohibited_content|guardrail_intervened|refusal|spii|image_safety)$/;
-const BROKEN = /^(?:error|failed|failure|malformed_function_call|cancell?ed|aborted|network_error)$/;
 const NORMAL = /^(?:stop|stop_sequence|end_turn|eos(?:_token)?|end_of_text|completed?|finished|done|success|tool[-_ ]?(?:use|calls?)|function_call|pause_turn|other|unknown|null|unspecified|finish_reason_unspecified)$/;
 const COMPLETE_REPLY = "The reply is complete. It does not stop in the middle of a sentence, a list or a code block.";
 /** A reply that stops on one of these was going to continue. */
@@ -268,9 +267,9 @@ function reviewReply({ snapshot, author, status, completion }: ReviewEvidence): 
   const { value: reply, source } = snapshot.output, spanIds = [author?.spanId, snapshot.output.spanId].filter((id): id is string => !!id), finish = author?.exchange.finish ?? [];
   const problem = (title: string, detail: string, said: string | null = null): { drafts: Draft[]; gap: null } => ({ gap: null, drafts: [{ area: "reply", level: "problem", title, detail, said, spanIds: spanIds.slice(0, 1), check: requirementCheck([{ id: "complete-reply", text: COMPLETE_REPLY }]) }] });
   const tail = reply?.trim() ? `…${[...reply.trim()].slice(-120).join("")}` : null;
-  if (finish.some(reason => LENGTH.test(reason))) return problem("The reply was cut off", "The model reached its output limit before it was done.", tail);
-  if (finish.some(reason => FILTER.test(reason))) return problem("The reply was stopped by a content filter", "The provider ended the reply early.", tail);
-  if (finish.some(reason => BROKEN.test(reason))) return problem("The reply was broken off", "The provider reports an error instead of a normal end.", tail);
+  if (finish.some(reason => CUT_OFF.test(reason))) return problem("The reply was cut off", "The model reached its output limit before it was done.", tail);
+  if (finish.some(reason => FILTERED.test(reason))) return problem("The reply was stopped by a content filter", "The provider ended the reply early.", tail);
+  if (finish.some(reason => BROKEN_OFF.test(reason))) return problem("The reply was broken off", "The provider reports an error instead of a normal end.", tail);
   const ended = status.status === "complete" || status.status === "completed_with_errors";
   if (!reply?.trim()) {
     // Asking for a tool is an answer too, and it is reported on its own.

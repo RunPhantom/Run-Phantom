@@ -183,6 +183,10 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
+- A run that broke off no longer passes a check. If the run crashed, its last
+  model call failed or its reply was cut off, a check for something that must
+  not happen used to pass, also in "Check my fix" and `eval exec`. These runs
+  can now only fail or stay "Could not check", and the reason says why.
 - Searching for "error" or "failed" now finds failed runs and ranks them first.
   ([#170](https://github.com/RunPhantom/Run-Phantom/pull/170))
 - Runs are marked interrupted only after ten minutes of silence and real

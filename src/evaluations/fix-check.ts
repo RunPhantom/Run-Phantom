@@ -154,7 +154,7 @@ export function fixCheck({ original, planned, repeats, before, codeAfter, rewrit
     const problem = mismatch(first, repeat, used);
     if (!result || problem) return { runId, status: "inconclusive", failure: null, problem };
     used.add(result.runId);
-    const graded = caseVerdict(result), unproven = graded === "pass" ? repeat.unproven ?? null : null, status = unproven ? "inconclusive" : graded;
+    const graded = caseVerdict(result), unproven = graded === "fail" ? null : repeat.unproven ?? null, status = unproven ? "inconclusive" : graded;
     return { runId, status, failure: status === "fail" ? compareFailures({ ...original, result: first }, { ...repeat, result }) : null,
       problem: unproven ?? (status === "inconclusive" ? undecided(result) : null) };
   });

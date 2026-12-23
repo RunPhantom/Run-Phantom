@@ -159,20 +159,37 @@ export interface Exchange {
   outputRecorded: boolean;
 }
 
-function finishReasons(value: unknown, found: string[], depth = 0): void {
+function collectReasons(value: unknown, found: string[], depth = 0): void {
   if (depth > 6) return;
   const parsed = typeof value === "string" && /^\s*[[{]/.test(value) ? parseJsonOrRaw(value) : value;
   if (typeof parsed === "string") { if (bare(parsed)) found.push(bare(parsed)); }
-  else if (Array.isArray(parsed)) for (const item of parsed) finishReasons(item, found, depth + 1);
-  else if (isObject(parsed) && typeof parsed.unified === "string") finishReasons(parsed.unified, found, depth + 1);
+  else if (Array.isArray(parsed)) for (const item of parsed) collectReasons(item, found, depth + 1);
+  else if (isObject(parsed) && typeof parsed.unified === "string") collectReasons(parsed.unified, found, depth + 1);
 }
 /** Finds the reasons inside a whole response, such as `choices[0].finish_reason`. */
 function nestedFinish(value: unknown, found: string[], depth = 0): void {
   const parsed = depth === 0 && typeof value === "string" ? parseJsonOrRaw(value) : value;
   if (depth > 5 || !parsed || typeof parsed !== "object") return;
-  if (isObject(parsed) && isObject(parsed.incomplete_details)) finishReasons(parsed.incomplete_details.reason, found);
+  if (isObject(parsed) && isObject(parsed.incomplete_details)) collectReasons(parsed.incomplete_details.reason, found);
   if (isObject(parsed) && parsed.status === "incomplete" && !isObject(parsed.incomplete_details)) found.push("incomplete");
-  for (const [key, item] of Object.entries(parsed)) if (FINISH_KEY.test(key)) finishReasons(item, found); else nestedFinish(item, found, depth + 1);
+  for (const [key, item] of Object.entries(parsed)) if (FINISH_KEY.test(key)) collectReasons(item, found); else nestedFinish(item, found, depth + 1);
+}
+/** The reasons that the attributes of a step state directly. */
+export function finishReasons(attributes: Fields): string[] {
+  const found: string[] = [];
+  for (const [key, value] of Object.entries(attributes)) if (FINISH_KEY.test(key)) collectReasons(value, found);
+  return [...new Set(found)];
+}
+/** Every reason that a model call gives for its end, also inside the recorded response. */
+export function readFinish(attributes: Fields, output: string | null, indexed = expandIndexed(attributes)): string[] {
+  const found = finishReasons(attributes);
+  for (const source of [...["gen_ai.output.messages", "output.value", "traceloop.entity.output"].map(key => attributes[key]), output]) nestedFinish(source, found);
+  for (const list of [indexed.get("gen_ai.completion"), indexed.get("llm.output_messages")]) if (list) nestedFinish(list, found);
+  return [...new Set(found)];
+}
+/** The text that a model call wrote, whichever attribute holds it. */
+export function readReply(attributes: Fields, output: string | null): string {
+  return readExchange(attributes, { input: null, output }).output.flatMap(part => part.type === "text" ? [part.text] : []).join("\n");
 }
 function definitions(value: unknown, found: Map<string, ToolDefinition>, depth = 0): void {
   if (depth > 5) return;
@@ -195,13 +212,10 @@ export function readExchange(attributes: Fields, payload: { input: string | null
   const output = fullest([...OUTPUT_KEYS.map(key => attributes[key]), indexed.get("gen_ai.completion"), indexed.get("llm.output_messages"), payload.output], "assistant");
   const system = attributes["gen_ai.system_instructions"] ?? attributes["ai.prompt.system"];
   if (system !== undefined) input.unshift(...readMessages(system, "system").map(part => part.type === "text" ? { ...part, role: "system" } : part));
-  const tools = new Map<string, ToolDefinition>(), finish: string[] = [];
+  const tools = new Map<string, ToolDefinition>();
   for (const source of [...TOOL_KEYS.map(key => attributes[key]), indexed.get("llm.request.functions"), indexed.get("llm.tools")]) if (source !== undefined) definitions(source, tools);
-  for (const [key, value] of Object.entries(attributes)) if (FINISH_KEY.test(key)) finishReasons(value, finish);
-  for (const source of [...["gen_ai.output.messages", "output.value", "traceloop.entity.output"].map(key => attributes[key]), payload.output]) nestedFinish(source, finish);
-  for (const list of [indexed.get("gen_ai.completion"), indexed.get("llm.output_messages")]) if (list) nestedFinish(list, finish);
   const keys = new CallKeys(), parts = keys.apply(input);
   // A system prompt alone does not show what the model was asked.
-  return { input: parts.some(part => part.type !== "text" || part.role !== "system") ? parts : null, output: keys.apply(output), tools: [...tools.values()], finish: [...new Set(finish)],
+  return { input: parts.some(part => part.type !== "text" || part.role !== "system") ? parts : null, output: keys.apply(output), tools: [...tools.values()], finish: readFinish(attributes, payload.output, indexed),
     outputRecorded: payload.output !== null || OUTPUT_KEYS.some(key => Object.hasOwn(attributes, key)) || indexed.has("gen_ai.completion") || indexed.has("llm.output_messages") };
 }

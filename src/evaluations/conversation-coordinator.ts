@@ -5,6 +5,7 @@ import { foldStatuses, type ConversationRecord, type ConversationTurn } from "./
 import { loadSnapshot } from "./loader";
 import { normalizeEvaluationInput, type ConversationRun, type Rule, type Snapshot } from "./protocol";
 import { evaluateRule } from "./rules";
+import { endingGap } from "./run-ending";
 import type { WaitForTraces } from "./trace-wait";
 import { brokenEvidence, conversationOf, idsNamedIn, namesOtherTurn, traceDigest, type TurnEvidence } from "./turn-evidence";
 
@@ -79,9 +80,11 @@ function recheck(run: ConversationRecord, observed: readonly Observed[], { db, c
 
 function grade(turn: ConversationTurn, rules: readonly Rule[], snapshot: Snapshot): void {
   turn.checks = [...turn.checks, ...rules.map(rule => evaluateRule(rule, snapshot))];
-  turn.status = turn.checks.length ? foldStatuses(turn.checks.map(check => check.status)) : "notChecked";
+  const broken = endingGap(snapshot), checked = turn.checks.length ? foldStatuses(turn.checks.map(check => check.status)) : "notChecked";
+  // A turn without checks must not hide behind the others when its run broke off.
+  turn.status = broken && checked === "notChecked" ? "inconclusive" : checked;
   const failed = turn.checks.find(check => check.status === "fail") ?? turn.checks.find(check => check.status === "inconclusive");
-  turn.reason = failed?.reason ?? (turn.checks.length ? "" : "This turn has no checks.");
+  turn.reason = failed?.reason ?? broken ?? (turn.checks.length ? "" : "This turn has no checks.");
 }
 
 const NOT_ANSWERED = {
@@ -155,7 +158,7 @@ export async function playConversation(run: ConversationRecord, context: PlayCon
     grade(turn, step.rules, ok.snapshot);
     observed.push(ok);
     messages.push({ role: "assistant", content: ok.reply });
-    if (turn.status === "fail" || turn.status === "inconclusive") { end({ stopReason: turn.status === "fail" ? "checkFailed" : "evidenceMissing", unfinished: true }); return; }
+    if (turn.status === "fail" || turn.status === "inconclusive") { end({ stopReason: turn.status === "fail" ? "checkFailed" : endingGap(ok.snapshot) ? "agentFailed" : "evidenceMissing", unfinished: true }); return; }
     if (!publish()) return;
   }
 }
