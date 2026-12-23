@@ -319,7 +319,7 @@ function RunsTableRow({ row, index, columns, rowHeight, lineHeight, selectable, 
       data-run-id={row.id}
       data-active={active || undefined}
       onClick={onClick}
-      style={{ height: rowHeight, gridTemplateColumns: "var(--rp-runs-cols)", gridTemplateRows: detail ? `${lineHeight}px minmax(0, 1fr)` : undefined }}
+      style={{ height: rowHeight, gridTemplateColumns: "var(--rp-runs-cols)", gridTemplateRows: `${lineHeight}px${detail ? " minmax(0, 1fr)" : ""}` }}
       className={cn(
         "group/row grid cursor-pointer items-center border-b border-rp-line-muted transition-colors duration-fast ease-out",
         selected ? "bg-rp-wash" : "hover:bg-rp-row-hover",

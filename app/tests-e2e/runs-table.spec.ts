@@ -698,3 +698,13 @@ test("a slow press on another row's menu button opens that row's menu although r
   await page.keyboard.press("Escape");
   await expect(page.getByRole("menu")).toHaveCount(0);
 });
+
+test("row text stays in the middle of its row on a touch tablet", async ({ browser, runPhantom }) => {
+  await seedThree(runPhantom.url);
+  const tablet = await browser.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true, isMobile: true });
+  const page = await tablet.newPage();
+  await page.goto(`${runPhantom.url}/runs`);
+  const row = (await rows(page).first().boundingBox())!, name = (await rows(page).first().locator("[data-run-name]").boundingBox())!;
+  expect(Math.abs(row.y + row.height / 2 - (name.y + name.height / 2))).toBeLessThan(2);
+  await tablet.close();
+});
