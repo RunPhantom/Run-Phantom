@@ -167,7 +167,6 @@
   .attention-list li > :nth-child(2) { grid-row: 2; grid-column: 1 / -1; }
   .history-entry { grid-template-columns: minmax(0, 1fr); }
   .history-entry > :last-child { text-align: left; }
-  .history-entry > :last-child br { display: none; }
 }
 @media (pointer: coarse), (max-width: 600px) {
   .evaluation-workspace :is(.results-table button, .gate-cases button, .baseline-line > div > button) { min-height: 44px; }

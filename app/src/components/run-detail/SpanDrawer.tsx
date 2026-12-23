@@ -68,7 +68,7 @@ function MessageTranscript({ messages }: { messages: NormalizedMessage[] }) {
 /** `prose` sets model text in the reading face; tool payloads and raw views stay monospaced. */
 function PayloadText({ text, mode, prose = false }: { text: string; mode: RenderMode; prose?: boolean }) {
   const shown = displayPayload(text) ?? "";
-  if (mode === "pretty" && looksLikeMarkdown(text)) {
+  if (mode === "pretty" && looksLikeMarkdown(shown)) {
     return <div className="rp-drawer-markdown min-w-0 text-14 leading-6 text-rp-ink"><Markdown>{shown}</Markdown></div>;
   }
   if (mode === "pretty" && prose) return <p className="whitespace-pre-wrap break-words text-14 leading-6 text-rp-ink">{shown}</p>;

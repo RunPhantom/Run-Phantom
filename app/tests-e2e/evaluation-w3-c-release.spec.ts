@@ -189,6 +189,9 @@ test("a case history marks what changed, and nothing to compare is said plainly"
   const history = page.getByRole("region", { name: "Case history" });
   await expect(history.getByRole("listitem")).toHaveCount(3);
   await expect(history).toContainText("Checks changed in revision 3");
+  await page.setViewportSize({ width: 390, height: 844 });
+  const figures = history.locator(".history-entry").first().locator("> :last-child");
+  expect(await figures.innerText()).toMatch(/^[^\n]+(?: ms|not reported)\n[^\n]+(?: tokens|not reported)$/);
   await history.getByRole("link", { name: "first" }).click();
   await expect(page.getByRole("article", { name: "Where is it: pass" })).toBeVisible();
 });

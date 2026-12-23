@@ -31,6 +31,8 @@ export const FIX_BRIEF_LIMITS = { MAX_FILES: 20, MAX_NAME: 64, MAX_PATH: 160 } a
  */
 export const PROVE_COMMAND = "runphantom eval prove";
 
+const DEFAULT_PORT = 5947;
+
 export interface FixBriefInput {
   failed: CaseResult;
   /** A run of the same case. Ignored unless it passed every check on complete evidence, among them the one that failed. */
@@ -41,6 +43,8 @@ export interface FixBriefInput {
   code: { before: CodeVersion | null; after: CodeVersion | null; goodIsNewer?: boolean };
   /** Where Run Phantom listens on this computer. */
   port?: number;
+  /** Run Phantom runs from its source folder, where no `runphantom` command is installed. */
+  fromSource?: boolean;
 }
 type Tool = Snapshot["tools"][number];
 
@@ -153,7 +157,7 @@ function changedFiles({ before, after, goodIsNewer }: FixBriefInput["code"]): { 
   };
 }
 
-export function fixBrief({ failed, good, experimentId, code, port = 5947 }: FixBriefInput): string {
+export function fixBrief({ failed, good, experimentId, code, port = DEFAULT_PORT, fromSource = false }: FixBriefInput): string {
   if (!whole(port) || port > 65_535) throw new EvaluationError("A fix brief needs a valid port");
   const failures = failed.checks.flatMap((check, index) => check.status === "fail" ? [index] : []), shown = shownCheck(failed);
   if (shown === undefined) throw new EvaluationError(failed.checks.length ? "This run did not fail a check" : "A fix brief needs a failed check", 409);
@@ -196,7 +200,8 @@ export function fixBrief({ failed, good, experimentId, code, port = 5947 }: FixB
     "## Changed files", "", ...files.lines, "",
     "## What could not be checked", "", ...(gaps.length ? gaps.map(gap => `- ${gap}`) : ["Every check was decided, and no gap in the evidence was recorded."]), "",
     "## Prove the fix", "",
-    ...(experiment && caseId ? ["After changing the code, run this command. It runs the agent again on the same input, five times, and grades every new run.", "", "```sh", `${PROVE_COMMAND} --experiment ${experiment} --case ${caseId}`, "```", "",
+    ...(experiment && caseId ? ["After changing the code, run this command. It runs the agent again on the same input, five times, and grades every new run.", "", "```sh", `${PROVE_COMMAND} --experiment ${experiment} --case ${caseId}${port === DEFAULT_PORT ? "" : ` --url http://127.0.0.1:${port}`}`, "```", "",
+      ...(fromSource ? ["Run Phantom runs from its source folder here. If `runphantom` is not found, run the command in that folder with `bun x runphantom-dev` in place of `runphantom`.", ""] : []),
       "The agent may call paid models and change real data, so the command asks a person first. Do not agree for them.",
       "Exit code 0 means that every new run passed. Exit code 1 means that it still fails, and 2 that it could not be checked.",
       "If your version of Run Phantom does not have this command, say that the fix is not proved. Do not use another test in its place."]

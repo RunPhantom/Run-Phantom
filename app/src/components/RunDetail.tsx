@@ -760,7 +760,7 @@ function ViewHeader({
                 failure.tone === "danger" ? "text-rp-danger" : "text-rp-ink")}
             >
               <AlertTriangle aria-hidden="true" className={cn("size-3.5 shrink-0", failure.tone === "danger" ? "text-rp-danger" : "text-rp-warning")} />
-              <span className="min-w-0 truncate">{failure.text}</span>
+              <span className="min-w-0 max-md:line-clamp-3 max-md:[overflow-wrap:anywhere] md:truncate">{failure.text}</span>
             </button>
           )}
           {!active && onFork && replayUnavailable && <div role="status" className="mb-1 basis-full text-[12px] text-rp-ink-muted">Replay unavailable for partial, unverified observations.</div>}

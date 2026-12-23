@@ -265,7 +265,6 @@ export function PlaygroundEditor({ draft, update, providers, invalidField }: {
                 className="mt-1.5 text-[13px]"
               >
                 <option value="">Default</option>
-                <option value="minimal">Minimal</option>
                 <option value="low">Low</option>
                 <option value="medium">Medium</option>
                 <option value="high">High</option>

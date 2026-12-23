@@ -6,7 +6,7 @@ export interface PlaygroundModel {
   provider: PlaygroundProvider;
   model: string;
   label: string;
-  /** False where the provider rejects the parameter: OpenAI reasoning models (only the default is allowed) and Claude 5.5 models ("`temperature` is deprecated for this model", HTTP 400). */
+  /** False where the provider rejects the parameter: Claude 5.5 models ("`temperature` is deprecated for this model", HTTP 400). */
   temperature: boolean;
   maxTemperature: number;
   reasoningEffort: boolean;
@@ -16,8 +16,8 @@ const model = (provider: PlaygroundProvider, id: string, label: string, options:
   Object.freeze({ provider, model: id, label, temperature: options.temperature ?? true, maxTemperature: options.maxTemperature ?? 2, reasoningEffort: options.reasoningEffort ?? false });
 
 export const PLAYGROUND_MODELS: readonly PlaygroundModel[] = Object.freeze([
-  model("openai", "gpt-5-nano", "GPT-5 nano", { temperature: false, reasoningEffort: true }),
-  model("openai", "gpt-5-mini", "GPT-5 mini", { temperature: false, reasoningEffort: true }),
+  model("openai", "gpt-5.4-nano", "GPT-5.4 nano", { reasoningEffort: true }),
+  model("openai", "gpt-5.4-mini", "GPT-5.4 mini", { reasoningEffort: true }),
   model("openai", "gpt-4.1-mini", "GPT-4.1 mini"),
   model("openai", "gpt-4o-mini", "GPT-4o mini"),
   model("anthropic", "claude-haiku-4-5-20251001", "Claude Haiku 4.5", { maxTemperature: 1 }),
@@ -29,7 +29,7 @@ export const PLAYGROUND_MODELS: readonly PlaygroundModel[] = Object.freeze([
 ]);
 
 export const PLAYGROUND_DEFAULT_MODEL: Readonly<Record<PlaygroundProvider, string>> = Object.freeze({
-  openai: "gpt-5-nano",
+  openai: "gpt-5.4-nano",
   anthropic: "claude-haiku-4-5-20251001",
   // Google stopped serving gemini-2.5-* to newly created API keys (HTTP 404 "no longer available to new users").
   gemini: "gemini-3.8-flash",
@@ -84,7 +84,7 @@ export interface PlaygroundTool {
   parameters: Record<string, unknown>;
 }
 
-export type ReasoningEffort = "minimal" | "low" | "medium" | "high";
+export type ReasoningEffort = "low" | "medium" | "high";
 
 export interface PlaygroundParams {
   temperature?: number;
@@ -314,7 +314,7 @@ export function parsePlaygroundRunRequest(body: unknown): PlaygroundRunRequest {
   }
   let reasoningEffort: ReasoningEffort | undefined;
   if (params.reasoningEffort !== undefined && params.reasoningEffort !== null) {
-    if (!["minimal", "low", "medium", "high"].includes(params.reasoningEffort as string)) fail("params.reasoningEffort must be minimal, low, medium or high.");
+    if (!["low", "medium", "high"].includes(params.reasoningEffort as string)) fail("params.reasoningEffort must be low, medium or high.");
     reasoningEffort = params.reasoningEffort as ReasoningEffort;
   }
 
