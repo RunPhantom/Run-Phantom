@@ -20,6 +20,9 @@ export function playMark({ status, verdict }: Play): MarkName {
   return status === "completed" ? verdict ?? "inconclusive" : status === "cancelled" || status === "interrupted" ? status : "running";
 }
 
+/** Messages of the daemon have no full stop, and another sentence often follows. */
+export const ended = (text: string) => /[.!?]$/.test(text) ? text : `${text}.`;
+
 export function outcomeSentence(run: ConversationRecord): string {
   const sent = run.turns.filter(turn => turn.sideEffects === "may_have_occurred").length, last = `turn ${Math.max(1, sent)}`;
   const rest = run.turns.length - sent, later = rest > 0 ? ` ${rest === 1 ? `Turn ${run.turns.length} was` : `The ${rest} turns after it were`} not sent.` : "";
@@ -30,7 +33,11 @@ export function outcomeSentence(run: ConversationRecord): string {
   switch (run.stopReason) {
     case "allTurnsPlayed": return unchecked ? `${plural(sent - unchecked, "turn")} passed. ${plural(unchecked, "turn")} had no checks.` : sent === 1 ? "The turn passed." : `All ${sent} turns passed.`;
     case "checkFailed": return `A check failed at ${last}.${later}`;
-    case "evidenceMissing": return `Stopped at ${last}, because a trace could not be checked.${later}`;
+    case "evidenceMissing": {
+      const broken = run.turns.findIndex(turn => turn.status === "inconclusive") + 1;
+      if (broken > 0 && broken < sent) return `Stopped after ${last}, because the trace of turn ${broken} changed or was deleted.${later}`;
+      return `Stopped at ${last}, because a trace could not be checked.${later}`;
+    }
     case "agentFailed": return run.turns[sent - 1]?.status !== "inconclusive" ? `Turn ${sent + 1} was not sent, because the agent is no longer allowed.` : `The agent did not finish ${last}.${later}`;
     case "turnLimit": return `The limit of ${plural(sent, "turn")} was reached before the player was finished.`;
     case "costLimit": return `Stopped at the cost limit after ${plural(sent, "turn")}.`;

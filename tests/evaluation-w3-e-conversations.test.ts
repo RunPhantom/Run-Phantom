@@ -237,6 +237,27 @@ describe("evidence that changes after the last check", () => {
     const { play } = setup(() => ({})), run = await play(one); hiddenClaim(run); for (const [table, key] of [["spans", "run_id"], ["runs", "id"]]) db.query(`DELETE FROM ${table} WHERE ${key}=?`).run(run.turns[0].runId);
     const next = setup(() => ({})).runtime; await Bun.sleep(50); expect(next.get(run.id).verdict).toBe("inconclusive");
   });
+  for (const turns of [1, 2]) test(`a hidden trace that arrives before the trace of turn ${turns} is known when the result is made`, async () => {
+    let published = "";
+    const { runtime, start, calls } = setup(turn => {
+      if (turn.index === turns - 1) {
+        const stray = capture({ ...turn, turnId: "other", conversationId: "other" });
+        addTool(stray, undefined, "issue_refund"); db.query("UPDATE spans SET attributes=json_set(attributes,'$.\"runphantom.conversation.id\"',?) WHERE run_id=? AND span_type='TOOL_CALL'").run(turn.conversationId, stray);
+        runtime.runsUpdated([stray]);
+      }
+      return {};
+    });
+    const run = await finished(runtime, start(talk(Array.from({ length: turns }, () => ({ user: "Hi", rules: [noTools] })))).id);
+    published = (rows(db, "SELECT json_extract(record,'$.run.verdict') verdict FROM conversation_content")[0] as { verdict: string }).verdict;
+    expect([run.verdict, published]).toEqual(["inconclusive", "inconclusive"]); expect(run.turns.at(-1)!.reason).toContain("not part of any turn"); expect(calls).toHaveLength(turns);
+  });
+  test("a read never answers with a pass that a stored trace already contradicts", async () => {
+    const { play, runtime } = setup(() => ({})), run = await play(one), large = capture({ turnId: "large", conversationId: "large", index: 0, messages: [{ role: "user", content: "x" }] });
+    db.transaction(() => { for (let index = 0; index < 3000; index++) addTool(large, undefined, "step"); })(); db.query("UPDATE spans SET attributes=? WHERE run_id=?").run(JSON.stringify({ "session.id": "large", text: "x".repeat(2000) }), large);
+    // Reading the large trace makes the watch rest.
+    runtime.runsUpdated([large]); await Bun.sleep(60); runtime.runsUpdated([hiddenClaim(run)]); await Bun.sleep(1);
+    expect([runtime.history().items[0].verdict, runtime.lastRun(run.id)!.verdict, runtime.get(run.id).verdict]).toEqual(["inconclusive", "inconclusive", "inconclusive"]);
+  });
   test("a hidden trace is found at the next start when only the older of two checked runs is gone", async () => {
     const { play } = setup(() => ({})), run = await play(one); hiddenClaim(run); await play(talk([{ user: "Hi", rules: [noTools] }], "Second"));
     for (const [table, key] of [["spans", "run_id"], ["runs", "id"]]) db.query(`DELETE FROM ${table} WHERE ${key}=?`).run(run.turns[0].runId);

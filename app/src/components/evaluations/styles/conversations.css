@@ -93,7 +93,10 @@
   .conversation-page .conversation-jump { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 8px 16px; border: 1px solid var(--rp-line); border-radius: var(--rp-radius-md); background: var(--rp-surface); font-size: 13px; line-height: 20px; }
   .conversation-jump > span:last-child { color: var(--rp-blue); font-weight: 500; }
 }
+.conversation-cost > span { display: none; }
 @container evaluations (max-width: 560px) {
+  .conversation-table tbody td.conversation-cost:not(:has(button)):last-of-type { grid-column: 1 / -1; text-align: left; font-weight: 400; color: var(--rp-ink-muted); }
+  .conversation-cost > span { display: inline; }
   .conversation-message { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .conversation-reason, .conversation-checks, .conversation-check-list { margin-left: 0; }
   .conversation-table table, .conversation-table tbody { display: block; }

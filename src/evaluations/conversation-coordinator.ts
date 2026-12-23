@@ -17,6 +17,8 @@ export interface Script { next: (index: number, messages: readonly ChatMessage[]
 export interface PlayContext {
   db: Database; agent: ConversationAgent; script: Script; signal: AbortSignal; waitForTraces: WaitForTraces;
   assertCurrent: () => void; publish: (run: ConversationRecord, evidence: readonly TurnEvidence[]) => boolean;
+  /** Runs known until now that name this conversation or one of its turns in any step. */
+  carriers: () => readonly string[];
   turnTimeoutMs: number; traceWaitMs: number; quietMs: number;
 }
 export const newTurn = (index: number, user: string, rules: readonly Rule[]): ConversationTurn =>
@@ -67,8 +69,8 @@ async function observe(turn: ConversationTurn, conversationId: string, sentAt: n
 }
 
 /** A trace can grow while a later turn runs. Every earlier turn must still show exactly what was checked. */
-function recheck(run: ConversationRecord, observed: readonly Observed[], db: Database): boolean {
-  const broken = brokenEvidence(db, run.conversationId, observed.map(item => item.evidence));
+function recheck(run: ConversationRecord, observed: readonly Observed[], { db, carriers }: PlayContext): boolean {
+  const broken = brokenEvidence(db, run.conversationId, observed.map(item => item.evidence), carriers());
   for (const { turn } of observed) if (broken.has(turn.turnId)) {
     turn.status = "inconclusive"; turn.reason = broken.get(turn.turnId) ?? "The trace of this turn was deleted before the conversation ended.";
   }
@@ -105,12 +107,12 @@ export async function playConversation(run: ConversationRecord, context: PlayCon
   for (let index = 0; ; index++) {
     signal.throwIfAborted();
     context.assertCurrent();
-    if (!recheck(run, observed, context.db)) { end({ stopReason: "evidenceMissing", unfinished: true }); return; }
+    if (!recheck(run, observed, context)) { end({ stopReason: "evidenceMissing", unfinished: true }); return; }
     const step = await script.next(index, messages, signal);
     signal.throwIfAborted();
     if ("stopReason" in step) {
       // Deciding what to say can take a model call, and a trace may have grown meanwhile.
-      if (!recheck(run, observed, context.db)) { end({ stopReason: "evidenceMissing", unfinished: true }); return; }
+      if (!recheck(run, observed, context)) { end({ stopReason: "evidenceMissing", unfinished: true }); return; }
       const last = observed.at(-1);
       if (last && step.finalRules?.length) { last.turn.rules.push(...step.finalRules); grade(last.turn, step.finalRules, last.snapshot); };
       end(step);

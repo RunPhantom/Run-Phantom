@@ -22,7 +22,7 @@ import { ScenarioRunPicker } from "../ScenarioRunPicker";
 import { useKeepWork, useUnsavedWork } from "../unsaved-work";
 import { conversationPath } from "./ConversationList";
 import { DraftProblem, draftFromCaptures, draftOf, emptyDraft, same, scenarioOf, settled, type ConversationDraft } from "./conversation-draft";
-import { isPlaying, Mark, playMark } from "./outcome";
+import { ended, isPlaying, Mark, playMark } from "./outcome";
 import { PlayDialog } from "./PlayDialog";
 import { ScriptEditor, ScriptView } from "./ScriptEditor";
 import { Transcript } from "./Transcript";
@@ -126,16 +126,21 @@ function Editor({ saved, latest, onCreated }: { saved: ScenarioRevision | null; 
         if (isCurrent() && newer) { setConflict(newer); queryClient.setQueryData(["evaluations", "conversation", newer.scenarioId], newer); pointOut(); return null; }
       }
       if (over && cause instanceof ApiError && cause.status === 404) { setDeleted(true); pointOut(); return null; }
-      if (isCurrent()) showProblem(`${cause instanceof Error ? cause.message : "The conversation could not be saved."} Your changes are still here.`);
+      if (isCurrent()) showProblem(`${ended(cause instanceof Error ? cause.message : "The conversation could not be saved.")} Your changes are still here.`);
       return null;
     } finally { if (isCurrent()) setSaving(false); }
   }
+  // The person can go on writing and saving while a read runs.
+  const latestState = useRef({ base, dirty });
+  latestState.current = { base, dirty };
   /** With nothing to save, the page must still not claim that a conversation is there which was changed or deleted elsewhere. */
   async function stillThere(shown: ScenarioRevision): Promise<ScenarioRevision | null> {
     try {
       const newest = await conversationsApi.scenario(shown.scenarioId);
       if (!isCurrent()) return null;
-      if (newest.version === shown.version) return shown;
+      const now = latestState.current;
+      if (now.dirty) return null;
+      if (now.base && newest.version <= now.base.version) return now.base;
       queryClient.setQueryData(["evaluations", "conversation", newest.scenarioId], newest);
       notify(`Revision ${newest.version} was saved somewhere else. It is shown now.`);
     } catch (cause) {
@@ -148,12 +153,13 @@ function Editor({ saved, latest, onCreated }: { saved: ScenarioRevision | null; 
   async function saveOnly(over = base) {
     // The button of a question goes away with it.
     if (over !== base) saveButton.current?.focus();
-    const next = await save(over);
-    if (next && next !== base) notify(`Saved as revision ${next.version}.`, conversationPath(next.scenarioId));
+    const nothing = !dirty && !!base && over === base, next = await save(over);
+    if (next && !nothing) notify(`Saved as revision ${next.version}.`, conversationPath(next.scenarioId));
   }
   async function openPlay() {
     const next = await save();
     if (next) setPlaying(next);
+    else if (!dirty && latestState.current.dirty) notify("You changed the script. Save it before you play it.");
   }
   function takeNewer(newer: ScenarioRevision) {
     const next = draftOf(newer.scenario);
@@ -193,7 +199,7 @@ function Editor({ saved, latest, onCreated }: { saved: ScenarioRevision | null; 
     {deleted && <div ref={alert} tabIndex={-1} role="alert" className="evaluation-alert"><span>This conversation was deleted somewhere else. {dirty ? "Your changes are still here, but they are not saved." : "This page holds the last copy."}</span>
       <Button size="sm" variant="outline" onClick={() => void saveOnly(null)}>Save as a new conversation</Button></div>}
     {readOnly && <div className="evaluation-notice"><span>You are viewing revision {saved.version}. The latest is {latest}.</span><Link to={conversationPath(saved.scenarioId)}>Go to latest</Link></div>}
-    {play.run && <button type="button" className="conversation-jump" onClick={() => { result.current?.focus({ preventScroll: true }); result.current?.closest("section")?.scrollIntoView({ block: "start" }); }}><Mark name={playMark(play.run)} /><span>See the result</span></button>}
+    {play.run && <button type="button" className="conversation-jump" onClick={() => { result.current?.focus({ preventScroll: true }); result.current?.closest("section")?.scrollIntoView({ block: "start" }); }}><Mark name={playMark(play.run)} /><span>{base && play.run.scenario && play.run.scenario.version !== base.version ? `Revision ${play.run.scenario.version}, not the latest` : dirty && play.run.scenario ? `Revision ${play.run.scenario.version}, before your changes` : "See the result"}</span></button>}
     <div className="conversation-columns">
       <section className="evaluation-panel" aria-labelledby={`${id}-script`}>
         <div className="evaluation-panel-head"><h2 id={`${id}-script`}>Script</h2>

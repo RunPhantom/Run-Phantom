@@ -17,7 +17,7 @@ export class PassWatch {
   readonly #watched = new Map<string, Watched>();
   readonly #updated = new Set<string>();
   readonly #waiting = new Set<string>();
-  /** Runs stored since the first pass. What the last daemon knew about them is gone. */
+  /** Runs stored since the first pass. What the last daemon knew about them is gone. Earlier ones were known when the pass was made. */
   #stored: string[] = [];
   #searchStored = false;
   #timer: ReturnType<typeof setTimeout> | null = null;
@@ -33,6 +33,8 @@ export class PassWatch {
   playing(id: string, conversationId: string, turnIds: readonly string[]): void {
     this.#watched.set(id, { conversationId, runIds: new Set(), turnIds: new Set(turnIds), carriers: this.#watched.get(id)?.carriers ?? new Set(), passed: false });
   }
+  /** Everything that arrived until now, because a result must not be made from less. */
+  carriersOf(id: string): string[] { this.#sort(); return [...this.#watched.get(id)?.carriers ?? []]; }
   passed(id: string, conversationId: string, evidence: readonly TurnEvidence[]): void {
     const carriers = this.#watched.get(id)?.carriers ?? new Set<string>();
     this.#watched.set(id, { conversationId, runIds: new Set(evidence.map(item => item.runId)), turnIds: new Set(evidence.map(item => item.turnId)), carriers, passed: true });
@@ -51,6 +53,11 @@ export class PassWatch {
   /** Called before runs are deleted. Throws when a result that they concern could not be written, so that they stay. */
   settle(runIds: readonly string[]): void {
     for (const runId of runIds) for (const id of this.#note(runId)) this.#lookNow(id);
+  }
+  /** Called before a result is read, so that it never says less than what is stored. */
+  catchUp(): void {
+    try { this.#sort(); for (const id of this.#waiting) this.#lookNow(id); }
+    catch { this.#remember(); this.#schedule(RETRY_MS); }
   }
   /** Nothing would remember what is still to be looked at. What cannot be written now is found again at the next start. */
   close(): void {
@@ -74,12 +81,12 @@ export class PassWatch {
       // One at a time, so that many saved results do not hold up a request after a start.
       if (id !== undefined) this.#lookNow(id);
       else this.#sortStored();
-    } catch {
-      // The evidence can be gone before the next try, so what is known now is remembered.
-      for (const id of this.#waiting) try { this.look(id, [...this.#watched.get(id)?.carriers ?? []], false); } catch { /* It is looked at again. */ }
-      return this.#schedule(RETRY_MS);
-    }
+    } catch { this.#remember(); return this.#schedule(RETRY_MS); }
     if (this.#waiting.size || this.#searchStored || this.#stored.length) this.#schedule(0);
+  }
+  /** The evidence can be gone before the next try, so what is known now is kept until it can be written. */
+  #remember(): void {
+    for (const id of this.#waiting) try { this.look(id, [...this.#watched.get(id)?.carriers ?? []], false); } catch { /* It is looked at again. */ }
   }
   #lookNow(id: string): void {
     const watched = this.#watched.get(id);
