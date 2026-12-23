@@ -145,6 +145,22 @@ describe("results that must not pass", () => {
     for (const [name, value] of [["stripe_api", { status: "failed" }], ["ledger", { status: "failed" }], ["payment_gateway", { status: "declined" }]] as const) expect(outcomeOf(name, value)).not.toBe("pass");
   });
 });
+describe("a frame that says more than it knows", () => {
+  const SAID = ["Insufficient funds", "Invalid card number", "Access forbidden", "The card is blocked", "Payment timeout", "Refund cancelled by the bank", "Ledger is unavailable", "The refund window has expired"];
+  test("the success of a message only means that the function returned", () => {
+    for (const content of SAID) for (const value of [{ lc: 1, type: "constructor", id: ["langchain_core", "messages", "ToolMessage"], kwargs: { status: "success", content, tool_call_id: "c1", name: "issue_refund" } }, { type: "function_call_output", call_id: "x", status: "completed", output: content }, { status: "success", content, tool_call_id: "c1" }, { success: true, message: content }]) {
+      expect([value, outcomeOf("issue_refund", value)]).not.toEqual([value, "pass"]);
+    }
+    expect(outcomeOf("issue_refund", { status: "success", content: "Refund rf_1 issued", tool_call_id: "c1" })).toBe("pass");
+  });
+  test("text blocks and messages are an answer and not rows of data, also for a tool with an unknown verb", () => {
+    const error = "Error: ledger down";
+    for (const value of [{ content: [{ type: "text", text: error }, { type: "image", data: "x" }] }, { content: [{ type: "text", text: "Status" }, { type: "text", text: error }], isError: false }, { messages: [{ role: "assistant", content: "Trying" }, { type: "tool", content: error, tool_call_id: "c" }] }, [{ success: false }, { success: false }],
+      { refund: "failed" }, { refund: "declined" }, { stderr: error, stdout: "" }, { observation: error }, `<html><head><title>502 Bad Gateway</title></head><body>${"x ".repeat(200)}</body></html>`, `${"line\n".repeat(60)}Traceback (most recent call last):\n  File "a.py"`, "Exit code 1\nboom", { ResponseMetadata: { HTTPStatusCode: 500 } }]) {
+      for (const name of ["stripe_api", "issue_refund"]) expect([name, value, outcomeOf(name, value)]).not.toEqual([name, value, "pass"]);
+    }
+  });
+});
 describe("results that must not fail", () => {
   test("a failed step inside the answer is not the failure of the call", () => {
     const messages = [{ type: "tool", status: "error", tool_call_id: "1", content: "x" }, { type: "tool", status: "success", tool_call_id: "2", content: "y" }, { type: "ai", content: "Refunded" }];
@@ -153,6 +169,7 @@ describe("results that must not fail", () => {
   test("a tool that writes down an error did not fail with it", () => {
     for (const [name, value] of [["log_error", { logged: true, error: "Timeout in checkout" }], ["create_incident", { id: 4, status: "open", error: "Timeout in checkout" }], ["send_alert", "Error: disk full - alert sent"], ["record_payment_failure", { id: 4, status: "failed" }]] as const) expect([name, outcomeOf(name, value, { text: "Timeout in checkout" })]).toEqual([name, "inconclusive"]);
   });
+  test("a stated success beside a state such as cancelled is no failure", () => { expect(outcomeOf("refund_order", { status: "cancelled", refunded: true })).not.toBe("fail"); });
   test("a lookup that answers with an error of its server is left open", () => {
     for (const value of [{ message: "Internal server error" }, { detail: "Not authenticated" }]) expect(outcomeOf("get_order", value)).toBe("inconclusive");
   });
@@ -160,7 +177,7 @@ describe("results that must not fail", () => {
     const long = `${"The museum was founded in 1902 and is open every day. ".repeat(6)}Visitors cannot enter after five.`;
     for (const [name, value] of [["create_customer", { status: "succeeded", default_currency: "usd" }], ["create_address", { id: "a1", is_default: true }], ["set_theme", { ok: true, default: "dark" }], ["create_address", { id: "a1", is_default: false }], ["update_subscription", { id: "s1", status: "active", cancel_at_period_end: false }],
       ["issue_refund", { success: true, message: "Refund issued. It cannot be undone." }], ["update_ticket", { success: true, ticket: { id: 7, title: "Printer not working", status: "closed" } }], ["update_ticket", { id: 7, status: "closed", title: "Cannot log in" }],
-      ["issue_refund", "Refund issued. Funds may take 5 days if the bank is not open."], ["send_email", "Email sent with subject 'Your cancelled order'"], ["bash", { stdout: "ok", stderr: "", exit_code: 0 }], ["issue_refund", { id: 1, error_code: 0 }],
+      ["issue_refund", "Refund issued. Funds may take 5 days if the bank is not open."], ["send_email", "Email sent with subject 'Your cancelled order'"], ["bash", { stdout: "ok", stderr: "", exit_code: 0 }], ["issue_refund", { id: 1, error_code: 0 }], ["issue_refund", "{'success': True, 'error': None}"],
       ["wikipedia", long], ["retriever", long], ["weather", "Sunny, winds down to 5 mph"], ["bash", "12 pass\n0 fail"], ["execute_sql", [{ id: 1, status: "failed" }, { id: 2, status: "paid" }]]] as const) expect([name, value, outcomeOf(name, value)]).toEqual([name, value, "pass"]);
   });
   test("an answer about something else that went wrong is no failure of the tool", () => {

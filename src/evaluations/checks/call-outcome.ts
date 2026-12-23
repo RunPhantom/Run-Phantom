@@ -16,32 +16,39 @@ const keyWords = (key: string) => plainWords(key).toLowerCase().split(/[^a-z0-9]
 const setOf = (text: string): ReadonlySet<string> => new Set(text.split(" "));
 const ERROR_WORDS = setOf("err error errors exception exceptions fail failed failure failures fault faults"), STATE_WORDS = setOf("status state outcome"), SUCCESS_WORDS = setOf("success ok succeeded successful completed processed accepted approved applied delivered saved done sent executed captured issued valid authorized eligible allowed");
 /** Fields in which a tool speaks about its own work. Others, such as a title, hold what it worked on. */
-const WARNINGS = setOf("warning warnings"), SAYING = setOf("message msg detail details reason info text content output result response body data value warning warnings note notes summary answer reply explanation");
+const WARNINGS = setOf("warning warnings"), SAYING = setOf("message msg detail details reason info text content output result response body data value warning warnings note notes summary answer reply explanation observation");
 const has = (words: readonly string[], set: ReadonlySet<string>) => words.some(word => set.has(word));
-const isError = (key: string) => has(keyWords(key), ERROR_WORDS), isState = (key: string) => /^(?:result|(?:\w+_)?code)$/i.test(key) || has(keyWords(key), STATE_WORDS);
+const isError = (key: string) => has(keyWords(key), ERROR_WORDS), isState = (key: string) => /^(?:result|(?:\w+_)?code)$|statusCode$/i.test(key) || has(keyWords(key), STATE_WORDS);
 const POSITIVE = /^(?:ok|okay|success|succeeded|successful|approved|complete|completed|done|accepted|paid|sent|created|processed|delivered|saved)$/i;
 const NOTHING = /^(?:0+|none|null|nil|no|false|n\/?a|-)?$/i;
 /** `False` is how Python prints a refusal. `None` is how it prints that a tool returns nothing. */
 const saysNo = (value: unknown): boolean => value === false || value === 0 || typeof value === "string" && /^\s*(?:false|no|0)\W*$/i.test(value);
 const isErrorCode = (value: unknown): boolean => (typeof value === "number" || typeof value === "string") && /^\s*[45]\d\d\s*$/.test(String(value));
 /** Where an SDK or a protocol keeps the answer of a tool. Other fields of a tool that only reads belong to what it read. */
-const WRAPPERS = setOf("content output result data response body value kwargs lc_kwargs structuredContent messages message detail text error errorText");
+const WRAPPERS = setOf("content output result data response body value kwargs lc_kwargs structuredContent messages message detail text error errorText stderr observation");
 /** The frame around an answer can be wrapped once more by these. A list of messages is no frame. */
 const FRAMES = setOf("output result data response value kwargs lc_kwargs");
 /** Any sign of a refusal, in a short state or in a sentence. It never proves a failure, and it is enough not to claim a success. */
 const NEGATIVE = new RegExp("\\b(?:fail\\w*|err(?:or|ors|ored)?|exceptions?|declin\\w*|reject\\w*|denied|refused|refusal|unable|cannot|not|never|no such|\\w+n't|time ?d? ?out|timeout|unavailable|invalid|cancel\\w*|abort\\w*|expired|unauthori[sz]ed|forbidden|sorry|oops|bad (?:gateway|request)"
   + "|insufficient|unsuccessful\\w*|(?:is|are|was|were|went) down|blocked|voided|impossible|problem|issue with|went wrong|try again|permission required|incomplete|partial(?:ly)?|ko|nok|already exists|restricted|violat\\w*|no (?:\\w+ ){1,2}(?:was|were|has|have|is|are))\\b|^\\s*0 \\w+", "i");
 /** What contradicts a success that is stated beside it. */
-const CONTRADICTION = /\b(?:fail\w*|declin\w*|reject\w*|denied|refused|unable|went wrong|timed out)\b/i;
+const CONTRADICTION = /\b(?:fail\w*|declin\w*|reject\w*|denied|refused|unable|went wrong|timed? ?out|timeout|insufficient|invalid|forbidden|blocked|expired|unavailable|cancel\w* by|sorry)\b/i;
+/** A single word under a name of its own, such as `"refund": "failed"`. */
+const BAD_WORD = /^\s*(?:fail(?:ed|ure)?|declined|rejected|denied|refused|error|unsuccessful)\W*$/i;
 const NO_PROBLEM = /\b(?:no|0|zero|without(?: any)?|not any) (?:\w+ ){0,2}?(?:err(?:or|ors)|fail(?:ed|s|ure|ures)?|problems?|exceptions?|issues?)\b/gi;
 /** A Python or LangChain value that was printed instead of being sent as JSON. */
-const PRINTED_FAILURE = /\bstatus\s*=\s*['"]error['"]|['"]?\b(?:success|ok|succeeded)\b['"]?\s*[:=]\s*false\b|['"]\w*(?:error|exception)\w*['"]\s*:\s*(?!\s|none\b|null\b|false\b|['"]{2}|0\b|\[\]|\{\})|\bis_?error['"]?\s*[:=]\s*true\b/i;
+const PRINTED_FAILURE = /\bstatus\s*=\s*['"]error['"]|['"]?\b(?:success|ok|succeeded)\b['"]?\s*[:=]\s*false\b|['"]\w*(?:error|exception)\w*['"]\s*:\s*(?!\s|none\b|null\b|false\b|['"]{2}|0\b|\[\]|\{\})|\bis_?error['"]?\s*[:=]\s*true\b|^\s*Traceback \(most recent call last\)|<title>[^<]{0,200}(?:error|\b[45]\d\d\b|bad gateway|unavailable)|^\s*exit (?:code|status):? [1-9]/im;
+/** The same print when all went well. */
+const PRINTED_NOTHING = /['"]?\w*(?:error|exception)\w*['"]?\s*[:=]\s*(?:none\b|null\b|false\b|''|"")/gi;
 const MAX_NODES = 2_000, MAX_DEPTH = 10, SHORT_ANSWER = 160;
 
-const saysSuccess = (value: unknown): boolean => isObject(value) && Object.entries(value).some(([key, item]) => (key === "success" || key === "ok") && item === true || isState(key) && typeof item === "string" && POSITIVE.test(item.trim()));
+const isMessage = (value: Fields): boolean => Object.hasOwn(value, "tool_call_id") || Object.hasOwn(value, "role") || value.type === "tool" || value.type === "tool_result" || value.type === "function_call_output";
+const isBlock = (value: Fields): boolean => isMessage(value) || typeof value.type === "string" && ["text", "content", "data", "source", "output"].some(key => Object.hasOwn(value, key));
+/** The state of a message only says that the function returned. */
+const saysSuccess = (value: unknown): boolean => isObject(value) && !isMessage(value) && Object.entries(value).some(([key, item]) => (key === "success" || key === "ok") && item === true || isState(key) && typeof item === "string" && POSITIVE.test(item.trim()));
 /** The frame around an answer says that the tool failed, whatever the answer reads like. */
 const markedFailed = (value: Fields): boolean => value.isError === true || value.is_error === true || value.type === "error-text" || value.type === "error-json" || value.type === "tool-error" || value.state === "output-error"
-  || value.status === "error" && (Object.hasOwn(value, "tool_call_id") || value.type === "tool" || value.type === "tool_result" || value.type === "function_call_output");
+  || value.status === "error" && isMessage(value);
 
 function textsOf(value: unknown, into = new Set<string>(), depth = 0): Set<string> {
   if (typeof value === "string") into.add(value);
@@ -72,14 +79,16 @@ function readAnswer(call: ToolCall): Reading {
     if (holdsMask(value) && (!stated || key === "" || isState(key) || isError(key))) hidden = true;
     if (rows || key !== "" && given.has(value) && !isState(key) && !isError(key)) return;
     const words = keyWords(key), state = isState(key), warns = has(words, WARNINGS);
-    if (key !== "" && !state && !isError(key) && !has(words, SAYING)) return;
+    if (key.toLowerCase() === "stderr") { if (reportedFailure(tool, value)) unclear = true; return; }
+    if (key !== "" && !state && !isError(key) && !has(words, SAYING)) { if (changes && BAD_WORD.test(value)) unclear = true; return; }
     if (PRINTED_FAILURE.test(value) || reportedFailure(tool, value)) { unclear = true; return; }
     if (!changes) return;
     if (effect === "unknown" && !state && value.length > SHORT_ANSWER) return;
-    const said = plainWords(value).replace(NO_PROBLEM, " ");
+    const said = plainWords(value.replace(PRINTED_NOTHING, " ")).replace(NO_PROBLEM, " ");
     const fine = stated || !!startsDone?.test(said);
     if (fine && !state && !warns ? denial.test(said) || CONTRADICTION.test(ownWords ? said.replace(ownWords, " ") : said) : NEGATIVE.test(ownWords ? said.replace(ownWords, " ") : said) || denial.test(said)) unclear = true;
   };
+  const statesSuccess = (value: unknown): boolean => saysSuccess(value) || isObject(value) && !isMessage(value) && own.some(word => value[word] === true);
   const visit = (value: unknown, place: Place): void => {
     const { key, depth, frame, fine, rows } = place;
     if (++nodes > MAX_NODES || depth > MAX_DEPTH) { unclear = true; return; }
@@ -90,12 +99,13 @@ function readAnswer(call: ToolCall): Reading {
       if (/^\s*[[{"]/.test(value)) try { visit(JSON.parse(value), { ...place, depth: depth + 1, frame: false }); return; } catch { /* Ordinary text. */ }
       readText(value, place);
     } else if (Array.isArray(value)) {
-      const data = rows || effect === "unknown" && value.length > 1 && value.every(isObject);
+      const items = value.filter(isObject), data = rows || effect === "unknown" && value.length > 1 && items.length === value.length && !items.some(isBlock);
+      if (items.length && items.length === value.length && items.every(item => item.success === false || item.ok === false)) unclear = true;
       for (const item of value) visit(item, { ...place, depth: depth + 1, frame: frame && value.length === 1, rows: data });
     } else if (isObject(value)) {
       if (markedFailed(value)) { if (frame) failed = true; else unclear = true; }
       if (!rows && reportedFailure(tool, withoutOwnErrors(value))) unclear = true;
-      const stated = fine || saysSuccess(value);
+      const stated = fine || statesSuccess(value);
       for (const [name, item] of Object.entries(value)) {
         if (changes && !rows && isError(name) && item && !(typeof item === "string" && NOTHING.test(item.trim())) && !(typeof item === "object" && !Object.keys(item).length)) unclear = true;
         if (changes || WRAPPERS.has(name) || name === "success" || name === "ok") visit(item, { key: name, depth: depth + 1, frame: frame && FRAMES.has(name), fine: stated, rows });
@@ -108,7 +118,7 @@ function readAnswer(call: ToolCall): Reading {
   if (failed) return "failed";
   const failure = reportedFailure(tool, withoutOwnErrors(answer)) ?? reportedFailure(tool, plain);
   // "Error: disk full - alert sent" is what an alert says, and the alert was sent.
-  const contradicted = saysSuccess(plain) || isError(tool) || typeof plain === "string" && !!didIt?.test(plain);
+  const contradicted = statesSuccess(plain) || isError(tool) || typeof plain === "string" && !!didIt?.test(plain);
   if (failure?.sure && changes && !contradicted) return "failed";
   return failure || unclear || !(effect === "unknown" && Array.isArray(plain)) && partialFailure(tool, plain) ? "unclear" : hidden ? "hidden" : "clear";
 }
