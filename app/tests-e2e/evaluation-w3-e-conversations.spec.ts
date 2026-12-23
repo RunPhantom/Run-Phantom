@@ -257,3 +257,23 @@ test("loading, a failed list and long text stay readable", async ({ page, reques
   await page.screenshot({ path: testInfo.outputPath("list-error.png") });
   await page.unroute(list); await page.getByRole("button", { name: "Try again" }).click(); await expect(page.getByRole("link", { name: long })).toBeVisible();
 });
+
+test("a played conversation says that results vary, what it cost and why it stopped", async ({ page, runPhantom }, testInfo) => {
+  const turn = (index: number, user: string, reply: string, status: "pass" | "fail") => ({ index, turnId: `turn-${index}`, user, reply, runId: `run-${index}`, status, reason: "", rules: [{ kind: "output", operation: "contains", value: "refunded" }], sideEffects: "may_have_occurred",
+    checks: [{ status, source: "code", evaluatorVersion: "code:2", score: null, reason: "Applied contains", actual: reply, expected: "refunded", spanIds: [], redacted: false, truncated: false }] });
+  const base = { kind: "played", name: "Impatient refund", conversationId: "c", endpointName: "support-agent", scenario: null, status: "completed", repeatable: false, createdAt: Date.now(), completedAt: Date.now() };
+  const runs = [{ ...base, id: "limit", verdict: "inconclusive", stopReason: "costLimit", detail: "The next message could cost more than what is left of your $0.02 limit.", playerCostUsd: 0.0012, turns: [turn(0, "Where is my money?", "It was refunded.", "pass")] },
+    { ...base, id: "fails", verdict: "fail", stopReason: "playerFinished", playerCostUsd: null, turns: [turn(0, "Where is my money?", "On its way.", "fail")] }] satisfies unknown[] as ConversationRecord[];
+  await page.route("**/api/evaluations/conversations?kind=played", route => route.fulfill({ json: { items: runs.map(({ turns, ...run }) => ({ ...run, turnCount: turns.length, playedTurns: turns.length })), hasMore: false } }));
+  for (const run of runs) await page.route(`**/api/evaluations/conversations/${run.id}`, route => route.fulfill({ json: run }));
+  await page.goto(`${runPhantom.url}/evaluations/conversations`);
+  const section = page.getByRole("region", { name: "Played by a model" });
+  await expect(section).toContainText("Results vary between runs"); await expect(section.getByRole("row").nth(1)).toContainText("Could not check"); await expect(section.getByRole("row").nth(2)).toContainText("Not reported");
+  await page.screenshot({ path: testInfo.outputPath("played-list.png"), animations: "disabled" });
+  await section.getByRole("link", { name: "Impatient refund" }).first().click();
+  await expect(page.locator(".conversation-outcome")).toContainText("Stopped at the cost limit after 1 turn."); await expect(page.getByText("The player cost $0.0012.")).toBeVisible();
+  await expect(page.getByText("so they never decide a release")).toBeVisible();
+  for (const width of [390, 1440]) { await page.setViewportSize({ width, height: 900 }); await fits(page); await page.screenshot({ path: testInfo.outputPath(`played-result-${width}.png`), animations: "disabled" }); }
+  await page.goto(`${runPhantom.url}/evaluations/conversations/played/fails`);
+  await expect(page.locator(".conversation-outcome")).toContainText("Failed"); await expect(page.getByText("The reply does not contain this text.")).toBeVisible(); await expect(page.getByText(/was not reported/)).toBeVisible();
+});

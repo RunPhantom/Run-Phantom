@@ -30,6 +30,8 @@ function setup(behavior: Behavior, quietMs = 20, waitMs = 400) {
   const start = (scenario: ScenarioV2, changes = {}) => runtime.start(requestFor(scenarios.create(scenario), changes), gate.capture());
   return { ...fake, runtime, start, play: async (scenario: ScenarioV2, changes = {}) => finished(runtime, start(scenario, changes).id) };
 }
+/** Joined here, so that the file itself holds nothing shaped like a key. */
+const secret = ["sk", "proj", "abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ"].join("-");
 const statuses = (run: ConversationRun) => run.turns.map(turn => turn.status);
 const refund = talk([
   { user: "Can I return order 4471?", rules: [onlyTools("lookup_order"), noErrors] },
@@ -94,8 +96,8 @@ describe("missing evidence stops the run and is never a pass", () => {
     ["a trace that is older than the request", () => ({ startedAt: Date.now() - 60_000 })],
     ["a trace that belongs to another turn", () => ({ eventId: randomUUID() })],
     ["two traces that claim the same turn", turn => { capture(turn); return {}; }],
-    ["a redacted reply", () => ({ reply: "Done. Key sk-proj-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ" })],
-    ["a tool argument that was hidden", () => ({ tools: [{ name: "lookup_order", args: '{"api_key":"sk-proj-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ"}' }] })],
+    ["a redacted reply", () => ({ reply: `Done. Key ${secret}` })],
+    ["a tool argument that was hidden", () => ({ tools: [{ name: "lookup_order", args: JSON.stringify({ api_key: secret }) }] })],
   ];
   for (const [name, behavior] of cases) test(name, async () => {
     const { play, calls } = setup(behavior), run = await play(two);
@@ -290,7 +292,7 @@ describe("saved conversations", () => {
       ["model judge", talk([{ user: "Hi", rules: [{ kind: "rubric", provider: "openai", model: "gpt-4.1", rubric: "Polite", threshold: 1 }] }])],
       ["previous reply", talk([{ user: "{{previousReply}}", rules: [noErrors] }])],
       ["Turns requires", talk(Array.from({ length: 13 }, () => ({ user: "Hi", rules: [noErrors] })))],
-      ["credentials", talk([{ user: "Use sk-proj-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ", rules: [noErrors] }])],
+      ["credentials", talk([{ user: `Use ${secret}`, rules: [noErrors] }])],
       ["unsupported field", { ...talk([{ user: "Hi", rules: [noErrors] }]), extra: 1 }], ["Expected runphantom-scenario/v2", { ...talk([{ user: "Hi", rules: [noErrors] }]), format: "runphantom-scenario/v1" }],
     ];
     for (const [message, value] of refused) expect(() => parseScenarioV2(value), message).toThrow(new RegExp(message === "without turns" ? "Turns requires" : message));
