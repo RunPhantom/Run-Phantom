@@ -211,6 +211,38 @@ describe("evidence that changes after the last check", () => {
     runtime.runsUpdated([stray]); await Bun.sleep(10);
     expect(runtime.get(run.id)).toMatchObject({ verdict: "inconclusive", turns: [{ status: "inconclusive" }] });
   });
+  for (const key of ["runphantom.conversation.id", "runphantom.event.id", "runphantom.replay.run_id"]) test(`a second trace that reports this ${key} after another one is found`, async () => {
+    const { play, runtime } = setup(() => ({})), run = await play(one), id = key === "runphantom.conversation.id" ? run.conversationId : run.turns[0].turnId;
+    const stray = capture({ ...run.turns[0], messages: [{ role: "user", content: "x" }], conversationId: "other" } as never, { conversationId: "other", eventId: "other" });
+    addTool(stray, undefined, "issue_refund"); db.query("UPDATE spans SET attributes=json_set(attributes,?,'other') WHERE run_id=? AND span_type='AGENT_ROOT'").run(`$."${key}"`, stray);
+    db.query("UPDATE spans SET attributes=json_set(attributes,?,?) WHERE run_id=? AND span_type='TOOL_CALL'").run(`$."${key}"`, id, stray);
+    runtime.runsUpdated([stray]); await Bun.sleep(20);
+    expect(runtime.get(run.id).verdict).toBe("inconclusive");
+  });
+  test("a withdrawal that waits to be written survives the deletion of its evidence", async () => {
+    const { play, runtime } = setup(() => ({})), run = await play(one);
+    db.exec("CREATE TRIGGER locked BEFORE UPDATE ON conversation_content BEGIN SELECT RAISE(ABORT,'busy'); END");
+    addTool(run.turns[0].runId!, undefined, "issue_refund"); runtime.runsUpdated([run.turns[0].runId!]); await Bun.sleep(20);
+    db.exec("DROP TRIGGER locked; DELETE FROM spans; DELETE FROM runs"); await Bun.sleep(1200);
+    expect(setup(() => ({})).runtime.get(run.id).verdict).toBe("inconclusive");
+  });
+  test("a later turn that cannot be checked does not discredit the turn before it", async () => {
+    const { play, runtime } = setup(({ index }) => index ? { reply: "x".repeat(20_000) } : {}), run = await play(talk([{ user: "Hi", rules: [noTools] }, { user: "More", rules: [noTools] }]));
+    expect(run.turns.map(turn => turn.status)).toEqual(["pass", "inconclusive"]); expect(run.turns[1].runId).toMatch(/^[0-9a-f]{32}$/);
+    expect(runtime.get(run.id).turns[0]).toMatchObject({ status: "pass", reason: "" });
+  });
+  test("one large trace is not read again for every batch of steps", async () => {
+    const { play, runtime } = setup(() => ({})); await play(one);
+    const large = capture({ turnId: "large", conversationId: "large", index: 0, messages: [{ role: "user", content: "x" }] }), filler = JSON.stringify({ "session.id": "large", text: "x".repeat(2000) });
+    db.transaction(() => { for (let index = 0; index < 4000; index++) addTool(large, undefined, "step"); })(); db.query("UPDATE spans SET attributes=? WHERE run_id=?").run(filler, large);
+    const before = process.cpuUsage(), until = performance.now() + 1000; while (performance.now() < until) { runtime.runsUpdated([large]); await Bun.sleep(2); }
+    const { user, system } = process.cpuUsage(before); expect((user + system) / 1000).toBeLessThan(300);
+  });
+  test("a conversation that could not be ended on a busy database is ended afterwards", async () => {
+    const { start, runtime, play } = setup(() => { for (const table of ["content", "receipts"]) db.exec(`CREATE TRIGGER locked_${table} BEFORE UPDATE ON conversation_${table} BEGIN SELECT RAISE(ABORT,'busy'); END`); return {}; }), { id } = start(one);
+    await Bun.sleep(300); expect(runtime.get(id).status).toBe("running"); db.exec("DROP TRIGGER locked_content; DROP TRIGGER locked_receipts");
+    expect(await finished(runtime, id)).toMatchObject({ status: "interrupted", verdict: null }); expect(runtime.history().items).toHaveLength(1); void play;
+  });
   test("a withdrawal that could not be written is tried again", async () => {
     const { play, runtime } = setup(() => ({})), run = await play(one);
     db.exec("CREATE TRIGGER locked BEFORE UPDATE ON conversation_content BEGIN SELECT RAISE(ABORT,'busy'); END");
@@ -220,7 +252,8 @@ describe("evidence that changes after the last check", () => {
   });
   test("a clear that was given up keeps watching", async () => {
     const { play, runtime } = setup(() => ({})), run = await play(one);
-    await runtime.beginClear(); runtime.finishClear();
+    // The daemon says that a clear finished only when it worked.
+    await runtime.beginClear();
     addTool(run.turns[0].runId!, undefined, "issue_refund"); runtime.runsUpdated([run.turns[0].runId!]); await Bun.sleep(10);
     db.exec("DELETE FROM spans; DELETE FROM runs"); expect(runtime.get(run.id).verdict).toBe("inconclusive");
   });

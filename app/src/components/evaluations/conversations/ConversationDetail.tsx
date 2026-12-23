@@ -74,12 +74,15 @@ function Editor({ saved, latest, onCreated }: { saved: ScenarioRevision | null; 
   useUnsavedWork(dirty, "changes to this conversation", BELONGS);
   // Another tab may have saved a newer revision. Without unsaved work there is nothing to ask about.
   useEffect(() => {
-    if (!saved || !base || saved.hash === base.hash && saved.version === base.version || dirty || saving || conflict) return;
+    if (!saved || !base || saved.hash === base.hash && saved.version === base.version || saved.scenarioId === base.scenarioId && saved.version < base.version || dirty || saving || conflict) return;
     const next = draftOf(saved.scenario); setBase(saved); setDraft(next); setClean(next);
   }, [saved, base, dirty, saving, conflict]);
 
   const change = (next: ConversationDraft) => { setProblem(""); setDraft(next); };
-  const showProblem = (message: string) => { setProblem(message); requestAnimationFrame(() => alert.current?.focus()); };
+  // An effect, because after a request the alert can appear later than the next frame.
+  const [alerts, setAlerts] = useState(0), pointOut = () => setAlerts(count => count + 1);
+  useEffect(() => { if (alerts) alert.current?.focus(); }, [alerts]);
+  const showProblem = (message: string) => { setProblem(message); pointOut(); };
   /** Typing goes on while a save runs, so only the draft that was sent is marked as saved. */
   async function save(over = base): Promise<ScenarioRevision | null> {
     if (saving) return null;
@@ -105,6 +108,8 @@ function Editor({ saved, latest, onCreated }: { saved: ScenarioRevision | null; 
     try {
       const next = over ? await conversationsApi.update(over.scenarioId, over.version, scenario) : await conversationsApi.create(scenario);
       if (!isCurrent()) return null;
+      // A read that began before this save would bring the old text back.
+      await queryClient.cancelQueries({ queryKey: ["evaluations", "conversation", next.scenarioId] });
       const tidy = settled(sent);
       setBase(next); setClean(tidy); setDraft(current => current === sent ? tidy : current);
       queryClient.setQueryData(["evaluations", "conversation", next.scenarioId], next);
@@ -118,9 +123,9 @@ function Editor({ saved, latest, onCreated }: { saved: ScenarioRevision | null; 
       if (!isCurrent()) return null;
       if (over && cause instanceof ApiError && cause.status === 409) {
         const newer = await conversationsApi.scenario(over.scenarioId).catch(() => null);
-        if (isCurrent() && newer) { setConflict(newer); queryClient.setQueryData(["evaluations", "conversation", newer.scenarioId], newer); requestAnimationFrame(() => alert.current?.focus()); return null; }
+        if (isCurrent() && newer) { setConflict(newer); queryClient.setQueryData(["evaluations", "conversation", newer.scenarioId], newer); pointOut(); return null; }
       }
-      if (over && cause instanceof ApiError && cause.status === 404) { setDeleted(true); requestAnimationFrame(() => alert.current?.focus()); return null; }
+      if (over && cause instanceof ApiError && cause.status === 404) { setDeleted(true); pointOut(); return null; }
       if (isCurrent()) showProblem(`${cause instanceof Error ? cause.message : "The conversation could not be saved."} Your changes are still here.`);
       return null;
     } finally { if (isCurrent()) setSaving(false); }
@@ -198,12 +203,12 @@ function Editor({ saved, latest, onCreated }: { saved: ScenarioRevision | null; 
       </section>
     </div>
     {playing && <PlayDialog revision={playing} onClose={() => setPlaying(null)} onStarted={show} returnFocus={() => playButton.current} resultFocus={() => result.current} unanswered={unanswered} find={find} />}
-    {copying && <CopyDialog dirty={dirty} onClose={() => setCopying(false)} onCopied={next => { change(next); setCopying(false); }} />}
+    {copying && <CopyDialog dirty={dirty} onClose={() => setCopying(false)} onCopied={next => { change(next); setCopying(false); }} returnFocus={() => root.current?.querySelector<HTMLElement>("section input")} />}
   </div></UnfinishedText.Provider>;
 }
 
-function CopyDialog({ dirty, onClose, onCopied }: { dirty: boolean; onClose: () => void; onCopied: (draft: ConversationDraft) => void }) {
-  const [runId, setRunId] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState(""), [asking, setAsking] = useState(false), request = useRef<AbortController | null>(null), focus = useReturnFocus();
+function CopyDialog({ dirty, onClose, onCopied, returnFocus }: { returnFocus: () => HTMLElement | null | undefined; dirty: boolean; onClose: () => void; onCopied: (draft: ConversationDraft) => void }) {
+  const [runId, setRunId] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState(""), [asking, setAsking] = useState(false), request = useRef<AbortController | null>(null), focus = useReturnFocus(returnFocus);
   useEffect(() => () => request.current?.abort(), []);
   async function copy() {
     const controller = request.current = new AbortController(); setBusy(true); setError("");

@@ -50,7 +50,7 @@ export function finishChecks({ checks }: ChecksDraft): Rule[] {
 }
 /** The draft as it was saved. Turns and checks keep their identity, so the field being typed in stays. */
 export function settled(draft: ConversationDraft): ConversationDraft {
-  return { ...draft, turns: draft.turns.map(turn => ({ ...turn, checks: finishChecks(turn).map((rule, index) => ({ id: turn.checks[index].id, rule, saved: rule })), editing: null })) };
+  return { ...draft, turns: draft.turns.map(turn => ({ ...turn, reply: turn.mode === "none" ? "" : turn.reply, checks: finishChecks(turn).map((rule, index) => ({ id: turn.checks[index].id, rule, saved: rule })), editing: null })) };
 }
 export function scenarioOf({ name, turns }: ConversationDraft): ScenarioV2 {
   if (!name.trim()) throw new DraftProblem("Give the conversation a name.");

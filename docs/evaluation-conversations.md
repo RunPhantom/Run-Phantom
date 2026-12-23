@@ -42,6 +42,9 @@ The agent must export one finished trace per turn with these attributes:
 | `runphantom.event.id` or `runphantom.replay.run_id` | The `replayRunId` of the turn |
 | `runphantom.conversation.id` | The `conversationId` it received |
 
+A turn has only one trace. If another trace names the same turn or conversation in
+any of its steps, the result becomes **Could not check**.
+
 It then answers with HTTP 2xx and a JSON object, for example
 `{"status":"completed"}`. The reply in later `messages` is taken from the
 trace. Text in the HTTP answer is ignored.

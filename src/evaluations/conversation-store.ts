@@ -21,6 +21,7 @@ export function stopRun(run: ConversationRecord, status: "cancelled" | "interrup
 }
 
 export class ConversationStore {
+  readonly #unwritten = new Map<string, ConversationRecord>();
   constructor(private readonly db: Database) {}
 
   #receipt(id: string): Receipt {
@@ -43,7 +44,7 @@ export class ConversationStore {
   /** A pass must not outlive the evidence it was made from. A deleted run leaves nothing newer to look at. */
   #corrected({ run, evidence }: Saved, carriers: readonly string[] = []): ConversationRecord {
     if (run.status !== "completed") return run;
-    const broken = brokenEvidence(this.db, run.conversationId, evidence, carriers), changed = run.turns.some(turn => broken.get(turn.turnId) && turn.status !== "inconclusive" && turn.reason !== broken.get(turn.turnId));
+    const broken = brokenEvidence(this.db, run.conversationId, evidence, carriers, run.verdict === "pass"), changed = run.turns.some(turn => broken.get(turn.turnId) && turn.status !== "inconclusive" && turn.reason !== broken.get(turn.turnId));
     if (!changed) return run;
     const turns = run.turns.map(turn => {
       const reason = broken.get(turn.turnId);
@@ -51,17 +52,25 @@ export class ConversationStore {
     });
     return { ...run, turns, verdict: run.verdict === "pass" ? "inconclusive" : run.verdict };
   }
-  #current(saved: Saved): ConversationRecord {
-    const run = this.#corrected(saved);
-    // Written down at once, because the evidence against it can be deleted later.
-    if (run !== saved.run) try { this.#write({ ...saved, run }); } catch { /* The answer is still the corrected one, and the watch tries again. */ }
+  /** Written down at once, because the evidence against it can be deleted later. Until that works, it is kept here. */
+  #withdraw(saved: Saved, carriers: readonly string[] = []): ConversationRecord {
+    const { id } = saved.run, run = this.#corrected({ ...saved, run: this.#unwritten.get(id) ?? saved.run }, carriers);
+    if (run === saved.run) return run;
+    this.#unwritten.set(id, run);
+    this.#write({ ...saved, run });
+    this.#unwritten.delete(id);
     return run;
+  }
+  #current(saved: Saved): ConversationRecord {
+    try { return this.#withdraw(saved); } catch (error) {
+      const waiting = this.#unwritten.get(saved.run.id);
+      if (waiting) return waiting;
+      throw error;
+    }
   }
   /** Withdraws a pass for good when its evidence no longer stands. Throws when that could not be written down. */
   stillPasses(id: string, carriers: readonly string[]): boolean {
-    const saved = this.#read(id), run = this.#corrected(saved, carriers);
-    if (run !== saved.run) this.#write({ ...saved, run });
-    return run.verdict === "pass";
+    return this.#withdraw(this.#read(id), carriers).verdict === "pass";
   }
   /** What to watch for each saved pass. */
   passes(): Array<{ run: ConversationRecord; evidence: TurnEvidence[] }> {

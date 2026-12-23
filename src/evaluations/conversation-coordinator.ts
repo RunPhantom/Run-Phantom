@@ -23,7 +23,7 @@ export const newTurn = (index: number, user: string, rules: readonly Rule[]): Co
   ({ index, turnId: randomUUID(), user, reply: null, runId: null, status: "notPlayed", reason: "", rules: [...rules], checks: [], sideEffects: "not_dispatched" });
 
 interface Observed { turn: ConversationTurn; snapshot: Snapshot; reply: string; evidence: TurnEvidence }
-type Finding = { ok: Observed } | { problem: string; mayStillArrive?: true };
+type Finding = { ok: Observed } | { problem: string; mayStillArrive?: true; runId?: string };
 
 /** Reads the trace once and says why it cannot stand for this turn. Nothing the agent answered over HTTP is used. */
 function inspect(db: Database, runId: string, turn: ConversationTurn, conversationId: string, sentAt: number): Finding {
@@ -55,7 +55,7 @@ async function observe(turn: ConversationTurn, conversationId: string, sentAt: n
     if (found.runId !== null) runs.add(found.runId);
     if (found.status === "conflicting" || runs.size > 1) return { problem: "Two traces claim this turn, so neither can be trusted." };
     if (found.status === "settled") {
-      latest = inspect(db, found.runId!, turn, conversationId, sentAt);
+      latest = { ...inspect(db, found.runId!, turn, conversationId, sentAt), runId: found.runId! };
       if ("ok" in latest || !latest.mayStillArrive) return latest;
     } else if (found.status === "unsettled" && !("problem" in latest && latest.mayStillArrive)) {
       latest = { problem: "New steps were still arriving when the wait ended. Allow a longer wait." };
@@ -135,7 +135,7 @@ export async function playConversation(run: ConversationRecord, context: PlayCon
     if (answer !== "answered") { stop("agentFailed", NOT_ANSWERED[answer]); return; }
 
     const finding = await observe(turn, run.conversationId, sentAt, context);
-    if ("problem" in finding) { stop("evidenceMissing", finding.problem); return; }
+    if ("problem" in finding) { turn.runId = finding.runId ?? null; stop("evidenceMissing", finding.problem); return; }
     const { ok } = finding;
     if (observed.some(item => item.evidence.runId === ok.evidence.runId)) { stop("evidenceMissing", "This trace already stands for an earlier turn."); return; }
     turn.runId = ok.evidence.runId; turn.reply = ok.reply;

@@ -65,6 +65,7 @@ function TurnEditor({ turn, index, count, onChange, onMove, onRemove }: { turn: 
       <SegmentedControl<ReplyMode> size="sm" label={`Expected reply of turn ${n}`} options={MODES} value={turn.mode} onChange={mode => onChange({ ...turn, mode })} />
       {turn.mode !== "none" && <Textarea rows={2} maxLength={4096} aria-label={turn.mode === "equals" ? `Exact reply of turn ${n}` : `Text in the reply of turn ${n}`}
         placeholder={turn.mode === "equals" ? "The whole reply, word for word" : "Text that must appear in the reply"} value={turn.reply} onChange={event => onChange({ ...turn, reply: event.target.value })} />}
+      {turn.mode === "none" && !!turn.reply.trim() && <p role="status" className="evaluation-meta">Saving removes the reply you wrote, because it is not checked.</p>}
     </div>
     <ChecksEditor label="Other checks" where={`turn ${n}`} value={turn} limit={turn.mode === "none" ? 8 : 7} onChange={checks => onChange({ ...turn, ...checks })} />
   </li>;

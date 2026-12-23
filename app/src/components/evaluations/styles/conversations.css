@@ -83,6 +83,7 @@
 .conversation-file-bar > p:first-child { flex: 1 1 360px; min-width: 0; }
 .conversation-file-bar a { margin-right: 8px; font-weight: 500; color: var(--rp-blue); }
 .conversation-file-bar > .evaluation-notice { flex: 1 1 100%; }
+.conversation-file-bar > .evaluation-notice > a { flex: none; margin-left: auto; white-space: nowrap; }
 
 @media (prefers-reduced-motion: no-preference) {
   .conversation-mark[data-mark="running"] svg { animation: spin 1s linear infinite; }
