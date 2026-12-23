@@ -17,7 +17,7 @@ type Answer = { met: "yes" | "no" | "unknown"; note?: string; spanId?: string };
 const answers = (changes: Record<string, Answer> = {}): RuleResult => ({ status: "pass", source: "llm", evaluatorVersion: "rubric:3", score: 1, reason: "Judged", actual: null, expected: null, spanIds: [], redacted: false, truncated: false,
   requirements: REVIEW_QUESTIONS.map(({ id }) => ({ id, ...(changes[id] ?? { met: "yes" as const }) })) });
 
-/** Stands in for the judge that lane B owns, and records what it was given. */
+/** Stands in for the real judge, and records what it was given. */
 function fakeJudge(changes: Partial<{ reply: (view: JudgeView, signal: AbortSignal) => Promise<RuleResult> | RuleResult; unavailable: string; gap: (rule: RubricRule) => string | null; seesInstructions: boolean; price: number | null; calls: number }> = {}) {
   const sent: Array<{ rule: RubricRule; view: JudgeView }> = [], opened: JudgeConsent[] = [];
   const judge: ReviewJudge = {
