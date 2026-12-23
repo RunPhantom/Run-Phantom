@@ -55,7 +55,7 @@ describe("regressions offered for review", () => {
   });
   test("says that no case got worse only when every pair was compared in full", () => {
     const { pairs } = latestPairs([experiment("a1", 1), experiment("a2", 2)]), summary = (changes = {}) => ({ regressions: 0, improvements: 0, unchanged: 1, inconclusive: 0, ...changes });
-    expect(readComparisons(pairs, 0, [summary()])).toMatchObject({ clean: "No case got worse in the latest experiment of a dataset.", gaps: [] });
+    expect(readComparisons(pairs, 0, [summary()])).toMatchObject({ clean: "No case that passed before fails in the latest experiment of a dataset.", gaps: [] });
     expect(readComparisons(pairs, 0, [null])).toMatchObject({ clean: null, gaps: ["The experiments of 1 dataset could not be compared."] });
     expect(readComparisons(pairs, 0, [summary({ inconclusive: 2 })])).toMatchObject({ clean: null, gaps: ["2 cases could not be compared."] });
     expect(readComparisons(pairs, 2, [summary({ regressions: 1 })])).toMatchObject({ clean: null, gaps: ["The experiments of 2 datasets could not be compared."], regressed: [{ count: 1 }] });
