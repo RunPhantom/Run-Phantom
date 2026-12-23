@@ -15,42 +15,52 @@ function messageOf(value: unknown): Message | null {
   return { byAgent: /^(?:ai|assistant|model|AIMessage(?:Chunk)?)$/i.test(String(item.role ?? item.type)), text: text.trim(),
     asks: [item.tool_calls, item.toolCalls, item.function_call, isFields(item.additional_kwargs) ? item.additional_kwargs.tool_calls : undefined].some(filled) || parts.some((part) => isFields(part) && (/^(?:tool_use|tool_call|tool-call|function_call)$/.test(String(part.type)) || !!part.functionCall || !!part.function_call)) };
 }
-/** The last message of each conversation, and every separate text outside of them. */
-function read(value: unknown, found: { last: Message[]; texts: string[] }, depth = 0): void {
-  if (depth > MAX_DEPTH) return;
-  if (typeof value === "string") { if (value.trim()) found.texts.push(value.trim()); return; }
+interface Stated { last: Message[]; texts: string[]; keys: string[][] }
+/** The last message of each conversation, and what stands outside of them. */
+function read(value: unknown, found: Stated, depth = 0): Stated {
+  if (depth > MAX_DEPTH) return found;
+  if (["string", "number"].includes(typeof value)) { if (String(value).trim()) found.texts.push(String(value).trim()); return found; }
   if (Array.isArray(value) && value.length) {
     const messages = value.map(messageOf);
-    if (messages.every((message) => message !== null)) { found.last.push(messages.at(-1)!); return; }
+    if (messages.every((message) => message !== null)) { found.last.push(messages.at(-1)!); return found; }
   }
+  if (isFields(value)) found.keys.push(Object.keys(value));
   if (value && typeof value === "object") for (const inner of Object.values(value)) read(inner, found, depth + 1);
+  return found;
+}
+const parsed = (text: string): unknown => { if (/^[[{"]/.test(text)) try { return JSON.parse(text); } catch { /* It is the text itself. */ } return text; };
+const wordsOf = (text: string) => text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+const RUN_OF_WORDS = 4;
+const runsOf = (text: string): string[] => { const words = wordsOf(text); return words.slice(RUN_OF_WORDS - 1).map((_, at) => words.slice(at, at + RUN_OF_WORDS).join(" ")); };
+/** Whether the state holds something of this text, such as its fields, a part of it or the text with sources added. */
+function leavesTrace(own: string, { texts, keys }: Stated): boolean {
+  if (texts.some((text) => text.includes(own))) return true;
+  const held = new Set(texts.flatMap(runsOf)), value = parsed(own);
+  if (runsOf(own).some((run) => held.has(run))) return true;
+  if (!value || typeof value !== "object") return false;
+  const parts = read(value, { last: [], texts: [], keys: [] });
+  return parts.texts.some((text) => texts.includes(text)) || parts.keys.some((names) => names.length > 0 && keys.some((held) => names.every((name) => held.includes(name))));
 }
 
-const isPart = (whole: string, part: string) => part.length * 2 >= whole.length && whole.includes(part);
+/** The one field in which a workflow returns its answer. Any other name, such as a category, says nothing about the reply. */
+const RESULT_FIELD = /^(?:answer|final_?answer|output|outputs|reply|response|result)$/i;
+function resultOf(value: unknown, depth = 0): string | null {
+  if (typeof value === "string") return value.trim();
+  const fields = isFields(value) && depth <= 2 ? Object.entries(value) : [];
+  return fields.length === 1 && RESULT_FIELD.test(fields[0][0]) ? resultOf(fields[0][1], depth + 1) : null;
+}
 /**
  * Which model call wrote the reply that a graph or a workflow states as its result. Its last call can have made a title or
- * checked the answer. `last` is kept unless the result shows that the reply is another text. Null when it is another one
- * that no call wrote, or when the result holds both.
+ * checked the answer. `last` is kept unless the result is what another call wrote and holds nothing of the last one. Null
+ * when the last text stands word for word beside that reply: it can be a title as well as the answer to a draft.
  */
 export function authorOf<T>(stated: string | null, last: T, calls: readonly T[], textOf: (call: T) => string | null): T | null {
   const whole = stated?.trim() ?? "", own = textOf(last)?.trim() ?? "";
   if (!own || isEmptyReply(whole) || whole.length > MAX_STATED) return last;
-  const others = calls.filter((call) => call !== last && !!textOf(call)?.trim()), wrote = (text: string) => others.filter((call) => textOf(call)!.trim() === text).at(-1);
-  let value: unknown = whole;
-  if (/^[[{"]/.test(whole)) try { value = JSON.parse(whole); } catch {
-    if (!/^[[{]/.test(whole)) return last;
-    const holds = (text: string) => whole.includes(JSON.stringify(text).slice(1, -1));
-    return holds(own) || !others.some((call) => holds(textOf(call)!.trim())) ? last : null;
-  }
-  const { last: ends, texts } = ((found) => { read(value, found); return found; })({ last: [] as Message[], texts: [] as string[] });
-  if (ends.length === 1 && ends[0].byAgent && ends[0].text && !ends[0].asks) {
-    const said = ends[0].text;
-    if (said === own) return last;
-    const author = wrote(said);
-    if (author) return texts.includes(own) ? null : author;
-    return isPart(said, own) || isPart(own, said) || texts.includes(own) ? last : null;
-  }
-  if (texts.some((text) => isPart(text, own) || isPart(own, text))) return last;
-  const authors = texts.flatMap((text) => wrote(text) ?? []);
-  return !authors.length ? last : texts.length === 1 && !ends.length ? authors[0] : null;
+  const value = parsed(whole), state = read(value, { last: [], texts: [], keys: [] }), [end] = state.last;
+  const said = state.last.length === 1 && end.byAgent && !end.asks ? end.text : state.last.length ? null : resultOf(value);
+  const author = said && said !== own ? calls.filter((call) => call !== last && textOf(call)?.trim() === said).at(-1) : undefined;
+  if (!author) return last;
+  if (state.last.length && state.texts.includes(own)) return null;
+  return state.last.length && leavesTrace(own, state) ? last : author;
 }

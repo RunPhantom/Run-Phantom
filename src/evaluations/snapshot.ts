@@ -345,7 +345,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
       if (terminal.length === 1 && terminal[0].output !== null) {
         const author = authorOf(replyAround(views, ancestry).value, terminal[0], leaves, (view) => view.output);
         if (author) { selected = author; source = "terminalGeneration"; }
-        else warn("The step around the model calls states another reply than the last call wrote; select the response span.");
+        else warn("The result of the run holds the texts of two model calls, and either can be the reply; select the response span.");
       }
       else warn("No unambiguous terminal main-agent response is captured; select the response span.");
     } else warn("Missing attributes prevent proving which generation belongs to the main agent; select the response span.");

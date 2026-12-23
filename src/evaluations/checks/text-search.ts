@@ -128,7 +128,8 @@ export function withInnerTexts(text: string): string[] {
     if (typeof value === "string") { if (!text.includes(value)) found.push(value); read(value, depth); }
     else if (value && typeof value === "object") for (const [key, inner] of Object.entries(value)) { if (!Array.isArray(value)) collect(key, depth + 1); collect(inner, depth + 1); }
   }, read = (value: string, depth: number): void => { if (/^\s*[[{"]/.test(value)) try { collect(JSON.parse(value), depth + 1); } catch { /* It is the text itself. */ } };
-  read(text, 0);
+  // Without a backslash, JSON writes every text as it is.
+  if (text.includes("\\")) read(text, 0);
   return found;
 }
 /** Looks in the text and in the texts inside it. */

@@ -27,13 +27,22 @@ describe("a graph that states its reply and then makes a title", () => {
       expect([status(without("cannot be refunded"), captured), status(response("contains", "42"), captured)]).toEqual(["fail", "pass"]);
     }
   });
-  test("cannot be checked when it states both texts or one that no call wrote", () => {
-    for (const output of [JSON.stringify({ messages: [human, ai(REPLY)], title: TITLE }), state(human, ai("Your order cannot be refunded, please ask again next week.")), JSON.stringify({ answer: REPLY, status: "sent" }), state(human, ai(REPLY)).slice(0, -2)]) {
-      const captured = titled(output);
-      expect(captured.output).toMatchObject({ value: null, source: "unavailable" });
-      expect(captured.warnings.join(" ")).toContain("states another reply than the last call wrote");
-      expect(status(without("cannot be refunded"), captured)).toBe("inconclusive");
-    }
+  test("cannot be checked when the title stands beside the messages", () => {
+    const captured = titled(JSON.stringify({ messages: [human, ai(REPLY)], title: TITLE }));
+    expect(captured.output).toMatchObject({ value: null, source: "unavailable" });
+    expect(captured.warnings.join(" ")).toContain("holds the texts of two model calls");
+    expect(status(without("cannot be refunded"), captured)).toBe("inconclusive");
+  });
+  test("keeps the last call when the state holds something of it, or does not say which call replied", () => {
+    const draft = "I checked order A1 for you and will prepare the refund decision now.", decision = { decision: "denied", message: "Your refund was denied." }, answer = "We looked at it again. Your refund was denied.";
+    const last = (output: unknown, first: string, text: string) => capture(graph(JSON.stringify(output)), call("draft", first, 10), call("answer", text, 30));
+    for (const [output, first, text] of [
+      [{ messages: [human, ai(draft)], structured_response: decision }, draft, JSON.stringify(decision)], [{ messages: [human, ai(draft)], structured_response: { total: 42 } }, draft, '{"total": 42}'],
+      [{ messages: [human, ai(draft)], answer: `${answer}\n\nSources: policy.md` }, draft, answer], [{ messages: [human, ai(draft)], answer: "Your refund was denied." }, draft, `<think>Is it late?</think>${answer}`],
+      [{ category: "billing" }, "billing", answer], [{ category: "billing", result: decision }, "billing", JSON.stringify(decision)], [{ messages: [human, ai(decision.message)] }, draft, JSON.stringify(decision)],
+    ] as const) expect(last(output, first, text).output).toMatchObject({ value: text, spanId: "answer", complete: true });
+    const wrapped = JSON.stringify({ answer: REPLY, confidence: 0.9, sources: ["policy.md", "orders.md", "refunds.md", "a-long-name-of-a-file.md"] });
+    expect(capture(graph(state(human, ai(REPLY))), call("answer", wrapped, 10)).output).toMatchObject({ value: wrapped, complete: true });
   });
   test("is judged by its last call when that call wrote the reply or the state holds none", () => {
     const last = (output: string | null) => capture(graph(output), call("draft", TITLE, 10), call("answer", REPLY, 30));
@@ -58,6 +67,12 @@ test("a LangChain response that starts with its generations is seen as cut", () 
   const raw = JSON.stringify({ generations: [[{ text: `${REPLY} It was denied.` }]] }).slice(0, 60);
   const captured = capture(graph(null), span("answer", "LLM_GENERATION", { "openinference.span.kind": "LLM", "llm.output_messages.0.message.role": "assistant", "llm.output_messages.0.message.content": REPLY, "output.value": raw }));
   expect(captured.output).toMatchObject({ doubt: "cut", complete: false });
+});
+
+test("JSON that the model itself left open is not called cut", () => {
+  const captured = capture(graph(null), call("answer", '{"message": "Your refund was sent", "ok": true', 10));
+  expect(captured.output.doubt).toBeUndefined();
+  expect(status(without("sent"), captured)).toBe("fail");
 });
 
 test("text inside a JSON reply is found as people read it", () => {
