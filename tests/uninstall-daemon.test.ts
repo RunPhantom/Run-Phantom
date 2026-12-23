@@ -67,6 +67,18 @@ test("uninstall still stops the recorded daemon and wipes its state", async () =
   expect(existsSync(binary())).toBe(false);
 }, TEST_TIMEOUT_MS);
 
+for (const [name, ms, ok, service] of [["waits for files that stay open for a moment after the daemon ended", 1_000, true, false], ["stops a login service that uses the database after the recorded daemon ended", 60_000, true, true], ["keeps a database that another daemon still uses after the recorded one ended", 60_000, false, false]] as const) test(`uninstall ${name}`, async () => {
+  await record("serve");
+  const holder = Bun.spawn([process.execPath, "-e", `const { Database } = require("bun:sqlite"); const lock = new Database(${JSON.stringify(`${file("runphantom.db")}.hook-owner.lock`)}, { create: true }); lock.exec("BEGIN EXCLUSIVE"); console.log(1); setTimeout(() => process.exit(), ${ms})`], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
+  try {
+    await holder.stdout.getReader().read();
+    const result = await uninstall(false, (_command, args) => { if (service && args.includes("stop")) holder.kill("SIGKILL"); return { status: service ? 0 : 1 }; });
+    expect(result.removed).toContain(`stopped Run Phantom daemon pid ${child.pid}`);
+    expect(result.ok, result.failures.join("\n")).toBe(ok); expect(existsSync(file("runphantom.db"))).toBe(!ok);
+    if (!ok) expect(result.failures.join("\n")).toContain(`still using ${file("runphantom.db")}`);
+  } finally { holder.kill("SIGKILL"); await holder.exited; }
+}, TEST_TIMEOUT_MS);
+
 test("uninstall stops a login service beside a dead pid before it judges the port", async () => {
   await record();
   child.kill("SIGKILL");

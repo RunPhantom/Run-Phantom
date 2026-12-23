@@ -368,7 +368,7 @@ test("a daemon too busy to answer keeps its record, and uninstall keeps its data
   const removed = await run(["uninstall", "--wipe", "--yes"], { RUNPHANTOM_DB_PATH: file });
   // Windows ends the process at once, so only there may its database go.
   expect(alive(pid)).toBe(process.platform !== "win32");
-  expect(existsSync(file)).toBe(alive(pid));
+  expect(existsSync(file), `${removed.stdout}${removed.stderr}`).toBe(alive(pid));
   expect(removed.status).toBe(alive(pid) ? 1 : 0);
 }, TEST_TIMEOUT_MS);
 
