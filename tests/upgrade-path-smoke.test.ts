@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpath
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { processGone } from "../app/tests-e2e/browser-engine-qualification/lifecycle";
 
 const root = path.resolve(import.meta.dir, "..");
 const script = path.join(root, "scripts/upgrade-path-smoke.sh");
@@ -14,6 +15,16 @@ const describePosix = process.platform === "win32" ? describe.skip : describe;
 const testTimeout = 20_000;
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`;
 
+/** A signal to a group succeeds while an unreaped member is left, so on Linux every member's own state decides. */
+function groupGone(pgid: number): boolean {
+  try { process.kill(-pgid, 0); } catch { return true; }
+  if (process.platform !== "linux") return false;
+  const members = readdirSync("/proc").filter(name => {
+    if (!/^\d+$/.test(name)) return false;
+    try { return Number(readFileSync(`/proc/${name}/stat`, "utf8").split(")").at(-1)!.trim().split(/\s+/)[2]) === pgid; } catch { return false; }
+  });
+  return members.every(name => processGone(Number(name)));
+}
 async function listen() {
   const server = createServer();
   await new Promise<void>((resolve, reject) => {
@@ -195,12 +206,12 @@ ${capture ? "capture_tracked result" : "run_tracked"} ${quote(process.execPath)}
             expect(groupTargetVerified).toBe(true);
             const pgid = Number(readFileSync(groupFile, "utf8"));
             expect(pgid).toBeGreaterThan(1);
-            expect(() => process.kill(-pgid, 0)).toThrow();
+            expect(groupGone(pgid)).toBe(true);
           }
           // These assertions precede all rescue cleanup, including on failure.
           expect(pid).toBeGreaterThan(1);
-          expect(() => process.kill(pid, 0)).toThrow();
-          expect(() => process.kill(driverPid, 0)).toThrow();
+          expect(processGone(pid)).toBe(true);
+          expect(processGone(driverPid)).toBe(true);
           expect(() => process.kill(unrelated.child.pid!, 0)).not.toThrow();
         } finally {
           clearTimeout(watchdog); clearInterval(poll);

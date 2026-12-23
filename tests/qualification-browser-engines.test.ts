@@ -95,6 +95,32 @@ test("native termination reaps a daemon and its inherited-pipe descendant with b
   preserveFixtureFailure(primary, cleanup);
 }, 5000);
 
+test.skipIf(process.platform !== "linux")("a process that ended but was never reaped counts as gone, a stopped one does not", async () => {
+  const { spawn } = await import("node:child_process");
+  const { processGone, waitForOwned } = await import("../app/tests-e2e/browser-engine-qualification/lifecycle");
+  // The shell becomes a program that never waits for its child, as process 1 does in a container without a reaper.
+  const parent = spawn("sh", ["-c", "sleep 0.2 & echo $!; exec sleep 30"], { stdio: ["ignore", "pipe", "ignore"] }), closed = once(parent, "close");
+  try {
+    const [printed] = await once(parent.stdout!, "data"), child = Number(String(printed).trim());
+    expect(child).toBeGreaterThan(0); expect(processGone(child)).toBe(false);
+    await waitForOwned(() => processGone(child), 3000);
+    expect(readFileSync(`/proc/${child}/stat`, "utf8")).toContain(") Z ");
+    parent.kill("SIGSTOP"); await waitForOwned(() => readFileSync(`/proc/${parent.pid}/stat`, "utf8").includes(") T "), 3000);
+    expect(processGone(parent.pid!)).toBe(false);
+  } finally { parent.kill("SIGKILL"); await closed; }
+});
+
+test.skipIf(process.platform !== "linux")("a process whose first thread ended while others run is not gone", async () => {
+  const { spawn } = await import("node:child_process");
+  const { processGone, waitForOwned } = await import("../app/tests-e2e/browser-engine-qualification/lifecycle");
+  const script = `const {dlopen}=require("bun:ffi");new Worker("data:text/javascript,"+encodeURIComponent('setInterval(()=>{},1000);postMessage(1)')).onmessage=()=>dlopen("libc.so.6",{pthread_exit:{args:["ptr"],returns:"void"}}).symbols.pthread_exit(null);`;
+  const child = spawn(process.execPath, ["--no-env-file", "-e", script], { stdio: "ignore" }), closed = once(child, "close");
+  try {
+    await waitForOwned(() => readFileSync(`/proc/${child.pid}/stat`, "utf8").includes(") Z "), 4000);
+    expect(processGone(child.pid!)).toBe(false);
+  } finally { child.kill("SIGKILL"); await closed; }
+});
+
 test("cleanup escalates when an independently owned process survives the daemon", async () => {
   const { spawn } = await import("node:child_process");
   const { reapOwnedProcess, processGone, waitForOwned } = await import("../app/tests-e2e/browser-engine-qualification/lifecycle");
