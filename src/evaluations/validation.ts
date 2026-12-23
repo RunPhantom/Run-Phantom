@@ -1,47 +1,11 @@
-import { EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type Rule, type DatasetCaseDraft, type DatasetCase, type DatasetExport, type ExperimentDraft } from "./protocol";
-import { redactText, sanitizeWithReport } from "../verification/serialization";
+import { EVALUATION_LIMITS as L, type Rule, type DatasetCaseDraft, type DatasetCase, type DatasetExport, type ExperimentDraft, type JudgeConsent } from "./protocol";
 import { isSensitiveKey } from "../verification/redaction";
+import { checkFor, isNewCodeKind } from "./checks";
+import { NOT_AVAILABLE } from "./checks/pending";
+import { array, boundedText, error, expectation, fields, isStableKey, KEY_RULE, number, object, parseId, parseVersion, toolName, unsafe } from "./validation-primitives";
 
-export class EvaluationError extends Error {
-  constructor(message: string, public readonly status = 400) { super(message.slice(0, L.MAX_REASON)); this.name = "EvaluationError"; }
-}
-const unsafe = new Set(["__proto__", "constructor", "prototype"]);
-const encoder = new TextEncoder();
-function error(message: string): never { throw new EvaluationError(message); }
-function array(value: unknown, label: string, max: number, min = 0): unknown[] {
-  if (!Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype || value.length < min || value.length > max) error(`${label} requires ${min} to ${max} entries`);
-  const out: unknown[] = [];
-  for (const key of Reflect.ownKeys(value)) {
-    if (key !== "length" && (typeof key !== "string" || !/^(0|[1-9]\d*)$/.test(key) || Number(key) >= value.length)) error(`${label} requires ordinary JSON arrays`);
-  }
-  for (let i = 0; i < value.length; i++) {
-    const descriptor = Object.getOwnPropertyDescriptor(value, String(i));
-    if (!descriptor || !("value" in descriptor)) error(`${label} cannot contain accessors or holes`);
-    out.push(descriptor.value);
-  }
-  return out;
-}
-export function object(value: unknown, label = "value"): Record<string, unknown> {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return error(`${label} must be an object`);
-  if (![Object.prototype, null].includes(Object.getPrototypeOf(value))) return error(`${label} must be a plain object`);
-  for (const key of Reflect.ownKeys(value)) {
-    if (typeof key !== "string" || unsafe.has(key)) error(`${label} contains an unsupported key`);
-    if (!("value" in Object.getOwnPropertyDescriptor(value, key)!)) error(`${label} cannot contain accessors`);
-  }
-  return value as Record<string, unknown>;
-}
-export function fields(value: Record<string, unknown>, allowed: readonly string[], label = "value"): void {
-  for (const key of Object.keys(value)) if (!allowed.includes(key)) error(`${label} has an unsupported field`);
-}
-export function boundedText(value: unknown, label: string, max: number = L.MAX_NAME, empty = false): string {
-  if (typeof value !== "string" || value.length > max || (!empty && !value.trim()) || value.includes(String.fromCharCode(0))) return error(`${label} must be ${empty ? "a" : "a nonempty"} string of at most ${max} characters`);
-  return value;
-}
-export function parseId(value: unknown): string {
-  const id = boundedText(value, "ID", 128);
-  if (redactText(id) !== id || UNAVAILABLE_EVIDENCE.test(id)) error("ID contains credentials or unavailable data");
-  return id;
-}
+export { boundedText, EvaluationError, fields, isToolName, object, parseId, parseVersion } from "./validation-primitives";
+
 export function parseComparisonPairs(value: unknown) {
   const body = object(value, "Comparison request");
   fields(body, ["pairs"]);
@@ -50,41 +14,6 @@ export function parseComparisonPairs(value: unknown) {
     fields(pair, ["baseline", "candidate"]);
     return { baseline: parseId(pair.baseline), candidate: parseId(pair.candidate) };
   });
-}
-export function parseVersion(value: unknown): number {
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1) return error("version must be a positive integer");
-  return value;
-}
-function number(value: unknown, label: string, integer = false): number {
-  if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || (integer && !Number.isSafeInteger(value))) return error(`${label} must be a finite nonnegative ${integer ? "integer" : "number"}`);
-  return value;
-}
-function safeJson(value: unknown, depth = 0, budget = { nodes: 0 }): void {
-  if (depth > 8 || ++budget.nodes > 500) error("expected value exceeds its structure limit");
-  if (value === null || typeof value === "boolean") return;
-  if (typeof value === "string") { boundedText(value, "expected value", L.MAX_EXPECTED, true); return; }
-  if (typeof value === "number" && Number.isFinite(value)) return;
-  if (Array.isArray(value)) {
-    for (const item of array(value, "expected array", 500)) safeJson(item, depth + 1, budget);
-    return;
-  }
-  const obj = object(value, "expected value");
-  for (const key of Object.keys(obj)) { boundedText(key, "expected key", 128); safeJson(obj[key], depth + 1, budget); }
-}
-function expectation(value: unknown): void {
-  safeJson(value);
-  if (JSON.stringify(value).length > L.MAX_EXPECTED) error("expected value exceeds its size limit");
-  const safe = sanitizeWithReport(value);
-  if (safe.redacted || safe.truncation || UNAVAILABLE_EVIDENCE.test(JSON.stringify(value))) error("expected values cannot contain credentials or unavailable data");
-}
-export function isToolName(value: unknown): value is string {
-  return typeof value === "string" && value.length > 0 && value.length <= L.MAX_NAME && value === value.trim()
-    && !/[\p{Cc}\p{Zl}\p{Zp}]/u.test(value) && encoder.encode(value).byteLength <= L.MAX_NAME;
-}
-function toolName(value: unknown): string {
-  if (!isToolName(value)) return error("Tool names must be nonempty, unpadded single lines of at most 128 UTF-8 bytes");
-  expectation(value);
-  return value;
 }
 export function parseRule(value: unknown): Rule {
   const obj = object(value, "rule");
@@ -139,6 +68,7 @@ export function parseRule(value: unknown): Rule {
     }
     case "errors": fields(obj, ["kind", "max"], "error rule"); return { kind: "errors", max: number(obj.max, "maximum errors", true) };
     case "rubric": {
+      if (obj.provider === "local" || Object.hasOwn(obj, "evidence") || Object.hasOwn(obj, "requirements")) error(NOT_AVAILABLE);
       fields(obj, ["kind", "provider", "model", "rubric", "threshold"], "rubric rule");
       if (obj.provider !== "openai" && obj.provider !== "anthropic") error("unsupported judge provider");
       const model = boundedText(obj.model, "judge model");
@@ -148,14 +78,27 @@ export function parseRule(value: unknown): Rule {
       if (threshold > 1) error("threshold must be between 0 and 1");
       return { kind: "rubric", provider: obj.provider, model, rubric, threshold };
     }
-    default: return error("unsupported rule kind");
+    default: return isNewCodeKind(obj.kind) ? checkFor(obj.kind).parse(obj) : error("unsupported rule kind");
   }
 }
+function parseCaseExtras(item: Record<string, unknown>, keys: Set<string>): Pick<DatasetCaseDraft, "key" | "expectedAnswer"> {
+  const extras: Pick<DatasetCaseDraft, "key" | "expectedAnswer"> = {};
+  if (Object.hasOwn(item, "key")) {
+    if (!isStableKey(item.key)) return error(`case key ${KEY_RULE}`);
+    if (keys.has(item.key)) error("duplicate case key");
+    keys.add(item.key); extras.key = item.key;
+  }
+  if (Object.hasOwn(item, "expectedAnswer")) {
+    extras.expectedAnswer = boundedText(item.expectedAnswer, "expected answer", L.MAX_EXPECTED, true);
+    expectation(extras.expectedAnswer);
+  }
+  return extras;
+}
 export function parseCaseDrafts(value: unknown): DatasetCaseDraft[] {
-  const ids = new Set<string>();
+  const ids = new Set<string>(), keys = new Set<string>();
   return array(value, "cases", L.MAX_CASES).map((raw) => {
     const obj = object(raw, "case");
-    fields(obj, ["id", "name", "input", "sourceRunId", "sourceSpanId", "tags", "rules"], "case");
+    fields(obj, ["id", "name", "input", "sourceRunId", "sourceSpanId", "tags", "rules", "key", "expectedAnswer"], "case");
     const rules = array(obj.rules, "case rules", L.MAX_RULES, 1).map(parseRule);
     const id = Object.hasOwn(obj, "id") ? parseId(obj.id) : undefined;
     if (id && ids.has(id)) error("duplicate case ID");
@@ -167,7 +110,7 @@ export function parseCaseDrafts(value: unknown): DatasetCaseDraft[] {
     return { ...(id ? { id } : {}), name: boundedText(obj.name, "case name"),
       ...(Object.hasOwn(obj, "input") ? { input: boundedText(obj.input, "case input", L.MAX_TEXT_BYTES, true) } : {}),
       ...(sourceRunId ? { sourceRunId } : {}), ...(sourceSpanId ? { sourceSpanId } : {}),
-      tags: tags.map((tag) => boundedText(tag, "tag", 64)), rules };
+      tags: tags.map((tag) => boundedText(tag, "tag", 64)), rules, ...parseCaseExtras(obj, keys) };
   });
 }
 export function parseDatasetCreate(value: unknown): { name: string } {
@@ -180,12 +123,26 @@ export function parseDatasetUpdate(value: unknown): { expectedVersion: number; c
 export function parseDatasetExport(value: unknown): DatasetExport {
   const obj = object(value); fields(obj, ["format", "name", "cases"]);
   if (obj.format !== "runphantom-evaluations/v1") error("unsupported dataset export format");
-  const cases = parseCaseDrafts(obj.cases).map(({ name, input, tags, rules }) => ({ name, ...(input === undefined ? {} : { input }), tags, rules }));
+  const drafts = parseCaseDrafts(obj.cases);
+  if (drafts.some(item => item.key !== undefined || item.expectedAnswer !== undefined)) error("case has an unsupported field");
+  const cases = drafts.map(({ name, input, tags, rules }) => ({ name, ...(input === undefined ? {} : { input }), tags, rules }));
   return { format: "runphantom-evaluations/v1", name: boundedText(obj.name, "dataset name"), cases };
 }
+export function parseJudgeConsent(value: unknown): JudgeConsent {
+  const consent = object(value, "judge consent"); fields(consent, ["maxCalls", "maxCostUsd"], "judge consent");
+  const maxCalls = number(consent.maxCalls, "judge calls", true), maxCostUsd = number(consent.maxCostUsd, "judge cost");
+  if (maxCalls < 1 || maxCalls > L.MAX_JUDGE_CALLS) error(`Judge calls must be between 1 and ${L.MAX_JUDGE_CALLS}`);
+  if (maxCostUsd > L.MAX_JUDGE_COST_USD) error(`Judge cost must be between 0 and ${L.MAX_JUDGE_COST_USD} USD`);
+  return { maxCalls, maxCostUsd };
+}
+function parseOption(value: Record<string, unknown>, name: string): true | undefined {
+  if (!Object.hasOwn(value, name)) return undefined;
+  return value[name] === true || error(`${name} must be true or left out`);
+}
 export function parseExperimentDraft(value: unknown): ExperimentDraft {
-  const obj = object(value); fields(obj, ["datasetId", "version", "name", "assignments", "allowModelJudges"]);
+  const obj = object(value); fields(obj, ["datasetId", "version", "name", "assignments", "allowModelJudges", "judgeConsent", "reuseJudgeResults", "allowMissing", "caseIds"]);
   const seen = new Set<string>();
+  const allowMissing = parseOption(obj, "allowMissing"), reuseJudgeResults = parseOption(obj, "reuseJudgeResults");
   const assignments = array(obj.assignments, "candidate assignments", L.MAX_CASES, 1).map((raw) => {
     const assignment = object(raw, "assignment"); fields(assignment, ["caseId", "runId", "outputSpanId", "expectedUpdatedAt", "expectedSnapshotTag"], "assignment");
     const caseId = parseId(assignment.caseId);
@@ -199,8 +156,17 @@ export function parseExperimentDraft(value: unknown): ExperimentDraft {
       ...(Object.prototype.hasOwnProperty.call(assignment, "expectedUpdatedAt") ? { expectedUpdatedAt: number(assignment.expectedUpdatedAt, "expectedUpdatedAt", true) } : {}),
       ...(typeof tag === "string" ? { expectedSnapshotTag: tag } : {}) };
   });
-  if (Object.hasOwn(obj, "allowModelJudges") && typeof obj.allowModelJudges !== "boolean") error("allowModelJudges must be boolean");
+  if (Object.prototype.hasOwnProperty.call(obj, "allowModelJudges") && typeof obj.allowModelJudges !== "boolean") error("allowModelJudges must be boolean");
+  let caseIds: string[] | undefined;
+  if (Object.hasOwn(obj, "caseIds")) {
+    if (!allowMissing) error("caseIds requires allowMissing=true, because the other cases get no result");
+    caseIds = array(obj.caseIds, "chosen cases", L.MAX_CASES, 1).map(parseId);
+    if (new Set(caseIds).size !== caseIds.length) error("duplicate chosen case");
+  }
+  if (Object.hasOwn(obj, "judgeConsent") && Object.hasOwn(obj, "allowModelJudges")) error("Send judgeConsent or allowModelJudges, not both");
   return { datasetId: parseId(obj.datasetId), name: boundedText(obj.name, "experiment name"), assignments,
+    ...(allowMissing ? { allowMissing } : {}), ...(reuseJudgeResults ? { reuseJudgeResults } : {}), ...(caseIds ? { caseIds } : {}),
+    ...(Object.hasOwn(obj, "judgeConsent") ? { judgeConsent: parseJudgeConsent(obj.judgeConsent) } : {}),
     ...(obj.version === undefined ? {} : { version: parseVersion(obj.version) }),
     ...(obj.allowModelJudges === undefined ? {} : { allowModelJudges: obj.allowModelJudges as boolean }) };
 }

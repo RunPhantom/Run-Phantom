@@ -17,6 +17,7 @@ import { withholdAgentDefinitionCapture } from "./agent-definitions";
 import { OTLP_EVIDENCE_LIMITS } from "./spans/otlp-evidence";
 import { activeLocalEvidenceAttachmentIds } from "./evaluations/evidence-inventory";
 import { clearExecutionContent } from "./evaluations/execution-store";
+import { clearEvaluationExtras } from "./evaluations/clear-extras";
 import { EvidenceError } from "./evaluations/evidence-protocol";
 import { bridgeLegacyFindingMigration } from "./db/legacy-finding-migration";
 import { migrateDatabase } from "./db/migrate";
@@ -85,6 +86,33 @@ export class DatabaseFolderError extends Error {
   }
 }
 
+// The folder is not always private: RUNPHANTOM_DB_PATH may name an existing shared one.
+// SQLite gives new -wal and -shm files the mode of the database, so a new database starts private.
+function createPrivateDatabase(dbPath: string): void {
+  // Closing a descriptor drops this process's SQLite locks on the file, so an existing one is not opened.
+  if (process.platform === "win32" || fs.existsSync(dbPath)) return;
+  try {
+    fs.closeSync(fs.openSync(dbPath, "a", 0o600));
+  } catch {
+    // SQLite reports an unusable path with a clearer error.
+  }
+}
+
+/** Call only once SQLite has accepted the file: a mistaken path can name anything the user owns. */
+function restrictDatabaseFiles(dbPath: string): void {
+  if (process.platform === "win32") return;
+  const realPath = fs.realpathSync(dbPath); // SQLite keeps the sidecars beside a symlink's target.
+  for (const file of [realPath, `${realPath}-wal`, `${realPath}-shm`]) {
+    try {
+      const stat = fs.lstatSync(file);
+      // Only other users lose access; the owner may have write-protected the file on purpose.
+      if (stat.isFile()) fs.chmodSync(file, stat.mode & 0o700);
+    } catch {
+      // Absent sidecar, or a filesystem or owner that refuses mode changes; the database still works.
+    }
+  }
+}
+
 export function getDrizzleDb(): RunPhantomDb {
   if (_drizzleDb) return _drizzleDb;
   const dbPath = resolveDbPath();
@@ -98,11 +126,15 @@ export function getDrizzleDb(): RunPhantomDb {
   // cannot create a second lifetime-lease identity for the same owner file.
   const actualDbPath = path.join(fs.realpathSync(path.dirname(dbPath)), path.basename(dbPath));
   _dbPath = actualDbPath;
+  createPrivateDatabase(actualDbPath);
   _sqliteDb = new Database(actualDbPath, { create: true });
   _drizzleDb = drizzle(_sqliteDb, { schema });
   try {
     _sqliteDb.exec("PRAGMA busy_timeout = 1000");
     _sqliteDb.exec("PRAGMA journal_mode = WAL");
+    restrictDatabaseFiles(actualDbPath);
+    // Apple's SQLite overwrites deleted rows by default; the one bundled with Bun elsewhere leaves them readable in the file.
+    _sqliteDb.exec("PRAGMA secure_delete = ON");
     // Both pragmas are required for the table rebuild in
     // 0003_span_identity_per_run.sql, which creates `__new_spans`, drops
     // `spans`, then renames. They must be set on the connection: drizzle runs
@@ -514,6 +546,9 @@ export const _queryTracesInternal = { assertReadOnlyTraceQuery };
 
 export function closeDb(): void {
   const hadConnection = _sqliteDb !== null;
+  clearTimeout(_eraseTimer);
+  _eraseTimer = undefined;
+  _rebuildPending = false;
   _drizzleDb = null;
   if (_sqliteDb) {
     // Plain close() leaves prepared statements usable and can keep the profile locked.
@@ -1103,10 +1138,52 @@ export function getRunsByConvoId(convoId: string) {
     .all();
 }
 
+const ERASE_RETRY_MS = 1_000;
+let _eraseTimer: ReturnType<typeof setTimeout> | undefined;
+let _rebuildPending = false;
+
+/**
+ * Empties the write-ahead log, which otherwise keeps deleted text. Rebuilding the
+ * file as well removes text that was deleted before secure_delete was on.
+ *
+ * SQLite cannot do this inside a transaction or while another connection reads,
+ * and automatic checkpoints leave the old log content in place. It therefore never
+ * waits here, where waiting would stall the daemon, and tries again later instead.
+ */
+export function eraseDeletedContent({ rebuild = false } = {}): void {
+  _rebuildPending ||= rebuild;
+  clearTimeout(_eraseTimer);
+  _eraseTimer = undefined;
+  const database = getDrizzleDb().$client;
+  let erased = false;
+  if (!database.inTransaction) {
+    const { timeout } = database.query("PRAGMA busy_timeout").get() as { timeout: number };
+    try {
+      database.exec("PRAGMA busy_timeout = 0");
+      if (_rebuildPending) database.exec("VACUUM");
+      _rebuildPending = false;
+      erased = (database.query("PRAGMA wal_checkpoint(TRUNCATE)").get() as { busy: number }).busy === 0;
+    } catch (error) {
+      if (!/^SQLITE_(BUSY|LOCKED)/.test((error as { code?: string }).code ?? "")) {
+        // For example a full disk. The rows are gone, so the deletion itself succeeded.
+        _rebuildPending = false;
+        console.warn(`Could not erase deleted content from the database file: ${(error as Error).message}`);
+        return;
+      }
+    } finally {
+      database.exec(`PRAGMA busy_timeout = ${timeout}`);
+    }
+  }
+  if (erased) return;
+  _eraseTimer = setTimeout(() => eraseDeletedContent(), ERASE_RETRY_MS);
+  _eraseTimer.unref();
+}
+
 export function clearAll() {
   const database = getDrizzleDb();
   database.transaction((tx) => {
     clearExecutionContent(database.$client);
+    clearEvaluationExtras(database.$client);
     // Keep source epochs and suppression tombstones while fencing every old callback.
     tx.update(schema.coding_hook_owner).set({ generation: drizzleSql`lower(hex(randomblob(16)))`, updated_at: Date.now() }).where(eq(schema.coding_hook_owner.id, 1)).run();
     tx.delete(schema.review_queues).run();

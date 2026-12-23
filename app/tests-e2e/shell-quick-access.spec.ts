@@ -60,13 +60,13 @@ test("a run outside the recent page loads only when the query includes runs", as
 
 test("the page filter reaches reports and finding comparisons from the workspace", async ({ page, runPhantom }) => {
   await page.goto(runPhantom.url);
-  for (const [query, title, view] of [["evidence", "External reports", "evidence"], ["baseline", "Compare findings", "findings"]] as const) {
+  for (const [query, title, path] of [["evidence", "External reports", "/evaluations/reports"], ["baseline", "Compare findings", "/evaluations/reports/findings"]] as const) {
     await page.locator("[data-command-palette-trigger]").click();
     const palette = page.getByRole("dialog", { name: "Command palette" });
     await palette.getByRole("button", { name: "Pages" }).click();
     await palette.getByRole("combobox").fill(query);
     await palette.getByRole("option", { name: title, exact: true }).click();
-    await expect(page).toHaveURL(runPhantom.url + "/evaluations?view=" + view);
+    await expect(page).toHaveURL(runPhantom.url + path);
     await expect(page.getByRole("heading", { name: title, exact: true })).toBeVisible();
   }
 });
@@ -86,7 +86,7 @@ test("trace actions follow the current run without creating or dispatching anyth
   await expect(palette.getByRole("group", { name: "Current run" })).toBeVisible();
   await palette.getByRole("combobox").fill("evaluate");
   await palette.getByRole("combobox").press("Enter");
-  await expect(page).toHaveURL(runPhantom.url + "/evaluations?runId=" + FIXTURE_PRIMARY_RUN_ID);
+  await expect(page).toHaveURL(runPhantom.url + "/evaluations/cases/new?runId=" + FIXTURE_PRIMARY_RUN_ID);
   await expect(page.getByRole("region", { name: "Run to evaluate" })).toBeVisible();
   await trigger.click();
   await expect(palette.getByRole("group", { name: "Current run" })).toHaveCount(0);

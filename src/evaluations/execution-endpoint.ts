@@ -1,10 +1,10 @@
-import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import http, { type IncomingMessage } from "node:http";
-import https from "node:https";
+import type { IncomingMessage } from "node:http";
 import { createHash } from "node:crypto";
 import { getAgentEndpoint, loadAgentsConfig, _internal as agentConfig } from "../agents-config";
+import { postLoopbackJson } from "../loopback-http";
+import { ownerFilesSupported, readOwnerFile } from "../owner-file";
 import { strictEvidenceJson } from "./evidence-reader/json";
 import { readerLimits } from "./evidence-reader/limits";
 import { object, fields, parseId, EvaluationError } from "./validation";
@@ -16,8 +16,7 @@ export interface NativeExecutionEndpointPolicy {
   maximumAttemptMicrousd: number; maximumTotalMicrousd: number; maximumOutputTokens: number; maximumIterations: number;
 }
 export interface NativeExecutionPolicy { version: 1; enabled: boolean; endpoints: NativeExecutionEndpointPolicy[] }
-// POSIX mode bits and a non-following open must both be enforceable by the host.
-export const nativeExecutionSupported = process.platform !== "win32" && typeof process.getuid === "function" && !!fs.constants.O_NOFOLLOW;
+export const nativeExecutionSupported = ownerFilesSupported;
 const disabled = (): NativeExecutionPolicy => ({ version: 1, enabled: false, endpoints: [] });
 const unavailable: DispatchResult = { status: "unavailable", runId: null, actualCostUsd: null };
 
@@ -75,22 +74,8 @@ function endpointDigest(endpoint: NativeExecutionEndpointPolicy): string {
 
 /** The owner supplies this path. Requests cannot select another profile or policy. */
 export function readExecutionPolicyFile(file: string): { policy: NativeExecutionPolicy } {
-  if (!fs.existsSync(file)) return { policy: disabled() };
-  const refused = () => new EvaluationError("Native execution policy file is unavailable", 403);
-  if (!nativeExecutionSupported) throw refused();
-  const uid = process.getuid?.(), directory = path.dirname(file), parent = fs.lstatSync(directory), before = fs.lstatSync(file);
-  const trusted = (stat: fs.Stats) => stat.isFile() && stat.nlink === 1 && stat.uid === uid && (stat.mode & 0o077) === 0 &&
-    stat.dev === before.dev && stat.ino === before.ino && stat.size === before.size && stat.ctimeMs === before.ctimeMs;
-  if (uid === undefined || !parent.isDirectory() || parent.uid !== uid || (parent.mode & 0o022) !== 0 || !trusted(before) || before.size > L.MAX_RESPONSE_BYTES) throw refused();
-  const fd = fs.openSync(file, fs.constants.O_RDONLY | fs.constants.O_NOFOLLOW);
-  try {
-    if (!trusted(fs.fstatSync(fd))) throw refused();
-    const bytes = Buffer.alloc(before.size), count = fs.readSync(fd, bytes, 0, bytes.length, 0);
-    const after = fs.lstatSync(directory);
-    if (count !== before.size || !trusted(fs.fstatSync(fd)) || !trusted(fs.lstatSync(file)) ||
-      parent.dev !== after.dev || parent.ino !== after.ino || parent.mode !== after.mode || parent.uid !== after.uid) throw refused();
-    return { policy: parseExecutionPolicy(decodeExecutionJson(bytes)) };
-  } finally { fs.closeSync(fd); }
+  const bytes = readOwnerFile(file, L.MAX_RESPONSE_BYTES, () => new EvaluationError("Native execution policy file is unavailable", 403));
+  return { policy: bytes === null ? disabled() : parseExecutionPolicy(decodeExecutionJson(bytes)) };
 }
 
 export function nativeExecutionPolicy() {
@@ -154,19 +139,6 @@ export async function readExecutionResponse(response: Response | IncomingMessage
   } catch { return { ...unavailable }; }
 }
 
-// Global fetch can use HTTP_PROXY even for literal loopback addresses. Open only the pinned
-// socket, do not redirect, and keep the cancellation signal attached through the response.
-function postLocal(url: string, body: string, signal: AbortSignal): Promise<DispatchResult> {
-  return new Promise((resolve, reject) => {
-    const transport = url.startsWith("https:") ? https : http;
-    const request = transport.request(url, {
-      method: "POST", agent: false, signal, headers: { "Content-Type": "application/json", "Content-Length": Buffer.byteLength(body) },
-    }, response => { readExecutionResponse(response).then(resolve, reject); });
-    request.on("error", reject);
-    request.end(body);
-  });
-}
-
 export interface RegisteredDispatcher {
   dispatch: EndpointDispatch;
   /** Why the operator no longer permits a request, or null. Check it before recording a dispatch. */
@@ -197,13 +169,13 @@ export function registeredExecutionDispatcher(endpointName: string, executionId:
   const dispatch: EndpointDispatch = async (request, item, attempt, signal) => {
     const notSent = signal.aborted || request.endpointName !== endpointName ? "Stopped before this request was sent" : refusal();
     if (notSent !== null) return { ...unavailable, notSent };
-    return postLocal(policy.url, JSON.stringify({
+    return postLoopbackJson(policy.url, JSON.stringify({
       replayRunId: attempt.id, executionId, caseId: item.case.id, userMessage: item.case.input,
       messages: [{ role: "user", content: item.case.input }], context: {}, datasetExecution: {
         version: 1, caseId: item.case.id, attemptId: attempt.id, attemptIndex: attempt.index,
         maximumOutputTokens: policy.maximumOutputTokens, maximumIterations: policy.maximumIterations, maximumCostMicrousd: 0,
       },
-    }), signal);
+    }), signal, readExecutionResponse);
   };
   return { dispatch, refusal, policy: { ...policy }, policyDigest };
 }

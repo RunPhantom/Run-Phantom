@@ -267,7 +267,7 @@ test.describe("reference shell touch primitives", () => {
     const seeded = await request.post(`${runPhantom.url}/api/evaluations/datasets`, { data: { name: "Existing touch dataset" } });
     expect(seeded.status()).toBe(201);
     const existing = await seeded.json() as DatasetRevision;
-    await page.goto(`${runPhantom.url}/evaluations`);
+    await page.goto(`${runPhantom.url}/evaluations/cases/new`);
     await expectHeader(page, "Evaluations");
     expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
     const name = page.getByRole("textbox", { name: "Dataset name", exact: true });
@@ -275,10 +275,10 @@ test.describe("reference shell touch primitives", () => {
     await expect(dataset).toHaveValue(existing.datasetId);
     const datasetMetric = await dataset.evaluate(element => ({ tag: element.tagName, fontSize: getComputedStyle(element).fontSize, height: element.getBoundingClientRect().height }));
     await page.getByRole("button", { name: "New dataset", exact: true }).tap();
-    await page.getByText("Import a dataset file instead", { exact: true }).tap();
     const json = page.getByRole("textbox", { name: "Dataset JSON", exact: true });
     const metrics = [];
     for (const [label, control] of [["Dataset name", name], ["Dataset", null], ["Dataset JSON", json]] as const) {
+      if (control === json) await page.getByText("Import a dataset file instead", { exact: true }).tap();
       if (!control) {
         expect(datasetMetric.fontSize, `${label} must stay legible without mobile text zoom`).toBe("16px");
         expect(datasetMetric.height, `${label} touch target`).toBeGreaterThanOrEqual(44);
@@ -304,6 +304,8 @@ test.describe("reference shell touch primitives", () => {
     await json.evaluate(element => element.scrollIntoView({ block: "center", behavior: "instant" }));
     await expectUnobscured(json);
     await capture(page, testInfo, "reference-touch-readable-json");
+    await page.goto(`${runPhantom.url}/evaluations/cases/new`);
+    await page.getByRole("button", { name: "New dataset", exact: true }).tap();
     await name.tap();
     await name.pressSequentially("Touch-created regression dataset");
     await expect(name).toHaveValue("Touch-created regression dataset");
@@ -360,7 +362,10 @@ test("reference shell: keyboard focus contrasts on primary and outline controls 
   await expect(page.getByRole("combobox", { name: "Dataset", exact: true })).toHaveValue(saved.datasetId);
   // The dialog scrim fades out after the dialog closes; it still takes the pointer until it unmounts.
   await expect(page.locator(".fixed.inset-0[data-state]")).toHaveCount(0);
+  // Without cases New experiment is disabled, so the hint link sits between the picker and Export.
   await page.getByRole("combobox", { name: "Dataset", exact: true }).focus();
+  await page.keyboard.press("Shift+Tab");
+  await expect(page.getByRole("button", { name: "Go to case editor", exact: true })).toBeFocused();
   await page.keyboard.press("Shift+Tab");
   const outline = page.getByRole("button", { name: "Export selected revision", exact: true });
   await expect(outline).toBeFocused();
@@ -384,20 +389,25 @@ test("reference shell: keyboard focus contrasts on primary and outline controls 
   expect(persisted.status()).toBe(200);
   expect(await persisted.json()).toEqual(exported);
   await expect(page.getByText(/^Dataset exported\./)).toBeVisible();
+  await page.getByRole("navigation", { name: "Evaluation workspaces" }).getByRole("link", { name: "Datasets", exact: true }).click();
   const opener = page.getByRole("button", { name: "New dataset", exact: true });
   await opener.focus();
   await page.keyboard.press("Enter");
   const createDialog = page.getByRole("dialog", { name: "New dataset" });
   await expect(createDialog.getByRole("textbox", { name: "Dataset name", exact: true })).toBeFocused();
   await page.keyboard.press("Tab");
-  await expect(createDialog.locator("summary")).toBeFocused();
-  await page.keyboard.press("Enter");
-  await page.keyboard.press("Tab");
-  await expect(createDialog.getByLabel("Import dataset file", { exact: true })).toBeFocused();
-  await page.keyboard.press("Tab");
-  await expect(createDialog.getByRole("textbox", { name: "Dataset JSON", exact: true })).toBeFocused();
+  await expect(createDialog.getByRole("link", { name: "Import a dataset file instead", exact: true })).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(createDialog).toHaveCount(0);
   await expect(opener).toBeFocused();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Enter");
+  await expect(createDialog).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1, name: "Import a dataset", exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByLabel("Import dataset file", { exact: true })).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(page.getByRole("textbox", { name: "Dataset JSON", exact: true })).toBeFocused();
   await testInfo.attach("keyboard-control-focus-styles", { body: JSON.stringify({ primary: primaryStyle, outline: outlineStyle }), contentType: "application/json" });
 });

@@ -32,9 +32,15 @@ async function registrationFile(options: CodexInstallOptions): Promise<{ file: s
 export async function manageCodexHooks(action: "install" | "uninstall" | "doctor", options: CodexInstallOptions): Promise<unknown> {
   const location = await registrationFile(options), { file, id, home, workspace } = location;
   if (action === "install") await mkdir(path.join(home, ".runphantom"), { recursive: true, mode: 0o700 });
-  await privateDirectory(path.join(home, ".runphantom"));
-  if (action === "install") await mkdir(stateRoot(home), { recursive: true, mode: 0o700 });
-  await privateDirectory(stateRoot(home));
+  try {
+    await privateDirectory(path.join(home, ".runphantom"));
+    if (action === "install") await mkdir(stateRoot(home), { recursive: true, mode: 0o700 });
+    await privateDirectory(stateRoot(home));
+  } catch (error) {
+    // Codex hooks were never installed from this account, so there is nothing to inspect or lock.
+    if (action === "doctor" && missing(error)) return { configuration: "missing", captureVerified: false };
+    throw error;
+  }
   const releaseLock = acquireCodexLock(file + ".lock");
   try {
     let original: string | null = null;
@@ -43,7 +49,10 @@ export async function manageCodexHooks(action: "install" | "uninstall" | "doctor
     if (original) reg = decodeRegistration(original);
     else {
       if (action !== "install") return { configuration: "missing", captureVerified: false };
-      const codexHome = await realpath(options.codexHome ?? path.join(home, ".codex"));
+      const requestedHome = options.codexHome ?? path.join(home, ".codex");
+      let codexHome: string;
+      try { codexHome = await realpath(requestedHome); }
+      catch (error) { if (missing(error)) fail(`Codex folder not found: ${requestedHome}. Start Codex once, then retry.`); throw error; }
       const argv = options.executable ?? (IS_PACKAGED_RUNTIME ? [process.execPath] : [process.execPath, "--no-env-file", SOURCE_ENTRY]);
       if (!argv.length || argv.some(s => typeof s !== "string" || !s || /[\0\r\n]/.test(s)) || !canonicalPath(argv[0])) fail("invalid_executable");
       reg = { version: 1, id, enabled: true, workspace, sessionsRoot: path.join(codexHome, "sessions"), port: options.port ?? 5947, command: [...argv, "hooks", "handle", "codex", "--registration-file", file, "--installation-id", id].map(quote).join(" ") };

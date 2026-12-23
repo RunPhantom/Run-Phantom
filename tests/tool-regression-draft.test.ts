@@ -27,7 +27,7 @@ describe("tool regression drafts", () => {
     };
     expect(toolRegressionAction.when?.(context)).toBe(true);
     void toolRegressionAction.run(context);
-    expect(url).toBe("/evaluations?runId=a%26runId%3Db&toolSpanId=x%3Fy%23z");
+    expect(url).toBe("/evaluations/cases/new?runId=a%26runId%3Db&toolSpanId=x%3Fy%23z");
     for (const span_type of ["AGENT_ROOT", "LLM_GENERATION", "RETRIEVAL", null]) {
       expect(toolRegressionAction.when?.({ ...context, span: { ...context.span, span_type } })).toBe(false);
     }

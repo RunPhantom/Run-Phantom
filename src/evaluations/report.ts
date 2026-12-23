@@ -1,6 +1,10 @@
 import { parseCapturedAgentDefinitions } from "../agent-definitions";
 import type { CapturedAgentDefinitions } from "../agent-definitions-protocol";
-import type { Comparison, Experiment, Status } from "./protocol";
+import type { Comparison, Experiment, MissingReason, Status } from "./protocol";
+import { hasAdditions } from "./batch-fold";
+import type { ComparisonSide, MeasureCase } from "./compare-new-cases";
+import { isSavedVersionKnown } from "./evaluator-versions";
+import { decideGate, gateEvidence, noDecision, type GateEvidence, type GateResult } from "./gate";
 import { EVALUATION_LIMITS as L } from "./protocol";
 import { EvaluationError } from "./validation";
 import { redactText } from "../verification/serialization";
@@ -13,7 +17,8 @@ export interface EvaluationReport {
   experiment: { id: string; name: string; status: Experiment["status"]; evaluationVersion: number; snapshotVersion: number; createdAt: number; completedAt: number | null };
   dataset: { id: string; name: string; version: number; hash: string };
   summary: { total: number; pass: number; fail: number; inconclusive: number; passRate: number };
-  gate: { pass: boolean; reasons: string[] };
+  /** `decision` is set when `evidence` decided. Without it, a gate that does not pass has failed. */
+  gate: { pass: boolean; reasons: string[]; decision?: GateResult["decision"] };
   cases: Array<{ id: string; name: string; runId: string; status: Status; agentDefinitions?: CapturedAgentDefinitions; checks: Array<{
     status: Status; source: "code" | "llm"; evaluatorVersion: string; reason: string;
   }> }>;
@@ -21,7 +26,13 @@ export interface EvaluationReport {
     baselineId: string; candidateId: string; summary: Comparison["summary"];
     metrics?: Array<Pick<Comparison["cases"][number], "caseId" | "baseline" | "deltas">>;
   } | null;
+  /** Cases of the revision without a result. The summary counts them as inconclusive. */
+  missing?: Array<{ id: string; name: string; reason: MissingReason }>;
+  /** The facts behind a decision about more than one ordinary experiment, so that the command can decide again. */
+  evidence?: GateEvidence;
 }
+/** Both sides with every pass of their batches. */
+export interface ReportEvidence { candidate: ComparisonSide; baseline: ComparisonSide | null; measure: MeasureCase }
 
 function label(value: string, max: number = L.MAX_NAME): string {
   return redactText(value).slice(0, max);
@@ -32,8 +43,20 @@ function caseReasons({ fail, inconclusive }: EvaluationReport["summary"]): strin
   return [...(fail ? [`${fail} case(s) failed.`] : []), ...(inconclusive ? [`${inconclusive} case(s) have inconclusive evidence.`] : [])];
 }
 
+const HIDDEN_CHANGES_DECISION = "Text that had to be hidden changes this decision, so there is none.";
+/** Tags and names leave this machine with the report, so the decision is made from what the reader can see too. */
+function decideFromReport(source: ReportEvidence): { evidence: GateEvidence; result: GateResult } {
+  const full = gateEvidence(source.candidate, source.baseline, source.measure);
+  const evidence: GateEvidence = { ...full, baselineId: full.baselineId && label(full.baselineId),
+    policy: { ...full.policy, mustPassTags: full.policy.mustPassTags.map(tag => label(tag)) },
+    cases: full.cases.map(item => ({ ...item, caseId: label(item.caseId), caseName: label(item.caseName), tags: item.tags && item.tags.map(tag => label(tag)) })),
+    removedCases: full.removedCases.map(name => label(name)) };
+  const result = decideGate(evidence);
+  return { evidence, result: decideGate(full).decision === result.decision ? result : noDecision(HIDDEN_CHANGES_DECISION) };
+}
+
 /** Project frozen results; raw inputs, outputs, expectations and model explanations stay out of CI artifacts. */
-export function createEvaluationReport(experiment: Experiment, comparison?: Comparison, baseline?: Experiment): EvaluationReport {
+export function createEvaluationReport(experiment: Experiment, comparison?: Comparison, baseline?: Experiment, source?: ReportEvidence): EvaluationReport {
   if (experiment.results.length > L.MAX_CASES || experiment.results.some(result => result.checks.length > L.MAX_RULES)) {
     throw new EvaluationError("Experiment exceeds report limits", 413);
   }
@@ -60,7 +83,8 @@ export function createEvaluationReport(experiment: Experiment, comparison?: Comp
     }
     return projected;
   });
-  const summary = { total: cases.length, pass: 0, fail: 0, inconclusive: 0, passRate: 0 };
+  const missing = experiment.partial?.missing ?? [];
+  const summary = { total: cases.length + missing.length, pass: 0, fail: 0, inconclusive: missing.length, passRate: 0 };
   for (const result of cases) summary[result.status]++;
   summary.passRate = summary.total ? summary.pass / summary.total : 0;
   const reasons: string[] = [];
@@ -81,7 +105,15 @@ export function createEvaluationReport(experiment: Experiment, comparison?: Comp
     summary, gate: { pass: reasons.length === 0, reasons }, cases,
     comparison: comparison ? { baselineId: label(comparison.baselineId), candidateId: label(comparison.candidateId), summary: { ...comparison.summary } } : null,
   };
-  if (baseline) {
+  if (missing.length) report.missing = missing.map(({ caseId, caseName, reason }) => ({ id: label(caseId), name: label(caseName), reason }));
+  const sides = source ? [source.candidate, ...source.baseline ? [source.baseline] : []] : [{ passes: [experiment] }];
+  if (sides.some(({ passes }) => passes.some(item => hasAdditions(item) || item.results.some(result => !result.checks.every(isSavedVersionKnown))))) {
+    let decided: ReturnType<typeof decideFromReport> | null = null;
+    try { if (source) decided = decideFromReport(source); } catch { /* Evidence that cannot be read decides nothing. */ }
+    const { decision, reasons } = decided?.result ?? noDecision("The evidence for this decision could not be read.");
+    report.gate = { pass: decision === "passes", reasons, decision };
+    if (decided) report.evidence = decided.evidence;
+  } else if (baseline) {
     if (!comparison || !report.comparison || baseline.id !== comparison.baselineId || baseline.id === experiment.id ||
       baseline.datasetHash !== comparison.datasetHash || baseline.datasetId !== experiment.datasetId || baseline.datasetVersion !== experiment.datasetVersion ||
       baseline.evaluationVersion !== experiment.evaluationVersion || baseline.snapshotVersion !== experiment.snapshotVersion ||
@@ -116,6 +148,7 @@ export function evaluationReportJUnit(report: EvaluationReport): string {
   const extraGate = !report.gate.pass && gateReasons.length > 0;
   const tests = report.summary.total + Number(extraGate);
   const errors = report.summary.inconclusive + Number(extraGate);
+  const missing: Record<MissingReason, string> = { newCase: "This case was added later and has no run yet.", noRun: "No run was given for this case.", notSelected: "This case was left out." };
   const body = report.cases.map(result => {
     const details = result.checks.filter(check => check.status !== "pass").map(check => `${check.evaluatorVersion}: ${check.reason}`).join("\n");
     const problem = result.status === "pass" ? "" : result.status === "fail"
@@ -124,6 +157,7 @@ export function evaluationReportJUnit(report: EvaluationReport): string {
     const provenance = result.agentDefinitions === undefined ? "" : `<properties><property name="runphantom.agent-definitions" value="${xml(JSON.stringify(parseCapturedAgentDefinitions(result.agentDefinitions)))}"/></properties>`;
     return `    <testcase name="${xml(result.name)}" classname="${xml(report.dataset.name)}">${provenance}${problem}</testcase>`;
   });
+  for (const { name, reason } of report.missing ?? []) body.push(`    <testcase name="${xml(name)}" classname="${xml(report.dataset.name)}"><error message="No result">${missing[reason]}</error></testcase>`);
   if (extraGate) body.push(`    <testcase name="Experiment quality gate" classname="Run Phantom"><error message="Quality gate incomplete">${xml(gateReasons.join("\n"))}</error></testcase>`);
   const attributes = `tests="${tests}" failures="${report.summary.fail}" errors="${errors}" skipped="0"`;
   const result = [
@@ -133,7 +167,7 @@ export function evaluationReportJUnit(report: EvaluationReport): string {
     "    <properties>",
     ...Object.entries({ experiment: report.experiment.id, dataset: report.dataset.id, revision: report.dataset.version,
       datasetHash: report.dataset.hash, evaluationVersion: report.experiment.evaluationVersion, snapshotVersion: report.experiment.snapshotVersion,
-      gate: report.gate.pass ? "pass" : "fail", ...(report.comparison ? { baseline: report.comparison.baselineId } : {}) })
+      gate: report.gate.decision === "noDecision" ? "none" : report.gate.pass ? "pass" : "fail", ...(report.comparison ? { baseline: report.comparison.baselineId } : {}) })
       .map(([key, value]) => `      <property name="${key}" value="${xml(String(value))}"/>`),
     "    </properties>", ...body, "  </testsuite>", "</testsuites>", "",
   ].join("\n");
