@@ -1,12 +1,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import path from "node:path";
-import { migrateDatabase } from "../src/db/migrate";
 import { createTraceWait } from "../src/evaluations/trace-wait";
 import { setReplayTrace } from "../src/replay-map";
+import { applyMigrations } from "./helpers/migrated-database";
 
 let db: Database, time: number, steps: Map<number, () => void>;
-beforeEach(() => { db = new Database(":memory:"); migrateDatabase(db, path.resolve(import.meta.dir, "../drizzle")); time = 0; steps = new Map(); });
+beforeEach(() => { db = applyMigrations(new Database(":memory:")); time = 0; steps = new Map(); });
 afterEach(() => db.close());
 const wait = createTraceWait(() => db, { now: () => time, async sleep(ms) {
   const next = time + ms;
