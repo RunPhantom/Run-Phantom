@@ -16,8 +16,8 @@ const SERIES: readonly StackSeries[] = [
 ];
 /** From this many calls on, the bars get a fixed width and the chart scrolls sideways. */
 const SCROLL_FROM = 60, SLOT_PX = 12, AXIS_PX = 60, PLOT_PX = 150;
-/** Room for the tooltip, which a scrolling box would cut off below the plot. */
-const SCROLL_BOX_PX = 215;
+/** Room for the scrollbar. */
+const SCROLL_BOX_PX = 170;
 const SHOWN_BLOCKS = 5, PREVIEW_CHARS = 300;
 
 const total = (sizes: PromptSizes) => KINDS.reduce((sum, kind) => sum + sizes[kind], 0);
@@ -120,7 +120,7 @@ function PromptFillChart({ spans, onOpenStep }: { spans: readonly Span[]; onOpen
             width={width}
             series={SERIES}
             buckets={fill.calls.map((call, index) => ({
-              key: call.spanId, title: `Model call ${index + 1}`, values: KINDS.map(kind => call.sizes?.[kind] ?? 0),
+              key: call.spanId, title: `Model call ${index + 1}`, values: KINDS.map(kind => call.sizes?.[kind] ?? 0), unknown: !call.sizes,
               notes: call.sizes ? [`${tokens(total(call.sizes))} in total (estimate)`, ...call.cachedLabel ? [call.cachedLabel] : []] : ["The prompt of this call was not captured."],
             }))}
             axisLabels={index => `call ${index + 1}`}

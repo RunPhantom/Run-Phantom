@@ -152,6 +152,8 @@ test("a prompt recorded as plain text is one user message", () => {
   expect(only({ "input.value": "Summarise the policy" })).toMatchObject({ messagesComplete: true, messages: [{ role: "user", content: "Summarise the policy" }] });
   expect(only({ "input.value": "42" }).messages).toEqual([{ role: "user", content: "42" }]);
   expect(only({ "ai.prompt": "Fix the test", "ai.prompt.system": "Be careful" })).toMatchObject({ messagesComplete: true, messages: [{ role: "system", content: "Be careful" }, { role: "user", content: "Fix the test" }] });
+  const normalized = { kind: "llm", messages: [{ role: "user", content: "Fix the test" }], userMessage: "Fix the test", systemPrompt: "" } as unknown as Span["normalized"];
+  expect(only({ "ai.prompt": "Fix the test" }, { normalized })).toMatchObject({ messagesComplete: true, messages: [{ role: "user", content: "Fix the test" }] });
   expect(only({ "input.value": '{"messages":[{"role":"us' }).messagesComplete).toBe(false);
   expect(only({ "input.value": '{"question":"q"}' }).messages).toBeNull();
 });

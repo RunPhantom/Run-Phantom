@@ -1,5 +1,5 @@
-import { useState, type KeyboardEvent, type MouseEvent } from "react";
-import { ChartTooltip, TooltipRow, useChartA11y } from "./ChartFrame";
+import { useState, type KeyboardEvent, type MouseEvent, type ReactNode } from "react";
+import { ChartTooltip, FloatingTooltip, TooltipRow, useChartA11y } from "./ChartFrame";
 import { chartKeyStep, columnPath, compact, endpointIndices, linear, niceTicks, slotAt } from "./scale";
 import { useElementSize } from "./use-element-size";
 
@@ -13,6 +13,8 @@ export interface StackBucket {
   values: readonly number[];
   /** Only part of the bucket lies inside the window; drawn lighter so it does not read as a dip. */
   partial?: boolean;
+  /** The values are not known, which is not the same as zero. */
+  unknown?: boolean;
   /** Extra tooltip lines below the series values. */
   notes?: readonly string[];
 }
@@ -88,10 +90,11 @@ export function StackedBars({ label, buckets, series, axisLabels, width: fixedWi
   const activeLabel = activateHint ? activateHint.replace(/^Click/, "Press Enter") : "";
   const a11y = useChartA11y({
     label,
-    readout: activeBucket && !empty ? stackReadout(activeBucket, series, onActivate ? activeLabel : "", format) : "",
+    readout: activeBucket && (!empty || activeBucket.unknown) ? stackReadout(activeBucket, series, onActivate ? activeLabel : "", format) : "",
     hint: empty ? "" : `Use the left and right arrow keys to read each bar${onActivate ? `; press Enter to ${activates}` : ""}.`,
   });
 
+  const tooltip = (children: ReactNode) => fixedWidth ? <FloatingTooltip chart={ref} x={activeX}>{children}</FloatingTooltip> : <ChartTooltip x={activeX} width={width}>{children}</ChartTooltip>;
   const tickLabel = (tick: number) => <text key={`label-${tick}`} x={axisW - 8} y={y(tick)} dy="0.32em" textAnchor="end" className="fill-[color:var(--rp-chart-axis)] font-mono text-11 tabular-nums">{format(tick)}</text>;
 
   return (
@@ -167,16 +170,16 @@ export function StackedBars({ label, buckets, series, axisLabels, width: fixedWi
           )}
         </svg>
       )}
-      {activeBucket && !empty && (
-        <ChartTooltip x={activeX} width={width}>
+      {activeBucket && (!empty || activeBucket.unknown) && (
+        tooltip(<>
           <p className="mb-1 font-mono text-11 text-rp-ink-subtle">{activeBucket.title}</p>
-          {series.map((item, index) => (
+          {!activeBucket.unknown && series.map((item, index) => (
             <TooltipRow key={item.id} color={item.color} shape="square" label={item.label} value={format(activeBucket.values[index] ?? 0)} />
           ))}
           {activeBucket.partial && <p className="mt-1 text-11 text-rp-ink-subtle">Partial: only part of this span is in the window.</p>}
           {activeBucket.notes?.map(note => <p key={note} className="mt-1 text-11 text-rp-ink-subtle">{note}</p>)}
           {onActivate && activateHint && <p className="mt-1 border-t border-rp-line-muted pt-1 text-11 text-rp-ink-subtle">{activateHint}</p>}
-        </ChartTooltip>
+        </>)
       )}
       {a11y.announcer}
     </div>
@@ -186,6 +189,6 @@ export function StackedBars({ label, buckets, series, axisLabels, width: fixedWi
 /** The tooltip as one sentence, for the live region. */
 export function stackReadout(bucket: StackBucket, series: readonly StackSeries[], hint = "", format: (value: number) => string = compact): string {
   const values = series.map((item, index) => `${item.label} ${format(bucket.values[index] ?? 0)}`).join(", ");
-  return [`${bucket.title}: ${values}.`, bucket.partial ? "Partial: only part of this span is in the window." : "", ...(bucket.notes ?? []).map(note => `${note}.`), hint ? `${hint}.` : ""]
+  return [bucket.unknown ? `${bucket.title}.` : `${bucket.title}: ${values}.`, bucket.partial ? "Partial: only part of this span is in the window." : "", ...(bucket.notes ?? []).map(note => note.endsWith(".") ? note : `${note}.`), hint ? `${hint}.` : ""]
     .filter(Boolean).join(" ");
 }

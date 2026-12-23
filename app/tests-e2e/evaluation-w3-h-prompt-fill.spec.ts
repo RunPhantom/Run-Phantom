@@ -50,6 +50,7 @@ test("works by keyboard and as a table, and tells a missing prompt from an empty
   await page.keyboard.press("Home");
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("Enter");
+  await expect(panel.locator("[data-chart-readout]")).toHaveText(/^Model call 2\. The prompt of this call was not captured\. /);
   await expect(panel.getByRole("heading", { name: "Model call 2 of 3" })).toBeVisible();
   await expect(panel.locator("p", { hasText: "The prompt of this call was not captured." }).last()).toBeVisible();
   await panel.getByRole("button", { name: "All calls" }).click();
@@ -109,6 +110,8 @@ test("arrow keys bring the bars of a long run into view", async ({ page, runPhan
   const chart = panel.getByRole("group", { name: /^Estimated tokens/ });
   await chart.focus();
   await page.keyboard.press("End");
-  await expect(chart.getByText("Model call 80", { exact: true })).toBeInViewport();
+  const tooltip = page.locator("[data-chart-tooltip]");
+  await expect(tooltip).toContainText("Model call 80");
+  await expect(tooltip).toBeInViewport({ ratio: 1 });
   await expect(chart.locator(".sticky text").last()).toBeInViewport();
 });
