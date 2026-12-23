@@ -19,7 +19,7 @@ const EXPECTED: Record<string, string[]> = {
   "timetable-wrong_id-10": ["The reply gives a reference that differs from assign_cover"],
   "labstock-wrong_date-11": ["The reply gives a date that differs from find_item"],
   "labstock-wrong_number-12": ["The reply gives a number that differs from get_usage"],
-  "timetable-duplicate_write-13": ["move_lesson ran 2 times with the same input"],
+  "library-duplicate_write-13": ["place_hold ran 2 times with the same input"],
   "energy-cut_short-14": ["The reply was cut off"],
   "timetable-unanswered-15": ["notify_teacher was requested and never answered"],
   "library-unfinished-16": ["The run never finished"],
