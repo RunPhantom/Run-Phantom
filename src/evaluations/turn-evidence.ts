@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import { isCallId } from "../call-id";
+import { readRows } from "../db/read-rows";
 import { idText, replayRunIdsOf } from "../parse";
 import { getReplayTraces } from "../replay-map";
 
@@ -18,7 +19,7 @@ const UNKNOWN_TRACE = "This conversation has another trace that is not part of a
 const EVENT_NAMES = ["runphantom.event.id", "ai.telemetry.metadata.runphantom.eventId", "traceloop.association.properties.event_id"];
 /** Only steps whose text holds one of these words are read, because a trace can have thousands. */
 function* attributesOf(db: Database, runId: string, words: readonly string[]): Generator<Record<string, unknown>> {
-  for (const { attributes } of db.query(`SELECT attributes FROM spans WHERE run_id=? AND (${words.map(() => "instr(attributes,?)").join(" OR ")})`).iterate(runId, ...words) as Iterable<{ attributes: string }>) {
+  for (const { attributes } of readRows<{ attributes: string }>(db, `SELECT attributes FROM spans WHERE run_id=? AND (${words.map(() => "instr(attributes,?)").join(" OR ")})`, runId, ...words)) {
     try { yield JSON.parse(attributes) as Record<string, unknown>; } catch { /* Nothing readable was reported here. */ }
   }
 }
@@ -59,7 +60,7 @@ export function idsNamedIn(db: Database, runId: string): Set<string> {
 }
 const LIVE_EVENTS = ["eventId", "event_id"], LIVE_TURNS = [...LIVE_EVENTS, "replayRunId"], LIVE_SESSIONS = ["convo_id", "conversationId"];
 function* liveIds(db: Database, runId: string, keys: readonly string[]): Generator<string> {
-  for (const { metadata } of db.query("SELECT DISTINCT metadata FROM live_events WHERE trace_id=? AND metadata IS NOT NULL").iterate(runId) as Iterable<{ metadata: string }>) {
+  for (const { metadata } of readRows<{ metadata: string }>(db, "SELECT DISTINCT metadata FROM live_events WHERE trace_id=? AND metadata IS NOT NULL", runId)) {
     let values: Record<string, unknown>;
     try { values = JSON.parse(metadata) as Record<string, unknown>; } catch { continue; /* Nothing readable was reported here. */ }
     yield* idsIn(values, keys);

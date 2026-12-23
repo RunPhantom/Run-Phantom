@@ -166,6 +166,13 @@ describe("actual local SQLite analytics acquisition", () => {
     db.transaction(() => { for (let i = 0; i < ANALYTICS_LIMITS.spans; i++) db.query("INSERT INTO spans(run_id,id,name,span_type,start_time_ms) VALUES('run',?,'Context','INTERNAL',1)").run(`context-${i}`); })();
     expect(() => getLocalCostAnalytics(input)).toThrow("complete-population limit");
   });
+  test("a window that is refused while it is read does not break the next one", () => {
+    const db = local(), text = JSON.stringify({ note: "x".repeat(3_900) }), add = db.prepare("INSERT INTO spans(run_id,id,name,span_type,start_time_ms,model,provider,input_tokens,output_tokens,attributes) VALUES('busy',?,'Synthetic','LLM_GENERATION',50000000,'fixture-model','fixture-provider',1,1,?)");
+    db.query("INSERT INTO runs(id,name,started_at,last_updated_at) VALUES('busy','Synthetic',50000000,50000001)").run();
+    db.transaction(() => { for (let index = 0; index < 4_500; index++) add.run(`busy-${index}`, text); })();
+    expect(() => getLocalCostAnalytics(input)).toThrow("complete-population limit");
+    expect(getLocalCostAnalytics({ ...input, to: 40_000_000 }).tokens.input.completeTotal).toBe(200);
+  });
   test("long captured prompts neither hide what a call used nor refuse the window", () => {
     const db = local(); db.query("DELETE FROM spans").run();
     const prompt = "Read this contract. ".repeat(5_000);
