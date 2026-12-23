@@ -22,7 +22,7 @@ interface Draft { area: ReviewArea; level: FindingLevel; title: string; detail: 
 /** Everything about a run that needs no model. Each finding rests on a recorded step, and each gap is named. */
 export function reviewFacts(evidence: ReviewEvidence): FactReview {
   const { snapshot, status, updatedAt } = evidence, drafts: Draft[] = [], areas: ReviewedArea[] = [];
-  const base = { runId: snapshot.runId, runName: snapshot.runName, updatedAt };
+  const base = { runId: snapshot.runId, runName: snapshot.runName, updatedAt, request: quote(snapshot.input) };
   if (status.status === "live" || status.status === "quiet") return { ...base, finished: false, findings: [], areas: [] };
 
   const reply = snapshot.output.value, replySpan = snapshot.output.spanId;
@@ -167,7 +167,7 @@ const COMPLETE_REPLY = "The reply is complete. It does not stop in the middle of
 const UNFINISHED_TEXT = /(?:[,({–—[]|\b(?:and|or|the|a|an|to|of|with|for|in|on|at|by|from|your|is|are|because|that|which))\s*$/i;
 function reviewReply({ snapshot, author, status, completion }: ReviewEvidence): { drafts: Draft[]; gap: string | null } {
   const { value: reply, source } = snapshot.output, spanIds = [author?.spanId, snapshot.output.spanId].filter((id): id is string => !!id), finish = author?.exchange.finish ?? [];
-  const problem = (title: string, detail: string, said: string | null = null): { drafts: Draft[]; gap: null } => ({ gap: null, drafts: [{ area: "reply", level: "problem", title, detail, said, spanIds: spanIds.slice(0, 1), check: requirementCheck("complete-reply", COMPLETE_REPLY) }] });
+  const problem = (title: string, detail: string, said: string | null = null): { drafts: Draft[]; gap: null } => ({ gap: null, drafts: [{ area: "reply", level: "problem", title, detail, said, spanIds: spanIds.slice(0, 1), check: requirementCheck([{ id: "complete-reply", text: COMPLETE_REPLY }]) }] });
   const tail = reply?.trim() ? `…${[...reply.trim()].slice(-120).join("")}` : null;
   if (finish.some(reason => LENGTH.test(reason))) return problem("The reply was cut off", "The model reached its output limit before it was done.", tail);
   if (finish.some(reason => FILTER.test(reason))) return problem("The reply was stopped by a content filter", "The provider ended the reply early.", tail);

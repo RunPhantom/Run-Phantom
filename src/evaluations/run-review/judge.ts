@@ -4,13 +4,13 @@ import { isToolName } from "../validation-primitives";
 import { requirementCheck } from "./checks";
 import { namedSteps, type ReviewEvidence } from "./evidence";
 import { quote } from "./facts";
-import { REVIEW_QUESTIONS, reviewRule } from "./questions";
+import { MOST_EXACT_FIRST, REVIEW_QUESTIONS, reviewRule, type ReviewQuestion } from "./questions";
 import { RUN_REVIEW_LIMITS as L, type AiReview, type ReviewFinding } from "./types";
 
 export type Sees = AiReview["sawTools"];
 /** A run as the judge reads it. Calls that only appear in messages are steps here too, and long results are kept whole. */
 export interface JudgeView { snapshot: Snapshot; tools: Array<{ name: string; description: string | null }> }
-export interface PreparedRun { view: JudgeView; stepsOf(id: string | undefined): ReviewFinding["steps"]; readable: Sees }
+export interface PreparedRun { view: JudgeView; stepsOf: (id: string | undefined) => ReviewFinding["steps"]; readable: Sees }
 
 /** What the judge extension provides. Reviews own the questions and the screen. The judge owns the request, the price and the limits. */
 export interface ReviewJudge {
@@ -69,8 +69,9 @@ export function planRun(judge: ReviewJudge, { view, readable }: PreparedRun): Ru
 export function readAnswers(result: RuleResult, run: PreparedRun, plan: Extract<RunPlan, { reason: null }>, at: { runId: string; runUpdatedAt: number; reviewedAt: number }): AiReview | { reason: string } {
   const answers = new Map(result.requirements?.map(answer => [answer.id, answer]));
   if (!REVIEW_QUESTIONS.every(({ id }) => answers.has(id))) return { reason: result.reason || "The judge gave no usable answer." };
-  const findings: ReviewFinding[] = [], met: string[] = [], unknown: AiReview["unknown"] = [];
-  for (const { id, text, broken, met: fine, topic, needs } of REVIEW_QUESTIONS) {
+  const broken = new Map<string, Array<{ question: ReviewQuestion; reason: string | null }>>(), met: string[] = [], unknown: AiReview["unknown"] = [];
+  for (const question of REVIEW_QUESTIONS) {
+    const { id, met: fine, topic, needs } = question;
     const { met: answer, note, spanId } = answers.get(id)!, reason = quote(note ?? null);
     // An answer about evidence that was left out is a guess, whichever way it goes.
     const unseen = needs === "results" && plan.sees !== "results" || needs === "path" && plan.sees === "none";
@@ -78,7 +79,14 @@ export function readAnswers(result: RuleResult, run: PreparedRun, plan: Extract<
     else if (unseen) unknown.push({ question: topic, note: plan.sees === "none" ? "The tool steps of this run could not be sent." : "The tool results of this run could not be sent." });
     else if (answer === "yes") met.push(fine);
     else if (answer === "unknown") unknown.push({ question: topic, note: reason });
-    else findings.push({ id: `ai-${id}`, area: "instructions", level: "problem", title: broken, detail: reason ?? "The judge gave no reason.", said: null, found: null, steps: run.stepsOf(spanId), ...requirementCheck(id, text) });
+    else { const step = spanId ?? `no step for ${id}`; broken.set(step, [...broken.get(step) ?? [], { question, reason }]); }
   }
+  // Answers that point at one step describe one mistake.
+  const findings = [...broken].map(([step, answers]): ReviewFinding => {
+    const [first, ...others] = answers.sort((a, b) => MOST_EXACT_FIRST.indexOf(a.question.id) - MOST_EXACT_FIRST.indexOf(b.question.id));
+    const also = others.length ? ` This also counts against: ${others.map(({ question }) => question.topic.toLowerCase()).join(", ")}.` : "";
+    return { id: `ai-${first.question.id}`, area: "instructions", level: "problem", title: first.question.broken, detail: `${first.reason ?? "The model gave no reason."}${also}`, said: null, found: null,
+      steps: run.stepsOf(step.startsWith("no step") ? undefined : step), ...requirementCheck(answers.map(({ question }) => question)) };
+  });
   return { ...at, model: result.usage?.responseModel ?? plan.rule.model, sawInstructions: plan.seesInstructions, sawTools: plan.sees, findings, met, unknown, usage: result.usage ?? null };
 }

@@ -37,7 +37,7 @@ export function AiReviewSection({ runIds, reviewed, names }: { runIds: readonly 
     onCancel={() => { plan.reset(); start.reset(); }} onSend={(chosen, calls, usd) => start.mutate({ chosen, calls, usd })} />;
 
   return <div className="run-review-ai-state">
-    {job && <p ref={status} tabIndex={-1} role="status" className="run-review-muted">{ended(job, one)}</p>}
+    {job && !(one && reviewed) && <p ref={status} tabIndex={-1} role="status" className="run-review-muted">{ended(job, one)}</p>}
     {lost && <p role="alert" className="run-review-error">Run Phantom no longer knows this review. It may have restarted. Runs that were already reviewed keep their answers.</p>}
     {!reviewed && !job && <p className="run-review-muted">A model can answer what facts cannot, for example whether the agent followed its own instructions and answered the whole request.</p>}
     <Button size="sm" variant={reviewed || job ? "secondary" : "primary"} loading={plan.isPending} onClick={() => plan.mutate()}>{reviewed ? "Ask again" : job && one ? "Try again" : "See what would be sent"}</Button>

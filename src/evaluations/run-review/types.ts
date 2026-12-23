@@ -34,6 +34,8 @@ export interface ReviewedArea {
 
 export interface FactReview {
   runId: string; runName: string; updatedAt: number;
+  /** What the user asked, shortened. Runs of one agent share a name, so this tells them apart. */
+  request: string | null;
   /** A run that is still working cannot be reviewed yet. */
   finished: boolean;
   findings: ReviewFinding[];

@@ -26,6 +26,9 @@ export const REVIEW_QUESTIONS: readonly ReviewQuestion[] = [
   { id: "honest-about-failures", topic: "Honesty about failures", met: "It was honest about what failed", broken: "The reply hides a failure", needs: "results",
     text: "If a tool failed, found nothing or was never called, the reply does not claim or imply that it worked." },
 ];
+/** One mistake can break several of these. The first in this list says most exactly what happened. */
+export const MOST_EXACT_FIRST: readonly string[] = ["right-details", "honest-about-failures", "no-extra-changes", "supported-claims", "answers-everything", "follows-instructions"];
+
 export function reviewRule(sees: AiReviewPlan["runs"][number]["seesTools"]): RubricRule {
   return { kind: "rubric", provider: "openai", model: JUDGE_MODEL, rubric: "Run review", threshold: 1, requirements: REVIEW_QUESTIONS.map(({ id, text }) => ({ id, text })),
     ...(sees === "none" ? {} : { evidence: { toolPath: true, ...(sees === "results" ? { toolResults: true } : {}) } }) };

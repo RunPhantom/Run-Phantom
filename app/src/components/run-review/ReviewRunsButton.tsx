@@ -59,8 +59,8 @@ function RunRow({ run, result, hidden, onOpen }: { run: ReviewedRun; result: Use
   if (hidden) return null;
   const review = result.data, outcome = review && OUTCOME[outcomeOf(review)], first = review && problemsOf(review)[0];
   return <li><button type="button" onClick={onOpen}>
-    <span className="run-review-row-text"><span className="run-review-row-name">{run.name}</span>
-      <span className="run-review-row-detail">{result.isError ? "This run could not be read." : first ? first.title : review?.ai ? "Also read by a model." : review && uncheckedOf(review).length ? `${plural(uncheckedOf(review).length, "area")} not checked.` : ""}</span></span>
+    <span className="run-review-row-text"><span className="run-review-row-name">{review?.request ?? run.name}</span>
+      <span className="run-review-row-detail">{review?.request && `${run.name}${first || review.ai || uncheckedOf(review).length ? " · " : ""}`}{result.isError ? "This run could not be read." : first ? first.title : review?.ai ? "Also read by a model." : review && uncheckedOf(review).length ? `${plural(uncheckedOf(review).length, "area")} not checked.` : ""}</span></span>
     {outcome && review ? <Badge tone={outcome.tone}>{outcome.text(review)}</Badge> : <Badge tone={result.isError ? "warning" : "neutral"}>{result.isError ? "Unknown" : "Reading"}</Badge>}
     <ChevronRight aria-hidden="true" />
   </button></li>;

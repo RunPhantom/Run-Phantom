@@ -23,10 +23,10 @@ export function checkThatFails(candidates: readonly Candidate[], snapshot: Snaps
 }
 
 /** For faults that only a reader can recognise. It cannot be tried here, because trying it would call a model. */
-export function requirementCheck(id: string, text: string, model = JUDGE_MODEL, unavailable = NO_EVIDENCE): { check: ReviewCheck | null; noCheck: string | null } {
-  const rule: Rule = { kind: "rubric", provider: "openai", model, rubric: text, threshold: 1, evidence: { toolPath: true, toolResults: true }, requirements: [{ id, text }] };
-  try { return { check: { rules: [parseRule(rule)], sentence: text, usesJudge: true }, noCheck: null }; }
-  catch { return { check: null, noCheck: unavailable }; }
+export function requirementCheck(requirements: ReadonlyArray<{ id: string; text: string }>): { check: ReviewCheck | null; noCheck: string | null } {
+  const rule: Rule = { kind: "rubric", provider: "openai", model: JUDGE_MODEL, rubric: requirements[0].text, threshold: 1, evidence: { toolPath: true, toolResults: true }, requirements: requirements.map(({ id, text }) => ({ id, text })) };
+  try { return { check: { rules: [parseRule(rule)], sentence: requirements.map(({ text }) => text).join(" "), usesJudge: true }, noCheck: null }; }
+  catch { return { check: null, noCheck: "Only a model could check this, and checks by a model are not available yet." }; }
 }
 
 export const noFailedStep = (): Candidate => ({ rule: { kind: "errors", max: 0 }, sentence: "No step fails" });
