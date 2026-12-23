@@ -10,6 +10,7 @@ import { migrateDatabase } from "../src/db/migrate";
 import * as typedSchema from "../src/db/schema";
 import { createLocalPromptRegistry } from "../src/prompts/registry";
 import { PROMPT_STORAGE_SQL } from "../src/prompts/storage";
+import { CHILD_TEST_MS, childWaitMs } from "./helpers/state-wait";
 
 const checkout = path.resolve(import.meta.dir, ".."), migrations = path.join(checkout, "drizzle");
 const journal = JSON.parse(readFileSync(path.join(migrations, "meta/_journal.json"), "utf8"));
@@ -101,9 +102,9 @@ test("actual source migration and fixed local scope startup preserve immutable r
   const old = new Database(process.env.RUNPHANTOM_DB_PATH!); apply(old, prefix(11)); seed(old); const before = retained(old); old.close(true);
   const script = path.join(directory, "reopen.ts");
   writeFileSync(script, `import {getDrizzleDb,closeDb} from ${JSON.stringify(path.join(checkout, "src/db.ts"))}; import {createServer} from ${JSON.stringify(path.join(checkout, "src/server.ts"))}; import {createLocalPromptRegistry} from ${JSON.stringify(path.join(checkout, "src/prompts/registry.ts"))}; import {once} from "node:events"; const {server}=await createServer(0);server.listen(0,"127.0.0.1");await once(server,"listening");const db=getDrizzleDb().$client,registry=createLocalPromptRegistry(db);if(process.argv[2]==="write"){const first=registry.create({operationKey:${JSON.stringify(randomUUID())},name:"Exact",template:"Original {{value}}"},registry.capture("edit"));registry.append(first.id,{operationKey:${JSON.stringify(randomUUID())},name:"Later",template:"New body",expectedRevision:1},registry.capture("edit"));}console.log(JSON.stringify({pid:process.pid,history:db.query("SELECT hash,created_at FROM __drizzle_migrations ORDER BY created_at").all(),heads:db.query("SELECT * FROM prompt_heads").all(),revisions:db.query("SELECT * FROM prompt_revisions ORDER BY revision").all(),controls:db.query("SELECT * FROM prompt_scope_controls").all(),foreignKeys:db.query("PRAGMA foreign_key_check").all()}));await new Promise(resolve=>server.close(resolve));closeDb();`);
-  const invoke = (action: string) => { const result = Bun.spawnSync([process.execPath, script, action], { cwd: directory, env: { ...process.env, OPENAI_API_KEY: "", ANTHROPIC_API_KEY: "", RUNPHANTOM_CLAUDE_CLI_CHAT: "0" }, timeout: 10000 }); expect(result.exitCode).toBe(0); return JSON.parse(new TextDecoder().decode(result.stdout)); };
+  const invoke = (action: string) => { const result = Bun.spawnSync([process.execPath, script, action], { cwd: directory, env: { ...process.env, OPENAI_API_KEY: "", ANTHROPIC_API_KEY: "", RUNPHANTOM_CLAUDE_CLI_CHAT: "0" }, timeout: childWaitMs(10_000) }); expect(result.exitCode).toBe(0); return JSON.parse(new TextDecoder().decode(result.stdout)); };
   const first = invoke("write"), second = invoke("read");
   expect(first.pid).not.toBe(second.pid); expect(first.pid).not.toBe(process.pid); expect(second.history).toHaveLength(journal.entries.length); expect(second.history).toEqual(first.history);
   expect(second.heads).toEqual(first.heads); expect(second.revisions).toEqual(first.revisions); expect(second.revisions).toHaveLength(2);
   expect(second.controls).toEqual([{ scope_key: "local:local", generation: 1 }]); expect(second.foreignKeys).toEqual([]); expect(retained(getDrizzleDb().$client)).toBe(before);
-});
+}, CHILD_TEST_MS);

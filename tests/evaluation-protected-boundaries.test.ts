@@ -9,6 +9,7 @@ import path from "node:path";
 import { Database } from "bun:sqlite";
 import type { DatasetRevision, Experiment, Rule, Snapshot } from "../src/evaluations/protocol";
 import type { EvaluationReport } from "../src/evaluations/report";
+import { childWaitMs } from "./helpers/state-wait";
 
 let directory: string, base: string, daemon: ChildProcess;
 let traceNumber = 0;
@@ -32,7 +33,7 @@ async function startDaemon() {
   });
   let errors = "";
   daemon.stderr?.on("data", data => { errors = (errors + String(data)).slice(-4000); });
-  for (let i = 0; i < 200; i++) {
+  for (let i = 0; i < childWaitMs(5_000) / 25; i++) {
     if (daemon.exitCode !== null || daemon.signalCode !== null) throw new Error(`Daemon exited: ${errors}`);
     try { if ((await fetch(`${base}/health`)).ok) return; } catch { /* Wait for this isolated listener. */ }
     await pause();
@@ -46,7 +47,7 @@ async function stopDaemon() {
   const deadline = setTimeout(() => daemon.kill("SIGKILL"), 2500);
   try { await closed; } finally { clearTimeout(deadline); }
 }
-beforeAll(async () => { directory = mkdtempSync(path.join(tmpdir(), "rp-protected-http-")); await startDaemon(); }, 10_000);
+beforeAll(async () => { directory = mkdtempSync(path.join(tmpdir(), "rp-protected-http-")); await startDaemon(); }, childWaitMs(10_000));
 afterAll(async () => { await stopDaemon(); rmSync(directory, { recursive: true, force: true }); });
 
 async function request(route: string, data?: unknown, method = data === undefined ? "GET" : "POST") {

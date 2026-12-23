@@ -10,6 +10,7 @@ import { deriveCapturedGuardEvidence } from "../src/guard-evidence";
 import { normalizeStoredSpan } from "../src/spans/normalize";
 import { guardEvent, guardHarmless, guardOutput, guardRequest, guardSecrets, guardSpanId, guardTraceId } from "./fixtures/guard-evidence";
 import { encodeFidelityRequest } from "./fixtures/otlp-evidence";
+import { childWaitMs } from "./helpers/state-wait";
 
 const directory = mkdtempSync(path.join(realpathSync(tmpdir()), "rp-guard-http-")), dbPath = path.join(directory, "capture.db");
 let daemon: ChildProcess, url: string;
@@ -21,7 +22,7 @@ async function start() {
     HOME: directory, USERPROFILE: directory, RUNPHANTOM_PORT: String(port), RUNPHANTOM_BIND_HOST: "127.0.0.1", RUNPHANTOM_DB_PATH: dbPath,
     RUNPHANTOM_SECRET_STORE_PATH: path.join(directory, "secret-store.json"), RUNPHANTOM_CLAUDE_CLI_CHAT: "0", OPENAI_API_KEY: "", ANTHROPIC_API_KEY: "" } });
   url = `http://127.0.0.1:${port}`;
-  for (let attempt = 0; attempt < 200; attempt++) {
+  for (let attempt = 0; attempt < childWaitMs(5_000) / 25; attempt++) {
     if (daemon.exitCode !== null || daemon.signalCode !== null) throw Error("Owned guard daemon exited");
     try { const response = await fetch(`${url}/health`); if (response.ok && (await response.json()).pid === daemon.pid) return; } catch { /* startup */ }
     await Bun.sleep(25);
@@ -39,7 +40,7 @@ function noSecrets(value: unknown) { const text = JSON.stringify(value); for (co
 function record(name: string, data: unknown) {
   if (process.env.F36_EVIDENCE_PATH) writeFileSync(path.join(process.env.F36_EVIDENCE_PATH, name), JSON.stringify(data, null, 2) + "\n", { flag: "wx" });
 }
-beforeAll(start, 15_000);
+beforeAll(start, childWaitMs(15_000));
 beforeEach(async () => { expect((await fetch(`${url}/api/clear`, { method: "POST" })).status).toBe(200); await fetch(`${url}/api/saved-runs/cache/${guardTraceId}`, { method: "DELETE" }); });
 afterAll(async () => { await stop(); rmSync(directory, { recursive: true, force: true }); });
 
