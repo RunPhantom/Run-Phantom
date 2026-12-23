@@ -64,9 +64,14 @@
 .results-outcome[data-outcome="fail"] { color: var(--rp-danger); }
 .results-outcome[data-outcome="inconclusive"] { color: var(--rp-warning); }
 .results-outcome[data-outcome="waiting"] { color: var(--rp-ink-muted); }
+.evaluation-workspace button.evaluation-experiment-name { min-height: 24px; }
+.evaluation-workspace button.evaluation-change { min-height: 24px; }
 .results-labels { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .results-label { padding: 1px 6px; border: 1px solid var(--rp-line); border-radius: var(--rp-radius-sm); background: var(--rp-canvas-grey); color: var(--rp-ink-soft); font-size: 11px; line-height: 16px; font-weight: 500; }
 .results-warning { padding: 10px 14px; border-radius: var(--rp-radius-md); background: var(--rp-warning-soft); color: var(--rp-warning); font-size: 13px; line-height: 20px; }
+.results-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.results-actions > details { min-width: 0; }
+.results-actions > details[open] { flex-basis: 100%; }
 .results-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 .results-toolbar input[type="search"] { flex: 1 1 160px; width: auto; min-width: 0; max-width: 280px; margin-left: auto; }
 .results-layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
@@ -85,6 +90,7 @@
 .evaluation-workspace .results-table .results-case { display: flex; align-items: center; gap: 8px; width: 100%; color: var(--rp-ink); }
 .results-case-name { overflow-wrap: anywhere; }
 .results-reason { display: none; padding-left: 22px; color: var(--rp-ink-muted); font-size: 12px; font-weight: 400; overflow-wrap: anywhere; }
+.results-table td > :is(button, .results-outcome) { display: flex; align-items: center; }
 .results-number { font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 .results-table .results-number > button { justify-content: flex-end; }
 .results-table :is(th, td)[data-break] { border-right: 2px solid var(--rp-line-strong); }
@@ -99,7 +105,7 @@
 .case-panel { position: sticky; top: 16px; min-width: 0; border: 1px solid var(--rp-line); border-radius: var(--rp-radius-lg); background: var(--rp-surface); }
 .case-panel-body { display: grid; gap: 16px; align-content: start; min-width: 0; padding: 16px; font-size: 13px; line-height: 20px; }
 .case-panel > .case-panel-body { max-height: calc(100vh - 120px); overflow: auto; overscroll-behavior: contain; }
-.case-panel-body:focus-visible, .case-check:focus-visible { outline: 2px solid var(--rp-focus); outline-offset: -2px; }
+.case-check:focus-visible { outline: 2px solid var(--rp-focus); outline-offset: -2px; }
 .case-panel-body h3 { font-size: 15px; line-height: 22px; }
 .case-check { display: grid; gap: 6px; padding: 12px; border: 1px solid var(--rp-line); border-radius: var(--rp-radius-md); font-size: 13px; line-height: 20px; }
 .case-check[data-outcome="fail"] { border-color: var(--rp-danger-border); }
@@ -161,5 +167,7 @@
 }
 @media (pointer: coarse), (max-width: 600px) {
   .evaluation-workspace :is(.results-table button, .gate-cases button, .baseline-line > div > button) { min-height: 44px; }
+  .evaluation-workspace :is(button.evaluation-experiment-name, button.evaluation-change) { min-height: 44px; }
   .attention-list a, .evaluation-workspace :is(.case-check, .case-panel-body, .history-entry, .baseline-line) a { display: inline-flex; align-items: center; min-height: 44px; }
 }
+@media (min-width: 1024px) { .evaluation-panel:has(.experiment-results) { padding-block: 16px; } }

@@ -44,7 +44,7 @@ export function BaselineLine({ datasetId }: { datasetId: string }) {
   if (!baselines.data || !gate.data) return <p role="status" className="evaluation-meta">Loading the baseline…</p>;
   return <section aria-label="Baseline and gate" className="baseline-line">
     <div><strong>Approved baseline</strong> {current ? <><Link to={experimentPath(current.experimentId)}>{name(current.experimentId)}</Link>, {day(current.approvedAt)}, revision {current.version}. {current.knownFailures ? `${plural(current.knownFailures, "failing case")} accepted.` : ""}
-      {current.note && <span className="block evaluation-meta">{current.note}</span>}</> : <span>None yet. Open a finished experiment and choose Approve as baseline.</span>}
+      {current.note && <span className="block evaluation-meta">{current.note}</span>}{" "}</> : <span>None yet. Open a finished experiment and choose Approve as baseline.</span>}
       {current && <Button variant="link" size="sm" onClick={() => setEnding(true)}>End approval</Button>}</div>
     <div><strong>Release gate</strong> <span>{describe(gate.data.gate ?? DEFAULT_GATE)}</span> <Button variant="link" size="sm" onClick={() => setEditing(true)}>Change gate</Button></div>
     {!!earlier.length && <details><summary>Earlier baselines ({earlier.length})</summary><ul className="max-h-48 space-y-1 overflow-auto">{earlier.map(item => <li key={item.id}><Link to={experimentPath(item.experimentId)}>{list.data?.some(other => other.id === item.experimentId) ? name(item.experimentId) : "Removed experiment"}</Link> <span className="evaluation-meta">{day(item.approvedAt)} to {day(item.endedAt!)} · revision {item.version}{item.note && ` · ${item.note}`}</span></li>)}</ul></details>}

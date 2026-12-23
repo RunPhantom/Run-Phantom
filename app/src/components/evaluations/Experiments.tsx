@@ -134,7 +134,7 @@ export function ExperimentResults({ experimentId, experiments, query, onQuery, o
   const labels = experimentLabels(data), source = data.derivedFrom && experiments.find(item => item.id === data.derivedFrom!.experimentId);
   const unfinished = !active && !!release.data?.unfinished;
   const latest = open && summary.latest.get(open.caseId), reviewed = visible.flatMap(row => row.result ?? []);
-  return <section aria-label="Experiment results" className="experiment-results space-y-4">
+  return <section aria-label="Experiment results" className="experiment-results space-y-3">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0 space-y-1"><h2 className="[overflow-wrap:anywhere]">{data.name}</h2>
         <p className="text-13 text-rp-ink-muted">{data.datasetName} · revision {data.datasetVersion} · {passed} / {plural(rows.length, "case")} passed ({percent(rows.length ? passed / rows.length : 0)}) · {count("fail")} failed · {unknown} could not be checked{passes > 1 && `, counting all ${passes} runs`}.</p>
@@ -148,20 +148,22 @@ export function ExperimentResults({ experimentId, experiments, query, onQuery, o
     {experiment.error && <p role="alert" className="text-13 text-rp-danger">These results could not be refreshed. {experiment.error.message}</p>}
     {(error || data.error) && <p role="alert" className="text-13 text-rp-danger">{error || data.error}</p>}
     {notice && <p role="status" className="text-13">{notice}</p>}
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="results-actions">
       {!active && <Button size="sm" variant="outline" disabled={data.status !== "completed"} onClick={() => setRegrade("rules")}>Regrade</Button>}
       {unfinished && <Button size="sm" variant="outline" onClick={() => setRegrade("unfinished")}>Retry unfinished checks</Button>}
-      {(["json", "junit"] as const).map(format => <Button key={format} size="sm" variant="outline" disabled={busy} title="Lists each case result. The report fails unless every case passed. Prompts, responses and grader explanations stay on this machine." onClick={() => void perform(async () => {
+      {active && <Button size="sm" variant="outline" disabled={busy} onClick={() => void perform(async () => { await evaluationsApi.cancel(data.id); await experiment.refetch(); setNotice("Cancelling. Checks that already finished keep their result; the rest are marked inconclusive."); })}>Cancel experiment</Button>}
+      <ApproveBaseline experiment={{ ...data, failing: rows.filter(row => row.status === "fail").map(row => row.caseName) }} problem={release.data?.approval} onApproved={setNotice} />
+      <details><summary>Reports and CI</summary><div className="flex flex-wrap items-center gap-2 pb-2">
+        {(["json", "junit"] as const).map(format => <Button key={format} size="sm" variant="outline" disabled={busy} title="Lists each case result. The report fails unless every case passed. Prompts, responses and grader explanations stay on this machine." onClick={() => void perform(async () => {
         const blob = await evaluationsApi.report(data.id, format);
         downloadReport(blob, `evaluation-${data.id}.${format === "junit" ? "junit.xml" : "json"}`);
         setNotice("Report downloaded. It fails unless every case passed.");
       })}>Download {format === "junit" ? "JUnit" : "JSON"} report</Button>)}
-      <CopyText label="Copy CI command" text={gateCommand(data.id, approvedBaseline ? "approved" : null)} />
-      {active && <Button size="sm" variant="outline" disabled={busy} onClick={() => void perform(async () => { await evaluationsApi.cancel(data.id); await experiment.refetch(); setNotice("Cancelling. Checks that already finished keep their result; the rest are marked inconclusive."); })}>Cancel experiment</Button>}
-      <ApproveBaseline experiment={{ ...data, failing: rows.filter(row => row.status === "fail").map(row => row.caseName) }} problem={release.data?.approval} onApproved={setNotice} />
+        <CopyText label="Copy CI command" text={gateCommand(data.id, approvedBaseline ? "approved" : null)} />
+      </div></details>
+      {!active && <TagSummary cases={rows} mustPass={evidence?.policy.mustPassTags ?? data.gate?.mustPassTags ?? []} selected={query.tag} onSelect={tag => onQuery({ tag }, true)} />}
     </div>
     {query.caseId && !open && !active && <p role="alert" className="evaluation-alert">The linked case is unavailable in this experiment.</p>}
-    {!active && <TagSummary cases={rows} mustPass={evidence?.policy.mustPassTags ?? data.gate?.mustPassTags ?? []} selected={query.tag} onSelect={tag => onQuery({ tag }, true)} />}
     <div className="results-toolbar">
       <div role="group" aria-label="Show results" className="evaluation-filter-chips">{FILTERS.map(([value, label]) => <button key={label} type="button" aria-pressed={query.status === value} onClick={() => onQuery({ status: value }, true)}>{label} {value ? shared.filter(row => row.status === value).length : shared.length}</button>)}</div>
       {(query.tag || group) && <Button size="sm" variant="ghost" onClick={() => { onQuery({ tag: "" }, true); setFilter("All cases"); }}>Clear {query.tag ? `tag ${query.tag === "untagged:" ? "Untagged" : query.tag.slice(4)}` : filter}</Button>}

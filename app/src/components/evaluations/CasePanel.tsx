@@ -35,7 +35,7 @@ export function CheckDetail({ check, result, index, before = null }: { check: Ru
     <details><summary title={`Evaluator ${check.evaluatorVersion}`}>Expected and actual values</summary><dl className="space-y-2">
       <div><dt className="font-medium">Expected</dt><dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">{shown(check.expected)}</dd></div>
       <div><dt className="font-medium">Actual</dt><dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">{shown(check.actual)}</dd></div></dl></details>
-    {!!check.spanIds.length && <p className="flex flex-wrap gap-x-4">{check.spanIds.map((spanId, at) => <Link key={spanId} to={stepPath(result.runId, spanId)}>Open {step(spanId) ?? `step ${at + 1}`}</Link>)}</p>}
+    {!!check.spanIds.length && <p className="flex flex-wrap gap-x-4">{check.spanIds.map((spanId, at) => <Link key={spanId} to={stepPath(result.runId, spanId)}>Open {step(spanId) ?? (spanId === result.snapshot.output.spanId ? "the response step" : `step ${at + 1}`)}</Link>)}</p>}
   </li>;
 }
 
@@ -80,19 +80,19 @@ export function CasePanel({ row, group, position, datasetId, version, onClose, o
   const compact = useIsCompactWorkspace(), body = useRef<HTMLElement>(null);
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
-      const root = body.current, target = group && root?.querySelector<HTMLElement>(`[data-group="${group}"]`);
-      if (!root || root.contains(document.activeElement) && !target) return;
-      (target || root).tabIndex = -1;
-      (target || root).focus({ preventScroll: true });
+      const root = body.current, target = group ? root?.querySelector<HTMLElement>(`[data-group="${group}"]`) : null, heading = root?.querySelector("h3");
+      if (!root || !heading || root.contains(document.activeElement) && !target) return;
+      (target ?? heading).tabIndex = -1;
+      (target ?? heading).focus({ preventScroll: true });
       if (target) target.scrollIntoView({ block: "nearest" });
       else root.scrollTop = 0;
     });
     return () => cancelAnimationFrame(frame);
   }, [row.caseId, group]);
   const content = <article ref={body} aria-label={`${row.caseName}: ${row.status}`} className="case-panel-body">
-    <header className="flex flex-wrap items-start justify-between gap-2">
+    <header className="flex items-start justify-between gap-2">
       <div className="min-w-0 space-y-1"><h3 className="[overflow-wrap:anywhere]">{row.caseName}</h3><Outcome status={row.status} /></div>
-      <div className="flex items-center gap-1">
+      <div className="flex shrink-0 items-center gap-1">
         <span className="evaluation-meta mr-1 tabular-nums">{position.index + 1} of {position.total}</span>
         <Button variant="ghost" size="icon-sm" aria-label="Previous case" disabled={position.index <= 0} onClick={() => onMove(-1)}><ChevronLeft aria-hidden="true" /></Button>
         <Button variant="ghost" size="icon-sm" aria-label="Next case" disabled={position.index + 1 >= position.total} onClick={() => onMove(1)}><ChevronRight aria-hidden="true" /></Button>
