@@ -69,3 +69,6 @@
 .prompt-tools { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 16px; }
 .prompt-tools button[aria-current] { border-color: var(--rp-wash-border); background: var(--rp-wash); color: var(--rp-blue); }
 @media (max-width: 640px) { .prompt-tools { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); } .prompt-tools button { padding-inline: 8px; } }
+.prompt-heading > div:first-child { min-width: 0; }
+.prompt-heading h1 { overflow-wrap: anywhere; }
+.prompt-panel .prompt-muted { overflow-wrap: anywhere; }

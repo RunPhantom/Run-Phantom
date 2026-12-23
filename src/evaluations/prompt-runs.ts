@@ -6,6 +6,7 @@ import { ComparisonProviderError, type createComparisonProviderClient } from "..
 import { createLocalPromptRegistry } from "../prompts/registry";
 import { estimateComparisonUsage } from "../prompts/spend-ledger";
 import { readsTools } from "./checks";
+import { assertPriced } from "./judge-consent";
 import { judgeProblem } from "./judge-estimate";
 import { loadSnapshot } from "./loader";
 import { checkVariables, fillPrompt, parseVariables, sharedInstructions, type FilledCase } from "./prompt-run-fill";
@@ -37,7 +38,7 @@ interface Job {
   id: string; abort: AbortController; plan: Plan; request: PromptRunPreviewRequest; name: string; capMicrousd: number;
   judgeConsent: JudgeConsent | undefined; record: PromptRunRecord; open: Set<Promise<void>>;
   /** Reservations without a known outcome. */
-  held: Set<string>;
+  held: Set<string>; stopped: boolean;
 }
 
 export const PROVIDER_NAMES: Readonly<Record<ComparisonProvider, string>> = { openai: "OpenAI", anthropic: "Anthropic" };
@@ -138,15 +139,17 @@ export class PromptRuns {
     return other.breach ? 0 : Math.max(0, this.context.host.ceilings[provider] - own.charge - own.hold - other.amount);
   }
   /** What the experiment will hold, with the longest possible answers. Found out afterwards, this would waste every call. */
-  static #frozenBytes({ options }: PromptRunPreviewRequest, { prompt, dataset: { cases } }: Plan): number {
-    const instructions = Buffer.byteLength(JSON.stringify(prompt.template));
+  static #frozenBytes({ options }: PromptRunPreviewRequest, { prompt, dataset: { cases } }: Plan, variables: PromptRunPreviewRequest["variables"]): number {
+    const instructions = Buffer.byteLength(JSON.stringify(sharedInstructions(prompt, variables)));
     return cases.reduce((sum, item) => sum + Buffer.byteLength(JSON.stringify({ case: item, input: item.input })) + options.maxOutputTokens * 6 + instructions + 2048, 0);
   }
   #blocked(request: PromptRunPreviewRequest, plan: Plan): string | null {
     const { target: { provider } } = request, { callMicrousd } = plan;
     const name = PROVIDER_NAMES[provider], { client, ceilings } = this.context.host, calls = callMicrousd.filter(amount => amount > 0), remaining = this.#remaining(provider);
     if (!calls.length) return "No case can be filled with this prompt, so there is nothing to send.";
-    if (PromptRuns.#frozenBytes(request, plan) > L.MAX_FROZEN_EXPERIMENT) return "The inputs of this dataset are too large to grade in one run. Use fewer or shorter cases.";
+    if (PromptRuns.#frozenBytes(request, plan, request.variables) > L.MAX_FROZEN_EXPERIMENT) return "The inputs of this dataset are too large to grade in one run. Use fewer or shorter cases.";
+    try { assertPriced(PromptRuns.#judged(plan).flatMap(item => item.rules.filter(rule => rule.kind === "rubric"))); }
+    catch (cause) { if (cause instanceof EvaluationError) return `A model judge in this dataset cannot be used. ${cause.message}`; throw cause; }
     if (!client.available(provider)) return `No ${name} key is saved. Add one in Settings, then come back.`;
     if (!ceilings[provider]) return `No spending limit is set for ${name}, so nothing is sent. Start Run Phantom with RUNPHANTOM_COMPARISON_${provider.toUpperCase()}_BUDGET_USD=1 to allow up to 1 USD.`;
     return remaining < Math.min(...calls) ? `The spending limit for ${name} has ${dollars(remaining)} left, which does not cover one call.` : null;
@@ -190,20 +193,21 @@ export class PromptRuns {
       database.query("INSERT INTO prompt_runs(id,operation_key,request_digest,status,record,created_at) VALUES(?,?,?,'queued',?,?)").run(id, operationKey, digest, JSON.stringify(record), Date.now());
       database.query("UPDATE prompt_runs SET record=NULL WHERE record IS NOT NULL AND status NOT IN ('queued','running') AND id NOT IN (SELECT id FROM prompt_runs ORDER BY created_at DESC,rowid DESC LIMIT ?)").run(P.kept);
     }).immediate();
-    const job: Job = { id, abort: new AbortController(), plan, request, name, capMicrousd, judgeConsent: judged.length ? judgeConsent : undefined, record, open: new Set(), held: new Set() };
+    const job: Job = { id, abort: new AbortController(), plan, request, name, capMicrousd, judgeConsent: judged.length ? judgeConsent : undefined, record, open: new Set(), held: new Set(), stopped: false };
     this.#jobs.set(id, job);
-    this.#tail = this.#tail.then(() => this.#run(job)).catch((cause: unknown) => {
+    // A stop may have failed to write its end, so it is written again here.
+    this.#tail = this.#tail.then(() => this.#run(job)).then(() => job.stopped ? this.#giveUp(job, "cancelled", "You stopped the run") : undefined).catch((cause: unknown) => {
       console.error("[runphantom] A prompt run stopped unexpectedly:", cause instanceof Error ? cause.message : "unknown error");
-      return this.#giveUp(job);
+      return this.#giveUp(job, "interrupted", "An internal error stopped the run");
     }).finally(() => { this.#jobs.delete(id); });
     return this.get(id);
   }
   /** Never throws, because the next run waits for it. The database may be what failed, so it is tried for a while. */
-  async #giveUp(job: Job): Promise<void> {
+  async #giveUp(job: Job, status: "cancelled" | "interrupted", what: string): Promise<void> {
     for (let attempt = 0; attempt < (this.#open ? 20 : 3); attempt++) {
       try {
         for (const id of job.held) { this.context.spend.settle(id, { sent: true, costUsd: null }); job.held.delete(id); }
-        if (this.#open) this.#settleCases(job.id, job.record, "interrupted", "An internal error stopped the run");
+        if (this.#open) this.#settleCases(job.id, job.record, status, what);
         return;
       } catch { await Bun.sleep(500); }
     }
@@ -212,7 +216,8 @@ export class PromptRuns {
   async cancel(idValue: unknown): Promise<PromptRunView> {
     const id = parseId(idValue), [row] = this.#rows("id=? AND record IS NOT NULL", id), job = this.#jobs.get(id);
     if (row && isActive(row.status)) {
-      job?.abort.abort(); this.#settleCases(id, job?.record ?? JSON.parse(row.record!) as PromptRunRecord, "cancelled", "You stopped the run");
+      if (job) { job.stopped = true; job.abort.abort(); }
+      try { this.#settleCases(id, job?.record ?? JSON.parse(row.record!) as PromptRunRecord, "cancelled", "You stopped the run"); } catch (cause) { if (!job) throw cause; }
       if (job) await Promise.race([Promise.allSettled(job.open), Bun.sleep(2000)]);
     }
     return this.get(id);
@@ -285,10 +290,11 @@ export class PromptRuns {
       } catch (cause) {
         if (!(cause instanceof EvaluationError)) throw cause;
         missing.push({ caseId, caseName, reason: "noRun" });
+        if (runId) record.cases[index].reason = `This answer could not be graded. ${cause.message}`;
       }
     }
     let experimentId: string | null = null;
-    if (!results.length) record.note = "No case got an answer, so there is no experiment.";
+    if (!results.length) record.note = record.cases.some(item => item.runId) ? "The answers could not be graded, so there is no experiment." : "No case got an answer, so there is no experiment.";
     while (results.length && !experimentId && !record.note) {
       try { experimentId = this.context.evaluations.enqueue({ name: job.name, revision: dataset, results, missing, origin: { origin: "promptRun" }, ...(job.judgeConsent ? { judgeConsent: job.judgeConsent } : {}) }).experiment.id; }
       catch (cause) {

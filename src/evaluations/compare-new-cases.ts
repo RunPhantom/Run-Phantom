@@ -42,7 +42,8 @@ function problemBetween(baseline: ComparisonSide, candidate: ComparisonSide, lef
   if (left.promptRun !== right.promptRun) return "promptAgainstAgent";
   if (a.datasetId !== b.datasetId || a.datasetVersion !== b.datasetVersion || a.datasetHash !== b.datasetHash) return "differentRevision";
   // Only a regrade compares two revisions, so only a regrade can tell a new case from one that never ran.
-  if (baseline.passes.some(({ derivedFrom, partial }) => partial?.missing.some(item => item.reason !== "newCase" || !derivedFrom))) return "partialBaseline";
+  // Prompt runs never decide a release, so one failed call only leaves its own case unknown.
+  if (!left.promptRun && baseline.passes.some(({ derivedFrom, partial }) => partial?.missing.some(item => item.reason !== "newCase" || !derivedFrom))) return "partialBaseline";
   const known = new Set(allCases(left).map(item => item.caseId)), asked = allCases(right);
   if (known.size !== asked.length || !asked.every(item => known.has(item.caseId))) return "caseList";
   const before = checkVersions(baseline.passes);
@@ -119,13 +120,14 @@ export type Pairing = { problem: ComparisonProblem } | { problem: null; pairs: C
 export function pairCases(baseline: ComparisonSide, candidate: ComparisonSide, left: FoldedPasses, right: FoldedPasses, measure: MeasureCase): Pairing {
   const problem = problemBetween(baseline, candidate, left, right);
   if (problem) return { problem };
-  // A comparable baseline lacks nothing but new cases.
+  // Only a prompt run may lack a case that is not new, because its call failed.
+  const unanswered = new Set(baseline.passes.flatMap(pass => pass.partial?.missing ?? []).filter(item => item.reason !== "newCase").map(item => item.caseId));
   const before = new Map(left.cases.filter(item => !item.noRun).map(item => [item.caseId, item])), single = left.passes === 1 && right.passes === 1;
   const resultOf = ({ passes }: ComparisonSide, caseId: string) => passes[0].results.find(item => item.caseId === caseId);
   return { problem: null, pairs: allCases(right).map((next): CasePair => {
     const old = before.get(next.caseId), sameRun = !!old && old.runIds.some(id => next.runIds.includes(id));
     const a = resultOf(baseline, next.caseId), b = resultOf(candidate, next.caseId);
-    return { next, baseline: old ? old.runs : "newCase", sameRun,
+    return { next, baseline: old ? old.runs : unanswered.has(next.caseId) ? ["inconclusive"] : "newCase", sameRun,
       deltas: single && !sameRun && a && b ? measure(a, b) : { totalTokens: null, durationMs: null, costUsd: null } };
   }) };
 }

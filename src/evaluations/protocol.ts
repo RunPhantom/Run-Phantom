@@ -105,6 +105,8 @@ export interface PayloadUnavailable { input: boolean; output: boolean; attribute
 export interface SnapshotRun {
   id: string; name?: string | null; display_name?: string | null; event_name?: string | null;
   started_at?: number | null; last_updated_at?: number | null;
+  /** Read from the stored trace, also where its attributes are too large to load. */
+  prompt_only?: number;
 }
 /** Case indexes refer to the exact version and content hash in this preview. */
 export interface CandidatePreview {

@@ -1,7 +1,7 @@
 import { COMPARISON_MODELS, COMPARISON_OUTPUT_TOKEN_LIMIT, comparisonModelSettings, type ComparisonTarget } from "../../../../src/prompts/comparison-types";
 import type { Rule } from "../../api/evaluations";
 import { judgeTargets, listed, PROVIDER_NAMES } from "../evaluations/judge-text";
-import { PROMPT_RUN_LIMITS, type PromptRunPreviewView, type PromptRunView, type PromptVariable } from "../../api/evaluations-g";
+import { PROMPT_RUN_LIMITS, type PromptRunPreviewView, type PromptRunRequest, type PromptRunView, type PromptVariable } from "../../api/evaluations-g";
 
 export interface RunForm { datasetId: string; model: string; maxOutputTokens: string; temperature: string; variables: Record<string, PromptVariable | null> }
 export const modelKey = ({ provider, model }: ComparisonTarget) => `${provider}/${model}`;
@@ -23,6 +23,20 @@ export function formProblem(form: RunForm): string | null {
   if (!/^\d+$/.test(form.maxOutputTokens) || tokens < 1 || tokens > COMPARISON_OUTPUT_TOKEN_LIMIT) return `Enter an answer length from 1 to ${COMPARISON_OUTPUT_TOKEN_LIMIT} tokens.`;
   if (usesTemperature(form.model) && (!form.temperature.trim() || !(temperature >= 0 && temperature <= 1))) return "Enter a temperature from 0 to 1.";
   return null;
+}
+/** As much of a name as fits, without cutting a character in half. */
+export function shortName(name: string, limit = 90): string {
+  let short = "";
+  for (const character of name) { if (short.length + character.length > limit) break; short += character; }
+  return short;
+}
+const storageKey = (promptId: string) => `runphantom:prompt-run:${promptId}`;
+/** A request without a reply survives a reload, because sending it again under a new key could pay twice. */
+export function rememberRequest(promptId: string, request: PromptRunRequest | null): void {
+  try { sessionStorage.setItem(storageKey(promptId), JSON.stringify(request)); } catch { /* Kept in memory only. */ }
+}
+export function rememberedRequest(promptId: string): PromptRunRequest | null {
+  try { const saved = JSON.parse(sessionStorage.getItem(storageKey(promptId)) ?? "null") as PromptRunRequest | null; return saved?.promptId === promptId && saved.operationKey ? saved : null; } catch { return null; }
 }
 /** Amounts are whole cents, rounded up, so that the suggested limit always covers every call. */
 export const suggestedLimit = (reservedCostUsd: number) => Math.min(PROMPT_RUN_LIMITS.maxCostUsd, Math.ceil(Number((reservedCostUsd * 100).toFixed(6))) / 100);

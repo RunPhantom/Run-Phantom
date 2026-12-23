@@ -139,6 +139,8 @@ test("an answer can be checked with a saved case and saved as a case", async ({ 
   expect((await page.locator("[data-playground-column='0']").boundingBox())!.height).toBeGreaterThan(400);
   for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 844 }); expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width); }
   await page.getByRole("link", { name: "Save the answer from GPT-5 nano as a case" }).click(); await expect(page).toHaveURL(new RegExp(`/evaluations/cases/new\\?runId=${traceId}`)); await expect(page.getByRole("combobox", { name: "Source run" })).toHaveValue(traceId);
+  await page.goBack(); await page.getByRole("button", { name: "Run", exact: true }).click(); await expect(page.getByRole("region", { name: "Apply checks" })).toBeVisible();
+  await page.request.post(`${runPhantom.url}/api/clear`, { data: {} }); await expect(page.getByRole("region", { name: "Apply checks" })).toHaveCount(0); await expect(page.getByRole("link", { name: /as a case$/ })).toHaveCount(0);
 });
 
 test("a key from the daemon's environment is named by its variable, never shown", async ({ page, runPhantom }) => {

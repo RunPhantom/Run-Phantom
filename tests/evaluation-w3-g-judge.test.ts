@@ -38,7 +38,7 @@ test("a judge sees the instructions of the prompt and only the case input as the
 test("without a judge limit, or with a model that has no price, no prompt is sent", async () => {
   const body = await setup(general);
   expect((await daemon.start(body)).status).toBe(400);
-  expect((await daemon.start(await setup({ ...general, model: "gpt-without-price" }), { judgeConsent: consent })).status).toBe(400);
+  expect((await daemon.start(await setup({ ...general, model: "gpt-without-price" }), { judgeConsent: consent }))).toMatchObject({ status: 409, data: { error: expect.stringContaining("No price is known") } });
   expect(daemon.prompts).toEqual([]); expect(asked).toEqual([]);
 });
 test("a judge that read tool steps cannot decide a prompt run", async () => {

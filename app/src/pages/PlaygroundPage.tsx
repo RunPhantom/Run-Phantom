@@ -19,6 +19,7 @@ import {
   appendToolRound, buildRunBody, draftHasContent, missingKeys, loadDraft, MAX_COMPARE_COLUMNS, metricLeaders, nextTarget, saveDraft, stateFromDraft,
   type BuildResult, type PlaygroundDraftState, type PlaygroundTarget,
 } from "../components/playground/playground-model";
+import { useRunPhantomEvent } from "../hooks/use-runphantom-ws";
 import { useRegisterShortcuts } from "../shell/commands";
 import { ariaKeyShortcuts, formatKeys, isMacPlatform } from "../shell/keyboard";
 
@@ -255,6 +256,8 @@ export function PlaygroundPage() {
   const canDiff = draft.targets.length > 1 && !!doneTexts[baseIndex] && doneTexts.some((text, index) => index !== baseIndex && !!text);
   const leaders = draft.targets.length > 1 ? metricLeaders(columns.map(column => column.status === "done" ? column.result : null)) : [];
   const opened = draft.openedFrom;
+  // The answers on screen came from runs that no longer exist.
+  useRunPhantomEvent("clear", () => { queryClient.removeQueries({ queryKey: ["evaluations"] }); if (!abortRef.current) setColumns(current => current.map(() => ({ status: "idle" }))); });
   const keyProblem = missingKeys(providers, draft.targets);
   const answers = columns.flatMap(column => column.status === "done" && column.result.status === "ok" && column.result.runId ? [{ runId: column.result.runId, title: modelLabel(providers, column.result) }] : []), checkable = !running && answers.length > 0;
 
