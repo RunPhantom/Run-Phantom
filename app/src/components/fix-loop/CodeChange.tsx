@@ -9,8 +9,8 @@ import { plural } from "./words";
 const FIRST = 8;
 const KIND = { prompt: "Prompt", tool: "Tool", other: null } as const;
 const CHANGE = { changed: "Changed", added: "Added", removed: "Removed" } as const;
-/** `since` completes "4 files changed since …", and `before` and `after` name the two sides. */
-export interface CodeSides { since: string; before: string; after: string }
+/** `since` completes "4 files changed since …", `before` and `after` name the two sides, and `labels` stand before their versions. */
+export interface CodeSides { since: string; before: string; after: string; labels?: [string, string] }
 
 export function codeSentence({ status, count, complete, before, after }: CodeChangeView, sides: CodeSides): string {
   if (status === "mixed") return "The runs used different versions of the code, so no single list of changes is true for them.";
@@ -29,7 +29,7 @@ export function CodeChange({ change, sides, problem }: { change: CodeChangeView;
     {change.files.length ? <button type="button" aria-expanded={open} aria-controls={id} onClick={() => setOpen(value => !value)} className="-mx-1.5 flex min-h-9 max-w-full items-center gap-2 rounded-control px-1.5 text-left font-medium text-rp-ink hover:bg-rp-row-hover [@media(pointer:coarse)]:min-h-11">
       <ChevronRight aria-hidden="true" className={cn("size-3.5 shrink-0 text-rp-ink-muted transition-transform duration-200 motion-reduce:transition-none", open && "rotate-90")} />{sentence}</button>
       : <p className="flex items-start gap-2 text-rp-ink-soft"><FileCode2 aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-rp-ink-muted" /><span className="min-w-0">{sentence}{problem ? `. ${problem}` : ""}</span></p>}
-    {(change.before || change.after) && <p className="mt-0.5 flex flex-wrap gap-x-3 pl-6 text-xs text-rp-ink-muted">{version("Before:", change.before)}{version("Now:", change.after)}</p>}
+    {(change.before || change.after) && <p className="mt-0.5 flex flex-wrap gap-x-3 pl-6 text-xs text-rp-ink-muted">{version(`${sides.labels?.[0] ?? "Before"}:`, change.before)}{version(`${sides.labels?.[1] ?? "Now"}:`, change.after)}</p>}
     {open && change.files.length > 0 && <div id={id} className="mt-2 pl-6">
       <ul className="divide-y divide-rp-line-muted rounded-sm border border-rp-line">
         {files.map(file => <li key={file.path} className="flex items-start gap-3 px-3 py-1.5"><code className="min-w-0 flex-1 break-all font-mono text-xs leading-5">{file.path}</code>
@@ -46,5 +46,5 @@ export function CodeChange({ change, sides, problem }: { change: CodeChangeView;
 export function ExperimentCodeChange({ baselineId, candidateId }: { baselineId: string; candidateId: string }) {
   const { data, error } = useQuery({ queryKey: ["evaluations", "code-change", baselineId, candidateId], queryFn: ({ signal }) => fixLoopApi.codeChange(baselineId, candidateId, signal), enabled: baselineId !== candidateId });
   if (error) return <p role="status" className="text-[13px] text-rp-ink-muted">Could not read which code these runs used.</p>;
-  return data ? <CodeChange change={data} sides={{ since: "the baseline", before: "the baseline", after: "the candidate" }} /> : null;
+  return data ? <CodeChange change={data} sides={{ since: "the baseline", before: "the baseline", after: "the candidate", labels: ["Baseline", "Candidate"] }} /> : null;
 }

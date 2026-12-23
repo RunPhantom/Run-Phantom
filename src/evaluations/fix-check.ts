@@ -72,6 +72,12 @@ function compareFailures(original: Repeat & { result: CaseResult }, next: Repeat
     if (now === "pass") return ["different"];
     if (now !== "fail") return ["unclear"];
     if (original.result.case.rules[index].kind === "errors") return [compareSignatures(original.signature, next.signature)];
+    // One check can hold several requirements, so it can fail for another reason than before.
+    const wanted = original.result.checks[index].requirements, answered = next.result.checks[index].requirements;
+    if (wanted && answered) {
+      const met = new Map(answered.map(item => [item.id, item.met])), broken = wanted.filter(item => item.met === "no").map(item => met.get(item.id));
+      return [broken.includes("no") ? "same" : broken.every(item => item === "yes") ? "different" : "unclear"];
+    }
     const before = blamedStep(original.result, index), after = blamedStep(next.result, index);
     if (!before && !after) return ["same"];
     return [!before || !after ? "unclear" : before.name === after.name ? "same" : "different"];

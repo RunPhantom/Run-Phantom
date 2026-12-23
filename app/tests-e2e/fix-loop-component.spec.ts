@@ -1,7 +1,7 @@
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 import type { FixCheckView } from "../../src/evaluations/fix-loop-protocol";
 import { startFixLoopHost } from "./fix-loop-host";
-import { answer, ASKS, code, judged, listed, overview, plan, states, view, type Answers, type Sent } from "./fix-loop-states";
+import { answer, ASKS, code, judged, limited, listed, ONCE, overview, plan, snapshot, states, unpriced, view, type Answers, type Sent } from "./fix-loop-states";
 
 let host: Awaited<ReturnType<typeof startFixLoopHost>>;
 test.beforeAll(async () => { host = await startFixLoopHost(); });
@@ -30,50 +30,69 @@ test("says what will happen before it runs anything, and sends exactly that", as
   expect(starts(sent)).toEqual([{ method: "POST", path: "/fix-checks", body: { source: { kind: "experiment", experimentId: "experiment-1", caseId: "case-1" }, runs: 3, operationKey: expect.any(String), allowSideEffects: true } }]);
 });
 
-/** Uses the same picker as a saved case. */
-async function addTextCheck(page: Page) {
-  await panel(page).getByRole("button", { name: "Add check" }).click();
-  await page.getByRole("dialog", { name: "Add a check" }).getByRole("button", { name: /^Response contains some text/ }).click();
-}
-
-test("a judge that reads more than the answer needs a call and a cost limit", async ({ page }) => {
-  const sent = await open(page, { plan: { ...judged, judge: { perRun: 1, original: 1, limit: { perRunUsd: 0.01, targets: [{ provider: "openai", model: "gpt-4.1", sends: ["request", "response", "toolPath"] }] } } } });
-  await page.getByRole("button", { name: "Check my fix" }).click();
-  await expect(panel(page)).toContainText("OpenAI (gpt-4.1) gets the case input, the response and tool names, arguments and failures.");
-  const run = panel(page).getByRole("button", { name: /^Run my agent/ });
-  await expect(run).toBeDisabled();
-  await expect(panel(page).getByLabel("Cost limit (USD)")).toHaveValue("0.06");
-  await panel(page).getByRole("checkbox", { name: /Send this to OpenAI, for at most/ }).check();
-  await run.click();
-  await expect.poll(() => starts(sent)[0]?.body).toMatchObject({ judgeConsent: { maxCalls: 6, maxCostUsd: 0.06 } });
-  expect(starts(sent)[0]!.body).not.toHaveProperty("allowModelJudges");
-});
-
 test("a model judge needs its own agreement, for the number of calls shown", async ({ page }) => {
   const sent = await open(page, { plan: judged });
   await page.getByRole("button", { name: "Check my fix" }).click();
   const run = panel(page).getByRole("button", { name: /^Run my agent/ });
   await expect(run).toBeDisabled();
   await expect(run).toHaveAccessibleDescription("Agree to the model judge first.");
-  await panel(page).getByLabel(/^Send .+ of these runs to OpenAI\. Model: gpt-4\.1\. Up to 6 model calls\.$/).check();
+  await expect(panel(page).getByText("Up to 6 judge calls")).toBeVisible();
+  await expect(panel(page).getByText("Receives the case input, the response and your requirements.")).toBeVisible();
+  await panel(page).getByRole("checkbox", { name: "Send this to OpenAI. It uses your saved key, and there is no cost limit." }).check();
   await run.click();
   await expect.poll(() => starts(sent)[0]?.body).toMatchObject({ allowModelJudges: true });
 });
 
-test("a run without checks asks for one first", async ({ page }) => {
-  const sent = await open(page, { overview: overview({ sources: [] }), plan: plan({ checks: [{ rule: ASKS, status: "pass", reason: "Applied contains", actual: null, expected: null, judge: false }], problem: "The original run did not fail a check, so there is no failure to compare with." }) }, { query: "?failed=1" });
+test("a judge with requirements shows the ones that were not met, with its reasons", async ({ page }) => {
+  await open(page, { overview: overview({ checks: [listed(states.requirements)] }), check: states.requirements });
+  await page.getByRole("button", { name: "Fails differently 1 of 2" }).click();
+  const runs = panel(page).getByRole("region", { name: "Runs" });
+  await expect(runs).toContainText("Another failure than the original");
+  await expect(runs).toContainText("Not met: Stays polite");
+  await expect(runs).toContainText("It blames the customer for the wrong size.");
+  await expect(runs).not.toContainText("requirements met");
+});
+
+test("a judge with requirements needs a cost limit, and cannot start without a known price", async ({ page }) => {
+  const answers: Answers = { plan: limited }, sent = await open(page, answers);
   await page.getByRole("button", { name: "Check my fix" }).click();
-  await expect(panel(page)).toContainText("This run has no checks yet.");
-  await expect(panel(page).getByRole("button", { name: "No step fails", exact: true })).toBeVisible();
-  await panel(page).getByRole("button", { name: "Remove check 1: No step fails" }).click();
-  await addTextCheck(page);
+  await expect(panel(page).getByLabel("Cost limit (USD)")).toHaveValue("0.0615");
+  await panel(page).getByRole("checkbox", { name: "Send this to OpenAI, for at most $0.0615" }).check();
+  await panel(page).getByRole("button", { name: /^Run my agent/ }).click();
+  await expect.poll(() => starts(sent)[0]?.body).toMatchObject({ judgeConsent: { maxCalls: 5, maxCostUsd: 0.0615 } });
+  answers.plan = unpriced;
+  await page.reload();
+  await page.getByRole("button", { name: "Check my fix" }).click();
+  await expect(panel(page).getByText("No price is known for this model, so a limit cannot be enforced. Choose another model.")).toBeVisible();
+  await expect(panel(page).getByRole("button", { name: /^Run my agent/ })).toBeDisabled();
+});
+
+test("a run without checks starts with what went wrong in it", async ({ page }) => {
+  const sent = await open(page, { overview: overview({ sources: [] }), plan: plan({ checks: [{ rule: ONCE, status: "fail", reason: "issue_refund was called 2 times. The limit is 1.", actual: null, expected: null, spanIds: ["a", "b"], judge: false }] }) });
+  await page.getByRole("button", { name: "Check my fix" }).click();
+  const check = panel(page).getByRole("group", { name: "Check 1" });
+  await expect(check).toContainText("issue_refund is called at most once with the same orderId");
+  await expect(check).toContainText("issue_refund was called 2 times.");
+  await panel(page).getByRole("button", { name: /^Run my agent/ }).click();
+  await expect.poll(() => starts(sent)[0]?.body).toMatchObject({ source: { kind: "rules", runId: "run-1", rules: [ONCE] } });
+});
+
+test("a run that shows nothing wrong asks for a check first", async ({ page }) => {
+  const sent = await open(page, { overview: overview({ sources: [] }), snapshot: snapshot({ tools: [], metrics: { ...snapshot().metrics, toolCalls: 0 } }), plan: plan({ checks: [{ rule: ASKS, status: "pass", reason: "The response contains the text.", actual: null, expected: null, spanIds: [], judge: false }], problem: "The original run did not fail a check, so there is no failure to compare with." }) });
+  await page.getByRole("button", { name: "Check my fix" }).click();
   const run = panel(page).getByRole("button", { name: /^Run my agent/ });
-  await expect(run).toBeDisabled();
+  await expect(panel(page)).toContainText("Say what a good run does.");
+  await expect(run).toHaveAccessibleDescription("Add at least one check.");
+  await panel(page).getByRole("button", { name: "Add check" }).click();
+  await page.getByRole("dialog", { name: "Add a check" }).getByRole("button", { name: /^Response contains some text/ }).click();
   await expect(run).toHaveAccessibleDescription("Enter the text to look for.");
   await panel(page).getByLabel("Text", { exact: true }).fill("Shall I");
+  await expect(panel(page).getByRole("group", { name: "Check 1" })).toContainText("Response contains “Shall I”");
   await expect(run).toHaveAccessibleDescription(/did not fail a check/);
   await expect(run).toBeDisabled();
   expect(sent.filter(item => item.path === "/fix-checks/plan").at(-1)!.body).toEqual({ source: { kind: "rules", runId: "run-1", rules: [ASKS] } });
+  await panel(page).getByRole("button", { name: /^Remove check 1/ }).click();
+  await expect(panel(page).getByRole("button", { name: "Add check" })).toBeFocused();
   expect(starts(sent)).toEqual([]);
 });
 
@@ -131,7 +150,8 @@ test("agreement to the judge holds only for the question that was asked", async 
   await panel(page).getByRole("checkbox").check();
   await expect(run).toBeEnabled();
   await panel(page).getByLabel("How many times").selectOption("9");
-  await expect(panel(page).getByRole("checkbox", { name: /Up to 10 model calls/ })).not.toBeChecked();
+  await expect(panel(page).getByText("Up to 10 judge calls")).toBeVisible();
+  await expect(panel(page).getByRole("checkbox")).not.toBeChecked();
   await expect(run).toBeDisabled();
   expect(starts(sent)).toEqual([]);
 });
@@ -140,11 +160,15 @@ test("closing the panel to look at the run keeps what was written", async ({ pag
   await open(page);
   await page.getByRole("button", { name: "Check my fix" }).click();
   await panel(page).getByRole("radio", { name: /Other checks/ }).check();
-  await addTextCheck(page);
-  await panel(page).getByLabel("Text", { exact: true }).fill("Shall I");
+  await panel(page).getByRole("button", { name: "Add check" }).click();
+  await page.getByRole("dialog", { name: "Add a check" }).getByRole("button", { name: /^A tool is never called/ }).click();
+  await panel(page).getByRole("button", { name: /^Remove check 1/ }).click();
   await page.keyboard.press("Escape");
+  await expect(panel(page)).toHaveCount(0);
   await page.getByRole("button", { name: "Check my fix" }).click();
-  await expect(panel(page).getByRole("button", { name: "Response contains “Shall I”", exact: true })).toBeVisible();
+  await expect(panel(page).getByRole("radio", { name: /Other checks/ })).toBeChecked();
+  await expect(panel(page).getByRole("group", { name: /^Check/ })).toHaveCount(1);
+  await expect(panel(page).getByRole("group", { name: "Check 1" })).toContainText("Which tools are called");
 });
 
 test("another run starts from the last settings, and works without a secure page", async ({ page }) => {

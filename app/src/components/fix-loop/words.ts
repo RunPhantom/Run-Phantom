@@ -26,8 +26,3 @@ export function reportedCost(repeats: readonly FixCheckRepeat[]): number | null 
   const graded = repeats.filter(item => item.runId);
   return graded.length && graded.length === repeats.length && graded.every(item => item.costUsd !== null) ? graded.reduce((sum, item) => sum + item.costUsd!, 0) : null;
 }
-/** Short values only. A long one is read in the run. */
-export function shownValue(value: unknown): string | null {
-  const text = typeof value === "string" ? value.trim() : typeof value === "number" || typeof value === "boolean" ? String(value) : Array.isArray(value) && value.every(item => typeof item === "string") ? value.join(", ") : "";
-  return text ? text.length > 160 ? `${text.slice(0, 159)}…` : text : null;
-}

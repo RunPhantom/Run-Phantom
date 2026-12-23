@@ -33,7 +33,7 @@ export interface CodeChangeView {
   files: ChangedFile[]; count: number; unclear: number; complete: boolean;
   before: { commit: string; dirty: boolean } | null; after: { commit: string; dirty: boolean } | null;
 }
-export interface GradedCheck { rule: Rule; status: Status; reason: string; actual: unknown; expected: unknown; judge: boolean }
+export interface GradedCheck extends Pick<RuleResult, "status" | "reason" | "actual" | "expected" | "spanIds" | "requirements"> { rule: Rule; judge: boolean }
 /** Where checks for a run already exist. */
 export type CheckSource =
   | { kind: "experiment"; experimentId: string; experimentName: string; caseId: string; caseName: string; datasetName: string; createdAt: number }
@@ -43,6 +43,8 @@ export interface JudgeLimit {
   /** The most that grading one run can cost, with room for longer answers than the original one. Null when no price is known. */
   perRunUsd: number | null;
   targets: Array<{ provider: RubricRule["provider"]; model: string; sends: JudgeInput[] }>;
+  /** True when a judge would not see the agent's own instructions. */
+  withoutSystemPrompt?: true;
 }
 export interface FixCheckPlan {
   runId: string; runName: string; agent: string; agentReady: boolean;
@@ -57,7 +59,7 @@ export interface FixCheckPlan {
 }
 export interface FixCheckRepeat {
   runId: string | null; status: Status; failure: FixCheck["repeats"][number]["failure"]; problem: string | null;
-  checks: Array<Pick<RuleResult, "status" | "reason" | "actual" | "expected">>;
+  checks: Array<Pick<RuleResult, "status" | "reason" | "actual" | "expected" | "requirements">>;
   durationMs: number | null; totalTokens: number | null; costUsd: number | null;
 }
 export interface FixCheckView {

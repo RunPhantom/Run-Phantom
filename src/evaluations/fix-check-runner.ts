@@ -11,10 +11,11 @@ import { codeChangeView, readRunCode, saveRunCode } from "./code-version-store";
 import type { ExtensionContext } from "./extensions/types";
 import { comparisonProblem, fixCheck, stable, withLateRuns, withoutProof, type Repeat } from "./fix-check";
 import { FIX_CHECK_LIMITS as L, type CheckSource, type FixCheck, type FixCheckPlan, type FixCheckRepeat, type FixCheckRequest, type FixCheckSource, type FixCheckView, type FixLoopOverview, type GradedCheck, type JudgeLimit, type SaveCaseRequest } from "./fix-loop-protocol";
-import { planCheck } from "./judge-estimate";
+import { callCeiling } from "./judge-consent";
+import { missingKey, planCheck } from "./judge-estimate";
 import { judgeInputs } from "./judge-request";
-import { summarizeJudgeSpend } from "./judge-usage";
 import { EVIDENCE_RUBRIC_EVALUATOR_VERSION } from "./evaluator-versions";
+import { summarizeJudgeSpend } from "./judge-usage";
 import { loadSnapshot } from "./loader";
 import { EVALUATION_LIMITS, type CaseResult, type DatasetCase, type DatasetCaseDraft, type RubricRule, type RuleResult, type Snapshot, type Status } from "./protocol";
 import { boundRuleResult, evaluateRule, evaluatorVersion } from "./rules";
@@ -91,24 +92,11 @@ const untilStopped = <T>(work: Promise<T>, signal: AbortSignal) => new Promise<T
   work.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
 });
 const shown = (text: unknown) => (sanitizeSnapshotText(text).value ?? "The agent gave a reason that cannot be shown.").slice(0, EVALUATION_LIMITS.MAX_REASON);
-
-/** A new answer or tool path can be longer than the original one, and a limit that is reached leaves the whole check undecided. */
-const ROOM_FOR_LONGER_RUNS = 2;
-function judgeLimit(result: CaseResult): { limit?: JudgeLimit } {
-  const rules = result.case.rules.filter(isRubric) as RubricRule[];
-  if (!rules.some(rule => evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION)) return {};
-  let perRun: number | null = 0;
-  const targets: JudgeLimit["targets"] = [];
-  for (const rule of rules) {
-    const plan = planCheck(rule, result), known = targets.find(item => item.provider === rule.provider && item.model === rule.model), sends = judgeInputs(rule, evaluatorVersion(rule));
-    if (known) known.sends = [...new Set([...known.sends, ...sends])]; else targets.push({ provider: rule.provider, model: rule.model, sends });
-    if (plan.gap === null) perRun = perRun === null || plan.ceiling === null ? null : perRun + plan.ceiling;
-  }
-  return { limit: { perRunUsd: perRun === null ? null : perRun * ROOM_FOR_LONGER_RUNS / 1_000_000, targets } };
-}
+/** The runs list names a run by what was asked. Its recorded name is often that of a library call. */
+const requestLine = (input: string | null) => { const line = input?.trim().split("\n", 1)[0].trim(); return line ? line.length > 100 ? `${line.slice(0, 99).trimEnd()}…` : line : null; };
 
 const NOTHING: FixCheckRepeat = { runId: null, status: "inconclusive", failure: null, problem: null, checks: [], durationMs: null, totalTokens: null, costUsd: null };
-interface Original { result: CaseResult; runName: string; agent: string; outputSpanId: string | null; /** Judge checks that have no answer yet. */ unanswered: number[]; problem: string | null }
+interface Original { result: CaseResult; runName: string; agent: string; outputSpanId: string | null; /** Judge checks that have no answer yet. */ unanswered: number[]; judge: FixCheckPlan["judge"]; problem: string | null }
 interface Job { id: string; abort: AbortController; stopAs: "cancelled" | "interrupted"; done: Promise<void> }
 type Ask = (index: number, snapshot: Snapshot) => Promise<RuleResult>;
 /** `placeholder` is the ID that the agent was given. `error` stays also when a trace was found. `mark` separates the runs that existed before the call. */
@@ -186,11 +174,11 @@ export class FixCheckRunner {
   }
   #describe(base: CaseResult, checks: Array<RuleResult | null>, outputSpanId: string | null): Original {
     const unanswered = base.inputMatch === "match" ? checks.flatMap((check, index) => check ? [] : [index]) : [];
-    const graded = checks.map((check, index) => check ?? base.checks[index]);
+    const graded = checks.map((check, index) => check ?? base.checks[index]), judge = judgePlan(base, unanswered);
     const result: CaseResult = { ...base, checks: graded, status: fold(graded) };
     const run = this.#db.query("SELECT name,display_name,event_name FROM runs WHERE id=?").get(base.runId) as { name: string | null; display_name: string | null; event_name: string | null } | null;
     const agent = (run?.event_name ?? "").replace(/^replay:/, "");
-    return { result, outputSpanId, unanswered, agent, runName: shown(run?.display_name ?? run?.name ?? base.snapshot.runName), problem: this.#problem(result, !!run, unanswered, outputSpanId) };
+    return { result, outputSpanId, unanswered, agent, judge: judge.plan, runName: shown(run?.display_name ?? requestLine(base.snapshot.input) ?? run?.name ?? base.snapshot.runName), problem: this.#problem(result, !!run, unanswered, outputSpanId) ?? judge.problem };
   }
   #problem(result: CaseResult, exists: boolean, unanswered: number[], outputSpanId: string | null): string | null {
     // A judge check without an answer may still turn out to be the one that failed.
@@ -212,7 +200,7 @@ export class FixCheckRunner {
     const original = this.#load(source), known = getAgentEndpoint(original.agent);
     const ready = !!(known?.url || known?.command) || !!original.agent && !!(await discoverReplayAgents())[original.agent];
     return { runId: original.result.runId, runName: original.runName, agent: shown(original.agent), agentReady: ready, checks: gradedChecks(original.result),
-      judge: { perRun: original.result.case.rules.filter(isRubric).length, original: original.unanswered.length, ...judgeLimit(original.result) },
+      judge: original.judge,
       busy: this.#busy(), problem: original.problem ?? (original.agent ? ready ? null : `Run Phantom does not know how to run ${shown(original.agent)}. ${SETUP_HELP}` : "This run does not name its agent, so Run Phantom cannot run it again.") };
   }
 
@@ -235,6 +223,8 @@ export class FixCheckRunner {
     if (!original.agent) throw new EvaluationError("This run does not name its agent, so Run Phantom cannot run it again.", 409);
     const id = randomUUID();
     // A refusal must come before the agent has done anything.
+    const calls = original.judge.perRun * request.runs + original.judge.original;
+    if (request.judgeConsent && request.judgeConsent.maxCalls < calls) throw new EvaluationError(`This check needs up to ${calls} judge calls, and the limit allows ${request.judgeConsent.maxCalls}.`);
     const judge = original.result.case.rules.some(isRubric) ? this.#context.evaluations.chooseJudge(id, [original.result.case], request) : null;
     const { result } = original, before = this.#failedBefore(result);
     const record: CheckRecord = { completedAt: null, runId: result.runId, runName: original.runName, agent: shown(original.agent), source: request.source, planned: request.runs, checks: gradedChecks(result),
@@ -396,7 +386,7 @@ export class FixCheckRunner {
     result.status = fold(result.checks);
     const { durationMs, totalTokens, costUsd } = snapshot.metrics;
     return { repeat: { result, signature: readRunFailure(this.#db, runId, original.agent), code, unproven }, state,
-      detail: { ...NOTHING, runId, status: result.status, durationMs, totalTokens, costUsd, checks: result.checks.map(({ status, reason, actual, expected }) => ({ status, reason, actual, expected })) } };
+      detail: { ...NOTHING, runId, status: result.status, durationMs, totalTokens, costUsd, checks: result.checks.map(({ status, reason, actual, expected, requirements }) => ({ status, reason, actual, expected, ...(requirements ? { requirements } : {}) })) } };
   }
 
   /** Known only when an earlier check already repeated this input on the code that the original run used. */
@@ -495,5 +485,27 @@ export class FixCheckRunner {
 }
 
 function gradedChecks({ case: { rules }, checks }: CaseResult): GradedCheck[] {
-  return rules.map((rule, index) => { const { status, reason, actual, expected } = checks[index]; return { rule, status, reason, actual, expected, judge: isRubric(rule) }; });
+  return rules.map((rule, index) => { const { status, reason, actual, expected, spanIds, requirements } = checks[index]; return { rule, status, reason, actual, expected, spanIds, ...(requirements ? { requirements } : {}), judge: isRubric(rule) }; });
+}
+
+/** A run that broke off has nothing to measure. A new one is then expected to be about this long. */
+const USUAL_PROMPT_BYTES = 32 * 1024, USUAL_OUTPUT_TOKENS = 8192;
+/** A new answer or tool path can be longer than the original one, and a limit that is reached leaves the whole check undecided. */
+const ROOM_FOR_LONGER_RUNS = 2;
+/** What the judge checks would send and cost, and why asking them would be pointless. */
+function judgePlan(base: CaseResult, unanswered: readonly number[]): { plan: FixCheckPlan["judge"]; problem: string | null } {
+  const targets: JudgeLimit["targets"] = [];
+  let perRun: number | null = 0, count = 0, limited = false, withoutSystemPrompt = false, problem: string | null = null;
+  for (const [index, rule] of base.case.rules.entries()) {
+    if (rule.kind !== "rubric") continue;
+    const version = evaluatorVersion(rule), planned = planCheck(rule, base), cost = planned.gap === null ? planned.ceiling : callCeiling(rule, USUAL_PROMPT_BYTES, USUAL_OUTPUT_TOKENS);
+    count++; limited ||= version === EVIDENCE_RUBRIC_EVALUATOR_VERSION; withoutSystemPrompt ||= planned.gap === null && planned.evidence && !planned.systemPrompt;
+    perRun = perRun === null || cost === null ? null : perRun + cost;
+    // Without a key or a local model, every new run would act on real data and still end without an answer.
+    problem ??= missingKey(rule) ?? (planned.gap !== null && (rule.provider === "local" || unanswered.includes(index)) ? `A model judge cannot read the original run. ${planned.gap}.` : null);
+    const known = targets.find(item => item.provider === rule.provider && item.model === rule.model), sends = judgeInputs(rule, version);
+    if (known) known.sends = [...new Set([...known.sends, ...sends])]; else targets.push({ provider: rule.provider, model: rule.model, sends });
+  }
+  return { problem, plan: { perRun: count, original: unanswered.length,
+    ...(limited ? { limit: { perRunUsd: perRun === null ? null : perRun * ROOM_FOR_LONGER_RUNS / 1_000_000, targets, ...(withoutSystemPrompt ? { withoutSystemPrompt: true as const } : {}) } } : {}) } };
 }
