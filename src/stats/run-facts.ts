@@ -247,6 +247,27 @@ export function readRunWindow(db: Database, path: string, where: string, params:
   return rows;
 }
 
+const SLICE_RUNS = 20;
+
+/**
+ * Computes the facts a later readRunWindow of the same selection will need, a
+ * few runs at a time, so that the first read of a long history after a start
+ * does not hold up captures and other requests for seconds. The later read is
+ * still one snapshot and computes whatever changed or is missing by then.
+ */
+export async function prepareRunWindow(db: Database, path: string, where: string, params: readonly (number | string)[], cancelled: () => boolean = () => false): Promise<void> {
+  readRunWindow(db, path, "0 = 1", []); // Drops facts from before another connection's commit.
+  const absent = (id: string) => !caches.get(db)?.facts.has(id);
+  const ids = (db.query(`SELECT r.id FROM runs r WHERE ${where} ORDER BY r.last_updated_at DESC`).all(...params) as { id: string }[]).map(row => row.id).filter(absent);
+  for (let offset = 0; offset < ids.length && !cancelled(); offset += SLICE_RUNS) {
+    // Another request may have computed these while this one waited its turn.
+    const slice = ids.slice(offset, offset + SLICE_RUNS).filter(absent);
+    if (!slice.length) continue;
+    readRunWindow(db, path, `r.id IN (${slice.map(() => "?").join(",")})`, slice);
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
+}
+
 function fitsWindow(rows: readonly RunRow[]): boolean {
   if (rows.length > RUN_FACT_LIMITS.windowRows) return false;
   let chars = 0;

@@ -4,8 +4,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { clearAll, closeDb, getDbPath, getDrizzleDb } from "../src/db";
 import { hasDuplicateJsonKeys } from "../src/json-keys";
-import { clearRunFactsCache, readRunWindow } from "../src/stats/run-facts";
-import { listRuns, runFacets } from "../src/stats/runs-list";
+import { clearRunFactsCache, prepareRunWindow, readRunWindow } from "../src/stats/run-facts";
+import { listRuns, prepareRunFacets, prepareRunList, runFacets } from "../src/stats/runs-list";
 
 let directory: string;
 let previousDbPath: string | undefined;
@@ -82,6 +82,39 @@ describe("the run list over a long history", () => {
     expect(failed.statements.filter(sql => /\bJOIN spans\b/.test(sql) && !sql.includes("r.id IN"))).toEqual([]);
     expect(listRuns(db(), getDbPath(), { status: "completed_with_errors" }).runs.map(run => run.id)).toEqual([id(3)]);
     expect(observe(() => listRuns(db(), getDbPath(), { q: "renamed" })).runsRead).toEqual([]);
+  });
+
+  test("the first full read is prepared in slices that let other work run, and leaves nothing to compute", async () => {
+    let turns = 0, largest = 0, preparing = true;
+    const client = db(), query = client.query.bind(client);
+    const spy = spyOn(client, "query").mockImplementation(((sql: string) => {
+      const statement = query(sql);
+      return /FROM spans WHERE run_id IN/.test(sql) ? { all: (...ids: string[]) => { largest = Math.max(largest, ids.length); return statement.all(...ids); } } : statement;
+    }) as typeof client.query);
+    const other = (async () => { while (preparing) { await new Promise<void>(resolve => setImmediate(resolve)); turns++; } })();
+    try { await prepareRunFacets(db(), getDbPath()); } finally { preparing = false; spy.mockRestore(); }
+    await other;
+    expect(largest).toBe(20);
+    expect(turns).toBeGreaterThanOrEqual(RUNS / 20 - 1);
+    expect(observe(() => { runFacets(db(), getDbPath()); listRuns(db(), getDbPath(), { status: "failed" }); }).runsRead).toEqual([]);
+  });
+
+  test("preparing skips what is known, stops when nobody waits, and never hides a write made meanwhile", async () => {
+    let checks = 0;
+    await prepareRunWindow(db(), getDbPath(), "1 = 1", [], () => ++checks > 3);
+    expect(observe(() => runFacets(db(), getDbPath())).runsRead).toHaveLength(RUNS - 60);
+    clearRunFactsCache();
+    const prepared = prepareRunList(db(), getDbPath(), { status: "completed_with_errors" });
+    db().run("UPDATE spans SET status='ERROR' WHERE run_id=? AND id='llm'", [id(RUNS - 1)]);
+    db().run("DELETE FROM spans WHERE run_id=?", [id(5)]);
+    db().run("DELETE FROM runs WHERE id=?", [id(5)]);
+    await prepared;
+    const { runs } = listRuns(db(), getDbPath(), { status: "completed_with_errors" });
+    expect(runs.map(run => run.id)).toEqual([id(RUNS - 1)]);
+    expect(listRuns(db(), getDbPath(), { q: id(5) }).total).toBe(0);
+    let calls = 0;
+    await prepareRunList(db(), getDbPath(), { limit: "10" }, () => { calls++; return false; });
+    expect(calls).toBe(0); // The default page reads only its own runs, so there is nothing to prepare.
   });
 
   test("time order pages are exactly the full ordering, through ties, bounds and both directions", () => {
