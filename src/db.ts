@@ -93,7 +93,9 @@ function restrictDatabaseFiles(dbPath: string): void {
   }
   for (const file of [realPath, `${realPath}-wal`, `${realPath}-shm`]) {
     try {
-      fs.chmodSync(file, 0o600);
+      const stat = fs.statSync(file);
+      // A mistaken path can name a folder, and an owner may have write-protected the file on purpose.
+      if (stat.isFile()) fs.chmodSync(file, stat.mode & 0o700);
     } catch {
       // Absent sidecar, or a filesystem or owner that refuses mode changes; the database still works.
     }

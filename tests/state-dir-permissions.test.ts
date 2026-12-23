@@ -73,3 +73,32 @@ test.skipIf(process.platform === "win32")("a database reached through a symlink 
   symlinkSync(target, link);
   expect(await openedModes(link)).toEqual({ db: 0o600, "-wal": 0o600, "-shm": 0o600 });
 });
+
+/** Opens a database path that may be unusable and reports whether that worked. */
+async function opens(dbPath: string): Promise<boolean> {
+  const child = Bun.spawn([process.execPath, "-e", `const { getDrizzleDb, closeDb } = await import(${dbModule}); getDrizzleDb(); closeDb();`], {
+    env: { ...process.env, RUNPHANTOM_DB_PATH: dbPath },
+    stdout: "ignore",
+    stderr: "ignore",
+  });
+  return (await child.exited) === 0;
+}
+
+test.skipIf(process.platform === "win32")("a database path that names a folder leaves the folder usable", async () => {
+  const folder = path.join(root, "mistaken");
+  for (const name of ["", ".db", ".db-wal", ".db-shm"]) {
+    mkdirSync(folder + name);
+    chmodSync(folder + name, 0o755);
+  }
+  expect(await opens(folder)).toBe(false);
+  expect(await opens(`${folder}.db`)).toBe(false);
+  for (const name of ["", ".db", ".db-wal", ".db-shm"]) expect(mode(folder + name)).toBe(0o755);
+});
+
+test.skipIf(process.platform === "win32")("a write-protected database is not made writable", async () => {
+  const dbPath = path.join(root, "protected.db");
+  expect(await opens(dbPath)).toBe(true);
+  chmodSync(dbPath, 0o444);
+  await opens(dbPath);
+  expect(mode(dbPath)).toBe(0o400);
+});
