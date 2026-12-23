@@ -5,7 +5,7 @@ import { compareExact, exactNumber } from "./exact-number";
 import { firstDifference } from "./json-difference";
 import { JSON_SOURCE_SCHEMAS, judgeSource, parseSource, sourceLabel, typeWord, type Judgement } from "./json-source";
 import { holdsMask } from "./masks";
-import { includesText, nearMiss, plainTypography, type SearchOptions } from "./text-search";
+import { nearMiss, searchIn, plainTypography, type Found, type SearchOptions } from "./text-search";
 import { boundsLabel, oneOf, parseFlag, plural, refuse, shown } from "./parsing";
 
 export const VALUE_LIMITS = { MAX_CHOICES: 20 } as const;
@@ -84,15 +84,21 @@ function parse(value: Record<string, unknown>): ValueRule {
 const pass: Judgement = { status: "pass", reason: "The value meets this check." };
 const fail = (reason: string): Judgement => ({ status: "fail", reason });
 
+function judgeFound(found: Found, there: Judgement, absent: () => Judgement): Judgement {
+  return found === "yes" ? there : found === "no" ? absent() : { status: "inconclusive", reason: "The text is there, but it is unclear whether it stands there as a whole word or number." };
+}
 function judgeText(test: Extract<ValueTest, { ignoreCase?: true }>, value: string): Judgement {
-  const masked = holdsMask(value), found = (wanted: string) => includesText(value, wanted, test as SearchOptions, masked);
+  const find = searchIn(value, test as SearchOptions);
   const prepare = (text: string) => { const plain = "ignoreTypography" in test && test.ignoreTypography ? plainTypography(text) : text; return test.ignoreCase ? foldCase(plain) : plain; };
   switch (test.is) {
-    case "contains": return found(test.text) ? pass : fail(`The text does not contain the expected text.${nearMiss(value, test.text, test)}`);
-    case "notContains": return found(test.text) ? fail("The text contains something it must not.") : { ...pass, reason: `${pass.reason}${nearMiss(value, test.text, test)}` };
+    case "contains": return judgeFound(find(test.text), pass, () => fail(`The text does not contain the expected text.${nearMiss(value, test.text, test)}`));
+    case "notContains": return judgeFound(find(test.text), fail("The text contains something it must not."), () => ({ ...pass, reason: `${pass.reason}${nearMiss(value, test.text, test)}` }));
     case "startsWith": return prepare(value).startsWith(prepare(test.text)) ? pass : fail("The text does not start as expected.");
     case "endsWith": return prepare(value).endsWith(prepare(test.text)) ? pass : fail("The text does not end as expected.");
-    case "containsAny": return test.texts.some(found) ? pass : fail("The text contains none of the expected texts.");
+    case "containsAny": {
+      const found = test.texts.map(find);
+      return judgeFound(found.includes("yes") ? "yes" : found.includes("unclear") ? "unclear" : "no", pass, () => fail("The text contains none of the expected texts."));
+    }
     case "pattern": {
       const pattern = parseTextPattern(test.pattern);
       if (!pattern.ok) return { status: "inconclusive", reason: "The saved pattern is not valid." };
@@ -119,6 +125,7 @@ function judge(test: ValueTest, value: unknown, fromResponse: boolean): Judgemen
   const judged = judgeVisible(test, value, fromResponse);
   if (test.is === "exists" || test.is === "type" || !holdsMask(value)) return judged;
   if (typeof value !== "string" && test.is === "length") return judged;
+  if (judged.status === "inconclusive") return judged;
   if ((test.is === "contains" || test.is === "containsAny") && judged.status === "pass" || test.is === "notContains" && judged.status === "fail") return judged;
   return { status: "inconclusive", reason: "Part of the value was masked." };
 }

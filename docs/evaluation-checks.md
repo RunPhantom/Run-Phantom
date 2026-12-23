@@ -42,10 +42,11 @@ Some rules apply to all of them:
 - If the model asked for a tool and the trace has no step for it, checks on that tool cannot be decided. If a reply was
   cut, withheld or not captured at all, it might hide such a request, so no tool can be proven unused.
 - "Contains" finds text inside longer words too: `4` is found in `14`. With "Whole words and numbers only" (`"wholeWords": true`)
-  it is not, nor in `4.5`, `1,234` or `-4`, but `129` is still found in `129.00`. Chinese, Japanese, Korean, Thai, Arabic and Hebrew
+  it is not, nor in `4.5`, `-4` or `4k`, but `4` is found in `4 kg` and `4kg`, and `129` in `129.00`. In `4,5`, which can be one number or
+  two, the check cannot decide. Chinese, Japanese, Korean, Thai, Arabic and Hebrew
   text is searched as before, because its words have no such edge. Expected answers from an imported file use this option.
 - Models often write `can’t` with a curly quote or `10 USD` with a special space. `"ignoreTypography": true` treats these like the plain
-  characters. A failed check says when only the letter case, such characters or a longer word stood in the way.
+  characters. A failed "contains" check says when only the letter case, such characters or a longer word stood in the way.
 - Unreadable, redacted, masked or cut-off values cannot be checked. They are never treated as empty.
 - A mask is a marker in brackets such as `[REDACTED]`, `<masked>` or `<EMAIL_ADDRESS>`, four or more stars, or a crossed-out
   group such as `XXX-XX-1234`. A mask in another form is read as ordinary text. Text beside a mask still counts.

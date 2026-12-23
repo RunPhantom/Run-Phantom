@@ -15,20 +15,32 @@ const plain = (text: string, reply: string) => judge({ is: "contains", text, ign
 describe("whole words and numbers", () => {
   test("a part of a longer word or number is not found", () => {
     for (const [text, reply] of [["4", "It is 14."], ["4", "It is 41."], ["4", "It is 4.5."], ["5", "It is 4.5."], ["234", "It is 1,234."], ["1", "It is 1,234."], ["4", "It is -4 degrees."], ["4", "It is \u22124."], ["4", "(-4)"], ["no", "I do not know."], ["no", "nobody"],
-      ["art", "a cart"], ["caf", "café"], ["cafe", "cafe\u0301"], ["$12", "It costs $129."], ["$12", "It costs $12.50."], ["129", "129.000 units"], ["129", "129.005"], ["да", "дата"], ["id", "user_id"], ["v1", "v12"]]) expect([text, reply, whole(text, reply)]).toEqual([text, reply, "fail"]);
+      ["art", "a cart"], ["caf", "café"], ["cafe", "cafe\u0301"], ["$12", "It costs $129."], ["$12", "It costs $12.50."], ["129", "129.000 units"], ["129", "129.005"], ["да", "дата"], ["id", "user_id"], ["v1", "v12"], ["234", "1'234"], ["1", "1,234,567"], ["4", "-$4"], ["4", "$-4"], ["5", "It is .5"], ["10", "10⁶"], ["10", "10^6"], ["1", "1½"], ["4", "4k"], ["5", "$5M"], ["4", "4a7f"], ["12", "A12"], ["The answer is 4.", "The answer is 4.5"], [".5", "4.5"], ["-4", "10-4"]]) expect([text, reply, whole(text, reply)]).toEqual([text, reply, "fail"]);
   });
   test("the word or number itself is found", () => {
     for (const [text, reply] of [["4", "It is 4."], ["4", "4"], ["4", "14, then 4"], ["4", "2-4 days"], ["4", "order-4"], ["4", "4, 5 and 6"], ["-4", "It is -4."], ["1,234", "It is 1,234."], ["4.5", "4.5%"], ["129", "$129.00 was refunded"], ["$129", "$129.00."], ["129", "129,00 €"],
-      ["no", "No, no."], ["no", "\"no\""], ["can", "can't"], ["Paris", "**Paris**"], ["New York", "in New York, today"], ["(ok)", "all(ok)now"], ["C++", "C++20"], ["да", "да, конечно"]]) expect([text, reply, whole(text, reply)]).toEqual([text, reply, "pass"]);
+      ["no", "No, no."], ["no", "\"no\""], ["can", "can't"], ["Paris", "**Paris**"], ["New York", "in New York, today"], ["(ok)", "all(ok)now"], ["C++", "C++20"], ["да", "да, конечно"], ["Paris", "It is _Paris_."], ["Paris", "__Paris__"], ["42", "is __42__."], ["42", "`42` ~~42~~"], ["4", "4kg"], ["30", "30ms"], ["4%", "3%-4%"], ["2", "[1,2,3]"], ["3", "1,2,3"], ["4", "[4,5]"], ["200", "[100,200]"], ["Paris", "**Paris** for [EMAIL]"], ["Paris", "**Paris**, card ****"]]) expect([text, reply, whole(text, reply)]).toEqual([text, reply, "pass"]);
   });
   test("scripts that write no space between words are searched as text", () => {
     for (const [text, reply] of [["東京", "東京です"], ["서울", "서울은 큽니다"], ["ไทย", "ประเทศไทยครับ"], ["القاهرة", "والقاهرة"], ["4", "4個あります"]]) expect([text, whole(text, reply)]).toEqual([text, "pass"]);
   });
   test("a mask beside a word can hide the rest of it", () => {
-    expect(whole("12", "Card 12****")).toBe("inconclusive");
+    for (const reply of ["Card 12****", "Card 12••••", "Card 12████", "Card 12(redacted)", "Card 12{REDACTED}", "Card 12<masked>", "Total 12.****", "****12"]) {
+      expect([reply, whole("12", reply)]).toEqual([reply, "inconclusive"]);
+      expect([reply, judge({ is: "notContains", text: "12", wholeWords: true }, reply).status]).toEqual([reply, "inconclusive"]);
+    }
     expect(whole("12", "Order 12, card ****")).toBe("pass");
     expect(judge({ is: "notContains", text: "12", wholeWords: true }, "Card 12****").status).toBe("inconclusive");
     expect(judge({ is: "notContains", text: "12", wholeWords: true }, "Order 12, card ****").status).toBe("fail");
+  });
+  test("a comma that can part one number or two decides nothing", () => {
+    for (const [text, reply] of [["4", "4,5 kg"], ["5", "4,5 kg"]]) {
+      expect(judge({ is: "contains", text, wholeWords: true }, reply)).toMatchObject({ status: "inconclusive", reason: "Response: The text is there, but it is unclear whether it stands there as a whole word or number." });
+      expect(judge({ is: "notContains", text, wholeWords: true }, reply).status).toBe("inconclusive");
+    }
+    expect(whole("4", "4,5 or 4")).toBe("pass");
+    expect(judge({ is: "containsAny", texts: ["4", "kg"], wholeWords: true }, "4,5 kg").status).toBe("pass");
+    expect(judge({ is: "containsAny", texts: ["4", "lb"], wholeWords: true }, "4,5 kg").status).toBe("inconclusive");
   });
   test("applies to every wanted text and to what must not be said", () => {
     expect(judge({ is: "containsAny", texts: ["4", "four"], wholeWords: true }, "14").status).toBe("fail");
@@ -39,7 +51,7 @@ describe("whole words and numbers", () => {
 
 describe("typography", () => {
   test("quotes, dashes, spaces and accents that look the same are the same", () => {
-    for (const [text, reply] of [["can't", "I can\u2019t do it"], ['"ok"', "He said \u201Cok\u201D"], ["10 USD", "10\u202FUSD"], ["10 USD", "10\u00A0USD"], ["well-known", "well\u2011known"], ["2024-2025", "2024\u20132025"], ["café", "cafe\u0301"], ["wait...", "wait\u2026"], ["shipping", "ship\u00ADping"], ["a\nb", "a\r\nb"], ["can\u2019t", "can't"]]) {
+    for (const [text, reply] of [["can't", "I can\u2019t do it"], ['"ok"', "He said \u201Cok\u201D"], ["10 USD", "10\u202FUSD"], ["10 USD", "10\u00A0USD"], ["well-known", "well\u2011known"], ["2024-2025", "2024\u20132025"], ["café", "cafe\u0301"], ["wait...", "wait\u2026"], ["shipping", "ship\u00ADping"], ["a\nb", "a\r\nb"], ["can\u2019t", "can't"], ['"Paris"', "\u201EParis\u201C"], ["Total - 4", "Total \u2014 4"]]) {
       expect([text, plain(text, reply)]).toEqual([text, "pass"]);
     }
   });
@@ -51,6 +63,17 @@ describe("typography", () => {
     expect(judge({ is: "endsWith", text: "10 USD", ignoreTypography: true }, "is 10\u202FUSD").status).toBe("pass");
     expect(judge({ is: "contains", text: "10 USD", ignoreTypography: true, wholeWords: true }, "is 110\u202FUSD").status).toBe("fail");
   });
+  test("a long dash before a number is no minus", () => {
+    for (const reply of ["**Answer**\u201442", "\u201CAnswer\u201D\u201442", "Answer \u201442", "\u201442", "Answer\u201442"]) expect([reply, judge({ is: "contains", text: "42", ignoreTypography: true, wholeWords: true }, reply).status]).toEqual([reply, "pass"]);
+  });
+  test("long runs of accents and many wanted texts stay cheap", () => {
+    const started = performance.now(), texts = Array.from({ length: 20 }, (_, index) => `w${index}`);
+    for (const reply of ["e" + "\u0301\u0323".repeat(4000), "a".repeat(16000), "1,".repeat(8000), "([".repeat(8000)]) {
+      judge({ is: "containsAny", texts, ignoreTypography: true, wholeWords: true }, reply);
+      for (const text of ["a", "1", "e", "zz"]) { judge({ is: "contains", text, ignoreTypography: true, wholeWords: true }, reply); judge({ is: "contains", text }, reply); }
+    }
+    expect(performance.now() - started).toBeLessThan(1500);
+  });
   test("text without a visible character is refused, because every reply would hold it", () => {
     expect(() => rule({ is: "contains", text: "\u200B", ignoreTypography: true })).toThrow("no visible characters");
   });
@@ -60,8 +83,8 @@ describe("a failure says what stood in the way", () => {
   const old = (operation: "contains" | "notContains" | "equals", value: string, reply: string) => evaluateRule({ kind: "output", operation, value }, replying(reply));
   test("for saved checks and new ones, without a change of the verdict", () => {
     expect(old("contains", "Paris", "PARIS")).toMatchObject({ status: "fail", reason: "The response does not contain the expected text. It is there with other upper or lower case letters." });
-    expect(old("contains", "can't", "I can\u2019t")).toMatchObject({ status: "fail", reason: "The response does not contain the expected text. It is there with other quotes, dashes or spaces." });
-    expect(old("notContains", "can't", "I can\u2019t")).toMatchObject({ status: "pass", reason: "The response does not contain the unwanted text. It is there with other quotes, dashes or spaces." });
+    expect(old("contains", "can't", "I can\u2019t")).toMatchObject({ status: "fail", reason: "The response does not contain the expected text. It is there with characters that look alike, such as other quotes, dashes or spaces." });
+    expect(old("notContains", "can't", "I can\u2019t")).toMatchObject({ status: "pass", reason: "The response does not contain the unwanted text. It is there with characters that look alike, such as other quotes, dashes or spaces." });
     expect(old("contains", "Paris", "Rome").reason).toBe("The response does not contain the expected text.");
     expect(old("contains", "4", "14").status).toBe("pass");
     expect(old("equals", "Paris", "Paris\n")).toMatchObject({ status: "fail", reason: "The response is not the expected text. Only spaces or line breaks at its start or end differ." });
