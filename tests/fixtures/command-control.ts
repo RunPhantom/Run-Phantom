@@ -9,6 +9,7 @@ import type { EvaluationReport } from "../../src/evaluations/report";
 import { api, db, experiment, file, isOk, origin, play, until } from "./batch-daemon";
 import { answers, rule } from "../helpers/evaluation-w3-b";
 import { holdLifeline, openLifelines } from "../helpers/lifeline";
+import { childWaitMs } from "../helpers/state-wait";
 import type { Step } from "./command-agent";
 
 const root = path.resolve(import.meta.dir, "../.."), directory = mkdtempSync(path.join(realpathSync(os.tmpdir()), "rp-exec-")), target = path.join(directory, "cases.json");
@@ -90,14 +91,17 @@ await play({
   async asked() {
     // A person in a terminal is asked. Only a clear yes starts anything.
     save(file(1)); plan({});
+    // Ends before the limit of the scenario, so that a stall shows what the terminal had printed.
+    const deadline = Date.now() + childWaitMs(45_000);
     // The Enter key sends a carriage return. A Windows console does not take a line feed for it and would wait forever.
     for (const [answer, code] of [["n\r", 2], ["\r", 2], ["\u0003", 2], ["y\r", 0]] as const) {
       let shown = "", answered = false;
       const child = Bun.spawn([...command, "eval", "exec", target, "--url", origin(), "--trace-wait", "1", "--", ...AGENT], { cwd: directory, env: { HOME: os.homedir(), USERPROFILE: os.homedir(), PATH: process.env.PATH!, TERM: "xterm", ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
         terminal: { cols: 120, rows: 40, data(terminal, data) { shown += Buffer.from(data).toString(); if (!answered && /Start 1 run\?\s*\[y\/N\]/.test(visible(shown))) { answered = true; terminal.write(answer); } } } });
-      // Ends well before the scenario does, so that a stall shows what the terminal had printed.
-      const stalled = setTimeout(() => { child.kill(); shown += answered ? "\n[no end after the answer]" : "\n[no question was seen]"; }, 25_000), ended = await child.exited;
-      clearTimeout(stalled); assert.equal(ended, code, JSON.stringify(shown)); const painted = shown; shown = visible(painted);
+      let stall = "";
+      const timer = setTimeout(() => { stall = answered ? "no end after the answer" : "the question was not seen"; child.kill("SIGKILL"); }, deadline - Date.now()), ended = await child.exited;
+      clearTimeout(timer); assert.equal(stall, "", JSON.stringify(shown)); assert.equal(ended, code, JSON.stringify(shown));
+      const painted = shown; shown = visible(painted);
       assert.equal(calls().length, code ? 0 : 1, shown); assert.match(shown, code ? /Nothing was started/ : /Passed/);
       assert.equal(painted.includes("\u001b[31m"), false, "ordinary lines are not errors");
     }
