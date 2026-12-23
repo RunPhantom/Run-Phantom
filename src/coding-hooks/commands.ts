@@ -5,10 +5,11 @@ import path from "node:path";
 import { closeDb, getDbPath, getDrizzleDb } from "../db";
 import { capabilityOwnerKey } from "./capability";
 import { executeHookManagement, parseHookManagementCommand, type HookManagementCommand } from "./configuration";
-import { ClaudeHookManagement } from "./management";
+import { ClaudeHookManagement, installationIdForSettings } from "./management";
 import { CodingHookStore } from "./store";
 import { parseTransitionV2 } from "./context-v2";
 import { hookVendorForSettings } from "./shared";
+import { IS_PACKAGED_RUNTIME } from "../version";
 import { HookRefusal, hookDigest, isHex } from "./protocol";
 
 const HOOKS_USAGE = "usage: runphantom hooks install|uninstall|doctor|unregister claude|cursor [--global|--local] [--cwd PATH] [--full --consent-full]\n       runphantom hooks install|doctor|uninstall codex --local --cwd PATH [--full --consent-full] [--port PORT]";
@@ -31,7 +32,7 @@ function command(argv: string[]): HookManagementCommand {
     else throw new Error(`unknown hooks argument: ${argv[i]}\n${HOOKS_USAGE}`);
   }
   if (captureMode === "full" && (scope !== "local" || !fullConsent)) throw new Error("Recording prompts and replies needs all three flags: --local --full --consent-full");
-  if (action === "install") requireProjectFolder(workspace);
+  if (action === "install" || action === "doctor") requireProjectFolder(workspace);
   return parseHookManagementCommand({ action, scope, workspace, captureMode, fullConsent, ...(argv[1] === "cursor" ? { vendor: "cursor" } : {}) });
 }
 function managementPort(): number {
@@ -104,6 +105,19 @@ function activationIds(argv: string[]): string[] {
   for (let offset = 2; offset < argv.length; offset += 2) { if (argv[offset] !== "--installation-id" || !isHex(argv[offset + 1], 32)) throw new Error("Invalid selected hook installations"); ids.push(argv[offset + 1]); }
   return ids;
 }
+/** Names the install command when `doctor` failed because this scope was never installed; null for any other failure. */
+async function missingInstallation(argv: string[]): Promise<string | null> {
+  let input: HookManagementCommand;
+  try { input = command(argv); } catch { return null; }
+  const global = input.scope === "global", home = realpathSync(os.homedir()), vendor = argv[1];
+  let id: string;
+  if (vendor === "cursor") id = (await import("./cursor-install")).cursorInstallationId(input.scope, path.join(global ? home : input.workspace, ".cursor/hooks.json"));
+  else id = installationIdForSettings(input.scope, global ? path.join(path.resolve(process.env.CLAUDE_CONFIG_DIR || path.join(home, ".claude")), "settings.json") : path.join(input.workspace, ".claude/settings.local.json"));
+  if (new CodingHookStore(getDrizzleDb().$client).readInstallation(id)) return null;
+  const absent = `No ${vendor} hooks are installed for this project.`;
+  if (process.platform === "win32") return `${absent} Session capture is not available on Windows.`;
+  return `${absent} Add them with:\n  ${IS_PACKAGED_RUNTIME ? "runphantom" : "bun x runphantom-dev"} hooks install ${vendor} --${input.scope} --cwd '${input.workspace.replace(/'/g, "'\\''")}'`;
+}
 export async function cmdCodingHooks(argv: string[], start?: HookDaemonStarter): Promise<number> {
   if (["-h", "--help", "help"].includes(argv[0])) { console.log(HOOKS_USAGE); return 0; }
   if (argv[1] === "codex") {
@@ -112,7 +126,8 @@ export async function cmdCodingHooks(argv: string[], start?: HookDaemonStarter):
   }
   try { console.log(JSON.stringify(await (argv[0] === "activate-context-v2" ? manageClaudeContextActivation(activationIds(argv)) : manageClaudeHooks(command(argv), start)))); return 0; }
   catch (error) {
-    if (argv[0] === "doctor" && error instanceof Error && "code" in error && error.code === "ENOENT") console.error(`No ${argv[1]} hooks are installed for this project. Add them with \`runphantom hooks install ${argv[1]}\`.`);
+    const missing = argv[0] === "doctor" ? await missingInstallation(argv) : null;
+    if (missing) console.error(missing);
     else console.error(error instanceof Error ? error.message : "Hook management unavailable");
     return 64;
   }

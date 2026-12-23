@@ -32,7 +32,7 @@ import fs from "fs";
 import { RUNPHANTOM_BIND_HOST } from "../src/local-access";
 import { createServer } from "../src/server";
 import { getDbPath } from "../src/db";
-import { isPortFree } from "../src/port-check";
+import { isPortAnswering, isPortFree } from "../src/port-check";
 
 function pidOnPort(port: number): string | null {
   try {
@@ -45,7 +45,7 @@ function pidOnPort(port: number): string | null {
 }
 
 async function checkPortsOrExit(ports: { port: number; label: string }[]): Promise<void> {
-  const free = await Promise.all(ports.map((p) => isPortFree(p.port)));
+  const free = await Promise.all(ports.map(async (p) => await isPortFree(p.port) && !await isPortAnswering(p.port)));
   const conflicts = ports.filter((_, index) => !free[index]);
   if (conflicts.length === 0) return;
   console.error("\n  Cannot start dev:examples — ports already in use:\n");

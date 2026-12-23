@@ -32,6 +32,17 @@ export function isPortFree(port: number, host: string = RUNPHANTOM_BIND_HOST): P
   });
 }
 
+/** macOS lets a loopback bind succeed beside a wildcard listener, so a free bind alone does not prove nobody answers. */
+export function isPortAnswering(port: number, host: string = RUNPHANTOM_BIND_HOST): Promise<boolean> {
+  return new Promise((resolve) => {
+    const socket = net.connect({ port, host });
+    const settle = (answering: boolean) => { socket.destroy(); resolve(answering); };
+    socket.setTimeout(1_000, () => settle(false));
+    socket.once("connect", () => settle(true));
+    socket.once("error", () => settle(false));
+  });
+}
+
 export async function findFreePort(startPort: number): Promise<number> {
   if (!Number.isInteger(startPort) || startPort < 1 || startPort > MAX_PORT) {
     throw new Error(`invalid port: ${startPort}`);

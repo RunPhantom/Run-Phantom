@@ -49,7 +49,10 @@ export async function manageCodexHooks(action: "install" | "uninstall" | "doctor
     if (original) reg = decodeRegistration(original);
     else {
       if (action !== "install") return { configuration: "missing", captureVerified: false };
-      const codexHome = await realpath(options.codexHome ?? path.join(home, ".codex"));
+      const requestedHome = options.codexHome ?? path.join(home, ".codex");
+      let codexHome: string;
+      try { codexHome = await realpath(requestedHome); }
+      catch (error) { if (missing(error)) fail(`Codex folder not found: ${requestedHome}. Start Codex once, then retry.`); throw error; }
       const argv = options.executable ?? (IS_PACKAGED_RUNTIME ? [process.execPath] : [process.execPath, "--no-env-file", SOURCE_ENTRY]);
       if (!argv.length || argv.some(s => typeof s !== "string" || !s || /[\0\r\n]/.test(s)) || !canonicalPath(argv[0])) fail("invalid_executable");
       reg = { version: 1, id, enabled: true, workspace, sessionsRoot: path.join(codexHome, "sessions"), port: options.port ?? 5947, command: [...argv, "hooks", "handle", "codex", "--registration-file", file, "--installation-id", id].map(quote).join(" ") };

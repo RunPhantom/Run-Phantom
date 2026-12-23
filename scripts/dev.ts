@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { isPortFree } from "../src/port-check";
+import { isPortAnswering, isPortFree } from "../src/port-check";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -21,7 +21,7 @@ export interface PortProbe {
 
 const systemPorts: PortProbe = {
   // Vite listens on `localhost`, which can resolve to ::1 while the daemon uses 127.0.0.1.
-  isFree: async port => await isPortFree(port) && await isPortFree(port, "localhost"),
+  isFree: async port => await isPortFree(port) && await isPortFree(port, "localhost") && !await isPortAnswering(port),
   isRunPhantom: async port => {
     try {
       const response = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1_000) });
@@ -168,7 +168,13 @@ export async function runDev(
   }
 }
 
+/** Loopback requests must not go through HTTP_PROXY: a proxy cannot reach this machine's ports. */
+export function withLoopbackDirect(env: NodeJS.ProcessEnv): string {
+  return [env.NO_PROXY || env.no_proxy, "localhost", "127.0.0.1"].filter(Boolean).join(",");
+}
+
 async function main(): Promise<void> {
+  process.env.NO_PROXY = process.env.no_proxy = withLoopbackDirect(process.env);
   let ports: DevPorts;
   try { ports = await chooseDevPorts(); }
   catch (error) {

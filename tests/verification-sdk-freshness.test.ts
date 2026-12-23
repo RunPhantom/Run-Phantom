@@ -84,6 +84,6 @@ describe("browser SDK freshness across Bun releases", () => {
 
   test("CI and the generator pin the same Bun release", () => {
     const workflow = fs.readFileSync(path.resolve(import.meta.dir, "../.github/workflows/ci.yml"), "utf8");
-    expect(workflow).toContain(`bun-version: ${GENERATOR_BUN_VERSION}\n`);
+    expect(workflow.split(/\r?\n/).map(line => line.trim())).toContain(`bun-version: ${GENERATOR_BUN_VERSION}`);
   });
 });

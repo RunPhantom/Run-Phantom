@@ -54,6 +54,18 @@ test("doctor before any install says the hooks are not installed", async () => {
   expect(result.status).toBe(64);
   expect(result.error).toContain("No claude hooks are installed for this project.");
   expect(result.error).not.toContain("ENOENT");
+  expect(result.error).toContain(process.platform === "win32" ? "not available on Windows" : `bun x runphantom-dev hooks install claude --global --cwd '${home}'`);
+});
+
+test("doctor names a mistyped project folder", async () => {
+  const missing = path.join(home, "typo");
+  expect((await hooks("doctor", "claude", "--local", "--cwd", missing)).error).toContain(`Project folder not found: ${missing}`);
+});
+
+test.skipIf(process.platform === "win32")("installing for Codex before Codex has run says what is missing", async () => {
+  const result = await hooks("install", "codex", "--local", "--cwd", home, "--full", "--consent-full");
+  expect(result.error).toContain("Codex folder not found");
+  expect(result.error).toContain("Start Codex once");
 });
 
 test.skipIf(process.platform === "win32")("Codex doctor before any install reports missing and creates nothing", async () => {
