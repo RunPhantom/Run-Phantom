@@ -177,8 +177,8 @@ export interface Snapshot {
     masked?: true;
     /** Set when the reply is empty and the capture proves that the agent wrote nothing. False when a model call wrote an answer that the reply lacks. Unless it is true, an empty reply decides nothing. */
     empty?: boolean;
-    /** Why the text is not the whole reply: the capture cut it, or a hash stands in its place. */
-    doubt?: "cut" | "hashed" };
+    /** Why the text is not the reply: the capture cut it, a hash stands in its place, or it is only an empty wrapper. */
+    doubt?: "cut" | "hashed" | "empty" };
   tools: Array<{ spanId: string; name: string; startedAt: number | null; endedAt: number | null; error: boolean; arguments?: ToolArgumentEvidence; result?: ToolResultEvidence;
     /** An earlier step with the same call ID that ran at the same time. */
     sameCallAs?: string }>;

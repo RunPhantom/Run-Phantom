@@ -24,12 +24,15 @@ const all = (snapshot: Snapshot, rules: Rule[]) => rules.map(rule => evaluateRul
 describe("a run whose last model call asked for a tool", () => {
   const first = chat(messages(says("Let me look that up."), asks()));
   test("did not finish when nobody recorded a reply of the agent", () => {
-    const sdk = span("chat", "LLM_GENERATION", { "ai.operationId": "ai.generateText.doGenerate", "ai.response.text": "Let me look that up.", "ai.response.toolCalls": '[{"toolCallId":"1","toolName":"lookup_order","input":"{}"}]', "ai.response.finishReason": "tool-calls" });
+    const sdk = span("chat", "LLM_GENERATION", { "ai.operationId": "ai.generateText.doGenerate", "ai.response.text": "Let me look that up.", "ai.response.toolCalls": '[{"toolCallId":"1","toolName":"lookup_order","input":"{}"}]', "ai.response.finishReason": "tool-calls" }, { output_payload: '{"status":"sent"}' });
     for (const captured of [capture(root(), first, ran()), capture(root(), sdk, ran()), capture(root(""), first, ran()), capture(root(), first, ran(), span("embed", "LLM_GENERATION", { "gen_ai.operation.name": "embeddings" }, { start_time_ms: 30, end_time_ms: 35 }))]) {
       expect(captured.ending).toBe("unanswered");
       expect(all(captured, [...REPLY, ...TOOLS])).toEqual(open([...REPLY, ...TOOLS]));
       expect(captured.warnings.join(" ")).toContain("The last model call asked for a tool, and no reply of the agent was recorded after it. The agent did not finish");
     }
+    // A step around the agent that is none itself holds its state, and naming an output tool is not using it.
+    const workflow = span("root", "TRACE", {}, { parent_span_id: null, start_time_ms: 1, end_time_ms: 100, output_payload: '{"messages":[{"type":"tool","content":"shipped"}]}' });
+    for (const captured of [capture(workflow, first, ran()), capture(root(), chat(messages(says("Let me look."), asks()), {}, { "gen_ai.tool.definitions": '[{"name":"final_result"}]', "gen_ai.system_instructions": "Call final_result at the end." }), ran())]) expect([captured.ending, ...all(captured, REPLY)]).toEqual(["unanswered", ...open(REPLY)]);
     // What it did wrong stays wrong.
     expect(evaluateRule({ kind: "tools", operation: "forbidden", names: ["lookup_order"] }, capture(root(), first, ran())).status).toBe("fail");
   });
@@ -37,7 +40,9 @@ describe("a run whose last model call asked for a tool", () => {
     for (const captured of [capture(root(), first, ran(), answer()), capture(root("It is on its way."), first, ran())]) {
       expect(captured.ending).toBe("finished"); expect(all(captured, [...REPLY, ...TOOLS])).toEqual(pass([...REPLY, ...TOOLS]));
     }
-    expect(capture(root(), chat(messages(asks("final_result")))).ending).toBe("finished");
+    for (const name of ["final_result", "final_result_Answer"]) expect(capture(root(), chat(messages(asks(name)))).ending).toBe("finished");
+    const hosted = [{ ...asks("web_search"), builtin: true }, { type: "tool_call_response", id: "1", result: {} }, says("It is on its way.")], forced = span("chat", "LLM_GENERATION", { "ai.operationId": "ai.generateObject.doGenerate", "ai.response.object": '{"status":"sent"}', "ai.response.finishReason": "tool-calls" }, { output_payload: '{"status":"sent"}' });
+    for (const captured of [capture(root(), chat(messages(...hosted), {}, { "gen_ai.response.finish_reasons": '["stop"]' })), capture(root(), forced)]) { expect(captured.ending).toBe("finished"); expect(all(captured, REPLY)).toEqual(pass(REPLY)); }
     expect(capture(root(""), chat(messages(asks())), ran())).toMatchObject({ ending: "finished", output: { empty: true } });
   });
 });
@@ -54,9 +59,20 @@ describe("a reply that the capture cut", () => {
       expect(judgeEvidence({ kind: "rubric", provider: "local", model: "m", requirements: [{ id: "a", text: "Polite" }] } as never, captured, INPUT).gap).toContain("was cut");
     }
   });
+  test("is cut as well after a comma, and broken JSON of the model stays a failure", () => {
+    const list = "We looked at the shipping records, the warehouse log, the invoice and the return label.";
+    expect(capture(root(list.slice(0, 53)), chat(messages(says(list)))).output.doubt).toBe("cut");
+    expect(evaluateRule({ kind: "json" }, capture(root(), chat(messages(says('{"id":1,"message":"sent",}'))))).status).toBe("fail");
+  });
+  test("a long run of white space is read quickly", () => {
+    const started = performance.now(); capture(root(`${"Your parcel left. "}${" ".repeat(60_000)}x`), chat(messages(says(`Your parcel left. ${" ".repeat(60_000)}x and more`))));
+    expect(performance.now() - started).toBeLessThan(2_000);
+  });
   test("is not mistaken for one that ends early or only looks like data", () => {
     const [sentence] = LONG.split(". ");
-    for (const [output, spans] of [[`${sentence}.`, [chat(whole)]], [LONG, [chat(whole)]], ["[Note] {draft} all good", [chat(messages(says("[Note] {draft} all good")))]], ['{"status":"sent"}', [chat(messages(says('{"status":"sent"}')))]], ["It is on its way", [chat(messages(says("It is on its way to you.")))]]] as const) {
+    for (const [output, spans] of [[`${sentence}.`, [chat(whole)]], [LONG, [chat(whole)]], ["[Note] {draft} all good", [chat(messages(says("[Note] {draft} all good")))]], ['{"status":"sent"}', [chat(messages(says('{"status":"sent"}')))]], ["It is on its way", [chat(messages(says("It is on its way to you.")))]],
+      ["Your parcel left the warehouse yesterday", [chat(messages(says("Your parcel left the warehouse yesterday TERMINATE")))]], ["Your parcel left the warehouse yesterday", [chat(messages(says("Your parcel left the warehouse yesterday [1]")))]],
+      ["Your parcel is on its way to you...", [chat(messages(says("Your parcel is on its way to you... It should arrive on Friday at the latest.")))]], ['{"id":1,"message":"sent",}', [chat(messages(says('{"id":1,"message":"sent",}')))]], ['{"title":"t","content":"sent"}\n\nLet me know.', [chat(messages(says('{"title":"t","content":"sent"}\n\nLet me know.')))]]] as const) {
       const captured = capture(root(output), ...spans);
       expect([output, captured.output.doubt, evaluateRule(without, captured).status]).toEqual([output, undefined, output.includes("refund") ? "fail" : "pass"]);
     }
@@ -74,11 +90,14 @@ describe("text that is no reply", () => {
     expect(normalizeStoredSpan({ name: "chat", span_type: "LLM_GENERATION", input_payload: null, output_payload: null, attributes: JSON.stringify({ "gen_ai.output.messages": messages({ type: "reasoning", content: thought }) }) }).outputPayload || null).toBeNull();
   });
   test("a wrapper around an empty reply is empty", () => {
-    for (const output of ['{"output":""}', '{"output":null}', '{"messages":[]}', '[{"role":"assistant","content":""}]', '{"role":"assistant","content":""}', '{"content":{"parts":[],"role":"model"},"id":"x"}', '{"messages":[{"role":"user","content":"Is my refund here?"},{"role":"assistant","content":""}]}']) {
+    for (const output of ['{"output":""}', '{"output":null}', '{"messages":[]}', '[{"role":"assistant","content":""}]', '{"role":"assistant","content":""}', '{"content":{"parts":[],"role":"model"},"id":"x"}', '{"messages":[{"role":"user","content":"Is my refund here?"},{"role":"assistant","content":""}]}',
+      '{"output":"","intermediate_steps":[]}', '{"outputs":{"output":""}}', '{"text":""}', '{"messages":[{"type":"human","content":"Is my refund here?"},{"type":"ai","content":""}]}']) {
       const captured = capture(root(output), span("chat", "LLM_GENERATION", { "gen_ai.operation.name": "chat" }));
       expect([output, ...all(captured, REPLY)]).toEqual([output, ...open(REPLY)]);
     }
-    for (const output of ['{"output":"On its way"}', '{"type":"order","amount":5}', '{"role":"admin"}', "[]", "{}", '{"messages":3}', '[{"role":"assistant","content":"On its way"}]']) {
+    // The same text is an answer if the model wrote it, or if another field holds one.
+    expect(all(capture(root('{"messages":[],"answer":"On its way"}'), span("chat", "LLM_GENERATION", { "gen_ai.operation.name": "chat" })), REPLY)).toEqual(pass(REPLY));
+    for (const output of ['{"messages":[]}', '{"output":null}', '{"messages":[{"id":1,"subject":"sent"}]}', '{"output":"On its way"}', '{"type":"order","amount":5}', '{"role":"admin"}', "[]", "{}", '{"messages":3}', '[{"role":"assistant","content":"On its way"}]']) {
       expect([output, evaluateRule(without, capture(root(output), chat(messages(says(output))))).status]).toEqual([output, "pass"]);
     }
   });

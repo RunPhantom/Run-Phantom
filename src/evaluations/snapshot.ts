@@ -5,10 +5,10 @@ import type { NormalizedSpan } from "../spans/normalized";
 import type { OtlpEvidence } from "../spans/otlp-evidence";
 import { outputCompletionEvidence, type OutputCompletion } from "../spans/completion";
 import { sanitizeWithReport } from "../verification/serialization";
-import { agentModelCalls, toolCoverageGap, wroteWords } from "./requested-tools";
+import { agentModelCalls, asksOnlyForOutput, toolCoverageGap, wroteWords } from "./requested-tools";
 import { isReplyless } from "./own-model-calls";
 import { receiptOf, wholeAttributes } from "./long-attributes";
-import { EMPTY_REPLY_CONTRADICTED, EMPTY_REPLY_UNPROVEN, emptyReplyGap, isCutStructure, isEmptyReply, isHash, isStartOf, statesEmptyReply } from "./empty-reply";
+import { EMPTY_REPLY_CONTRADICTED, EMPTY_REPLY_UNPROVEN, emptyReplyGap, isCutStructure, isEmptyReply, isEmptyWrapper, isHash, isStartOf, statesEmptyReply } from "./empty-reply";
 import { endingGap, runEnding } from "./run-ending";
 import { noModelCall } from "./tool-evidence";
 import { isResponseKey, modelEvents } from "./tool-requests";
@@ -392,12 +392,13 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
   const provenEmpty = emptyReply && (!!run.prompt_only || isPromptRun(views.map((view) => view.attrs)) || !contradicted
     && (wroteNothing || (gap?.unknown ?? null) === null && !gap?.silent && !gap?.noModel && modelCalls.some(({ view }) => !view.error)));
   if (emptyReply && !provenEmpty) warn(contradicted ? EMPTY_REPLY_CONTRADICTED : EMPTY_REPLY_UNPROVEN);
-  const isCut = (view: SpanView) => isCutStructure(view.output) || Object.entries(view.attrs).some(([key, value]) => isResponseKey(key) && isCutStructure(value));
+  const isCut = (view: SpanView) => isCutStructure(view.output) || Object.entries(view.attrs).some(([key, value]) => isResponseKey(key) && isCutStructure(value, key));
   const writing = mainGenerations.filter((view) => view.complete && view.output !== null).sort((a, b) => b.ended! - a.ended!)[0] as SpanView | undefined;
   // A tool can return a hash, and then the agent may answer with it.
   const doubt = !selected || safeOutput.value === null || emptyReply ? undefined
     : isCut(selected) || writing && writing !== selected && (isCut(writing) && writing.output === selected.output || typeof writing.output === "string" && typeof selected.output === "string" && isStartOf(selected.output, writing.output)) ? "cut" as const
-    : isHash(safeOutput.value) && !views.some((view) => view.row.span_type === "TOOL_CALL" && typeof view.output === "string" && view.output.includes(safeOutput.value!.trim())) ? "hashed" as const : undefined;
+    : source === "agentRoot" && isEmptyWrapper(safeOutput.value) && !generations.some((view) => typeof view.output === "string" && view.output.trim() === safeOutput.value!.trim()) ? "empty" as const
+    : isHash(safeOutput.value) && !input?.includes(safeOutput.value.trim()) && !views.some((view) => view.row.span_type === "TOOL_CALL" && typeof view.output === "string" && view.output.includes(safeOutput.value!.trim())) ? "hashed" as const : undefined;
   if (doubt) warn(emptyReplyGap({ value: safeOutput.value, spanId: null, source, complete: false, doubt })!);
   const groups = new Map<string, SpanView[]>();
   for (const view of generations) {
@@ -409,9 +410,10 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     inputTokens: metric(group, "inputTokens"), outputTokens: metric(group, "outputTokens"), costUsd: metric(group, "cost") }));
   if (groups.size > models.length) { truncated = true; warn("Provider/model evidence list was bounded."); }
   const ending = runEnding({ agents: new Set((innerAgent ? [innerAgent] : agentRoots).map((view) => view.row.id)), // The last own model call only stands in for a reply that nobody recorded.
-    reply: source === "agentRoot" || source === "selected" ? { value: selected!.output, spanId: selected!.row.id, unproven: emptyReply && !provenEmpty } : { value: roots.length === 1 && roots[0].row.span_type !== "LLM_GENERATION" ? roots[0].output ?? (typeof roots[0].attrs["output.value"] === "string" ? roots[0].attrs["output.value"] : null) : null, spanId: null },
+    reply: source === "agentRoot" || source === "selected" ? { value: selected!.output, spanId: selected!.row.id, unrecorded: emptyReply && !provenEmpty || doubt === "empty" } : { value: roots.length === 1 && roots[0].row.span_type !== "LLM_GENERATION" ? roots[0].output ?? (typeof roots[0].attrs["output.value"] === "string" ? roots[0].attrs["output.value"] : null) : null, spanId: null, unrecorded: true },
     steps: views.map((view) => ({ id: view.row.id, type: view.row.span_type, failed: view.error, started: view.started, ended: view.ended, above: ancestry.get(view.row.id)!.map((ancestor) => ancestor.row.id),
-      attributes: view.attrsAvailable ? view.attrs : wholeAttributes(view.row), output: view.output })) });
+      attributes: view.attrsAvailable ? view.attrs : wholeAttributes(view.row), output: view.output })),
+    answersWithTool: (id) => { const request = requests.find((item) => item.id === id); return !!request && asksOnlyForOutput(request); } });
   if (complete && ending !== "finished") warn(endingGap({ ending })!);
   const snapshot: Snapshot = {
     version: SNAPSHOT_VERSION, runId: run.id, runName: clipped(text(run.display_name ?? run.event_name ?? run.name ?? run.id) ?? "Unavailable", L.MAX_NAME), capturedAt: Date.now(),

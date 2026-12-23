@@ -110,7 +110,7 @@ function countModelCalls(spans: readonly CapturedSpan[]): { calls: number; repea
 }
 
 /** Half a JSON document is not the text a tool returned. A log line that starts with a bracket is, because it closes it. */
-function isCutJson(text: string): boolean {
+export function isCutJson(text: string): boolean {
   if (!/^\s*[[{]/.test(text)) return false;
   let depth = 0, quoted = false;
   for (let index = 0; index < text.length; index++) {
