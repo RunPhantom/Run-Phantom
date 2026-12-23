@@ -841,7 +841,8 @@ export async function createServer(port: number, options: { comparisons?: Compar
   }
   function recordTrace(body: Record<string, unknown>): void {
     const { updatedRunIds, spansPersisted } = persistParsedSpans(parseOtlpRequest(body));
-    broadcastTrace("spans", { runIds: updatedRunIds, count: spansPersisted });
+    // Lists of recent agent runs skip these, or one prompt run over a dataset would fill them.
+    broadcastTrace("spans", { runIds: updatedRunIds, count: spansPersisted, promptOnly: true });
   }
   hookController = new CodingHookController(hookOwner.store, runId => broadcastTrace("spans", { runIds: [runId] }));
 

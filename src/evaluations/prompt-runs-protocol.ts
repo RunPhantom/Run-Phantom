@@ -1,8 +1,10 @@
-import type { PromptRun, PromptRunPreview } from "./protocol";
+import type { JudgeInput, PromptRun, PromptRunPreview, RubricRule } from "./protocol";
 
 /** What the page needs besides the contract, so that it can name a prompt or a case without loading either. */
 export interface PromptRunPreviewView extends PromptRunPreview {
   calls: number; judgeCalls: number;
+  /** Who receives what for the judge calls. */
+  judges: Array<{ provider: RubricRule["provider"]; sends: JudgeInput[] }>;
   /** The highest price of the cheapest call. A lower limit sends nothing. */
   lowestCallUsd: number;
   /** The first filled prompts, exactly as they would be sent. */

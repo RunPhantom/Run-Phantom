@@ -13,7 +13,7 @@ export function ScenarioRunPicker({ value, onChange, onStart, busy, action }: {
   const [manual, setManual] = useState(false);
   const recent = useQuery({
     queryKey: ["runs", "scenario-conversations"],
-    queryFn: ({ signal }) => listRunsPage({ limit: "50" }, signal),
+    queryFn: ({ signal }) => listRunsPage({ limit: "50", agentsOnly: "1" }, signal),
     gcTime: 0, retry: false,
   });
   const choices = recent.data?.runs.filter(run => run.convo_id?.trim()) ?? [];

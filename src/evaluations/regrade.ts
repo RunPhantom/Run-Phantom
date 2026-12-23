@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { isNeverAsked, readsTools } from "./checks";
-import { EVIDENCE_RUBRIC_EVALUATOR_VERSION, evaluatorVersion } from "./evaluator-versions";
-import { scoreGap } from "./judge";
-import { judgeEvidence, judgeInputs } from "./judge-request";
+import { readsTools } from "./checks";
+import { evaluatorVersion } from "./evaluator-versions";
+import { isNeverAsked, judgeGap } from "./judge";
+import { judgeInputs } from "./judge-request";
 import { snapshotTag } from "./candidates";
 import { loadSnapshot } from "./loader";
 import { normalizeEvaluationInput, type Assignment, type CaseResult, type DatasetCase, type DatasetRevision, type Experiment, type MissingCase, type RegradePlan, type RegradeRequest, type Rule, type RuleResult, type Snapshot } from "./protocol";
@@ -70,7 +70,7 @@ interface Source { requested: Experiment; passes: Experiment[]; revision: Datase
 function finishedJudge(rule: Rule, check: RuleResult | undefined, { snapshot, case: { input, expectedAnswer } }: CaseResult): check is RuleResult {
   if (!check || rule.kind !== "rubric" || check.source !== "llm" || check.evaluatorVersion !== evaluatorVersion(rule)) return false;
   if (check.status !== "inconclusive" || check.score !== null || check.requirements !== undefined) return true;
-  return (check.evaluatorVersion === EVIDENCE_RUBRIC_EVALUATOR_VERSION ? judgeEvidence(rule, snapshot, input, expectedAnswer ?? undefined).gap : scoreGap(snapshot, input)) !== null;
+  return judgeGap(rule, snapshot, input, expectedAnswer) !== null;
 }
 export function hasUnfinishedChecks({ status, error, results }: Experiment): boolean {
   return status === "cancelled" || status === "completed" && (error !== null || results.some(result => result.inputMatch === "match"
@@ -110,7 +110,7 @@ function readSource(id: string, version: number, mode: Mode): Source {
       if (!sameInput(item.input, saved.snapshot.input)) continue;
       item.rules.forEach((rule, index) => {
         const before = saved.checks[index];
-        if (rule.kind !== "rubric" || isNeverAsked(rule, saved.snapshot) || mode === "unfinished" && finishedJudge(rule, before, saved)) return;
+        if (rule.kind !== "rubric" || isNeverAsked(rule, saved.snapshot, item) || mode === "unfinished" && finishedJudge(rule, before, saved)) return;
         calls++;
         receives(rule);
         // The same question cost this much before. Without that, no number is better than a guess.
@@ -253,8 +253,8 @@ export function startRegrade(service: EvaluationService, id: string, body: unkno
     throw new EvaluationRefusal("knownFailures", `${failing.length === 1 ? "The added run of 1 case fails or still needs a judge" : `The added runs of ${failing.length} cases fail or still need a judge`}: ${listNames(failing)}. Accept ${failing.length === 1 ? "it" : "them"} to use ${failing.length === 1 ? "it" : "them"} anyway.`, failing);
   }
   // Counted from what will really run: no judge is asked about a run of another input, and an added run needs its own answers.
-  const calls = prepared.reduce((sum, { experiment: { results, finishedChecks } }) => sum + results.reduce((own, { caseId, inputMatch, snapshot, case: { rules } }) =>
-    own + (inputMatch === "match" ? rules.filter((rule, index) => isJudge(rule) && !isNeverAsked(rule, snapshot) && !finishedChecks?.get(caseId)?.[index]).length : 0), 0), 0);
+  const calls = prepared.reduce((sum, { experiment: { results, finishedChecks } }) => sum + results.reduce((own, { caseId, inputMatch, snapshot, case: item }) =>
+    own + (inputMatch === "match" ? item.rules.filter((rule, index) => isJudge(rule) && !isNeverAsked(rule, snapshot, item) && !finishedChecks?.get(caseId)?.[index]).length : 0), 0), 0);
   if (calls && !request.judgeConsent) throw new EvaluationRefusal("needsConsent", `This regrade needs ${calls} model judge ${calls === 1 ? "call" : "calls"}. Allow them with a limit first.`, [], calls);
 
   // One pass more or less would leave a batch that can never decide anything.

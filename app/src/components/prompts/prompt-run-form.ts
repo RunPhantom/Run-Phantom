@@ -1,7 +1,4 @@
 import { COMPARISON_MODELS, COMPARISON_OUTPUT_TOKEN_LIMIT, comparisonModelSettings, type ComparisonTarget } from "../../../../src/prompts/comparison-types";
-import { isStepJudge } from "../../../../src/evaluations/checks";
-import type { Rule } from "../../api/evaluations";
-import { judgeTargets, listed, PROVIDER_NAMES } from "../evaluations/judge-text";
 import { PROMPT_RUN_LIMITS, type PromptRunPreviewView, type PromptRunView, type PromptVariable } from "../../api/evaluations-g";
 
 export interface RunForm { datasetId: string; model: string; maxOutputTokens: string; temperature: string; variables: Record<string, PromptVariable | null> }
@@ -47,12 +44,5 @@ export function startProblem(preview: PromptRunPreviewView | undefined, limit: s
 export function costText(run: PromptRunView): string {
   if (run.costUsd !== null) return usd(run.costUsd);
   return `up to ${usd(run.chargedUsd)}. ${run.costUnknownCalls === 1 ? "1 call" : `${run.costUnknownCalls} calls`} did not report a cost.`;
-}
-/** A prompt run has no agent, so the judge gets this prompt where it would get a system prompt, and there are no tool steps to send. */
-export function judgeText(rules: readonly Rule[]): string {
-  return judgeTargets(rules.filter(rule => !isStepJudge(rule))).map(({ provider, sends }) => {
-    const parts = listed(["the case input", ...(sends.includes("systemPrompt") ? ["this prompt"] : []), "the answer", ...(sends.includes("expectedAnswer") ? ["the expected answer"] : []), "your written requirements"]);
-    return provider === "local" ? `Let the local model read ${parts}. That stays on this machine.` : `Send ${parts} to ${PROVIDER_NAMES[provider]}.`;
-  }).join(" ");
 }
 export const isRunning = (run: PromptRunView | undefined) => run?.status === "queued" || run?.status === "running";
