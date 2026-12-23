@@ -16,7 +16,13 @@ const NO_CHECKED_STEPS: ReadonlySet<string> = new Set();
 const toolName = (span: Span) => getNormalizedTool(span)?.name ?? span.name;
 
 /** Tools can report a failure in their result while the span itself ends well, as MCP tools do. */
-export const toolFailed = (span: Span) => span.status === "ERROR" || getNormalizedTool(span)?.resultIsError === true;
+export function toolFailed(span: Span): boolean {
+  const tool = getNormalizedTool(span);
+  if (span.status === "ERROR" || tool?.resultIsError) return true;
+  let result = tool?.result;
+  if (typeof result === "string" && result.includes('"isError"')) try { result = JSON.parse(result); } catch { return false; }
+  return !!result && typeof result === "object" && (result as { isError?: unknown }).isError === true;
+}
 
 /** Null when the trace does not say how the call ended. */
 function callFailed(span: Span): boolean | null {

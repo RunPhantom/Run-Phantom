@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { buildChatItems } from "../app/src/components/chat-items";
-import { failedSteps, foldTranscript, type TranscriptLine } from "../app/src/components/conversation-steps";
+import { failedSteps, foldTranscript, toolFailed, type TranscriptLine } from "../app/src/components/conversation-steps";
 import type { Span, SubAgent } from "../app/src/utils/types";
 
 let clock = 0;
@@ -19,6 +19,12 @@ const shape = (lines: readonly TranscriptLine[]) => lines.map(line => line.type 
 const agent = (id: string, ids: string[], changes: Partial<SubAgent> = {}): SubAgent => ({ root_span_id: id, name: "helper", span_ids: [id, ...ids], status: "OK", model: null, start_time_ms: 0, duration_ms: 1,
   tool_count: 1, llm_count: 0, total_input_tokens: 0, total_output_tokens: 0, ...changes } as SubAgent);
 
+test("an MCP failure in the result counts whichever library recorded it", () => {
+  const tool = (result: unknown) => toolFailed(span("m", { normalized: { kind: "tool", name: "read", args: {}, result, resultIsError: false } as unknown as Span["normalized"] }));
+  expect(tool({ content: [], isError: true })).toBe(true);
+  expect(tool('{"content":[],"isError":true}')).toBe(true);
+  for (const fine of [{ isError: false }, 'the word "isError" in a text', null, "ok"]) expect(tool(fine)).toBe(false);
+});
 test("a failed retrieval is a failed step", () => {
   const { items } = view([root(), span("r", { span_type: "RETRIEVAL", status: "ERROR" }), span("ok", { span_type: "RETRIEVAL" })]);
   expect(failedSteps(items, [], [])).toEqual([{ id: "r", within: [] }]);
