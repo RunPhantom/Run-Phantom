@@ -1,12 +1,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import path from "node:path";
-import { migrateDatabase } from "../src/db/migrate";
 import { createSpendLedger, PRICE_UNKNOWN, type ModelCallRequest } from "../src/evaluations/spend";
 import { reserveComparisonAttempt } from "../src/prompts/spend-ledger";
+import { applyMigrations } from "./helpers/migrated-database";
 
 let db: Database;
-beforeEach(() => { db = new Database(":memory:"); migrateDatabase(db, path.resolve(import.meta.dir, "../drizzle")); db.exec("PRAGMA foreign_keys=ON"); });
+beforeEach(() => { db = applyMigrations(new Database(":memory:")); });
 afterEach(() => db.close());
 const ledger = (openai = 0, anthropic = 0) => createSpendLedger(db, { providerCeilings: { openai, anthropic }, now: () => 1 });
 const call = (changes: Partial<ModelCallRequest> = {}): ModelCallRequest => ({ purpose: "judge", operationId: "operation", target: { provider: "openai", model: "gpt-4.1" },

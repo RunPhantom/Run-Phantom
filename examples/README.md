@@ -4,10 +4,12 @@ These small programs call model providers directly and export traces to Run
 Phantom with vendor-neutral OTLP/HTTP JSON. No Run Phantom SDK is required.
 
 Start with [`tool-agent`](./tool-agent) to see tool calls, failures,
-multi-turn conversations and a sub-agent. The chat servers show the smallest
+multi-turn conversations and a sub-agent. Without a provider key, start with
+[`capture-visibility`](./capture-visibility). The chat servers show the smallest
 possible integration in each language.
 
-Run the application first from the repository root:
+Run the application first from the repository root, and leave it running. The
+example commands go in a second terminal:
 
 ```bash
 bun install
@@ -24,6 +26,7 @@ daemon's actual port.
 | Example | Provider and instrumentation | Runtime | Port |
 | --- | --- | --- | --- |
 | [`tool-agent`](./tool-agent) | OpenAI, Anthropic or Gemini HTTP APIs + OpenTelemetry GenAI spans | Bun, no dependencies | CLI |
+| [`capture-visibility`](./capture-visibility) | Synthetic retrieval and streaming spans; no provider call and no key | Bun, no dependencies | CLI |
 | [`openai-chat`](./openai-chat) | Official OpenAI SDK + OTLP/HTTP JSON | Bun | 3012 |
 | [`anthropic-chat`](./anthropic-chat) | Official Anthropic SDK + OTLP/HTTP JSON | Bun | 3013 |
 | [`python-chat`](./python-chat) | Official OpenAI Python SDK + OTLP/HTTP JSON | Python | 3017 |
@@ -47,9 +50,12 @@ product-specific client library.
 
 ## Validation
 
+From this `examples` folder:
+
 ```bash
+(cd openai-chat && bun install) && (cd anthropic-chat && bun install)
 bun run check
-python -m py_compile python-chat/server.py
+python3 -m py_compile python-chat/server.py
 (cd go-chat && go test ./...)
 (cd rust-chat && cargo check)
 ```

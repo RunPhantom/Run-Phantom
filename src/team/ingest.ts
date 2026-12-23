@@ -301,7 +301,8 @@ export function normalizeTeamIngest(bytes: Uint8Array, format: "json" | "protobu
       provider: source.provider === undefined ? null : boundedName(source.provider, "", activeSecret),
       inputTokens: tokens(source.inputTokens), outputTokens: tokens(source.outputTokens),
       inputPayload: input, outputPayload: output, attributes: attrs,
-      unavailable: { input: lostEvidence[index] || input === null || unavailable.test(input), output: lostEvidence[index] || output === null || unavailable.test(output), attributes: lostEvidence[index] || unavailable.test(attrs) },
+      unavailable: { input: lostEvidence[index] || input === null || unavailable.test(input), output: lostEvidence[index] || output === null || unavailable.test(output), attributes: lostEvidence[index] || unavailable.test(attrs),
+        ...(source.otlpEvidence.events.some(event => event.name.startsWith("gen_ai.")) ? { events: true as const } : {}) },
     };
     if (Buffer.byteLength(JSON.stringify(span)) + Buffer.byteLength(span.name) + Buffer.byteLength(span.model ?? "") + Buffer.byteLength(span.provider ?? "") + 128 > L.SPAN_BYTES) throw large();
     const metadata = [source.eventId, source.eventName, source.userId, source.convoId].map(value => boundedName(value, "", activeSecret));

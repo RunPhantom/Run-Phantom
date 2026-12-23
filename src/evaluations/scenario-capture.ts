@@ -3,35 +3,31 @@ import type { EvidenceOwner } from "./evidence-inventory";
 import { loadSnapshot } from "./loader";
 import { EVALUATION_LIMITS as L, type Snapshot } from "./protocol";
 import { SCENARIO_LIMITS, type CapturedTurn } from "./scenario";
+import { doubtReason, recordedTools, toolEvidence } from "./tool-evidence";
 import { EvaluationError, parseId } from "./validation";
 
-function observation(snapshot: Snapshot, start: number, end: number): CapturedTurn {
+export function capturedTurn(snapshot: Snapshot, start: number, end: number): CapturedTurn {
   const unavailable = (reason: string): CapturedTurn => ({
-    runId: snapshot.runId, input: null, reply: null, calls: [], errors: null, unavailable: reason,
+    runId: snapshot.runId, input: null, reply: null, calls: [], unrecorded: null, errors: null, unavailable: reason,
   });
-  if (!snapshot.complete || snapshot.redacted || snapshot.truncated || snapshot.input === null ||
-      !snapshot.output.complete || snapshot.output.value === null || snapshot.metrics.errorSpans === null) {
-    return unavailable("The capture is incomplete, redacted or missing a clear reply.");
-  }
-  if (snapshot.metrics.toolCalls === null) {
-    // The messages are still certain, so a capture without tool spans can start a script.
-    return { ...unavailable("The capture does not show whether every tool the model requested ran."), input: snapshot.input, reply: snapshot.output.value };
-  }
-  if (!snapshot.toolsComplete || snapshot.tools.some(tool => !tool.name.trim() || tool.name !== tool.name.trim() || /[\r\n]/.test(tool.name))) {
-    return unavailable("The capture does not identify every tool.");
-  }
-  for (const [index, call] of snapshot.tools.entries()) {
-    const prior = snapshot.tools[index - 1];
-    if (call.startedAt === null || call.endedAt === null || call.endedAt < call.startedAt || call.startedAt < start || call.endedAt > end ||
-        (prior && (prior.endedAt! > call.startedAt || prior.startedAt === call.startedAt))) {
-      return unavailable("Tool timing is missing or overlaps. A strict call order cannot be established.");
-    }
-  }
-  return {
+  const incomplete = "The capture is incomplete, redacted or missing a clear reply.";
+  if (!snapshot.complete || snapshot.input === null) return unavailable(incomplete);
+  const timing = "Tool timing is missing or overlaps. A strict call order cannot be established.";
+  if (snapshot.tools.some(call => call.startedAt === null || call.endedAt === null || call.endedAt < call.startedAt ||
+      call.startedAt < start || call.endedAt > end)) return unavailable(timing);
+  const evidence = toolEvidence(snapshot);
+  const turn: CapturedTurn = {
     runId: snapshot.runId, input: snapshot.input, reply: snapshot.output.value,
-    calls: snapshot.tools.map(({ name, error, spanId }) => ({ name, error, spanId })),
-    errors: snapshot.metrics.errorSpans, unavailable: null,
+    calls: recordedTools(snapshot).map(({ name, error, spanId }) => ({ name, error, spanId })),
+    unrecorded: evidence.unrecorded?.length === 0 ? null
+      : { tools: evidence.unrecorded && [...evidence.unrecorded], reason: `${doubtReason(evidence)}.`, ...(evidence.unrecorded === null && evidence.contentMissing ? { contentMissing: true as const } : {}) },
+    ...(evidence.mentioned ? { mentioned: evidence.mentioned } : {}), errors: snapshot.metrics.errorSpans, unavailable: null,
   };
+  // The recorded calls belong to this turn even if its reply or their order is unknown, so they can still break the script.
+  const withheld = snapshot.redacted || snapshot.truncated || !snapshot.output.complete || snapshot.output.value === null || snapshot.metrics.errorSpans === null;
+  const overlaps = snapshot.tools.some((call, index) => index > 0 &&
+    (snapshot.tools[index - 1].endedAt! > call.startedAt! || snapshot.tools[index - 1].startedAt === call.startedAt));
+  return withheld || overlaps ? { ...turn, reply: null, unavailable: withheld ? incomplete : timing } : turn;
 }
 
 /** The selected run anchors one complete, ordered local conversation in a single database read. */
@@ -65,7 +61,7 @@ export function loadScenarioTurns(owner: EvidenceOwner, runId: string): Captured
       }
       const id = parseId(row.id);
       owner.authorize("normalized_read", { kind: "run", id });
-      return observation(loadSnapshot(id, undefined, budget), row.started_at, row.last_updated_at);
+      return capturedTurn(loadSnapshot(id, undefined, budget), row.started_at, row.last_updated_at);
     });
   })();
 }

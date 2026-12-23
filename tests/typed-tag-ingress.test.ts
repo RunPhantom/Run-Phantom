@@ -9,6 +9,7 @@ import { closeDb, getDrizzleDb } from "../src/db";
 import { parseOtlpRequest } from "../src/parse";
 import { decodeOtlpProtobuf } from "../src/otlp-protobuf";
 import { startTeamFixture } from "./helpers/team-server";
+import { childWaitMs } from "./helpers/state-wait";
 
 let directory: string, oldPath: string | undefined;
 beforeAll(() => { directory=mkdtempSync(join(tmpdir(),"rp-tag-ingress-"));oldPath=process.env.RUNPHANTOM_DB_PATH;closeDb();process.env.RUNPHANTOM_DB_PATH=join(directory,"local.db");getDrizzleDb(); });
@@ -72,5 +73,5 @@ for(const format of ["json","protobuf"] as const) {
       const rows=getDrizzleDb().$client.query("SELECT attributes,input_payload,output_payload FROM spans WHERE run_id=?").all("1".repeat(32)) as Array<{attributes:string;input_payload:string;output_payload:string}>;
       expect(JSON.parse(rows[0].attributes).tags).toEqual([tag,"quoted'value"]);expect(rows[0].input_payload).toBe('{"order":"A-42","exact":"東京%_"}');expect(rows[0].output_payload).toBe("Exact captured output");
     } finally {await team.close();await new Promise<void>(resolve=>local.server.close(()=>resolve()));}
-  },20_000);
+  },childWaitMs(20_000));
 }
