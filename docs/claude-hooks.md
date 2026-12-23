@@ -13,6 +13,9 @@ runphantom hooks unregister claude --global --cwd /absolute/project
 runphantom hooks uninstall claude --local --cwd /absolute/project
 ```
 
+From a source checkout, replace `runphantom` with `bun x runphantom-dev` and run
+the commands in the Run Phantom folder with `--cwd` set to your project.
+
 A global settings target covers the workspaces explicitly registered through
 management. Repeating global installation for another workspace adds it to that
 catalog. It does not discover or grant an unregistered workspace. One global
