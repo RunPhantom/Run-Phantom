@@ -100,6 +100,7 @@ export function simplifyRule(rule: Rule): Rule {
 function missingPart(rule: Rule): string | null {
   const tool = (name: string | undefined) => name?.trim() ? null : "Choose a tool.";
   if (rule.kind === "tools") return rule.names.some(name => name.trim()) ? null : "Choose at least one tool.";
+  if (rule.kind === "output") return rule.operation === "equals" || rule.value.trim() ? null : "Enter the text to look for.";
   if (rule.kind === "toolCount") return tool(rule.name);
   if (rule.kind === "calls") return !rule.calls.length ? "Add at least one call." : rule.calls.some(call => !call.name.trim()) ? "Name the tool in every call." : rule.calls.some(call => call.args && call.args.value === undefined) ? "Correct the arguments of every call." : null;
   if (rule.kind === "reported") return rule.name.trim() ? null : "Enter the name your code reports.";

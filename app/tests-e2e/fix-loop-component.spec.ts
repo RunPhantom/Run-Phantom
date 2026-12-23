@@ -144,7 +144,7 @@ test("closing the panel to look at the run keeps what was written", async ({ pag
   await panel(page).getByLabel("Text", { exact: true }).fill("Shall I");
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Check my fix" }).click();
-  await expect(panel(page).getByText("Response contains “Shall I”")).toBeVisible();
+  await expect(panel(page).getByRole("button", { name: "Response contains “Shall I”", exact: true })).toBeVisible();
 });
 
 test("another run starts from the last settings, and works without a secure page", async ({ page }) => {

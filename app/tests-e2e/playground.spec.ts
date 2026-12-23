@@ -138,7 +138,7 @@ test("an answer can be checked with a saved case and saved as a case", async ({ 
   await expect(checks.nth(0)).toContainText("Passed"); await expect(checks.nth(1)).toContainText("Could not check");
   expect((await page.locator("[data-playground-column='0']").boundingBox())!.height).toBeGreaterThan(400);
   for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 844 }); expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width); }
-  await page.getByRole("link", { name: "Save the answer from GPT-5 nano as a case" }).click(); await expect(page).toHaveURL(new RegExp(`/evaluations/cases/new\\?runId=${traceId}`)); await expect(page.getByRole("region", { name: "From the run", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Save the answer from GPT-5 nano as a case" }).click(); await expect(page).toHaveURL(new RegExp(`/evaluations/cases/new\\?runId=${traceId}`)); await page.getByRole("radio", { name: "From the run" }).click(); await expect(page.getByRole("region", { name: "From the run", exact: true })).toContainText("Hello there");
 });
 
 test("a key from the daemon's environment is named by its variable, never shown", async ({ page, runPhantom }) => {
