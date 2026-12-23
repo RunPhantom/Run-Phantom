@@ -12,11 +12,13 @@ export function JudgeUsageLine({ usage }: { usage: JudgeUsage | undefined }) {
   </div>;
 }
 
-export function JudgeSpendSummary({ spend, label = "Model judge spend" }: { spend: JudgeSpend | undefined | null; label?: string }) {
+export function JudgeSpendSummary({ spend, label = "Model judge spend", localCalls = 0 }: { spend: JudgeSpend | undefined | null; label?: string; localCalls?: number }) {
+  const local = localCalls ? `${localCalls} ${localCalls === 1 ? "call" : "calls"} to a model on this machine, not priced` : "";
+  if (!spend && local) return <p data-testid="judge-spend" className="text-xs text-[color:var(--rp-ink-soft)]">{label}: {local}.</p>;
   if (!spend) return <p data-testid="judge-spend" className="text-xs text-[color:var(--rp-ink-soft)]">{label}: no recorded model judge calls.</p>;
   return <p data-testid="judge-spend" className="text-xs">
     {label}: {spend.costUsd === null ? "Unavailable" : judgeUsd(spend.costUsd)} across {spend.calls} {spend.calls === 1 ? "call" : "calls"}
     {spend.costUnavailableCalls > 0 ? ` (${spend.costUnavailableCalls} without a reported or priced cost, not included)` : ""}
-    {" · "}input {tokens(spend.inputTokens)} · output {tokens(spend.outputTokens)} · cache read {tokens(spend.cacheReadTokens)} · cache write {tokens(spend.cacheWriteTokens)} · reasoning {tokens(spend.reasoningTokens)} tokens.
+    {" · "}input {tokens(spend.inputTokens)} · output {tokens(spend.outputTokens)} · cache read {tokens(spend.cacheReadTokens)} · cache write {tokens(spend.cacheWriteTokens)} · reasoning {tokens(spend.reasoningTokens)} tokens{local && ` · ${local}`}.
   </p>;
 }

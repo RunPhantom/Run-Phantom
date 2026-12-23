@@ -13,6 +13,7 @@ import { createVerificationRouter, verifyVerificationChangeRequest } from "../sr
 import { ChangeContextReader } from "../src/verification/change-context";
 import { listReports } from "../src/verification/store";
 import { emitWindowsChangeRootDiagnostic } from "./fixtures/change-context-git";
+import { stateWaitMs } from "./helpers/state-wait";
 
 let directory: string;
 let previousDb: string | undefined;
@@ -28,7 +29,7 @@ afterAll(() => {
   rmSync(directory, { recursive: true, force: true });
 });
 function git(cwd: string, ...args: string[]) {
-  const result = spawnSync("git", ["-c", "user.name=Divyam Talwar", "-c", "user.email=divyamtalwar15@gmail.com", ...args], { cwd, encoding: "utf8", timeout: 1000 });
+  const result = spawnSync("git", ["-c", "user.name=Divyam Talwar", "-c", "user.email=divyamtalwar15@gmail.com", ...args], { cwd, encoding: "utf8", timeout: stateWaitMs(1000) });
   if (result.status !== 0) throw new Error(`Native fixture git ${args[0]} failed: ${result.stderr}`);
   return result.stdout.trim();
 }

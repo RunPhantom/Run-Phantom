@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { startTeamFixture, type TeamFixture } from "./helpers/team-server";
 import type { SessionResponse } from "../src/team/protocol";
+import { childWaitMs } from "./helpers/state-wait";
 
 type Session = Extract<SessionResponse, { authenticated: true }>;
 let fixture: TeamFixture;
@@ -17,7 +18,7 @@ async function call(route: string, method = "GET", body?: unknown, headers: Reco
 }
 function authorized() { return { Cookie: cookie, "X-RunPhantom-CSRF": session.csrfToken }; }
 
-beforeAll(async () => { fixture = await startTeamFixture("auth", process.env.RUNPHANTOM_TEAM_TEST_BINARY); }, 20_000);
+beforeAll(async () => { fixture = await startTeamFixture("auth", process.env.RUNPHANTOM_TEAM_TEST_BINARY); }, childWaitMs(20_000));
 afterAll(async () => { await fixture?.close(); });
 
 describe("team authentication and transport through the actual CLI", () => {

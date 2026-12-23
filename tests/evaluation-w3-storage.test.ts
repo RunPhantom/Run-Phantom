@@ -3,14 +3,13 @@ import { Database } from "bun:sqlite";
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { clearAll, closeDb, getDrizzleDb } from "../src/db";
-import { migrateDatabase } from "../src/db/migrate";
+import { clearAll, closeDb, eraseDeletedContent, getDrizzleDb } from "../src/db";
 import { ExecutionStore } from "../src/evaluations/execution-store";
 import { EXECUTION_LIMITS } from "../src/evaluations/execution-protocol";
 import { freezeExecution, parseExecutionDraft } from "../src/evaluations/executor";
+import { applyMigrations, MIGRATIONS } from "./helpers/migrated-database";
 
-const migrations = path.resolve(import.meta.dir, "../drizzle");
-const journal = JSON.parse(readFileSync(path.join(migrations, "meta/_journal.json"), "utf8")) as { entries: Array<{ idx: number; tag: string }> };
+const journal = JSON.parse(readFileSync(path.join(MIGRATIONS, "meta/_journal.json"), "utf8")) as { entries: Array<{ idx: number; tag: string }> };
 let directory: string, previous: string | undefined;
 beforeEach(() => { directory = mkdtempSync(path.join(tmpdir(), "rp-w3-storage-")); previous = process.env.RUNPHANTOM_DB_PATH; closeDb(); process.env.RUNPHANTOM_DB_PATH = path.join(directory, "workspace.db"); });
 afterEach(() => { closeDb(); if (previous === undefined) delete process.env.RUNPHANTOM_DB_PATH; else process.env.RUNPHANTOM_DB_PATH = previous; rmSync(directory, { recursive: true, force: true }); });
@@ -24,20 +23,20 @@ const rest = (db: Database) => catalog(db).filter(row => row.type !== "table");
 
 describe("migration 0017", () => {
   let clean: Database;
-  beforeEach(() => { clean = new Database(":memory:"); migrateDatabase(clean, migrations); });
+  beforeEach(() => { clean = applyMigrations(new Database(":memory:")); });
   afterEach(() => clean.close());
   test("creates exactly the planned tables in a clean database", () => {
-    const before = readdirSync(migrations).filter(name => /^00(0\d|1[0-6])_/.test(name)).map(name => readFileSync(path.join(migrations, name), "utf8")).join("\n");
+    const before = readdirSync(MIGRATIONS).filter(name => /^00(0\d|1[0-6])_/.test(name)).map(name => readFileSync(path.join(MIGRATIONS, name), "utf8")).join("\n");
     for (const name of NEW_TABLES) { expect(clean.query("SELECT count(*) n FROM sqlite_master WHERE type='table' AND name=?").get(name)).toEqual({ n: 1 }); expect(before).not.toContain(`CREATE TABLE \`${name}\``); }
-    const added = readFileSync(path.join(migrations, "0017_evaluation_wave3.sql"), "utf8").match(/CREATE TABLE `[^`]+`/g)!;
+    const added = readFileSync(path.join(MIGRATIONS, "0017_evaluation_wave3.sql"), "utf8").match(/CREATE TABLE `[^`]+`/g)!;
     expect(added.map(line => line.slice(14, -1)).sort()).toEqual(NEW_TABLES);
   });
   for (let last = 0; last <= 16; last++) test(`gives a database from schema ${last} the same tables, indexes and triggers, with its rows`, () => {
     const folder = path.join(directory, "prefix"), entries = journal.entries.slice(0, last + 1);
     mkdirSync(path.join(folder, "meta"), { recursive: true });
     writeFileSync(path.join(folder, "meta/_journal.json"), JSON.stringify({ ...journal, entries }));
-    for (const { tag } of entries) copyFileSync(path.join(migrations, `${tag}.sql`), path.join(folder, `${tag}.sql`));
-    const old = new Database(process.env.RUNPHANTOM_DB_PATH!); old.exec("PRAGMA legacy_alter_table=ON"); migrateDatabase(old, folder); old.exec("PRAGMA legacy_alter_table=OFF");
+    for (const { tag } of entries) copyFileSync(path.join(MIGRATIONS, `${tag}.sql`), path.join(folder, `${tag}.sql`));
+    const old = new Database(process.env.RUNPHANTOM_DB_PATH!); applyMigrations(old, folder);
     old.exec("INSERT INTO runs(id,name,started_at,last_updated_at) VALUES('kept','Kept run',1,2); INSERT INTO spans(run_id,id,name) VALUES('kept','root','Kept step')");
     const datasets = old.query("SELECT 1 FROM sqlite_master WHERE name='evaluation_datasets'").get();
     if (datasets) old.exec("INSERT INTO evaluation_datasets(id,name,latest_version,case_count,created_at) VALUES('d','Kept dataset',1,0,1)");
@@ -71,7 +70,8 @@ test("a clear removes the content of every new table and keeps only identities a
     db.query("INSERT INTO conversation_content VALUES(?,'scenario',?,?,NULL)").run(`talk-${status}`, record, digest);
   }
   for (const name of NEW_TABLES) expect((db.query(`SELECT count(*) n FROM ${name}`).get() as { n: number }).n, name).toBeGreaterThan(0);
-  clearAll();
+  expect(readdirSync(directory).some(file => readFileSync(path.join(directory, file)).includes(secret))).toBe(true);
+  clearAll(); eraseDeletedContent({ rebuild: true });
   const kept = NEW_TABLES.filter(name => (db.query(`SELECT count(*) n FROM ${name}`).get() as { n: number }).n > 0);
   expect(kept).toEqual(["conversation_receipts", "dataset_execution_batches", "prompt_runs", "provider_spend"]);
   expect(db.query("SELECT status,record FROM dataset_execution_batches ORDER BY id").all()).toEqual([{ status: "completed", record: null }, { status: "cancelled", record: null }]);
@@ -79,8 +79,10 @@ test("a clear removes the content of every new table and keeps only identities a
   expect(db.query("SELECT status FROM conversation_receipts").all()).toEqual([{ status: "deleted" }, { status: "deleted" }]);
   expect(db.query("SELECT charged_microusd FROM provider_spend").get()).toEqual({ charged_microusd: 5 });
   for (const { name } of catalog(db).filter(row => row.type === "table")) expect(JSON.stringify(db.query(`SELECT * FROM "${name}"`).all()), name).not.toContain(secret);
+  const onDisk = () => readdirSync(directory).filter(file => readFileSync(path.join(directory, file)).includes(secret));
+  expect(onDisk()).toEqual([]);
   closeDb();
-  for (const file of readdirSync(directory)) expect(readFileSync(path.join(directory, file)).includes(secret), file).toBe(false);
+  expect(onDisk()).toEqual([]);
   // A repeated request must still meet its own identity after the clear.
   const again = getDrizzleDb().$client;
   expect(() => again.query("INSERT INTO dataset_execution_batches VALUES('new','batch-key-running',?,'running','[]','[]','{}',1)").run(digest)).toThrow("UNIQUE");

@@ -26,7 +26,7 @@ export const SHARED_SPEND_SQL = "SELECT coalesce(sum(charged_microusd),0) charge
 export const PRICE_UNKNOWN = "No price is known for this model, so a limit cannot be enforced. Choose another model.";
 
 /** One token never has less than one byte, so this is never too low. */
-function worstCaseMicrousd({ target, promptBytes, maxOutputTokens }: ModelCallRequest): number {
+export function worstCaseMicrousd({ target, promptBytes, maxOutputTokens }: Pick<ModelCallRequest, "target" | "promptBytes" | "maxOutputTokens">): number {
   const inputTokens = promptBytes + MESSAGE_TOKENS;
   let usd: number | null = null;
   try {

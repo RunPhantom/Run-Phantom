@@ -12,7 +12,7 @@ import { createEvaluationService, type EvaluationService } from "../src/evaluati
 import { insertExperiment } from "../src/evaluations/store";
 import { createEvaluationReport } from "../src/evaluations/report";
 import { EVALUATION_TOOLS, callEvaluationTool } from "../src/mcp/evaluation-tools";
-import { buildRule, emptyRule, ruleDraft } from "../app/src/components/evaluations/RuleEditor";
+import { buildRule, emptyRule } from "../app/src/components/evaluations/RuleEditor";
 
 const run = { id: "argument-run", name: "Tool argument fixture" };
 const root: SnapshotSpan = { id: "root", run_id: run.id, parent_span_id: null, name: "agent", span_type: "AGENT_ROOT",
@@ -363,7 +363,7 @@ describe("attempt limits and complete tool paths", () => {
     for (const change of [{ groupBy: "__proto__.id" }, { groupBy: "credentials.apiKey" }, { groupBy: "a..b" }, { max: 0.1 }, { max: -1 }, { max: 201 }, { other: 1 }]) {
       expect(() => parseRule({ ...policy, ...change })).toThrow();
     }
-    expect(parseRule(buildRule(ruleDraft(policy)))).toEqual(policy);
+    expect(parseRule(buildRule({ ...emptyRule(), kind: policy.kind, name: policy.name, path: policy.groupBy, max: String(policy.max) }))).toEqual(policy);
     expect(JSON.stringify(EVALUATION_TOOLS)).toContain('"toolCount"');
   });
   test("checks exact, unordered and allowed tools independently of argument availability", () => {

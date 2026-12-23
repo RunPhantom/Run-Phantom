@@ -22,14 +22,18 @@ function percent(probability: number): string {
   return value < 0.1 ? "less than 0.1%" : value < 10 ? `${value.toFixed(1)}%` : `${Math.round(value)}%`;
 }
 
-/** Counts each case once, so a batch must be folded to one verdict per case first. Never changes the gate. */
-export function changeStrength({ regressions: worse, improvements: better, unchanged, inconclusive }: Comparison["summary"]): ChangeStrength {
+/**
+ * Counts each case once, so a batch must be folded to one verdict per case first. Never changes the gate.
+ * `alsoWorse`: cases that could not be compared as a whole, but fail a check that passed before.
+ */
+export function changeStrength({ regressions: worse, improvements: better, unchanged, inconclusive }: Comparison["summary"], alsoWorse = 0): ChangeStrength {
   const counts = [worse, better, unchanged, inconclusive];
   if (!counts.every(value => Number.isSafeInteger(value) && value >= 0) || counts.reduce((sum, value) => sum + value) > L.MAX_CASES) {
     throw new RangeError("A comparison counts at most 50 cases, in whole numbers.");
   }
   const changed = worse + better;
   const left = inconclusive === 0 ? "" : inconclusive === 1 ? " 1 case could not be compared and is not counted." : ` ${inconclusive} cases could not be compared and are not counted.`;
+  const none = alsoWorse && !worse ? "none of the compared cases" : "none";
   if (!changed) {
     // "No change" would read as good news when there was nothing to compare.
     if (!unchanged) return { worse, better, changed, verdict: "tooFew", probability: null, sentence: `No case could be compared.${left}` };
@@ -38,7 +42,7 @@ export function changeStrength({ regressions: worse, improvements: better, uncha
   const probability = signTest(worse, better);
   const few = changed < ENOUGH_CHANGES;
   const [most, direction, rest, other] = worse ? [worse, "worse", better, "better"] : [better, "better", worse, "worse"];
-  const split = `${most}${few ? most === 1 ? " case" : " cases" : ""} got ${direction} and ${rest || "none"} got ${other}.`;
+  const split = `${most}${few ? most === 1 ? " case" : " cases" : ""} got ${direction} and ${rest || none} got ${other}.`;
   const verdict = few ? "tooFew" : probability <= UNLIKELY ? "unlikelyChance" : "couldBeChance";
   const reading = verdict === "tooFew" ? "With so few changes this could be chance."
     : verdict === "couldBeChance" ? "This could still be chance." : `This is unlikely to be chance (${percent(probability)}).`;

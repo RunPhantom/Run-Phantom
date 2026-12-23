@@ -21,7 +21,11 @@ async function seed(page: Page, url: string, names = ["Checkout result"]) {
   return await saved.json() as DatasetRevision;
 }
 
-async function reviewForm(page: Page) {
+const caseRow = (page: Page, name: string) => page.getByRole("region", { name: "Experiment results", exact: true }).getByRole("table").getByRole("button", { name, exact: true });
+
+/** Opens a case from the results table and returns its review form. */
+async function reviewForm(page: Page, row: string) {
+  await caseRow(page, row).click();
   const form = page.getByRole("region", { name: "Human review", exact: true });
   await expect(form).toBeVisible();
   return { form, reviewCase: form.getByRole("combobox", { name: "Review case" }), note: form.getByRole("textbox", { name: "Review note" }) };
@@ -66,12 +70,12 @@ test("an unfinished review note survives a look at the evidence and warns before
   const experiment = await startEvaluation(request, url, revision, EVALUATION_RUNS.rejected, "Declined");
   await page.goto(`${url}/evaluations/experiments/${experiment.id}`);
   await connected(page);
-  const { form, reviewCase, note } = await reviewForm(page);
-  await reviewCase.selectOption({ label: "Checkout result" });
+  const { form, reviewCase, note } = await reviewForm(page, "Failed Checkout result");
+  await expect(reviewCase.locator("option:checked")).toHaveText("Checkout result");
   expect(await unloadBlocked(page)).toBe(false);
   await note.fill("The reason is missing.");
   expect(await unloadBlocked(page)).toBe(true);
-  const step = page.getByRole("link", { name: /^Open step/ }).first();
+  const step = page.getByRole("link", { name: "Open the response step" }).first();
   await step.click();
   await expect(page).toHaveURL(new RegExp(`/runs/${EVALUATION_RUNS.rejected}`));
   expect(await unloadBlocked(page)).toBe(true);
@@ -99,8 +103,8 @@ test("a clear missed while offline drops a review note that is out of sight", as
   const experiment = await startEvaluation(request, url, await seed(page, url), EVALUATION_RUNS.rejected, "Declined");
   await page.goto(`${url}/evaluations/experiments/${experiment.id}`);
   await connected(page);
-  const { reviewCase, note } = await reviewForm(page);
-  await reviewCase.selectOption({ label: "Checkout result" });
+  const { reviewCase, note } = await reviewForm(page, "Failed Checkout result");
+  await expect(reviewCase.locator("option:checked")).toHaveText("Checkout result");
   await note.fill("Private customer detail");
   await tab(page, "Live checks").click();
   await expect(title(page, "Live checks")).toBeVisible();
@@ -122,61 +126,28 @@ for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 
     await page.goto(`${url}/evaluations/datasets/${revision.datasetId}/cases/${seventh.id}`);
     await expect(title(page, "Case 7")).toBeVisible();
     const name = page.getByRole("textbox", { name: "Case name", exact: true });
-    const save = page.getByRole("button", { name: "Save new revision", exact: true });
+    const save = page.getByRole("button", { name: "Save case", exact: true });
     await expect(name).toHaveValue("Case 7");
-    await expect(page.getByRole("heading", { name: "Edit case", exact: true })).toBeInViewport({ ratio: 1 });
-    await expect(page.getByRole("button", { name: /^(Edit|Remove) case / })).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Add case", exact: true })).toHaveCount(0);
+    await expect(save).toBeInViewport({ ratio: 1 });
     await expect(save).toBeDisabled();
     await page.screenshot({ path: info.outputPath(`case-${viewport.width}.png`) });
 
     await name.fill("");
     await save.click();
-    await expect(page.getByRole("alert")).toHaveText("Case name is required.");
+    await expect(page.getByRole("alert")).toHaveText("Name this case.");
     await expect(page.getByRole("alert")).toBeInViewport({ ratio: 1 });
-    await name.fill("Discard me");
-    await page.getByRole("button", { name: "Discard case edits" }).click();
-    await page.getByRole("alertdialog").getByRole("button", { name: "Discard changes" }).click();
-    await expect(name).toHaveValue("Case 7");
-    expect(await unloadBlocked(page)).toBe(false);
-
+    await expect(name).toBeFocused();
     await name.fill("Case 7, second charge");
     expect(await unloadBlocked(page)).toBe(true);
     await save.click();
-    await expect(page.getByText("Saved Checkout quality, revision 4.")).toBeInViewport({ ratio: 1 });
-    await expect(title(page, "Case 7, second charge")).toBeVisible();
-    await expect(name).toHaveValue("Case 7, second charge");
+    await expect(page.getByText("Saved in Checkout quality, revision 4.")).toBeInViewport({ ratio: 1 });
+    await expect(title(page, "Checkout quality")).toBeVisible();
+    await expect(page.getByRole("region", { name: "Selected dataset", exact: true })).toBeFocused();
+    await expect(page.getByRole("link", { name: /^Case 7, second charge/ })).toBeVisible();
     await page.screenshot({ path: info.outputPath(`case-saved-${viewport.width}.png`) });
     const stored = await (await page.context().request.get(`${url}/api/evaluations/datasets/${revision.datasetId}?version=4`)).json() as DatasetRevision;
     expect(stored.cases.map(item => item.name)).toEqual(revision.cases.map(item => item.id === seventh.id ? "Case 7, second charge" : item.name));
     expect(stored.cases[6]).toMatchObject({ id: seventh.id, sourceRunId: seventh.sourceRunId, rules: seventh.rules });
-  });
-
-  test(`saving from the dataset editor keeps its messages in view at ${viewport.width} px`, async ({ page, runPhantom: { url } }) => {
-    const revision = await seed(page, url, Array.from({ length: 10 }, (_, index) => `Case ${index + 1}`));
-    await page.setViewportSize(viewport);
-    for (const [path, version] of [[`cases/new?runId=${EVALUATION_RUNS.repaired}&datasetId=${revision.datasetId}&version=latest`, 4], [`datasets/${revision.datasetId}`, 5]] as const) {
-      await page.goto(`${url}/evaluations/${path}`);
-      const name = page.getByRole("textbox", { name: "Case name", exact: true });
-      if (!path.includes("runId")) await page.getByRole("combobox", { name: "Source run", exact: true }).selectOption(EVALUATION_RUNS.repaired);
-      await expect(page.getByRole("region", { name: "Source snapshot" })).toBeVisible();
-      await page.getByRole("button", { name: "Add case", exact: true }).click();
-      await expect(page.getByRole("alert")).toHaveText("Case name is required.");
-      await expect(page.getByRole("alert")).toBeInViewport({ ratio: 1 });
-      await name.fill(`Added in ${version}`);
-      await page.getByRole("button", { name: "Add case", exact: true }).click();
-      await expect(page.getByText("Case added. Save a new revision to use it in an experiment.")).toBeInViewport({ ratio: 1 });
-      const save = page.getByRole("button", { name: "Save new revision" });
-      await page.route(`${url}/api/evaluations/datasets/${revision.datasetId}`, route => route.request().method() === "PUT"
-        ? route.fulfill({ status: 503, json: { error: "Run Phantom is restarting" } }) : route.continue());
-      await save.click();
-      await expect(page.getByRole("alert")).toHaveText("Run Phantom is restarting");
-      await expect(page.getByRole("alert")).toBeInViewport({ ratio: 1 });
-      await page.unroute(`${url}/api/evaluations/datasets/${revision.datasetId}`);
-      await save.click();
-      await expect(page.getByRole("region", { name: "Selected dataset", exact: true })).toBeFocused();
-      await expect(page.getByText(`Saved Checkout quality, revision ${version}.`)).toBeInViewport({ ratio: 1 });
-    }
   });
 }
 
@@ -194,21 +165,30 @@ test("Back returns to the same place in a list, and a new page starts at its top
   await open.evaluate((button: HTMLElement) => button.click());
   await expect(title(page, "Experiment results")).toBeVisible();
   expect(await scrollTop(page)).toBe(0);
+  await caseRow(page, "Passed Checkout result").click();
   await expect(page.getByRole("region", { name: "Human review" })).toBeVisible();
-  await page.getByRole("link", { name: /^Open step/ }).first().scrollIntoViewIfNeeded();
-  const reading = await scrollTop(page);
-  expect(reading).toBeGreaterThan(0);
-  await page.getByRole("link", { name: /^Open step/ }).first().evaluate((link: HTMLElement) => link.click());
+  // On a wide screen the case scrolls in its own panel, so a reader's place is the offset of the page and of the panel.
+  const article = page.getByRole("article", { name: /^Checkout result/ });
+  const place = async () => ({ page: await scrollTop(page), panel: await article.evaluate(element => element.scrollTop) });
+  const run = article.getByRole("link", { name: "Open run" });
+  await expect(article.getByRole("heading", { name: "Checkout result", exact: true })).toBeFocused();
+  await run.scrollIntoViewIfNeeded();
+  const reading = await place();
+  expect(reading.panel).toBeGreaterThan(0);
+  await run.evaluate((link: HTMLElement) => link.click());
   await expect(page).toHaveURL(/\/runs\//);
   await page.goBack();
-  await expect.poll(() => scrollTop(page)).toBe(reading);
+  await expect(article).toBeVisible();
+  await expect.poll(place).toEqual(reading);
+  await page.goBack();
+  await expect(article).toHaveCount(0);
   await page.goBack();
   await expect(open).toBeVisible();
   await expect.poll(() => scrollTop(page)).toBe(230);
 
   // A link that names a case moves to it once. Back returns to where the reader was instead.
   await page.goto(`${url}/evaluations/experiments/${experiment.id}?case=${revision.cases[0].id}`);
-  await expect(page.getByRole("article", { name: /^Checkout result/ })).toBeFocused();
+  await expect(article.getByRole("heading", { name: "Checkout result", exact: true })).toBeFocused();
   const review = page.getByRole("region", { name: "Human review" });
   await review.scrollIntoViewIfNeeded();
   await page.locator("[data-workspace-route]").evaluate(element => { element.scrollTop = element.scrollHeight; });
@@ -252,13 +232,15 @@ test("the focus ring of a linked case stays clear of its text", async ({ page, r
   for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 900 });
     const article = page.getByRole("article", { name: /^Checkout result/ });
-    await expect(article).toBeFocused();
+    const heading = article.getByRole("heading", { name: "Checkout result", exact: true });
+    await expect(heading).toBeFocused();
     await page.keyboard.press("Shift");
-    const ring = await article.evaluate(element => {
+    const ring = await heading.evaluate(element => {
       const style = getComputedStyle(element), box = element.getBoundingClientRect(), offset = parseFloat(style.outlineOffset);
-      const panel = element.closest(".evaluation-panel")!.getBoundingClientRect();
-      const text = element.querySelector("h3")!.getBoundingClientRect(), last = element.lastElementChild!.getBoundingClientRect();
-      return { style: style.outlineStyle, left: text.left - (box.left - offset), bottom: box.bottom + offset - last.bottom, inside: box.left - offset - parseFloat(style.outlineWidth) - panel.left };
+      const panel = element.closest("article")!.getBoundingClientRect(), range = document.createRange();
+      range.selectNodeContents(element);
+      const text = range.getBoundingClientRect();
+      return { style: style.outlineStyle, left: text.left - (box.left - offset), bottom: box.bottom + offset - text.bottom, inside: box.left - offset - parseFloat(style.outlineWidth) - panel.left };
     });
     expect(ring.style).toBe("solid");
     expect(ring.left).toBeGreaterThanOrEqual(3);
@@ -301,36 +283,16 @@ test("an unfinished report roster or summary asks before it is left behind", asy
   await expect(title(page, "Datasets")).toBeVisible();
 });
 
-test("a finished save moves focus to the dataset, unless the reader has moved on meanwhile", async ({ page, request, runPhantom: { url } }) => {
+test("a finished bulk edit reports what it saved and keeps the reader on the list", async ({ page, request, runPhantom: { url } }) => {
   await seedEvaluationRuns(request, url);
   const { datasetId, version } = await createEvaluationDataset(request, url, [{ kind: "json" }]);
-  let release = () => {};
-  await page.route(target => target.pathname === `/api/evaluations/datasets/${datasetId}`, async route => {
-    if (route.request().method() === "PUT") await new Promise<void>(resolve => { release = resolve; });
-    await route.continue();
-  });
-  const dataset = page.getByRole("region", { name: "Selected dataset", exact: true }), remove = page.locator("summary", { hasText: "Delete this dataset" });
-  const save = async (name: string) => {
-    await page.getByRole("button", { name: /^Edit case / }).click();
-    await page.getByRole("textbox", { name: "Case name", exact: true }).fill(name);
-    await page.getByRole("button", { name: "Update case draft" }).click();
-    const sent = page.waitForRequest(request => request.method() === "PUT");
-    await page.getByRole("button", { name: "Save new revision" }).press("Enter");
-    await sent;
-  };
   await page.goto(`${url}/evaluations/datasets/${datasetId}`);
-
-  await save("First name");
-  release();
-  await expect(page.getByText(`Revision ${version + 1} · Latest`)).toBeVisible();
-  await expect(dataset).toBeFocused();
-
-  await save("Second name");
-  await page.keyboard.press("Tab");
-  await expect(remove).toBeFocused();
-  release();
-  await expect(page.getByText(`Revision ${version + 2} · Latest`)).toBeVisible();
-  await page.evaluate(() => new Promise(resolve => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
-  await expect(remove).toBeFocused();
-  await expect(remove).toBeInViewport();
+  await page.getByRole("checkbox", { name: "Select Checkout result" }).check();
+  await page.getByRole("button", { name: "Add tag" }).click();
+  const dialog = page.getByRole("alertdialog");
+  await dialog.getByRole("combobox", { name: "Tag" }).fill("must-pass");
+  await dialog.getByRole("button", { name: `Save as revision ${version + 1}` }).press("Enter");
+  await expect(page.getByText(`Saved 1 case as revision ${version + 1}.`)).toBeInViewport({ ratio: 1 });
+  await expect(page.getByRole("listitem").filter({ hasText: "Checkout result" })).toContainText("must-pass");
+  await expect(page.getByRole("region", { name: "Selected dataset", exact: true })).toBeFocused();
 });

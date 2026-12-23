@@ -1,10 +1,11 @@
-import { startEvaluation } from "./evaluation-fixture";
+import { addCheck, reviewRuns, saveCase, startEvaluation } from "./evaluation-fixture";
 import { readFileSync } from "node:fs";
 import type { APIRequestContext } from "@playwright/test";
 import { test, expect } from "./fixtures";
 import type { DatasetRevision, Experiment } from "../../src/evaluations/protocol";
 
 const runs = { good: "0000000000000000000000000000a101", wrong: "0000000000000000000000000000a102", missing: "0000000000000000000000000000a103", mixed: "0000000000000000000000000000a104" };
+const words = { pass: "Passed", fail: "Failed", inconclusive: "Could not check" } as const;
 const input = "Refund order 7 to customer-1.";
 const numericError = "JSON numbers must be representable without rounding, underflow or overflow.";
 const invalidExpectations = [
@@ -31,53 +32,50 @@ async function seed(request: APIRequestContext, daemon: string) {
 
 test("tool arguments: user declares every/any, detects wrong calls and downloads frozen evidence reports", async ({ page, request, runPhantom }, testInfo) => {
   await seed(request, runPhantom.url);
-  await page.goto(`${runPhantom.url}/evaluations`);
-  await page.getByRole("button", { name: "Create a dataset", exact: true }).click();
+  await page.goto(`${runPhantom.url}/evaluations/cases/new?runId=${runs.good}`);
   await page.getByRole("textbox", { name: "Dataset name", exact: true }).fill("Refund argument regression");
-  await page.getByRole("button", { name: "Create dataset", exact: true }).click();
-  const dataset = page.getByRole("combobox", { name: "Dataset", exact: true });
-  await expect(dataset).not.toHaveValue("");
-  const datasetId = await dataset.inputValue();
-  await page.getByRole("combobox", { name: "Source run", exact: true }).selectOption(runs.good);
-  await page.getByRole("button", { name: "Preview source", exact: true }).click();
-  await expect(page.getByRole("region", { name: "Source snapshot", exact: true }).getByText(input, { exact: true })).toBeVisible();
+  await expect(page.getByRole("region", { name: "From the run", exact: true }).getByText(input, { exact: true })).toBeVisible();
   await page.getByRole("textbox", { name: "Case name", exact: true }).fill("Correct refund recipient");
-  const rule = page.getByRole("group", { name: "Rule 1", exact: true });
-  await rule.getByRole("combobox", { name: "Rule type", exact: true }).selectOption("toolArgument");
-  await rule.getByRole("textbox", { name: "Tool name", exact: true }).fill("refund");
-  await expect(rule.getByRole("combobox", { name: /^Matching calls/ })).toHaveValue("all");
-  await rule.getByRole("textbox", { name: /^JSON property path/ }).fill("customer.id");
+  const rule = await addCheck(page, "A tool is given the right value");
+  await expect(rule.getByRole("combobox", { name: "Tool", exact: true })).toHaveValue("refund");
+  await expect(rule.getByRole("combobox", { name: "Which calls" })).toHaveValue("every");
+  await rule.getByRole("combobox", { name: /^Field/ }).fill("customer.id");
+  await rule.getByRole("combobox", { name: "Type", exact: true }).selectOption("json");
   for (const [invalid, reason] of invalidExpectations) {
-    await rule.getByRole("textbox", { name: /^Expected JSON value/ }).fill(invalid);
-    await page.getByRole("button", { name: "Add case", exact: true }).click();
-    await expect(page.getByRole("alert").filter({ hasText: reason })).toBeVisible();
+    await rule.getByRole("textbox", { name: /^Expected value/ }).fill(invalid);
+    await expect(rule).toContainText(reason);
+    await page.getByRole("button", { name: "Save case", exact: true }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "Finish check 1 or remove it." })).toBeVisible();
   }
-  await rule.getByRole("textbox", { name: /^Expected JSON value/ }).fill('"customer-1"');
+  await rule.getByRole("textbox", { name: /^Expected value/ }).fill('"customer-1"');
+  await expect(rule).toContainText("Passed");
   await rule.screenshot({ path: testInfo.outputPath("tool-argument-editor.png") });
-  await page.getByRole("button", { name: "Add case", exact: true }).click();
-  await page.getByRole("button", { name: "Save new revision", exact: true }).click();
-  await expect(page.getByRole("combobox", { name: "Revision", exact: true })).toHaveValue("2");
+  await saveCase(page, "Refund argument regression", 2);
+  const dataset = page.getByRole("combobox", { name: "Dataset", exact: true });
+  const datasetId = await dataset.inputValue();
   const saved = await (await request.get(`${runPhantom.url}/api/evaluations/datasets/${datasetId}`)).json() as DatasetRevision;
   expect(saved.cases[0].rules).toEqual([{ kind: "toolArgument", name: "refund", path: "customer.id", equals: "customer-1", match: "all" }]);
   const results = page.getByRole("region", { name: "Experiment results", exact: true });
   const start = async (kind: keyof typeof runs, outcome: "pass" | "fail" | "inconclusive", name = kind) => {
     await page.goto(`${runPhantom.url}/evaluations/datasets/${datasetId}`);
-    await page.getByRole("button", { name: "New experiment", exact: true }).click();
+    await page.getByRole("button", { name: "Run and compare", exact: true }).click();
     const controls = page.getByRole("region", { name: "Start experiment", exact: true });
-    await controls.getByRole("textbox", { name: "Experiment name", exact: true }).fill(name);
+    await reviewRuns(page, name);
     await controls.getByRole("combobox", { name: "Candidate run for Correct refund recipient", exact: true }).selectOption(runs[kind]);
-    await controls.getByRole("button", { name: "Start experiment", exact: true }).click();
+    await controls.getByRole("button", { name: /^(?:Grade|Compare) \d+ runs?$/ }).click();
     await expect(results.getByRole("heading", { name, exact: true })).toBeVisible();
     await expect(results.getByRole("status").first()).toHaveText("completed");
+    await results.getByRole("button", { name: `${words[outcome]} Correct refund recipient`, exact: true }).click();
     await expect(results.getByRole("article", { name: `Correct refund recipient: ${outcome}`, exact: true })).toBeVisible();
-    const id = await page.getByRole("combobox", { name: "View experiment", exact: true }).inputValue();
+    const id = new URL(page.url()).pathname.split("/").pop()!;
     const experiment = await (await request.get(`${runPhantom.url}/api/evaluations/experiments/${id}`)).json() as Experiment;
     expect(experiment.results[0].checks[0].evaluatorVersion).toBe("toolargs:2");
     return experiment;
   };
   await start("good", "pass");
   const wrong = await start("wrong", "fail");
-  await expect(results.getByText("A captured tool call has a different argument value", { exact: true })).toBeVisible();
+  await expect(results.getByRole("article").getByText("refund call 1 input, customer.id is not the expected value.", { exact: true })).toBeVisible();
+  await results.getByText("Reports and CI", { exact: true }).click();
   for (const format of ["JSON", "JUnit"]) {
     const pendingDownload = page.waitForEvent("download");
     await results.getByRole("button", { name: `Download ${format} report`, exact: true }).click();
@@ -96,24 +94,24 @@ test("tool arguments: user declares every/any, detects wrong calls and downloads
   await start("missing", "inconclusive");
   await start("mixed", "fail");
   await page.goto(`${runPhantom.url}/evaluations/datasets/${datasetId}`);
-  await page.getByRole("button", { name: "Edit case Correct refund recipient", exact: true }).click();
-  await expect(rule.getByRole("textbox", { name: "Tool name", exact: true })).toHaveValue("refund");
-  await expect(rule.getByRole("textbox", { name: /^JSON property path/ })).toHaveValue("customer.id");
-  await rule.getByRole("combobox", { name: /^Matching calls/ }).selectOption("any");
-  await page.getByRole("button", { name: "Update case draft", exact: true }).click();
-  await page.getByRole("button", { name: "Save new revision", exact: true }).click();
-  await expect(page.getByRole("combobox", { name: "Revision", exact: true })).toHaveValue("3");
+  const open = async () => {
+    await page.getByRole("link", { name: /^Correct refund recipient/ }).click();
+    await rule.getByRole("button", { name: /^Every refund call|^At least one refund call/ }).click();
+  };
+  await open();
+  await expect(rule.getByRole("combobox", { name: "Tool", exact: true })).toHaveValue("refund");
+  await expect(rule.getByRole("combobox", { name: /^Field/ })).toHaveValue("customer.id");
+  await rule.getByRole("combobox", { name: "Which calls" }).selectOption("any");
+  await saveCase(page, "Refund argument regression", 3);
   await start("mixed", "pass", "mixed");
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${runPhantom.url}/evaluations/datasets/${datasetId}`);
-  await page.getByRole("button", { name: "Edit case Correct refund recipient", exact: true }).click();
+  await open();
   await rule.scrollIntoViewIfNeeded();
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(390);
   await rule.screenshot({ path: testInfo.outputPath("tool-argument-editor-mobile.png") });
   await page.reload();
-  await expect(dataset).toHaveValue(datasetId);
-  await page.getByRole("button", { name: "Edit case Correct refund recipient", exact: true }).click();
-  await expect(rule.getByRole("combobox", { name: /^Matching calls/ })).toHaveValue("any");
+  await expect(rule).toContainText("At least one refund call");
   const datasetsBefore = await (await request.get(`${runPhantom.url}/api/evaluations/datasets`)).json();
   await page.getByRole("navigation", { name: "Evaluation workspaces" }).getByRole("link", { name: "Datasets", exact: true }).click();
   await page.getByRole("button", { name: "New dataset", exact: true }).click();
@@ -130,19 +128,14 @@ test("tool arguments: user declares every/any, detects wrong calls and downloads
 
 test("tool limits survive save, capture grading and portable export", async ({ page, request, runPhantom }) => {
   await seed(request, runPhantom.url);
-  await page.goto(`${runPhantom.url}/evaluations`);
-  await page.getByRole("button", { name: "Create a dataset", exact: true }).click();
+  await page.goto(`${runPhantom.url}/evaluations/cases/new?runId=${runs.good}`);
   await page.getByLabel("Dataset name", { exact: true }).fill("Refund attempts");
-  await page.getByRole("button", { name: "Create dataset", exact: true }).click();
-  await page.getByRole("combobox", { name: "Source run", exact: true }).selectOption(runs.good);
   await page.getByRole("textbox", { name: "Case name", exact: true }).fill("Refund once per customer");
-  await page.getByRole("combobox", { name: "Rule type", exact: true }).selectOption("toolCount");
-  await page.getByRole("textbox", { name: "Tool name", exact: true }).fill("refund");
-  await page.getByLabel(/^Group by argument/).fill("customer.id");
-  await expect(page.getByLabel(/^Maximum attempts/)).toHaveValue("1");
-  await page.getByRole("button", { name: "Add case", exact: true }).click();
-  await page.getByRole("button", { name: "Save new revision", exact: true }).click();
-  await expect(page.getByRole("combobox", { name: "Revision", exact: true })).toHaveValue("2");
+  const check = await addCheck(page, "A tool is called at most a number of times");
+  await expect(check.getByRole("combobox", { name: "Tool", exact: true })).toHaveValue("refund");
+  await check.getByRole("combobox", { name: /^With the same/ }).fill("customer.id");
+  await expect(check.getByRole("spinbutton", { name: /^At most/ })).toHaveValue("1");
+  await saveCase(page, "Refund attempts", 2);
   const id = await page.getByRole("combobox", { name: "Dataset", exact: true }).inputValue();
   const url = runPhantom.url + "/api/evaluations/datasets/" + id;
   const revision: DatasetRevision = await (await request.get(url)).json();

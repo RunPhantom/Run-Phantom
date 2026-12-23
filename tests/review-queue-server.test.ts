@@ -8,6 +8,7 @@ import { closeDb, getDrizzleDb } from "../src/db";
 import { createServer } from "../src/server";
 import { createDataset, getRevision } from "../src/evaluations/store";
 import { REVIEW_LIMITS, type ReviewItem, type ReviewQueue } from "../src/review-queues/protocol";
+import { CHILD_TEST_MS, childWaitMs } from "./helpers/state-wait";
 
 let server: Server, directory: string, previousDb: string | undefined, base: string;
 beforeEach(async () => {
@@ -105,7 +106,7 @@ test("a hard-killed actual daemon reopens frozen promotion and exact receipt wit
     try {
       const ready = await Promise.race([
         (async () => { while (!output.includes("\n")) { const next = await reader.read(); if (next.done) throw new Error("Daemon exited before listening"); output += new TextDecoder().decode(next.value); } return JSON.parse(output.split("\n")[0]) as { pid: number; port: number }; })(),
-        new Promise<never>((_resolve, reject) => { timeout = setTimeout(() => reject(new Error("Daemon startup timed out")), 5000); }),
+        new Promise<never>((_resolve, reject) => { timeout = setTimeout(() => reject(new Error("Daemon startup timed out")), childWaitMs(5_000)); }),
       ]);
       base = `http://127.0.0.1:${ready.port}`; return { child, ready };
     } catch (error) { child.kill("SIGKILL"); await child.exited; throw error; }
@@ -136,4 +137,4 @@ test("a hard-killed actual daemon reopens frozen promotion and exact receipt wit
   expect(getDrizzleDb().$client.query("SELECT COUNT(*) AS n FROM review_queue_promotions").get()).toEqual({ n: 1 });
   expect(getDrizzleDb().$client.query("SELECT COUNT(*) AS n FROM evaluation_revisions").get()).toEqual({ n: 2 });
   expect(getDrizzleDb().$client.query("PRAGMA foreign_key_check").all()).toEqual([]);
-});
+}, CHILD_TEST_MS);

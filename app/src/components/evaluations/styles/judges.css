@@ -1,0 +1,48 @@
+.judge-requirement-row { display: flex; align-items: flex-start; gap: 4px; }
+.judge-requirement-text { min-height: 56px; padding-block: 8px; line-height: 20px; resize: vertical; }
+.judge-option { display: flex; align-items: flex-start; gap: 8px; min-height: 32px; padding-block: 6px; font-size: 13px; line-height: 20px; cursor: pointer; }
+.judge-option > input { flex: none; width: 16px; height: 16px; margin-top: 2px; accent-color: var(--rp-blue); }
+.judge-option:has(:disabled) { color: var(--rp-ink-muted); cursor: default; }
+.judge-warning { padding: 10px 12px; border: 1px solid var(--rp-line-strong); border-left: 3px solid var(--rp-warning); border-radius: var(--rp-radius-sm); background: var(--rp-canvas); font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
+.judge-prompt > summary, .judge-consent summary { font-size: 13px; line-height: 20px; padding-block: 6px; cursor: pointer; }
+.judge-prompt > pre, .judge-code { max-height: 220px; margin: 0; padding: 12px; overflow: auto; border: 1px solid var(--rp-line); border-radius: var(--rp-radius-sm); background: var(--rp-canvas); font-family: var(--font-mono); font-size: 12px; line-height: 18px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.judge-prompt > pre:focus-visible, .judge-code:focus-visible { outline: 2px solid var(--rp-focus); outline-offset: 2px; }
+.judge-consent { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--rp-line); border-radius: var(--rp-radius-md); background: var(--rp-canvas); font-size: 13px; }
+.judge-consent > * { min-width: 0; }
+.judge-answers { display: grid; border-block: 1px solid var(--rp-line-muted); }
+.judge-answers > li { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 4px 12px; padding-block: 10px; }
+.judge-answers > li + li { border-top: 1px solid var(--rp-line-muted); }
+.judge-answer-verdict { display: inline-flex; align-items: center; gap: 6px; height: 20px; font-weight: 500; white-space: nowrap; }
+.judge-answer-verdict > svg, .judge-probe-row > svg { flex: none; width: 14px; height: 14px; }
+.judge-answers > [data-met="yes"] .judge-answer-verdict, .judge-probe-row[data-right="true"] > svg { color: var(--rp-success); }
+.judge-answers > [data-met="no"] .judge-answer-verdict, .judge-probe-row[data-right="false"] > svg { color: var(--rp-danger); }
+.judge-answers > [data-met="unknown"] .judge-answer-verdict { color: var(--rp-warning); }
+.judge-answer-text, .judge-answer-note { line-height: 20px; overflow-wrap: anywhere; }
+.judge-answer-note { color: var(--rp-ink-muted); }
+.judge-probe-row { display: flex; align-items: flex-start; gap: 8px; line-height: 20px; }
+.judge-probe-row > svg { margin-top: 3px; }
+.judge-settings-row { display: grid; grid-template-columns: 120px minmax(0, 1fr); gap: 4px 16px; padding-block: 12px; font-size: 13px; line-height: 20px; }
+.judge-settings-row > dt { font-weight: 500; }
+.judge-settings-row > dd { display: grid; min-width: 0; overflow-wrap: anywhere; }
+.judge-settings-row [data-ready="true"] { color: var(--rp-success); }
+.judge-settings-row [data-ready="false"] { color: var(--rp-ink-muted); }
+.judge-trial-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 24px; align-items: start; }
+.judge-trial-grid > * { min-width: 0; }
+.judge-trial-experiments { display: grid; max-height: 280px; overflow-y: auto; border: 1px solid var(--rp-line); border-radius: var(--rp-radius-sm); }
+.judge-trial-experiments > label { padding: 8px 12px; }
+.judge-trial-experiments > label + label { border-top: 1px solid var(--rp-line-muted); }
+.judge-table-scroll { overflow-x: auto; }
+.judge-table-scroll:focus-visible { outline: 2px solid var(--rp-focus); outline-offset: 2px; }
+.judge-table { width: 100%; border-collapse: collapse; font-size: 13px; line-height: 20px; }
+.judge-table :is(th, td) { padding: 8px 12px 8px 0; border-bottom: 1px solid var(--rp-line-muted); text-align: left; vertical-align: top; }
+.judge-table thead th { font-size: 12px; font-weight: 500; color: var(--rp-ink-muted); white-space: nowrap; }
+.judge-table tbody th { font-weight: 500; overflow-wrap: anywhere; }
+.judge-table [data-number] { font-variant-numeric: tabular-nums; }
+.judge-table [data-wrong="true"] { color: var(--rp-danger); font-weight: 500; }
+.judge-trial-cases tbody th { min-width: 120px; }
+.judge-trial-cases td:last-child { min-width: 180px; color: var(--rp-ink-muted); overflow-wrap: anywhere; }
+@container evaluations (max-width: 860px) { .judge-trial-grid { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 600px) {
+  .judge-answers > li, .judge-settings-row { grid-template-columns: minmax(0, 1fr); }
+  .judge-option { min-height: 44px; padding-block: 12px; }
+}
