@@ -166,7 +166,7 @@ export interface AgentContext {
   messages: { status: "available" | "unreadable" | "shed"; earlier: AgentMessage[]; later: Array<AgentMessage & { at: number; /** Stood in another model call of the agent. Who wrote it is not known. */ side?: true }> };
 }
 /** `failed`: the step for the whole run ended with an error. `modelFailed`: a model call failed and no later one worked. `cutOff` and `filtered`: the model stopped before its reply was whole. `unreadable`: the last model call cannot be read. */
-export type RunEnding = "finished" | "failed" | "modelFailed" | "cutOff" | "filtered" | "unreadable";
+export type RunEnding = "finished" | "failed" | "modelFailed" | "cutOff" | "filtered" | "unanswered" | "unreadable";
 export interface Snapshot {
   version: typeof SNAPSHOT_VERSION; runId: string; runName: string; capturedAt: number;
   complete: boolean; warnings: string[]; input: string | null;
@@ -176,7 +176,9 @@ export interface Snapshot {
     /** Set when a mask hides part of the text. Absent in older snapshots, so their results stay as they were. */
     masked?: true;
     /** Set when the reply is empty and the capture proves that the agent wrote nothing. False when a model call wrote an answer that the reply lacks. Unless it is true, an empty reply decides nothing. */
-    empty?: boolean };
+    empty?: boolean;
+    /** Why the text is not the whole reply: the capture cut it, or a hash stands in its place. */
+    doubt?: "cut" | "hashed" };
   tools: Array<{ spanId: string; name: string; startedAt: number | null; endedAt: number | null; error: boolean; arguments?: ToolArgumentEvidence; result?: ToolResultEvidence;
     /** An earlier step with the same call ID that ran at the same time. */
     sameCallAs?: string }>;

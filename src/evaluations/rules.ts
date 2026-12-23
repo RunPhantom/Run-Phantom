@@ -184,14 +184,15 @@ function decide(rule: Rule, snapshot: Snapshot, options: { frozenEvidence?: true
     return make(pass ? "pass" : "fail", `${pass ? "Every" : "No"} call to ${shown(rule.name)} has the expected ${rule.path === "" ? "input" : shown(rule.path)}.`, observations,
     rule.equals, observations.map(({ spanId }) => spanId));
   }
-  const output = snapshot.output, unproven = emptyReplyGap(output);
+  // Evidence that was saved before masks were looked for has no mark, and a regrade must not read the mask as the reply.
+  const output = snapshot.output, unproven = emptyReplyGap(output), masked = output.masked || !!options.frozenEvidence && holdsMask(output.value);
   if (unproven !== null) return unknown(unproven);
   if (!output.complete || output.value === null || UNAVAILABLE_EVIDENCE.test(output.value)) return unknown("No complete response was captured.");
   const spanIds = output.spanId ? [output.spanId] : [];
   if (rule.kind === "output") {
     // Only text that is plainly there decides. A mask can hide the rest.
     const found = rule.operation !== "equals" && includesAsSeen(output.value, rule.value);
-    if (output.masked && !found) return unknown("Part of the response was masked.");
+    if (masked && !found) return unknown("Part of the response was masked.");
     const pass = rule.operation === "equals" ? oneSpelling(output.value) === oneSpelling(rule.value) : rule.operation === "contains" ? found : !found;
     return make(pass ? "pass" : "fail", ({ equals: pass ? "The response is the expected text." : "The response is not the expected text.", contains: pass ? "The response contains the expected text." : "The response does not contain the expected text.",
       notContains: pass ? "The response does not contain the unwanted text." : "The response contains text it must not." })[rule.operation], output.value, rule.value, spanIds);
@@ -208,7 +209,7 @@ function decide(rule: Rule, snapshot: Snapshot, options: { frozenEvidence?: true
   }
   if (rule.kind === "json") return make("pass", "The response is valid JSON.", json, "valid JSON", spanIds);
   const selected = selectPath(json, rule.path);
-  if (output.masked && (isMaskedAt(json, rule.path) || holdsMask(selected.value))) return unknown("This part of the response was masked.");
+  if (masked && (isMaskedAt(json, rule.path) || holdsMask(selected.value))) return unknown("This part of the response was masked.");
   if (!selected.found) return make("fail", explainMismatch("Response JSON", rule.path, selected, rule.equals), null, rule.equals, spanIds);
   if (UNAVAILABLE_EVIDENCE.test(JSON.stringify(selected.value))) return unknown("This part of the response is redacted or shortened.");
   const pass = structurallyEqual(selected.value, rule.equals);

@@ -186,6 +186,7 @@ function normalizeLegacyIndexedGenAiMessages(attrs: Record<string, string | numb
   }
 
   const outputPayload = completionIndexes
+    .filter((index) => !/^(?:thinking|reasoning)$/.test(String(attrs[`gen_ai.completion.${index}.role`])))
     .map((index) => normalizeLegacyOutputContent(attrs[`gen_ai.completion.${index}.content`]))
     .filter(Boolean)
     .join("\n\n") || undefined;
@@ -322,7 +323,8 @@ function genAiTextPartContent(part: unknown): string {
   ) {
     return "";
   }
-  if (obj.type === "text") return extractContent(obj);
+  // What the model thought and the bytes of a file are no words of its reply.
+  if (obj.thought === true || typeof obj.type === "string" && /^(?:redacted_)?(?:reasoning|thinking|thought)|^(?:blob|file|uri|image|audio|video)$/.test(obj.type)) return "";
   return extractContent(obj);
 }
 

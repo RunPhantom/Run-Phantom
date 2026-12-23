@@ -153,6 +153,8 @@ Every check is **pass**, **fail** or **inconclusive**, with its expected and obs
 
 An empty reply is judged only when the capture proves it: the exporter recorded every model call and they only asked for tools, the last model call recorded a whole empty provider response or reports 0 output tokens, or Run Phantom recorded a prompt run itself. Otherwise the reply may simply not have been captured, so every check of it is inconclusive and the reason says to turn on content capture. It is also inconclusive if a model call wrote an answer, which the last one does not take back by stating an empty reply, and the agent span holds an empty reply, because a wrapper around a stream often records none. `""` and `null` count as empty as well.
 
+The reply has to be the whole reply. Checks of it are inconclusive if the capture stops in the middle of a message or inside a sentence that a model call wrote in full, or if a hash stands in its place that no tool returned. What a model only thought, and the bytes of a file, are no part of it. If no reply of the agent was recorded and the last model call asked for a tool, as when a loop reaches its limit, the agent did not finish, so the run passes no check. An agent that ends on purpose with a tool call has to record its reply on its own span.
+
 Unknown usage is displayed as **Unavailable**. Cache and reasoning details are not added to totals a second time. Ambiguous nested usage is withheld instead of double-counted. Duration is the wall-time window of captured completed spans. Cost budgets use instrumentation-reported USD cost, with no assumption that an unpriced call was free. These are measurements of captured spans, not a guarantee of complete instrumentation or task correctness.
 
 ## Tool policies

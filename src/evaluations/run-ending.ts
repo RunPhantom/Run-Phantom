@@ -18,7 +18,7 @@ export interface EndingEvidence {
   steps: readonly EndingStep[];
   /** The outermost agents, wherever they stand in the trace. */
   agents: ReadonlySet<string>;
-  reply: { value: string | null; spanId: string | null };
+  reply: { value: string | null; spanId: string | null; /** It is empty, and nothing shows that the agent wrote nothing. */ unproven?: boolean };
 }
 
 const endOf = ({ ended }: EndingStep) => ended ?? Infinity, startOf = ({ started }: EndingStep) => started ?? Infinity;
@@ -139,13 +139,17 @@ export function runEnding(evidence: EndingEvidence): RunEnding {
     if (found) return found;
     if (final.some(reason => BROKEN_OFF.test(reason))) return "modelFailed";
   }
-  return last && !last.attributes ? "unreadable" : "finished";
+  if (last && !last.attributes) return "unreadable";
+  // Nobody recorded a reply of the agent, and the last thing that the model did was to ask for a tool. A loop that reached its limit ends like this. Some SDKs return the answer itself through such a request.
+  const asked = !!last && (written(last).asks || last.finish.some(reason => /^(?:tool|function)/.test(reason))) && !/\bfinal_(?:result|answer|output)\b/.test(JSON.stringify(last.attributes));
+  return asked && (reply.unproven || reply.value === null && reply.spanId === null) ? "unanswered" : "finished";
 }
 
 const WHY: Record<Exclude<RunEnding, "finished" | "unreadable">, string> = {
   failed: "The run ended with an error",
   modelFailed: "The last model call failed",
   cutOff: "The reply was cut off, because the model reached its output limit",
+  unanswered: "The last model call asked for a tool, and no reply of the agent was recorded after it",
   filtered: "The provider stopped the reply before it was complete",
 };
 export const UNKNOWN_ENDING = "This run was saved before Run Phantom recorded how a run ended. Run this case once more.";
