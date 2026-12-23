@@ -24,8 +24,10 @@ export interface ScenarioSummary {
 /** `rules[i]` is what `checks[i]` answers, so an old play stays readable after its revision is gone. */
 export type ConversationTurn = ConversationRun["turns"][number] & { rules: Rule[] };
 /** `detail` says more about why it stopped, when no single turn can. */
-export interface ConversationRecord extends Omit<ConversationRun, "turns"> { turns: ConversationTurn[]; detail?: string }
-export type ConversationSummary = Omit<ConversationRecord, "turns"> & { turnCount: number; playedTurns: number };
+/** What a played conversation was asked to do, so that a person can read it later and play it again. */
+export type PlayedSetup = Pick<PlayedConversationRequest, "player" | "opening" | "maxTurns" | "maxCostUsd" | "turnTimeoutMs" | "traceWaitMs" | "everyTurnRules" | "finalRules">;
+export interface ConversationRecord extends Omit<ConversationRun, "turns"> { turns: ConversationTurn[]; detail?: string; setup?: PlayedSetup }
+export type ConversationSummary = Omit<ConversationRecord, "turns" | "setup"> & { turnCount: number; playedTurns: number };
 export interface ConversationHistory { items: ConversationSummary[]; hasMore: boolean; unreadable: number }
 
 export function safeText(value: unknown, label: string, max: number = C.TEXT): string {

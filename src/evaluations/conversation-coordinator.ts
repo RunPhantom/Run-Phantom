@@ -6,7 +6,7 @@ import { loadSnapshot } from "./loader";
 import { normalizeEvaluationInput, type ConversationRun, type Rule, type Snapshot } from "./protocol";
 import { evaluateRule } from "./rules";
 import type { WaitForTraces } from "./trace-wait";
-import { brokenEvidence, traceDigest, type TurnEvidence } from "./turn-evidence";
+import { brokenEvidence, conversationOf, traceDigest, type TurnEvidence } from "./turn-evidence";
 
 export type StopReason = NonNullable<ConversationRun["stopReason"]>;
 export interface NextTurn { user: string; rules: readonly Rule[] }
@@ -27,17 +27,18 @@ type Finding = { ok: Observed } | { problem: string; mayStillArrive?: true };
 
 /** Reads the trace once and says why it cannot stand for this turn. Nothing the agent answered over HTTP is used. */
 function inspect(db: Database, runId: string, turn: ConversationTurn, conversationId: string, sentAt: number): Finding {
-  const run = db.query("SELECT convo_id conversation,started_at startedAt FROM runs WHERE id=?").get(runId) as { conversation: string | null; startedAt: number } | null;
+  const run = db.query("SELECT started_at startedAt FROM runs WHERE id=?").get(runId) as { startedAt: number } | null;
   if (!run) return { problem: "The trace of this turn was deleted." };
   const spans = db.query("SELECT min(start_time_ms) first,max(end_time_ms) last FROM spans WHERE run_id=?").get(runId) as { first: number | null; last: number | null };
   let snapshot: Snapshot;
   try { snapshot = loadSnapshot(runId); } catch { return { problem: "The trace is too large to check." }; }
   if (!snapshot.complete) return { problem: "The trace has no finished end, so later steps may be missing.", mayStillArrive: true };
-  if (run.conversation !== conversationId) return { problem: "The trace is not part of this conversation. The agent must report the conversationId it received as runphantom.conversation.id." };
+  if (conversationOf(db, runId) !== conversationId) return { problem: "The trace is not part of this conversation. The agent must report the conversationId it received as runphantom.conversation.id." };
   if (![run.startedAt, spans.first, spans.last].every(Number.isSafeInteger) || run.startedAt < sentAt || spans.first! < sentAt || spans.last! > Date.now()) {
     return { problem: "The times in the trace do not match this turn, so it may be an older run." };
   }
-  if (snapshot.redacted || snapshot.truncated || snapshot.output.masked) return { problem: "Part of the trace was hidden or shortened, so this turn cannot be checked." };
+  if (snapshot.truncated) return { problem: "Part of the trace is too long to check. A reply can have 16 KB. Tool inputs can have 16 KB together, 8 KB for one call and 4,096 characters for one text." };
+  if (snapshot.redacted || snapshot.output.masked) return { problem: "Part of the trace was hidden, so this turn cannot be checked." };
   if (snapshot.input === null) return { problem: "The user message was not captured in the trace.", mayStillArrive: true };
   if (normalizeEvaluationInput(snapshot.input) !== normalizeEvaluationInput(turn.user)) return { problem: "The trace shows a different user message than the one that was sent." };
   if (!snapshot.output.complete || snapshot.output.value === null) return { problem: "The agent's reply was not captured in the trace.", mayStillArrive: true };

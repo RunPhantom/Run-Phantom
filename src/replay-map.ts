@@ -32,6 +32,8 @@ export function getReplayTraces(replayRunId: string): readonly string[] {
   return replayRunToTraceIds.get(replayRunId) ?? [];
 }
 
+/** What a restart of the daemon does to it. For tests. */
+export function _clearReplayTraces(): void { replayRunToTraceIds.clear(); }
 export function _replayTraceMapSize(): number {
   return replayRunToTraceIds.size;
 }

@@ -41,15 +41,33 @@ export class ConversationStore {
   }
 
   /** A pass must not outlive the evidence it was made from. A deleted run leaves nothing newer to look at. */
-  #current({ run, evidence }: Saved): ConversationRecord {
+  #corrected({ run, evidence }: Saved, carriers: readonly string[] = []): ConversationRecord {
     if (run.status !== "completed") return run;
-    const broken = brokenEvidence(this.db, run.conversationId, evidence), changed = run.turns.some(turn => broken.get(turn.turnId));
+    const broken = brokenEvidence(this.db, run.conversationId, evidence, carriers), changed = run.turns.some(turn => broken.get(turn.turnId) && turn.status !== "inconclusive" && turn.reason !== broken.get(turn.turnId));
     if (!changed) return run;
     const turns = run.turns.map(turn => {
       const reason = broken.get(turn.turnId);
       return !reason || turn.status === "inconclusive" ? turn : { ...turn, reason, status: turn.status === "fail" ? turn.status : "inconclusive" as const };
     });
     return { ...run, turns, verdict: run.verdict === "pass" ? "inconclusive" : run.verdict };
+  }
+  #current(saved: Saved): ConversationRecord {
+    const run = this.#corrected(saved);
+    // Written down at once, because the evidence against it can be deleted later.
+    if (run !== saved.run) try { this.#write({ ...saved, run }); } catch { /* The answer is still the corrected one, and the watch tries again. */ }
+    return run;
+  }
+  /** Withdraws a pass for good when its evidence no longer stands. Throws when that could not be written down. */
+  stillPasses(id: string, carriers: readonly string[]): boolean {
+    const saved = this.#read(id), run = this.#corrected(saved, carriers);
+    if (run !== saved.run) this.#write({ ...saved, run });
+    return run.verdict === "pass";
+  }
+  /** What to watch for each saved pass. */
+  passes(): Array<{ run: ConversationRecord; evidence: TurnEvidence[] }> {
+    return (this.db.query("SELECT conversation_id id FROM conversation_content WHERE completed_at IS NOT NULL").all() as Array<{ id: string }>).flatMap(({ id }) => {
+      try { const saved = this.#read(id); return saved.run.verdict === "pass" ? [saved] : []; } catch { return []; }
+    });
   }
   get(id: string): ConversationRecord { this.#receipt(id); return this.#current(this.#read(id)); }
 
@@ -60,7 +78,7 @@ export class ConversationStore {
     let unreadable = 0;
     for (const { id } of rows.slice(0, C.HISTORY)) {
       try {
-        const { turns, ...run } = this.#current(this.#read(id));
+        const { turns, setup: _setup, ...run } = this.#current(this.#read(id));
         items.push({ ...run, turnCount: turns.length, playedTurns: turns.filter(turn => turn.sideEffects === "may_have_occurred").length });
       } catch { unreadable++; }
     }

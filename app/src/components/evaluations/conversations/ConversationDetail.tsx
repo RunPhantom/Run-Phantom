@@ -27,6 +27,7 @@ import { PlayDialog } from "./PlayDialog";
 import { ScriptEditor, ScriptView } from "./ScriptEditor";
 import { Transcript } from "./Transcript";
 import { HISTORY_REFRESH_MS, playKey, RunProblem, usePlay } from "./use-play";
+import { useUnfinishedFields } from "./use-unfinished";
 
 const BELONGS = ["revision"] as const;
 const WORDS = { pass: "passed", fail: "failed", inconclusive: "could not check", running: "running", cancelled: "stopped", interrupted: "interrupted" } as const;
@@ -34,12 +35,12 @@ const WORDS = { pass: "passed", fail: "failed", inconclusive: "could not check",
 /** `/new` and a saved conversation share this page, so the first save changes the address and nothing else. */
 export function ConversationDetail() {
   const { scenarioId = "new" } = useParams(), [params] = useSearchParams(), asked = params.get("revision"), isNew = scenarioId === "new";
-  const version = asked && /^[1-9]\d{0,8}$/.test(asked) ? Number(asked) : undefined, created = useRef("");
+  const version = asked && /^[1-9]\d{0,8}$/.test(asked) ? Number(asked) : undefined, editors = useRef(new Map<string, string>());
   const latest = useQuery({ queryKey: ["evaluations", "conversation", scenarioId], queryFn: ({ signal }) => conversationsApi.scenario(scenarioId, undefined, signal), enabled: !isNew, retry: false });
   const historical = version !== undefined && !!latest.data && version !== latest.data.version;
   const older = useQuery({ queryKey: ["evaluations", "conversation", scenarioId, version], queryFn: ({ signal }) => conversationsApi.scenario(scenarioId, version, signal), enabled: historical, retry: false });
   const error = latest.error ?? (historical ? older.error : null), revision = historical ? older.data : latest.data, loaded = isNew || !!revision && !!latest.data;
-  const editor = historical ? `${scenarioId}:${version}` : isNew || created.current === scenarioId ? "new" : scenarioId;
+  const editor = historical ? `${scenarioId}:${version}` : editors.current.get(scenarioId) ?? scenarioId;
   // Loading and changing the revision both replace the heading or the list that had focus.
   const page = useRef<HTMLDivElement>(null), shown = useRef(editor);
   useLayoutEffect(() => {
@@ -57,7 +58,7 @@ export function ConversationDetail() {
       : <p role="status" className="evaluation-meta">Loading the conversation…</p>}
   </div>;
   return <div ref={page}><LeaveGuard title="Leave this conversation?">
-    <Editor key={editor} saved={revision ?? null} latest={latest.data?.version ?? 0} onCreated={id => { created.current = id; }} />
+    <Editor key={editor} saved={revision ?? null} latest={latest.data?.version ?? 0} onCreated={id => { editors.current.set(id, editor); }} />
   </LeaveGuard></div>;
 }
 
@@ -65,14 +66,12 @@ function Editor({ saved, latest, onCreated }: { saved: ScenarioRevision | null; 
   const id = useId(), navigate = useNavigate(), queryClient = useQueryClient(), keepWork = useKeepWork(), isCurrent = useIsCurrent(), { notify } = useEvaluationWorkspace();
   const [params, setParams] = useSearchParams(), readOnly = !!saved && saved.version !== latest;
   const [base, setBase] = useState(saved), [draft, setDraft] = useState<ConversationDraft>(() => saved ? draftOf(saved.scenario) : emptyDraft()), [clean, setClean] = useState(draft);
-  const [problem, setProblem] = useState(""), [conflict, setConflict] = useState<ScenarioRevision | null>(null), [saving, setSaving] = useState(false), [playing, setPlaying] = useState<ScenarioRevision | null>(null), [copying, setCopying] = useState(params.get("from") === "run");
+  const [problem, setProblem] = useState(""), [conflict, setConflict] = useState<ScenarioRevision | null>(null), [deleted, setDeleted] = useState(false), [saving, setSaving] = useState(false), [playing, setPlaying] = useState<ScenarioRevision | null>(null), [copying, setCopying] = useState(params.get("from") === "run");
   const alert = useRef<HTMLDivElement>(null), result = useRef<HTMLHeadingElement>(null), playButton = useRef<HTMLButtonElement>(null), saveButton = useRef<HTMLButtonElement>(null), unanswered = useRef<{ signature: string; key: string } | null>(null);
   const contents = ({ name, turns }: ConversationDraft) => ({ name, turns: turns.map(({ user, mode, reply, checks }) => ({ user, mode, reply, checks: checks.map(check => check.rule) })) });
-  // Text in a form that is not part of its check yet, such as half a number.
-  const [unfinished, setUnfinished] = useState<ReadonlySet<string>>(new Set()), root = useRef<HTMLDivElement>(null);
-  const reportUnfinished = useCallback((field: string, on: boolean) => setUnfinished(previous => { const next = new Set(previous); if (on) next.add(field); else next.delete(field); return next; }), []);
-  const dirty = !readOnly && (unfinished.size > 0 || !same(contents(draft), contents(clean)));
-  useUnsavedWork(dirty && !saving, "changes to this conversation", BELONGS);
+  const { unfinished, report } = useUnfinishedFields(), root = useRef<HTMLDivElement>(null);
+  const dirty = !readOnly && (unfinished || !same(contents(draft), contents(clean)));
+  useUnsavedWork(dirty, "changes to this conversation", BELONGS);
   // Another tab may have saved a newer revision. Without unsaved work there is nothing to ask about.
   useEffect(() => {
     if (!saved || !base || saved.hash === base.hash && saved.version === base.version || dirty || saving || conflict) return;
@@ -85,6 +84,7 @@ function Editor({ saved, latest, onCreated }: { saved: ScenarioRevision | null; 
   async function save(over = base): Promise<ScenarioRevision | null> {
     if (saving) return null;
     if (!dirty && base && over === base) return base;
+    notify("");
     const loose = root.current?.querySelector<HTMLElement>("[data-unfinished]");
     if (loose) {
       const turn = Number(loose.closest<HTMLElement>("[data-turn]")?.dataset.turn), check = loose.closest<HTMLElement>("[data-check]")?.dataset.check ?? null;
@@ -97,8 +97,11 @@ function Editor({ saved, latest, onCreated }: { saved: ScenarioRevision | null; 
     const sent = draft;
     let scenario: ScenarioV2;
     try { scenario = scenarioOf(sent); }
-    catch (cause) { showProblem(cause instanceof DraftProblem ? cause.message : "This conversation cannot be saved."); return null; }
-    setSaving(true); setProblem(""); setConflict(null);
+    catch (cause) {
+      if (cause instanceof DraftProblem && cause.check) { const { check, turn } = cause; setDraft({ ...sent, turns: sent.turns.map(item => item.id === turn ? { ...item, editing: check } : item) }); }
+      showProblem(cause instanceof DraftProblem ? cause.message : "This conversation cannot be saved."); return null;
+    }
+    setSaving(true); setProblem(""); setConflict(null); setDeleted(false);
     try {
       const next = over ? await conversationsApi.update(over.scenarioId, over.version, scenario) : await conversationsApi.create(scenario);
       if (!isCurrent()) return null;
@@ -117,11 +120,14 @@ function Editor({ saved, latest, onCreated }: { saved: ScenarioRevision | null; 
         const newer = await conversationsApi.scenario(over.scenarioId).catch(() => null);
         if (isCurrent() && newer) { setConflict(newer); queryClient.setQueryData(["evaluations", "conversation", newer.scenarioId], newer); requestAnimationFrame(() => alert.current?.focus()); return null; }
       }
+      if (over && cause instanceof ApiError && cause.status === 404) { setDeleted(true); requestAnimationFrame(() => alert.current?.focus()); return null; }
       if (isCurrent()) showProblem(`${cause instanceof Error ? cause.message : "The conversation could not be saved."} Your changes are still here.`);
       return null;
     } finally { if (isCurrent()) setSaving(false); }
   }
   async function saveOnly(over = base) {
+    // The button of a question goes away with it.
+    if (over !== base) saveButton.current?.focus();
     const next = await save(over);
     if (next) notify(`Saved as revision ${next.version}.`, conversationPath(next.scenarioId));
   }
@@ -151,7 +157,7 @@ function Editor({ saved, latest, onCreated }: { saved: ScenarioRevision | null; 
     return latestRun && latestRun.id !== before ? conversationsApi.run(latestRun.id) : null;
   }
 
-  return <UnfinishedText.Provider value={reportUnfinished}><div ref={root} className="evaluation-workspace conversation-page">
+  return <UnfinishedText.Provider value={report}><div ref={root} className="evaluation-workspace conversation-page">
     <PageHeader className="evaluation-header" eyebrow={<Link to={CONVERSATIONS_PATH}>Conversations</Link>} title={base?.scenario.name ?? "New conversation"}
       actions={<>
         {!base && <Button variant="outline" onClick={() => setCopying(true)}>Start from a captured run</Button>}
@@ -164,6 +170,8 @@ function Editor({ saved, latest, onCreated }: { saved: ScenarioRevision | null; 
     {conflict && base && <div ref={alert} tabIndex={-1} role="alert" className="evaluation-alert"><span>Revision {conflict.version} was saved somewhere else. Your changes are still here, but they are not saved.</span>
       <span className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => void saveOnly(conflict)}>Save mine as revision {conflict.version + 1}</Button>
         <Button size="sm" variant="destructive-outline" onClick={() => takeNewer(conflict)}>Discard mine and load revision {conflict.version}</Button></span></div>}
+    {deleted && <div ref={alert} tabIndex={-1} role="alert" className="evaluation-alert"><span>This conversation was deleted somewhere else. Your changes are still here, but they are not saved.</span>
+      <Button size="sm" variant="outline" onClick={() => void saveOnly(null)}>Save as a new conversation</Button></div>}
     {readOnly && <div className="evaluation-notice"><span>You are viewing revision {saved.version}. The latest is {latest}.</span><Link to={conversationPath(saved.scenarioId)}>Go to latest</Link></div>}
     {play.run && <button type="button" className="conversation-jump" onClick={() => { result.current?.focus({ preventScroll: true }); result.current?.closest("section")?.scrollIntoView({ block: "start" }); }}><Mark name={playMark(play.run)} /><span>See the result</span></button>}
     <div className="conversation-columns">

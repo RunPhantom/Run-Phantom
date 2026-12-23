@@ -48,6 +48,11 @@ describe("a model plays the user", () => {
     expect(run.turns.map(turn => turn.checks.length)).toEqual([1, 2]); expect(run.turns[1].rules).toEqual([noErrors, contains("Done")]);
     expect(prompts).toHaveLength(2); expect(run.playerCostUsd).toBeCloseTo(0.0056, 6);
   });
+  test("the result keeps what the player was asked to do", async () => {
+    const { play, runtime } = setup([done]), run = await play({ player: { provider: "openai", model: "gpt-4.1", goal: "Get a refund", persona: "In a hurry" } });
+    expect(run).toMatchObject({ setup: { player: { goal: "Get a refund", persona: "In a hurry" }, opening: "I want my money back.", maxTurns: 4, maxCostUsd: 0.5, everyTurnRules: [noErrors], finalRules: [contains("Done")] } });
+    expect(runtime.history({ kind: "played" }).items[0]).not.toHaveProperty("setup");
+  });
   test("the player says it is done while a final check fails: fail", async () => {
     const run = await setup([done]).play({ finalRules: [contains("Refund issued")] });
     expect(run).toMatchObject({ verdict: "fail", stopReason: "playerFinished", turns: [{ status: "fail" }] });
