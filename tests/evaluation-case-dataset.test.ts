@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { datasetToOffer, rememberDataset } from "../app/src/components/evaluations/case-save";
+import { agentOf, datasetToOffer, rememberDataset } from "../app/src/components/evaluations/case-save";
 
 const dataset = (id: string, name: string) => ({ id, name });
 const previous = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
@@ -15,6 +15,19 @@ test("the dataset of another agent is not filled in", () => {
   expect(datasetToOffer("support-agent", [review])).toBeUndefined();
   expect(datasetToOffer("support-agent", [review, refunds])).toBe("1");
   expect(datasetToOffer("code_review_agent", [refunds, review])).toBe("2");
+});
+
+test("a dataset named after another known agent is not filled in, also when this browser never used it", () => {
+  const review = dataset("2", "code_review_agent cases");
+  expect(datasetToOffer("support-agent", [review], ["support-agent", "code_review_agent"])).toBeUndefined();
+  expect(datasetToOffer("support-agent", [review, dataset("1", "Refunds")], ["code_review_agent"])).toBe("1");
+  expect(datasetToOffer("code_review_agent", [review], ["support-agent", "code_review_agent"])).toBe("2");
+});
+
+test("the agent of a run is used and not its title", () => {
+  const run = { id: "1", name: null, event_name: "Turn 2", display_name: "Order follow-up", user_id: null, convo_id: null, started_at: 1, last_updated_at: 1, metadata: null };
+  expect(agentOf({ ...run, agent: "support-agent" })).toBe("support-agent");
+  expect(agentOf({ ...run, agent: null })).toBe("Order follow-up");
 });
 
 test("a dataset that no agent used yet is filled in, the newest first", () => {

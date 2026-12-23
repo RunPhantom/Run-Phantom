@@ -2,6 +2,8 @@ import { copyCaseExtras } from "../../../../src/evaluations/case-extras";
 import { EVALUATION_LIMITS as L, type Dataset, type DatasetCase, type DatasetCaseDraft, type DatasetRevision } from "../../../../src/evaluations/protocol";
 import { evaluationsApi } from "../../api/evaluations";
 import { ApiError } from "../../api/request";
+import { runDisplayName } from "../../utils/helpers";
+import type { Run } from "../../utils/types";
 
 /** The whole saved case, so that writing a revision never loses a field of a case nobody touched. */
 export function savedDraft(item: DatasetCase): DatasetCaseDraft {
@@ -89,12 +91,15 @@ function remembered(): Array<[string, string]> {
   catch { return []; }
 }
 export const datasetForAgent = (agent: string): string | undefined => remembered().find(([key]) => key === digest(agent))?.[1];
-/** The dataset to fill in for a run. One that another agent's cases go to is left out, because its cases are sent to a single agent. */
-export function datasetToOffer(agent: string, datasets: readonly Pick<Dataset, "id" | "name">[]): string | undefined {
+/** The dataset to fill in for a run. One that another agent's cases go to is left out, because its cases are sent to a single agent. `agents` are the agents that are known. */
+export function datasetToOffer(agent: string, datasets: readonly Pick<Dataset, "id" | "name">[], agents: readonly string[] = []): string | undefined {
   if (!agent) return datasets[0]?.id;
-  const own = datasetForAgent(agent), names = [`${agent} cases`, agent].map(name => name.toLowerCase()), others = new Set(remembered().map(([, id]) => id));
-  return (datasets.find(item => item.id === own) ?? datasets.find(item => names.includes(item.name.toLowerCase())) ?? datasets.find(item => !others.has(item.id)))?.id;
+  const namesOf = (name: string) => [`${name} cases`, name].map(item => item.toLowerCase());
+  const own = datasetForAgent(agent), names = namesOf(agent), used = new Set(remembered().map(([, id]) => id)), others = new Set(agents.flatMap(namesOf));
+  return (datasets.find(item => item.id === own) ?? datasets.find(item => names.includes(item.name.toLowerCase())) ?? datasets.find(item => !used.has(item.id) && !others.has(item.name.toLowerCase())))?.id;
 }
+/** The agent of a run and not its title, because an exporter may give every run a title of its own. */
+export const agentOf = (run: Run): string => run.agent?.trim() || runDisplayName(run);
 export function rememberDataset(agent: string, datasetId: string): void {
   const key = digest(agent);
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify([[key, datasetId], ...remembered().filter(([other]) => other !== key)].slice(0, MAX_REMEMBERED))); } catch { /* Storage can be off. The name of the dataset then decides, or its age. */ }

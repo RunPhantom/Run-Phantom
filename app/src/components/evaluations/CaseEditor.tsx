@@ -10,11 +10,12 @@ import { ApiError } from "../../api/request";
 import { useReturnFocus } from "../../hooks/use-return-focus";
 import { useRuns } from "../../hooks/use-runs";
 import { useRegisterShortcuts } from "../../shell/commands";
-import { plural, runDisplayName } from "../../utils/helpers";
+import { lookupRunFacts } from "../../api/runs";
+import { plural } from "../../utils/helpers";
 import { Button } from "../ui/button";
 import { Input, Select } from "../ui/input";
 import { SegmentedControl } from "../ui/tabs";
-import { CaseConflict, createDatasetOnce, datasetToOffer, rememberDataset, saveExistingCase, saveNewCase, type Unanswered } from "./case-save";
+import { agentOf, CaseConflict, createDatasetOnce, datasetToOffer, rememberDataset, saveExistingCase, saveNewCase, type Unanswered } from "./case-save";
 import { CheckPicker } from "./CheckPicker";
 import { CheckSentence } from "./CheckSentence";
 import { splitTags } from "./dataset-cases";
@@ -71,9 +72,11 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
   const facts = useMemo(() => ({ ...runFacts(snapshot, compared), expectedAnswer: answer }), [snapshot, compared, answer]);
   const preview = useCheckPreview(runId, spanId, snapshot?.snapshotTag ?? "", ready);
 
-  const run = runs.data?.find(item => item.id === runId), agent = run ? runDisplayName(run) : snapshot?.runName ?? "";
+  const listed = runs.data?.find(item => item.id === runId);
+  const older = useQuery({ queryKey: ["runs", "case-agent", runId], enabled: !saved && !!runId && !!runs.data && !listed, retry: false, queryFn: async ({ signal }) => (await lookupRunFacts([runId], signal)).get(runId) ?? null });
+  const run = listed ?? older.data, agent = run ? agentOf(run) : snapshot?.runName ?? "", knownAgents = useMemo(() => [...new Set(runs.data?.map(agentOf))], [runs.data]);
   const linkedDataset = source.datasetId;
-  const datasetId = datasetChoice ?? (datasets.some(item => item.id === linkedDataset) ? linkedDataset : datasetToOffer(agent, datasets)) ?? NEW_DATASET, dataset = datasets.find(item => item.id === datasetId);
+  const datasetId = datasetChoice ?? (datasets.some(item => item.id === linkedDataset) ? linkedDataset : datasetToOffer(agent, datasets, knownAgents)) ?? NEW_DATASET, dataset = datasets.find(item => item.id === datasetId);
   const datasetName = newName ?? (agent ? `${agent} cases`.slice(0, L.MAX_NAME) : "");
   const failedTools = [...new Set(snapshot?.tools.filter(tool => tool.error && tool.name !== "Unavailable").map(tool => tool.name))];
   const suggestedName = !saved && checks.length && edited === null ? caseNameFor(checks[0].rule, failedTools).slice(0, L.MAX_NAME) : "", [frozenName, setFrozenName] = useState("");
