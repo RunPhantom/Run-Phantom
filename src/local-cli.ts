@@ -657,6 +657,11 @@ DAEMON
     runphantom reset                 Delete local traces after confirmation.
     runphantom mcp                   Serve MCP over stdio.
 
+RUNS
+    runphantom runs                  List captured runs. Add --failed, --search TEXT or --since 12h.
+    runphantom runs show last-failed Show the steps of a run and why it failed.
+    runphantom runs compare RUN RUN  Show what differs between two runs.
+
 TEAM
     runphantom team serve            Start the isolated shared team service.
     runphantom team --help           Show team configuration and access.
@@ -821,6 +826,9 @@ async function dispatchRunPhantom(verb: string | undefined, rest: string[]): Pro
       break;
     case "eval":
       process.exit(await (await import("./evaluations/cli")).cmdEval(process.argv.slice(3), process.env.RUNPHANTOM_URL ?? `http://127.0.0.1:${hasExplicitPort() ? getConfiguredPort() : readPort() ?? DEFAULT_PORT}`));
+      break;
+    case "runs":
+      process.exit(await (await import("./runs-cli")).cmdRuns(process.argv.slice(3), process.env.RUNPHANTOM_URL ?? `http://127.0.0.1:${hasExplicitPort() ? getConfiguredPort() : readPort() ?? DEFAULT_PORT}`));
       break;
     case "uninstall":
       process.exit(await cmdUninstall(process.argv.slice(3)));
