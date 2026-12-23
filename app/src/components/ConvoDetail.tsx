@@ -55,7 +55,6 @@ function TurnDivider({ index, run, onOpen, onHover }: { index: number; run: Run;
       <span className="rp-meta">{ago(run.started_at)}</span>
       {status.status !== "complete" && <Badge tone={runStatusTone(status.status)} title={status.detail} data-convo-run-status={status.status}>{status.label}</Badge>}
       <button
-        aria-label={`Open run ${index + 1}`}
         className="h-7 rounded-control border border-rp-line bg-rp-surface px-2 text-[12px] font-medium text-rp-blue transition-[background-color,border-color] duration-250 ease-standard hover:border-rp-wash-border hover:bg-rp-wash"
         onMouseEnter={() => onHover(true)}
         onMouseLeave={() => onHover(false)}

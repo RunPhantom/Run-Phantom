@@ -29,7 +29,7 @@ test("the conversation shows which run failed and what the provider said", async
   await expect(page.locator("[data-convo-error]")).toContainText("The model call failed");
   await expect(page.locator("[data-convo-error]")).toContainText("429 Rate limit reached for the project");
   await expect(page.locator("[data-convo-run-status]")).toHaveText(["Run failed"]);
-  await page.getByRole("button", { name: "Open run 2", exact: true }).click();
+  await page.getByRole("button", { name: "open →", exact: true }).last().click();
   await expect(page).toHaveURL(/\/runs\/convo-failed/);
 });
 
@@ -74,11 +74,10 @@ test.describe("on a phone", () => {
       await page.goto(`${runPhantom.url}${path}`);
       const group = page.getByRole("group", { name, exact: true });
       await expect(group).toBeVisible();
-      const frame = (await group.boundingBox())!;
-      for (const button of await group.getByRole("button").all()) {
-        const box = (await button.boundingBox())!;
-        expect(box.y + box.height, `${path} ${name}`).toBeLessThanOrEqual(frame.y + frame.height);
-      }
+      // Measured in one step, because the page still moves while its data loads.
+      const cutOff = await group.evaluate(frame => [...frame.querySelectorAll("button")].map(button => button.getBoundingClientRect().bottom - frame.getBoundingClientRect().bottom));
+      expect(cutOff.length).toBeGreaterThan(1);
+      expect(Math.max(...cutOff), `${path} ${name}`).toBeLessThanOrEqual(0);
     }
   });
 });
