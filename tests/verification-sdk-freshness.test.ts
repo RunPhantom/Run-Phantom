@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { bundleIsFresh, GENERATOR_BUN_VERSION } from "../scripts/build-verification-sdk";
 
 const generator = path.resolve(import.meta.dir, "../scripts/build-verification-sdk.ts");
 function fixture(run: (root: string, output: string, invoke: (...args: string[]) => ReturnType<typeof Bun.spawnSync>) => void) {
@@ -60,5 +61,29 @@ describe("browser SDK freshness through the real Bun generator", () => {
       expect(invoke().exitCode).not.toBe(0);
       expect(fs.existsSync(output)).toBe(false);
     });
+  });
+});
+
+describe("browser SDK freshness across Bun releases", () => {
+  const committed = 'function read(key) {\n  return keys.map((key2) => ({ key: key2, limit: 32 }));\n}\n';
+  const renamed = 'function read(key) {\n  return keys.map((key) => ({ key, limit: 32 }));\n}\n';
+
+  test("accepts another Bun release's local variable names", () => {
+    expect(bundleIsFresh(committed, renamed, "1.4.5")).toBe(true);
+  });
+
+  test("keeps the exact comparison on the release CI runs", () => {
+    expect(bundleIsFresh(committed, renamed, GENERATOR_BUN_VERSION)).toBe(false);
+    expect(bundleIsFresh(committed, committed, GENERATOR_BUN_VERSION)).toBe(true);
+  });
+
+  test.each([["a changed number", "limit: 32", "limit: 64"], ["a changed name", "keys.map", "rows.map"], ["a removed statement", "return ", ""]])(
+    "rejects %s on any release", (_change, before, after) => {
+      expect(bundleIsFresh(committed, renamed.replace(before, after), "1.4.5")).toBe(false);
+    });
+
+  test("CI and the generator pin the same Bun release", () => {
+    const workflow = fs.readFileSync(path.resolve(import.meta.dir, "../.github/workflows/ci.yml"), "utf8");
+    expect(workflow).toContain(`bun-version: ${GENERATOR_BUN_VERSION}\n`);
   });
 });
