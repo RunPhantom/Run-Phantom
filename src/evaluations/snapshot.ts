@@ -1,6 +1,7 @@
 import { deriveCapturedAgentDefinitions } from "../agent-definitions";
 import { AGENT_DEFINITION_LIMITS } from "../agent-definitions-protocol";
 import { normalizeStoredSpan } from "../spans/normalize";
+import { lastGenAiReply } from "../spans/adapters/traceloop";
 import type { NormalizedSpan } from "../spans/normalized";
 import type { OtlpEvidence } from "../spans/otlp-evidence";
 import { outputCompletionEvidence, type OutputCompletion } from "../spans/completion";
@@ -203,7 +204,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     try {
       const match = normalizeStoredSpan({ ...row, attributes: attrsAvailable ? row.attributes : null,
         input_payload: unavailableInput ? null : row.input_payload, output_payload: unavailableOutput ? null : row.output_payload });
-      normalized = match.normalized; adapterInput = match.inputPayload; adapterOutput = match.outputPayload;
+      normalized = match.normalized; adapterInput = match.inputPayload; adapterOutput = match.outputPayload ?? (row.span_type === "AGENT_ROOT" ? lastGenAiReply(attrs["gen_ai.output.messages"]) : undefined);
     } catch { warn("A span's SDK payload could not be normalized."); }
     const input = unavailableInput ? null : row.input_payload ?? adapterInput ?? (typeof attrs["runphantom.input"] === "string" ? attrs["runphantom.input"] : null);
     const inputSource: ToolArgumentEvidence["source"] = row.input_payload !== null ? "inputPayload" : adapterInput !== undefined ? "adapterInput"

@@ -165,6 +165,14 @@ function normalizeCurrentGenAiMessages(attrs: Record<string, string | number | b
   };
 }
 
+/** The reply that an agent step states as messages. Such a step can list the whole conversation, so only its last message is the reply. */
+export function lastGenAiReply(messages: unknown): string | undefined {
+  if (typeof messages !== "string") return undefined;
+  const parsed = parseJsonOrRaw(messages), last: unknown = Array.isArray(parsed) ? parsed.at(-1) : undefined;
+  if (!last || typeof last !== "object" || /^(?:user|system|tool)$/.test(String((last as Record<string, unknown>).role))) return undefined;
+  return genAiHasTextContent(last) ? genAiTextContent(last) : undefined;
+}
+
 function normalizeLegacyIndexedGenAiMessages(attrs: Record<string, string | number | boolean>) {
   const promptIndexes = indexedAttrNumbers(attrs, "gen_ai.prompt.");
   const completionIndexes = indexedAttrNumbers(attrs, "gen_ai.completion.");

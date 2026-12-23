@@ -4,9 +4,9 @@ import { finishReasons, holdsAdkResponse, readFinish, readShown, readReply } fro
 import type { RuleResult, RunEnding, Snapshot } from "./protocol";
 import { isResponseKey } from "./tool-requests";
 
-export const CUT_OFF = /^(?:length|max_?tokens|max_?output_?tokens|model_length|max_?length|token_limit|max_?new_?tokens|error_limit|incomplete|(?:model_)?context_window(?:_exceeded)?|context_length_exceeded)$/;
+export const CUT_OFF = /^(?:length|max_?tokens|max_?output_?tokens|model_length|max_?length|token_limit|max_?new_?tokens|max_?completion_?tokens|error_limit|incomplete|(?:model_)?context_window(?:_exceeded)?|context_length_exceeded)$/;
 export const FILTERED = /^(?:content[-_]?filter(?:ed)?|safety|recitation|blocklist|prohibited_content|guardrail_intervened|refusal|spii|image_safety|image_prohibited_content|image_recitation|language|model_armor|error_toxic)$/;
-export const BROKEN_OFF = /^(?:error|failed|failure|malformed_(?:function_call|response|tool_use|model_output)|unexpected_tool_call|too_many_tool_calls|cancell?ed|user_cancel|abort(?:ed)?|interrupted|timeout|network_error|insufficient_system_resource)$/;
+export const BROKEN_OFF = /^(?:error|failed|failure|malformed_(?:function_call|response|tool_use|model_output)|unexpected_tool_call|too_many_tool_calls|missing_thought_signature|cancell?ed|user_cancel|abort(?:ed)?|interrupted|timeout|network_error|insufficient_system_resource)$/;
 /** The model was not done, and somebody had to go on with the call. */
 export const PAUSED = /^(?:pause_turn|in_progress|queued|time_limit)$/;
 
@@ -197,7 +197,10 @@ export function runEnding(evidence: EndingEvidence): RunEnding {
   const author = lastOf(shares.filter(item => item.share === most).map(item => item.call));
   // A helper beside the reply may fail, such as one whose answer could not be parsed. It is only known to be one if the step that holds the reply went on around it.
   if (failedChains(steps).some(step => !author || author.above.includes(step.id) || !reply.holder || !step.above.includes(reply.holder))) return "failed";
-  const recovered = (call: Call) => worked.some(other => isAfter(other, call) && (!other.inTool || call.inTool)) || !!author && !stopped(author.finish) && startOf(call) < endOf(author) && !author.above.includes(call.id);
+  const shown = (call: Call) => call.attributes ? readShown(call.attributes, call.input) : "";
+  /** A title after a failed call works as well. Where the reply is known, a call that took over wrote it, asked for a tool or was shown the same messages. */
+  const tookOver = (other: Call, call: Call) => !texts.length || share(other) > 0 || written(other).asks || shown(call).length <= 2 || shown(other) === shown(call);
+  const recovered = (call: Call) => worked.some(other => isAfter(other, call) && (!other.inTool || call.inTool) && tookOver(other, call)) || !!author && !stopped(author.finish) && startOf(call) < endOf(author) && !author.above.includes(call.id);
   if (calls.some(call => call.broken && !recovered(call))) return "modelFailed";
 
   // A plan or a draft can be longer than the answer beside it, so no whole text makes up for one that was cut.

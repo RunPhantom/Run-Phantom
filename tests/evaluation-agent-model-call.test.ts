@@ -65,6 +65,7 @@ describe("a model call that belongs to another agent", () => {
     const captured = capture(root(named("support")), inner(named("billing")), below());
     expect(captured).toMatchObject({ toolsComplete: false, modelCallMissing: true, agentCalls: "missing" });
     expect(captured.warnings.join(" ")).toMatch(/only for an agent with another name/i);
+    expect(evaluateRule({ kind: "limit", measure: "modelCalls", max: 5 }, captured)).toMatchObject({ status: "inconclusive", reason: expect.stringContaining("only for an agent with another name") });
     expect(evaluateRule(forbidden, captured)).toMatchObject({ status: "inconclusive", reason: expect.stringContaining("No model call was recorded for the agent") });
     expect(evaluateRule(forbidden, captured).reason).toContain("give both agent steps one name");
     expect(verdict(root({}, { name: "invoke_agent support" }), inner({}, { name: "invoke_agent billing" }), below()).status).toBe("inconclusive");
