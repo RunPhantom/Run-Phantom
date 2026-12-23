@@ -183,6 +183,10 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
+- A conversation played by a model no longer passes when the player gave up. When
+  the player says that the goal is reached, the result quotes the words of the
+  agent that show it.
+  ([#251](https://github.com/RunPhantom/Run-Phantom/pull/251))
 - Searching for "error" or "failed" now finds failed runs and ranks them first.
   ([#170](https://github.com/RunPhantom/Run-Phantom/pull/170))
 - Runs are marked interrupted only after ten minutes of silence and real
