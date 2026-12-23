@@ -71,7 +71,7 @@ function finishUnstarted(experiment: Experiment, completedChecks: number, reason
   experiment.status = cancelled ? "cancelled" : "completed";
   experiment.completedAt = Date.now(); experiment.error = reason; aggregate(experiment);
 }
-type Judge = typeof evaluateRubric;
+export type Judge = typeof evaluateRubric;
 interface Job { token: string; generation: number; abort: AbortController; judge: Judge; reuse: boolean; timer?: ReturnType<typeof setTimeout>; frozenCaseIds?: ReadonlySet<string> }
 export interface EvaluationHooks {
   /** Called before anything is stored. Throws to refuse, or returns a judge that keeps to the limits. While it is absent, every request with a judge limit is refused. */
@@ -80,7 +80,7 @@ export interface EvaluationHooks {
   reuse?(rule: RubricRule, result: CaseResult): RuleResult | null;
 }
 export interface EvaluationServiceOptions { judge?: Judge; hooks?: EvaluationHooks }
-interface JudgeChoice { judgeConsent?: JudgeConsent; reuseJudgeResults?: true; allowModelJudges?: boolean }
+export interface JudgeChoice { judgeConsent?: JudgeConsent; reuseJudgeResults?: true; allowModelJudges?: boolean }
 /** An experiment that the daemon starts itself. `origin` lists what kind it is, and one of the three is always set. */
 export interface PreparedExperiment extends JudgeChoice {
   name: string; revision: DatasetRevision; results: CaseResult[];
@@ -211,7 +211,8 @@ export class EvaluationService {
       for (let next = this.queue.shift(); next; next = this.queue.shift()) { await this.run(next.id); next.finished(); }
     } finally { this.draining = false; }
   }
-  private chooseJudge(experimentId: string, cases: DatasetCase[], { judgeConsent, reuseJudgeResults, allowModelJudges }: JudgeChoice): Judge {
+  /** Throws when the judge checks of these cases may not run, so a caller can find out before it does anything else. */
+  chooseJudge(experimentId: string, cases: DatasetCase[], { judgeConsent, reuseJudgeResults, allowModelJudges }: JudgeChoice): Judge {
     if (reuseJudgeResults && !this.hooks.reuse) throw new EvaluationError("Reusing judge results is not available yet", 400);
     if (judgeConsent) {
       if (!this.hooks.consent) throw new EvaluationError("Judge limits are not available yet", 400);

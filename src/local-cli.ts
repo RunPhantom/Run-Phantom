@@ -654,6 +654,7 @@ TOOLS
                                     Inspect configuration without claiming capture.
     runphantom sync                  Refresh tracked agent integrations.
     runphantom replay register       Register replay configuration for this project.
+    runphantom eval prove            Run a failed case again and grade the new runs.
     runphantom uninstall             Remove Run Phantom from this machine.
 
 ENVIRONMENT
@@ -798,6 +799,9 @@ async function dispatchRunPhantom(verb: string | undefined, rest: string[]): Pro
       break;
     case "replay":
       process.exit(await dispatchReplay(process.argv[3], process.argv.slice(4)));
+      break;
+    case "eval":
+      process.exit(await (await import("./evaluations/cli")).runEvalCli(process.argv.slice(3), process.env.RUNPHANTOM_URL ?? `http://127.0.0.1:${(hasExplicitPort() ? null : readPort()) ?? getConfiguredPort()}`));
       break;
     case "uninstall":
       process.exit(await cmdUninstall(process.argv.slice(3)));

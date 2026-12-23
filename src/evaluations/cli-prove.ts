@@ -1,0 +1,112 @@
+/**
+ * `runphantom eval prove`: runs the agent again on the input of one failed case and grades every new run with the same checks.
+ * It exits with 0 only when Run Phantom graded all of them as passed. The caller cannot declare success.
+ */
+import { randomUUID } from "node:crypto";
+import { createInterface } from "node:readline/promises";
+import { FIX_CHECK_LIMITS as L, type FixCheckPlan, type FixCheckSource, type FixCheckView } from "./fix-loop-protocol";
+
+export const PROVE_HELP = `Usage: runphantom eval prove --experiment ID --case ID [--runs N] [--allow-side-effects] [--allow-judges] [--url URL]
+
+Runs your agent again on the input of one failed case, from the code on disk, and grades every new run with the same checks.
+It uses the agent that this project registered for replay. It never switches your branch.
+
+  --runs N              How many times to run it, 1 to ${L.MAX_RUNS}. Default ${L.DEFAULT_RUNS}, because one good run does not prove a fix.
+  --allow-side-effects  Your agent may call paid models and change real data. Without this the command asks, and refuses
+                        when nobody can answer.
+  --allow-judges        Send the runs to the model judge that the checks name. Needed only when a check uses one.
+  --url URL             Where Run Phantom runs. Default: the running daemon on this computer.
+
+Exit 0 means that every new run passed. It does not change the release gate.
+Exit 1 means that it still fails, or fails differently.
+Exit 2 means no decision: something could not be checked, or the command could not start.`;
+
+export interface ProveIo {
+  out(line: string): void; err(line: string): void;
+  /** Null when nobody can answer. */
+  ask: ((question: string) => Promise<string>) | null;
+  fetch: typeof fetch; signal?: AbortSignal; pollMs?: number;
+}
+class Refused extends Error {}
+/** What came from a run may hold terminal control characters. */
+const plain = (text: string) => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").slice(0, 600);
+const times = (count: number, noun = "time") => count === 1 ? noun === "time" ? "once" : `1 ${noun}` : `${count} ${noun}s`;
+
+interface Options { source: FixCheckSource; runs: number; sideEffects: boolean; judges: boolean; url: string }
+function parse(args: readonly string[], defaultUrl: string): Options {
+  const values = new Map<string, string>(), flags = new Set<string>();
+  for (let index = 0; index < args.length; index++) {
+    const name = args[index];
+    if (name === "--allow-side-effects" || name === "--allow-judges") { flags.add(name); continue; }
+    if (!["--experiment", "--case", "--runs", "--url"].includes(name)) throw new Refused(`Unknown argument: ${plain(name)}`);
+    const value = args[++index];
+    if (!value || value.startsWith("--")) throw new Refused(`${name} needs a value`);
+    if (values.has(name)) throw new Refused(`${name} was given twice`);
+    values.set(name, value);
+  }
+  const experimentId = values.get("--experiment"), caseId = values.get("--case"), runs = values.get("--runs") ?? String(L.DEFAULT_RUNS);
+  if (!experimentId || !caseId) throw new Refused("Give both --experiment and --case");
+  if (!/^\d{1,2}$/.test(runs) || Number(runs) < 1 || Number(runs) > L.MAX_RUNS) throw new Refused(`--runs must be a whole number from 1 to ${L.MAX_RUNS}`);
+  let url: URL;
+  try { url = new URL(values.get("--url") ?? defaultUrl); } catch { throw new Refused("--url is not a valid address"); }
+  if (!/^https?:$/.test(url.protocol) || url.username || url.password) throw new Refused("--url is not a valid address");
+  return { source: { kind: "experiment", experimentId, caseId }, runs: Number(runs), sideEffects: flags.has("--allow-side-effects"), judges: flags.has("--allow-judges"), url: url.origin };
+}
+
+/** Rejects with a message for the person. Never resolves to a passing code after a failure. */
+export async function runProve(args: readonly string[], io: ProveIo, defaultUrl: string): Promise<0 | 1 | 2> {
+  if (args.includes("--help") || args.includes("-h")) { io.out(PROVE_HELP); return 0; }
+  try { return await prove(parse(args, defaultUrl), io); }
+  catch (error) { io.err(error instanceof Refused ? error.message : "The check stopped, so nothing is proved."); return 2; }
+}
+
+async function prove({ source, runs, sideEffects, judges, url }: Options, io: ProveIo): Promise<0 | 1 | 2> {
+  const call = async <T>(path: string, body?: unknown): Promise<T> => {
+    let response: Response;
+    try { response = await io.fetch(`${url}/api/evaluations/fix-checks${path}`, body === undefined ? {} : { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }); }
+    catch { throw new Refused(`Run Phantom does not answer at ${url}. Start it with: runphantom start`); }
+    const value = await response.json().catch(() => null) as { error?: unknown } | null;
+    if (!response.ok || !value) throw new Refused(plain(typeof value?.error === "string" ? value.error : `Run Phantom answered with status ${response.status}`));
+    return value as T;
+  };
+  const plan = await call<FixCheckPlan>("/plan", { source });
+  if (plan.problem) throw new Refused(plain(plan.problem));
+  const calls = plan.judge.perRun * runs + plan.judge.original;
+  io.err(`This runs ${plain(plan.agent)} ${times(runs)}. It may call paid models and change real data.`);
+  if (calls) io.err(`It also makes up to ${times(calls, "call")} to a model judge, which sends it the answers of these runs.`);
+  if (calls && !judges) throw new Refused("A check uses a model judge. Add --allow-judges to allow its calls.");
+  if (!sideEffects) {
+    if (!io.ask) throw new Refused("Nothing was run. A person must agree first. When they have, add --allow-side-effects.");
+    if (!/^y(?:es)?$/i.test((await io.ask("Continue? [y/N] ")).trim())) throw new Refused("Nothing was run.");
+  }
+
+  if (io.signal?.aborted) throw new Refused("Nothing was run.");
+  let view = await call<FixCheckView>("", { source, runs, operationKey: randomUUID(), allowSideEffects: true, ...(calls ? { allowModelJudges: true } : {}) }), told = 0, cancelled = false;
+  const tell = () => { for (; told < view.repeats.length; told++) { const { status, problem, runId } = view.repeats[told]; io.err(`Run ${told + 1} of ${runs}: ${status === "pass" ? "passed" : status === "fail" ? "failed" : "could not be checked"}${problem ? `. ${plain(problem)}` : ""}${runId ? `  ${url}/runs/${encodeURIComponent(runId)}` : ""}`); } };
+  while (view.status === "running") {
+    tell();
+    if (io.signal?.aborted && !cancelled) { cancelled = true; view = await call<FixCheckView>(`/${view.id}/cancel`, {}); continue; }
+    await new Promise<void>(resolve => { const done = () => { clearTimeout(timer); io.signal?.removeEventListener("abort", done); resolve(); }, timer = setTimeout(done, io.pollMs ?? 500); io.signal?.addEventListener("abort", done, { once: true }); });
+    view = await call<FixCheckView>(`/${view.id}`);
+  }
+  tell();
+  const { verdict, headline, counts, notes } = view.result;
+  io.out(headline);
+  if (view.problem) io.out(plain(view.problem));
+  if (view.changedDuring.length) io.out(`Changed while the runs were going: ${plain(view.changedDuring.join(", "))}`);
+  for (const note of notes) io.out(plain(note));
+  // Each part is checked again here, so that no single wrong field can turn into a pass.
+  if (view.status === "completed" && verdict === "fixed" && counts.planned === runs && counts.pass === runs && counts.fail === 0 && counts.unknown === 0) return 0;
+  return verdict === "stillFailing" || verdict === "failsDifferently" ? 1 : 2;
+}
+
+export async function proveFromTerminal(args: readonly string[], defaultUrl: string): Promise<0 | 1 | 2> {
+  const stop = new AbortController(), interrupt = () => stop.abort();
+  process.once("SIGINT", interrupt);
+  const ask = process.stdin.isTTY && process.stderr.isTTY ? async (question: string) => {
+    const reader = createInterface({ input: process.stdin, output: process.stderr });
+    try { return await reader.question(question, { signal: stop.signal }); } catch { return ""; } finally { reader.close(); }
+  } : null;
+  try { return await runProve(args, { out: line => console.log(line), err: line => console.error(line), ask, fetch, signal: stop.signal }, defaultUrl); }
+  finally { (process as NodeJS.EventEmitter).off("SIGINT", interrupt); }
+}
