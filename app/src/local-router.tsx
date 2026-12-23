@@ -8,6 +8,7 @@ import {
 } from "react-router-dom";
 import { SidebarProvider, SidebarInset, SidebarTrigger } from "@/components/ui/sidebar";
 import { NavSidebar } from "./components/NavSidebar";
+import { SavedRunsAlert } from "./components/SavedRunsAlert";
 import { MessagePane } from "./components/MessagePane";
 import { HomePage } from "./pages/HomePage";
 import { RunsPage } from "./pages/RunsPage";
@@ -103,6 +104,7 @@ function AppLayout() {
                 <div ref={setLauncherSlot} className="contents" />
               </div>
             </header>
+            <SavedRunsAlert />
             <div
               data-workspace-body
               className={`flex min-h-0 flex-1 transition-opacity duration-state ${showDisconnectedNotice ? "pointer-events-none select-none opacity-45" : ""}`}
