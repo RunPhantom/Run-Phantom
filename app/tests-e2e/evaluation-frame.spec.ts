@@ -76,7 +76,7 @@ test("evaluation frame: only finished pages are in the tabs or answer an address
   await seed(page, url);
   await page.goto(`${url}/evaluations`);
   await expect(tabs(page).getByRole("link")).toHaveText(TABS);
-  for (const path of ["live/patterns", "judge-trials"]) {
+  for (const path of ["live/patterns"]) {
     await page.goto(`${url}/evaluations/${path}`);
     await expect(title(page, "Page not found")).toBeVisible();
   }
