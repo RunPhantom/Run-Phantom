@@ -221,7 +221,7 @@ test("a long trace is read in reasonable time", () => {
 test("captured text cannot stall the daemon", () => {
   const texts = ["\n", "\n ", " ", "1 ", "1 Jan ", "12:", "A", "a-", "1."].map(part => part.repeat(Math.floor(200_000 / part.length)));
   const started = performance.now();
-  for (const [index, text] of texts.entries()) review({ id: `slow-${index}`, tools: ["create_order"], steps: [{ tool: "find_item", result: { note: text, on_hand: 5 } }], reply: `${text.slice(0, 15_000)} order` });
+  for (const [index, text] of texts.entries()) review({ id: `slow-${index}`, user: text, tools: ["create_order"], steps: [{ tool: "find_item", result: { note: text, on_hand: 5 } }, { tool: "cancel_order", result: { error: "Locked" } }], reply: `${text.slice(0, 15_000)} order` });
   expect(performance.now() - started).toBeLessThan(10_000);
 });
 

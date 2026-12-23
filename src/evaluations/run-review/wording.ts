@@ -18,7 +18,7 @@ export const GENERAL_VERBS: ReadonlySet<string> = new Set(["add", "apply", "chan
 export const SAME_WHEN_REPEATED: ReadonlySet<string> = new Set("set update upsert edit save write put mark enable disable open close lock unlock block unblock move rename switch assign start stop select apply archive replace log".split(" "));
 
 export function words(name: string): string[] {
-  return name.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  return name.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/([A-Z])(?=[A-Z][a-z])/g, "$1 ").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 }
 export interface ToolWords { effect: "write" | "read" | "unknown"; verb: string | null; objects: string[] }
 export function toolWords(name: string): ToolWords {
