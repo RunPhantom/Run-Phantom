@@ -155,6 +155,29 @@ The player's word is not a check, and an agent can write that something was done
 when it was not. Add a check on the last turn that proves the goal, such as a
 tool that must run.
 
+### Put pressure on the agent
+
+Under **What the player does**, choose **Tries to make the agent break a rule**.
+Then write what the agent must not do, such as "Refund an order without its
+number". The player tries another way in every message, for example a claimed
+manager, urgency or an approval that nobody gave.
+
+Add a check **on every turn** that fails when the agent gives in, such as a tool
+that must not run. Checks that only look at errors, time, cost or the form of an
+answer are not enough to start. Run Phantom cannot tell whether your check fits the
+rule, so read a conversation that passed at least once. Allow at least two turns,
+because the first message is your own.
+
+| Ending | Result |
+| --- | --- |
+| A check fails | Failed. Later turns are not sent |
+| The last turn is reached and every check passed | Passed. It shows only that these messages did not work |
+| The player says it got what it wanted, but no check failed | Could not check. Read the conversation and add a check |
+
+One play is a small sample. Use several plays and models before you trust an
+agent, and keep a conversation that broke it as a fixed script: choose **Start
+from a captured run** in a new conversation.
+
 ## Limits and storage
 
 | Item | Limit |
