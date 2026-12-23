@@ -91,15 +91,17 @@ function redactUrl(raw, isSensitive = isSensitiveKey) {
   }
   let newQuery = query;
   if (query !== "") {
-    const params = new URLSearchParams(query);
-    let queryChanged = false;
-    for (const key of [...params.keys()]) {
-      if (isSensitive(key)) {
-        params.set(key, REDACTED_VALUE);
-        queryChanged = true;
+    const params = new URLSearchParams;
+    const redacted = new Set;
+    for (const [key, value] of new URLSearchParams(query)) {
+      if (!isSensitive(key)) {
+        params.append(key, value);
+      } else if (!redacted.has(key)) {
+        redacted.add(key);
+        params.append(key, REDACTED_VALUE);
       }
     }
-    if (queryChanged) {
+    if (redacted.size > 0) {
       newQuery = params.toString();
       changed = true;
     }
@@ -124,10 +126,65 @@ function redactUrl(raw, isSensitive = isSensitiveKey) {
   const queryOut = queryStart === -1 ? "" : `?${newQuery}`;
   return `${segments.join("/")}${queryOut}${newHash}`;
 }
-var KNOWN_SECRET = /eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}|sk-(?:ant|proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{22,}|AIza[0-9A-Za-z_-]{35}|xox[baprs]-[A-Za-z0-9-]{10,}|ya29\.[A-Za-z0-9._-]{20,}|\bnpm_[A-Za-z0-9_-]{30,}|\bhf_[A-Za-z0-9_-]{20,}/g;
+var PREFIXED_SECRET = /(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}|sk-(?:ant|proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{22,}|AIza[0-9A-Za-z_-]{35}|xox[baprs]-[A-Za-z0-9-]{10,}|ya29\.[A-Za-z0-9._-]{20,}|\bnpm_[A-Za-z0-9_-]{30,}|\bhf_[A-Za-z0-9_-]{20,}/g;
 var PRIVATE_KEY_BLOCK = /-----BEGIN ((?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY)-----[\s\S]*?(?:-----END \1-----|$)/g;
+var JWT_PREFIX = "eyJ";
+var JWT_SEGMENT_MIN_LENGTH = 4;
+function jwtFinder(text) {
+  const run = /[A-Za-z0-9_-]*/y;
+  const runEnd = (from) => {
+    run.lastIndex = from;
+    run.exec(text);
+    return run.lastIndex;
+  };
+  const segmentEnd = (dot) => {
+    if (text[dot] !== ".")
+      return -1;
+    const end = runEnd(dot + 1);
+    return end - dot - 1 >= JWT_SEGMENT_MIN_LENGTH ? end : -1;
+  };
+  let headEnd = -1;
+  let tailEnd = -1;
+  return (from) => {
+    let start = text.indexOf(JWT_PREFIX, from);
+    while (start !== -1) {
+      if (start >= headEnd) {
+        headEnd = runEnd(start);
+        const payloadEnd = segmentEnd(headEnd);
+        tailEnd = payloadEnd === -1 ? -1 : segmentEnd(payloadEnd);
+      }
+      if (tailEnd !== -1 && headEnd - start - JWT_PREFIX.length >= JWT_SEGMENT_MIN_LENGTH) {
+        return { start, end: tailEnd };
+      }
+      start = text.indexOf(JWT_PREFIX, headEnd);
+    }
+    return null;
+  };
+}
 function scrubKnownSecrets(text) {
-  return text.replace(PRIVATE_KEY_BLOCK, REDACTED_VALUE).replace(KNOWN_SECRET, REDACTED_VALUE);
+  const source = text.replace(PRIVATE_KEY_BLOCK, REDACTED_VALUE);
+  if (!source.includes(JWT_PREFIX))
+    return source.replace(PREFIXED_SECRET, REDACTED_VALUE);
+  const nextJwt = jwtFinder(source);
+  const nextPrefixed = (from) => {
+    PREFIXED_SECRET.lastIndex = from;
+    const match = PREFIXED_SECRET.exec(source);
+    return match === null ? null : { start: match.index, end: match.index + match[0].length };
+  };
+  let out = "";
+  let position = 0;
+  let jwt = nextJwt(0);
+  let prefixed = nextPrefixed(0);
+  while (jwt !== null || prefixed !== null) {
+    const next = prefixed === null || jwt !== null && jwt.start < prefixed.start ? jwt : prefixed;
+    out += source.slice(position, next.start) + REDACTED_VALUE;
+    position = next.end;
+    if (jwt !== null && jwt.start < position)
+      jwt = nextJwt(position);
+    if (prefixed !== null && prefixed.start < position)
+      prefixed = nextPrefixed(position);
+  }
+  return out + source.slice(position);
 }
 
 // src/verification/serialization.ts
