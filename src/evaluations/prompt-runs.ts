@@ -5,14 +5,15 @@ import { PromptRegistryError, promptId, type PromptRevision } from "../prompts/p
 import { ComparisonProviderError, type createComparisonProviderClient } from "../prompts/providers";
 import { createLocalPromptRegistry } from "../prompts/registry";
 import { estimateComparisonUsage } from "../prompts/spend-ledger";
-import { readsTools } from "./checks";
+import { isStepJudge, readsTools } from "./checks";
+import { EVIDENCE_RUBRIC_EVALUATOR_VERSION, evaluatorVersion } from "./evaluator-versions";
 import { assertPriced } from "./judge-consent";
 import { judgeProblem } from "./judge-estimate";
 import { loadSnapshot } from "./loader";
 import { checkVariables, fillPrompt, parseVariables, sharedInstructions, type FilledCase } from "./prompt-run-fill";
 import { promptRunTrace } from "./prompt-run-trace";
 import { PROMPT_RUN_LIMITS as P, type PromptRunPreviewView, type PromptRunView } from "./prompt-runs-protocol";
-import { EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type AgentContext, type CaseResult, type DatasetCase, type DatasetRevision, type JudgeConsent, type PromptRun, type PromptRunPreviewRequest, type PromptRunRequest } from "./protocol";
+import { EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type AgentContext, type CaseResult, type DatasetCase, type DatasetRevision, type JudgeConsent, type PromptRun, type PromptRunPreviewRequest, type PromptRunRequest, type RubricRule } from "./protocol";
 import { pendingCase, type EvaluationService } from "./service";
 import { SHARED_SPEND_SQL, worstCaseMicrousd, type SpendLedger, type SpendReservation } from "./spend";
 import { getRevision } from "./store";
@@ -141,26 +142,33 @@ export class PromptRuns {
   /** What the experiment will hold, with the longest possible answers. Found out afterwards, this would waste every call. */
   static #frozenBytes({ options }: PromptRunPreviewRequest, { prompt, dataset: { cases } }: Plan, variables: PromptRunPreviewRequest["variables"]): number {
     const instructions = Buffer.byteLength(JSON.stringify(sharedInstructions(prompt, variables)));
-    return cases.reduce((sum, item) => sum + Buffer.byteLength(JSON.stringify({ case: item, input: item.input })) + options.maxOutputTokens * 6 + instructions + 2048, 0);
+    // An experiment that is too large drops the instructions of every case that has no judge to read them.
+    const read = (item: DatasetCase) => item.rules.some(rule => evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION);
+    return cases.reduce((sum, item) => sum + Buffer.byteLength(JSON.stringify({ case: item, input: item.input })) + options.maxOutputTokens * 6 + (read(item) ? instructions : 0) + 2048, 0);
   }
   #blocked(request: PromptRunPreviewRequest, plan: Plan): string | null {
     const { target: { provider } } = request, { callMicrousd } = plan;
     const name = PROVIDER_NAMES[provider], { client, ceilings } = this.context.host, calls = callMicrousd.filter(amount => amount > 0), remaining = this.#remaining(provider);
     if (!calls.length) return "No case can be filled with this prompt, so there is nothing to send.";
     if (PromptRuns.#frozenBytes(request, plan, request.variables) > L.MAX_FROZEN_EXPERIMENT) return "The inputs of this dataset are too large to grade in one run. Use fewer or shorter cases.";
-    try { assertPriced(PromptRuns.#judged(plan).flatMap(item => item.rules.filter(rule => rule.kind === "rubric"))); }
+    try { assertPriced(PromptRuns.#judged(plan).flatMap(item => item.rules)); }
     catch (cause) { if (cause instanceof EvaluationError) return `A model judge in this dataset cannot be used. ${cause.message}`; throw cause; }
     if (!client.available(provider)) return `No ${name} key is saved. Add one in Settings, then come back.`;
     if (!ceilings[provider]) return `No spending limit is set for ${name}, so nothing is sent. Start Run Phantom with RUNPHANTOM_COMPARISON_${provider.toUpperCase()}_BUDGET_USD=1 to allow up to 1 USD.`;
     return remaining < Math.min(...calls) ? `The spending limit for ${name} has ${dollars(remaining)} left, which does not cover one call.` : null;
   }
-  static #judged({ dataset, filled }: Plan): DatasetCase[] { return dataset.cases.filter((item, index) => filled[index].text !== null && item.rules.some(rule => rule.kind === "rubric")); }
-  static #judges(plan: Plan): PromptRunPreviewView["judges"] {
+  /** The cases that a judge will be asked about, with only the checks that it decides. */
+  static #judged({ dataset, filled }: Plan): Array<Omit<DatasetCase, "rules"> & { rules: RubricRule[] }> {
+    return dataset.cases.flatMap((item, index) => {
+      const rules = filled[index].text === null ? [] : item.rules.filter((rule): rule is RubricRule => rule.kind === "rubric" && !isStepJudge(rule));
+      return rules.length ? [{ ...item, rules }] : [];
+    });
+  }
+  static #judges(judged: ReadonlyArray<{ rules: RubricRule[] }>): PromptRunPreviewView["judges"] {
     const judges: PromptRunPreviewView["judges"] = [];
-    for (const rule of PromptRuns.#judged(plan).flatMap(item => item.rules)) if (rule.kind === "rubric") {
-      let judge = judges.find(item => item.provider === rule.provider && item.model === rule.model);
-      if (!judge) judges.push(judge = { provider: rule.provider, model: rule.model, calls: 0 });
-      judge.calls++;
+    for (const { provider, model } of judged.flatMap(item => item.rules)) {
+      const known = judges.find(judge => judge.provider === provider && judge.model === model);
+      if (known) known.calls++; else judges.push({ provider, model, calls: 1 });
     }
     return judges;
   }
@@ -169,9 +177,11 @@ export class PromptRuns {
     const request = translated(() => parsePreview(body)), plan = this.#plan(request), { dataset: { cases }, filled, callMicrousd } = plan;
     const sent = cases.flatMap((item, index) => filled[index].text === null ? [] : [{ caseId: item.id, caseName: item.name, text: filled[index].text }]), warnings: string[] = [];
     if (sent.length > 1 && !Object.values(request.variables).some(variable => variable.from !== "text")) warnings.push("No variable uses the case input, so every case sends the same prompt.");
-    const judges = PromptRuns.#judges(plan), toolCases = cases.filter(item => item.rules.some(rule => readsTools(rule) || rule.kind === "reported")).length;
+    const toolCases = cases.filter(item => item.rules.some(rule => readsTools(rule) || rule.kind === "reported")).length;
     if (toolCases) warnings.push(`${toolCases === 1 ? "1 case has" : `${toolCases} cases have`} checks on tools or your own code. A prompt runs neither, so those checks show as Could not check.`);
-    const problems = new Set(PromptRuns.#judged(plan).flatMap(item => item.rules.flatMap(rule => rule.kind === "rubric" ? judgeProblem(rule) ?? [] : [])));
+    const stepCases = cases.filter(item => item.rules.some(isStepJudge)).length;
+    if (stepCases) warnings.push(`${stepCases === 1 ? "1 case has" : `${stepCases} cases have`} a model judge that reads tool steps. A prompt has none, so that judge is not asked and shows as Could not check. To use it here, turn off "Tool steps and their arguments" in the check.`);
+    const judged = PromptRuns.#judged(plan), judges = PromptRuns.#judges(judged), problems = new Set(judged.flatMap(item => item.rules.flatMap(rule => judgeProblem(rule) ?? [])));
     for (const problem of problems) warnings.push(`A model judge cannot run now, so its checks will show as Could not check. ${problem.replace(/\.?$/, ".")}`);
     return { cases: cases.length, calls: sent.length, samples: sent.slice(0, P.samples), refused: cases.flatMap((item, index) => filled[index].reason === null ? [] : [{ caseId: item.id, reason: filled[index].reason }]),
       judgeCalls: judges.reduce((sum, judge) => sum + judge.calls, 0), judges,
@@ -194,7 +204,7 @@ export class PromptRuns {
     if (cheapest > capMicrousd) error(`The cost limit does not cover one call, which can cost up to ${dollars(cheapest)}`);
     // The judge comes after the calls, so a refusal must come before them.
     if (judged.length) this.context.evaluations.chooseJudge(id, judged, { judgeConsent });
-    if (this.#jobs.size >= P.waiting) throw new EvaluationError("Five prompt runs are already waiting. Wait for one to finish.", 409);
+    if ([...this.#jobs.values()].filter(job => !job.stopped).length >= P.waiting) throw new EvaluationError("Five prompt runs are already waiting. Wait for one to finish.", 409);
     const record: PromptRunRecord = { name, promptName: plan.prompt.name, datasetName: plan.dataset.datasetName, maxCostUsd, request, note: null, completedAt: null,
       cases: plan.dataset.cases.map((item, index) => ({ caseId: item.id, caseName: item.name, status: plan.filled[index].text === null ? "notSent" : "notStarted", runId: null, reason: plan.filled[index].reason })) };
     const { database } = this.context;

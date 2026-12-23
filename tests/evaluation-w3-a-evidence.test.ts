@@ -455,7 +455,8 @@ describe("evidence that looks whole but is not", () => {
       expect([width, evaluateRule(absent, full).status]).toEqual([width, "inconclusive"]);
     }
     expect(marked.size).toBe(2);
-  });
+    // Builds 28 snapshots of the largest size, which takes over 20 seconds on a slow machine.
+  }, 90_000);
   test("long runs of digits do not stall the reader", () => {
     const digits = "1234567890".repeat(1_600), started = performance.now();
     snapshot(agent(), ...Array.from({ length: 60 }, (_, index) => model(`m${index}`, { "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: digits }] }]) })));
