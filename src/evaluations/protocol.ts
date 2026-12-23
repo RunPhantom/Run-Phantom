@@ -171,8 +171,8 @@ export interface Snapshot {
   output: { value: string | null; spanId: string | null; source: "agentRoot" | "selected" | "terminalGeneration" | "unavailable"; complete: boolean;
     /** Set when a mask hides part of the text. Absent in older snapshots, so their results stay as they were. */
     masked?: true;
-    /** Set when the reply is empty and the capture proves that the agent wrote nothing. Without it, an empty reply decides nothing. */
-    empty?: true };
+    /** Set when the reply is empty and the capture proves that the agent wrote nothing. False when a model call wrote an answer that the reply lacks. Unless it is true, an empty reply decides nothing. */
+    empty?: boolean };
   tools: Array<{ spanId: string; name: string; startedAt: number | null; endedAt: number | null; error: boolean; arguments?: ToolArgumentEvidence; result?: ToolResultEvidence;
     /** An earlier step with the same call ID that ran at the same time. */
     sameCallAs?: string }>;

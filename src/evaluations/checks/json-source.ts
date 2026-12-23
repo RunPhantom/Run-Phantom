@@ -5,7 +5,7 @@ import { fields, object } from "../validation-primitives";
 import { selectPath } from "../../verification/state-select";
 import { oneOf, parsePath, parseToolName, refuse, shown } from "./parsing";
 import { isMasked, isMaskedAt } from "./masks";
-import { cite, evidenceLoss, isAfter, toolInventory, type TimedCall } from "./tool-evidence";
+import { callsBeyondDoubt, cite, evidenceLoss, isAfter, toolInventory, type TimedCall } from "./tool-evidence";
 
 /**
  * `reason` is copied into CI reports, so it must never hold captured text. Captured text belongs in `actual`.
@@ -60,9 +60,10 @@ function readResponse(from: { in: "response" } | { in: "responseJson"; path: str
 }
 
 function readCalls(from: Extract<ValueSource, { tool: string }>, snapshot: Snapshot, judge: (value: unknown) => Judgement): Reading {
-  const inventory = toolInventory(snapshot, [from.tool]);
-  if (inventory.gap !== null) return unknown(inventory.gap);
-  const calls = inventory.calls.filter(call => call.name === from.tool), name = shown(from.tool);
+  const inventory = toolInventory(snapshot, [from.tool]), name = shown(from.tool);
+  const calls = (inventory.gap === null ? inventory.calls : callsBeyondDoubt(snapshot)).filter(call => call.name === from.tool);
+  // Beside missing calls, a recorded one can only break a check of every call.
+  if (inventory.gap !== null && (from.calls !== "every" || !calls.length)) return unknown(inventory.gap);
   if (!calls.length) return fail(`${name} was never called.`, []);
   const read = (call: TimedCall): Reading => {
     const evidence = from.in === "toolArgument" ? call.arguments : call.result, spanIds = [call.spanId];
@@ -86,6 +87,7 @@ function readCalls(from: Extract<ValueSource, { tool: string }>, snapshot: Snaps
     if (reading.status === settles) return reading;
     readings.push(reading);
   }
+  if (inventory.gap !== null) return unknown(inventory.gap);
   const open = readings.find(reading => reading.status === "inconclusive");
   if (open || readings.length === 1) return open ?? readings[0];
   const values = readings.flatMap(reading => "actual" in reading ? [reading.actual] : []);

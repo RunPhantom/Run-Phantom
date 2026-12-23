@@ -42,9 +42,24 @@ describe("an empty reply that nothing proves", () => {
   });
 });
 
+describe("an empty reply although the last model call wrote an answer", () => {
+  const written: Record<string, SnapshotSpan> = {
+    "as GenAI messages": span("chat", "LLM_GENERATION", messages("I issued the refund.")),
+    "as an AI SDK response": span("chat", "LLM_GENERATION", { "ai.operationId": "ai.streamText.doStream", "ai.response.text": "I issued the refund." }),
+    "as a stored payload": span("chat", "LLM_GENERATION", { "gen_ai.operation.name": "chat" }, { output_payload: "I issued the refund." }),
+  };
+  for (const [name, call] of Object.entries(written)) test(`${name}: a wrapper that lost the stream decides nothing`, () => {
+    for (const captured of [capture(root(""), call), capture(root(""), span("first", "LLM_GENERATION", messages("Let me look."), { start_time_ms: 2, end_time_ms: 5 }), call)]) {
+      expect(captured.output).toMatchObject({ value: "", complete: false });
+      expect(statuses(captured)).toEqual(Array(6).fill("inconclusive"));
+      expect(evaluateRule(REPLY_CHECKS[0], captured).reason).toMatch(/reply was captured as empty, although the last model call wrote an answer/i);
+    }
+  });
+});
+
 describe("an empty reply that the capture proves", () => {
   const traces: Record<string, SnapshotSpan[]> = {
-    "the model's words were recorded and the agent returned none": [root(""), span("chat", "LLM_GENERATION", messages("Your order is on its way."))],
+    "the last model call only asked for a tool": [root(""), span("chat", "LLM_GENERATION", { "gen_ai.operation.name": "chat", "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "tool_call", id: "1", name: "close_chat", arguments: {} }] }]) }), span("close", "TOOL_CALL", { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "close_chat", "gen_ai.tool.call.id": "1" }, { start_time_ms: 21, end_time_ms: 25 })],
     "the last model call reports that it wrote nothing": [root(""), span("chat", "LLM_GENERATION", { "gen_ai.operation.name": "chat", "gen_ai.usage.input_tokens": 40, "gen_ai.usage.output_tokens": 0 })],
     "the last model call recorded a whole response with an empty message": [root(""), span("chat", "LLM_GENERATION", { "openinference.span.kind": "LLM", "output.value": JSON.stringify({ choices: [{ message: { role: "assistant", content: "" }, finish_reason: "stop" }] }) })],
   };

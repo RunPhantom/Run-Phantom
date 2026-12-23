@@ -60,7 +60,7 @@ test("a regrade asks for no permission for such a judge either", async () => {
   daemon.answer(prompt => prompt === "broken" ? { status: 500 } : { text: "Order received." });
   const first = await daemon.run(daemon.request(await daemon.prompt("{{question}}"), await daemon.dataset([{ name: "Judged", input: "Where is my order?", rules }, lost])), { judgeConsent: consent });
   const path = `/api/evaluations/experiments/${first.experiment!.id}`;
-  expect((await daemon.ok<RegradePlan>(`${path}/regrade-plan?version=1&mode=rules`)).judge).toEqual({ calls: 0, estimatedCostUsd: 0, targets: [] });
+  expect((await daemon.ok<RegradePlan>(`${path}/regrade-plan?version=1&mode=rules`)).judge).toEqual({ calls: 0, estimatedCostUsd: 0, maximumCostUsd: 0, targets: [] });
   const { id } = await daemon.ok<{ id: string }>(`${path}/regrade`, { name: "Again", version: 1, mode: "rules", allowMissing: true }), again = await daemon.experiment(id);
   expect(again.origin).toBe("promptRun"); expect(again.results[0].checks.map(check => check.status)).toEqual(["inconclusive", "pass"]); expect(asked).toEqual([]);
 });

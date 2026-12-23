@@ -102,7 +102,6 @@ export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEv
   if (gap !== null) return unknown(gap);
   // Evidence saved before missing tool steps were looked for could certify that a tool was never called.
   if (options.frozenEvidence && readsTools(rule) && !stepsConfirmed(snapshot)) {
-    if (isNewCodeRule(rule)) return unknown(UNPROVEN_TOOLS);
     // A recorded call stays a fact. Read as if any other tool could be missing, only what the recorded calls prove is left.
     // A masked name can be any tool, an allowed one as well, so it proves nothing.
     const { unrecordedTools: _requested, mentionedNames: _mentioned, responseContentMissing: _silent, ...rest } = snapshot;
