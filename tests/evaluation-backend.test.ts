@@ -5,7 +5,7 @@ import path from "node:path";
 import http from "node:http";
 import { once } from "node:events";
 import express from "express";
-import { closeDb, clearAll, getDrizzleDb, deleteRun } from "../src/db";
+import { closeDb, clearAll, getDrizzleDb, deleteRun, runInTransaction } from "../src/db";
 import { createEvaluationService, type EvaluationService, type EvaluationServiceOptions } from "../src/evaluations/service";
 import { createEvaluationRouter } from "../src/evaluations/router";
 import { loadSnapshot } from "../src/evaluations/loader";
@@ -333,10 +333,10 @@ describe("evaluation workbench backend", () => {
     expect(store.listReviews(finished.id)).toHaveLength(L.MAX_REVIEWS);
     const gate = deferredJudge(), runningService = service({ judge: gate.judge }), activeRevision = dataset(runningService, [rubric]);
     const active = start(runningService, activeRevision, "candidate", true);
-    for (let i = 0; i < L.MAX_EXPERIMENTS; i++) {
+    runInTransaction(() => { for (let i = 0; i < L.MAX_EXPERIMENTS; i++) {
       const item: Experiment = { ...structuredClone(finished), id: `retention-${i}`, status: "queued", createdAt: finished.createdAt + i + 1 };
       store.insertExperiment(item, `token-${i}`); item.status = "completed"; store.updateExperiment(item, `token-${i}`, 1);
-    }
+    } });
     expect(() => store.getExperiment(finished.id)).toThrow("not found"); expect(store.getExperiment(active.id).status).toBe("queued");
     expect(getDrizzleDb().$client.query("SELECT COUNT(*) AS n FROM evaluation_experiments").get()).toEqual({ n: L.MAX_EXPERIMENTS });
     expect(getDrizzleDb().$client.query("SELECT COUNT(*) AS n FROM evaluation_reviews").get()).toEqual({ n: 0 });
