@@ -17,13 +17,14 @@ import { evaluateRule } from "../src/evaluations/rules";
 import { createEvaluationService, type EvaluationService } from "../src/evaluations/service";
 import { EVALUATION_TOOLS } from "../src/mcp/evaluation-tools";
 import { parseOtlpRequest } from "../src/parse";
+import { skipDiskFlushes } from "./helpers/skip-disk-flushes";
 
 /** Everything here goes through the parser, the database and the loader, because that is where evidence gets lost. */
 let directory: string, previous: string | undefined, service: EvaluationService, server: Server, base: string;
 const sql = () => getDrizzleDb().$client;
 beforeAll(() => {
   directory = mkdtempSync(path.join(tmpdir(), "rp-w3-a-")); previous = process.env.RUNPHANTOM_DB_PATH;
-  closeDb(); process.env.RUNPHANTOM_DB_PATH = path.join(directory, "evaluations.db"); getDrizzleDb();
+  closeDb(); process.env.RUNPHANTOM_DB_PATH = path.join(directory, "evaluations.db"); skipDiskFlushes(getDrizzleDb().$client);
 });
 beforeEach(async () => {
   clearAll(); service = createEvaluationService();
