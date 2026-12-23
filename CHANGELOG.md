@@ -7,6 +7,19 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Added
 
+- **Approved baselines, regrading and one release gate.** Approve a result as
+  the baseline of its dataset, change checks and regrade saved evidence without
+  running the agent again, and read one release decision that the page, the
+  report and the command share. Results are one row per case, and each case has
+  a history that marks changed inputs and checks.
+  ([#219](https://github.com/RunPhantom/Run-Phantom/pull/219))
+- **Run and compare.** One window grades the newest captured runs of a dataset
+  or sends its cases to a local agent, up to ten times each, and compares the
+  result. It waits for steps that arrive after the reply, and takes a result back
+  when its trace changes after it was graded. Cases can be imported from CSV and JSONL and kept
+  in a repository file. `runphantom eval run` decides a release from that file
+  with exit codes 0, 1 and 2.
+  ([#216](https://github.com/RunPhantom/Run-Phantom/pull/216))
 - **Live checks and repeated errors.** Checks that stay on and grade every new run,
   and a count of errors that repeat, with a mark for errors that come back.
   ([#231](https://github.com/RunPhantom/Run-Phantom/pull/231))
@@ -72,19 +85,6 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
   keyboard, and act on failures from Home.
   ([#204](https://github.com/RunPhantom/Run-Phantom/pull/204),
   [#208](https://github.com/RunPhantom/Run-Phantom/pull/208))
-- **Approved baselines, regrading and one release gate.** Approve a result as
-  the baseline of its dataset, change checks and regrade saved evidence without
-  running the agent again, and read one release decision that the page, the
-  report and the command share. Results are one row per case, and each case has
-  a history that marks changed inputs and checks.
-  ([#219](https://github.com/RunPhantom/Run-Phantom/pull/219))
-- **Run and compare.** One window grades the newest captured runs of a dataset
-  or sends its cases to a local agent, up to ten times each, and compares the
-  result. It waits for steps that arrive after the reply, and takes a result back
-  when its trace changes after it was graded. Cases can be imported from CSV and JSONL and kept
-  in a repository file. `runphantom eval run` decides a release from that file
-  with exit codes 0, 1 and 2.
-  ([#216](https://github.com/RunPhantom/Run-Phantom/pull/216))
 - **Home overview.** Opening Run Phantom now shows how your agents are doing:
   runs, error rate, p95 duration, tokens and cost for the last hour, day, week
   or month, each with a sparkline and a change against the previous window.
@@ -248,31 +248,6 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
-- A tool counts as unused only with proof. A capture without a model call, or
-  with a masked reply, leaves the check open instead of passing it.
-  ([#234](https://github.com/RunPhantom/Run-Phantom/pull/234),
-  [#238](https://github.com/RunPhantom/Run-Phantom/pull/238),
-  [#241](https://github.com/RunPhantom/Run-Phantom/pull/241))
-- Captured text no longer loads remote images.
-  ([#220](https://github.com/RunPhantom/Run-Phantom/pull/220))
-- The trace database can be read only by its owner on macOS and Linux.
-  ([#221](https://github.com/RunPhantom/Run-Phantom/pull/221))
-- The Runs page, its filters and live capture stay fast with long histories, and
-  large captured texts no longer hold up the daemon.
-  ([#227](https://github.com/RunPhantom/Run-Phantom/pull/227),
-  [#235](https://github.com/RunPhantom/Run-Phantom/pull/235),
-  [#236](https://github.com/RunPhantom/Run-Phantom/pull/236))
-- Model calls with long prompts show their tokens and cost again, and a failed
-  model call shows the reason that the provider gave.
-  ([#228](https://github.com/RunPhantom/Run-Phantom/pull/228))
-- A failed refresh keeps the loaded run on the screen.
-  ([#240](https://github.com/RunPhantom/Run-Phantom/pull/240))
-- A refused start and an invalid port are explained in one line, and a busy
-  default port no longer separates the page from the daemon.
-  ([#226](https://github.com/RunPhantom/Run-Phantom/pull/226),
-  [#239](https://github.com/RunPhantom/Run-Phantom/pull/239))
-- Saved runs report a failed change and keep what was stored.
-  ([#237](https://github.com/RunPhantom/Run-Phantom/pull/237))
 - Searching for "error" or "failed" now finds failed runs and ranks them first.
   ([#170](https://github.com/RunPhantom/Run-Phantom/pull/170))
 - Runs are marked interrupted only after ten minutes of silence and real
@@ -328,6 +303,31 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
   stream in. The runs table sizes its columns to their content, and the span
   drawer keeps the time track visible at laptop widths.
   ([#191](https://github.com/RunPhantom/Run-Phantom/pull/191))
+- A tool counts as unused only with proof. A capture without a model call, or
+  with a masked reply, leaves the check open instead of passing it.
+  ([#234](https://github.com/RunPhantom/Run-Phantom/pull/234),
+  [#238](https://github.com/RunPhantom/Run-Phantom/pull/238),
+  [#241](https://github.com/RunPhantom/Run-Phantom/pull/241))
+- Captured text no longer loads remote images.
+  ([#220](https://github.com/RunPhantom/Run-Phantom/pull/220))
+- The trace database can be read only by its owner on macOS and Linux.
+  ([#221](https://github.com/RunPhantom/Run-Phantom/pull/221))
+- The Runs page, its filters and live capture stay fast with long histories, and
+  large captured texts no longer hold up the daemon.
+  ([#227](https://github.com/RunPhantom/Run-Phantom/pull/227),
+  [#235](https://github.com/RunPhantom/Run-Phantom/pull/235),
+  [#236](https://github.com/RunPhantom/Run-Phantom/pull/236))
+- Model calls with long prompts show their tokens and cost again, and a failed
+  model call shows the reason that the provider gave.
+  ([#228](https://github.com/RunPhantom/Run-Phantom/pull/228))
+- A failed refresh keeps the loaded run on the screen.
+  ([#240](https://github.com/RunPhantom/Run-Phantom/pull/240))
+- A refused start and an invalid port are explained in one line, and a busy
+  default port no longer separates the page from the daemon.
+  ([#226](https://github.com/RunPhantom/Run-Phantom/pull/226),
+  [#239](https://github.com/RunPhantom/Run-Phantom/pull/239))
+- Saved runs report a failed change and keep what was stored.
+  ([#237](https://github.com/RunPhantom/Run-Phantom/pull/237))
 
 ### Internal
 
