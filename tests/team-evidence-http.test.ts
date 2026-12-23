@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { request as httpRequest } from "node:http";
+import { connect } from "node:net";
 import { createTeamServer } from "../src/team/server";
 import { loadTeamConfig } from "../src/team/config";
 import { EVIDENCE_READER_IDENTITY, EVIDENCE_IMPORT_CONTENT_TYPE } from "../src/evaluations/evidence-import";
@@ -22,11 +23,11 @@ const SERIAL_IMPORT_PROOF_MS = process.platform === "win32" ? 8 * EVIDENCE_LIMIT
 interface Identity { cookie: string; csrf: string; userId: string }
 const runId = "1".repeat(32), spanId = "2".repeat(16);
 const sourceBytes = new TextEncoder().encode('<testsuite tests="1"><testcase name="Actual Team report" time="0"/></testsuite>');
-async function fixture() {
+async function fixture(options: { refusedUploadMs?: number } = {}) {
   const directory = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), "team-evidence-http-"));
   const setupCode = "rp_team_setup_" + "s".repeat(43);
   const config = { ...loadTeamConfig({}), dataDir: directory, bootstrapCode: setupCode };
-  let handle = await createTeamServer(config, { uiDir: directory });
+  let handle = await createTeamServer(config, { uiDir: directory, ...options });
   await new Promise<void>(resolve => handle.server.listen(0, "127.0.0.1", resolve));
   const address = handle.server.address();
   if (!address || typeof address === "string") throw new Error("Missing listener");
@@ -99,7 +100,7 @@ async function fixture() {
   };
   const restart = async () => {
     await handle.close();
-    handle = await createTeamServer(config, { uiDir: directory });
+    handle = await createTeamServer(config, { uiDir: directory, ...options });
     await new Promise<void>(resolve => handle.server.listen(0, "127.0.0.1", resolve));
     const next = handle.server.address(); if (!next || typeof next === "string") throw new Error("Missing restarted listener");
     url = `http://127.0.0.1:${next.port}`;
@@ -112,6 +113,15 @@ async function fixture() {
     }).then(status => status, () => 0);
     return { upload, result, finish: () => upload.end(bytes.subarray(split)) };
   }
+  function rawUpload(length: number, contentType = EVIDENCE_IMPORT_CONTENT_TYPE) {
+    // Half open, so the server ending its side does not end the upload.
+    const socket = connect({ host: "127.0.0.1", port: Number(new URL(url).port), allowHalfOpen: true });
+    let received = "", error: string | null = null;
+    socket.on("data", chunk => { received += String(chunk); }); socket.on("error", (cause: NodeJS.ErrnoException) => { error = cause.code ?? cause.message; });
+    const headers = { Host: new URL(config.publicOrigin).host, Origin: config.publicOrigin, Cookie: owner.cookie, "X-RunPhantom-CSRF": owner.csrf, "Content-Type": contentType, "Content-Length": length };
+    socket.write(`POST ${base}/imports HTTP/1.1\r\n` + Object.entries(headers).map(([name, value]) => `${name}: ${value}\r\n`).join("") + "\r\n");
+    return { socket, closed: new Promise<{ received: string; error: string | null }>(resolve => { socket.once("close", () => resolve({ received, error })); }) };
+  }
   async function admitted(operationKey: string) {
     const deadline = Date.now() + stateWaitMs(3000);
     while (Date.now() < deadline) {
@@ -121,7 +131,7 @@ async function fixture() {
     }
     throw new Error("Held frame did not acquire metadata");
   }
-  return { get handle() { return handle; }, get url() { return url; }, directory, config, call, owner, project, base, member, capture, frame, completed, sql, mutate, restart, held, admitted, requests: (who = owner) => sessionRequests.get(who) ?? 0,
+  return { get handle() { return handle; }, get url() { return url; }, directory, config, call, owner, project, base, member, capture, frame, completed, sql, mutate, restart, held, rawUpload, admitted, requests: (who = owner) => sessionRequests.get(who) ?? 0,
     close: async () => { await handle.close(); fs.rmSync(directory, { recursive: true, force: true }); } };
 }
 
@@ -518,6 +528,31 @@ test("actual retained raw2MiB sources fill separate64MiB project quota without c
     expect((await f.call("POST", f.base + "/imports", f.frame("raw-after-retention"), f.owner, { "Content-Type": EVIDENCE_IMPORT_CONTENT_TYPE })).status).toBe(202);
   } finally { await f.close(); }
 }, SERIAL_IMPORT_PROOF_MS);
+
+// Windows run 51011171910 lost the 400 for a source one byte over 2 MiB: the server closed with the upload still unread.
+test("a refused report upload delivers its reason to a client that sends everything before it reads", async () => {
+  const f = await fixture();
+  try {
+    const bytes = Buffer.alloc(2 * 1024 * 1024 + 1, "x"), sources = [{ sourceId: "excess", shardId: "unit", kind: "junit", dialect: "junit-xml/v1", artifactSha256: evidenceDigest(bytes), byteLength: bytes.byteLength }];
+    const body = f.frame("refused-upload", { sources }, [bytes]), client = f.rawUpload(body.byteLength);
+    client.socket.pause(); client.socket.once("end", () => client.socket.end());
+    for (let offset = 0; offset < body.byteLength && !client.socket.destroyed; offset += 64 * 1024) {
+      client.socket.write(body.subarray(offset, offset + 64 * 1024));
+      await Bun.sleep(2);
+    }
+    client.socket.resume();
+    expect(await client.closed).toEqual({ error: null, received: expect.stringMatching(/^HTTP\/1\.1 400 [\s\S]*"code":"invalid_request"/) });
+    expect(f.sql("SELECT count(*) AS jobs FROM evaluation_evidence_jobs")).toEqual({ jobs: 0 });
+  } finally { await f.close(); }
+});
+
+test("a refused upload that never ends is disconnected", async () => {
+  const f = await fixture({ refusedUploadMs: 200 });
+  const client = f.rawUpload(8 * 1024 * 1024, "application/octet-stream");
+  const endless = setInterval(() => client.socket.write(Buffer.alloc(1024)), 10);
+  try { expect((await client.closed).received).toStartWith("HTTP/1.1 415 "); }
+  finally { clearInterval(endless); client.socket.destroy(); await f.close(); }
+});
 
 test("legitimate XML source identity expansion accepts exact8MiB and refuses plus1 before serialization", async () => {
   const f = await fixture();
