@@ -80,6 +80,33 @@ export function getDbPath(): string {
   return _dbPath;
 }
 
+// The folder is not always private: RUNPHANTOM_DB_PATH may name an existing shared one.
+// SQLite gives new -wal and -shm files the mode of the database, so a new database starts private.
+function createPrivateDatabase(dbPath: string): void {
+  // Closing a descriptor drops this process's SQLite locks on the file, so an existing one is not opened.
+  if (process.platform === "win32" || fs.existsSync(dbPath)) return;
+  try {
+    fs.closeSync(fs.openSync(dbPath, "a", 0o600));
+  } catch {
+    // SQLite reports an unusable path with a clearer error.
+  }
+}
+
+/** Call only once SQLite has accepted the file: a mistaken path can name anything the user owns. */
+function restrictDatabaseFiles(dbPath: string): void {
+  if (process.platform === "win32") return;
+  const realPath = fs.realpathSync(dbPath); // SQLite keeps the sidecars beside a symlink's target.
+  for (const file of [realPath, `${realPath}-wal`, `${realPath}-shm`]) {
+    try {
+      const stat = fs.lstatSync(file);
+      // Only other users lose access; the owner may have write-protected the file on purpose.
+      if (stat.isFile()) fs.chmodSync(file, stat.mode & 0o700);
+    } catch {
+      // Absent sidecar, or a filesystem or owner that refuses mode changes; the database still works.
+    }
+  }
+}
+
 export function getDrizzleDb(): RunPhantomDb {
   if (_drizzleDb) return _drizzleDb;
   const dbPath = resolveDbPath();
@@ -89,11 +116,13 @@ export function getDrizzleDb(): RunPhantomDb {
   // cannot create a second lifetime-lease identity for the same owner file.
   const actualDbPath = path.join(fs.realpathSync(path.dirname(dbPath)), path.basename(dbPath));
   _dbPath = actualDbPath;
+  createPrivateDatabase(actualDbPath);
   _sqliteDb = new Database(actualDbPath, { create: true });
   _drizzleDb = drizzle(_sqliteDb, { schema });
   try {
     _sqliteDb.exec("PRAGMA busy_timeout = 1000");
     _sqliteDb.exec("PRAGMA journal_mode = WAL");
+    restrictDatabaseFiles(actualDbPath);
     // Apple's SQLite overwrites deleted rows by default; the one bundled with Bun elsewhere leaves them readable in the file.
     _sqliteDb.exec("PRAGMA secure_delete = ON");
     // Both pragmas are required for the table rebuild in

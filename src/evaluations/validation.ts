@@ -32,7 +32,7 @@ export function parseRule(value: unknown): Rule {
       expectation(path);
       const parts = path === "" ? [] : path.split(".");
       if (parts.length > 32 || parts.some((part) => !part || unsafe.has(part) || isSensitiveKey(part))) error("JSON path contains an unsupported or credential-bearing segment");
-      if (!Object.prototype.hasOwnProperty.call(obj, "equals")) error("JSON path rule requires equals");
+      if (!Object.hasOwn(obj, "equals")) error("JSON path rule requires equals");
       expectation(obj.equals);
       if (obj.kind === "toolArgument") {
         const name = toolName(obj.name);
@@ -100,15 +100,15 @@ export function parseCaseDrafts(value: unknown): DatasetCaseDraft[] {
     const obj = object(raw, "case");
     fields(obj, ["id", "name", "input", "sourceRunId", "sourceSpanId", "tags", "rules", "key", "expectedAnswer"], "case");
     const rules = array(obj.rules, "case rules", L.MAX_RULES, 1).map(parseRule);
-    const id = Object.prototype.hasOwnProperty.call(obj, "id") ? parseId(obj.id) : undefined;
+    const id = Object.hasOwn(obj, "id") ? parseId(obj.id) : undefined;
     if (id && ids.has(id)) error("duplicate case ID");
     if (id) ids.add(id);
     const tags = array(obj.tags === undefined ? [] : obj.tags, "tags", L.MAX_TAGS);
-    const sourceRunId = Object.prototype.hasOwnProperty.call(obj, "sourceRunId") ? parseId(obj.sourceRunId) : undefined;
-    const sourceSpanId = Object.prototype.hasOwnProperty.call(obj, "sourceSpanId") ? parseId(obj.sourceSpanId) : undefined;
+    const sourceRunId = Object.hasOwn(obj, "sourceRunId") ? parseId(obj.sourceRunId) : undefined;
+    const sourceSpanId = Object.hasOwn(obj, "sourceSpanId") ? parseId(obj.sourceSpanId) : undefined;
     if (sourceSpanId && !sourceRunId) error("sourceSpanId requires sourceRunId");
     return { ...(id ? { id } : {}), name: boundedText(obj.name, "case name"),
-      ...(Object.prototype.hasOwnProperty.call(obj, "input") ? { input: boundedText(obj.input, "case input", L.MAX_TEXT_BYTES, true) } : {}),
+      ...(Object.hasOwn(obj, "input") ? { input: boundedText(obj.input, "case input", L.MAX_TEXT_BYTES, true) } : {}),
       ...(sourceRunId ? { sourceRunId } : {}), ...(sourceSpanId ? { sourceSpanId } : {}),
       tags: tags.map((tag) => boundedText(tag, "tag", 64)), rules, ...parseCaseExtras(obj, keys) };
   });

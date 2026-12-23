@@ -6,6 +6,7 @@ import { compareCapturedRuns, type CapturedComparisonSpan } from "../src/run-com
 import { outputCompletionEvidence } from "../src/spans/completion";
 import { startTeamFixture } from "./helpers/team-server";
 import type { Check, Project, SessionResponse, Span } from "../src/team/protocol";
+import { childWaitMs } from "./helpers/state-wait";
 
 const runId = "1".repeat(32), spanId = "2".repeat(16);
 const message = (finish_reason?: string) => ({ role: "assistant", parts: [{ type: "text", content: "Hello" }], ...(finish_reason === undefined ? {} : { finish_reason }) });
@@ -161,5 +162,5 @@ describe("captured streaming output completion", () => {
       expect(saved.status).toBe(200);
       expect((await saved.json() as Check).results[0].ruleResults[0]).toMatchObject({ status: "inconclusive", evaluatorVersion: "code:2" });
     } finally { await fixture.close(); }
-  }, 30_000);
+  }, childWaitMs(30_000));
 });

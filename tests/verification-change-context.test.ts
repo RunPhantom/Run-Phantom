@@ -23,7 +23,7 @@ test("closed finite wire rejects duplicate, unknown, malformed UTF-8 and control
   }
 });
 function git(cwd: string, ...args: string[]) {
-  const result = spawnSync("git", ["-c", "user.name=Divyam Talwar", "-c", "user.email=divyamtalwar15@gmail.com", ...args], { cwd, encoding: "utf8", timeout: 1000 });
+  const result = spawnSync("git", ["-c", "user.name=Divyam Talwar", "-c", "user.email=divyamtalwar15@gmail.com", ...args], { cwd, encoding: "utf8", timeout: stateWaitMs(1000) });
   if (result.status !== 0) throw new Error(`Fixture git ${args[0]} failed: ${result.stderr}`);
   return result.stdout.trim();
 }

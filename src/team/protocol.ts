@@ -191,7 +191,8 @@ export interface Span {
   inputPayload: string | null;
   outputPayload: string | null;
   attributes: string | null; // Captured JSON text, rendered inertly.
-  unavailable: { input: boolean; output: boolean; attributes: boolean };
+  /** `events` is set when the span sent model events. The project store keeps attributes only, so their content is gone. */
+  unavailable: { input: boolean; output: boolean; attributes: boolean; events?: true };
 }
 export type SpanSummary = Omit<Span, "inputPayload" | "outputPayload" | "attributes">;
 export interface RunDetail { run: RunSummary; spans: Page<SpanSummary> }
