@@ -236,6 +236,21 @@ describe("application verification daemon", () => {
     } finally { await f.close(); }
   });
 
+  test("text entered while the application is disconnected is withheld from later reports", async () => {
+    const f = await fixture();
+    try {
+      const { ws, created } = await f.pair();
+      const fill = "unrecognized-private-fill";
+      const closed = once(ws, "close"); f.service.bridge.get(created.id).ws!.terminate(); await closed;
+      const refused = await f.api(`/sessions/${created.id}/command`, { type: "fill", selector: "#input", value: fill });
+      expect(refused.body).toMatchObject({ ok: false, error: "Application is disconnected" });
+      const entered = await f.api(`/sessions/${created.id}/assert`, { predicate: { kind: "state", store: "cart", path: "count", equals: fill } });
+      expect(entered.body.context.redacted).toBe(true);
+      expect(JSON.stringify(entered.body)).not.toContain(fill);
+      expect(JSON.stringify(getDrizzleDb().$client.query("SELECT context, evidence, reason FROM verification_reports").all())).not.toContain(fill);
+    } finally { await f.close(); }
+  });
+
   test("context bounds retain executed outcomes and explicitly flag withheld expectations", () => {
     const context = boundReportContext({ origin, quietMs: 300, redacted: false, truncated: false,
       checks: Array.from({ length: 25 }, (_, index) => ({ step: index + 1,

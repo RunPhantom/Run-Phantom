@@ -430,6 +430,11 @@ export class VerificationBridge {
   }
 
   command(session: VerificationSession, command: AppCommand, timeoutMs = this.options.commandTimeoutMs ?? L.COMMAND_TIMEOUT_MS): Promise<CommandResult> {
+    // Reports withhold entered text even when the application never received it, so remember it before any refusal.
+    if ((command.type === "fill" || command.type === "ref-fill") && command.value && !session.secrets.includes(command.value)) {
+      if (session.secrets.length >= 65) throw new VerificationHttpError(409, "Fill redaction capacity reached; pair a new session");
+      session.secrets.push(command.value);
+    }
     const cursor = this.tick(session);
     if (!session.ws || session.ws.readyState !== WebSocket.OPEN) return Promise.resolve({ ok: false, cursor, error: "Application is disconnected" });
     if (session.pending) throw new VerificationHttpError(409, "An application command is already pending");
@@ -443,10 +448,6 @@ export class VerificationBridge {
     if (command.type === "causal-click" && !session.capabilities.includes(CAUSAL_CAPABILITY)) {
       return Promise.resolve({ ok: false, cursor, unavailable: true,
         error: "Application does not support causal readings; no action was executed" });
-    }
-    if ((command.type === "fill" || command.type === "ref-fill") && command.value && !session.secrets.includes(command.value)) {
-      if (session.secrets.length >= 65) throw new VerificationHttpError(409, "Fill redaction capacity reached; pair a new session");
-      session.secrets.push(command.value);
     }
     const id = randomUUID();
     if (["click", "fill", "causal-click", "ref-click", "ref-fill"].includes(command.type)) session.lastCommandCursor = cursor;
