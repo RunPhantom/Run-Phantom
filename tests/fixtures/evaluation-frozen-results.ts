@@ -13,6 +13,19 @@ import { createEvaluationService, type EvaluationService } from "../../src/evalu
 import * as store from "../../src/evaluations/store";
 import { analyzeTrials } from "../../src/evaluations/trials";
 
+/** Fields that later builds add to a snapshot. They are optional, so nothing that an older build wrote may change when they appear. */
+export function withoutAdditions<T>(value: T): T {
+  if (Array.isArray(value)) return value.map(withoutAdditions) as T;
+  if (typeof value !== "object" || value === null) return value;
+  const kept = { ...value } as Record<string, unknown>;
+  if (Array.isArray(kept.tools) && "toolsComplete" in kept) {
+    for (const name of ["toolInventory", "modelCalls", "reportedChecks"]) delete kept[name];
+    kept.tools = kept.tools.map(({ result: _result, ...tool }: Record<string, unknown>) => tool);
+  }
+  for (const key of Object.keys(kept)) kept[key] = withoutAdditions(kept[key]);
+  return kept as T;
+}
+
 /** Results of the build before the third evaluation wave. Never regenerate it from a later build. */
 export const FROZEN_RESULTS = new URL("./evaluation-frozen-results.json", import.meta.url);
 const NOW = Date.UTC(2026, 11, 21, 12);
@@ -95,7 +108,7 @@ export async function buildFrozenResults() {
   try {
     seedRuns();
     const snapshots = Object.fromEntries(["baseline", "candidate", "plain", "unfinished", "withheld", "oversized", "requested"]
-      .map(id => { const snapshot = loadSnapshot(id); return [id, { digest: sha(JSON.stringify(snapshot)), ...(id === "oversized" ? {} : { snapshot }) }]; }));
+      .map(id => { const snapshot = withoutAdditions(loadSnapshot(id)); return [id, { digest: sha(JSON.stringify(snapshot)), ...(id === "oversized" ? {} : { snapshot }) }]; }));
     const created = service.createDataset({ name: "Refunds" });
     const revision = service.updateDataset(created.datasetId, { expectedVersion: 1, cases });
     const start = (name: string, refund: string, hello: string) => service.start({ datasetId: revision.datasetId, name, allowModelJudges: true,

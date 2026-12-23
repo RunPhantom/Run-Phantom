@@ -38,6 +38,16 @@ export function listResponseSpans(runId: string): { spans: Array<{ id: string; n
   });
 }
 
+/** Exporters repeat the tool result among the attributes. A large one must not hide the name of the tool beside it. */
+const RESULT_ATTRIBUTES = ["ai.toolCall.result", "gen_ai.tool.call.result", "traceloop.entity.output", "runphantom.output", "tool.output", "output.value", "lk.function_tool.output"];
+const WITHOUT_RESULT = `CASE WHEN NOT (span_type = 'TOOL_CALL' AND length(CAST(attributes AS BLOB)) > ?) THEN attributes WHEN NOT json_valid(attributes) THEN attributes ELSE json_remove(attributes, ${RESULT_ATTRIBUTES.map(key => `'$."${key}"'`).join(", ")}) END`;
+/** GenAI tools report a failure inside the result, which is too large to read here. */
+const LARGE_RESULT = `json_extract(attributes, '$."gen_ai.tool.call.result"')`;
+// Nested, because only CASE promises that text which is not JSON never reaches a function that rejects it.
+const LARGE_ERROR = `CASE WHEN NOT (span_type = 'TOOL_CALL' AND length(CAST(attributes AS BLOB)) > ?) THEN 0 WHEN NOT json_valid(attributes) THEN 0
+  WHEN json_extract(attributes, '$."gen_ai.operation.name"') IS NOT 'execute_tool' THEN 0 WHEN json_type(attributes, '$."gen_ai.tool.call.result"') IS NOT 'text' THEN 0
+  WHEN NOT json_valid(${LARGE_RESULT}) THEN 0 ELSE json_type(${LARGE_RESULT}, '$.isError') IS 'true' END`;
+
 /** Withhold oversized payloads in SQLite before any JavaScript string or normalizer sees them. */
 export function loadSnapshot(runId: string, outputSpanId?: string, budget?: SnapshotBudget, expectedUpdatedAt?: number) {
   parseId(runId); if (outputSpanId !== undefined) parseId(outputSpanId);
@@ -76,20 +86,20 @@ export function loadSnapshot(runId: string, outputSpanId?: string, budget?: Snap
     const rows = db.$client.query(`SELECT id, run_id, parent_span_id,
       CASE WHEN length(CAST(name AS BLOB)) <= 4096 THEN name ELSE '[TRUNCATED]' END AS name,
       CASE WHEN length(CAST(span_type AS BLOB)) <= 128 THEN span_type ELSE NULL END AS span_type,
-      CASE WHEN length(CAST(status AS BLOB)) <= 128 THEN status ELSE NULL END AS status,
+      CASE WHEN large_error THEN 'ERROR' WHEN length(CAST(status AS BLOB)) <= 128 THEN status ELSE NULL END AS status,
       CASE WHEN length(CAST(model AS BLOB)) <= 4096 THEN model ELSE NULL END AS model,
       CASE WHEN length(CAST(provider AS BLOB)) <= 4096 THEN provider ELSE NULL END AS provider,
       start_time_ms, end_time_ms, duration_ms, input_tokens, output_tokens,
       CASE WHEN length(CAST(input_payload AS BLOB)) <= ? THEN input_payload ELSE NULL END AS input_payload,
       CASE WHEN length(CAST(output_payload AS BLOB)) <= ? THEN output_payload ELSE NULL END AS output_payload,
-      CASE WHEN length(CAST(attributes AS BLOB)) <= ? THEN attributes ELSE NULL END AS attributes,
+      CASE WHEN length(CAST(kept AS BLOB)) <= ? THEN kept ELSE NULL END AS attributes,
       CASE WHEN length(CAST(otlp_evidence AS BLOB)) <= ? THEN otlp_evidence ELSE NULL END AS otlp_evidence,
       COALESCE(length(CAST(input_payload AS BLOB)) > ?, 0) AS input_unavailable,
       COALESCE(length(CAST(output_payload AS BLOB)) > ?, 0) AS output_unavailable,
-      COALESCE(length(CAST(attributes AS BLOB)) > ?, 0) AS attributes_unavailable,
+      COALESCE(length(CAST(kept AS BLOB)) > ?, 0) AS attributes_unavailable,
       COALESCE(length(CAST(otlp_evidence AS BLOB)) > ?, 0) AS otlp_unavailable
-      FROM spans WHERE run_id = ?`).all(L.MAX_PAYLOAD_BYTES, L.MAX_PAYLOAD_BYTES, L.MAX_PAYLOAD_BYTES,
-        L.MAX_PAYLOAD_BYTES, L.MAX_PAYLOAD_BYTES, L.MAX_PAYLOAD_BYTES, L.MAX_PAYLOAD_BYTES, L.MAX_PAYLOAD_BYTES, runId) as Array<SnapshotSpan & { input_unavailable: number; output_unavailable: number; attributes_unavailable: number; otlp_unavailable: number }>;
+      FROM (SELECT *, ${WITHOUT_RESULT} AS kept, ${LARGE_ERROR} AS large_error FROM spans WHERE run_id = ?)`).all(L.MAX_PAYLOAD_BYTES, L.MAX_PAYLOAD_BYTES, L.MAX_PAYLOAD_BYTES,
+        L.MAX_PAYLOAD_BYTES, L.MAX_PAYLOAD_BYTES, L.MAX_PAYLOAD_BYTES, L.MAX_PAYLOAD_BYTES, L.MAX_PAYLOAD_BYTES, L.MAX_PAYLOAD_BYTES, L.MAX_PAYLOAD_BYTES, runId) as Array<SnapshotSpan & { input_unavailable: number; output_unavailable: number; attributes_unavailable: number; otlp_unavailable: number }>;
     const spans: SnapshotSpan[] = rows.map(({ input_unavailable, output_unavailable, attributes_unavailable, otlp_unavailable, ...span }) => ({
       ...span, unavailable: { input: !!input_unavailable, output: !!output_unavailable, attributes: !!attributes_unavailable, otlpEvidence: !!otlp_unavailable } }));
     if (outputSpanId !== undefined && !spans.some((span) => span.id === outputSpanId)) throw new EvaluationError("Selected output span does not belong to this exact run", 400);

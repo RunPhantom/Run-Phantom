@@ -10,6 +10,7 @@ import { evaluateRubric } from "./judge";
 import { snapshotTag } from "./candidates";
 import { loadSnapshot } from "./loader";
 import { copyCaseExtras } from "./case-extras";
+import { fitSnapshotExtras } from "./snapshot-extras";
 import { assertV1CanCarry } from "./dataset-file";
 import { NOT_AVAILABLE } from "./checks/pending";
 import { hasAdditions } from "./batch-fold";
@@ -223,6 +224,7 @@ export class EvaluationService {
     return this.judge;
   }
   private insert(id: string, { name, revision, results, missing = [], origin, reuseJudgeResults, judgeConsent }: PreparedExperiment, judge: Judge): { experiment: Experiment; job: Job } {
+    fitSnapshotExtras(results, L.MAX_FROZEN_EXPERIMENT);
     if (Buffer.byteLength(JSON.stringify(results.map((result) => ({ case: result.case, snapshot: result.snapshot })))) > L.MAX_FROZEN_EXPERIMENT) {
       throw new EvaluationError("Frozen dataset and candidate snapshots exceed the experiment limit", 413);
     }

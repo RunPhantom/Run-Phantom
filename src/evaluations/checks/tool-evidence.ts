@@ -10,7 +10,7 @@ export function toolInventory(snapshot: Snapshot): { calls: TimedCall[]; gap: nu
   if (snapshot.origin === "promptRun") return unknown("A prompt run has no tool steps to check.");
   if (!snapshot.complete) return unknown("The trace has no finished end, so later tool calls may be missing.");
   if (!snapshot.toolsComplete) return unknown("Some tool steps are missing or unreadable in this trace.");
-  if (snapshot.toolInventory !== "reconciled") return unknown("Saved before Run Phantom checked for missing tool steps. Run this case once more.");
+  if (snapshot.toolInventory !== "reconciled") return unknown("The model may have asked for a tool that has no step in this trace, or the trace was saved before Run Phantom looked for that.");
   const seen = new Set<string>(), calls: TimedCall[] = [];
   for (const tool of snapshot.tools) {
     const { startedAt, endedAt } = tool;

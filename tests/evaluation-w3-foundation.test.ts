@@ -64,8 +64,8 @@ async function command(id: string) {
 describe("checks that are not available yet", () => {
   test("saving any of them is refused, by update and by import", async () => {
     const { datasetId } = service.createDataset({ name: "Regression" });
-    const waiting = everyRule.filter(rule => ["calls", "value", "shape", "limit", "reported"].includes(rule.kind) || rule.kind === "rubric" && rule.evidence);
-    expect(waiting).toHaveLength(6);
+    const waiting = everyRule.filter(rule => rule.kind === "rubric" && rule.evidence);
+    expect(waiting).toHaveLength(1);
     for (const rule of waiting) {
       const cases = [{ name: "Case", input: "Question", rules: [rule] }];
       for (const reply of [await api(`/datasets/${datasetId}`, { expectedVersion: 1, cases }, "PUT"), await api("/datasets/import", { format: "runphantom-evaluations/v1", name: "File", cases })]) {
@@ -115,10 +115,10 @@ describe("a case key and an expected answer", () => {
     const plain = dataset(1).cases[0];
     expect("key" in plain || "expectedAnswer" in plain).toBe(false);
   });
-  test("the agent tools offer both fields and no check that cannot be saved", () => {
+  test("the agent tools offer both fields and every check that can be saved", () => {
     const schema = JSON.stringify(EVALUATION_TOOLS.find(tool => tool.name === "eval_dataset")!.inputSchema);
     expect(schema).toContain("expectedAnswer");
-    for (const kind of ["calls", "value", "shape", "limit", "reported"]) expect(schema).not.toContain(`"const":"${kind}"`);
+    for (const kind of ["calls", "value", "shape", "limit", "reported"]) expect(schema).toContain(`"const":"${kind}"`);
   });
   test("the agent tools reach every revision a dataset may have", async () => {
     const { datasetId } = service.createDataset({ name: "Regression" });

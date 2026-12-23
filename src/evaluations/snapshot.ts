@@ -6,7 +6,7 @@ import { outputCompletionEvidence, type OutputCompletion } from "../spans/comple
 import { redactText, sanitizeWithReport } from "../verification/serialization";
 import { isSensitiveKey } from "../verification/redaction";
 import { toolCoverageGap } from "./requested-tools";
-import { EVALUATION_LIMITS as L, SNAPSHOT_VERSION, UNAVAILABLE_EVIDENCE, type Snapshot, type SnapshotRun, type SnapshotSpan, type ToolArgumentEvidence } from "./protocol";
+import { EVALUATION_LIMITS as L, SNAPSHOT_VERSION, UNAVAILABLE_EVIDENCE, type Snapshot, type SnapshotRun, type SnapshotSpan, type ToolArgumentEvidence, type ToolResultEvidence } from "./protocol";
 import { EvaluationError, isToolName, parseId } from "./validation";
 import { hasDuplicateJsonKeys } from "../json-keys";
 import { LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
@@ -77,6 +77,7 @@ interface SpanView {
   input: string | null; output: string | null; started: number | null; ended: number | null; complete: boolean;
   outputCompletion: OutputCompletion;
   inputSource: ToolArgumentEvidence["source"];
+  outputSource: ToolResultEvidence["source"];
   error: boolean; statusKnown: boolean; provider: string; model: string;
   inputTokens: number | null; outputTokens: number | null; totalTokens: number | null; cost: number | null;
 }
@@ -188,7 +189,11 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     if (!attrsAvailable) { attrs = {}; truncated = true; warn("Some span attributes were withheld or malformed; dependent measurements are unavailable."); }
     const unavailableInput = row.unavailable?.input || row.input_payload !== null && bytes(row.input_payload) > L.MAX_PAYLOAD_BYTES;
     const unavailableOutput = row.unavailable?.output || row.output_payload !== null && bytes(row.output_payload) > L.MAX_PAYLOAD_BYTES;
-    if (unavailableInput || unavailableOutput) { truncated = true; warn("Some payloads were withheld by the acquisition size limit."); }
+    if (unavailableInput || unavailableOutput) {
+      // A tool result keeps its own state on its call, so a large one does not make the rest of the run unusable.
+      truncated ||= !!unavailableInput || row.span_type !== "TOOL_CALL";
+      warn("Some payloads were withheld by the acquisition size limit.");
+    }
     let normalized: NormalizedSpan = { kind: "other" };
     let adapterInput: string | undefined, adapterOutput: string | undefined;
     try {
@@ -200,6 +205,8 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     const inputSource: ToolArgumentEvidence["source"] = row.input_payload !== null ? "inputPayload" : adapterInput !== undefined ? "adapterInput"
       : typeof attrs["runphantom.input"] === "string" ? "runphantomInput" : null;
     const output = unavailableOutput ? null : row.output_payload ?? adapterOutput ?? (typeof attrs["runphantom.output"] === "string" ? attrs["runphantom.output"] : null);
+    const outputSource: ToolResultEvidence["source"] = row.output_payload !== null ? "outputPayload" : adapterOutput !== undefined ? "adapterOutput"
+      : typeof attrs["runphantom.output"] === "string" ? "runphantomOutput" : null;
     const started = finite(row.start_time_ms), ended = finite(row.end_time_ms);
     const complete = started !== null && ended !== null && ended >= started && ended > 0;
     const status = typeof row.status === "string" ? row.status.toUpperCase() : "";
@@ -211,7 +218,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     if (totalTokens !== null && inputTokens !== null && outputTokens !== null && totalTokens !== inputTokens + outputTokens) {
       totalTokens = null; warn("A reported token total conflicts with its input/output counts.");
     }
-    return { row, attrs, attrsAvailable, normalized, input, inputSource, output, started, ended, complete, outputCompletion, error,
+    return { row, attrs, attrsAvailable, normalized, input, inputSource, output, outputSource, started, ended, complete, outputCompletion, error,
       statusKnown: attrsAvailable && ["OK", "UNSET", "ERROR"].includes(status),
       provider: text(first(attrs, ["gen_ai.provider.name", "llm.provider", "ai.model.provider", "gen_ai.system", "llm.system"], row.provider)) ?? "Unavailable",
       model: text(first(attrs, ["gen_ai.response.model", "ai.response.model", "llm.response.model_name", "gen_ai.request.model", "ai.model.id", "llm.model_name", "llm.request.model_name", "llm.request.model"], row.model)) ?? "Unavailable",
@@ -326,12 +333,13 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     return { spanId: view.row.id, name: name ?? "Unavailable", startedAt: view.started, endedAt: view.ended, error: view.error, arguments: argumentsEvidence };
   }).sort((a, b) => (a.startedAt ?? Infinity) - (b.startedAt ?? Infinity));
   if (tools.length !== toolRows.length) { toolsComplete = false; truncated = true; warn("Tool evidence list was bounded; name/order assertions are unavailable."); }
-  const coverageGap = toolCoverageGap(views.map((view) => {
+  const readCoverage = (payloads: boolean) => toolCoverageGap(views.map((view) => {
     const ancestors = ancestry.get(view.row.id)!, tool = ancestors.findIndex((ancestor) => ancestor.row.span_type === "TOOL_CALL");
-    return { id: view.row.id, type: view.row.span_type, attributes: view.attrsAvailable ? view.attrs : null,
+    return { id: view.row.id, type: view.row.span_type, attributes: !view.attrsAvailable ? null : payloads && view.row.span_type === "LLM_GENERATION" && view.output !== null ? { "runphantom.output": view.output, ...view.attrs } : view.attrs,
       toolName: view.normalized.kind === "tool" ? view.normalized.name : view.row.name,
       enclosing: (tool < 0 ? ancestors : ancestors.slice(0, tool)).map((ancestor) => ancestor.row.id) };
   }));
+  const coverageGap = readCoverage(false);
   if (coverageGap) {
     toolsComplete = false;
     warn(coverageGap === "unrecorded" ? "The model requested a tool that has no recorded execution. Tool checks are unavailable."
@@ -356,7 +364,6 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
       errorSpans: views.every((view) => view.statusKnown) ? views.filter((view) => view.error).length : null },
     models, redacted, truncated,
   };
-  addSnapshotExtras(snapshot, run, spans);
   // Absent argument evidence stays unavailable; preserve established identity/timing evidence first.
   for (let i = snapshot.tools.length - 1; i >= 0 && bytes(JSON.stringify(snapshot)) > L.MAX_SNAPSHOT; i--) {
     delete snapshot.tools[i].arguments;
@@ -370,6 +377,9 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     warn("Snapshot evidence was shortened to its storage limit; independent numeric measurements remain intact.");
   }
   if (bytes(JSON.stringify(snapshot)) > L.MAX_SNAPSHOT) throw new EvaluationError("Snapshot exceeds its storage limit", 413);
+  // Some runs hold a tool request only in the payload of the model's reply. Checks that read the inventory must see it too.
+  addSnapshotExtras(snapshot, !coverageGap && !readCoverage(true), views.map(({ row, complete, output, outputSource, attrs }) =>
+    ({ row, complete, output, outputSource, attributes: attrs, ancestors: ancestry.get(row.id)!.map((ancestor) => ancestor.row.id) })), sanitizeSnapshotText);
   // Existing output/tools/metrics and verdict semantics take priority over optional provenance storage.
   const remaining = L.MAX_SNAPSHOT - bytes(JSON.stringify(snapshot)) - 32;
   if (remaining > 0) {

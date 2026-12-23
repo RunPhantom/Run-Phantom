@@ -19,10 +19,8 @@ const unfinished = () => [
 ];
 /** Remove a line in the same change that finishes the part. */
 const KNOWN_UNFINISHED = [
-  ...["calls", "limit", "reported", "shape", "value"].map(kind => `check ${kind}`),
   ...["calls", "limit", "reported", "shape", "value"].map(kind => `form ${kind}`),
-  "snapshot extras",
-  ...[..."abcdefg"].map(lane => `src/evaluations/extensions/${lane}.ts`),
+  ...[..."bcdefg"].map(lane => `src/evaluations/extensions/${lane}.ts`),
   ...[..."abcdefg"].map(lane => `app/src/api/evaluations-${lane}.ts`),
   ...["ErrorPatternsPage", "JudgeTrialPage"].map(name => `app/src/pages/evaluations/${name}.tsx`),
   ...["BaselineLine", "CaseHistory", "CreateCaseButton", "DatasetFileLine"].map(name => `app/src/components/evaluations/${name}.tsx`),
