@@ -155,7 +155,7 @@ test("a run that crashes without a response fails its case and arrives selected 
   await monitor.screenshot({ path: info.outputPath("monitor-crashed-run.png") });
   await failure.getByRole("link", { name: /Review/ }).click();
   await expect(page).toHaveURL(`${url}/review-queues?runId=${rejected}`);
-  await expect(page.getByText(/Choose or create a queue to review the linked run/)).toBeVisible();
+  await expect(page.getByRole("region", { name: "Review this run" })).toBeVisible();
   await page.getByRole("button", { name: "Open queue Checkout failures" }).click();
   await expect(page.getByRole("combobox", { name: "Source run", exact: true })).toHaveValue(rejected);
   await page.getByRole("button", { name: "Add to queue", exact: true }).click();
