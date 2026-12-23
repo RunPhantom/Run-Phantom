@@ -23,8 +23,18 @@ export interface SentText {
 /** False until `settle` has run. */
 export interface Answer { yes: boolean }
 
+/** A call takes a limited number of arguments. */
+const REVERSED_AT_ONCE = 8192, units = new Uint16Array(REVERSED_AT_ONCE);
 /** By UTF-16 unit, as `endsWith` compares. Splitting by character would keep surrogate pairs in order. */
-const reversed = (text: string) => text.split("").reverse().join("");
+function reversed(text: string): string {
+  let result = "";
+  for (let end = text.length; end > 0; end -= REVERSED_AT_ONCE) {
+    const size = Math.min(end, REVERSED_AT_ONCE);
+    for (let at = 0; at < size; at++) units[at] = text.charCodeAt(end - 1 - at);
+    result += String.fromCharCode.apply(null, (size < REVERSED_AT_ONCE ? units.subarray(0, size) : units) as unknown as number[]);
+  }
+  return result;
+}
 
 /** The unbroken series in increasing call numbers, as [first, last]. */
 function runs(calls: readonly number[]): Array<[number, number]> {
