@@ -17,6 +17,7 @@ import { decimalSum } from "./decimal";
 import { addSnapshotExtras } from "./snapshot-extras";
 import { bytes, clipped, sanitizeSnapshotText } from "./snapshot-text";
 import { addAgentContext, agentContext, CONTEXT_MARK_BYTES } from "./agent-context";
+import { markPromptRun } from "./prompt-run-evidence";
 
 export { sanitizeInput, sanitizeSnapshotText } from "./snapshot-text";
 
@@ -345,6 +346,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
       errorSpans: views.every((view) => view.statusKnown) ? views.filter((view) => view.error).length : null },
     models, redacted, truncated,
   };
+  markPromptRun(snapshot, views.map(view => view.attrs));
   const toolStarts = toolRows.flatMap((view) => view.started ?? []);
   const context = agentContext(mainGenerations.map((view) => ({ normalized: view.normalized, input: view.input, attributes: view.attrs, startedAt: view.started,
     readable: view.attrsAvailable && !view.row.unavailable?.input })), input, toolStarts.length ? Math.min(...toolStarts) : null, sanitizeSnapshotText);

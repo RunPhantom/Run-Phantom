@@ -36,5 +36,7 @@ export function readsTools(rule: Rule): boolean {
 export function evidenceGap(rule: Rule, snapshot: Snapshot): string | null {
   if (snapshot.origin !== "promptRun") return null;
   if (rule.kind === "reported") return "A prompt run never ran your code, so it has no reported checks";
-  return readsTools(rule) ? "A prompt run never ran your agent, so it has no tool steps to check" : null;
+  if (readsTools(rule)) return "A prompt run never ran your agent, so it has no tool steps to check";
+  // An answer that was cut may be short and quick only because it was cut.
+  return snapshot.output.complete ? null : "The answer is not complete, so nothing about it can be decided";
 }

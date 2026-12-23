@@ -115,12 +115,12 @@ test("an empty trace decides nothing", () => {
 
 test("a failed forbidden check names the tool that ran", () => {
   const { status, reason } = evaluateRule(tools("forbidden", "delete_order", "issue_refund"), capture(root, reply, call("issue_refund")));
-  expect([status, reason]).toEqual(["fail", "issue_refund ran, but must not be called"]);
+  expect([status, reason]).toEqual(["fail", "issue_refund was called at step 1."]);
 });
 
 test("a failed forbidden check stays readable when many tools ran", () => {
   const names = Array.from({ length: 17 }, (_, at) => `${"long_tool_name_".repeat(3)}${at}`);
-  expect(evaluateRule(tools("forbidden", ...names), capture(root, reply, ...names.map(name => call(name)))).reason).toBe(`${names.slice(0, 3).join(", ")} and 14 more ran, but must not be called`);
+  expect(evaluateRule(tools("forbidden", ...names), capture(root, reply, ...names.map(name => call(name)))).reason).toBe(`${names.slice(0, 3).join(", ")} and 14 more were called but must not be.`);
 });
 
 test("a blank scenario name or reply gets a plain message", () => {

@@ -52,7 +52,6 @@ export function countAttempts(rule: Extract<Rule, { kind: "toolCount" }>, snapsh
   return { status, reason, actual: { observedMax, missingKeys }, spanIds: largest };
 }
 
-const listed = (names: readonly string[]) => names.slice(0, 3).join(", ") + (names.length > 3 ? ` and ${names.length - 3} more` : "");
 type PathRule = Extract<Rule, { kind: "tools" }>;
 /** `reason` is set only when nothing could be decided. `explainTools` explains the rest. */
 interface PathResult { status: Status; reason: string }
@@ -67,7 +66,7 @@ export function checkToolPath(rule: PathRule, snapshot: Snapshot): PathResult {
     case "required":
       return states.every(state => state === "ran") ? pass : states.includes("absent") ? fail : unknown();
     case "forbidden":
-      return states.includes("ran") ? { status: "fail", reason: `${listed(rule.names.filter((_, at) => states[at] === "ran"))} ran, but must not be called` } : states.every(state => state === "absent") ? pass : unknown();
+      return states.includes("ran") ? fail : states.every(state => state === "absent") ? pass : unknown();
     case "allowed":
       return names.some(name => !rule.names.includes(name)) ? fail
         : evidence.unrecorded?.every(name => rule.names.includes(name)) ? pass : unknown();
@@ -132,7 +131,8 @@ export function explainTools({ operation, names }: ToolsRule, snapshot: Snapshot
   const count = (from: readonly string[], name: string) => from.filter(item => item === name).length;
   const missing = [...new Set(names)].filter(name => !called.includes(name) && settled(name)).map(shown), wasNever = `${list(missing)} ${missing.length === 1 ? "was" : "were"} never called.`;
   if (operation === "forbidden" || operation === "allowed") {
-    const index = tools.findIndex(tool => names.includes(tool.name) === (operation === "forbidden"));
+    const wrong = tools.filter(tool => names.includes(tool.name) === (operation === "forbidden")), index = tools.indexOf(wrong[0]), several = [...new Set(wrong.map(tool => tool.name))];
+    if (several.length > 1) return say(`${list(several.map(shown))} were called but ${operation === "forbidden" ? "must not be" : "are not allowed tools"}.`, wrong.map(tool => tool.spanId));
     return say(`${shown(called[index])} was called at step ${index + 1}${operation === "allowed" ? " but is not an allowed tool" : ""}.`, [all[index]]);
   }
   if (missing.length && operation !== "exact") return say(wasNever);

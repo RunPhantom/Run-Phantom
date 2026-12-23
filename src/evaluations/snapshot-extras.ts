@@ -35,8 +35,8 @@ export function addSnapshotExtras(snapshot: Snapshot, spans: readonly CapturedSp
   };
   add("toolInventory", "reconciled");
   if (holdsMask(snapshot.output.value) && room > 32) { snapshot.output.masked = true; room -= 16; }
-  markRepeats(snapshot, spans);
-  room = L.MAX_SNAPSHOT - size(snapshot);
+  markRepeats(snapshot, spans, limit);
+  room = limit - size(snapshot);
   add("modelCalls", snapshot.complete ? countModelCalls(spans) : null);
   const reported = readReportedChecks(spans, clean);
   while (!add("reportedChecks", reported) && reported.items.length) { reported.items.pop(); reported.complete = false; }
@@ -57,7 +57,7 @@ export function addSnapshotExtras(snapshot: Snapshot, spans: readonly CapturedSp
 }
 
 const CALL_IDS = ["ai.toolCall.id", "gen_ai.tool.call.id", "tool_call.id", "lk.function_tool.id"];
-function markRepeats(snapshot: Snapshot, spans: readonly CapturedSpan[]): void {
+function markRepeats(snapshot: Snapshot, spans: readonly CapturedSpan[], limit: number): void {
   const first = new Map<string, Snapshot["tools"]>(), ids = new Map(spans.map(({ row, attributes }) => [row.id, callId(...CALL_IDS.map(key => attributes?.[key]))]));
   for (const tool of snapshot.tools) {
     const id = ids.get(tool.spanId), { startedAt, endedAt } = tool;
@@ -66,7 +66,7 @@ function markRepeats(snapshot: Snapshot, spans: readonly CapturedSpan[]): void {
     if (same) tool.sameCallAs = same.spanId; else first.set(id, [...others, tool]);
   }
   // Without room for the marks, nobody may count these calls.
-  if (size(snapshot) > L.MAX_SNAPSHOT) { for (const tool of snapshot.tools) delete tool.sameCallAs; delete snapshot.toolInventory; }
+  if (size(snapshot) > limit) { for (const tool of snapshot.tools) delete tool.sameCallAs; delete snapshot.toolInventory; }
 }
 const cost = (result: ToolResultEvidence) => size({ result });
 const shed = ({ source }: ToolResultEvidence): ToolResultEvidence => ({ status: "shed", source, format: null, value: null });

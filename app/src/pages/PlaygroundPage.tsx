@@ -11,10 +11,12 @@ import {
 } from "../api/playground";
 import type { RunSearchRun } from "../api/runs";
 import { effectiveMaxTemperature, ModelPicker, modelLabel, PlaygroundEditor } from "../components/playground/PlaygroundEditor";
+import { CaseChecks, checksVerdict } from "../components/prompts/CaseChecks";
+import { promptRunsApi } from "../api/evaluations-g";
 import { ResultColumn, type ColumnState } from "../components/playground/PlaygroundOutput";
 import { PLAYGROUND_HISTORY_KEY, PlaygroundHistory } from "../components/playground/PlaygroundHistory";
 import {
-  appendToolRound, buildRunBody, draftHasContent, loadDraft, MAX_COMPARE_COLUMNS, metricLeaders, nextTarget, saveDraft, stateFromDraft,
+  appendToolRound, buildRunBody, draftHasContent, missingKeys, loadDraft, MAX_COMPARE_COLUMNS, metricLeaders, nextTarget, saveDraft, stateFromDraft,
   type BuildResult, type PlaygroundDraftState, type PlaygroundTarget,
 } from "../components/playground/playground-model";
 import { useRegisterShortcuts } from "../shell/commands";
@@ -151,6 +153,8 @@ export function PlaygroundPage() {
 
   const run = useCallback(async () => {
     if (abortRef.current) return;
+    const keyProblem = missingKeys(providersRef.current, draftRef.current.targets);
+    if (keyProblem) { setAnnouncement(keyProblem); return; }
     const built: BuildResult = buildRunBody(draftRef.current, { maxTemperature: effectiveMaxTemperature(providersRef.current, draftRef.current.targets) });
     if (!built.ok) {
       setProblem({ message: built.error, field: built.field });
@@ -251,9 +255,11 @@ export function PlaygroundPage() {
   const canDiff = draft.targets.length > 1 && !!doneTexts[baseIndex] && doneTexts.some((text, index) => index !== baseIndex && !!text);
   const leaders = draft.targets.length > 1 ? metricLeaders(columns.map(column => column.status === "done" ? column.result : null)) : [];
   const opened = draft.openedFrom;
+  const keyProblem = missingKeys(providers, draft.targets);
+  const answers = columns.flatMap(column => column.status === "done" && column.result.status === "ok" && column.result.runId ? [{ runId: column.result.runId, title: modelLabel(providers, column.result) }] : []), checkable = !running && answers.length > 0;
 
   return (
-    <div className="rp-page flex min-h-full flex-col lg:h-full lg:min-h-0 lg:pb-5">
+    <div className={cn("rp-page flex min-h-full flex-col lg:pb-5", !checkable && "lg:h-full lg:min-h-0")}>
       <PageHeader
         eyebrow="Playground / Recorded as runs"
         title="Playground"
@@ -295,7 +301,7 @@ export function PlaygroundPage() {
         </div>
       )}
 
-      <div className={cn("mt-4 grid min-h-0 flex-1 gap-4", draft.targets.length === 3 ? "lg:grid-cols-[minmax(340px,4fr)_8fr]" : "lg:grid-cols-[minmax(360px,5fr)_7fr]")}>
+      <div className={cn("mt-4 grid min-h-0 flex-1 gap-4", checkable && "lg:h-[calc(100svh-220px)] lg:min-h-[480px] lg:flex-none", draft.targets.length === 3 ? "lg:grid-cols-[minmax(340px,4fr)_8fr]" : "lg:grid-cols-[minmax(360px,5fr)_7fr]")}>
         <section aria-label="Prompt" className="flex min-h-0 flex-col rounded-md border border-rp-line bg-rp-surface">
           <div className="sb min-h-0 flex-1 space-y-5 overflow-auto p-4">
             {opened && (
@@ -364,15 +370,15 @@ export function PlaygroundPage() {
             <PlaygroundEditor draft={draft} update={update} providers={providers} invalidField={problem?.field ?? null} />
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-rp-line px-4 py-3">
-            <p className={cn("min-w-0 flex-1 text-[12px] leading-[18px]", problem ? "text-rp-danger" : "text-rp-ink-muted")} role={problem ? "alert" : undefined} data-playground-problem={problem ? "" : undefined}>
-              {problem ? problem.message : "Each call is recorded as a run."}
+            <p id="playground-run-note" className={cn("min-w-0 flex-1 text-[12px] leading-[18px]", problem ? "text-rp-danger" : "text-rp-ink-muted")} role={problem ? "alert" : undefined} data-playground-problem={problem ? "" : undefined}>
+              {problem ? problem.message : keyProblem ? <>{keyProblem} <Link to="/settings" className="font-medium text-rp-blue underline-offset-2 hover:underline">Open Settings</Link></> : "Each call is recorded as a run."}
             </p>
             {running ? (
               <Button variant="outline" onClick={stop}>
                 <Square aria-hidden="true" /> Stop
               </Button>
             ) : (
-              <Button onClick={() => void run()} aria-keyshortcuts={ariaKeyShortcuts(RUN_KEYS)}>
+              <Button onClick={() => void run()} disabled={!!keyProblem} aria-describedby={keyProblem ? "playground-run-note" : undefined} aria-keyshortcuts={ariaKeyShortcuts(RUN_KEYS)}>
                 <Play aria-hidden="true" /> {draft.targets.length > 1 ? `Run ${draft.targets.length} models` : "Run"}
                 <kbd aria-hidden="true" className="ml-1 hidden rounded-[2px] sm:inline [@media(pointer:coarse)]:hidden border border-white/40 px-1 font-mono text-[11px] font-normal leading-4 text-rp-on-solid">{formatKeys(RUN_KEYS, isMacPlatform())}</kbd>
               </Button>
@@ -460,6 +466,10 @@ export function PlaygroundPage() {
           </div>
         </section>
       </div>
+      {checkable && <CaseChecks key={answers.map(answer => answer.runId).join()} apply={async rules => Promise.all(answers.map(async ({ runId, title }) => {
+        const { checks } = await promptRunsApi.checkRun(runId, rules);
+        return { title, status: checksVerdict(checks), checks };
+      }))} />}
       <p role="status" aria-live="polite" className="sr-only">{announcement}</p>
       <PlaygroundHistory open={historyOpen} onOpenChange={setHistoryOpen} onLoad={loadFromHistory} onStart={focusFirstMessage} />
     </div>
