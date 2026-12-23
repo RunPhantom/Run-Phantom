@@ -367,3 +367,15 @@ test("the downloaded comparison says what the page says about an outdated result
   const text = await (await import("node:fs/promises")).readFile((await download.path())!, "utf8");
   expect(text).toContain("NO DECISION"); expect(text).toContain("The dataset has changed since this experiment");
 });
+
+for (const [status, state, verdict] of [["running", "running", "Running"], ["completed", "running", "Running"], ["completed", "stopped", "No result"]] as const) test(`a ${status} pass of a ${state} batch counts against the whole batch and gives no verdict`, async ({ page, request, runPhantom: { url } }) => {
+  const { after } = await seedShop(request, url), batch = { id: "b", pass: 1, passes: 3, minPassing: 1 };
+  await page.route(`**/api/evaluations/experiments/${after.id}`, route => route.fulfill({ json: { ...after, status, batch } }));
+  await page.route("**/api/evaluations/experiments", async route => route.fulfill({ json: (await (await route.fetch()).json() as Experiment[]).map(item => item.id === after.id ? { ...item, status, batch, batchResult: { state, saved: 1, pass: 0, fail: 0, inconclusive: 10, total: 10 } } : item) }));
+  // The page has to be right before this evidence arrives, which it does only once a pass was graded.
+  await page.route(`**/api/evaluations/experiments/${after.id}/release*`, () => {});
+  await page.goto(`${url}/evaluations/experiments/${after.id}`);
+  const pane = results(page);
+  await expect(pane).toContainText("1 of 3 runs per case saved"); await expect(pane).toContainText(verdict);
+  await expect(pane).not.toContainText("cases passed (");
+});

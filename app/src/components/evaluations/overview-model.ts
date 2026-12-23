@@ -79,3 +79,5 @@ export function batchText({ experiment, passes }: ExperimentRow): { status: stri
   const rate = !done.length ? "No saved run" : `${low === high ? low : `${low} to ${high}`} of ${total} in ${done.length === 1 ? "the saved run" : `each of ${done.length} saved runs`}`;
   return { status: `${result?.state === "stopped" ? "Stopped" : "Running"} · ${saved} of ${batch!.passes} runs saved`, rate, note: result?.state === "stopped" ? "No result" : "Not finished" };
 }
+/** For the page of one pass. The total comes from the batch, because the evidence of all passes is not there while one is graded. */
+export const savedRuns = (batchResult: { saved: number }, batch: { passes: number }): string => `${batchResult.saved} of ${batch.passes} runs per case`;

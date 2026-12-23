@@ -24,7 +24,7 @@ import { ReviewFilters } from "./ReviewFilters";
 import { caseAfterReview, judgeCalibration, reviewBreakdown, type SamplePercent } from "./review-model";
 import { HumanReview } from "./HumanReview";
 import { useExperimentReview } from "./drafts";
-import { percent } from "./overview-model";
+import { percent, savedRuns } from "./overview-model";
 import { caseRows, CHECK_GROUPS, experimentLabels, gateCommand, sortRows, type CheckGroup, type Sort } from "./results-model";
 import { isActive, LATE_POLL_MS, useBaselines, useRelease } from "./use-experiments";
 import { experimentPath } from "../../pages/evaluations/legacy-path";
@@ -141,14 +141,14 @@ export function ExperimentResults({ experimentId, experiments, query, onQuery, o
   return <section aria-label="Experiment results" className="experiment-results space-y-3">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0 space-y-1"><h2 className="[overflow-wrap:anywhere]">{data.name}</h2>
-        <p className="text-13 text-rp-ink-muted [overflow-wrap:anywhere]">{data.datasetName} · revision {data.datasetVersion} · {unfinishedBatch ? `${unfinishedBatch.saved} of ${passes} runs per case saved` : <>{passed} / {plural(rows.length, "case")} passed ({percent(rows.length ? passed / rows.length : 0)}) · {count("fail")} failed · {unknown} could not be checked{waiting > 0 && ` · ${waiting} still being checked`}{passes > 1 && `, counting all ${passes} runs`}</>}.</p>
+        <p className="text-13 text-rp-ink-muted [overflow-wrap:anywhere]">{data.datasetName} · revision {data.datasetVersion} · {unfinishedBatch ? `${savedRuns(unfinishedBatch, data.batch!)} saved` : <>{passed} / {plural(rows.length, "case")} passed ({percent(rows.length ? passed / rows.length : 0)}) · {count("fail")} failed · {unknown} could not be checked{waiting > 0 && ` · ${waiting} still being checked`}{passes > 1 && `, counting all ${passes} runs`}</>}.</p>
         {!!labels.length && <p className="flex flex-wrap items-center gap-2">{labels.map(label => <span key={label} className="results-label">{label}</span>)}
           {data.derivedFrom && <Link className="text-13" to={experimentPath(data.derivedFrom.experimentId)}>From {source?.name ?? "its source experiment"}</Link>}</p>}</div>
       <div className="flex items-center gap-3"><span role="status" className="rp-meta capitalize">{stopped ? "stopped" : batchResult?.state === "running" ? "running" : statusWords[data.status]}</span><Outcome status={active || unfinishedBatch ? null : passes > 1 ? count("fail") ? "fail" : unknown ? "inconclusive" : "pass" : data.verdict} text={stopped ? "No result" : active || unfinishedBatch ? "Running" : undefined} /></div>
     </div>
     {active && <p role="status" aria-live="polite" className="text-13">{finished} of {plural(data.results.length, "case")} finished.</p>}
     {data.results.some(result => result.checks.some(check => check.source === "llm")) && <JudgeSpendSummary spend={data.summary.judgeSpend} localCalls={data.results.flatMap(result => result.checks).filter(check => check.sent && !check.usage).length} />}
-    {stopped && <p className="results-warning">This batch was stopped. {stopped.saved} of {data.batch!.passes} runs per case were saved, so the batch has no result.</p>}
+    {stopped && <p className="results-warning">This batch was stopped. {savedRuns(stopped, data.batch!)} were saved, so the batch has no result.</p>}
     {!active && release.data?.outdated && <p className="results-warning">The dataset changed after this experiment. These are the results for the checks of revision {data.datasetVersion}. Regrade to use the current checks on the same runs.</p>}
     {!!data.partial?.missing.some(item => item.reason === "notSelected") && <p className="results-warning">This experiment left cases out, so it cannot be used for a release gate.</p>}
     {experiment.error && <p role="alert" className="text-13 text-rp-danger">These results could not be refreshed. {experiment.error.message}</p>}

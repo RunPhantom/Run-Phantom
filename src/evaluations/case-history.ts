@@ -133,7 +133,9 @@ export function currentResult(run: ExperimentSummary, summaries: readonly Experi
     if (own.length === (item.batch?.passes ?? 1) && own.every(pass => pass.status === "completed" && pass.error === null)) whole.push(item);
   }
   whole.reverse();
-  return whole.find(item => !isOutdated(item)) ?? whole[0];
+  // All of these grade the same captured runs, so none of them can be compared with a baseline among them.
+  const approved = whole.find(item => item.id === baselineId);
+  return approved && !isOutdated(approved) ? approved : whole.find(item => !isOutdated(item)) ?? whole[0];
 }
 
 export function datasetHistory(datasetId: string, limit: number, summaries: readonly ExperimentSummary[] = store.listExperiments()): DatasetHistory {

@@ -108,6 +108,9 @@ describe("a result from before the dataset changed", () => {
     expect(await read()).toMatchObject({ latestExperimentId: candidate.id, waitingFor: "needsRegrade" });
     await regrade(approved.id, third.version, { name: "R2" });
     expect(await read()).toMatchObject({ latestExperimentId: candidate.id, waitingFor: null });
+    // The former baseline and its regrade grade the same runs, so neither replaces the new one.
+    expect((await approve(candidate, { acceptFailures: true })).status).toBe(201);
+    expect(await read()).toMatchObject({ latestExperimentId: candidate.id, baselineId: candidate.id, gate: null });
   });
 
   test("a clock that was set back does not lose the regrade of a regrade", async () => {
