@@ -7,6 +7,7 @@ import type { CodeChangeView } from "../../src/evaluations/fix-loop-protocol";
 import type { DatasetFileV2, Experiment, ExperimentSummary, Rule } from "../../src/evaluations/protocol";
 import type { EvaluationReport } from "../../src/evaluations/report";
 import { api, db, experiment, file, isOk, origin, play, until } from "./batch-daemon";
+import { answers, rule } from "../helpers/evaluation-w3-b";
 import type { Step } from "./command-agent";
 
 const root = path.resolve(import.meta.dir, "../.."), directory = mkdtempSync(path.join(realpathSync(os.tmpdir()), "rp-exec-")), target = path.join(directory, "cases.json");
@@ -337,6 +338,24 @@ await play({
     const inner = path.join(directory, "lib"); mkdirSync(inner); git(inner, "init", "-q"); writeFileSync(path.join(inner, "a.md"), "a"); git(inner, "add", "."); git(inner, "commit", "-qm", "inner");
     assert.match((await expectCode(0, GO, /Passed/)).err, /nested repositories[^]*are not covered/);
     assert.match((await expectCode(0, [...GO, "--baseline", (await experiments())[0].id], /Passed/)).err, /it is not known whether the code changed since the baseline/);
+  },
+
+  async judged() {
+    // Windows cannot check who owns the file of a local judge.
+    if (process.platform === "win32") return;
+    let verdict: "yes" | "no" = "yes", asked = 0;
+    const judge = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => { asked++; return Response.json({ choices: [{ message: { role: "assistant", content: JSON.stringify({ requirements: answers(verdict, "yes") }) }, finish_reason: "stop" }] }); } });
+    writeFileSync(path.join(os.homedir(), ".runphantom", "local-judge.json"), JSON.stringify({ version: 1, enabled: true, url: `http://127.0.0.1:${judge.port}/v1/chat/completions`, model: "small", maximumOutputTokens: 512 }), { mode: 0o600 });
+    const allow = (count: number) => ["--allow-judges", "--max-judge-calls", String(count), "--max-judge-cost-usd", "0"];
+    save(file(2, { rules: [rule({ provider: "local", model: "small" })] })); plan({});
+    try {
+      await expectCode(2, GO, /use a model judge\. Add --allow-judges/); assert.equal(calls().length + asked, 0);
+      assert.match((await expectCode(0, [...GO, ...allow(2)], /Passed/)).err, /Up to 2 judge calls, not priced\./); assert.equal(asked, 2);
+      // One limit covers all runs. Without judge calls for the last one there is no decision.
+      await expectCode(2, [...GO, ...allow(2), "--runs", "2"], /The limit for judge calls was reached before the last run/); assert.equal(asked, 4);
+      await expectCode(0, [...GO, ...allow(4), "--runs", "2"], /Passed/); assert.equal(asked, 8);
+      verdict = "no"; await expectCode(1, [...GO, ...allow(2)], /Blocked\. 2 cases failed/);
+    } finally { await judge.stop(true); }
   },
 
   async environment() {

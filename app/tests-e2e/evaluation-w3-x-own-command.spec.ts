@@ -39,6 +39,10 @@ test("a dataset shows the command to run it, and the result of that command open
   expect(link).toBe(`${url}/evaluations/experiments/${id}`);
   await page.goto(link!);
   const results = page.getByRole("main");
-  await expect(results).toContainText("Refund needs confirmation"); await expect(results).toContainText("1 could not be checked");
+  await expect(results).toContainText("Refund needs confirmation"); await expect(results).toContainText("1 could not be checked"); await expect(results).toContainText(LONG);
   await capture(page, name => info.outputPath(name), "own-command-result", "main");
+  // Whoever opens the case reads why it could not be checked, without the terminal of the person who ran it.
+  await results.getByText(LONG).first().click();
+  await expect(page.getByRole("complementary", { name: "Case details" })).toContainText("No trace arrived within 1 s.");
+  await capture(page, name => info.outputPath(name), "own-command-case", "main");
 });

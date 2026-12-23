@@ -658,8 +658,8 @@ TEAM
 
 EVALUATIONS
     runphantom eval run FILE         Run a dataset file against a local agent and decide the release gate.
-    runphantom eval exec FILE -- CMD Run its cases with your own command, such as bun agent.ts.
     runphantom eval prove            Run a failed case again and grade the new runs.
+    runphantom eval exec FILE -- CMD Run its cases with your own command, such as bun agent.ts.
     runphantom eval --help           Show dataset sync, baselines, reports and exit codes.
 
 TOOLS

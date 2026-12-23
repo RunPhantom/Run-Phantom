@@ -26,14 +26,12 @@ USAGE
         [--baseline approved|EXPERIMENT_ID | --baseline-agent NAME]
         [--min-pass-rate R] [--must-pass TAG]...
         [--format json|junit|markdown] [--output FILE] [--url URL]
+    runphantom eval prove --experiment ID --case ID [--runs N] [--allow-side-effects]
+        [--allow-judges [--max-judge-cost-usd X]] [--url URL]
     runphantom eval exec <file> [options] -- <command> [arguments]
-    runphantom eval prove --experiment ID --case ID [options]
 
 EXEC
     Starts your own command once per case instead, paid or free. See runphantom eval exec --help.
-
-PROVE
-    Runs your agent again on the input of one failed case and grades the new runs. Its options and exit codes are in runphantom eval prove --help.
 
 SYNC
     Compares the file with the saved dataset that has the same key. Only --apply writes.
@@ -51,6 +49,9 @@ RUN
     --min-pass-rate R      From 0 to 1. If the file has a gate, flags can only make it stricter.
     --must-pass TAG        Cases with this tag must pass in every run. Can be repeated.
     --format, --output     Write a report for CI. Without --output it goes to stdout, and everything else to stderr.
+
+PROVE
+    Runs one failed case again and grades the new runs. Its options and exit codes are in runphantom eval prove --help.
 
 EXIT CODES
     0  The gate passed.
@@ -305,6 +306,13 @@ export async function assertNewReport(output: string): Promise<void> {
   if (await stat(output).then(() => true, () => false)) stop("Could not create the report file, because it exists. Choose a new path.");
 }
 
+/** Who judges, how often and for how much, and exactly what they receive. */
+export function sayJudges(cases: DatasetFileV2["cases"], { maxCalls, maxCostUsd }: JudgeConsent): void {
+  const checks = cases.flatMap(item => item.rules.flatMap(rule => rule.kind === "rubric" ? [rule] : []));
+  const judges = [...new Set(checks.map(rule => `${PROVIDER_NAMES[rule.provider]} (${rule.model})`))], sends = [...new Set(checks.flatMap(rule => judgeInputs(rule, evaluatorVersion(rule))))];
+  say(`  Up to ${maxCalls} judge calls${checks.some(rule => rule.provider !== "local") ? ` and ${maxCostUsd} USD` : ", not priced"}. For each run, ${listed(judges)} ${judges.length === 1 ? "receives" : "receive"} ${sentText(sends)}.`);
+}
+
 async function run(flags: Flags, daemon: Daemon, signal: AbortSignal): Promise<number> {
   const plan = parsePlan(flags), dataset = await readFileCases(flags.file);
   // A report that cannot be saved and a looser flag must be found before anything is sent.
@@ -326,11 +334,7 @@ async function run(flags: Flags, daemon: Daemon, signal: AbortSignal): Promise<n
   say(); say(`${dataset.name}: ${plural(dataset.cases.length, "case")}, ${plural(calls + before, "agent call")}`);
   for (const [name, digest] of digests) say(`  ${name === plan.agent ? "agent" : "baseline agent"} ${name}, ${plural(name === plan.agent ? calls : before, "call")}, policy ${digest}`);
   if (plan.runs > 1) say(`  Each case runs ${plan.runs} times, so its side effects can happen ${plan.runs} times. ${plan.needs} of ${plan.runs} must pass.`);
-  if (rubrics && plan.judges) {
-    const checks = dataset.cases.flatMap(item => item.rules.flatMap(rule => rule.kind === "rubric" ? [rule] : []));
-    const judges = [...new Set(checks.map(rule => `${PROVIDER_NAMES[rule.provider]} (${rule.model})`))], sends = [...new Set(checks.flatMap(rule => judgeInputs(rule, evaluatorVersion(rule))))];
-    say(`  Up to ${plan.judges.maxCalls} judge calls${checks.some(rule => rule.provider !== "local") ? ` and ${plan.judges.maxCostUsd} USD` : ", not priced"}. For each run, ${listed(judges)} ${judges.length === 1 ? "receives" : "receive"} ${sentText(sends)}.`);
-  }
+  if (rubrics && plan.judges) sayJudges(dataset.cases, plan.judges);
   if (!flags.on.has("--allow-side-effects")) stop("Your agent may change real data during these calls. Nothing was sent. Add --allow-side-effects to accept that.");
 
   const saved = differs(preview) ? await apply(daemon, dataset, preview) : preview, datasetId = saved.datasetId!;

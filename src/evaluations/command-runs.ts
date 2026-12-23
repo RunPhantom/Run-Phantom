@@ -14,16 +14,16 @@ import type { ExecutionRuntime } from "./execution-runtime";
 import type { MountGuarded } from "./extensions/types";
 import { changedSince, claimsOf, traceState, type GradedTrace } from "./late-steps";
 import type { GradedCase, LateStepWatch } from "./late-watch";
+import { COST_LIMIT_REACHED } from "./judge-consent";
 import { loadSnapshot } from "./loader";
 import type { DatasetCase, DatasetRevision, GatePolicy, MissingCase, Snapshot } from "./protocol";
 import { evaluateRule } from "./rules";
 import { pendingCase, type EvaluationService } from "./service";
-import type { SpendLedger } from "./spend";
-import { datasetSettings } from "./store";
+import { datasetSettings, getExperiment } from "./store";
 import type { WaitForTraces } from "./trace-wait";
 import { boundedText, EvaluationError, fields, object, parseId, parseJudgeConsent, parseVersion } from "./validation";
 
-export interface CommandRunsContext { database: Database; evaluations: EvaluationService; executions: ExecutionRuntime; spend: SpendLedger; waitForTraces: WaitForTraces }
+export interface CommandRunsContext { database: Database; evaluations: EvaluationService; executions: ExecutionRuntime; waitForTraces: WaitForTraces }
 type Capture = { snapshot: Snapshot; graded: GradedTrace; runId: string } | { reason: string; runId: string | null };
 interface Run {
   id: string; case: DatasetCase; pass: number; startedAt: number;
@@ -38,7 +38,7 @@ interface Run {
 interface Session {
   id: string; generation: symbol; request: CommandSessionRequest; revision: DatasetRevision; gate: GatePolicy | null; chosen: DatasetCase[]; name: string;
   status: CommandSession["status"]; problem: string | null; seenAt: number; abort: AbortController;
-  runs: Map<string, Run>; experimentIds: string[]; grading: string | true | null;
+  runs: Map<string, Run>; experimentIds: string[]; grading: string | true | null; judgeCalls: number;
 }
 
 const FIELDS = ["datasetId", "version", "datasetHash", "label", "runsPerCase", "minPassing", "traceWaitMs", "caseIds", "judgeConsent", "codeVersion"];
@@ -105,7 +105,7 @@ export class CommandRuns {
   }
   #running(id: string): Session {
     const session = this.#find(id);
-    if (session.status !== "running") throw new EvaluationError("This command run has ended", 409);
+    if (session.status !== "running") throw new EvaluationError(session.problem ?? "This command run has ended", 409);
     return session;
   }
 
@@ -124,7 +124,7 @@ export class CommandRuns {
       evaluations.chooseJudge(id, chosen, { judgeConsent: request.judgeConsent });
     }
     const session: Session = { id, generation, request, revision, chosen, gate: datasetSettings(revision.datasetId).gate, name: `${request.label} · ${when()}`, status: "running", problem: null, seenAt: Date.now(),
-      abort: new AbortController(), runs: new Map(), experimentIds: [], grading: null };
+      abort: new AbortController(), runs: new Map(), experimentIds: [], grading: null, judgeCalls: 0 };
     this.#insert(session);
     this.#sessions.set(id, session);
     return this.get(id);
@@ -258,8 +258,8 @@ export class CommandRuns {
 
   /** Saves one pass as an experiment and waits for its checks. The judge counts the calls and the cost of all passes together. */
   async #save(session: Session, pass: number, runs: readonly Run[], stop: boolean): Promise<void> {
-    const { database, evaluations } = this.context, { request, revision, chosen, gate } = session;
-    const captures = await this.#captureAll(session, runs), byCase = new Map(runs.map(run => [run.case.id, run])), selected = new Set(chosen.map(item => item.id));
+    const { database, evaluations } = this.context, { request, revision, chosen, gate } = session, consent = request.judgeConsent;
+    const captures = await this.#captureAll(session, runs), judged = hasRubric(chosen), byCase = new Map(runs.map(run => [run.case.id, run])), selected = new Set(chosen.map(item => item.id));
     const used: GradedCase[] = [];
     const { experiment, finished } = database.transaction(() => {
       const results = chosen.flatMap(item => {
@@ -276,7 +276,8 @@ export class CommandRuns {
           const left = !selected.has(item.id) || stop && pass === 1 && !byCase.has(item.id);
           return { caseId: item.id, caseName: item.name, ...(left ? { reason: "notSelected" } : { reason: "noRun", detail: byCase.get(item.id)?.trace?.reason ?? (item.input === null ? "This case has no input to give to the command." : "The command was stopped before this run.") }) };
         }),
-        origin: { batch: { id: session.id, pass, passes: request.runsPerCase, minPassing: request.minPassing } }, ...(hasRubric(chosen) && request.judgeConsent ? { judgeConsent: request.judgeConsent } : {}) });
+        // One limit covers every pass, because the judge counts all of them under the ID of the batch.
+        origin: { batch: { id: session.id, pass, passes: request.runsPerCase, minPassing: request.minPassing } }, ...(judged && consent ? { judgeConsent: consent } : {}) });
       this.#record(session, queued.experiment.id, used);
       return queued;
     }).immediate();
@@ -286,6 +287,11 @@ export class CommandRuns {
     void finished.then(() => { if (!session.abort.signal.aborted) this.watch.settle(session.id); });
     await stopOr(session.abort.signal, finished);
     session.experimentIds.push(experiment.id);
+    if (!judged || !consent) return;
+    const checks = getExperiment(experiment.id).results.flatMap(result => result.checks), last = stop || pass === request.runsPerCase;
+    session.judgeCalls += checks.filter(check => check.sent || check.usage).length;
+    if (!last && checks.some(check => check.reason === COST_LIMIT_REACHED)) throw new EvaluationError("The cost limit for the judge was reached before the last run", 409);
+    if (!last && session.judgeCalls >= consent.maxCalls) throw new EvaluationError("The limit for judge calls was reached before the last run", 409);
   }
 
   /**

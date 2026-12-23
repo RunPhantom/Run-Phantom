@@ -4,6 +4,9 @@
  */
 import { randomUUID } from "node:crypto";
 import { createInterface } from "node:readline/promises";
+import { evaluatorVersion } from "./evaluator-versions";
+import { judgeInputs } from "./judge-request";
+import { listed, PROVIDER_NAMES, sentText } from "./judge-text";
 import { EVALUATION_LIMITS } from "./protocol";
 import { FIX_CHECK_LIMITS as L, type FixCheckPlan, type FixCheckSource, type FixCheckView } from "./fix-loop-protocol";
 
@@ -79,7 +82,10 @@ async function prove({ source, runs, sideEffects, judges, judgeCostUsd, url }: O
   if (plan.problem) throw new Refused(plain(plan.problem));
   const calls = plan.judge.perRun * runs + plan.judge.original;
   io.err(`This runs ${plain(plan.agent)} ${times(runs)}. It may call paid models and change real data.`);
-  if (calls) io.err(`It also makes up to ${times(calls, "call")} to a model judge, which sends it the answers of these runs.`);
+  if (calls) {
+    const rules = plan.checks.flatMap(({ rule }) => rule.kind === "rubric" ? [rule] : []), judges = [...new Set(rules.map(rule => `${PROVIDER_NAMES[rule.provider]} (${plain(rule.model)})`))];
+    io.err(`It also makes up to ${times(calls, "call")} to a model judge. For each run, ${listed(judges)} ${judges.length === 1 ? "receives" : "receive"} ${sentText([...new Set(rules.flatMap(rule => judgeInputs(rule, evaluatorVersion(rule))))])}.`);
+  }
   if (calls && !judges) throw new Refused("A check uses a model judge. Add --allow-judges to allow its calls.");
   const { limit } = plan.judge;
   if (calls && limit && judgeCostUsd === null) {
