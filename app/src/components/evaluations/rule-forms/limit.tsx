@@ -21,7 +21,7 @@ function LimitForm({ rule: given, onChange, facts }: RuleFormProps) {
   return <FormGrid>
     <label className="check-field"><span className="rp-field-label">Measure</span>
       <Select value={measure} onChange={event => onChange(build(event.target.value as Measure, now))}>{MEASURES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></label>
-    {limit && measure !== "modelCalls" && <ToolField value={limit.tool ?? ""} facts={facts} label="Tool (optional)" hint="Leave it empty to count every tool." onChange={tool => onChange(build(measure, { ...now, tool: tool.trim() }))} />}
+    {limit && measure !== "modelCalls" && <ToolField value={limit.tool ?? ""} facts={facts} label="Tool (optional)" hint="Leave it empty to count every tool." onChange={tool => onChange(build(measure, { ...now, tool }))} />}
     <NumberField label="At most" min={0} step={whole ? "1" : "any"} value={rule.max} onChange={max => onChange(build(measure, { ...now, max }))}
       hint={measure === "errors" ? "0 means that no step may fail." : measure === "costUsd" ? "A run that reports no cost cannot be checked." : undefined} />
     {limit && <NumberField label="At least (optional)" min={0} step={whole ? "1" : "any"} value={limit.min} onChange={min => onChange(build(measure, { ...now, min }))} />}

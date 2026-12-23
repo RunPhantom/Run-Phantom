@@ -36,13 +36,16 @@ without sending any requests or changing the frozen experiment.
 
 ## From a trace to a regression check
 
-1. Open an agent run and choose **More actions** > **Evaluate run**, or open **Evaluations** in the sidebar.
-2. Inspect its captured input and selected response. If several responses could represent the result, select the relevant span explicitly.
-3. Create a dataset and add a named case. Declare the expected output, JSON value, tool behavior or resource limit; review the expectation before saving.
-4. Choose a captured candidate run for every case and start an experiment. A later replay can supply another candidate run after its trace finishes.
-5. Inspect each result and its evidence. Compare a baseline and candidate experiment against the same dataset revision, then add a separate human review where useful.
+1. Open an agent run and choose **Create regression case**. You can also open a dataset and choose to add a case, then paste a run or write one without a run.
+2. Read the input and the response that will be judged. If several responses could represent the result, select the step yourself.
+3. Keep, change or remove the suggested checks. Each shows whether this run passes it. A case built from a bad run should have at least one check that fails.
+4. Name the case for what goes wrong, choose a dataset or create one, and save. Saving adds one dataset revision.
+5. Choose a captured candidate run for every case and start an experiment. A later replay can supply another candidate run after its trace finishes.
+6. Inspect each result and its evidence. Compare a baseline and candidate experiment against the same dataset revision, then add a separate human review where useful.
 
-To start from a tool call, open the span and choose **Create regression case**. Select a dataset or create one. The link carries only the run and span IDs. When the capture supports it, the editor suggests two checks that require the tool and allow zero recorded errors across the run. The response stays on automatic agent selection. Review the input, response and checks, then choose **Add case** and **Save new revision**. If the tool cannot be verified or the capture is incomplete, redacted or truncated, write your own checks or choose a different source.
+The [guide to checks](../../docs/evaluation-checks.md) describes every check and how your own code can report one.
+
+To start from a tool call, open the step and choose **Create regression case**. The link carries only the run and span IDs. The tool is suggested as a check only when its step can be identified. If the capture is incomplete, redacted or truncated, the editor says what it could not read.
 
 Evaluation scores captured evidence. Starting an experiment does not automatically rerun registered agents or reproduce their environment. The recorded candidate input must match the frozen case input; missing, redacted or different inputs make the case inconclusive. This prevents unrelated tasks from appearing to prove an improvement.
 

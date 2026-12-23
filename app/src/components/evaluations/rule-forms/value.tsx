@@ -48,7 +48,7 @@ export function SourceFields<S extends ValueSource>({ from, facts, allowText, on
       </Select></label>
     {"tool" in from && <ToolField value={from.tool} facts={facts} onChange={tool => onChange({ ...from, tool })} />}
     {from.in !== "response" && <SuggestField label="Field" value={(from as { path: string }).path} options={pathOptions(from, facts)} placeholder="order.status" hint="Names joined by dots. Leave it empty to read the whole value."
-      onChange={path => onChange({ ...from, path: path.trim() } as ValueSource)} />}
+      onChange={path => onChange({ ...from, path } as ValueSource)} />}
     {"calls" in from && <label className="check-field"><span className="rp-field-label">Which calls</span>
       <Select value={everyCall ? "every" : from.calls} disabled={everyCall} onChange={event => onChange({ ...from, calls: event.target.value as "any" | "every" | "last" })}>
         <option value="every">Every call</option><option value="any">At least one call</option><option value="last">The last call</option>

@@ -9,13 +9,13 @@ import type { RunFacts } from "./run-facts";
 
 const ICONS = { pass: Check, fail: X, inconclusive: CircleHelp, waiting: Circle } as const;
 /** An icon and a word, so the result never depends on colour. */
-export function StatusMark({ status, children }: { status: Status | "waiting"; children?: ReactNode }) {
+function StatusMark({ status, children }: { status: Status | "waiting"; children?: ReactNode }) {
   const Icon = ICONS[status];
   return <span className="check-status" data-status={status}><Icon aria-hidden="true" />{children ?? (status === "waiting" ? "Waiting" : STATUS_WORDS[status])}</span>;
 }
 
 /** Links to the steps that decided a result, by the name of the tool. */
-export function StepLinks({ snapshot, spanIds, newTab }: { snapshot: Snapshot; spanIds: readonly string[]; newTab?: boolean }) {
+function StepLinks({ snapshot, spanIds, newTab }: { snapshot: Snapshot; spanIds: readonly string[]; newTab?: boolean }) {
   const steps = spanIds.flatMap(id => { const name = stepName(snapshot, id); return name && name !== "Unavailable" ? [{ id, name, step: snapshot.tools.findIndex(tool => tool.spanId === id) + 1 }] : []; }).slice(0, 2);
   const repeated = steps.length === 2 && steps[0].name === steps[1].name;
   return <>{steps.map(({ id, name, step }) => <Link key={id} className="check-step-link" to={`/runs/${encodeURIComponent(snapshot.runId)}/span/${encodeURIComponent(id)}`} {...(newTab ? { target: "_blank", rel: "noreferrer" } : {})}>Open {name}{repeated && ` (step ${step})`}</Link>)}</>;
@@ -36,7 +36,7 @@ export function CheckSentence({ rule, read, result, waiting, snapshot, facts, ed
   }, [editing]);
   const status = !read.ok ? null : waiting || !result ? "waiting" as const : result.status;
   const label = `Check ${position}`;
-  return <li className="check-row" data-status={status ?? "unfinished"} aria-label={label} role="group">
+  return <li><div className="check-row" data-status={status ?? "unfinished"} aria-label={label} role="group">
     <div className="check-row-head">
       <button ref={toggle} type="button" className="check-row-toggle" aria-expanded={Form ? editing : undefined} disabled={disabled || !Form} title={Form ? editing ? "Close this check" : "Edit this check" : undefined} onClick={() => { if (editing) setProblemShown(true); onEdit(!editing); }}>
         <span className="check-row-sentence">{sentence}</span>
@@ -48,7 +48,7 @@ export function CheckSentence({ rule, read, result, waiting, snapshot, facts, ed
     {!read.ok && (showProblem || problemShown || !editing) && <p className="check-problem" role={showProblem ? "alert" : undefined}>{read.problem}</p>}
     {editing && Form && <div ref={form} className="check-row-form"><Form rule={expandRule(rule)} onChange={onChange} facts={facts} />
       <Button variant="outline" size="sm" onClick={() => { setProblemShown(true); onEdit(false); toggle.current?.focus(); }}>Done</Button></div>}
-  </li>;
+  </div></li>;
 }
 /** What an incomplete check is about, without pretending to know the missing part. */
 function unfinished(rule: Rule): string {

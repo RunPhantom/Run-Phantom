@@ -16,12 +16,13 @@ export interface RuleForm<K extends Rule["kind"] = Rule["kind"]> {
 export function FormGrid({ children }: { children: ReactNode }) { return <div className="check-form-grid">{children}</div>; }
 
 /** A text field that offers what the run holds and still takes anything else. */
+/** Drops spaces around the text, but keeps the one just typed before the next word. */
 export function SuggestField({ label, hint, value, options, onChange, placeholder, maxLength = 1024 }: {
   label: string; hint?: string; value: string; options: readonly string[]; onChange: (value: string) => void; placeholder?: string; maxLength?: number;
 }) {
-  const id = useId();
+  const id = useId(), [typed, setTyped] = useState(value);
   return <label className="check-field"><span className="rp-field-label">{label}</span>
-    <Input value={value} list={options.length ? id : undefined} maxLength={maxLength} placeholder={placeholder} autoComplete="off" onChange={event => onChange(event.target.value)} />
+    <Input value={typed.trim() === value ? typed : value} list={options.length ? id : undefined} maxLength={maxLength} placeholder={placeholder} autoComplete="off" onChange={event => { const text = event.target.value; setTyped(text); onChange(options.includes(text) ? text : text.trim()); }} />
     {!!options.length && <datalist id={id}>{options.map(option => <option key={option} value={option} />)}</datalist>}
     {hint && <span className="rp-field-hint">{hint}</span>}
   </label>;

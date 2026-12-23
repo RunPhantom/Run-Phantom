@@ -77,18 +77,16 @@ test("narrow screens expose every workspace, touch targets and linked-run instru
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto(`${url}/evaluations?runId=${EVALUATION_RUNS.baseline}`);
   const picker = page.getByRole("combobox", { name: "Source run", exact: true });
-  await expect(picker).toBeFocused();
+  await expect(page.getByRole("heading", { level: 1, name: "Create regression case" })).toBeFocused();
   await expect(picker).toBeInViewport({ ratio: 1 });
   const tabs = page.getByRole("navigation", { name: "Evaluation workspaces" });
   const tallEnough = async (controls: Locator[]) => {
     for (const control of controls) expect(await control.evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThanOrEqual(44);
   };
-  const linked = page.getByRole("region", { name: "Run to evaluate" });
-  await expect(linked).toContainText("preselected as the source run");
   for (const width of [390, 320]) {
     await page.setViewportSize({ width, height: 844 });
     await page.goto(`${url}/evaluations?runId=${EVALUATION_RUNS.baseline}`);
-    await expect(linked).toContainText("preselected as the source run");
+    await expect(picker).toHaveValue(EVALUATION_RUNS.baseline);
     await expect(tabs.getByRole("link")).toHaveCount(6);
     for (const tab of await tabs.getByRole("link").all()) {
       await tab.focus();
@@ -96,8 +94,7 @@ test("narrow screens expose every workspace, touch targets and linked-run instru
       await tallEnough([tab]);
     }
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-    expect(await linked.getByRole("heading").evaluate(element => element.getBoundingClientRect().width)).toBeGreaterThan(width * 0.6);
-    await tallEnough([linked.getByRole("button", { name: "Dismiss" })]);
+    await tallEnough([page.getByRole("button", { name: "Add check", exact: true }), page.getByRole("button", { name: "Save case", exact: true }), page.getByRole("radio", { name: "From the run" })]);
     await page.screenshot({ path: testInfo.outputPath(`linked-${width}.png`), animations: "disabled" });
 
     await page.goto(`${url}/evaluations`);
@@ -129,7 +126,7 @@ test("dataset choices follow new revisions on reload while a numbered link stays
   await seedEvaluationRuns(request, url);
   const revision = await createEvaluationDataset(request, url, [{ kind: "json" }]);
   await request.post(`${url}/api/evaluations/datasets`, { data: { name: "Other dataset" } });
-  await page.goto(`${url}/evaluations/cases/new`);
+  await page.goto(`${url}/evaluations/datasets/${(await (await request.get(`${url}/api/evaluations/datasets`)).json())[0].id}`);
   const dataset = page.getByRole("combobox", { name: "Dataset", exact: true });
   const version = page.getByRole("combobox", { name: "Revision", exact: true });
   await dataset.selectOption(revision.datasetId);
@@ -144,8 +141,6 @@ test("dataset choices follow new revisions on reload while a numbered link stays
   await expect(page).toHaveURL(/version=2/);
   await page.reload();
   await expect(dataset).toHaveValue(revision.datasetId);
-  await expect(version).toHaveValue("2");
-  await page.getByRole("link", { name: "View full dataset", exact: true }).click();
   await expect(version).toHaveValue("2");
   await expect(page.getByRole("button", { name: "New experiment", exact: true })).toBeDisabled();
   await page.getByRole("button", { name: "Use latest revision" }).click();
@@ -202,7 +197,7 @@ test("clearing the workspace removes linked evidence, result notes, draft inputs
   const experiment = await startEvaluation(request, url, revision, EVALUATION_RUNS.baseline, "Private run");
   await page.goto(`${url}/evaluations?datasetId=${revision.datasetId}&version=2&runId=${EVALUATION_RUNS.baseline}`);
   await expect(page.locator("[data-connection-status]")).toHaveAttribute("data-connection-status", "connected");
-  await expect(page.getByRole("region", { name: "Source snapshot" })).toContainText('{"status":"paid"}');
+  await expect(page.getByRole("region", { name: "From the run" })).toContainText("paid");
   const tabs = page.getByRole("navigation", { name: "Evaluation workspaces" });
   await tabs.getByRole("link", { name: "Experiments" }).click();
   await page.getByRole("button", { name: "Open experiment Private run" }).click();
@@ -211,16 +206,16 @@ test("clearing the workspace removes linked evidence, result notes, draft inputs
   await page.getByRole("textbox", { name: "Review note" }).fill("Private note");
   await page.goBack();
   await page.goBack();
-  await expect(page.getByRole("region", { name: "Source snapshot" })).toContainText('{"status":"paid"}');
+  await expect(page.getByRole("region", { name: "From the run" })).toContainText("paid");
   await page.getByRole("textbox", { name: "Case name", exact: true }).fill("Private case");
-  await page.getByRole("button", { name: "New dataset", exact: true }).click();
+  await page.getByRole("combobox", { name: "Dataset", exact: true }).selectOption({ label: "New dataset…" });
   await page.getByRole("textbox", { name: "Dataset name", exact: true }).fill("Private draft");
 
   expect((await request.post(`${url}/api/clear`)).ok()).toBe(true);
   await expect(page.getByRole("button", { name: "Create a dataset", exact: true })).toBeVisible();
   await expect(page).toHaveURL(`${url}/evaluations/datasets`);
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByRole("region", { name: "Source snapshot" })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "From the run" })).toHaveCount(0);
   await expect(page.getByRole("region", { name: "Experiment results" })).toHaveCount(0);
   await expect(page.locator("body")).not.toContainText("Private");
   await page.getByRole("button", { name: "Create a dataset" }).click();
@@ -290,14 +285,13 @@ for (const width of [1440, 390]) {
     const first = await createEvaluationDataset(request, url, [{ kind: "json" }], "First");
     const second = await createEvaluationDataset(request, url, [{ kind: "json" }], "Second");
     await page.setViewportSize({ width, height: 844 });
-    await page.goto(`${url}/evaluations/cases/new`);
+    await page.goto(`${url}/evaluations/datasets/${first.datasetId}`);
     const dataset = page.getByRole("combobox", { name: "Dataset", exact: true });
     const version = page.getByRole("combobox", { name: "Revision", exact: true });
-    const edit = page.getByRole("button", { name: "Edit case Checkout result" });
-    await dataset.selectOption(first.datasetId);
-    await expect(edit).toBeEnabled();
+    const item = page.getByRole("link", { name: /^Checkout result/ });
+    await expect(item).toBeVisible();
     await dataset.selectOption(second.datasetId);
-    await expect(page.getByLabel("Selected dataset revision")).toContainText("Second");
+    await expect(page.getByRole("heading", { level: 1, name: "Second" })).toBeVisible();
     const saved = await request.put(`${url}/api/evaluations/datasets/${first.datasetId}`, { data: { expectedVersion: 2, cases: first.cases.map(item => ({
       id: item.id, name: item.name, sourceRunId: EVALUATION_RUNS.baseline, tags: [], rules: item.rules,
     })) } });
@@ -305,13 +299,11 @@ for (const width of [1440, 390]) {
     // Cached revisions stay fresh for two seconds; only a later visit reads the new one.
     await page.waitForTimeout(2_100);
     await dataset.selectOption(first.datasetId);
-    await expect(page.getByRole("heading", { name: "Cases · revision 3" })).toBeVisible();
-    await expect(page.getByText(/immutable historical revision/)).toHaveCount(0);
-    await expect(edit).toBeEnabled();
+    await expect(page.getByText("Revision 3, the latest · 1 case")).toBeVisible();
+    await expect(page.getByText(/only that one can be changed/)).toHaveCount(0);
+    await expect(page.getByRole("checkbox", { name: "Select Checkout result" })).toBeEnabled();
     await expect(version).toHaveValue("3");
     await expect(version.getByRole("option", { name: "Revision 3 (latest)" })).toHaveCount(1);
-    await expect(page.getByLabel("Selected dataset revision")).toContainText("Revision 3 · Latest");
-    await page.getByRole("link", { name: "View full dataset", exact: true }).click();
     await expect(page.getByRole("button", { name: "New experiment", exact: true })).toBeEnabled();
     await page.getByRole("navigation", { name: "Evaluation workspaces" }).getByRole("link", { name: "Datasets" }).click();
     await expect(page.getByRole("region", { name: "Dataset list", exact: true }).getByRole("row").filter({ hasText: "First" })).toContainText("Revision 3");

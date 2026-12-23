@@ -40,7 +40,8 @@ function newSentence(rule: NewCodeRule): string {
   }
   if (rule.kind === "limit") {
     const { measure, tool, min, max } = rule, bounds = max === undefined ? `at least ${number(min!)}` : min === undefined ? `at most ${number(max)}` : min === max ? `exactly ${number(max)}` : `between ${number(min)} and ${number(max)}`;
-    return { modelCalls: `Makes ${bounds} model calls`, toolCalls: tool ? `${tool} is called ${bounds} times` : `Makes ${bounds} tool calls`,
+    const calls = (max ?? min) === 1 ? "call" : "calls", often = bounds === "exactly 1" ? "exactly once" : `${bounds} ${calls === "call" ? "time" : "times"}`;
+    return { modelCalls: `Makes ${bounds} model ${calls}`, toolCalls: tool ? `${tool} is called ${often}` : `Makes ${bounds} tool ${calls}`,
       toolTimeTotalMs: `${tool ? `All ${tool} calls` : "All tool calls"} together take ${bounds} ms`, toolTimeSlowestMs: `The slowest ${tool ?? "tool"} call takes ${bounds} ms` }[measure];
   }
   if (rule.kind === "reported") return `Your own check ${rule.name} passes${rule.minScore === undefined ? "" : ` with a score of at least ${rule.minScore}`}`;

@@ -1,35 +1,14 @@
 import { fieldClassName } from "../ui/input";
 import type { Rule } from "../../api/evaluations";
 import type { NewCodeRule, RubricRule } from "../../../../src/evaluations/protocol";
-import { checkFor, isNewCodeKind, isNewCodeRule } from "../../../../src/evaluations/checks";
+import { checkFor, isNewCodeRule } from "../../../../src/evaluations/checks";
 import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "../../../../src/evaluations/json-evidence";
 
 export const textareaClass = `${fieldClassName} min-h-20 resize-y py-2 leading-5`;
-export interface RuleDraft { kind: Rule["kind"]; operation: string; value: string; path: string; expected: string; names: string; name: string; match: "any" | "all"; metric: Extract<Rule, { kind: "budget" }>["metric"]; max: string; provider: RubricRule["provider"]; model: string; rubric: string; threshold: string;
-  evidence?: RubricRule["evidence"]; requirements?: RubricRule["requirements"];
-  /** Set for the kinds that have their own form. The other fields then mean nothing. */
-  rule?: NewCodeRule }
+/** A check as shared projects edit it. They do not support the kinds that have their own form in the case editor. */
+export interface RuleDraft { kind: Exclude<Rule["kind"], NewCodeRule["kind"]>; operation: string; value: string; path: string; expected: string; names: string; name: string; match: "any" | "all"; metric: Extract<Rule, { kind: "budget" }>["metric"]; max: string; provider: RubricRule["provider"]; model: string; rubric: string; threshold: string }
 export function emptyRule(): RuleDraft { return { kind: "output", operation: "equals", value: "", path: "", expected: "null", names: "", name: "", match: "all", metric: "totalTokens", max: "0", provider: "openai", model: "", rubric: "", threshold: "0.8" }; }
-export function ruleDraft(rule: Rule): RuleDraft {
-  const draft = emptyRule();
-  if (isNewCodeRule(rule)) return { ...draft, kind: rule.kind, rule };
-  switch (rule.kind) {
-    case "output": return { ...draft, ...rule };
-    case "json": return { ...draft, kind: rule.kind };
-    case "jsonPath": return { ...draft, kind: rule.kind, path: rule.path, expected: JSON.stringify(rule.equals) };
-    case "tools": return { ...draft, ...rule, names: rule.names.join("\n") };
-    case "toolCount": return { ...draft, kind: rule.kind, name: rule.name, path: rule.groupBy, max: String(rule.max) };
-    case "toolArgument": return { ...draft, ...rule, expected: JSON.stringify(rule.equals) };
-    case "budget": return { ...draft, ...rule, max: String(rule.max) };
-    case "errors": return { ...draft, ...rule, max: String(rule.max) };
-    case "rubric": return { ...draft, ...rule, threshold: String(rule.threshold) };
-  }
-}
 export function buildRule(draft: RuleDraft): Rule {
-  if (isNewCodeKind(draft.kind)) {
-    if (draft.rule?.kind !== draft.kind) throw new Error("This check is incomplete.");
-    return draft.rule;
-  }
   const number = (text: string, label: string) => { const value = Number(text); if (!text.trim() || !Number.isFinite(value) || value < 0) throw new Error(`${label} must be a non-negative number.`); return value; };
   const expected = () => {
     try { return parseUniqueJsonEvidence(draft.expected); }
@@ -55,8 +34,7 @@ export function buildRule(draft: RuleDraft): Rule {
     }
     case "budget": return { kind: "budget", metric: draft.metric, max: number(draft.max, "Maximum") };
     case "errors": { const max = number(draft.max, "Maximum errors"); if (!Number.isInteger(max)) throw new Error("Maximum errors must be a whole number."); return { kind: "errors", max }; }
-    case "rubric": { const threshold = number(draft.threshold, "Passing score"); if (threshold > 1) throw new Error("Passing score must be from 0 to 1."); if (!draft.model.trim() || !draft.rubric.trim()) throw new Error("Model and rubric are required."); return { kind: "rubric", provider: draft.provider, model: draft.model.trim(), rubric: draft.rubric, threshold,
-      ...(draft.evidence ? { evidence: draft.evidence } : {}), ...(draft.requirements ? { requirements: draft.requirements } : {}) }; }
+    case "rubric": { const threshold = number(draft.threshold, "Passing score"); if (threshold > 1) throw new Error("Passing score must be from 0 to 1."); if (!draft.model.trim() || !draft.rubric.trim()) throw new Error("Model and rubric are required."); return { kind: "rubric", provider: draft.provider, model: draft.model.trim(), rubric: draft.rubric, threshold }; }
   }
 }
 export function ruleLabel(rule: Rule): string {

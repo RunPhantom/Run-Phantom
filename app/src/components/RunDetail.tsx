@@ -705,7 +705,7 @@ function ViewHeader({
                   )}
                 </>;
                 })()}
-                {run && <CreateCaseButton runId={run.id} className={HEADER_ACTION} />}
+                {run && <CreateCaseButton compact runId={run.id} className={HEADER_ACTION} />}
                 <MoreMenu
                   runId={run?.id}
                   triggerRef={moreBtnRef}

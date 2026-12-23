@@ -32,9 +32,9 @@ export function ToolsForm({ rule: given, onChange, facts }: RuleFormProps) {
 export function CountForm({ rule: given, onChange, facts }: RuleFormProps) {
   const rule = given as Extract<Rule, { kind: "toolCount" }>;
   return <FormGrid>
-    <ToolField value={rule.name} facts={facts} onChange={name => onChange({ ...rule, name: name.trim() })} />
+    <ToolField value={rule.name} facts={facts} onChange={name => onChange({ ...rule, name })} />
     <NumberField label="At most" min={0} step="1" value={rule.max} onChange={max => onChange({ ...rule, max: max as number })} hint="Failed calls count too." />
-    <SuggestField label="With the same (optional)" value={rule.groupBy} options={facts.inputs[rule.name] ?? []} placeholder="orderId" onChange={groupBy => onChange({ ...rule, groupBy: groupBy.trim() })}
+    <SuggestField label="With the same (optional)" value={rule.groupBy} options={facts.inputs[rule.name] ?? []} placeholder="orderId" onChange={groupBy => onChange({ ...rule, groupBy })}
       hint="A text argument that retries share, such as an ID. Leave it empty to count every call." />
   </FormGrid>;
 }

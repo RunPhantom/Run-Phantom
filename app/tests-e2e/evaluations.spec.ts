@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test, expect, REPO_ROOT_PATH } from "./fixtures";
 import {
-  createEvaluationDataset, EVALUATION_INPUT, EVALUATION_RUNS,
+  addCheck, createEvaluationDataset, EVALUATION_INPUT, EVALUATION_RUNS, saveCase,
   seedEvaluationRuns, snapshot, startEvaluation,
 } from "./evaluation-fixture";
 import type { Comparison, DatasetRevision, Experiment, Snapshot } from "../../src/evaluations/protocol";
@@ -12,32 +12,24 @@ test("evaluations: user creates a regression case, compares frozen candidates, r
   await page.goto(`${runPhantom.url}/runs/${EVALUATION_RUNS.baseline}`);
   await page.getByRole("button", { name: "More actions", exact: true }).click();
   await page.getByRole("menuitem", { name: "Evaluate run", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "New case", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Create regression case", exact: true })).toBeVisible();
   const datasetName = page.getByRole("textbox", { name: "Dataset name", exact: true });
-  await expect(datasetName).toHaveValue(/ regression cases$/);
+  await expect(datasetName).toHaveValue(/ cases$/);
   await datasetName.fill("UI checkout dataset");
-  await page.getByRole("button", { name: "Create dataset", exact: true }).click();
-  const dataset = page.getByRole("combobox", { name: "Dataset", exact: true });
-  await expect(dataset).not.toHaveValue("");
-  const originalDataset = await dataset.inputValue();
-  await page.getByRole("combobox", { name: "Source run", exact: true }).selectOption(EVALUATION_RUNS.baseline);
-  await page.getByRole("button", { name: "Preview source", exact: true }).click();
-  const source = page.getByRole("region", { name: "Source snapshot", exact: true });
-  await expect(source.getByText('{"status":"paid"}', { exact: true })).toBeVisible();
-  await expect(source.getByText(EVALUATION_INPUT, { exact: true })).toBeVisible();
+  await expect(page.getByRole("combobox", { name: "Source run", exact: true })).toHaveValue(EVALUATION_RUNS.baseline);
+  await expect(page.getByRole("region", { name: "From the run", exact: true }).getByText(EVALUATION_INPUT, { exact: true })).toBeVisible();
   await page.getByRole("textbox", { name: "Case name", exact: true }).fill("Checkout result");
-  const firstRule = page.getByRole("group", { name: "Rule 1", exact: true });
-  await firstRule.getByRole("combobox", { name: "Text condition", exact: true }).selectOption("contains");
-  await firstRule.getByRole("textbox", { name: /^Expected text/ }).fill("paid");
-  await page.getByRole("button", { name: "Add rule", exact: true }).click();
-  const secondRule = page.getByRole("group", { name: "Rule 2", exact: true });
-  await secondRule.getByRole("combobox", { name: "Rule type", exact: true }).selectOption("budget");
-  await secondRule.getByRole("combobox", { name: "Budget metric", exact: true }).selectOption("totalTokens");
-  await secondRule.getByRole("spinbutton", { name: /^Maximum/ }).fill("100");
-  await page.getByRole("button", { name: "Add case", exact: true }).click();
-  await page.getByRole("button", { name: "Save new revision", exact: true }).click();
+  const firstCheck = await addCheck(page, "Response contains some text");
+  await firstCheck.getByRole("textbox", { name: "Text", exact: true }).fill("paid");
+  const secondCheck = await addCheck(page, "Uses at most a number of tokens");
+  await secondCheck.getByRole("spinbutton", { name: /^At most/ }).fill("100");
+  await expect(secondCheck).toContainText("Passed");
+  await saveCase(page, "UI checkout dataset", 2);
+  const dataset = page.getByRole("combobox", { name: "Dataset", exact: true });
+  const originalDataset = await dataset.inputValue();
   const revision = page.getByRole("combobox", { name: "Revision", exact: true });
   await expect(revision).toHaveValue("2");
+  await page.getByRole("link", { name: "Datasets", exact: true }).first().click();
   const newDataset = page.getByRole("button", { name: "New dataset", exact: true });
   await newDataset.focus();
   await page.keyboard.press("Enter");
@@ -116,10 +108,10 @@ test("evaluations: user creates a regression case, compares frozen candidates, r
   await expect(comparison.getByRole("status")).toContainText("Improvements: 1");
 
   await openDataset();
-  await page.getByRole("button", { name: "Edit case Checkout result", exact: true }).click();
-  await firstRule.getByRole("textbox", { name: /^Expected text/ }).fill("declined");
-  await page.getByRole("button", { name: "Update case draft", exact: true }).click();
-  await page.getByRole("button", { name: "Save new revision", exact: true }).click();
+  await page.getByRole("link", { name: /^Checkout result/ }).click();
+  await firstCheck.getByRole("button", { name: /^Response contains/ }).click();
+  await firstCheck.getByRole("textbox", { name: "Text", exact: true }).fill("declined");
+  await saveCase(page, "UI checkout dataset", 3);
   await expect(revision).toHaveValue("3");
   const changed = await startFromUi("UI changed expectations", EVALUATION_RUNS.rejected, "pass");
   await openTab("Experiments");
@@ -130,8 +122,8 @@ test("evaluations: user creates a regression case, compares frozen candidates, r
   await expect(comparison.getByRole("alert")).toBeVisible();
   await openDataset();
   await revision.selectOption("2");
-  await expect(page.getByText(/This is an immutable historical revision/)).toBeVisible();
-  await expect(page.getByRole("button", { name: "Edit case Checkout result", exact: true })).toBeDisabled();
+  await expect(page.getByText(/only that one can be changed/)).toBeVisible();
+  await expect(page.getByRole("checkbox", { name: "Select Checkout result" })).toHaveCount(0);
   const downloaded = page.waitForEvent("download");
   await page.getByRole("button", { name: "Export selected revision", exact: true }).click();
   const downloadPath = await (await downloaded).path();

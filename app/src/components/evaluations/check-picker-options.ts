@@ -2,7 +2,7 @@ import type { Rule } from "../../../../src/evaluations/protocol";
 import type { RunFacts } from "./run-facts";
 
 export interface CheckOption { id: string; label: string; hint: string; words: string; create: (facts: RunFacts) => Rule }
-export interface CheckGroup { title: string; options: CheckOption[] }
+interface CheckGroup { title: string; options: CheckOption[] }
 const only = (names: readonly string[]) => names.length === 1 ? names[0] : "";
 
 /** Each entry says what it checks. Nobody needs to know the name of a check type. */

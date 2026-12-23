@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useId, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Plus } from "lucide-react";
 import { callsFromSnapshot, changingPaths } from "../../../../src/evaluations/calls-from-snapshot";
@@ -47,7 +47,7 @@ export function CaseEditor({ source, datasets, onSaved, onCancel }: {
   const [datasetChoice, setDatasetChoice] = useState<string | null>(null), [newName, setNewName] = useState<string | null>(null);
   const [pane, setPane] = useState<"checks" | "run">("checks"), [picking, setPicking] = useState(false), [asked, setAsked] = useState(false);
   const [busy, setBusy] = useState(false), [problem, setProblem] = useState<{ text: string; conflict?: CaseConflict } | null>(null), [announcement, setAnnouncement] = useState("");
-  const nextId = useRef(0), root = useRef<HTMLDivElement>(null), nameField = useRef<HTMLInputElement>(null), alert = useRef<HTMLDivElement>(null), pickerFocus = useReturnFocus(), picked = useRef(false), reasonId = useId();
+  const nextId = useRef(0), root = useRef<HTMLDivElement>(null), nameField = useRef<HTMLInputElement>(null), pickerFocus = useReturnFocus(), picked = useRef(false), reasonId = useId();
   const cache = useQueryClient(), runs = useRuns();
 
   const evidence = useQuery({ queryKey: ["evaluations", "case-source", runId, spanId], enabled: !!runId, retry: false, staleTime: 0, gcTime: 0,
@@ -82,7 +82,6 @@ export function CaseEditor({ source, datasets, onSaved, onCancel }: {
       !== JSON.stringify([saved.name, saved.sourceRunId ?? "", saved.sourceSpanId ?? "", saved.input !== null, saved.input ?? "", saved.tags, saved.expectedAnswer ?? "", saved.rules])
     : name !== null || edited !== null || !!tags || !!answer || !!input || newName !== null || datasetChoice !== null || runId !== linked!.runId;
   useUnsavedWork(changed || busy, busy ? "case, which is still being saved," : "unsaved case", BELONGS_TO);
-  useEffect(() => { if (problem) alert.current?.scrollIntoView({ block: "nearest" }); }, [problem]);
 
   function change(update: (list: Check[]) => Check[]) {
     // The first edit takes over the suggestions, so a late answer can no longer replace them.
@@ -227,9 +226,9 @@ export function CaseEditor({ source, datasets, onSaved, onCancel }: {
     </fieldset>
 
     <p role="status" className="sr-only">{announcement}</p>
-    {problem && <div ref={alert} className="evaluation-alert"><span role="alert">{problem.text}</span>{problem.conflict && <span className="flex flex-wrap gap-2">
-      <Button type="button" variant="outline" size="sm" onClick={() => void save(true)}>{problem.conflict.deleted ? "Add it back" : `Save over revision ${problem.conflict.latest.version}`}</Button></span>}</div>}
-    {!readOnly && <footer className="case-footer"><Verdict graded={graded} waiting={preview.waiting} snapshot={snapshot} failing={suggestions.some(item => item.selected)} />
+    {!readOnly && <footer className="case-footer">
+      {problem && <div className="evaluation-alert"><span role="alert">{problem.text}</span>{problem.conflict && <Button type="button" variant="outline" size="sm" onClick={() => void save(true)}>{problem.conflict.deleted ? "Add it back" : `Save over revision ${problem.conflict.latest.version}`}</Button>}</div>}
+      <Verdict graded={graded} waiting={preview.waiting} snapshot={snapshot} failing={suggestions.some(item => item.selected)} />
       <div className="case-footer-actions"><Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button><Button type="button" loading={busy} disabled={busy || !!saved && !changed} onClick={() => void save()}>Save case</Button></div></footer>}
     <CheckPicker open={picking} onOpenChange={setPicking} onPick={option => { picked.current = true; setPicking(false); add(option.create(facts), true); }}
       onCloseAutoFocus={event => { if (picked.current) event.preventDefault(); else pickerFocus.onCloseAutoFocus(event); }} />

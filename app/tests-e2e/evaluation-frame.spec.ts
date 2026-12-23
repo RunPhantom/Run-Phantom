@@ -22,8 +22,8 @@ test("evaluation frame: every old link opens the page that now holds it, without
     [`view=evidence&anchorKind=run&anchorId=${run}`, `/reports?anchorKind=run&anchorId=${run}`, "External reports", "Reports"],
     [`view=findings&anchorKind=run&anchorId=${run}`, `/reports/findings?anchorKind=run&anchorId=${run}`, "Compare findings", "Reports"],
     [`view=scenarios&runId=${run}`, `/conversations?runId=${run}`, "Conversations", "Conversations"],
-    [`runId=${run}`, `/cases/new?runId=${run}`, "New case", "Datasets"],
-    [`runId=${run}&datasetId=${dataset}&version=2`, `/cases/new?runId=${run}&datasetId=${dataset}&version=2`, "New case", "Datasets"],
+    [`runId=${run}`, `/cases/new?runId=${run}`, "Create regression case", "Datasets"],
+    [`runId=${run}&datasetId=${dataset}&version=2`, `/cases/new?runId=${run}&datasetId=${dataset}&version=2`, "Create regression case", "Datasets"],
     [`section=compare&experimentId=${declined}&caseId=${caseId}`, `/compare?baseline=approved&candidate=${declined}&case=${caseId}`, "Compare experiments", "Experiments"],
     [`section=compare&datasetId=${dataset}`, `/compare?dataset=${dataset}`, "Compare experiments", "Experiments"],
     [`experimentId=${declined}&caseId=${caseId}`, `/experiments/${declined}?case=${caseId}`, "Experiment results", "Experiments"],
@@ -94,7 +94,7 @@ test("evaluation frame: a review note and an unfinished case both survive the ta
   await page.goBack();
   await expect(note).toHaveValue("The declined payment needs a clear reason.");
 
-  await page.goto(`${url}/evaluations/datasets/${dataset}`);
+  await page.goto(`${url}/evaluations/cases/new?datasetId=${dataset}`);
   const name = page.getByRole("textbox", { name: "Case name", exact: true });
   await name.fill("Refund after a second charge");
   for (const tab of TABS) {
