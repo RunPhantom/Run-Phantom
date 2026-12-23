@@ -207,10 +207,12 @@ The [examples](./examples/README.md) also cover Python, Go and Rust.
 
 - Run Phantom listens on `127.0.0.1` and keeps its data in `~/.runphantom/`. It
   sends no usage data.
-- Nothing leaves your machine unless you start something that contacts a
-  provider. The Playground sends your prompt as soon as you press **Run**. A
-  model judge or a review by a model shows what is sent and asks first.
-  **Settings** lists what each feature sends.
+- Your runs, prompts and notes leave your machine only when you use a feature
+  that sends them, and **Settings** lists each of these features. The Playground
+  sends your prompt as soon as you press **Run**. A model judge or a review by a
+  model shows what is sent and asks first.
+- If you add an Anthropic key, opening a run asks Anthropic for its list of
+  models. This request holds nothing from the run.
 - Provider keys stay in the local service. The page never gets a saved key back.
 - Traces can hold private text. Review a download before you share it.
 

@@ -2,9 +2,10 @@
 
 ## Provider keys
 
-Most of Run Phantom needs no key. A key is used only when you start something
-that calls a model: the Playground, a model comparison, a prompt run, a model
-judge, a review by a model, a summary of a saved run, or Ask.
+Most of Run Phantom needs no key. A key is used when you start something that
+calls a model: the Playground, a model comparison, a prompt run, a model judge, a
+review by a model, a summary of a saved run, or Ask. With an Anthropic key,
+opening a run also asks Anthropic for its list of models.
 
 - **Settings** > **Provider API keys** has a slot for OpenAI, Anthropic and
   Google Gemini, a **Test connection** button that makes one models-list
