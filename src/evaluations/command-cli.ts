@@ -191,7 +191,7 @@ class Runner {
           early = await this.#one(base, item, pass);
           if (early !== null) break;
         }
-        say(`Waiting for traces and checking ${this.plan.runs > 1 ? `pass ${pass} of ${this.plan.runs}` : "the results"}.`);
+        say(`Waiting for traces and checking ${this.plan.runs > 1 ? `run ${pass} of ${this.plan.runs}` : "the results"}.`);
         session = await this.#until(await this.daemon.read<CommandSession>(`${base}/grade`, early === null ? {} : { stop: true }), current => current.experimentIds.length === pass);
         this.#explain(session, pass);
       }
@@ -245,7 +245,7 @@ class Runner {
       if (first && !trace.usable) early = `The first run left nothing to check. ${trace.reason} Fix this first, or add --keep-going.`;
       else if (first && !trace.inputMatches) early = `The first run could not be checked. ${WRONG_INPUT} Fix this first, or add --keep-going.`;
     }
-    say(`${String(this.#done).padStart(String(this.#total).length)} of ${this.#total}  ${item.name}${plan.runs > 1 ? `, pass ${pass}` : ""}: ${how(exit, timedOut, plan.timeoutMs)} after ${took}${cost}`);
+    say(`${String(this.#done).padStart(String(this.#total).length)} of ${this.#total}  ${item.name}${plan.runs > 1 ? `, run ${pass}` : ""}: ${how(exit, timedOut, plan.timeoutMs)} after ${took}${cost}`);
     if (exit.leftovers) say("        Stopped processes that this run had left in the background.");
     // Without other runs to stop, the result of this one already says that it could not be checked.
     if (changed !== null) { if (left) early = changed; else say(changed); }

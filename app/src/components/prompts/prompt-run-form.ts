@@ -1,3 +1,5 @@
+import { EVALUATION_LIMITS } from "../../../../src/evaluations/protocol";
+import { tooManyCalls } from "../evaluations/judge-text";
 import { COMPARISON_MODELS, COMPARISON_OUTPUT_TOKEN_LIMIT, comparisonModelSettings, type ComparisonTarget } from "../../../../src/prompts/comparison-types";
 import { PROMPT_RUN_LIMITS, type PromptRunPreviewView, type PromptRunView, type PromptVariable } from "../../api/evaluations-g";
 
@@ -34,6 +36,7 @@ export function startProblem(preview: PromptRunPreviewView | undefined, limit: s
   if (amount === 0) return "Set a cost limit above zero to allow this.";
   if (amount < preview.lowestCallUsd) return `One call can cost up to ${usd(preview.lowestCallUsd)}, so this limit sends nothing.`;
   if (!preview.judgeCalls) return null;
+  if (preview.judgeCalls > EVALUATION_LIMITS.MAX_JUDGE_CALLS) return tooManyCalls(preview.judgeCalls);
   if (paysJudges(preview) && (!/^\d+(?:\.\d+)?$/.test(consent.limit.trim()) || !(Number(consent.limit) > 0 && Number(consent.limit) <= 5))) return "Enter a judge limit above 0 and up to 5 USD.";
   return consent.given ? null : "Allow the model judge to continue.";
 }

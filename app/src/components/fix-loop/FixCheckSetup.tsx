@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { TriangleAlert } from "lucide-react";
 import { FIX_CHECK_LIMITS, type CheckSource, type FixCheckRequest, type FixCheckSource, type FixCheckView } from "../../../../src/evaluations/fix-loop-protocol";
+import { EVALUATION_LIMITS } from "../../../../src/evaluations/protocol";
 import { ApiError } from "../../api/request";
 import { fixLoopApi } from "../../api/fix-loop";
 import { ConsentFields, type JudgeAllowance } from "../evaluations/JudgeConsentPanel";
@@ -11,7 +12,7 @@ import { Select } from "../ui/input";
 import { Skeleton } from "../ui/skeleton";
 import { CopyFixBrief } from "./CopyFixBrief";
 import { CheckRow, Section } from "./parts";
-import { sentText } from "../evaluations/judge-text";
+import { judgeConsentText, judgeTargets, sentText, tooManyCalls } from "../evaluations/judge-text";
 import { operationKey, plural, providerName, times, when } from "./words";
 
 /** What the person has entered but not started. It lives above the panel, so closing the panel to look at the run loses nothing. */
@@ -54,13 +55,13 @@ export function FixCheckSetup({ runId, runFailed, sources, draft, onDraft, onSta
     refetchInterval: query => query.state.data?.busy ? 2000 : false });
   const current = !!plan.data && !plan.isPlaceholderData && settled === source;
   const calls = plan.data ? plan.data.judge.perRun * runs + plan.data.judge.original : 0;
-  const judgesUsed = plan.data ? [...new Set(plan.data.checks.flatMap(({ rule }) => rule.kind === "rubric" ? [`${providerName(rule.provider)} (${rule.model})`] : []))] : [];
-  const question = calls ? `${judgesUsed.join(" and ")}. Up to ${plural(calls, "model call")}.` : "", limited = calls ? plan.data!.judge.limit : undefined, [allowance, setAllowance] = useState<{ question: string; value: JudgeAllowance } | null>(null),
+  const judged = plan.data?.checks.map(check => check.rule) ?? [], models = [...new Set(judged.flatMap(rule => rule.kind === "rubric" ? [rule.model] : []))];
+  const question = calls ? `${judgeConsentText(judgeTargets(judged))} ${models.length === 1 ? "Model" : "Models"}: ${models.join(", ")}. Up to ${plural(calls, "model call")}.` : "", limited = calls ? plan.data!.judge.limit : undefined, [allowance, setAllowance] = useState<{ question: string; value: JudgeAllowance } | null>(null),
     consent = limited && allowance?.question === question ? allowance.value : null, judges = limited ? !!consent : draft.agreedTo === question, busy = plan.data?.busy ?? null;
   // One key per question that the person agreed to, so a repeated press or a lost answer cannot run the agent twice.
   const request = useMemo<FixCheckRequest | null>(() => source ? { source, runs, operationKey: operationKey(), allowSideEffects: true, ...(consent ? { judgeConsent: { maxCalls: consent.maxCalls, maxCostUsd: consent.maxCostUsd } } : calls ? { allowModelJudges: true as const } : {}) } : null, [source, runs, calls, consent]);
   const start = useMutation({ mutationFn: (value: FixCheckRequest) => fixLoopApi.start(value), retry: (count, error) => count < 1 && !(error instanceof ApiError), onSuccess: onStarted });
-  const reason = own && built.problem ? built.problem : plan.isError ? errorText(plan.error) : !current ? "Reading the original run." : plan.data!.problem ?? (busy ? `A fix check of ${busy.runName} is running. Only one can run at a time.` : calls && !judges ? "Agree to the model judge first." : null);
+  const reason = own && built.problem ? built.problem : plan.isError ? errorText(plan.error) : !current ? "Reading the original run." : plan.data!.problem ?? (busy ? `A fix check of ${busy.runName} is running. Only one can run at a time.` : calls > EVALUATION_LIMITS.MAX_JUDGE_CALLS ? tooManyCalls(calls) : calls && !judges ? "Agree to the model judge first." : null);
 
   const blocked = plan.isError || current && (!!plan.data?.problem || !!busy);
   return <>
@@ -88,7 +89,7 @@ export function FixCheckSetup({ runId, runFailed, sources, draft, onDraft, onSta
       {limited && <div className="mt-3 space-y-2 rounded-sm border border-rp-line p-3 text-[13px] leading-5"><p>{limited.targets.map(target => <span key={`${target.provider}/${target.model}`} className="block">{providerName(target.provider)} ({target.model}) gets {sentText(target.sends)}.</span>)}Up to {plural(calls, "model call")}.</p>
         <ConsentFields key={question} calls={calls} maximumCostUsd={limited.perRunUsd === null ? null : limited.perRunUsd * (runs + (plan.data!.judge.original ? 1 : 0))} targets={limited.targets} onChange={value => setAllowance(value && { question, value })} /></div>}
       {calls > 0 && !limited && <label className="mt-3 flex min-h-11 items-start gap-2.5 text-[13px] leading-5 text-rp-ink"><input id={ids.judge} type="checkbox" checked={judges} onChange={event => change({ agreedTo: event.target.checked ? question : undefined })} className="mt-0.5 size-4 shrink-0 accent-[color:var(--rp-blue)]" />
-        <span>Send the input and answer of these runs to {question}</span></label>}
+        <span>{question}</span></label>}
     </Section>
     <div className="sticky bottom-0 mt-auto border-t border-rp-line bg-rp-surface px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6">
       <p className="text-[13px] leading-5 text-rp-ink"><strong className="font-medium">This runs your agent {times(runs)}.</strong> It may call paid models and change real data.</p>

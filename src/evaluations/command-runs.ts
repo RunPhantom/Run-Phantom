@@ -269,7 +269,7 @@ export class CommandRuns {
         return [pendingCase(item, capture.runId, capture.snapshot)];
       });
       const graded = new Set(results.map(result => result.caseId));
-      const queued = evaluations.enqueue({ name: request.runsPerCase > 1 ? `${session.name} · pass ${pass} of ${request.runsPerCase}` : session.name, revision, gate, results,
+      const queued = evaluations.enqueue({ name: request.runsPerCase > 1 ? `${session.name} · run ${pass} of ${request.runsPerCase}` : session.name, revision, gate, results,
         // A case that never started because the whole command was stopped was left out. In a later pass it is a lost run
         // instead, because all passes of one batch must be about the same cases.
         missing: revision.cases.filter(item => !graded.has(item.id)).map((item): MissingCase => {

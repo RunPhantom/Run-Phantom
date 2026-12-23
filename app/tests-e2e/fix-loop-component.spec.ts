@@ -55,7 +55,7 @@ test("a model judge needs its own agreement, for the number of calls shown", asy
   const run = panel(page).getByRole("button", { name: /^Run my agent/ });
   await expect(run).toBeDisabled();
   await expect(run).toHaveAccessibleDescription("Agree to the model judge first.");
-  await panel(page).getByLabel(/to OpenAI \(gpt-4\.1\)\. Up to 6 model calls\./).check();
+  await panel(page).getByLabel(/^Send .+ of these runs to OpenAI\. Model: gpt-4\.1\. Up to 6 model calls\.$/).check();
   await run.click();
   await expect.poll(() => starts(sent)[0]?.body).toMatchObject({ allowModelJudges: true });
 });
