@@ -1,16 +1,16 @@
 import { apiJson, ApiError, jsonInit } from "./request";
-import type { FailurePattern, FailurePatterns, StandingCheck, StandingCheckDraft, StandingPreview, StandingTrendDetail } from "../../../src/evaluations/standing-protocol";
+import type { FailurePattern, FailurePatterns, StandingCheckView, StandingCheckDraft, StandingPreview, StandingTrendDetail } from "../../../src/evaluations/standing-protocol";
 
-export type { FailurePattern, FailurePatterns, StandingCheck, StandingCheckDraft, StandingDay, StandingPreview, StandingRun, StandingTrendDetail } from "../../../src/evaluations/standing-protocol";
+export type { FailurePattern, FailurePatterns, StandingCheckView as StandingCheck, StandingCheckDraft, StandingDay, StandingPreview, StandingRun, StandingTrendDetail } from "../../../src/evaluations/standing-protocol";
 
 const checks = "/api/evaluations/standing-checks", failures = "/api/evaluations/failures";
 const check = (id: string) => `${checks}/${encodeURIComponent(id)}`;
 
 /** Requests for live checks and repeated errors. */
 export const liveApi = {
-  checks: (signal?: AbortSignal) => apiJson<StandingCheck[]>(checks, { signal, cache: "no-store" }),
-  create: (draft: StandingCheckDraft) => apiJson<StandingCheck>(checks, jsonInit("POST", draft)),
-  update: (id: string, expectedRevision: number, draft: StandingCheckDraft) => apiJson<StandingCheck>(check(id), jsonInit("PUT", { ...draft, expectedRevision })),
+  checks: (signal?: AbortSignal) => apiJson<StandingCheckView[]>(checks, { signal, cache: "no-store" }),
+  create: (draft: StandingCheckDraft) => apiJson<StandingCheckView>(checks, jsonInit("POST", draft)),
+  update: ({ id, revision, tag }: StandingCheckView, draft: StandingCheckDraft) => apiJson<StandingCheckView>(check(id), jsonInit("PUT", { ...draft, expectedRevision: revision, expectedTag: tag })),
   remove: async (id: string) => {
     const response = await fetch(check(id), { method: "DELETE" });
     if (response.ok) return;

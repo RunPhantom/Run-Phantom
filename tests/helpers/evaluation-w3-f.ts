@@ -9,7 +9,7 @@ import { closeDb } from "../../src/db";
 import * as extensions from "../../src/evaluations/extensions";
 import { createFExtension } from "../../src/evaluations/extensions/f";
 import type { EvaluationExtension } from "../../src/evaluations/extensions/types";
-import type { StandingCheck, StandingTrendDetail } from "../../src/evaluations/standing-protocol";
+import type { StandingCheckView, StandingTrendDetail } from "../../src/evaluations/standing-protocol";
 import type { Rule } from "../../src/evaluations/protocol";
 import { createServer } from "../../src/server";
 
@@ -37,6 +37,7 @@ export class LiveDaemon {
   now = Date.now();
   base = "";
   database!: Database;
+  #arrived = new Set<string>();
   #timers = new Set<{ at: number; work: () => void }>();
   #lane: EvaluationExtension | undefined;
   #server!: Server;
@@ -81,7 +82,13 @@ export class LiveDaemon {
     const { traceId, spans } = trace(run, steps, start);
     const { status, body } = await this.call("POST", "/v1/traces", { resourceSpans: [{ scopeSpans: [{ spans }] }] });
     if (status !== 200) throw new Error(JSON.stringify(body));
+    this.arrived([traceId]);
     return traceId;
+  }
+  /** The database notes arrivals by the real clock, which has to agree with the one the test moves. */
+  arrived(ids: readonly string[]): void {
+    for (const id of ids) this.database.query("UPDATE run_arrivals SET first_at=iif(?,first_at,?),last_at=? WHERE run_id=?").run(Number(this.#arrived.has(id)), this.now, this.now, id);
+    for (const id of ids) this.#arrived.add(id);
   }
   /** Moves the clock and lets everything that is due by then finish. */
   pass(ms: number): void {
@@ -95,8 +102,8 @@ export class LiveDaemon {
     }
     this.now = end;
   }
-  async check(rules: Rule[], changes: Partial<{ name: string; agent: string | null; enabled: boolean }> = {}): Promise<StandingCheck> {
-    const { status, body } = await this.call<StandingCheck>("POST", "/api/evaluations/standing-checks", { name: "No step fails", agent: null, enabled: true, rules, ...changes });
+  async check(rules: Rule[], changes: Partial<{ name: string; agent: string | null; enabled: boolean }> = {}): Promise<StandingCheckView> {
+    const { status, body } = await this.call<StandingCheckView>("POST", "/api/evaluations/standing-checks", { name: "No step fails", agent: null, enabled: true, rules, ...changes });
     if (status !== 201) throw new Error(JSON.stringify(body));
     return body;
   }

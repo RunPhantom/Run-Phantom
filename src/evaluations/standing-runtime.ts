@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import type { StandingPreview } from "./protocol";
 import { evaluateStanding, readRunEvidence } from "./standing-evaluate";
 import { STANDING_LIMITS as S, type StandingTrendDetail } from "./standing-protocol";
-import { parseStandingDraft, StandingStore } from "./standing-store";
+import { covers, parseStandingDraft, StandingStore, type SavedOutcome } from "./standing-store";
 import { EvaluationError } from "./validation-primitives";
 
 export interface StandingClock {
@@ -46,26 +46,24 @@ export class StandingRuntime {
 
   /** Runs inside the request that delivered the steps, so it only notes the run. */
   runsUpdated(runIds: readonly string[]): void {
+    for (const id of runIds) this.store.runs.forgetRun(id);
     if (this.#stopped || !this.store.enabled().length) return;
     const now = this.#lastArrival = this.clock.now();
     for (const id of runIds) {
-      if (!this.#queue.has(id) && this.#queue.size >= S.MAX_QUEUE) { this.#guard(() => { this.store.dropResults(id); }); continue; }
+      // Left out, the run stays unchecked in the database, and is counted as missed from there.
+      if (!this.#queue.has(id) && this.#queue.size >= S.MAX_QUEUE) continue;
       this.#queue.set(id, { seenAt: now, dueAt: now + S.QUIET_MS });
     }
     this.#schedule();
   }
 
-  /** Finds the runs that arrived or changed after their last result, for example when the daemon stopped. The rest count as missed. */
+  /** Queues the newest runs that arrived or changed while the daemon was stopped. The rest count as missed. */
   recover(): void {
     if (this.#stopped) return;
-    const now = this.clock.now(), outdated = this.store.outdated();
-    for (const [index, id] of outdated.entries()) {
-      if (index >= S.MAX_RECOVERED) this.store.dropResults(id);
-      else if (!this.#queue.has(id)) this.#queue.set(id, { seenAt: this.#updatedAt(id), dueAt: now });
-    }
+    const now = this.clock.now();
+    for (const run of this.store.outdated().slice(0, S.MAX_RECOVERED)) if (!this.#queue.has(run.id)) this.#queue.set(run.id, { seenAt: Math.min(now, run.arrivedAt), dueAt: now });
     this.#schedule();
   }
-  #updatedAt(id: string): number { return (this.db.query("SELECT last_updated_at at FROM runs WHERE id=?").get(id) as { at: number } | null)?.at ?? 0; }
 
   #schedule(): void {
     if (this.#stopped || !this.#queue.size) return;
@@ -93,25 +91,25 @@ export class StandingRuntime {
     this.#queue.delete(id);
     try { this.#check(id, item, now); }
     catch (error) {
-      // A run that cannot be checked ends as missed. Its old result may be about other steps.
+      // A run that cannot be checked ends as missed.
       const failures = (item.failures ?? 0) + 1;
       if (failures < MAX_FAILURES) this.#queue.set(id, { ...item, failures, dueAt: now + RETRY_MS });
-      else this.store.dropResults(id);
       this.#guard(() => { throw error; });
     }
     const spent = performance.now() - started;
     this.#notBefore = this.clock.now() + (now - this.#lastArrival < BUSY_FOR_MS ? Math.min(MAX_PAUSE_MS, spent / BUSY_SHARE) : 0);
   }
   #check(id: string, item: Queued, now: number): void {
-    const [run] = this.store.runs.select("r.id=?", [id], 1);
-    if (!run) { this.store.dropResults(id); return; }
+    const [run] = this.store.runs.select("r.id=?", [id]);
+    if (!run) return;
     if (!run.finished && now < item.seenAt + S.UNFINISHED_AFTER_MS) {
       this.#queue.set(id, { seenAt: item.seenAt, dueAt: item.seenAt + S.UNFINISHED_AFTER_MS });
       return;
     }
-    const checks = this.store.enabled().filter(check => check.agent === null || check.agent === run.agent);
-    const evidence = checks.length ? readRunEvidence(this.db, run) : null;
-    this.store.save(run, evidence ? checks.map(check => ({ check, outcome: evaluateStanding(check.rules, evidence) })) : []);
+    const checks = this.store.enabled(), ownerless = run.agent === null && !run.finished;
+    const evidence = ownerless || checks.some(check => covers(check, run)) ? readRunEvidence(this.db, run) : null;
+    this.store.save(run, new Map<string, SavedOutcome>(evidence ? checks.flatMap(check => covers(check, run) ? [[check.id, evaluateStanding(check.rules, evidence)]]
+      : ownerless ? [[check.id, { ...evaluateStanding(check.rules, evidence), aside: "unknownAgent" }]] : []) : []));
   }
 
   trend(id: string, days: number, timeZone: string): StandingTrendDetail { return this.store.trend(id, days, timeZone, this.queued()); }
@@ -126,19 +124,25 @@ export class StandingRuntime {
     try { return await work; } finally { if (this.#preview === work) this.#preview = null; }
   }
   async #runPreview(draft: ReturnType<typeof parseStandingDraft>, stopped: () => boolean): Promise<StandingPreview> {
-    const runs = this.store.runs.select("1", [], draft.agent === null ? S.MAX_PREVIEW : 2_000)
-      .filter(run => draft.agent === null || run.agent === draft.agent).slice(0, S.MAX_PREVIEW);
-    const preview: StandingPreview = { scanned: 0, pass: 0, fail: 0, inconclusive: 0, notFinished: 0, failingRunIds: [] };
-    for (const run of runs) {
+    const halt = () => { if (stopped()) throw new EvaluationError("The preview was stopped.", 409); };
+    const runs: string[] = [];
+    for (const batch of this.store.runs.scan("1", [])) {
+      runs.push(...batch.filter(run => covers(draft, run)).map(run => run.id));
+      if (runs.length >= S.MAX_PREVIEW) break;
       await breathe();
-      if (stopped()) throw new EvaluationError("The preview was stopped.", 409);
-      const [current] = this.store.runs.select("r.id=?", [run.id], 1), evidence = current && readRunEvidence(this.db, current);
+      halt();
+    }
+    const preview: StandingPreview = { scanned: 0, pass: 0, fail: 0, inconclusive: 0, notFinished: 0, failingRunIds: [] };
+    for (const id of runs.slice(0, S.MAX_PREVIEW)) {
+      await breathe();
+      halt();
+      const [current] = this.store.runs.select("r.id=?", [id]), evidence = current && readRunEvidence(this.db, current);
       if (!evidence) continue;
       const outcome = evaluateStanding(draft.rules, evidence);
       preview.scanned++;
       if (outcome.notFinished) { preview.notFinished++; continue; }
       preview[outcome.status]++;
-      if (outcome.status === "fail") preview.failingRunIds.push(run.id);
+      if (outcome.status === "fail") preview.failingRunIds.push(id);
     }
     return preview;
   }

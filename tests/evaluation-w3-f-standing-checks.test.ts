@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import type { StandingCheck, StandingPreview } from "../src/evaluations/standing-protocol";
+import type { StandingCheckView, StandingPreview } from "../src/evaluations/standing-protocol";
 import { STANDING_LIMITS } from "../src/evaluations/standing-protocol";
 import { agentRoot, LiveDaemon, root, runId, tool, totals } from "./helpers/evaluation-w3-f";
 
@@ -80,6 +80,7 @@ test("runs that do not fit in the queue are counted as missed, and their old res
     await live.call("POST", "/v1/traces", { resourceSpans: [{ scopeSpans: [{ spans: Array.from({ length: 101 }, (_, index) => ({ traceId: runId(`b${batch}-${index}`), spanId: runId(`s${index}`).slice(-16), name: "Answer", kind: 1,
       startTimeUnixNano: String(BigInt(live.now) * 1_000_000n), endTimeUnixNano: String(BigInt(live.now + 5) * 1_000_000n), status: { code: 1 }, attributes: [{ key: "gen_ai.agent.name", value: { stringValue: "support-agent" } }] })) }] }] });
   }
+  live.database.query("UPDATE run_arrivals SET last_at=? WHERE checked_writes=0").run(live.now);
   await live.ingest("old", [{ id: "refund", parent: "root", error: "Unavailable", attributes: tool("issue_refund") }], live.now - 10);
   const trend = await live.trend(id);
   expect(totals(trend)).toEqual({ ...NONE, missed: 11, waiting: STANDING_LIMITS.MAX_QUEUE });
@@ -108,26 +109,26 @@ test("changing what is checked starts a new trend, a new name does not, and a pa
   const check = await live.check(noErrors);
   await live.ingest("one", [root()]);
   live.pass(2_000);
-  const put = async (from: StandingCheck, changes: object) => live.call<StandingCheck>("PUT", `${api}/${check.id}`, { name: from.name, agent: from.agent, rules: from.rules, enabled: from.enabled, expectedRevision: from.revision, ...changes });
-  const renamed = (await put(check, { name: "Clean run" })).body;
+  const change = async (from: StandingCheckView, changes: object) => live.call<StandingCheckView>("PUT", `${api}/${check.id}`, { name: from.name, agent: from.agent, rules: from.rules, enabled: from.enabled, expectedRevision: from.revision, ...changes });
+  const renamed = (await change(check, { name: "Clean run" })).body;
   expect(renamed).toMatchObject({ name: "Clean run", revision: 1, updatedAt: check.updatedAt });
   expect(totals(await live.trend(check.id))).toEqual({ ...NONE, pass: 1 });
   live.pass(1_000);
-  const changed = (await put(renamed, { rules: [{ kind: "errors", max: 1 }] })).body;
+  const changed = (await change(renamed, { rules: [{ kind: "errors", max: 1 }] })).body;
   expect(changed.revision).toBe(2);
   expect(await live.trend(check.id)).toMatchObject({ revision: 2, earlier: 1, changedAt: live.now, recent: [], missed: 0 });
-  expect((await put(renamed, {})).status).toBe(409);
+  expect((await change(renamed, {})).status).toBe(409);
 
   live.pass(1_000);
   await live.ingest("two", [root()]);
   live.pass(2_000);
-  const off = (await put(changed, { enabled: false })).body;
+  const off = (await change(changed, { enabled: false })).body;
   expect(off).toMatchObject({ enabled: false, revision: 2 });
   live.pass(1_000);
   await live.ingest("while-off", [root()]);
   live.pass(5_000);
   expect(totals(await live.trend(check.id))).toEqual({ ...NONE, pass: 1 });
-  expect((await put(off, { enabled: true })).body.revision).toBe(3);
+  expect((await change(off, { enabled: true })).body.revision).toBe(3);
   expect(await live.trend(check.id)).toMatchObject({ revision: 3, missed: 0, earlier: 2 });
 });
 
@@ -164,7 +165,7 @@ test("a model check, an eleventh check and a wrong draft are refused", async () 
   for (let index = 0; index < 10; index++) await live.check(noErrors, { name: `Check ${index}` });
   expect((await live.call("POST", api, { name: "x", agent: null, enabled: true, rules: noErrors })).status).toBe(409);
   for (const query of ["days=0", "days=31", "days=7&days=8", "timeZone=Nowhere", "limit=1"]) {
-    expect((await live.call("GET", `${api}/${(await live.call<StandingCheck[]>("GET", api)).body[0].id}/trend?${query}`)).status, query).toBe(400);
+    expect((await live.call("GET", `${api}/${(await live.call<StandingCheckView[]>("GET", api)).body[0].id}/trend?${query}`)).status, query).toBe(400);
   }
   expect((await live.call("DELETE", `${api}/missing`)).status).toBe(404);
 });
@@ -174,7 +175,7 @@ test("a preview reports the last 100 runs and stores nothing", async () => {
   await live.ingest("open", [{ id: "lookup", parent: "root", attributes: tool("lookup") }], live.now + 200);
   const { body } = await live.call<StandingPreview>("POST", `${api}/preview`, { name: "x", agent: null, enabled: true, rules: noErrors });
   expect(body).toEqual({ scanned: 100, pass: 98, fail: 1, inconclusive: 0, notFinished: 1, failingRunIds: [runId("p100")] });
-  expect((await live.call<StandingCheck[]>("GET", api)).body).toEqual([]);
+  expect((await live.call<StandingCheckView[]>("GET", api)).body).toEqual([]);
   expect(live.database.query("SELECT count(*) n FROM standing_results").get()).toEqual({ n: 0 });
 });
 
@@ -197,9 +198,10 @@ test("a check keeps at most 5,000 results, and dropped ones are not called misse
   const { id } = await live.check(noErrors);
   live.database.transaction(() => {
     const run = live.database.query("INSERT INTO runs(id,name,started_at,last_updated_at) VALUES(?,'Answer',?,?)"), span = live.database.query("INSERT INTO spans(id,run_id,name,status,start_time_ms,end_time_ms) VALUES('a',?,'Answer','OK',?,?)");
-    const result = live.database.query("INSERT INTO standing_results(check_id,revision,run_id,run_updated_at,status,record,checked_at) VALUES(?,1,?,?,'pass','{\"marker\":\"\",\"checks\":[]}',?)");
+    const result = live.database.query("INSERT INTO standing_results(check_id,revision,run_id,run_updated_at,status,record,checked_at) VALUES(?,1,?,?,'pass','{\"writes\":1,\"checks\":[]}',?)");
     for (let index = 0; index < 5_000; index++) { const at = live.now + index; run.run(`bulk-${index}`, at, at); span.run(`bulk-${index}`, at, at); result.run(id, `bulk-${index}`, at, at); }
   })();
+  live.database.exec("UPDATE run_arrivals SET checked_writes=writes");
   live.now += 6_000;
   await live.ingest("next", [root()]);
   live.pass(2_000);
@@ -229,4 +231,147 @@ test("a run that cannot be checked ends as missed, not as its old result", async
   const error = spyOn(console, "error").mockImplementation(() => {});
   try { live.pass(20_000); expect(error).toHaveBeenCalledTimes(3); } finally { error.mockRestore(); }
   expect(totals(await live.trend(id))).toEqual({ ...NONE, missed: 1 });
+});
+
+const put = async (check: StandingCheckView, changes: object) => live.call<StandingCheckView>("PUT", `${api}/${check.id}`, { name: check.name, agent: check.agent, rules: check.rules, enabled: check.enabled, expectedRevision: check.revision, expectedTag: check.tag, ...changes });
+const lateFailure = [{ id: "late", parent: "root", error: "Unavailable", attributes: tool("issue_refund") }];
+const HOUR = 3_600_000;
+
+test("a check that is off never keeps a pass for a run that failed later, not even after a restart", async () => {
+  const check = await live.check(noErrors);
+  await live.ingest("one", [root()]);
+  live.pass(2_000);
+  await put(check, { enabled: false });
+  live.pass(1_000);
+  await live.ingest("one", lateFailure);
+  live.pass(10_000);
+  for (const step of ["now", "after a restart"]) {
+    const trend = await live.trend(check.id);
+    expect(totals(trend), step).toEqual(NONE);
+    expect(trend, step).toMatchObject({ outdated: 1, recent: [] });
+    await live.restart();
+  }
+});
+
+test("a check that is off keeps its results when another check looks at the run again", async () => {
+  await live.check(noErrors);
+  const off = await live.check(noErrors, { name: "Off" });
+  await live.ingest("bad", [root(), { id: "tool", parent: "root", error: "Broken" }]);
+  await live.ingest("other", [root()]);
+  live.pass(2_000);
+  await put(off, { enabled: false });
+  await live.ingest("bad", [{ id: "harmless", parent: "root", attributes: tool("lookup") }]);
+  live.pass(2_000);
+  const trend = await live.trend(off.id);
+  expect(totals(trend)).toEqual({ ...NONE, pass: 1 });
+  // The failure is not repeated as fact, but it does not vanish either.
+  expect(trend).toMatchObject({ outdated: 1, retained: 2 });
+});
+
+test("runs that a check was still waiting for count as missed when it is turned off", async () => {
+  const check = await live.check(noErrors);
+  await live.check(noErrors, { name: "Stays on" });
+  await live.ingest("bad", [root("support-agent", { error: "Broken" })]);
+  await live.ingest("open", [{ id: "lookup", parent: "root", attributes: tool("lookup") }]);
+  live.pass(500);
+  await put(check, { enabled: false });
+  live.pass(400_000);
+  expect(totals(await live.trend(check.id))).toEqual({ ...NONE, missed: 2 });
+});
+
+test("runs lost to a full queue or a stop are counted even when the clock of the agent is wrong", async () => {
+  const { id } = await live.check(noErrors);
+  live.pass(1_000);
+  await live.ingest("behind", [root("support-agent", { error: "Broken" })], live.now - HOUR);
+  await live.ingest("ahead", [root("support-agent", { error: "Broken" })], live.now + HOUR);
+  await live.stop();
+  await live.start();
+  live.pass(0);
+  live.pass(2_000);
+  expect(totals(await live.trend(id))).toEqual({ ...NONE, fail: 2 });
+  await live.ingest("long-ago", [root()], live.now - 40 * 24 * HOUR);
+  live.pass(2_000);
+  expect(await live.trend(id)).toMatchObject({ datedEarlier: 1 });
+});
+
+test("many runs of another agent do not push missed runs out of the count", async () => {
+  const { id } = await live.check(noErrors, { agent: "support-agent" });
+  live.database.transaction(() => {
+    const run = live.database.query("INSERT INTO runs(id,name,started_at,last_updated_at) VALUES(?,'Answer',?,?)"), span = live.database.query("INSERT INTO spans(id,run_id,name,span_type,status,start_time_ms,end_time_ms,attributes) VALUES('a',?,'Answer','AGENT_ROOT','OK',?,?,?)");
+    for (let index = 0; index < 6_300; index++) { const at = live.now + index; run.run(`bulk-${index}`, at, at); span.run(`bulk-${index}`, at, at, JSON.stringify({ "gen_ai.agent.name": index < 300 ? "support-agent" : "code-agent" })); }
+  })();
+  live.database.query("UPDATE run_arrivals SET last_at=?").run(live.now);
+  expect(totals(await live.trend(id))).toEqual({ ...NONE, missed: 300 });
+  const preview = (await live.call<StandingPreview>("POST", `${api}/preview`, { name: "x", agent: "support-agent", enabled: true, rules: noErrors })).body;
+  expect(preview).toMatchObject({ scanned: 100, pass: 100 });
+});
+
+test("a step sent again with other text of the same length is noticed", async () => {
+  const { id } = await live.check([{ kind: "output", operation: "contains", value: "approved" }]), alpha = await live.check(noErrors, { agent: "alpha-bot" }), bravo = await live.check(noErrors, { agent: "bravo-bot" });
+  await live.ingest("same", [root("alpha-bot", { attributes: agentRoot("alpha-bot", "refund approved") })]);
+  live.pass(2_000);
+  expect(totals(await live.trend(id))).toEqual({ ...NONE, pass: 1 });
+  await live.ingest("same", [root("bravo-bot", { attributes: agentRoot("bravo-bot", "refund declined") })]);
+  await live.restart();
+  live.pass(0);
+  live.pass(2_000);
+  expect(totals(await live.trend(id))).toEqual({ ...NONE, fail: 1 });
+  expect(totals(await live.trend(alpha.id))).toEqual(NONE);
+  expect(totals(await live.trend(bravo.id))).toEqual({ ...NONE, pass: 1 });
+});
+
+test("after a restart, a run whose clock is ahead still gets only five minutes", async () => {
+  const { id } = await live.check(noErrors);
+  await live.ingest("open", [{ id: "lookup", parent: "root", attributes: tool("lookup") }], live.now + HOUR);
+  await live.restart();
+  live.pass(300_000);
+  live.pass(2_000);
+  expect(totals(await live.trend(id))).toEqual({ ...NONE, inconclusive: 1, notFinished: 1 });
+});
+
+test("a save from an old window does not undo a rename or a pause", async () => {
+  const check = await live.check(noErrors);
+  expect((await put(check, { enabled: false })).status).toBe(200);
+  expect((await put(check, { name: "Mine" })).status).toBe(409);
+  expect((await live.call<StandingCheckView[]>("GET", api)).body).toMatchObject([{ name: "No step fails", enabled: false }]);
+});
+
+test("a Playground run is left out however long its prompt is", async () => {
+  const { id } = await live.check(noErrors);
+  await live.ingest("huge", [root("playground", { attributes: { ...agentRoot("playground"), "runphantom.playground": true, "runphantom.input": "x".repeat(300_000) } })]);
+  live.pass(2_000);
+  expect(totals(await live.trend(id))).toEqual(NONE);
+});
+
+test("a live event after the last step asks for another look instead of leaving the run missed", async () => {
+  const { id } = await live.check(noErrors);
+  const run = await live.ingest("one", [root()]);
+  live.pass(2_000);
+  expect((await live.call("POST", "/v1/live", { traceId: run, type: "text_delta", content: "more" })).status).toBe(200);
+  live.arrived([run]);
+  expect(totals(await live.trend(id))).toEqual({ ...NONE, waiting: 1 });
+  live.pass(2_000);
+  expect(totals(await live.trend(id))).toEqual({ ...NONE, pass: 1 });
+});
+
+test("an import that replaces the steps of a run replaces its result", async () => {
+  const { id } = await live.check(noErrors);
+  const run = await live.ingest("one", [root()]);
+  live.pass(2_000);
+  const file = (await live.call<{ spans: Array<{ status: string }> }>("GET", `/api/runs/${run}/export`)).body;
+  file.spans[0].status = "ERROR";
+  expect((await live.call("POST", "/api/import-run", file)).status).toBeLessThan(300);
+  live.arrived([run]);
+  live.pass(2_000);
+  expect(totals(await live.trend(id))).toEqual({ ...NONE, fail: 1 });
+});
+
+test("a new name for a run does not ask for another check", async () => {
+  const { id } = await live.check(noErrors);
+  const run = await live.ingest("one", [root()]);
+  live.pass(2_000);
+  expect((await live.call("PATCH", `/api/runs/${run}`, { name: "Renamed" })).status).toBe(200);
+  const trend = await live.trend(id);
+  expect(totals(trend)).toEqual({ ...NONE, pass: 1 });
+  expect(trend.recent[0].runName).toBe("Renamed");
 });

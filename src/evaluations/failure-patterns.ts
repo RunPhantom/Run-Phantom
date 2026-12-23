@@ -10,7 +10,7 @@ import { EvaluationError } from "./validation-primitives";
 
 const MAX_ATTRIBUTE_BYTES = 64 * 1024, MAX_OUTPUT_BYTES = 16 * 1024;
 const FAILED_STEP_SQL = "EXISTS(SELECT 1 FROM spans e WHERE e.run_id=r.id AND e.status='ERROR')";
-const FAILED_CHECK_SQL = `EXISTS(SELECT 1 FROM standing_results s JOIN standing_checks c ON c.id=s.check_id AND c.revision=s.revision WHERE s.run_id=r.id AND s.status='fail')`;
+const FAILED_CHECK_SQL = `EXISTS(SELECT 1 FROM standing_results s JOIN standing_checks c ON c.id=s.check_id AND c.revision=s.revision WHERE s.run_id=r.id AND s.status='fail' AND json_extract(s.record,'$.writes')=a.writes)`;
 const redact = (text: string) => redactText(text);
 
 const REASONS: Record<UngroupedReason, string> = {
@@ -63,13 +63,13 @@ interface Failed { run: RunHead; signature: FailureSignature | null; checks: Arr
 type Mark = Map<string, number>;
 
 export class FailurePatternReader {
-  #signatures = new Map<string, { marker: string; agent: string | null; signature: FailureSignature }>();
+  #signatures = new Map<string, { writes: number; agent: string | null; signature: FailureSignature }>();
   constructor(private readonly db: Database, private readonly checks: StandingStore, private readonly now: () => number = Date.now) {}
   forget(): void { this.#signatures.clear(); }
 
   #signature(run: RunHead): FailureSignature {
     const hit = this.#signatures.get(run.id);
-    if (hit?.marker === run.marker && hit.agent === run.agent) return hit.signature;
+    if (hit?.writes === run.writes && hit.agent === run.agent) return hit.signature;
     const spans = this.db.query(`SELECT id,parent_span_id parent,name,status,start_time_ms startedAt,
       CASE WHEN status='ERROR' AND octet_length(attributes)<=${MAX_ATTRIBUTE_BYTES} THEN attributes END attributes,coalesce(octet_length(attributes)>${MAX_ATTRIBUTE_BYTES},0) oversized,
       CASE WHEN status='ERROR' AND octet_length(output_payload)<=${MAX_OUTPUT_BYTES} THEN output_payload END output,
@@ -80,7 +80,7 @@ export class FailurePatternReader {
       ...(span.status === "ERROR" ? failureFields(span) : none) }));
     const signature = runFailureSignature(run.agent ?? "", steps, redact);
     if (this.#signatures.size >= 2 * F.MAX_RUNS) this.#signatures.delete(this.#signatures.keys().next().value!);
-    this.#signatures.set(run.id, { marker: run.marker, agent: run.agent, signature });
+    this.#signatures.set(run.id, { writes: run.writes, agent: run.agent, signature });
     return signature;
   }
 
@@ -88,10 +88,10 @@ export class FailurePatternReader {
     const where = `r.started_at>=? AND (${FAILED_STEP_SQL} OR ${FAILED_CHECK_SQL})`;
     const failed = this.checks.runs.select(where, [from]), heads = failed.slice(0, F.MAX_RUNS);
     const checks = new Map(this.checks.list().map(check => [check.id, check]));
-    const results = this.db.query("SELECT check_id id,revision,record FROM standing_results WHERE run_id=? AND status='fail'");
+    const results = this.db.query("SELECT check_id id,revision,record FROM standing_results WHERE run_id=? AND status='fail' AND json_extract(record,'$.writes')=?");
     const hasError = this.db.query("SELECT 1 FROM spans WHERE run_id=? AND status='ERROR' LIMIT 1");
     return { total: failed.length, runs: heads.map(run => ({ run, signature: hasError.get(run.id) ? this.#signature(run) : null,
-      checks: (results.all(run.id) as Array<{ id: string; revision: number; record: string }>).flatMap(row => {
+      checks: (results.all(run.id, run.writes) as Array<{ id: string; revision: number; record: string }>).flatMap(row => {
         const check = checks.get(row.id);
         if (!check || check.revision !== row.revision) return [];
         return (JSON.parse(row.record) as { checks: RuleResult[] }).checks.flatMap((result, index) => result.status === "fail" && check.rules[index]
@@ -104,9 +104,10 @@ export class FailurePatternReader {
   /** Every group in the period, most runs first, with the counts that say what is not in them. */
   #read(from: number): { groups: FailurePattern[]; scanned: number; total: number; ungrouped: UngroupedRun[] } {
     return this.db.transaction(() => {
-      const { runs, total } = this.#failed(from), marks = this.#marks(), groups = new Map<string, FailurePattern>(), ungrouped: UngroupedRun[] = [];
+      const { runs, total } = this.#failed(from), marks = this.#marks(), groups = new Map<string, FailurePattern>(), newest = new Map<string, number>(), ungrouped: UngroupedRun[] = [];
       const add = (run: RunHead, key: string, fields: Omit<FailurePattern, "key" | "signatureVersion" | "runs" | "firstSeen" | "lastSeen" | "exampleRunIds" | "state">) => {
         const group = groups.get(key);
+        newest.set(key, Math.max(newest.get(key) ?? -Infinity, run.startedBy));
         if (!group) { groups.set(key, { key, signatureVersion: SIGNATURE_VERSION, ...fields, runs: 1, firstSeen: run.startedAt, lastSeen: run.startedAt, exampleRunIds: [run.id], state: "open" }); return; }
         group.runs++;
         group.firstSeen = Math.min(group.firstSeen, run.startedAt);
@@ -131,7 +132,7 @@ export class FailurePatternReader {
       for (const group of groups.values()) {
         const resolvedAt = marks.get(group.key);
         // A run that had already started may still have used the old code, so only a later start shows that it came back.
-        if (resolvedAt !== undefined) group.state = group.lastSeen > resolvedAt ? "returned" : "resolved";
+        if (resolvedAt !== undefined) group.state = newest.get(group.key)! > resolvedAt ? "returned" : "resolved";
       }
       return { scanned: runs.length, total, ungrouped, groups: [...groups.values()].sort((a, b) => b.runs - a.runs || b.lastSeen - a.lastSeen || a.key.localeCompare(b.key)) };
     })();

@@ -9,7 +9,8 @@ A live check is a set of rules that Run Phantom applies to every new run on this
 - **When:** about two seconds after the last step of a run arrives. If more steps arrive later, the run is checked again and the new result replaces the old one. The old result is not shown while the run waits.
 - **Which runs:** all of them, or those of one agent. Sample runs and Playground runs are left out.
 - **Unfinished runs:** a run with no recorded end waits for five minutes and is then "not finished". That is never a pass. A run that crashed but recorded its end is checked, so "No step fails" fails even without a reply.
-- **Missed runs:** up to 1,000 runs can wait at once. After a restart, the newest 100 runs that still need a check are checked. Every other run is counted as missed and shown in the chart. Runs that ended before the check was created or turned on are not missed.
+- **Missed runs:** up to 1,000 runs can wait at once. After a restart, the newest 100 runs that still need a check are checked. Every other run is counted as missed and shown in the chart. So is a run that the check was still waiting for when it was turned off. What counts is when a run arrives on this machine, not the clock of the agent. Runs that arrived before the check was created or turned on are not missed.
+- **Off:** a check that is off keeps its results. If a run gets more steps after that, its old result is no longer counted, and the page says so.
 - **Changes:** changing the agent or a rule, or turning a check back on, starts a new count. Results from before are kept apart. A new name changes nothing else.
 - **Limits:** 10 checks, 8 rules in each, and the latest 5,000 results of each check. Runs that hold more than 8 MB of captured data cannot be checked as they arrive.
 
@@ -21,7 +22,7 @@ Failed runs with the same error pattern are counted together. Run Phantom looks 
 
 - A run whose error cannot be compared safely is **not grouped**. The page always says how many there are and why. Examples are a masked message, or one that mentions a password.
 - Text that may be private is shown as "…" or "[number]". You can read the full message inside each run.
-- **Mark as fixed** keeps a pattern closed until a run that started later fails in the same way. It then shows **Came back**.
+- **Mark as fixed** keeps a pattern closed until a run that started later, by the clock of this machine, fails in the same way. It then shows **Came back**.
 - A failed live check forms its own pattern. A run that fails "No step fails" is listed under its error instead, if that error has a pattern.
 - The latest 2,000 failed runs of the period are read, and the 100 most frequent patterns are shown.
 
@@ -34,7 +35,7 @@ All paths start with `/api/evaluations`.
 | Method and path | Use |
 |---|---|
 | `GET`, `POST /standing-checks` | List or create checks |
-| `PUT`, `DELETE /standing-checks/:id` | Change (with `expectedRevision`) or delete one |
+| `PUT`, `DELETE /standing-checks/:id` | Change (with `expectedRevision`, and `expectedTag` to refuse an outdated save) or delete one |
 | `POST /standing-checks/preview` | Try rules on the last 100 runs |
 | `GET /standing-checks/:id/trend?days=7&timeZone=Europe/Berlin` | Results by day, 1 to 30 days |
 | `GET /failures?days=7` | Error patterns for 1, 7 or 30 days |
@@ -42,4 +43,4 @@ All paths start with `/api/evaluations`.
 
 ## Effect on capture
 
-Capture only adds the run to a queue. While runs keep arriving, checking uses about 1/40 of the daemon's time. `bun scripts/measure-live-check-ingest.ts burst` and `steady` measure the effect on your machine.
+Capture notes once per batch when a run arrived, and adds the run to a queue. While runs keep arriving, checking uses about 1/40 of the daemon's time. `bun scripts/measure-live-check-ingest.ts burst` and `steady` measure the effect on your machine.

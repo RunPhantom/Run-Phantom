@@ -39,12 +39,13 @@ export function readRunEvidence(db: Database, run: RunHead): RunEvidence | null 
   }
 }
 
+/** The same answer for every rule, for a run that no rule could be applied to. */
+export function refusedOutcome(rules: readonly Rule[], reason: string, notFinished = false): StandingOutcome {
+  return { status: "inconclusive", notFinished, checks: rules.map(rule => ({ status: "inconclusive", source: "code", evaluatorVersion: evaluatorVersion(rule), score: null, reason, actual: null, expected: null, spanIds: [], redacted: false, truncated: false })) };
+}
 /** The evaluator is the one experiments use. Only a run that ended can pass or fail. */
 export function evaluateStanding(rules: readonly Rule[], evidence: RunEvidence): StandingOutcome {
-  if ("problem" in evidence) {
-    return { status: "inconclusive", notFinished: evidence.notFinished, checks: rules.map(rule => ({ status: "inconclusive", source: "code", evaluatorVersion: evaluatorVersion(rule),
-      score: null, reason: evidence.problem, actual: null, expected: null, spanIds: [], redacted: false, truncated: false })) };
-  }
+  if ("problem" in evidence) return refusedOutcome(rules, evidence.problem, evidence.notFinished);
   const checks = rules.map(rule => {
     const result = evaluateRule(rule, evidence.snapshot);
     return structurallyEqual(result.expected, rule) ? { ...result, expected: null } : result;

@@ -42,9 +42,11 @@ export const runs = (value: number) => value >= 1000 ? `${count(value)} runs` : 
 export function trendNotes(trend: StandingTrendDetail, enabled: boolean, updatedAt: number): string[] {
   const notes: string[] = [];
   if (!enabled) notes.push(`Turned off ${shortTime(updatedAt)}. Runs since then are not checked.`);
-  if (trend.missed) notes.push(`${runs(trend.missed)} ${trend.missed === 1 ? "was" : "were"} not checked, because too many arrived at once or Run Phantom was not running.`);
+  if (trend.missed) notes.push(`${runs(trend.missed)} ${trend.missed === 1 ? "was" : "were"} not checked, because too many arrived at once, Run Phantom was not running, or the check was turned off first.`);
   if (trend.waiting) notes.push(`${runs(trend.waiting)} waiting for ${trend.waiting === 1 ? "its" : "their"} last step.`);
   if (trend.unknownAgent) notes.push(`${plural(trend.unknownAgent, "unfinished run")} did not say which agent ${trend.unknownAgent === 1 ? "it belongs" : "they belong"} to, so ${trend.unknownAgent === 1 ? "it is" : "they are"} not counted here.`);
+  if (trend.outdated) notes.push(`${runs(trend.outdated)} got more steps after this check was turned off, so ${trend.outdated === 1 ? "its old result is" : "their old results are"} not counted.`);
+  if (trend.datedEarlier) notes.push(`${runs(trend.datedEarlier)} arrived in this period but ${trend.datedEarlier === 1 ? "is" : "are"} dated before it, so no day shows ${trend.datedEarlier === 1 ? "it" : "them"}.`);
   if (trend.changedAt !== null) notes.push(`Counting started again ${shortTime(trend.changedAt)}, when this check was changed or turned back on.${trend.earlier ? ` ${runs(trend.earlier)} from before ${trend.earlier === 1 ? "is" : "are"} not included.` : ""}`);
   if (trend.retained >= 4900) notes.push("Only the latest 5,000 results are kept. Older ones were dropped.");
   return notes;

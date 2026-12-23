@@ -55,7 +55,9 @@ test("a pattern marked as fixed stays fixed for older runs and comes back with a
   await failed("one", "Service unavailable", {}, live.now - 5_000);
   const [{ key }] = (await failures()).groups;
   expect((await live.call<FailurePattern>("POST", `/api/evaluations/failures/${key}/resolve`, {})).body).toMatchObject({ key, state: "resolved", runs: 1 });
-  await failed("older", "Service unavailable", {}, live.now - 1_000);
+  // It was already running when the pattern was marked, so it says nothing about the fix.
+  live.now += 1_000;
+  await failed("older", "Service unavailable", { ms: 4_000 }, live.now - 4_020);
   expect((await failures()).groups).toMatchObject([{ key, runs: 2, state: "resolved" }]);
   live.now += 1_000;
   await failed("newer", "Service unavailable");
@@ -65,6 +67,15 @@ test("a pattern marked as fixed stays fixed for older runs and comes back with a
   expect((await live.call<FailurePattern>("POST", `/api/evaluations/failures/${key}/reopen`, {})).body.state).toBe("open");
   expect((await live.call("POST", `/api/evaluations/failures/${"0".repeat(64)}/resolve`, {})).status).toBe(404);
   expect((await live.call("POST", "/api/evaluations/failures/nonsense/resolve", {})).status).toBe(400);
+});
+
+test("a pattern comes back, or stays fixed, by when runs arrive and not by the clock of the agent", async () => {
+  await failed("one", "Service unavailable", {}, live.now + 600_000);
+  const [{ key }] = (await failures()).groups;
+  expect((await live.call<FailurePattern>("POST", `/api/evaluations/failures/${key}/resolve`, {})).body.state).toBe("resolved");
+  live.now += 60_000;
+  await failed("two", "Service unavailable", {}, live.now - 600_000);
+  expect((await failures()).groups).toMatchObject([{ key, runs: 2, state: "returned" }]);
 });
 
 test("a failing live check forms its own pattern even when no step failed", async () => {

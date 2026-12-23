@@ -21,8 +21,8 @@ export function LiveCheckCard({ check, days, onEdit, onDeleted }: { check: Stand
   async function toggle() {
     setBusy(true); setError("");
     try {
-      const { name, agent, rules, enabled, revision } = check;
-      await liveApi.update(check.id, revision, { name, agent, rules, enabled: !enabled });
+      const { name, agent, rules, enabled } = check;
+      await liveApi.update(check, { name, agent, rules, enabled: !enabled });
     } catch (cause) { setError((cause as Error).message); }
     await queryClient.invalidateQueries({ queryKey: checksKey });
     setBusy(false);

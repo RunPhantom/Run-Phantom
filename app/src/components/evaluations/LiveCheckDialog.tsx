@@ -56,7 +56,7 @@ function CheckForm({ check, onChanged, onCancel, onSaved }: { check: StandingChe
   const save = (event: FormEvent) => {
     event.preventDefault();
     void run("save", async draft => {
-      await (check ? liveApi.update(check.id, check.revision, draft) : liveApi.create(draft));
+      await (check ? liveApi.update(check, draft) : liveApi.create(draft));
       await queryClient.invalidateQueries({ queryKey: checksKey });
       onSaved();
     });

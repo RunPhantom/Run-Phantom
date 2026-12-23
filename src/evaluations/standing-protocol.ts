@@ -11,7 +11,9 @@ export const STANDING_LIMITS = {
 export const FAILURE_LIMITS = { MAX_RUNS: 2000, MAX_GROUPS: 100, MAX_EXAMPLES: 10, MAX_MARKS: 2000 } as const;
 export const FAILURE_DAYS = [1, 7, 30] as const;
 
-/** `missed` runs ended while the check was on and have no result. They are in no other count. */
+/** `tag` changes with every edit. Sending it back refuses a save that would undo what someone else just did. */
+export interface StandingCheckView extends StandingCheck { tag: string }
+/** `missed` runs arrived while the check was on and were never checked. They are in no other count. */
 export interface StandingDay { day: string; start: number; pass: number; fail: number; inconclusive: number; missed: number }
 export type StandingRun = StandingTrend["recent"][number] & { startedAt: number; notFinished: boolean };
 export interface StandingTrendDetail extends StandingTrend {
@@ -23,6 +25,10 @@ export interface StandingTrendDetail extends StandingTrend {
   notFinished: number;
   /** Runs that never ended and never said which agent they belong to, so a check on one agent cannot claim them. */
   unknownAgent: number;
+  /** Results of a check that is off, whose runs got more steps since. They are not counted, because nothing checked those steps. */
+  outdated: number;
+  /** Runs that arrived in this period but say that they started before it. No day can show them. */
+  datedEarlier: number;
   /** When the current rules started, or null when they never changed. `earlier` counts results of older rules in this period. */
   changedAt: number | null;
   earlier: number;
