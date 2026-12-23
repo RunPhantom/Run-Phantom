@@ -232,21 +232,47 @@ export function listRuns(db: Database, dbPath: string, rawQuery: Record<string, 
   }
   if (query.since !== undefined) { where.push("r.started_at >= ?"); params.push(query.since); }
   if (query.until !== undefined) { where.push("r.started_at < ?"); params.push(query.until); }
-  const matching = readRunWindow(db, dbPath, where.join(" AND "), params).filter(row => runMatchesQuery(row, query, statusOf));
+  const page = query.statuses || query.agent || query.model || query.q || (query.sort !== "last_updated_at" && query.sort !== "started_at")
+    ? pageByFacts(readRunWindow(db, dbPath, where.join(" AND "), params), query, statusOf)
+    : pageByTime(db, dbPath, where.join(" AND "), params, query, query.sort);
+  const { rows, total, hasMore, last } = page;
+  return {
+    runs: rows.map(row => toRunListRow(row, now, statusOf(row))),
+    total,
+    hasMore,
+    nextCursor: hasMore && last ? Buffer.from(JSON.stringify([1, query.filterKey, last.value, last.id])).toString("base64url") : null,
+    envelope: query.envelope,
+  };
+}
+
+interface RunPage { rows: readonly RunRow[]; total: number; hasMore: boolean; last: { value: number | null; id: string } | undefined }
+
+/** Status, agent, model, text and the computed sorts come from run facts, so every candidate run is considered. */
+function pageByFacts(candidates: readonly RunRow[], query: RunListQuery, statusOf: (row: RunRow) => RunStatus): RunPage {
+  const matching = candidates.filter(row => runMatchesQuery(row, query, statusOf));
   const keyed = matching.map(row => ({ row, value: sortValue(row, query.sort), id: row.id }));
   keyed.sort((a, b) => compare(a, b, query.order));
   const start = query.cursor ? keyed.findIndex(item => compare(item, query.cursor!, query.order) > 0) : 0;
   const remaining = start < 0 ? [] : keyed.slice(start);
   const page = remaining.slice(0, query.limit);
-  const hasMore = remaining.length > page.length;
-  const last = page[page.length - 1];
-  return {
-    runs: page.map(item => toRunListRow(item.row, now, statusOf(item.row))),
-    total: matching.length,
-    hasMore,
-    nextCursor: hasMore && last ? Buffer.from(JSON.stringify([1, query.filterKey, last.value, last.id])).toString("base64url") : null,
-    envelope: query.envelope,
-  };
+  return { rows: page.map(item => item.row), total: matching.length, hasMore: remaining.length > page.length, last: page[page.length - 1] };
+}
+
+/** The default view needs only stored columns to choose its rows, so SQLite picks the page and a long history is not read. */
+function pageByTime(db: Database, dbPath: string, where: string, params: readonly (string | number)[], query: RunListQuery, column: "last_updated_at" | "started_at"): RunPage {
+  const { total } = db.query(`SELECT COUNT(*) AS total FROM runs r WHERE ${where}`).get(...params) as { total: number };
+  const past = query.order === "asc" ? ">" : "<";
+  const bounded: (string | number)[] = [...params];
+  let page = where;
+  if (query.cursor) {
+    if (query.cursor.value === null) return { rows: [], total, hasMore: false, last: undefined };
+    page += ` AND r.${column} ${past}= ? AND (r.${column} ${past} ? OR r.id ${past} ?)`;
+    bounded.push(query.cursor.value, query.cursor.value, query.cursor.id);
+  }
+  const found = readRunWindow(db, dbPath, page, [...bounded, query.limit + 1], `r.${column} ${query.order}, r.id ${query.order} LIMIT ?`);
+  const rows = found.slice(0, query.limit);
+  const last = rows[rows.length - 1];
+  return { rows, total, hasMore: found.length > rows.length, last: last && { value: last[column], id: last.id } };
 }
 
 export interface RunFacets {
