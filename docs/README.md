@@ -8,7 +8,7 @@ New here? Start with [a first result in five minutes](../README.md#a-first-resul
 | --- | --- |
 | [Example applications](../examples/README.md) | Connect an agent in TypeScript, Python, Go or Rust. |
 | [Claude Code](claude-hooks.md), [Codex](codex-hooks.md), [Cursor](cursor-hooks.md) | Record the sessions of a coding agent. |
-| [Review a run](run-review.md) | Find well-known problems without writing a check. |
+| [Review a run](run-review.md) | Find well-known problems without writing a check, and see what filled the prompt. |
 | [Replay setup](../skills/setup-agent-replay/SKILL.md) | Let Run Phantom run your agent again on a captured input. |
 | [Settings, commands and shortcuts](reference.md) | Change ports and keys, use the command line and the keyboard. |
 
@@ -21,7 +21,7 @@ New here? Start with [a first result in five minutes](../README.md#a-first-resul
 | [Run and compare](dataset-runs.md) | Grade a dataset, repeat cases, import cases and keep them in your repository. |
 | [Run cases with your own command](run-your-own-command.md) | Start any agent once per case from a terminal or CI. |
 | [Prepare a local agent](dataset-execution.md) | Allow Run Phantom to send cases to an agent on your machine. |
-| [Check a fix](../src/evaluations/fix-loop.md) | Run one failed input again and prove that it passes now. |
+| [Check a fix](fix-loop.md) | Run one failed input again, see what changed in the code, and hand the failure to a coding agent. |
 | [Compare and decide a release](evaluation-experiments.md) | Read results, approve a baseline, regrade and use the release gate. |
 | [Release reports and limits](../src/evaluations/release-gates.md) | Check saved results in CI and limit time, tokens and cost. |
 | [Test a prompt](prompt-runs.md) | Send a prompt to a model for every case and compare revisions. |

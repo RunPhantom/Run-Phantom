@@ -50,3 +50,18 @@ and passwords that Run Phantom recognises are hidden.
 
 A model can be wrong, so open the step before you act on an answer. If the run
 gets more steps later, the page says that the answer is about an earlier state.
+
+## What filled the prompt
+
+Long prompts cost money and can bury what matters. Open **What filled the
+prompt** on the **Overview** tab of a run. It shows one bar for each model call,
+split into instructions, conversation, tool results and new text.
+
+**Sent again most** lists the text that was repeated most often, with a link to
+the step that sent it first. A long tool result that is sent again in every call
+is a good candidate for a shorter version.
+
+The sizes are estimates from the length of the text, about four bytes for a
+token, so the provider may count differently. If a prompt was not captured in
+full, the page says that the sizes are too small. This is worked out in your
+browser, and no model is called.

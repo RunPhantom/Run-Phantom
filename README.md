@@ -88,7 +88,8 @@ week or month and lists the runs that need a look.
 Open a run. The header names the failed step. **Span Tree** shows every step on
 a time line, and a selected step shows its error, input and output.
 **Review run** looks for known problems, such as a reply that says something
-worked although the tool failed. See [Review a run](./docs/run-review.md).
+worked although the tool failed. **What filled the prompt** shows which text took
+up the space in each model call. See [Review a run](./docs/run-review.md).
 
 ### 3. Turn it into a check
 
@@ -105,22 +106,24 @@ Change your agent and run the cases again. Choose what fits:
 
 | You want to | Use |
 | --- | --- |
-| Repeat one failed run after a fix | **Check my fix** on the run. See [Check a fix](./src/evaluations/fix-loop.md). |
+| Repeat one failed run after a fix | **Check my fix** on the run. See [Check a fix](./docs/fix-loop.md). |
 | Run all cases with a command | `runphantom eval exec support-agent.json -- bun agent.ts`. See [Run cases with your own command](./docs/run-your-own-command.md). |
 | Run all cases from the page | **Run and compare** on the dataset. See [Run and compare](./docs/dataset-runs.md). |
 | Test a prompt without the agent | **Run on a dataset** on a prompt. See [Test a prompt](./docs/prompt-runs.md). |
 | Repeat a talk with several turns | **Conversations**. See [Play a conversation](./docs/evaluation-conversations.md). |
 
 Agents do not always answer in the same way, so you can run each case up to ten
-times. Repeating a run calls your real agent. It can cost money and change data,
-so Run Phantom asks first.
+times. If a case still fails, **Copy fix brief** gives a coding agent the failed
+check, the first wrong step and the command that proves the fix. Repeating a run
+calls your real agent. It can cost money and change data, so Run Phantom asks
+first.
 
 ### 5. Compare
 
 An experiment is the result of one pass over a dataset. **Compare** puts two of
 them side by side and shows which cases got worse, which were fixed, and the
 first step that differs. **Approve as baseline** makes a good result the one
-that later results are compared with.
+that later results are compared with. Without one, the last full result is used.
 
 ![Two experiments compared. The release gate says Blocked because of two regressions, and the first regression shows which check failed](./screenshots/compare.png)
 
@@ -143,6 +146,17 @@ runphantom eval exec support-agent.json --allow-side-effects -- bun agent.ts
 and keep in your repository. In CI, Run Phantom has to run on the same machine:
 start it with `runphantom start` first. See
 [Decide a release](./docs/evaluation-experiments.md#the-release-gate).
+
+| Command | What it does |
+| --- | --- |
+| `runphantom eval exec` | Starts your own command once per case and decides the release. |
+| `runphantom eval run` | Sends the cases to a [registered local agent](./docs/dataset-execution.md) and decides the release. |
+| `runphantom eval sync` | Compares a dataset file with the saved dataset, and saves it with `--apply`. |
+| `runphantom eval prove` | Runs one failed case again and says whether it is fixed. |
+
+`--baseline approved` compares with the approved baseline.
+`bun scripts/check-evaluation.ts`, in the Run Phantom folder, checks results that
+are already saved and [limits time, tokens and cost](./src/evaluations/release-gates.md).
 
 After the release, [live checks](./docs/live-checks.md) apply the same kinds of
 checks to every new run and count errors that repeat.
@@ -191,7 +205,8 @@ The [examples](./examples/README.md) also cover Python, Go and Rust.
 
 ## Shared projects
 
-Team mode gives colleagues one place for traces, notes and checks. It runs as a **separate service with its own database**.
+Team mode gives colleagues one place for traces, notes and checks. It runs as a
+**separate service with its own database**.
 
 ```bash
 bun run build
@@ -226,7 +241,7 @@ exporter endpoint, setup codes, roles, deployment, backups, and storage limits.
 | [Contributing](./CONTRIBUTING.md) | How to set up the repository and run its checks. Good first tasks are labelled [`good first issue`](https://github.com/RunPhantom/Run-Phantom/labels/good%20first%20issue). |
 | [Discussions](https://github.com/RunPhantom/Run-Phantom/discussions) | Questions and ideas. |
 | [Security](./SECURITY.md) | How to report a security problem in private. |
-| [Credits](./CREDITS.md), [notices](./THIRD_PARTY_NOTICES.md), [research](./RESEARCH.md) | Projects, licences and sources. |
+| [Credits](./CREDITS.md), [notices](./THIRD_PARTY_NOTICES.md), [research](./RESEARCH.md) | Licences and background. |
 
 ## License
 
