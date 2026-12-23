@@ -1,15 +1,18 @@
 import { leavesRequestOpen, libraryRequests } from "../spans/adapters/library-messages";
 import { withoutEllipsis } from "./empty-reply";
 import { isReplyless } from "./own-model-calls";
-import { finishReasons, holdsAdkResponse, readFinish, readShown, readReply } from "./run-review/conversation";
+import { finishReasons, holdsAdkResponse, lastMessageReasons, readFinish, readShown, readReply } from "./run-review/conversation";
 import type { RuleResult, RunEnding, Snapshot } from "./protocol";
+import { stopsInside } from "./unfinished-text";
 import { isResponseKey } from "./tool-requests";
 
-export const CUT_OFF = /^(?:length|max_?tokens|max_?output_?tokens|model_length|max_?length|token_limit|max_?new_?tokens|max_?completion_?tokens|error_limit|incomplete|(?:model_)?context_window(?:_exceeded)?|context_length_exceeded)$/;
-export const FILTERED = /^(?:content[-_]?filter(?:ed)?|safety|recitation|blocklist|prohibited_content|guardrail_intervened|refusal|spii|image_safety|image_prohibited_content|image_recitation|language|model_armor|error_toxic)$/;
+export const CUT_OFF = /^(?:length|max[_-]?tokens|max_?output_?tokens|model_length|max_?length|token_limit|max_?new_?tokens|max_?completion_?tokens|error_limit|incomplete|(?:model_)?context_window(?:_exceeded)?|context_length_exceeded)$/;
+export const FILTERED = /^(?:content[-_]?filter(?:ed)?|safety|recitation|blocklist|prohibited_content|guardrail_intervened|refusal|sensitive|spii|image_safety|image_prohibited_content|image_recitation|language|model_armor|error_toxic)$/;
 export const BROKEN_OFF = /^(?:error|failed|failure|malformed_(?:function_call|response|tool_use|model_output)|unexpected_tool_call|too_many_tool_calls|missing_thought_signature|cancell?ed|user_cancel|abort(?:ed)?|interrupted|timeout|network_error|insufficient_system_resource)$/;
 /** The model was not done, and somebody had to go on with the call. */
 export const PAUSED = /^(?:pause_turn|in_progress|queued|time_limit)$/;
+
+const NO_REASON = /^(?:unknown|other|null|none|(?:finish_reason_)?unspecified)$/;
 
 export interface EndingStep {
   id: string; type: string | null; failed: boolean; started: number | null; ended: number | null;
@@ -22,6 +25,8 @@ export interface EndingStep {
   events: ReadonlyArray<{ name: string; attributes: Record<string, unknown> }>;
   /** The exporter dropped attributes, and the reason may have been one of them. */
   lossy: boolean;
+  /** When an exception was recorded on a step whose status nobody set. */
+  raised?: number | null;
 }
 export interface EndingEvidence {
   steps: readonly EndingStep[];
@@ -79,6 +84,23 @@ function failedChains(steps: readonly EndingStep[]): EndingStep[] {
   const { outside, latest } = workOutside(steps), holding = new Set(outside.flatMap(step => isModelCall(step) ? step.above : []));
   return outside.filter(step => step.failed && holding.has(step.id) && !["AGENT_ROOT", "LLM_GENERATION", "TOOL_CALL"].includes(step.type ?? "") && latest < endOf(step));
 }
+
+/**
+ * An application that records an exception and forgets the status leaves the step looking fine. The exception ended the step when
+ * nothing went on after it: a model call then has no reply, and an agent began no other step.
+ */
+function withExceptions(steps: readonly EndingStep[]): readonly EndingStep[] {
+  if (!steps.some(step => typeof step.raised === "number")) return steps;
+  return steps.map(step => {
+    const { raised } = step;
+    if (typeof raised !== "number" || step.failed) return step;
+    const ended = isModelCall(step) ? !step.output?.trim() && !(step.attributes && readReply(step.attributes, step.output).text.trim())
+      : (step.type === "AGENT_ROOT" || !step.above.length) && !steps.some(other => other !== step && other.above.includes(step.id) && endOf(other) > raised);
+    return ended ? { ...step, failed: true } : step;
+  });
+}
+/** Only letters and digits, because an agent can change the formatting of what a model wrote. */
+const lettersOf = (text: string) => text.replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 
 /** Whether the outermost steps say that the run failed. */
 function crashed({ steps }: EndingEvidence): boolean {
@@ -206,7 +228,8 @@ function foundBy(output: string | null): string[] {
  * How the agent stopped. A check for something that must not happen passes on any run that broke off before it could
  * happen, so the ending is evidence that every pass needs.
  */
-export function runEnding(evidence: EndingEvidence): RunEnding {
+export function runEnding(recorded: EndingEvidence): RunEnding {
+  const evidence = { ...recorded, steps: withExceptions(recorded.steps) };
   if (crashed(evidence)) return "failed";
   const { steps, reply } = evidence, tools = new Set(steps.filter(step => step.type === "TOOL_CALL").map(step => step.id)), models = workOf(steps);
   const outer = new Set(models.flatMap(step => step.above));
@@ -257,9 +280,26 @@ export function runEnding(evidence: EndingEvidence): RunEnding {
     || sameInstructions(other, call) && (shown(call).length <= 2 ? !written(other).text.trim() && firstOf(other, MODELS) === firstOf(call, MODELS) : shown(other) === shown(call));
   const recovered = (call: Call) => worked.some(other => isAfter(other, call) && (!other.inTool || call.inTool) && tookOver(other, call)) || !!author && !stopped(author.finish) && startOf(call) < endOf(author) && !author.above.includes(call.id);
   if (calls.some(call => call.broken && !recovered(call))) return "modelFailed";
+  /** An agent can put its reply together from what several calls wrote. A part that was cut, or that is missing because its call failed, is a part of the reply. */
+  function partsEnding(): RunEnding | null {
+    const replies = texts.map(lettersOf);
+    if (!replies.length || !calls.some(call => call.broken || !call.wrapper && stopped(call.finish))) return null;
+    const parts = worked.filter(call => !call.inTool && !written(call).asks).map(call => ({ call, own: lettersOf(written(call).text) })).filter(({ own }) => own && replies.some(text => text.includes(own)));
+    for (const { call, own } of parts) {
+      const cut = PAUSED.test(call.finish.at(-1) ?? "") ? null : stopped(call.finish), { text } = written(call), quoted = JSON.stringify(text.trim()).slice(1, -1);
+      if (!cut || own.length < MIN_PART) continue;
+      const madeUp = parts.some(({ call: other, own: next }) => other !== call && isAfter(other, call) && !stopped(other.finish)
+        && (next.includes(own) || shown(other).includes(quoted) || texts.some(whole => whole.includes(text + written(other).text))));
+      if (!madeUp) return cut;
+    }
+    const wrote = new Set(parts.map(({ own }) => own).filter(own => own.length >= MIN_PART)), several = [...wrote].filter(own => ![...wrote].some(other => other !== own && other.includes(own))).length > 1;
+    const missing = several && calls.some(call => call.broken && !call.inTool && !call.wrapper && !worked.some(other => isAfter(other, call) && (ranTool(other) || asksTheSame(question(call), question(other)))));
+    return missing ? "modelFailed" : null;
+  }
 
   // A plan or a draft can be longer than the answer beside it, so no whole text makes up for one that was cut.
   for (const { call } of shares) { const cut = stopped(call.finish); if (cut) return cut; }
+  const joined = partsEnding(); if (joined) return joined;
   const outside = worked.filter(call => !call.inTool), last = author ?? lastOf(outside.length ? outside : worked);
   const ending = stopped(last?.finish ?? []);
   if (ending) return ending;
@@ -274,7 +314,7 @@ export function runEnding(evidence: EndingEvidence): RunEnding {
   const agent = lastOf(steps.filter(step => evidence.agents.has(step.id))), around = steps.filter(step => step === agent || step.id === reply.spanId || outer.has(step.id) && last?.above.includes(step.id));
   // With several calls below it, a step may add up all their reasons, and only the last one is about the end.
   for (const step of around) if (step.attributes) {
-    const reasons = finishReasons(step.attributes), final = reasons.length > 1 && calls.filter(call => call.above.includes(step.id)).length > 1 ? reasons.slice(-1) : reasons;
+    const reasons = [...finishReasons(step.attributes), ...lastMessageReasons(step.attributes)], final = reasons.length > 1 && calls.filter(call => call.above.includes(step.id)).length > 1 ? reasons.slice(-1) : reasons;
     const found = stopped(final);
     if (found) return found;
     if (final.some(reason => BROKEN_OFF.test(reason))) return "modelFailed";
@@ -295,6 +335,11 @@ export function runEnding(evidence: EndingEvidence): RunEnding {
     }
   }
   if (last && (!last.attributes || last.lossy && !last.finish.length)) return "unreadable";
+  // A stream that broke off often leaves no reason, or one that says nothing.
+  if (last && last.finish.every(reason => NO_REASON.test(reason)) && stopsInside(written(last).text)) return "unreadable";
+  // The model waited for a tool that crashed, and never got to answer. What the agent returned is its own fixed text.
+  if (last && !author && texts.length && isOpenRequest(last, written(last).asks) && !evidence.answersWithTool?.(last.id)
+    && lastOf(steps.filter(step => step.type === "TOOL_CALL" && !step.above.some(id => tools.has(id)) && startOf(step) >= startOf(last)))?.failed) return "failed";
   // Nobody recorded a reply of the agent, and the last thing that the model did was to ask for a tool. A loop that reached its limit ends like this.
   return last && reply.unrecorded && isOpenRequest(last, written(last).asks) && !evidence.answersWithTool?.(last.id) ? "unanswered" : "finished";
 }

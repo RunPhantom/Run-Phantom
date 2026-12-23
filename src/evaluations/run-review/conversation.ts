@@ -160,10 +160,13 @@ export interface Exchange {
   outputRecorded: boolean;
 }
 
+/** Some exporters write the number that Gemini uses for a reason. */
+const GEMINI_REASONS = ["unspecified", "stop", "max_tokens", "safety", "recitation", "other", "blocklist", "prohibited_content", "spii", "malformed_function_call"];
 function collectReasons(value: unknown, found: string[], depth = 0): void {
   if (depth > 6) return;
   const parsed = typeof value === "string" && /^\s*[[{]/.test(value) ? parseJsonOrRaw(value) : value;
-  if (typeof parsed === "string") { if (bare(parsed)) found.push(bare(parsed)); }
+  if (typeof parsed === "number" || typeof parsed === "string" && /^\d{1,2}$/.test(parsed.trim())) found.push(GEMINI_REASONS[Number(parsed)] ?? "other");
+  else if (typeof parsed === "string") { if (bare(parsed)) found.push(bare(parsed)); }
   else if (Array.isArray(parsed)) for (const item of parsed) collectReasons(item, found, depth + 1);
   else if (isObject(parsed) && typeof parsed.unified === "string") collectReasons(parsed.unified, found, depth + 1);
 }
@@ -209,6 +212,12 @@ function eventReasons(events: ReadonlyArray<{ name: string; attributes: Fields }
     found.push(...finishReasons(attributes));
     for (const value of Object.values(attributes)) if (typeof value === "string" && /^\s*[[{]/.test(value)) nestedFinish(value, found);
   }
+}
+/** The reason in the last message that an agent step states. Earlier messages had reasons of their own. */
+export function lastMessageReasons(attributes: Fields): string[] {
+  const stated = attributes["gen_ai.output.messages"], messages = typeof stated === "string" ? parseJsonOrRaw(stated) : null, last = Array.isArray(messages) ? messages.at(-1) : null, found: string[] = [];
+  if (isObject(last)) for (const [key, value] of Object.entries(last)) if (FINISH_KEY.test(key)) collectReasons(value, found);
+  return found;
 }
 /** Every reason that a model call gives for its end. What its attributes state directly comes before anything found inside the recorded response. */
 export function readFinish(attributes: Fields, output: string | null, events: ReadonlyArray<{ name: string; attributes: Fields }> = [], indexed = expandIndexed(attributes)): string[] {
