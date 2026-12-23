@@ -12,16 +12,16 @@ afterAll(() => close());
 
 const J = JSON.stringify, T = 1_795_000_000_000;
 type Span = Parameters<typeof insertRun>[1][number];
-type Refund = { at: number; id?: string; library?: string; failed?: boolean; args?: unknown };
+type Refund = { at: number; id?: string; library?: string; failed?: boolean; args?: unknown; result?: unknown; name?: string };
 /** The model asks for one refund for each different call ID, and every entry is one recorded step. */
 function capture(name: string, refunds: Refund[], models = 1): void {
   const asked = [...new Set(refunds.map(({ id = "call-1" }) => id))], args = { orderId: "4471" };
   const model = (id: string, at: number, parts: unknown[], finish: string): Span => ({ id, parent: "root", name: "chat", type: "LLM_GENERATION", start: T + at, end: T + at + 5, attributes: { "gen_ai.operation.name": "chat", "gen_ai.response.id": `resp-${at}-abcdefgh1234567`,
     "gen_ai.input.messages": J([{ role: "user", parts: [{ type: "text", content: "Refund order 4471" }] }]), "gen_ai.output.messages": J([{ role: "assistant", parts, finish_reason: finish }]), "gen_ai.response.finish_reasons": [finish] } });
   insertRun(name, [{ id: "root", parent: null, name: "agent", type: "AGENT_ROOT", start: T, end: T + 900, input: "Refund order 4471", output: "I refunded order 4471." },
-    model("ask", 10, asked.map(id => ({ type: "tool_call", id, name: "issue_refund", arguments: args })), "tool_calls"),
-    ...refunds.map(({ at, id = "call-1", library = "one", failed, args: given = args }, index): Span => ({ id: `refund-${index}`, parent: "root", name: "execute_tool issue_refund", type: "TOOL_CALL", status: failed ? "ERROR" : "OK", start: T + at, end: T + at + 50,
-      attributes: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "issue_refund", "gen_ai.tool.call.id": id, "otel.scope.name": library, ...(given ? { "gen_ai.tool.call.arguments": J(given) } : {}), "gen_ai.tool.call.result": J({ ok: !failed }) } })),
+    model("ask", 10, asked.map(id => ({ type: "tool_call", id, name: refunds.find(item => (item.id ?? "call-1") === id)!.name ?? "issue_refund", arguments: args })), "tool_calls"),
+    ...refunds.map(({ at, id = "call-1", library = "one", failed, args: given = args, result = { ok: !failed }, name: called = "issue_refund" }, index): Span => ({ id: `refund-${index}`, parent: "root", name: `execute_tool ${called}`, type: "TOOL_CALL", status: failed ? "ERROR" : "OK", start: T + at, end: T + at + 50,
+      attributes: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": called, "gen_ai.tool.call.id": id, "otel.scope.name": library, ...(given ? { "gen_ai.tool.call.arguments": J(given) } : {}), ...(result ? { "gen_ai.tool.call.result": J(result) } : {}) } })),
     ...Array.from({ length: models }, (_, index) => ({ ...model("answer", 800, [{ type: "text", content: "I refunded order 4471." }], "stop"), id: `answer-${index}` }))].map(span => ({ ...span, id: `${name}-${span.id}`, parent: span.parent && `${name}-${span.parent}` })));
 }
 const refund = "issue_refund", count = (max: number, groupBy = ""): Rule => ({ kind: "toolCount", name: refund, groupBy, max }), path = (operation: "exact" | "unordered" | "required" | "forbidden" | "allowed" | "sequence", ...names: string[]): Rule => ({ kind: "tools", operation, names });
@@ -68,9 +68,37 @@ describe("two real calls stay two", () => {
     expect(problems(review("mixed")).join()).toContain("issue_refund ran 2 times with the same input");
   });
 });
-test("a model call that two libraries recorded does not fill a minimum", () => {
+test("many calls that were all recorded twice still decide what every reading agrees on", () => {
+  const pairs = (failed: boolean): Refund[] => Array.from({ length: 21 }, (_, index) => [{ at: 100 + index, id: `c${index}`, failed: failed && index === 7 }, { at: 100 + index, id: `c${index}`, library: "two", failed: failed && index === 7 }]).flat();
+  capture("many", pairs(false)); capture("many-failed", pairs(true));
+  expect([path("forbidden", refund), path("allowed", "other"), count(0), calls(0), count(20), errors(0), path("required", refund), count(42), count(30)].map(rule => status("many", rule).status)).toEqual(["fail", "fail", "fail", "fail", "fail", "pass", "pass", "pass", "inconclusive"]);
+  expect([0, 1, 2].map(max => status("many-failed", errors(max)).status)).toEqual(["fail", "inconclusive", "pass"]);
+});
+test("any of the repeated steps can be the second record", () => {
+  capture("two-tools", [{ at: 100, id: "a", name: "send_mail" }, { at: 101, id: "a", name: "send_mail", library: "two" }, { at: 200, id: "b" }, { at: 201, id: "b", library: "two" }]);
+  for (const names of [["send_mail", "send_mail", refund], ["send_mail", refund, refund], ["send_mail", refund]]) expect(status("two-tools", path("unordered", ...names)).status, names.join()).toBe("inconclusive");
+  expect(status("two-tools", path("unordered", "send_mail", "send_mail", "send_mail", refund)).status).toBe("fail");
+});
+describe("what only one of the steps states reaches the review", () => {
+  const partial = { sent: 480, failed: 12, total: 492 };
+  test.each([["the richer step comes second", [{ at: 100, result: null }, { at: 101, library: "two", args: null, result: partial }]], ["both have a result", [{ at: 100, result: { sent: 480 } }, { at: 101, library: "two", result: partial }]],
+    ["three steps", [{ at: 100, args: null, result: null }, { at: 101, library: "two", result: partial }, { at: 102, library: "three", result: null }]]] as Array<[string, Refund[]]>)("%s", (name, refunds) => {
+    capture(name, refunds);
+    expect(problems(review(name))).toEqual(["issue_refund failed for 12 of 492 items"]);
+  });
+  test("one failure that two of three steps state is one failure", () => {
+    capture("two-of-three", [{ at: 100 }, { at: 101, library: "two", failed: true }, { at: 102, library: "three", failed: true }]);
+    expect([0, 1, 2].map(max => status("two-of-three", errors(max)).status)).toEqual(["fail", "inconclusive", "pass"]);
+  });
+});
+test("a model call that two libraries recorded leaves only the numbers open that it could change", () => {
   capture("models", [{ at: 100 }], 2); capture("one-model", [{ at: 100 }]);
-  const atLeast = (min: number): Rule => ({ kind: "limit", measure: "modelCalls", min });
-  expect(status("models", atLeast(3)).status).toBe("inconclusive");
-  expect([2, 3].map(min => status("one-model", atLeast(min)).status)).toEqual(["pass", "fail"]);
+  const limit = (min?: number, max?: number): Rule => ({ kind: "limit", measure: "modelCalls", ...(min === undefined ? {} : { min }), ...(max === undefined ? {} : { max }) });
+  expect([limit(3), limit(4), limit(2), limit(undefined, 1), limit(undefined, 2), limit(undefined, 10)].map(rule => status("models", rule).status)).toEqual(["inconclusive", "fail", "pass", "fail", "inconclusive", "pass"]);
+  expect([limit(2), limit(3)].map(rule => status("one-model", rule).status)).toEqual(["pass", "fail"]);
+});
+test("a server that repeats its response ID for one call after the other does not make them one", () => {
+  const model = (id: string, start: number): Span => ({ id: `local-${id}`, parent: "local-root", name: "chat", type: "LLM_GENERATION", start: T + start, end: T + start + 10, attributes: { "gen_ai.operation.name": "chat", "gen_ai.response.id": "chatcmpl-1", "gen_ai.output.messages": J([{ role: "assistant", parts: [{ type: "text", content: "Hi" }] }]) } });
+  insertRun("local", [{ id: "local-root", parent: null, name: "agent", type: "AGENT_ROOT", start: T, end: T + 90, input: "Hi", output: "Hi" }, model("a", 10), model("b", 20), model("c", 30)]);
+  expect(status("local", { kind: "limit", measure: "modelCalls", min: 3, max: 3 }).status).toBe("pass");
 });

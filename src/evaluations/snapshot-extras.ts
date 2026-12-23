@@ -27,7 +27,7 @@ export type CleanText = (value: unknown) => { value: string | null; redacted: bo
  */
 export function addSnapshotExtras(snapshot: Snapshot, spans: readonly CapturedSpan[], clean: CleanText, limit: number = L.MAX_SNAPSHOT): Snapshot {
   let room = limit - size(snapshot);
-  const add = <K extends "toolInventory" | "modelCalls" | "reportedChecks">(key: K, value: Snapshot[K]): boolean => {
+  const add = <K extends "toolInventory" | "modelCalls" | "repeatedModelCalls" | "reportedChecks">(key: K, value: Snapshot[K]): boolean => {
     const cost = size({ [key]: value });
     if (cost > room) return false;
     snapshot[key] = value; room -= cost;
@@ -41,7 +41,9 @@ export function addSnapshotExtras(snapshot: Snapshot, spans: readonly CapturedSp
   }
   markRepeats(snapshot, spans, limit);
   room = limit - size(snapshot);
-  add("modelCalls", snapshot.complete ? countModelCalls(spans) : null);
+  const counted = snapshot.complete ? countModelCalls(spans) : null;
+  // Without room for the doubt, the number must not stand alone.
+  add("modelCalls", counted?.repeats && !add("repeatedModelCalls", counted.repeats) ? null : counted?.calls ?? null);
   const reported = readReportedChecks(spans, clean);
   while (!add("reportedChecks", reported) && reported.items.length) { reported.items.pop(); reported.complete = false; }
 
@@ -76,14 +78,25 @@ const cost = (result: ToolResultEvidence) => size({ result });
 const shed = ({ source }: ToolResultEvidence): ToolResultEvidence => ({ status: "shed", source, format: null, value: null });
 
 const RESPONSE_IDS = ["gen_ai.response.id", "ai.response.id", "llm.response.id"];
-/** Two tracing libraries can write a step each for one model call. A server that numbers its responses gives two calls the same ID, but not at the same time. */
-function isSameResponse({ attributes: left, row: a }: CapturedSpan, { attributes: right, row: b }: CapturedSpan): boolean {
-  const [id, other] = [left, right].map(attributes => RESPONSE_IDS.map(key => attributes?.[key]).find(value => typeof value === "string" && value));
-  return id !== undefined && id === other && a.start_time_ms! <= b.end_time_ms! && b.start_time_ms! <= a.end_time_ms!;
+/**
+ * How many model calls may be a second record of another one. Two tracing libraries give both the same response ID and
+ * overlapping times. A server that numbers its responses repeats an ID as well, but for one call after the other.
+ */
+function countRepeats(calls: readonly CapturedSpan[]): number {
+  const ends = new Map<string, number>();
+  let repeats = 0;
+  for (const { attributes, row } of [...calls].sort((a, b) => a.row.start_time_ms! - b.row.start_time_ms!)) {
+    const id = RESPONSE_IDS.map(key => attributes?.[key]).find((value): value is string => typeof value === "string" && !!value);
+    if (id === undefined) continue;
+    const before = ends.get(id), start = row.start_time_ms!, end = row.end_time_ms!;
+    if (before !== undefined && (start < before || start === end && start === before)) repeats++;
+    ends.set(id, Math.max(before ?? 0, end));
+  }
+  return repeats;
 }
 
 /** SDKs that wrap a model call in a span of their own name the inner one after it: ai.generateText and ai.generateText.doGenerate. */
-function countModelCalls(spans: readonly CapturedSpan[]): number | null {
+function countModelCalls(spans: readonly CapturedSpan[]): { calls: number; repeats: number } | null {
   const calls = new Map(spans.filter(span => span.row.span_type === "LLM_GENERATION").map(span => [span.row.id, span]));
   const wrappers = new Set<string>();
   const enclosing = ({ ancestors }: CapturedSpan) => ancestors.flatMap(id => calls.get(id) ?? []);
@@ -92,9 +105,8 @@ function countModelCalls(spans: readonly CapturedSpan[]): number | null {
     if (typeof inner === "string" && typeof name === "string" && inner.startsWith(`${name}.`)) wrappers.add(outer.row.id);
   }
   const real = [...calls.values()].filter(call => !wrappers.has(call.row.id));
-  if (real.some((call, index) => real.slice(0, index).some(other => isSameResponse(call, other)))) return null;
   // Any other nesting may describe one request twice, so the count is unknown.
-  return real.some(call => enclosing(call).some(outer => !wrappers.has(outer.row.id))) ? null : real.length;
+  return real.some(call => enclosing(call).some(outer => !wrappers.has(outer.row.id))) ? null : { calls: real.length, repeats: countRepeats(real) };
 }
 
 /** Half a JSON document is not the text a tool returned. A log line that starts with a bracket is, because it closes it. */
@@ -191,7 +203,7 @@ export function fitSnapshotExtras<T extends FrozenCase>(cases: readonly T[], lim
   };
   const shedResults = ({ tools }: Snapshot) => { for (const tool of tools) if (tool.result?.status === "available") tool.result = shed(tool.result); };
   const dropResults = ({ tools }: Snapshot) => { for (const tool of tools) delete tool.result; };
-  const dropRest = (snapshot: Snapshot) => { delete snapshot.reportedChecks; delete snapshot.modelCalls; if (snapshot.toolInventory) snapshot.toolInventory = "shed"; };
+  const dropRest = (snapshot: Snapshot) => { delete snapshot.reportedChecks; delete snapshot.modelCalls; delete snapshot.repeatedModelCalls; if (snapshot.toolInventory) snapshot.toolInventory = "shed"; };
   for (const change of [shedResults, dropResults]) { give(unread, change); give(read, change); }
   give(cases.filter(item => !item.case.rules.some(rule => rule.kind === "reported")), snapshot => { delete snapshot.reportedChecks; });
   give(cases, dropRest);

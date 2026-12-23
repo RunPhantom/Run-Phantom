@@ -25,6 +25,13 @@ interface Measured { value: ExactNumber; sentence: string; spanIds: string[] }
 
 function evaluate(rule: LimitRule, snapshot: Snapshot): CheckOutcome {
   const { kind: _kind, measure: _measure, tool: _tool, ...expected } = rule;
+  const { repeatedModelCalls: repeats = 0, ...once } = snapshot;
+  if (rule.measure === "modelCalls" && repeats && snapshot.modelCalls) {
+    const [most, least] = [snapshot.modelCalls, snapshot.modelCalls - repeats].map(modelCalls => evaluate(rule, { ...once, modelCalls }));
+    // Too many with every record and too few without the repeated ones is no failure that both readings share.
+    const agreed = most.status === least.status && !(most.status === "fail" && rule.min !== undefined && rule.max !== undefined && snapshot.modelCalls > rule.max && snapshot.modelCalls - repeats < rule.min);
+    return agreed ? most : { status: "inconclusive", reason: "Two records of a model call carry the same response ID at the same time, so they may describe one call or two.", expected };
+  }
   const measured = rule.measure === "modelCalls" ? measureModelCalls(rule, snapshot) : measureTools(rule, snapshot);
   if (typeof measured === "string") return { status: "inconclusive", reason: measured, expected };
   const actual = toNumber(measured.value), outcome = { actual, expected, spanIds: measured.spanIds };

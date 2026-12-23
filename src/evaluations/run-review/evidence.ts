@@ -4,6 +4,7 @@ import { outputCompletionEvidence, type OutputCompletion } from "../../spans/com
 import { parseJsonOrRaw } from "../../spans/adapters/helpers";
 import { normalizeStoredSpan } from "../../spans/normalize";
 import { captureCompletion } from "../../spans/normalized";
+import { groupBy } from "../checks/tool-evidence";
 import { loadSnapshot } from "../loader";
 import type { Snapshot } from "../protocol";
 import { parseId } from "../validation-primitives";
@@ -171,12 +172,20 @@ function assemble(snapshot: Snapshot, run: { last_updated_at: number; finished: 
     call.absorbed ||= outer.failure === null;
     call.copy ||= outer.name === call.name && sameInput(outer.args, call.args);
   }
-  // Two tracing libraries can write a step each for one call. The step that holds more is kept, and a failure is never dropped.
-  for (const { spanId, sameCallAs } of snapshot.tools) {
-    const call = bySpan.get(spanId), first = sameCallAs === undefined ? undefined : bySpan.get(sameCallAs);
-    if (!call || !first || call.copy || first.copy) continue;
-    const known = (item: ReviewCall) => Number(item.failure !== null) * 4 + Number(item.argsKnown) * 2 + Number(item.resultKnown), [kept, dropped] = known(call) > known(first) ? [call, first] : [first, call];
-    dropped.copy = true; kept.twice = true;
+  // Two tracing libraries can write a step each for one call. One step is kept, and it gets everything that only the others hold.
+  const copies = groupBy(snapshot.tools.filter(tool => tool.sameCallAs !== undefined), tool => tool.sameCallAs!);
+  for (const [first, others] of copies) {
+    const group = [first, ...others.map(tool => tool.spanId)].flatMap(id => bySpan.get(id) ?? []).filter(call => !call.copy);
+    if (group.length < 2) continue;
+    const said = (call: ReviewCall) => [call.failure !== null, call.partial !== null, call.doubtful !== null, call.argsKnown, call.resultKnown].reduce((sum, known, index) => sum + (known ? 2 ** (4 - index) : 0), 0);
+    const kept = group.reduce((best, call) => said(call) > said(best) ? call : best);
+    kept.twice = true;
+    for (const call of group) if (call !== kept) {
+      if (!kept.argsKnown && call.argsKnown) { kept.args = call.args; kept.argsKnown = true; }
+      if (!kept.resultKnown && call.resultKnown) { kept.result = call.result; kept.resultKnown = true; }
+      kept.failure ??= call.failure; kept.partial ??= call.partial; kept.doubtful ??= call.doubtful; kept.hard ||= call.hard;
+      call.copy = true;
+    }
   }
   const written = snapshot.output.spanId, author = modelCalls.find(call => call.spanId === written) ?? modelCalls.at(-1) ?? null;
   const spans = runErrorEvidenceFromSpans(rows);

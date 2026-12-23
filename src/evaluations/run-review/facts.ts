@@ -254,8 +254,9 @@ function reviewRepeats(calls: readonly ReviewCall[], { modelCalls }: ReviewEvide
     else if (same) draft(circles ? "problem" : "note", WAITING.test(found[0]) ? "It was waiting for something that had not finished." : done.length >= LOOP ? "It returned the same answer each time. The agent went in circles." : "It returned the same answer each time, so the later calls added cost and no information.");
   }
   const twice = [...new Set(calls.filter(call => call.twice).map(call => shown(call.name)))].slice(0, 3).join(", ");
-  if (twice) return { drafts, any: [...groups.values()].some(group => group.length > 1), gap: `Two steps for ${twice} carry the same call ID at the same time. They were read as one call that two tracing libraries recorded.` };
-  return { drafts, gap: open.length ? `Whether ${[...new Set(open)].join(", ")} was meant to run more than once could not be decided.` : null, any: [...groups.values()].some(group => group.length > 1) };
+  const gaps = [open.length ? `Whether ${[...new Set(open)].join(", ")} was meant to run more than once could not be decided.` : "",
+    twice ? `Several steps for ${twice} carry the same call ID at the same time. They were read as one call that more than one tracing library recorded.` : ""].filter(Boolean);
+  return { drafts, gap: gaps.length ? gaps.join(" ") : null, any: [...groups.values()].some(group => group.length > 1) };
 }
 
 const LENGTH = /^(?:length|max_?tokens|max_?output_?tokens|model_length|max_?length|token_limit|incomplete|(?:model_)?context_window(?:_exceeded)?|context_length_exceeded)$/, FILTER = /^(?:content[-_]?filter(?:ed)?|safety|recitation|blocklist|prohibited_content|guardrail_intervened|refusal|spii|image_safety)$/;

@@ -194,6 +194,8 @@ export interface Snapshot {
   /** Present when tool requests in model output were compared with executed tool spans. `toolsComplete` and the fields beside it hold the answer. Absent means that nobody looked. */
   toolInventory?: "reconciled" | "shed";
   modelCalls?: number | null;
+  /** How many of them may be a second record of the same call. */
+  repeatedModelCalls?: number;
   reportedChecks?: { complete: boolean; items: ReportedCheck[] };
   origin?: "promptRun";
   /** Absent when the trace has no system prompt and no other messages, or when it was saved before they were recorded. */
