@@ -86,8 +86,8 @@ function Editor({ saved, latest, onCreated }: { saved: ScenarioRevision | null; 
   /** Typing goes on while a save runs, so only the draft that was sent is marked as saved. */
   async function save(over = base): Promise<ScenarioRevision | null> {
     if (saving) return null;
-    if (!dirty && base && over === base) return base;
     notify("");
+    if (!dirty && base && over === base) return stillThere(base);
     const loose = root.current?.querySelector<HTMLElement>("[data-unfinished]");
     if (loose) {
       const turn = Number(loose.closest<HTMLElement>("[data-turn]")?.dataset.turn), check = loose.closest<HTMLElement>("[data-check]")?.dataset.check ?? null;
@@ -130,11 +130,26 @@ function Editor({ saved, latest, onCreated }: { saved: ScenarioRevision | null; 
       return null;
     } finally { if (isCurrent()) setSaving(false); }
   }
+  /** With nothing to save, the page must still not claim that a conversation is there which was changed or deleted elsewhere. */
+  async function stillThere(shown: ScenarioRevision): Promise<ScenarioRevision | null> {
+    try {
+      const newest = await conversationsApi.scenario(shown.scenarioId);
+      if (!isCurrent()) return null;
+      if (newest.version === shown.version) return shown;
+      queryClient.setQueryData(["evaluations", "conversation", newest.scenarioId], newest);
+      notify(`Revision ${newest.version} was saved somewhere else. It is shown now.`);
+    } catch (cause) {
+      if (!isCurrent()) return null;
+      if (cause instanceof ApiError && cause.status === 404) { setDeleted(true); pointOut(); }
+      else showProblem(cause instanceof Error ? cause.message : "The conversation could not be read.");
+    }
+    return null;
+  }
   async function saveOnly(over = base) {
     // The button of a question goes away with it.
     if (over !== base) saveButton.current?.focus();
     const next = await save(over);
-    if (next) notify(`Saved as revision ${next.version}.`, conversationPath(next.scenarioId));
+    if (next && next !== base) notify(`Saved as revision ${next.version}.`, conversationPath(next.scenarioId));
   }
   async function openPlay() {
     const next = await save();
@@ -175,7 +190,7 @@ function Editor({ saved, latest, onCreated }: { saved: ScenarioRevision | null; 
     {conflict && base && <div ref={alert} tabIndex={-1} role="alert" className="evaluation-alert"><span>Revision {conflict.version} was saved somewhere else. Your changes are still here, but they are not saved.</span>
       <span className="flex flex-wrap gap-2"><Button size="sm" variant="outline" onClick={() => void saveOnly(conflict)}>Save mine as revision {conflict.version + 1}</Button>
         <Button size="sm" variant="destructive-outline" onClick={() => takeNewer(conflict)}>Discard mine and load revision {conflict.version}</Button></span></div>}
-    {deleted && <div ref={alert} tabIndex={-1} role="alert" className="evaluation-alert"><span>This conversation was deleted somewhere else. Your changes are still here, but they are not saved.</span>
+    {deleted && <div ref={alert} tabIndex={-1} role="alert" className="evaluation-alert"><span>This conversation was deleted somewhere else. {dirty ? "Your changes are still here, but they are not saved." : "This page holds the last copy."}</span>
       <Button size="sm" variant="outline" onClick={() => void saveOnly(null)}>Save as a new conversation</Button></div>}
     {readOnly && <div className="evaluation-notice"><span>You are viewing revision {saved.version}. The latest is {latest}.</span><Link to={conversationPath(saved.scenarioId)}>Go to latest</Link></div>}
     {play.run && <button type="button" className="conversation-jump" onClick={() => { result.current?.focus({ preventScroll: true }); result.current?.closest("section")?.scrollIntoView({ block: "start" }); }}><Mark name={playMark(play.run)} /><span>See the result</span></button>}
@@ -208,8 +223,10 @@ function Editor({ saved, latest, onCreated }: { saved: ScenarioRevision | null; 
 }
 
 function CopyDialog({ dirty, onClose, onCopied, returnFocus }: { returnFocus: () => HTMLElement | null | undefined; dirty: boolean; onClose: () => void; onCopied: (draft: ConversationDraft) => void }) {
-  const [runId, setRunId] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState(""), [asking, setAsking] = useState(false), request = useRef<AbortController | null>(null), focus = useReturnFocus(returnFocus);
+  const [runId, setRunId] = useState(""), [busy, setBusy] = useState(false), [error, setError] = useState(""), [asking, setAsking] = useState(false), problem = useRef<HTMLParagraphElement>(null), request = useRef<AbortController | null>(null), focus = useReturnFocus(returnFocus);
   useEffect(() => () => request.current?.abort(), []);
+  // The button that was pressed is disabled while it copies, which drops its focus.
+  useEffect(() => { if (error) problem.current?.focus(); }, [error]);
   async function copy() {
     const controller = request.current = new AbortController(); setBusy(true); setError("");
     try { const draft = draftFromCaptures(await evaluationsApi.scenarioTurns(runId.trim(), controller.signal)); if (!controller.signal.aborted) onCopied(draft); }
@@ -219,7 +236,7 @@ function CopyDialog({ dirty, onClose, onCopied, returnFocus }: { returnFocus: ()
   return <><Dialog open onOpenChange={open => { if (!open) onClose(); }}>
     <DialogContent title="Start from a captured run" description="Copies what the user said in each turn. You decide what your agent should answer, because the captured answers may be wrong." className="conversation-dialog evaluation-dialog-body max-w-[640px]" onOpenAutoFocus={focus.capture} onCloseAutoFocus={focus.restore}>
       <div className="mt-5 grid gap-4"><ScenarioRunPicker value={runId} busy={busy} onChange={value => { setError(""); setRunId(value); }} onStart={() => { if (dirty) setAsking(true); else void copy(); }} action={null} />
-        {error && <p role="alert" className="evaluation-alert">{error}</p>}</div>
+        {error && <p ref={problem} tabIndex={-1} role="alert" className="evaluation-alert">{error}</p>}</div>
     </DialogContent></Dialog>
     <ConfirmDialog open={asking} title="Replace what you wrote?" description="The copied messages take its place." confirmLabel="Replace" onOpenChange={setAsking} onConfirm={() => { void copy(); }} /></>;
 }

@@ -27,7 +27,7 @@ export class PassWatch {
    * `look` withdraws the result when its evidence no longer stands and says whether it is still a pass. `carriers` are the
    * runs that name its conversation or a turn in any step, which the run itself does not always show.
    */
-  constructor(private readonly db: Database, private readonly look: (id: string, carriers: readonly string[]) => boolean) {}
+  constructor(private readonly db: Database, private readonly look: (id: string, carriers: readonly string[], write?: boolean) => boolean) {}
 
   /** Called before each message, because another trace can arrive before the last turn is checked. */
   playing(id: string, conversationId: string, turnIds: readonly string[]): void {
@@ -47,6 +47,10 @@ export class PassWatch {
     if (!this.#watched.size) return;
     for (const id of runIds) this.#updated.add(id);
     this.#schedule(Math.max(0, this.#restUntil - performance.now()));
+  }
+  /** Called before runs are deleted. Throws when a result that they concern could not be written, so that they stay. */
+  settle(runIds: readonly string[]): void {
+    for (const runId of runIds) for (const id of this.#note(runId)) this.#lookNow(id);
   }
   /** Nothing would remember what is still to be looked at. What cannot be written now is found again at the next start. */
   close(): void {
@@ -70,7 +74,11 @@ export class PassWatch {
       // One at a time, so that many saved results do not hold up a request after a start.
       if (id !== undefined) this.#lookNow(id);
       else this.#sortStored();
-    } catch { return this.#schedule(RETRY_MS); }
+    } catch {
+      // The evidence can be gone before the next try, so what is known now is remembered.
+      for (const id of this.#waiting) try { this.look(id, [...this.#watched.get(id)?.carriers ?? []], false); } catch { /* It is looked at again. */ }
+      return this.#schedule(RETRY_MS);
+    }
     if (this.#waiting.size || this.#searchStored || this.#stored.length) this.#schedule(0);
   }
   #lookNow(id: string): void {
@@ -101,11 +109,12 @@ export class PassWatch {
     for (const until = performance.now() + SLICE_MS; this.#stored.length && performance.now() < until; this.#stored.pop()) this.#note(this.#stored.at(-1)!, false);
   }
   /** Finds the results that this run concerns. After a start, their own runs were looked at already. */
-  #note(runId: string, own = true): void {
-    const names = idsNamedIn(this.db, runId);
+  #note(runId: string, own = true): string[] {
+    const names = idsNamedIn(this.db, runId), concerned: string[] = [];
     for (const [id, { conversationId, runIds, turnIds, carriers }] of this.#watched) {
       if (!runIds.has(runId) && (names.has(conversationId) || [...turnIds].some(turnId => names.has(turnId) || getReplayTraces(turnId).includes(runId)))) carriers.add(runId);
-      if (own && runIds.has(runId) || carriers.has(runId)) this.#waiting.add(id);
+      if (own && runIds.has(runId) || carriers.has(runId)) { this.#waiting.add(id); concerned.push(id); }
     }
+    return concerned;
   }
 }

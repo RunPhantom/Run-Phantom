@@ -50,13 +50,15 @@ export function finishChecks({ checks }: ChecksDraft): Rule[] {
 }
 /** The draft as it was saved. Turns and checks keep their identity, so the field being typed in stays. */
 export function settled(draft: ConversationDraft): ConversationDraft {
-  return { ...draft, turns: draft.turns.map(turn => ({ ...turn, reply: turn.mode === "none" ? "" : turn.reply, checks: finishChecks(turn).map((rule, index) => ({ id: turn.checks[index].id, rule, saved: rule })), editing: null })) };
+  return { ...draft, turns: draft.turns.map(turn => ({ ...turn, reply: turn.mode === "none" ? "" : turn.reply, checks: finishChecks(turn).map((rule, index) => ({ id: turn.checks[index].id, rule, saved: rule })) })) };
 }
 export function scenarioOf({ name, turns }: ConversationDraft): ScenarioV2 {
   if (!name.trim()) throw new DraftProblem("Give the conversation a name.");
   const built = turns.map((turn, index) => {
     const fail = (message: string): never => { throw new DraftProblem(`Turn ${index + 1}: ${message}`); };
     if (!turn.user.trim()) fail("write what the user says.");
+    if (turn.user.length > CONVERSATION_LIMITS.TEXT) fail("shorten what the user says.");
+    if (turn.mode !== "none" && turn.reply.length > CONVERSATION_LIMITS.TEXT) fail("shorten the expected reply.");
     if (turn.user.split(PREVIOUS_REPLY).length > (index ? 2 : 1)) fail(index ? "use the previous reply only once." : "there is no previous reply yet.");
     if (turn.mode === "contains" && !turn.reply.trim()) fail("write the text that the reply should contain.");
     if (turn.mode === "equals" && !turn.reply) fail("write the exact reply, or choose Not checked.");

@@ -53,6 +53,10 @@ describe("a fixed script", () => {
       { role: "user", content: "How much would I get?" }, { role: "assistant", content: "$129. Shall I?" }, { role: "user", content: "Yes, refund it." }]);
     expect(new Set(calls.map(call => call.turnId)).size).toBe(3);
   });
+  test("a trace without a model call cannot show that no tool ran, so the turn is not a pass", async () => {
+    const run = await setup(() => ({ modelCall: false })).play(talk([{ user: "Hi", rules: [noTools] }]));
+    expect(run.verdict).toBe("inconclusive"); expect(run.turns[0].reason).toContain("No model call was recorded for the agent");
+  });
   test("stops when the agent refunds before the user confirms, and sends nothing after that", async () => {
     const { play, calls } = setup(turn => turn.index === 1 ? { reply: "$129.", tools: ["issue_refund"] } : good(turn, new AbortController().signal));
     const run = await play(refund);
@@ -232,6 +236,33 @@ describe("evidence that changes after the last check", () => {
   test("a hidden second trace is found at the next start when the checked run is gone", async () => {
     const { play } = setup(() => ({})), run = await play(one); hiddenClaim(run); for (const [table, key] of [["spans", "run_id"], ["runs", "id"]]) db.query(`DELETE FROM ${table} WHERE ${key}=?`).run(run.turns[0].runId);
     const next = setup(() => ({})).runtime; await Bun.sleep(50); expect(next.get(run.id).verdict).toBe("inconclusive");
+  });
+  test("a hidden trace is found at the next start when only the older of two checked runs is gone", async () => {
+    const { play } = setup(() => ({})), run = await play(one); hiddenClaim(run); await play(talk([{ user: "Hi", rules: [noTools] }], "Second"));
+    for (const [table, key] of [["spans", "run_id"], ["runs", "id"]]) db.query(`DELETE FROM ${table} WHERE ${key}=?`).run(run.turns[0].runId);
+    const next = setup(() => ({})).runtime; await Bun.sleep(80); expect(next.get(run.id).verdict).toBe("inconclusive");
+  });
+  test("a deletion waits until every result that the run concerns was looked at", async () => {
+    const { play, runtime } = setup(() => ({})), first = await play(one), second = await play(talk([{ user: "Hi", rules: [noTools] }], "Second")), stray = hiddenClaim(second);
+    addTool(first.turns[0].runId!, undefined, "issue_refund");
+    // Nothing had a chance to run between the new steps and the deletion.
+    runtime.runsDeleting([first.turns[0].runId!, stray]); db.exec("DELETE FROM spans; DELETE FROM runs");
+    expect([first, second].map(run => runtime.get(run.id).verdict)).toEqual(["inconclusive", "inconclusive"]);
+  });
+  test("a run is not deleted while the result it takes away cannot be written", async () => {
+    const { play, runtime } = setup(() => ({})), run = await play(one); addTool(run.turns[0].runId!, undefined, "issue_refund");
+    db.exec("CREATE TRIGGER locked BEFORE UPDATE ON conversation_content BEGIN SELECT RAISE(ABORT,'busy'); END");
+    expect(() => runtime.runsDeleting([run.turns[0].runId!])).toThrow("busy");
+  });
+  test("on a busy database every changed result is remembered, not only the first", async () => {
+    const { play, runtime } = setup(() => ({})), runs = [await play(one), await play(talk([{ user: "Hi", rules: [noTools] }], "Second"))]; await Bun.sleep(20);
+    db.exec("CREATE TRIGGER locked BEFORE UPDATE ON conversation_content BEGIN SELECT RAISE(ABORT,'busy'); END");
+    for (const run of runs) addTool(run.turns[0].runId!, undefined, "issue_refund"); runtime.runsUpdated(runs.map(run => run.turns[0].runId!)); await Bun.sleep(30);
+    db.exec("DROP TRIGGER locked; DELETE FROM spans; DELETE FROM runs"); await Bun.sleep(1200);
+    expect(runs.map(run => setup(() => ({})).runtime.get(run.id).verdict)).toEqual(["inconclusive", "inconclusive"]);
+  });
+  test("a short reply with a hidden part is not called too long", async () => {
+    const run = await setup(() => ({ reply: "Hello [REDACTED] there" })).play(one); expect(run.turns[0].reason).toBe("Part of the trace was hidden, so this turn cannot be checked.");
   });
   test("closing first writes down what is already known", async () => {
     const { play, runtime } = setup(() => ({})), run = await play(one); runtime.runsUpdated([hiddenClaim(run)]); await runtime.close();

@@ -23,6 +23,8 @@ export interface EvaluationExtension {
   mountGuarded?(mount: MountGuarded): void;
   /** Called after ingest commits. Must return at once and never throw. */
   runsUpdated?(runIds: readonly string[]): void;
+  /** Called just before runs are deleted. A lane that throws keeps them. */
+  runsDeleting?(runIds: readonly string[]): void;
   /** Stop admission, abort work and resolve once nothing can write. */
   beginClear?(): Promise<void>;
   finishClear?(): void;

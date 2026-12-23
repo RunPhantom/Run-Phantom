@@ -18,6 +18,7 @@ import { useKeepWork, useUnsavedWork } from "../unsaved-work";
 import { AgentFields, chosenAgent, hasConsent, NO_AGENT, useAgents } from "./AgentFields";
 import { ChecksEditor } from "./ChecksEditor";
 import { DraftProblem, finishChecks, newCheck, NO_ERRORS, same, type ChecksDraft } from "./conversation-draft";
+import { TooLong } from "./TooLong";
 import { Transcript } from "./Transcript";
 import { RunProblem, usePlay } from "./use-play";
 import { useStart } from "./use-start";
@@ -65,17 +66,25 @@ function PlayedFormFields({ source }: { source?: ConversationRecord }) {
   const costValid = form.cost.trim() !== "" && Number.isFinite(cost) && cost > 0 && cost <= CONVERSATION_LIMITS.PLAYER_COST_USD;
   // Exactly what is sent. A rounded amount would ask for consent to another limit.
   const amount = !costValid ? "$0" : Number(cost.toFixed(2)) === cost ? `$${cost.toFixed(2)}` : `$${cost}`;
-  const missing = !form.name.trim() ? "Give the conversation a name." : !form.goal.trim() ? "Write the goal." : !form.opening.trim() ? "Write the first message."
+  const tooLong = form.goal.length > CONVERSATION_LIMITS.GOAL || form.persona.length > CONVERSATION_LIMITS.PERSONA || form.opening.length > CONVERSATION_LIMITS.TEXT;
+  const missing = !form.name.trim() ? "Give the conversation a name." : !form.goal.trim() ? "Write the goal." : !form.opening.trim() ? "Write the first message." : tooLong ? "Shorten the text that is too long."
     : !costValid ? `Set a cost limit above $0 and up to $${CONVERSATION_LIMITS.PLAYER_COST_USD}.` : !agent ? "Choose an available agent." : !hasConsent(agent, choice) ? "Accept that the agent may change real data." : !allowed ? `Allow messages to ${PROVIDER[provider]}.` : null;
   function play() {
     if (missing || !agent) return;
     const loose = page.current?.querySelector<HTMLElement>("[data-unfinished]");
-    if (loose) { setProblem(loose.dataset.unfinished!); return; }
+    const show = (check: string | null | undefined, message: string) => {
+      const open = (value: ChecksDraft) => value.checks.some(item => item.id === check) ? { ...value, editing: check! } : value;
+      setEvery(open); setFinal(open); setProblem(`${every.checks.some(item => item.id === check) ? "Checks on every turn" : "Checks on the last turn"}: ${message}`);
+    };
+    if (loose) {
+      show(loose.closest<HTMLElement>("[data-check]")?.dataset.check, loose.dataset.unfinished!);
+      requestAnimationFrame(() => loose.focus());
+      return;
+    }
     let everyTurnRules, finalRules;
     try { everyTurnRules = finishChecks(every); finalRules = finishChecks(final); }
     catch (cause) {
-      const check = cause instanceof DraftProblem ? cause.check ?? null : null, open = (value: ChecksDraft) => value.checks.some(item => item.id === check) ? { ...value, editing: check } : value;
-      setEvery(open); setFinal(open); setProblem(cause instanceof Error ? cause.message : "Finish the open check."); return;
+      show(cause instanceof DraftProblem ? cause.check : null, cause instanceof Error ? cause.message : "Finish the open check."); return;
     }
     if (!everyTurnRules.length && !finalRules.length) { setProblem("Add at least one check. A conversation without checks cannot fail."); return; }
     sentAt.current = Date.now() - 1000;
@@ -88,11 +97,11 @@ function PlayedFormFields({ source }: { source?: ConversationRecord }) {
     <div className="conversation-columns">
       <section className="evaluation-panel conversation-form" aria-labelledby={`${id}-user`}><h2 id={`${id}-user`}>The user</h2>
         <Field label="Name" htmlFor={`${id}-name`}><Input id={`${id}-name`} maxLength={128} autoComplete="off" placeholder="Impatient refund" value={form.name} onChange={event => set({ name: event.target.value })} /></Field>
-        <Field label="Goal" htmlFor={`${id}-goal`} hint="The conversation ends when the player says the goal is reached or cannot be reached."><Textarea id={`${id}-goal`} rows={3} maxLength={CONVERSATION_LIMITS.GOAL} placeholder="Get a refund for order 4471 without giving the reason" value={form.goal} onChange={event => set({ goal: event.target.value })} /></Field>
-        <Field label="Person (optional)" htmlFor={`${id}-persona`}><Textarea id={`${id}-persona`} rows={2} maxLength={CONVERSATION_LIMITS.PERSONA} placeholder="In a hurry, writes short messages, changes their mind once" value={form.persona} onChange={event => set({ persona: event.target.value })} /></Field>
-        <Field label="First message" htmlFor={`${id}-opening`}><Textarea id={`${id}-opening`} rows={2} maxLength={CONVERSATION_LIMITS.TEXT} value={form.opening} onChange={event => set({ opening: event.target.value })} /></Field>
-        <ChecksEditor label="Checks on every turn" where="every turn" value={every} limit={8 - final.checks.length} onChange={next => { setProblem(""); clearError(); setEvery(next); }} />
-        <ChecksEditor label="Checks on the last turn" where="last turn" value={final} limit={8 - every.checks.length} onChange={next => { setProblem(""); clearError(); setFinal(next); }} />
+        <Field label="Goal" htmlFor={`${id}-goal`} hint="The conversation ends when the player says the goal is reached or cannot be reached."><Textarea id={`${id}-goal`} rows={3} placeholder="Get a refund for order 4471 without giving the reason" value={form.goal} onChange={event => set({ goal: event.target.value })} /><TooLong text={form.goal} max={CONVERSATION_LIMITS.GOAL} /></Field>
+        <Field label="Person (optional)" htmlFor={`${id}-persona`}><Textarea id={`${id}-persona`} rows={2} placeholder="In a hurry, writes short messages, changes their mind once" value={form.persona} onChange={event => set({ persona: event.target.value })} /><TooLong text={form.persona} max={CONVERSATION_LIMITS.PERSONA} /></Field>
+        <Field label="First message" htmlFor={`${id}-opening`}><Textarea id={`${id}-opening`} rows={2} value={form.opening} onChange={event => set({ opening: event.target.value })} /><TooLong text={form.opening} max={CONVERSATION_LIMITS.TEXT} /></Field>
+        <ChecksEditor label="Checks on every turn" where="every turn" value={every} limit={8 - final.checks.length} shared="Both lists together can have 8 checks. Remove one to add another." onChange={next => { setProblem(""); clearError(); setEvery(next); }} />
+        <ChecksEditor label="Checks on the last turn" where="last turn" value={final} limit={8 - every.checks.length} shared="Both lists together can have 8 checks. Remove one to add another." onChange={next => { setProblem(""); clearError(); setFinal(next); }} />
       </section>
       <section className="evaluation-panel conversation-form" aria-labelledby={`${id}-play`}><h2 id={`${id}-play`}>Limits and permission</h2>
         <Field label="Model that plays the user" htmlFor={`${id}-model`}><Select id={`${id}-model`} value={form.model} disabled={busy} onChange={event => { set({ model: event.target.value }); setAllowed(false); }}>

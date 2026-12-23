@@ -2760,6 +2760,7 @@ export async function createServer(port: number, options: { comparisons?: Compar
   app.delete("/api/runs/:id", (req, res) => {
     const checks = evidenceDatabase.query("SELECT id FROM verification_reports WHERE run_id=?").all(req.params.id) as { id: string }[];
     void evidenceImports.invalidateAttachments(evidenceOwner, [{ kind: "run", id: req.params.id }, { kind: "inspection", id: req.params.id }, ...checks.map(check => ({ kind: "check" as const, id: check.id }))]).then(() => {
+      extensions.runsDeleting([req.params.id]);
       deleteRun(req.params.id);
       eraseDeletedContent();
       broadcast("spans", { runIds: [req.params.id] });

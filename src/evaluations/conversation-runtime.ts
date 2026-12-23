@@ -34,7 +34,7 @@ export class ConversationRuntime {
     this.#store = new ConversationStore(options.database);
     try { this.#store.recover(); }
     catch (error) { console.error("[runphantom] An unfinished conversation could not be marked as interrupted. It will not continue.", error); }
-    this.#passes = new PassWatch(options.database, (id, carriers) => this.#store.stillPasses(id, carriers));
+    this.#passes = new PassWatch(options.database, (id, carriers, write) => this.#store.stillPasses(id, carriers, write));
     this.#watchSaved();
   }
 
@@ -42,6 +42,9 @@ export class ConversationRuntime {
   #watchSaved(): void { for (const { run, evidence } of this.#store.passes()) this.#passes.passed(run.id, run.conversationId, evidence); this.#passes.recall(); }
   /** Called after new steps were stored. */
   runsUpdated(runIds: readonly string[]): void { this.#passes.runsUpdated(runIds); }
+
+  /** Called before runs are deleted, because afterwards nothing shows that they changed. */
+  runsDeleting(runIds: readonly string[]): void { this.#passes.settle(runIds); }
 
   /** The player's cost comes from the ledger, because a stopped run may have been charged after its last record. */
   #priced<T extends Pick<ConversationRecord, "id" | "kind" | "status" | "playerCostUsd">>(run: T): T {

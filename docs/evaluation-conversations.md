@@ -42,9 +42,9 @@ The agent must export one finished trace per turn with these attributes:
 | `runphantom.event.id` or `runphantom.replay.run_id` | The `replayRunId` of the turn |
 | `runphantom.conversation.id` | The `conversationId` it received |
 
-Trace the model calls of the agent as well. A check that a tool did not run, such
-as **No tool is called**, cannot be decided for a turn without a recorded model call,
-and the conversation then stops with **Could not check**.
+Record the model calls of the agent as well. Without one, a trace cannot show that
+a tool did not run, so a check such as "No tool is called" becomes **Could not
+check**.
 
 A turn has only one trace. If another trace names the same turn or conversation in
 any of its steps, the result becomes **Could not check**.

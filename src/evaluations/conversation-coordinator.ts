@@ -37,8 +37,10 @@ function inspect(db: Database, runId: string, turn: ConversationTurn, conversati
   if (![run.startedAt, spans.first, spans.last].every(Number.isSafeInteger) || run.startedAt < sentAt || spans.first! < sentAt || spans.last! > Date.now()) {
     return { problem: "The times in the trace do not match this turn, so it may be an older run." };
   }
-  if (snapshot.truncated) return { problem: "Part of the trace is too long to check. A reply can have 16 KB. Tool inputs can have 16 KB together, 8 KB for one call and 4,096 characters for one text." };
-  if (snapshot.redacted || snapshot.output.masked) return { problem: "Part of the trace was hidden, so this turn cannot be checked." };
+  const hidden: Finding = { problem: "Part of the trace was hidden, so this turn cannot be checked." };
+  if (snapshot.redacted) return hidden;
+  if (snapshot.truncated) return { problem: "Part of the trace is missing or too long to check. A reply can have 16 KB. Tool inputs can have 16 KB together, 8 KB for one call and 4,096 characters for one text." };
+  if (snapshot.output.masked) return hidden;
   if (snapshot.input === null) return { problem: "The user message was not captured in the trace.", mayStillArrive: true };
   if (normalizeEvaluationInput(snapshot.input) !== normalizeEvaluationInput(turn.user)) return { problem: "The trace shows a different user message than the one that was sent." };
   if (!snapshot.output.complete || snapshot.output.value === null) return { problem: "The agent's reply was not captured in the trace.", mayStillArrive: true };

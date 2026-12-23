@@ -503,3 +503,41 @@ test("an empty reply can be expected, the check limit is honest, and a long name
   await page.getByRole("button", { name: `Delete ${long}` }).click(); expect(await page.getByRole("alertdialog").getByRole("heading").evaluate(cut)).toBe(false); await page.screenshot({ path: testInfo.outputPath("long-delete.png"), animations: "disabled" });
   await page.keyboard.press("Escape"); await page.goto(`${url}/${scenarioId}`); await page.getByRole("button", { name: "Play conversation" }).click(); expect(await page.getByRole("dialog").getByRole("heading").first().evaluate(cut)).toBe(false);
 });
+
+test("a shortcut never interrupts typing or claims a save that did not happen, and long text is never cut", async ({ page, request, runPhantom }, testInfo) => {
+  const { scenarioId } = await saveConversation(request, runPhantom.url); await page.goto(`${runPhantom.url}/evaluations/conversations/${scenarioId}`);
+  await page.getByRole("button", { name: "Add check, turn 1" }).click(); await page.getByRole("button", { name: /^Response contains some text/ }).click();
+  await page.getByRole("list", { name: "Checks, turn 1" }).getByRole("textbox").fill("abc"); await page.keyboard.press("End"); await page.keyboard.press("ControlOrMeta+s"); await expect(page.getByText("Saved as revision 2.")).toBeVisible(); await page.keyboard.type("def");
+  await expect(page.getByRole("list", { name: "Checks, turn 1" })).toContainText("abcdef");
+  await page.getByLabel("User says, turn 1").fill("x".repeat(5000)); await expect(page.getByText("5,000 characters. The most is 4,096.")).toBeVisible(); await expect(page.getByLabel("User says, turn 1")).toHaveValue("x".repeat(5000));
+  await page.keyboard.press("ControlOrMeta+s"); await expect(page.getByRole("alert")).toHaveText("Turn 1: shorten what the user says."); await page.screenshot({ path: testInfo.outputPath("too-long.png"), animations: "disabled" });
+  await page.getByLabel("User says, turn 1").fill("Short"); await page.keyboard.press("ControlOrMeta+s"); await expect(page.getByText("Saved as revision 3.")).toBeVisible();
+  const latest = await (await request.get(`${runPhantom.url}/api/evaluations/scenarios/${scenarioId}`)).json() as { scenario: unknown };
+  expect((await request.put(`${runPhantom.url}/api/evaluations/scenarios/${scenarioId}`, { data: { expectedVersion: 3, scenario: { ...latest.scenario as object, name: "Renamed elsewhere" } } })).ok()).toBe(true);
+  await page.keyboard.press("ControlOrMeta+s"); await expect(page.getByText("Revision 4 was saved somewhere else. It is shown now.")).toBeVisible(); await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Renamed elsewhere");
+  expect((await request.delete(`${runPhantom.url}/api/evaluations/scenarios/${scenarioId}`)).ok()).toBe(true);
+  await page.getByRole("button", { name: "Play conversation" }).click(); await expect(page.getByRole("alert")).toContainText("This page holds the last copy."); await expect(page.getByRole("dialog")).toHaveCount(0);
+  await page.getByRole("button", { name: "Save as a new conversation" }).click(); await expect(page.getByText("Saved as revision 1.")).toBeVisible();
+});
+
+test("the player's form names and opens an unfinished check and explains its shared limit", async ({ page, runPhantom }) => {
+  await withAgent(runPhantom.runtime.profile, runPhantom.url, () => null, async calls => {
+    await page.goto(`${runPhantom.url}/evaluations/conversations/played`);
+    await page.getByLabel("Name", { exact: true }).fill("N"); await page.getByLabel("Goal", { exact: true }).fill("G"); await page.getByLabel("First message").fill("Hi"); for (const box of await page.locator(".conversation-consent input").all()) await box.check();
+    await page.getByRole("button", { name: "Add check, last turn" }).click(); await page.getByRole("button", { name: /^Uses at most a number of tokens/ }).click();
+    const field = page.getByRole("list", { name: "Checks, last turn" }).getByRole("spinbutton"); await field.pressSequentially("1e"); await page.getByRole("button", { name: "Done", exact: true }).click();
+    await page.getByRole("button", { name: /^Play, up to/ }).click(); await expect(page.locator(".evaluation-alert")).toHaveText(/^Checks on the last turn: “.+” is not a number\.$/); await expect(field).toBeFocused();
+    for (let count = 0; count < 6; count++) { await page.getByRole("button", { name: "Add check, every turn" }).click(); await page.getByRole("button", { name: /^Response is valid JSON/ }).click(); }
+    await expect(page.getByText("Both lists together can have 8 checks. Remove one to add another.")).toHaveCount(2); expect(calls).toHaveLength(0);
+  });
+});
+
+test("a withdrawn played pass says why, and a refused copy keeps the focus", async ({ page, runPhantom }) => {
+  const turn = { index: 0, turnId: "t", user: "Hi", reply: "ok", runId: "r", status: "inconclusive", reason: "New steps arrived after this turn was checked. Play the conversation again.", rules: [{ kind: "errors", max: 0 }], sideEffects: "may_have_occurred",
+    checks: [{ status: "pass", source: "code", evaluatorVersion: "code:2", score: null, reason: "", spanIds: [], redacted: false, truncated: false }] };
+  await page.route("**/api/evaluations/conversations/gone", route => route.fulfill({ json: { id: "gone", kind: "played", name: "Gone", conversationId: "c", endpointName: "a", scenario: null, status: "completed", verdict: "inconclusive", repeatable: false, stopReason: "playerFinished", playerCostUsd: 0, createdAt: Date.now(), completedAt: Date.now(), turns: [turn] } }));
+  await page.goto(`${runPhantom.url}/evaluations/conversations/played/gone`); await expect(page.locator(".conversation-outcome")).toContainText("A trace changed after it was checked, so this result no longer counts.");
+  let run = ""; for (let index = 0; index < 14; index++) { run = await exportTurn(runPhantom.url, { replayRunId: `turn-${index}`, conversationId: "long", userMessage: `Message ${index}`, messages: [], conversationTurn: { index } }, { reply: "ok" }); }
+  await page.goto(`${runPhantom.url}/evaluations/conversations/new?from=run`); const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Run in conversation").selectOption(run); await dialog.getByRole("button", { name: "Start from messages" }).click(); await expect(dialog.getByRole("alert")).toBeFocused();
+});

@@ -19,6 +19,7 @@ export interface EvaluationExtensions {
   mount(router: Router): void;
   mountGuarded(use: (path: string, router: Router) => void): void;
   runsUpdated(runIds: readonly string[]): void;
+  runsDeleting(runIds: readonly string[]): void;
   beginClear(): Promise<void>;
   finishClear(): void;
   close(): Promise<void>;
@@ -42,6 +43,7 @@ export function createEvaluationExtensions(context: ExtensionContext, create: re
       if (!runIds.length) return;
       for (const lane of lanes) try { lane.runsUpdated?.(runIds); } catch (error) { console.error("[runphantom] An evaluation extension failed on a run update.", error); }
     },
+    runsDeleting(runIds) { for (const lane of lanes) lane.runsDeleting?.(runIds); },
     beginClear: () => all(lanes.map(lane => () => lane.beginClear?.())),
     finishClear() { for (const lane of lanes) lane.finishClear?.(); },
     close: () => all(lanes.map(lane => () => lane.close?.())),
