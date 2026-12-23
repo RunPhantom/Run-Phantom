@@ -110,6 +110,19 @@ const ID_KEYS = ["callid", "toolcallid", "tooluseid", "id"];
 const NAME_KEYS = ["toolname", "functionname", "recipientname", "name", "tool", "function"];
 const ARGUMENT_KEYS = ["arguments", "args", "input", "toolinput", "toolargs", "toolarguments", "toolkwargs", "kwargs", "rawinput"];
 const KIND_KEYS = ["type", "partkind", "blocktype", "contenttype", "itemtype", "kind"];
+/**
+ * Every Responses API reply counts the use of these hosted tools, also when none ran. Only that exact form is known to mean nothing.
+ * A count above zero, another name or another field stays a call that is not listed.
+ */
+const COUNTED_TOOLS = ["image_gen", "web_search"], COUNTER = /^(?:num_requests|(?:[a-z]+_)*tokens(?:_details)?)$/;
+const isZeroCount = (value: unknown): boolean => {
+  const counts = Object.entries(object(value));
+  return counts.some(([, count]) => count === 0) && counts.every(([key, count]) => COUNTER.test(key) && (count === 0 || count === null || key.endsWith("_details") && isZeroCount(count)));
+};
+const countsNothing = (value: unknown): boolean => {
+  const tools = Object.entries(object(value));
+  return tools.length > 0 && tools.every(([name, counts]) => COUNTED_TOOLS.includes(name) && isZeroCount(counts));
+};
 /** Settings and plans that a reply repeats. They name tools without calling one. */
 const SETTINGS = words("toolchoice toolconfig toolplan paralleltoolcalls maxtoolcalls disableparalleltooluse");
 /** Where a reply lists the tools that the model could have called. */
@@ -394,6 +407,7 @@ export class ResponseReader {
     if (args && origin === "raw" && !known && this.found.length + this.results.length === before) { this.paired ||= possible.length > 0; possible.forEach(name => this.possible.add(name)); }
   }
   private toolField(key: string, value: unknown, depth: number): void {
+    if (key === "toolusage" && countsNothing(value)) return;
     if (isEmpty(value)) { this.said ||= Array.isArray(value) && /^(?:tool|function)calls?$/.test(key); Object.keys(object(value)).forEach(name => this.mention(name)); return; }
     const list = typeof value === "string" ? parseWhole(value) : value;
     if (OFFERED.test(key) && (Array.isArray(list) ? list : [list]).every(isDefinition)) return;

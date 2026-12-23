@@ -162,6 +162,12 @@ function status(code: number | string | undefined): string {
   return "OK";
 }
 
+/** OpenTelemetry sets `error.type` only when an operation ended with an error, so it decides when the exporter left the status unset. */
+function endedStatus(code: number | string | undefined, errorType: unknown): string {
+  const stated = status(code), unset = stated === "OK" && Number(code) !== 1 && !/^(?:STATUS_CODE_)?OK$/i.test(String(code));
+  return unset && typeof errorType === "string" && errorType.trim() ? "ERROR" : stated;
+}
+
 // The value was cast, not checked, so an exporter sending this attribute as a
 // string wrote that string straight into a REAL column — every later duration
 // sort, sum and format then operated on text.
@@ -348,7 +354,7 @@ export function parseOtlpRequest(body: any, ambiguousTags?: WeakSet<object>): Pa
             ? "UNSET"
             : typeof allAttrs.captureContract === "string" && allAttrs.captureContract.startsWith("runphantom.cursor-hook.observation/")
               ? status(s.status?.code) === "ERROR" ? "ERROR" : "UNSET"
-              : status(s.status?.code),
+              : endedStatus(s.status?.code, getAttr(attrs, "error.type")),
           inputPayload: stripNul(inputPayload), outputPayload: stripNul(outputPayload),
           startTimeMs: startMs, endTimeMs: endMs,
           durationMs: match.normalized.capture?.contract === "runphantom.codex-hook.observation/v1" ? 0 : numericAttr(getAttr(attrs, "traceloop.entity.duration_ms")) ?? (endMs - startMs),

@@ -2,6 +2,7 @@ import { deriveCapturedAgentDefinitions } from "../agent-definitions";
 import { AGENT_DEFINITION_LIMITS } from "../agent-definitions-protocol";
 import { normalizeStoredSpan } from "../spans/normalize";
 import type { NormalizedSpan } from "../spans/normalized";
+import type { OtlpEvidence } from "../spans/otlp-evidence";
 import { outputCompletionEvidence, type OutputCompletion } from "../spans/completion";
 import { sanitizeWithReport } from "../verification/serialization";
 import { toolCoverageGap } from "./requested-tools";
@@ -79,6 +80,12 @@ function textContentOnly(value: unknown, depth = 0): boolean {
   return obj.type === undefined && Object.keys(obj).every((key) => key === "text" || key === "content")
     && (typeof obj.text === "string" || typeof obj.content === "string");
 }
+/** A field that is not known, or one that holds more than text, could hold an image or a file. */
+function isPlainHumanMessage(kwargs: unknown): boolean {
+  if (!kwargs || typeof kwargs !== "object") return false;
+  const { content, additional_kwargs: more, response_metadata: metadata, type: _type, id: _id, name: _name, example: _example, ...unknown } = kwargs as Record<string, unknown>;
+  return textContentOnly(content) && [more ?? {}, metadata ?? {}, unknown].every((value) => typeof value === "object" && value !== null && !Object.keys(value).length);
+}
 function hasNonTextPrompt(value: unknown): boolean {
   if (typeof value !== "string") return false;
   let parsed: unknown;
@@ -86,7 +93,12 @@ function hasNonTextPrompt(value: unknown): boolean {
   const messages: unknown = Array.isArray(parsed) ? parsed : parsed && typeof parsed === "object"
     ? (parsed as Record<string, unknown>).messages ?? (parsed as Record<string, unknown>).items : undefined;
   if (!Array.isArray(messages)) return false;
-  return messages.some((message) => {
+  // LangChain sends prompts in batches. With one prompt in it, the batch is that prompt.
+  return (messages.length === 1 && Array.isArray(messages[0]) ? messages[0] : messages).some((message) => {
+    if (message?.type === "constructor" && Array.isArray(message.id)) {
+      const kind = message.id.at(-1);
+      return !["SystemMessage", "AIMessage", "ToolMessage", "FunctionMessage"].includes(kind) && (kind !== "HumanMessage" || !isPlainHumanMessage(message.kwargs));
+    }
     if (!message || typeof message !== "object" || ["system", "developer", "assistant", "tool"].includes(message.role)
       || ["function_call", "function_call_output"].includes(message.type)) return false;
     return !textContentOnly(message.parts ?? message.content);
@@ -107,6 +119,21 @@ function hasLossyUserInput(view: SpanView): boolean {
     }
   }
   return false;
+}
+
+/** What a step around an agent can state without holding any part of its work. A list of what is allowed, because the ways to record a reply cannot all be listed. */
+const STRUCTURAL = new Set(["openinference.span.kind", "graph.node.id", "graph.node.name", "graph.node.parent_id", "agent.name", "session.id", "user.id", "gen_ai.operation.name", "gen_ai.agent.name", "gen_ai.agent.id",
+  "gen_ai.conversation.id", "runphantom.event.id", "runphantom.event.name", "runphantom.user.id", "runphantom.conversation.id", "runphantom.replay.run_id"]);
+const ADDED_AT_CAPTURE = ["otel.scope.name", "otel.scope.version", "otel.status.code"];
+/** Whether the step says that it only groups others, was recorded in full, and states nothing but its place. */
+function isStructural(receipt: string | null, stored: Record<string, unknown>): boolean {
+  if (receipt === null || !["AGENT", "CHAIN"].includes(String(stored["openinference.span.kind"])) || !["undefined", "invoke_agent", "invoke_workflow"].includes(String(stored["gen_ai.operation.name"]))) return false;
+  try {
+    const { attributes, resource, scope, events, droppedAttributesCount, droppedEventsCount, capture } = JSON.parse(receipt) as OtlpEvidence;
+    const around = new Set([...resource?.attributes ?? [], ...scope?.attributes ?? []].map(({ key }) => key));
+    return attributes.every(({ key }) => STRUCTURAL.has(key)) && Object.keys(stored).every((key) => STRUCTURAL.has(key) || ADDED_AT_CAPTURE.includes(key) || around.has(key)) && !events.length && !droppedAttributesCount && !droppedEventsCount
+      && capture.droppedAttributes === 0 && capture.droppedEvents === 0 && capture.truncatedValues === 0 && capture.invalidValues === 0 && capture.redactedValues === 0;
+  } catch { return false; }
 }
 
 /** Build one immutable evaluation view from bounded SQL rows; never fetches data or contacts a provider. */
@@ -214,10 +241,26 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     && !ancestry.get(view.row.id)?.some((ancestor) => ancestor.row.span_type === "AGENT_ROOT" || ancestor.row.span_type === "TOOL_CALL"));
   // A subagent captured as a run of its own is the agent of that run.
   const isSubagent = (view: SpanView) => !!view.row.parent_span_id && (view.row.name === "agent.subagent" || view.attrs["runphantom.agent.role"] === "subagent" || !!view.attrs["runphantom.agent.parent_id"]);
-  const mainGenerations = generations.filter((view) => view.row.name !== "agent.subagent" && view.attrs["runphantom.agent.role"] !== "subagent"
+  const generationsOf = (agents: readonly SpanView[]) => generations.filter((view) => view.row.name !== "agent.subagent" && view.attrs["runphantom.agent.role"] !== "subagent"
     && !view.attrs["runphantom.agent.parent_id"] && !ancestry.get(view.row.id)?.some((ancestor) => ancestor.row.span_type === "TOOL_CALL"
       || ancestor.row.name === "agent.subagent" || ancestor.attrs["runphantom.agent.role"] === "subagent"
-      || ancestor.row.span_type === "AGENT_ROOT" && !agentRoots.includes(ancestor)));
+      || ancestor.row.span_type === "AGENT_ROOT" && !agents.includes(ancestor)));
+  let mainGenerations = generationsOf(agentRoots);
+  // Some SDKs put a silent workflow agent around the agent that does the work. Its question and reply stand for the run only if nothing
+  // outside of it could hold another: no text, no other agent, no model call and no tool.
+  let innerAgent: SpanView | undefined;
+  if (!mainGenerations.length && agentRoots.length === 1) {
+    const [outer] = agentRoots, inner = views.filter((view) => view.row.span_type === "AGENT_ROOT" && ancestry.get(view.row.id)!.find((ancestor) => ancestor.row.span_type === "AGENT_ROOT") === outer);
+    const silent = (view: SpanView) => view.attrsAvailable && view.input === null && view.output === null && !view.row.unavailable?.input && !view.row.unavailable?.output && view.row.name !== "agent.subagent"
+      && !["AGENT_ROOT", "LLM_GENERATION", "TOOL_CALL"].includes(view === outer ? "" : view.row.span_type ?? "") && isStructural(receiptOf(view.row), view.attrs);
+    if (inner.length === 1 && !isSubagent(inner[0]) && views.every((view) => view === inner[0] || ancestry.get(view.row.id)!.includes(inner[0]) || silent(view))) {
+      innerAgent = inner[0]; mainGenerations = generationsOf([outer, innerAgent]);
+    }
+  }
+  const agentsWith = (text: "input" | "output") => {
+    const own = agentRoots.filter((view) => view[text] !== null);
+    return own.length || !innerAgent || innerAgent[text] === null ? own : [innerAgent];
+  };
   const generationProvenanceKnown = generations.every((view) => view.attrsAvailable
     && ancestry.get(view.row.id)!.every((ancestor) => ancestor.attrsAvailable));
 
@@ -229,7 +272,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     if (selected.output === null) throw new EvaluationError("Selected response span has no readable output payload");
     source = "selected";
   } else {
-    const rootOutputs = agentRoots.filter((view) => view.complete && view.output !== null);
+    const rootOutputs = agentsWith("output").filter((view) => view.complete);
     if (rootOutputs.length === 1) { selected = rootOutputs[0]; source = "agentRoot"; }
     else if (rootOutputs.length > 1) warn("Multiple agent roots contain output; select the intended response span.");
     else if (generationProvenanceKnown) {
@@ -249,7 +292,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
   if (selected && (safeOutput.redacted || safeOutput.truncated || safeOutput.value === null)) warn("Selected response is redacted, truncated or unavailable.");
   if (selected?.outputCompletion === "unconfirmed") warn("The selected response lacks trustworthy completion evidence; its captured output remains inspectable but completion is unknown.");
   let input: string | null = null;
-  const rootInputs = agentRoots.filter((view) => view.input !== null);
+  const rootInputs = agentsWith("input");
   if (rootInputs.length === 1) {
     if (hasNonTextPrompt(rootInputs[0].input)) warn("Captured input contains unsupported non-text content; input matching is unavailable.");
     else input = text(rootInputs[0].input);
