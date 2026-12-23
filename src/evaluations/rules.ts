@@ -7,12 +7,15 @@ import { boundJudgeUsage } from "./judge-usage";
 import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 
 import { doubtReason, CONTENT_MISSING, noModelCall, mayHaveMoreRuns, recordedTools, stepsConfirmed, toolEvidence } from "./tool-evidence";
+import { withholdPass } from "./run-ending";
 import { checkToolPath, countAttempts, explainTools } from "./tool-policy";
 import { explainBudget, explainErrors, explainMismatch } from "./reasons";
 import { shown } from "./checks/parsing";
+import { includesAsSeen, oneSpelling } from "./text-pattern";
 import { isMasked } from "./tool-response";
 import { hidesArgument, holdsMask, isMaskedAt } from "./checks/masks";
 import { emptyReplyGap } from "./empty-reply";
+import { countedOnce } from "./checks/tool-evidence";
 import { checkFor, evidenceGap, isNewCodeRule, readsTools } from "./checks";
 import { CODE_EVALUATOR_VERSION, evaluatorVersion, RUBRIC_EVALUATOR_VERSION } from "./evaluator-versions";
 
@@ -92,6 +95,15 @@ export function boundRuleResult(result: RuleResult): RuleResult {
 export const UNPROVEN_TOOLS = "The saved run does not show whether a tool step is missing. A run graded on this revision can decide this check.";
 /** Evaluate only declarative local rules. Model rubrics are dispatched by the explicitly opted-in service. */
 export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEvidence?: true } = {}): RuleResult {
+  return withholdPass(counted(rule, snapshot, options), snapshot, options.frozenEvidence);
+}
+function counted(rule: Rule, snapshot: Snapshot, options: { frozenEvidence?: true }): RuleResult {
+  // The newer checks count this way themselves.
+  if (rule.kind !== "tools" && rule.kind !== "toolCount" && rule.kind !== "errors" && !(rule.kind === "budget" && rule.metric === "toolCalls")) return decide(rule, snapshot, options);
+  const { status, reason, actual = null, expected = rule, spanIds = [], ...rest } = countedOnce((asked: Rule, evidence) => decide(asked, evidence, options))(rule, snapshot);
+  return { source: "code", evaluatorVersion: evaluatorVersion(rule), score: null, redacted: false, truncated: false, ...rest, status, reason, actual, expected, spanIds };
+}
+function decide(rule: Rule, snapshot: Snapshot, options: { frozenEvidence?: true }): RuleResult {
   const make = (status: Status, reason: string, actual: unknown = null, expected: unknown = rule, spanIds: string[] = []): RuleResult =>
     boundRuleResult({ status, source: "code", evaluatorVersion: evaluatorVersion(rule), score: status === "pass" ? 1 : status === "fail" ? 0 : null,
       reason, actual, expected, spanIds, redacted: false, truncated: false });
@@ -105,7 +117,7 @@ export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEv
     // A recorded call stays a fact. Read as if any other tool could be missing, only what the recorded calls prove is left.
     // A masked name can be any tool, an allowed one as well, so it proves nothing.
     const { unrecordedTools: _requested, mentionedNames: _mentioned, responseContentMissing: _silent, ...rest } = snapshot;
-    const proven = evaluateRule(rule, { ...rest, tools: snapshot.tools.filter(tool => !isMasked(tool.name)), toolsComplete: false, metrics: { ...snapshot.metrics, toolCalls: null } });
+    const proven = decide(rule, { ...rest, tools: snapshot.tools.filter(tool => !isMasked(tool.name)), toolsComplete: false, metrics: { ...snapshot.metrics, toolCalls: null } }, {});
     return proven.status === "inconclusive" ? unknown(UNPROVEN_TOOLS) : proven;
   }
   if (isNewCodeRule(rule)) {
@@ -178,9 +190,9 @@ export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEv
   const spanIds = output.spanId ? [output.spanId] : [];
   if (rule.kind === "output") {
     // Only text that is plainly there decides. A mask can hide the rest.
-    const visible = output.value.includes(rule.value) && rule.operation !== "equals";
-    if (output.masked && !visible) return unknown("Part of the response was masked.");
-    const pass = rule.operation === "equals" ? output.value === rule.value : rule.operation === "contains" ? output.value.includes(rule.value) : !output.value.includes(rule.value);
+    const found = rule.operation !== "equals" && includesAsSeen(output.value, rule.value);
+    if (output.masked && !found) return unknown("Part of the response was masked.");
+    const pass = rule.operation === "equals" ? oneSpelling(output.value) === oneSpelling(rule.value) : rule.operation === "contains" ? found : !found;
     return make(pass ? "pass" : "fail", ({ equals: pass ? "The response is the expected text." : "The response is not the expected text.", contains: pass ? "The response contains the expected text." : "The response does not contain the expected text.",
       notContains: pass ? "The response does not contain the unwanted text." : "The response contains text it must not." })[rule.operation], output.value, rule.value, spanIds);
   }

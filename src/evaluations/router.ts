@@ -2,6 +2,9 @@ import { listWithBatches } from "./case-history";
 import express, { type Request, type Response, type NextFunction } from "express";
 import type { EvaluationService } from "./service";
 import { parseId, parseVersion, EvaluationError } from "./validation";
+import { changedRuns } from "./late-steps";
+import type { ExperimentDetail } from "./protocol";
+import { getDrizzleDb } from "../db";
 import { loadSnapshot, listResponseSpans } from "./loader";
 import { previewCandidates, snapshotTag } from "./candidates";
 import { approvedFor, resolveBaseline } from "./baselines";
@@ -92,7 +95,10 @@ export function createEvaluationRouter(service: EvaluationService, evidence?: { 
     const candidate = parseId(req.query.candidate);
     res.json(service.compare(resolveBaseline(req.query.baseline, candidate), candidate));
   }));
-  router.get("/experiments/:id", route((req, res) => res.json(service.getExperiment(parseId(req.params.id)))));
+  router.get("/experiments/:id", route((req, res) => {
+    const experiment = service.getExperiment(parseId(req.params.id)), changed = changedRuns(getDrizzleDb().$client, experiment);
+    res.json({ ...experiment, ...(changed.length ? { changedRuns: changed } : {}) } satisfies ExperimentDetail);
+  }));
   router.get("/experiments/:id/report", route((req, res) => {
     const format = req.query.format ?? "json";
     if (format !== "json" && format !== "junit" && format !== "markdown") throw new EvaluationError("format must be json, junit or markdown");

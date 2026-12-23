@@ -9,6 +9,7 @@ import { agentModelCalls, toolCoverageGap, wroteWords } from "./requested-tools"
 import { isReplyless } from "./own-model-calls";
 import { receiptOf, wholeAttributes } from "./long-attributes";
 import { EMPTY_REPLY_CONTRADICTED, EMPTY_REPLY_UNPROVEN, isEmptyReply, statesEmptyReply } from "./empty-reply";
+import { endingGap, runEnding } from "./run-ending";
 import { noModelCall } from "./tool-evidence";
 import { modelEvents } from "./tool-requests";
 import { isMasked, isWithheld } from "./tool-response";
@@ -398,11 +399,16 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     requests: group.length, errorSpans: group.every((view) => view.statusKnown) ? group.filter((view) => view.error).length : null,
     inputTokens: metric(group, "inputTokens"), outputTokens: metric(group, "outputTokens"), costUsd: metric(group, "cost") }));
   if (groups.size > models.length) { truncated = true; warn("Provider/model evidence list was bounded."); }
+  const ending = runEnding({ agents: new Set([...agentRoots, ...(innerAgent ? [innerAgent] : [])].map((view) => view.row.id)), // The last own model call only stands in for a reply that nobody recorded.
+    reply: source === "agentRoot" || source === "selected" ? { value: selected!.output, spanId: selected!.row.id } : { value: roots.length === 1 && roots[0].row.span_type !== "LLM_GENERATION" ? roots[0].output ?? (typeof roots[0].attrs["output.value"] === "string" ? roots[0].attrs["output.value"] : null) : null, spanId: null },
+    steps: views.map((view) => ({ id: view.row.id, type: view.row.span_type, failed: view.error, started: view.started, ended: view.ended, above: ancestry.get(view.row.id)!.map((ancestor) => ancestor.row.id),
+      attributes: view.attrsAvailable ? view.attrs : wholeAttributes(view.row), output: view.output })) });
+  if (complete && ending !== "finished") warn(endingGap({ ending })!);
   const snapshot: Snapshot = {
     version: SNAPSHOT_VERSION, runId: run.id, runName: clipped(text(run.display_name ?? run.event_name ?? run.name ?? run.id) ?? "Unavailable", L.MAX_NAME), capturedAt: Date.now(),
-    complete, warnings, input, output: { value: safeOutput.value, spanId: selected?.row.id ?? null, source,
+    complete, spanCount: spans.length, warnings, input, output: { value: safeOutput.value, spanId: selected?.row.id ?? null, source,
       complete: complete && !!selected?.complete && selected.outputCompletion !== "unconfirmed" && safeOutput.value !== null && !safeOutput.redacted && !safeOutput.truncated && (!emptyReply || provenEmpty), ...(provenEmpty ? { empty: true } : emptyReply && contradicted ? { empty: false } : {}) },
-    tools, toolsComplete, ...(unrecordedTools ? { unrecordedTools } : {}), ...(gap?.unknown === "silent" ? { responseContentMissing: true as const } : {}), ...(modelCallMissing ? { modelCallMissing: true as const, ...(gap?.otherAgent ? { otherAgentAsked: true as const } : {}) } : {}), ...(failedRoots ? { failedRoots } : {}), ...(innerAgent?.error ? { innerAgentFailed: true as const } : {}), agentCalls: gap?.noModel ? "missing" : "recorded", ...(mentionedNames?.length && !crowded ? { mentionedNames } : {}), metrics: { inputTokens: metric(generations, "inputTokens"), outputTokens: metric(generations, "outputTokens"), totalTokens: metric(generations, "totalTokens"),
+    tools, toolsComplete, ...(unrecordedTools ? { unrecordedTools } : {}), ...(gap?.unknown === "silent" ? { responseContentMissing: true as const } : {}), ...(modelCallMissing ? { modelCallMissing: true as const, ...(gap?.otherAgent ? { otherAgentAsked: true as const } : {}) } : {}), ...(failedRoots ? { failedRoots } : {}), ending, agentCalls: gap?.noModel ? "missing" : "recorded", ...(mentionedNames?.length && !crowded ? { mentionedNames } : {}), metrics: { inputTokens: metric(generations, "inputTokens"), outputTokens: metric(generations, "outputTokens"), totalTokens: metric(generations, "totalTokens"),
       durationMs: complete ? Math.max(...views.map((view) => view.ended!)) - Math.min(...views.map((view) => view.started!)) : null,
       costUsd: metric(generations, "cost"), toolCalls: missing || crowded ? null : toolRows.length,
       errorSpans: views.every((view) => view.statusKnown) ? views.filter((view) => view.error).length : null },

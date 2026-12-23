@@ -94,7 +94,7 @@ test("monitor never invokes a provider or converts partial checks, ambiguous inp
   expect((await preview(request(dataset([equals, { kind: "budget", metric: "costUsd", max: 1 }]), "ok"))).rows[0].status).toBe("inconclusive");
   expect((await preview(request(dataset([equals], [input, input.replace("\n", "\r\n")]), "ok"))).rows[0])
     .toMatchObject({ status: "inconclusive", caseId: null, checked: 0 });
-  expect((await preview(request(dataset([equals]), "error"))).rows[0].status).toBe("pass");
+  expect((await preview(request(dataset([equals]), "error"))).rows[0].status).toBe("inconclusive");
   expect((await preview(request(dataset([{ kind: "errors", max: 0 }]), "error"))).rows[0].status).toBe("fail");
   expect(judgeCalls).toBe(0);
 });

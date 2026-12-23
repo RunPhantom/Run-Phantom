@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { plural, shown } from "../checks/parsing";
+import { BROKEN_OFF, CUT_OFF, FILTERED } from "../run-ending";
 import { sanitizeSnapshotText } from "../snapshot";
 import { calledOnce, checkThatFails, isCalled, noFailedStep, replyContains, replyLacks, requirementCheck, type Candidate } from "./checks";
 import { canonical, namedSteps, type ReviewCall, type ReviewEvidence } from "./evidence";
@@ -87,16 +88,21 @@ const NEEDS_NO_CHECK = "No check is needed. A check never passes on a run that d
 function reviewEnding({ status, rootError, modelCalls, snapshot }: ReviewEvidence): { drafts: Draft[]; gap: string | null } {
   const drafts: Draft[] = [], root = rootError ? [rootError.spanId] : [];
   const last = modelCalls.at(-1), lastStep = last?.spanId;
-  const answered = !!last && last.failed === null && last.exchange.output.some(part => part.type === "text") && !last.exchange.output.some(part => part.type === "request") && !last.exchange.finish.some(reason => LENGTH.test(reason));
+  const answered = !!last && last.failed === null && last.exchange.output.some(part => part.type === "text") && !last.exchange.output.some(part => part.type === "request") && !last.exchange.finish.some(reason => CUT_OFF.test(reason));
   if (status.status === "failed") drafts.push({ area: "ending", level: "problem", title: "The run failed", detail: "The step that stands for the whole run ended with an error.", found: rootError?.message ?? null, spanIds: root, candidates: [noFailedStep()] });
   else if (status.status === "cancelled") drafts.push({ area: "ending", level: "problem", title: "The run was cancelled", detail: "It was stopped before it finished.", spanIds: root, check: { check: null, noCheck: NEEDS_NO_CHECK } });
   // The outer step is sent last, so it is also missing when another service holds it. A whole answer shows that the work was done.
   else if (status.status === "interrupted" && answered) drafts.push({ area: "ending", level: "note", title: "The end of the run was not recorded", detail: "The model gave a complete answer, but the outer step of the run never arrived.", spanIds: lastStep ? [lastStep] : [], check: { check: null, noCheck: NEEDS_NO_CHECK } });
   else if (status.status === "interrupted") drafts.push({ area: "ending", level: "problem", title: "The run never finished", detail: "No step has arrived for 10 minutes and the end of the run was never recorded. It may have crashed.", spanIds: lastStep ? [lastStep] : snapshot.tools.slice(-1).map(tool => tool.spanId), check: { check: null, noCheck: NEEDS_NO_CHECK } });
   // A failed model call with a later one that worked is a retry.
-  const failed = modelCalls.filter(call => call.failed), recovered = modelCalls.at(-1)?.failed === null;
+  // An outer step ends after the call inside it, so its error and its success are no other request.
+  const worked = modelCalls.filter(call => !call.failed && !call.outer), endOf = (call: typeof modelCalls[number]) => call.endedAt ?? call.startedAt ?? 0;
+  const after = (call: typeof modelCalls[number]) => worked.some(other => endOf(other) > endOf(call) || (other.startedAt ?? 0) >= endOf(call));
+  const failed = modelCalls.filter(call => call.failed && !call.outer), recovered = failed.every(after), around = failed.length ? [] : modelCalls.filter(call => call.failed);
   if (failed.length && !(status.status === "failed" && !recovered)) drafts.push({ area: "ending", level: recovered ? "note" : "problem", title: recovered ? `${plural(failed.length, "model call")} failed and a later one worked` : "The last model call failed",
     detail: recovered ? "The run carried on." : "The run ended without another try.", found: failed.at(-1)!.failed, spanIds: failed.map(call => call.spanId), candidates: [noFailedStep()] });
+  else if (around.length && status.status !== "failed") drafts.push({ area: "ending", level: around.every(after) ? "note" : "problem", title: "The step around a model call failed", detail: "The model answered, and the step that called it ended with an error.",
+    found: around.at(-1)!.failed, spanIds: around.map(call => call.spanId), candidates: [noFailedStep()] });
   return { drafts, gap: status.status === "unknown" || status.status === "interrupted" && answered ? "This trace does not record whether the run finished." : null };
 }
 
@@ -253,11 +259,12 @@ function reviewRepeats(calls: readonly ReviewCall[], { modelCalls }: ReviewEvide
     } else if (same && circles && between.includes("unknown")) draft("note", "It returned the same answer each time. Other tools ran in between, and what they changed is not known.");
     else if (same) draft(circles ? "problem" : "note", WAITING.test(found[0]) ? "It was waiting for something that had not finished." : done.length >= LOOP ? "It returned the same answer each time. The agent went in circles." : "It returned the same answer each time, so the later calls added cost and no information.");
   }
-  return { drafts, gap: open.length ? `Whether ${[...new Set(open)].join(", ")} was meant to run more than once could not be decided.` : null, any: [...groups.values()].some(group => group.length > 1) };
+  const twice = [...new Set(calls.filter(call => call.twice).map(call => shown(call.name)))].slice(0, 3).join(", ");
+  const gaps = [open.length ? `Whether ${[...new Set(open)].join(", ")} was meant to run more than once could not be decided.` : "",
+    twice ? `Several steps for ${twice} carry the same call ID at the same time. They were read as one call that more than one tracing library recorded.` : ""].filter(Boolean);
+  return { drafts, gap: gaps.length ? gaps.join(" ") : null, any: [...groups.values()].some(group => group.length > 1) };
 }
 
-const LENGTH = /^(?:length|max_?tokens|max_?output_?tokens|model_length|max_?length|token_limit|incomplete|(?:model_)?context_window(?:_exceeded)?|context_length_exceeded)$/, FILTER = /^(?:content[-_]?filter(?:ed)?|safety|recitation|blocklist|prohibited_content|guardrail_intervened|refusal|spii|image_safety)$/;
-const BROKEN = /^(?:error|failed|failure|malformed_function_call|cancell?ed|aborted|network_error)$/;
 const NORMAL = /^(?:stop|stop_sequence|end_turn|eos(?:_token)?|end_of_text|completed?|finished|done|success|tool[-_ ]?(?:use|calls?)|function_call|pause_turn|other|unknown|null|unspecified|finish_reason_unspecified)$/;
 const COMPLETE_REPLY = "The reply is complete. It does not stop in the middle of a sentence, a list or a code block.";
 /** A reply that stops on one of these was going to continue. */
@@ -268,9 +275,9 @@ function reviewReply({ snapshot, author, status, completion }: ReviewEvidence): 
   const { value: reply, source } = snapshot.output, spanIds = [author?.spanId, snapshot.output.spanId].filter((id): id is string => !!id), finish = author?.exchange.finish ?? [];
   const problem = (title: string, detail: string, said: string | null = null): { drafts: Draft[]; gap: null } => ({ gap: null, drafts: [{ area: "reply", level: "problem", title, detail, said, spanIds: spanIds.slice(0, 1), check: requirementCheck([{ id: "complete-reply", text: COMPLETE_REPLY }]) }] });
   const tail = reply?.trim() ? `…${[...reply.trim()].slice(-120).join("")}` : null;
-  if (finish.some(reason => LENGTH.test(reason))) return problem("The reply was cut off", "The model reached its output limit before it was done.", tail);
-  if (finish.some(reason => FILTER.test(reason))) return problem("The reply was stopped by a content filter", "The provider ended the reply early.", tail);
-  if (finish.some(reason => BROKEN.test(reason))) return problem("The reply was broken off", "The provider reports an error instead of a normal end.", tail);
+  if (finish.some(reason => CUT_OFF.test(reason))) return problem("The reply was cut off", "The model reached its output limit before it was done.", tail);
+  if (finish.some(reason => FILTERED.test(reason))) return problem("The reply was stopped by a content filter", "The provider ended the reply early.", tail);
+  if (finish.some(reason => BROKEN_OFF.test(reason))) return problem("The reply was broken off", "The provider reports an error instead of a normal end.", tail);
   const ended = status.status === "complete" || status.status === "completed_with_errors";
   if (!reply?.trim()) {
     // Asking for a tool is an answer too, and it is reported on its own.
@@ -357,7 +364,7 @@ function reviewClaims({ snapshot, calls, modelCalls, unreadable }: ReviewEvidenc
     if (other && !saidBefore.includes(sentence)) unmatched.push(sentence);
     if (!covered && !changes.length && claimsAnyAction(sentence, asked) && !saidBefore.some(before => claimsAnyAction(before, asked))) unmatched.push(sentence);
   }
-  const compared = steps.length ? `Compared the IDs, dates, times and numbers in the reply with ${plural(steps.length, "tool result")}.` : elsewhere ? "What the reply says about its work is covered under Tool calls." : "No statement about finished work was found in the reply.";
+  const compared = steps.length ? `Compared the IDs, dates, times and numbers in the reply with ${plural(steps.length, "tool result")}. Names, units and currencies are not compared, and states only in part.` : elsewhere ? "What the reply says about its work is covered under Tool calls." : "No statement about finished work was found in the reply.";
   const shownFigures = unknown.slice(0, 4).map(figure => quote(figure)).join(", ") + (unknown.length > 4 ? " and more" : "");
   const gap = foreign ? "The reply is not in English, so it was not checked whether it claims work that no tool did." : tooLarge ? "The tool results are too large to compare with the reply." : lost ? `${plural(lost, "tool result")} ${lost === 1 ? "was" : "were"} not recorded in full, so the reply could not be compared.` : unreadable.modelCalls ? "Some model calls are too large to read, so the reply could not be compared with everything the agent saw."
     : fewer ? `The reply says “${quote(fewer.sentence)}” and ${shown(fewer.name)} worked ${plural(fewer.made, "time")}. Whether that covers everything could not be decided.`
