@@ -295,7 +295,9 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     source = "selected";
   } else {
     const rootOutputs = agentsWith("output").filter((view) => view.complete);
-    if (rootOutputs.length === 1) { selected = rootOutputs[0]; source = "agentRoot"; }
+    // An agent that asked a model after this one had ended had the last word, whether its step holds it or not.
+    const overtaken = rootOutputs.length === 1 && agentRoots.some((view) => view !== rootOutputs[0] && view.started !== null && view.started >= rootOutputs[0].ended! && mainGenerations.some((call) => ancestry.get(call.row.id)!.includes(view)));
+    if (rootOutputs.length === 1 && !overtaken) { selected = rootOutputs[0]; source = "agentRoot"; }
     else if (rootOutputs.length > 1) warn("Multiple agent roots contain output; select the intended response span.");
     else if (generationProvenanceKnown) {
       const mainAncestors = new Set(mainGenerations.flatMap((view) => ancestry.get(view.row.id)!.map((ancestor) => ancestor.row.id)));

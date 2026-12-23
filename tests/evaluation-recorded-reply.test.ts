@@ -110,6 +110,18 @@ describe("what an agent step states as its last message", () => {
     const seen = run([{ id: "e", name: "POST /chat", at: 0, end: 900, values: { "http.request.method": "POST" } }, triage, chat("b", 20, "This is about billing."), billing, chat("d", 320, ANSWER, { parent: "c" })]);
     expect(seen).toMatchObject({ ending: "finished", output: { value: ANSWER } });
   });
+  test("gives way to an agent that worked after it, however each of them records its reply", () => {
+    const web: Step = { id: "e", name: "POST /chat", at: 0, end: 900, values: { "http.request.method": "POST" } }, HANDED = "This is about billing.", LOOK = "Let me look up order 4471 for you first.";
+    const triage = root(null, { parent: "e", at: 10, end: 300, values: { "output.value": HANDED } });
+    const billing = (last: object) => root(last, { parent: "e", at: 310, end: 800, name: "invoke_agent billing", values: { "gen_ai.agent.name": "billing" } }, "c");
+    expect(run([web, triage, chat("b", 20, HANDED), billing(says(ANSWER)), chat("d", 320, ANSWER, { parent: "c" })])).toMatchObject({ ending: "finished", output: { value: ANSWER } });
+    const asked = { role: "assistant", parts: [{ type: "text", content: LOOK }, { type: "tool_call", id: "c1", name: "lookup_order", arguments: {} }] };
+    const open = run([web, triage, chat("b", 20, HANDED), billing(asked), chat("d", 320, LOOK, { parent: "c", asks: true }), { ...tool(400), parent: "c" }]);
+    expect(open.ending).toBe("unanswered");
+    for (const rule of [never, lacks("cannot")]) expect(evaluateRule(rule, open).status).toBe("inconclusive");
+    // A later agent without a model call, such as one that writes a log, had no word of its own.
+    expect(run([web, triage, chat("b", 20, HANDED), root(null, { parent: "e", at: 310, end: 320, name: "invoke_agent logger", values: { "gen_ai.agent.name": "logger" } }, "c")]).output.value).toBe(HANDED);
+  });
 });
 
 test("every documented reason for a reply that is not whole is known", () => {
