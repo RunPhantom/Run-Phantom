@@ -118,8 +118,8 @@ form with the same values, and asks for both permissions again.
 
 Results vary between runs, so they never decide a release. The player ends the
 conversation when it says that the goal is reached, or when it gives up. To say
-that the goal is reached, it must copy the words of the agent that show it. The
-result quotes them. If the agent never wrote them, if the player gives up, or if
+that the goal is reached, it must copy whole sentences of the agent that show it.
+The result quotes them. If the agent never wrote them, if the player gives up, or if
 the turn limit or the cost limit is reached, the conversation can still fail, but
 it cannot pass.
 

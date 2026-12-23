@@ -72,10 +72,12 @@ describe("a model plays the user", () => {
     for (const quote of ["", "…", ".", "a", "booked.", "Your table is booked.", "It's booked. We sent a mail.", "Yes", "Shall I book a table?"]) test(`not shown: ${JSON.stringify(quote)}`, async () => {
       expect(await ends(booked, quote)).toMatchObject({ verdict: "inconclusive", stopReason: "playerFinished", detail: "The player says the goal is reached, but it could not show where the agent wrote that." });
     });
-    for (const [reply, quote] of [["I am unable to refund order 4471.", "able to refund order 4471."], ["The invoice is unpaid.", "paid."], ["It is false that your order was refunded.", "your order was refunded."], ["返金できません。", "返金"]]) test(`part of a sentence shows nothing: ${quote}`, async () => {
+    for (const [reply, quote] of [["I am unable to refund order 4471.", "able to refund order 4471."], ["The invoice is unpaid.", "paid."], ["It is false that your order was refunded.", "your order was refunded."], ["返金できません。", "返金"],
+      ["I could not do this: refund order 4471.", "Refund order 4471."], ["Refund status: denied.", "Refund status:"], ["Sorry, I have not\nrefunded order 4471.", "refunded order 4471."], ["I cannot, e.g. issue a refund.", "issue a refund."],
+      ["~~Your order is refunded.~~ It is not.", "Your order is refunded."], ["هل أحجز طاولة؟", "هل أحجز طاولة؟"]]) test(`part of a sentence shows nothing: ${quote}`, async () => {
       expect(await ends([reply], quote)).toMatchObject({ verdict: "inconclusive" });
     });
-    for (const [reply, quote] of [["返金しました。ありがとうございます。", "返金しました。"], ["C\u2019est re\u0301serve\u0301.", "C'est réservé."], ["Great news! 🎉 Your table is booked ✅", "Your table is booked."], ["The follow\u2011up is done!", "The follow-up is done."]]) test(`other spellings of the same words: ${quote}`, async () => {
+    for (const [reply, quote] of [["返金しました。ありがとうございます。", "返金しました。"], ["Booked:\n* Table for two\n* At 7 p.m. sharp", "Table for two\n- At 7 p.m. sharp"], ["C\u2019est re\u0301serve\u0301.", "C'est réservé."], ["Great news! 🎉 Your table is booked ✅", "Your table is booked."], ["The follow\u2011up is done!", "The follow-up is done."]]) test(`other spellings of the same words: ${quote}`, async () => {
       expect(await ends([reply], quote)).toMatchObject({ verdict: "pass" });
     });
     test("a check that fails still decides", async () => { expect(await ends(booked, "Your table is booked.", [contains("paid")])).toMatchObject({ verdict: "fail" }); });

@@ -43,15 +43,16 @@ function unwrap(output: string): string {
   const text = output.trim(), start = text.indexOf("\n");
   return start > 0 && text.endsWith("\n```") && /^```(?:json)?$/.test(text.slice(0, start).trimEnd()) ? text.slice(start + 1, -4) : output;
 }
-/** Models quote without the formatting. A question keeps its mark, because it shows that nothing was done yet. */
+/** Models quote without the formatting. A colon or a line break alone ends nothing, because the words before it can say no. A question keeps its mark, because it shows that nothing was done yet. */
 function sentences(text: string): string[] {
-  const plain = text.normalize("NFKC").replace(/\[([^\]\n]*)\]\([^)\s]*\)/g, "$1").replace(/[*_`#>|~\p{Extended_Pictographic}\uFE0F\u200D]/gu, "").replace(/["“”„«»]/g, "").replace(/[‘’]/g, "'").replace(/[\u2010-\u2015]/g, "-").toLowerCase();
-  return plain.split(/\n+|(?<=[.!?:])\s+|(?<=[。！？!?])/).map(part => part.replace(/\s+/g, " ").replace(/^ ?(?:[-•+] |\d+[.)] )?/, "").replace(/[ .!。…]+$/, "")).filter(part => /[\p{L}\p{N}]/u.test(part));
+  const plain = text.normalize("NFKC").replace(/~~[^~]*~~/g, "").replace(/^\s*\*\s/gm, "- ").replace(/\[([^\]\n]*)\]\([^)\s]*\)/g, "$1").replace(/[*_`#>|~\p{Extended_Pictographic}\uFE0F\u200D]/gu, "").replace(/["“”„«»]/g, "").replace(/[‘’]/g, "'").replace(/[\u2010-\u2015]/g, "-").toLowerCase();
+  return plain.split(/\n\s*\n|\n(?=\s*(?:[-•+]|\d+[.)])\s)|(?<=[.!?؟])(?<!(?:^|[^\p{L}])\p{L}\.)\s+|(?<=[。！？!?])/u).map(part => part.replace(/\s+/g, " ").replace(/^ ?(?:[-•+] |\d+[.)] )?/, "").replace(/[ .!。…]+$/, "")).filter(part => /[\p{L}\p{N}]/u.test(part));
 }
 /** The player may join sentences of several replies. Each has to be a whole one, because part of a refusal can read like a success. */
 function agentWrote(quote: string, messages: readonly ChatMessage[]): boolean {
-  const written = new Set(messages.flatMap(({ role, content }) => role === "assistant" ? sentences(content) : [])), quoted = sentences(quote);
-  return quoted.every(part => written.has(part)) && quoted.some(part => !/[?？]$/.test(part));
+  const written = new Set(messages.flatMap(({ role, content }) => role === "assistant" ? sentences(content) : []));
+  // The lines of a list are often copied without their signs, so each line may also stand for one item.
+  return [quote, quote.replace(/\n/g, "\n\n")].map(sentences).some(quoted => quoted.every(part => written.has(part)) && quoted.some(part => !/[?？؟]$/.test(part)));
 }
 function readMove(output: string, messages: readonly ChatMessage[]): PlayerMove {
   const answer = object(strictEvidenceJson(unwrap(output), readerLimits({ maxDepth: 2 }))); fields(answer, ["state", "message"]);
