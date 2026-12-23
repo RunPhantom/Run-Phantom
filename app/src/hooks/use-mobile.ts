@@ -23,6 +23,11 @@ export function useIsMobile(): boolean {
   return useViewportBelow(MOBILE_BREAKPOINT);
 }
 
+/** Below Tailwind's `md`, for a layout that also switches with `md:` classes. */
+export function useIsPhone(): boolean {
+  return useViewportBelow(768);
+}
+
 export function useIsCompactWorkspace(): boolean {
   return useViewportBelow(COMPACT_WORKSPACE_BREAKPOINT);
 }

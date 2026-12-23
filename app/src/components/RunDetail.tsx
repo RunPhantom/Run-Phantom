@@ -53,7 +53,9 @@ import { useAgentForEvent } from "../hooks/use-agents";
 import { useRunPhantomConnectionStatus, useRunPhantomEvent } from "../hooks/use-runphantom-ws";
 import { usePrefersReducedMotion } from "../hooks/use-prefers-reduced-motion";
 import { useDialogFocus } from "../hooks/use-dialog-focus";
-import { Badge, StatsLine, runStatsFor, type RunStats } from "./run-detail/RunStats";
+import { useIsPhone } from "../hooks/use-mobile";
+import { StatsLine, runStatsFor, type RunStats } from "./run-detail/RunStats";
+import { CreateCaseButton } from "./evaluations/CreateCaseButton";
 import { AttachedReportsLink, HEADER_ACTION, MoreMenu } from "./run-detail/RunActionsMenu";
 import { countedToolSpans, failureSentence, type FailureSentence } from "./run-detail/trace-model";
 import "./run-detail/run-detail.css";
@@ -462,12 +464,33 @@ function ViewHeader({
       document.removeEventListener("keydown", handleKey);
     };
   }, [optionsOpen]);
+  const isPhone = useIsPhone();
+  const [savingFromMenu, setSavingFromMenu] = useState(false);
+  useEffect(() => {
+    if (savePopoverOpen && savingFromMenu) document.querySelector<HTMLElement>('[role=dialog][aria-label$="folder"] button')?.focus();
+  }, [savePopoverOpen, savingFromMenu]);
+  const closeSave = () => {
+    setSavePopoverOpen(false);
+    if (savingFromMenu) moreBtnRef.current?.focus();
+  };
+  const openSave = (fromMenu = false) => {
+    setSavingFromMenu(fromMenu);
+    setAnnotationPopoverOpen(false);
+    if (!isSaved) handleSave();
+    setSavePopoverOpen(true);
+  };
+  const openDebug = () => {
+    setSavePopoverOpen(false);
+    setAnnotationPopoverOpen(false);
+    setOptionsOpen(false);
+    window.dispatchEvent(new CustomEvent("runphantom:open-message-pane", { detail: { runId: run?.id } }));
+  };
   const displayTitle = cleanTitle(title);
   const completionUnavailable = run?.capture_completion === "unavailable" || allSpans?.some(span => captureCompletion(span.normalized?.capture) === "unavailable") === true;
   const statusLabel = status.label;
   const statusPillClass = cn(badgeVariants({ tone: runStatusTone(status.status) }), "shrink-0");
   return (
-    <div className={cn("flex-shrink-0 bg-rp-surface", isReplay ? "px-4 py-2.5" : "px-4 pb-1.5 pt-2 sm:px-5")}>
+    <div className={cn("flex-shrink-0 bg-rp-surface", isReplay ? "px-4 py-2.5" : "px-4 pb-1 pt-2 sm:px-5")}>
       {parentName && onBack ? (
         <>
           <div><Button onClick={onBack}>&larr; Show Parent Agent</Button></div>
@@ -535,15 +558,12 @@ function ViewHeader({
               </span>
             </div>
             {run && (
-              <div ref={optionsRef} data-run-actions className="relative flex min-w-0 flex-wrap items-center gap-1.5">
+              <div ref={optionsRef} data-run-actions className="relative flex min-w-0 flex-wrap items-center gap-1.5 max-md:w-full max-md:[&>div:last-of-type]:ml-auto">
+                {/* On a phone Save and Debug are in the More menu, so the actions people came for fit on one row. */}
                 <button
                   ref={saveBtnRef}
-                  className={cn(HEADER_ACTION, isSaved && "border-rp-wash-border bg-rp-wash text-rp-blue hover:bg-rp-wash")}
-                  onClick={() => {
-                    setAnnotationPopoverOpen(false);
-                    if (!isSaved) handleSave();
-                    setSavePopoverOpen(true);
-                  }}
+                  className={cn(HEADER_ACTION, "max-md:hidden", isSaved && "border-rp-wash-border bg-rp-wash text-rp-blue hover:bg-rp-wash")}
+                  onClick={() => openSave()}
                   title={isSaved ? "Move folder or unsave" : "Save run"}
                   aria-label={isSaved ? "Saved" : "Save"}
                 >
@@ -552,30 +572,26 @@ function ViewHeader({
                 </button>
                 {savePopoverOpen && (
                   <SavePopover
-                    anchorRef={saveBtnRef}
+                    anchorRef={isPhone ? moreBtnRef : saveBtnRef}
                     currentFolder={currentFolder}
                     onSave={(folder) => { if (run) updateSavedEvent(run.id, { folder }); setSavePopoverOpen(false); }}
                     onUnsave={() => { if (run) { removeSavedEvent(run.id); setIsSaved(false); setCurrentFolder(null); } setSavePopoverOpen(false); }}
-                    onClose={() => setSavePopoverOpen(false)}
+                    onClose={closeSave}
                   />
                 )}
                 <button
-                  className={HEADER_ACTION}
-                  onClick={() => {
-                    setSavePopoverOpen(false);
-                    setAnnotationPopoverOpen(false);
-                    setOptionsOpen(false);
-                    window.dispatchEvent(new CustomEvent("runphantom:open-message-pane", { detail: { runId: run?.id } }));
-                  }}
+                  className={cn(HEADER_ACTION, "max-md:hidden")}
+                  onClick={openDebug}
                   title="Ask your coding agent about this run"
                   aria-label="Debug"
                 >
                   <MessageCircle aria-hidden="true" />
                   <span data-action-label>Debug</span>
                 </button>
+                <CreateCaseButton runId={run.id} />
                 {onFork && (() => {
                   return <>
-                  <div className="rp-clipped-ring flex h-8 items-stretch overflow-hidden rounded-control md:h-7">
+                  <div className="rp-clipped-ring flex h-8 items-stretch overflow-hidden rounded-control md:h-7 [@media(pointer:coarse)]:h-11">
                     <button
                       disabled={active || replayUnavailable || agentRegistryStatus !== "success"}
                       title={active ? "Replay is available once the run finishes" : undefined}
@@ -709,6 +725,8 @@ function ViewHeader({
                   triggerRef={moreBtnRef}
                   onAnnotate={onAnnotateRun ? () => { setSavePopoverOpen(false); setOptionsOpen(false); setAnnotationPopoverOpen(true); } : undefined}
                   onDownload={onDownload}
+                  compact={isPhone ? { saved: isSaved, onSave: () => openSave(true), onDebug: openDebug } : undefined}
+                  ids={run}
                 />
                 {annotationPopoverOpen && onAnnotateRun && (
                   <AnnotationCreatePopover
@@ -737,18 +755,8 @@ function ViewHeader({
             </button>
           )}
           {!active && onFork && replayUnavailable && <div role="status" className="mb-1 basis-full text-[12px] text-rp-ink-muted">Replay unavailable for partial, unverified observations.</div>}
-          {/* Not on the stats row after a separator: at laptop widths the ids
-              wrapped and left the separator dangling at the end of the stats. */}
-          <div className="mt-1 flex flex-col gap-0.5 text-12">
+          <div className="mt-1 text-12">
             <StatsLine stats={stats} model={model} spans={allSpans} active={active} startedAt={startedAt} completionUnavailable={completionUnavailable} />
-            {run && (run.id || run.user_id || run.convo_id) && (
-              // Ids are one tap away in the step details; on a phone this row cost the trace two lines.
-              <span className="rp-meta-ids hidden min-w-0 max-w-full flex-wrap items-center gap-x-3 gap-y-1 text-rp-ink-muted md:flex">
-                {run.user_id && <span className="inline-flex items-center gap-1" title={run.user_id}><Badge label="user" copyValue={run.user_id} />{run.user_id.length > 12 ? run.user_id.slice(0, 12) + "…" : run.user_id}</span>}
-                {run.convo_id && <span className="inline-flex items-center gap-1" title={run.convo_id}><Badge label="conversation" copyValue={run.convo_id} />{run.convo_id.length > 12 ? run.convo_id.slice(0, 12) + "…" : run.convo_id}</span>}
-                <span className="inline-flex min-w-0 items-center gap-1"><Badge label="trace" copyValue={run.id} /><span className="min-w-0 truncate" title={run.id}>{run.id}</span></span>
-              </span>
-            )}
           </div>
         </>
       )}

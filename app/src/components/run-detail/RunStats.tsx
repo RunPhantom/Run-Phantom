@@ -140,8 +140,11 @@ const Dot = () => <span data-separator aria-hidden="true" className="text-rp-ink
 
 // A stat wraps together with the separator after it, so a wrap can only leave
 // a separator at the end of a line, never at the start of the next one.
-function Stat({ children, last }: { children: React.ReactNode; last?: boolean }) {
-  return <span className="inline-flex items-center gap-1.5">{children}{!last && <Dot />}</span>;
+/** Left out on a phone, where each line of stats pushes the run itself down. The cost panel and the steps still have them. */
+const PHONE_HIDDEN: ReadonlySet<string> = new Set(["model", "llm", "tools", "tokens"]);
+
+function Stat({ children, last, secondary }: { children: React.ReactNode; last?: boolean; secondary?: boolean }) {
+  return <span className={cn("inline-flex items-center gap-1.5", secondary && "max-md:hidden")}>{children}{!last && <Dot />}</span>;
 }
 
 export function Badge({ label, copyValue, className }: { label: string; copyValue?: string; className?: string }) {
@@ -274,7 +277,8 @@ export function StatsLine({ stats, model, spans, active, startedAt, completionUn
     const row = rowRef.current;
     if (!row) return;
     const markLineEnds = () => {
-      const items = [...row.children];
+      // A stat that a phone leaves out has no box, and must not count as the next one.
+      const items = [...row.children].filter(item => item.getClientRects().length > 0);
       const boxes = items.map(item => item.getBoundingClientRect());
       items.forEach((item, index) => {
         const next = boxes[index + 1];
@@ -337,7 +341,7 @@ export function StatsLine({ stats, model, spans, active, startedAt, completionUn
 
   return (
     <div ref={rowRef} className="rp-meta-metrics flex flex-wrap items-center gap-x-2 gap-y-1 text-12 text-rp-ink">
-      {items.map((item, index) => <Stat key={item.key} last={index === items.length - 1}>{item.node}</Stat>)}
+      {items.map((item, index) => <Stat key={item.key} last={index === items.length - 1} secondary={PHONE_HIDDEN.has(item.key)}>{item.node}</Stat>)}
     </div>
   );
 }

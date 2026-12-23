@@ -42,8 +42,17 @@ for (const width of [390, 768]) {
     const actions = page.locator("[data-run-actions]");
     await expect(actions).toBeVisible({ timeout: 15_000 });
     await expectNoSidewaysScroll(page);
-    for (const name of ["Save", "Debug", "Replay with options", "More actions"]) {
+    for (const name of [...(width < 768 ? [] : ["Save", "Debug"]), "Replay", "Replay with options", "More actions"]) {
       await expectTouchSized(page, name, actions.getByRole("button", { name, exact: true }));
+    }
+    if (width < 768) {
+      await actions.getByRole("button", { name: "More actions", exact: true }).tap();
+      const menu = page.getByRole("menu", { name: "Run actions" });
+      for (const name of ["Save", "Debug", "Copy trace ID"]) await expectTouchSized(page, name, menu.getByRole("menuitem", { name }));
+      await menu.getByRole("menuitem", { name: "Save" }).tap();
+      const folders = page.getByRole("dialog").filter({ hasText: "folder" });
+      await expect(folders).toBeInViewport({ ratio: 1 });
+      await page.keyboard.press("Escape");
     }
 
     const timeline = page.locator("[data-trace-timeline]");
