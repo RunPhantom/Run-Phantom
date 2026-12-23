@@ -7,6 +7,8 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Added
 
+- **A check for loops.** One check now finds an agent that repeats a call with
+  the same input, whichever tool it is.
 - **Approved baselines, regrading and one release gate.** Approve a result as
   the baseline of its dataset, change checks and regrade saved evidence without
   running the agent again, and read one release decision that the page, the

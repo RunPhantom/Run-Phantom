@@ -61,7 +61,7 @@ const date = (value: unknown): string | null => typeof value === "number" && val
 const KINDS: Record<Rule["kind"], true> = { output: true, json: true, jsonPath: true, tools: true, toolCount: true, toolArgument: true, budget: true, errors: true, rubric: true, calls: true, value: true, shape: true, limit: true, reported: true };
 /** Every word that a check can use to say how it works. */
 const SETTINGS: ReadonlySet<unknown> = new Set(["equals", "contains", "notContains", "required", "forbidden", "sequence", "allowed", "unordered", "exact", "any", "all", "every", "last", "same", "forbid", "allow",
-  "inputTokens", "outputTokens", "totalTokens", "durationMs", "costUsd", "toolCalls", "modelCalls", "toolTimeTotalMs", "toolTimeSlowestMs", "openai", "anthropic", "local", "response", "responseJson", "toolArgument", "toolResult",
+  "inputTokens", "outputTokens", "totalTokens", "durationMs", "costUsd", "toolCalls", "modelCalls", "sameCalls", "toolTimeTotalMs", "toolTimeSlowestMs", "openai", "anthropic", "local", "response", "responseJson", "toolArgument", "toolResult",
   "oneOf", "startsWith", "endsWith", "containsAny", "pattern", "atLeast", "atMost", "between", "length", "type", "exists"]);
 const EVIDENCE: ReadonlySet<unknown> = new Set(["available", "missing", "withheld", "redacted", "truncated", "invalid", "incomplete", "shed"]);
 

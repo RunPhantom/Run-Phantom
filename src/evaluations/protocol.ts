@@ -49,9 +49,9 @@ export type Shape = ShapeOptions & (
   | { type: "array"; items: Shape; minItems?: number; maxItems?: number });
 export interface ShapeRule { kind: "shape"; from: JsonSource; shape: Shape }
 
-/** At least one bound is required. `tool` is accepted only for the three tool measures. */
+/** At least one bound is required. `tool` is accepted only for the tool measures. `sameCalls` is the most calls of one tool with the same input, and takes only a maximum. */
 export interface LimitRule {
-  kind: "limit"; measure: "modelCalls" | "toolCalls" | "toolTimeTotalMs" | "toolTimeSlowestMs";
+  kind: "limit"; measure: "modelCalls" | "toolCalls" | "sameCalls" | "toolTimeTotalMs" | "toolTimeSlowestMs";
   tool?: string; min?: number; max?: number;
 }
 export interface ReportedRule { kind: "reported"; name: string; minScore?: number; checkerVersion?: string }

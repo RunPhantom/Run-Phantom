@@ -6,7 +6,7 @@ import { parseRule } from "./validation";
 /** `selected` marks checks that describe what went wrong. The others are only worth offering. */
 export interface CheckSuggestion { rule: Rule; selected: boolean; why: string }
 
-const MAX_VALUES = 2, MAX_PAIRS = 2, MAX_PLAIN_TOOLS = 3, ALLOWANCE = 1.2;
+const MAX_VALUES = 2, MAX_PAIRS = 2, MAX_PLAIN_TOOLS = 3, ALLOWANCE = 1.2, LOOP = 3;
 const names = (calls: readonly TimedCall[]) => [...new Set(calls.map(call => call.name))];
 const uses = (calls: readonly TimedCall[], name: string) => calls.filter(call => call.name === name).length;
 
@@ -55,6 +55,7 @@ export function suggestChecks(run: Snapshot, good: Snapshot | null = null, linke
       covered.add(name);
       add({ kind: "toolCount", name, groupBy, max: 1 }, true, `This run called ${shown(name)} ${plural(times, "time")} with the same input.`);
     }
+    if (repeats(calls).some(({ times }) => times >= LOOP)) add({ kind: "limit", measure: "sameCalls", max: 2 }, false, "This finds a loop with any tool.");
     for (const name of goodCalls ? names(calls) : []) {
       const [here, there] = [uses(calls, name), uses(goodCalls!, name)];
       if (there && here > there && !covered.has(name)) add({ kind: "toolCount", name, groupBy: "", max: there }, true, `The good run called ${shown(name)} ${plural(there, "time")}. This run called it ${here}.`);
