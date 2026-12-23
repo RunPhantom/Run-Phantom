@@ -6,7 +6,7 @@ import { loadSnapshot } from "./loader";
 import { normalizeEvaluationInput, type ConversationRun, type Rule, type Snapshot } from "./protocol";
 import { evaluateRule } from "./rules";
 import type { WaitForTraces } from "./trace-wait";
-import { brokenEvidence, conversationOf, idsNamedIn, namesOtherTurn, traceDigest, type TurnEvidence } from "./turn-evidence";
+import { brokenEvidence, conversationOf, idsNamedIn, namesAnother, traceDigest, type TurnEvidence } from "./turn-evidence";
 
 export type StopReason = NonNullable<ConversationRun["stopReason"]>;
 export interface NextTurn { user: string; rules: readonly Rule[] }
@@ -147,8 +147,8 @@ export async function playConversation(run: ConversationRecord, context: PlayCon
       stop("evidenceMissing", `This trace also holds steps of turn ${mixed.map(item => item.turn.index + 1).join(" and ")}. Put the steps of each turn in a trace of their own.`);
       return;
     }
-    if (foundId !== undefined && namesOtherTurn(context.db, foundId, turn.turnId)) { turn.runId = foundId; stop("evidenceMissing", "Some steps in this trace name another turn. Put only the steps of one turn in a trace, and give them the replayRunId that was received."); return; }
     if ("problem" in finding) { turn.runId = finding.runId ?? null; stop("evidenceMissing", finding.problem); return; }
+    if (foundId !== undefined && namesAnother(context.db, foundId, turn.turnId, run.conversationId)) { turn.runId = foundId; stop("evidenceMissing", "Some steps in this trace name another turn or conversation. Put only the steps of one turn in a trace. Where they report a runphantom.event.id, it must be the replayRunId that was received."); return; }
     const { ok } = finding;
     if (observed.some(item => item.evidence.runId === ok.evidence.runId)) { stop("evidenceMissing", "This trace already stands for an earlier turn."); return; }
     turn.runId = ok.evidence.runId; turn.reply = ok.reply;

@@ -428,7 +428,9 @@ export interface PlayedConversationRequest {
   everyTurnRules: Rule[]; finalRules: Rule[];
 }
 export interface ConversationRun {
-  id: string; kind: "scripted" | "played"; name: string; conversationId: string; endpointName: string;
+  id: string; kind: "scripted" | "played"; name: string;
+  /** The same as `id`, because receipts are kept for good. A step of any earlier conversation can then be recognised. */
+  conversationId: string; endpointName: string;
   scenario: { id: string; version: number; hash: string } | null;
   status: "queued" | "running" | "completed" | "cancelled" | "interrupted"; verdict: Status | null; repeatable: boolean;
   stopReason: "allTurnsPlayed" | "checkFailed" | "evidenceMissing" | "agentFailed" | "turnLimit" | "costLimit" | "playerFinished" | "playerFailed" | "cancelled" | "interrupted" | null;

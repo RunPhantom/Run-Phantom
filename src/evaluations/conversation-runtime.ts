@@ -109,7 +109,7 @@ export class ConversationRuntime {
     if (agent.policyDigest !== request.policyDigest) throw new EvaluationError("The agent's policy changed. Review it before playing.", 409);
     this.#store.assertIdle();
     const { script, ...content } = prepare(id);
-    const { run, token, reused } = this.#store.admit({ id, kind, ...content, conversationId: randomUUID(), endpointName: request.endpointName, status: "running", verdict: null,
+    const { run, token, reused } = this.#store.admit({ id, kind, ...content, conversationId: id, endpointName: request.endpointName, status: "running", verdict: null,
       repeatable: kind === "scripted", stopReason: null, playerCostUsd: null, createdAt: Date.now(), completedAt: null }, admission);
     if (reused) return this.#priced(run);
 

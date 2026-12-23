@@ -10,7 +10,6 @@ const SECOND_TRACE = "Another trace claimed this turn after it was checked. Play
 const UNKNOWN_TRACE = "This conversation has another trace that is not part of any turn, so some steps may be missing. Put all steps of a turn in one trace.";
 
 const EVENT_NAMES = ["runphantom.event.id", "ai.telemetry.metadata.runphantom.eventId", "traceloop.association.properties.event_id"];
-const NAMES = ["runphantom.conversation.id", "ai.telemetry.metadata.runphantom.convoId", "traceloop.association.properties.convo_id", "gen_ai.conversation.id", "session.id", ...EVENT_NAMES];
 /** Only steps whose text holds one of these words are read, because a trace can have thousands. */
 function* attributesOf(db: Database, runId: string, words: readonly string[]): Generator<Record<string, unknown>> {
   for (const { attributes } of db.query(`SELECT attributes FROM spans WHERE run_id=? AND (${words.map(() => "instr(attributes,?)").join(" OR ")})`).iterate(runId, ...words) as Iterable<{ attributes: string }>) {
@@ -18,14 +17,16 @@ function* attributesOf(db: Database, runId: string, words: readonly string[]): G
   }
 }
 
-const REPORTED = ["runphantom.conversation.id", "ai.telemetry.metadata.runphantom.convoId"];
+const REPORTED = ["runphantom.conversation.id", "ai.telemetry.metadata.runphantom.convoId", "traceloop.association.properties.convo_id"];
+/** Frameworks fill these with sessions of their own. */
+const SESSIONS = ["gen_ai.conversation.id", "session.id"];
 /**
  * The conversation that the agent reported. A framework can put a session ID of its own on other steps, and the run
  * keeps whichever came first, so the explicit attribute wins. Null when steps report different conversations.
  */
 export function conversationOf(db: Database, runId: string): string | null {
   const reported = new Set<string>();
-  for (const values of attributesOf(db, runId, ["runphantom.conversation.id", "runphantom.convoId"])) for (const key of REPORTED) if (typeof values[key] === "string") reported.add(values[key]);
+  for (const values of attributesOf(db, runId, ["runphantom.conversation.id", "runphantom.convoId", "traceloop.association"])) for (const key of REPORTED) if (typeof values[key] === "string") reported.add(values[key]);
   if (reported.size) return reported.size === 1 ? [...reported][0] : null;
   return (db.query("SELECT convo_id conversation FROM runs WHERE id=?").get(runId) as { conversation: string | null } | null)?.conversation ?? null;
 }
@@ -35,7 +36,7 @@ export function idsNamedIn(db: Database, runId: string): Set<string> {
   const run = db.query("SELECT event_id turn,convo_id conversation FROM runs WHERE id=?").get(runId) as { turn: string | null; conversation: string | null } | null;
   const ids = new Set<string>([run?.turn, run?.conversation].filter(id => !!id) as string[]);
   for (const values of attributesOf(db, runId, ["runphantom", "traceloop.association", "conversation.id", "session.id"])) {
-    for (const id of [...NAMES.map(key => values[key]), replayRunIdOf(key => values[key])]) if (typeof id === "string" && id) ids.add(id);
+    for (const id of [...[...REPORTED, ...SESSIONS, ...EVENT_NAMES].map(key => values[key]), replayRunIdOf(key => values[key])]) if (typeof id === "string" && id) ids.add(id);
   }
   for (const id of liveIds(db, runId, ["eventId", "event_id", "convoId"])) ids.add(id);
   return ids;
@@ -49,19 +50,20 @@ function* liveIds(db: Database, runId: string, keys: readonly string[]): Generat
 }
 
 /**
- * Whether any step belongs to a turn other than the one this trace stands for. An agent may use an event ID of its own
- * when it reports the received ID as the replay ID, but then every step has to carry that same one.
+ * Whether any step or live message names a turn or a conversation other than its own. An agent gets no event ID of its
+ * own, because another trace with only that ID could hold more steps and nothing would connect it to this turn. A session
+ * can belong to a framework, so it counts only when it is a conversation that was played here, whatever was deleted since.
  */
-export function namesOtherTurn(db: Database, runId: string, turnId: string): boolean {
-  const events = new Set<string>(), own = new Set([turnId]);
-  for (const values of attributesOf(db, runId, ["runphantom", "traceloop.association"])) {
-    const replay = replayRunIdOf(key => values[key]), named = EVENT_NAMES.map(key => values[key]).filter(id => typeof id === "string" && id !== "") as string[];
-    if (replay !== undefined && replay !== turnId) return true;
-    for (const id of named) (replay === turnId ? own : events).add(id);
+export function namesAnother(db: Database, runId: string, turnId: string, conversationId: string): boolean {
+  const sessions = new Set<string>();
+  for (const values of attributesOf(db, runId, ["runphantom", "traceloop.association", "conversation.id", "session.id"])) {
+    const isOther = (own: string) => (id: unknown) => typeof id === "string" && id !== "" && id !== own;
+    if ([replayRunIdOf(key => values[key]), ...EVENT_NAMES.map(key => values[key])].some(isOther(turnId)) || REPORTED.map(key => values[key]).some(isOther(conversationId))) return true;
+    for (const id of SESSIONS.map(key => values[key])) if (typeof id === "string" && id !== conversationId) sessions.add(id);
   }
-  for (const id of liveIds(db, runId, ["eventId", "event_id"])) events.add(id);
-  // Two IDs on the steps of one turn would let a step of another turn hide behind the second.
-  return own.size > 2 || [...events].some(id => !own.has(id));
+  for (const id of liveIds(db, runId, ["eventId", "event_id"])) if (id !== turnId) return true;
+  for (const id of liveIds(db, runId, ["convoId"])) if (id !== conversationId) return true;
+  return sessions.size > 0 && db.query("SELECT 1 FROM conversation_receipts WHERE id IN (SELECT value FROM json_each(?)) LIMIT 1").get(JSON.stringify([...sessions])) !== null;
 }
 
 /** Covers everything a check can read. Sending the same step again unchanged leaves it as it was. Null when the run is gone. */
