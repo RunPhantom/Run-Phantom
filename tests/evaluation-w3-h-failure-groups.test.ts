@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { groupReason, nothingOpen, openGroups, readFailureReport } from "../app/src/pages/overview/failure-groups";
+import { readableName } from "../app/src/components/evaluations/live-model";
 import type { FailureGroup, FailureReport } from "../src/evaluations/protocol";
 
 const group = (key: string, changes: Partial<FailureGroup> = {}): FailureGroup => ({ key, signatureVersion: 1, source: "error", agent: "support-agent", step: "issue_refund", errorClass: null, errorCode: null, httpStatus: null,
@@ -16,6 +17,19 @@ describe("failure groups on Home", () => {
     expect(groupReason(group("a", { pattern: null, messageUse: "withheld", errorClass: "TimeoutError", httpStatus: 504 }))).toBe("TimeoutError HTTP 504. Error messages were withheld");
     expect(groupReason(group("a", { pattern: null, messageUse: "absent" }))).toBe("No error message was recorded");
     expect(groupReason(group("a", { source: "standingCheck", pattern: "Refund sent twice" }))).toBe("Live check failed · Refund sent twice");
+  });
+  test("placeholders of a pattern are shown as words, as on Repeated errors", () => {
+    expect(groupReason(group("a", { pattern: "Payment gateway timed out after {number} {…}" }))).toBe("Payment gateway timed out after [number] …");
+    expect(groupReason(group("a", { pattern: "Order {uuid} is locked until {time}" }))).toBe("Order [ID] is locked until [time]");
+    expect(groupReason(group("a", { pattern: "{…}" }))).toBe("Error with a hidden message");
+    expect(groupReason(group("a", { pattern: "{…}", errorClass: "TimeoutError", httpStatus: 504 }))).toBe("TimeoutError");
+    expect(groupReason(group("a", { pattern: "{…}", errorClass: "{…}", httpStatus: 504 }))).toBe("HTTP 504");
+    expect(groupReason(group("a", { pattern: null, messageUse: "withheld", errorClass: "Error{number}" }))).toBe("Error[number]. Error messages were withheld");
+  });
+  test("a name is shown as it was given, unless it is hidden", () => {
+    expect(readableName("Total reads {number} EUR")).toBe("Total reads {number} EUR");
+    expect(readableName("GET /orders/{uuid}")).toBe("GET /orders/{uuid}");
+    expect(readableName("{…}")).toBe("Hidden name");
   });
   test("one unreadable group makes the report unusable instead of breaking the page or hiding a failure", () => {
     expect(readFailureReport(report([group("a")]), 1)).not.toBeNull();
