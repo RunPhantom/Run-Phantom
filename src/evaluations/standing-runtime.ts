@@ -7,11 +7,14 @@ import { EvaluationError } from "./validation-primitives";
 
 export interface StandingClock {
   now: () => number;
+  /** Milliseconds from any fixed point, to tell how long a check took. */
+  elapsed: () => number;
   /** Calls `work` once after `ms`, and returns what cancels it. */
   after: (ms: number, work: () => void) => () => void;
 }
 const CLOCK: StandingClock = {
   now: Date.now,
+  elapsed: () => performance.now(),
   after(ms, work) {
     const timer = setTimeout(work, ms);
     timer.unref();
@@ -87,7 +90,7 @@ export class StandingRuntime {
     let next: [string, Queued] | undefined;
     for (const item of this.#queue) if (item[1].dueAt <= now && (!next || item[1].dueAt < next[1].dueAt)) next = item;
     if (!next) return;
-    const [id, item] = next, started = performance.now();
+    const [id, item] = next, started = this.clock.elapsed();
     this.#queue.delete(id);
     try { this.#check(id, item, now); }
     catch (error) {
@@ -96,7 +99,7 @@ export class StandingRuntime {
       if (failures < MAX_FAILURES) this.#queue.set(id, { ...item, failures, dueAt: now + RETRY_MS });
       this.#guard(() => { throw error; });
     }
-    const spent = performance.now() - started;
+    const spent = this.clock.elapsed() - started;
     this.#notBefore = this.clock.now() + Math.min(MAX_PAUSE_MS, spent / (now - this.#lastArrival < BUSY_FOR_MS ? BUSY_SHARE : QUIET_SHARE));
   }
   #check(id: string, item: Queued, now: number): void {
