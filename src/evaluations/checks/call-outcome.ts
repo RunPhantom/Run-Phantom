@@ -1,4 +1,4 @@
-import type { Snapshot } from "../protocol";
+import type { Snapshot, ToolResultEvidence } from "../protocol";
 import { judgesOthers, partialFailure, reportedFailure } from "../run-review/outcome";
 import { unwrapResult } from "../run-review/conversation";
 import { pastForms, toolWords } from "../run-review/wording";
@@ -22,7 +22,7 @@ const isError = (key: string) => has(keyWords(key), ERROR_WORDS), isState = (key
 const POSITIVE = /^(?:ok|okay|success|succeeded|successful|approved|complete|completed|done|accepted|paid|sent|created|processed|delivered|saved)$/i;
 const NOTHING = /^(?:0+|none|null|nil|no|false|n\/?a|-)?$/i;
 /** `False` is how Python prints a refusal. `None` is how it prints that a tool returns nothing. */
-const saysNo = (value: unknown): boolean => value === false || value === 0 || typeof value === "string" && /^\s*(?:false|no|0)\W*$/i.test(value);
+const saysNo = (value: unknown): boolean => value === false || value === 0 || typeof value === "string" && /^\s*(?:false|no?|0)\W*$/i.test(value);
 const isErrorCode = (value: unknown): boolean => (typeof value === "number" || typeof value === "string") && /^\s*[45]\d\d\s*$/.test(String(value));
 /** Where an SDK or a protocol keeps the answer of a tool. Other fields of a tool that only reads belong to what it read. */
 const WRAPPERS = setOf("content output result data response body value kwargs lc_kwargs structuredContent messages message detail text error errorText stderr observation");
@@ -58,7 +58,16 @@ function textsOf(value: unknown, into = new Set<string>(), depth = 0): Set<strin
 
 /** `frame` is true as long as this is the answer itself. `fine` means that it states a success. `rows` are data that a tool returned. */
 interface Place { key: string; depth: number; frame: boolean; fine: boolean; rows: boolean }
+const readings = new WeakMap<ToolResultEvidence, { tool: string; reading: Reading }>();
+/** A check that counts calls compares every reading of the steps, and each one copies the steps. The copies share the result, so it is read once. */
 function readAnswer(call: ToolCall): Reading {
+  const result = call.result!, known = readings.get(result);
+  if (known?.tool === call.name) return known.reading;
+  const reading = readResult(call);
+  readings.set(result, { tool: call.name, reading });
+  return reading;
+}
+function readResult(call: ToolCall): Reading {
   const tool = call.name, { effect, verb, objects } = toolWords(tool), changes = effect !== "read" && !judgesOthers(tool);
   const own = [...verb ? pastForms(verb) : [], ...objects.flatMap(pastForms)], done = new Set([...SUCCESS_WORDS, ...own]);
   const anyOf = (list: readonly string[]) => [...new Set(list)].map(word => word.replace(/[^\w ]/g, "")).filter(Boolean).join("|");

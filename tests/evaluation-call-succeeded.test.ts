@@ -29,6 +29,10 @@ describe("a call that has to work", () => {
     expect(evaluateRule(rule([{ name: "issue_refund" }]), run(broke)).status).toBe("pass");
     expect(check(run(broke))).toEqual({ status: "fail", reason: "issue_refund call 1 ended in an error.", spanIds: ["span-1"] });
   });
+  test("a short no in the field that states the success is no success", () => {
+    for (const no of ["N", "n", "no", "false", 0, false]) expect(check(run(refund(jsonResult({ success: no })))).status).not.toBe("pass");
+    for (const yes of ["Y", "yes", "true", 1, true]) expect(check(run(refund(jsonResult({ success: yes })))).status).toBe("pass");
+  });
   test("a result that reports a failure does not count, although the step looks healthy", () => {
     for (const result of [jsonResult({ success: false, error: "Ledger timeout" }), jsonResult({ isError: true, content: [{ type: "text", text: "Ledger timeout" }] }), jsonResult([{ type: "text", text: "Error: ledger timeout" }]), textResult("Error: ledger timeout")]) {
       expect(evaluateRule({ kind: "errors", max: 0 }, run(refund(result))).status).toBe("pass");
@@ -47,6 +51,20 @@ describe("a call that has to work", () => {
   test("a tool that was never called is still named as such", () => {
     expect(check(run(toolCall("lookup_order"))).reason).toBe("issue_refund was never called.");
   });
+});
+
+test("each result is read as often, however many steps may describe one call", () => {
+  const readsPerStep = (steps: number) => {
+    let reads = 0;
+    const calls = Array.from({ length: steps }, () => refund(jsonResult(Object.defineProperty({}, "status", { enumerable: true, get: () => { reads++; return "ok"; } }))));
+    const snapshot = run(...calls);
+    for (const tool of snapshot.tools.slice(1)) tool.sameCallAs = snapshot.tools[0].spanId;
+    expect(check(snapshot).status).toBe("pass");
+    return reads / steps;
+  };
+  const few = readsPerStep(12);
+  expect(few).toBeGreaterThan(0);
+  expect(readsPerStep(48)).toBe(few);
 });
 
 describe("evidence that is not enough", () => {
