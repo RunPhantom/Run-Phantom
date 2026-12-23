@@ -269,7 +269,8 @@ function pageByTime(db: Database, dbPath: string, where: string, params: readonl
     page += ` AND r.${column} ${past}= ? AND (r.${column} ${past} ? OR r.id ${past} ?)`;
     bounded.push(query.cursor.value, query.cursor.value, query.cursor.id);
   }
-  const found = readRunWindow(db, dbPath, page, [...bounded, query.limit + 1], `r.${column} ${query.order}, r.id ${query.order} LIMIT ?`);
+  // The limit is written into the statement: SQLite plans a bound one as if every run were wanted, and scans them all.
+  const found = readRunWindow(db, dbPath, page, bounded, `r.${column} ${query.order}, r.id ${query.order} LIMIT ${query.limit + 1}`);
   const rows = found.slice(0, query.limit);
   const last = rows[rows.length - 1];
   return { rows, total, hasMore: found.length > rows.length, last: last && { value: last[column], id: last.id } };

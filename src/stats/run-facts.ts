@@ -225,8 +225,8 @@ function currentCache(db: Database, path: string): ConnectionCache {
  * Rows for the selected runs. Unchanged selections are returned as they are;
  * after a write, only the runs whose spans changed are computed again. Status,
  * live cutoffs, sorting and totals are time-dependent, so callers derive them.
- * `order` is the SQL after ORDER BY and may end in `LIMIT ?`, bound by the last
- * of `params`, so that one page of a long history reads only its own runs.
+ * `order` is the SQL after ORDER BY and may end in a LIMIT, so that one page of
+ * a long history reads only its own runs.
  */
 export function readRunWindow(db: Database, path: string, where: string, params: readonly (number | string)[], order = "r.id"): readonly RunRow[] {
   // A caller's uncommitted state must neither reuse nor populate shared facts.
