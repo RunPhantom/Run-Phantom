@@ -16,7 +16,7 @@ const suites = [
   "verification-source-backend", "verification-business-backend", "verification-tauri", "verification-causal-backend", "review-queue-watch", "prompt-comparison-owner", "verification-electron",
 ];
 /** Starting a process costs far more on Windows, so fewer run at once there. */
-const lanes = process.platform === "win32" ? 2 : availableParallelism() + 1;
+const lanes = process.platform === "win32" ? 3 : availableParallelism() + 1;
 
 let free = lanes;
 const waiting: Array<() => void> = [];
