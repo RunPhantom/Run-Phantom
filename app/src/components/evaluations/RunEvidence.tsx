@@ -51,8 +51,8 @@ export function RunEvidence({ snapshot, onAdd, disabled }: { snapshot: Snapshot;
       {!snapshot.toolsComplete && <p className="evidence-lost">Some tool steps may be missing. A check cannot decide anything about a tool that may have run unseen.</p>}
     </section>
     <section aria-label="Response"><h4>Response</h4>
-      {output.value === null ? <p className="evidence-lost">No response could be read from this run.</p> : json !== undefined
-        ? <><Fields fields={fieldsOf(json)} label="Fields of the response" make={({ path, value }) => ({ kind: "jsonPath", path, equals: value })} onAdd={onAdd} /><details><summary>Show the raw response</summary><div ref={response} className="evidence-text">{output.value}</div></details></>
+      {output.value === null ? <p className="evidence-lost">No response could be read from this run.</p> : json
+        ? <><Fields fields={fieldsOf(json.value)} label="Fields of the response" make={({ path, value }) => json.inText ? { kind: "value", from: { in: "responseJson", path, inText: true }, test: { is: "equals", value } } : { kind: "jsonPath", path, equals: value }} onAdd={onAdd} /><details><summary>Show the raw response</summary><div ref={response} className="evidence-text">{output.value}</div></details></>
         : <div ref={response} className="evidence-text evidence-response">{output.value === "" ? "(empty)" : output.value}</div>}
       {!!output.value && <button type="button" className="evidence-select" disabled={!selected} onMouseDown={event => event.preventDefault()} onClick={() => { onAdd({ kind: "output", operation: "contains", value: selected }); document.getSelection()?.removeAllRanges(); }}>
         <Plus aria-hidden="true" />{selected ? `Response contains ${shownValue(selected)}` : "Select words above to check for them"}</button>}
