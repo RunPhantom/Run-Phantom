@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { closeDb, getDbPath, getDrizzleDb } from "../db";
@@ -12,6 +12,13 @@ import { hookVendorForSettings } from "./shared";
 import { HookRefusal, hookDigest, isHex } from "./protocol";
 
 const HOOKS_USAGE = "usage: runphantom hooks install|uninstall|doctor|unregister claude|cursor [--global|--local] [--cwd PATH] [--full --consent-full]\n       runphantom hooks install|doctor|uninstall codex --local --cwd PATH [--full --consent-full] [--port PORT]";
+/** The daemon refuses these paths too, but only with a status code. */
+function requireProjectFolder(workspace: string): void {
+  let real: string;
+  try { real = realpathSync(workspace); } catch { throw new Error(`Project folder not found: ${workspace}\nPass your project's absolute path with --cwd. Nothing was changed.`); }
+  if (!statSync(real).isDirectory()) throw new Error(`Not a folder: ${workspace}\nPass your project's absolute path with --cwd. Nothing was changed.`);
+  if (process.platform !== "win32" && real !== workspace) throw new Error(`${workspace} goes through a symlink. Use the real path instead: --cwd ${real}`);
+}
 function command(argv: string[]): HookManagementCommand {
   const action = argv[0]; if (!["install", "uninstall", "doctor", "unregister"].includes(action) || !["claude", "cursor"].includes(argv[1])) throw new Error(HOOKS_USAGE);
   let scope = "global", workspace = process.cwd(), captureMode = "metadata", fullConsent = false;
@@ -21,8 +28,10 @@ function command(argv: string[]): HookManagementCommand {
     else if (argv[i] === "--cwd" && argv[i + 1]) workspace = path.resolve(argv[++i]);
     else if (argv[i] === "--full") captureMode = "full";
     else if (argv[i] === "--consent-full") fullConsent = true;
-    else throw new Error("unknown hooks management argument");
+    else throw new Error(`unknown hooks argument: ${argv[i]}\n${HOOKS_USAGE}`);
   }
+  if (captureMode === "full" && (scope !== "local" || !fullConsent)) throw new Error("Recording prompts and replies needs all three flags: --local --full --consent-full");
+  if (action === "install") requireProjectFolder(workspace);
   return parseHookManagementCommand({ action, scope, workspace, captureMode, fullConsent, ...(argv[1] === "cursor" ? { vendor: "cursor" } : {}) });
 }
 function managementPort(): number {
@@ -102,7 +111,11 @@ export async function cmdCodingHooks(argv: string[], start?: HookDaemonStarter):
     return cmdCodexHooks(argv);
   }
   try { console.log(JSON.stringify(await (argv[0] === "activate-context-v2" ? manageClaudeContextActivation(activationIds(argv)) : manageClaudeHooks(command(argv), start)))); return 0; }
-  catch (error) { console.error(error instanceof Error ? error.message : "Hook management unavailable"); return 64; }
+  catch (error) {
+    if (argv[0] === "doctor" && error instanceof Error && "code" in error && error.code === "ENOENT") console.error(`No ${argv[1]} hooks are installed for this project. Add them with \`runphantom hooks install ${argv[1]}\`.`);
+    else console.error(error instanceof Error ? error.message : "Hook management unavailable");
+    return 64;
+  }
   finally { closeDb(); }
 }
 /** Existing uninstall must revoke owned hook policies before deleting the binary or local state. */

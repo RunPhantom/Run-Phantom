@@ -32,9 +32,15 @@ async function registrationFile(options: CodexInstallOptions): Promise<{ file: s
 export async function manageCodexHooks(action: "install" | "uninstall" | "doctor", options: CodexInstallOptions): Promise<unknown> {
   const location = await registrationFile(options), { file, id, home, workspace } = location;
   if (action === "install") await mkdir(path.join(home, ".runphantom"), { recursive: true, mode: 0o700 });
-  await privateDirectory(path.join(home, ".runphantom"));
-  if (action === "install") await mkdir(stateRoot(home), { recursive: true, mode: 0o700 });
-  await privateDirectory(stateRoot(home));
+  try {
+    await privateDirectory(path.join(home, ".runphantom"));
+    if (action === "install") await mkdir(stateRoot(home), { recursive: true, mode: 0o700 });
+    await privateDirectory(stateRoot(home));
+  } catch (error) {
+    // Codex hooks were never installed from this account, so there is nothing to inspect or lock.
+    if (action === "doctor" && missing(error)) return { configuration: "missing", captureVerified: false };
+    throw error;
+  }
   const releaseLock = acquireCodexLock(file + ".lock");
   try {
     let original: string | null = null;
