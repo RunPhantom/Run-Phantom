@@ -155,7 +155,7 @@ function replyAround(views: readonly SpanView[], ancestry: ReadonlyMap<string, r
  * named or judged the answer. Nothing recorded tells which, so neither reply is known to be the last word.
  */
 function askedAgain(first: SpanView, agents: readonly SpanView[], calls: readonly SpanView[], ancestry: ReadonlyMap<string, readonly SpanView[]>): boolean {
-  const questions = (agent: SpanView) => calls.filter((call) => !isReplyless(call.attrs, call.output) && ancestry.get(call.row.id)!.includes(agent)).flatMap(({ normalized }) =>
+  const questions = (agent: SpanView) => calls.filter((call) => ancestry.get(call.row.id)!.includes(agent) && !isReplyless(call.attrs, call.output)).flatMap(({ normalized }) =>
     normalized.kind === "llm" ? normalized.messages.flatMap(({ role, content }) => role === "user" && typeof content === "string" && content.trim() ? [content.trim()] : []) : []);
   const own = new Set(questions(first));
   return own.size > 0 && agents.some((agent) => agent !== first && agent.started !== null && agent.started >= first.ended! && questions(agent).some((question) => own.has(question)));

@@ -169,8 +169,30 @@ const INSTRUCTIONS = ["gen_ai.system_instructions", "ai.prompt.system"], MODELS 
 const firstOf = ({ attributes }: EndingStep, keys: readonly string[]) => keys.map(key => attributes?.[key]).find(value => value !== undefined);
 /** Some libraries record the instructions apart from the messages. A title is then asked for with the messages of the reply. */
 const sameInstructions = (one: EndingStep, other: EndingStep) => { const [a, b] = [one, other].map(step => firstOf(step, INSTRUCTIONS)); return a === b || JSON.stringify(a) === JSON.stringify(b); };
+/** Whether two calls differ in their instructions alone, as an answer and its title do. */
+function isSameQuestion(one: string, other: string): boolean {
+  const [a, b] = [one, other].map(text => { const parts: unknown = JSON.parse(text || "null"); return Array.isArray(parts) ? JSON.stringify(parts.filter(part => !/^(?:system|developer)$/.test(String(part?.role)))) : ""; });
+  return a!.length > 2 && a === b;
+}
 /** Whether the application made the model use a tool, as a router does to choose who works next. */
-const FORCED = /"tool_choice"\s*:\s*(?:\{|"(?:required|any)")/;
+const FORCED = /"tool_choice"\s*:\s*(?:\{(?![^{}]*"type"\s*:\s*"(?:auto|none)")|"(?:required|any)")/;
+const WORD = /[\p{L}\p{N}_]/u, FOUND_CHARACTERS = 4, FOUND_TEXTS = 200;
+function hasWord(text: string, word: string): boolean {
+  for (let at = text.indexOf(word); at >= 0; at = text.indexOf(word, at + 1)) if (!WORD.test(text[at - 1] ?? " ") && !WORD.test(text[at + word.length] ?? " ")) return true;
+  return false;
+}
+/** The separate values that a tool returned. A prompt often holds them in another form than the tool did. */
+function foundBy(output: string | null): string[] {
+  const found: string[] = [], collect = (value: unknown): void => {
+    if (found.length >= FOUND_TEXTS) return;
+    if (value && typeof value === "object") Object.values(value).forEach(collect);
+    else if (typeof value === "string" || typeof value === "number") for (const line of String(value).split("\n")) if (line.trim().length >= FOUND_CHARACTERS) found.push(line.trim());
+  };
+  let value: unknown = output;
+  if (/^\s*[[{"]/.test(output ?? "")) try { value = JSON.parse(output!); } catch { /* It is plain text. */ }
+  collect(value);
+  return found;
+}
 
 /**
  * How the agent stopped. A check for something that must not happen passes on any run that broke off before it could
@@ -214,9 +236,9 @@ export function runEnding(evidence: EndingEvidence): RunEnding {
     return !name || !asked.length || asked.includes(name as string);
   });
   /** A title after a failed call works as well. Where the reply is known, a call that took over wrote it, ran a tool or was shown the same messages. */
-  const tookOver = (other: Call, call: Call) => !texts.length || share(other) > 0 || isInReply(other) || ranTool(other)
+  const tookOver = (other: Call, call: Call) => !texts.length && !(shown(other) !== shown(call) && isSameQuestion(shown(other), shown(call))) || share(other) > 0 || isInReply(other) || ranTool(other)
     // Without the messages only the model can tell. A call that wrote something else than the reply did not write the reply.
-    || (shown(call).length <= 2 ? !written(other).text.trim() && firstOf(other, MODELS) === firstOf(call, MODELS) : shown(other) === shown(call) && sameInstructions(other, call));
+    || sameInstructions(other, call) && (shown(call).length <= 2 ? !written(other).text.trim() && firstOf(other, MODELS) === firstOf(call, MODELS) : shown(other) === shown(call));
   const recovered = (call: Call) => worked.some(other => isAfter(other, call) && (!other.inTool || call.inTool) && tookOver(other, call)) || !!author && !stopped(author.finish) && startOf(call) < endOf(author) && !author.above.includes(call.id);
   if (calls.some(call => call.broken && !recovered(call))) return "modelFailed";
 
@@ -245,13 +267,14 @@ export function runEnding(evidence: EndingEvidence): RunEnding {
   if (reply.unrecorded && !author) {
     const agentOf = (call: Call) => call.above.find(id => steps.some(step => step.id === id && step.type === "AGENT_ROOT")), asking = lastOf(outside.filter(call => isOpenRequest(call, written(call).asks)));
     if (last && asking && asking !== last && !evidence.answersWithTool?.(asking.id) && shown(asking).length > 2) {
-      const { tools: names } = written(asking), ran = steps.filter(step => step.type === "TOOL_CALL" && startOf(step) >= startOf(asking)), before = shown(asking).slice(0, -1);
-      const goesOn = (text: string, call: Call) => text.length <= 2 || text === shown(asking) && sameInstructions(call, asking) || text.length > before.length + 1 && text.startsWith(before) || /"type":"(?:request|result)"/.test(text) || names.some(name => text.includes(name))
-        || ran.some(({ output }) => !!output?.trim() && text.includes(JSON.stringify(output.trim()).slice(1, -1)));
+      const ran = steps.filter(step => step.type === "TOOL_CALL" && startOf(step) >= startOf(asking)), before = shown(asking), quoted = (text: string) => JSON.stringify(text).slice(1, -1);
+      // A plain word such as "search" can stand in any prompt, and so can a value that the question already held.
+      const names = written(asking).tools.filter(name => /[^a-z]/.test(name)), found = ran.flatMap(({ output }) => foundBy(output)).slice(0, FOUND_TEXTS).map(quoted).filter(text => !hasWord(before, text));
+      const goesOn = (text: string, call: Call) => text.length <= 2 || text === before && sameInstructions(call, asking) || /"type":"(?:request|result)"/.test(text) || [...names, ...found].some(word => hasWord(text, word));
       const chosen = !ran.length && Object.values(asking.attributes ?? {}).some(value => typeof value === "string" && FORCED.test(value));
       // An SDK can record the whole loop as one model call around the others, with the answer on it.
       const said = written(last).text.trim(), stated = !!said && calls.some(call => call.wrapper && [asking, last].every(inner => inner.above.includes(call.id)) && written(call).text.trim() === said);
-      const later = outside.filter(call => isAfter(call, asking) && agentOf(call) === agentOf(asking));
+      const later = outside.filter(call => isAfter(call, asking) && [undefined, agentOf(asking)].includes(agentOf(call)));
       if (!chosen && !stated && later.includes(last) && !later.some(call => goesOn(shown(call), call))) return "unanswered";
     }
   }
