@@ -553,5 +553,7 @@ function errorMessage(span: SpanRow): string | null {
     if (typeof value === "string" && value.trim()) return firstSentence(value);
   }
   const result = attributes?.["ai.toolCall.result"];
-  return typeof result === "string" && result.trim() ? firstSentence(result) : null;
+  if (typeof result === "string" && result.trim()) return firstSentence(result);
+  const type = attributes?.["error.type"];
+  return typeof type === "string" && type.trim() ? firstSentence(type) : null;
 }

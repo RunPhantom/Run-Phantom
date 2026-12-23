@@ -131,6 +131,12 @@ function resourceRunId(attrs: any[] | undefined): string | undefined {
   return typeof id === "string" && id.trim() && id.length <= MAX_RESOURCE_RUN_ID ? id : undefined;
 }
 
+/** Unlike `status`, tells an explicit OK apart from the default, which says nothing about the outcome. */
+function spanOutcome(code: number | string | undefined): "OK" | "ERROR" | "UNSET" {
+  if (status(code) === "ERROR") return "ERROR";
+  return Number(code) === 1 || /^(STATUS_CODE_)?OK$/i.test(String(code)) ? "OK" : "UNSET";
+}
+
 function status(code: number | string | undefined): string {
   // OTLP JSON requires numeric enums. Also accept named enums from exporters
   // using generic protobuf JSON so their errors do not silently become OK.
@@ -168,18 +174,34 @@ function numericAttr(value: string | number | boolean | undefined): number | und
   return undefined;
 }
 
+/**
+ * Why a span failed, or undefined when it did not. Successful spans also carry events with a `message`, such as the
+ * reply in `gen_ai.choice` or a log line, and adapters treat any message found here as a failed call.
+ */
 function spanErrorMessage(span: any): string | undefined {
-  if (typeof span.status?.message === "string" && span.status.message) {
-    return span.status.message;
+  const text = (value: unknown) => typeof value === "string" && value ? value : undefined;
+  const described = text(span.status?.message);
+  if (described) return described;
+  const events: any[] = span.events ?? [];
+  const exceptions = events.filter(event => event?.name === "exception" || first(event?.attributes ?? [], "exception.message", "exception.type") !== undefined);
+  const outcome = spanOutcome(span.status?.code);
+  if (outcome !== "OK") {
+    for (const key of ["exception.message", "message", "exception.type"]) {
+      for (const event of exceptions) { const message = text(first(event.attributes ?? [], key)); if (message) return message; }
+    }
   }
-
-  for (const event of span.events ?? []) {
-    const attrs = event.attributes ?? [];
-    const message = first(attrs, "exception.message", "message");
-    if (typeof message === "string" && message) return message;
+  if (outcome !== "ERROR") return undefined;
+  for (const event of events) {
+    const message = String(event?.name ?? "").startsWith("gen_ai.") ? undefined : text(first(event?.attributes ?? [], "message"));
+    if (message) return message;
   }
-
   return undefined;
+}
+
+/** The parent of a root is left out, empty or all zeros depending on the exporter. */
+function parentId(value: string | undefined): string | undefined {
+  const id = normalizeOtelId(value, 8);
+  return id && !/^0{16}$/.test(id) ? id : undefined;
 }
 
 function otlpNanosToMs(value: unknown): number {
@@ -318,10 +340,7 @@ export function parseOtlpRequest(body: any, ambiguousTags?: WeakSet<object>): Pa
         spans.push({
           traceId: normalizeOtelId(s.traceId, 16) ?? s.traceId,
           spanId: normalizeOtelId(s.spanId, 8) ?? s.spanId,
-          parentSpanId:
-            normalizeOtelId(s.parentSpanId || undefined, 8) ??
-            s.parentSpanId ??
-            undefined,
+          parentSpanId: parentId(s.parentSpanId),
           name, spanType,
           // Imported observations do not acquire an ended-runtime guarantee from OTLP's UNSET default.
           status: match.normalized.capture?.contract === "runphantom.codex-hook.observation/v1"
