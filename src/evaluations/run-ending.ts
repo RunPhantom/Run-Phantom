@@ -173,7 +173,7 @@ interface Question { instructions: string; parts: string[] }
 /** What a call was shown, with its instructions apart. A clock in the instructions does not make them others. */
 function questionOf(shown: string): Question {
   const parsed: unknown = JSON.parse(shown || "null"), parts = Array.isArray(parsed) ? parsed : [], isInstruction = (part: unknown) => isObject(part) && /^(?:system|developer)$/.test(String(part.role));
-  return { instructions: JSON.stringify(parts.filter(isInstruction)).replace(/\d+/g, "0"), parts: parts.filter(part => !isInstruction(part)).map(part => JSON.stringify(part)) };
+  return { instructions: JSON.stringify(parts.filter(isInstruction).map(part => ({ ...part as object, role: "system" }))).replace(/\d+/g, "0"), parts: parts.filter(part => !isInstruction(part)).map(part => JSON.stringify(part)) };
 }
 /** Whether a call was shown a message of the other one, as a retry with a shorter history is. The same messages with other instructions ask for something else, such as a title. */
 function asksTheSame(one: Question, other: Question): boolean {
@@ -245,7 +245,7 @@ export function runEnding(evidence: EndingEvidence): RunEnding {
     return !name || !asked.length || asked.includes(name as string);
   });
   /** A title after a failed call works as well. Where the reply is known, a call that took over wrote it, ran a tool or was shown the same messages. */
-  const tookOver = (other: Call, call: Call) => !texts.length && asksTheSame(question(call), question(other)) || share(other) > 0 || isInReply(other) || ranTool(other)
+  const tookOver = (other: Call, call: Call) => !texts.length && (call.inTool && !other.inTool || asksTheSame(question(call), question(other))) || share(other) > 0 || isInReply(other) || ranTool(other)
     // Without the messages only the model can tell. A call that wrote something else than the reply did not write the reply.
     || sameInstructions(other, call) && (shown(call).length <= 2 ? !written(other).text.trim() && firstOf(other, MODELS) === firstOf(call, MODELS) : shown(other) === shown(call));
   const recovered = (call: Call) => worked.some(other => isAfter(other, call) && (!other.inTool || call.inTool) && tookOver(other, call)) || !!author && !stopped(author.finish) && startOf(call) < endOf(author) && !author.above.includes(call.id);

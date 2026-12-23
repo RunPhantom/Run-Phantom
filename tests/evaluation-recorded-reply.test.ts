@@ -182,7 +182,14 @@ describe("a call beside the work", () => {
     const before = [{ role: "user", parts: [{ type: "text", content: "Hello" }] }, { role: "assistant", parts: [{ type: "text", content: "Hi, how can I help?" }] }];
     fine([agent(), chat("b", 10, { failed: true, shown: [...before, ...user(QUESTION)] }), chat("d", 110, { says: ANSWER, model: OTHER })]);
     fine([agent(), failed, chat("d", 110, { asks: true, shown: user("Find the order first.") }), { ...tool, at: 170, end: 180 }, chat("g", 190, { shown: [{ role: "tool", parts: [result] }], says: ANSWER })]);
+    const told = (role: string) => [{ role, parts: [{ type: "text", content: "You handle refunds." }] }, ...user(QUESTION)];
+    fine([agent(), chat("b", 10, { failed: true, shown: told("developer") }), chat("d", 110, { shown: told("system"), says: ANSWER, model: OTHER })]);
     fine([agent(), chat("b", 10, { failed: true, system: "You handle refunds. It is 2026-12-23 14:06:10." }), chat("d", 110, { system: "You handle refunds. It is 2026-12-23 14:06:12.", says: ANSWER })]);
+  });
+  test("inside a tool may fail when the agent goes on with what the tool said", () => {
+    const inside = chat("g", 72, { parent: "f", failed: true, shown: user("Summarise this page.") }), next = chat("d", 130, { shown: [...user(QUESTION), { role: "assistant", parts: [lookup] }, { role: "tool", parts: [{ ...result, response: "error: unavailable" }] }], says: ANSWER });
+    for (const failed of [false, true]) fine([agent(), chat("b", 10, { asks: true }), { ...tool, end: 125, failed }, inside, next]);
+    held([agent(), chat("b", 10, { asks: true }), { ...tool, end: 125 }, inside, chat("d", 130, { shown: user("Write a title."), says: "Refund of order 4471" })], "unanswered");
   });
   test("is read whatever a tool returned", () => {
     const deep = "[".repeat(15_000) + "]".repeat(15_000), shown = [...user(QUESTION), { role: "assistant", parts: [lookup] }, { role: "tool", parts: [result] }];
