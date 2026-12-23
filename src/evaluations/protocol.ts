@@ -181,6 +181,8 @@ export interface Snapshot {
   responseContentMissing?: true;
   /** The only reason why any tool may be missing is that no model call of the agent was recorded. */
   modelCallMissing?: true;
+  /** How many of `metrics.errorSpans` stand for the whole run. Set when a step inside failed as well, because run lists count such a failure once. */
+  failedRoots?: number;
   /** Whether a model call of the agent itself was recorded. Absent means that nobody looked, so the snapshot cannot show that a tool did not run. */
   agentCalls?: "recorded" | "missing";
   /** Names that a response states outside any request that could be read. They leave a tool with that name in doubt, and no other. */

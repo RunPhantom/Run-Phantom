@@ -8,10 +8,12 @@ import type { DatasetFileV2, Experiment, ExperimentSummary, Rule } from "../../s
 import type { EvaluationReport } from "../../src/evaluations/report";
 import { api, db, experiment, file, isOk, origin, play, until } from "./batch-daemon";
 import { answers, rule } from "../helpers/evaluation-w3-b";
+import { holdLifeline, openLifelines } from "../helpers/lifeline";
 import type { Step } from "./command-agent";
 
 const root = path.resolve(import.meta.dir, "../.."), directory = mkdtempSync(path.join(realpathSync(os.tmpdir()), "rp-exec-")), target = path.join(directory, "cases.json");
 process.on("exit", () => { rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); });
+const lifelines = await openLifelines();
 // A compiled binary can be tested with the same scenarios.
 const command = process.env.RUNPHANTOM_TEST_BINARY ? [process.env.RUNPHANTOM_TEST_BINARY] : [process.execPath, "--no-env-file", path.join(root, "src/index.ts")];
 const AGENT = [process.execPath, "--no-env-file", path.join(root, "tests/fixtures/command-agent.ts")];
@@ -22,7 +24,7 @@ const lines = (name: string) => existsSync(path.join(directory, name)) ? readFil
 const forget = () => { rmSync(path.join(directory, "calls.log"), { force: true }); };
 const calls = () => lines("calls.log").map(line => JSON.parse(line) as string);
 const start = (args: string[], words = AGENT, env: Record<string, string> = {}) => Bun.spawn([...command, "eval", "exec", target, "--url", origin(), ...args, ...(words.length ? ["--", ...words] : [])],
-  { cwd: directory, stdin: "ignore", stdout: "pipe", stderr: "pipe", env: { HOME: os.homedir(), USERPROFILE: os.homedir(), PATH: process.env.PATH!, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}), ...env } });
+  { cwd: directory, stdin: "ignore", stdout: "pipe", stderr: "pipe", env: { HOME: os.homedir(), USERPROFILE: os.homedir(), PATH: process.env.PATH!, LIFELINE: String(lifelines.port), ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}), ...env } });
 async function result(child: ReturnType<typeof start>) {
   const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   return { code, out, err, all: out + err };
@@ -36,12 +38,8 @@ async function expectCode(code: number, args: string[], text: RegExp, words = AG
 }
 const experiments = () => api<ExperimentSummary[]>("/api/evaluations/experiments");
 const latest = async (): Promise<Experiment> => experiment((await experiments())[0].id);
-const alive = (pid: number) => {
-  try { process.kill(pid, 0); } catch { return false; }
-  return process.platform !== "linux" || !/^\d+ \(.*\) Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8"));
-};
 const children = () => lines("children.log").map(Number);
-const allEnd = () => until(async () => children().filter(alive), left => !left.length, 10_000);
+const allEnd = () => { assert.equal(lifelines.seen, children().length); return lifelines.allEnded(); };
 const noTool: Rule = { kind: "toolCount", name: "refund", groupBy: "", max: 0 };
 
 /** A call without a price, or a run nobody can price, stops everything. */
@@ -251,7 +249,7 @@ await play({
     // Longer than the daemon would have waited. It must have given up as well.
     await Bun.sleep(4_000); assert.equal((await experiments()).length, count);
     // An agent that ignores the request ends with the second keypress.
-    writeFileSync(path.join(directory, "stubborn.ts"), `process.on("SIGTERM", () => {}); (await import("node:fs")).appendFileSync("children.log", process.pid + "\\n"); setInterval(() => {}, 1000);`);
+    writeFileSync(path.join(directory, "stubborn.ts"), `process.on("SIGTERM", () => {}); ${holdLifeline(lifelines.port, "stubborn")} (await import("node:fs")).appendFileSync("children.log", process.pid + "\\n"); setInterval(() => {}, 1000);`);
     const known = children().length, stubborn = start(GO, [process.execPath, "--no-env-file", "stubborn.ts"]);
     await until(async () => children().length, value => value === known + 1);
     stubborn.kill("SIGINT"); await Bun.sleep(150); stubborn.kill("SIGINT");
@@ -323,7 +321,7 @@ await play({
     assert.equal((JSON.parse(readFileSync(report, "utf8")) as EvaluationReport).gate.pass, false); assert.equal((await latest()).verdict, "inconclusive");
     // What this command prints may go to a file in the same folder.
     plan({}); const log = openSync(path.join(directory, "run.txt"), "w");
-    const logged = Bun.spawn([...command, "eval", "exec", target, "--url", origin(), ...GO, "--", ...AGENT], { cwd: directory, stdin: "ignore", stdout: log, stderr: log, env: { HOME: os.homedir(), USERPROFILE: os.homedir(), PATH: process.env.PATH!, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) } });
+    const logged = Bun.spawn([...command, "eval", "exec", target, "--url", origin(), ...GO, "--", ...AGENT], { cwd: directory, stdin: "ignore", stdout: log, stderr: log, env: { HOME: os.homedir(), USERPROFILE: os.homedir(), PATH: process.env.PATH!, LIFELINE: String(lifelines.port), ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) } });
     assert.equal(await logged.exited, 0, readFileSync(path.join(directory, "run.txt"), "utf8")); closeSync(log);
   },
 
@@ -364,7 +362,7 @@ await play({
     writeFileSync(path.join(directory, "seen.ts"), `await Bun.write("env.json", JSON.stringify(Object.fromEntries(Object.entries(process.env).filter(([name]) => /^SHOP_|^http_proxy$|^HTTP_PROXY$/.test(name))))); await import(${JSON.stringify(AGENT[2])});`);
     // The proxy does not exist, so a request to this machine that took it would fail.
     const child = Bun.spawn([...command.filter(word => word !== "--no-env-file"), "eval", "exec", target, "--url", origin(), ...GO, "--", process.execPath, "--no-env-file", "seen.ts"], { cwd: directory, stdin: "ignore", stdout: "pipe", stderr: "pipe",
-      env: { HOME: os.homedir(), USERPROFILE: os.homedir(), PATH: process.env.PATH!, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}), SHOP_SHELL: "shell", HTTP_PROXY: "http://127.0.0.1:9", http_proxy: "http://127.0.0.1:9" } });
+      env: { HOME: os.homedir(), USERPROFILE: os.homedir(), PATH: process.env.PATH!, LIFELINE: String(lifelines.port), ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}), SHOP_SHELL: "shell", HTTP_PROXY: "http://127.0.0.1:9", http_proxy: "http://127.0.0.1:9" } });
     const ended = await result(child); assert.equal(ended.code, 0, ended.all);
     const seen = JSON.parse(readFileSync(path.join(directory, "env.json"), "utf8")) as Record<string, string>;
     assert.equal(seen.SHOP_SHELL, "shell"); assert.equal("SHOP_PASS" in seen, false); assert.equal("SHOP_WHO" in seen, false); assert.equal(seen.HTTP_PROXY ?? seen.http_proxy, "http://127.0.0.1:9");

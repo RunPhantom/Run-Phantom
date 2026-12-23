@@ -31,7 +31,8 @@ export interface ReviewCheck {
 
 export interface ReviewedArea {
   area: ReviewArea;
-  state: "problem" | "clear" | "notChecked";
+  /** `noted`: nothing that is a fault, and something happened that the notes tell. */
+  state: "problem" | "noted" | "clear" | "notChecked";
   /** What was looked at, or what is missing. */
   text: string;
 }

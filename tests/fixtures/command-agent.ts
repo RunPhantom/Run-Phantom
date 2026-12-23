@@ -1,6 +1,8 @@
 /** An agent as a person would write it: input on standard input, one trace, no Run Phantom code. `plan.json` decides how each input goes wrong. */
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { spawn } from "node:child_process";
+import { connect } from "node:net";
+import { holdLifeline } from "../helpers/lifeline";
 
 export interface Step {
   output?: string; exit?: number; trace?: "none" | "twice" | "renamed" | "late" | "unended"; tool?: string; costUsd?: number | null; input?: string; traceId?: string; startedMsAgo?: number;
@@ -36,11 +38,14 @@ if (isLate) {
   process.exit(0);
 }
 if (step.background || step.hang) {
-  writeFileSync("idle.ts", "setInterval(() => {}, 1000);");
+  // Each process says itself that it runs, once its end can be noticed.
+  const known = existsSync("children.log") ? readFileSync("children.log", "utf8").length : 0;
+  writeFileSync("idle.ts", `${holdLifeline(process.env.LIFELINE!, "idle")} (await import("node:fs")).appendFileSync("children.log", process.pid + "\\n"); setInterval(() => {}, 1000);`);
   const child = spawn(process.execPath, ["--no-env-file", "idle.ts"], { stdio: "ignore", detached: process.platform === "win32" });
-  appendFileSync("children.log", `${child.pid}\n`); child.unref();
+  child.unref();
+  while (!existsSync("children.log") || readFileSync("children.log", "utf8").length === known) await Bun.sleep(10);
 }
-if (step.hang) { appendFileSync("children.log", `${process.pid}\n`); await new Promise(() => { setInterval(() => {}, 1000); }); }
+if (step.hang) { const lifeline = connect(Number(process.env.LIFELINE), "127.0.0.1"); lifeline.on("error", () => {}); await new Promise<void>(done => { lifeline.write("agent", () => { done(); }); }); appendFileSync("children.log", `${process.pid}\n`); await new Promise(() => { setInterval(() => {}, 1000); }); }
 if (step.trace === "late") {
   // The command ends first. What it left behind sends the trace.
   const late = spawn(process.execPath, ["--no-env-file", import.meta.path], { stdio: ["pipe", "ignore", "ignore"], detached: process.platform === "win32", env: { ...process.env, LATE_TRACE: "1" } });

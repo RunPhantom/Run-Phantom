@@ -19,11 +19,13 @@ export function explainBudget({ metric, max }: Extract<Rule, { kind: "budget" }>
   return `${used}. The limit is ${written(max)}.`;
 }
 
-export function explainErrors(max: number, count: number, { tools }: Snapshot): string {
+export function explainErrors(max: number, count: number, { tools, failedRoots = 0 }: Snapshot): string {
   if (!count) return "No step failed.";
   const failed = [...new Set(tools.filter(tool => tool.error).map(tool => tool.name))], named = failed.slice(0, 3).map(shown).join(", ");
   const rest = count > max ? ` The limit is ${max}.` : "";
-  return `${plural(count, "step")} failed${named ? `: ${named}${failed.length > 3 ? ` and ${failed.length - 3} more` : ""}` : ""}.${rest}`;
+  // The Runs table and the page of the run show the steps only, so the difference is named.
+  const whole = failedRoots ? ` The run itself failed too, so this check counts ${count}.` : "";
+  return `${plural(count - failedRoots, "step")} failed${named ? `: ${named}${failed.length > 3 ? ` and ${failed.length - 3} more` : ""}` : ""}.${whole}${rest}`;
 }
 
 export function explainMismatch(where: string, path: string, selected: { found: boolean; value: unknown }, expected: unknown): string {

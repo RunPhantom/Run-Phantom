@@ -5,6 +5,7 @@ import { cn } from "@/lib/utils";
 import { fmt, plural } from "../../utils/helpers";
 import type { Span } from "../../utils/types";
 import { getPricingSnapshot, getRunCostRows, subscribePricing, summarizeRunCost, fmtCost, fmtRate, type ModelCostRow } from "../../utils/costs";
+import { countedErrorSpans } from "../../../../src/run-status";
 import { PRICE_TABLE_AS_OF } from "../../../../src/pricing/list-prices";
 import { countedLlmSpans, distinctModels, shortModelName, spanErrorText } from "./trace-model";
 
@@ -35,7 +36,7 @@ function ErrorsTooltip({ spans }: { spans: Span[] }) {
   // Escape returns focus to the trigger, whose focus handler would otherwise
   // reopen the tooltip that was just dismissed.
   const dismissedRef = useRef(false);
-  const errorSpans = useMemo(() => spans.filter(s => s.status === "ERROR"), [spans]);
+  const errorSpans = useMemo(() => countedErrorSpans(spans), [spans]);
 
   // A fixed 300px list cut its last line through the glyphs, and overlay
   // scrollbars gave no sign the rest existed. Size to the viewport instead,
