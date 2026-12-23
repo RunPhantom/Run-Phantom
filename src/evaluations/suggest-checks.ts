@@ -1,4 +1,5 @@
 import { toolInventory, evidenceLoss, type TimedCall } from "./checks/tool-evidence";
+import { callOutcome } from "./checks/call-outcome";
 import { plural, shown } from "./checks/parsing";
 import { EVALUATION_LIMITS as L, type Rule, type Snapshot } from "./protocol";
 import { parseRule } from "./validation";
@@ -67,6 +68,13 @@ export function suggestChecks(run: Snapshot, good: Snapshot | null = null, linke
     add({ kind: "errors", max: 0 }, true, list ? `${list} failed in this run.` : `${plural(failedSteps, "step")} failed in this run.`);
     const recovered = calls && failed.length === failedSteps && failed.every(tool => calls.some(call => call.name === tool.name && !call.error && call.startedAt > (tool.startedAt ?? Infinity)));
     if (recovered) add({ kind: "errors", max: failedSteps }, false, `${list} failed and then worked. Use this instead to allow it.`);
+  }
+  const outcomes = (calls ?? []).map(call => ({ call, outcome: callOutcome(call, run) }));
+  // A tool that failed and then worked did what it was asked for.
+  const broken = [...new Set(outcomes.filter(({ outcome }) => outcome.state === "failed").map(({ call }) => call.name))].filter(name => outcomes.every(({ call, outcome }) => call.name !== name || outcome.state === "failed"));
+  for (const name of broken.slice(0, MAX_PLAIN_TOOLS)) {
+    const marked = run.tools.some(tool => tool.name === name && tool.error);
+    add({ kind: "calls", order: "any", extra: "allow", calls: [{ name, succeeded: true }] }, !marked, marked ? `${shown(name)} failed. This allows a retry that works.` : `${shown(name)} returned an error, although its step did not fail.`);
   }
 
   if (calls && goodCalls) {

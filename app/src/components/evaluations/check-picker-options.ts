@@ -20,7 +20,8 @@ export const CHECK_GROUPS: CheckGroup[] = [
     { id: "json", label: "Response is valid JSON", hint: "The whole response, and nothing else.", words: "parse", create: () => ({ kind: "json" }) },
   ] },
   { title: "Tools", options: [
-    { id: "called", label: "A tool is called", hint: "At least once.", words: "required uses", create: facts => ({ kind: "tools", operation: "required", names: facts.tools.length === 1 ? [...facts.tools] : [] }) },
+    { id: "called", label: "A tool is called", hint: "At least once. A call that fails counts too.", words: "required uses", create: facts => ({ kind: "tools", operation: "required", names: facts.tools.length === 1 ? [...facts.tools] : [] }) },
+    { id: "works", label: "A tool is called and works", hint: "One call without an error is enough, so a retry may fix a failure.", words: "succeeds success required result error failure retry", create: facts => ({ kind: "calls", order: "any", extra: "allow", calls: [{ name: only(facts.tools), succeeded: true }] }) },
     { id: "never-called", label: "A tool is never called", hint: "For actions that must not happen.", words: "forbidden not avoid", create: () => ({ kind: "tools", operation: "forbidden", names: [] }) },
     { id: "only-tools", label: "Only these tools may be called", hint: "Anything else fails.", words: "allowed permitted", create: facts => ({ kind: "tools", operation: "allowed", names: facts.tools.slice(0, 20) }) },
     { id: "count", label: "A tool is called at most a number of times", hint: "Catches repeated work, such as a second refund for one order.", words: "limit repeat twice duplicate same", create: facts => ({ kind: "toolCount", name: only(facts.tools), groupBy: "", max: 1 }) },

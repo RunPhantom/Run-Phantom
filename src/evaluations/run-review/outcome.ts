@@ -9,6 +9,7 @@ const SETS_STATE = new Set(["reject", "decline", "deny", "refuse", "cancel", "cl
 const MOVES_MONEY = /\b(?:pay|payment|charge|refund|transfer|transaction|checkout|purchase)\b/;
 /** The answer of such a tool is a list of what is wrong with something else. */
 const JUDGES_OTHERS = new Set(["validate", "validation", "verify", "check", "lint", "linter", "test", "tests", "inspect", "review", "scan", "audit", "analyse", "analyze", "diagnose", "diagnostics", "typecheck", "compile"]);
+export const judgesOthers = (tool: string): boolean => nameWords(tool).some(word => JUDGES_OTHERS.has(word));
 /** The answer of such a tool is a text that somebody else wrote. */
 const READS_TEXT = new Set(["read", "search", "view", "browse", "open", "scan", "query", "grep", "cat", "tail", "log", "logs", "doc", "docs", "document", "documents", "page", "article", "file", "transcript", "email", "message", "messages", "ticket", "policy", "faq", "knowledge", "manual"]);
 const NO_ERROR = /^(?:none|null|nil|no|false|0|ok|no errors?|n\/?a|-)?$/i;
