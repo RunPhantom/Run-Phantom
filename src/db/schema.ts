@@ -866,6 +866,22 @@ export const standing_results = sqliteTable("standing_results", {
   check("standing_results_status", sql`${t.status} IN ('pass','fail','inconclusive')`),
 ]);
 
+/**
+ * When the steps of each run reached this machine, by its own clock, and how often the run was written. Triggers keep it in the
+ * transaction that stores the steps. They count updates of `runs.last_updated_at`, which every way of capturing steps sets once
+ * for each batch. A trigger on `spans` would be compiled again for every step and slow capture down.
+ */
+export const run_arrivals = sqliteTable("run_arrivals", {
+  run_id: text("run_id").primaryKey().references(() => runs.id, { onDelete: "cascade" }),
+  first_at: integer("first_at").notNull(),
+  last_at: integer("last_at").notNull(),
+  writes: integer("writes").notNull(),
+  /** `writes` when live checks last finished with the run. Any other number means that they have not seen its newest steps. */
+  checked_writes: integer("checked_writes").notNull(),
+}, t => [
+  index("run_arrivals_unchecked").on(t.last_at).where(sql`${t.writes}<>${t.checked_writes}`),
+]);
+
 export const failure_marks = sqliteTable("failure_marks", {
   signature_key: text("signature_key").primaryKey(),
   resolved_at: integer("resolved_at").notNull(),
