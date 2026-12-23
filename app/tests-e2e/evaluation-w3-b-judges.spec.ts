@@ -7,6 +7,7 @@ import type { DatasetCaseDraft, DatasetRevision, Experiment, RubricRule } from "
 
 const PROMPT = "You are a library desk agent. Never renew a loan that another member has reserved. Always tell the member the new due date.";
 const LONG = "The reply names the new due date and explains why the loan could or could not be renewed, without promising anything that the library has not confirmed, and it stays polite when another member has reserved the same book.";
+const NEEDS_OWNER_FILE = "The local judge file requires POSIX file ownership. The hosted judge journeys run on every platform.";
 /** `step` adds a tool call whose input and result were never recorded. */
 interface Trace { id: string; input: string; output: string; system?: string; step?: true }
 const TRACES = {
@@ -79,6 +80,7 @@ async function look(page: Page, info: TestInfo, name: string) {
 }
 
 test("write a judge check, allow it, read the answers and try a change", async ({ page, request, runPhantom }, info) => {
+  test.skip(process.platform === "win32", NEEDS_OWNER_FILE);
   test.setTimeout(150_000);
   const { url } = runPhantom, judge = await localJudge(runPhantom);
   try {
@@ -223,6 +225,7 @@ test("a trial that has nothing to use, fails to load or is gone says so", async 
 });
 
 test("Settings shows whether a judge is ready and tests a local one only when asked", async ({ page, runPhantom }, info) => {
+  test.skip(process.platform === "win32", NEEDS_OWNER_FILE);
   const { url } = runPhantom; await page.goto(`${url}/settings#keys`); const section = page.getByRole("region", { name: "Model judge" });
   await expect(section).toContainText("No local judge is set up."); await expect(section.getByRole("button", { name: "Try 3 examples" })).toHaveCount(0);
   await section.getByText("Set up a local judge").click(); await expect(section).toContainText("~/.runphantom/local-judge.json"); await look(page, info, "settings-off");
