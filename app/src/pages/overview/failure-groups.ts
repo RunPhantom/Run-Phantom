@@ -14,7 +14,7 @@ const isGroup = (group: Partial<FailureGroup> | null): group is FailureGroup => 
 /** One group this page cannot read makes the whole report unusable: leaving it out would hide failures. */
 export function readFailureReport(value: unknown, days: FailureReport["days"]): FailureReport | null {
   const report = value as FailureReport | null;
-  return report && report.days === days && Array.isArray(report.groups) && report.groups.every(isGroup) ? report : null;
+  return report && report.days === days && typeof report.hasMore === "boolean" && Number.isFinite(report.ungrouped) && Array.isArray(report.groups) && report.groups.every(isGroup) ? report : null;
 }
 
 /** Null when this daemon does not group failures, or the answer is not one this page understands. Home then lists single runs. */

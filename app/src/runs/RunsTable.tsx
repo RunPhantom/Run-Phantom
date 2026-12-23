@@ -194,7 +194,6 @@ export function RunsTable(props: RunsTableProps) {
         aria-activedescendant={activeRow ? `runs-row-${activeIndex}` : undefined}
         onKeyDown={onGridKeyDown}
         onFocus={event => { if (event.target === event.currentTarget && activeIndex < 0 && rows.length > 0) props.onActiveIndexChange(0); }}
-        data-has-input={columns.includes("input") || undefined}
         className="rp-runs-grid text-[13px] outline-none focus-visible:outline-none"
         style={{ "--rp-runs-cols": template, minWidth: minTableWidth(columns, tracks) - checkboxWidth + menuWidth } as CSSProperties}
       >
@@ -318,8 +317,9 @@ function RunsTableRow({ row, index, columns, rowHeight, lineHeight, selectable, 
       aria-selected={selectable ? selected : undefined}
       data-run-id={row.id}
       data-active={active || undefined}
+      data-input-shown={!!row.input_preview && columns.includes("input") || undefined}
       onClick={onClick}
-      style={{ height: rowHeight, gridTemplateColumns: "var(--rp-runs-cols)", gridTemplateRows: detail ? `${lineHeight}px minmax(0, 1fr)` : undefined }}
+      style={{ height: rowHeight, gridTemplateColumns: "var(--rp-runs-cols)", gridTemplateRows: `${lineHeight}px${detail ? " minmax(0, 1fr)" : ""}` }}
       className={cn(
         "group/row grid cursor-pointer items-center border-b border-rp-line-muted transition-colors duration-fast ease-out",
         selected ? "bg-rp-wash" : "hover:bg-rp-row-hover",

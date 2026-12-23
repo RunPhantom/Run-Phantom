@@ -76,8 +76,26 @@ function repaired(value: unknown): unknown {
   return parsed(text.slice(0, Number(end)) + rest);
 }
 
+const isBroken = (value: unknown): value is string => typeof value === "string" && BROKEN_JSON.test(value) && parsed(value) === undefined;
+/** Instructions and tool definitions that are stored as JSON. */
+const STORED_JSON = /^(?:gen_ai\.(?:system_instructions|tool\.definitions|request\.tools)$|ai\.prompt\.(?:tools|system)$|llm\.(?:tools|request\.functions)\.\d+\.)/;
+
+/** A limit on the length of an attribute cuts it without a mark. JSON that does not parse any more shows it. */
+function captured(source: Row, span: Span): Captured | null {
+  let lost = false;
+  const mark = (value: unknown): unknown => {
+    if (Array.isArray(value)) return value.map(mark);
+    if (typeof value === "string" && SHORTENED.test(value)) { lost = true; return value; }
+    if (!isBroken(value)) return value;
+    lost = true;
+    return `${value.replace(/\[TRUNCATED\]$/, "")}[TRUNCATED]`;
+  };
+  const prompt = readPrompt(Object.fromEntries(Object.entries(source).map(([key, value]) => [key, STORED_JSON.test(key) ? mark(value) : value])), span);
+  return prompt && lost ? { ...prompt, shortened: true } : prompt;
+}
+
 /** The prompt as the instrumentation wrote it. The normalized view leaves out parts that this has to count. */
-function captured(source: Row, span: Span, repair = false): Captured | null {
+function readPrompt(source: Row, span: Span, repair = false): Captured | null {
   const read = (value: unknown) => parsed(value) ?? (repair ? repaired(value) : undefined);
   const listOf = (value: unknown) => { const found = read(value); return Array.isArray(found) ? found : null; };
   const cut = new Set<string>();
@@ -87,7 +105,7 @@ function captured(source: Row, span: Span, repair = false): Captured | null {
     return [key, value.replace(SHORTENED, "[TRUNCATED]")];
   }));
   const isCut = (prefix: string) => [...cut].some(key => key.startsWith(prefix));
-  const instructions = parsed(attributes["gen_ai.system_instructions"]) ?? attributes["gen_ai.system_instructions"] ?? attributes["ai.prompt.system"];
+  const instructions = parsed(attributes["gen_ai.system_instructions"]) ?? repaired(attributes["gen_ai.system_instructions"]) ?? attributes["gen_ai.system_instructions"] ?? attributes["ai.prompt.system"];
   const functions = indexed(attributes, "llm.request.functions.").map(row => ({ ...row, parameters: parsed(row.parameters) ?? row.parameters }));
   const indexedTools = [...indexed(attributes, "llm.tools.").map(row => parsed(row["tool.json_schema"]) ?? row["tool.json_schema"]), ...functions];
   const tools = attributes["gen_ai.tool.definitions"] ?? attributes["gen_ai.request.tools"] ?? attributes["ai.prompt.tools"] ?? (indexedTools.length ? indexedTools : undefined);
@@ -100,7 +118,7 @@ function captured(source: Row, span: Span, repair = false): Captured | null {
     tool_calls: someOf(indexed(row, "message.tool_calls.").map(call => ({ id: call["tool_call.id"], name: call["tool_call.function.name"], arguments: call["tool_call.function.arguments"] }))),
   })) };
   const legacy = indexed(attributes, "gen_ai.prompt.");
-  if (legacy.length) return { indexed: true, instructions, tools, shortened: isCut("gen_ai.prompt.") || hasGaps(attributes, "gen_ai.prompt.") || legacy.some(row => row.role === undefined), messages: legacy.map(row => ({ ...row, content: typedBlocks(row.content, row.role === "tool") ?? row.content, tool_calls: someOf(indexed(row, "tool_calls.")) })) };
+  if (legacy.length) return { indexed: true, instructions, tools, shortened: isCut("gen_ai.prompt.") || hasGaps(attributes, "gen_ai.prompt.") || legacy.some(row => row.role === undefined || isBroken(row.content) && blocksOf(row) !== null), messages: legacy.map(row => ({ ...row, content: blocksOf(row) ?? row.content, tool_calls: someOf(indexed(row, "tool_calls.")) })) };
   const aiSdk = listOf(attributes["ai.prompt.messages"]);
   if (aiSdk) return { messages: aiSdk, instructions, tools, shortened: false };
   for (const candidate of [attributes["ai.prompt"], attributes["lk.chat_ctx"], span.input_payload, attributes["traceloop.entity.input"], attributes["input.value"]]) {
@@ -112,7 +130,7 @@ function captured(source: Row, span: Span, repair = false): Captured | null {
     if (messages) return { messages, instructions: body.system ?? body.instructions ?? body.systemInstruction ?? body.system_instruction ?? instructions, tools: body.tools ?? tools, shortened: false };
   }
   if (repair) return null;
-  const rest = captured(source, span, true);
+  const rest = readPrompt(source, span, true);
   if (rest) return { ...rest, shortened: true };
   // Some instrumentations record the text alone. A piece of JSON that does not parse was cut short.
   const raw = named(attributes["ai.prompt"]);
@@ -141,6 +159,7 @@ function typedBlocks(content: unknown, fromTool: boolean): unknown[] | null {
   const known = fromTool ? blocks.every(block => RESULT.has(typeOf(block))) || blocks.every(isText) : blocks.every(block => RESULT.has(typeOf(block)) || CALL.has(typeOf(block)) || isText(block) || isFile(block));
   return known ? blocks : null;
 }
+const blocksOf = ({ content, role }: Row) => typedBlocks(isBroken(content) ? repaired(content) : content, role === "tool");
 /** AI SDK results come as { type, value }, and only the value is sent. */
 const WRAPPED = new Set(["text", "json", "error-text", "error-json", "content"]);
 
@@ -176,6 +195,7 @@ class Reader {
     const inner = record(row.function) ?? record(row.functionCall) ?? row, name = named(inner.name, row.toolName) ?? "";
     const ids = [row.call_id, row.id, row.toolCallId, inner.id].filter((id): id is string => typeof id === "string" && id !== ""), sent = inner.arguments ?? inner.input ?? inner.args ?? row.input ?? {};
     if (name) for (const id of ids) this.#tools.set(id, name);
+    if (isBroken(sent)) { this.complete = false; return JSON.stringify({ name, arguments: `${sent}[TRUNCATED]` }); }
     return JSON.stringify({ name, arguments: parsed(sent) ?? sent });
   }
   #toolResult(id: string | undefined, name: string | undefined, { content, otherParts }: { content: string; otherParts: number }): void {

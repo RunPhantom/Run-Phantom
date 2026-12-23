@@ -256,7 +256,8 @@ test("failures that share an error pattern are one row, and nothing else is hidd
     await expect(panel.locator('[data-failure-group="k1"]')).toContainText("6 runs");
     await expect(panel.locator('[data-failure-group="k1"]')).toContainText("support-agent");
     await expect(panel.locator('[data-failure-group="k1"]')).toContainText("Payment provider timed out after <number> ms");
-    await expect(panel.getByRole("link", { name: "2 failed runs not grouped" })).toHaveAttribute("href", /status=failed/);
+    await expect(panel.getByText("2 failed runs not grouped.", { exact: false })).toBeVisible();
+    await expect(panel.getByRole("link", { name: "All failed runs" })).toHaveAttribute("href", /status=failed/);
     await expect(panel.getByText("cause", { exact: false })).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0);
   }

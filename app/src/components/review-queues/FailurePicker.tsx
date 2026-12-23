@@ -68,7 +68,7 @@ function Picker({ busy, onAdd }: PickerProps) {
       </Select>
     </Field>
     {!candidates ? !error && <p role="status" className="text-rp-ink-muted">Loading runs…</p>
-      : !candidates.length ? <p role="status" className="text-rp-ink-muted">These runs are no longer available.</p> : <>
+      : !candidates.length ? <p role="status" className="text-rp-ink-muted">There is no run to add from here.</p> : <>
         <ul aria-label="Runs to review" className="max-h-80 divide-y divide-rp-line-muted overflow-auto rounded-md border border-rp-line">
           {candidates.map(item => <li key={keyOf(item)} className="flex items-center gap-3 px-3 py-1">
             <label className="flex min-h-11 min-w-0 flex-1 cursor-pointer items-center gap-3">

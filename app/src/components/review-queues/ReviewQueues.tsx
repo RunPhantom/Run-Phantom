@@ -202,9 +202,11 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, on
     if (!onPage && pageItems.some(value => value.id === centerId)) turnPage(direction);
     await loadWindow(next.id); }, [page, pageItems, windowItems, centerId, loadWindow, turnPage]);
   useEffect(() => { const shortcut = (event: KeyboardEvent) => {
-    // Approving also works from the open item in the list, where a click leaves the focus, and from the fields that are not typed in.
+    // Approving also works from the fields that are not typed in and from any button that was used last, but never from another item
+    // in the list or from the drafts that wait to be discarded.
     const inUse = event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.defaultPrevented && event.target instanceof Element
-      && !!event.target.closest('[data-review-item][aria-current="true"], [data-review-draft] :is(select, input[type="checkbox"])');
+      && !!event.target.matches('[data-review-draft] :is(select, input[type="checkbox"]), button:not([data-review-item], [aria-label="Unsaved drafts"] *), [data-review-item][aria-current="true"]')
+      && !document.querySelector('[role="dialog"], [role="alertdialog"]');
     if (!(allowsReviewShortcut(event) || inUse) || busy) return; if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); void step(event.key === "ArrowLeft" ? -1 : 1).catch(failure => setError(errorText(failure))); } else if (event.key === "Enter" && item?.state === "draft" && !pending?.conflict) { event.preventDefault(); void approve(); } }; window.addEventListener("keydown", shortcut); return () => window.removeEventListener("keydown", shortcut); }, [busy, item, pending?.conflict, step, approve]);
   // Focus on the list follows the open item, so the marked item and the focused one are never two.
   useEffect(() => {
@@ -232,8 +234,13 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, on
     const count = new Set(added).size;
     notAdded.current = failed.length;
     setNotice("");
-    if (count) { await stored(added[0]); setNotice(`${plural(count, "run")} ${count === 1 ? "is" : "are"} now in this queue.`); }
-    if (failed.length) throw new Error(`${plural(failed.length, "run")} could not be added.\n${failed.join("\n")}`);
+    const problems = failed.length ? [`${plural(failed.length, "run")} could not be added.`, ...failed] : [];
+    if (count) {
+      // The result of the addition must be said even when the lists cannot be read again.
+      await stored(added[0]).catch(failure => { problems.push(`The list could not be read again. ${errorText(failure)}`); });
+      setNotice(`${plural(count, "run")} ${count === 1 ? "is" : "are"} now in this queue.`);
+    }
+    if (problems.length) throw new Error(problems.join("\n"));
   }).finally(() => { adding.current = false; });
   const navigate = useNavigate(), verdict = passFailField(queue.schema);
   const nextDraft = () => {
