@@ -52,8 +52,7 @@ export function markdownHold(text: string): MarkdownHold | null {
     }
     if (count(/^(?:\[\^(?:\\.|[^\]\\])*\]:|[ \t>*+\-\d.)\ufeff])*/.exec(line)![0], />|(?:[*+-]|\d[.)])(?=[ \t]|$)/g) > MAX_CONTAINERS) return "unsafe";
     if (/^[ \t]*(?:>|(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)|\[\^)/.test(line)) {
-      work += (continued * CONTINUED_WEIGHT) ** 2;
-      continued = 0;
+      // The count goes on, because this line may only look like a marker to this check.
       container = true;
     } else if (container || bracket) continued += 1;
     // The block splitter can take a fence after a link label as part of a link definition.

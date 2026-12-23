@@ -216,6 +216,12 @@ test("a message with too many parts of raw HTML is shown in full as plain text",
   expect(() => render(text)).toThrow("too many parts");
 });
 
+test("much raw HTML without maths keeps its formatting", () => {
+  const card = (i: number) => `<div class="card"><h3>Card ${i}</h3><p>${"Some words. ".repeat(24)}</p></div>\n\n`;
+  expect(render(Array.from({ length: 55 }, (_, i) => card(i)).join(""))).toContain("Card 54");
+  expect(render("One paragraph<br>on two lines.\n\n".repeat(560) + "The end.")).toContain("The end.");
+});
+
 test("a self-closing tag of any length is shown", () => {
   const tag = `<User text="${"word ".repeat(500)}"/>`;
   expect(escapeXmlTags(`Before ${tag} after`)).toBe(`Before \`${tag}\` after`);
@@ -226,7 +232,7 @@ test("a self-closing tag of any length is shown", () => {
 
 test.each([
   ["a quote", "> " + "a\n".repeat(16_000)], ["a list item", "- " + "\\\n".repeat(16_000)], ["a footnote", "[^1]: " + "a\n".repeat(16_000)],
-  ["a bracket in a quote", "> [" + "a\n".repeat(16_000)], ["a bracket", "[" + "a\n".repeat(16_000)], ["entities after a bracket", "[" + "&a".repeat(16_000)],
+  ["a bracket in a quote", "> [" + "a\n".repeat(16_000)], ["a bracket", "[" + "a\n".repeat(16_000)], ["lines that only look like markers", "> [" + ("a\n".repeat(9) + "[^\n").repeat(1_500)], ["entities after a bracket", "[" + "&a".repeat(16_000)],
 ])("many short lines that continue %s are held", (_name, text) => { expect(markdownHold(text)).not.toBeNull(); });
 
 test("long lists and quotes with a marker on each line are not held", () => {

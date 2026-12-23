@@ -23,19 +23,20 @@ const FENCE = /^ {0,3}(?:`{3}|~{3})(?!\s*[m&])/i;
 function splitBlocks(text: string): string[] {
   const blocks = parseMarkdownIntoBlocks(text);
   // A class attribute can turn raw HTML into maths. In a code block it is only text.
-  const maths = blocks.reduce((length, block) => length + (!FENCE.test(block) && /\$\$|[`~]{3}\s*[m&]|class(?:name)?\s*=/i.test(block) ? block.length : 0), 0);
+  const canHoldMaths = (block: string) => !FENCE.test(block) && /\$\$|[`~]{3}\s*[m&]|class(?:name)?\s*=/i.test(block);
+  const lengthOf = (list: string[]) => list.filter(canHoldMaths).reduce((length, block) => length + block.length, 0);
+  const maths = lengthOf(blocks), html = blocks.filter(block => block.includes("<"));
   if (blocks.length <= MAX_BLOCKS && maths <= MAX_FORMULA_LENGTH) return blocks;
-  const runs: string[] = [];
-  let joined = false, mathsAlone = 0;
-  for (const block of blocks) {
-    const html = block.includes("<");
-    if (html && !FENCE.test(block)) mathsAlone += block.length;
-    if (joined && !html) runs[runs.length - 1] += block; else runs.push(block);
-    joined = !html;
-  }
   // The message is then shown as plain text.
-  if (maths > MAX_FORMULA_LENGTH && mathsAlone > MAX_MATHS_LENGTH) throw new Error("Message has too much maths to format");
-  if (runs.length > 2 * MAX_BLOCKS) throw new Error("Message has too many parts to format");
+  if (lengthOf(html.filter(block => /language-math|math-(?:display|inline)|\$\$/i.test(block))) > MAX_MATHS_LENGTH) throw new Error("Message has too much maths to format");
+  if (html.length > 2 * MAX_BLOCKS) throw new Error("Message has too many parts to format");
+  const runs: string[] = [];
+  let joined = false;
+  for (const block of blocks) {
+    const alone = block.includes("<");
+    if (joined && !alone) runs[runs.length - 1] += block; else runs.push(block);
+    joined = !alone;
+  }
   return runs;
 }
 
