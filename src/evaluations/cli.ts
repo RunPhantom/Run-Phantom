@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { readFile, stat, writeFile } from "node:fs/promises";
+import { access, constants, readFile, stat, writeFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
 import { countRuns, MAX_PASSES, runsNeeded, runsVerdict } from "./batch-fold";
 import { decodeCaseFile } from "./case-import";
 import { caseReaders } from "./case-readers";
@@ -228,6 +229,7 @@ function summary(evidence: GateEvidence): string[] {
 async function run(flags: Flags, daemon: Daemon, signal: AbortSignal): Promise<number> {
   const plan = parsePlan(flags), dataset = await readFileCases(flags.file);
   // A report that cannot be saved and a looser flag must be found before anything is sent.
+  if (plan.output && !await access(dirname(resolve(plan.output)), constants.W_OK).then(() => true, () => false)) stop("Could not create the report file. Choose a folder that exists and can be written.");
   if (plan.output && await stat(plan.output).then(() => true, () => false)) stop("Could not create the report file, because it exists. Choose a new path.");
   const policy = tightenGate(dataset.gate ?? null, plan.gate), rubrics = dataset.cases.reduce((sum, item) => sum + item.rules.filter(rule => rule.kind === "rubric").length, 0);
   if (rubrics && !plan.judges) stop(`${plural(rubrics, "check")} in this file ${rubrics === 1 ? "uses" : "use"} a model judge. Add --allow-judges, --max-judge-calls and --max-judge-cost-usd to allow it.`);

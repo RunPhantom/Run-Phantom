@@ -4,6 +4,8 @@ import { executionCandidates } from "../../app/src/components/evaluations/execut
 import type { DatasetExecution, ExecutionCapabilities } from "../../src/evaluations/execution-protocol";
 import { ExecutionStore } from "../../src/evaluations/execution-store";
 import { freezeExecution, parseExecutionRequest } from "../../src/evaluations/executor";
+import { LateStepWatch } from "../../src/evaluations/late-watch";
+import { getExperiment, listExperiments } from "../../src/evaluations/store";
 import type { DatasetRevision, ExecutionBatch, Experiment, Rule } from "../../src/evaluations/protocol";
 import type { EvaluationReport } from "../../src/evaluations/report";
 import { agent, answer, api, batch, BATCHES, calls, db, experiment, file, importDataset, isOk, newTrace, play, policy, request, restart, run, sendRoot, sendTool, until, type Dispatch, type Trace } from "./batch-daemon";
@@ -143,6 +145,16 @@ await play({
       // One result that cannot be written does not hold up another.
       block(`UPDATE ON evaluation_experiments WHEN new.id='${id}'`); await sendTool(beside, "late"); await withdrawn(healthy); unblock();
     }
+    // The first read after a start comes before the daemon has compared anything by itself.
+    const unread = await run(revision), trace = traces.at(-1)!;
+    block("UPDATE ON dataset_execution_batches"); await sendTool(trace, "refund");
+    const started = new LateStepWatch(db(), () => {});
+    assert.deepEqual([getExperiment(unread.experimentIds[0]).verdict, listExperiments().find(item => item.id === unread.experimentIds[0])!.verdict], ["inconclusive", "inconclusive"]);
+    const listed = new LateStepWatch(db(), () => {});
+    assert.equal(listExperiments().find(item => item.id === unread.experimentIds[0])!.verdict, "inconclusive");
+    started.forget(); listed.forget(); unblock(); await restart();
+    await withdrawn(unread);
+
     const graded = await run(revision);
     block("DELETE ON runs"); await api("/api/clear", 500, {}); unblock();
     await sendTool(traces.at(-1)!, "refund");

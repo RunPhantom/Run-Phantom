@@ -28,13 +28,20 @@ export class LateStepWatch {
   constructor(private readonly db: Database, private readonly assertOwner: () => void) {
     // The last daemon may have ended before it could look at a change or take a result back.
     for (const { id, graded } of db.query(`SELECT id,json_extract(record,'$.graded') graded FROM dataset_execution_batches b WHERE record IS NOT NULL
-      AND EXISTS(SELECT 1 FROM json_each(b.experiment_ids) e JOIN evaluation_experiments x ON x.id=e.value)`).iterate() as Iterable<{ id: string; graded: string }>) {
+      AND EXISTS(SELECT 1 FROM json_each(b.experiment_ids) e JOIN evaluation_experiments x ON x.id=e.value) ORDER BY created_at DESC,rowid DESC`).iterate() as Iterable<{ id: string; graded: string }>) {
       this.follow(id, JSON.parse(graded) as GradedCase[]);
     }
     correctReads({
-      runIds: () => [...this.#changed.values()].flatMap(runs => [...runs]),
+      runIds: () => {
+        this.#look();
+        return [...this.#changed.values()].flatMap(runs => [...runs]);
+      },
       // A run that a person chose was graded as it was at that moment, so only results of agent calls are corrected.
-      correct: experiment => { if (this.#changed.size && (experiment.batch || experiment.derivedFrom)) takeBack(experiment, result => this.changed(result.runId)); },
+      correct: experiment => {
+        if (!experiment.batch && !experiment.derivedFrom) return;
+        this.#look(new Set(experiment.results.map(result => result.runId)));
+        if (this.#changed.size) takeBack(experiment, result => this.changed(result.runId));
+      },
     });
   }
 
@@ -63,6 +70,13 @@ export class LateStepWatch {
     for (const list of [this.#batchesOf, this.#attempts, this.#updated, this.#due, this.#unsure, this.#changed]) list.clear();
   }
 
+  /** For a reader that cannot wait until the runs it is about to show have had their turn. Without a list, all of them. */
+  #look(wanted?: ReadonlySet<string>): void {
+    this.#resolve();
+    for (const list of [this.#due, this.#unsure]) for (const [batchId, waiting] of [...list]) {
+      this.#compare(list, batchId, wanted ? [...waiting].filter(id => wanted.has(id)) : [...waiting]);
+    }
+  }
   #schedule(ms: number): void {
     this.#cancel?.();
     const work = () => { this.#cancel = null; this.#work(); };
@@ -75,8 +89,13 @@ export class LateStepWatch {
     let failure: unknown = null;
     try {
       this.#resolve();
-      this.#compare(this.#due, Infinity, only);
-      this.#compare(this.#unsure, only === undefined ? CHUNK : Infinity, only);
+      let left = only === undefined ? CHUNK : Infinity;
+      for (const [batchId, waiting] of [...this.#due]) if (only === undefined || only === batchId) this.#compare(this.#due, batchId, [...waiting]);
+      for (const [batchId, waiting] of [...this.#unsure]) if (left > 0 && (only === undefined || only === batchId)) {
+        const runs = [...waiting].slice(0, left);
+        left -= runs.length;
+        this.#compare(this.#unsure, batchId, runs);
+      }
     } catch (error) { failure = error; }
     // One damaged record must not keep the others from being written.
     for (const [batchId, runs] of this.#changed) if (only === undefined || only === batchId) try {
@@ -105,15 +124,12 @@ export class LateStepWatch {
     this.#updated.clear();
   }
   /** Only reads, so it finds a change also while nothing can be written. */
-  #compare(list: ByBatch, limit: number, only: string | undefined): void {
-    for (const batchId of only === undefined ? [...list.keys()] : [only]) {
-      const waiting = list.get(batchId), runs = new Set(waiting ? [...waiting].slice(0, limit) : []);
-      if (!waiting || !runs.size) continue;
-      limit -= runs.size;
-      for (const item of this.#graded(batchId)?.graded ?? []) if (runs.has(item.runId) && !item.late && changedSince(this.db, item)) add(this.#changed, batchId, item.runId);
-      for (const id of runs) waiting.delete(id);
-      if (!waiting.size) list.delete(batchId);
-    }
+  #compare(list: ByBatch, batchId: string, runIds: readonly string[]): void {
+    if (!runIds.length) return;
+    const waiting = list.get(batchId)!, runs = new Set(runIds);
+    for (const item of this.#graded(batchId)?.graded ?? []) if (runs.has(item.runId) && !item.late && changedSince(this.db, item)) add(this.#changed, batchId, item.runId);
+    for (const id of runs) waiting.delete(id);
+    if (!waiting.size) list.delete(batchId);
   }
   #graded(batchId: string): { graded: GradedCase[]; experiments: string[] } | null {
     const row = this.db.query("SELECT json_extract(record,'$.graded') graded,experiment_ids experiments FROM dataset_execution_batches WHERE id=? AND record IS NOT NULL").get(batchId) as { graded: string; experiments: string } | null;

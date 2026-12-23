@@ -89,6 +89,9 @@ await play({
       await expectCode(2, [...GO, "--format", format, "--output", output], /Could not create the report/);
       assert.equal(calls.length, asked);
     }
+    const before = calls.length;
+    await expectCode(2, [...GO, "--output", path.join(directory, "no-folder", "report.json")], /Could not create the report/);
+    assert.equal(calls.length, before);
     const report = JSON.parse(readFileSync(path.join(directory, "report.json"), "utf8")) as EvaluationReport;
     assert.deepEqual([report.summary.fail, report.cases.map(item => item.checks[0].status)], [2, ["fail", "fail"]]);
   },
