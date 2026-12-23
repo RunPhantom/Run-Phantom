@@ -28,7 +28,7 @@ beforeEach(() => {
   expect(db.query("PRAGMA legacy_alter_table").get()).toEqual({ legacy_alter_table: 0 });
   db.exec("INSERT INTO evaluation_evidence_scopes VALUES('local:local',1,1)");
   db.exec("INSERT INTO runs(id,started_at,last_updated_at) VALUES('run-1',1,1),('run-2',1,1)");
-  db.exec("INSERT INTO evaluation_datasets VALUES('dataset-1','Actual dataset',1,0,1)");
+  db.exec("INSERT INTO evaluation_datasets(id,name,latest_version,case_count,created_at) VALUES('dataset-1','Actual dataset',1,0,1)");
   db.query("INSERT INTO evaluation_revisions VALUES('dataset-1',1,?,'[]',1)").run(datasetHash);
   owner = createLocalEvidenceOwner(db); inventories = new EvidenceInventories(owner);
 });

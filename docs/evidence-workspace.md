@@ -1,12 +1,12 @@
 # External report workspace
 
-Run Phantom's **Evaluations → External reports** workspace attaches supplied test
+Run Phantom's **Evaluations → Reports** workspace attaches supplied test
 reports to existing captured work. It shows the report's observations, missing
 sources, immutable interpretation and verification limits beside the original
 work. Imported reports never replace a saved check or experiment verdict.
 Run Phantom is maintained by Divyam Talwar.
 
-The regression workbench remains the default Evaluations view. This workspace
+Evaluations still opens on its Overview tab. This workspace
 uses current local run, inspection, saved-check and frozen-experiment identities.
 An absent or removed anchor is refused; it does not create work from an arbitrary
 identifier. Project roles and private team databases are a separate integration.

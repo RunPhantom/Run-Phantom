@@ -3,15 +3,22 @@ import { Button } from "../ui/button";
 import { Input, fieldClassName } from "../ui/input";
 import { Field, Select } from "./field";
 import type { Rule } from "../../api/evaluations";
+import type { NewCodeRule, RubricRule } from "../../../../src/evaluations/protocol";
+import { checkFor, isNewCodeKind, isNewCodeRule } from "../../../../src/evaluations/checks";
+import { pickableForms, RULE_FORMS } from "./rule-forms";
 import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "../../../../src/evaluations/json-evidence";
 import { RubricPresets } from "./RubricPresets";
 import { COMPARISON_MODELS } from "../../../../src/prompts/comparison-types";
 
 export const textareaClass = `${fieldClassName} min-h-20 resize-y py-2 leading-5`;
-export interface RuleDraft { kind: Rule["kind"]; operation: string; value: string; path: string; expected: string; names: string; name: string; match: "any" | "all"; metric: Extract<Rule, { kind: "budget" }>["metric"]; max: string; provider: "openai" | "anthropic"; model: string; rubric: string; threshold: string }
+export interface RuleDraft { kind: Rule["kind"]; operation: string; value: string; path: string; expected: string; names: string; name: string; match: "any" | "all"; metric: Extract<Rule, { kind: "budget" }>["metric"]; max: string; provider: RubricRule["provider"]; model: string; rubric: string; threshold: string;
+  evidence?: RubricRule["evidence"]; requirements?: RubricRule["requirements"];
+  /** Set for the kinds that have their own form. The other fields then mean nothing. */
+  rule?: NewCodeRule }
 export function emptyRule(): RuleDraft { return { kind: "output", operation: "equals", value: "", path: "", expected: "null", names: "", name: "", match: "all", metric: "totalTokens", max: "0", provider: "openai", model: "", rubric: "", threshold: "0.8" }; }
 export function ruleDraft(rule: Rule): RuleDraft {
   const draft = emptyRule();
+  if (isNewCodeRule(rule)) return { ...draft, kind: rule.kind, rule };
   switch (rule.kind) {
     case "output": return { ...draft, ...rule };
     case "json": return { ...draft, kind: rule.kind };
@@ -25,6 +32,10 @@ export function ruleDraft(rule: Rule): RuleDraft {
   }
 }
 export function buildRule(draft: RuleDraft): Rule {
+  if (isNewCodeKind(draft.kind)) {
+    if (draft.rule?.kind !== draft.kind) throw new Error("This check is incomplete.");
+    return draft.rule;
+  }
   const number = (text: string, label: string) => { const value = Number(text); if (!text.trim() || !Number.isFinite(value) || value < 0) throw new Error(`${label} must be a non-negative number.`); return value; };
   const expected = () => {
     try { return parseUniqueJsonEvidence(draft.expected); }
@@ -50,10 +61,12 @@ export function buildRule(draft: RuleDraft): Rule {
     }
     case "budget": return { kind: "budget", metric: draft.metric, max: number(draft.max, "Maximum") };
     case "errors": { const max = number(draft.max, "Maximum errors"); if (!Number.isInteger(max)) throw new Error("Maximum errors must be a whole number."); return { kind: "errors", max }; }
-    case "rubric": { const threshold = number(draft.threshold, "Passing score"); if (threshold > 1) throw new Error("Passing score must be from 0 to 1."); if (!draft.model.trim() || !draft.rubric.trim()) throw new Error("Model and rubric are required."); return { kind: "rubric", provider: draft.provider, model: draft.model.trim(), rubric: draft.rubric, threshold }; }
+    case "rubric": { const threshold = number(draft.threshold, "Passing score"); if (threshold > 1) throw new Error("Passing score must be from 0 to 1."); if (!draft.model.trim() || !draft.rubric.trim()) throw new Error("Model and rubric are required."); return { kind: "rubric", provider: draft.provider, model: draft.model.trim(), rubric: draft.rubric, threshold,
+      ...(draft.evidence ? { evidence: draft.evidence } : {}), ...(draft.requirements ? { requirements: draft.requirements } : {}) }; }
   }
 }
 export function ruleLabel(rule: Rule): string {
+  if (isNewCodeRule(rule)) return checkFor(rule.kind).label(rule);
   switch (rule.kind) {
     case "output": return `Output ${rule.operation === "equals" ? "equals" : rule.operation === "contains" ? "contains" : "does not contain"} ${JSON.stringify(rule.value)}`;
     case "json": return "Output is valid JSON";
@@ -69,9 +82,21 @@ export function ruleLabel(rule: Rule): string {
 export function RuleEditor({ draft, onChange, index, onRemove }: { draft: RuleDraft; onChange: (draft: RuleDraft) => void; index: number; onRemove?: () => void }) {
   const change = <K extends keyof RuleDraft>(key: K, value: RuleDraft[K]) => onChange({ ...draft, [key]: value });
   const judgeModels = useId();
+  const form = isNewCodeKind(draft.kind) ? RULE_FORMS[draft.kind] : null;
+  const choose = (kind: Rule["kind"]) => {
+    if (isNewCodeKind(kind)) {
+      const rule = RULE_FORMS[kind].create?.();
+      if (rule) onChange({ ...draft, kind, rule });
+      return;
+    }
+    const { rule: _rule, evidence: _evidence, requirements: _requirements, ...fields } = draft;
+    onChange({ ...fields, kind, operation: kind === "tools" ? "required" : "equals", ...(kind === "toolCount" ? { max: "1", path: "" } : {}) });
+  };
   return <fieldset className="space-y-3 border-t border-[color:var(--rp-border)] pt-3" aria-label={`Rule ${index + 1}`}>
     <div className="flex items-center justify-between"><span className="text-xs font-medium">Rule {index + 1}</span>{onRemove && <Button variant="ghost" size="sm" onClick={onRemove}>Remove rule {index + 1}</Button>}</div>
-    <Field label="Rule type"><Select value={draft.kind} onChange={event => onChange({ ...draft, kind: event.target.value as Rule["kind"], operation: event.target.value === "tools" ? "required" : "equals", ...(event.target.value === "toolCount" ? { max: "1", path: "" } : {}) })}><option value="output">Output text</option><option value="json">Valid JSON</option><option value="jsonPath">JSON value</option><option value="tools">Tool calls</option><option value="toolArgument">Tool argument</option><option value="toolCount">Tool attempt limit</option><option value="budget">Usage budget</option><option value="errors">Recorded errors</option><option value="rubric">Model rubric</option></Select></Field>
+    <Field label="Rule type"><Select value={draft.kind} onChange={event => choose(event.target.value as Rule["kind"])}><option value="output">Output text</option><option value="json">Valid JSON</option><option value="jsonPath">JSON value</option><option value="tools">Tool calls</option><option value="toolArgument">Tool argument</option><option value="toolCount">Tool attempt limit</option><option value="budget">Usage budget</option><option value="errors">Recorded errors</option><option value="rubric">Model rubric</option>
+      {form && !pickableForms().includes(form) && <option value={form.kind}>{form.title}</option>}{pickableForms().map(item => <option key={item.kind} value={item.kind}>{item.title}</option>)}</Select></Field>
+    {form && draft.rule && <form.Form rule={draft.rule} onChange={rule => onChange({ ...draft, rule })} />}
     {draft.kind === "output" && <><Field label="Text condition"><Select value={draft.operation} onChange={event => change("operation", event.target.value)}><option value="equals">Equals</option><option value="contains">Contains</option><option value="notContains">Does not contain</option></Select></Field><Field label="Expected text" hint="An empty Equals expectation checks an explicitly empty response."><textarea className={textareaClass} maxLength={4096} value={draft.value} onChange={event => change("value", event.target.value)} /></Field></>}
     {draft.kind === "json" && <p className="text-xs text-[color:var(--rp-ink-soft)]">The selected response must parse as JSON. Missing or incomplete output is inconclusive.</p>}
     {draft.kind === "toolCount" && <>

@@ -1,4 +1,5 @@
 import { EVALUATION_LIMITS as L, type Experiment, type Review, type Status } from "./protocol";
+import { RULE_KINDS } from "./checks";
 import { createEvaluationReport, MAX_REPORT_BYTES } from "./report";
 import { canonicalCaseDefinitions, EvaluationError, fields, object, parseId } from "./validation";
 
@@ -40,8 +41,6 @@ function compareReview(trial: TrialAnalysis["trials"][number], status: Status, r
   return status === "pass" ? "falsePass" : "falseFail";
 }
 
-const knownChecks = new Set(["output", "json", "jsonPath", "tools", "toolArgument", "toolCount", "budget", "errors", "rubric"]);
-
 /** The reader preflights storage and yields one frozen experiment at a time. */
 export function analyzeTrials(ids: string[], read: (ids: string[], consume: (experiment: Experiment) => void) => TrialRatings | void): TrialAnalysis {
   parseTrialSelection({ experimentIds: ids });
@@ -68,7 +67,7 @@ export function analyzeTrials(ids: string[], read: (ids: string[], consume: (exp
     analysis ??= { format: TRIAL_ANALYSIS_FORMAT, dataset: report.dataset, evaluationVersion: experiment.evaluationVersion, snapshotVersion: experiment.snapshotVersion,
       trials: [], cases: report.cases.map((item, index) => ({
         caseId: item.id, name: item.name, evaluatorVersions: item.checks.map(check => check.evaluatorVersion), counts: counts([]), outcomes: [], pattern: "unresolved",
-        checks: experiment.results[index].case.rules.map(rule => ({ kind: knownChecks.has(rule.kind) ? rule.kind : "other", failedTrials: [] })),
+        checks: experiment.results[index].case.rules.map(rule => ({ kind: RULE_KINDS.has(rule.kind) ? rule.kind : "other", failedTrials: [] })),
       })),
       patterns: { alwaysPassed: 0, sometimesPassed: 0, neverPassed: 0, unresolved: 0 },
       reviews: { agree: 0, falsePass: 0, falseFail: 0, excluded: 0 },

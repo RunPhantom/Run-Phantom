@@ -4,6 +4,7 @@ import { Plus } from "lucide-react";
 import { buttonVariants } from "../components/ui/button";
 import { downloadTeamJson, projectApi, projectPath, type Check, type CheckReport, type CheckSummary, type DeterministicRule, type RunSummary } from "../api/team";
 import { buildRule, emptyRule, ruleLabel, type RuleDraft } from "../components/evaluations/RuleEditor";
+import { isSharedRule } from "../../../src/team/protocol";
 import { useProject, useTeam, useTeamPages, useTeamQuery } from "./context";
 import { Action, Badge, DateTime, Empty, ErrorNotice, Evidence, Field, Heading, Input, Loading, More, Select, Textarea, useDebouncedValue, useTask } from "./common";
 
@@ -28,7 +29,7 @@ function CheckForm() {
   const runs = useTeamPages<RunSummary>([project.id, "check-runs"], `${projectApi(project.id)}/runs`, { q: settledQuery });
   return <div className="team-page"><Link className="team-text-link" to={`${projectPath(project.id)}/checks`}>← Saved checks</Link><div className="team-section"><Heading title="Create a deterministic check">Choose captured runs with the same input. Results and evidence are frozen when you save.</Heading><form className="team-form" onSubmit={event => { event.preventDefault(); void task.run(async () => {
     if (!reference || !candidates.length) throw new Error("Choose a reference trace and at least one candidate.");
-    const compiled = rules.map(draft => { const rule = buildRule(draft); if (rule.kind === "rubric") throw new Error("Team checks support deterministic rules only."); return rule; });
+    const compiled = rules.map(draft => { const rule = buildRule(draft); if (!isSharedRule(rule)) throw new Error("Team checks support deterministic rules only."); return rule; });
     return client.request<Check>(`${projectApi(project.id)}/checks`, { method: "POST", body: { name, referenceRunId: reference, candidateRunIds: candidates, rules: compiled } });
   }, check => navigate(`${projectPath(project.id)}/checks/${encodeURIComponent(check.id)}`)); }}>
     <div className="team-narrow"><Field label="Check name"><Input required value={name} maxLength={128} onChange={event => setName(event.target.value)} placeholder="Support answer requirements" /></Field></div>

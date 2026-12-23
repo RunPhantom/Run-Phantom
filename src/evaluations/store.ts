@@ -1,10 +1,10 @@
 import { parseCapturedAgentDefinitions } from "../agent-definitions";
 import { randomUUID, createHash } from "node:crypto";
-import { and, asc, desc, eq, inArray, notInArray, count, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, count, sql } from "drizzle-orm";
 import { getDrizzleDb } from "../db";
-import { evaluation_datasets as datasets, evaluation_revisions as revisions, evaluation_experiments as experiments, evaluation_reviews as reviews } from "../db/schema";
+import { evaluation_datasets as datasets, evaluation_revisions as revisions, evaluation_experiments as experiments, evaluation_reviews as reviews, evaluation_case_index as caseIndex, evaluation_baselines as baselines } from "../db/schema";
 import { canonicalCaseDefinitions, EvaluationError, parseDatasetExport } from "./validation";
-import { EVALUATION_LIMITS as L, type Dataset, type DatasetCase, type DatasetRevision, type Experiment, type ExperimentSummary, type JudgeSpend, type Review } from "./protocol";
+import { EVALUATION_LIMITS as L, type Dataset, type DatasetCase, type DatasetRevision, type Experiment, type ExperimentSummary, type GatePolicy, type JudgeSpend, type Review, normalizeEvaluationInput } from "./protocol";
 import { MAX_TRIAL_ACQUISITION_BYTES, parseTrialSelection, type TrialRatings } from "./trials";
 import { parseDistributionIds } from "./distributions";
 import type { PromotionRequest, PromotionReceipt } from "../review-queues/protocol";
@@ -13,6 +13,8 @@ import { readReviewQueue, readReviewItem, assertReviewRetention, persistReviewMu
 import { markReviewPromoted } from "../review-queues/state";
 import { activeLocalEvidenceAttachmentIds } from "./evidence-inventory";
 import { removeDatasetExecutions } from "./execution-store";
+import { keyMaker } from "./dataset-file";
+import { gatePolicyProblem } from "./gate-policy";
 
 export function listDatasets(): Dataset[] {
   return getDrizzleDb().select().from(datasets).orderBy(desc(datasets.created_at)).all()
@@ -29,26 +31,49 @@ export function getRevision(id: string, version?: number): DatasetRevision {
     cases: JSON.parse(row.cases), createdAt: row.created_at };
 }
 
-export function createDataset(name: string, cases: DatasetCase[] = []): DatasetRevision {
+export function datasetSettings(id: string): { key: string | null; gate: GatePolicy | null } {
+  const row = getDrizzleDb().select({ key: datasets.dataset_key, gate: datasets.gate }).from(datasets).where(eq(datasets.id, id)).get();
+  if (!row) throw new EvaluationError("Dataset not found", 404);
+  if (row.gate === null) return { key: row.key, gate: null };
+  let gate: unknown;
+  try { gate = JSON.parse(row.gate); } catch { gate = null; }
+  const problem = gatePolicyProblem(gate);
+  if (problem !== null) throw new EvaluationError(`The saved gate of this dataset is not valid. ${problem}`, 409);
+  return { key: row.key, gate: gate as GatePolicy };
+}
+/** Existing keys stay, because a repository file refers to them. */
+function withKeys(cases: DatasetCase[]): DatasetCase[] {
+  const newKey = keyMaker(cases.flatMap(item => item.key ?? []));
+  return cases.map(item => item.key === undefined ? { ...item, key: newKey(item.name) } : item);
+}
+export function createDataset(name: string, drafts: DatasetCase[] = [], settings: { key?: string; gate?: GatePolicy } = {}): DatasetRevision {
+  const cases = settings.key === undefined ? drafts : withKeys(drafts);
   const id = randomUUID(), createdAt = Date.now();
   const hash = createHash("sha256").update(canonicalCaseDefinitions(cases)).digest("hex");
   getDrizzleDb().transaction((tx) => {
     if ((tx.select({ n: count() }).from(datasets).get()?.n ?? 0) >= L.MAX_DATASETS) throw new EvaluationError("Dataset limit reached", 409);
-    tx.insert(datasets).values({ id, name, latest_version: 1, case_count: cases.length, created_at: createdAt }).run();
+    if (settings.key !== undefined && tx.select({ id: datasets.id }).from(datasets).where(eq(datasets.dataset_key, settings.key)).get()) {
+      throw new EvaluationError("Another dataset already uses this key", 409);
+    }
+    tx.insert(datasets).values({ id, name, latest_version: 1, case_count: cases.length, created_at: createdAt,
+      dataset_key: settings.key ?? null, gate: settings.gate ? JSON.stringify(settings.gate) : null }).run();
     tx.insert(revisions).values({ dataset_id: id, version: 1, hash, cases: JSON.stringify(cases), created_at: createdAt }).run();
   });
   return { datasetId: id, datasetName: name, version: 1, hash, cases, createdAt };
 }
 
 type DatasetTransaction = Parameters<Parameters<ReturnType<typeof getDrizzleDb>["transaction"]>[0]>[0];
-function appendRevisionInTransaction(tx: DatasetTransaction, id: string, expectedVersion: number, cases: DatasetCase[]): DatasetRevision {
+function appendRevisionInTransaction(tx: DatasetTransaction, id: string, expectedVersion: number, drafts: DatasetCase[]): DatasetRevision {
   const dataset = tx.select().from(datasets).where(eq(datasets.id, id)).get();
   if (!dataset) throw new EvaluationError("Dataset not found", 404);
   if (dataset.latest_version !== expectedVersion) throw new EvaluationError("Dataset changed; reload the latest revision before saving", 409);
   if (dataset.latest_version >= L.MAX_REVISIONS) throw new EvaluationError("Dataset revision limit reached", 409);
+  const cases = dataset.dataset_key === null ? drafts : withKeys(drafts), data = JSON.stringify(cases);
+  const stored = tx.select({ bytes: sql<number>`coalesce(sum(length(cast(${revisions.cases} as blob))), 0)` }).from(revisions).where(eq(revisions.dataset_id, id)).get()!.bytes;
+  if (stored + Buffer.byteLength(data) > L.MAX_REVISION_BYTES) throw new EvaluationError("Dataset revision limit reached", 409);
   const version = dataset.latest_version + 1, createdAt = Date.now();
   const hash = createHash("sha256").update(canonicalCaseDefinitions(cases)).digest("hex");
-  tx.insert(revisions).values({ dataset_id: id, version, hash, cases: JSON.stringify(cases), created_at: createdAt }).run();
+  tx.insert(revisions).values({ dataset_id: id, version, hash, cases: data, created_at: createdAt }).run();
   tx.update(datasets).set({ latest_version: version, case_count: cases.length }).where(eq(datasets.id, id)).run();
   return { datasetId: id, datasetName: dataset.name, version, hash, cases, createdAt };
 }
@@ -81,18 +106,67 @@ function encoded(experiment: Experiment): string {
   return data;
 }
 
+type Transaction = Pick<DatasetTransaction, "select">;
+const batchOf = sql<string | null>`json_extract(${experiments.summary}, '$.batch.id')`;
+const daemonStarted = ({ batch, derivedFrom, origin }: Pick<Experiment, "batch" | "derivedFrom" | "origin">) => !!(batch || derivedFrom || origin);
+/** Active experiments that a person started. Those of the daemon wait in its own queue. */
+export function activeStarts(db: Transaction = getDrizzleDb()): number {
+  return db.select({ summary: experiments.summary }).from(experiments).where(inArray(experiments.status, ["queued", "running"])).all()
+    .filter(row => !daemonStarted(JSON.parse(row.summary))).length;
+}
+/**
+ * The oldest finished experiments to remove, or null when too few may go. An approved baseline and its newest regrade
+ * stay, and the passes of one batch leave together, because a batch without one of its passes decides nothing.
+ */
+function evictable(tx: Transaction, needed: number, newBatch: string | undefined): string[] | null {
+  const kept = new Set<string>(activeLocalEvidenceAttachmentIds(getDrizzleDb().$client, "experiment"));
+  const rows = tx.select({ id: experiments.id, status: experiments.status, batch: batchOf, source: sql<string | null>`json_extract(${experiments.summary}, '$.derivedFrom.experimentId')` })
+    .from(experiments).orderBy(asc(experiments.created_at)).all();
+  for (const { experimentId } of tx.select({ experimentId: baselines.experiment_id }).from(baselines).where(isNull(baselines.ended_at)).all()) {
+    kept.add(experimentId);
+    const regrade = rows.filter(row => row.source === experimentId && row.status === "completed").at(-1);
+    if (regrade) kept.add(regrade.id);
+  }
+  const groups = new Map<string, typeof rows>();
+  for (const row of rows) { const group = row.batch ?? row.id; groups.set(group, [...groups.get(group) ?? [], row]); }
+  const victims: string[] = [];
+  for (const [group, passes] of groups) {
+    if (victims.length >= needed) break;
+    if (group === newBatch || passes.some(row => kept.has(row.id) || row.status !== "completed" && row.status !== "cancelled")) continue;
+    victims.push(...passes.map(row => row.id));
+  }
+  return victims.length < needed ? null : victims;
+}
+/** Every saved pass of one batch, in pass order. */
+export function batchPasses(batchId: string): Experiment[] {
+  return getDrizzleDb().select({ data: experiments.data }).from(experiments).where(eq(batchOf, batchId)).all()
+    .map(row => { const experiment = JSON.parse(row.data) as Experiment; validateFrozenDefinitions(experiment); return experiment; })
+    .sort((a, b) => (a.batch?.pass ?? 0) - (b.batch?.pass ?? 0));
+}
+const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
+function indexCases(tx: DatasetTransaction, experiment: Experiment): void {
+  const shared = { experiment_id: experiment.id, dataset_id: experiment.datasetId, version: experiment.datasetVersion, created_at: experiment.createdAt,
+    batch_id: experiment.batch?.id ?? null, pass: experiment.batch?.pass ?? null };
+  const rows = [...experiment.results.map((result): typeof caseIndex.$inferInsert => {
+    const { snapshot: { metrics, origin }, checks, status } = result;
+    return { ...shared, case_id: result.caseId, status, missing_reason: null, run_id: result.runId, origin: experiment.origin ?? origin ?? "agentRun",
+      definition_digest: sha256(canonicalCaseDefinitions([result.case])), input_digest: result.case.input === null ? null : sha256(normalizeEvaluationInput(result.case.input)),
+      duration_ms: metrics.durationMs, total_tokens: metrics.totalTokens, first_failure: checks.find(check => check.status === "fail")?.reason ?? null,
+      evaluator_versions: JSON.stringify([...new Set(checks.map(check => check.evaluatorVersion))]) };
+  }), ...(experiment.partial?.missing ?? []).map(({ caseId, reason }): typeof caseIndex.$inferInsert => ({ ...shared, case_id: caseId, status: null, missing_reason: reason,
+    origin: experiment.origin ?? "agentRun", evaluator_versions: "[]" }))];
+  if (rows.length) tx.insert(caseIndex).values(rows).onConflictDoNothing().run();
+}
+
 export function insertExperiment(experiment: Experiment, token: string): void {
   const data = encoded(experiment);
   getDrizzleDb().transaction((tx) => {
-    const active = tx.select({ n: count() }).from(experiments).where(inArray(experiments.status, ["queued", "running"])).get()?.n ?? 0;
-    if (active >= L.MAX_ACTIVE_JOBS) throw new EvaluationError("Two experiments are already queued or running", 409);
+    if (!daemonStarted(experiment) && activeStarts(tx) >= L.MAX_ACTIVE_JOBS) throw new EvaluationError("Two experiments are already queued or running", 409);
     const total = tx.select({ n: count() }).from(experiments).get()?.n ?? 0;
     if (total >= L.MAX_EXPERIMENTS) {
-      const protectedIds = [...activeLocalEvidenceAttachmentIds(getDrizzleDb().$client, "experiment")];
-      const victims = tx.select({ id: experiments.id }).from(experiments).where(and(inArray(experiments.status, ["completed", "cancelled"]), protectedIds.length ? notInArray(experiments.id, protectedIds) : undefined))
-        .orderBy(asc(experiments.created_at)).limit(total - L.MAX_EXPERIMENTS + 1).all();
-      if (victims.length < total - L.MAX_EXPERIMENTS + 1) throw new EvaluationError("Experiment retention is full", 409);
-      tx.delete(experiments).where(inArray(experiments.id, victims.map((row) => row.id))).run();
+      const victims = evictable(tx, total - L.MAX_EXPERIMENTS + 1, experiment.batch?.id);
+      if (!victims) throw new EvaluationError("Experiment retention is full", 409);
+      tx.delete(experiments).where(inArray(experiments.id, victims)).run();
     }
     tx.insert(experiments).values({ id: experiment.id, status: experiment.status, job_token: token, completed_checks: 0,
       data, summary: JSON.stringify(summarize(experiment)), created_at: experiment.createdAt, completed_at: null }).run();
@@ -144,7 +218,7 @@ function readFrozenSelection(ids: string[], consume: (experiment: Experiment) =>
   });
 }
 export function listExperiments(): ExperimentSummary[] {
-  return getDrizzleDb().select({ summary: experiments.summary }).from(experiments).orderBy(desc(experiments.created_at)).limit(50).all()
+  return getDrizzleDb().select({ summary: experiments.summary }).from(experiments).orderBy(desc(experiments.created_at)).limit(L.MAX_EXPERIMENTS).all()
     .map((row) => JSON.parse(row.summary));
 }
 /** Totals across every stored experiment summary; summaries frozen before judge usage recording are counted, not guessed. */
@@ -175,10 +249,14 @@ export function activeExperiments() {
 /** All progress and terminal writes compare the job token and require a nonterminal row. */
 export function updateExperiment(experiment: Experiment, token: string, completedChecks: number): boolean {
   const data = encoded(experiment);
-  return getDrizzleDb().update(experiments).set({ data, summary: JSON.stringify(summarize(experiment)), status: experiment.status,
-    completed_checks: completedChecks, completed_at: experiment.completedAt })
-    .where(and(eq(experiments.id, experiment.id), eq(experiments.job_token, token), inArray(experiments.status, ["queued", "running"])))
-    .returning({ id: experiments.id }).all().length === 1;
+  return getDrizzleDb().transaction(tx => {
+    const updated = tx.update(experiments).set({ data, summary: JSON.stringify(summarize(experiment)), status: experiment.status,
+      completed_checks: completedChecks, completed_at: experiment.completedAt })
+      .where(and(eq(experiments.id, experiment.id), eq(experiments.job_token, token), inArray(experiments.status, ["queued", "running"])))
+      .returning({ id: experiments.id }).all().length === 1;
+    if (updated && experiment.status === "completed") indexCases(tx, experiment);
+    return updated;
+  });
 }
 
 export function listReviews(experimentId: string): Review[] {

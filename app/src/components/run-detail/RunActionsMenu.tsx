@@ -166,9 +166,9 @@ export function MoreMenu({ runId, onAnnotate, onDownload, triggerRef: externalTr
   );
 }
 
-const evaluationPath = (runId: string) => `/evaluations?runId=${encodeURIComponent(runId)}`;
+const evaluationPath = (runId: string) => `/evaluations/cases/new?runId=${encodeURIComponent(runId)}`;
 const verificationPath = (runId: string) => `/verification?runId=${encodeURIComponent(runId)}`;
-const runEvidencePath = (runId: string) => `/evaluations?view=evidence&anchorKind=run&anchorId=${encodeURIComponent(runId)}`;
+const runEvidencePath = (runId: string) => `/evaluations/reports?anchorKind=run&anchorId=${encodeURIComponent(runId)}`;
 
 /** Links to imported test reports only when at least one is attached to this run. */
 export function AttachedReportsLink({ runId }: { runId: string }) {

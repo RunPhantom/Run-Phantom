@@ -1,4 +1,5 @@
 import { computeScoreAggregates } from "./aggregation";
+import { decideGate } from "./gate";
 import type { Comparison, Status } from "./protocol";
 import type { EvaluationReport } from "./report";
 import { EvaluationError, fields, object } from "./validation";
@@ -51,6 +52,23 @@ function signed(value: number | null, compact = false): string {
   return (value > 0 ? "+" : "") + String(Number.isFinite(displayed) ? displayed : value);
 }
 
+const STATES = { met: "Met", notMet: "Not met", unknown: "Unknown" } as const;
+/** For a report whose gate was decided from its evidence. The limits are part of that decision, so it is made again with them. */
+function decidedReport(report: EvaluationReport, limits: ReleaseLimits) {
+  const { summary, evidence } = report, result = evidence && report.gate.decision !== "noDecision" ? decideGate(evidence, limits) : null;
+  const decision = result?.decision ?? "noDecision", reasons = result?.reasons ?? report.gate.reasons;
+  const lines = [`Dataset revision ${report.dataset.version} · ${summary.pass} of ${summary.total} cases passed · ${summary.fail} failed · ${summary.inconclusive} inconclusive`];
+  if (evidence && evidence.passes > 1) lines.push("", `Each case ran ${evidence.passes} times. The requirements below count every run.`);
+  if (evidence && result?.requirements.length) {
+    const position = new Map(evidence.cases.map((item, index) => [item.caseId, index + 1]));
+    lines.push("", "| Requirement | State | Cases by position |", "| --- | --- | --- |",
+      ...result.requirements.map(({ label, state, caseIds }) => `| ${label} | ${STATES[state]} | ${caseIds.map(id => position.get(id)).join(", ") || "—"} |`));
+  }
+  if (decision !== "passes") lines.push("", decision === "blocked" ? "This release is blocked. Inspect the frozen results locally." : "There is no decision, because the evidence cannot answer the question. Inspect the frozen results locally.");
+  const title = { passes: "PASS", blocked: "FAIL", noDecision: "NO DECISION" }[decision];
+  return { report: { ...report, gate: { pass: decision === "passes", reasons, decision } }, markdown: [`## Run Phantom evaluation · **${title}**`, "", ...lines, ""].join("\n") };
+}
+
 /** Only fixed text, validated measurements and case ordinals enter Markdown. */
 export function releaseReport(report: EvaluationReport, limits: ReleaseLimits = {}) {
   const { summary, comparison } = report;
@@ -58,6 +76,7 @@ export function releaseReport(report: EvaluationReport, limits: ReleaseLimits = 
     ![summary.total, summary.pass, summary.fail, summary.inconclusive].every(Number.isSafeInteger)) {
     throw new EvaluationError("Invalid release report counts", 409);
   }
+  if (report.gate.decision !== undefined) return decidedReport(report, limits);
   const lines = [
     `Dataset revision ${report.dataset.version} · ${summary.pass} of ${summary.total} cases passed · ${summary.fail} failed · ${summary.inconclusive} inconclusive`,
   ];

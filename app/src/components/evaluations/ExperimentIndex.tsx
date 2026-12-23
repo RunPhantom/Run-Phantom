@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { evaluationsApi, type ExperimentSummary } from "../../api/evaluations";
 import { Button } from "../ui/button";
@@ -9,17 +9,25 @@ import { EXPERIMENT_LIST_LIMIT, previousComparable } from "./overview-model";
 
 const PAGE_SIZE = 8;
 export type ChangeFilter = "regression" | "improvement";
-export interface ComparisonRequest { baseline: string; candidate: string; filter: ChangeFilter | "all"; nonce: number }
+export interface ExperimentFilters {
+  q: string; outcome: string; dataset: string;
+  /** Zero-based. */
+  page: number;
+}
 
 const statusLabel = { queued: "Queued", running: "Running", completed: "Finished", cancelled: "Cancelled" } as const;
 
-export function ExperimentIndex({ experiments, selectedId, onOpen, onCompare }: { experiments: ExperimentSummary[]; selectedId: string; onOpen: (id: string) => void; onCompare?: (baseline: string, candidate: string, filter: ChangeFilter) => void }) {
-  const [query, setQuery] = useState("");
-  const [outcome, setOutcome] = useState("all");
-  const [page, setPage] = useState(0);
+export function ExperimentIndex({ experiments, filters, datasetName, onFilter, onOpen, onCompare }: {
+  experiments: ExperimentSummary[]; filters: ExperimentFilters;
+  /** Names the dataset that `filters.dataset` limits the list to. */
+  datasetName: string;
+  onFilter: (filters: ExperimentFilters) => void; onOpen: (id: string) => void;
+  onCompare: (baseline: string, candidate: string, filter: ChangeFilter) => void;
+}) {
+  const { q: query, outcome, dataset, page } = filters;
   const search = useRef<HTMLInputElement>(null);
   const needle = query.trim().toLocaleLowerCase();
-  const filtered = experiments.filter(item => (!needle || `${item.name} ${item.datasetName}`.toLocaleLowerCase().includes(needle))
+  const filtered = experiments.filter(item => (!dataset || item.datasetId === dataset) && (!needle || `${item.name} ${item.datasetName}`.toLocaleLowerCase().includes(needle))
     && (outcome === "all" || outcome === "active" && ["queued", "running"].includes(item.status)
       || outcome === "cancelled" && item.status === "cancelled"
       || outcome !== "active" && outcome !== "cancelled" && item.status === "completed" && item.verdict === outcome));
@@ -33,13 +41,18 @@ export function ExperimentIndex({ experiments, selectedId, onOpen, onCompare }: 
     queryFn: ({ signal }) => evaluationsApi.compareSummaries(requests, signal),
     enabled: requests.length > 0, staleTime: Infinity, retry: false,
   });
-  function reset() { setQuery(""); setOutcome("all"); setPage(0); search.current?.focus(); }
+  const setPage = (next: number) => onFilter({ ...filters, page: next });
+  function reset() {
+    onFilter({ q: "", outcome: "all", dataset: "", page: 0 });
+    search.current?.focus();
+  }
   return <div className="evaluation-experiment-index">
     <div className="evaluation-index-filters">
-      <Field label="Search experiments"><Input ref={search} type="search" placeholder="Experiment or dataset name" value={query} maxLength={256} onChange={event => { setQuery(event.target.value); setPage(0); }} /></Field>
-      <Field label="Experiment outcome"><Select value={outcome} onChange={event => { setOutcome(event.target.value); setPage(0); }}><option value="all">All outcomes</option><option value="pass">Passed</option><option value="fail">Failed</option><option value="inconclusive">Inconclusive</option><option value="active">Queued or running</option><option value="cancelled">Cancelled</option></Select></Field>
-      {(query || outcome !== "all") && <Button variant="ghost" onClick={reset}>Clear filters</Button>}
+      <Field label="Search experiments"><Input ref={search} type="search" placeholder="Experiment or dataset name" value={query} maxLength={256} onChange={event => { onFilter({ ...filters, q: event.target.value, page: 0 }); }} /></Field>
+      <Field label="Experiment outcome"><Select value={outcome} onChange={event => { onFilter({ ...filters, outcome: event.target.value, page: 0 }); }}><option value="all">All outcomes</option><option value="pass">Passed</option><option value="fail">Failed</option><option value="inconclusive">Inconclusive</option><option value="active">Queued or running</option><option value="cancelled">Cancelled</option></Select></Field>
+      {(query || outcome !== "all" || dataset) && <Button variant="ghost" onClick={reset}>Clear filters</Button>}
     </div>
+    {dataset && <p className="evaluation-meta">Only experiments on <strong>{datasetName}</strong>.</p>}
     <div className="evaluation-index-count evaluation-meta">
       <p role="status">{filtered.length > PAGE_SIZE ? `${start + 1}–${start + visible.length} of ` : ""}{filtered.length}
         {filtered.length === experiments.length ? "" : " matching"} {filtered.length === 1 ? "experiment" : "experiments"}
@@ -52,8 +65,8 @@ export function ExperimentIndex({ experiments, selectedId, onOpen, onCompare }: 
           <thead><tr><th scope="col">Experiment</th><th scope="col">Dataset</th><th scope="col">Result</th><th scope="col">Pass rate</th><th scope="col" title="Cases that changed against the previous finished experiment on the same dataset revision">Since previous</th></tr></thead>
           <tbody>{pairs.map(({ item, previous }) => {
             const summary = comparisons.data?.[requests.findIndex(pair => pair.candidate === item.id)];
-            return <tr key={item.id} data-selected={selectedId === item.id}>
-              <th scope="row"><button type="button" className="evaluation-experiment-name" aria-label={`Open experiment ${item.name}`} aria-pressed={selectedId === item.id} onClick={() => onOpen(item.id)}>{item.name}</button><span className="evaluation-meta evaluation-execution-state">{statusLabel[item.status]}</span></th>
+            return <tr key={item.id}>
+              <th scope="row"><button type="button" className="evaluation-experiment-name" aria-label={`Open experiment ${item.name}`} onClick={() => onOpen(item.id)}>{item.name}</button><span className="evaluation-meta evaluation-execution-state">{statusLabel[item.status]}</span></th>
               <td><span className="evaluation-dataset-name">{item.datasetName}</span><span className="evaluation-meta">Revision {item.datasetVersion}</span></td>
               <td><span className="evaluation-outcome" data-outcome={item.verdict ?? "pending"}>{item.status === "cancelled" ? "Cancelled" : item.verdict ?? "Not finished"}</span></td>
               <td>{item.status === "completed" || item.status === "cancelled" ? <PassRate experiment={item} /> : <span className="evaluation-meta">Not finished</span>}{item.summary.inconclusive > 0 && <span className="evaluation-meta">{item.summary.inconclusive} inconclusive</span>}</td>
@@ -62,8 +75,8 @@ export function ExperimentIndex({ experiments, selectedId, onOpen, onCompare }: 
                   : summary === null ? <span className="evaluation-meta">Not comparable</span>
                   : !summary ? <span className="evaluation-meta">Comparing…</span>
                     : <span className="evaluation-change-counts">
-                      <ChangeButton count={summary.regressions} kind="regression" against={previous.name} onClick={() => onCompare?.(previous.id, item.id, "regression")} />
-                      <ChangeButton count={summary.improvements} kind="improvement" against={previous.name} onClick={() => onCompare?.(previous.id, item.id, "improvement")} />
+                      <ChangeButton count={summary.regressions} kind="regression" against={previous.name} onClick={() => onCompare(previous.id, item.id, "regression")} />
+                      <ChangeButton count={summary.improvements} kind="improvement" against={previous.name} onClick={() => onCompare(previous.id, item.id, "improvement")} />
                     </span>}</td>
             </tr>;
           })}</tbody>

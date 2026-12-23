@@ -27,15 +27,15 @@ export function PassRate({ experiment, latestRevision }: { experiment: Experimen
   </span>;
 }
 
-export function DatasetsTable({ datasets, experiments, selectedId, onOpen, unavailable }: { datasets: readonly Dataset[]; experiments: readonly ExperimentSummary[]; selectedId: string; onOpen: (id: string) => void; unavailable?: string }) {
+export function DatasetsTable({ datasets, experiments, onOpen, unavailable }: { datasets: readonly Dataset[]; experiments: readonly ExperimentSummary[]; onOpen: (id: string) => void; unavailable?: string }) {
   const rows = datasetRows(datasets, experiments);
   const capped = experiments.length >= EXPERIMENT_LIST_LIMIT;
   return <div className="evaluation-table-scroll evaluation-dataset-scroll" role="region" aria-label="Dataset list" tabIndex={0}>
     <table className="evaluation-experiment-table evaluation-dataset-table">
       <caption className="sr-only">Datasets, case counts, latest experiments and pass rates for the most recent finished experiment shown.</caption>
       <thead><tr><th scope="col">Dataset</th><th scope="col" className="evaluation-numeric-head">Cases</th><th scope="col">Last experiment</th><th scope="col">Pass rate</th></tr></thead>
-      <tbody>{rows.map(({ dataset, latest, latestCompleted, experimentCount }) => <tr key={dataset.id} data-selected={selectedId === dataset.id}>
-        <th scope="row"><button type="button" className="evaluation-experiment-name" aria-label={`Open dataset ${dataset.name}`} aria-pressed={selectedId === dataset.id} onClick={() => onOpen(dataset.id)}>{dataset.name}</button>
+      <tbody>{rows.map(({ dataset, latest, latestCompleted, experimentCount }) => <tr key={dataset.id}>
+        <th scope="row"><button type="button" className="evaluation-experiment-name" aria-label={`Open dataset ${dataset.name}`} onClick={() => onOpen(dataset.id)}>{dataset.name}</button>
           <span className="evaluation-meta">Revision {dataset.latestVersion}{!unavailable && (!capped || experimentCount > 0) && ` · ${plural(experimentCount, "experiment")}${capped ? " shown" : ""}`}</span></th>
         <td className="evaluation-numeric"><span className="evaluation-compact-label" aria-hidden="true">Cases</span>{dataset.caseCount}</td>
         <td><span className="evaluation-compact-label" aria-hidden="true">Last experiment</span>
