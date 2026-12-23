@@ -3,6 +3,7 @@ import { plural, shown } from "./checks/parsing";
 import { UNAVAILABLE_EVIDENCE, type Rule, type Snapshot, type Status } from "./protocol";
 import { doubtReason, mayHaveMoreRuns, recordedTools, toolEvidence, toolState } from "./tool-evidence";
 import { inOrder } from "./tool-matching";
+import { isMasked } from "./tool-response";
 
 type PolicyResult = {
   status: Status;
@@ -58,7 +59,9 @@ interface PathResult { status: Status; reason: string }
 
 /** Judge what the recorded calls prove first, then withhold any answer that a tool of unknown state could change. */
 export function checkToolPath(rule: PathRule, snapshot: Snapshot): PathResult {
-  const tools = recordedTools(snapshot), names = tools.map(tool => tool.name), evidence = toolEvidence(snapshot);
+  const evidence = toolEvidence(snapshot);
+  // A masked name can stand for any tool, an expected one as well, so it never proves that a wrong tool ran.
+  const tools = recordedTools(snapshot).filter(tool => rule.operation === "forbidden" || rule.names.includes(tool.name) || !isMasked(tool.name)), names = tools.map(tool => tool.name);
   const pass: PathResult = { status: "pass", reason: "" }, fail: PathResult = { status: "fail", reason: "" };
   const unknown = (reason = `${doubtReason(evidence, rule.names)}.`): PathResult => ({ status: "inconclusive", reason });
   const states = rule.names.map(name => toolState(evidence, name));
@@ -125,13 +128,14 @@ export function explainTools({ operation, names }: ToolsRule, snapshot: Snapshot
   const tools = recordedTools(snapshot), evidence = toolEvidence(snapshot);
   // A tool that may have run unseen is not the reason for a failure.
   const settled = (name: string) => !mayHaveMoreRuns(evidence, name);
+  const readable = (name: string) => names.includes(name) || !isMasked(name);
   const called = tools.map(tool => tool.name), all = tools.map(tool => tool.spanId);
   const say = (reason: string, first: readonly string[] = []): [string, string[], string[], string[]] => [reason, called, names, [...new Set([...first, ...all])]];
   if (pass) return say(PASSED[operation]);
   const count = (from: readonly string[], name: string) => from.filter(item => item === name).length;
   const missing = [...new Set(names)].filter(name => !called.includes(name) && settled(name)).map(shown), wasNever = `${list(missing)} ${missing.length === 1 ? "was" : "were"} never called.`;
   if (operation === "forbidden" || operation === "allowed") {
-    const index = tools.findIndex(tool => names.includes(tool.name) === (operation === "forbidden"));
+    const index = tools.findIndex(tool => names.includes(tool.name) === (operation === "forbidden") && (operation === "forbidden" || readable(tool.name)));
     return say(`${shown(called[index])} was called at step ${index + 1}${operation === "allowed" ? " but is not an allowed tool" : ""}.`, [all[index]]);
   }
   if (missing.length && operation !== "exact") return say(wasNever);
@@ -140,12 +144,12 @@ export function explainTools({ operation, names }: ToolsRule, snapshot: Snapshot
     if (pair < 0) return say("The tools were not called in the expected order.");
     return say(`${shown(names[pair])} came before ${shown(names[pair - 1])}.`, [all[called.lastIndexOf(names[pair])], all[called.indexOf(names[pair - 1])]]);
   }
-  const uneven = [...new Set([...names, ...called])].find(name => count(called, name) > count(names, name) || count(called, name) < count(names, name) && settled(name));
+  const uneven = [...new Set([...names, ...called])].find(name => readable(name) && (count(called, name) > count(names, name) || count(called, name) < count(names, name) && settled(name)));
   if (uneven !== undefined) {
     const got = count(called, uneven), want = count(names, uneven);
     const reason = got === 0 ? wasNever : want === 0 ? `${shown(uneven)} was called but is not in the expected path.` : `${shown(uneven)} was called ${plural(got, "time")}. Expected ${want}.`;
     return say(reason, tools.filter(tool => tool.name === uneven).map(tool => tool.spanId));
   }
-  const step = called.findIndex((name, index) => name !== names[index]);
-  return say(`Step ${step + 1} was ${shown(called[step])}. Expected ${shown(names[step])}.`, [all[step]]);
+  const step = called.findIndex((name, index) => readable(name) && name !== names[index]);
+  return say(`Step ${step + 1} was ${shown(called[step])}. Expected ${shown(names[step] ?? "no more calls")}.`, [all[step]]);
 }

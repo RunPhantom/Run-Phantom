@@ -24,11 +24,13 @@ test("a CSV file becomes cases exactly as written, and every rejected line says 
 
   // Another check gives the line without an answer something that can fail.
   await page.getByRole("button", { name: "Add a check" }).click();
-  await expect(check.getByRole("button", { name: /^Import/ })).toHaveAccessibleDescription(/Check 1/);
-  await page.getByLabel("Expected text").fill("order");
+  await page.getByRole("dialog", { name: "Add a check" }).getByRole("button", { name: /^Response contains some text/ }).click();
+  await expect(check.getByRole("button", { name: /^Import/ })).toHaveAccessibleDescription("Finish check 1 or remove it.");
+  const row = page.getByRole("group", { name: "Check 1", exact: true });
+  await row.getByRole("textbox").fill("order");
   await expect(check.getByRole("status")).toHaveText("3 ready · 1 rejected");
   await page.getByRole("checkbox", { name: /contains the expected answer/ }).uncheck();
-  await page.getByRole("button", { name: "Remove rule 1" }).click();
+  await page.getByRole("button", { name: /^Remove check 1/ }).click();
   await expect(check.getByRole("button", { name: /^Import/ })).toHaveAccessibleDescription("Add at least one check. A case without checks cannot fail.");
   await page.getByRole("checkbox", { name: /contains the expected answer/ }).check();
   await check.getByRole("button", { name: "Import 2 cases", exact: true }).click();
@@ -77,7 +79,7 @@ test("a dataset is prepared once, compared with a repository file and changed on
   await capture(page, name => info.outputPath(name), "file-differences", ".evaluation-file-line");
   await line.getByRole("button", { name: "Apply 4 changes" }).click();
   await expect(line.getByRole("status")).toContainText("Saved the file as revision 4.");
-  await expect(page.getByRole("group", { name: "Selected dataset revision" })).toContainText("Revision 4");
+  await expect(page.getByRole("banner").or(page.getByRole("main")).getByText("Revision 4, the latest · 3 cases")).toBeVisible();
 });
 
 test("two datasets with one name get different keys", async ({ page, request, runPhantom: { url } }) => {

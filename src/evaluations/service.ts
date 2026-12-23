@@ -253,9 +253,10 @@ export class EvaluationService {
     return this.judge;
   }
   private insert(id: string, { name, revision, results, missing = [], origin, reuseJudgeResults, judgeConsent, ...prepared }: PreparedExperiment, judge: Judge): { experiment: Experiment; job: Job } {
-    fitSnapshotExtras(results, L.MAX_FROZEN_EXPERIMENT);
     const tooLarge = () => Buffer.byteLength(JSON.stringify(results.map((result) => ({ case: result.case, snapshot: result.snapshot })))) > L.MAX_FROZEN_EXPERIMENT;
+    // What no check reads goes first, or a check could lose evidence to it.
     if (tooLarge()) shedUnreadContext(results, result => result.case.rules.some(rule => evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION));
+    fitSnapshotExtras(results, L.MAX_FROZEN_EXPERIMENT);
     if (tooLarge()) {
       throw new EvaluationError("Frozen dataset and candidate snapshots exceed the experiment limit", 413);
     }

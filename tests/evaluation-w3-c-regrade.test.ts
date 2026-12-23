@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { analyzeTrials } from "../src/evaluations/trials";
-import { hasUnfinishedChecks } from "../src/evaluations/regrade";
+import { hasUnfinishedChecks, startRegrade } from "../src/evaluations/regrade";
 import type { Rule, RuleResult } from "../src/evaluations/protocol";
 import * as store from "../src/evaluations/store";
 import { daemon, judge, markUnreconciled, never, says, sql } from "./helpers/evaluation-w3-c-daemon";
@@ -67,7 +67,7 @@ describe("regrading", () => {
   test("a masked tool name proves no failure, because it may be any tool", async () => {
     const rule = (operation: "allowed" | "exact" | "unordered"): Rule => ({ kind: "tools", operation, names: ["a", "b"] });
     for (const [index, name] of ["issue_***", "***", "iss…", "issue_REDACTED", "tool..."].entries()) {
-      run(`masked-${index}`, "Answer", { tools: ["a", name] }); const first = dataset([{}]), before = await grade(first, [`masked-${index}`]); markUnreconciled(before.id);
+      run(`masked-${index}`, "Answer", { tools: ["a", name] }); const first = dataset([{}]), before = await grade(first, [`masked-${index}`]); if (index % 2) markUnreconciled(before.id);
       for (const operation of ["allowed", "exact", "unordered"] as const) {
         const next = edit({ ...first, version: store.getRevision(first.datasetId).version }, cases => cases.map(item => ({ ...item, rules: [rule(operation)] })));
         expect({ name, operation, status: (await regrade(before.id, next.version)).results[0].status }).toEqual({ name, operation, status: "inconclusive" });
@@ -184,7 +184,7 @@ describe("regrading", () => {
     run("a"); const first = dataset([{}]), { pendingCase } = await import("../src/evaluations/service"), { loadSnapshot } = await import("../src/evaluations/loader");
     const pass = (batch: string, index: number, passes: number) => app.service.enqueue({ name: "Batch", revision: first, results: [pendingCase(first.cases[0], "a", loadSnapshot("a"))], origin: { batch: { id: batch, pass: index + 1, passes, minPassing: 1 } } });
     const source = Array.from({ length: 10 }, (_, index) => pass("old", index, 10)); await Promise.all(source.map(item => item.finished));
-    const { startRegrade } = await import("../src/evaluations/regrade"), body = { name: "R", version: 2, mode: "rules" }, count = () => (sql().query("SELECT count(*) n FROM evaluation_experiments").get() as { n: number }).n;
+    const body = { name: "R", version: 2, mode: "rules" }, count = () => (sql().query("SELECT count(*) n FROM evaluation_experiments").get() as { n: number }).n;
     const waiting = Array.from({ length: 15 }, (_, index) => pass(`w${index}`, 0, 1)), had = count();
     expect(() => startRegrade(app.service, source[0].experiment.id, body)).toThrow("Too many experiments are waiting");
     expect(count()).toBe(had); await Promise.all(waiting.map(item => item.finished));
@@ -198,7 +198,8 @@ describe("regrading", () => {
     expect((await api(`/experiments/${before.id}/regrade`, { name: "R", version: 1, mode: "rules" })).status).toBe(409);
     expect((await api(`/experiments/${before.id}/regrade`, { name: "R", version: 2, mode: "rules", extra: 1 })).status).toBe(400);
     const running = app.service.start({ datasetId: first.datasetId, name: "Now", assignments: [{ caseId: first.cases[0].id, runId: "a" }] });
-    expect((await api(`/experiments/${running.id}/regrade`, { name: "R", version: 2, mode: "rules" })).status).toBe(409);
+    // Asked in the same tick, because a request could arrive after it has finished.
+    expect(() => startRegrade(app.service, running.id, { name: "R", version: 2, mode: "rules" })).toThrow("Wait for the experiment to finish");
     await app.finished(running.id); store.deleteDataset(first.datasetId);
     expect((await api(`/experiments/${before.id}/regrade`, { name: "R", version: 2, mode: "rules" })).status).toBe(404);
   });
@@ -208,7 +209,7 @@ describe("model judges", () => {
   test("are asked again only with a limit", async () => {
     asked = 0; answer = () => "pass"; run("a"); const first = dataset([{ rules: [judge] }]), before = await grade(first, ["a"], "Judged", { allowModelJudges: true });
     expect(asked).toBe(1);
-    expect((await api(`/experiments/${before.id}/regrade-plan`)).body.judge).toEqual({ calls: 1, estimatedCostUsd: null });
+    expect((await api(`/experiments/${before.id}/regrade-plan`)).body.judge).toEqual({ calls: 1, estimatedCostUsd: null, targets: [{ provider: "openai", sends: ["request", "response", "requirements"] }] });
     expect(await api(`/experiments/${before.id}/regrade`, { name: "R", version: 2, mode: "rules" })).toMatchObject({ status: 409, body: { code: "needsConsent" } });
     expect(asked).toBe(1);
     expect((await regrade(before.id, 2, consent)).judgeConsent).toEqual(consent.judgeConsent); expect(asked).toBe(2);

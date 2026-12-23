@@ -13,6 +13,7 @@ export function toolInventory(snapshot: Snapshot, names?: readonly string[]): { 
   const unknown = (gap: string) => ({ calls: null, gap });
   if (snapshot.origin === "promptRun") return unknown("A prompt run has no tool steps to check.");
   if (!snapshot.complete) return unknown("The trace has no finished end, so later tool calls may be missing.");
+  if (snapshot.toolInventory === "shed") return unknown("Part of the tool evidence was dropped to fit a storage limit. Grade fewer cases at once.");
   if (snapshot.toolInventory !== "reconciled") return unknown("This run was saved before Run Phantom looked for missing tool steps. Run this case once more.");
   const evidence = requested.toolEvidence(snapshot);
   if (names ? names.some(name => requested.mayHaveMoreRuns(evidence, name)) : !snapshot.toolsComplete) return unknown(`${requested.doubtReason(evidence, names)}.`);

@@ -43,7 +43,7 @@ function PrepareBaseline({ approvedId, name, version, needsConsent, reason, expe
   useEffect(() => { if (needsConsent || started.current) return; started.current = true; void start(); });
   return <div className="prepare-baseline space-y-3" role="group" aria-label="Prepare the baseline">
     {!needsConsent && !error && <p role="status">Regrading the baseline from saved evidence. No agent and no model is called.</p>}
-    {needsConsent && <><p>{reason}</p>{plan.data && <JudgeLimit calls={calls} estimate={plan.data.judge.estimatedCostUsd} cost={cost} onCost={setCost} agreed={agreed} onAgreed={setAgreed} />}</>}
+    {needsConsent && <><p>{reason}</p>{plan.data && <JudgeLimit calls={calls} targets={plan.data.judge.targets} estimate={plan.data.judge.estimatedCostUsd} cost={cost} onCost={setCost} agreed={agreed} onAgreed={setAgreed} />}</>}
     {(error || plan.error) && <p role="alert" className="text-rp-danger">{error || plan.error?.message}</p>}
     {(needsConsent || error) && <Button size="sm" loading={busy} disabled={needsConsent && !consent} onClick={() => void start()}>{error ? "Try again" : "Regrade the baseline"}</Button>}
   </div>;
