@@ -79,6 +79,27 @@ export function getDbPath(): string {
   return _dbPath;
 }
 
+// The folder is not always private: RUNPHANTOM_DB_PATH may name an existing shared one.
+// SQLite gives new -wal and -shm files the mode of the database, so it must be set before SQLite opens it.
+function restrictDatabaseFiles(dbPath: string): void {
+  if (process.platform === "win32") return;
+  let realPath: string;
+  try {
+    // Closing a descriptor drops this process's SQLite locks on the file, so only a missing one is opened here.
+    if (!fs.existsSync(dbPath)) fs.closeSync(fs.openSync(dbPath, "a", 0o600));
+    realPath = fs.realpathSync(dbPath); // SQLite keeps the sidecars beside a symlink's target.
+  } catch {
+    return; // SQLite reports an unusable path with a clearer error.
+  }
+  for (const file of [realPath, `${realPath}-wal`, `${realPath}-shm`]) {
+    try {
+      fs.chmodSync(file, 0o600);
+    } catch {
+      // Absent sidecar, or a filesystem or owner that refuses mode changes; the database still works.
+    }
+  }
+}
+
 export function getDrizzleDb(): RunPhantomDb {
   if (_drizzleDb) return _drizzleDb;
   const dbPath = resolveDbPath();
@@ -88,6 +109,7 @@ export function getDrizzleDb(): RunPhantomDb {
   // cannot create a second lifetime-lease identity for the same owner file.
   const actualDbPath = path.join(fs.realpathSync(path.dirname(dbPath)), path.basename(dbPath));
   _dbPath = actualDbPath;
+  restrictDatabaseFiles(actualDbPath);
   _sqliteDb = new Database(actualDbPath, { create: true });
   _drizzleDb = drizzle(_sqliteDb, { schema });
   try {
