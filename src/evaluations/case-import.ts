@@ -6,8 +6,8 @@ import { DATASET_FILE_FORMAT, isStableKey, jsonProblem, KEY_RULE, keyMaker, newS
 export const IMPORT_LIMITS = { MAX_BYTES: L.MAX_REQUEST, MAX_ROWS: L.MAX_DATASETS * L.MAX_CASES, MAX_COLUMNS: 64, MAX_DERIVED_NAME: 60 } as const;
 /** Reads as "Line 17: input is empty." The reason never repeats what the file said. */
 export interface ImportProblem { line: number; reason: string }
-/** `numbersKept` is false when a number was written in a way that reading it loses, such as `1.0`. */
-export interface ImportRow { line: number; cells: ReadonlyMap<string, unknown>; numbersKept?: boolean }
+/** `written` holds the same cells when reading changed the digits of a number, such as `1.0`. Those numbers are marked text there. */
+export interface ImportRow { line: number; cells: ReadonlyMap<string, unknown>; written?: ReadonlyMap<string, unknown> }
 export interface ImportTable { columns: string[]; rows: ImportRow[]; rejected: ImportProblem[] }
 export interface ColumnMatch { input: string; name?: string; expectedAnswer?: string; tags?: string; key?: string }
 /** `rules` go on every case. `containsExpectedAnswer` adds a check on the expected answer where a row has one, and `exactAnswer` makes it stricter. */
@@ -105,21 +105,38 @@ function readCsv(text: string): ImportTable {
   return table;
 }
 const isFields = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-function numbersKept(source: string): boolean {
-  for (const [token] of source.matchAll(/"[^"\\]*(?:\\[\s\S][^"\\]*)*"|-?\d[\d.eE+-]*/g)) if (!token.startsWith('"') && String(Number(token)) !== token) return false;
-  return true;
+/** JSON text cannot hold this character unescaped, and a line that escapes it is left as it is. */
+const MARK = "\0";
+function withWrittenNumbers(source: string): unknown {
+  let changed = false;
+  if (/\\u0000/i.test(source)) return undefined;
+  const marked = source.replace(/"[^"\\]*(?:\\[\s\S][^"\\]*)*"|-?\d[\d.eE+-]*/g, token => {
+    if (token.startsWith('"') || String(Number(token)) === token) return token;
+    changed = true;
+    return JSON.stringify(MARK + token);
+  });
+  return changed ? JSON.parse(marked) : undefined;
 }
-/** Many files wrap the text in an object, so each of its fields can be chosen as a column. A real column with the same name wins. */
+/** The cell as the file wrote it. Only the spaces inside an object are not kept. */
+export function cellText(row: ImportRow, column: string): string {
+  const value = row.cells.get(column), written = row.written?.get(column) ?? value;
+  if (value === undefined || value === null) return "";
+  if (typeof written === "string") return written.startsWith(MARK) ? written.slice(1) : written;
+  return JSON.stringify(written).replace(/"\\u0000([^"]*)"/g, "$1");
+}
+const plainName = (column: string) => column.toLowerCase().replace(/[^a-z0-9]/g, "");
+/** Many files wrap the text in an object, so its fields can be chosen as columns, one level deep. A real column with the same name wins. */
 function addInnerColumns({ rows }: ImportTable, columns: Set<string>): ImportRow[] {
-  const inner = new Set<string>();
-  for (const { cells } of rows) for (const [column, value] of cells) if (isFields(value)) for (const field of Object.keys(value)) {
-    const name = `${column}.${field}`;
-    if (!columns.has(name) && columns.size + inner.size < IMPORT_LIMITS.MAX_COLUMNS) inner.add(name);
-  }
+  const found = new Set<string>(), wanted = new Set<string>([...COLUMN_NAMES.input, ...COLUMN_NAMES.expectedAnswer]);
+  for (const { cells } of rows) for (const [column, value] of cells) if (isFields(value)) for (const field of Object.keys(value)) if (!columns.has(`${column}.${field}`)) found.add(`${column}.${field}`);
+  // When there is no room for all of them, the fields of a likely input go first.
+  const likely = (name: string) => wanted.has(plainName(name.split(".", 1)[0])) ? 0 : 1;
+  const inner = new Set([...found].sort((a, b) => likely(a) - likely(b)).slice(0, Math.max(0, IMPORT_LIMITS.MAX_COLUMNS - columns.size)));
   if (!inner.size) return rows;
   for (const name of inner) columns.add(name);
-  return rows.map(row => ({ ...row, cells: new Map([...row.cells, ...[...row.cells].flatMap(([column, value]) => isFields(value)
-    ? Object.entries(value).flatMap(([field, content]): Array<[string, unknown]> => inner.has(`${column}.${field}`) ? [[`${column}.${field}`, content]] : []) : [])]) }));
+  const opened = (cells: ReadonlyMap<string, unknown>) => new Map([...cells, ...[...cells].flatMap(([column, value]) => isFields(value)
+    ? Object.entries(value).flatMap(([field, content]): Array<[string, unknown]> => inner.has(`${column}.${field}`) ? [[`${column}.${field}`, content]] : []) : [])]);
+  return rows.map(row => ({ ...row, cells: opened(row.cells), ...(row.written ? { written: opened(row.written) } : {}) }));
 }
 function readJsonl(text: string): ImportTable {
   const columns = new Set<string>(), table: ImportTable = { columns: [], rows: [], rejected: [] };
@@ -139,7 +156,8 @@ function readJsonl(text: string): ImportTable {
     if (cells.length > IMPORT_LIMITS.MAX_COLUMNS) { table.rejected.push({ line, reason: `has ${cells.length} fields, and a file can have at most ${IMPORT_LIMITS.MAX_COLUMNS}.` }); continue; }
     if (columns.size + added > IMPORT_LIMITS.MAX_COLUMNS) { table.rejected.push({ line, reason: `takes the file past ${IMPORT_LIMITS.MAX_COLUMNS} different fields.` }); continue; }
     for (const [column] of cells) columns.add(column);
-    table.rows.push({ line, cells: new Map(cells), numbersKept: numbersKept(source) });
+    const written = withWrittenNumbers(source);
+    table.rows.push({ line, cells: new Map(cells), ...(isFields(written) ? { written: new Map(Object.entries(written)) } : {}) });
   }
   if (!table.rows.length && !table.rejected.length) refuse("The file is empty");
   const rows = addInnerColumns(table, columns);
@@ -162,7 +180,7 @@ const COLUMN_NAMES: { readonly [K in keyof Required<ColumnMatch>]: readonly stri
   key: ["stablekey", "key", "casekey"],
 };
 export function suggestColumns(columns: readonly string[], rows: readonly ImportRow[] = []): Partial<ColumnMatch> {
-  const plain = columns.map(column => column.toLowerCase().replace(/[^a-z0-9]/g, "")), match: Partial<ColumnMatch> = {};
+  const plain = columns.map(plainName), match: Partial<ColumnMatch> = {};
   for (const field of Object.keys(COLUMN_NAMES) as Array<keyof ColumnMatch>) {
     const name = COLUMN_NAMES[field].find(item => plain.includes(item));
     if (name !== undefined) match[field] = columns[plain.indexOf(name)];
@@ -171,7 +189,7 @@ export function suggestColumns(columns: readonly string[], rows: readonly Import
   const outer = match.input;
   if (outer !== undefined && rows.some(row => isFields(row.cells.get(outer)))) {
     const inner = columns.filter(column => column.startsWith(`${outer}.`)), known = suggestColumns(inner.map(column => column.slice(outer.length + 1))).input;
-    if (known !== undefined) match.input = `${outer}.${known}`; else if (inner.length === 1) match.input = inner[0];
+    if (known !== undefined) match.input = `${outer}.${known}`; else if (inner.length === 1 && rows.some(row => typeof row.cells.get(inner[0]) === "string")) match.input = inner[0];
   }
   return match;
 }
@@ -181,9 +199,8 @@ function reject(reason: string): never { throw new Rejection(reason); }
 function textCell(row: ImportRow, column: string | undefined, label: string): string | undefined {
   const value = column === undefined ? undefined : row.cells.get(column);
   if (value === undefined || value === null) return undefined;
-  if (typeof value === "boolean") return String(value);
-  if (typeof value === "number") return row.numbersKept ? String(value) : reject(`${label} is a number whose exact digits would be lost. Put it in quotes.`);
-  if (isFields(value)) return reject(`${label} holds several fields. Choose one of them as the column.`);
+  if (column !== undefined && (typeof value === "boolean" || typeof value === "number")) return cellText(row, column);
+  if (isFields(value)) return reject(`${label} holds fields instead of text. Choose a column that holds the text.`);
   if (typeof value !== "string") return reject(`${label} must be text.`);
   return value.trim() ? value : undefined;
 }
@@ -209,15 +226,18 @@ function answerRule(expectedAnswer: string, exact: boolean): Rule {
   if (JSON.stringify(value).length > L.MAX_EXPECTED) reject(`expected answer is too long for a check on the response, which holds ${(L.MAX_EXPECTED - 2).toLocaleString("en-US")} characters and counts each quote or line break as two.`);
   return { kind: "output", operation: exact ? "equals" : "contains", value };
 }
+/** Code often prints a yes or no with a capital, so its case does not matter. */
+const booleanRule = (text: string): Rule => ({ kind: "value", from: { in: "response" }, test: { is: "contains", text, ignoreCase: true } });
 /** An answer with fields is compared as JSON, so the reply may order and space them as it likes. */
-function answerCell(row: ImportRow, column: string | undefined): { text: string; json?: unknown } | undefined {
+function answerCell(row: ImportRow, column: string | undefined): { text: string; value: unknown } | undefined {
   const value = column === undefined ? undefined : row.cells.get(column);
-  if (typeof value === "object" && value !== null) return { text: JSON.stringify(value), json: value };
+  if (column !== undefined && isFields(value)) return Object.keys(value).length ? { text: cellText(row, column), value } : undefined;
+  if (Array.isArray(value)) return reject("expected answer is a list, which can mean one answer or several. Write it as text.");
   const text = textCell(row, column, "expected answer");
-  return text === undefined ? undefined : { text };
+  return text === undefined ? undefined : { text, value };
 }
-/** Such an answer is easily found inside another one, as "4" is in "42". */
-export const isShortAnswer = (answer: string): boolean => { const text = answer.trim(); return [...text].length <= 2 || /^[+-]?\d+(?:[.,]\d+)*$/.test(text); };
+/** Such an answer is easily found inside a wrong reply, as "4" is in "42" and "true" in "untrue". */
+export const isShortAnswer = (answer: string): boolean => { const text = answer.trim(); return [...text].length <= 3 || /^(?:[+-]?\d[\d.,]*(?:e[+-]?\d+)?|true|false|none|null)$/i.test(text); };
 
 export function planImport(table: ImportTable, match: ColumnMatch, checks: ImportChecks, readers: CaseReaders): ImportPlan {
   for (const column of Object.values(match) as Array<string | undefined>) {
@@ -238,19 +258,18 @@ export function planImport(table: ImportTable, match: ColumnMatch, checks: Impor
       if (first !== undefined) reject(`repeats the stable key of line ${first}.`);
       given.set(key, row.line);
     }
-    const input = textCell(row, match.input, "input") ?? reject("input is empty.");
+    const input = textCell(row, match.input, "input") ?? reject(row.cells.has(match.input) ? "input is empty." : `has no field ${match.input}, which is chosen as the input.`);
     const answer = answerCell(row, match.expectedAnswer), expectedAnswer = answer?.text, tags = tagCell(row, match.tags);
-    const own: Rule[] = !answerCheck || !answer ? [] : [answer.json === undefined ? answerRule(answer.text, checks.exactAnswer === true) : { kind: "jsonPath", path: "", equals: answer.json }];
+    const own: Rule[] = !answerCheck || !answer ? [] : [isFields(answer.value) ? { kind: "jsonPath", path: "", equals: answer.value } : typeof answer.value === "boolean" && !checks.exactAnswer ? booleanRule(answer.text) : answerRule(answer.text, checks.exactAnswer === true)];
     const rules = [...own, ...checks.rules];
     if (!rules.length) reject("has no expected answer, so it would have no check.");
     const name = textCell(row, match.name, "name") ?? derivedName(input);
-    if (key === undefined) {
-      const content = JSON.stringify([name, input, expectedAnswer, tags]), first = seen.get(content);
-      if (first !== undefined) reject(`repeats line ${first}, so the same case would count twice.`);
-      seen.set(content, row.line);
-    }
+    const content = canonicalJson([name, input, isFields(answer?.value) ? answer.value : [expectedAnswer ?? ""], [...tags].sort()]), first = key === undefined ? seen.get(content) : undefined;
+    if (first !== undefined) reject(`repeats line ${first}, so the same case would count twice.`);
     key ??= newKey(name);
-    return parseFileCase({ key, name, input, ...(expectedAnswer === undefined ? {} : { expectedAnswer }), ...(tags.length ? { tags } : {}), rules }, readers);
+    const item = parseFileCase({ key, name, input, ...(expectedAnswer === undefined ? {} : { expectedAnswer }), ...(tags.length ? { tags } : {}), rules }, readers);
+    seen.set(content, row.line);
+    return item;
   };
   for (const row of table.rows) {
     try { ready.push({ line: row.line, case: readRow(row) }); }
@@ -265,15 +284,15 @@ export function planImport(table: ImportTable, match: ColumnMatch, checks: Impor
 
 const caseContent = ({ input, expectedAnswer, rules }: Pick<FileCase, "input" | "expectedAnswer" | "rules">) => canonicalJson([input ?? null, expectedAnswer ?? "", rules]);
 /**
- * Joins imported cases to a dataset. A case whose input, answer and checks are already there is left out. `ownKeys` says that the
- * file named the keys; keys made from names are dropped, because the dataset makes its own.
+ * Joins imported cases to a dataset. It only adds: a case whose input, answer and checks are already there is left out, and so is
+ * one whose key the dataset uses for something else. `ownKeys` says that the file named the keys. Keys made from names are
+ * dropped, because the dataset makes its own.
  */
-export function addToDataset(saved: readonly DatasetCase[], cases: readonly FileCase[], ownKeys: boolean): { added: DatasetCaseDraft[]; already: number } {
+export function addToDataset(saved: readonly DatasetCase[], cases: readonly FileCase[], ownKeys: boolean): { added: DatasetCaseDraft[]; already: number; taken: string[] } {
   const known = new Set(saved.map(item => caseContent({ input: item.input ?? undefined, expectedAnswer: item.expectedAnswer, rules: item.rules }))), keys = new Set(saved.flatMap(item => item.key ?? []));
-  const fresh = cases.filter(item => !known.has(caseContent(item))), taken = ownKeys ? fresh.find(item => keys.has(item.key)) : undefined;
-  if (taken) refuse(`The stable key ${taken.key} belongs to another case of this dataset`, 409);
-  if (saved.length + fresh.length > L.MAX_CASES) refuse(`This dataset has ${saved.length} cases and holds ${L.MAX_CASES}, so ${fresh.length} more do not fit`, 409);
-  return { added: fresh.map(({ key, ...item }) => ownKeys ? { key, ...item } : item), already: cases.length - fresh.length };
+  const fresh = cases.filter(item => !known.has(caseContent(item))), taken = ownKeys ? fresh.filter(item => keys.has(item.key)) : [], added = fresh.filter(item => !taken.includes(item));
+  if (saved.length + added.length > L.MAX_CASES) refuse(`This dataset has ${saved.length} cases and holds ${L.MAX_CASES}, so ${added.length} more do not fit`, 409);
+  return { added: added.map(({ key, ...item }) => ownKeys ? { key, ...item } : item), already: cases.length - fresh.length, taken: taken.map(item => item.key) };
 }
 
 /** Room for everything in a file that is not a case. */

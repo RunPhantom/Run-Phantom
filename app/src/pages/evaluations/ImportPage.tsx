@@ -21,7 +21,7 @@ type CaseFile = { name: string; table: ImportTable };
 export function ImportPage() { return <LeaveGuard title="Discard this import?"><ImportFile /></LeaveGuard>; }
 
 function ImportFile() {
-  const [params] = useSearchParams(), [json, setJson] = useImportDraft();
+  const [params] = useSearchParams(), [target, setTarget] = useState(params.get("datasetId") ?? ""), [json, setJson] = useImportDraft();
   const [cases, setCases] = useState<CaseFile | null>(null);
   const { busy, error, perform } = useOperation();
   const open = useOpenDataset(), keepWork = useKeepWork();
@@ -46,22 +46,22 @@ function ImportFile() {
     setCases({ name: file.name, table: readCaseFile(decodeCaseFile(new Uint8Array(await file.arrayBuffer())), format) });
   }
   function imported(revisions: DatasetRevision[], added?: { count: number; already: number }) {
-    if (added) return saved(revisions[0], `Added ${plural(added.count, "case")} to ${revisions[0].datasetName}, revision ${revisions[0].version}.${added.already ? ` ${added.already} already there.` : ""}`);
+    if (added) return saved(revisions[0], `Added ${plural(added.count, "case")} to ${revisions[0].datasetName}, revision ${revisions[0].version}.${added.already ? ` ${plural(added.already, "case")} left out.` : ""}`);
     const count = revisions.reduce((sum, item) => sum + item.cases.length, 0);
     saved(revisions[0], revisions.length === 1 ? `Imported ${count} ${count === 1 ? "case" : "cases"}.` : `Imported ${count} cases as ${revisions.length} datasets. This is the first one.`);
   }
   return <div className="evaluation-workspace">
-    <PageHeader title="Import a dataset" className="evaluation-header"
+    <PageHeader title={target ? "Import cases" : "Import a dataset"} className="evaluation-header"
       eyebrow={<Link to={DATASETS_PATH}>Datasets</Link>}
       description="Use a CSV or JSONL file with one case per line, or a JSON file exported from Run Phantom. Nothing is saved until you confirm." />
-    {cases ? <ImportCases fileName={cases.name} table={cases.table} target={params.get("datasetId") ?? ""} onCancel={() => setCases(null)} onImported={imported} />
+    {cases ? <ImportCases fileName={cases.name} table={cases.table} target={target} onTarget={setTarget} onCancel={() => setCases(null)} onImported={imported} />
       : <section aria-label="Dataset file" className="evaluation-panel evaluation-import space-y-4">
         <Field label="Import dataset file"><input type="file" accept=".csv,.jsonl,.ndjson,.json,text/csv,application/json" className="text-xs" disabled={busy} onChange={event => {
           const file = event.target.files?.[0];
           if (file) void perform(() => choose(file));
           event.target.value = "";
         }} /></Field>
-        <p className="evaluation-meta">CSV, JSONL or JSON, up to 2 MiB.</p>
+        <p className="evaluation-meta">CSV, JSONL or JSON, up to 2 MiB.{target && " A CSV or JSONL file can join the dataset you came from. A JSON file always makes a new one."}</p>
         <Field label="Dataset JSON"><textarea className={`${textareaClass} min-h-36`} maxLength={MAX_IMPORT_BYTES} value={json} onChange={event => setJson(event.target.value)} /></Field>
         <div className="space-y-2">
           <Button disabled={busy || !!blocker} aria-describedby={blocker ? reasonId : undefined} onClick={() => void perform(importJson)}>Import JSON</Button>
