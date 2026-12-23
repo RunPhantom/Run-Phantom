@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
+import { keepClickFromRuns } from "./dismiss-click";
 
 export const chip = "inline-flex h-8 items-center gap-1.5 whitespace-nowrap rounded-control border px-2.5 text-[12px] font-medium transition-[background-color,border-color,color] duration-fast ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-rp-blue [@media(pointer:coarse)]:min-h-11";
 export const chipIdle = "border-rp-line bg-rp-surface text-rp-ink-soft hover:border-rp-wash-border hover:bg-rp-wash hover:text-rp-ink";
@@ -29,7 +30,7 @@ export function ToolbarPanel({ label, name, active, align = "left", className, o
   changeRef.current = change;
   useEffect(() => {
     if (!open) return;
-    const onPointer = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) changeRef.current(false); };
+    const onPointer = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) { changeRef.current(false); keepClickFromRuns(event.target); } };
     const onKey = (event: KeyboardEvent) => {
       if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); changeRef.current(false); trigger.current?.focus(); }
     };
