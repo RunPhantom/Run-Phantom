@@ -133,6 +133,12 @@ describe("a tool that the model asked for and no step shows", () => {
         expect(snapshot(agent(), model("ask", { ...prompt, "gen_ai.output.messages": asked() }), lookup)).not.toHaveProperty("toolInventory");
       }
     });
+    test("a long prompt never becomes the input of a case by accident", () => {
+      const chat = (tools: string) => snapshot({ ...model("root", { "gen_ai.input.messages": '[{"role":"system","parts":[{"type":"text","content":"You are a bot"}]},{"role":"user","parts":[{"type":"text","content":"Refund 4471"}]}]',
+        "gen_ai.output.messages": '[{"role":"assistant","parts":[{"type":"text","content":"ok"}]}]', "gen_ai.tool.definitions": tools }) });
+      expect(chat("[]").input).toBe("Refund 4471");
+      expect(chat(JSON.stringify("x".repeat(L.MAX_PAYLOAD_BYTES))).input).toBeNull();
+    });
     test("a reply that starts like JSON or talks about tools is still whole", () => {
       for (const content of ['{"status":"ok"}\n\nAnything else?', '{"a":1}\n{"a":2}', "[[Refunds]] are described here.", "[{placeholder}] is yours to fill.", 'Send {"tool_calls": []} to stop.'])
         expect([content, snapshot(agent(), model("ask", { "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content }] }]) }), lookup).toolInventory]).toEqual([content, "reconciled"]);

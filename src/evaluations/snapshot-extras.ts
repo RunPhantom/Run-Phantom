@@ -1,6 +1,7 @@
 import { OTLP_EVIDENCE_LIMITS, type EvidenceEvent, type EvidenceValue } from "../spans/otlp-evidence";
 import { readCaptureReceipt } from "../spans/adapters/capture-visibility";
 import { sanitizeWithReport } from "../verification/serialization";
+import { hasDuplicateJsonKeys } from "../json-keys";
 import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 import { EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type CaseResult, type ReportedCheck, type Rule, type Snapshot, type SnapshotSpan, type ToolResultEvidence } from "./protocol";
 import { toolCoverageGap, type ToolEvidenceSpan } from "./requested-tools";
@@ -69,8 +70,8 @@ function requestsAreMatched(spans: readonly CapturedSpan[]): boolean {
   let readable = true;
   const merged = spans.map((span): ToolEvidenceSpan => {
     if (!replying.has(span)) return span.request;
-    const { row, output, attributes, request } = span, events = readReplyEvents(row);
-    if (!request.attributes || row.unavailable?.output || row.output_payload !== null && output === null || !events) { readable = false; return request; }
+    const { row, output, request } = span, attributes = replyAttributes(span), events = readReplyEvents(row);
+    if (!attributes || row.unavailable?.output || row.output_payload !== null && output === null || !events) { readable = false; return request; }
     const recorded = Object.entries(attributes).flatMap(([key, value]) => REPLY_KEYS.test(key) ? [value] : []);
     // The payload is then only the text of that reply, and a reply may talk about tools.
     const payload = recorded.some(isStructured) ? null : output, replies = [...recorded, payload, ...events];
@@ -80,12 +81,20 @@ function requestsAreMatched(spans: readonly CapturedSpan[]): boolean {
   });
   return readable && !toolCoverageGap(merged);
 }
-const hasReply = ({ attributes, output, row }: CapturedSpan) => output !== null || /"name":"gen_ai\./.test(row.otlp_evidence ?? "")
-  || Object.keys(attributes).some(key => /finish|stop_reason|completion|output|tool_?calls|response\.(?:text|object)/i.test(key) && !/usage|token|request|input/i.test(key));
+const hasReply = (span: CapturedSpan) => span.output !== null || !!readReplyEvents(span.row)?.length
+  || Object.keys(replyAttributes(span) ?? {}).some(key => /finish|stop_reason|completion|output|tool_?calls|response\.(?:text|object)/i.test(key) && !/usage|token|request|input|\.type$/i.test(key));
+/** Returns null when the attributes cannot be read. */
+function replyAttributes({ row, attributes, request }: CapturedSpan): Record<string, unknown> | null {
+  if (request.attributes) return attributes;
+  const kept = row.reply?.attributes;
+  return kept && !hasDuplicateJsonKeys(kept) ? JSON.parse(kept) as Record<string, unknown> : null;
+}
+const receiptOf = ({ reply, unavailable, otlp_evidence }: SnapshotSpan) => reply ? reply.receipt : unavailable?.otlpEvidence ? null : otlp_evidence ?? "";
 /** Returns null when part of a reply may be missing. */
-function readReplyEvents({ otlp_evidence: raw, unavailable }: SnapshotSpan): Array<Record<string, unknown>> | null {
-  if (unavailable?.otlpEvidence) return null;
-  if (!raw || !/"gen_ai\.(?:choice|content\.completion|client\.inference)|"dropped(?:Events|EventsCount|AttributesCount)":[1-9]/.test(raw)) return [];
+function readReplyEvents(row: SnapshotSpan): Array<Record<string, unknown>> | null {
+  const raw = receiptOf(row);
+  if (raw === null) return null;
+  if ( !/"gen_ai\.(?:choice|content\.completion|client\.inference)|"dropped(?:Events|EventsCount|AttributesCount)":[1-9]/.test(raw)) return [];
   const evidence = size(raw) > OTLP_EVIDENCE_LIMITS.bytes ? undefined : readCaptureReceipt(raw);
   if (!evidence || evidence.capture.droppedEvents || evidence.droppedEventsCount || evidence.droppedAttributesCount) return null;
   const events = evidence.events.filter(event => REPLY_EVENTS.has(event.name));
@@ -132,7 +141,7 @@ function countModelCalls(spans: readonly CapturedSpan[]): number | null {
   const wrappers = new Set<string>();
   const enclosing = ({ ancestors }: CapturedSpan) => ancestors.flatMap(id => calls.get(id) ?? []);
   for (const call of calls.values()) for (const outer of enclosing(call)) {
-    const inner = call.attributes["ai.operationId"], name = outer.attributes["ai.operationId"];
+    const inner = replyAttributes(call)?.["ai.operationId"], name = replyAttributes(outer)?.["ai.operationId"];
     if (typeof inner === "string" && typeof name === "string" && inner.startsWith(`${name}.`)) wrappers.add(outer.row.id);
   }
   const real = [...calls.values()].filter(call => !wrappers.has(call.row.id));
@@ -168,8 +177,8 @@ function readReportedChecks(spans: readonly CapturedSpan[], clean: CleanText): N
   const items: ReportedCheck[] = [];
   let complete = true;
   for (const { row } of spans) {
-    if (row.unavailable?.otlpEvidence) { complete = false; continue; }
-    const raw = row.otlp_evidence;
+    const raw = receiptOf(row);
+    if (raw === null) { complete = false; continue; }
     if (!raw || !MAY_MATTER.test(raw)) continue;
     const evidence = size(raw) > OTLP_EVIDENCE_LIMITS.bytes ? undefined : readCaptureReceipt(raw);
     if (!evidence || evidence.capture.droppedEvents || evidence.droppedEventsCount) complete = false;

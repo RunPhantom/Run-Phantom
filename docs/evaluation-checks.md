@@ -41,7 +41,8 @@ Some rules apply to all of them:
 - A field path uses dots, such as `order.items.0.sku`. A path that is not there fails the check.
 - If the model asked for a tool and the trace has no step for it, checks on tools cannot be decided. The newer checks
   (tool path, tool input or result, shape and limits) also need every model reply to be complete. A reply that was cut,
-  that is larger than 64 KiB, or whose step lost attributes or events might hide such a request.
+  that is larger than 64 KiB, or whose step lost attributes or events might hide such a request. So might a step with a
+  prompt over 64 KiB, if the run has no tool step at all.
 - Unreadable, redacted or cut-off values cannot be checked. They are never treated as empty.
 - The reasons in JSON and JUnit reports contain no captured text. The app shows the recorded value next to a failed check.
 

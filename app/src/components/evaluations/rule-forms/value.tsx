@@ -14,7 +14,7 @@ const blank = undefined as unknown;
 
 /** Keeps the words when the new test also looks for text. */
 function newTest(is: Is, before: ValueTest): ValueTest {
-  const values = "text" in before ? [before.text] : "texts" in before ? before.texts : before.is === "equals" ? [before.value] : before.is === "oneOf" ? before.values : before.is === "pattern" ? [before.pattern] : [];
+  const values = "text" in before ? [before.text] : "texts" in before ? before.texts : before.is === "equals" ? [before.value] : before.is === "oneOf" ? before.values : before.is === "pattern" ? [before.pattern.replace(/\{\{|\}\}/g, brace => brace[0])] : [];
   const texts = values.filter(value => typeof value === "string" && value !== "") as string[], text = texts[0] ?? "";
   const fold = "ignoreCase" in before && before.ignoreCase ? { ignoreCase: true as const } : {};
   switch (is) {

@@ -210,13 +210,13 @@ for (const width of [1440, 390]) test(`long values and long tool names stay insi
 });
 
 test("half-typed text in a saved case asks before it is lost, and the words of a check outlive its condition", async ({ page, request, runPhantom: { url } }) => {
-  const revision = await refundDataset(request, url, [{ name: "Tools", rules: [{ kind: "tools", operation: "required", names: ["lookup_order"] }, { kind: "output", operation: "contains", value: "$129" }] }]);
+  const revision = await refundDataset(request, url, [{ name: "Tools", rules: [{ kind: "tools", operation: "required", names: ["lookup_order"] }, { kind: "output", operation: "contains", value: "$129 {a}" }] }]);
   page.on("dialog", dialog => void dialog.accept());
   await page.goto(`${url}/evaluations/datasets/${revision.datasetId}/cases/${revision.cases[0].id}`);
   await open(page, 2);
   const condition = row(page, 2).getByRole("combobox", { name: "Condition" });
   for (const next of ["containsAny", "oneOf", "pattern", "equals", "contains"]) await condition.selectOption(next);
-  await expect(row(page, 2).getByRole("textbox", { name: "Text", exact: true })).toHaveValue("$129");
+  await expect(row(page, 2).getByRole("textbox", { name: "Text", exact: true })).toHaveValue("$129 {a}");
   await page.reload();
   await expect(save(page)).toBeDisabled();
   await open(page, 1);

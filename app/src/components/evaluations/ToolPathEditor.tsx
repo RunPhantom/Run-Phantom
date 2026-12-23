@@ -41,9 +41,11 @@ export function ToolPathEditor({ rule: given, onChange, facts }: RuleFormProps) 
           <span className="check-call-grip" draggable onDragStart={event => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", call.name); setDragged(index); }} onDragEnd={() => setDragged(null)} aria-hidden="true"><GripVertical /></span>
           <span className="rp-num check-call-number">{index + 1}</span>
           <Input aria-label={`Tool of call ${index + 1}`} className="font-mono" value={call.name} maxLength={128} onChange={event => set(calls.map((item, at) => at === index ? { ...item, name: event.target.value } : item))} />
-          <Button variant="ghost" size="icon-sm" aria-label={`Move call ${index + 1} up`} disabled={index === 0} onClick={() => move(index, index - 1)}><ArrowUp aria-hidden="true" /></Button>
-          <Button variant="ghost" size="icon-sm" aria-label={`Move call ${index + 1} down`} disabled={index === calls.length - 1} onClick={() => move(index, index + 1)}><ArrowDown aria-hidden="true" /></Button>
-          <Button variant="ghost" size="icon-sm" aria-label={`Remove call ${index + 1}`} onClick={() => { set(calls.filter((_, at) => at !== index)); setKeys(keys.filter((_, at) => at !== index)); }}><X aria-hidden="true" /></Button>
+          <span className="check-call-tools">
+            <Button variant="ghost" size="icon-sm" aria-label={`Move call ${index + 1} up`} disabled={index === 0} onClick={() => move(index, index - 1)}><ArrowUp aria-hidden="true" /></Button>
+            <Button variant="ghost" size="icon-sm" aria-label={`Move call ${index + 1} down`} disabled={index === calls.length - 1} onClick={() => move(index, index + 1)}><ArrowDown aria-hidden="true" /></Button>
+            <Button variant="ghost" size="icon-sm" aria-label={`Remove call ${index + 1}`} onClick={() => { set(calls.filter((_, at) => at !== index)); setKeys(keys.filter((_, at) => at !== index)); }}><X aria-hidden="true" /></Button>
+          </span>
         </div>
         <CallArguments call={call} number={index + 1} onChange={changed => set(calls.map((item, at) => at === index ? changed : item))} />
       </li>)}</ol>}
