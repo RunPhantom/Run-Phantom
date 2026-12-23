@@ -292,6 +292,31 @@ test.describe("with a local agent", () => {
     });
   });
 
+  test("a tolerated failure does not hide the case that decided", async ({ page, request, runPhantom: { url, runtime } }) => {
+    const seen = new Map<string, number>(), names = ORDERS.slice(0, 3);
+    let broken = false;
+    await withAgent(runtime.profile, url, ({ userMessage }) => {
+      const at = names.findIndex(name => question(name) === userMessage), pass = seen.get(userMessage) ?? 0; seen.set(userMessage, pass + 1);
+      return broken && (at === 0 ? pass === 0 : at === 1 && pass > 0) ? "I refunded it." : "Done.";
+    }, async () => {
+      const revision = await dataset(request, url, names);
+      const go = async () => {
+        await open(page, url, revision);
+        await dialog(page).getByRole("radio", { name: /Run my agent/ }).check();
+        await dialog(page).getByRole("combobox", { name: "Runs per case", exact: true }).selectOption("3"); await dialog(page).getByLabel("Must pass").selectOption("2");
+        await dialog(page).getByText("More options", { exact: true }).click(); await dialog(page).getByLabel("Wait for late steps").selectOption("0");
+        await dialog(page).getByRole("checkbox", { name: /My agent may change real data/ }).check();
+        await dialog(page).getByRole("button", { name: "Start 9 agent calls", exact: true }).click();
+      };
+      await go(); await expect(dialog(page).getByRole("status").first()).toContainText("3 of 3 cases passed", { timeout: 20_000 });
+      broken = true; seen.clear(); await go();
+      await expect(dialog(page).getByRole("status").first()).toContainText("2 of 3 cases passed · 1 failed", { timeout: 20_000 });
+      await dialog(page).getByRole("link", { name: "See the comparison" }).click();
+      await expect(page.getByRole("list", { name: "Compared cases" }).getByRole("button", { name: names[1] })).toHaveAttribute("aria-pressed", "true");
+      await expect(page.getByRole("region", { name: "Candidate evidence" }).getByText("Fail", { exact: true })).toBeVisible();
+    });
+  });
+
   test("a policy that changes after consent sends nothing and says why", async ({ page, request, runPhantom: { url, runtime } }) => {
     await withAgent(runtime.profile, url, () => "Done.", async calls => {
       await open(page, url, await dataset(request, url));

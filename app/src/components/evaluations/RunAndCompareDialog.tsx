@@ -41,11 +41,6 @@ const titleOf = ({ name, batch }: ExperimentSummary) => batch && batch.passes > 
 const rerunnable = (experiments: readonly ExperimentSummary[], { datasetId, version, hash }: DatasetRevision) => experiments.filter(item => item.datasetId === datasetId && item.datasetVersion === version && item.datasetHash === hash
   && item.status === "completed" && !item.error && !item.derivedFrom && !item.origin && !item.partial?.missing.some(({ reason }) => reason === "notSelected")
   && (!item.batch || item.batch.pass === 1 && finishedPasses(experiments).get(item.batch.id) === item.batch.passes)).sort((a, b) => b.createdAt - a.createdAt)[0] as ExperimentSummary | undefined;
-/** The pass that explains the verdict of its batch. The page of a clean pass would look like a result that the batch does not have. */
-function explainingPass({ cases, experimentIds }: ExecutionBatch, experiments: readonly ExperimentSummary[]): string | undefined {
-  const verdict = cases.some(item => item.status === "fail") ? "fail" : cases.some(item => item.status === "inconclusive") ? "inconclusive" : "pass";
-  return experimentIds.find(id => experiments.find(item => item.id === id)?.verdict === verdict) ?? experimentIds[0];
-}
 /** Looks at every pass, because a case can fail in the second run of an experiment whose first run was clean. */
 const hasUnfinished = (experiment: ExperimentSummary, experiments: readonly ExperimentSummary[]) =>
   experiments.some(item => (item.id === experiment.id || !!experiment.batch && item.batch?.id === experiment.batch.id) && item.summary.fail + item.summary.inconclusive > 0);
@@ -86,8 +81,8 @@ export function RunAndCompare({ revision, candidates, onOpen }: RunAndComparePro
   }
   const active = batch ?? (reopened && found.current?.value.id === reopened.id ? found.current : null);
   const pathFor = (value: ExecutionBatch, against: string) => {
-    const id = explainingPass(value, listed);
-    return !id ? null : against && !value.experimentIds.includes(against) ? comparePath(against, id) : experimentPath(id);
+    const { experimentId: id, caseId } = value.explainedBy ?? { experimentId: value.experimentIds[0], caseId: null };
+    return !id ? null : against && !value.experimentIds.includes(against) ? comparePath(against, id, caseId) : experimentPath(id, caseId);
   };
 
   function started(experiment: Experiment) {

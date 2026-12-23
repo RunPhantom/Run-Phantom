@@ -273,9 +273,17 @@ export class BatchRunner {
       const status: Status = runsVerdict({ ...countRuns(runs, runsPerCase), needed });
       return { caseId: id, caseName: name, ...countRuns(runs, running ? passes.length : runsPerCase), needed, status, ...(lateCases.has(id) ? { lateSteps: true as const } : {}), ...(problems.length ? { problems } : {}) };
     });
+    const decisive = cases.find(item => item.status === "fail") ?? cases.find(item => item.status === "inconclusive");
+    const explains = ({ verdict, results, partial }: Experiment) => {
+      if (!decisive) return verdict === "pass";
+      const own = results.find(item => item.caseId === decisive.caseId)?.status ?? (partial?.missing.some(item => item.caseId === decisive.caseId) ? "inconclusive" : undefined);
+      return own === decisive.status;
+    };
+    // A batch that passed may tolerate a failure in every pass. Any of them then shows what was tolerated.
+    const explaining = passes.find(explains) ?? (decisive ? undefined : passes[0]);
     return { id: row.id, datasetId: record.datasetId, version: record.version, datasetHash: record.datasetHash, endpointName: record.endpointName, runsPerCase, minPassing,
       status: row.status, createdAt: row.created_at, completedAt: record.completedAt, executionIds: JSON.parse(row.execution_ids) as string[], experimentIds: JSON.parse(row.experiment_ids) as string[],
-      omittedCases: record.omittedCases, rerunOf: record.rerunOf, cases, name: record.name, problem: record.problem, ...(running ? { progress: this.#progress(row.id, record.cases.length) } : {}) };
+      omittedCases: record.omittedCases, rerunOf: record.rerunOf, cases, name: record.name, problem: record.problem, explainedBy: explaining ? { experimentId: explaining.id, caseId: decisive?.caseId ?? null } : null, ...(running ? { progress: this.#progress(row.id, record.cases.length) } : {}) };
   }
   #progress(id: string, total: number): NonNullable<ExecutionBatch["progress"]> {
     const job = this.#job?.row === id ? this.#job : null;

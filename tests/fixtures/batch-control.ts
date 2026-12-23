@@ -76,6 +76,26 @@ await play({
     assert.match(junit, /The agent did not complete the call/); assert.doesNotMatch(junit, /Quality gate incomplete|No run was given/);
   },
 
+  /** Which saved pass a person must open to see why, when passes fail in different ways and some failures are tolerated. */
+  async explained() {
+    const plays = async (outcomes: string[][], minPassing: number) => {
+      const seen = new Map<string, number>();
+      agent.reply = async (body, count) => {
+        const pass = seen.get(body.userMessage) ?? 0; seen.set(body.userMessage, pass + 1);
+        const outcome = outcomes[Number(body.userMessage.slice(6)) - 1][pass];
+        if (outcome !== "none") await answer(outcome)(body, count);
+      };
+      const revision = await importDataset(file(outcomes.length)), graded = await run(revision, { runsPerCase: 3, minPassing, allowRepeatSideEffects: true, concurrency: 1 });
+      const { explainedBy } = graded;
+      return [explainedBy && graded.experimentIds.indexOf(explainedBy.experimentId) + 1, explainedBy && revision.cases.findIndex(item => item.id === explainedBy.caseId) + 1];
+    };
+    // A tolerated failure of another case must not hide the case that decided.
+    assert.deepEqual(await plays([["ok", "no", "ok"], ["ok", "none", "none"], ["ok", "ok", "no"]], 2), [2, 2]);
+    assert.deepEqual(await plays([["no", "ok", "ok"], ["ok", "no", "no"]], 2), [2, 2]);
+    assert.deepEqual(await plays([["ok", "ok", "ok"]], 3), [1, 0]);
+    assert.deepEqual(await plays([["no", "ok", "ok"], ["ok", "no", "ok"], ["ok", "ok", "no"]], 2), [1, 0]);
+  },
+
   /** An exporter that sends every few seconds: the first part is quiet for longer than the quiet time. */
   async exporter() {
     agent.reply = async body => {
@@ -283,7 +303,8 @@ await play({
     const closing = restart(); release(); await closing;
     const stopped = await batch(id);
     assert.equal(stopped.status, "interrupted"); assert.match(stopped.problem!, /Nothing was sent again/);
-    assert.equal(stopped.experimentIds.length, 1);
+    // The one saved pass is clean, so it does not show why there is no verdict.
+    assert.deepEqual([stopped.experimentIds.length, stopped.explainedBy], [1, null]);
     assert.deepEqual(stopped.cases.map(({ pass, inconclusive, status }) => [pass, inconclusive, status]), [[1, 2, "inconclusive"], [1, 2, "inconclusive"]]);
     // The missing passes leave no decision, although every saved one is clean.
     assert.equal((await report(stopped.experimentIds[0])).gate.decision, "noDecision");

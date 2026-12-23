@@ -357,6 +357,8 @@ export interface ExecutionBatch {
   name: string;
   /** Why the batch stopped before its last pass, or null. */
   problem: string | null;
+  /** The saved pass and the case that show why the batch has its verdict, or null while no saved pass shows it. */
+  explainedBy: { experimentId: string; caseId: string | null } | null;
   /** The pass that is running. `waiting` is set once every call has ended and late steps may still arrive. */
   progress?: { pass: number; answered: number; total: number; waiting: boolean };
 }
