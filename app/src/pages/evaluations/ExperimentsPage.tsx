@@ -1,7 +1,8 @@
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
-import { GitCompare, Repeat } from "lucide-react";
+import { GitCompare } from "lucide-react";
 import { ExperimentIndex, type ExperimentFilters } from "../../components/evaluations/ExperimentIndex";
 import { ScoreDistribution } from "../../components/evaluations/ScoreDistribution";
+import { useOverview } from "../../components/evaluations/use-experiments";
 import { Button } from "../../components/ui/button";
 import { PageHeader } from "../../components/ui/typography";
 import { useMirroredParam } from "../../hooks/use-mirrored-param";
@@ -13,7 +14,7 @@ export function ExperimentsPage() {
   const [linked, setLinked] = useSearchParams(), navigate = useNavigate();
   const [query, setQuery] = useMirroredParam(linked.toString(), next => setLinked(new URLSearchParams(next), { replace: true, preventScrollReset: true }));
   const params = new URLSearchParams(query);
-  const datasets = useDatasets(), experiments = useExperiments();
+  const datasets = useDatasets(), experiments = useExperiments(), overview = useOverview();
   const list = experiments.data ?? [];
   const refresh = useRefreshEvaluations();
   const datasetId = params.get("dataset") ?? "";
@@ -33,11 +34,10 @@ export function ExperimentsPage() {
   }
   const comparePath = withQuery(COMPARE_PATH, datasetId ? { dataset: datasetId } : {});
   return <div className="evaluation-workspace">
-    <PageHeader title="Experiments" className="evaluation-header" description={list.length ? "Changes compare finished experiments on the same dataset revision." : undefined}
+    <PageHeader title="Experiments" className="evaluation-header" description={list.length ? "Changes compare with the approved baseline, or with the result before it. Select two or more to compare them." : undefined}
       actions={<>
         <RefreshButton disabled={experiments.isLoading} onRefresh={refresh} />
         {!!list.length && <>
-          <Button asChild variant="outline"><Link to={`${EXPERIMENTS_PATH}/repeats`}><Repeat aria-hidden="true" />Repeated trials</Link></Button>
           <Button asChild variant="outline"><Link to={comparePath}><GitCompare aria-hidden="true" />Compare</Link></Button>
         </>}
       </>} />
@@ -51,10 +51,11 @@ export function ExperimentsPage() {
             <p>No experiments yet. Open a dataset and choose New experiment to grade captured runs against its cases.</p>
             <Button asChild variant="outline"><Link to={datasetName ? datasetPath(datasetId, "latest") : DATASETS_PATH}>{datasetName ? `Open ${datasetName}` : "Go to datasets"}</Link></Button>
           </div>
-            : <ExperimentIndex experiments={list} filters={filters} datasetName={datasetId ? datasetName ?? "an unavailable dataset" : ""} onFilter={filter}
+            : <ExperimentIndex experiments={list} overview={overview.data ?? []} filters={filters} datasetName={datasetId ? datasetName ?? "an unavailable dataset" : ""} onFilter={filter}
               onOpen={id => void navigate(experimentPath(id))}
-              onCompare={(baseline, candidate, change) => void navigate(withQuery(COMPARE_PATH, { baseline, candidate, change }))} />}
+              onCompare={(baseline, candidate, change) => void navigate(withQuery(COMPARE_PATH, { baseline, candidate, ...(change ? { change } : {}) }))}
+              onRepeats={ids => void navigate(withQuery(`${EXPERIMENTS_PATH}/repeats`, { ids: ids.join(",") }))} />}
     </section>
-    {!!list.length && <div className="evaluation-analysis-grid"><ScoreDistribution experiments={list} /></div>}
+    {!!list.length && <details className="evaluation-management"><summary>Score distribution</summary><div className="evaluation-analysis-grid"><ScoreDistribution experiments={list} /></div></details>}
   </div>;
 }

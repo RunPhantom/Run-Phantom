@@ -1,26 +1,13 @@
 import type { Request, Response, Router } from "express";
 import { approveBaseline, approvalProblem, endBaseline, listBaselines, resolveBaseline, setGate } from "../baselines";
 import { caseHistory, datasetHistory, forgetHistory, parseLimit } from "../case-history";
-import type { GateEvidence } from "../gate";
+import type { ReleaseView } from "../experiments-protocol";
 import { forgetOverview, overview } from "../overview";
-import type { Comparison } from "../protocol";
-import { EvaluationRefusal, type RefusalCode } from "../refusal";
+import { EvaluationRefusal } from "../refusal";
 import { hasUnfinishedChecks, planRegrade, startRegrade } from "../regrade";
 import * as store from "../store";
 import { EvaluationError, parseId, parseVersion } from "../validation";
 import type { CreateExtension } from "./types";
-
-/** Everything the page needs to show one decision. The page calls `decideGate` with the same evidence as the report and the command. */
-export interface ReleaseView {
-  candidateId: string;
-  /** The experiment that was compared: the approved one or its regrade. Null without a baseline. */
-  baselineId: string | null;
-  /** Why the approved baseline cannot be used yet. */
-  waiting: { code: RefusalCode | null; message: string } | null;
-  comparison: Comparison | null; evidence: GateEvidence;
-  /** Why this experiment cannot be approved, or null. */
-  approval: string | null;
-}
 
 export const createCExtension: CreateExtension = ({ evaluations }) => {
   const forget = () => { forgetHistory(); forgetOverview(); };
@@ -34,7 +21,7 @@ export const createCExtension: CreateExtension = ({ evaluations }) => {
       if (!(cause instanceof EvaluationError) || cause.status !== 409) throw cause;
       baselineId = null; waiting = { code: cause instanceof EvaluationRefusal ? cause.code : null, message: cause.message };
     }
-    return { candidateId: id, baselineId, waiting, ...evaluations.decision(id, baselineId), approval: approvalProblem(candidate) };
+    return { candidateId: id, baselineId, waiting, ...evaluations.decision(id, baselineId), approval: approvalProblem(candidate), unfinished: hasUnfinishedChecks(candidate) };
   }
   return {
     mount(router: Router) {
@@ -46,7 +33,7 @@ export const createCExtension: CreateExtension = ({ evaluations }) => {
       });
       const id = (req: Request) => parseId(req.params.id);
       get("/overview", () => overview(evaluations));
-      get("/experiments/:id/regrade-plan", req => ({ ...planRegrade(id(req), version(req.query.version), mode(req.query.mode)), unfinished: hasUnfinishedChecks(store.getExperiment(id(req))) }));
+      get("/experiments/:id/regrade-plan", req => planRegrade(id(req), version(req.query.version), mode(req.query.mode)));
       change("post", "/experiments/:id/regrade", 202, req => startRegrade(evaluations, id(req), req.body));
       get("/experiments/:id/release", req => release(id(req), req.query.baseline));
       get("/datasets/:id/baselines", req => listBaselines(id(req)));

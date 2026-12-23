@@ -1,21 +1,13 @@
 import { approvedFor, currentBaseline } from "./baselines";
 import { datasetHistory, fullRuns } from "./case-history";
+import type { DatasetOverview } from "./experiments-protocol";
 import { decideGate, type GateResult } from "./gate";
-import type { DatasetHistory, OverviewRow } from "./protocol";
-import { EvaluationRefusal, type RefusalCode } from "./refusal";
+import { EvaluationRefusal } from "./refusal";
 import type { EvaluationService } from "./service";
 import * as store from "./store";
 import { EvaluationError } from "./validation";
 
 const TREND = 10;
-export interface DatasetOverview extends OverviewRow {
-  /** The sentence of the gate, or why there is no decision. */
-  summary: string | null;
-  baselineName: string | null; baselineApprovedAt: number | null;
-  /** Set when the baseline has to be prepared before anything can be compared with it. */
-  waitingFor: RefusalCode | null;
-  trend: DatasetHistory["experiments"];
-}
 
 /** Both sides are finished and never change, so their decision never does either. */
 const decided = new Map<string, Pick<GateResult, "decision" | "summary" | "counts">>();

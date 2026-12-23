@@ -1,6 +1,6 @@
+import type { RefusalCode } from "./experiments-protocol";
 import { EvaluationError } from "./validation-primitives";
 
-export type RefusalCode = "noBaseline" | "needsRegrade" | "needsConsent" | "candidateOutdated" | "missingRuns" | "knownFailures";
 /** A 409 that a page can act on without reading the sentence. */
 export class EvaluationRefusal extends EvaluationError {
   constructor(readonly code: RefusalCode, message: string, readonly cases: string[] = []) { super(message, 409); this.name = "EvaluationRefusal"; }

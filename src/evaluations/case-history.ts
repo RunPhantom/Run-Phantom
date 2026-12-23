@@ -1,15 +1,12 @@
 import { getDrizzleDb } from "../db";
 import { foldPasses } from "./batch-fold";
-import { normalizeEvaluationInput, type CaseHistory, type CaseHistoryEntry, type DatasetHistory, type Experiment, type ExperimentSummary, type Rule, type Status } from "./protocol";
+import type { HistoryChange, MarkedCaseHistory, MarkedHistoryEntry } from "./experiments-protocol";
+import { normalizeEvaluationInput, type CaseHistoryEntry, type DatasetHistory, type Experiment, type ExperimentSummary, type Status } from "./protocol";
 import * as store from "./store";
 import { EvaluationError, parseId } from "./validation";
 
 export const MAX_HISTORY = 50;
 const INDEX_STEP = 20;
-/** What differs from the next older entry. A pass rate must not be shown across one of these. */
-export type HistoryChange = "input" | "checks" | "versions";
-export interface MarkedHistoryEntry extends CaseHistoryEntry { changes: HistoryChange[]; batch?: { pass: number; passes: number } }
-export interface MarkedCaseHistory extends CaseHistory { entries: MarkedHistoryEntry[] }
 
 export function parseLimit(value: unknown, standard: number): number {
   if (value === undefined) return standard;
