@@ -10,7 +10,7 @@ import { agentModelCalls, asksOnlyForOutput, toolCoverageGap, wroteWords } from 
 import { isReplyless } from "./own-model-calls";
 import { receiptOf, wholeAttributes } from "./long-attributes";
 import { EMPTY_REPLY_CONTRADICTED, EMPTY_REPLY_UNPROVEN, emptyReplyGap, isCutStructure, isEmptyReply, isEmptyWrapper, isHash, isStartOf, statesEmptyReply } from "./empty-reply";
-import { endingGap, runEnding } from "./run-ending";
+import { endingGap, runEnding, type EndingEvidence } from "./run-ending";
 import { noModelCall } from "./tool-evidence";
 import { isResponseKey, modelEvents } from "./tool-requests";
 import { isMasked, isWithheld } from "./tool-response";
@@ -150,6 +150,17 @@ function replyAround(views: readonly SpanView[], ancestry: ReadonlyMap<string, r
   return highest.length === 1 && own.every((view) => ancestry.get(view.row.id)!.includes(highest[0])) ? { value: outputOf(highest[0]), holder: highest[0].row.id } : { value: null, holder: null };
 }
 
+/**
+ * An agent that began after `first` had ended and was given the same question, while its own step holds no reply. It can have taken over, or have
+ * named or judged the answer. Nothing recorded tells which, so neither reply is known to be the last word.
+ */
+function askedAgain(first: SpanView, agents: readonly SpanView[], calls: readonly SpanView[], ancestry: ReadonlyMap<string, readonly SpanView[]>): boolean {
+  const questions = (agent: SpanView) => calls.filter((call) => !isReplyless(call.attrs, call.output) && ancestry.get(call.row.id)!.includes(agent)).flatMap(({ normalized }) =>
+    normalized.kind === "llm" ? normalized.messages.flatMap(({ role, content }) => role === "user" && typeof content === "string" && content.trim() ? [content.trim()] : []) : []);
+  const own = new Set(questions(first));
+  return own.size > 0 && agents.some((agent) => agent !== first && agent.started !== null && agent.started >= first.ended! && questions(agent).some((question) => own.has(question)));
+}
+
 /** Build one immutable evaluation view from bounded SQL rows; never fetches data or contacts a provider. */
 export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanId?: string): Snapshot {
   parseId(run.id);
@@ -287,7 +298,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     && ancestry.get(view.row.id)!.every((ancestor) => ancestor.attrsAvailable));
 
   let selected: SpanView | undefined;
-  let source: Snapshot["output"]["source"] = "unavailable";
+  let source: Snapshot["output"]["source"] = "unavailable", overtaken: SpanView | undefined;
   if (outputSpanId !== undefined) {
     selected = byId.get(parseId(outputSpanId));
     if (!selected) throw new EvaluationError("Selected response span does not belong to this run");
@@ -295,7 +306,10 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     source = "selected";
   } else {
     const rootOutputs = agentsWith("output").filter((view) => view.complete);
-    if (rootOutputs.length === 1) { selected = rootOutputs[0]; source = "agentRoot"; }
+    if (rootOutputs.length === 1 && askedAgain(rootOutputs[0], agentRoots, mainGenerations, ancestry)) {
+      overtaken = rootOutputs[0];
+      warn("A second agent was asked the same question and its reply is not recorded; select the intended response span.");
+    } else if (rootOutputs.length === 1) { selected = rootOutputs[0]; source = "agentRoot"; }
     else if (rootOutputs.length > 1) warn("Multiple agent roots contain output; select the intended response span.");
     else if (generationProvenanceKnown) {
       const mainAncestors = new Set(mainGenerations.flatMap((view) => ancestry.get(view.row.id)!.map((ancestor) => ancestor.row.id)));
@@ -429,12 +443,14 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     inputTokens: metric(group, "inputTokens"), outputTokens: metric(group, "outputTokens"), costUsd: metric(group, "cost") }));
   if (groups.size > models.length) { truncated = true; warn("Provider/model evidence list was bounded."); }
   const requested = new Map(requests.map((request) => [request.id, request]));
-  const ending = runEnding({ agents: new Set((innerAgent ? [innerAgent] : agentRoots).map((view) => view.row.id)), // The last own model call only stands in for a reply that nobody recorded.
+  const evidence: EndingEvidence = { agents: new Set((innerAgent ? [innerAgent] : agentRoots).map((view) => view.row.id)), // The last own model call only stands in for a reply that nobody recorded.
     reply: source === "agentRoot" || source === "selected" ? { value: selected!.output, spanId: selected!.row.id, holder: selected!.row.id, unrecorded: emptyReply && !provenEmpty || doubt === "empty" } : { ...replyAround(views, ancestry), spanId: null, unrecorded: true },
     answersWithTool: (id) => { const request = requested.get(id); return !!request && asksOnlyForOutput(request); },
     steps: views.map((view) => ({ id: view.row.id, type: view.row.span_type, failed: view.error, started: view.started, ended: view.ended, above: ancestry.get(view.row.id)!.map((ancestor) => ancestor.row.id),
       attributes: view.attrsAvailable ? view.attrs : wholeAttributes(view.row), input: view.input, output: view.output,
-      events: requested.get(view.row.id)?.events?.events ?? [], lossy: requested.get(view.row.id)?.events?.lostAttributes ?? false })) });
+      events: requested.get(view.row.id)?.events?.events ?? [], lossy: requested.get(view.row.id)?.events?.lostAttributes ?? false })) };
+  // Either agent can have had the last word, so both have to have finished.
+  const firstEnding = overtaken ? runEnding({ ...evidence, reply: { value: overtaken.output, spanId: overtaken.row.id, holder: overtaken.row.id } }) : "finished", ending = firstEnding === "finished" ? runEnding(evidence) : firstEnding;
   if (complete && ending !== "finished") warn(endingGap({ ending })!);
   const snapshot: Snapshot = {
     version: SNAPSHOT_VERSION, runId: run.id, runName: clipped(text(run.display_name ?? run.event_name ?? run.name ?? run.id) ?? "Unavailable", L.MAX_NAME), capturedAt: Date.now(),

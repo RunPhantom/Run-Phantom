@@ -165,6 +165,13 @@ function isOpenRequest({ attributes, finish }: { attributes: Record<string, unkn
   return asks && !Object.entries(attributes ?? {}).some(([key, value]) => isResponseKey(key) && typeof value === "string" && RAN_BY_PROVIDER.test(value));
 }
 
+const INSTRUCTIONS = ["gen_ai.system_instructions", "ai.prompt.system"], MODELS = ["gen_ai.request.model", "llm.model_name", "ai.model.id", "gen_ai.response.model"];
+const firstOf = ({ attributes }: EndingStep, keys: readonly string[]) => keys.map(key => attributes?.[key]).find(value => value !== undefined);
+/** Some libraries record the instructions apart from the messages. A title is then asked for with the messages of the reply. */
+const sameInstructions = (one: EndingStep, other: EndingStep) => { const [a, b] = [one, other].map(step => firstOf(step, INSTRUCTIONS)); return a === b || JSON.stringify(a) === JSON.stringify(b); };
+/** Whether the application made the model use a tool, as a router does to choose who works next. */
+const FORCED = /"tool_choice"\s*:\s*(?:\{|"(?:required|any)")/;
+
 /**
  * How the agent stopped. A check for something that must not happen passes on any run that broke off before it could
  * happen, so the ending is evidence that every pass needs.
@@ -207,7 +214,9 @@ export function runEnding(evidence: EndingEvidence): RunEnding {
     return !name || !asked.length || asked.includes(name as string);
   });
   /** A title after a failed call works as well. Where the reply is known, a call that took over wrote it, ran a tool or was shown the same messages. */
-  const tookOver = (other: Call, call: Call) => !texts.length || share(other) > 0 || isInReply(other) || ranTool(other) || shown(call).length <= 2 || shown(other) === shown(call);
+  const tookOver = (other: Call, call: Call) => !texts.length || share(other) > 0 || isInReply(other) || ranTool(other)
+    // Without the messages only the model can tell. A call that wrote something else than the reply did not write the reply.
+    || (shown(call).length <= 2 ? !written(other).text.trim() && firstOf(other, MODELS) === firstOf(call, MODELS) : shown(other) === shown(call) && sameInstructions(other, call));
   const recovered = (call: Call) => worked.some(other => isAfter(other, call) && (!other.inTool || call.inTool) && tookOver(other, call)) || !!author && !stopped(author.finish) && startOf(call) < endOf(author) && !author.above.includes(call.id);
   if (calls.some(call => call.broken && !recovered(call))) return "modelFailed";
 
@@ -231,6 +240,20 @@ export function runEnding(evidence: EndingEvidence): RunEnding {
     const found = stopped(final);
     if (found) return found;
     if (final.some(reason => BROKEN_OFF.test(reason))) return "modelFailed";
+  }
+  // Where nobody recorded the reply, a title after an open request for a tool would stand for it. A call that goes on was shown the request or what the tool returned.
+  if (reply.unrecorded && !author) {
+    const agentOf = (call: Call) => call.above.find(id => steps.some(step => step.id === id && step.type === "AGENT_ROOT")), asking = lastOf(outside.filter(call => isOpenRequest(call, written(call).asks)));
+    if (asking && asking !== last && !evidence.answersWithTool?.(asking.id) && shown(asking).length > 2) {
+      const { tools: names } = written(asking), ran = steps.filter(step => step.type === "TOOL_CALL" && startOf(step) >= startOf(asking)), before = shown(asking).slice(0, -1);
+      const goesOn = (text: string) => text.length <= 2 || text.length > before.length + 1 && text.startsWith(before) || /"type":"(?:request|result)"/.test(text) || names.some(name => text.includes(name))
+        || ran.some(({ output }) => !!output?.trim() && text.includes(JSON.stringify(output.trim()).slice(1, -1)));
+      const chosen = !ran.length && Object.values(asking.attributes ?? {}).some(value => typeof value === "string" && FORCED.test(value));
+      // An SDK can record the whole loop as one model call around the others, with the answer on it.
+      const said = written(last!).text.trim(), stated = !!said && calls.some(call => call.wrapper && [asking, last!].every(inner => inner.above.includes(call.id)) && written(call).text.trim() === said);
+      const later = outside.filter(call => isAfter(call, asking) && agentOf(call) === agentOf(asking));
+      if (!chosen && !stated && later.includes(last!) && !later.some(call => goesOn(shown(call)))) return "unanswered";
+    }
   }
   if (last && (!last.attributes || last.lossy && !last.finish.length)) return "unreadable";
   // Nobody recorded a reply of the agent, and the last thing that the model did was to ask for a tool. A loop that reached its limit ends like this.
