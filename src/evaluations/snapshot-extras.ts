@@ -50,6 +50,12 @@ export function addSnapshotExtras(snapshot: Snapshot, spans: readonly CapturedSp
   for (const tool of snapshot.tools) {
     const span = byId.get(tool.spanId);
     if (!span) continue;
+    if (!tool.error && recordsProblem(span)) {
+      const mark = size({ problem: true });
+      // Without room for the mark, the result is left out as well, so that this call cannot count as one that worked.
+      if (mark > room) continue;
+      tool.problem = true; room -= mark;
+    }
     let result = readResult(span, clean);
     const bytes = result.status === "available" ? size(result.value) : 0;
     if (total + bytes > L.MAX_TOOL_RESULT_TOTAL_BYTES || cost(result) > room) result = shed(result);
@@ -71,6 +77,12 @@ function markRepeats(snapshot: Snapshot, spans: readonly CapturedSpan[], limit: 
   }
   // Without room for the marks, nobody may count these calls.
   if (size(snapshot) > limit) { for (const tool of snapshot.tools) delete tool.sameCallAs; if (snapshot.toolInventory) snapshot.toolInventory = "shed"; }
+}
+const PROBLEMS = ["error.type", "error.message", "exception.type", "exception.message"];
+function recordsProblem({ row, attributes }: CapturedSpan): boolean {
+  if (PROBLEMS.some(key => typeof attributes?.[key] === "string" && attributes[key].trim() !== "")) return true;
+  const raw = receiptOf(row);
+  return !!raw && raw.includes('"exception"') && (size(raw) > OTLP_EVIDENCE_LIMITS.bytes || (readCaptureReceipt(raw)?.events?.some(event => event.name === "exception") ?? true));
 }
 const cost = (result: ToolResultEvidence) => size({ result });
 const shed = ({ source }: ToolResultEvidence): ToolResultEvidence => ({ status: "shed", source, format: null, value: null });

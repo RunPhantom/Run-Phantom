@@ -175,7 +175,9 @@ export interface Snapshot {
     masked?: true };
   tools: Array<{ spanId: string; name: string; startedAt: number | null; endedAt: number | null; error: boolean; arguments?: ToolArgumentEvidence; result?: ToolResultEvidence;
     /** An earlier step with the same call ID that ran at the same time. */
-    sameCallAs?: string }>;
+    sameCallAs?: string;
+    /** The step did not end in an error, but it recorded an exception or an error type. */
+    problem?: true }>;
   toolsComplete: boolean;
   /** Set only when every call that may be missing is a request for one of these tools. Absent with incomplete tools means any tool may be missing. */
   unrecordedTools?: string[];

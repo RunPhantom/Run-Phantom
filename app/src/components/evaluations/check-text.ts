@@ -36,7 +36,7 @@ export function checkSentence(rule: Rule): string {
 }
 function newSentence(rule: NewCodeRule): string {
   if (rule.kind === "calls") {
-    const names = rule.calls.map(call => `${call.name}${call.succeeded ? " without an error" : ""}`), shown = names.length > 6 ? [...names.slice(0, 6), `${names.length - 6} more`] : names;
+    const names = rule.calls.map(call => `${call.name}${!call.succeeded ? "" : rule.calls.length > 1 ? " (must work)" : " without an error"}`), shown = names.length > 6 ? [...names.slice(0, 6), `${names.length - 6} more`] : names;
     if (rule.order === "same") return `Calls ${shown.length > 1 ? `${shown.slice(0, -1).join(", ")}, then ${shown.at(-1)}` : shown[0]}${rule.extra === "forbid" ? ", and nothing else" : ""}`;
     return `Calls ${rule.extra === "forbid" ? "exactly " : ""}${new Intl.ListFormat("en").format(shown)}${names.length > 1 ? ", in any order" : ""}`;
   }

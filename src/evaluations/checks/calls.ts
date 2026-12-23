@@ -170,9 +170,10 @@ function explainPairing(rule: CallsRule, calls: readonly TimedCall[], edges: rea
     if (partner >= 0) continue;
     const { name } = rule.calls[row];
     const near = spare.find(index => calls[index].name === name), difference = near === undefined ? undefined : edges[row][near].difference;
-    if (near !== undefined && difference) return explainArguments(calls, calls[near], difference);
+    // A call with the right arguments that failed says more than one with other arguments.
     const broken = spare.filter(index => edges[row][index].failed);
     if (broken.length) return explainFailures(calls, broken.map(index => calls[index]), edges[row][broken[0]].failed!);
+    if (near !== undefined && difference) return explainArguments(calls, calls[near], difference);
     unmet.push(name);
   }
   const count = (names: readonly string[], name: string) => names.filter(other => other === name).length;

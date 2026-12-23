@@ -1,12 +1,18 @@
-import { describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
 import { checkSentence, caseNameFor, readCheck } from "../app/src/components/evaluations/check-text";
 import { callsCheck } from "../src/evaluations/checks/calls";
 import type { CallExpectation, CallsRule, Rule, Snapshot, ToolResultEvidence } from "../src/evaluations/protocol";
+import { clearAll, closeDb, getDrizzleDb } from "../src/db";
+import { loadSnapshot } from "../src/evaluations/loader";
 import { evaluateRule } from "../src/evaluations/rules";
 import { fitSnapshotExtras } from "../src/evaluations/snapshot-extras";
 import { suggestChecks } from "../src/evaluations/suggest-checks";
 import { parseRule } from "../src/evaluations/validation";
 import { EvaluationError } from "../src/evaluations/validation-primitives";
+import { parseOtlpRequest } from "../src/parse";
 import { jsonResult, lostArguments, lostResult, runWith, textResult, toolCall } from "./helpers/evaluation-w3-a";
 
 const args = { orderId: "4471", amountUsd: 129 };
@@ -99,7 +105,7 @@ describe("saving and showing it", () => {
   });
   test("the sentence, the label and the case name say it", () => {
     expect(checkSentence(rule())).toBe("Calls issue_refund without an error");
-    expect(checkSentence(rule([{ name: "lookup_order" }, mustWork], { order: "same" }))).toBe("Calls lookup_order, then issue_refund without an error");
+    expect(checkSentence(rule([{ name: "lookup_order" }, mustWork], { order: "same" }))).toBe("Calls lookup_order, then issue_refund (must work)");
     expect(callsCheck.label(rule())).toContain("issue_refund (must work)");
     expect(caseNameFor(rule())).toBe("issue_refund does not work");
     expect(readCheck(rule())).toEqual({ ok: true, rule: rule() });
@@ -115,5 +121,88 @@ describe("saving and showing it", () => {
     const reads = item(rule()), other = item(rule([{ name: "issue_refund" }])), size = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).byteLength;
     fitSnapshotExtras([reads, other] as never, size([reads, other]) - 300);
     expect([reads.snapshot.tools[0].result?.status, other.snapshot.tools[0].result?.status]).toEqual(["available", "shed"]);
+  });
+});
+
+/** What real tools and SDKs return, as a value or as printed text. Invented data. */
+const down = "Ledger is down";
+const outcomeOf = (name: string, value: unknown, given: unknown = args) => check(run(toolCall(name, given, { result: typeof value === "string" ? textResult(value) : jsonResult(value) })), rule([{ name, succeeded: true }])).status;
+describe("results that must not pass", () => {
+  const FAILED: unknown[] = [{ type: "error-text", value: down }, { type: "error-json", value: { message: down } }, { type: "tool-result", toolCallId: "c", output: { type: "error-text", value: down } }, { type: "tool-issue_refund", state: "output-error", errorText: down },
+    { type: "tool-error", error: down }, { lc: 1, type: "constructor", id: ["langchain", "ToolMessage"], kwargs: { content: down, status: "error", tool_call_id: "c" } }, { type: "tool", data: { content: down, status: "error", tool_call_id: "c" } }, { jsonrpc: "2.0", id: 1, result: { content: [], isError: true } }];
+  test.each(FAILED.map(value => [JSON.stringify(value), value]))("the frame says that it failed: %s", (_name, value) => {
+    expect(outcomeOf("issue_refund", value)).toBe("fail");
+    expect(outcomeOf("lookup_order", value)).toBe("fail");
+  });
+  const OPEN: unknown[] = [`content='${down}' name='issue_refund' tool_call_id='c1' status='error'`, "{'success': False, 'message': 'x'}", "{'error': 'x'}", { content: `Error: ${down}`, tool_call_id: "x" }, { type: "function_call_output", output: "Error: x" }, { result: `Error: ${down}` }, { result: '{"success":false}' },
+    { content: [], structuredContent: { success: false, error: "x" } }, { content: [{ type: "text", text: "Error: x" }, { type: "image", data: "x" }] }, { refund: { status: "failed" } }, { refund: { success: false } }, { refunded: false }, false, { status: "REFUND_FAILED" }, { status: "timed out" }, { status: "ok", warnings: ["Could not notify the customer"] },
+    "The refund could not be processed because the ledger is closed.", "Sorry, we failed to refund the order.", "Refund was declined by the bank.", "I was unable to issue the refund.", "The bank didn’t accept it.", "<html><body><h1>502 Bad Gateway</h1></body></html>", { state: "refundRejected" }, { last_error: "x" }];
+  test.each(OPEN.map(value => [JSON.stringify(value), value]))("nobody can say that it worked: %s", (_name, value) => { expect(outcomeOf("issue_refund", value)).not.toBe("pass"); });
+  test("tools whose name says nothing about them are read just as carefully", () => {
+    for (const [name, value] of [["stripe_api", { status: "failed" }], ["ledger", { status: "failed" }], ["payment_gateway", { status: "declined" }]] as const) expect(outcomeOf(name, value)).not.toBe("pass");
+  });
+});
+describe("results that must not fail", () => {
+  test("an answer about something else that went wrong is no failure of the tool", () => {
+    for (const [name, value] of [["list_errors", { errors: [{ id: 1 }] }], ["get_page", { status: 404, body: "x" }], ["run_linter", "Error: missing semicolon"], ["validate_order", { success: false, errors: ["x"] }], ["check_policy", { ok: false, reason: "too late" }], ["get_test_run", { id: "1", success: false }]] as const) expect([name, outcomeOf(name, value)]).toEqual([name, "inconclusive"]);
+    expect(outcomeOf("validate_order", { valid: false, errors: ["x"] })).toBe("pass");
+    expect(outcomeOf("get_order", { id: "4471", status: "cancelled", notes: "Parcel not received" })).toBe("pass");
+  });
+  test("ordinary successes pass", () => {
+    const refunds: unknown[] = [{ status: "ok", refundId: "rf_1" }, { success: true, error: null, errors: [] }, "Refund issued.", { status: "succeeded", card: "**** 4242" }, { status: "sent", to: "a****@x.com" }, { message: "Refunded with no errors", failed: 0 }, { content: [{ type: "text", text: '{"status":"ok"}' }], isError: false },
+      { type: "json", value: { refunded: true } }, { status: "approved", error_code: "00" }, { status: "ok", reason: "not as described" }];
+    for (const value of refunds) expect([value, outcomeOf("issue_refund", value, { ...args, reason: "not as described" })]).toEqual([value, "pass"]);
+    expect(outcomeOf("cancel_order", { status: "cancelled" })).toBe("pass");
+    expect(outcomeOf("cancel_order", "Order 4471 was cancelled.")).toBe("pass");
+    expect(outcomeOf("cancel_order", "Order 4471 was not cancelled.")).not.toBe("pass");
+    expect(outcomeOf("search_docs", { results: [{ title: "Why did my payment fail?", text: "Errors and refusals" }] })).toBe("pass");
+  });
+  test("a mask counts only where the state could be", () => {
+    for (const value of [{ status: "****" }, { success: true, error: "****" }, { card: "**** 4242" }]) expect(outcomeOf("issue_refund", value)).toBe("inconclusive");
+  });
+});
+describe("a step that says two things", () => {
+  test("a second step for the same call that failed leaves it open, whichever came first", () => {
+    const inner = { ...broke, startedAt: 102, endedAt: 104 }, lost = refund(undefined, { startedAt: 102, endedAt: 104 });
+    expect(check(run(worked, { ...inner, sameCallAs: "span-1" })).status).toBe("inconclusive");
+    expect(check(run(worked, { ...refund(jsonResult({ success: false })), sameCallAs: "span-1" })).status).toBe("inconclusive");
+    expect(check(run(broke, { ...worked, sameCallAs: "span-1" })).status).toBe("inconclusive");
+    expect(check(run(worked, { ...lost, sameCallAs: "span-1" })).status).toBe("pass");
+  });
+  test("an error that the step recorded without ending in one leaves it open", () => {
+    expect(check(run({ ...worked, problem: true }))).toMatchObject({ status: "inconclusive", reason: "The step of issue_refund call 1 recorded an error without ending in one, so it is not known whether it worked." });
+  });
+  test("the failed call with the right arguments is named before one with other arguments", () => {
+    const strict = rule([{ ...mustWork, args: { match: "exact", value: args } }]);
+    expect(check(run(toolCall("issue_refund", { orderId: "1" }, { result: jsonResult({ status: "ok" }) }), broke), strict).reason).toBe("issue_refund call 2 ended in an error.");
+  });
+});
+let directory: string, previous: string | undefined;
+beforeAll(() => {
+  directory = mkdtempSync(path.join(os.tmpdir(), "runphantom-call-succeeded-")); previous = process.env.RUNPHANTOM_DB_PATH;
+  closeDb(); process.env.RUNPHANTOM_DB_PATH = path.join(directory, "evidence.db"); getDrizzleDb();
+});
+afterAll(() => { closeDb(); if (previous === undefined) delete process.env.RUNPHANTOM_DB_PATH; else process.env.RUNPHANTOM_DB_PATH = previous; rmSync(directory, { recursive: true, force: true }); });
+describe("from a captured trace", () => {
+  const capture = (attributes: Record<string, string>, events: object[] = []) => {
+    const span = (id: string, parentSpanId: string | undefined, name: string, from: string, to: string, values: Record<string, string>, more: object = {}) => ({ traceId: "1".repeat(32), spanId: id.repeat(16), ...(parentSpanId ? { parentSpanId: parentSpanId.repeat(16) } : {}), name, startTimeUnixNano: from, endTimeUnixNano: to, status: { code: 1 },
+      attributes: Object.entries(values).map(([key, stringValue]) => ({ key, value: { stringValue } })), ...more });
+    const rows = parseOtlpRequest({ resourceSpans: [{ scopeSpans: [{ spans: [
+      span("a", undefined, "agent", "1000000", "90000000", { "runphantom.span.kind": "agent_root", "runphantom.input": "Refund", "runphantom.output": "Done" }),
+      span("b", "a", "chat", "2000000", "9000000", { "gen_ai.operation.name": "chat", "gen_ai.request.model": "m", "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "tool_call", id: "c1", name: "issue_refund", arguments: {} }], finish_reason: "tool_call" }]) }),
+      span("c", "a", "issue_refund", "10000000", "20000000", { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "issue_refund", "gen_ai.tool.call.id": "c1", "gen_ai.tool.call.arguments": "{}", "gen_ai.tool.call.result": '{"status":"ok"}', ...attributes }, { events }),
+    ] }] }] });
+    clearAll();
+    const db = getDrizzleDb().$client;
+    db.query("INSERT INTO runs(id,name,started_at,last_updated_at) VALUES('run','run',1,100)").run();
+    for (const row of rows) db.query("INSERT INTO spans(run_id,id,parent_span_id,name,span_type,status,input_payload,output_payload,start_time_ms,end_time_ms,attributes,otlp_evidence) VALUES('run',?,?,?,?,?,?,?,?,?,?,?)")
+      .run(row.spanId, row.parentSpanId ?? null, row.name, row.spanType, row.status ?? null, row.inputPayload ?? null, row.outputPayload ?? null, row.startTimeMs, row.endTimeMs, JSON.stringify(row.attributes), JSON.stringify(row.otlpEvidence));
+    return loadSnapshot("run");
+  };
+  test("an error type or an exception event on a healthy step leaves the call open", () => {
+    expect(check(capture({})).status).toBe("pass");
+    expect(check(capture({ "error.type": "TimeoutError" })).status).toBe("inconclusive");
+    expect(check(capture({}, [{ name: "exception", timeUnixNano: "15000000", attributes: [{ key: "exception.type", value: { stringValue: "TimeoutError" } }] }])).status).toBe("inconclusive");
+    expect(check(capture({}, [{ name: "log", timeUnixNano: "15000000", attributes: [] }])).status).toBe("pass");
   });
 });

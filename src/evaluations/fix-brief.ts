@@ -60,7 +60,7 @@ const date = (value: unknown): string | null => typeof value === "number" && val
 
 const KINDS: Record<Rule["kind"], true> = { output: true, json: true, jsonPath: true, tools: true, toolCount: true, toolArgument: true, budget: true, errors: true, rubric: true, calls: true, value: true, shape: true, limit: true, reported: true };
 /** Every word that a check can use to say how it works. */
-const SETTINGS: ReadonlySet<unknown> = new Set(["equals", "contains", "notContains", "required", "forbidden", "sequence", "allowed", "unordered", "exact", "any", "all", "every", "last", "same", "forbid", "allow",
+const SETTINGS: ReadonlySet<unknown> = new Set(["equals", "contains", "notContains", "required", "forbidden", "sequence", "allowed", "unordered", "exact", "any", "all", "every", "last", "same", "forbid", "allow", "must work",
   "inputTokens", "outputTokens", "totalTokens", "durationMs", "costUsd", "toolCalls", "modelCalls", "toolTimeTotalMs", "toolTimeSlowestMs", "openai", "anthropic", "local", "response", "responseJson", "toolArgument", "toolResult",
   "oneOf", "startsWith", "endsWith", "containsAny", "pattern", "atLeast", "atMost", "between", "length", "type", "exists"]);
 const EVIDENCE: ReadonlySet<unknown> = new Set(["available", "missing", "withheld", "redacted", "truncated", "invalid", "incomplete", "shed"]);
@@ -71,7 +71,7 @@ function settings(rule: Rule): unknown[] {
     case "toolArgument": return [rule.match];
     case "budget": return [rule.metric];
     case "rubric": return [rule.provider];
-    case "calls": return [rule.order, rule.extra];
+    case "calls": return [rule.order, rule.extra, rule.calls?.some(call => call.succeeded) ? "must work" : null];
     case "value": return [rule.from?.in, rule.test?.is];
     case "shape": return [rule.from?.in];
     case "limit": return [rule.measure];
