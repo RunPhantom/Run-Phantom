@@ -53,6 +53,10 @@ describe("a fixed script", () => {
       { role: "user", content: "How much would I get?" }, { role: "assistant", content: "$129. Shall I?" }, { role: "user", content: "Yes, refund it." }]);
     expect(new Set(calls.map(call => call.turnId)).size).toBe(3);
   });
+  test("a trace without a model call cannot show that no tool ran, so the turn is not a pass", async () => {
+    const run = await setup(() => ({ modelCall: false })).play(talk([{ user: "Hi", rules: [noTools] }]));
+    expect(run.verdict).toBe("inconclusive"); expect(run.turns[0].reason).toContain("No model call was recorded for the agent");
+  });
   test("stops when the agent refunds before the user confirms, and sends nothing after that", async () => {
     const { play, calls } = setup(turn => turn.index === 1 ? { reply: "$129.", tools: ["issue_refund"] } : good(turn, new AbortController().signal));
     const run = await play(refund);

@@ -18,6 +18,7 @@ export async function exportTurn(daemon: string, turn: AgentTurn, { reply, tools
   const attributes = (values: Record<string, string>) => Object.entries({ "runphantom.event.id": turn.replayRunId, "runphantom.conversation.id": conversationId, "ai.telemetry.metadata.runphantom.eventName": "Support agent", ...values }).map(([key, stringValue]) => ({ key, value: { stringValue } }));
   const span = (name: string, values: Record<string, string>, error = false, parentSpanId?: string) => ({ traceId, spanId: parentSpanId ? randomBytes(8).toString("hex") : root, parentSpanId, name, startTimeUnixNano: time, endTimeUnixNano: time, status: { code: error ? 2 : 1 }, attributes: attributes(values) });
   const spans = [span("Support agent", { "runphantom.span.kind": "agent_root", "runphantom.input": turn.userMessage, "runphantom.output": reply }),
+    span("chat", { "gen_ai.operation.name": "chat", "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: "Let me check." }] }]) }, false, root),
     ...[...tools, ...failed].map(name => span(name, { "ai.operationId": "ai.toolCall", "ai.toolCall.name": name, "ai.toolCall.args": '{"orderId":"4471"}' }, failed.includes(name), root))];
   const response = await fetch(`${daemon}/v1/traces`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans }] }] }) });
   expect(response.ok).toBe(true);
