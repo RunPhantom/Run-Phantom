@@ -280,16 +280,15 @@ export function runEnding(evidence: EndingEvidence): RunEnding {
     if (final.some(reason => BROKEN_OFF.test(reason))) return "modelFailed";
   }
   // Where nobody recorded the reply, a title after an open request for a tool would stand for it. A call that goes on was shown the request, what the tool returned, or exactly the same once more.
-  // The agent can also state the words beside the last request as its reply, and then no later call is known to have answered.
-  const asking = author ? undefined : lastOf(outside.filter(call => isOpenRequest(call, written(call).asks)));
-  const repeated = !!asking && [written(asking).text, asking.output ?? ""].some(text => isWrittenBy(texts, text));
-  if ((reply.unrecorded || repeated) && !author) {
+  if (reply.unrecorded && !author) {
     // Some libraries record what the model was asked only in events.
     const seen = (call: Call) => {
       const text = shown(call), { input } = text.length > 2 ? { input: [] } : libraryConversation(call.attributes ?? {}, call.events);
       return input.length ? readShown({ "gen_ai.input.messages": input }, null) : text;
     };
-    const agentOf = (call: Call) => call.above.find(id => steps.some(step => step.id === id && step.type === "AGENT_ROOT"));
+    const agentOf = (call: Call) => call.above.find(id => steps.some(step => step.id === id && step.type === "AGENT_ROOT")), asking = lastOf(outside.filter(call => isOpenRequest(call, written(call).asks)));
+    // The agent step can repeat the words beside that request, and then no later call is known to have answered.
+    const repeated = !!asking && [written(asking).text, asking.output ?? ""].some(text => isWrittenBy(texts, text));
     if (last && asking && asking !== last && !evidence.answersWithTool?.(asking.id) && (repeated || seen(asking).length > 2)) {
       const ran = steps.filter(step => step.type === "TOOL_CALL" && startOf(step) >= startOf(asking)), before = seen(asking), quoted = (text: string) => JSON.stringify(text).slice(1, -1);
       // A plain word such as "search" can stand in any prompt, and so can a value that the question already held.

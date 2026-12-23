@@ -251,6 +251,11 @@ describe("a title after a request for a tool does not finish the run", () => {
     for (const rule of [tools("forbidden"), text("notContains", "refunded"), text("contains", "der")]) expect(judge(rule, own(words), start, ran, title)).toBe("inconclusive");
     expect(judge(tools("forbidden"), own("On its way"), start, ran, answer, title)).toBe("pass");
   });
+  test.each(["output.value", "runphantom.output", "traceloop.entity.output"])("but an agent that records its own reply in %s is believed", key => {
+    const reply = "Your order is on its way and arrives on Monday.", own = agent({ values: { [key]: reply } }), start = model({ values: said(reply, [request]), events: [asked] });
+    const title = model({ id: 5, at: 40, end: 49, values: said("Order status"), events: [system("Write a title."), asked] });
+    for (const run of [[own, start, ran], [own, start, ran, title]]) expect([snapshot(...run).ending, judge(tools("forbidden"), ...run)]).toEqual(["finished", "pass"]);
+  });
 });
 
 test("a tool that the provider ran inside the reply leaves nothing open, and one without a result does", () => {
