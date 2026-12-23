@@ -18,6 +18,7 @@ import { registerReplayProject } from "./agents-config";
 import { openInBrowser } from "./open-browser";
 import { SOURCE_ENTRY } from "./source-paths";
 import { cmdCodingHooks } from "./coding-hooks/commands";
+import { CodingHookOwnerRefusal } from "./coding-hooks/owner";
 
 const STATE_DIR = path.join(os.homedir(), ".runphantom");
 const PID_PATH = path.join(STATE_DIR, "runphantom.pid");
@@ -28,6 +29,10 @@ const MAX_PORT = 65535;
 const PORT_ENV = "RUNPHANTOM_PORT";
 const BIND_HOST_ENV = "RUNPHANTOM_BIND_HOST";
 const DEFAULT_BIND_HOST = RUNPHANTOM_BIND_HOST;
+const STOP_COMMAND = IS_PACKAGED_RUNTIME ? "runphantom stop" : "bun x runphantom-dev stop";
+
+/** An expected failure whose message is all the user needs, so it is printed without a stack. */
+class CliError extends Error {}
 
 function getConfiguredBindHost(): string {
   const raw = process.env[BIND_HOST_ENV]?.trim();
@@ -55,7 +60,10 @@ async function runBackend(): Promise<void> {
   const requestedPort = getConfiguredPort();
   const port = hasExplicitPort() ? requestedPort : await findFreePort(requestedPort);
   const bindHost = getConfiguredBindHost();
-  const { server, close } = await createServer(port);
+  const { server, close } = await createServer(port).catch((error: unknown) => {
+    if (!(error instanceof CodingHookOwnerRefusal) || error.reason !== "occupied") throw error;
+    throw new CliError(`Another Run Phantom daemon is already using ${getDbPath()}; stop it with \`${STOP_COMMAND}\`, or press Ctrl+C in its terminal, then try again.`);
+  });
 
   server.listen(port, bindHost, () => {
     printPortFallback(requestedPort, port);
@@ -818,6 +826,6 @@ async function dispatchRunPhantom(verb: string | undefined, rest: string[]): Pro
       process.exit(64);
   }
 })().catch((err) => {
-  console.error(err);
+  console.error(err instanceof CliError ? err.message : err);
   process.exit(1);
 });
