@@ -130,6 +130,15 @@ test("a limit below the possible cost is explained before anything is sent", asy
   await page.getByRole("button", { name: /^Allow up to \$/ }).click(); await expect(limit).toBeFocused(); await expect(page.getByText("This limit may not cover every case.")).toHaveCount(0);
 });
 
+test("a model judge needs its own permission, which a change takes back", async ({ page, local: { url } }) => {
+  const source = await prompt(page, url, "Refund reply", "{{message}}"); await dataset(page, url, "Questions", [{ name: "One", input: "hello", rules: [{ kind: "rubric", provider: "openai", model: "gpt-4.1", rubric: "The reply is kind.", threshold: 1, evidence: {} }] }]);
+  await page.goto(`${url}/prompts?prompt=${source.id}&view=dataset`); await page.getByRole("button", { name: /^Allow up to \$/ }).click();
+  const send = page.getByRole("button", { name: "Send 1 prompt", exact: true }), consent = page.getByRole("checkbox", { name: "Send the case input, this prompt, the answer and your written requirements to OpenAI. Up to 1 call and $0.25." });
+  await expect(page.getByText("Allow the model judge to continue.")).toBeVisible(); await expect(send).toBeDisabled(); await look(page, "judge-consent");
+  await consent.check(); await expect(send).toBeEnabled();
+  await page.getByLabel("Judge limit (USD)").fill("0.5"); await expect(send).toBeDisabled(); await expect(page.getByRole("group", { name: "Model judge" }).getByRole("checkbox")).not.toBeChecked();
+});
+
 test("revisions filled in different ways are not compared, and a clear removes old results", async ({ page, local: { url } }) => {
   const source = await prompt(page, url, "Refund reply", "Be {{tone}}: {{message}}"); await dataset(page, url, "Questions", [{ name: "One", input: "hello", rules: [says("Be kind")] }]);
   const run = async (tone: string) => {

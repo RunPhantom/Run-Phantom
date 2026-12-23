@@ -12,7 +12,7 @@ import {
 import type { RunSearchRun } from "../api/runs";
 import { effectiveMaxTemperature, ModelPicker, modelLabel, PlaygroundEditor } from "../components/playground/PlaygroundEditor";
 import { CaseChecks, checksVerdict } from "../components/prompts/CaseChecks";
-import { promptRunsApi } from "../api/evaluations-g";
+import { checksApi } from "../api/evaluations-a";
 import { ResultColumn, type ColumnState } from "../components/playground/PlaygroundOutput";
 import { PLAYGROUND_HISTORY_KEY, PlaygroundHistory } from "../components/playground/PlaygroundHistory";
 import {
@@ -467,7 +467,7 @@ export function PlaygroundPage() {
         </section>
       </div>
       {checkable && <CaseChecks key={answers.map(answer => answer.runId).join()} apply={async rules => Promise.all(answers.map(async ({ runId, title }) => {
-        const { checks } = await promptRunsApi.checkRun(runId, rules);
+        const { checks } = await checksApi.preview({ runId, rules });
         return { title, status: checksVerdict(checks), checks };
       }))} />}
       <p role="status" aria-live="polite" className="sr-only">{announcement}</p>

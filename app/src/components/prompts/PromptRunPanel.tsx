@@ -11,9 +11,9 @@ import { ago } from "../../utils/helpers";
 import { Button } from "../ui/button";
 import { Field, Input, Select } from "../ui/input";
 import type { PromptRevision } from "./client";
-import { costText, formProblem, initialForm, modelKey, paysJudges, startProblem, suggestedLimit, targetOf, usd, usesTemperature, type RunForm } from "./prompt-run-form";
+import { costText, formProblem, initialForm, judgeText, modelKey, paysJudges, startProblem, suggestedLimit, targetOf, usd, usesTemperature, type RunForm } from "./prompt-run-form";
 import { promptRunsKey, PromptRunResult, PromptRunStatus } from "./PromptRunResult";
-import { PROVIDER_NAMES, sentText } from "../evaluations/judge-text";
+import { PROVIDER_NAMES } from "../evaluations/judge-text";
 import "./prompt-runs.css";
 
 const SOURCES: Array<[PromptVariable["from"], string]> = [["input", "The case input"], ["inputJson", "One field of the input"], ["text", "The same text for every case"]];
@@ -98,10 +98,10 @@ function RunSetup({ source, datasets, initial, onStarted }: { source: PromptRevi
     <div className="prompt-run-start">
       <Field label="Cost limit (USD)" htmlFor={`${id}-limit`} hint="Calls stop before this amount could be passed."><div className="prompt-limit"><Input ref={limitField} id={`${id}-limit`} inputMode="decimal" value={limit} onChange={event => setLimit(event.target.value)} />{suggestion !== null && Number(limit) !== suggestion && <Button size="lg" variant="outline" onClick={() => { setLimit(String(suggestion)); limitField.current?.focus(); }}>Allow up to ${suggestion.toFixed(2)}</Button>}</div></Field>
       {!!current?.judgeCalls && <fieldset className="prompt-consent"><legend>Model judge</legend>
-        <p>{current.judgeCalls === 1 ? "1 check is" : `${current.judgeCalls} checks are`} decided by another model.</p>
-        <ul>{current.judges.map(({ provider, model, calls, sends }) => <li key={`${provider}/${model}`}><strong>{provider === "local" ? "Local model" : PROVIDER_NAMES[provider]}, {model}</strong> {calls === 1 ? "gets 1 call" : `gets ${calls} calls`} with {sentText(sends)}.{provider === "local" && " This stays on your machine."}</li>)}</ul>
+        <p>{current.judgeCalls === 1 ? "1 check is" : `${current.judgeCalls} checks are`} decided by another model after the answers arrive.</p>
+        <ul>{current.judges.map(({ provider, model, calls }) => <li key={`${provider}/${model}`}><strong>{provider === "local" ? "Local model" : PROVIDER_NAMES[provider]}, {model}</strong> {calls === 1 ? "1 call" : `${calls} calls`}</li>)}</ul>
         {paysJudges(current) && <Field label="Judge limit (USD)" htmlFor={`${id}-judge`}><Input id={`${id}-judge`} inputMode="decimal" value={judge.limit} onChange={event => setJudge({ given: false, limit: event.target.value })} /></Field>}
-        <label><input type="checkbox" checked={judge.given} onChange={event => setJudge(value => ({ ...value, given: event.target.checked }))} />Send these answers to the judge, up to {current.judgeCalls} {current.judgeCalls === 1 ? "call" : "calls"}{paysJudges(current) && <> and ${judge.limit}</>}.</label>
+        <label><input type="checkbox" checked={judge.given} onChange={event => setJudge(value => ({ ...value, given: event.target.checked }))} /><span>{judgeText(revision.data?.cases.flatMap(item => item.rules) ?? [])} Up to {current.judgeCalls} {current.judgeCalls === 1 ? "call" : "calls"}{paysJudges(current) && <> and ${judge.limit}</>}.</span></label>
       </fieldset>}
       <div className="prompt-start-action"><Button size="lg" loading={start.isPending} disabled={!!blocked} aria-describedby={blocked ? `${id}-blocked` : undefined} onClick={send}><ArrowRight aria-hidden="true" />{current ? `Send ${current.calls === 1 ? "1 prompt" : `${current.calls} prompts`}` : "Send prompts"}</Button>
         {blocked && <p id={`${id}-blocked`} className="prompt-save-reason">{blocked}{current?.blocked?.includes("key is saved") && <> <Link to="/settings">Open Settings</Link></>}</p>}</div>

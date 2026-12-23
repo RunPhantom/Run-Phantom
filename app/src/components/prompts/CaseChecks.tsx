@@ -2,7 +2,7 @@ import { useId, useState } from "react";
 import { Link } from "react-router-dom";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { evaluationsApi, type Rule, type RuleResult, type Status } from "../../api/evaluations";
-import { checkSentence } from "../evaluations/check-text";
+import { checkSentence, explainCheck } from "../evaluations/check-text";
 import { Button } from "../ui/button";
 import { Field, Select } from "../ui/input";
 import { Verdict } from "./Verdict";
@@ -38,7 +38,7 @@ export function CaseChecks({ apply }: { apply: (rules: Rule[]) => Promise<Checke
         {checked.isError && <p role="alert" className="prompt-notice" data-tone="danger">The checks could not be applied. {checked.error.message}</p>}
         <div aria-live="polite">{current && <div className="prompt-checked">{current.map((answer, column) => <article key={column} aria-label={`Checks for ${answer.title}`}>
           <header><h4>{answer.title}</h4><Verdict status={answer.status} /></header>
-          <ul>{answer.checks.map((check, index) => <li key={index}><Verdict status={check.status} /><div><strong>{labels[index] ? checkSentence(labels[index]) : `Check ${index + 1}`}</strong><p>{check.reason}</p></div></li>)}</ul>
+          <ul>{answer.checks.map((check, index) => <li key={index}><Verdict status={check.status} /><div><strong>{checkSentence(labels[index])}</strong><p>{explainCheck(labels[index], check)}</p></div></li>)}</ul>
         </article>)}</div>}</div>
       </>}
   </section>;

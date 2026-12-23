@@ -90,6 +90,7 @@ test("a prompt run is known by its trace and cannot stand in for the agent", asy
     expect(await daemon.call(`/api/evaluations/compare?baseline=${baseline}&candidate=${candidate}`)).toMatchObject({ status: 409 });
   }
   expect((await daemon.call("/api/evaluations/analyses/repeated-trials", { experimentIds: [agentId, experiment!.id] })).status).toBe(409);
+  expect(await daemon.call(`/api/evaluations/datasets/${dataset.datasetId}/baselines`, { version: 1, experimentId: experiment!.id })).toMatchObject({ status: 409 });
   const report = await daemon.ok<{ gate: { status: string; decision?: string } }>(`/api/evaluations/experiments/${experiment!.id}/report`);
   expect(report.gate.decision).toBe("noDecision");
 });
