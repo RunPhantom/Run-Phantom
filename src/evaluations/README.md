@@ -187,6 +187,8 @@ prove a JSON-path match. A syntax-only check still accepts valid JSON.
 
 Saving a dataset edit appends a new revision; concurrent edits use an expected-version check. Each revision retains its source links, source snapshots, rules and content hash. Exported JSON contains portable definitions and can be imported as a new dataset without executing code.
 
+**What changed in revision N** on the dataset page compares the latest revision with the one before it. Choose an older revision to see everything that changed since, case by case. **Bring back** adds a deleted case again, **Undo changes** puts one case back as it was, and **Use revision N again** does so for the whole dataset. Each of them saves one new revision and leaves every other revision and experiment as it is. A case that comes back keeps its frozen source response, even when the source run is gone. If the dataset has stable keys, a key stays with the case that has it now. The request is `POST /api/evaluations/datasets/:id/restore` with `{ version, expectedVersion, caseIds? }`.
+
 Experiments freeze the selected revision, every candidate snapshot and the evaluator versions before scoring. Completed machine scores remain unchanged. Comparisons require compatible evaluator/snapshot versions and identical dataset revisions and case membership. Every case contributes to the denominator, including inconclusive results. A missing measurement yields an unavailable delta.
 
 Tool arguments use `toolargs:3`, tool names and sequences use `trajectory:2`,

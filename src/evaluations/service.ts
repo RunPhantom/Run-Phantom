@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { NO_ANSWER_RECORDED, summarizeJudgeSpend, unavailableJudgeUsage } from "./judge-usage";
 import { decimalSum } from "./decimal";
 import { normalizeEvaluationInput, EVALUATION_VERSION, SNAPSHOT_VERSION, EVALUATION_LIMITS as L, type CaseResult, type Rule, type RuleResult, type RubricRule, type Status, type DatasetCase, type DatasetCaseDraft, type DatasetExport, type DatasetFileV2, type DatasetRevision, type Experiment, type Comparison, type GatePolicy, type JudgeConsent, type JudgeUsage, type MissingCase, type Snapshot } from "./protocol";
-import { parseDatasetCreate, parseDatasetUpdate, parseDatasetExport, parseExperimentDraft, parseReviewDraft, parseComparisonPairs, parseId, EvaluationError } from "./validation";
+import { parseDatasetCreate, parseDatasetUpdate, parseRestoreRequest, parseDatasetExport, parseExperimentDraft, parseReviewDraft, parseComparisonPairs, parseId, EvaluationError } from "./validation";
 import { sanitizeInput, sanitizeSnapshotText } from "./snapshot";
 import { evaluateRule, boundRuleResult, evaluatorVersion } from "./rules";
 import { EVIDENCE_RUBRIC_EVALUATOR_VERSION } from "./evaluator-versions";
@@ -15,6 +15,7 @@ import { copyCaseExtras } from "./case-extras";
 import { fitSnapshotExtras } from "./snapshot-extras";
 import { assertV1CanCarry } from "./dataset-file";
 import { hasAdditions } from "./batch-fold";
+import { isSame, restoredCases, revisionChanges } from "./revision-changes";
 import { CHECKS_CHANGED, comparePasses, comparisonProblem, type ComparisonSide, type MeasureCase } from "./compare-new-cases";
 import { gateEvidence, type GateEvidence } from "./gate";
 import { createEvaluationReport, type EvaluationReport } from "./report";
@@ -166,6 +167,18 @@ export class EvaluationService {
     const cases = this.freezeCases(draft.cases, prior.cases);
     assertPortable(prior.datasetName, cases);
     return store.appendRevision(id, draft.expectedVersion, cases);
+  }
+  /** Copies the frozen cases, so their source evidence comes back even when the source run is gone. Revisions in between stay. */
+  restoreRevision(id: string, body: unknown): DatasetRevision {
+    parseId(id); const { version, expectedVersion, caseIds } = parseRestoreRequest(body), latest = store.getRevision(id);
+    if (latest.version !== expectedVersion) throw new EvaluationError("Dataset changed; reload before restoring", 409);
+    const older = store.getRevision(id, version);
+    if (caseIds?.some(caseId => !older.cases.some(item => item.id === caseId))) throw new EvaluationError(`A chosen case is not in revision ${version}`, 404);
+    const cases = restoredCases(older.cases, latest.cases, caseIds);
+    if (cases.length > L.MAX_CASES) throw new EvaluationError(`A dataset holds ${L.MAX_CASES} cases. Remove some before you bring these back`, 409);
+    if (isSame(revisionChanges(latest.cases, cases))) throw new EvaluationError("The latest revision already has these cases as they were", 409);
+    assertPortable(latest.datasetName, cases);
+    return store.appendRevision(id, expectedVersion, cases);
   }
   importDataset(body: unknown) {
     const draft = parseDatasetExport(body);

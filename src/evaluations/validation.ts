@@ -1,4 +1,4 @@
-import { type Assignment, EVALUATION_LIMITS as L, type Rule, type DatasetCaseDraft, type DatasetCase, type DatasetExport, type ExperimentDraft, type JudgeConsent, type RubricRule } from "./protocol";
+import { type Assignment, EVALUATION_LIMITS as L, type Rule, type DatasetCaseDraft, type DatasetCase, type DatasetExport, type ExperimentDraft, type JudgeConsent, type RestoreRequest, type RubricRule } from "./protocol";
 import { isSensitiveKey } from "../verification/redaction";
 import { checkFor, isNewCodeKind } from "./checks";
 import { EVIDENCE_RUBRIC_EVALUATOR_VERSION, evaluatorVersion } from "./evaluator-versions";
@@ -215,6 +215,16 @@ function canonical(value: unknown): unknown {
     return out;
   }
   return value;
+}
+export const canonicalJson = (value: unknown): string => JSON.stringify(canonical(value));
+export function parseRestoreRequest(value: unknown): RestoreRequest {
+  const body = object(value, "Restore request"); fields(body, ["version", "expectedVersion", "caseIds"], "Restore request");
+  const version = parseVersion(body.version), expectedVersion = parseVersion(body.expectedVersion);
+  if (version >= expectedVersion) error("Choose a revision that is older than the latest one");
+  if (body.caseIds === undefined) return { version, expectedVersion };
+  const caseIds = array(body.caseIds, "caseIds", L.MAX_CASES, 1).map(parseId);
+  if (new Set(caseIds).size !== caseIds.length) error("Name each case only once");
+  return { version, expectedVersion, caseIds };
 }
 export function canonicalCaseDefinitions(cases: DatasetCase[]): string {
   return JSON.stringify(canonical(cases.map(({ sourceCapturedAt: _capturedAt, ...definition }) => definition)));
