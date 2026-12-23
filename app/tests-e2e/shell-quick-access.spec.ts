@@ -87,7 +87,7 @@ test("trace actions follow the current run without creating or dispatching anyth
   await palette.getByRole("combobox").fill("evaluate");
   await palette.getByRole("combobox").press("Enter");
   await expect(page).toHaveURL(runPhantom.url + "/evaluations/cases/new?runId=" + FIXTURE_PRIMARY_RUN_ID);
-  await expect(page.getByRole("region", { name: "Run to evaluate" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "From the run", exact: true })).toBeVisible();
   await trigger.click();
   await expect(palette.getByRole("group", { name: "Current run" })).toHaveCount(0);
   await palette.getByRole("button", { name: "Runs", exact: true }).click();

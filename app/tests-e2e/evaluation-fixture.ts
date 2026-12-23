@@ -107,3 +107,26 @@ export async function chooseReportFiles(scope: Page | Locator, files: Parameters
   await expect(input).toBeEnabled();
   await input.setInputFiles(files);
 }
+
+export const caseEditor = (page: Page) => page.getByRole("form", { name: /^(New|Edit) case$/ });
+/** Adds a check by the words it has in the picker and returns its row, open for editing. */
+export async function addCheck(page: Page, label: string): Promise<Locator> {
+  const rows = caseEditor(page).getByRole("group", { name: /^Check \d$/ }), before = await rows.count();
+  await caseEditor(page).getByRole("button", { name: "Add check", exact: true }).click();
+  await page.getByRole("dialog", { name: "Add a check" }).getByRole("button", { name: label }).click();
+  await expect(rows).toHaveCount(before + 1);
+  return caseEditor(page).getByRole("group", { name: `Check ${before + 1}`, exact: true });
+}
+export async function saveCase(page: Page, dataset: string, version: number): Promise<void> {
+  await caseEditor(page).getByRole("button", { name: "Save case", exact: true }).click();
+  await expect(page.getByText(`Saved in ${dataset}, revision ${version}.`)).toBeVisible();
+}
+/** Opens every choice for captured runs, without a comparison, so the result page follows. */
+export async function reviewRuns(page: Page, name?: string): Promise<Locator> {
+  const dialog = page.getByRole("dialog", { name: "Run and compare" }), review = dialog.locator("details").filter({ hasText: "Review choices" });
+  if (name !== undefined) await dialog.getByRole("textbox", { name: "Experiment name", exact: true }).fill(name);
+  await dialog.getByRole("combobox", { name: "Compare with", exact: true }).selectOption("");
+  await expect(dialog.getByRole("button", { name: "Refresh matches", includeHidden: true })).toBeEnabled();
+  if (!await review.evaluate(element => (element as HTMLDetailsElement).open)) await review.locator("summary").first().click();
+  return dialog;
+}

@@ -10,6 +10,7 @@ import { createHash } from "node:crypto";
 import { agentDefinition, definitionTrace, definitionInput, definitionOutput, definitionKey } from "./fixtures/agent-definitions";
 import type { DatasetRevision, Experiment } from "../src/evaluations/protocol";
 import { duplicateDefinitionReceipt } from "./fixtures/agent-definition-receipts";
+import { childWaitMs } from "./helpers/state-wait";
 
 const directory = mkdtempSync(path.join(realpathSync(tmpdir()), "rp-definition-http-"));
 const owned: ChildProcess[] = [], closed = new Map<ChildProcess, Promise<unknown>>();
@@ -27,7 +28,7 @@ async function launch(profile: string) {
     HOME: profile, USERPROFILE: profile, RUNPHANTOM_DB_PATH: path.join(profile, "capture.db"), RUNPHANTOM_SECRET_STORE_PATH: path.join(profile, "secrets.json"),
     RUNPHANTOM_PORT: String(port), RUNPHANTOM_BIND_HOST: "127.0.0.1", RUNPHANTOM_CLAUDE_CLI_CHAT: "0", OPENAI_API_KEY: "", ANTHROPIC_API_KEY: "" } });
   owned.push(proc); closed.set(proc, once(proc, "close")); const url = `http://127.0.0.1:${port}`;
-  for (let attempt = 0; attempt < 200; attempt++) {
+  for (let attempt = 0; attempt < childWaitMs(5_000) / 25; attempt++) {
     if (proc.exitCode !== null || proc.signalCode !== null) throw new Error("Owned definition daemon exited before health");
     try { const health = await fetch(`${url}/health`); if (health.ok && (await health.json()).pid === proc.pid) return { proc, url }; } catch { /* Wait for owned listener. */ }
     await Bun.sleep(25);
@@ -40,7 +41,7 @@ async function stop(proc: ChildProcess) {
   const deadline = setTimeout(() => proc.kill("SIGKILL"), 2500);
   try { await closed.get(proc); } finally { clearTimeout(deadline); }
 }
-beforeAll(start, 10_000);
+beforeAll(start, childWaitMs(10_000));
 afterAll(async () => {
   await Promise.all(owned.map(stop));
   rmSync(directory, { recursive: true, force: true });

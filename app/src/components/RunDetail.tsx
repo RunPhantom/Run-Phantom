@@ -55,6 +55,7 @@ import { usePrefersReducedMotion } from "../hooks/use-prefers-reduced-motion";
 import { useDialogFocus } from "../hooks/use-dialog-focus";
 import { Badge, StatsLine, runStatsFor, type RunStats } from "./run-detail/RunStats";
 import { AttachedReportsLink, HEADER_ACTION, MoreMenu } from "./run-detail/RunActionsMenu";
+import { CreateCaseButton } from "./evaluations/CreateCaseButton";
 import { countedToolSpans, failureSentence, type FailureSentence } from "./run-detail/trace-model";
 import "./run-detail/run-detail.css";
 
@@ -399,11 +400,11 @@ function ViewHeader({
   const handleSave = useCallback((folder?: string) => {
     if (!run) return;
     if (isSaved) {
-      removeSavedEvent(run.id);
+      void removeSavedEvent(run.id);
       setIsSaved(false);
       return;
     }
-    saveEvent(buildSavedEventFromRun({ run, spans: allSpans ?? [], folder }));
+    void saveEvent(buildSavedEventFromRun({ run, spans: allSpans ?? [], folder }));
     setIsSaved(true);
   }, [run, allSpans, isSaved]);
 
@@ -553,9 +554,10 @@ function ViewHeader({
                 {savePopoverOpen && (
                   <SavePopover
                     anchorRef={saveBtnRef}
-                    currentFolder={currentFolder}
-                    onSave={(folder) => { if (run) updateSavedEvent(run.id, { folder }); setSavePopoverOpen(false); }}
-                    onUnsave={() => { if (run) { removeSavedEvent(run.id); setIsSaved(false); setCurrentFolder(null); } setSavePopoverOpen(false); }}
+                    // A refused save leaves this open on a run that is not saved; choosing a folder then saves it.
+                    currentFolder={isSaved ? currentFolder : undefined}
+                    onSave={(folder) => { if (isSaved) void updateSavedEvent(run.id, { folder }); else handleSave(folder); setSavePopoverOpen(false); }}
+                    onUnsave={isSaved ? () => { void removeSavedEvent(run.id); setIsSaved(false); setCurrentFolder(null); setSavePopoverOpen(false); } : undefined}
                     onClose={() => setSavePopoverOpen(false)}
                   />
                 )}
@@ -704,6 +706,7 @@ function ViewHeader({
                   )}
                 </>;
                 })()}
+                {run && <CreateCaseButton compact runId={run.id} className={HEADER_ACTION} />}
                 <MoreMenu
                   runId={run?.id}
                   triggerRef={moreBtnRef}
@@ -1323,23 +1326,11 @@ export function RunDetail({ runId, routeBase, initialData, isReplay, onForkStart
     if (!currentData?.run) return;
     autoSavedAnnotationIdsRef.current.add(annotation.id);
 
-    const preview = annotationToSavedPreview(annotation);
-    const existing = getSavedEvents().find(e => e.id === annotation.run_id);
-    if (existing) {
-      updateSavedEvent(annotation.run_id, {
-        saved_at: Date.now(),
-        properties: {
-          ...(existing.properties ?? {}),
-          annotation_preview: preview,
-        },
-      });
-    } else {
-      saveEvent(buildSavedEventFromRun({
-        run: currentData.run,
-        spans: currentData.spans,
-        annotationPreview: preview,
-      }));
-    }
+    void saveEvent(buildSavedEventFromRun({
+      run: currentData.run,
+      spans: currentData.spans,
+      annotationPreview: annotationToSavedPreview(annotation),
+    }));
   }, []);
 
   const createAnnotationAndSave = useCallback(async (
@@ -1359,14 +1350,19 @@ export function RunDetail({ runId, routeBase, initialData, isReplay, onForkStart
   // The saved card keeps a copy of one annotation. Deleting that annotation
   // left the copy behind, so Saved kept quoting a note the run no longer had.
   const savedForRun = useSavedEvent(runId);
+  const stalePreviewRef = useRef<string | null>(null);
   useEffect(() => {
     if (!runId || !annotationsApi.loaded) return;
     const saved = savedForRun;
     const preview = saved ? getSavedAnnotationPreview(saved) : null;
     if (!saved || !preview || annotationsApi.annotations.some(a => a.id === preview.id)) return;
+    // A refused update puts the stale copy back, which would otherwise send the same update again without end.
+    const stalePreview = `${runId}:${preview.id}`;
+    if (stalePreviewRef.current === stalePreview) return;
+    stalePreviewRef.current = stalePreview;
     const latest = annotationsApi.annotations[annotationsApi.annotations.length - 1];
     const { annotation_preview: _stale, ...rest } = saved.properties ?? {};
-    updateSavedEvent(runId, {
+    void updateSavedEvent(runId, {
       properties: latest ? { ...rest, annotation_preview: annotationToSavedPreview(latest) } : rest,
     });
   }, [runId, savedForRun, annotationsApi.loaded, annotationsApi.annotations]);

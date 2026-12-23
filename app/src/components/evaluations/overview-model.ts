@@ -1,8 +1,7 @@
 import type { Dataset, ExperimentSummary } from "../../../../src/evaluations/protocol";
-import type { HistogramBin } from "../charts/scale";
 
 /** Matches the newest-first window returned by listExperiments. */
-export const EXPERIMENT_LIST_LIMIT = 50;
+export const EXPERIMENT_LIST_LIMIT = 200;
 
 /** Milliseconds until the next list read. MCP and CLI clients start experiments too, so an idle or failing list slows down but never stops. */
 export function experimentRefreshInterval(experiments: readonly ExperimentSummary[] | undefined, failed = false) {
@@ -34,22 +33,28 @@ export function datasetRows(datasets: readonly Dataset[], experiments: readonly 
 export function previousComparable(experiment: ExperimentSummary, experiments: readonly ExperimentSummary[]): ExperimentSummary | null {
   if (experiment.status !== "completed") return null;
   return experiments
-    .filter(item => item.id !== experiment.id && item.status === "completed" && item.datasetId === experiment.datasetId
+    // A partial, regraded or prompt result is no earlier full result, and a pass of the same batch is the same result.
+    .filter(item => item.id !== experiment.id && !item.partial && !item.derivedFrom && !item.origin && item.error === null && (!item.batch || item.batch.id !== experiment.batch?.id) && item.status === "completed" && item.datasetId === experiment.datasetId
       && item.datasetVersion === experiment.datasetVersion && item.datasetHash === experiment.datasetHash
       && item.evaluationVersion === experiment.evaluationVersion && item.snapshotVersion === experiment.snapshotVersion
       && (item.createdAt < experiment.createdAt || item.createdAt === experiment.createdAt && item.id < experiment.id))
     .sort(newestFirst)[0] ?? null;
 }
 
-/** Ten equal 10-point bins of completed experiment pass rates; the last bin includes 100%. */
-export function passRateBins(experiments: readonly ExperimentSummary[]): HistogramBin[] {
-  const completed = experiments.filter(item => item.status === "completed" && item.summary.total > 0 && Number.isFinite(item.summary.passRate));
-  if (!completed.length) return [];
-  const bins = Array.from({ length: 10 }, (_, index) => ({ from: index * 10, to: (index + 1) * 10, count: 0 }));
-  for (const item of completed) bins[Math.min(9, Math.floor(Math.max(0, Math.min(1, item.summary.passRate)) * 10))].count++;
-  return bins;
-}
-
 export function percent(rate: number): string {
   return `${Math.round(rate * 1000) / 10}%`;
+}
+
+/** One row for each batch, at the place of its newest pass. A single pass never stands for its batch. */
+export interface ExperimentRow { experiment: ExperimentSummary; passes: ExperimentSummary[] }
+export function experimentRows(experiments: readonly ExperimentSummary[]): ExperimentRow[] {
+  const seen = new Set<string>();
+  return experiments.flatMap((experiment): ExperimentRow[] => {
+    const { batch } = experiment;
+    if (!batch || batch.passes === 1) return [{ experiment, passes: [experiment] }];
+    if (seen.has(batch.id)) return [];
+    seen.add(batch.id);
+    const passes = experiments.filter(item => item.batch?.id === batch.id).sort((a, b) => a.batch!.pass - b.batch!.pass);
+    return [{ experiment: passes[0], passes }];
+  });
 }

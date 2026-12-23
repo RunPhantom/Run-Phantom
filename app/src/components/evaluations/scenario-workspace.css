@@ -96,6 +96,7 @@
 .scenario-main dt { font-size: 12px; color: var(--rp-ink-muted); }
 .scenario-main dd { margin-top: 6px; }
 .scenario-main dd ol { display: grid; gap: 8px; list-style: decimal; padding-left: 18px; }
+.scenario-main .scenario-unrecorded { display: grid; gap: 8px; margin-top: 8px; font-size: 12px; color: var(--rp-warning); }
 .scenario-main dd li::marker { color: var(--rp-ink-muted); font-size: 11px; }
 @media (prefers-reduced-motion: no-preference) {
   .scenario-content, .scenario-summary { animation: rp-fade-rise var(--rp-dur-rise) var(--rp-ease-standard) both; }

@@ -3,6 +3,7 @@ import { UNAVAILABLE_EVIDENCE, type CheckOutcome, type JsonSource, type Snapshot
 import { fields, object } from "../validation-primitives";
 import { selectPath } from "../../verification/state-select";
 import { oneOf, parsePath, parseToolName, refuse, shown } from "./parsing";
+import { isMasked, isMaskedAt } from "./masks";
 import { cite, evidenceLoss, isAfter, toolInventory, type TimedCall } from "./tool-evidence";
 
 /**
@@ -34,6 +35,7 @@ const fail = (reason: string, spanIds: string[]): Reading => ({ status: "fail", 
 
 function readPath(root: unknown, path: string, where: string, spanIds: string[], judge: (value: unknown) => Judgement): Reading {
   const selected = selectPath(root, path);
+  if (isMaskedAt(root, path)) return unknown(`${path === "" ? where : `${where}, ${shown(path)}`}: the value was masked.`, spanIds);
   if (!selected.found) return fail(`${where}: ${shown(path)} is absent.`, spanIds);
   const judged = judge(selected.value);
   return { actual: selected.value, ...judged, reason: `${path === "" ? where : `${where}, ${shown(path)}`}: ${judged.reason}`, spanIds };
@@ -55,7 +57,7 @@ function readResponse(from: { in: "response" } | { in: "responseJson"; path: str
 }
 
 function readCalls(from: Extract<ValueSource, { tool: string }>, snapshot: Snapshot, judge: (value: unknown) => Judgement): Reading {
-  const inventory = toolInventory(snapshot);
+  const inventory = toolInventory(snapshot, [from.tool]);
   if (inventory.gap !== null) return unknown(inventory.gap);
   const calls = inventory.calls.filter(call => call.name === from.tool), name = shown(from.tool);
   if (!calls.length) return fail(`${name} was never called.`, []);
@@ -65,7 +67,7 @@ function readCalls(from: Extract<ValueSource, { tool: string }>, snapshot: Snaps
     const text = from.in === "toolResult" && call.result?.format === "text";
     const loss = evidenceLoss(evidence) ?? (from.in === "toolResult" && (call.result?.format === null || text && typeof evidence?.value !== "string") ? "are not usable" : null);
     if (loss) return unknown(`${where}: the contents ${loss}.`, spanIds);
-    if (text && from.path !== "") return fail(`${where}: the result is plain text, so ${shown(from.path)} is absent.`, spanIds);
+    if (text && from.path !== "" && !isMasked(evidence?.value)) return fail(`${where}: the result is plain text, so ${shown(from.path)} is absent.`, spanIds);
     return readPath(evidence?.value, from.path, where, spanIds, judge);
   };
   if (from.calls === "last") {

@@ -28,6 +28,7 @@ test("evaluation reports: user downloads JSON/JUnit and a real CLI gate distingu
   const failed = await evaluate(EVALUATION_RUNS.rejected);
   const unknown = await evaluate(EVALUATION_RUNS.mismatch);
   await page.goto(`${runPhantom.url}/evaluations?experimentId=${passed}`);
+  await page.getByRole("region", { name: "Experiment results", exact: true }).getByText("Reports and CI", { exact: true }).click();
   for (const format of ["JSON", "JUnit"]) {
     const downloadPromise = page.waitForEvent("download");
     await page.getByRole("button", { name: `Download ${format} report`, exact: true }).click();
@@ -99,12 +100,15 @@ test("a reviewer can download the full comparison and enforce per-case limits in
   const region = page.getByRole("region", { name: "Experiment comparison", exact: true });
   await region.getByRole("combobox", { name: "Compare baseline" }).selectOption(repaired);
   await region.getByRole("combobox", { name: "Compare candidate" }).selectOption(prior);
-  await region.getByRole("button", { name: "Compare experiments", exact: true }).click();
-  await region.getByRole("button", { name: "Improvements 0", exact: true }).click();
+  await region.getByRole("button", { name: "Fixed 0", exact: true }).click();
   const download = region.getByRole("button", { name: "Download Markdown", exact: true });
   for (const width of [1280, 390]) {
     await page.setViewportSize({ width, height: 920 });
-    await region.getByRole("button", { name: "Compare experiments", exact: true }).focus();
+    await region.getByRole("combobox", { name: "Compare candidate" }).focus();
+    await page.keyboard.press("Tab");
+    await expect(region.getByRole("button", { name: "Copy CI command", exact: true })).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(region.locator("summary").filter({ hasText: /^Details$/ })).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(download).toBeFocused();
     await expect(download).toBeInViewport();

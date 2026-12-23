@@ -1,12 +1,11 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Trash2 } from "lucide-react";
-import type { RuleResult } from "../../api/evaluations";
 import { liveApi, type StandingCheck, type StandingRun } from "../../api/evaluations-f";
 import { Button } from "../ui/button";
 import { ConfirmDialog } from "../ui/confirm-dialog";
 import { Skeleton } from "../ui/skeleton";
-import { ruleLabel } from "./RuleEditor";
+import { checkSentence, explainCheck } from "./check-text";
 import { LiveTrendChart, RunRow } from "./LiveParts";
 import { checksKey, trendKey, trendNotes, trendParts, trendTotals } from "./live-model";
 
@@ -29,7 +28,7 @@ export function LiveCheckCard({ check, days, onEdit, onDeleted }: { check: Stand
   }
   const titleId = `live-check-${check.id}`;
   const list = allRuns ? trend?.recent : trend?.recentFailures.slice(0, FAILURES_SHOWN);
-  const today = trend?.days.at(-1);
+  const today = trend?.days.at(-1), sentences = check.rules.map(checkSentence);
   return <article className="evaluation-panel live-card" aria-labelledby={titleId} data-off={!check.enabled || undefined}>
     <header className="live-card-head">
       <div className="min-w-0">
@@ -43,7 +42,7 @@ export function LiveCheckCard({ check, days, onEdit, onDeleted }: { check: Stand
           <span aria-hidden="true" className="live-switch-track" /><span aria-hidden="true">{check.enabled ? "On" : "Off"}</span></button>
       </div>
     </header>
-    <ul className="live-rule-list" aria-label="A run passes when">{check.rules.map((rule, index) => <li key={index}>{ruleLabel(rule)}</li>)}</ul>
+    {(sentences.length > 1 || sentences[0] !== check.name) && <ul className="live-rule-list" aria-label="A run passes when">{sentences.map((sentence, index) => <li key={index}>{sentence}</li>)}</ul>}
     {error && <p role="alert" className="live-form-error">{error}</p>}
     {trend ? <>
       {query.isError && <p role="alert" className="live-form-error">These numbers may be old. {query.error.message}</p>}
@@ -71,9 +70,8 @@ export function LiveCheckCard({ check, days, onEdit, onDeleted }: { check: Stand
 
 function Reasons({ run, check }: { run: StandingRun; check: StandingCheck }) {
   const told = run.checks.map((result, index) => ({ result, rule: check.rules[index] })).filter(({ result }) => result.status === run.status && run.status !== "pass");
-  // A run that did not finish has the same reason for every rule.
-  const lines = [...new Map(told.map(({ result, rule }) => [reason(result), { result, rule }])).values()];
+  // A run that did not finish has the same reason for every check.
+  const lines = [...new Set(told.map(({ result, rule }) => rule ? explainCheck(rule, result) : result.reason))];
   if (!lines.length) return null;
-  return <ul className="live-reasons">{lines.slice(0, 3).map(({ result }) => <li key={reason(result)}>{reason(result)}</li>)}{lines.length > 3 && <li>And {lines.length - 3} more.</li>}</ul>;
+  return <ul className="live-reasons">{lines.slice(0, 3).map(line => <li key={line}>{line}</li>)}{lines.length > 3 && <li>And {lines.length - 3} more.</li>}</ul>;
 }
-const reason = (result: RuleResult) => result.reason;

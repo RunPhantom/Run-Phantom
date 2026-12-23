@@ -1,7 +1,8 @@
-import { EVALUATION_LIMITS as L, type Rule, type DatasetCaseDraft, type DatasetCase, type DatasetExport, type ExperimentDraft, type JudgeConsent } from "./protocol";
+import { type Assignment, EVALUATION_LIMITS as L, type Rule, type DatasetCaseDraft, type DatasetCase, type DatasetExport, type ExperimentDraft, type JudgeConsent, type RubricRule } from "./protocol";
 import { isSensitiveKey } from "../verification/redaction";
 import { checkFor, isNewCodeKind } from "./checks";
-import { NOT_AVAILABLE } from "./checks/pending";
+import { EVIDENCE_RUBRIC_EVALUATOR_VERSION, evaluatorVersion } from "./evaluator-versions";
+import { isReasoningModel } from "./judge-request";
 import { array, boundedText, error, expectation, fields, isStableKey, KEY_RULE, number, object, parseId, parseVersion, toolName, unsafe } from "./validation-primitives";
 
 export { boundedText, EvaluationError, fields, isToolName, object, parseId, parseVersion } from "./validation-primitives";
@@ -14,6 +15,31 @@ export function parseComparisonPairs(value: unknown) {
     fields(pair, ["baseline", "candidate"]);
     return { baseline: parseId(pair.baseline), candidate: parseId(pair.candidate) };
   });
+}
+function parseRubricOptions(obj: Record<string, unknown>): Pick<RubricRule, "evidence" | "requirements" | "reasoning"> {
+  const options: Pick<RubricRule, "evidence" | "requirements" | "reasoning"> = {};
+  if (Object.hasOwn(obj, "evidence")) {
+    const evidence = object(obj.evidence, "rubric evidence"); fields(evidence, ["toolPath", "toolResults", "expectedAnswer"], "rubric evidence");
+    const [toolPath, toolResults, expectedAnswer] = ["toolPath", "toolResults", "expectedAnswer"].map(name => parseOption(evidence, name));
+    if (toolResults && !toolPath) error("toolResults needs toolPath");
+    options.evidence = { ...(toolPath ? { toolPath } : {}), ...(toolResults ? { toolResults } : {}), ...(expectedAnswer ? { expectedAnswer } : {}) };
+  }
+  if (Object.hasOwn(obj, "requirements")) {
+    const ids = new Set<string>();
+    options.requirements = array(obj.requirements, "requirements", L.MAX_REQUIREMENTS, 1).map(raw => {
+      const item = object(raw, "requirement"); fields(item, ["id", "text"], "requirement");
+      if (typeof item.id !== "string" || !/^[A-Za-z0-9][\w.-]{0,39}$/.test(item.id)) return error("A requirement ID must have 1 to 40 letters, digits, dots, dashes or underscores");
+      if (ids.has(item.id)) error("duplicate requirement ID");
+      ids.add(item.id);
+      const text = boundedText(item.text, "requirement", L.MAX_REQUIREMENT);
+      expectation(text); expectation(item.id);
+      // A line break could end one requirement and start another with a different meaning.
+      if (/[\r\n\u2028\u2029]/.test(text)) error("Write each requirement on one line");
+      return { id: item.id, text };
+    });
+  }
+  if (Object.hasOwn(obj, "reasoning")) options.reasoning = obj.reasoning === "low" ? "low" : error("reasoning must be low or left out");
+  return options;
 }
 export function parseRule(value: unknown): Rule {
   const obj = object(value, "rule");
@@ -32,7 +58,7 @@ export function parseRule(value: unknown): Rule {
       expectation(path);
       const parts = path === "" ? [] : path.split(".");
       if (parts.length > 32 || parts.some((part) => !part || unsafe.has(part) || isSensitiveKey(part))) error("JSON path contains an unsupported or credential-bearing segment");
-      if (!Object.prototype.hasOwnProperty.call(obj, "equals")) error("JSON path rule requires equals");
+      if (!Object.hasOwn(obj, "equals")) error("JSON path rule requires equals");
       expectation(obj.equals);
       if (obj.kind === "toolArgument") {
         const name = toolName(obj.name);
@@ -68,15 +94,18 @@ export function parseRule(value: unknown): Rule {
     }
     case "errors": fields(obj, ["kind", "max"], "error rule"); return { kind: "errors", max: number(obj.max, "maximum errors", true) };
     case "rubric": {
-      if (obj.provider === "local" || Object.hasOwn(obj, "evidence") || Object.hasOwn(obj, "requirements")) error(NOT_AVAILABLE);
-      fields(obj, ["kind", "provider", "model", "rubric", "threshold"], "rubric rule");
-      if (obj.provider !== "openai" && obj.provider !== "anthropic") error("unsupported judge provider");
+      fields(obj, ["kind", "provider", "model", "rubric", "threshold", "evidence", "requirements", "reasoning"], "rubric rule");
+      if (obj.provider !== "openai" && obj.provider !== "anthropic" && obj.provider !== "local") return error("unsupported judge provider");
       const model = boundedText(obj.model, "judge model");
       const rubric = boundedText(obj.rubric, "rubric", L.MAX_RUBRIC);
       expectation(model); expectation(rubric);
       const threshold = number(obj.threshold, "threshold");
       if (threshold > 1) error("threshold must be between 0 and 1");
-      return { kind: "rubric", provider: obj.provider, model, rubric, threshold };
+      const rule: RubricRule = { kind: "rubric", provider: obj.provider, model, rubric, threshold, ...parseRubricOptions(obj) };
+      if (rule.reasoning && !isReasoningModel(rule)) error("reasoning can be set only for an OpenAI reasoning model");
+      // The answers are yes or no, so a lower threshold would pass a check with a broken requirement.
+      if (evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION && threshold !== 1) error("A rubric that is judged by requirement needs threshold 1");
+      return rule;
     }
     default: return isNewCodeKind(obj.kind) ? checkFor(obj.kind).parse(obj) : error("unsupported rule kind");
   }
@@ -100,15 +129,15 @@ export function parseCaseDrafts(value: unknown): DatasetCaseDraft[] {
     const obj = object(raw, "case");
     fields(obj, ["id", "name", "input", "sourceRunId", "sourceSpanId", "tags", "rules", "key", "expectedAnswer"], "case");
     const rules = array(obj.rules, "case rules", L.MAX_RULES, 1).map(parseRule);
-    const id = Object.prototype.hasOwnProperty.call(obj, "id") ? parseId(obj.id) : undefined;
+    const id = Object.hasOwn(obj, "id") ? parseId(obj.id) : undefined;
     if (id && ids.has(id)) error("duplicate case ID");
     if (id) ids.add(id);
     const tags = array(obj.tags === undefined ? [] : obj.tags, "tags", L.MAX_TAGS);
-    const sourceRunId = Object.prototype.hasOwnProperty.call(obj, "sourceRunId") ? parseId(obj.sourceRunId) : undefined;
-    const sourceSpanId = Object.prototype.hasOwnProperty.call(obj, "sourceSpanId") ? parseId(obj.sourceSpanId) : undefined;
+    const sourceRunId = Object.hasOwn(obj, "sourceRunId") ? parseId(obj.sourceRunId) : undefined;
+    const sourceSpanId = Object.hasOwn(obj, "sourceSpanId") ? parseId(obj.sourceSpanId) : undefined;
     if (sourceSpanId && !sourceRunId) error("sourceSpanId requires sourceRunId");
     return { ...(id ? { id } : {}), name: boundedText(obj.name, "case name"),
-      ...(Object.prototype.hasOwnProperty.call(obj, "input") ? { input: boundedText(obj.input, "case input", L.MAX_TEXT_BYTES, true) } : {}),
+      ...(Object.hasOwn(obj, "input") ? { input: boundedText(obj.input, "case input", L.MAX_TEXT_BYTES, true) } : {}),
       ...(sourceRunId ? { sourceRunId } : {}), ...(sourceSpanId ? { sourceSpanId } : {}),
       tags: tags.map((tag) => boundedText(tag, "tag", 64)), rules, ...parseCaseExtras(obj, keys) };
   });
@@ -139,11 +168,9 @@ function parseOption(value: Record<string, unknown>, name: string): true | undef
   if (!Object.hasOwn(value, name)) return undefined;
   return value[name] === true || error(`${name} must be true or left out`);
 }
-export function parseExperimentDraft(value: unknown): ExperimentDraft {
-  const obj = object(value); fields(obj, ["datasetId", "version", "name", "assignments", "allowModelJudges", "judgeConsent", "reuseJudgeResults", "allowMissing", "caseIds"]);
+export function parseAssignments(value: unknown): Assignment[] {
   const seen = new Set<string>();
-  const allowMissing = parseOption(obj, "allowMissing"), reuseJudgeResults = parseOption(obj, "reuseJudgeResults");
-  const assignments = array(obj.assignments, "candidate assignments", L.MAX_CASES, 1).map((raw) => {
+  return array(value, "candidate assignments", L.MAX_CASES, 1).map((raw) => {
     const assignment = object(raw, "assignment"); fields(assignment, ["caseId", "runId", "outputSpanId", "expectedUpdatedAt", "expectedSnapshotTag"], "assignment");
     const caseId = parseId(assignment.caseId);
     if (seen.has(caseId)) error("duplicate case assignment"); seen.add(caseId);
@@ -156,6 +183,11 @@ export function parseExperimentDraft(value: unknown): ExperimentDraft {
       ...(Object.prototype.hasOwnProperty.call(assignment, "expectedUpdatedAt") ? { expectedUpdatedAt: number(assignment.expectedUpdatedAt, "expectedUpdatedAt", true) } : {}),
       ...(typeof tag === "string" ? { expectedSnapshotTag: tag } : {}) };
   });
+}
+export function parseExperimentDraft(value: unknown): ExperimentDraft {
+  const obj = object(value); fields(obj, ["datasetId", "version", "name", "assignments", "allowModelJudges", "judgeConsent", "reuseJudgeResults", "allowMissing", "caseIds"]);
+  const allowMissing = parseOption(obj, "allowMissing"), reuseJudgeResults = parseOption(obj, "reuseJudgeResults");
+  const assignments = parseAssignments(obj.assignments);
   if (Object.prototype.hasOwnProperty.call(obj, "allowModelJudges") && typeof obj.allowModelJudges !== "boolean") error("allowModelJudges must be boolean");
   let caseIds: string[] | undefined;
   if (Object.hasOwn(obj, "caseIds")) {

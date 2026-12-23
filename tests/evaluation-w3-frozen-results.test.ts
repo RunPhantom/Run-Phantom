@@ -5,7 +5,7 @@ import path from "node:path";
 import { clearAll, closeDb, getDrizzleDb } from "../src/db";
 import { createEvaluationService } from "../src/evaluations/service";
 import { RUNPHANTOM_SECRET_STORE_PATH_ENV } from "../src/secret-store";
-import { buildFrozenResults, FROZEN_RESULTS, readFrozenResults } from "./fixtures/evaluation-frozen-results";
+import { buildFrozenResults, FROZEN_RESULTS, readFrozenResults, withoutAdditions } from "./fixtures/evaluation-frozen-results";
 
 const names = ["RUNPHANTOM_DB_PATH", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "RUNPHANTOM_OPENAI_API_KEY", "RUNPHANTOM_ANTHROPIC_API_KEY", RUNPHANTOM_SECRET_STORE_PATH_ENV];
 const saved = new Map(names.map(name => [name, process.env[name]]));
@@ -27,9 +27,43 @@ afterAll(() => {
   rmSync(directory, { recursive: true, force: true });
 });
 
+/** Clearer sentences for the same verdicts. A wording that is not listed here, or any other change, still fails. */
+const REWORDED: ReadonlyArray<[now: string, before: string]> = [
+  ["The response contains the expected text.", "Applied contains to the selected captured response"],
+  ["The response does not contain the expected text.", "Applied contains to the selected captured response"],
+  ["The response does not contain the unwanted text.", "Applied notContains to the selected captured response"],
+  ["The response contains text it must not.", "Applied notContains to the selected captured response"],
+  ["The response is valid JSON.", "Selected response is valid JSON"],
+  ["The response is not valid JSON.", "Selected response is not valid JSON"],
+  ["Response JSON, refund.amount is the expected value.", "Compared the selected JSON value using structural equality"],
+  ["Response JSON, refund.amount is not the expected value.", "Compared the selected JSON value using structural equality"],
+  ["The tools were called in the expected order.", "Compared the recorded normalized tool calls with the declared requirement"],
+  ["find_order was never called.", "Compared the recorded normalized tool calls with the declared requirement"],
+  ["issue_refund was called 1 time with the same orderId. The limit is 1.", "Observed 1 attempt(s) for the busiest key against a limit of 1"],
+  ["issue_refund was called 2 times with the same orderId. The limit is 1.", "Observed 2 attempt(s) for the busiest key against a limit of 1"],
+  ["A call to issue_refund has no readable text in orderId, so repeats cannot be counted.", "A matching call lacks a usable string grouping key"],
+  ["Every call to issue_refund has the expected amount.", "Every captured call with the declared name has the expected argument value"],
+  ["issue_refund call 1 input, amount is not the expected value.", "A captured tool call has a different argument value"],
+  ["The input of a call to issue_refund was not captured in full.", "Tool argument or identity evidence is missing, withheld, incomplete, redacted, truncated or invalid"],
+  ["The run cost 0.0012 USD. The limit is 0.01.", "Recorded costUsd 0.0012 is within the declared maximum 0.01"],
+  ["The run took 50 ms. The limit is 60.", "Recorded durationMs 50 is within the declared maximum 60"],
+  ["The run took 90 ms. The limit is 60.", "Recorded durationMs 90 exceeds the declared maximum 60"],
+  ["No step failed.", "Compared recorded error spans with the declared maximum"],
+  ["The trace has no finished end, so later steps may be missing.", "Captured trace is incomplete; a finished-run outcome cannot be certified"],
+];
+/** What an older build would have written: saved rows hold JSON text, and reports hold reasons inside longer text. */
+function asBefore(value: unknown): Record<string, any> {
+  const stripped = JSON.parse(JSON.stringify(withoutAdditions(value)), (key, item) => key === "data" && typeof item === "string" ? JSON.stringify(withoutAdditions(JSON.parse(item))) : item);
+  return JSON.parse(REWORDED.reduce((text, [now, before]) => text.replaceAll(now, before), JSON.stringify(stripped)));
+}
+
 describe("results saved before the third evaluation wave", () => {
-  test("the same runs still give identical hashes, snapshots, verdicts, judge requests and reports", async () => {
-    const built = await buildFrozenResults();
+  test("the same runs still give identical hashes, snapshots, verdicts, judge requests and reports, apart from new fields and listed wording", async () => {
+    const built = asBefore(await buildFrozenResults()), { requested } = built.snapshots;
+    // The one verdict that was meant to change: a tool the model asked for, without a recorded run, no longer reads as "no tool was called".
+    expect(requested.snapshot).toEqual({ ...frozen.snapshots.requested.snapshot, toolsComplete: false, unrecordedTools: ["issue_refund"],
+      warnings: [expect.stringContaining("The model requested a tool that has no recorded execution (issue_refund)")], metrics: { ...frozen.snapshots.requested.snapshot.metrics, toolCalls: null } });
+    built.snapshots.requested = frozen.snapshots.requested;
     // Compare sections first, so that a difference names the contract that moved.
     for (const key of Object.keys(frozen)) expect(built[key]).toEqual(frozen[key]);
     expect(JSON.stringify(built)).toBe(JSON.stringify(frozen));

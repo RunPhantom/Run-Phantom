@@ -5,6 +5,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync } from "node:
 import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { childWaitMs } from "./helpers/state-wait";
 
 const directory = mkdtempSync(path.join(realpathSync(tmpdir()), "rp-request-lifecycle-"));
 const owned: ChildProcess[] = [];
@@ -26,7 +27,7 @@ async function startDaemon(name: string) {
   owned.push(daemon);
   const exited = once(daemon, "exit");
   const base = `http://127.0.0.1:${port}`;
-  for (let attempt = 0; attempt < 400; attempt++) {
+  for (let attempt = 0; attempt < childWaitMs(10_000) / 25; attempt++) {
     try { const health = await fetch(base + "/health"); if (health.ok && (await health.json()).pid === daemon.pid) return { daemon, exited, base, port }; } catch { /* Await owned health. */ }
     await Bun.sleep(25);
   }
@@ -44,7 +45,7 @@ test("a rejected async route is answered instead of left hanging", async () => {
   expect(await response.json()).toEqual({ error: "request failed" });
   daemon.kill("SIGTERM");
   expect(await exitsWithin(exited, 5000)).toBe(true);
-}, 20000);
+}, childWaitMs(20_000));
 
 test("SIGTERM exits while a request is still in flight", async () => {
   const { daemon, exited, port } = await startDaemon("in-flight");
@@ -56,4 +57,4 @@ test("SIGTERM exits while a request is still in flight", async () => {
   daemon.kill("SIGTERM");
   expect(await exitsWithin(exited, 5000)).toBe(true);
   socket.destroy();
-}, 20000);
+}, childWaitMs(20_000));

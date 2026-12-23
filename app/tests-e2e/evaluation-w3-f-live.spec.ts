@@ -17,10 +17,12 @@ test("live checks: a check made by keyboard tries old runs, then catches a new f
   await expect(dialog.getByLabel("Name", { exact: true })).toBeFocused();
   await page.keyboard.type("No step fails");
   await dialog.getByRole("button", { name: "Try it on the last 100 runs" }).press("Enter");
-  await expect(dialog.getByRole("status")).toContainText("Of the last 3 runs: 1 pass, 1 fail, 1 did not finish.");
+  await expect(dialog.getByRole("status").last()).toContainText("Of the last 3 runs: 1 pass, 1 fail, 1 did not finish.");
   await expect(dialog.getByRole("link", { name: /Open the newest failure/ })).toHaveAttribute("href", `/runs/${liveRunId("old-2")}`);
   await dialog.getByLabel("Name", { exact: true }).press("Enter");
   await expect(dialog).toHaveCount(0);
+  const [saved] = await (await request.get(`${url}/api/evaluations/standing-checks`)).json() as StandingCheck[];
+  expect(saved.rules).toEqual([{ kind: "errors", max: 0 }]);
   const check = card(page, "No step fails");
   await expect(check).toContainText("0 failed today");
   await expect(check).toContainText("0 passed");
@@ -34,6 +36,32 @@ test("live checks: a check made by keyboard tries old runs, then catches a new f
   await expect(check.getByRole("region", { name: "Latest runs" }).getByRole("listitem").filter({ hasText: "Passed" })).toHaveCount(1);
   await check.getByRole("button", { name: "View as table" }).click();
   await expect(check.getByRole("row").last()).toContainText("11");
+});
+
+test("live checks: the picker offers no model and the names of the latest run, and an unfinished check stops the save", async ({ page, request, runPhantom: { url } }) => {
+  await captureLive(request, url, [{ id: "twice", refunds: 2 }]);
+  await page.goto(live(url));
+  await page.getByRole("button", { name: "New live check" }).click();
+  const dialog = page.getByRole("dialog", { name: "New live check" });
+  await dialog.getByLabel("Name", { exact: true }).fill("One refund");
+  await dialog.getByRole("button", { name: "Add a check" }).press("Enter");
+  const picker = page.getByRole("dialog", { name: "Add a check" });
+  await expect(picker.getByRole("button", { name: /model judges/i })).toHaveCount(0);
+  await page.keyboard.type("twice");
+  await page.keyboard.press("Enter");
+  await expect(picker).toHaveCount(0);
+  const added = dialog.getByRole("group", { name: "Check 2" });
+  await dialog.getByRole("button", { name: "Start checking" }).click();
+  await expect(dialog.getByRole("alert").filter({ hasText: "Finish check 2 or remove it." })).toBeVisible();
+  await expect(added.locator("datalist option[value='issue_refund']")).toHaveCount(1);
+  await added.getByLabel("Tool", { exact: true }).fill("issue_refund");
+  await dialog.getByRole("button", { name: "Try it on the last 100 runs" }).click();
+  await expect(dialog.getByText("Of the last 1 run: 0 pass, 1 fail.")).toBeVisible();
+  await dialog.getByRole("button", { name: "Start checking" }).click();
+  await expect(dialog).toHaveCount(0);
+  await expect(card(page, "One refund").getByRole("list", { name: "A run passes when" })).toContainText("issue_refund is called at most once");
+  await captureLive(request, url, [{ id: "again", refunds: 2 }]);
+  await expect(card(page, "One refund")).toContainText("issue_refund was called 2 times. The limit is 1.", { timeout: 15_000 });
 });
 
 test("live checks: a check can be paused, changed and deleted, and each says what happens to its numbers", async ({ page, request, runPhantom: { url } }) => {

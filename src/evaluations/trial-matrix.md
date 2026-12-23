@@ -1,6 +1,6 @@
 # Investigate repeated failures
 
-In **Evaluations → Experiments**, open **Repeated trials**, choose two to twenty finished experiments and select **Analyze selected trials**. The picker shows up to fifty recent experiments. The first selection sets the dataset revision. Each case needs a distinct capture in every selected experiment. Regrading one capture cannot demonstrate repeatability.
+In **Evaluations → Experiments**, tick two to twenty finished experiments and choose **View as repeats**. They must share one dataset revision and the same check versions. Each case needs a distinct capture in every selected experiment. Regrading one capture cannot demonstrate repeatability.
 
 The matrix follows selection order. Choose a verdict, or a trial name in the case details, to open its experiment. Choose a case name to see which checks failed in each attempt, open the source run or send it to the review queue for inspection. Opening a link never adds an item to a queue. Frozen experiment evidence survives deletion of the source run.
 
@@ -19,7 +19,7 @@ Two additional filters can overlap these groups. **Repeated failures** identifie
 
 The review summary counts individual case and experiment pairs. A false pass means the automatic verdict passed and the latest retained human rating failed. A false fail means the reverse. Inconclusive outcomes, cancelled experiments and experiments with execution errors remain in the matrix. Their reviews are excluded from agreement. Unreviewed outcomes contribute no rating. These comparisons apply to the whole case, which may have several checks.
 
-Run the analysis again to pick up new reviews. Clearing the workspace, from any tab, removes the analysis and its selection. No experiment, evaluator, tool or provider is run again. Reviews leave the machine verdict and the all-trial gate unchanged. The displayed pass fraction describes the selected captures. It makes no assumption that the trials were independent.
+Choose **Refresh** to pick up new reviews. Clearing the workspace, from any tab, removes the analysis and its selection. No experiment, evaluator, tool or provider is run again. Reviews leave the machine verdict and the all-trial gate unchanged. The displayed pass fraction describes the selected captures. It makes no assumption that the trials were independent.
 
 ## Read the export
 

@@ -7,7 +7,7 @@ import { Select } from "../../components/evaluations/field";
 import { LiveNavigation, RunActions, When } from "../../components/evaluations/LiveParts";
 import { MarkPattern, PatternList, PatternState, samePattern } from "../../components/evaluations/PatternList";
 import { failuresKey, LIVE_KEY, PATTERN_STATES, PATTERNS_PATH, patternFacts, patternMarks, patternTitle, runs, useLiveRefresh } from "../../components/evaluations/live-model";
-import { ruleLabel } from "../../components/evaluations/RuleEditor";
+import { checkSentence } from "../../components/evaluations/check-text";
 import { Button } from "../../components/ui/button";
 import { EmptyPanel } from "../../components/ui/empty-panel";
 import { Skeleton } from "../../components/ui/skeleton";
@@ -89,7 +89,7 @@ function PatternDetail({ pattern, range, alert }: { pattern: FailurePattern; ran
     {alert}
     <section aria-label="What these runs share" className="evaluation-panel">
       <dl className="live-facts">
-        {pattern.check && <div><dt>Rule</dt><dd>{ruleLabel(pattern.check.rule)}</dd></div>}
+        {pattern.check && <div><dt>Check</dt><dd>{checkSentence(pattern.check.rule)}</dd></div>}
         {patternFacts(pattern).map(fact => <div key={fact.label}><dt>{fact.label}</dt><dd>{fact.value}</dd></div>)}
         <div><dt>First seen</dt><dd><When at={pattern.firstSeen} /></dd></div><div><dt>Last seen</dt><dd><When at={pattern.lastSeen} /></dd></div>
       </dl>

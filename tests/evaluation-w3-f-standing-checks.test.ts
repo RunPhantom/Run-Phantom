@@ -154,7 +154,7 @@ test("an unfinished run without an agent is reported to a check on one agent, no
 test("a model check, an eleventh check and a wrong draft are refused", async () => {
   const rubric = { kind: "rubric", provider: "openai", model: "gpt-6-luna", rubric: "Is polite", threshold: 1 };
   for (const [body, message] of [
-    [{ name: "x", agent: null, enabled: true, rules: [rubric] }, "cannot use a model"], [{ name: "x", agent: null, enabled: true, rules: [] }, "rules"],
+    [{ name: "x", agent: null, enabled: true, rules: [rubric] }, "cannot ask a model"], [{ name: "x", agent: null, enabled: true, rules: [] }, "rules"],
     [{ name: " ", agent: null, enabled: true, rules: noErrors }, "name"], [{ name: "x", agent: "", enabled: true, rules: noErrors }, "agent"],
     [{ name: "x", agent: null, enabled: "yes", rules: noErrors }, "enabled"], [{ name: "x", agent: null, enabled: true, rules: noErrors, extra: 1 }, "unsupported"],
   ] as const) {

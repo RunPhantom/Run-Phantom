@@ -1,0 +1,51 @@
+import type { Rule } from "../../../../src/evaluations/protocol";
+import type { RunFacts } from "./run-facts";
+import { newRubricDraft } from "./rule-forms/rubric";
+
+export interface CheckOption { id: string; label: string; hint: string; words: string; create: (facts: RunFacts) => Rule }
+interface CheckGroup { title: string; options: CheckOption[] }
+const only = (names: readonly string[]) => names.length === 1 ? names[0] : "";
+
+/** Each entry says what it checks. Nobody needs to know the name of a check type. */
+export const CHECK_GROUPS: CheckGroup[] = [
+  { title: "Response", options: [
+    { id: "contains", label: "Response contains some text", hint: "An amount, a name or a phrase that must be there.", words: "includes says mentions output", create: () => ({ kind: "output", operation: "contains", value: "" }) },
+    { id: "not-contains", label: "Response does not contain some text", hint: "Words that must never appear.", words: "excludes avoids output", create: () => ({ kind: "output", operation: "notContains", value: "" }) },
+    { id: "equals", label: "Response is exactly some text", hint: "Only for replies that never vary.", words: "same equal output", create: () => ({ kind: "value", from: { in: "response" }, test: { is: "equals", value: undefined } }) },
+    { id: "pattern", label: "Response matches a pattern", hint: "Text with slots, for example {any}${number}{any}.", words: "regex format slot output", create: () => ({ kind: "value", from: { in: "response" }, test: { is: "pattern", pattern: "" } }) },
+    { id: "json-field", label: "A field in the response JSON has a value", hint: "Compare text, a number, true or false, or a list.", words: "path property equals between range", create: facts => ({ kind: "value", from: { in: "responseJson", path: facts.responseFields[0] ?? "" }, test: { is: "equals", value: undefined } }) },
+    { id: "shape", label: "Response JSON has the right shape", hint: "Learn the fields and types from this run.", words: "schema structure fields types", create: () => ({ kind: "shape", from: { in: "responseJson", path: "" }, shape: { type: "object", fields: {} } }) },
+    { id: "json", label: "Response is valid JSON", hint: "Any JSON value is fine.", words: "parse", create: () => ({ kind: "json" }) },
+  ] },
+  { title: "Tools", options: [
+    { id: "called", label: "A tool is called", hint: "At least once.", words: "required uses", create: facts => ({ kind: "tools", operation: "required", names: facts.tools.length === 1 ? [...facts.tools] : [] }) },
+    { id: "never-called", label: "A tool is never called", hint: "For actions that must not happen.", words: "forbidden not avoid", create: () => ({ kind: "tools", operation: "forbidden", names: [] }) },
+    { id: "only-tools", label: "Only these tools may be called", hint: "Anything else fails.", words: "allowed permitted", create: facts => ({ kind: "tools", operation: "allowed", names: facts.tools.slice(0, 20) }) },
+    { id: "count", label: "A tool is called at most a number of times", hint: "Catches repeated work, such as a second refund for one order.", words: "limit repeat twice duplicate same", create: facts => ({ kind: "toolCount", name: only(facts.tools), groupBy: "", max: 1 }) },
+    { id: "order", label: "Tools are called in this order", hint: "Other calls may happen in between.", words: "sequence before after", create: () => ({ kind: "tools", operation: "sequence", names: [] }) },
+    { id: "path", label: "The run uses an exact tool path", hint: "Every call, with the arguments you choose.", words: "trajectory calls exact", create: () => ({ kind: "calls", order: "same", extra: "forbid", calls: [] }) },
+    { id: "argument", label: "A tool is given the right value", hint: "Compare one argument of the call.", words: "argument input parameter", create: facts => ({ kind: "value", from: { in: "toolArgument", tool: only(facts.tools), path: "", calls: "every" }, test: { is: "equals", value: undefined } }) },
+    { id: "result", label: "A tool returns the right value", hint: "Compare one field of the result.", words: "result output response returned", create: facts => ({ kind: "value", from: { in: "toolResult", tool: only(facts.tools), path: "", calls: "every" }, test: { is: "equals", value: undefined } }) },
+  ] },
+  { title: "Limits", options: [
+    { id: "errors", label: "No step fails", hint: "Or allow a fixed number of failed steps.", words: "errors failure", create: () => ({ kind: "errors", max: 0 }) },
+    { id: "tokens", label: "Uses at most a number of tokens", hint: "Input, output or both.", words: "budget usage", create: () => ({ kind: "budget", metric: "totalTokens", max: undefined as unknown as number }) },
+    { id: "duration", label: "Finishes within a time", hint: "The whole run, or its tool calls.", words: "latency slow speed ms duration", create: () => ({ kind: "budget", metric: "durationMs", max: undefined as unknown as number }) },
+    { id: "cost", label: "Costs at most an amount", hint: "Uses the cost that the run reported.", words: "price usd money budget", create: () => ({ kind: "budget", metric: "costUsd", max: undefined as unknown as number }) },
+    { id: "model-calls", label: "Makes at most a number of model calls", hint: "Catches agents that loop.", words: "llm steps loop", create: () => ({ kind: "limit", measure: "modelCalls" }) },
+  ] },
+  { title: "Judge", options: [
+    { id: "judge", label: "A model judges the response", hint: "Sends data to the provider. An experiment asks first.", words: "llm rubric quality openai anthropic", create: () => ({ kind: "rubric", ...newRubricDraft(), threshold: 1 }) },
+  ] },
+  { title: "Your code", options: [
+    { id: "reported", label: "A check from your own code passes", hint: "Your agent reports it as a span event.", words: "reported custom event runphantom.check", create: facts => ({ kind: "reported", name: only(facts.reported) }) },
+  ] },
+];
+
+export function findChecks(query: string, without: readonly string[] = []): CheckGroup[] {
+  const wanted = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  return CHECK_GROUPS.map(group => ({ ...group, options: group.options.filter(({ id, label, hint, words }) => {
+    const text = `${group.title} ${label} ${hint} ${words}`.toLowerCase();
+    return !without.includes(id) && wanted.every(word => text.includes(word));
+  }) })).filter(group => group.options.length);
+}
