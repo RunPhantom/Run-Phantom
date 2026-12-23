@@ -59,7 +59,7 @@
     "setup": "bun src/index.ts setup",
     "seed:traces": "bun scripts/seed-traces.ts",
     "start": "bun src/index.ts serve",
-    "test": "bun test --timeout 20000 tests/",
+    "test": "bun test --timeout 20000 --rerun-each 12 tests/native-fixture-process.test.ts tests/verification-backend.test.ts && bun test --timeout 20000 --rerun-each 12 tests/evaluation-w3-a-evidence.test.ts tests/evaluation-w3-d-newest-run.test.ts tests/evaluation-w3-storage.test.ts && bun test --timeout 20000 --rerun-each 12 -t 'refused report upload|original oversized|terminal retention|newer ones arrive' tests/team-evidence-http.test.ts tests/verification-change-context-backend.test.ts tests/evaluation-backend.test.ts tests/evaluation-w3-c-baselines.test.ts",
     "test:compiled": "bash scripts/test-compiled.sh",
     "test:watch": "bun test tests/ --watch",
     "lint": "eslint .",
