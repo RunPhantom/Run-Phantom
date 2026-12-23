@@ -866,6 +866,14 @@ export const standing_results = sqliteTable("standing_results", {
   check("standing_results_status", sql`${t.status} IN ('pass','fail','inconclusive')`),
 ]);
 
+/** The newest answer of a model judge about a whole run. The facts of a review are never stored, because they are read from the trace. */
+export const run_reviews = sqliteTable("run_reviews", {
+  run_id: text("run_id").primaryKey().references(() => runs.id, { onDelete: "cascade" }),
+  run_updated_at: integer("run_updated_at").notNull(),
+  record: text("record").notNull(),
+  reviewed_at: integer("reviewed_at").notNull(),
+}, t => [check("run_reviews_size", sql`json_valid(${t.record}) AND length(cast(${t.record} AS BLOB))<=65536`)]);
+
 export const failure_marks = sqliteTable("failure_marks", {
   signature_key: text("signature_key").primaryKey(),
   resolved_at: integer("resolved_at").notNull(),
