@@ -64,6 +64,12 @@ export function duration(ms: number | null): string {
   return minutes < 60 ? `${minutes} min ${seconds % 60} s` : `${Math.floor(minutes / 60)} h ${minutes % 60} min`;
 }
 
+/** Two times that would look the same are shown in milliseconds. */
+function times(first: number, second: number): [string, string] {
+  const pair: [string, string] = [duration(first), duration(second)];
+  return pair[0] === pair[1] ? [`${first} ms`, `${second} ms`] : pair;
+}
+
 type Priced = Pick<RunListRow, "known_cost_usd" | "known_cost_source" | "cost_unknown_calls">;
 /** As in the app, a sum that leaves out calls without a price is a lower bound. */
 export function cost({ known_cost_usd: usd, known_cost_source: source, cost_unknown_calls: missing }: Priced): string {
@@ -202,15 +208,19 @@ export function stepTree<T extends { id: string; parent_id: string | null }>(ste
   return result;
 }
 
-interface StoredStep { attributes: string | null; output_payload: string | null }
+const payload = (daemon: Daemon, run: RunListRow, id: string, target: "input" | "output") =>
+  daemon.read<Payload>(`/api/spans/${encodeURIComponent(id)}/payload?${new URLSearchParams({ target, run_id: run.id, max_chars: String(LIMIT.payload), format: "text" })}`);
 
 /** The recorded reason, whole if the step reported one, or else what Home says. */
 async function reason(daemon: Daemon, run: RunListRow, id: string): Promise<string> {
-  const step = await daemon.read<StoredStep>(`/api/spans/${encodeURIComponent(id)}?${new URLSearchParams({ run_id: run.id })}`);
+  const step = await daemon.read<{ attributes: string | null }>(`/api/spans/${encodeURIComponent(id)}?${new URLSearchParams({ run_id: run.id })}`);
   let attributes: Record<string, unknown> | null = null;
   try { attributes = JSON.parse(step.attributes ?? "null") as Record<string, unknown> | null; } catch { /* Without readable attributes the output may still say why. */ }
   const reported = ERROR_KEYS.map(key => attributes?.[key]).find(value => typeof value === "string" && value.trim());
-  return flat(reported ?? errorMessage(step) ?? "") || "no reason was recorded";
+  if (reported !== undefined) return flat(reported);
+  // Many tools say why only in their output. Half of a long JSON output cannot be read, and then the output itself has to be.
+  const output = await payload(daemon, run, id, "output"), why = errorMessage({ attributes: step.attributes, output_payload: typeof output.value === "string" ? output.value : null });
+  return flat(why) || "no reason was recorded";
 }
 
 /** Failed steps without a failed step inside them. A parent usually fails because of what is inside it. */
@@ -233,8 +243,8 @@ async function showRun(args: readonly string[], daemon: Daemon, width: number): 
   const wanted = flags.values.get("step");
   if (wanted !== undefined) return showStep(daemon, run, outline, wanted, flags.json);
   const failures = innermostFailures(outline.spans), shown = failures.slice(0, LIMIT.failures), reasons: string[] = [];
-  for (const step of shown) reasons.push(await reason(daemon, run, step.id));
-  if (flags.json) return json({ run, steps: outline.spans, failed_steps: failures.map((step, at) => ({ id: step.id, name: step.name, ...(at < reasons.length ? { reason: reasons[at] } : {}) })) });
+  for (const step of flags.json ? failures : shown) reasons.push(await reason(daemon, run, step.id));
+  if (flags.json) return json({ run, steps: outline.spans, failed_steps: failures.map((step, at) => ({ id: step.id, name: step.name, reason: reasons[at] })) });
   const out = [`${line(run.agent ?? run.name ?? run.id, 80)}: ${statusText(run)}`,
     `${idText(run.id)}, started ${started(run.started_at)}`,
     `Time ${duration(run.duration_ms)}, tokens ${tokens(run)}, cost ${cost(run)}${run.primary_model ? `, model ${line(run.primary_model, 80)}` : ""}`];
@@ -264,8 +274,7 @@ async function showStep(daemon: Daemon, run: RunListRow, outline: Outline, refer
   if (!matches.length) throw new Stop(`No step of this run starts with ${line(reference, 80)}.`);
   if (matches.length > 1) throw new Stop(`${matches.length} steps start with ${line(reference, 80)}. Give more of the id.`);
   const [step] = matches;
-  const read = (target: "input" | "output") => daemon.read<Payload>(`/api/spans/${encodeURIComponent(step.id)}/payload?${new URLSearchParams({ target, run_id: run.id, max_chars: String(LIMIT.payload), format: "text" })}`);
-  const [input, output] = [await read("input"), await read("output")], why = step.status === "ERROR" ? await reason(daemon, run, step.id) : null;
+  const [input, output] = [await payload(daemon, run, step.id, "input"), await payload(daemon, run, step.id, "output")], why = step.status === "ERROR" ? await reason(daemon, run, step.id) : null;
   if (asJson) return json({ step, ...(why === null ? {} : { reason: why }), input, output });
   const section = (title: string, { value, total_chars, truncated }: Payload) => {
     const text = plainText(typeof value === "string" ? value : value === null ? "" : JSON.stringify(value, null, 2));
@@ -317,11 +326,11 @@ async function compareRuns(args: readonly string[], daemon: Daemon, width: numbe
     if (row.reordered) moved.push(name);
     const changed = row.fields.filter(field => field.state === "changed"), partly = row.fields.some(hidden);
     if (!changed.length) { if (partly) unclear++; else same++; continue; }
-    if (changed.length === 1 && changed[0].name === "duration_ms" && !partly) { timed.push(`${name} ${duration(changed[0].baseline.value as number)} -> ${duration(changed[0].candidate.value as number)}`); continue; }
+    if (changed.length === 1 && changed[0].name === "duration_ms" && !partly) { timed.push(`${name} ${times(changed[0].baseline.value as number, changed[0].candidate.value as number).join(" -> ")}`); continue; }
     const entry = [`changed             ${name}`];
     for (const field of changed) {
       const label = FIELD[field.name] ?? field.name;
-      const pair = field.name === "duration_ms" ? [duration(field.baseline.value as number), duration(field.candidate.value as number)] : difference(field.baseline, field.candidate);
+      const pair = field.name === "duration_ms" ? times(field.baseline.value as number, field.candidate.value as number) : difference(field.baseline, field.candidate);
       if (typeof pair === "string") entry.push(`    ${label}: ${pair}`);
       else if (cells(pair[0]) + cells(pair[1]) < 60) entry.push(`    ${label}: ${pair[0]} -> ${pair[1]}`);
       else entry.push(clip(`    ${label}, first:  ${pair[0]}`, width), clip(`    ${label}, second: ${pair[1]}`, width));

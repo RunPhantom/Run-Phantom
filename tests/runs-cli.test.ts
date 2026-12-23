@@ -12,7 +12,7 @@ const NOW = Date.now(), PASSED = "aaaa1111" + "0".repeat(23) + "1", FAILED = "aa
 const ESCAPE = "\u001b]0;owned\u0007\u001b[2J";
 let directory: string, url: string, close: () => Promise<void>;
 
-const LONG_A = "cccc4444" + "0".repeat(23) + "4", LONG_B = "dddd5555" + "0".repeat(23) + "5", MANY = "eeee6666" + "0".repeat(23) + "6";
+const LONG_A = "cccc4444" + "0".repeat(23) + "4", LONG_B = "dddd5555" + "0".repeat(23) + "5", MANY = "eeee6666" + "0".repeat(23) + "6", OUTPUT_ONLY = "ffff7777" + "0".repeat(23) + "7", TIMED = "ffff8888" + "0".repeat(23) + "8";
 interface Step { name: string; ms: number; parent?: number; attributes?: Record<string, string | number>; error?: string }
 function trace(id: string, startedAt: number, steps: Step[]) {
   const span = (at: number) => `${id.slice(0, 4)}${String(at + 1).padStart(12, "0")}`;
@@ -43,6 +43,8 @@ beforeAll(async () => {
     trace(FAILED, NOW - 60_000, [{ name: "invoke_agent support", ms: 3000, attributes: agent, error: "agent stopped" }, { name: "chat", ms: 1200, parent: 0, attributes: model(`Where is ${ESCAPE}A9?`, "Let me look") }, { name: "lookup_order", ms: 70, parent: 0, attributes: tool("{\"id\":\"A9\"}", `${ESCAPE}no such order\u202e`), error: "Order A9 was not found" }]),
     ...[LONG_A, LONG_B].map(id => trace(id, NOW - 10 * 86_400_000, [{ name: "invoke_agent long", ms: 2000, attributes: agent }, ...Array.from({ length: 120 }, (_, at) => ({
       name: `tool_${at}`, ms: 5, parent: 0, attributes: { ...tool("{}", at === 100 ? `${"same ".repeat(60)}${id === LONG_A ? "left" : "right"}` : "r"), "gen_ai.tool.name": `tool_${at}` } }))])),
+    trace(OUTPUT_ONLY, NOW - 12 * 86_400_000, [{ name: "invoke_agent pay", ms: 1200, attributes: agent }, { name: "pay", ms: 5, parent: 0, attributes: { ...tool("{}", "Card declined: insufficient funds"), "gen_ai.tool.name": "pay" }, error: " " }, { name: "refund", ms: 5, parent: 0, attributes: { ...tool("{}", ""), "gen_ai.tool.name": "refund" }, error: " " }]),
+    trace(TIMED, NOW - 13 * 86_400_000, [{ name: "invoke_agent pay", ms: 1204, attributes: agent }]),
     trace(MANY, NOW - 11 * 86_400_000, [{ name: "invoke_agent many", ms: 2000, attributes: agent }, ...Array.from({ length: 60 }, (_, at) => ({ name: `level_${at}`, ms: 900 - at, parent: at, error: `boom ${at}. Details ${at}` }))]),
   ]) expect((await fetch(`${url}/v1/traces`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).status).toBe(200);
 });
@@ -82,7 +84,7 @@ describe("runs in the terminal", () => {
   });
   test("says when nothing matches and when the list goes on", async () => {
     expect((await runs(["--search", "nothing holds this"])).out).toBe("No runs match.\n");
-    expect((await runs(["--limit", "2"])).out).toContain("2 of 6 runs.");
+    expect((await runs(["--limit", "2"])).out).toContain("2 of 8 runs.");
   });
   test("shows why a run failed: the step inside, not the agent around it", async () => {
     const { out } = await runs(["show", "last-failed"]);
@@ -122,6 +124,14 @@ describe("runs in the terminal", () => {
     const { out } = await runs(["show", MANY]);
     expect(out).toContain("Failed step\n  eeee000000000061  level_59: boom 59. Details 59\n");
     expect((await runs(["show", MANY, "--step", "eeee000000000060"])).out).toContain("Reason: boom 58. Details 58\n");
+  });
+  test("takes a reason that only the output holds, and says when there is none", async () => {
+    const { out } = await runs(["show", OUTPUT_ONLY]);
+    expect(out).toMatch(/Failed steps: 2\n.* pay: Card declined: insufficient funds\n.* refund: no reason was recorded\n/);
+    expect((await runs(["show", OUTPUT_ONLY, "--step", "ffff000000000002"])).out).toContain("Reason: Card declined: insufficient funds\n");
+  });
+  test("shows a small difference in time", async () => {
+    expect((await runs(["compare", OUTPUT_ONLY, TIMED])).out).toMatch(/invoke_agent pay 1200 ms -> 1204 ms/);
   });
   test("gives scripts the same data as JSON", async () => {
     const page = JSON.parse((await runs(["--failed", "--since", "9d", "--json"])).out) as { runs: { id: string }[]; total: number };
