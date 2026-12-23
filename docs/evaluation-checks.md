@@ -50,7 +50,8 @@ Some rules apply to all of them:
   reports an error, such as `{"success": false}`. A retry that works is enough. The check is **Could not check** if the
   result was not captured, is longer than 4 KB, hides its state behind a mask, or only reads as if something went wrong.
   For a tool that looks something up, only the frame around its answer can prove a failure. A pass means that no failure
-  was recorded. An empty answer or the state "pending" passes too, so it does not prove that the work was done.
+  was recorded. An empty answer or the state "pending" passes too, so it does not prove that the work was done. Evidence that an
+  older version saved does not show whether a step recorded an error without ending in one.
 - If two steps carry the same call ID at the same time, a check that counts calls decides only when one call and two calls give the same answer.
 - The reasons in JSON and JUnit reports contain no captured text. The app shows the recorded value next to a failed check.
 
