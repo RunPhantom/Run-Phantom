@@ -93,6 +93,8 @@ export function getDrizzleDb(): RunPhantomDb {
   try {
     _sqliteDb.exec("PRAGMA busy_timeout = 1000");
     _sqliteDb.exec("PRAGMA journal_mode = WAL");
+    // Without this, deleted payloads stay readable in the file's free pages.
+    _sqliteDb.exec("PRAGMA secure_delete = ON");
     // Both pragmas are required for the table rebuild in
     // 0003_span_identity_per_run.sql, which creates `__new_spans`, drops
     // `spans`, then renames. They must be set on the connection: drizzle runs
@@ -504,6 +506,9 @@ export const _queryTracesInternal = { assertReadOnlyTraceQuery };
 
 export function closeDb(): void {
   const hadConnection = _sqliteDb !== null;
+  clearTimeout(_eraseTimer);
+  _eraseTimer = undefined;
+  _rebuildPending = false;
   _drizzleDb = null;
   if (_sqliteDb) {
     // Plain close() leaves prepared statements usable and can keep the profile locked.
@@ -1091,6 +1096,47 @@ export function getRunsByConvoId(convoId: string) {
     .where(eq(schema.runs_with_hints.convo_id, convoId))
     .orderBy(asc(schema.runs_with_hints.started_at))
     .all();
+}
+
+const ERASE_RETRY_MS = 1_000;
+let _eraseTimer: ReturnType<typeof setTimeout> | undefined;
+let _rebuildPending = false;
+
+/**
+ * Empties the write-ahead log, which otherwise keeps deleted text. Rebuilding the
+ * file as well removes text that was deleted before secure_delete was on.
+ *
+ * SQLite cannot do this inside a transaction or while another connection reads,
+ * and automatic checkpoints leave the old log content in place. It therefore never
+ * waits here, where waiting would stall the daemon, and tries again later instead.
+ */
+export function eraseDeletedContent({ rebuild = false } = {}): void {
+  _rebuildPending ||= rebuild;
+  clearTimeout(_eraseTimer);
+  _eraseTimer = undefined;
+  const database = getDrizzleDb().$client;
+  let erased = false;
+  if (!database.inTransaction) {
+    const { timeout } = database.query("PRAGMA busy_timeout").get() as { timeout: number };
+    try {
+      database.exec("PRAGMA busy_timeout = 0");
+      if (_rebuildPending) database.exec("VACUUM");
+      _rebuildPending = false;
+      erased = (database.query("PRAGMA wal_checkpoint(TRUNCATE)").get() as { busy: number }).busy === 0;
+    } catch (error) {
+      if (!/^SQLITE_(BUSY|LOCKED)/.test((error as { code?: string }).code ?? "")) {
+        // For example a full disk. The rows are gone, so the deletion itself succeeded.
+        _rebuildPending = false;
+        console.warn(`Could not erase deleted content from the database file: ${(error as Error).message}`);
+        return;
+      }
+    } finally {
+      database.exec(`PRAGMA busy_timeout = ${timeout}`);
+    }
+  }
+  if (erased) return;
+  _eraseTimer = setTimeout(() => eraseDeletedContent(), ERASE_RETRY_MS);
+  _eraseTimer.unref();
 }
 
 export function clearAll() {
