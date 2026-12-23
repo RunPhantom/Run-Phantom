@@ -32,6 +32,7 @@ import fs from "fs";
 import { RUNPHANTOM_BIND_HOST } from "../src/local-access";
 import { createServer } from "../src/server";
 import { getDbPath } from "../src/db";
+import { isPortFree } from "../src/port-check";
 
 function pidOnPort(port: number): string | null {
   try {
@@ -43,17 +44,17 @@ function pidOnPort(port: number): string | null {
   }
 }
 
-function checkPortsOrExit(ports: { port: number; label: string }[]): void {
-  const conflicts = ports
-    .map((p) => ({ ...p, pid: pidOnPort(p.port) }))
-    .filter((p): p is typeof p & { pid: string } => p.pid !== null);
+async function checkPortsOrExit(ports: { port: number; label: string }[]): Promise<void> {
+  const free = await Promise.all(ports.map((p) => isPortFree(p.port)));
+  const conflicts = ports.filter((_, index) => !free[index]);
   if (conflicts.length === 0) return;
   console.error("\n  Cannot start dev:examples — ports already in use:\n");
   for (const c of conflicts) {
-    console.error(`    :${c.port}  ${c.label.padEnd(22)} pid=${c.pid}`);
+    const pid = pidOnPort(c.port);
+    console.error(`    :${c.port}  ${c.label.padEnd(22)}${pid ? ` pid=${pid}` : ""}`);
   }
-  console.error(`\n  Free them and retry:`);
-  console.error(`    kill -9 ${conflicts.map((c) => c.pid).join(" ")}\n`);
+  console.error("\n  Stop `bun run dev` or the programs above, then retry.");
+  console.error("  A Run Phantom daemon in the background stops with: bun x runphantom-dev stop\n");
   process.exit(1);
 }
 
@@ -327,7 +328,7 @@ async function main(): Promise<void> {
   // Before port check: a missing bundle is the slower, fail-fast condition.
   ensureRunPhantomUi();
 
-  checkPortsOrExit([
+  await checkPortsOrExit([
     { port: debuggerPort, label: "Run Phantom daemon" },
     ...EXAMPLE_APPS
       .filter((a) => !a.skipIf?.())

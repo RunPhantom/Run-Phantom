@@ -5,7 +5,8 @@ import { Database } from "bun:sqlite";
 import { CodingHookStore } from "./store";
 
 export type OwnerLeaseNamespace = "coding-hooks" | "prompt-comparisons";
-export class CodingHookOwnerRefusal extends Error { constructor(readonly reason: "invalid_owner_path" | "occupied" | "deadline" | "aborted" | "unavailable") { super(reason); } }
+const OCCUPIED_MESSAGE = "occupied: another Run Phantom process is already using this database. Stop it with `runphantom stop` (from a source checkout: `bun x runphantom-dev stop`), or set RUNPHANTOM_DB_PATH to a different file.";
+export class CodingHookOwnerRefusal extends Error { constructor(readonly reason: "invalid_owner_path" | "occupied" | "deadline" | "aborted" | "unavailable") { super(reason === "occupied" ? OCCUPIED_MESSAGE : reason); } }
 export interface CodingHookOwnerLease { readonly databasePath: string; readonly lockPath: string; readonly birth: string; isActive(options?: { checkDatabase: true }): boolean; release(): Promise<void>; }
 
 function ownerPath(value: string): { file: string; stat: Stats; parent: Stats } {

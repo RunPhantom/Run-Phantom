@@ -10,7 +10,7 @@ import { RUNPHANTOM_BIND_HOST } from "./local-access";
 
 const MAX_PORT = 65535;
 
-export function isPortFree(port: number): Promise<boolean> {
+export function isPortFree(port: number, host: string = RUNPHANTOM_BIND_HOST): Promise<boolean> {
   return new Promise((resolve) => {
     const server = net.createServer();
     server.unref();
@@ -25,7 +25,7 @@ export function isPortFree(port: number): Promise<boolean> {
       server.close(() => settle(true));
     });
     try {
-      server.listen(port, RUNPHANTOM_BIND_HOST);
+      server.listen(port, host);
     } catch {
       settle(false);
     }
