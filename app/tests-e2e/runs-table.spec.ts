@@ -218,7 +218,7 @@ test("clearing the selection gives focus back, and deleting everything is left t
   await expect(page.getByRole("grid", { name: "Runs" })).toBeFocused();
 });
 
-test("bulk export and add to test set use the selected rows", async ({ page, runPhantom }) => {
+test("bulk export and add to dataset use the selected rows", async ({ page, runPhantom }) => {
   await seedThree(runPhantom.url);
   await page.goto(`${runPhantom.url}/runs`);
   await expect(rows(page)).toHaveCount(3);
@@ -233,13 +233,33 @@ test("bulk export and add to test set use the selected rows", async ({ page, run
   expect(exported.format).toBe("runphantom-runs/v1");
   expect(exported.runs.map(run => run.id).sort()).toEqual([BROKEN, PRICEY].sort());
 
-  await bar.getByRole("button", { name: "Add to test set" }).click();
-  const dialog = page.getByRole("dialog", { name: "Add 2 runs to a test set" });
-  await dialog.getByRole("textbox", { name: "New test set name" }).fill("Regression picks");
+  await bar.getByRole("button", { name: "Add to dataset" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add 2 runs to a dataset" });
+  await dialog.getByRole("textbox", { name: "New dataset name" }).fill("Regression picks");
   await dialog.getByRole("button", { name: "Add 2 runs" }).click();
   await expect(dialog.getByText("Added 2 runs to Regression picks.")).toBeVisible();
   const datasets = await (await fetch(`${runPhantom.url}/api/evaluations/datasets`)).json() as { name: string; caseCount: number }[];
   expect(datasets).toEqual([expect.objectContaining({ name: "Regression picks", caseCount: 2 })]);
+});
+
+test("adding a run keeps the key and expected answer of the cases already in the dataset", async ({ page, runPhantom }) => {
+  await seedThree(runPhantom.url);
+  const api = `${runPhantom.url}/api/evaluations/datasets`, json = { "Content-Type": "application/json" };
+  const { datasetId, version } = await (await fetch(api, { method: "POST", headers: json, body: JSON.stringify({ name: "Support" }) })).json() as { datasetId: string; version: number };
+  const saved = await fetch(`${api}/${datasetId}`, { method: "PUT", headers: json, body: JSON.stringify({ expectedVersion: version, cases: [
+    { name: "Refund", input: "Refund order A1005", key: "refund-order", expectedAnswer: "Refunded", rules: [{ kind: "errors", max: 0 }] }] }) });
+  expect(saved.ok, await saved.clone().text()).toBe(true);
+
+  await page.goto(`${runPhantom.url}/runs`);
+  await page.getByRole("checkbox", { name: "Select research_agent" }).check();
+  await page.getByRole("region", { name: "Selected runs" }).getByRole("button", { name: "Add to dataset" }).click();
+  const dialog = page.getByRole("dialog", { name: "Add 1 run to a dataset" });
+  await expect(dialog.getByRole("radio", { name: /^Support/ })).toBeChecked();
+  await dialog.getByRole("button", { name: "Add 1 run" }).click();
+  await expect(dialog.getByText("Added 1 run to Support.")).toBeVisible();
+  const { cases } = await (await fetch(`${api}/${datasetId}`)).json() as { cases: { key?: string; expectedAnswer?: string }[] };
+  expect(cases).toHaveLength(2);
+  expect(cases[0]).toMatchObject({ key: "refund-order", expectedAnswer: "Refunded" });
 });
 
 test("live tail streams new runs in, pauses while rows are selected and resumes from the pill", async ({ page, runPhantom }) => {
