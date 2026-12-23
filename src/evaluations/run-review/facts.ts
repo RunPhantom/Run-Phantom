@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { plural, shown } from "../checks/parsing";
 import { sanitizeSnapshotText } from "../snapshot";
 import { calledOnce, checkThatFails, isCalled, noFailedStep, replyContains, replyLacks, requirementCheck, resultIs, type Candidate } from "./checks";
-import type { ReviewCall, ReviewEvidence } from "./evidence";
+import { namedSteps, type ReviewCall, type ReviewEvidence } from "./evidence";
 import { compareFigures, compareStates, gatherKnown, type Mismatch } from "./figures";
 import { admitsTrouble, claimsAction, sentences, toolWords } from "./wording";
 import { RUN_REVIEW_LIMITS as L, type FactReview, type FindingLevel, type ReviewArea, type ReviewedArea, type ReviewFinding } from "./types";
@@ -65,9 +65,9 @@ export function reviewFacts(evidence: ReviewEvidence): FactReview {
 
   const findings = drafts.map((draft): ReviewFinding => {
     const { check, noCheck } = draft.check ?? checkThatFails(draft.candidates ?? [], snapshot);
-    const spanIds = [...new Set(draft.spanIds)].slice(0, L.spanIds);
-    return { id: createHash("sha256").update(JSON.stringify([draft.area, draft.title, spanIds, draft.said ?? null])).digest("hex").slice(0, 16),
-      area: draft.area, level: draft.level, title: draft.title, detail: draft.detail, said: quote(draft.said ?? null), found: quote(draft.found ?? null), spanIds, check, noCheck };
+    const steps = namedSteps(evidence, draft.spanIds, L.steps);
+    return { id: createHash("sha256").update(JSON.stringify([draft.area, draft.title, steps.map(step => step.spanId), draft.said ?? null])).digest("hex").slice(0, 16),
+      area: draft.area, level: draft.level, title: draft.title, detail: draft.detail, said: quote(draft.said ?? null), found: quote(draft.found ?? null), steps, check, noCheck };
   });
   return { ...base, finished: true, areas, findings: [...findings.filter(item => item.level === "problem"), ...findings.filter(item => item.level === "note")].slice(0, L.findings) };
 }

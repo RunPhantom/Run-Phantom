@@ -45,6 +45,12 @@ export interface ReviewEvidence {
   unreadable: { calls: number; modelCalls: number };
 }
 
+/** What a link to a step says. A call that is only known from messages leads to the model call that holds it. */
+export function namedSteps({ calls, modelCalls }: Pick<ReviewEvidence, "calls" | "modelCalls">, spanIds: readonly string[], limit: number): Array<{ spanId: string; name: string }> {
+  const model = new Set(modelCalls.map(call => call.spanId));
+  return [...new Set(spanIds)].slice(0, limit).map(spanId => ({ spanId, name: model.has(spanId) ? "model call" : calls.find(call => call.spanId === spanId)?.name ?? "whole run" }));
+}
+
 interface Row {
   id: string; run_id: string; parent_span_id: string | null; name: string; span_type: string | null; status: string | null;
   start_time_ms: number | null; end_time_ms: number | null; input_payload: string | null; output_payload: string | null; attributes: string | null; lost: number;

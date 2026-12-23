@@ -2,15 +2,15 @@ import { sanitizeWithReport } from "../../verification/serialization";
 import { UNAVAILABLE_EVIDENCE, type JudgeConsent, type RubricRule, type RuleResult, type Snapshot } from "../protocol";
 import { isToolName } from "../validation-primitives";
 import { requirementCheck } from "./checks";
-import type { ReviewEvidence } from "./evidence";
+import { namedSteps, type ReviewEvidence } from "./evidence";
 import { quote } from "./facts";
 import { REVIEW_QUESTIONS, reviewRule } from "./questions";
-import type { AiReview, ReviewFinding } from "./types";
+import { RUN_REVIEW_LIMITS as L, type AiReview, type ReviewFinding } from "./types";
 
 export type Sees = AiReview["sawTools"];
 /** A run as the judge reads it. Calls that only appear in messages are steps here too, and long results are kept whole. */
 export interface JudgeView { snapshot: Snapshot; tools: Array<{ name: string; description: string | null }> }
-export interface PreparedRun { view: JudgeView; spanOf(id: string): string; readable: Sees }
+export interface PreparedRun { view: JudgeView; stepsOf(id: string | undefined): ReviewFinding["steps"]; readable: Sees }
 
 /** What the judge extension provides. Reviews own the questions and the screen. The judge owns the request, the price and the limits. */
 export interface ReviewJudge {
@@ -49,7 +49,7 @@ export function prepareRun(evidence: ReviewEvidence): PreparedRun {
   });
   if (bytes > MAX_ALL_BYTES) results = false;
   const { snapshot } = evidence, definitions = new Map(evidence.modelCalls.flatMap(call => call.exchange.tools.map(tool => [tool.name, tool] as const)));
-  return { readable: !path ? "none" : results ? "results" : "path", spanOf: id => spans.get(id) ?? id,
+  return { readable: !path ? "none" : results ? "results" : "path", stepsOf: id => id === undefined ? [] : namedSteps(evidence, [spans.get(id) ?? id], L.steps),
     view: { tools: [...definitions.values()], snapshot: { ...snapshot, tools, toolsComplete: path, ...(path ? { toolInventory: "reconciled" as const } : {}), metrics: { ...snapshot.metrics, toolCalls: tools.length } } } };
 }
 
@@ -78,7 +78,7 @@ export function readAnswers(result: RuleResult, run: PreparedRun, plan: Extract<
     else if (unseen) unknown.push({ question: topic, note: plan.sees === "none" ? "The tool steps of this run could not be sent." : "The tool results of this run could not be sent." });
     else if (answer === "yes") met.push(fine);
     else if (answer === "unknown") unknown.push({ question: topic, note: reason });
-    else findings.push({ id: `ai-${id}`, area: "instructions", level: "problem", title: broken, detail: reason ?? "The judge gave no reason.", said: null, found: null, spanIds: spanId ? [run.spanOf(spanId)] : [], ...requirementCheck(id, text) });
+    else findings.push({ id: `ai-${id}`, area: "instructions", level: "problem", title: broken, detail: reason ?? "The judge gave no reason.", said: null, found: null, steps: run.stepsOf(spanId), ...requirementCheck(id, text) });
   }
   return { ...at, model: result.usage?.responseModel ?? plan.rule.model, sawInstructions: plan.seesInstructions, sawTools: plan.sees, findings, met, unknown, usage: result.usage ?? null };
 }

@@ -1,6 +1,6 @@
 import type { JudgeUsage, Rule } from "../protocol";
 
-export const RUN_REVIEW_LIMITS = { runs: 50, findings: 30, spanIds: 5, text: 280, concurrency: 4, jobs: 2, keptJobs: 50, recordBytes: 64 * 1024 } as const;
+export const RUN_REVIEW_LIMITS = { runs: 50, findings: 30, steps: 5, text: 280, concurrency: 4, jobs: 2, keptJobs: 50, recordBytes: 64 * 1024 } as const;
 
 export type ReviewArea = "ending" | "tools" | "repeats" | "reply" | "claims" | "instructions";
 /** A problem is something a person should look at. A note is a fact that a good run can also have. */
@@ -17,7 +17,7 @@ export interface ReviewFinding {
   said: string | null;
   found: string | null;
   /** The steps that prove it, the deciding one first. */
-  spanIds: string[];
+  steps: Array<{ spanId: string; name: string }>;
   /** A check that does not pass on this run, so it guards against the same fault. */
   check: ReviewCheck | null;
   /** Why there is no check. Set when `check` is null. */
