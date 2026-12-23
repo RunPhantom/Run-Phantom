@@ -46,8 +46,9 @@ test("scenarios detect early tools, invalidate stale results and round-trip the 
   page.on("request", request => {
     if (request.method() !== "GET" && request.url().includes("/api/evaluations/")) writes.push(request.url());
   });
-  await page.goto(`${runPhantom.url}/evaluations`);
-  await page.getByRole("link", { name: "Conversations", exact: true }).click();
+  await page.goto(`${runPhantom.url}/evaluations/conversations`);
+  await page.getByRole("link", { name: "Open a scenario file" }).click();
+  await expect(page.getByRole("button", { name: "Run scenario" })).toBeVisible();
   await expect(page.getByRole("heading", { name: "Conversations", exact: true })).toBeVisible();
   const execute = page.getByRole("button", { name: "Run scenario" });
   await page.evaluate(() => document.fonts.ready);
@@ -109,7 +110,7 @@ test("captured turns come from a complete real conversation and ignore the simul
   expect((await request.get(path + "?conversation=other")).status()).toBe(400);
   expect((await request.get(path.replace(last, "unknown"))).status()).toBe(404);
 
-  await page.goto(`${runPhantom.url}/evaluations?view=scenarios`);
+  await page.goto(`${runPhantom.url}/evaluations/conversations/file`);
   await page.getByRole("radio", { name: "Captured runs" }).click();
   const compare = page.getByRole("button", { name: "Check capture" });
   await expect(compare).toBeDisabled();
@@ -359,7 +360,7 @@ test("a broken, bare, twice encoded or unknown request for another tool keeps th
 test("scenario controls work on a narrow screen and protect edited turns on navigation", async ({ page, runPhantom }, testInfo) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.goto(`${runPhantom.url}/evaluations?view=scenarios`);
+  await page.goto(`${runPhantom.url}/evaluations/conversations/file`);
   const turn = page.getByLabel("User message", { exact: true });
   await expect(turn).toBeVisible();
   await page.evaluate(() => document.fonts.ready);
@@ -433,7 +434,7 @@ test("scenario capture reads are cancellable and cannot outlive a change of sour
 test("a long script remains editable on a phone with the dark theme", async ({ page, runPhantom }, testInfo) => {
   await page.setViewportSize({ width: 320, height: 800 });
   await page.addInitScript(() => localStorage.setItem("runphantom:theme", "dark"));
-  await page.goto(`${runPhantom.url}/evaluations?view=scenarios`);
+  await page.goto(`${runPhantom.url}/evaluations/conversations/file`);
   const long = "x".repeat(128);
   const file: Scenario = {
     name: long, format: "runphantom-scenario/v1",

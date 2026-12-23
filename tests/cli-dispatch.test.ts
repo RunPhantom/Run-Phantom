@@ -9,7 +9,7 @@ const CLI_PROCESS_TIMEOUT_MS = 10_000;
 // The test runner must leave the child its full deadline plus time to reap and clean up.
 const CLI_TEST_TIMEOUT_MS = CLI_PROCESS_TIMEOUT_MS + 5_000;
 
-function run(args: string[]) {
+function run(args: string[], env: Record<string, string> = {}) {
   const profile = mkdtempSync(path.join(tmpdir(), "runphantom-cli-"));
   try {
     const inherited = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
@@ -22,6 +22,7 @@ function run(args: string[]) {
         USERPROFILE: profile,
         RUNPHANTOM_DB_PATH: path.join(profile, "local.db"),
         RUNPHANTOM_SECRET_STORE_PATH: path.join(profile, "secrets.json"),
+        ...env,
       },
       encoding: "utf8",
       timeout: CLI_PROCESS_TIMEOUT_MS,
@@ -83,5 +84,19 @@ describe("CLI dispatch compatibility", () => {
     expect(result.status).toBe(0);
     expect(result.stdout).toContain("runphantom team serve");
     expect(result.stderr).toBe("");
+  }, CLI_TEST_TIMEOUT_MS);
+
+  // `status` only looks for a daemon; none of these values may reach the default port instead.
+  test.each(["abc", "0", "28012x", "28012.5", "-1", "65536"])("RUNPHANTOM_PORT=%s is refused in one line", value => {
+    const result = run(["status"], { RUNPHANTOM_PORT: value });
+    expect(result.status).toBe(1);
+    expect(result.stdout).toBe("");
+    expect(result.stderr).toBe(`RUNPHANTOM_PORT must be a whole number from 1 to 65535, but it is "${value}".\n`);
+  }, CLI_TEST_TIMEOUT_MS);
+
+  test.each(["28012", "nonsense"])("--help prints the real default port when RUNPHANTOM_PORT=%s", value => {
+    const result = run(["--help"], { RUNPHANTOM_PORT: value });
+    expect(result.status).toBe(0);
+    expect(result.stdout).toContain("Exact daemon port (default: 5947).");
   }, CLI_TEST_TIMEOUT_MS);
 });

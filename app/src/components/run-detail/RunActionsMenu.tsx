@@ -1,8 +1,8 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRight, ClipboardCheck, Download, FlaskConical, MoreHorizontal, Paperclip, Pencil, ShieldCheck, Trash2 } from "lucide-react";
+import { ArrowUpRight, Bookmark, Check, ClipboardCheck, Copy, Download, FlaskConical, MessageCircle, MoreHorizontal, Paperclip, Pencil, ShieldCheck, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { buttonVariants } from "@/components/ui/button";
 import { isRunDeleting, setRunDeleting, setRunDeletionError, useRunDeletionError, useRunDeletions } from "../../hooks/use-runs";
@@ -14,12 +14,18 @@ import { useRegisterCommands } from "../../shell/commands";
 import { safeDecodeParam } from "../../utils/helpers";
 import type { Run } from "../../utils/types";
 
-export const HEADER_ACTION = cn(buttonVariants({ variant: "secondary", size: "sm" }), "gap-1.5 px-2.5 [&_svg]:size-3.5 md:h-7 [@media(pointer:coarse)]:min-w-11");
+export const HEADER_ACTION = cn(buttonVariants({ variant: "secondary", size: "sm" }), "gap-1.5 px-2.5 max-md:px-2 [&_svg]:size-3.5 md:h-7 [@media(pointer:coarse)]:min-w-11");
 
-export function MoreMenu({ runId, onAnnotate, onDownload, triggerRef: externalTriggerRef }: {
+const COPIED_MS = 1500, MIN_MENU_PX = 160;
+
+export function MoreMenu({ runId, onAnnotate, onDownload, compact, ids, triggerRef: externalTriggerRef }: {
   runId?: string;
   onAnnotate?: () => void;
   onDownload?: () => void;
+  /** Header actions that have no room of their own on a small screen. */
+  compact?: { saved: boolean; onSave: () => void; onDebug: () => void };
+  /** The identifiers this menu can copy. */
+  ids?: Pick<Run, "id" | "user_id" | "convo_id">;
   triggerRef?: React.RefObject<HTMLButtonElement | null>;
 }) {
   const [open, setOpen] = useState(false);
@@ -66,6 +72,16 @@ export function MoreMenu({ runId, onAnnotate, onDownload, triggerRef: externalTr
     };
   }, [open, triggerRef]);
 
+  // The menu is long and a phone is short. It must end on screen, and scroll there.
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    if (!open || !menu) return;
+    const fit = () => { menu.style.maxHeight = `${Math.max(MIN_MENU_PX, window.innerHeight - menu.getBoundingClientRect().top - 8)}px`; };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  });
+
   const handleDelete = async () => {
     if (!runId || isRunDeleting(runId) || !confirm("Delete this run and all its spans?")) return;
     setRunDeletionError(runId, null);
@@ -111,8 +127,20 @@ export function MoreMenu({ runId, onAnnotate, onDownload, triggerRef: externalTr
     items[next]?.focus();
   };
 
-  const item = "flex w-full items-center gap-2 rounded-sm px-3 py-2 text-left text-13 text-rp-ink transition-colors duration-fast hover:bg-rp-row-hover focus-visible:bg-rp-row-hover focus-visible:outline-none [&_svg]:size-3.5 [&_svg]:text-rp-ink-subtle";
+  const item = "flex w-full items-center gap-2 rounded-sm px-3 py-2 text-left text-13 text-rp-ink transition-colors duration-fast hover:bg-rp-row-hover focus-visible:bg-rp-row-hover focus-visible:outline-none [@media(pointer:coarse)]:min-h-11 [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-rp-ink-subtle";
   const close = () => setOpen(false);
+  const closeToTrigger = () => { triggerRef.current?.focus(); close(); };
+  const [copied, setCopied] = useState<{ label: string; ok: boolean } | null>(null);
+  useEffect(() => {
+    if (!copied?.ok) return;
+    const timer = window.setTimeout(() => setCopied(null), COPIED_MS);
+    return () => window.clearTimeout(timer);
+  }, [copied]);
+  const copyable = [["trace", ids?.id], ["conversation", ids?.convo_id], ["user", ids?.user_id]] as const;
+  const copy = async (label: string, value: string) => {
+    try { await navigator.clipboard.writeText(value); setCopied({ label, ok: true }); }
+    catch { setCopied({ label, ok: false }); }
+  };
 
   return (
     <div ref={ref} className="relative">
@@ -134,11 +162,13 @@ export function MoreMenu({ runId, onAnnotate, onDownload, triggerRef: externalTr
         <OutcomeDialogContent runId={runId} returnFocus={triggerRef} />
       </Dialog>}
       {open && (
-        <div ref={menuRef} id={menuId} role="menu" aria-label="Run actions" onKeyDown={onMenuKeyDown} className="rp-pop absolute right-0 top-full z-50 mt-1 min-w-[200px] overflow-hidden rounded-md border border-rp-line bg-rp-surface p-1 shadow-e3">
+        <div ref={menuRef} id={menuId} role="menu" aria-label="Run actions" onKeyDown={onMenuKeyDown} className="rp-pop absolute right-0 top-full z-50 mt-1 w-[272px] overflow-y-auto overscroll-contain rounded-md border border-rp-line bg-rp-surface p-1 shadow-e3">
+          {compact && <button type="button" role="menuitem" className={item} onClick={() => { closeToTrigger(); compact.onSave(); }}><Bookmark aria-hidden="true" className={cn(compact.saved && "fill-current")} />{compact.saved ? "Saved" : "Save"}</button>}
+          {compact && <button type="button" role="menuitem" className={item} onClick={() => { closeToTrigger(); compact.onDebug(); }}><MessageCircle aria-hidden="true" />Debug</button>}
           {onAnnotate && <button type="button" role="menuitem" className={item} onClick={() => { close(); onAnnotate(); }}><Pencil aria-hidden="true" />Annotate</button>}
           {onDownload && <button type="button" role="menuitem" className={item} onClick={() => { close(); onDownload(); }}><Download aria-hidden="true" />Download</button>}
           {runId && <Link role="menuitem" className={item} to={verificationPath(runId)} onClick={close}><ShieldCheck aria-hidden="true" />Verify app</Link>}
-          {runId && <button type="button" role="menuitem" className={cn(item, "[@media(pointer:coarse)]:min-h-11")} onClick={() => { close(); setOutcomeRun(runId); }}><ClipboardCheck aria-hidden="true" />Outcome evidence</button>}
+          {runId && <button type="button" role="menuitem" className={item} onClick={() => { close(); setOutcomeRun(runId); }}><ClipboardCheck aria-hidden="true" />Outcome evidence</button>}
           {runId && <Link role="menuitem" className={item} to={evaluationPath(runId)} onClick={close}><FlaskConical aria-hidden="true" />Evaluate run</Link>}
           {runId && <button
             type="button"
@@ -149,6 +179,15 @@ export function MoreMenu({ runId, onAnnotate, onDownload, triggerRef: externalTr
             <Paperclip aria-hidden="true" />
             Attach test report
           </button>}
+          {ids && <div role="separator" className="my-1 h-px bg-rp-line-muted" />}
+          {copyable.map(([label, value]) => value && (
+            <button key={label} type="button" role="menuitem" aria-label={`Copy ${label} ID`} title={value} className={item} onClick={() => void copy(label, value)}>
+              {copied?.label === label && copied.ok ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}
+              <span className="shrink-0">Copy {label} ID</span>
+              <span aria-hidden="true" className="ml-auto max-w-[12ch] truncate pl-2 font-mono text-11 text-rp-ink-subtle">{copied?.label !== label ? value : copied.ok ? "Copied" : "Not copied"}</span>
+            </button>
+          ))}
+          {ids && <span role="status" className="sr-only">{copied && (copied.ok ? `Copied the ${copied.label} ID` : `Could not copy the ${copied.label} ID`)}</span>}
           {(onAnnotate || onDownload || runId) && <div role="separator" className="my-1 h-px bg-rp-line-muted" />}
           <button
             type="button"

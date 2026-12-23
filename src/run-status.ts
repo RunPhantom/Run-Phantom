@@ -66,6 +66,12 @@ export function countedErrors(errors: number, agentRootErrors: number): number {
   return agentRootErrors > 0 && errors > agentRootErrors ? errors - agentRootErrors : errors;
 }
 
+/** The errored spans that `countedErrors` counts, so that a list of them is as long as the number beside it. */
+export function countedErrorSpans<T extends { parent_span_id?: string | null; span_type?: string | null; status?: string | null }>(spans: readonly T[]): T[] {
+  const errored = spans.filter(span => span.status === "ERROR"), inner = errored.filter(span => span.parent_span_id || span.span_type !== "AGENT_ROOT");
+  return inner.length ? inner : errored;
+}
+
 /** Error evidence from spans already in memory; db.ts derives the same counts in SQL for run lists. */
 export function runErrorEvidenceFromSpans(spans: readonly { parent_span_id?: string | null; span_type?: string | null; status?: string | null }[]) {
   let errors = 0, toolErrors = 0, roots = 0, rootErrors = 0, agentRoots = 0, agentRootErrors = 0;

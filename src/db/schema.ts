@@ -18,6 +18,7 @@ export const runs = sqliteTable(
   (table) => [
     index("idx_runs_last_updated").on(table.last_updated_at),
     index("idx_runs_event_id").on(table.event_id).where(sql`${table.event_id} IS NOT NULL`),
+    index("idx_runs_convo_id").on(table.convo_id).where(sql`${table.convo_id} IS NOT NULL`),
   ],
 );
 
@@ -866,6 +867,42 @@ export const standing_results = sqliteTable("standing_results", {
   check("standing_results_status", sql`${t.status} IN ('pass','fail','inconclusive')`),
 ]);
 
+/**
+ * When the steps of each run reached this machine, by its own clock, and how often the run was written. Triggers keep it in the
+ * transaction that stores the steps. They count updates of `runs.last_updated_at`, which every way of capturing steps sets once
+ * for each batch. A trigger on `spans` would be compiled again for every step and slow capture down.
+ */
+export const run_arrivals = sqliteTable("run_arrivals", {
+  run_id: text("run_id").primaryKey().references(() => runs.id, { onDelete: "cascade" }),
+  first_at: integer("first_at").notNull(),
+  last_at: integer("last_at").notNull(),
+  writes: integer("writes").notNull(),
+  /** `writes` when live checks last finished with the run. Any other number means that they have not seen its newest steps. */
+  checked_writes: integer("checked_writes").notNull(),
+}, t => [
+  index("run_arrivals_unchecked").on(t.last_at).where(sql`${t.writes}<>${t.checked_writes}`),
+]);
+
+/** Runs that a live check has to count but never checked, and why. Kept apart, so that they never push out a real result. */
+export const standing_unchecked = sqliteTable("standing_unchecked", {
+  check_id: text("check_id").notNull().references(() => standing_checks.id, { onDelete: "cascade" }),
+  revision: integer("revision").notNull(),
+  run_id: text("run_id").notNull().references(() => runs.id, { onDelete: "cascade" }),
+  reason: text("reason").notNull(),
+}, t => [
+  primaryKey({ columns: [t.check_id, t.run_id] }),
+  index("standing_unchecked_run").on(t.run_id),
+  check("standing_unchecked_reason", sql`${t.reason} IN ('missed','unknownAgent')`),
+]);
+
+/** The newest answer of a model judge about a whole run. The facts of a review are never stored, because they are read from the trace. */
+export const run_reviews = sqliteTable("run_reviews", {
+  run_id: text("run_id").primaryKey().references(() => runs.id, { onDelete: "cascade" }),
+  run_updated_at: integer("run_updated_at").notNull(),
+  record: text("record").notNull(),
+  reviewed_at: integer("reviewed_at").notNull(),
+}, t => [check("run_reviews_size", sql`json_valid(${t.record}) AND length(cast(${t.record} AS BLOB))<=65536`)]);
+
 export const failure_marks = sqliteTable("failure_marks", {
   signature_key: text("signature_key").primaryKey(),
   resolved_at: integer("resolved_at").notNull(),
@@ -883,6 +920,36 @@ export const prompt_runs = sqliteTable("prompt_runs", {
   uniqueIndex("prompt_runs_operation").on(t.operation_key),
   check("prompt_runs_digest", sql`length(${t.request_digest})=64`),
   check("prompt_runs_status", sql`${t.status} IN ('queued','running','completed','cancelled','interrupted')`),
+]);
+
+/** Names and fingerprints of the files that a run used, never their contents. Runs on the same code share one row. */
+export const code_versions = sqliteTable("code_versions", {
+  digest: text("digest").primaryKey(),
+  record: text("record").notNull(),
+  created_at: integer("created_at").notNull(),
+}, t => [
+  check("code_versions_record", sql`length(${t.digest})=64 AND json_valid(${t.record}) AND length(cast(${t.record} AS BLOB))<=16777216`),
+]);
+export const run_code_versions = sqliteTable("run_code_versions", {
+  run_id: text("run_id").primaryKey().references(() => runs.id, { onDelete: "cascade" }),
+  digest: text("digest").notNull().references(() => code_versions.digest),
+  recorded_at: integer("recorded_at").notNull(),
+}, t => [index("run_code_versions_digest").on(t.digest)]);
+
+/** The identity stays after a clear without its record, so that a repeated request never runs an agent again. */
+export const evaluation_fix_checks = sqliteTable("evaluation_fix_checks", {
+  id: text("id").primaryKey(),
+  operation_key: text("operation_key").notNull(),
+  request_digest: text("request_digest").notNull(),
+  status: text("status").notNull(),
+  run_id: text("run_id"),
+  record: text("record"),
+  created_at: integer("created_at").notNull(),
+}, t => [
+  uniqueIndex("evaluation_fix_checks_operation").on(t.operation_key),
+  index("evaluation_fix_checks_run").on(t.run_id, desc(t.created_at)),
+  check("evaluation_fix_checks_digest", sql`length(${t.request_digest})=64`),
+  check("evaluation_fix_checks_status", sql`${t.status} IN ('running','completed','cancelled','interrupted')`),
 ]);
 
 /** Money that was or may have been spent. It holds no content and is never deleted, because clearing must not restart a limit. */

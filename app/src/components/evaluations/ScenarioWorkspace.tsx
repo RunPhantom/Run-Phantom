@@ -1,7 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useBlocker, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, Download, Play, Plus, Trash2, Upload } from "lucide-react";
+import { ArrowDown, ArrowUp, Download, MessagesSquare, Play, Plus, Trash2, Upload } from "lucide-react";
 import {
   parseScenario, runScenario, SCENARIO_FORMAT, SCENARIO_LIMITS, type Scenario, type ScenarioResult,
 } from "../../../../src/evaluations/scenario";
@@ -27,7 +27,10 @@ function captureId(value: string) {
   return parseId(value);
 }
 
-export function ScenarioWorkspace() {
+export function ScenarioWorkspace({ onSaveConversation }: {
+  /** Makes a copy that plays with the real agent. The script and its mocks stay open here. */
+  onSaveConversation: (script: Scenario) => Promise<void>;
+}) {
   const id = useId();
   const [params] = useSearchParams();
   const [script, setScript] = useState(exampleScenario);
@@ -43,7 +46,7 @@ export function ScenarioWorkspace() {
   const [editing, setEditing] = useState(true);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
-  const [pending, setPending] = useState<"import" | "capture" | null>(null);
+  const [pending, setPending] = useState<"import" | "capture" | "save" | null>(null);
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null);
   const operation = useRef<AbortController | null>(null);
   const input = useRef<HTMLInputElement>(null);
@@ -130,7 +133,7 @@ export function ScenarioWorkspace() {
     setError(cause instanceof Error ? cause.message : "Could not complete this action. Try again.");
     requestAnimationFrame(() => alert.current?.scrollIntoView({ block: "nearest" }));
   }
-  async function perform(kind: "capture" | "import" | null, work: (signal: AbortSignal) => Promise<void>) {
+  async function perform(kind: "capture" | "import" | "save" | null, work: (signal: AbortSignal) => Promise<void>) {
     operation.current?.abort();
     const controller = new AbortController();
     operation.current = controller;
@@ -216,6 +219,9 @@ export function ScenarioWorkspace() {
       </Button>
       <Button variant="outline" size="sm" aria-label="Export JSON" disabled={!!pending} onClick={download}>
         <Download aria-hidden="true" />Export
+      </Button>
+      <Button variant="outline" size="sm" disabled={!!pending} loading={pending === "save"} onClick={() => void perform("save", async () => onSaveConversation(parseScenario(JSON.stringify(script))))}>
+        {pending !== "save" && <MessagesSquare aria-hidden="true" />}Save as conversation
       </Button>
     </>} />
     <section className="scenario-toolbar" aria-label="Scenario settings">

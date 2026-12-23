@@ -28,32 +28,6 @@ afterAll(() => {
   rmSync(directory, { recursive: true, force: true });
 });
 
-/**
- * What an earlier build made of the same runs. Two things were meant to change since: tool checks have a new version, and a run
- * without a recorded model call no longer reads as one that called no tools.
- */
-function asEarlierBuild(value: unknown, seen: { versions: number; snapshots: number }): unknown {
-  if (Array.isArray(value)) return value.map(item => asEarlierBuild(item, seen));
-  if (typeof value === "string") {
-    // Rows store their record as JSON text. JUnit reports name the version inside a sentence.
-    if (/^(?:\{"evaluationVersion"|\[")/.test(value)) return JSON.stringify(asEarlierBuild(JSON.parse(value), seen));
-    return value.replace(/\b(?:trajectory:2|toolcount:2|toolargs:3)\b/g, version => { seen.versions++; return version.replace(/\d$/, digit => String(Number(digit) - 1)); });
-  }
-  if (!value || typeof value !== "object") return value;
-  const { modelCallMissing, ...fields } = value as Record<string, unknown>;
-  if (modelCallMissing) {
-    seen.snapshots++;
-    expect(fields).toMatchObject({ tools: [], toolsComplete: false, warnings: [expect.stringContaining("No model call was recorded")], metrics: { toolCalls: null } });
-    Object.assign(fields, { toolsComplete: true, warnings: [], metrics: { ...fields.metrics as object, toolCalls: 0 } });
-  }
-  // An unfinished run without a model call used to report zero tool calls as well.
-  const metrics = fields.metrics as { toolCalls?: number | null } | undefined;
-  if (fields.complete === false && Array.isArray(fields.tools) && !fields.tools.length && metrics?.toolCalls === null) fields.metrics = { ...metrics, toolCalls: 0 };
-  const earlier: Record<string, unknown> = Object.fromEntries(Object.entries(fields).map(([key, item]) => [key, asEarlierBuild(item, seen)]));
-  if ("digest" in earlier && earlier.snapshot) earlier.digest = createHash("sha256").update(JSON.stringify(earlier.snapshot)).digest("hex");
-  return earlier;
-}
-
 /** Clearer sentences for the same verdicts. A wording that is not listed here, or any other change, still fails. */
 const REWORDED: ReadonlyArray<[now: string, before: string]> = [
   ["The response contains the expected text.", "Applied contains to the selected captured response"],
@@ -82,6 +56,31 @@ const REWORDED: ReadonlyArray<[now: string, before: string]> = [
 function asBefore(value: unknown): Record<string, any> {
   const stripped = JSON.parse(JSON.stringify(withoutAdditions(value)), (key, item) => key === "data" && typeof item === "string" ? JSON.stringify(withoutAdditions(JSON.parse(item))) : item);
   return JSON.parse(REWORDED.reduce((text, [now, before]) => text.replaceAll(now, before), JSON.stringify(stripped)));
+}
+/**
+ * What an earlier build made of the same runs. Two things were meant to change since: tool checks have a new version, and a run
+ * without a recorded model call no longer reads as one that called no tools.
+ */
+function asEarlierBuild(value: unknown, seen: { versions: number; snapshots: number }): unknown {
+  if (Array.isArray(value)) return value.map(item => asEarlierBuild(item, seen));
+  if (typeof value === "string") {
+    // Rows store their record as JSON text. JUnit reports name the version inside a sentence.
+    if (/^(?:\{"evaluationVersion"|\[")/.test(value)) return JSON.stringify(asEarlierBuild(JSON.parse(value), seen));
+    return value.replace(/\b(?:trajectory:2|toolcount:2|toolargs:3)\b/g, version => { seen.versions++; return version.replace(/\d$/, digit => String(Number(digit) - 1)); });
+  }
+  if (!value || typeof value !== "object") return value;
+  const { modelCallMissing, ...fields } = value as Record<string, unknown>;
+  if (modelCallMissing) {
+    seen.snapshots++;
+    expect(fields).toMatchObject({ tools: [], toolsComplete: false, warnings: [expect.stringContaining("No model call was recorded")], metrics: { toolCalls: null } });
+    Object.assign(fields, { toolsComplete: true, warnings: [], metrics: { ...fields.metrics as object, toolCalls: 0 } });
+  }
+  // An unfinished run without a model call used to report zero tool calls as well.
+  const metrics = fields.metrics as { toolCalls?: number | null } | undefined;
+  if (fields.complete === false && Array.isArray(fields.tools) && !fields.tools.length && metrics?.toolCalls === null) fields.metrics = { ...metrics, toolCalls: 0 };
+  const earlier: Record<string, unknown> = Object.fromEntries(Object.entries(fields).map(([key, item]) => [key, asEarlierBuild(item, seen)]));
+  if ("digest" in earlier && earlier.snapshot) earlier.digest = createHash("sha256").update(JSON.stringify(earlier.snapshot)).digest("hex");
+  return earlier;
 }
 
 describe("results saved before the third evaluation wave", () => {

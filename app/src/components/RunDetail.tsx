@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Ref, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { isRunDeleting, subscribeRunDeletions } from "../hooks/use-runs";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import {
@@ -21,11 +21,11 @@ import { SavePopover } from "./SavePopover";
 import { RotateCcw, Bookmark, Pencil, ChevronDown, ArrowDown, MessageCircle, AlertTriangle } from "lucide-react";
 import { LocalAgentSetupCTA, SetupReplayModal } from "./LocalAgentSetupCTA";
 import { cn } from "@/lib/utils";
-import { buttonVariants } from "@/components/ui/button";
+import { Button as UiButton, buttonVariants } from "@/components/ui/button";
 import { Badge as UiBadge, badgeVariants } from "@/components/ui/badge";
 import { fieldClassName } from "@/components/ui/input";
 import { plural, runDisplayName, runStatusTone, isoTimestamp, safeDecodeParam } from "../utils/helpers";
-import { deriveRunStatus, runErrorEvidenceFromSpans, runInProgress, RUN_QUIET_AFTER_MS, type RunStatusEvidence, type RunStatusSummary } from "../../../src/run-status";
+import { countedErrorSpans, deriveRunStatus, runErrorEvidenceFromSpans, runInProgress, RUN_QUIET_AFTER_MS, type RunStatusEvidence, type RunStatusSummary } from "../../../src/run-status";
 import { useRunStatus } from "../hooks/use-run-status";
 import { localRunSummary } from "../utils/run-summary";
 import { buildReplayModelOptions } from "../utils/replay-models";
@@ -53,9 +53,12 @@ import { useAgentForEvent } from "../hooks/use-agents";
 import { useRunPhantomConnectionStatus, useRunPhantomEvent } from "../hooks/use-runphantom-ws";
 import { usePrefersReducedMotion } from "../hooks/use-prefers-reduced-motion";
 import { useDialogFocus } from "../hooks/use-dialog-focus";
-import { Badge, StatsLine, runStatsFor, type RunStats } from "./run-detail/RunStats";
+import { useIsPhone } from "../hooks/use-mobile";
+import { StatsLine, runStatsFor, type RunStats } from "./run-detail/RunStats";
 import { AttachedReportsLink, HEADER_ACTION, MoreMenu } from "./run-detail/RunActionsMenu";
 import { CreateCaseButton } from "./evaluations/CreateCaseButton";
+import { FixCheckButton } from "./fix-loop/FixCheckButton";
+import { ReviewRunButton } from "./run-review/ReviewRunButton";
 import { countedToolSpans, failureSentence, type FailureSentence } from "./run-detail/trace-model";
 import "./run-detail/run-detail.css";
 
@@ -463,12 +466,37 @@ function ViewHeader({
       document.removeEventListener("keydown", handleKey);
     };
   }, [optionsOpen]);
+  const isPhone = useIsPhone();
+  const [savingFromMenu, setSavingFromMenu] = useState(false);
+  useEffect(() => {
+    if (savePopoverOpen && savingFromMenu) document.querySelector<HTMLElement>('[role=dialog][aria-label$="folder"] button')?.focus();
+  }, [savePopoverOpen, savingFromMenu]);
+  /** On the next frame: the Enter press that closed a popover would also press a button focused now. */
+  const returnFocus = (button: React.RefObject<HTMLButtonElement | null>) => {
+    window.requestAnimationFrame(() => { if (!document.activeElement || document.activeElement === document.body) button.current?.focus(); });
+  };
+  const closeSave = () => {
+    setSavePopoverOpen(false);
+    returnFocus(isPhone ? moreBtnRef : saveBtnRef);
+  };
+  const openSave = (fromMenu = false) => {
+    setSavingFromMenu(fromMenu);
+    setAnnotationPopoverOpen(false);
+    if (!isSaved) handleSave();
+    setSavePopoverOpen(true);
+  };
+  const openDebug = () => {
+    setSavePopoverOpen(false);
+    setAnnotationPopoverOpen(false);
+    setOptionsOpen(false);
+    window.dispatchEvent(new CustomEvent("runphantom:open-message-pane", { detail: { runId: run?.id } }));
+  };
   const displayTitle = cleanTitle(title);
   const completionUnavailable = run?.capture_completion === "unavailable" || allSpans?.some(span => captureCompletion(span.normalized?.capture) === "unavailable") === true;
   const statusLabel = status.label;
   const statusPillClass = cn(badgeVariants({ tone: runStatusTone(status.status) }), "shrink-0");
   return (
-    <div className={cn("flex-shrink-0 bg-rp-surface", isReplay ? "px-4 py-2.5" : "px-4 pb-1.5 pt-2 sm:px-5")}>
+    <div className={cn("flex-shrink-0 bg-rp-surface", isReplay ? "px-4 py-2.5" : "px-4 pb-1 pt-2 sm:px-5")}>
       {parentName && onBack ? (
         <>
           <div><Button onClick={onBack}>&larr; Show Parent Agent</Button></div>
@@ -488,7 +516,7 @@ function ViewHeader({
             </svg>
             <div>
               <div className="flex items-center gap-2 mb-1">
-                <h2 className="font-display text-[18px] font-semibold tracking-[-0.02em] text-rp-ink">{displayTitle}</h2>
+                <h2 data-run-heading tabIndex={-1} className="font-display text-[18px] font-semibold tracking-[-0.02em] text-rp-ink">{displayTitle}</h2>
                 {model && <UiBadge tone="neutral" mono>{model}</UiBadge>}
                 <span className={statusPillClass} title={status.detail}>
                   {statusLabel}
@@ -504,7 +532,7 @@ function ViewHeader({
         <div className="flex flex-col gap-1">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[13px] font-semibold text-rp-ink">{displayTitle}</span>
+              <span data-run-heading tabIndex={-1} className="text-[13px] font-semibold text-rp-ink">{displayTitle}</span>
               {model && <UiBadge tone="neutral" mono>{model}</UiBadge>}
             </div>
             <MoreMenu runId={run?.id} />
@@ -514,9 +542,9 @@ function ViewHeader({
       ) : (
         <>
           <div data-run-header className="rp-run-header flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-            <div data-run-header-title className="flex min-w-[12rem] flex-1 items-center gap-2">
+            <div data-run-header-title className="flex min-w-[12rem] flex-auto items-center gap-2">
               {status.status === "live" && <span aria-hidden="true" className="pulse-dot size-2 flex-shrink-0 rounded-full bg-rp-mark-success" />}
-              <span className="flex min-w-[3rem]">
+              <span data-run-heading tabIndex={-1} className="flex min-w-[3rem]">
                 {onFork && !active ? (
                   <InlineEdit value={displayTitle}
                     onConfirm={handleRename}
@@ -536,15 +564,12 @@ function ViewHeader({
               </span>
             </div>
             {run && (
-              <div ref={optionsRef} data-run-actions className="relative flex min-w-0 flex-wrap items-center gap-1.5">
+              <div ref={optionsRef} data-run-actions className="relative flex min-w-0 flex-wrap items-center gap-1.5 max-md:w-full max-md:gap-1">
+                {/* On a phone Save and Debug are in the More menu, so the actions people came for fit on one row. */}
                 <button
                   ref={saveBtnRef}
-                  className={cn(HEADER_ACTION, isSaved && "border-rp-wash-border bg-rp-wash text-rp-blue hover:bg-rp-wash")}
-                  onClick={() => {
-                    setAnnotationPopoverOpen(false);
-                    if (!isSaved) handleSave();
-                    setSavePopoverOpen(true);
-                  }}
+                  className={cn(HEADER_ACTION, "max-md:hidden", isSaved && "border-rp-wash-border bg-rp-wash text-rp-blue hover:bg-rp-wash")}
+                  onClick={() => openSave()}
                   title={isSaved ? "Move folder or unsave" : "Save run"}
                   aria-label={isSaved ? "Saved" : "Save"}
                 >
@@ -553,35 +578,33 @@ function ViewHeader({
                 </button>
                 {savePopoverOpen && (
                   <SavePopover
-                    anchorRef={saveBtnRef}
+                    anchorRef={isPhone ? moreBtnRef : saveBtnRef}
                     // A refused save leaves this open on a run that is not saved; choosing a folder then saves it.
                     currentFolder={isSaved ? currentFolder : undefined}
                     onSave={(folder) => { if (isSaved) void updateSavedEvent(run.id, { folder }); else handleSave(folder); setSavePopoverOpen(false); }}
                     onUnsave={isSaved ? () => { void removeSavedEvent(run.id); setIsSaved(false); setCurrentFolder(null); setSavePopoverOpen(false); } : undefined}
-                    onClose={() => setSavePopoverOpen(false)}
+                    onClose={closeSave}
                   />
                 )}
                 <button
-                  className={HEADER_ACTION}
-                  onClick={() => {
-                    setSavePopoverOpen(false);
-                    setAnnotationPopoverOpen(false);
-                    setOptionsOpen(false);
-                    window.dispatchEvent(new CustomEvent("runphantom:open-message-pane", { detail: { runId: run?.id } }));
-                  }}
+                  className={cn(HEADER_ACTION, "max-md:hidden")}
+                  onClick={openDebug}
                   title="Ask your coding agent about this run"
                   aria-label="Debug"
                 >
                   <MessageCircle aria-hidden="true" />
                   <span data-action-label>Debug</span>
                 </button>
+                <ReviewRunButton runId={run.id} className={HEADER_ACTION} labelClassName="max-md:sr-only" />
+                <CreateCaseButton runId={run.id} className={cn(HEADER_ACTION, "max-md:min-w-0 max-md:max-w-max max-md:flex-[1_1_8rem] [&>span]:truncate")} />
+                <FixCheckButton runId={run.id} runFailed={status.status === "failed"} className={HEADER_ACTION} labelClassName="max-md:sr-only" />
                 {onFork && (() => {
                   return <>
-                  <div className="rp-clipped-ring flex h-8 items-stretch overflow-hidden rounded-control md:h-7">
+                  <div className="rp-clipped-ring flex h-8 items-stretch overflow-hidden rounded-control md:h-7 [@media(pointer:coarse)]:h-11">
                     <button
                       disabled={active || replayUnavailable || agentRegistryStatus !== "success"}
                       title={active ? "Replay is available once the run finishes" : undefined}
-                      className="rp-primary-control flex items-center gap-1.5 border border-rp-blue bg-rp-blue px-3 text-[12px] font-medium text-white transition-[background-color,border-color] duration-250 ease-standard hover:border-rp-blue-hover hover:bg-rp-blue-hover disabled:cursor-not-allowed disabled:border-rp-line disabled:bg-[color:var(--rp-n4)] disabled:text-rp-ink-muted"
+                      className="rp-primary-control flex items-center justify-center gap-1.5 border border-rp-blue bg-rp-blue px-3 [@media(pointer:coarse)]:min-w-11 text-[12px] font-medium text-white transition-[background-color,border-color] duration-250 ease-standard hover:border-rp-blue-hover hover:bg-rp-blue-hover disabled:cursor-not-allowed disabled:border-rp-line disabled:bg-[color:var(--rp-n4)] disabled:text-rp-ink-muted"
                       onClick={() => {
                         if (active || replayUnavailable || agentRegistryStatus !== "success") return;
                         if (agentConfigured) {
@@ -592,7 +615,7 @@ function ViewHeader({
                       }}
                     >
                       <RotateCcw aria-hidden="true" className="size-3.5" />
-                      Replay
+                      <span className="max-md:sr-only">Replay</span>
                     </button>
                     <button
                       ref={replayOptionsButtonRef}
@@ -706,17 +729,18 @@ function ViewHeader({
                   )}
                 </>;
                 })()}
-                {run && <CreateCaseButton compact runId={run.id} className={HEADER_ACTION} />}
-                <MoreMenu
+                <div className="max-md:ml-auto"><MoreMenu
                   runId={run?.id}
                   triggerRef={moreBtnRef}
                   onAnnotate={onAnnotateRun ? () => { setSavePopoverOpen(false); setOptionsOpen(false); setAnnotationPopoverOpen(true); } : undefined}
                   onDownload={onDownload}
-                />
+                  compact={isPhone ? { saved: isSaved, onSave: () => openSave(true), onDebug: openDebug } : undefined}
+                  ids={run}
+                /></div>
                 {annotationPopoverOpen && onAnnotateRun && (
                   <AnnotationCreatePopover
                     anchorRef={moreBtnRef}
-                    onClose={() => setAnnotationPopoverOpen(false)}
+                    onClose={() => { setAnnotationPopoverOpen(false); returnFocus(moreBtnRef); }}
                     onSubmit={onAnnotateRun}
                     error={annotationError}
                   />
@@ -740,18 +764,8 @@ function ViewHeader({
             </button>
           )}
           {!active && onFork && replayUnavailable && <div role="status" className="mb-1 basis-full text-[12px] text-rp-ink-muted">Replay unavailable for partial, unverified observations.</div>}
-          {/* Not on the stats row after a separator: at laptop widths the ids
-              wrapped and left the separator dangling at the end of the stats. */}
-          <div className="mt-1 flex flex-col gap-0.5 text-12">
+          <div className="mt-1 text-12">
             <StatsLine stats={stats} model={model} spans={allSpans} active={active} startedAt={startedAt} completionUnavailable={completionUnavailable} />
-            {run && (run.id || run.user_id || run.convo_id) && (
-              // Ids are one tap away in the step details; on a phone this row cost the trace two lines.
-              <span className="rp-meta-ids hidden min-w-0 max-w-full flex-wrap items-center gap-x-3 gap-y-1 text-rp-ink-muted md:flex">
-                {run.user_id && <span className="inline-flex items-center gap-1" title={run.user_id}><Badge label="user" copyValue={run.user_id} />{run.user_id.length > 12 ? run.user_id.slice(0, 12) + "…" : run.user_id}</span>}
-                {run.convo_id && <span className="inline-flex items-center gap-1" title={run.convo_id}><Badge label="conversation" copyValue={run.convo_id} />{run.convo_id.length > 12 ? run.convo_id.slice(0, 12) + "…" : run.convo_id}</span>}
-                <span className="inline-flex min-w-0 items-center gap-1"><Badge label="trace" copyValue={run.id} /><span className="min-w-0 truncate" title={run.id}>{run.id}</span></span>
-              </span>
-            )}
           </div>
         </>
       )}
@@ -917,13 +931,13 @@ function ScrollToBottomButton() {
 }
 const STICK_LAYOUT = "relative grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_auto] overflow-hidden";
 
-export function TraceNotFound({ runId, backPath }: { runId: string; backPath: string }) {
+export function TraceNotFound({ runId, backPath, rootRef }: { runId: string; backPath: string; rootRef?: Ref<HTMLDivElement> }) {
   const navigate = useNavigate();
   return (
-    <div className="flex h-full items-center justify-center px-6">
+    <div ref={rootRef} className="flex h-full items-center justify-center px-6">
       <div className="rp-fade-rise w-full max-w-md rounded-lg border border-dashed border-rp-line-dashed bg-rp-surface px-6 py-8 text-center">
         <p className="rp-eyebrow justify-center"><span aria-hidden="true" className="rp-eyebrow-marker" />Runs / Not found</p>
-        <div className="mt-3 font-display text-[20px] font-semibold tracking-[-0.02em] text-rp-ink">Trace not found</div>
+        <div data-run-heading tabIndex={-1} className="mt-3 font-display text-[20px] font-semibold tracking-[-0.02em] text-rp-ink">Trace not found</div>
         <div className="mt-2 text-[13px] leading-6 text-rp-ink-muted">
           This trace is not available in the current workspace. It may have been deleted, cleared, or opened from a different project.
         </div>
@@ -938,6 +952,38 @@ export function TraceNotFound({ runId, backPath }: { runId: string; backPath: st
           Back to traces
         </button>
       </div>
+    </div>
+  );
+}
+
+type RunLoadFailure = { message: string; retrying: boolean; onRetry: () => void };
+
+// Stays focusable while busy: `disabled` would drop keyboard focus to the page.
+function RetryLoadButton({ retrying, onRetry, variant }: Omit<RunLoadFailure, "message"> & { variant: "secondary" | "link" }) {
+  return (
+    <UiButton type="button" variant={variant} size="sm" aria-busy={retrying} aria-disabled={retrying} onClick={retrying ? undefined : onRetry}>
+      {retrying ? "Retrying…" : "Retry"}
+    </UiButton>
+  );
+}
+
+function RunLoadError({ message, ...retry }: RunLoadFailure) {
+  return (
+    <div className="flex h-full items-center justify-center px-6">
+      <div role="alert" className="rp-fade-rise w-full max-w-md rounded-lg border border-rp-danger-border bg-rp-danger-soft p-5">
+        <p className="text-14 font-semibold text-rp-danger">The run did not load.</p>
+        <p className="mb-3 mt-1 break-words text-13 text-rp-ink-muted">{message}</p>
+        <RetryLoadButton variant="secondary" {...retry} />
+      </div>
+    </div>
+  );
+}
+
+function RunRefreshNotice({ message, ...retry }: RunLoadFailure) {
+  return (
+    <div role="status" className="flex flex-shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-y border-rp-danger-border bg-rp-danger-soft px-4 py-2 text-13 text-rp-danger sm:px-5">
+      <span className="min-w-0">Could not refresh: {message} This run may be out of date.</span>
+      <RetryLoadButton variant="link" {...retry} />
     </div>
   );
 }
@@ -980,6 +1026,9 @@ export function RunDetail({ runId, routeBase, initialData, isReplay, onForkStart
   const selectedSpanId = usesRouteState ? routeSelectedSpanId : localSelectedSpanId;
   const [loading, setLoading] = useState(!initialData);
   const [notFound, setNotFound] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const retriedRef = useRef(false);
   const [agentTab, setAgentTab] = useState<"chat" | "tree">("chat");
   const [liveView, setLiveView] = useState<LiveView>({ base: initialData?.liveEvents ?? [], overlay: [], coverage: "legacy", lifecycle: null, generation: 0, coveredThrough: 0 });
   const liveEvents = useMemo(() => liveViewEvents(liveView), [liveView]);
@@ -1124,24 +1173,35 @@ export function RunDetail({ runId, routeBase, initialData, isReplay, onForkStart
     // publication. Retirement or a newer completion does revoke it.
     const canPublish = () => live() && lifecycle.publication === owner
       && owner.generation === lifecycle.generation && !controller.signal.aborted;
-    const publishFailure = () => {
+    const publishMissing = () => {
       lifecycle.publication = owner;
       setData(previous => canPublish() ? null : previous);
       setNotFound(previous => canPublish() ? true : previous);
+    };
+    // A failed read says nothing about the run, so it must not revoke an earlier
+    // completed read's publication; only retirement discards it.
+    const publishFailure = (message: string) => {
+      const canReport = () => live() && owner.generation === lifecycle.generation && !controller.signal.aborted;
+      setLoadError(previous => canReport() ? message : previous);
+      setLoading(previous => canReport() ? false : previous);
     };
     try {
       const res = await fetch(`/api/runs/detail/${lifecycle.runId}`, { signal: controller.signal });
       if (!isCurrent()) return;
       if (res.status === 404) {
-        publishFailure();
+        publishMissing();
         return;
       }
-      if (!res.ok) throw new Error(`Could not load run (${res.status})`);
+      if (!res.ok) {
+        publishFailure(`The local service answered with HTTP ${res.status}.`);
+        return;
+      }
       const j = await res.json() as DetailData;
       if (!isCurrent()) return;
       lifecycle.publication = owner;
       setData(previous => canPublish() ? j : previous);
       setNotFound(previous => canPublish() ? false : previous);
+      setLoadError(previous => canPublish() ? null : previous);
       setPublishedContext(previous => canPublish() ? owner.context : previous);
       const source = res.headers.get("X-RunPhantom-Live-Events");
       setLiveView(previous => {
@@ -1162,9 +1222,10 @@ export function RunDetail({ runId, routeBase, initialData, isReplay, onForkStart
           lifecycle, generation: owner.generation, coveredThrough: owner.sequence,
         };
       });
-    } catch {
+    } catch (error) {
       if (!isCurrent()) return;
-      publishFailure();
+      publishFailure(error instanceof SyntaxError ? "The local service sent a reply that could not be read."
+        : "The connection to the local service failed before the run arrived.");
     } finally {
       if (isCurrent()) {
         setLoading(previous => canPublish() ? false : previous);
@@ -1173,6 +1234,18 @@ export function RunDetail({ runId, routeBase, initialData, isReplay, onForkStart
       }
     }
   }, [lifecycle]);
+
+  const retryLoad = () => {
+    retriedRef.current = true;
+    setLoading(true);
+    void fetchData();
+  };
+  useLayoutEffect(() => {
+    if (loading || !retriedRef.current) return;
+    retriedRef.current = false;
+    // Success removes the focused Retry button; leave focus alone if it moved on.
+    if (document.activeElement === document.body) rootRef.current?.querySelector<HTMLElement>("[data-run-heading]")?.focus();
+  }, [loading]);
 
   useEffect(() => {
     const recovered = previousConnectionStatus.current !== "connected" && connectionStatus === "connected";
@@ -1214,6 +1287,8 @@ export function RunDetail({ runId, routeBase, initialData, isReplay, onForkStart
     if (initialData) return;
     setLoading(true);
     setNotFound(false);
+    setLoadError(null);
+    retriedRef.current = false;
     setData(null);
     setLiveView({ base: [], overlay: [], coverage: "legacy", lifecycle: null, generation: 0, coveredThrough: 0 }); setPublishedContext(null); setFocusedAgent(null); setAgentTab("chat"); setLocalTab("chat"); setLocalSelectedSpanId(null); setEditModal(null); fetchData();
   }, [runId, fetchData, initialData]);
@@ -1384,7 +1459,7 @@ export function RunDetail({ runId, routeBase, initialData, isReplay, onForkStart
       spans: headerSpans.length,
       tools: countedToolSpans(headerSpans, agentRootIds).length,
       llms: headerSpans.filter(s => s.span_type?.includes("LLM")).length,
-      errors: headerSpans.filter(s => s.status === "ERROR").length,
+      errors: countedErrorSpans(headerSpans).length,
       dur: headerRun.last_updated_at - headerRun.started_at,
       agents: subAgentCount,
       inTokens: tokens.reduce((sum, value) => sum + value.inTok, 0),
@@ -1392,8 +1467,10 @@ export function RunDetail({ runId, routeBase, initialData, isReplay, onForkStart
     });
   }, [headerSpans, headerRun, agentRootIds, subAgentCount]);
 
-  if (loading) return <div role="status" className="flex h-full items-center justify-center gap-2 font-mono text-[11px] uppercase tracking-[0.14em] text-rp-ink-muted">Loading run <Dots /></div>;
-  if (notFound || !data?.run) return <TraceNotFound runId={runId} backPath={routeBase ?? "/runs"} />;
+  const loadFailure = loadError && !notFound ? { message: loadError, retrying: loading, onRetry: retryLoad } : null;
+  if (loadFailure && !data) return <RunLoadError {...loadFailure} />;
+  if (loading && !data) return <div role="status" className="flex h-full items-center justify-center gap-2 font-mono text-[11px] uppercase tracking-[0.14em] text-rp-ink-muted">Loading run <Dots /></div>;
+  if (notFound || !data?.run) return <TraceNotFound runId={runId} backPath={routeBase ?? "/runs"} rootRef={rootRef} />;
 
   const { run, spans, subAgents } = data;
   const paneData = publishedContext !== context && contextSnapshot?.context === context ? contextSnapshot.data : data;
@@ -1415,7 +1492,7 @@ export function RunDetail({ runId, routeBase, initialData, isReplay, onForkStart
     const tabStyle = (k: string) => runTabClass(agentTab === k);
 
     return (
-      <div className="h-full flex flex-col">
+      <div ref={rootRef} className="h-full flex flex-col">
         <ViewHeader
           title={agent.name}
           model={agent.model}
@@ -1434,6 +1511,7 @@ export function RunDetail({ runId, routeBase, initialData, isReplay, onForkStart
             trail: ancestors.map(ancestor => ({ name: ancestor.name, onOpen: () => setFocusedAgent(ancestor.root_span_id) })),
           }}
         />
+        {loadFailure && <RunRefreshNotice {...loadFailure} />}
         <div role="tablist" aria-label="Sub-agent views" aria-orientation="horizontal" onKeyDown={handleHorizontalTabKeys} className="flex flex-shrink-0 gap-1 overflow-x-auto border-b border-rp-line bg-rp-surface px-3 sm:px-4">
           <button type="button" id={agentOverviewTabId} className={tabStyle("chat")} role="tab" aria-selected={agentTab === "chat"} aria-controls={agentPanelId} tabIndex={agentTab === "chat" ? 0 : -1} onClick={() => setAgentTab("chat")}>Overview</button>
           <button type="button" id={agentSpansTabId} className={tabStyle("tree")} role="tab" aria-selected={agentTab === "tree"} aria-controls={agentPanelId} tabIndex={agentTab === "tree" ? 0 : -1} onClick={() => setAgentTab("tree")}>Span Tree</button>
@@ -1480,7 +1558,7 @@ export function RunDetail({ runId, routeBase, initialData, isReplay, onForkStart
   const tabStyle = (k: string) => runTabClass(activeTab === k);
 
   return (
-    <div className="h-full flex flex-col">
+    <div ref={rootRef} className="h-full flex flex-col">
       <ViewHeader
         title={runDisplayName(run)}
         model={model}
@@ -1505,6 +1583,7 @@ export function RunDetail({ runId, routeBase, initialData, isReplay, onForkStart
           userMessage: lastUserMessage,
         } : undefined}
       />
+      {loadFailure && <RunRefreshNotice {...loadFailure} />}
       {routeBase && <AttachedReportsLink runId={runId} />}
       <TraceAnnotations
         annotations={annotationsApi.annotations}
@@ -1537,7 +1616,7 @@ export function RunDetail({ runId, routeBase, initialData, isReplay, onForkStart
       ) : (
         <StickToBottom id={runPanelId} role="tabpanel" aria-labelledby={activeTab === "convo" ? runConversationTabId : runOverviewTabId} className={STICK_LAYOUT} resize={prefersReducedMotion ? "instant" : "smooth"} initial={false} contextRef={stickToBottomContextRef}>
           <StickToBottom.Content className="sb">
-            {activeTab === "chat" && <ChatFlow spans={spans} liveEvents={liveEvents} subAgents={subAgents} onDiveIn={setFocusedAgent} isActive={active} lastUpdatedAt={run.last_updated_at} onEditMessage={onForkStarted && !active && !replayUnavailable ? (msg) => setEditModal({ userMessage: msg }) : undefined} replayError={replayMeta?.replay?.error ?? null} />}
+            {activeTab === "chat" && <ChatFlow spans={spans} liveEvents={liveEvents} subAgents={subAgents} onDiveIn={setFocusedAgent} onOpenStep={selectSpan} isActive={active} lastUpdatedAt={run.last_updated_at} onEditMessage={onForkStarted && !active && !replayUnavailable ? (msg) => setEditModal({ userMessage: msg }) : undefined} replayError={replayMeta?.replay?.error ?? null} />}
             {activeTab === "convo" && paneConvoId && <ConvoDetail convoId={paneConvoId} onOpenTurn={openConversationTurn} />}
           </StickToBottom.Content>
           <ScrollToBottomButton />

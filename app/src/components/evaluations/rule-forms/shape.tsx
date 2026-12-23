@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Plus, X } from "lucide-react";
-import type { Shape, ShapeRule, ValueSource } from "../../../../../src/evaluations/protocol";
+import type { Shape, ShapeRule, Snapshot, ValueSource } from "../../../../../src/evaluations/protocol";
 import { draftShape } from "../../../../../src/evaluations/checks/shape-draft";
 import { evidenceLoss } from "../../../../../src/evaluations/checks/tool-evidence";
 import { selectPath } from "../../../../../src/verification/state-select";
@@ -19,8 +19,7 @@ function newShape(type: Shape["type"], before: Shape): Shape {
 }
 
 /** The value a shape would read in this run, or why there is none to learn from. */
-function sample(from: ShapeRule["from"], { snapshot }: RunFacts): { value: unknown } | { problem: string } {
-  if (!snapshot) return { problem: "Choose a source run first." };
+function sample(from: ShapeRule["from"], snapshot: Snapshot): { value: unknown } | { problem: string } {
   let root: unknown;
   if (from.in === "responseJson") root = responseJson(snapshot);
   else {
@@ -33,9 +32,9 @@ function sample(from: ShapeRule["from"], { snapshot }: RunFacts): { value: unkno
 }
 
 function ShapeForm({ rule: given, onChange, facts }: RuleFormProps) {
-  const rule = given as ShapeRule, [note, setNote] = useState(""), [learned, setLearned] = useState(0);
-  function learn() {
-    const found = sample(rule.from, facts);
+  const { snapshot } = facts, rule = given as ShapeRule, [note, setNote] = useState(""), [learned, setLearned] = useState(0);
+  function learn(snapshot: Snapshot) {
+    const found = sample(rule.from, snapshot);
     if ("problem" in found) return setNote(found.problem);
     const draft = draftShape(found.value);
     if (!draft.ok) return setNote(`${draft.reason}.`);
@@ -45,7 +44,7 @@ function ShapeForm({ rule: given, onChange, facts }: RuleFormProps) {
   }
   return <FormGrid>
     <SourceFields from={rule.from} facts={facts} allowText={false} onChange={from => onChange({ ...rule, from: from as Exclude<ValueSource, { in: "response" }> })} />
-    <div className="check-wide space-y-2"><Button variant="outline" size="sm" onClick={learn}>Learn from this run</Button>{note && <p role="status" className="evaluation-hint">{note}</p>}</div>
+    {snapshot && <div className="check-wide space-y-2"><Button type="button" variant="outline" size="sm" onClick={() => learn(snapshot)}>Learn from this run</Button>{note && <p role="status" className="evaluation-hint">{note}</p>}</div>}
     <div className="check-wide check-shape" key={learned}><ShapeNode shape={rule.shape} label="The value" onChange={shape => onChange({ ...rule, shape })} /></div>
   </FormGrid>;
 }
@@ -62,7 +61,7 @@ function ShapeNode({ shape, label, onChange, onRename, isTaken, onRemove }: { sh
       {onRename ? <Input aria-label="Field name" className="font-mono" value={name} maxLength={128} aria-invalid={taken} {...rename} onChange={event => { const next = event.target.value; setName(next); if (next !== label && next.trim() && !isTaken?.(next)) onRename(next); }} />
         : <span className="check-shape-name">{label}</span>}
       <Select aria-label={`Type of ${shown}`} value={shape.type} onChange={event => onChange(newShape(event.target.value as Shape["type"], shape))}>{TYPES.map(([type, text]) => <option key={type} value={type}>{text}</option>)}</Select>
-      {onRemove && <Button variant="ghost" size="icon-sm" aria-label={`Remove field ${shown}`} onClick={onRemove}><X aria-hidden="true" /></Button>}
+      {onRemove && <Button type="button" variant="ghost" size="icon-sm" aria-label={`Remove field ${shown}`} onClick={onRemove}><X aria-hidden="true" /></Button>}
       <div className="check-shape-flags">
         {onRemove && <label className="check-toggle"><input type="checkbox" checked={!shape.optional} onChange={event => flag("optional", !event.target.checked)} />Required</label>}
         <label className="check-toggle"><input type="checkbox" checked={!!shape.nullable} onChange={event => flag("nullable", event.target.checked)} />Can be null</label>
@@ -76,7 +75,7 @@ function ShapeNode({ shape, label, onChange, onRename, isTaken, onRemove }: { sh
         onRename={next => { setRows({ ...rows, [next]: rows[field] ?? field }); onChange({ ...shape, fields: Object.fromEntries(Object.entries(shape.fields).map(([key, value]) => [key === field ? next : key, value])) }); }} />)}
       <div className="flex flex-wrap items-center gap-2">
         <Input aria-label={`New field in ${shown}`} className="check-new-field font-mono" placeholder="New field" {...another} value={added} maxLength={128} onChange={event => setAdded(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); addField(); } }} />
-        <Button variant="outline" size="sm" disabled={!added.trim() || Object.hasOwn(shape.fields, added.trim())} onClick={addField}><Plus aria-hidden="true" />Add field</Button>
+        <Button type="button" variant="outline" size="sm" disabled={!added.trim() || Object.hasOwn(shape.fields, added.trim())} onClick={addField}><Plus aria-hidden="true" />Add field</Button>
         <label className="check-toggle"><input type="checkbox" checked={shape.extra !== "forbid"} onChange={event => { const { extra: _old, ...rest } = shape; onChange(event.target.checked ? rest : { ...rest, extra: "forbid" }); }} />Other fields are fine</label>
       </div>
     </div>}

@@ -10,6 +10,8 @@ import { ago, fmt, plural, runDisplayName, runStatus, runStatusTone, uniqueRunId
 import { fmtCost } from "../../utils/costs";
 import { runPath, traceSpanPath } from "../../utils/navigation";
 import { useRunStatus } from "../../hooks/use-run-status";
+import type { FailureGroup, FailureReport } from "../../../../src/evaluations/protocol";
+import { groupReason, nothingOpen, openGroups } from "./failure-groups";
 import { WINDOW_COPY, bucketTitle, formatRate, formatTokens, runsLink, sumKnown } from "./home-model";
 
 export function Panel({ id, title, meta, children, className, footer }: {
@@ -131,8 +133,72 @@ function RunName({ name, id, label }: { name: string; id: string; label?: string
   );
 }
 
-export function NeedsALookPanel({ overview }: { overview: Overview }) {
-  const tools = overview.topFailingTools.slice(0, 2);
+const ROW_LINK = "flex items-start gap-2.5 rounded-sm px-2 py-0.5 leading-5 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:py-1 transition-colors duration-fast hover:bg-rp-row-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--rp-focus)]";
+const TEXT_LINK = "rp-touch-target rounded-control text-rp-blue underline-offset-4 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--rp-focus)]";
+const MAX_GROUPS = 4;
+
+/** What to do about one failed run. `subject` tells the links of different rows apart for assistive technology. */
+function FailureActions({ runId, subject }: { runId: string; subject: string }) {
+  const id = encodeURIComponent(runId);
+  return (
+    <div className="ml-[26px] flex flex-wrap items-center gap-x-4">
+      <Button asChild variant="link" size="sm" className="rp-touch-target min-h-7 gap-1.5">
+        <Link to={`/evaluations/cases/new?runId=${id}`} aria-label={`Create regression case from ${subject}`}><FlaskConical aria-hidden="true" />Create regression case</Link>
+      </Button>
+      <Button asChild variant="link" size="sm" className="rp-touch-target min-h-7 gap-1.5">
+        <Link to={`/review-queues?runId=${id}`} aria-label={`Review ${subject} in a queue`}><ListChecks aria-hidden="true" />Review</Link>
+      </Button>
+    </div>
+  );
+}
+
+/** A group whose runs were deleted has nothing to open, but it is still open. */
+function GroupRow({ group, children }: { group: FailureGroup; children: ReactNode }) {
+  const example = group.exampleRunIds[0];
+  return example ? <Link to={runPath(example)} className={ROW_LINK} data-failure-group={group.key}>{children}</Link>
+    : <div className="flex items-start gap-2.5 px-2 py-0.5 leading-5" data-failure-group={group.key}>{children}</div>;
+}
+
+/** Failures that share an error pattern, as one row each. It never says that they share a cause. */
+function FailureGroups({ report, window }: { report: FailureReport; window: OverviewWindow }) {
+  const groups = openGroups(report), shown = groups.slice(0, MAX_GROUPS), hidden = groups.length - shown.length;
+  return (
+    <>
+      <ul className="-mx-2 flex flex-col gap-2">
+        {shown.map(group => (
+          <li key={group.key}>
+            <GroupRow group={group}>
+              <Dot tone="danger" />
+              <span className="min-w-0 flex-1">
+                <span className="flex items-baseline justify-between gap-3">
+                  <span className="flex min-w-0 items-baseline gap-2">
+                    <span className="truncate font-mono text-12 font-medium text-rp-ink" title={group.step}>{group.step}</span>
+                    {group.state === "returned" && <span className="shrink-0 rounded-sm bg-rp-warning-soft px-1 text-11 font-medium text-rp-warning">Came back</span>}
+                  </span>
+                  <span className="shrink-0 font-mono text-12 text-rp-ink-subtle"><span className="text-rp-danger">{plural(group.runs, "run")}</span> · {ago(group.lastSeen)}</span>
+                </span>
+                <span className="line-clamp-2 text-12 text-rp-ink-subtle [overflow-wrap:anywhere]" title={`${group.agent} · ${groupReason(group)}`}><span className="text-rp-ink-muted">{group.agent}</span> · {groupReason(group)}</span>
+              </span>
+            </GroupRow>
+            {group.exampleRunIds[0] ? <FailureActions runId={group.exampleRunIds[0]} subject={`${group.agent}, ${group.step}`} />
+              : <p className="ml-[26px] text-12 text-rp-ink-subtle">Its runs are no longer stored.</p>}
+          </li>
+        ))}
+      </ul>
+      <p className="mt-auto flex flex-wrap items-center gap-x-3 pt-3 text-12 text-rp-ink-subtle">
+        <span>Each row is one error pattern.</span>
+        {(hidden > 0 || report.hasMore) && <Link to="/evaluations/live/patterns" className={TEXT_LINK}>{hidden > 0 && !report.hasMore ? plural(hidden, "more pattern") : "More patterns"}</Link>}
+        {report.ungrouped > 0 && <span>{plural(report.ungrouped, "failed run")} not grouped. <Link to={runsLink({ status: ["failed", "completed_with_errors"], window })} className={TEXT_LINK}>All failed runs</Link></span>}
+      </p>
+    </>
+  );
+}
+
+export function NeedsALookPanel({ overview, report }: { overview: Overview; report?: FailureReport | null }) {
+  const grouped = !!report && openGroups(report).length > 0;
+  // Listing the runs again would bring back what someone has already resolved.
+  const resolved = nothingOpen(report) && !!report?.groups.length;
+  const tools = grouped || resolved ? [] : overview.topFailingTools.slice(0, 2);
   const failures = overview.recentFailures.slice(0, tools.length ? 2 : 4);
   const labels = duplicateLabels(failures.map(({ runId, name }) => ({ id: runId, name })));
   const failed = overview.kpis.failed.value ?? 0;
@@ -144,22 +210,23 @@ export function NeedsALookPanel({ overview }: { overview: Overview }) {
       title="Needs a look"
       meta={failed || withErrors ? <Link to={runsLink({ status: ["failed", "completed_with_errors"], window })} className="rp-touch-target rounded-control underline-offset-4 hover:text-rp-blue hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--rp-focus)]">{failed} failed · {withErrors} with errors</Link> : null}
     >
-      {failures.length === 0 ? (
-        <p className="flex items-start gap-2 py-2 text-13 text-rp-ink-muted"><Dot tone="success" />Nothing needs a look. No run failed or hit an error {WINDOW_COPY[window].phrase}.</p>
+      {grouped && report ? <FailureGroups report={report} window={window} /> : resolved ? (
+        <p className="flex items-start gap-2 py-2 text-13 text-rp-ink-muted"><Dot tone="success" />Nothing needs a look. Every error pattern {WINDOW_COPY[window].phrase} is marked resolved.</p>
+      ) : failures.length === 0 ? (
+        <p className="flex items-start gap-2 py-2 text-13 text-rp-ink-muted"><Dot tone={nothingOpen(report) ? "success" : "neutral"} />{nothingOpen(report) && "Nothing needs a look. "}No run failed or hit an error {WINDOW_COPY[window].phrase}.</p>
       ) : (
         <ul className="-mx-2 flex flex-col gap-2">
           {failures.map(failure => {
             const target = failure.error ? traceSpanPath("/runs", failure.runId, failure.error.spanId) : runPath(failure.runId);
             const step = failure.error?.step;
             const message = failure.error?.message;
-            const runId = encodeURIComponent(failure.runId);
             const label = labels.get(failure.runId);
             const subject = label ? `${failure.name} ${label}` : failure.name;
             return (
               <li key={failure.runId}>
                 <Link
                   to={target}
-                  className="flex items-start gap-2.5 rounded-sm px-2 py-0.5 leading-5 [@media(pointer:coarse)]:min-h-11 [@media(pointer:coarse)]:py-1 transition-colors duration-fast hover:bg-rp-row-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--rp-focus)]"
+                  className={ROW_LINK}
                   data-needs-a-look={failure.runId}
                 >
                   <Dot tone={failure.status === "failed" ? "danger" : "warning"} />
@@ -176,18 +243,7 @@ export function NeedsALookPanel({ overview }: { overview: Overview }) {
                     </span>
                   </span>
                 </Link>
-                <div className="ml-[26px] flex flex-wrap items-center gap-x-4">
-                  <Button asChild variant="link" size="sm" className="rp-touch-target min-h-7 gap-1.5">
-                    <Link to={`/evaluations/cases/new?runId=${runId}`} aria-label={`Evaluate ${subject}`}>
-                      <FlaskConical aria-hidden="true" />Evaluate
-                    </Link>
-                  </Button>
-                  <Button asChild variant="link" size="sm" className="rp-touch-target min-h-7 gap-1.5">
-                    <Link to={`/review-queues?runId=${runId}`} aria-label={`Review ${subject} in a queue`}>
-                      <ListChecks aria-hidden="true" />Review
-                    </Link>
-                  </Button>
-                </div>
+                <FailureActions runId={failure.runId} subject={subject} />
               </li>
             );
           })}

@@ -17,6 +17,7 @@ import { useRegisterCommands } from "../shell/commands";
 import { plural } from "../utils/helpers";
 import { KpiStrip } from "./overview/HomeKpis";
 import { ActivityPanel, AgentsPanel, ModelsPanel, NeedsALookPanel, RunsOverTimePanel } from "./overview/HomePanels";
+import { useFailureReport } from "./overview/failure-groups";
 import { HomeEmptyState } from "./overview/HomeEmptyState";
 import { WINDOW_COPY, headlineParts, headlineText, isWorkspaceEmpty, runsLink, widerWindowForRuns } from "./overview/home-model";
 
@@ -81,6 +82,7 @@ export function HomePage() {
     placeholderData: keepPreviousData,
     refetchInterval: live ? 60_000 : false,
   });
+  const failures = useFailureReport(selection);
   // The shell keeps this page current from live events; Home shares it rather than reading the same 8 rows again.
   const recent = useRecentRuns();
   const [pausedRuns, setPausedRuns] = useState<RunListPage | undefined>();
@@ -193,7 +195,7 @@ export function HomePage() {
                 <KpiStrip overview={data} />
                 <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-12">
                   <div className="min-w-0 lg:col-span-7 2xl:col-span-8"><RunsOverTimePanel overview={data} /></div>
-                  <div className="min-w-0 lg:col-span-5 2xl:col-span-4"><NeedsALookPanel overview={data} /></div>
+                  <div className="min-w-0 lg:col-span-5 2xl:col-span-4"><NeedsALookPanel overview={data} report={stale || failures.isError ? null : failures.data} /></div>
                 </div>
               </>
             )}
@@ -238,7 +240,7 @@ function Headline({ overview }: { overview: Overview }) {
 
 function WindowSelector({ value, onChange }: { value: OverviewWindow; onChange: (next: OverviewWindow) => void }) {
   return (
-    <div role="group" aria-label="Time window" className="flex h-8 overflow-hidden rounded-control border border-rp-line bg-rp-surface" data-home-window>
+    <div role="group" aria-label="Time window" className="flex min-h-8 overflow-hidden rounded-control border border-rp-line bg-rp-surface" data-home-window>
       {OVERVIEW_WINDOW_OPTIONS.map(option => (
         <button
           key={option}

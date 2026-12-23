@@ -182,6 +182,13 @@ function openedFromDraft(draft: PlaygroundDraft): OpenedFrom {
   };
 }
 
+/** Why the selected models cannot run, or null. Nothing is said before the list has loaded. */
+export function missingKeys(providers: readonly PlaygroundProviderInfo[] | undefined, targets: readonly PlaygroundTarget[]): string | null {
+  const names = [...new Set(targets.flatMap(target => providers?.find(item => item.id === target.provider && !item.configured)?.label ?? []))];
+  if (!names.length) return null;
+  return `Save ${names.length > 1 ? "keys for " : /^[AEIOU]/.test(names[0]!) ? "an " : "a "}${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : `${names[0]} key`} to run ${targets.length > 1 ? "these models" : "this model"}.`;
+}
+
 /**
  * The model a new compare column starts on: another keyed provider's default first, then any other keyed model, and a
  * provider without a key only when every keyed model is already shown.

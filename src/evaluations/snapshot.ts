@@ -17,6 +17,7 @@ import { decimalSum } from "./decimal";
 import { addSnapshotExtras } from "./snapshot-extras";
 import { bytes, clipped, sanitizeSnapshotText } from "./snapshot-text";
 import { addAgentContext, agentContext, CONTEXT_MARK_BYTES } from "./agent-context";
+import { markPromptRun } from "./prompt-run-evidence";
 
 export { sanitizeInput, sanitizeSnapshotText } from "./snapshot-text";
 
@@ -310,6 +311,8 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
   });
   const gap = toolCoverageGap(requests);
   let unrecordedTools: string[] | undefined;
+  const rootErrors = views.filter((view) => view.error && !view.row.parent_span_id && view.row.span_type === "AGENT_ROOT").length;
+  const failedRoots = views.every((view) => view.statusKnown) && views.filter((view) => view.error).length > rootErrors ? rootErrors : 0;
   const modelCallMissing = toolsComplete && gap?.unknown === "noModel";
   const mentionedNames = gap?.mentions.filter((name) => isToolName(name) && sanitizeSnapshotText(name).value === name);
   const crowded = !!mentionedNames && bytes(JSON.stringify(mentionedNames)) > L.MAX_MENTIONED_BYTES;
@@ -340,12 +343,13 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     version: SNAPSHOT_VERSION, runId: run.id, runName: clipped(text(run.display_name ?? run.event_name ?? run.name ?? run.id) ?? "Unavailable", L.MAX_NAME), capturedAt: Date.now(),
     complete, warnings, input, output: { value: safeOutput.value, spanId: selected?.row.id ?? null, source,
       complete: complete && !!selected?.complete && selected.outputCompletion !== "unconfirmed" && safeOutput.value !== null && !safeOutput.redacted && !safeOutput.truncated },
-    tools, toolsComplete, ...(unrecordedTools ? { unrecordedTools } : {}), ...(gap?.unknown === "silent" ? { responseContentMissing: true as const } : {}), ...(modelCallMissing ? { modelCallMissing: true as const } : {}), agentCalls: gap?.noModel ? "missing" : "recorded", ...(mentionedNames?.length && !crowded ? { mentionedNames } : {}), metrics: { inputTokens: metric(generations, "inputTokens"), outputTokens: metric(generations, "outputTokens"), totalTokens: metric(generations, "totalTokens"),
+    tools, toolsComplete, ...(unrecordedTools ? { unrecordedTools } : {}), ...(gap?.unknown === "silent" ? { responseContentMissing: true as const } : {}), ...(modelCallMissing ? { modelCallMissing: true as const } : {}), ...(failedRoots ? { failedRoots } : {}), agentCalls: gap?.noModel ? "missing" : "recorded", ...(mentionedNames?.length && !crowded ? { mentionedNames } : {}), metrics: { inputTokens: metric(generations, "inputTokens"), outputTokens: metric(generations, "outputTokens"), totalTokens: metric(generations, "totalTokens"),
       durationMs: complete ? Math.max(...views.map((view) => view.ended!)) - Math.min(...views.map((view) => view.started!)) : null,
       costUsd: metric(generations, "cost"), toolCalls: missing || crowded ? null : toolRows.length,
       errorSpans: views.every((view) => view.statusKnown) ? views.filter((view) => view.error).length : null },
     models, redacted, truncated,
   };
+  markPromptRun(snapshot, views.map(view => view.attrs), !!run.prompt_only);
   const toolStarts = toolRows.flatMap((view) => view.started ?? []);
   const context = agentContext(mainGenerations.map((view) => ({ normalized: view.normalized, input: view.input, attributes: view.attrs, startedAt: view.started,
     readable: view.attrsAvailable && !view.row.unavailable?.input })), input, toolStarts.length ? Math.min(...toolStarts) : null, sanitizeSnapshotText);

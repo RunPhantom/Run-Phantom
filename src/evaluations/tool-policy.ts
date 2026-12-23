@@ -136,7 +136,8 @@ export function explainTools({ operation, names }: ToolsRule, snapshot: Snapshot
   const count = (from: readonly string[], name: string) => from.filter(item => item === name).length;
   const missing = [...new Set(names)].filter(name => !called.includes(name) && settled(name)).map(shown), wasNever = `${list(missing)} ${missing.length === 1 ? "was" : "were"} never called.`;
   if (operation === "forbidden" || operation === "allowed") {
-    const index = tools.findIndex(tool => names.includes(tool.name) === (operation === "forbidden") && (operation === "forbidden" || readable(tool.name)));
+    const wrong = tools.filter(tool => names.includes(tool.name) === (operation === "forbidden") && (operation === "forbidden" || readable(tool.name))), index = tools.indexOf(wrong[0]), several = [...new Set(wrong.map(tool => tool.name))];
+    if (several.length > 1) return say(`${list(several.map(shown))} were called but ${operation === "forbidden" ? "must not be" : "are not allowed tools"}.`, wrong.map(tool => tool.spanId));
     return say(`${shown(called[index])} was called at step ${index + 1}${operation === "allowed" ? " but is not an allowed tool" : ""}.`, [all[index]]);
   }
   if (missing.length && operation !== "exact") return say(wasNever);

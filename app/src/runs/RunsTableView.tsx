@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowUp, Bookmark, Pencil, Trash2 } from "lucide-react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
-import { Eyebrow, PageTitle } from "@/components/ui/typography";
+import { PageTitle } from "@/components/ui/typography";
 import { EmptyState } from "../components/EmptyState";
 import { useShortRunIds } from "../components/RunList";
-import { clearRuns, listRunsPage, type RunListRow } from "../api/runs";
+import type { RunListRow } from "../api/runs";
 import { SAVED_VIEWS_KEY, savedViewsApi, useSavedViews } from "../api/saved-views";
 import { useRunFacets } from "../hooks/use-runs";
 import { useIsMobile } from "../hooks/use-mobile";
@@ -23,12 +23,13 @@ import {
   type RunsTableColumn,
   type RunsViewFilters,
 } from "../../../src/saved-views-protocol";
-import { RunsTable, STATUS_DOT } from "./RunsTable";
-import { ColumnChooser, DensityToggle, RunsToolbar, WINDOW_LABELS } from "./RunsToolbar";
+import { RunsTable, STATUS_DOT, STATUS_TEXT } from "./RunsTable";
+import { DisplayOptions, RunsToolbar, WINDOW_LABELS } from "./RunsToolbar";
 import { RunsBulkBar } from "./RunsBulkBar";
+import { RunRowMenu } from "./RunRowMenu";
 import { ViewNameDialog } from "./SavedViewDialogs";
 import { rememberRunsSearch } from "./last-search";
-import { costCell, durationCell, isSampleRun, loadColumns, loadDensity, modelCell, nextSort, saveColumns, saveDensity, toggleColumn, type RunsDensity } from "./table-model";
+import { costCell, durationCell, isSampleRun, loadColumns, loadDensity, nextSort, normalizeColumns, saveColumns, saveDensity, statusCellText, toggleColumn, type RunsDensity } from "./table-model";
 import { useRunsTable } from "./use-runs-table";
 
 const PAUSE_SCROLL_PX = 8;
@@ -55,19 +56,34 @@ export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<
   const [narrowHidden, setNarrowHidden] = useState<readonly RunsTableColumn[]>([]);
   const [density, setDensity] = useState<RunsDensity>(loadDensity);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
-  const [activeIndex, setActiveIndex] = useState(-1);
+  /** The highlighted run, with its last place for when the run itself is gone. */
+  const [active, setActive] = useState<{ id: string; index: number } | null>(null);
   const [scrolled, setScrolled] = useState(false);
   const [message, setMessage] = useState("");
-  const [dialog, setDialog] = useState<null | "save" | "rename" | "delete-view" | "clear-all">(null);
+  const [dialog, setDialog] = useState<null | "save" | "rename" | "delete-view">(null);
+  const [menu, setMenu] = useState<RunListRow | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const gridRef = useRef<HTMLDivElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
   const selectionAnchor = useRef<string | null>(null);
 
-  const paused = scrolled || selected.size > 0;
+  const paused = scrolled || selected.size > 0 || menu !== null;
   const data = useRunsTable(filters, paused);
   const rows = data.rows;
   const shortIds = useShortRunIds(rows);
+  const found = active ? rows.findIndex(row => row.id === active.id) : -1;
+  const activeIndex = !active ? -1 : found >= 0 ? found : Math.min(active.index, rows.length - 1);
+  const latest = useRef({ rows, activeIndex });
+  latest.current = { rows, activeIndex };
+  const setActiveIndex = useCallback((index: number) => {
+    const row = latest.current.rows[index];
+    latest.current.activeIndex = row ? index : -1;
+    setActive(row ? { id: row.id, index } : null);
+  }, []);
+  const activeId = rows[activeIndex]?.id;
+  useEffect(() => {
+    if (active && activeId && (active.id !== activeId || active.index !== activeIndex)) setActive({ id: activeId, index: activeIndex });
+  }, [active, activeId, activeIndex]);
   const filtered = hasActiveFilters(filters);
 
   useEffect(() => { rememberRunsSearch(params.toString()); }, [params]);
@@ -82,7 +98,7 @@ export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<
   useEffect(() => {
     if (!activeView || appliedView.current === activeView.id) return;
     appliedView.current = activeView.id;
-    setViewColumns(activeView.columns);
+    setViewColumns(activeView.columns && normalizeColumns(activeView.columns));
   }, [activeView]);
   useEffect(() => {
     if (viewId) return;
@@ -108,15 +124,18 @@ export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<
     setActiveIndex(-1);
     scrollRef.current?.scrollTo({ top: 0 });
     setScrolled(false);
-  }, [setParams, viewId]);
+  }, [setActiveIndex, setParams, viewId]);
 
   const clearFilters = useCallback(() => {
     latestFilters.current = {};
     setParams(new URLSearchParams(), { replace: true });
     setSelected(new Set());
     setActiveIndex(-1);
-  }, [setParams]);
+    // The button that was pressed disappears with the filters.
+    searchRef.current?.focus({ preventScroll: true });
+  }, [setActiveIndex, setParams]);
 
+  const openMenu = useCallback((row: RunListRow) => setMenu(previous => previous?.id === row.id ? null : row), []);
   const open = useCallback((id: string) => navigate(runPath(id)), [navigate]);
 
   const toggle = useCallback((id: string, options?: { range?: boolean }) => {
@@ -159,13 +178,12 @@ export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<
     const present = new Set(rows.map(row => row.id));
     if ([...selected].some(id => !present.has(id))) setSelected(new Set([...selected].filter(id => present.has(id))));
   }, [rows, selected]);
-  useEffect(() => { if (activeIndex >= rows.length) setActiveIndex(rows.length - 1); }, [activeIndex, rows.length]);
-
   const move = useCallback((delta: number) => {
     if (rows.length === 0) return;
-    setActiveIndex(index => Math.max(0, Math.min(rows.length - 1, index < 0 ? 0 : index + delta)));
+    const index = latest.current.activeIndex;
+    setActiveIndex(Math.max(0, Math.min(rows.length - 1, index < 0 ? 0 : index + delta)));
     if (document.activeElement === document.body || !document.activeElement) gridRef.current?.focus({ preventScroll: true });
-  }, [rows.length]);
+  }, [rows.length, setActiveIndex]);
 
   const activeRow = activeIndex >= 0 ? rows[activeIndex] : undefined;
   const focusIsNeutral = () => {
@@ -213,94 +231,73 @@ export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<
     setScrolled(false);
   };
 
-  const viewModified = !!activeView && (!filtersEqual(activeView.filters, filters) || !sameColumns(activeView.columns, columns));
+  const viewModified = !!activeView && (!filtersEqual(activeView.filters, filters) || !sameColumns(activeView.columns && normalizeColumns(activeView.columns), columns));
   const refreshViews = () => queryClient.invalidateQueries({ queryKey: SAVED_VIEWS_KEY, exact: true });
 
   const samplesOnly = data.status === "ready" && rows.length > 0 && !filtered && rows.every(isSampleRun);
   const empty = data.status === "ready" && data.total === 0;
   const windowLabel = filters.window ? WINDOW_LABELS[filters.window] : filters.since !== undefined || filters.until !== undefined ? "Custom range" : "All time";
-  const countLabel = data.total === null ? "Loading runs…"
+  const countLabel = data.status === "error" ? "Runs not loaded" : data.total === null ? "Loading runs…"
     : data.total === 0 ? (filtered ? "No matching runs" : "No runs")
     : filtered ? `${plural(data.total, "matching run")}` : plural(data.total, "run");
 
-  const storedTotal = useQuery({
-    queryKey: ["runs", "clear-all-total"],
-    queryFn: ({ signal }) => listRunsPage({ limit: "1" }, signal).then(page => page.total),
-    enabled: dialog === "clear-all" && filtered,
-    staleTime: 0,
-  });
-  const storedRuns = filtered ? storedTotal.data : data.total ?? undefined;
-  const everyRun = storedRuns === undefined ? "Every captured run" : storedRuns === 1 ? "The 1 captured run" : `All ${storedRuns.toLocaleString("en-US")} captured runs`;
-  const clearAllDescription = (
-    <>
-      {everyRun} on this machine {storedRuns === 1 ? "is" : "are"} deleted, with {storedRuns === 1 ? "its" : "their"} steps and events.
-      {filtered && <> The filters do not apply: this is not limited to the {data.total === null ? "matching runs" : plural(data.total, "matching run")} shown.</>}
-      {" "}Saved runs and saved views are kept.
-    </>
-  );
-
   const liveState = (
-    <span className="flex items-center gap-1.5 text-[12px] text-rp-ink-subtle" title={paused ? "New runs wait while you scroll or select. Scroll to the top or clear the selection to resume." : "New runs appear as they arrive"}>
+    <span className="flex items-center gap-1.5 text-[12px] text-rp-ink-subtle" title={paused ? "New runs wait while you scroll, select or have a menu open. Scroll to the top or clear the selection to resume." : "New runs appear as they arrive"}>
       <span aria-hidden="true" className={cn("size-1.5 rounded-full", paused ? "bg-rp-ink-faint" : "pulse-dot bg-rp-mark-success")} />
       {paused ? "Paused" : "Live"}
     </span>
   );
 
+  const viewActions = activeView ? (
+    <>
+      {viewModified && (
+        <Button type="button" size="sm" variant="primary" onClick={async () => {
+          try {
+            await savedViewsApi.update(activeView.id, { filters, columns: activeView.columns ? columns : null });
+            await refreshViews();
+            setMessage(`Saved changes to ${activeView.name}`);
+            focusFallback()?.focus({ preventScroll: true });
+          } catch (error) { setMessage(error instanceof Error ? error.message : "Could not save the view"); }
+        }}>Save changes</Button>
+      )}
+      <Button type="button" size={isMobile ? "icon-sm" : "sm"} variant="secondary" aria-label="Save as new" title="Save as a new view" onClick={() => setDialog("save")}><Bookmark aria-hidden="true" />{!isMobile && <span data-toolbar-label>Save as new</span>}</Button>
+      <Button type="button" size="icon-sm" variant="ghost" aria-label="Rename" title="Rename view" onClick={() => setDialog("rename")}><Pencil aria-hidden="true" /></Button>
+      <Button type="button" size="icon-sm" variant="ghost" aria-label="Delete view" title="Delete view" onClick={() => setDialog("delete-view")}><Trash2 aria-hidden="true" /></Button>
+    </>
+  ) : (
+    <Button type="button" size={isMobile ? "icon-sm" : "sm"} variant="secondary" aria-label="Save view" title="Save these filters as a view" onClick={() => setDialog("save")}><Bookmark aria-hidden="true" />{!isMobile && <span data-toolbar-label>Save view</span>}</Button>
+  );
+
   return (
     <div className="flex h-full min-h-0 flex-col">
-      <div className="shrink-0 space-y-3 px-4 pb-3 pt-4 sm:px-6">
-        <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
-          <div className="min-w-0">
-            <Eyebrow marker tone="accent">{activeView ? `Saved view / ${windowLabel}` : `Runs / ${windowLabel}`}</Eyebrow>
-            <div className="mt-2 flex min-w-0 flex-wrap items-baseline gap-x-3 gap-y-1">
-              <PageTitle className="!text-[26px] !leading-8">{activeView ? activeView.name : "Runs"}</PageTitle>
-              <p role="status" aria-live="polite" className="text-[13px] text-rp-ink-muted">
-                {countLabel}{viewModified && <span className="text-rp-warning"> · unsaved changes</span>}
-              </p>
+      <div className="rp-runs-toolbar shrink-0 space-y-2 px-4 py-3 sm:px-6">
+        <div data-filtered={filtered || undefined} className={cn("flex flex-wrap items-center gap-x-4 gap-y-2", !activeView && "md:flex-nowrap")}>
+          <div className={cn("flex min-w-0 items-center gap-x-3", !activeView ? "shrink-0" : isMobile ? "flex-wrap" : "flex-1")}>
+            <PageTitle className={cn("min-w-0 max-w-full truncate !text-[22px] !leading-8", isMobile && !activeView && "sr-only")}>{activeView ? <span title={activeView.name}>{activeView.name}</span> : "Runs"}</PageTitle>
+            <p role="status" aria-live="polite" className="shrink-0 whitespace-nowrap text-[13px] text-rp-ink-muted">
+              {activeView && <span className="sr-only">Saved view, {windowLabel.toLowerCase()}. </span>}
+              {countLabel}{viewModified && <span className="text-rp-warning"> · unsaved changes</span>}
+            </p>
+            {data.status !== "error" && liveState}
+          </div>
+          <RunsToolbar
+            filters={filters}
+            agents={facets.agents}
+            models={facets.models}
+            compact={isMobile}
+            ownRow={!!activeView}
+            searchRef={searchRef}
+            onChange={setFilters}
+            onClear={clearFilters}
+            trailing={isMobile ? viewActions : undefined}
+          />
+          {!isMobile && (
+            <div className="ml-auto flex shrink-0 items-center gap-2">
+              <DisplayOptions columns={columns} narrowHidden={narrowHidden} onToggle={changeColumns} density={density} onDensity={changeDensity} />
+              {viewActions}
             </div>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            {!isMobile && (
-              <>
-                {liveState}
-                <ColumnChooser columns={columns} narrowHidden={narrowHidden} onToggle={changeColumns} />
-                <DensityToggle density={density} onChange={changeDensity} />
-                <span aria-hidden="true" className="mx-1 h-5 w-px bg-rp-line" />
-              </>
-            )}
-            {activeView ? (
-              <>
-                {viewModified && (
-                  <Button type="button" size="sm" variant="primary" onClick={async () => {
-                    try {
-                      await savedViewsApi.update(activeView.id, { filters, columns: activeView.columns ? columns : null });
-                      await refreshViews();
-                      setMessage(`Saved changes to ${activeView.name}`);
-                    } catch (error) { setMessage(error instanceof Error ? error.message : "Could not save the view"); }
-                  }}>Save changes</Button>
-                )}
-                <Button type="button" size="sm" variant="secondary" onClick={() => setDialog("save")}><Bookmark aria-hidden="true" />Save as new</Button>
-                <Button type="button" size="icon-sm" variant="ghost" aria-label="Rename" title="Rename view" onClick={() => setDialog("rename")}><Pencil aria-hidden="true" /></Button>
-                <Button type="button" size="icon-sm" variant="ghost" aria-label="Delete view" title="Delete view" onClick={() => setDialog("delete-view")}><Trash2 aria-hidden="true" /></Button>
-              </>
-            ) : (
-              <Button type="button" size="sm" variant="secondary" onClick={() => setDialog("save")}><Bookmark aria-hidden="true" />Save view</Button>
-            )}
-            <Button type="button" size="sm" variant="ghost" aria-label="Clear all runs" disabled={empty && !filtered}
-              className="text-rp-ink-muted hover:bg-rp-danger-soft hover:text-rp-danger" onClick={() => setDialog("clear-all")}>
-              Clear all runs
-            </Button>
-          </div>
+          )}
         </div>
-        <RunsToolbar
-          filters={filters}
-          agents={facets.agents}
-          models={facets.models}
-          compact={isMobile}
-          searchRef={searchRef}
-          onChange={setFilters}
-          onClear={clearFilters}
-        />
         {samplesOnly && (
           <p className="flex flex-wrap items-center gap-x-2 rounded-sm border border-rp-wash-border bg-rp-canvas-blue px-3 py-2 text-[13px] text-rp-ink">
             These are sample runs.
@@ -350,7 +347,7 @@ export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<
         ) : data.status === "loading" ? (
           <div className="flex-1 border-t border-rp-line px-6 pt-6" role="status" aria-live="polite"><span className="rp-eyebrow">Loading runs…</span></div>
         ) : isMobile ? (
-          <RunCards rows={rows} shortIds={shortIds} flashIds={data.flashIds} hasMore={data.hasMore} loadingMore={data.loadingMore}
+          <RunCards rows={rows} flashIds={data.flashIds} hasMore={data.hasMore} loadingMore={data.loadingMore}
             onLoadMore={data.loadMore} onOpen={open} onScroll={top => setScrolled(top > PAUSE_SCROLL_PX)} scrollRef={scrollRef} />
         ) : (
           <RunsTable
@@ -374,11 +371,15 @@ export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<
             onToggleAll={toggleAll}
             onActiveIndexChange={setActiveIndex}
             onOpen={open}
+            onRowMenu={openMenu}
             onLoadMore={data.loadMore}
             onScroll={top => setScrolled(top > PAUSE_SCROLL_PX)}
           />
         )}
       </div>
+
+      {menu && <RunRowMenu key={menu.id} row={menu} shortId={shortIds.get(menu.id) ?? menu.id} announce={setMessage}
+        onClose={refocus => { setMenu(null); if (refocus) gridRef.current?.focus({ preventScroll: true }); }} />}
 
       <ViewNameDialog
         open={dialog === "save"}
@@ -395,7 +396,7 @@ export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<
           const search = filtersToSearchParams(filters);
           search.set("view", view.id);
           appliedView.current = view.id;
-          setViewColumns(view.columns);
+          setViewColumns(view.columns && normalizeColumns(view.columns));
           setParams(search, { replace: true });
           setMessage(`Saved view ${view.name}`);
         }}
@@ -434,30 +435,12 @@ export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<
           }}
         />
       )}
-      <ConfirmDialog
-        open={dialog === "clear-all"}
-        onOpenChange={value => setDialog(value ? "clear-all" : null)}
-        title="Clear all runs?"
-        description={clearAllDescription}
-        confirmLabel="Clear all runs"
-        busyLabel="Clearing…"
-        returnFocus={focusFallback}
-        onConfirm={async () => {
-          await clearRuns();
-          clearSelection();
-          queryClient.setQueryData(["runs"], []);
-          void queryClient.invalidateQueries({ queryKey: ["runs"] });
-          data.retry();
-          setMessage("Cleared all runs");
-        }}
-      />
     </div>
   );
 }
 
-function RunCards({ rows, shortIds, flashIds, hasMore, loadingMore, onLoadMore, onOpen, onScroll, scrollRef }: {
+function RunCards({ rows, flashIds, hasMore, loadingMore, onLoadMore, onOpen, onScroll, scrollRef }: {
   rows: readonly RunListRow[];
-  shortIds: ReadonlyMap<string, string>;
   flashIds: ReadonlySet<string>;
   hasMore: boolean;
   loadingMore: boolean;
@@ -467,37 +450,30 @@ function RunCards({ rows, shortIds, flashIds, hasMore, loadingMore, onLoadMore, 
   scrollRef: React.RefObject<HTMLDivElement | null>;
 }) {
   return (
-    <div ref={scrollRef} className="sb min-h-0 flex-1 overflow-auto border-t border-rp-line" onScroll={event => onScroll(event.currentTarget.scrollTop)}>
+    <div ref={scrollRef} data-run-cards className="sb relative min-h-0 flex-1 overflow-auto border-t border-rp-line" onScroll={event => onScroll(event.currentTarget.scrollTop)}>
       <ul aria-label="Runs" className="divide-y divide-rp-line-muted">
         {rows.map(row => {
           const status = runStatus(row);
           const tone = runStatusTone(status.status);
           const cost = costCell(row);
           const duration = durationCell(row, "Still running");
-          const model = modelCell(row);
           return (
             <li key={row.id} data-run-id={row.id} className={cn(flashIds.has(row.id) && "rp-row-new")}>
-              <button type="button" onClick={() => onOpen(row.id)} className="block w-full px-4 py-3 text-left transition-colors duration-fast ease-out hover:bg-rp-row-hover focus-visible:bg-rp-row-hover focus-visible:outline-none">
+              <button type="button" onClick={() => onOpen(row.id)} className="block min-h-14 w-full px-4 py-2 text-left transition-colors duration-fast ease-out hover:bg-rp-row-hover focus-visible:bg-rp-row-hover focus-visible:outline-none">
                 <span className="flex items-center gap-2">
-                  <span data-run-name className="min-w-0 truncate text-[14px] font-medium text-rp-ink">{runDisplayName(row)}</span>
-                  <span className="min-w-0 max-w-[9ch] shrink-0 truncate font-mono text-[11px] text-rp-ink-subtle" title={row.id}>{shortIds.get(row.id) ?? row.id}</span>
-                  <span className="ml-auto shrink-0 text-[12px] text-rp-ink-muted">{ago(row.started_at)}</span>
-                </span>
-                <span className="mt-1 flex items-center gap-1.5 text-[12px]" data-run-list-status={status.status}>
                   <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", status.status === "live" ? "pulse-dot bg-rp-mark-success" : STATUS_DOT[tone])} />
-                  <span className="text-rp-ink-soft">{status.label}</span>
+                  <span className={cn("min-w-0 flex-1 truncate text-[14px] leading-5", row.input_preview ? "text-rp-ink" : "text-rp-ink-subtle")}>
+                    {row.input_preview ?? (row.facts_unavailable ? "Input could not be loaded" : "No input captured")}
+                  </span>
+                  <span className="shrink-0 text-[12px] text-rp-ink-muted">{ago(row.started_at)}</span>
                 </span>
-                {row.input_preview && <span className="mt-1 block truncate text-[13px] text-rp-ink-muted">{row.input_preview}</span>}
-                <span className="mt-1 flex flex-wrap gap-x-3 font-mono text-[12px] tabular-nums text-rp-ink-muted">
-                  {row.agent && row.agent !== runDisplayName(row) && <span className="font-sans">{row.agent}</span>}
-                  {row.llm_calls === 0 ? <span className="font-sans">No model calls</span> : (
-                    <>
-                      <span title={model.title}>{model.unknown ? <span className="font-sans">Model unknown</span> : model.text}</span>
-                      <span title={cost.title}>{cost.unknown ? <span className="font-sans">Cost unknown</span> : `${cost.text}${cost.marker ? ` ${cost.marker}` : ""}`}</span>
-                    </>
-                  )}
-                  {!duration.unknown && <span title={duration.title}>{duration.text}</span>}
-                  {!!row.error_count && <span className="font-semibold text-rp-danger">{plural(row.error_count, "error")}</span>}
+                <span className="flex min-w-0 items-center gap-1.5 pl-4 text-[12px] leading-5 text-rp-ink-muted">
+                  <span data-run-name className="min-w-0 truncate font-medium text-rp-ink-soft">{runDisplayName(row)}</span>
+                  <span data-run-list-status={status.status} className={cn("shrink-0", statusCellText(status) ? STATUS_TEXT[tone] : "sr-only")}>{statusCellText(status) ? `· ${statusCellText(status)}` : status.label}</span>
+                  {!!row.error_count && (status.status === "live" || status.status === "quiet" || status.status === "interrupted") && <span className="shrink-0 text-rp-danger">· {plural(row.error_count, "error")}</span>}
+                  {!duration.unknown && <span className="ml-auto shrink-0 font-mono tabular-nums" title={duration.title}>{duration.text}</span>}
+                  {cost.unknown && !row.facts_unavailable && row.llm_calls > 0 && <span className={cn("shrink-0", duration.unknown && "ml-auto")} title={cost.title}>Cost unknown</span>}
+                  {!cost.unknown && <span className={cn("shrink-0 font-mono tabular-nums", duration.unknown && "ml-auto")} title={cost.title}>{cost.text}{cost.marker ? ` ${cost.marker}` : ""}</span>}
                 </span>
               </button>
             </li>

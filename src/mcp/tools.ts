@@ -1,6 +1,7 @@
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { callVerificationTool, VERIFICATION_TOOLS } from "./verification-tools";
 import { callEvaluationTool, EVALUATION_TOOLS } from "./evaluation-tools";
+import { callFixBriefTool, FIX_BRIEF_TOOLS } from "./fix-brief-tool";
 import { parseSearchFilter, SearchFilterError } from "../search-filter";
 import { RUN_STATUS_FILTER_VALUES } from "../run-status-sql";
 import { callPermissionPromptTool, permissionPromptTools } from "./permission-prompt-tool";
@@ -342,7 +343,7 @@ export function registerTraceReadTools(
   backendUrl: string,
 ) {
   mcp.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: [...TOOLS, ...VERIFICATION_TOOLS, ...EVALUATION_TOOLS, ...BROWSER_TOOLS, ...permissionPromptTools()].map((t) => ({ ...t })),
+    tools: [...TOOLS, ...VERIFICATION_TOOLS, ...EVALUATION_TOOLS, ...FIX_BRIEF_TOOLS, ...BROWSER_TOOLS, ...permissionPromptTools()].map((t) => ({ ...t })),
   }));
 
   mcp.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
@@ -355,6 +356,8 @@ export function registerTraceReadTools(
     if (verificationResult) return verificationResult;
     const evaluationResult = await callEvaluationTool(name, args, backendUrl);
     if (evaluationResult) return evaluationResult;
+    const fixBriefResult = await callFixBriefTool(name, args, backendUrl);
+    if (fixBriefResult) return fixBriefResult;
     switch (name) {
       case "search_span_hits":
       case "search_suggestions": {

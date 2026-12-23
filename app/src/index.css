@@ -696,8 +696,16 @@
   .rp-checkbox:focus-visible { outline: 2px solid var(--rp-blue); outline-offset: 2px; }
   .rp-runs-grid:focus-visible .rp-row-active { box-shadow: inset 2px 0 0 var(--rp-blue), inset 0 0 0 1px var(--rp-wash-border); }
   .rp-runs-grid .rp-row-active { background-color: var(--rp-row-hover); }
-  .rp-run-cell, .rp-duration-cell { container-type: inline-size; }
-  @container (max-width: 200px) { .rp-run-short-id { display: none; } }
+  .rp-run-cell, .rp-duration-cell, .rp-runs-toolbar { container-type: inline-size; }
+  /* The labels stay for assistive technology. The icons and titles name the buttons once the row is short of space. */
+  @container (max-width: 1000px) { .rp-runs-toolbar [data-toolbar-label] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
+  @container (max-width: 1280px) { .rp-runs-toolbar [data-filtered] [data-toolbar-label] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
+  /* Where the input tells rows apart, the ID waits until the row is in use. */
+  .rp-runs-grid [data-input-shown] .rp-run-short-id, .rp-row-menu { display: none; }
+  .rp-runs-grid [data-input-shown]:is(:hover, :focus-within, [data-active]) .rp-run-short-id { display: block; }
+  [role="row"]:is(:hover, :focus-within, [data-active]) .rp-row-menu { display: flex; }
+  @media (hover: none) { .rp-row-menu { display: flex; } }
+  @container (max-width: 130px) { .rp-runs-grid.rp-runs-grid [role="row"] .rp-run-short-id.rp-run-short-id { display: none; } }
   @container (max-width: 84px) { .rp-duration-bar { display: none; } }
 }
 

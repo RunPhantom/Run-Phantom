@@ -4,6 +4,8 @@ The Evaluations workspace turns captured agent runs into repeatable quality chec
 
 For a conversation that spans several runs, [check a scenario](../../docs/evaluation-scenarios.md) against scripted mock calls or a captured conversation. Each turn can require an exact reply and tool order.
 
+To check every new run as it arrives, and to see which errors repeat, use [live checks](../../docs/live-checks.md).
+
 ## Review a sample
 
 Open a completed experiment to filter by failed check type, missing inputs,

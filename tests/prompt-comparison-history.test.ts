@@ -8,12 +8,13 @@ import path from "node:path";
 import { acquireComparisonOwner } from "../src/prompts/comparison-owner";
 import { ComparisonStore } from "../src/prompts/comparison-store";
 import { PromptRegistry } from "../src/prompts/registry";
+import { skipDiskFlushes } from "./helpers/skip-disk-flushes";
 
 let directory: string, db: Database, store: ComparisonStore, prompts: PromptRegistry;
 let lease: Awaited<ReturnType<typeof acquireComparisonOwner>>, allowed: boolean;
 beforeEach(async () => {
   allowed = true; directory = realpathSync(mkdtempSync(path.join(tmpdir(), "rp-comparison-history-")));
-  const file = path.join(directory, "owner.sqlite"); db = new Database(file);
+  const file = path.join(directory, "owner.sqlite"); db = new Database(file); skipDiskFlushes(db);
   db.exec("PRAGMA legacy_alter_table=ON; PRAGMA foreign_keys=OFF");
   migrateDatabase(db, `${import.meta.dir}/../drizzle`);
   db.exec("PRAGMA foreign_keys=ON; PRAGMA legacy_alter_table=OFF");

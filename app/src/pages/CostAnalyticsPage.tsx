@@ -1,9 +1,9 @@
 import { Link } from "react-router-dom";
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { CostAnalyticsWorkspace, type CostContext } from "../components/CostAnalytics";
-import { CostPanel, costCellText } from "../components/cost/CostPanels";
+import { CostPanel, costCellText, tokenCellText } from "../components/cost/CostPanels";
 import { COST_WINDOW_COPY, formatShare } from "../components/cost/cost-model";
-import { BarList, compact } from "../components/charts";
+import { BarList } from "../components/charts";
 import { JudgeSpendSummary } from "../components/evaluations/JudgeCost";
 import { getLocalPricingAnalytics } from "../api/pricing";
 import { evaluationsApi } from "../api/evaluations";
@@ -73,7 +73,7 @@ function AgentsPanel({ context }: { context: CostContext }) {
             columns={[
               { id: "runs", header: "Runs", cell: row => row.runs.toLocaleString("en-US") },
               { id: "calls", header: "Calls", cell: row => agentCalls(row).toLocaleString("en-US") },
-              { id: "tokens", header: "Tokens in / out", className: "max-sm:hidden", cell: row => `${row.inputTokens === null ? "?" : compact(row.inputTokens)} / ${row.outputTokens === null ? "?" : compact(row.outputTokens)}${row.tokenUnknownCalls ? "+" : ""}` },
+              { id: "tokens", header: "Tokens in / out", className: "max-sm:hidden", cell: row => tokenCellText(row.inputTokens, row.outputTokens, row.tokenUnknownCalls) },
               { id: "cost", header: "Cost", headerTitle: SHARED_RULE, cell: row => costCellText(row.costUsd, row.costUnknownCalls, agentCalls(row)) },
               { id: "share", header: "Share", cell: row => formatShare(row.costUsd !== null && total > 0 ? row.costUsd / total : null) },
             ]}
@@ -120,7 +120,7 @@ function TopRunsPanel({ context }: { context: CostContext }) {
                 { id: "agent", header: "Agent", className: "max-lg:hidden text-left font-sans", cell: row => <span className="block max-w-[180px] truncate text-left" title={row.agent ?? undefined}>{row.agent ?? <span className="text-rp-ink-subtle">—</span>}</span> },
                 { id: "model", header: "Model", className: "max-md:hidden text-left", cell: row => { const cell = modelCell(row); return <span className="block max-w-[180px] truncate text-left" title={cell.title}>{cell.text}</span>; } },
                 { id: "calls", header: "Calls", cell: row => row.llm_calls.toLocaleString("en-US") },
-                { id: "tokens", header: "Tokens in / out", className: "max-sm:hidden", cell: row => `${row.known_input_tokens === null ? "?" : compact(row.known_input_tokens)} / ${row.known_output_tokens === null ? "?" : compact(row.known_output_tokens)}${row.token_unknown_calls ? "+" : ""}` },
+                { id: "tokens", header: "Tokens in / out", className: "max-sm:hidden", cell: row => tokenCellText(row.known_input_tokens, row.known_output_tokens, row.token_unknown_calls) },
                 { id: "cost", header: "Cost", headerTitle: SHARED_RULE, cell: row => costCellText(runCost(row), row.cost_unknown_calls, row.llm_calls) },
                 { id: "started", header: "Started", className: "max-sm:hidden", cell: row => <span title={absoluteTime(row.started_at)}>{ago(row.started_at)}</span> },
               ]}

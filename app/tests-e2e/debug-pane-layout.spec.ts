@@ -12,7 +12,11 @@ for (const width of [1440, 390, 320]) {
       if (message.method() === "POST" && /\/api\/(agent|claude)\/.*(message|chat)/.test(message.url())) sentMessages.push(message.url());
     });
     await page.goto(`${runPhantom.url}/runs/${FIXTURE_PRIMARY_RUN_ID}`);
-    const debug = page.getByRole("button", { name: "Debug", exact: true });
+    if (width < 768) {
+      await page.getByRole("button", { name: "More actions", exact: true }).focus();
+      await page.keyboard.press("Enter");
+    }
+    const debug = page.getByRole(width < 768 ? "menuitem" : "button", { name: "Debug", exact: true });
     await debug.focus();
     await page.keyboard.press("Enter");
     const pane = page.locator('aside[aria-label="Coding-agent debug chat"]');

@@ -28,26 +28,27 @@ function useEmptyStart(onChange: (value: JudgeAllowance | null) => void) {
  * A limit and a permission for one set of calls. The caller gives this a new key whenever the calls change, so that a
  * permission never carries over to something the person has not seen.
  */
-export function ConsentFields({ calls, maximumCostUsd, targets, onChange, allowReuse = false }: {
+export function ConsentFields({ calls, maximumCostUsd, targets, onChange, allowReuse = false, minimumUsd = 0 }: {
+  /** The price of the dearest single call. A lower limit pays for nothing. */ minimumUsd?: number;
   calls: number; maximumCostUsd: number | null; targets: ReadonlyArray<{ provider: RubricRule["provider"]; model: string; sends: readonly JudgeInput[] }>;
   onChange: (value: JudgeAllowance | null) => void; allowReuse?: boolean;
 }) {
   useEmptyStart(onChange);
-  const suggested = suggestedLimit(maximumCostUsd), note = useId();
+  const minimum = ceilUsd(minimumUsd), suggested = suggestedLimit(maximumCostUsd), note = useId();
   const [text, setText] = useState(suggested === null ? "" : String(suggested)), [allowed, setAllowed] = useState(false), [reuse, setReuse] = useState(false);
-  const limit = Number(text), valid = text.trim() !== "" && Number.isFinite(limit) && limit >= 0 && limit <= L.MAX_JUDGE_COST_USD;
+  const limit = Number(text), valid = text.trim() !== "" && Number.isFinite(limit) && limit >= minimum && limit <= L.MAX_JUDGE_COST_USD;
   const priced = targets.some(target => target.provider !== "local"), destinations = listed([...new Set(targets.map(target => PROVIDER_NAMES[target.provider]))]);
   if (suggested === null) return <p role="alert" className="text-13 text-rp-danger">{NO_PRICE}</p>;
   const update = (next: { text?: string; allowed?: boolean; reuse?: boolean }) => {
-    const value = next.text ?? text, amount = Number(value), usable = value.trim() !== "" && Number.isFinite(amount) && amount >= 0 && amount <= L.MAX_JUDGE_COST_USD;
+    const value = next.text ?? text, amount = Number(value), usable = value.trim() !== "" && Number.isFinite(amount) && amount >= minimum && amount <= L.MAX_JUDGE_COST_USD;
     const permitted = (next.allowed ?? allowed) && usable;
     setText(value); setAllowed(permitted); setReuse(next.reuse ?? reuse);
     onChange(permitted ? { maxCalls: Math.min(L.MAX_JUDGE_CALLS, Math.max(1, calls)), maxCostUsd: priced ? amount : 0, reuse: next.reuse ?? reuse } : null);
   };
   return <div className="space-y-3">
     {priced && <Field label="Cost limit (USD)" hint={limit < (maximumCostUsd ?? 0) && valid ? "This may not cover every call. Checks after the limit are inconclusive." : "The highest possible price of each call is held before it is sent, so the limit cannot be passed."}>
-      <Input className="max-w-40" type="number" min={0} max={L.MAX_JUDGE_COST_USD} step="any" value={text} aria-invalid={!valid} onChange={event => update({ text: event.target.value, allowed: false })} /></Field>}
-    {!valid && priced && <p role="alert" className="text-13 text-rp-danger">Enter a limit from 0 to {L.MAX_JUDGE_COST_USD} USD.</p>}
+      <Input className="max-w-40" type="number" min={minimum} max={L.MAX_JUDGE_COST_USD} step="any" value={text} aria-invalid={!valid} onChange={event => update({ text: event.target.value, allowed: false })} /></Field>}
+    {!valid && priced && <p role="alert" className="text-13 text-rp-danger">Enter a limit from {minimum} to {L.MAX_JUDGE_COST_USD} USD.</p>}
     {allowReuse && priced && <label className="judge-option"><input type="checkbox" checked={reuse} onChange={event => update({ reuse: event.target.checked, allowed: false })} />Reuse results for identical evidence from the last 30 days</label>}
     <label className="judge-option"><input type="checkbox" checked={allowed} disabled={!valid} aria-describedby={note} onChange={event => update({ allowed: event.target.checked })} />
       <span>{priced ? `Send this to ${destinations}, for at most ${valid ? usd(limit) : "the limit above"}` : "Use the local model. Not priced."}</span></label>
@@ -79,7 +80,7 @@ export function JudgeConsentPanel({ selection, onChange }: { selection: { datase
   useEffect(() => { if (nothing) onChange({ maxCalls: 1, maxCostUsd: 0, reuse: false }); }, [nothing, onChange]);
   return <section aria-label="Model judge" className="judge-consent">
     {estimate.isLoading ? <p role="status">Working out what the judge would receive…</p>
-      : estimate.isError ? <div role="alert" className="space-y-2"><p className="text-rp-danger">The judge calls could not be worked out. {estimate.error.message}</p><Button size="sm" variant="outline" onClick={() => void estimate.refetch()}>Try again</Button></div>
+      : estimate.isError ? <div role="alert" className="space-y-2"><p className="text-rp-danger">The judge calls could not be worked out. {estimate.error.message}</p><Button type="button" size="sm" variant="outline" onClick={() => void estimate.refetch()}>Try again</Button></div>
         : data && <>
           {nothing ? <p className="font-medium">No judge call will be made</p> : <JudgePlan estimate={data} />}
           {data.notSent.length > 0 && <details open={nothing}><summary>{plural(data.notSent.length, "check")} will be inconclusive and {data.notSent.length === 1 ? "sends" : "send"} nothing</summary>

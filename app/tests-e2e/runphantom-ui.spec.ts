@@ -88,16 +88,15 @@ test("Run Phantom UI: clear button empties runs list and database", async ({ pag
   const before = await listRunPhantomRuns(runPhantom.url);
   expect(before.length).toBeGreaterThanOrEqual(3);
 
-  await page.goto(`${runPhantom.url}/runs`);
+  await page.goto(`${runPhantom.url}/settings#data`);
 
-  const clearButton = page.getByRole("button", { name: /^clear all runs$/i });
-  await expect(clearButton).toBeVisible({ timeout: 10_000 });
+  const clearButton = page.getByRole("button", { name: "Delete all runs…", exact: true });
+  await expect(clearButton).toBeEnabled({ timeout: 10_000 });
   await clearButton.click();
-  const confirm = page.getByRole("alertdialog", { name: "Clear all runs?" });
+  const confirm = page.getByRole("alertdialog", { name: /^Delete \d+ runs\?$/ });
   await expect(confirm.getByRole("button", { name: "Cancel" })).toBeFocused();
-  await confirm.getByRole("button", { name: /^clear all runs$/i }).click();
+  await confirm.getByRole("button", { name: /^Delete \d+ runs$/ }).click();
   await expect(confirm).toHaveCount(0);
-  await expect(page.getByText(/no runs/i).first()).toBeVisible();
 
   await expect.poll(async () => (await listRunPhantomRuns(runPhantom.url)).length, {
     timeout: 10_000,
@@ -177,27 +176,23 @@ test("Run Phantom UI: span tree and side panel render the seeded trace", async (
   await expect(page.getByText(/Fix the typo in README\.md/).first()).toBeVisible({ timeout: 5_000 });
 });
 
-test("Run Phantom UI: run ids get their own row under the run stats", async ({ page, runPhantom }) => {
+test("Run Phantom UI: run ids are copied from the More menu, not repeated in the header", async ({ page, context, runPhantom }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: runPhantom.url });
   await seedRunPhantomFixtures(runPhantom.url);
-
-  // The ids shared one wrapping row with the stats, joined by a separator. At
-  // 1280x720 they wrapped to a second line and left that separator dangling at
-  // the end of the first ("TOKENS 4,936 in / 428 out ·").
-  for (const viewport of [{ width: 1280, height: 720 }, { width: 1920, height: 1080 }]) {
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
     await page.setViewportSize(viewport);
     await page.goto(`${runPhantom.url}/runs/${FIXTURE_PRIMARY_RUN_ID}`);
+    const header = page.locator("[data-run-header]").locator("xpath=..");
+    await expect(header).toBeVisible({ timeout: 10_000 });
+    await expect(header.getByText(FIXTURE_PRIMARY_RUN_ID)).toHaveCount(0);
+    expect((await header.boundingBox())!.height, `header at ${viewport.width}px`).toBeLessThanOrEqual(viewport.width < 768 ? 160 : 72);
 
-    const stats = page.locator(".rp-meta-metrics");
-    const ids = page.locator(".rp-meta-ids");
-    await expect(stats.getByText("tokens", { exact: true })).toBeVisible({ timeout: 10_000 });
-    for (const label of ["user", "conversation", "trace"]) {
-      await expect(ids.getByRole("button", { name: `Copy ${label}` })).toBeVisible();
-    }
-    const statsBox = (await stats.boundingBox())!;
-    const idsBox = (await ids.boundingBox())!;
-    expect(idsBox.y, `the ids start below the stats at ${viewport.width}px`).toBeGreaterThanOrEqual(statsBox.y + statsBox.height);
-    expect(Math.abs(idsBox.x - statsBox.x), `the ids line up with the stats at ${viewport.width}px`).toBeLessThanOrEqual(1);
-    await expect.poll(() => headerSeparatorProblems(page), { message: `separators at ${viewport.width}px` }).toEqual([]);
+    await page.getByRole("button", { name: "More actions", exact: true }).click();
+    const menu = page.getByRole("menu", { name: "Run actions" });
+    for (const label of ["trace", "conversation", "user"]) await expect(menu.getByRole("menuitem", { name: `Copy ${label} ID` })).toBeVisible();
+    await menu.getByRole("menuitem", { name: "Copy trace ID" }).click();
+    await expect(menu.getByRole("status")).toHaveText("Copied the trace ID");
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(FIXTURE_PRIMARY_RUN_ID);
   }
 });
 
@@ -217,29 +212,6 @@ test("Run Phantom UI: wrapped run stats never end a line with a separator", asyn
   await expect(stats.getByText("tokens", { exact: true })).toBeVisible({ timeout: 10_000 });
   expect((await stats.boundingBox())!.height, "the stats wrap beside the side pane").toBeGreaterThan(30);
   await expect.poll(() => headerSeparatorProblems(page)).toEqual([]);
-});
-
-test("Run Phantom UI: run ids wrap whole beside the side pane", async ({ page, runPhantom }) => {
-  await seedRunPhantomFixtures(runPhantom.url);
-  await page.addInitScript(() => {
-    localStorage.setItem("runphantom:messagePane:collapsed", "0");
-    localStorage.setItem("runphantom:messagePane:width", "460");
-  });
-
-  // The ids row could not wrap, so beside the side pane it squeezed the ids
-  // instead: "demo-user" broke across two lines, and an id with no break
-  // point pushed the next label into it ("conv_71d3e9TRACE").
-  await page.setViewportSize({ width: 1280, height: 720 });
-  await page.goto(`${runPhantom.url}/runs/${FIXTURE_PRIMARY_RUN_ID}`);
-  const ids = page.locator(".rp-meta-ids");
-  await expect(ids.getByRole("button", { name: "Copy trace" })).toBeVisible({ timeout: 10_000 });
-  const layout = await ids.evaluate((row) => ({
-    pairs: [...row.children].map((pair) => ({ text: pair.textContent, height: pair.getBoundingClientRect().height })),
-    squeezedLabels: [...row.querySelectorAll(".rp-meta-copy")].filter((label) => label.scrollWidth > label.clientWidth).map((label) => label.textContent),
-  }));
-  expect(layout.pairs).toHaveLength(3);
-  for (const pair of layout.pairs) expect(pair.height, `"${pair.text}" stays on one line`).toBeLessThanOrEqual(24.5);
-  expect(layout.squeezedLabels).toEqual([]);
 });
 
 test("Run Phantom UI: run header actions never cover the run title or status", async ({ page, runPhantom }) => {
@@ -609,17 +581,21 @@ test("Run Phantom UI: run ids stay distinguishable in the sidebar and whole in t
   const fitsItsBox = (element: HTMLElement) => element.scrollWidth <= element.clientWidth;
   for (const [runId, { name, shortId }] of Object.entries(expected)) {
     const row = page.locator(`[data-run-id="${runId}"]`);
+    // The rail leads with what each run was asked, because its rows often share an agent.
+    await expect.soft(row.locator("[data-run-title]")).not.toHaveText(name);
     const nameText = row.locator("[data-run-name]");
     const shortIdText = row.locator("[data-run-short-id]");
     await expect.soft(nameText).toHaveText(name, { timeout: 20_000 });
     await expect.soft(shortIdText).toHaveText(shortId);
     await expect.soft(shortIdText).toHaveAttribute("title", runId);
     expect.soft(await nameText.evaluate(fitsItsBox), `${name} is shown whole at 1280px`).toBe(true);
-    expect.soft(await shortIdText.evaluate(fitsItsBox), `${shortId} is shown whole at 1280px`).toBe(true);
-    await expect.soft(row.getByRole("button")).toHaveAccessibleName(new RegExp(`^${name} (?:Run \\w+|Completed · \\d+ (?:tool )?errors?) ${shortId} `));
+    await expect.soft(row.getByRole("button")).toHaveAccessibleName(new RegExp(` ${name} (?:Run \\w+|\\d+ (?:tool )?errors?) ${shortId} `));
   }
 
-  const traceId = page.locator(".rp-meta-ids span[title='demo_review']");
+  const titles = await page.locator("[data-run-id] [data-run-title]").allTextContents();
+  expect(new Set(titles).size, "every row leads with its own input").toBe(3);
+
+  const traceId = page.getByRole("navigation", { name: "Workspace breadcrumb" }).locator("[title='demo_review']");
   await expect(traceId).toHaveText("demo_review");
   const clipped = await traceId.evaluate((element) => element.scrollWidth > element.clientWidth);
   expect(clipped, "the full run id fits the header at 1280px").toBe(false);

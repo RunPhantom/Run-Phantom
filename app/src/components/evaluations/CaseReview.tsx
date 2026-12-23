@@ -1,3 +1,5 @@
+import { CopyFixBrief } from "../fix-loop/CopyFixBrief";
+import { FixCheckButton } from "../fix-loop/FixCheckButton";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
@@ -222,6 +224,8 @@ export function CaseReview({ cases, baseline, candidate, candidatePasses, select
         : !a.data || !b.data ? <p role="status">Loading saved evidence…</p>
         : !right ? <p>The candidate has no run for this case. {b.data.partial?.missing.find(item => item.caseId === selected.caseId)?.detail}</p>
         : <><Evidence left={left} right={right} names={[a.data.name, b.data.name]} plain={plain} />
+          {right.status === "fail" && b.data.status === "completed" && b.data.origin !== "promptRun" && <div className="flex flex-wrap items-start gap-2">
+            <FixCheckButton runId={right.runId} runFailed={false} failedCase={{ experimentId: shownId, caseId: right.caseId }} /><CopyFixBrief experimentId={shownId} caseId={right.caseId} /></div>}
           <div onKeyDown={saveReviewOnEnter}><HumanReview cases={[right]} visible={[right]} selected={right.caseId} onSelect={() => {}} drafts={drafts} onDraft={setDraft} onSettled={settleDraft} ratingRef={rating}
             busy={busy} active={false} reviews={reviews.data?.filter(item => item.caseId === right.caseId)} error={reviews.error} onRetry={() => void reviews.refetch()}
             onSave={async (id, draft) => { setBusy(true); try { await evaluationsApi.review(shownId, id, draft.rating, draft.note); await reviews.refetch(); return id; } finally { setBusy(false); } }} />
