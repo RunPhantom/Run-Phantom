@@ -1,4 +1,4 @@
-import { leavesRequestOpen, libraryRequests } from "../spans/adapters/library-messages";
+import { leavesRequestOpen, libraryConversation, libraryRequests } from "../spans/adapters/library-messages";
 import { withoutEllipsis } from "./empty-reply";
 import { isReplyless } from "./own-model-calls";
 import { finishReasons, holdsAdkResponse, readFinish, readShown, readReply } from "./run-review/conversation";
@@ -281,9 +281,16 @@ export function runEnding(evidence: EndingEvidence): RunEnding {
   }
   // Where nobody recorded the reply, a title after an open request for a tool would stand for it. A call that goes on was shown the request, what the tool returned, or exactly the same once more.
   if (reply.unrecorded && !author) {
+    // Some libraries record what the model was asked only in events.
+    const seen = (call: Call) => {
+      const text = shown(call), { input } = text.length > 2 ? { input: [] } : libraryConversation(call.attributes ?? {}, call.events);
+      return input.length ? readShown({ "gen_ai.input.messages": input }, null) : text;
+    };
     const agentOf = (call: Call) => call.above.find(id => steps.some(step => step.id === id && step.type === "AGENT_ROOT")), asking = lastOf(outside.filter(call => isOpenRequest(call, written(call).asks)));
-    if (last && asking && asking !== last && !evidence.answersWithTool?.(asking.id) && shown(asking).length > 2) {
-      const ran = steps.filter(step => step.type === "TOOL_CALL" && startOf(step) >= startOf(asking)), before = shown(asking), quoted = (text: string) => JSON.stringify(text).slice(1, -1);
+    // The agent step can repeat the words beside that request, and then no later call is known to have answered.
+    const repeated = !!asking && [written(asking).text, asking.output ?? ""].some(text => isWrittenBy(texts, text));
+    if (last && asking && asking !== last && !evidence.answersWithTool?.(asking.id) && (repeated || seen(asking).length > 2)) {
+      const ran = steps.filter(step => step.type === "TOOL_CALL" && startOf(step) >= startOf(asking)), before = seen(asking), quoted = (text: string) => JSON.stringify(text).slice(1, -1);
       // A plain word such as "search" can stand in any prompt, and so can a value that the question already held.
       const names = written(asking).tools.filter(name => /[^a-z]/.test(name)), found = ran.flatMap(({ output }) => foundBy(output)).slice(0, FOUND_TEXTS).map(quoted).filter(text => !hasWord(before, text));
       const goesOn = (text: string, call: Call) => text.length <= 2 || text === before && sameInstructions(call, asking) || /"type":"(?:request|result)"/.test(text) || [...names, ...found].some(word => hasWord(text, word));
@@ -291,7 +298,7 @@ export function runEnding(evidence: EndingEvidence): RunEnding {
       // An SDK can record the whole loop as one model call around the others, with the answer on it.
       const said = written(last).text.trim(), stated = !!said && calls.some(call => call.wrapper && [asking, last].every(inner => inner.above.includes(call.id)) && written(call).text.trim() === said);
       const later = outside.filter(call => isAfter(call, asking) && [undefined, agentOf(asking)].includes(agentOf(call)));
-      if (!chosen && !stated && later.includes(last) && !later.some(call => goesOn(shown(call), call))) return "unanswered";
+      if (!chosen && !stated && later.includes(last) && !later.some(call => goesOn(seen(call), call))) return "unanswered";
     }
   }
   if (last && (!last.attributes || last.lossy && !last.finish.length)) return "unreadable";

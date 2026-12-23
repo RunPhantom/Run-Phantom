@@ -234,6 +234,30 @@ describe("words before a tool that an agent step repeats are not its reply", () 
   });
 });
 
+describe("a title after a request for a tool does not finish the run", () => {
+  const words = "Let me look up that order for you.", asked: [string, Values] = ["gen_ai.user.message", { content: "Where is my order?" }], system = (content: string): [string, Values] => ["gen_ai.system.message", { content }];
+  const said = (content: string, more: object[] = []): Values => ({ ...CHAT, "gen_ai.output.messages": [{ role: "assistant", parts: [{ type: "text", content }, ...more] }] });
+  const indexed = (content: string, asks = false): Values => ({ ...CHAT, "gen_ai.completion.0.role": "assistant", "gen_ai.completion.0.content": content, ...(asks ? { "gen_ai.completion.0.tool_calls.0.id": "c1", "gen_ai.completion.0.tool_calls.0.name": "lookup_order" } : {}) });
+  const ran: Step = { id: 3, parent: 1, at: 10, end: 19, values: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "lookup_order", "gen_ai.tool.call.id": "c1", "gen_ai.tool.call.result": "sent" } };
+  const request = { type: "tool_call", id: "c1", name: "lookup_order", arguments: {} };
+  test.each<[string, (reply: string) => Step, Values, Values, Values]>([
+    ["with the questions in events", reply => agent({ events: [["gen_ai.choice", { message: reply }]] }), said(words, [request]), said("On its way"), said("Order status")],
+    ["when nobody recorded a reply of the agent", () => agent(), said(words, [request]), said("On its way"), said("Order status")],
+    ["when the calls state their replies one by one", reply => agent({ values: { "gen_ai.output.messages": [{ role: "assistant", parts: [{ type: "text", content: reply }] }] } }), indexed(words, true), indexed("On its way"), indexed("Order status")],
+  ])("%s", (_, own, first, last, named) => {
+    const start = model({ values: first, events: [system("You are support."), asked] }), title = model({ id: 5, at: 40, end: 49, values: named, events: [system("Write a title."), asked] });
+    const answer = model({ id: 4, at: 20, end: 29, values: last, events: [system("You are support."), asked, ["gen_ai.assistant.message", { tool_calls: [{ id: "c1", type: "function", function: { name: "lookup_order", arguments: "{}" } }] }], ["gen_ai.tool.message", { id: "c1", content: "sent" }]] });
+    expect(snapshot(own(words), start, ran, title).ending).toBe("unanswered");
+    for (const rule of [tools("forbidden"), text("notContains", "refunded"), text("contains", "der")]) expect(judge(rule, own(words), start, ran, title)).toBe("inconclusive");
+    expect(judge(tools("forbidden"), own("On its way"), start, ran, answer, title)).toBe("pass");
+  });
+  test.each(["output.value", "runphantom.output", "traceloop.entity.output"])("but an agent that records its own reply in %s is believed", key => {
+    const reply = "Your order is on its way and arrives on Monday.", own = agent({ values: { [key]: reply } }), start = model({ values: said(reply, [request]), events: [asked] });
+    const title = model({ id: 5, at: 40, end: 49, values: said("Order status"), events: [system("Write a title."), asked] });
+    for (const run of [[own, start, ran], [own, start, ran, title]]) expect([snapshot(...run).ending, judge(tools("forbidden"), ...run)]).toEqual(["finished", "pass"]);
+  });
+});
+
 test("a tool that the provider ran inside the reply leaves nothing open, and one without a result does", () => {
   const parts = (...middle: object[]) => ({ role: "assistant", parts: [{ type: "text", content: "Let me look." }, { type: "tool_call", id: "s1", name: "web_search", arguments: {} }, ...middle, { type: "text", content: "fine" }] });
   const both = (message: object) => [[agent({ events: [["gen_ai.choice", { message }]] }), model({ events: [["gen_ai.choice", { message }]] })], [agent({ values: { "gen_ai.output.messages": [message] } }), model({ values: { ...CHAT, "gen_ai.output.messages": [message] }, events: [] })]];
