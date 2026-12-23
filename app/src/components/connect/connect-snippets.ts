@@ -89,38 +89,61 @@ const ENDPOINT = process.env.${ENDPOINT_VARIABLE} ?? "${endpoint}";
 const hex = (bytes: number) =>
   Array.from(crypto.getRandomValues(new Uint8Array(bytes)), b => b.toString(16).padStart(2, "0")).join("");
 const value = (v: string | number) => (typeof v === "number" ? { intValue: String(v) } : { stringValue: v });
+const message = (role: string, content: string) => JSON.stringify([{ role, parts: [{ type: "text", content }] }]);
 
-export async function sendSpan(
-  name: string,
-  attributes: Record<string, string | number>,
-  startedAt: number,
-  endedAt = Date.now(),
-) {
-  const span = {
-    traceId: hex(16), spanId: hex(8), name, kind: 1, status: { code: 1 },
-    startTimeUnixNano: \`\${startedAt}000000\`,
-    endTimeUnixNano: \`\${endedAt}000000\`,
-    attributes: Object.entries(attributes).map(([key, v]) => ({ key, value: value(v) })),
+/** Call it once for each run of your agent. All steps then appear in one run. */
+export function startRun(agent: string, input: string) {
+  const traceId = hex(16), rootId = hex(8), runStartedAt = Date.now();
+  async function send(spanId: string, name: string, attributes: Record<string, string | number>, startedAt: number, error?: string) {
+    const span = {
+      traceId, spanId, ...(spanId === rootId ? {} : { parentSpanId: rootId }), name, kind: 1,
+      status: error ? { code: 2, message: error } : { code: 1 },
+      startTimeUnixNano: \`\${startedAt}000000\`,
+      endTimeUnixNano: \`\${Date.now()}000000\`,
+      attributes: Object.entries(attributes).map(([key, v]) => ({ key, value: value(v) })),
+    };
+    const resource = { attributes: [{ key: "service.name", value: value(agent) }] };
+    const response = await fetch(ENDPOINT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ resourceSpans: [{ resource, scopeSpans: [{ spans: [span] }] }] }),
+    });
+    if (!response.ok) throw new Error(\`Run Phantom answered \${response.status}\`);
+  }
+  return {
+    /** After each model or tool call. */
+    step: (name: string, attributes: Record<string, string | number>, startedAt: number, error?: string) =>
+      send(hex(8), name, attributes, startedAt, error),
+    /** Once, at the end. Until then the run counts as unfinished. */
+    finish: (output: string, error?: string) => send(rootId, \`invoke_agent \${agent}\`, {
+      "gen_ai.operation.name": "invoke_agent",
+      "gen_ai.agent.name": agent,
+      "runphantom.event.name": agent,
+      "gen_ai.input.messages": message("user", input),
+      "gen_ai.output.messages": message("assistant", output),
+    }, runStartedAt, error),
   };
-  const resource = { attributes: [{ key: "service.name", value: value("my-agent") }] };
-  const response = await fetch(ENDPOINT, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ resourceSpans: [{ resource, scopeSpans: [{ spans: [span] }] }] }),
-  });
-  if (!response.ok) throw new Error(\`Run Phantom answered \${response.status}\`);
 }
 
-// Wrap one model call:
-const startedAt = Date.now();
+// Example: one run with one model call. Remove it before you import this file.
 const question = "Where is order A1002?";
+const run = startRun("my-agent", question);
+const startedAt = Date.now();
 const answer = "It ships tomorrow."; // your model's reply
-await sendSpan("chat ${EXAMPLE_MODEL}", {
+await run.step("chat ${EXAMPLE_MODEL}", {
   "gen_ai.operation.name": "chat",
   "gen_ai.request.model": "${EXAMPLE_MODEL}",
-  "gen_ai.input.messages": JSON.stringify([{ role: "user", parts: [{ type: "text", content: question }] }]),
-  "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: answer }] }]),
+  "gen_ai.input.messages": message("user", question),
+  "gen_ai.output.messages": message("assistant", answer),
 }, startedAt);
+// After a tool call:
+// await run.step("execute_tool lookup_order", {
+//   "gen_ai.operation.name": "execute_tool",
+//   "gen_ai.tool.name": "lookup_order",
+//   "gen_ai.tool.call.arguments": JSON.stringify({ orderId: "A1002" }),
+//   "gen_ai.tool.call.result": JSON.stringify({ ships: "tomorrow" }),
+// }, toolStartedAt);
+await run.finish(answer);
 `;
 }
 
@@ -133,31 +156,65 @@ ENDPOINT = os.environ.get("${ENDPOINT_VARIABLE}", "${endpoint}")
 def value(v):
     return {"intValue": str(v)} if isinstance(v, int) else {"stringValue": str(v)}
 
-def send_span(name, attributes, started_ns, ended_ns=None):
-    span = {
-        "traceId": secrets.token_hex(16), "spanId": secrets.token_hex(8),
-        "name": name, "kind": 1, "status": {"code": 1},
-        "startTimeUnixNano": str(started_ns),
-        "endTimeUnixNano": str(ended_ns or time.time_ns()),
-        "attributes": [{"key": k, "value": value(v)} for k, v in attributes.items()],
-    }
-    resource = {"attributes": [{"key": "service.name", "value": value("my-agent")}]}
-    body = {"resourceSpans": [{"resource": resource, "scopeSpans": [{"spans": [span]}]}]}
-    request = urllib.request.Request(
-        ENDPOINT, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}
-    )
-    urllib.request.urlopen(request, timeout=5).read()
+def message(role, content):
+    return json.dumps([{"role": role, "parts": [{"type": "text", "content": content}]}])
 
-# Wrap one model call:
-started = time.time_ns()
+class Run:
+    """One run of your agent. All its steps appear in one run."""
+
+    def __init__(self, agent, input):
+        self.agent, self.input, self.started_ns = agent, input, time.time_ns()
+        self.trace_id, self.root_id = secrets.token_hex(16), secrets.token_hex(8)
+
+    def step(self, name, attributes, started_ns, error=None):
+        """Call it after each model or tool call."""
+        self._send(secrets.token_hex(8), name, attributes, started_ns, error)
+
+    def finish(self, output, error=None):
+        """Call it once, at the end. Until then the run counts as unfinished."""
+        self._send(self.root_id, "invoke_agent " + self.agent, {
+            "gen_ai.operation.name": "invoke_agent",
+            "gen_ai.agent.name": self.agent,
+            "runphantom.event.name": self.agent,
+            "gen_ai.input.messages": message("user", self.input),
+            "gen_ai.output.messages": message("assistant", output),
+        }, self.started_ns, error)
+
+    def _send(self, span_id, name, attributes, started_ns, error):
+        span = {
+            "traceId": self.trace_id, "spanId": span_id, "name": name, "kind": 1,
+            "status": {"code": 2, "message": error} if error else {"code": 1},
+            "startTimeUnixNano": str(started_ns), "endTimeUnixNano": str(time.time_ns()),
+            "attributes": [{"key": k, "value": value(v)} for k, v in attributes.items()],
+        }
+        if span_id != self.root_id:
+            span["parentSpanId"] = self.root_id
+        resource = {"attributes": [{"key": "service.name", "value": value(self.agent)}]}
+        body = {"resourceSpans": [{"resource": resource, "scopeSpans": [{"spans": [span]}]}]}
+        request = urllib.request.Request(
+            ENDPOINT, data=json.dumps(body).encode(), headers={"Content-Type": "application/json"}
+        )
+        urllib.request.urlopen(request, timeout=5).read()
+
+# Example: one run with one model call. Remove it before you import this file.
 question = "Where is order A1002?"
+run = Run("my-agent", question)
+started = time.time_ns()
 answer = "It ships tomorrow."  # your model's reply
-send_span("chat ${EXAMPLE_MODEL}", {
+run.step("chat ${EXAMPLE_MODEL}", {
     "gen_ai.operation.name": "chat",
     "gen_ai.request.model": "${EXAMPLE_MODEL}",
-    "gen_ai.input.messages": json.dumps([{"role": "user", "parts": [{"type": "text", "content": question}]}]),
-    "gen_ai.output.messages": json.dumps([{"role": "assistant", "parts": [{"type": "text", "content": answer}]}]),
+    "gen_ai.input.messages": message("user", question),
+    "gen_ai.output.messages": message("assistant", answer),
 }, started)
+# After a tool call:
+# run.step("execute_tool lookup_order", {
+#     "gen_ai.operation.name": "execute_tool",
+#     "gen_ai.tool.name": "lookup_order",
+#     "gen_ai.tool.call.arguments": json.dumps({"orderId": "A1002"}),
+#     "gen_ai.tool.call.result": json.dumps({"ships": "tomorrow"}),
+# }, tool_started)
+run.finish(answer)
 `;
 }
 
