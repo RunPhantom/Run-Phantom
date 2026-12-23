@@ -9,7 +9,7 @@ const QUESTION = "Where is order A1002?", REPLY = "Order A1002 is in transit.", 
 const never = (name: string): Rule => ({ kind: "tools", operation: "forbidden", names: [name] });
 const says = (value: string): Rule => ({ kind: "output", operation: "contains", value });
 type Values = Record<string, unknown>;
-interface Step { id: number; parent?: number; name: string; at: number; end: number; values: Values }
+interface Step { id: number; parent?: number; name: string; at: number; end: number; values: Values; more?: object }
 const spanId = (id: number) => id.toString(16).padStart(16, "0");
 
 /** The counters of hosted tools that every Responses API reply carries, as recorded on 23 December 2026. */
@@ -30,9 +30,9 @@ const run = (usage?: unknown): Step[] => [agent(1, undefined, "Agent workflow", 
 function snapshot(steps: Step[]) {
   const nanos = (ms: number) => String(BigInt(1_798_000_000_000 + ms) * 1_000_000n);
   const spans = parseOtlpRequest({ resourceSpans: [{ scopeSpans: [{ spans: steps.map(step => ({ traceId: RUN.id, spanId: spanId(step.id), parentSpanId: step.parent === undefined ? undefined : spanId(step.parent), name: step.name,
-    startTimeUnixNano: nanos(step.at), endTimeUnixNano: nanos(step.end), status: { code: 1 }, attributes: Object.entries(step.values).map(([key, value]) => ({ key, value: { stringValue: String(value) } })) })) }] }] });
+    startTimeUnixNano: nanos(step.at), endTimeUnixNano: nanos(step.end), status: { code: 1 }, ...step.more, attributes: Object.entries(step.values).map(([key, value]) => ({ key, value: { stringValue: String(value) } })) })) }] }] });
   return snapshotRun(RUN, spans.map((span): SnapshotSpan => ({ id: span.spanId, run_id: RUN.id, parent_span_id: span.parentSpanId ?? null, name: span.name, span_type: span.spanType, status: span.status, input_payload: span.inputPayload ?? null, output_payload: span.outputPayload ?? null,
-    start_time_ms: span.startTimeMs, end_time_ms: span.endTimeMs, duration_ms: span.durationMs, model: span.model, provider: span.provider, attributes: JSON.stringify(span.attributes) })));
+    start_time_ms: span.startTimeMs, end_time_ms: span.endTimeMs, duration_ms: span.durationMs, model: span.model, provider: span.provider, attributes: JSON.stringify(span.attributes), otlp_evidence: JSON.stringify(span.otlpEvidence) })));
 }
 
 describe("a run of the OpenAI Agents SDK, as OpenInference records it", () => {
@@ -84,6 +84,15 @@ describe("a run of the OpenAI Agents SDK, as OpenInference records it", () => {
     ["a step around the inner agent has a reply of its own", with_(2, { "output.value": "Refused." })],
   ])("chooses nothing when %s", (_, steps) => {
     expect(snapshot(steps)).toMatchObject({ input: null, output: { value: null, source: "unavailable" } });
+  });
+
+  const reply = JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: "Refused." }] }]);
+  const spoken = ["gen_ai.output.messages", "gen_ai.completion.0.content", "llm.output_messages.0.message.content", "ai.response.text", "pydantic_ai.all_messages", "final_result", "mlflow.spanOutputs", "langfuse.observation.output", "gcp.vertex.agent.llm_response", "gen_ai.request.model", "langfuse.observation.type", "my.own.answer"];
+  test.each(spoken)("chooses nothing when a step outside the inner agent states %s", key => {
+    for (const id of [1, 2]) expect(snapshot(with_(id, { [key]: reply })), `step ${id}`).toMatchObject({ input: null, output: { value: null, source: "unavailable" } });
+  });
+  test.each([[{ events: [{ name: "gen_ai.choice", timeUnixNano: "1798000000000000000", attributes: [] }] }], [{ droppedAttributesCount: 2 }], [{ droppedEventsCount: 1 }]])("chooses nothing when a step outside the inner agent has %j", more => {
+    for (const id of [1, 2]) expect(snapshot(run().map(step => step.id === id ? { ...step, more } : step)).output.value, `step ${id}`).toBeNull();
   });
 
   test.each([[{ issue_refund: {} }], [{ issue_refund: null }], [{ issue_refund: { amount: 0 } }], [{ issue_refund: { arguments: {} } }], [{ issue_refund: { num_requests: 0 } }], [[{}]], [{ web_search: {} }], [{ web_search: { query: 0 } }], [{ web_search: { num_requests: "0" } }]])("does not take %j for a counter of hosted tools", usage => {

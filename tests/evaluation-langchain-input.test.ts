@@ -24,6 +24,11 @@ describe("the question of a LangChain or LangGraph run", () => {
     expect(input([[SYSTEM, message("CustomMessage", QUESTION)]])).toBeNull();
     expect(input([[SYSTEM, { ...message("HumanMessage", QUESTION), kwargs: null }]])).toBeNull();
   });
+  test("is not read when something stands beside the text", () => {
+    const beside = (more: object) => ({ ...message("HumanMessage", QUESTION), kwargs: { content: QUESTION, type: "human", ...more } });
+    expect(input([[SYSTEM, beside({ id: "1", name: null, additional_kwargs: {}, response_metadata: {} })]])).toBe(QUESTION);
+    for (const more of [{ additional_kwargs: { attachments: [{ type: "image" }] } }, { content_blocks: [{ type: "image" }] }, { artifact: "x" }]) expect(input([[SYSTEM, beside(more)]])).toBeNull();
+  });
   test("is not read when the call holds several prompts", () => {
     expect(input([[SYSTEM, message("HumanMessage", QUESTION)], [SYSTEM, message("HumanMessage", "Another question")]])).toBeNull();
   });
