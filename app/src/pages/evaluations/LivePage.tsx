@@ -34,7 +34,7 @@ export function LivePage() {
   return <>
     <LiveNavigation />
     <div ref={page} className="evaluation-workspace">
-      <PageHeader title="Live checks" className="evaluation-header" description="Rules that Run Phantom applies to every new run on this machine."
+      <PageHeader title="Live checks" className="evaluation-header" description="Checks that Run Phantom applies to every new run on this machine."
         actions={!!list?.length && <Button ref={newCheck} disabled={full} aria-describedby={full ? FULL_ID : undefined} onClick={() => setEditing("new")}><Plus aria-hidden="true" />New live check</Button>} />
       <DisabledReason id={FULL_ID} reason={full && `You have ${MAX_CHECKS} live checks, the maximum. Delete one to add another.`} />
       <EvaluationAlert message={checks.error ? `Could not load your live checks. ${checks.error.message}` : undefined} onRefresh={refresh} />
@@ -53,7 +53,7 @@ export function LivePage() {
 function EmptyChecks({ onCreate, button }: { onCreate: () => void; button: React.Ref<HTMLButtonElement> }) {
   return <section aria-labelledby="live-empty" className="evaluation-panel live-empty">
     <h2 id="live-empty">Find out when a run goes wrong, without looking</h2>
-    <p>Write a rule once. Every new run is then checked about two seconds after its last step, and you see here which ones broke it.</p>
+    <p>Set up a check once. Every new run is then checked about two seconds after its last step, and you see here which ones failed it.</p>
     <ul>
       <li>“No step fails”</li><li>“issue_refund is called at most once”</li><li>“A run uses at most 20,000 tokens”</li>
     </ul>

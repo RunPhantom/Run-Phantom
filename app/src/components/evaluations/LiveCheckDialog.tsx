@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { getRunFacets } from "../../api/runs";
@@ -9,7 +9,7 @@ import { ConfirmDialog, useReturnFocus } from "../ui/confirm-dialog";
 import { Dialog, DialogContent, DialogFooter } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Field, Select } from "./field";
-import { CheckList, newCheck, savedChecks, type CheckListHandle } from "./CheckList";
+import { LiveCheckRules, type LiveCheckRulesHandle } from "./LiveCheckRules";
 import { checksKey, runs } from "./live-model";
 
 /** `check` is the one to edit, or null for a new one. */
@@ -30,9 +30,8 @@ export function LiveCheckDialog({ check, onClose, returnFocus }: { check: Standi
 }
 
 function CheckForm({ check, onChanged, onCancel, onSaved }: { check: StandingCheck | null; onChanged: () => void; onCancel: () => void; onSaved: () => void }) {
-  const queryClient = useQueryClient(), rules = useRef<CheckListHandle>(null), nameField = useRef<HTMLInputElement>(null), errorId = useId();
+  const queryClient = useQueryClient(), rules = useRef<LiveCheckRulesHandle>(null), nameField = useRef<HTMLInputElement>(null), errorId = useId();
   const [name, setName] = useState(check?.name ?? ""), [agent, setAgent] = useState(check?.agent ?? "");
-  const [checks, setChecks] = useState(() => check ? savedChecks(check.rules) : [newCheck({ kind: "errors", max: 0 })]);
   const [busy, setBusy] = useState<"save" | "preview" | null>(null), [error, setError] = useState(""), [preview, setPreview] = useState<StandingPreview | null>(null);
   const request = useRef<AbortController | null>(null);
   useEffect(() => () => { request.current?.abort(); }, []);
@@ -54,35 +53,36 @@ function CheckForm({ check, onChanged, onCancel, onSaved }: { check: StandingChe
     catch (cause) { if (!controller.signal.aborted) setError(cause instanceof Error ? cause.message : "That did not work. Try again."); }
     finally { if (request.current === controller) setBusy(null); }
   }
-  const save = (event: FormEvent) => {
-    event.preventDefault();
+  const save = () => {
     void run("save", async draft => {
       await (check ? liveApi.update(check, draft) : liveApi.create(draft));
       await queryClient.invalidateQueries({ queryKey: checksKey });
       onSaved();
     });
   };
-  return <form className="live-form" onSubmit={save} noValidate>
+  // Not a native form: there, Enter would press the first button inside it, which removes a check.
+  return <div role="form" aria-label={check ? "Edit live check" : "New live check"} className="live-form">
     <div className="live-form-row">
       <Field label="Name"><Input ref={nameField} value={name} maxLength={128} autoComplete="off" placeholder="No step fails" aria-invalid={error === "Give this check a name."} aria-describedby={error ? errorId : undefined}
+        onKeyDown={event => { if (event.key === "Enter" && !event.nativeEvent.isComposing) { event.preventDefault(); save(); } }}
         onChange={event => { setName(event.target.value); setError(""); onChanged(); }} /></Field>
       <Field label="Agent"><Select value={agent} onChange={event => { setAgent(event.target.value); touched(); }}>
         <option value="">Every agent</option>{agents.map(item => <option key={item} value={item}>{item}</option>)}</Select></Field>
     </div>
-    <fieldset className="live-form-rules"><legend className="rp-field-label">A run passes when all of these are true</legend>
-      <CheckList ref={rules} checks={checks} judge={false} description="Choose what must be true for a run to pass." onChange={next => { setChecks(next); touched(); }} onUnfinished={unfinished => { if (unfinished) touched(); }} /></fieldset>
+    <fieldset className="live-form-rules"><legend className="rp-field-label">A run passes when all of these checks pass</legend>
+      <LiveCheckRules ref={rules} initial={check?.rules ?? []} agent={agent} disabled={busy === "save"} onChange={touched} /></fieldset>
     <div className="live-preview">
       <Button type="button" variant="outline" size="sm" loading={busy === "preview"} disabled={busy === "save"} onClick={() => { void run("preview", async (draft, signal) => { setPreview(null); setPreview(await liveApi.preview(draft, signal)); }); }}>
         {busy === "preview" ? "Checking the last 100 runs" : "Try it on the last 100 runs"}</Button>
       <div role="status">{preview && <PreviewResult preview={preview} />}</div>
     </div>
-    {check && <p className="evaluation-hint">Changing the agent or a rule starts a new trend. Results of the old rules are not mixed in.</p>}
+    {check && <p className="evaluation-hint">Changing the agent or a check starts a new trend. Earlier results are not mixed in.</p>}
     {error && <p id={errorId} role="alert" className="live-form-error">{error}</p>}
     <DialogFooter>
       <Button type="button" variant="outline" disabled={busy === "save"} onClick={onCancel}>Cancel</Button>
-      <Button type="submit" loading={busy === "save"}>{check ? "Save changes" : "Start checking"}</Button>
+      <Button type="button" loading={busy === "save"} onClick={save}>{check ? "Save changes" : "Start checking"}</Button>
     </DialogFooter>
-  </form>;
+  </div>;
 }
 
 function PreviewResult({ preview: { scanned, pass, fail, inconclusive, notFinished, failingRunIds } }: { preview: StandingPreview }) {

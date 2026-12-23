@@ -4,17 +4,17 @@ Open **Evaluations, Live checks**.
 
 ## Checks on every run
 
-A live check is a set of rules that Run Phantom applies to every new run on this machine. A run passes when all rules are true. No model is called and your agent is never contacted. Nothing is checked until you create the first check.
+A live check is a set of checks that Run Phantom applies to every new run on this machine. They are the same checks that cases use, without the ones that ask a model. A run passes when all of them pass. No model is called and your agent is never contacted. Nothing is checked until you create the first check.
 
 - **When:** about two seconds after the last step of a run arrives. If more steps arrive later, the run is checked again and the new result replaces the old one. The old result is not shown while the run waits.
 - **Which runs:** all of them, or those of one agent. Sample runs and Playground runs are left out.
 - **Unfinished runs:** a run with no recorded end waits for five minutes and is then "not finished". That is never a pass. A run that crashed but recorded its end is checked, so "No step fails" fails even without a reply.
 - **Missed runs:** up to 1,000 runs can wait at once. After a restart, the newest 100 runs that still need a check are checked. Every other run is counted as missed and shown in the chart. So is a run that the check was still waiting for when it was turned off. What counts is when a run arrives on this machine, not the clock of the agent. Runs that arrived before the check was created or turned on are not missed.
 - **Off:** a check that is off keeps its results. If a run gets more steps after that, its old result is no longer counted, and the page says so.
-- **Changes:** changing the agent or a rule, or turning a check back on, starts a new count. Results from before are kept apart. A new name changes nothing else.
-- **Limits:** 10 checks, 8 rules in each, and the latest 5,000 results of each check. Runs that hold more than 8 MB of captured data cannot be checked as they arrive.
+- **Changes:** changing the agent or a check, or turning a check back on, starts a new count. Results from before are kept apart. A new name changes nothing else.
+- **Limits:** 10 live checks, 8 checks in each, and the latest 5,000 results of each check. Runs that hold more than 8 MB of captured data cannot be checked as they arrive.
 
-**Try it on the last 100 runs** shows what the rules say about runs you already have. It stores nothing.
+**Try it on the last 100 runs** shows what it says about runs you already have. It stores nothing.
 
 ## Repeated errors
 
@@ -36,7 +36,7 @@ All paths start with `/api/evaluations`.
 |---|---|
 | `GET`, `POST /standing-checks` | List or create checks |
 | `PUT`, `DELETE /standing-checks/:id` | Change (with `expectedRevision`, and `expectedTag` to refuse an outdated save) or delete one |
-| `POST /standing-checks/preview` | Try rules on the last 100 runs |
+| `POST /standing-checks/preview` | Try a check on the last 100 runs |
 | `GET /standing-checks/:id/trend?days=7&timeZone=Europe/Berlin` | Results by day, 1 to 30 days |
 | `GET /failures?days=7` | Error patterns for 1, 7 or 30 days |
 | `POST /failures/:key/resolve`, `POST /failures/:key/reopen` | Mark a pattern as fixed, or open it again |

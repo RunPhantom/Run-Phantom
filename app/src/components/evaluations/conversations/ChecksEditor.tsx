@@ -64,7 +64,7 @@ export function ChecksEditor({ label, where, value, onChange, limit = 8 }: { lab
       {!editing && <Button ref={add} size="sm" variant="outline" aria-label={`Add check, ${where}`} disabled={full} onClick={() => { picked.current = false; focus.remember(); setPicking(true); }}><Plus aria-hidden="true" />Add check</Button>}
       {full && <span className="evaluation-meta">{limit} of {limit} checks used. Remove one to add another.</span>}
     </div>
-    <CheckPicker open={picking} onOpenChange={setPicking} judge={false} description="Choose what must be true for this conversation to pass." onPick={option => { picked.current = true; setPicking(false); open(null, option.create(NO_FACTS)); }}
+    <CheckPicker open={picking} onOpenChange={setPicking} without={["judge"]} description="Choose what must be true for this conversation to pass." onPick={option => { picked.current = true; setPicking(false); open(null, option.create(NO_FACTS)); }}
       onCloseAutoFocus={event => { if (picked.current) event.preventDefault(); else focus.onCloseAutoFocus(event); }} />
   </div>;
 }

@@ -23,7 +23,7 @@ function parseDraft(value: Record<string, unknown>): StandingCheckDraft {
   if (name.value === null || name.redacted) throw new EvaluationError("The name looks like it holds a secret or masked text. Choose another name.");
   if (typeof value.enabled !== "boolean") throw new EvaluationError("enabled must be true or false");
   const rules = array(value.rules, "rules", L.MAX_RULES, 1).map(parseRule);
-  if (rules.some(rule => rule.kind === "rubric")) throw new EvaluationError("Live checks run on every run, so they cannot use a model. Remove the model check.");
+  if (rules.some(rule => rule.kind === "rubric")) throw new EvaluationError("Live checks run on every run, so they cannot ask a model. Remove the check that does.");
   return { name: name.value, agent: value.agent === null ? null : boundedText(value.agent, "agent", S.MAX_AGENT).trim(), rules, enabled: value.enabled };
 }
 const DRAFT = ["name", "agent", "rules", "enabled"];

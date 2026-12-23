@@ -5,7 +5,7 @@ import { CheckCheck, RotateCcw } from "lucide-react";
 import { liveApi, type FailurePattern } from "../../api/evaluations-f";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { ruleLabel } from "./RuleEditor";
+import { checkSentence } from "./check-text";
 import { LIVE_KEY, PATTERN_STATES, patternFacts, patternPath, patternTitle, runs } from "./live-model";
 import { When } from "./LiveParts";
 
@@ -34,7 +34,7 @@ export function PatternList({ patterns, range, label, compact = false }: { patte
     <p className="live-pattern-count"><strong>{pattern.runs.toLocaleString("en-US")}</strong> {pattern.runs === 1 ? "run" : "runs"}</p>
     <div className="live-pattern-body">
       <p className="live-pattern-title"><Link to={patternPath(pattern.key, range)}>{patternTitle(pattern)}</Link>{(!compact || pattern.state !== "open") && <PatternState state={pattern.state} />}</p>
-      {pattern.check && <p className="live-pattern-rule">{ruleLabel(pattern.check.rule)}</p>}
+      {pattern.check && <p className="live-pattern-rule">{checkSentence(pattern.check.rule)}</p>}
       <p className="evaluation-meta">{patternFacts(pattern).map(fact => `${fact.label}: ${fact.value}`).join(" · ")}</p>
       <p className="evaluation-meta">Last seen <When at={pattern.lastSeen} />{pattern.runs > 1 && <> · First seen <When at={pattern.firstSeen} /></>}</p>
     </div>

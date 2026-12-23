@@ -42,11 +42,10 @@ export const CHECK_GROUPS: CheckGroup[] = [
   ] },
 ];
 
-export function findChecks(query: string, judge = true): CheckGroup[] {
+export function findChecks(query: string, without: readonly string[] = []): CheckGroup[] {
   const wanted = query.trim().toLowerCase().split(/\s+/).filter(Boolean);
   return CHECK_GROUPS.map(group => ({ ...group, options: group.options.filter(({ id, label, hint, words }) => {
-    if (!judge && id === "judge") return false;
     const text = `${group.title} ${label} ${hint} ${words}`.toLowerCase();
-    return wanted.every(word => text.includes(word));
+    return !without.includes(id) && wanted.every(word => text.includes(word));
   }) })).filter(group => group.options.length);
 }
