@@ -8,8 +8,10 @@ import {
   count, errorCode, observeOwnedChild, ownedClock, OwnedChildCloseError, safeNumber, StreamDigest,
   type OwnedChild, type OwnedChildEvent, type OwnedChildSnapshot, type OwnedClock, type SafeCode,
 } from "./owned-child";
+import { childWaitMs } from "./state-wait";
 
 const root = path.resolve(__dirname, "../..");
+const READY_ATTEMPTS = childWaitMs(10_000) / 25;
 
 type Failure = "NONE" | "SETUP_FAILED" | "RESERVATION_FAILED" | "SPAWN_FAILED" | "EXITED_BEFORE_READY" | "SESSION_NOT_READY" | "CLEANUP_FAILED" | "CLEANUP_UNCONFIRMED" | "PROFILE_REMOVE_FAILED" | "DIAGNOSTIC_OVERFLOW";
 type Phase = "SETUP" | "RESERVE" | "SPAWN" | "SESSION" | "READY" | "TERM" | "KILL" | "REAPED" | "RETAINED" | "FAILED";
@@ -74,7 +76,7 @@ class Diagnostics {
       schemaVersion: 1 as const, fixture: "TEAM" as const,
       primaryFailure: this.primaryFailure, secondaryCleanupFailure: this.secondaryCleanupFailure, phase: this.phase,
       lifecycle: { ...this.lifecycle }, probe: { ...this.probe },
-      metrics: { attempts: Math.min(400, count(this.attempts)), termAttempts: Math.min(1, count(this.termAttempts)), killAttempts: Math.min(1, count(this.killAttempts)), elapsedMs: this.elapsed() },
+      metrics: { attempts: Math.min(READY_ATTEMPTS, count(this.attempts)), termAttempts: Math.min(1, count(this.termAttempts)), killAttempts: Math.min(1, count(this.killAttempts)), elapsedMs: this.elapsed() },
       streams: this.owned?.snapshot().streams ?? { stdout: this.emptyOut.snapshot(), stderr: this.emptyErr.snapshot() },
       events: this.events.map(event => ({ ...event })),
       truncation: this.droppedEvents ? "EVENTS_DROPPED" : "NONE", droppedEvents: this.droppedEvents,
@@ -209,7 +211,7 @@ export async function startTeamFixture(name = "integration", binary?: string, co
       if (code) { diagnostic.fail(code); throw new TeamFixtureError(code, diagnostic); }
     };
     failure = "SESSION_NOT_READY"; diagnostic.phase = "SESSION";
-    for (let attempt = 0; attempt < 400; attempt++) {
+    for (let attempt = 0; attempt < (controlled ? 400 : READY_ATTEMPTS); attempt++) {
       checkStartup(); diagnostic.attempts = attempt + 1;
       let ready = false;
       try {

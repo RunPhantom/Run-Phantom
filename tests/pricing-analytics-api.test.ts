@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { startTeamFixture, type TeamFixture } from "./helpers/team-server";
 import { rateFixture } from "./fixtures/pricing";
+import { childWaitMs } from "./helpers/state-wait";
 
 let fixture: TeamFixture, cookie: string, csrf: string, projectId: string;
 const request = { from: 0, to: 86_400_000, bucket: "hour", estimateMode: "captured", rates: [rateFixture()] };
@@ -13,7 +14,7 @@ beforeAll(async () => {
   expect(setup.status).toBe(201);
   cookie = setup.headers.get("set-cookie")!.split(";")[0]; csrf = (await setup.json()).csrfToken;
   const project = await call("/projects", { name: "Synthetic pricing project" }); expect(project.status).toBe(201); projectId = (await project.json()).id;
-}, 20_000);
+}, childWaitMs(20_000));
 afterAll(async () => { await fixture?.close(); });
 
 describe("actual team pricing HTTP boundary", () => {

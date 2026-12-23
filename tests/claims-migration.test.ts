@@ -11,6 +11,7 @@ import { migrateDatabase } from "../src/db/migrate";
 import * as typedSchema from "../src/db/schema";
 import { COMPLETION_STORAGE_SQL } from "../src/claims/storage";
 import { createLocalPromptRegistry } from "../src/prompts/registry";
+import { CHILD_TEST_MS, childWaitMs } from "./helpers/state-wait";
 
 const checkout = path.resolve(import.meta.dir, ".."), migrations = path.join(checkout, "drizzle");
 const journal = JSON.parse(readFileSync(path.join(migrations, "meta/_journal.json"), "utf8"));
@@ -104,7 +105,7 @@ test("real next Drizzle generation has no delta and can drop and recreate both a
 test("two distinct actual server processes reopen the same migrated DB without reseeding and preserve exact history before retention and clear", () => {
   const old = new Database(process.env.RUNPHANTOM_DB_PATH!); apply(old, prefix(12)); seed(old); const before = retained(old); old.close(true);
   const fixture = path.join(import.meta.dir, "fixtures/claims-native-process.ts");
-  const invoke = (action: string) => { const result = Bun.spawnSync([process.execPath, fixture, action], { cwd: directory, env: { PATH: process.env.PATH, RUNPHANTOM_DB_PATH: process.env.RUNPHANTOM_DB_PATH!, RUNPHANTOM_CLAUDE_CLI_CHAT: "0" }, timeout: 15000 }); expect(new TextDecoder().decode(result.stderr)).toBe(""); expect(result.exitCode).toBe(0); return JSON.parse(new TextDecoder().decode(result.stdout)); };
+  const invoke = (action: string) => { const result = Bun.spawnSync([process.execPath, fixture, action], { cwd: directory, env: { PATH: process.env.PATH, RUNPHANTOM_DB_PATH: process.env.RUNPHANTOM_DB_PATH!, RUNPHANTOM_CLAUDE_CLI_CHAT: "0" }, timeout: childWaitMs(15_000) }); expect(new TextDecoder().decode(result.stderr)).toBe(""); expect(result.exitCode).toBe(0); return JSON.parse(new TextDecoder().decode(result.stdout)); };
   const first = invoke("write"), second = invoke("read-retain-clear");
   expect(first.pid).not.toBe(second.pid); expect(first.pid).not.toBe(process.pid); expect(second.history).toEqual(currentHistory()); expect(second.history).toEqual(first.history);
   expect(second.saved).toEqual(first.saved); expect(second.saved.request.summary).toBe("Original α summary.\nNot all tests pass."); expect(second.immutableRefused).toBe(true);
@@ -112,4 +113,4 @@ test("two distinct actual server processes reopen the same migrated DB without r
   expect(second.tombstone.items[0].payloadAvailable).toBe(false); expect(second.livePayloads).toEqual([]); expect(second.afterClear).toEqual([]); expect(second.foreignKeys).toEqual([]);
   expect(retained(getDrizzleDb().$client)).toBe(before);
   if (process.env.F08_CANONICAL13_PROOF_FILE) writeFileSync(process.env.F08_CANONICAL13_PROOF_FILE, JSON.stringify({ first, second, witnessBefore: before, witnessAfter: retained(getDrizzleDb().$client) }, null, 2) + "\n");
-});
+}, CHILD_TEST_MS);
