@@ -1,0 +1,37 @@
+import { Check, CircleHelp, X } from "lucide-react";
+import { Link } from "react-router-dom";
+import type { RubricRule, RuleResult } from "../../../../src/evaluations/protocol";
+import { GENERAL_REQUIREMENT } from "../../../../src/evaluations/judge-request";
+import { experimentPath } from "../../pages/evaluations/legacy-path";
+import { JudgeUsageLine } from "./JudgeCost";
+
+type Met = NonNullable<RuleResult["requirements"]>[number]["met"];
+const WORDS = { yes: { label: "Met", Icon: Check }, no: { label: "Not met", Icon: X }, unknown: { label: "Cannot tell", Icon: CircleHelp } } as const satisfies Record<Met, unknown>;
+const ORDER: Record<Met, number> = { no: 0, unknown: 1, yes: 2 };
+
+function Provenance({ check, rule }: { check: RuleResult; rule: RubricRule | undefined }) {
+  if (check.reusedFrom) return <p className="text-rp-ink-muted">Reused from <Link to={experimentPath(check.reusedFrom.experimentId)}>an earlier experiment</Link>, judged {new Date(check.reusedFrom.judgedAt).toLocaleString()}. No call was made.</p>;
+  if (check.usage) return <JudgeUsageLine usage={check.usage} />;
+  if (check.requirements && rule?.provider === "local") return <p className="text-rp-ink-muted">Judged by {rule.model} on this machine. Not priced.</p>;
+  if (check.evaluatorVersion === "rubric:3") return <p className="text-rp-ink-muted">Nothing was sent to a judge for this check.</p>;
+  return <JudgeUsageLine usage={check.usage} />;
+}
+
+/** The answer to each requirement, broken ones first, with the step that the judge cited. */
+export function JudgeResult({ check, rule, runId }: { check: RuleResult; rule: RubricRule | undefined; runId: string }) {
+  const texts = new Map(rule?.requirements?.map(item => [item.id, item.text]));
+  const rows = check.requirements && [...check.requirements].sort((a, b) => ORDER[a.met] - ORDER[b.met]);
+  return <>
+    {rows && <ul aria-label="Requirements" className="judge-answers">{rows.map(({ id, met, note, spanId }) => {
+      const { label, Icon } = WORDS[met];
+      return <li key={id} data-met={met}>
+        <span className="judge-answer-verdict"><Icon aria-hidden="true" />{label}</span>
+        <div className="min-w-0">
+          <p className="judge-answer-text">{texts.get(id) ?? (id === GENERAL_REQUIREMENT ? rule?.rubric : undefined) ?? id}</p>
+          {(note || spanId) && <p className="judge-answer-note">{note}{note && spanId ? " " : ""}{spanId && <Link to={`/runs/${encodeURIComponent(runId)}/span/${encodeURIComponent(spanId)}`}>Open cited step</Link>}</p>}
+        </div>
+      </li>;
+    })}</ul>}
+    <Provenance check={check} rule={rule} />
+  </>;
+}

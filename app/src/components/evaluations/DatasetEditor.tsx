@@ -39,6 +39,7 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, initialCa
   const [tags, setTags] = useState(openedCase?.tags?.join(", ") ?? "");
   const [overrideInput, setOverrideInput] = useState(openedCase?.input !== undefined);
   const [input, setInput] = useState(openedCase?.input ?? "");
+  const [expectedAnswer, setExpectedAnswer] = useState(openedCase?.expectedAnswer ?? "");
   const [editedRules, setRules] = useState<RuleDraft[] | null>(null);
   const [editing, setEditing] = useState<number | null>(openedCase ? opened : null);
   const staged = cases !== savedCases;
@@ -58,7 +59,7 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, initialCa
   const originalRules = (original ?? draft)?.rules.map(ruleDraft) ?? [emptyRule()];
   const rules = editedRules ?? originalRules;
   const changed = caseName !== (original?.name ?? draft?.caseName ?? "") || tags !== (original?.tags?.join(", ") ?? "")
-    || overrideInput !== (original?.input !== undefined) || input !== (original?.input ?? "")
+    || overrideInput !== (original?.input !== undefined) || input !== (original?.input ?? "") || expectedAnswer !== (original?.expectedAnswer ?? "")
     || (!!original && (sourceRunId !== (original.sourceRunId ?? "") || sourceSpanId !== (original.sourceSpanId ?? "")))
     || (editedRules !== null && replaceEqualDeep(originalRules, editedRules) !== originalRules);
   const unsaved = changed || staged || busy;
@@ -75,7 +76,7 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, initialCa
       if (sourceRunId !== initialRunId || sourceSpanId) setSnapshot(null);
       setSourceRunId(initialRunId); setSourceSpanId("");
     }
-    setEditing(null); setCaseName(null); setTags(""); setRules(null); setOverrideInput(false); setInput("");
+    setEditing(null); setCaseName(null); setTags(""); setRules(null); setOverrideInput(false); setInput(""); setExpectedAnswer("");
     setError(""); setSaveError(""); setNotice("");
   }
   useImperativeHandle(guardRef, (): BeforeDatasetChange => action => {
@@ -90,7 +91,7 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, initialCa
     setEditing(index); setCaseName(item.name); setTags(item.tags?.join(", ") ?? ""); setRules(item.rules.map(ruleDraft));
     if (sourceRunId !== (item.sourceRunId ?? "") || sourceSpanId !== (item.sourceSpanId ?? "")) setSnapshot(null);
     setSourceRunId(item.sourceRunId ?? ""); setSourceSpanId(item.sourceSpanId ?? "");
-    setOverrideInput(item.input !== undefined); setInput(item.input ?? ""); setError(""); setSaveError(""); setNotice("");
+    setOverrideInput(item.input !== undefined); setInput(item.input ?? ""); setExpectedAnswer(item.expectedAnswer ?? ""); setError(""); setSaveError(""); setNotice("");
   }
   function editCase(item: DatasetCaseDraft, index: number) {
     const edit = () => loadCase(item, index);
@@ -133,7 +134,7 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, initialCa
   function casesWithForm(): DatasetCaseDraft[] {
     if (!caseName.trim()) throw new Error("Case name is required.");
     if (!sourceRunId && !overrideInput) throw new Error("Choose a source run or explicitly provide reference input.");
-    const next: DatasetCaseDraft = { ...(editing !== null && cases[editing].id ? { id: cases[editing].id } : {}), name: caseName.trim(), ...(sourceRunId ? { sourceRunId } : {}), ...(sourceSpanId ? { sourceSpanId } : {}), ...(overrideInput ? { input } : {}), tags: tags.split(",").map(value => value.trim()).filter(Boolean), rules: rules.map(buildRule), ...(editing === null ? {} : copyCaseExtras(cases[editing])) };
+    const next: DatasetCaseDraft = { ...(editing !== null && cases[editing].id ? { id: cases[editing].id } : {}), name: caseName.trim(), ...(sourceRunId ? { sourceRunId } : {}), ...(sourceSpanId ? { sourceSpanId } : {}), ...(overrideInput ? { input } : {}), tags: tags.split(",").map(value => value.trim()).filter(Boolean), rules: rules.map(buildRule), ...(editing === null ? {} : copyCaseExtras(cases[editing])), ...(expectedAnswer || original?.expectedAnswer ? { expectedAnswer } : {}) };
     return replaceEqualDeep(savedCases, editing === null ? [...cases, next] : cases.map((item, index) => index === editing ? next : item));
   }
   async function saveCases(next: DatasetCaseDraft[]) {
@@ -214,8 +215,9 @@ export function DatasetEditor({ revision, latestVersion, initialRunId, initialCa
       </div>
       <label className="flex items-center gap-2 text-xs"><input type="checkbox" checked={overrideInput} onChange={event => setOverrideInput(event.target.checked)} />Use my own input instead of the run’s input</label>
       {overrideInput && <Field label="Reference input" hint="An experiment grades a run only when its input matches this text exactly. Line endings are ignored."><textarea className={textareaClass} maxLength={16384} value={input} onChange={event => setInput(event.target.value)} /></Field>}
+      {(expectedAnswer || original?.expectedAnswer || rules.some(rule => rule.kind === "rubric" && rule.evidence?.expectedAnswer)) && <Field label="Expected answer" hint="What a right result looks like. A judge check that uses it compares the run with it."><textarea className={textareaClass} maxLength={4096} value={expectedAnswer} onChange={event => setExpectedAnswer(event.target.value)} /></Field>}
       <div className="evaluation-editor-grid">
-        {rules.map((draft, index) => <RuleEditor key={index} index={index} draft={draft} onChange={value => setRules(rules.map((item, at) => at === index ? value : item))} onRemove={rules.length > 1 ? () => setRules(rules.filter((_, at) => at !== index)) : undefined} />)}
+        {rules.map((draft, index) => <RuleEditor key={index} index={index} draft={draft} source={snapshot} expectedAnswer={expectedAnswer} onChange={value => setRules(rules.map((item, at) => at === index ? value : item))} onRemove={rules.length > 1 ? () => setRules(rules.filter((_, at) => at !== index)) : undefined} />)}
       </div>
       <div className="flex flex-wrap gap-2"><Button variant="outline" disabled={rules.length >= 8} aria-describedby={rules.length >= 8 ? ruleReason : undefined} onClick={() => setRules([...rules, emptyRule()])}>Add rule</Button>{!single && <Button disabled={!!addBlocker} aria-describedby={addBlocker ? addReason : undefined} onClick={addCase}>{editing === null ? "Add case" : "Update case draft"}</Button>}{(changed || editing !== null && !single) && <Button variant="ghost" onClick={() => changed ? guard.confirm(resetForm, true) : resetForm()}>{changed ? "Discard case edits" : "Cancel edit"}</Button>}</div>
       <DisabledReason id={ruleReason} reason={rules.length >= 8 && "A case holds up to 8 rules."} /><DisabledReason id={addReason} reason={addBlocker} />

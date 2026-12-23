@@ -1,4 +1,4 @@
-import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { RefreshCw } from "lucide-react";
 import { judgeResponseBytes } from "../../../../src/evaluations/judge-request";
@@ -16,6 +16,8 @@ import type { ExperimentCandidates } from "./experiment-candidates";
 import { runOutcome } from "./EvaluationOverview";
 import { DisabledReason, Field, Select } from "./field";
 import { judgeUsd } from "./JudgeCost";
+import { JudgeConsentPanel, type JudgeAllowance } from "./JudgeConsentPanel";
+import { EVIDENCE_RUBRIC_EVALUATOR_VERSION, evaluatorVersion } from "../../../../src/evaluations/evaluator-versions";
 import { ResponseSpanSelect, SnapshotPreview } from "./SnapshotPreview";
 
 const OPTION_LIMIT = 40;
@@ -102,6 +104,7 @@ export function StartExperiment({ revision, candidates: proposed, onStarted }: {
   const [manual, setAssignments] = useState<Map<string, Selection> | null>(null);
   const [preview, setPreview] = useState<{ caseId: string; snapshot: Snapshot } | null>(null);
   const [approval, setApproval] = useState<string | null>(null);
+  const [allowance, setAllowance] = useState<{ key: string; value: JudgeAllowance } | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const pending = useRef<AbortController | null>(null);
@@ -142,12 +145,18 @@ export function StartExperiment({ revision, candidates: proposed, onStarted }: {
   }), [revision, choices, assignments, roster]);
   const plan = useMemo(() => judgePlan(revision, evidence.map(row => row?.responseBytes ?? null)), [revision, evidence]);
   const approvalKey = JSON.stringify(evidence.map(row => row?.snapshotTag));
-  const needsPreview = revision.cases.some((item, index) => assignments.has(item.id) && !evidence[index]?.snapshotTag &&
+  // Judge checks that send more than the response ask for a limit, which then covers every judge check here.
+  const limited = revision.cases.some(item => item.rules.some(rule => evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION));
+  const judged = useMemo(() => !limited || stale || revision.cases.some(item => !assignments.has(item.id)) ? null : { datasetId: revision.datasetId, version: revision.version,
+    assignments: revision.cases.map(item => { const { runId, outputSpanId, updatedAt } = assignments.get(item.id)!; return { caseId: item.id, runId, expectedUpdatedAt: updatedAt, ...(outputSpanId ? { outputSpanId } : {}) }; }) }, [limited, stale, revision, assignments]);
+  const judgedKey = JSON.stringify(judged), allowed = judged && allowance?.key === judgedKey ? allowance.value : null;
+  const allow = useCallback((value: JudgeAllowance | null) => setAllowance(value && { key: judgedKey, value }), [judgedKey]);
+  const needsPreview = !limited && revision.cases.some((item, index) => assignments.has(item.id) && !evidence[index]?.snapshotTag &&
     item.rules.some(rule => rule.kind === "rubric"));
   const allowModelJudges = !stale && !needsPreview && approval === approvalKey;
   const blocker = stale ? "Preview changed runs or choose replacements before starting."
     : needsPreview ? "Preview each unverified response before approving judge calls."
-    : startBlocker(revision, name, caseId => assignments.has(caseId), !!plan.calls && !allowModelJudges);
+    : startBlocker(revision, name, caseId => assignments.has(caseId), limited ? !allowed : !!plan.calls && !allowModelJudges);
 
   function update(next: Map<string, Selection>) {
     setAssignments(next);
@@ -200,7 +209,7 @@ export function StartExperiment({ revision, candidates: proposed, onStarted }: {
           return { caseId: item.id, runId, expectedUpdatedAt: updatedAt, expectedSnapshotTag: evidence[index]?.snapshotTag,
             ...(outputSpanId ? { outputSpanId } : {}) };
         }),
-        ...(plan.calls ? { allowModelJudges } : {}),
+        ...(limited ? { judgeConsent: { maxCalls: allowed!.maxCalls, maxCostUsd: allowed!.maxCostUsd }, ...(allowed!.reuse ? { reuseJudgeResults: true as const } : {}) } : plan.calls ? { allowModelJudges } : {}),
       }, signal);
       if (!signal.aborted) onStarted(started);
     });
@@ -263,7 +272,8 @@ export function StartExperiment({ revision, candidates: proposed, onStarted }: {
           </div>;
         })}
       </div>
-      {plan.calls > 0 && <>
+      {judged && <JudgeConsentPanel key={judgedKey} selection={judged} onChange={allow} />}
+      {!limited && plan.calls > 0 && <>
         <JudgePreview plan={plan} />
         <label className="flex items-start gap-2 text-13 leading-relaxed">
           <input type="checkbox" className="mt-0.5" checked={allowModelJudges} disabled={stale || needsPreview || assignments.size !== revision.cases.length}
