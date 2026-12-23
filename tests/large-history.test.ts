@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { clearAll, closeDb, getDbPath, getDrizzleDb } from "../src/db";
+import { hasDuplicateJsonKeys } from "../src/json-keys";
 import { clearRunFactsCache, readRunWindow } from "../src/stats/run-facts";
 import { listRuns, runFacets } from "../src/stats/runs-list";
 
@@ -101,5 +102,16 @@ describe("the run list over a long history", () => {
       } while (cursor);
       expect({ sort, order, bounds, seen }).toEqual({ sort, order, bounds, seen: expected });
     }
+  });
+});
+
+describe("duplicate JSON keys", () => {
+  test("are found through escapes, nesting and whitespace, and never inside a string", () => {
+    const cases: Array<[string, boolean]> = [
+      ['{"a":1,"a":2}', true], ['{"a":1,"\\u0061":2}', true], ['{"a" \n: 1, "a"\t:2}', true], ['[{"a":{"b":1,"b":2}}]', true],
+      ['{"a":{"a":1},"b":{"a":1}}', false], ['{"a":"\\"a\\":1","b":"{\\"a\\":1,\\"a\\":2}"}', false], ['{"a\\\\":1,"a":2}', false], ['{"a\\\\":1,"a\\\\":2}', true],
+      [`{"a":"${"x\\\\".repeat(2_000)}","b":1}`, false], [`{"a":"${"\\\"".repeat(2_000)}","a":1}`, true], ['["a","a"]', false], ['{"a', false], ['{"a\\', false],
+    ];
+    for (const [text, expected] of cases) expect({ text: text.slice(0, 60), duplicate: hasDuplicateJsonKeys(text) }).toEqual({ text: text.slice(0, 60), duplicate: expected });
   });
 });

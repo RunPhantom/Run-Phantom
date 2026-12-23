@@ -227,7 +227,8 @@ export function publicCaptureMetadata<T extends { attributes?: unknown; otlp_evi
   if (typeof spanType !== "string" || !["RETRIEVAL", "EMBEDDING", "LLM_GENERATION", "TOOL_CALL", "TRACE", "AGENT_ROOT", "INTERNAL"].includes(spanType)) return clean;
   let flat: AdapterInput["attrs"] = {};
   try { if (typeof attributes === "string") { const parsed: unknown = JSON.parse(attributes); if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) flat = parsed as AdapterInput["attrs"]; } } catch { /* Missing metadata stays unavailable. */ }
-  const source = readCaptureReceipt(receipt), spanAttrs = source ? fields(source.attributes) : flat;
+  // Validating a receipt costs more than the rest of this function, so one that was not rewritten is not read again.
+  const source = receipt === row.otlp_evidence ? evidence : readCaptureReceipt(receipt), spanAttrs = source ? fields(source.attributes) : flat;
   const sourceAttrs = source ? { ...fields(source.resource?.attributes ?? []), ...fields(source.scope?.attributes ?? []), ...spanAttrs } : flat;
   const legacyToolName = ["ai.toolCall.name", "tool.name", "lk.function_tool.name"].map(key => spanAttrs[key]).find(value => value !== undefined);
   const sourceKind = inferSpanType(spanAttrs["ai.operationId"] as string | undefined, spanAttrs["traceloop.span.kind"] as string | undefined,
