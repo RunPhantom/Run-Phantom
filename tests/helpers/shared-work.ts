@@ -1,8 +1,7 @@
-import { availableParallelism } from "node:os";
+import { availableParallelism, constants, setPriority } from "node:os";
 
 /**
- * Splits long, independent work of one test over a process for each core. A test file runs on one core, and the files run
- * one after another, so the other cores have nothing to do meanwhile.
+ * Splits long, independent work of one test over a process for each core. A test file runs on one core only.
  *
  * `fixture` is a file that calls `answerShares`. Every process gets the same questions and answers for its own share.
  */
@@ -40,6 +39,8 @@ export function wholeWork(shares: ReadonlyArray<Pick<Share, "listed" | "taken">>
 export function answerShares<Question, Answer>(isMain: boolean, answer: (question: Question, share: (block: number) => Share) => Answer): void {
   if (!isMain) return;
   const [part, parts] = process.argv.slice(2).map(Number);
+  // These processes use every core. Tests that run beside them and wait for something come first.
+  setPriority(constants.priority.PRIORITY_LOW);
   process.on("message", question => { process.send!(answer(question as Question, block => new Share(part, parts, block))); });
   // The test has gone, whatever the reason.
   process.on("disconnect", () => process.exit());
