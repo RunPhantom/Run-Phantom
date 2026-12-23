@@ -18,6 +18,7 @@ export const runs = sqliteTable(
   (table) => [
     index("idx_runs_last_updated").on(table.last_updated_at),
     index("idx_runs_event_id").on(table.event_id).where(sql`${table.event_id} IS NOT NULL`),
+    index("idx_runs_convo_id").on(table.convo_id).where(sql`${table.convo_id} IS NOT NULL`),
   ],
 );
 

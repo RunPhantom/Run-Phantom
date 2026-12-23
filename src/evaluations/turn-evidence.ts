@@ -40,9 +40,30 @@ export function idsNamedIn(db: Database, runId: string): Set<string> {
   return ids;
 }
 
-/** Covers everything a check can read. Sending the same step again unchanged leaves it as it was. Null when the run is gone. */
+const digests = new WeakMap<Database, Map<string, { version: string; digest: string }>>();
+const MAX_DIGESTS = 5_000;
+
+/**
+ * Covers everything a check can read. Sending the same step again unchanged leaves it as it was. Null when the run is gone.
+ * Every list of conversations asks for all of their turns, so a run is read again only after it was written.
+ */
 export function traceDigest(db: Database, runId: string): string | null {
-  if (!db.query("SELECT 1 FROM runs WHERE id=?").get(runId)) return null;
+  const run = db.query("SELECT r.convo_id conversation,a.writes,a.first_at firstAt,a.last_at lastAt FROM runs r LEFT JOIN run_arrivals a ON a.run_id=r.id WHERE r.id=?").get(runId) as { conversation: string | null; writes: number | null; firstAt: number | null; lastAt: number | null } | null;
+  if (!run) return null;
+  let known = digests.get(db);
+  if (!known) digests.set(db, known = new Map());
+  const version = JSON.stringify(run), hit = known.get(runId);
+  if (run.writes !== null && hit?.version === version) return hit.digest;
+  const digest = readDigest(db, runId);
+  known.delete(runId);
+  // What an open transaction wrote can still be undone, and the next write would get the same number.
+  if (run.writes !== null && !db.inTransaction) {
+    if (known.size >= MAX_DIGESTS) known.delete(known.keys().next().value!);
+    known.set(runId, { version, digest });
+  }
+  return digest;
+}
+function readDigest(db: Database, runId: string): string {
   const hash = createHash("sha256").update(JSON.stringify(conversationOf(db, runId)));
   for (const span of db.query(`SELECT id,parent_span_id,name,span_type,status,start_time_ms,end_time_ms,input_payload,output_payload,model,provider,input_tokens,output_tokens,attributes,otlp_evidence
     FROM spans WHERE run_id=? ORDER BY id`).iterate(runId)) hash.update(JSON.stringify(span));

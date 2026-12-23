@@ -162,7 +162,7 @@ describe("evidence that changes after the last check", () => {
     ["a new step", runId => { addTool(runId, undefined, "issue_refund"); }],
     ["a second trace for the same turn", (_runId, turn) => { capture(turn, { reply: "Refund failed." }); }],
     ["a second trace that is known only by the turn it replayed", (_runId, turn) => { setReplayTrace(turn.turnId, capture(turn, { eventId: "other", conversationId: null })); }],
-    ["the same step sent again with another outcome", runId => { db.query("UPDATE spans SET status='ERROR',output_payload='Fail.' WHERE run_id=?").run(runId); }],
+    ["the same step sent again with another outcome", runId => { db.query("UPDATE spans SET status='ERROR',output_payload='Fail.' WHERE run_id=?").run(runId); db.query("UPDATE runs SET last_updated_at=last_updated_at WHERE id=?").run(runId); }],
     ["the trace moves to another conversation", runId => { db.query("UPDATE runs SET convo_id='elsewhere' WHERE id=?").run(runId); }],
     ["a trace in the same conversation that belongs to no turn", (_runId, turn) => { capture(turn, { eventId: "worker", tools: ["issue_refund"] }); }],
   ];

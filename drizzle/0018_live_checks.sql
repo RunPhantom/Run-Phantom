@@ -19,7 +19,8 @@ CREATE TABLE `standing_unchecked` (
 	CONSTRAINT "standing_unchecked_reason" CHECK("standing_unchecked"."reason" IN ('missed','unknownAgent'))
 );
 --> statement-breakpoint
-CREATE INDEX `standing_unchecked_run` ON `standing_unchecked` (`run_id`);
+CREATE INDEX `standing_unchecked_run` ON `standing_unchecked` (`run_id`);--> statement-breakpoint
+CREATE INDEX `idx_runs_convo_id` ON `runs` (`convo_id`) WHERE "runs"."convo_id" IS NOT NULL;
 --> statement-breakpoint
 INSERT INTO run_arrivals(run_id,first_at,last_at,writes,checked_writes) SELECT id,last_updated_at,last_updated_at,1,1 FROM runs;
 --> statement-breakpoint
