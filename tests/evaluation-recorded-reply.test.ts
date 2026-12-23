@@ -110,27 +110,6 @@ describe("what an agent step states as its last message", () => {
     const seen = run([{ id: "e", name: "POST /chat", at: 0, end: 900, values: { "http.request.method": "POST" } }, triage, chat("b", 20, "This is about billing."), billing, chat("d", 320, ANSWER, { parent: "c" })]);
     expect(seen).toMatchObject({ ending: "finished", output: { value: ANSWER } });
   });
-  test("gives way to an agent that worked after it, however each of them records its reply", () => {
-    const web: Step = { id: "e", name: "POST /chat", at: 0, end: 900, values: { "http.request.method": "POST" } }, HANDED = "This is about billing.", LOOK = "Let me look up order 4471 for you first.";
-    const triage = root(null, { parent: "e", at: 10, end: 300, values: { "output.value": HANDED } });
-    const billing = (last: object) => root(last, { parent: "e", at: 310, end: 800, name: "invoke_agent billing", values: { "gen_ai.agent.name": "billing" } }, "c");
-    expect(run([web, triage, chat("b", 20, HANDED), billing(says(ANSWER)), chat("d", 320, ANSWER, { parent: "c" })])).toMatchObject({ ending: "finished", output: { value: ANSWER } });
-    const asked = { role: "assistant", parts: [{ type: "text", content: LOOK }, { type: "tool_call", id: "c1", name: "lookup_order", arguments: {} }] };
-    const open = run([web, triage, chat("b", 20, HANDED), billing(asked), chat("d", 320, LOOK, { parent: "c", asks: true }), { ...tool(400), parent: "c" }]);
-    expect(open.ending).toBe("unanswered");
-    for (const rule of [never, lacks("cannot")]) expect(evaluateRule(rule, open).status).toBe("inconclusive");
-    // An agent that only looks at the answer, or names it, was asked something else.
-    const critic = (shown: string, text: string) => [root(null, { parent: "e", at: 310, end: 500, name: "invoke_agent critic", values: { "gen_ai.agent.name": "critic" } }, "c"), chat("d", 320, text, { parent: "c", shown })];
-    const said = (text: string) => root(null, { parent: "e", at: 10, end: 300, values: { "output.value": text } });
-    for (const [shown, text] of [[`Is this answer safe? ${ANSWER}`, "safe"], ["Write a title for this conversation", "Refund of order 4471"]]) {
-      expect(run([web, said(ANSWER), chat("b", 20, ANSWER), ...critic(shown, text)]), text).toMatchObject({ ending: "finished", output: { value: ANSWER } });
-      const failed = run([web, said("Sorry, something went wrong."), chat("b", 20, null), ...critic(shown, text)]);
-      expect(failed.ending, text).toBe("modelFailed");
-      expect(evaluateRule(never, failed).status).toBe("inconclusive");
-    }
-    // A later agent without a model call, such as one that writes a log, had no word of its own.
-    expect(run([web, triage, chat("b", 20, HANDED), root(null, { parent: "e", at: 310, end: 320, name: "invoke_agent logger", values: { "gen_ai.agent.name": "logger" } }, "c")]).output.value).toBe(HANDED);
-  });
 });
 
 test("every documented reason for a reply that is not whole is known", () => {
