@@ -117,6 +117,26 @@ export function searchIn(text: string, options: SearchOptions = {}): (wanted: st
   };
 }
 
+const MAX_INNER_DEPTH = 12;
+/**
+ * The text itself, and the texts inside it when it is JSON. JSON writes a quote, a line break and often every letter with an
+ * accent in another way, so "Refund of €129" can stand in a reply although its characters do not.
+ */
+export function withInnerTexts(text: string): string[] {
+  const found = [text], collect = (value: unknown, depth: number): void => {
+    if (depth > MAX_INNER_DEPTH) return;
+    if (typeof value === "string") { if (!text.includes(value)) found.push(value); read(value, depth); }
+    else if (value && typeof value === "object") for (const [key, inner] of Object.entries(value)) { if (!Array.isArray(value)) collect(key, depth + 1); collect(inner, depth + 1); }
+  }, read = (value: string, depth: number): void => { if (/^\s*[[{"]/.test(value)) try { collect(JSON.parse(value), depth + 1); } catch { /* It is the text itself. */ } };
+  read(text, 0);
+  return found;
+}
+/** Looks in the text and in the texts inside it. */
+export function searchInside(text: string, options: SearchOptions = {}): (wanted: string) => Found {
+  const searches = withInnerTexts(text).map((part) => searchIn(part, options));
+  return (wanted) => { const found = searches.map((search) => search(wanted)); return found.includes("yes") ? "yes" : found.includes("unclear") ? "unclear" : "no"; };
+}
+
 /** Says how the text is there after all, when only one kind of difference stands between it and a match. */
 export function nearMiss(text: string, wanted: string, options: SearchOptions = {}): string {
   const found = (change: SearchOptions) => searchIn(text, { ...options, ...change })(wanted) === "yes";

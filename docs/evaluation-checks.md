@@ -44,6 +44,9 @@ Some rules apply to all of them:
 - Record the reply on the step of the agent. Without it, Run Phantom has to find the reply among the model calls. If the
   agent asked for a tool and a later call shows no clear trace of that request or its result, that call may only have
   written a title, so the run cannot pass. The same goes for a failed model call when the later calls were asked something else.
+- If the step around the model calls states its result, as a graph or a workflow does, a call that made a title or checked the
+  answer afterwards does not stand for the reply. If that result holds the text of both calls, choose the response step yourself. If
+  nothing states the reply, the last model call counts.
 - Record what the model calls were shown and wrote. If a model call failed and another model followed, Run Phantom cannot
   tell a second try from a title without it, and such a run may not pass.
 - If a second agent got the same question and its reply is not recorded, choose the response step yourself.
@@ -58,6 +61,7 @@ Some rules apply to all of them:
   Between words, `{}` and a list without objects, such as `[1]`, do not count as JSON.
 - An ignored argument of a tool path can name every entry of a list with a star: `items.*.lineId` ignores the line ID of each item
   and still compares the rest. The number of entries is compared too. To leave out the whole list, ignore `items`.
+- If the response is JSON, "contains" and "does not contain" also read the texts inside it, so `€129` is found where JSON writes `\u20ac129`.
 - "Contains" finds text inside longer words too: `4` is found in `14`. With "Whole words and numbers only" (`"wholeWords": true`)
   it is not, nor in `4.5`, `-4` or `4k`, but `4` is found in `4 kg` and `4kg`, and `129` in `129.00`. In `4,5`, which can be one number or
   two, and beside a mask the check cannot decide. Chinese, Japanese, Korean, Thai, Arabic and Hebrew
