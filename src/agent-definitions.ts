@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { hasDuplicateJsonKeys } from "./json-keys";
+import { hasDuplicateJsonKeys, mayEscapeKeyCharacter } from "./json-keys";
 import { parseJsonEvidence } from "./evaluations/json-evidence";
 import { isSensitiveKey } from "./verification/redaction";
 import { redactText } from "./verification/serialization";
@@ -22,7 +22,7 @@ export function withholdAgentDefinitionCapture<T extends { attributes?: unknown;
   // fixed-size window; this detects candidates and never authorizes projection.
   const mayContainKey = (raw: string): boolean => {
     if (raw.includes(KEY)) return true;
-    if (!raw.includes("\\u")) return false;
+    if (!mayEscapeKeyCharacter(raw)) return false;
     let window = "", escaped = "", at = 0;
     const candidate = (char: string): boolean => {
       if (escaped) {

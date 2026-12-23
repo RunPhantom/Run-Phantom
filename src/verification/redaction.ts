@@ -203,15 +203,18 @@ export function redactUrl(
 
   let newQuery = query;
   if (query !== '') {
-    const params = new URLSearchParams(query);
-    let queryChanged = false;
-    for (const key of [...params.keys()]) {
-      if (isSensitive(key)) {
-        params.set(key, REDACTED_VALUE);
-        queryChanged = true;
+    // One pass: URLSearchParams.set rescans every parameter, which is quadratic in a captured query.
+    const params = new URLSearchParams();
+    const redacted = new Set<string>();
+    for (const [key, value] of new URLSearchParams(query)) {
+      if (!isSensitive(key)) {
+        params.append(key, value);
+      } else if (!redacted.has(key)) {
+        redacted.add(key);
+        params.append(key, REDACTED_VALUE);
       }
     }
-    if (queryChanged) {
+    if (redacted.size > 0) {
       newQuery = params.toString();
       changed = true;
     }
@@ -313,15 +316,76 @@ export function wireRedactionKeys(config?: RedactionConfig): string[] {
 //    likely to sit in a front-end request this SDK is watching.
 //  - `sk-<product>-` covers the LLM-provider keys (OpenAI `sk-proj-`, Anthropic `sk-ant-`). The
 //    product segment is required: bare `sk-` is two characters and would catch prose.
-const KNOWN_SECRET =
-  /eyJ[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}\.[A-Za-z0-9_-]{4,}|(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}|sk-(?:ant|proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{22,}|AIza[0-9A-Za-z_-]{35}|xox[baprs]-[A-Za-z0-9-]{10,}|ya29\.[A-Za-z0-9._-]{20,}|\bnpm_[A-Za-z0-9_-]{30,}|\bhf_[A-Za-z0-9_-]{20,}/g;
+const PREFIXED_SECRET =
+  /(?:sk|rk)_(?:live|test)_[A-Za-z0-9]{10,}|sk-(?:ant|proj|svcacct|admin)-[A-Za-z0-9_-]{20,}|(?:AKIA|ASIA)[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{22,}|AIza[0-9A-Za-z_-]{35}|xox[baprs]-[A-Za-z0-9-]{10,}|ya29\.[A-Za-z0-9._-]{20,}|\bnpm_[A-Za-z0-9_-]{30,}|\bhf_[A-Za-z0-9_-]{20,}/g;
 // A missing terminator is still credential content. Withhold the remainder
 // instead of letting a transport cap publish the beginning of a private key.
 const PRIVATE_KEY_BLOCK = /-----BEGIN ((?:RSA |EC |DSA |OPENSSH |ENCRYPTED )?PRIVATE KEY)-----[\s\S]*?(?:-----END \1-----|$)/g;
 
+const JWT_PREFIX = 'eyJ';
+const JWT_SEGMENT_MIN_LENGTH = 4;
+
+/**
+ * Finds `eyJ<segment>.<segment>.<segment>`, each segment being 4 or more of [A-Za-z0-9_-].
+ *
+ * As a regular expression this restarts at every `eyJ` in a long run and rescans the rest of the run
+ * each time, which is quadratic, and captured text can be megabytes long. A segment always extends to
+ * the end of its run, so once one `eyJ` in a run has no valid tail, no later one in that run has either.
+ */
+function jwtFinder(text: string): (from: number) => { start: number; end: number } | null {
+  const run = /[A-Za-z0-9_-]*/y;
+  const runEnd = (from: number): number => {
+    run.lastIndex = from;
+    run.exec(text);
+    return run.lastIndex;
+  };
+  const segmentEnd = (dot: number): number => {
+    if (text[dot] !== '.') return -1;
+    const end = runEnd(dot + 1);
+    return end - dot - 1 >= JWT_SEGMENT_MIN_LENGTH ? end : -1;
+  };
+  let headEnd = -1;
+  let tailEnd = -1;
+  return (from) => {
+    let start = text.indexOf(JWT_PREFIX, from);
+    while (start !== -1) {
+      if (start >= headEnd) {
+        headEnd = runEnd(start);
+        const payloadEnd = segmentEnd(headEnd);
+        tailEnd = payloadEnd === -1 ? -1 : segmentEnd(payloadEnd);
+      }
+      if (tailEnd !== -1 && headEnd - start - JWT_PREFIX.length >= JWT_SEGMENT_MIN_LENGTH) {
+        return { start, end: tailEnd };
+      }
+      start = text.indexOf(JWT_PREFIX, headEnd);
+    }
+    return null;
+  };
+}
+
 /** Redact high-confidence secret shapes anywhere in a text/value, independent of any surrounding key. */
 export function scrubKnownSecrets(text: string): string {
-  return text.replace(PRIVATE_KEY_BLOCK, REDACTED_VALUE).replace(KNOWN_SECRET, REDACTED_VALUE);
+  const source = text.replace(PRIVATE_KEY_BLOCK, REDACTED_VALUE);
+  if (!source.includes(JWT_PREFIX)) return source.replace(PREFIXED_SECRET, REDACTED_VALUE);
+
+  const nextJwt = jwtFinder(source);
+  const nextPrefixed = (from: number): { start: number; end: number } | null => {
+    PREFIXED_SECRET.lastIndex = from;
+    const match = PREFIXED_SECRET.exec(source);
+    return match === null ? null : { start: match.index, end: match.index + match[0].length };
+  };
+  let out = '';
+  let position = 0;
+  let jwt = nextJwt(0);
+  let prefixed = nextPrefixed(0);
+  while (jwt !== null || prefixed !== null) {
+    const next = prefixed === null || (jwt !== null && jwt.start < prefixed.start) ? jwt! : prefixed;
+    out += source.slice(position, next.start) + REDACTED_VALUE;
+    position = next.end;
+    if (jwt !== null && jwt.start < position) jwt = nextJwt(position);
+    if (prefixed !== null && prefixed.start < position) prefixed = nextPrefixed(position);
+  }
+  return out + source.slice(position);
 }
 
 /**
