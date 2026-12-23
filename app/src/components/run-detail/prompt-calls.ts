@@ -195,6 +195,7 @@ class Reader {
     const inner = record(row.function) ?? record(row.functionCall) ?? row, name = named(inner.name, row.toolName) ?? "";
     const ids = [row.call_id, row.id, row.toolCallId, inner.id].filter((id): id is string => typeof id === "string" && id !== ""), sent = inner.arguments ?? inner.input ?? inner.args ?? row.input ?? {};
     if (name) for (const id of ids) this.#tools.set(id, name);
+    if (isBroken(sent)) { this.complete = false; return JSON.stringify({ name, arguments: `${sent}[TRUNCATED]` }); }
     return JSON.stringify({ name, arguments: parsed(sent) ?? sent });
   }
   #toolResult(id: string | undefined, name: string | undefined, { content, otherParts }: { content: string; otherParts: number }): void {

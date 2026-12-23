@@ -241,3 +241,10 @@ test("stored JSON that a length limit cut without a mark makes the prompt incomp
   for (const role of ["user", "tool"]) expect(only({ "gen_ai.prompt.0.role": role, "gen_ai.prompt.0.content": '{"a": 1, oops' }).messagesComplete).toBe(true);
   expect(only({ ...message, "gen_ai.system_instructions": "[Rules] Be kind.", "gen_ai.tool.definitions": [tool] }).messagesComplete).toBe(true);
 });
+
+test("arguments of a call that were cut make the prompt incomplete", () => {
+  const cut = JSON.stringify({ query: "refund policy", page: 1 }).slice(0, 20);
+  const call = only({ "llm.input_messages.0.message.role": "assistant", "llm.input_messages.0.message.tool_calls.0.tool_call.function.name": "search", "llm.input_messages.0.message.tool_calls.0.tool_call.function.arguments": cut });
+  expect(call.messagesComplete).toBe(false);
+  expect(call.messages![0]!.content).toContain("[TRUNCATED]");
+});
