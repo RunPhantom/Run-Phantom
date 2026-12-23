@@ -12,7 +12,7 @@ import { Button } from "../ui/button";
 import { Field, Input, Select } from "../ui/input";
 import type { PromptRevision } from "./client";
 import { costText, formProblem, shortName, initialForm, judgeText, modelKey, startProblem, suggestedLimit, targetOf, usd, usesTemperature, type RunForm } from "./prompt-run-form";
-import { beginStart, endStart, giveUpStart, usePromptStart } from "./prompt-starts";
+import { beginStart, endStart, forgetRefusal, giveUpStart, usePromptStart } from "./prompt-starts";
 import { promptRunsKey, usePromptRuns, PromptRunResult, PromptRunStatus } from "./PromptRunResult";
 import "./prompt-runs.css";
 
@@ -27,11 +27,11 @@ function VariableField({ name, value, onChange }: { name: string; value: PromptV
   </div>;
 }
 
-export function PromptRunPanel({ source, unsaved, runId, onRun }: { source: PromptRevision; unsaved: boolean; runId: string | null; onRun: (id: string | null) => void }) {
+export function PromptRunPanel({ source, unsaved, runId, onRun }: { source: PromptRevision; unsaved: boolean; runId: string | null; onRun: (id: string | null, replace?: boolean) => void }) {
   const runs = usePromptRuns(source.id);
   const datasets = useQuery({ queryKey: ["evaluations", "datasets"], queryFn: evaluationsApi.datasets });
   const [started, setStarted] = useState<string | null>(null);
-  useRunPhantomEvent("clear", () => onRun(null));
+  useRunPhantomEvent("clear", () => { if (runId) onRun(null, true); });
   const open = (id: string) => { setStarted(id); onRun(id); };
   const usable = datasets.data?.filter(item => item.caseCount > 0) ?? [], earlier = runs.data ?? [];
   return <section className="prompt-panel" aria-labelledby="prompt-run-title">
@@ -62,14 +62,14 @@ function RunSetup({ source, datasets, initial, onStarted }: { source: PromptRevi
   // After a lost reply the run may have started. Sending the same request again finds it instead of paying twice.
   const pending = usePromptStart(source.id), lost = !!pending?.lost, limitField = useRef<HTMLInputElement>(null), findButton = useRef<HTMLButtonElement>(null), mounted = useRef(false);
   const [stranded, setStranded] = useState<{ to: "find" | "limit" } | null>(null);
-  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; forgetRefusal(source.id); }; }, [source.id]);
   // The button that was pressed may be gone or disabled now. Someone who has moved on is left alone.
   useEffect(() => { if (stranded && (!document.activeElement || document.activeElement === document.body || document.activeElement.matches(":disabled"))) (stranded.to === "find" ? findButton : limitField).current?.focus(); }, [stranded]);
   const start = useMutation({
     mutationFn: (body: PromptRunRequest) => { beginStart(body); return promptRunsApi.start(body); },
-    onSuccess: (run, body) => { endStart(body, false); setLimit("0"); setJudge(value => ({ ...value, given: "" })); void client.invalidateQueries({ queryKey: promptRunsKey(source.id) }); if (mounted.current) onStarted(run.id); },
+    onSuccess: (run, body) => { endStart(body, "started"); setLimit("0"); setJudge(value => ({ ...value, given: "" })); void client.invalidateQueries({ queryKey: promptRunsKey(source.id) }); if (mounted.current) onStarted(run.id); },
     onError: (cause, body) => {
-      const refused = cause instanceof ApiError && cause.status < 500; endStart(body, !refused); setStranded({ to: refused ? "limit" : "find" });
+      const refused = cause instanceof ApiError && cause.status < 500; endStart(body, refused ? { refused: cause.message } : "lost"); setStranded({ to: refused ? "limit" : "find" });
       void client.invalidateQueries({ queryKey: refused ? ["evaluations", "datasets"] : promptRunsKey(source.id) });
     },
   });
@@ -112,11 +112,11 @@ function RunSetup({ source, datasets, initial, onStarted }: { source: PromptRevi
       <div className="prompt-start-action"><Button size="lg" loading={!!pending?.sending && !lost} disabled={!!blocked} aria-describedby={blocked ? `${id}-blocked` : undefined} onClick={send}><ArrowRight aria-hidden="true" />{current ? `Send ${current.calls === 1 ? "1 prompt" : `${current.calls} prompts`}` : "Send prompts"}</Button>
         {blocked && <p id={`${id}-blocked`} className="prompt-save-reason">{blocked}{current?.blocked?.includes("key is saved") && <> <Link to="/settings">Open Settings</Link></>}</p>}</div>
       {!blocked && current && Number(limit) < current.reservedCostUsd && <p role="status" className="prompt-notice" data-tone="warning">This limit may not cover every case. Calls stop when it is reached, and the other cases are not sent.</p>}
-      {start.isError && !pending && <p role="alert" className="prompt-notice" data-tone="danger">{start.error.message}</p>}
+      {pending?.refused && <p role="alert" className="prompt-notice" data-tone="danger">{pending.refused}</p>}
     </div>
   </fieldset>
   {lost && <div role="alert" className="prompt-notice" data-tone="danger">No reply arrived, so this run may have started and may be charged. Find it before you send another one.
-    <div className="prompt-actions"><Button ref={findButton} size="lg" loading={pending.sending} onClick={() => start.mutate(pending.request)}>Find the run</Button><Button size="lg" variant="outline" disabled={pending.sending} onClick={() => { giveUpStart(source.id); start.reset(); setStranded({ to: "limit" }); }}>Start over and risk paying twice</Button></div></div>}
+    <div className="prompt-actions"><Button ref={findButton} size="lg" loading={pending.sending} onClick={() => start.mutate(pending.request)}>Find the run</Button><Button size="lg" variant="outline" disabled={pending.sending} onClick={() => { giveUpStart(source.id); setStranded({ to: "limit" }); }}>Start over and risk paying twice</Button></div></div>}
   </>;
 }
 /** Waits until typing pauses. */

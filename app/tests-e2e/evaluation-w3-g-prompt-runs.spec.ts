@@ -206,6 +206,21 @@ test("after a lost reply the keyboard stays with the choice, and a clear forgets
   await page.goto(`${url}/prompts?prompt=${source.id}&view=dataset`); await expect(limit).toBeEnabled(); await expect(page.getByRole("alert")).toHaveCount(0);
 });
 
+test("a refusal that arrives while the form is away is still told", async ({ page, local: { url } }) => {
+  const source = await prompt(page, url, "Refund reply", "{{message}}"); await dataset(page, url, "Questions", [{ name: "One", input: "hello", rules: [says("Controlled")] }]); const reply = Promise.withResolvers<void>();
+  await page.route("**/api/evaluations/prompt-runs", async route => { if (route.request().method() !== "POST") return route.fallback(); await reply.promise; await route.fulfill({ status: 409, json: { error: "Five prompt runs are already waiting." } }); }, { times: 1 });
+  await page.goto(`${url}/prompts?prompt=${source.id}&view=dataset`); await allowAndSend(page, "Send 1 prompt"); const again = page.getByRole("button", { name: "Run on a dataset", exact: true }), write = page.getByRole("button", { name: "Write", exact: true });
+  await write.click(); await again.click(); reply.resolve(); await expect(page.getByRole("alert")).toHaveText("Five prompt runs are already waiting.");
+  await write.click(); await again.click(); await expect(page.getByLabel("Cost limit (USD)")).toBeEnabled(); await expect(page.getByRole("alert")).toHaveCount(0);
+});
+
+test("results that could not be read are reported and can be read again", async ({ page, local: { url } }) => {
+  const source = await prompt(page, url, "Refund reply", "{{message}}"); await dataset(page, url, "Questions", [{ name: "One", input: "hello", rules: [says("Controlled")] }]);
+  await page.route("**/api/evaluations/experiments/*", route => route.fulfill({ status: 503, json: { error: "The database is busy." } })); await page.goto(`${url}/prompts?prompt=${source.id}&view=dataset`); await allowAndSend(page, "Send 1 prompt");
+  const result = page.getByRole("region", { name: "Prompt run", exact: true }); await expect(result.getByRole("alert")).toContainText("Could not load the results. The database is busy."); await expect(result.getByText("Not graded yet")).toHaveCount(0); await look(page, "results-failed");
+  await page.unroute("**/api/evaluations/experiments/*"); await result.getByRole("button", { name: "Try again", exact: true }).click(); await expect(result.getByText("1 passed, 0 failed, 0 could not be checked")).toBeVisible();
+});
+
 test("a second tab learns of a run that the first one started", async ({ page, context, local: { url } }) => {
   const source = await prompt(page, url, "Refund reply", "{{message}}"); await dataset(page, url, "Questions", [{ name: "Waits", input: "please [hold]", rules: [says("Controlled")] }]);
   const second = await context.newPage(); for (const tab of [page, second]) { await tab.goto(`${url}/prompts?prompt=${source.id}&view=dataset`); await expect(tab.getByText("1 call")).toBeVisible(); }
@@ -235,6 +250,18 @@ test("saving confirms, keeps focus in the page and fits long names", async ({ pa
   await page.getByLabel("Template", { exact: true }).fill("Hello again"); await page.getByRole("button", { name: "Save new revision", exact: true }).focus(); await page.keyboard.press("Enter"); await expect(page.getByText("Revision 2 saved.")).toBeVisible(); await expect(title).toBeFocused();
   for (const width of [1440, 768, 390]) { await page.setViewportSize({ width, height: 900 }); const [box, inner] = await title.evaluate(element => [element.clientWidth, element.scrollWidth]); expect(inner).toBeLessThanOrEqual(box); }
   await look(page, "long-name");
+});
+
+test("a slow save does not pull back someone who left, and a clear adds no step", async ({ page, local: { url } }) => {
+  const source = await prompt(page, url, "Refund reply", "{{message}}"); await dataset(page, url, "Questions", [{ name: "One", input: "hello", rules: [says("Controlled")] }]); const list = page.getByRole("region", { name: "Saved prompts" });
+  for (const [open, path, saved] of [[() => list.getByRole("button", { name: /^Refund reply/ }).click(), "revisions", "Revision 2 of Refund reply saved."], [() => page.getByRole("button", { name: "New prompt", exact: true }).click(), "", "Revision 1 of Second prompt saved."]] as const) {
+    await page.goto(`${url}/prompts`); await open(); if (!path) await page.getByLabel("Prompt name", { exact: true }).fill("Second prompt"); await page.getByLabel("Template", { exact: true }).fill("Changed");
+    const reply = Promise.withResolvers<void>(); await page.route(path ? `**/api/prompts/${source.id}/revisions` : "**/api/prompts", async route => { if (route.request().method() !== "POST") return route.fallback(); const response = await route.fetch(); await reply.promise; await route.fulfill({ response }); }, { times: 1 });
+    await page.getByRole("button", { name: path ? "Save new revision" : "Save prompt", exact: true }).click(); await page.goBack(); await page.getByRole("button", { name: "Discard changes", exact: true }).click(); await expect(page).toHaveURL(`${url}/prompts`); reply.resolve();
+    await expect(page.getByText(saved)).toBeVisible(); await expect(page).toHaveURL(`${url}/prompts`); await expect(list).toBeVisible(); await expect(page.getByLabel("Template", { exact: true })).toHaveCount(0);
+  }
+  await page.goto(`${url}/prompts?prompt=${source.id}&view=dataset`); await expect(page.getByText("1 call")).toBeVisible(); const steps = await page.evaluate(() => history.length);
+  await post(page, `${url}/api/clear`, {}); await expect(page.getByText("No cases to run yet")).toBeVisible(); expect(await page.evaluate(() => history.length)).toBe(steps);
 });
 
 test("saving a revision adds no step for the Back button, and an odd address still works", async ({ page, local: { url } }) => {

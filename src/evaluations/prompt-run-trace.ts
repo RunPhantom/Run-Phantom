@@ -1,3 +1,4 @@
+import { comparisonModelSettings } from "../prompts/comparison-types";
 import type { ComparisonProviderResult } from "../prompts/providers";
 import { attr, attrs, nanos, newSpanId, newTraceId } from "../playground/trace";
 import { VERSION } from "../version";
@@ -27,7 +28,7 @@ export function promptRunTrace(call: PromptCall): { runId: string; body: Record<
       { ...shared, spanId: newSpanId(), parentSpanId: rootId, name: `chat ${target.model}`, kind: 3, attributes: attrs(...mark,
         attr("runphantom.span.kind", "llm_call"), attr("gen_ai.operation.name", "chat"), attr("gen_ai.provider.name", target.provider),
         attr("gen_ai.request.model", target.model), attr("gen_ai.response.model", model),
-        attr("gen_ai.request.max_tokens", options.maxOutputTokens), attr("gen_ai.request.temperature", options.temperature),
+        attr("gen_ai.request.max_tokens", options.maxOutputTokens), attr("gen_ai.request.temperature", comparisonModelSettings(target).temperature === "requested" ? options.temperature : null),
         attr("gen_ai.input.messages", JSON.stringify([{ role: "user", parts: [{ type: "text", content: prompt }] }])),
         attr("gen_ai.output.messages", JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: result.output }], finish_reason: result.finishReason }])),
         attr("gen_ai.usage.input_tokens", count(usage.inputTokens)), attr("gen_ai.usage.output_tokens", count(usage.outputTokens)),
