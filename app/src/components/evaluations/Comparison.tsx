@@ -72,6 +72,8 @@ export function ExperimentComparison({ experiments, selection, onSelect }: { exp
   const planned = original === approved?.experimentId ? plan.data?.cases ?? [] : [];
   const settled = planned.filter(item => item.evidence === "needsRun" && !item.acceptsRun && comparison?.cases.some(row => row.caseId === item.caseId && row.baseline === "inconclusive"));
   const gaps = planned.filter(item => item.acceptsRun && comparison?.cases.some(row => row.caseId === item.caseId && row.baseline === "inconclusive") || item.evidence === "newCase" && comparison?.newCases?.some(row => row.caseId === item.caseId));
+  // Every gap is filled, so only an added run can stand for a case that accepts one.
+  const changeable = !gaps.length && planned.some(item => item.acceptsRun && comparison?.cases.some(row => row.caseId === item.caseId && row.baseline !== "inconclusive"));
   const passes = useMemo(() => subject?.batch ? experiments.filter(item => item.batch?.id === subject.batch!.id).sort((a, b) => a.batch!.pass - b.batch!.pass).map(item => item.id) : [candidateId], [subject, experiments, candidateId]);
   const runs = new Map(comparison?.runs?.map(item => [item.caseId, { pass: item.pass, total: item.pass + item.fail + item.inconclusive, needed: item.needed }]));
   const different = view && !waiting && !comparison && ["differentRevision", "differentCheckVersions", "partialBaseline", "caseList"].includes(view.evidence.comparisonProblem ?? "");
@@ -109,7 +111,7 @@ export function ExperimentComparison({ experiments, selection, onSelect }: { exp
       {comparison && <div role="group" aria-label="Comparison results" className="space-y-3">
         <div role="group" aria-label="Show cases" className="evaluation-filter-chips">{(["all", ...CHANGES] as const).map(value => { const count = value === "all" ? cases.length : cases.filter(item => item.change === value).length;
           return (value !== "newCase" || !!count) && <button key={value} type="button" aria-pressed={change === value} onClick={() => onSelect({ change: value, caseId: "" }, true)}>{value === "all" ? "All" : CHANGE_LABELS[value]} {count}</button>; })}</div>
-        {source?.derivedFrom && <p className="evaluation-meta">The baseline is {name(source.derivedFrom.experimentId)}, graded with revision {source.datasetVersion} from its saved runs.</p>}
+        {source?.derivedFrom && <p className="evaluation-meta">The baseline is {name(source.derivedFrom.experimentId)}, graded with revision {source.datasetVersion} from its saved runs.{changeable && <> <Button variant="link" size="sm" onClick={() => setAdding(true)}>Change added runs</Button></>}</p>}
         {missing && <p role="alert" className="evaluation-alert">The linked case is not part of this comparison.{shown.length > 0 && " Another case is shown."}</p>}
         {hidden && <p role="status" className="results-warning">The linked case, {hidden.caseName}, is hidden by this filter. <Button variant="link" size="sm" onClick={() => onSelect({ change: hidden.change }, true)}>Show it</Button></p>}
         {!shown.length ? <p className="evaluation-empty-note">No cases in this group.</p> : <CaseReview cases={shown} baseline={comparison.baselineId} candidate={candidateId} candidatePasses={passes} selected={selection.caseId} onSelect={caseId => onSelect({ caseId, change }, true)} runs={runs} onAddRun={gaps.length ? () => setAdding(true) : null} />}

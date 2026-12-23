@@ -14,7 +14,7 @@ export function useRelease(experimentId: string, baseline: string | undefined, e
     queryKey: ["evaluations", "release", experimentId, baseline ?? ""], queryFn: ({ signal }) => experimentsApi.release(experimentId, baseline, signal),
     enabled, retry: 1,
     // Later steps of an agent run take its result back, so a finished one is looked at again.
-    refetchInterval: waiting ? 1000 : batch ? LATE_POLL_MS : false,
+    refetchInterval: ({ state }) => waiting || state.data?.waiting?.code === "regrading" ? 1000 : batch ? LATE_POLL_MS : false,
   });
 }
 /** Follows the experiment list, so a result that has just finished is never missing from it. */

@@ -19,7 +19,8 @@ export function readLimits(text: LimitText): { limits: GateLimits; invalid: stri
     const raw = text[key]?.trim();
     if (!raw) continue;
     const value = Number(raw);
-    if (/^\d+(\.\d+)?$/.test(raw) && Number.isFinite(value) && (key !== "totalTokens" || Number.isSafeInteger(value))) limits[key] = value; else invalid.push(label);
+    // The command reads at most 64 characters.
+    if (/^\d+(\.\d+)?$/.test(raw) && raw.length <= 64 && Number.isFinite(value) && (key !== "totalTokens" || Number.isSafeInteger(value))) limits[key] = value; else invalid.push(label);
   }
   return { limits, invalid };
 }

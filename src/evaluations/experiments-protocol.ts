@@ -1,7 +1,7 @@
 import type { GateEvidence } from "./gate";
 import type { CaseHistory, CaseHistoryEntry, Comparison, DatasetHistory, OverviewRow } from "./protocol";
 
-export type RefusalCode = "noBaseline" | "needsRegrade" | "needsConsent" | "candidateOutdated" | "missingRuns" | "knownFailures";
+export type RefusalCode = "noBaseline" | "needsRegrade" | "regrading" | "needsConsent" | "candidateOutdated" | "missingRuns" | "knownFailures";
 
 /** What differs from the next older entry. A pass rate must not be shown across one of these. */
 export type HistoryChange = "input" | "checks" | "versions";

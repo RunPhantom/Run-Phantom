@@ -10,6 +10,7 @@ import { doubtReason, CONTENT_MISSING, mayHaveMoreRuns, recordedTools, toolEvide
 import { checkToolPath, countAttempts, explainTools } from "./tool-policy";
 import { explainBudget, explainErrors, explainMismatch } from "./reasons";
 import { shown } from "./checks/parsing";
+import { isMasked } from "./tool-response";
 import { checkFor, evidenceGap, isNewCodeRule, readsTools } from "./checks";
 import { CODE_EVALUATOR_VERSION, evaluatorVersion, RUBRIC_EVALUATOR_VERSION } from "./evaluator-versions";
 
@@ -101,8 +102,9 @@ export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEv
   if (options.frozenEvidence && readsTools(rule) && snapshot.toolInventory !== "reconciled") {
     if (isNewCodeRule(rule)) return unknown(UNPROVEN_TOOLS);
     // A recorded call stays a fact. Read as if any other tool could be missing, only what the recorded calls prove is left.
+    // A masked name can be any tool, an allowed one as well, so it proves nothing.
     const { unrecordedTools: _requested, mentionedNames: _mentioned, responseContentMissing: _silent, ...rest } = snapshot;
-    const proven = evaluateRule(rule, { ...rest, toolsComplete: false, metrics: { ...snapshot.metrics, toolCalls: null } });
+    const proven = evaluateRule(rule, { ...rest, tools: snapshot.tools.filter(tool => !isMasked(tool.name)), toolsComplete: false, metrics: { ...snapshot.metrics, toolCalls: null } });
     return proven.status === "inconclusive" ? unknown(UNPROVEN_TOOLS) : proven;
   }
   if (isNewCodeRule(rule)) {

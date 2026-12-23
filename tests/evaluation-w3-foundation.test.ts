@@ -67,9 +67,11 @@ describe("the newer kinds of check", () => {
     let expectedVersion = 1;
     for (const rule of everyRule) {
       const cases = [{ name: "Case", input: "Question", expectedAnswer: "Yes", rules: [rule] }];
-      const updated = await api(`/datasets/${datasetId}`, { expectedVersion: expectedVersion++, cases }, "PUT"), imported = await api("/datasets/import", { format: "runphantom-evaluations/v1", name: "File", cases });
+      const updated = await api(`/datasets/${datasetId}`, { expectedVersion: expectedVersion++, cases }, "PUT"),
+        // This file format has no expected answers.
+        portable = rule.kind === "rubric" ? { ...rule, evidence: { toolPath: true } } : rule, imported = await api("/datasets/import", { format: "runphantom-evaluations/v1", name: "File", cases: [{ name: "Case", input: "Question", rules: [portable] }] });
       expect([rule.kind, updated.status, imported.status]).toEqual([rule.kind, 201, 201]);
-      expect(updated.body.cases[0].rules).toEqual(imported.body.cases[0].rules);
+      expect(updated.body.cases[0].rules).toEqual([rule]); expect(imported.body.cases[0].rules).toEqual([portable]);
     }
   });
   test("judge limits and reuse are refused, not ignored", () => {

@@ -64,6 +64,16 @@ describe("regrading", () => {
     // The advice has to work: another run of the same case, graded on this revision, is decided.
     for (const item of plan.slice(6)) expect(item.reason).toBe("The saved run does not show whether a tool step is missing. A run graded on this revision can decide this check.");
   });
+  test("a masked tool name proves no failure, because it may be any tool", async () => {
+    const rule = (operation: "allowed" | "exact" | "unordered"): Rule => ({ kind: "tools", operation, names: ["a", "b"] });
+    for (const [index, name] of ["issue_***", "***", "iss…", "issue_REDACTED", "tool..."].entries()) {
+      run(`masked-${index}`, "Answer", { tools: ["a", name] }); const first = dataset([{}]), before = await grade(first, [`masked-${index}`]); markUnreconciled(before.id);
+      for (const operation of ["allowed", "exact", "unordered"] as const) {
+        const next = edit({ ...first, version: store.getRevision(first.datasetId).version }, cases => cases.map(item => ({ ...item, rules: [rule(operation)] })));
+        expect({ name, operation, status: (await regrade(before.id, next.version)).results[0].status }).toEqual({ name, operation, status: "inconclusive" });
+      }
+    }
+  });
   test("a changed input is unknown, never missing and never new", async () => {
     run("a"); const first = dataset([{}]), before = await grade(first, ["a"]);
     const second = edit(first, cases => cases.map(item => ({ ...item, input: "Another question" })));

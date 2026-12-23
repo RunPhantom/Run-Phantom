@@ -300,6 +300,11 @@ test("baseline runs can be added one case at a time", async ({ page, request, ru
   await dialog.getByLabel(inputs[1]).selectOption(older[1]); await dialog.getByRole("button", { name: "Use 2 runs" }).click();
   await expect(pane.getByRole("button", { name: "Still passing 3" })).toBeVisible();
   await expect(pane.getByRole("button", { name: /New cases/ })).toHaveCount(0); await expect(gate(page)).toContainText("Passes");
+  // An added run can be taken back, also when no gap is left.
+  await pane.getByRole("button", { name: "Change added runs" }).click(); await dialog.getByLabel(inputs[1]).selectOption(""); await dialog.getByRole("button", { name: "Use 1 run" }).click();
+  await expect(pane.getByRole("button", { name: "New cases 1" })).toBeVisible();
+  await open.click(); await expect(dialog.getByLabel(inputs[1])).toHaveValue(""); await dialog.getByLabel(inputs[0]).selectOption(""); await dialog.getByRole("button", { name: "Use no added runs" }).click();
+  await expect(pane.getByRole("button", { name: "New cases 2" })).toBeVisible();
 });
 
 test("the sample on the empty overview agrees with itself", async ({ page, runPhantom: { url } }) => {
