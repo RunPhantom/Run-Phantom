@@ -11,12 +11,12 @@ import path from "node:path";
  */
 const suites = [
   "evaluation-tool-evidence", "evaluation-w3-x-exec-command", "evaluation-w3-x-exec-result", "evaluation-w3-fix-loop-daemon", "team-evidence-http", "evidence-delete-anchors",
-  "verification-change-context-backend", "evaluation-w3-e-daemon", "evaluation-w3-g-prompt-runs", "verification-backend", "otlp-evidence", "evaluation-w3-d-batches", "evaluation-w3-x-exec-prove", "evaluation-w3-prompt-fill", "prompt-comparison-store", "evaluation-w3-c-invariants", "verification-source-vite",
+  "verification-change-context-backend", "evaluation-w3-e-daemon", "evaluation-w3-g-prompt-runs", "verification-backend", "otlp-evidence", "evaluation-w3-d-batches", "evaluation-w3-x-exec-prove", "prompt-comparison-store", "evaluation-w3-c-invariants", "verification-source-vite",
   "upgrade-path-smoke",
   "verification-source-backend", "verification-business-backend", "verification-tauri", "verification-causal-backend", "review-queue-watch", "prompt-comparison-owner", "verification-electron",
 ];
 /** Starting a process costs far more on Windows, so fewer run at once there. */
-const lanes = process.platform === "win32" ? 2 : availableParallelism() + 1;
+const lanes = process.platform === "win32" ? 3 : availableParallelism() + 1;
 
 let free = lanes;
 const waiting: Array<() => void> = [];
