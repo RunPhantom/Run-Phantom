@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { loadSnapshot } from "../src/evaluations/loader";
 import type { DatasetRevision, ExperimentSummary } from "../src/evaluations/protocol";
 import { pendingCase } from "../src/evaluations/service";
-import { batchText, experimentRows, previousComparable, rowState } from "../app/src/components/evaluations/overview-model";
+import { batchName, batchText, experimentRows, previousComparable, rowState } from "../app/src/components/evaluations/overview-model";
 import { daemon, sql } from "./helpers/evaluation-w3-c-daemon";
 import { batch as passesOf, lettered } from "./helpers/evaluation-w3-c";
 
@@ -54,4 +54,8 @@ test("a stopped batch is no earlier result to compare with", () => {
   const listed = [next, { ...stopped, batchResult: { state: "stopped" as const, saved: 1, pass: 0, fail: 0, inconclusive: 2, total: 2 } }, whole];
   expect(previousComparable(next, listed)?.id).toBe("w");
   expect(previousComparable(listed[1], listed)).toBeNull();
+});
+
+test("a row names the whole batch, whichever words its passes were saved with", () => {
+  for (const name of ["Agent 2.0 · run 2 of 3", "Agent 2.0 · pass 2 of 3"]) expect(batchName({ ...passesOf("b", ["p", "p", "p"])[1], name })).toBe("Agent 2.0");
 });

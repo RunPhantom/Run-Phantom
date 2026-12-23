@@ -56,12 +56,12 @@ function Changes({ client, promptId, before, after, onRunDataset }: { client: Pr
 }
 function Results({ before, after }: { before: PromptRunView; after: PromptRunView }) {
   const experiments = useQuery({ queryKey: ["evaluations", "experiments"], queryFn: evaluationsApi.experiments });
-  const row = (run: PromptRunView) => { const summary = experiments.data?.find(item => item.id === run.experimentId)?.summary; return { run, summary }; };
+  const row = (run: PromptRunView) => { const summary = experiments.data?.find(item => item.id === run.experimentId); return { run, summary: summary?.summary, grading: summary?.status === "queued" || summary?.status === "running" }; };
   const compare = `/evaluations/compare?${new URLSearchParams({ baseline: before.experimentId!, candidate: after.experimentId! })}`;
   return <>
     <div className="prompt-table-scroll" role="region" aria-label="Results by revision" tabIndex={0}><table className="prompt-table"><thead><tr><th scope="col">Revision</th><th scope="col">Passed</th><th scope="col">Failed</th><th scope="col">Could not check</th><th scope="col">Cost</th></tr></thead>
-      <tbody>{[before, after].map(row).map(({ run, summary }) => <tr key={run.id}><th scope="row"><Link to={`/evaluations/experiments/${run.experimentId}`}>Revision {run.request.revision}</Link></th>
-        {summary ? <><td>{summary.pass} of {summary.total}</td><td>{summary.fail}</td><td>{summary.inconclusive}</td></> : <td colSpan={3}>{experiments.isPending ? "Loading…" : "The experiment was removed"}</td>}<td>{costText(run)}</td></tr>)}</tbody></table></div>
+      <tbody>{[before, after].map(row).map(({ run, summary, grading }) => <tr key={run.id}><th scope="row"><Link to={`/evaluations/experiments/${run.experimentId}`}>Revision {run.request.revision}</Link></th>
+        {grading ? <td colSpan={3}>Not graded yet</td> : summary ? <><td>{summary.pass} of {summary.total}</td><td>{summary.fail}</td><td>{summary.inconclusive}</td></> : <td colSpan={3}>{experiments.isPending ? "Loading…" : "The experiment was removed"}</td>}<td>{costText(run)}</td></tr>)}</tbody></table></div>
     <p className="prompt-muted">{after.datasetName}, {after.request.target.model}. The newest run of each revision with the same settings and variables.</p>
     <Button size="lg" asChild><Link to={compare}>Compare case by case</Link></Button>
   </>;

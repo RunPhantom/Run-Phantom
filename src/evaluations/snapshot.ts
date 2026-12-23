@@ -333,7 +333,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
   // Either the exporter does record what the model says, or the last model call recorded a whole empty response or counts what it wrote. A count of 0 on both sides was not measured.
   // Run Phantom writes the answer of its own prompt runs, so an empty one is what the model sent.
   const provenEmpty = emptyReply && (isPromptRun(views.map((view) => view.attrs)) || (gap?.unknown ?? null) === null && !gap?.silent && !gap?.noModel && (!mainGenerations.length || mainGenerations.some((view) => !view.error))
-    || !!lastCall && !lastCall.error && (statesEmptyReply(lastCall.attrs["output.value"]) || lastCall.outputTokens === 0 && (lastCall.inputTokens ?? 0) > 0));
+    || !!lastCall && !lastCall.error && (selected === lastCall || selected?.row.span_type === "AGENT_ROOT") && (statesEmptyReply(lastCall.attrs["output.value"]) || lastCall.outputTokens === 0 && (lastCall.inputTokens ?? 0) > 0));
   if (emptyReply && !provenEmpty) warn(EMPTY_REPLY_UNPROVEN);
   const groups = new Map<string, SpanView[]>();
   for (const view of generations) {

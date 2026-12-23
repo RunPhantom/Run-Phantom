@@ -35,8 +35,7 @@ export function overview(service: EvaluationService): DatasetOverview[] {
       return versions.get(item.datasetVersion)!;
     };
     const run = fullRuns(datasetId, summaries)[0], baseline = currentBaseline(datasetId);
-    // A regrade of the approved baseline stands for the baseline, never for a newer version of the agent.
-    const latest = run && run.id !== baseline?.experimentId ? currentResult(run, summaries, outdatedAt) : run;
+    const latest = run && currentResult(run, summaries, baseline?.experimentId ?? null, outdatedAt);
     const counts = latest ? verdictCounts(latest, summaries) : null, outdated = !!latest && outdatedAt(latest);
     const row: DatasetOverview = { datasetId, latestExperimentId: latest?.id ?? null, baselineId: baseline?.experimentId ?? null, gate: null, regressions: 0, inconclusive: counts?.inconclusive ?? 0, summary: null,
       baselineName: baseline && (names.get(baseline.experimentId) ?? null), baselineApprovedAt: baseline?.approvedAt ?? null, waitingFor: null, outdated, latest: counts, trend: datasetHistory(datasetId, TREND, summaries).experiments };

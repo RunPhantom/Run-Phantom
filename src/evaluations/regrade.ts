@@ -223,8 +223,8 @@ export function startRegrade(service: EvaluationService, id: string, body: unkno
   }
   // A new batch: the passes of the old one were judged by other checks, and their verdicts must never be counted together.
   const batch = requested.batch && { ...requested.batch, id: randomUUID() };
-  // The newest one counts, so a clock that was set back must not put this one behind an earlier regrade.
-  const notBefore = Math.max(0, ...store.listExperiments().filter(item => item.derivedFrom?.experimentId === requested.id).map(item => item.createdAt + 1));
+  // The newest one counts, so a clock that was set back must not put this one behind its source or an earlier regrade.
+  const notBefore = Math.max(requested.createdAt + 1, ...store.listExperiments().filter(item => item.derivedFrom?.experimentId === requested.id).map(item => item.createdAt + 1));
   const prepared: Array<{ source: string; experiment: PreparedExperiment }> = [];
   for (const pass of passes) {
     const saved = new Map(pass.results.map(result => [result.caseId, result])), finishedChecks = new Map<string, Array<RuleResult | null>>();

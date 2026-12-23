@@ -116,19 +116,24 @@ export function listWithBatches(): ExperimentSummary[] {
   return summaries.map(item => { const batchResult = item.batch && results.get(item.batch.id); return batchResult ? { ...item, batchResult } : item; });
 }
 
-/** What stands for a full run now: its newest finished regrade on the current checks, or the run itself. */
-export function currentResult(run: ExperimentSummary, summaries: readonly ExperimentSummary[], isOutdated: (item: ExperimentSummary) => boolean): ExperimentSummary {
-  const family = new Set(run.batch ? summaries.filter(item => item.batch?.id === run.batch!.id).map(item => item.id) : [run.id]);
-  const finished = (item: ExperimentSummary) => item.status === "completed" && item.error === null;
-  let current = run;
+/**
+ * What stands for a full run now: the newest finished result on the current checks among the run and its regrades. When none
+ * covers them, the newest finished one, which is then what is out of date. Regrades of the approved baseline stand for the
+ * baseline and never for a newer result.
+ */
+export function currentResult(run: ExperimentSummary, summaries: readonly ExperimentSummary[], baselineId: string | null, isOutdated: (item: ExperimentSummary) => boolean): ExperimentSummary {
+  const passes = ({ id, batch }: ExperimentSummary) => batch ? summaries.filter(item => item.batch?.id === batch.id) : summaries.filter(item => item.id === id);
+  const family = new Set(passes(run).map(item => item.id)), whole = [run];
   // Oldest first, so a regrade of a regrade finds its source.
   for (const item of [...summaries].reverse()) {
-    if (!item.derivedFrom || !family.has(item.derivedFrom.experimentId)) continue;
+    const source = item.derivedFrom?.experimentId;
+    if (source === undefined || source === baselineId || !family.has(source)) continue;
     family.add(item.id);
-    const whole = item.batch ? summaries.filter(other => other.batch?.id === item.batch!.id && finished(other)).length === item.batch.passes : finished(item);
-    if (whole && !isOutdated(item)) current = item;
+    const own = passes(item);
+    if (own.length === (item.batch?.passes ?? 1) && own.every(pass => pass.status === "completed" && pass.error === null)) whole.push(item);
   }
-  return current;
+  whole.reverse();
+  return whole.find(item => !isOutdated(item)) ?? whole[0];
 }
 
 export function datasetHistory(datasetId: string, limit: number, summaries: readonly ExperimentSummary[] = store.listExperiments()): DatasetHistory {

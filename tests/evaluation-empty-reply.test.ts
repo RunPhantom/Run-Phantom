@@ -3,6 +3,7 @@ import { scoreGap } from "../src/evaluations/judge";
 import { judgeEvidence } from "../src/evaluations/judge-request";
 import type { Rule, Snapshot, SnapshotSpan } from "../src/evaluations/protocol";
 import { evaluateRule } from "../src/evaluations/rules";
+import { statesEmptyReply } from "../src/evaluations/empty-reply";
 import { snapshotRun } from "../src/evaluations/snapshot";
 
 const INPUT = "Where is my order?";
@@ -64,4 +65,17 @@ test("evidence saved before this was looked at does not prove an empty reply", (
 
 test("a reply with text does not depend on recorded model calls", () => {
   expect(evaluateRule({ kind: "output", operation: "notContains", value: "refund" }, capture(root("Done."))).status).toBe("pass");
+});
+
+test("a later call that wrote nothing does not speak for a selected earlier one", () => {
+  const chat = (id: string, tokens: number, start: number) => span(id, "LLM_GENERATION", { "gen_ai.operation.name": "chat", "gen_ai.usage.input_tokens": 40, "gen_ai.usage.output_tokens": tokens }, { output_payload: "", start_time_ms: start, end_time_ms: start + 5 });
+  const spans = [root("Done."), chat("early", 50, 10), chat("late", 0, 30)];
+  expect(snapshotRun({ id: "run" }, spans, "early").output.complete).toBe(false);
+  expect(snapshotRun({ id: "run" }, spans, "late").output).toMatchObject({ complete: true, empty: true });
+});
+
+test("only a whole response with an empty message states an empty reply", () => {
+  const response = (message: object, more: object = {}) => JSON.stringify({ choices: [{ message: { role: "assistant", ...message }, finish_reason: "stop", ...more }] });
+  expect(statesEmptyReply(response({ content: "" }))).toBe(true);
+  for (const other of [response({ content: "Hello" }), response({}), response({ content: null }), response({ content: "", refusal: "I cannot help." }), response({ content: "" }, { finish_reason: "length" }), "{", "null", "", undefined]) expect([other, statesEmptyReply(other)]).toEqual([other, false]);
 });

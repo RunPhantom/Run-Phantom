@@ -96,4 +96,24 @@ describe("a result from before the dataset changed", () => {
     expect(app.service.getExperiment(row.latestExperimentId).batch!.id).toBe(next.batch!.id);
     expect(row).toMatchObject({ outdated: false, latest: { pass: 0, fail: 1, total: 1 } });
   });
+
+  test("a regraded baseline never stands in for the newest result", async () => {
+    run("a"); const first = dataset([{}]), original = await grade(first, ["a"], "A"), second = refuse(first), approved = await regrade(original.id, second.version, { name: "R1" });
+    expect((await approve(approved, { acceptFailures: true })).status).toBe(201);
+    expect(await read()).toMatchObject({ latestExperimentId: approved.id, gate: null, outdated: false });
+    const third = edit(second, cases => cases.map(item => ({ ...item, tags: ["money"] })));
+    // The approved result was the newest one, so it is what is out of date.
+    expect(await read()).toMatchObject({ latestExperimentId: approved.id, gate: null, outdated: true });
+    const candidate = await regrade(original.id, third.version, { name: "C" });
+    expect(await read()).toMatchObject({ latestExperimentId: candidate.id, waitingFor: "needsRegrade" });
+    await regrade(approved.id, third.version, { name: "R2" });
+    expect(await read()).toMatchObject({ latestExperimentId: candidate.id, waitingFor: null });
+  });
+
+  test("a clock that was set back does not lose the regrade of a regrade", async () => {
+    const { first, after } = await passed(), second = refuse(first), next = await regrade(after.id, second.version, { name: "one" });
+    const third = edit(second, cases => cases.map(item => ({ ...item, tags: ["money"] }))), now = Date.now;
+    try { Date.now = () => now() - 3_600_000; const last = await regrade(next.id, third.version, { name: "two" }); expect(await read()).toMatchObject({ latestExperimentId: last.id, outdated: false }); }
+    finally { Date.now = now; }
+  });
 });

@@ -357,3 +357,13 @@ test("a baseline case that no other run can complete says what to do instead", a
   await expect(comparison(page).getByRole("button", { name: "Add baseline runs" })).toHaveCount(0);
   await expect(gate(page)).toContainText("Blocked");
 });
+
+test("the downloaded comparison says what the page says about an outdated result", async ({ page, request, runPhantom: { url } }) => {
+  const { dataset, after } = await seedShop(request, url);
+  await editDataset(request, url, dataset, cases => cases.map(item => ({ ...item, tags: [...item.tags ?? [], "changed"] })));
+  await page.goto(`${url}/evaluations/compare?candidate=${after.id}&baseline=approved`);
+  await expect(gate(page)).toContainText("Out of date");
+  const [download] = await Promise.all([page.waitForEvent("download"), comparison(page).getByRole("button", { name: "Download Markdown" }).click()]);
+  const text = await (await import("node:fs/promises")).readFile((await download.path())!, "utf8");
+  expect(text).toContain("NO DECISION"); expect(text).toContain("The dataset has changed since this experiment");
+});

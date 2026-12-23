@@ -12,6 +12,6 @@ export function statesEmptyReply(response: unknown): boolean {
   if (typeof response !== "string" || response.length > 64 * 1024) return false;
   try {
     const { choices } = JSON.parse(response) as { choices?: unknown };
-    return Array.isArray(choices) && choices.length === 1 && choices[0]?.finish_reason === "stop" && choices[0].message?.role === "assistant" && choices[0].message.content === "";
+    return Array.isArray(choices) && choices.length === 1 && choices[0]?.finish_reason === "stop" && choices[0].message?.role === "assistant" && choices[0].message.content === "" && !choices[0].message.refusal;
   } catch { return false; }
 }

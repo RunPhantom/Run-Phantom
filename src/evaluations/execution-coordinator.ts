@@ -10,6 +10,9 @@ import { EXECUTION_LIMITS as L, type DatasetExecution, type ExecutionAttempt, ty
 import type { TraceWait, WaitForTraces } from "./trace-wait";
 import type { Snapshot } from "./protocol";
 import { EvaluationError } from "./validation";
+import { emptyReplyGap } from "./empty-reply";
+
+const INCOMPLETE = "The recorded run is incomplete, partly hidden, or has another input than the case";
 
 function unavailable(item: ExecutionCase, reason: string): ExecutionCase["grading"] {
   return { status: "inconclusive", runId: null, reason, checks: item.case.rules.map(rule => boundRuleResult({
@@ -143,7 +146,7 @@ export async function coordinateExecution(id: string, token: string, store: Exec
         const snapshot = loadSnapshot(row.id);
         capture.attributed = { snapshot, state: traceState(db, row.id)! };
         if (!snapshot.complete || !snapshot.output.complete || snapshot.redacted || snapshot.truncated || snapshot.input !== item.case.input) {
-          capture.reason = "The recorded run is incomplete, partly hidden, or has another input than the case"; continue;
+          capture.reason = snapshot.complete ? emptyReplyGap(snapshot.output) ?? INCOMPLETE : INCOMPLETE; continue;
         }
         capture.snapshot = snapshot;
       } catch { capture.reason = "The recorded run could not be read or is too large"; }

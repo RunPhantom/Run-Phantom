@@ -21,7 +21,7 @@ const newestFirst = (a: ExperimentSummary, b: ExperimentSummary) => b.createdAt 
 export function datasetRows(datasets: readonly Dataset[], experiments: readonly ExperimentSummary[]): DatasetRow[] {
   return datasets.map(dataset => {
     const own = experiments.filter(item => item.datasetId === dataset.id).sort(newestFirst);
-    return { dataset, experimentCount: own.length, latest: own[0] ?? null, latestCompleted: own.find(item => item.status === "completed") ?? null };
+    return { dataset, experimentCount: own.length, latest: own[0] ?? null, latestCompleted: own.find(item => item.status === "completed" && isWhole(item)) ?? null };
   });
 }
 
@@ -48,8 +48,8 @@ export function percent(rate: number): string {
   return `${Math.round(rate * 1000) / 10}%`;
 }
 
-/** The name of a whole batch. Each pass is saved as "Name · run 2 of 5". */
-export const batchName = ({ name, batch }: ExperimentSummary) => batch && batch.passes > 1 ? name.replace(/ · run \d+ of \d+$/, "") : name;
+/** The name of a whole batch. Each pass is saved as "Name · run 2 of 5", or "pass 2 of 5" by a person's own command. */
+export const batchName = ({ name, batch }: ExperimentSummary) => batch && batch.passes > 1 ? name.replace(/ · (?:run|pass) \d+ of \d+$/, "") : name;
 
 /** One row for each batch, at the place of its newest pass. A single pass never stands for its batch. */
 export interface ExperimentRow { experiment: ExperimentSummary; passes: ExperimentSummary[] }

@@ -134,17 +134,17 @@ export function ExperimentResults({ experimentId, experiments, query, onQuery, o
   if (experiment.error && (!data || gone)) return <p role="alert" className="text-13 text-rp-danger">{experiment.error.message}</p>;
   if (!data || !summary) return null;
   const count = (status: Status) => rows.filter(row => row.status === status).length, passed = count("pass"), waiting = active ? rows.filter(isWaiting).length : 0, unknown = count("inconclusive") - (active ? rows.filter(row => row.status === "inconclusive" && isWaiting(row)).length : 0), finished = data.results.filter(row => !row.checks.some(check => check.reason === "Pending evaluation")).length;
-  const batchResult = experiments.find(item => item.id === data.id)?.batchResult, stopped = batchResult?.state === "stopped" ? batchResult : null;
+  const batchResult = experiments.find(item => item.id === data.id)?.batchResult, unfinishedBatch = batchResult && batchResult.state !== "finished" ? batchResult : null, stopped = unfinishedBatch?.state === "stopped" ? unfinishedBatch : null;
   const labels = experimentLabels(data), source = data.derivedFrom && experiments.find(item => item.id === data.derivedFrom!.experimentId);
   const unfinished = !active && !!release.data?.unfinished;
   const latest = open && summary.latest.get(open.caseId), reviewed = visible.flatMap(row => row.result ?? []);
   return <section aria-label="Experiment results" className="experiment-results space-y-3">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0 space-y-1"><h2 className="[overflow-wrap:anywhere]">{data.name}</h2>
-        <p className="text-13 text-rp-ink-muted [overflow-wrap:anywhere]">{data.datasetName} · revision {data.datasetVersion} · {passed} / {plural(rows.length, "case")} passed ({percent(rows.length ? passed / rows.length : 0)}) · {count("fail")} failed · {unknown} could not be checked{waiting > 0 && ` · ${waiting} still being checked`}{passes > 1 && !stopped && `, counting all ${passes} runs`}.</p>
+        <p className="text-13 text-rp-ink-muted [overflow-wrap:anywhere]">{data.datasetName} · revision {data.datasetVersion} · {unfinishedBatch ? `${unfinishedBatch.saved} of ${passes} runs per case saved` : <>{passed} / {plural(rows.length, "case")} passed ({percent(rows.length ? passed / rows.length : 0)}) · {count("fail")} failed · {unknown} could not be checked{waiting > 0 && ` · ${waiting} still being checked`}{passes > 1 && `, counting all ${passes} runs`}</>}.</p>
         {!!labels.length && <p className="flex flex-wrap items-center gap-2">{labels.map(label => <span key={label} className="results-label">{label}</span>)}
           {data.derivedFrom && <Link className="text-13" to={experimentPath(data.derivedFrom.experimentId)}>From {source?.name ?? "its source experiment"}</Link>}</p>}</div>
-      <div className="flex items-center gap-3"><span role="status" className="rp-meta capitalize">{stopped ? "stopped" : batchResult?.state === "running" ? "running" : statusWords[data.status]}</span><Outcome status={active ? null : passes > 1 ? count("fail") ? "fail" : unknown ? "inconclusive" : "pass" : data.verdict} text={active ? "Running" : undefined} /></div>
+      <div className="flex items-center gap-3"><span role="status" className="rp-meta capitalize">{stopped ? "stopped" : batchResult?.state === "running" ? "running" : statusWords[data.status]}</span><Outcome status={active || unfinishedBatch ? null : passes > 1 ? count("fail") ? "fail" : unknown ? "inconclusive" : "pass" : data.verdict} text={stopped ? "No result" : active || unfinishedBatch ? "Running" : undefined} /></div>
     </div>
     {active && <p role="status" aria-live="polite" className="text-13">{finished} of {plural(data.results.length, "case")} finished.</p>}
     {data.results.some(result => result.checks.some(check => check.source === "llm")) && <JudgeSpendSummary spend={data.summary.judgeSpend} localCalls={data.results.flatMap(result => result.checks).filter(check => check.sent && !check.usage).length} />}
