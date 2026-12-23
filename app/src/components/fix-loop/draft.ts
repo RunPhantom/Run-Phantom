@@ -10,5 +10,9 @@ export interface SetupDraft {
   chosen?: string;
   /** Undefined until the checks that describe the failure were filled in. */
   written?: Written[]; runs: number;
+  /** True once the person changed the list. Checks that were only filled in are no loss. */
+  edited?: true;
+  /** What the person wrote before the checks of an earlier result took its place. */
+  aside?: Written[];
 }
 export const EMPTY_DRAFT: SetupDraft = { runs: FIX_CHECK_LIMITS.DEFAULT_RUNS };

@@ -1,3 +1,4 @@
+import { PROMPT_ONLY_SQL } from "../evaluations/prompt-run-evidence";
 import { getDrizzleDb, runCaptureCompletion } from "../db";
 import { loadSnapshot } from "../evaluations/loader";
 import { EvaluationError, fields, object, parseId, parseVersion } from "../evaluations/validation";
@@ -51,7 +52,7 @@ const recentSql = `WITH recent AS MATERIALIZED (
     SELECT rowid AS tie, last_updated_at,
       CASE WHEN length(CAST(id AS BLOB))<=512 AND coalesce(length(CAST(metadata AS BLOB)),0)<=16384 THEN id END AS id,
       CASE WHEN length(CAST(metadata AS BLOB))<=16384 THEN metadata END AS metadata
-    FROM runs ORDER BY last_updated_at DESC,rowid DESC LIMIT ${L.RECENT}
+    FROM runs WHERE NOT ${PROMPT_ONLY_SQL} ORDER BY last_updated_at DESC,rowid DESC LIMIT ${L.RECENT}
   )
   SELECT r.id,r.metadata,r.last_updated_at AS updated,
     EXISTS(SELECT 1 FROM review_queue_items WHERE queue_id=? AND source_run_id=r.id) AS queued,

@@ -8,10 +8,11 @@ import { promptRunsApi, type PromptRunPreviewRequest, type PromptRunRequest, typ
 import { ApiError } from "../../api/request";
 import { useRunPhantomEvent } from "../../hooks/use-runphantom-ws";
 import { ago } from "../../utils/helpers";
+import { promptJudgeText } from "../evaluations/judge-text";
 import { Button } from "../ui/button";
 import { Field, Input, Select } from "../ui/input";
 import type { PromptRevision } from "./client";
-import { costText, formProblem, shortName, initialForm, judgeText, modelKey, paysJudges, startProblem, suggestedLimit, targetOf, usd, usesTemperature, type RunForm } from "./prompt-run-form";
+import { costText, formProblem, shortName, initialForm, modelKey, paysJudges, startProblem, suggestedLimit, targetOf, usd, usesTemperature, type RunForm } from "./prompt-run-form";
 import { beginStart, endStart, forgetRefusal, giveUpStart, usePromptStart } from "./prompt-starts";
 import { promptRunsKey, usePromptRuns, PromptRunResult, PromptRunStatus } from "./PromptRunResult";
 import { PROVIDER_NAMES } from "../evaluations/judge-text";
@@ -30,7 +31,7 @@ function VariableField({ name, value, onChange }: { name: string; value: PromptV
 
 export function PromptRunPanel({ source, unsaved, runId, onRun }: { source: PromptRevision; unsaved: boolean; runId: string | null; onRun: (id: string | null, replace?: boolean) => void }) {
   const runs = usePromptRuns(source.id);
-  const datasets = useQuery({ queryKey: ["evaluations", "datasets"], queryFn: evaluationsApi.datasets });
+  const datasets = useQuery({ queryKey: ["evaluations", "datasets"], queryFn: evaluationsApi.datasets, refetchInterval: 10_000, refetchOnWindowFocus: "always" });
   const [started, setStarted] = useState<string | null>(null);
   useRunPhantomEvent("clear", () => { if (runId) onRun(null, true); });
   const open = (id: string) => { setStarted(id); onRun(id); };
@@ -77,7 +78,7 @@ function RunSetup({ source, datasets, initial, onStarted }: { source: PromptRevi
   const send = () => start.mutate({ ...request!, name: `${shortName(source.name)} · revision ${source.revision}`, operationKey: crypto.randomUUID(), maxCostUsd: Number(limit),
     ...(current!.judgeCalls ? { judgeConsent: { maxCalls: current!.judgeCalls, maxCostUsd: paysJudges(current!) ? Number(judge.limit) : 0 } } : {}) });
   // The box stands for exactly this sentence and this dataset revision. When either changes, it is open again.
-  const terms = current?.judgeCalls ? `${judgeText(revision.data?.cases.filter(item => !current.refused.some(other => other.caseId === item.id)).flatMap(item => item.rules) ?? [])} Up to ${current.judgeCalls} ${current.judgeCalls === 1 ? "call" : "calls"}${paysJudges(current) ? ` and $${judge.limit}` : ""}.` : "", agreement = `${wanted} ${terms}`, agreed = !!terms && judge.given === agreement;
+  const terms = current?.judgeCalls ? `${promptJudgeText(current.judges)} Up to ${current.judgeCalls} ${current.judgeCalls === 1 ? "call" : "calls"}${paysJudges(current) ? ` and $${judge.limit}` : ""}.` : "", agreement = `${wanted} ${terms}`, agreed = !!terms && judge.given === agreement;
   const blocked = problem ?? (revision.isError ? "The dataset could not be loaded." : preview.isError ? "Fix the problem above first." : startProblem(current, limit, { given: agreed, limit: judge.limit }));
   const suggestion = current && !current.blocked ? suggestedLimit(current.reservedCostUsd) : null, names = new Map(revision.data?.cases.map(item => [item.id, item.name]));
   return <>

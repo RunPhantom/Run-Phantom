@@ -1,50 +1,25 @@
 import { expect, test } from "bun:test";
+import path from "node:path";
 import { EVALUATION_LIMITS } from "../src/evaluations/protocol";
 import { snapshotRun } from "../src/evaluations/snapshot";
-import type { SnapshotSpan } from "../src/evaluations/protocol";
+import { layouts, root, span, type Slowest } from "./fixtures/response-speed-texts";
+import { startShares, wholeWork } from "./helpers/shared-work";
 
 /**
  * A snapshot is built on the thread that serves every request, so a reply that is slow to read stops the daemon. A run of
  * 8,000 spaces after `Action:` once took a minute. Every text here has the largest size that a span can store.
  */
-const span = (id: string, type: string, attributes: string): SnapshotSpan => ({ id, run_id: "run", parent_span_id: id === "root" ? null : "root", name: id, span_type: type, status: "OK", input_payload: null, output_payload: null, start_time_ms: 1, end_time_ms: 9, attributes });
-const root = span("root", "AGENT_ROOT", "{}");
-const layouts: ((text: string) => object)[] = [
-  text => ({ "openinference.span.kind": "LLM", "output.value": text }),
-  text => ({ "gen_ai.operation.name": "chat", "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: text }] }]) }),
-  text => ({ "gen_ai.operation.name": "chat", "gen_ai.output.messages": JSON.stringify([{ role: "assistant", content: [{ type: text, name: text, [text]: { a: text } }] }]) }),
-  text => ({ "gen_ai.operation.name": "chat", "ai.response.toolCalls": text }),
-  text => ({ "gen_ai.operation.name": "chat", [text]: "Done.", "gen_ai.completion": "Done." }),
-];
-/** Fill the attributes up to their limit, after escaping. */
-function largest(layout: (text: string) => object, prefix: string, unit: string, suffix: string): string {
-  let count = Math.floor(EVALUATION_LIMITS.MAX_PAYLOAD_BYTES / unit.length), made = "";
-  do {
-    made = JSON.stringify(layout(prefix + unit.repeat(count) + suffix));
-    count = Math.min(count - 1, Math.floor(count * EVALUATION_LIMITS.MAX_PAYLOAD_BYTES / Buffer.byteLength(made)));
-  } while (Buffer.byteLength(made) > EVALUATION_LIMITS.MAX_PAYLOAD_BYTES);
-  return made;
-}
-const units = [" ", "\t", "\n", "*", "_", "-", ".", ":", "=", ",", "/", "a", "aA", "1", "1,", "<", "<a", "<|", "</", "'", '"', "`", "[", "]", "{", "}", "(", "a(", "[]", "{}", "\\", '\\"', "\\'", "a_", "a.", "a:", "a=", "x ", "* ", "\n ", ", ", ": ", '","', "','", "tool", "call", "tool_", "tool_call ", "to=functions.",
-  "to=functions.a ", "Action:", "Action: a\n", "Action Input:", "<tool_name>", "<use_mcp_tool>", "<tool_call", 'invoke name="', '<invoke name="', "[TRUNCATED] ", "name:", "name='a', ", ' id="a"', " tool_calls=[", " tool_calls=[]", "content='", "[[1,"];
-const starts = ["", "Action:", "Action: ", "Action: a", "Action: a\n", "Action: a\nAction Input", "**Action", "<tool", "<tool_", "<tool_call", "<tool_use ", "<function=", "<use_mcp_tool>", "<use_mcp_tool><tool_name>", " to=functions.", " to=functions.a", '<invoke name="', "<", "[TOOL_CALL", "content='", "content='Ok.' ", "content='Ok.' id=",
-  "content='Ok.' tool_calls=[", "AIMessage(", "AIMessage(content='", "[", "{", '{"', '{"a":', '{"a":"', '"', '"[', "[1", "{'name': '", "tool_calls", "tool_calls:", "name", "name:", "None", "[REDACTED]", "issue_"];
 
 /** The reader is linear. Even on a busy machine it needs a small part of this, and a quadratic one needs far more. */
 const LIMIT_MS = 1000;
-test("no text of the largest stored size is slow to read", () => {
-  let slowest = { ms: 0, text: "" };
-  const measure = (layout: number, prefix: string, unit: string, suffix: string) => {
-    const generation = span("model", "LLM_GENERATION", largest(layouts[layout], prefix, unit, suffix)), started = performance.now();
-    snapshotRun({ id: "run" }, [root, generation]);
-    const ms = performance.now() - started;
-    if (ms > slowest.ms) slowest = { ms, text: JSON.stringify([layout, prefix, unit, suffix]) };
-    expect(ms, JSON.stringify([layout, prefix, unit, suffix])).toBeLessThan(LIMIT_MS);
-  };
-  for (const unit of units) for (const prefix of starts) measure(0, prefix, unit, "x");
-  for (const unit of units) for (const layout of [1, 2, 3, 4]) for (const prefix of ["", "Action: ", "<tool_", '{"a":"', "content='"]) measure(layout, prefix, unit, "!");
-  for (const between of [" ", "*", "_", "\t"]) for (const word of ["a", "Action Input"]) measure(0, `Action:${between.repeat(20_000)}${word}`, between, "x");
-  if (process.env.SHOW_EVIDENCE_COUNTS) console.log("slowest text", slowest.ms.toFixed(0), slowest.text);
+test("no text of the largest stored size is slow to read", async () => {
+  const readers = startShares<"slowest", Slowest>(path.join(import.meta.dir, "fixtures/response-speed-texts.ts"));
+  try {
+    const shares = await readers.ask("slowest");
+    expect(wholeWork(shares)).toBeGreaterThan(4_000);
+    if (process.env.SHOW_EVIDENCE_COUNTS) for (const { slowest } of shares) console.log("slowest text", slowest.ms.toFixed(0), slowest.text);
+    for (const { slowest } of shares) expect(slowest.ms, slowest.text).toBeLessThan(LIMIT_MS);
+  } finally { await readers.stop(); }
 }, 300_000);
 
 test("requests nested in the arguments of others are read once", () => {

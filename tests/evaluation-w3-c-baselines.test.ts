@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { runInTransaction } from "../src/db";
 import { decideGate } from "../src/evaluations/gate";
 import { EVALUATION_LIMITS as L, type Experiment, type GatePolicy } from "../src/evaluations/protocol";
 import { loadSnapshot } from "../src/evaluations/loader";
@@ -44,10 +45,10 @@ describe("approving a baseline", () => {
   });
   test("the approved experiment stays when 200 newer ones arrive", async () => {
     run("a"); const first = dataset([{}]), before = await grade(first, ["a"]); await approve(before);
-    for (let index = 1; index < L.MAX_EXPERIMENTS; index++) {
+    runInTransaction(() => { for (let index = 1; index < L.MAX_EXPERIMENTS; index++) {
       const value = { ...before, id: `e${index}`, createdAt: before.createdAt + index }, { results: _, ...summary } = value;
       sql().query("INSERT INTO evaluation_experiments VALUES(?,'completed','t',1,?,?,?,1)").run(value.id, JSON.stringify(value), JSON.stringify(summary), value.createdAt);
-    }
+    } });
     for (let index = 0; index < 3; index++) await grade(first, ["a"]);
     expect(app.service.getExperiment(before.id).id).toBe(before.id);
     expect(() => app.service.getExperiment("e1")).toThrow("not found");

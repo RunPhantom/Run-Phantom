@@ -18,7 +18,8 @@ export function useNewRunArrival(): { runId: string; at: number } | null {
   const queryClient = useQueryClient();
   const [arrival, setArrival] = useState<{ runId: string; at: number } | null>(null);
   const seen = useRef(new Set<string>());
-  useRunPhantomEvent("spans", data => {
+  useRunPhantomEvent<{ promptOnly?: boolean } | undefined>("spans", data => {
+    if (data?.promptOnly) return;
     // Whichever run lists are cached; the panel does not download every run just to tell new ones apart.
     const known = new Set([
       ...queryClient.getQueryData<Run[]>(RUNS_KEY) ?? [],

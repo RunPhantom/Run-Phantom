@@ -12,6 +12,8 @@ import { closeDb, clearAll, getDrizzleDb, upsertRun, deleteRun } from "../src/db
 import { listReports, listFlows, saveReport } from "../src/verification/store";
 import { VERIFICATION_LIMITS as L, type AppCommand } from "../src/verification/protocol";
 import { boundReportContext } from "../src/verification/report-context";
+import { BrowserAutomation } from "../src/verification/automation";
+import { normalizeAccessibility, type AccessibilityRequest } from "../src/verification/accessibility";
 
 const coverage = { network: true, console: true, dom: true, state: true, signal: true, route: true };
 const pause = (ms = 20) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -234,6 +236,74 @@ describe("application verification daemon", () => {
       expect(JSON.stringify(rows)).not.toContain(created.token);
       expect(JSON.stringify(rows)).not.toContain('"command":');
     } finally { await f.close(); }
+  });
+
+  test("text entered while the application is disconnected is withheld from later reports", async () => {
+    const f = await fixture();
+    try {
+      const { ws, created } = await f.pair();
+      const fill = "unrecognized-private-fill";
+      const closed = once(ws, "close"); f.service.bridge.get(created.id).ws!.terminate(); await closed;
+      const refused = await f.api(`/sessions/${created.id}/command`, { type: "fill", selector: "#input", value: fill });
+      expect(refused.body).toMatchObject({ ok: false, error: "Application is disconnected" });
+      const entered = await f.api(`/sessions/${created.id}/assert`, { predicate: { kind: "state", store: "cart", path: "count", equals: fill } });
+      expect(entered.body.context.redacted).toBe(true);
+      expect(JSON.stringify(entered.body)).not.toContain(fill);
+      expect(JSON.stringify(getDrizzleDb().$client.query("SELECT context, evidence, reason FROM verification_reports").all())).not.toContain(fill);
+    } finally { await f.close(); }
+  });
+
+  test("text of a fill that is refused as busy is withheld from later reports", async () => {
+    const f = await fixture();
+    try {
+      const { ws, created } = await f.pair();
+      const fill = "unrecognized-private-fill";
+      let answer = () => {};
+      ws.on("message", raw => { const message = JSON.parse(raw.toString()); answer = () => ws.send(JSON.stringify({ type: "result", id: message.id, ok: true, result: { count: 0 } })); });
+      const asked = once(ws, "message"), running = f.api(`/sessions/${created.id}/command`, { type: "snapshot", selector: "#cart" });
+      await asked;
+      expect((await f.api(`/sessions/${created.id}/command`, { type: "fill", selector: "#input", value: fill })).status).toBe(409);
+      answer(); expect((await running).status).toBe(200);
+      ws.removeAllListeners("message"); respond(ws, () => ({ store: "cart", value: { count: 0 } }));
+      const entered = await f.api(`/sessions/${created.id}/assert`, { predicate: { kind: "state", store: "cart", path: "count", equals: fill } });
+      expect(entered.body.context.redacted).toBe(true);
+      expect(JSON.stringify(entered.body)).not.toContain(fill);
+      expect(JSON.stringify(getDrizzleDb().$client.query("SELECT context, evidence, reason FROM verification_reports").all())).not.toContain(fill);
+    } finally { await f.close(); }
+  });
+
+  const browserState = (engine: string) => ({ origin, engine, engineVersion: "1", state: "ready", coverage: { ...coverage, state: false, signal: false }, pending: 0, loss: false, video: "off", lastActivity: 1,
+      networkProfile: "bounded-http-v1", compatibility: { qualification: "initial-only", sameOrigin: "cookie-free-or-controlled-cookies", foreign: "unavailable", webSocket: "denied", redirects: "unavailable" } });
+  test("text of a browser fill that is refused is withheld from later reports", async () => {
+    const automation = new BrowserAutomation({}), fill = "unrecognized-private-fill", asked: string[] = [];
+    // Stands in for the browser worker, which none of these requests may reach with the text.
+    const worker = { id: "a".repeat(32), close: async () => {}, request: async (type: string, _generation: number, body: unknown) => {
+      asked.push(type + JSON.stringify(body)); return type === "open" ? { ok: true, generation: 1, result: browserState("firefox") } : { ok: false, generation: 1 };
+    } };
+    Object.assign(automation.provider, { start: async () => worker, status: () => ({ providerVersion: "1.0.0" }) });
+    const session = await automation.open({ engine: "firefox", url: origin });
+    await Promise.resolve(expect(automation.act(session.id, { generation: 0, action: { type: "fill", target: { kind: "css", selector: "#input" }, value: fill } })).rejects.toThrow("Browser generation changed"));
+    const { report } = await automation.check(session.id, { generation: 1, predicate: { kind: "state", store: "cart", path: "count", equals: fill } });
+    expect(report.context?.redacted).toBe(true);
+    expect(JSON.stringify([report, asked])).not.toContain(fill);
+    expect(JSON.stringify(getDrizzleDb().$client.query("SELECT context, evidence, reason FROM verification_reports").all())).not.toContain(fill);
+  });
+
+  test("a browser fill that is refused during an accessibility audit leaves the audit and the connection intact", async () => {
+    const automation = new BrowserAutomation({}), auditing = Promise.withResolvers<void>(), answer = Promise.withResolvers<void>();
+    const worker = { id: "b".repeat(32), close: async () => {}, request: async (type: string, _generation: number, body: { request: AccessibilityRequest; identity: Parameters<typeof normalizeAccessibility>[1] }) => {
+      if (type === "open") return { ok: true, generation: 1, result: browserState("chromium") };
+      auditing.resolve(); await answer.promise;
+      return { ok: true, generation: 1, result: normalizeAccessibility(body.request, body.identity, undefined, []) };
+    } };
+    Object.assign(automation.provider, { start: async () => worker, status: () => ({ providerVersion: "1.0.0" }) });
+    const session = await automation.open({ engine: "chromium", url: origin });
+    const audit = automation.audit(session.id, { generation: 1, rules: ["button-name"], regions: ["#checkout"] });
+    await auditing.promise;
+    await Promise.resolve(expect(automation.act(session.id, { generation: 1, action: { type: "fill", target: { kind: "css", selector: "#input" }, value: "checkout" } })).rejects.toThrow("busy"));
+    answer.resolve();
+    expect((await audit).regions.map(({ region }) => region)).toEqual(["#checkout"]);
+    expect(automation.observe(session.id).session.state).toBe("ready");
   });
 
   test("context bounds retain executed outcomes and explicitly flag withheld expectations", () => {

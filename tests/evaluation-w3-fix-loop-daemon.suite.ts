@@ -5,23 +5,33 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+// Most of the time is spent waiting for late steps, so the scenarios run side by side. Bun runs 20 at once. The first four are short and make room for the rest.
 const scenarios = {
+  refusals: "what cannot be checked is refused before the agent runs",
+  traced: "a comparison and the brief name the files that changed between two repeats",
+  stopping: "stopping, clearing and restarting never pass and never send anything again",
+  prove: "the brief, its MCP tool and the command agree, and only graded runs exit with 0",
+  untraced: "an agent that fails without a trace proves nothing, and is not asked again",
+  done: "an agent that says it is done without a trace proves nothing",
   fixed: "a changed prompt is what gets tested, consent comes first and the input becomes a case",
   failing: "failures are counted, compared with the original and traced to changed files",
-  late: "steps that arrive late change the answer, also after it was given",
-  errors: "an agent that fails is still judged by its trace, and one without a trace proves nothing",
+  late: "steps that arrive late change the answer",
+  open: "an open step is waited for, and steps that arrive after the answer take it back",
+  claims: "an older run, or a second trace for the same run, is never taken for a new one",
   broken: "an agent that broke off or never answered cannot pass a check for something that must not happen",
   hidden: "a repeat that ended in an error or without a reply is never a fix",
-  deleted: "what a deleted run held leaves the check, also while it is running",
-  claims: "an older run, or a second trace for the same run, is never taken for a new one",
-  judged: "a model judge is asked no more often than was agreed",
   cases: "an answer about one case of a run is no answer about another",
-  silent: "a judge that cannot answer is named as the reason, and the agent stops",
-  limits: "a judge with requirements needs a limit, stays inside it and tells one failure from another",
   moving: "code that changes during the repeats gives no answer",
-  stopping: "stopping, clearing and restarting never pass and never send anything again",
-  refusals: "what cannot be checked is refused before the agent runs",
-  prove: "the brief, its MCP tool and the command agree, and only graded runs exit with 0",
+  undone: "an edit that was taken back is noticed, and code outside of Git is not compared",
+  errors: "an agent that fails is still judged by its trace",
+  limits: "a judge with requirements needs a limit and stays inside it",
+  deleted: "what a deleted run held leaves the check, also while it is running",
+  silent: "a judge that cannot answer is named as the reason, and the agent stops",
+  different: "another failure is named as such, and another input is not this input",
+  judged: "a model judge is asked no more often than was agreed",
+  requirements: "a judge with requirements tells one failure from another",
+  expected: "a judge reads the expected answer of the case",
+  proven: "a repeat that ended in an error can still prove a failure",
 };
 for (const [scenario, title] of Object.entries(scenarios)) test.concurrent.skipIf(process.platform === "win32")(title, async () => {
   const home = mkdtempSync(path.join(realpathSync(tmpdir()), "rp-fix-loop-"));

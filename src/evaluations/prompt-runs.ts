@@ -8,14 +8,17 @@ import { estimateComparisonUsage } from "../prompts/spend-ledger";
 import { isStepJudge, readsTools } from "./checks";
 import { EVIDENCE_RUBRIC_EVALUATOR_VERSION, evaluatorVersion } from "./evaluator-versions";
 import { assertPriced } from "./judge-consent";
+import { judgeGap } from "./judge";
 import { judgeProblem } from "./judge-estimate";
+import { judgeInputs } from "./judge-request";
 import { loadSnapshot } from "./loader";
 import { checkVariables, fillPrompt, parseVariables, sharedInstructions, type FilledCase } from "./prompt-run-fill";
 import { promptRunTrace } from "./prompt-run-trace";
 import { PROMPT_RUN_LIMITS as P, type PromptRunPreviewView, type PromptRunView } from "./prompt-runs-protocol";
-import { EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type AgentContext, type CaseResult, type DatasetCase, type DatasetRevision, type JudgeConsent, type PromptRun, type PromptRunPreviewRequest, type PromptRunRequest, type RubricRule } from "./protocol";
+import { EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type AgentContext, type CaseResult, type DatasetCase, type DatasetRevision, type JudgeConsent, type PromptRun, type PromptRunPreviewRequest, type PromptRunRequest, type RubricRule, type Snapshot } from "./protocol";
 import { pendingCase, type EvaluationService } from "./service";
 import { SHARED_SPEND_SQL, worstCaseMicrousd, type SpendLedger, type SpendReservation } from "./spend";
+import { sanitizeSnapshotText } from "./snapshot";
 import { getRevision } from "./store";
 import { parseJudgeConsent } from "./validation";
 import { boundedText, error, EvaluationError, fields, number, object, parseId, parseVersion } from "./validation-primitives";
@@ -42,6 +45,8 @@ interface Job {
   held: Set<string>; stopped: boolean;
 }
 
+const STEP_JUDGE = 'It reads tool steps, and a prompt has none. To use it here, turn off "Tool steps and their arguments" in the check.';
+const safeName = (text: string) => sanitizeSnapshotText(text).value ?? "[UNAVAILABLE]";
 export const PROVIDER_NAMES: Readonly<Record<ComparisonProvider, string>> = { openai: "OpenAI", anthropic: "Anthropic" };
 const dollars = (microusd: number) => `$${(microusd / 1_000_000).toFixed(microusd < 10_000 ? 4 : 2)}`;
 const REQUEST_FIELDS = ["promptId", "revision", "datasetId", "version", "datasetHash", "target", "options", "variables"];
@@ -151,24 +156,40 @@ export class PromptRuns {
     const name = PROVIDER_NAMES[provider], { client, ceilings } = this.context.host, calls = callMicrousd.filter(amount => amount > 0), remaining = this.#remaining(provider);
     if (!calls.length) return "No case can be filled with this prompt, so there is nothing to send.";
     if (PromptRuns.#frozenBytes(request, plan, request.variables) > L.MAX_FROZEN_EXPERIMENT) return "The inputs of this dataset are too large to grade in one run. Use fewer or shorter cases.";
-    try { assertPriced(PromptRuns.#judged(plan).flatMap(item => item.rules)); }
+    try { assertPriced(PromptRuns.#judges(plan, request.variables).asked.flatMap(item => item.rules)); }
     catch (cause) { if (cause instanceof EvaluationError) return `A model judge in this dataset cannot be used. ${cause.message}`; throw cause; }
     if (!client.available(provider)) return `No ${name} key is saved. Add one in Settings, then come back.`;
     if (!ceilings[provider]) return `No spending limit is set for ${name}, so nothing is sent. Start Run Phantom with RUNPHANTOM_COMPARISON_${provider.toUpperCase()}_BUDGET_USD=1 to allow up to 1 USD.`;
     return remaining < Math.min(...calls) ? `The spending limit for ${name} has ${dollars(remaining)} left, which does not cover one call.` : null;
   }
-  /** The cases that a judge will be asked about, with only the checks that it decides. */
-  static #judged({ dataset, filled }: Plan): Array<Omit<DatasetCase, "rules"> & { rules: RubricRule[] }> {
-    return dataset.cases.flatMap((item, index) => {
-      const rules = filled[index].text === null ? [] : item.rules.filter((rule): rule is RubricRule => rule.kind === "rubric" && !isStepJudge(rule));
-      return rules.length ? [{ ...item, rules }] : [];
-    });
+  /** The judge gets the rules that the model was given. Here they are the prompt itself and not a system prompt. */
+  static #context(instructions: string): AgentContext {
+    return { systemPrompt: UNAVAILABLE_EVIDENCE.test(instructions) ? { status: "unreadable", values: [] } : { status: "available", values: [instructions] }, messages: { status: "available", earlier: [], later: [] } };
   }
-  static #judges(judged: ReadonlyArray<{ rules: RubricRule[] }>): PromptRunPreviewView["judges"] {
+  /** Which judge checks can be asked, found out with a whole answer of any text, and why the others cannot. */
+  static #judges({ prompt, dataset, filled }: Plan, variables: PromptRunPreviewRequest["variables"]) {
+    const context = PromptRuns.#context(sharedInstructions(prompt, variables)), hidden = context.systemPrompt.status !== "available";
+    const asked: Array<Omit<DatasetCase, "rules"> & { rules: RubricRule[] }> = [], silent = new Map<string, Set<string>>();
+    dataset.cases.forEach((item, index) => {
+      if (filled[index].text === null) return;
+      const snapshot = { version: 1, origin: "promptRun", complete: true, input: item.input, output: { value: "Any answer", complete: true, spanId: null }, tools: [], context } as unknown as Snapshot;
+      const rules = item.rules.filter((rule): rule is RubricRule => {
+        if (rule.kind !== "rubric") return false;
+        const gap = judgeGap(rule, snapshot, item.input, item.expectedAnswer);
+        if (gap === null) return true;
+        const reason = isStepJudge(rule) ? STEP_JUDGE : hidden && evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION ? "This prompt has a hidden part, such as [REDACTED], so the judge cannot see its rules." : gap;
+        silent.set(reason, (silent.get(reason) ?? new Set()).add(item.id)); return false;
+      });
+      if (rules.length) asked.push({ ...item, rules });
+    });
+    return { asked, silent };
+  }
+  /** Which model is asked how often, and everything that it receives. */
+  static #receivers(rules: readonly RubricRule[]): PromptRunPreviewView["judges"] {
     const judges: PromptRunPreviewView["judges"] = [];
-    for (const { provider, model } of judged.flatMap(item => item.rules)) {
-      const known = judges.find(judge => judge.provider === provider && judge.model === model);
-      if (known) known.calls++; else judges.push({ provider, model, calls: 1 });
+    for (const rule of rules) {
+      const { provider, model } = rule, sends = judgeInputs(rule, evaluatorVersion(rule)), known = judges.find(judge => judge.provider === provider && judge.model === model);
+      if (known) { known.calls++; known.sends = [...new Set([...known.sends, ...sends])]; } else judges.push({ provider, model, calls: 1, sends });
     }
     return judges;
   }
@@ -179,12 +200,12 @@ export class PromptRuns {
     if (sent.length > 1 && !Object.values(request.variables).some(variable => variable.from !== "text")) warnings.push("No variable uses the case input, so every case sends the same prompt.");
     const toolCases = cases.filter(item => item.rules.some(rule => readsTools(rule) || rule.kind === "reported")).length;
     if (toolCases) warnings.push(`${toolCases === 1 ? "1 case has" : `${toolCases} cases have`} checks on tools or your own code. A prompt runs neither, so those checks show as Could not check.`);
-    const stepCases = cases.filter(item => item.rules.some(isStepJudge)).length;
-    if (stepCases) warnings.push(`${stepCases === 1 ? "1 case has" : `${stepCases} cases have`} a model judge that reads tool steps. A prompt has none, so that judge is not asked and shows as Could not check. To use it here, turn off "Tool steps and their arguments" in the check.`);
-    const judged = PromptRuns.#judged(plan), judges = PromptRuns.#judges(judged), problems = new Set(judged.flatMap(item => item.rules.flatMap(rule => judgeProblem(rule) ?? [])));
+    const { asked, silent } = PromptRuns.#judges(plan, request.variables), judgeRules = asked.flatMap(item => item.rules);
+    for (const [reason, { size }] of silent) warnings.push(`${size === 1 ? "1 case has" : `${size} cases have`} a model judge that is not asked, so it shows as Could not check. ${reason.replace(/\.?$/, ".")}`);
+    const problems = new Set(judgeRules.flatMap(rule => judgeProblem(rule) ?? [])), judges = PromptRuns.#receivers(judgeRules);
     for (const problem of problems) warnings.push(`A model judge cannot run now, so its checks will show as Could not check. ${problem.replace(/\.?$/, ".")}`);
     return { cases: cases.length, calls: sent.length, samples: sent.slice(0, P.samples), refused: cases.flatMap((item, index) => filled[index].reason === null ? [] : [{ caseId: item.id, reason: filled[index].reason }]),
-      judgeCalls: judges.reduce((sum, judge) => sum + judge.calls, 0), judges,
+      judgeCalls: judgeRules.length, judges,
       lowestCallUsd: sent.length ? Math.min(...callMicrousd.filter(amount => amount > 0)) / 1_000_000 : 0,
       reservedCostUsd: callMicrousd.reduce((sum, amount) => sum + amount, 0) / 1_000_000, providerRemainingUsd: this.#remaining(request.target.provider) / 1_000_000, warnings, blocked: this.#blocked(request, plan) };
   }
@@ -198,14 +219,14 @@ export class PromptRuns {
       if (!known.record) throw new EvaluationError("This prompt run was removed. Start a new one.", 409);
       return this.#view(known);
     }
-    const id = randomUUID(), plan = this.#plan(request), blocked = this.#blocked(request, plan), judged = PromptRuns.#judged(plan), capMicrousd = Math.floor(Number((maxCostUsd * 1_000_000).toFixed(3)));
+    const id = randomUUID(), plan = this.#plan(request), blocked = this.#blocked(request, plan), judged = PromptRuns.#judges(plan, request.variables).asked, capMicrousd = Math.floor(Number((maxCostUsd * 1_000_000).toFixed(3)));
     if (blocked) throw new EvaluationError(blocked, 409);
     const cheapest = Math.min(...plan.callMicrousd.filter(amount => amount > 0));
     if (cheapest > capMicrousd) error(`The cost limit does not cover one call, which can cost up to ${dollars(cheapest)}`);
     // The judge comes after the calls, so a refusal must come before them.
     if (judged.length) this.context.evaluations.chooseJudge(id, judged, { judgeConsent });
     if ([...this.#jobs.values()].filter(job => !job.stopped).length >= P.waiting) throw new EvaluationError("Five prompt runs are already waiting. Wait for one to finish.", 409);
-    const record: PromptRunRecord = { name, promptName: plan.prompt.name, datasetName: plan.dataset.datasetName, maxCostUsd, request, note: null, completedAt: null,
+    const record: PromptRunRecord = { name: safeName(name), promptName: plan.prompt.name, datasetName: plan.dataset.datasetName, maxCostUsd, request, note: null, completedAt: null,
       cases: plan.dataset.cases.map((item, index) => ({ caseId: item.id, caseName: item.name, status: plan.filled[index].text === null ? "notSent" : "notStarted", runId: null, reason: plan.filled[index].reason })) };
     const { database } = this.context;
     database.transaction(() => {
@@ -298,8 +319,7 @@ export class PromptRuns {
   }
   async #grade(job: Job): Promise<void> {
     const { record, plan: { prompt, dataset } } = job, instructions = sharedInstructions(prompt, job.request.variables);
-    // A judge asks for the rules that the model was given. Here they are the prompt itself and not a system prompt.
-    const context: AgentContext = { systemPrompt: UNAVAILABLE_EVIDENCE.test(instructions) ? { status: "unreadable", values: [] } : { status: "available", values: [instructions] }, messages: { status: "available", earlier: [], later: [] } };
+    const context = PromptRuns.#context(instructions);
     const results: CaseResult[] = [], missing: Array<{ caseId: string; caseName: string; reason: "noRun" }> = [];
     for (const [index, { runId, caseId, caseName }] of record.cases.entries()) {
       try {

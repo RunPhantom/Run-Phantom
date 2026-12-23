@@ -9,7 +9,7 @@ import { answerFor, casesLeft, type FailedCase } from "./answers";
 import { EMPTY_DRAFT, type SetupDraft } from "./draft";
 import { Loading } from "./FixCheckPanel";
 import { FixCheckResult } from "./FixCheckResult";
-import { draftFrom, FixCheckSetup } from "./FixCheckSetup";
+import { again, FixCheckSetup } from "./FixCheckSetup";
 import { StatusMark } from "./StatusMark";
 import { checkKey, overviewKey, POLL_MS } from "./use-overview";
 import { VERDICT_STATUS, when } from "./words";
@@ -45,11 +45,11 @@ export default function FixCheckBody({ runId, failedCase, draft, onDraft, onLeav
     {unseen && <p className="mx-5 mb-3 break-words rounded-sm bg-rp-canvas-blue px-3 py-2 text-xs leading-5 text-rp-ink-soft sm:mx-6">Latest check, {unseen.caseName ? `for the case “${unseen.caseName}”` : "for checks written for this run"}: <strong className="font-medium text-rp-ink">{unseen.result.headline}</strong>. <button type="button" onClick={() => show(unseen.id)} className="font-medium text-rp-blue hover:underline [@media(pointer:coarse)]:block [@media(pointer:coarse)]:min-h-11">Open it</button></p>}
     {overview.isError && !overview.data ? retry(`Could not read the checks of this run. ${overview.error.message}`, () => void overview.refetch())
       : !overview.data ? <Loading />
-      : id === null ? <FixCheckSetup runId={runId} sources={overview.data.sources} draft={draft} onDraft={onDraft} onStarted={view => { onDraft(EMPTY_DRAFT); keep(view); show(view.id); }} onShow={show} first={failedCase ?? casesLeft(overview.data)[0]} />
+      : id === null ? <FixCheckSetup runId={runId} sources={overview.data.sources} draft={draft} onDraft={onDraft} onStarted={view => { onDraft(EMPTY_DRAFT); keep(view); show(view.id); }} onShow={show} onIdle={() => void client.invalidateQueries({ queryKey: overviewKey(runId) })} first={failedCase ?? casesLeft(overview.data)[0]} />
       : check.isError && !check.data ? retry(check.error.message, () => void check.refetch())
       : !check.data ? <Loading />
       : <>{check.data.runId !== runId && <p className="mx-5 mb-3 break-words rounded-sm bg-rp-canvas-blue px-3 py-2 text-xs leading-5 text-rp-ink-soft sm:mx-6">This check belongs to another run. <Link to={`/runs/${encodeURIComponent(check.data.runId)}`} onClick={onLeave} className="font-medium text-rp-blue hover:underline">Open {check.data.runName}</Link></p>}
-        <FixCheckResult key={check.data.id} view={check.data} silent={check.isError} onChange={keep} onLeave={onLeave} onAgain={() => { if (belongs(check.data!)) onDraft(current => current.written ? current : draftFrom(check.data!)); show(null); }} /></>}
+        <FixCheckResult key={check.data.id} view={check.data} silent={check.isError} onChange={keep} onLeave={onLeave} onAgain={() => { if (belongs(check.data!)) onDraft(current => again(current, check.data!)); show(null); }} /></>}
     {overview.data && <Earlier checks={overview.data.checks} current={id} onShow={show} />}
   </div>;
 }

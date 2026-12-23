@@ -6,7 +6,7 @@ import { EVIDENCE_RUBRIC_EVALUATOR_VERSION, evaluatorVersion } from "./evaluator
 import { callLocalJudge, NOTHING_ANSWERS, readLocalJudge } from "./judge-local";
 import { createHash } from "node:crypto";
 import { EvaluationError } from "./validation-primitives";
-import { normalizeEvaluationInput, EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type RubricRule, type RuleResult, type Snapshot } from "./protocol";
+import { normalizeEvaluationInput, EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type DatasetCase, type RubricRule, type Rule, type RuleResult, type Snapshot } from "./protocol";
 import { boundRuleResult, RUBRIC_EVALUATOR_VERSION } from "./rules";
 import { strictEvidenceJson } from "./evidence-reader/json";
 import { readerLimits } from "./evidence-reader/limits";
@@ -130,6 +130,13 @@ export function scoreGap(snapshot: Snapshot, input: string | null): string | nul
     || !readable(input) || !readable(snapshot.input) || !readable(snapshot.output.value)) return "Model judge requires complete, readable input and output evidence";
   return normalizeEvaluationInput(snapshot.input) === normalizeEvaluationInput(input) ? null : "Candidate input does not match the frozen case input";
 }
+
+/** Why this evidence can never reach a judge, or null. */
+export const judgeGap = (rule: RubricRule, snapshot: Snapshot, input: string | null, expectedAnswer?: string | null): string | null =>
+  evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION ? judgeEvidence(rule, snapshot, input, expectedAnswer ?? undefined).gap : scoreGap(snapshot, input);
+/** A judge that a prompt run can never ask. Nobody has to allow it or pay for it. */
+export const isNeverAsked = (rule: Rule, snapshot: Snapshot, { input, expectedAnswer }: Pick<DatasetCase, "input" | "expectedAnswer">): boolean =>
+  snapshot.origin === "promptRun" && rule.kind === "rubric" && judgeGap(rule, snapshot, input, expectedAnswer) !== null;
 
 /** Fixed-provider, tool-free rubric adapter. Experiment admission owns explicit external-call opt-in. */
 export async function evaluateRubric(
