@@ -15,8 +15,9 @@ const check = (reply: string, rule = field("status", "paid")) => evaluateRule(ru
 describe("JSON inside a response", () => {
   test("is read from a code block, from between words, or as the whole response", () => {
     for (const reply of [ORDER, ` \n${ORDER}\n`, block(ORDER), `Here you go:\n\n${block(ORDER)}\n\nAnything else?`, block(ORDER, ""), block(ORDER, "JSON"), `~~~json\n${ORDER}\n~~~`,
-      `${FENCE}json\r\n${ORDER}\r\n${FENCE}`, `${FENCE}json\n${ORDER}`, `The result is ${ORDER}. Done.`, `As [1] and {name} say: ${ORDER}`, `Use f({x}) then ${ORDER}`,
-      `Before ${FENCE}json ${ORDER}${FENCE} after`, `${block("npm install", "bash")}\n${block(ORDER)}`, `${block("[12:01] started", "")}\n${block(ORDER)}`.replace("[12:01] started", "12:01 started")]) {
+      `${FENCE}json\r\n${ORDER}\r\n${FENCE}`, `${FENCE}json\n${ORDER}`, `The result is ${ORDER}. Done.`, `As [1] and {name} say: ${ORDER}`, `Use f({x}) then ${ORDER}`, `Call f({}) or [1, 2]: ${ORDER}`,
+      `Before ${FENCE}json ${ORDER}${FENCE} after`, `${block("npm install", "bash")}\n${block(ORDER)}`, `${block("[12:01] started", "")}\n${block(ORDER)}`, `${block("[12:01] started", "")}\nResult: ${ORDER}`,
+      ...["js", "text", "jsonc", "{.json}"].map(language => block(ORDER, language)), block(`HTTP 200\n${ORDER}`, ""), `${FENCE}${block(ORDER)}${FENCE}`, `${FENCE}json ${ORDER}\n${FENCE}`, `${FENCE}json\n${ORDER}${FENCE}`, `${block(ORDER)} done`, `1. ${block(ORDER)}`, `> ${ORDER}`]) {
       expect([reply, check(reply).status]).toEqual([reply, "pass"]);
     }
     expect(check(block(ORDER), field("status", "open"))).toMatchObject({ status: "fail", actual: "paid", reason: "Response JSON, status: The value is not the expected value." });
@@ -25,21 +26,28 @@ describe("JSON inside a response", () => {
   test("text that looks like brackets inside a JSON string does not end it", () => {
     expect(check(`So: {"status":"paid","note":"a } and a \\" and ${FENCE}"} ok`).status).toBe("pass");
   });
-  test("a code block wins over an example in the words around it", () => {
-    expect(check(`You sent {"status":"open"}. Now:\n${block(ORDER)}`).status).toBe("pass");
+  test("a list is read from its start, never from an object inside it", () => {
+    for (const list of [`[1, ${ORDER}]`, `["x", ${ORDER}, 3]`, `[[${ORDER}]]`]) expect(check(`Items: ${list}`)).toMatchObject({ status: "fail", reason: "Response JSON: status is absent." });
+    expect(check(`Items: [1, ${ORDER}]`, field("1.status", "paid")).status).toBe("pass");
   });
   test("two values decide nothing, whichever one is right", () => {
-    for (const reply of [`${block(ORDER)}\n${block('{"status":"open"}')}`, `${ORDER} or {"status":"open"}`, `{"status":"open"} or ${ORDER}`, `${block(ORDER)}\n${block('{"status":')}`, `${block('{"status":', "")}\n${block(ORDER, "")}`]) {
+    const OPEN = '{"status":"open"}';
+    for (const reply of [`1. ${block(ORDER)}\n2. ${block(OPEN)}`, `- ${FENCE}json\r\n  ${ORDER}\r\n  ${FENCE}\r\n- ${FENCE}json\r\n  ${OPEN}\r\n  ${FENCE}`, `Draft: ${block(ORDER)}\nFinal: ${OPEN}`, `Draft: ${block(ORDER)}\nFinal:\n${block(OPEN)}`,
+      `Example ${ORDER}. Result:\n${block(OPEN, "js")}`, `Example ${ORDER}\n${block(`Result: ${OPEN}`, "")}`, `You sent ${OPEN}. Now:\n${block(ORDER)}`, block(`${ORDER}\n${OPEN}`), `${block(ORDER)}\n${block(OPEN)}`, `${ORDER} or {"status":"open"}`, `{"status":"open"} or ${ORDER}`, `${block(ORDER)}\n${block('{"status":')}`]) {
       expect(check(reply)).toMatchObject({ status: "inconclusive", reason: "The response holds more than one JSON value, so it is unclear which one to check." });
     }
+  });
+  test("JSON mixed with something else decides nothing", () => {
+    for (const reply of [`{\n  // previous\n  "previous": ${ORDER},\n  "status": "open"\n}`, `{ /* draft */ "previous": ${ORDER} }`, `{'order': ${ORDER}, 'note': 'x'}`, `Result: {order: ${ORDER}}`, `Result: {order: ${ORDER}`, `{${ORDER}}`, `{{ ${ORDER} }}`,
+      `Use {"name} here. Result: ${ORDER}`, `${block('{"status":', "")}\n${block(ORDER, "")}`, `> {\n>   "status": "paid"\n> }`]) expect([reply, check(reply).status, check(reply).reason]).toEqual([reply, "inconclusive", "The JSON in the response is mixed with other text, so it is unclear what to check."]);
   });
   test("broken or cut JSON fails, and a part of it is never taken for the answer", () => {
     for (const reply of [`{"order": ${ORDER}, oops}`, `Result: {"order": ${ORDER}`, block(`{"order": ${ORDER},}`), block(`{"order": ${ORDER}`), `${FENCE}json\n{"order": ${ORDER}`]) {
       expect([reply, check(reply)]).toMatchObject([reply, { status: "fail", reason: "The JSON in the response is not valid or not complete." }]);
     }
   });
-  test("a response without an object or list fails", () => {
-    for (const reply of ["I could not find it.", "See [1] and [2].", "Use {name} here.", "", block("status: paid", "yaml")]) expect([reply, check(reply)]).toMatchObject([reply, { status: "fail", reason: "The response holds no JSON object or list." }]);
+  test("a response without a JSON object fails", () => {
+    for (const reply of ["I could not find it.", "See [1] and [2].", "12", "null", "function f() {}", "const [a] = useState({});", "Use {name} here.", "", block("status: paid", "yaml")]) expect([reply, check(reply)]).toMatchObject([reply, { status: "fail", reason: "The response holds no JSON object with fields." }]);
   });
   test("unclear or masked evidence decides nothing", () => {
     expect(check(block('{"status":"paid","status":"open"}')).status).toBe("inconclusive");
@@ -50,7 +58,7 @@ describe("JSON inside a response", () => {
   });
   test("many opening brackets stay cheap", () => {
     const started = performance.now();
-    for (const reply of ['{"'.repeat(8000), '[{"'.repeat(5000), "{ ".repeat(8000), `${FENCE}\n`.repeat(4000)]) expect(check(reply).status).not.toBe("pass");
+    for (const reply of ['{"'.repeat(8000), '[{"'.repeat(5000), "{ ".repeat(8000), "{} ".repeat(5000), "[[".repeat(8000), `${FENCE}${" ".repeat(200_000)}\``, `~~~${" ".repeat(200_000)}\``, `{"${"\\".repeat(16000)}`, `${FENCE}\n`.repeat(4000)]) expect(check(reply).status).not.toBe("pass");
     expect(performance.now() - started).toBeLessThan(2000);
   });
   test("shapes read it too", () => {

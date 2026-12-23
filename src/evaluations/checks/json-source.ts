@@ -58,7 +58,8 @@ function readResponse(from: Extract<ValueSource, { in: "response" | "responseJso
   // A mask can be what broke the JSON, or what hides it.
   if (holdsMask(value)) return unknown("Part of the response was masked, so its JSON cannot be read.", spanIds);
   if (json.found === "several") return unknown("The response holds more than one JSON value, so it is unclear which one to check.", spanIds);
-  return fail(json.found === "broken" ? "The JSON in the response is not valid or not complete." : "The response holds no JSON object or list.", spanIds);
+  if (json.found === "mixed") return unknown("The JSON in the response is mixed with other text, so it is unclear what to check.", spanIds);
+  return fail(json.found === "broken" ? "The JSON in the response is not valid or not complete." : "The response holds no JSON object with fields.", spanIds);
 }
 
 function readCalls(from: Extract<ValueSource, { tool: string }>, snapshot: Snapshot, judge: (value: unknown) => Judgement): Reading {
@@ -105,7 +106,7 @@ export function sourceLabel(from: ValueSource): string {
 
 const path = { type: "string", maxLength: 1024, description: "Own-property names separated by dots. An empty string reads the whole value. An absent path fails." };
 export const JSON_SOURCE_SCHEMAS = [
-  { type: "object", properties: { in: { const: "responseJson" }, path, inText: { const: true, description: "Also reads one JSON value inside a code block or between words. Two values are unclear, so nothing is decided." } }, required: ["in", "path"], additionalProperties: false },
+  { type: "object", properties: { in: { const: "responseJson" }, path, inText: { const: true, description: "Also reads one JSON object or list inside a code block or between words. With two of them nothing is decided." } }, required: ["in", "path"], additionalProperties: false },
   { type: "object", properties: { in: { enum: ["toolArgument", "toolResult"] }, tool: { type: "string", minLength: 1, maxLength: 128 }, path,
     calls: { enum: ["any", "every", "last"], description: "Which calls to this tool must meet the check. A tool that was never called fails." } }, required: ["in", "tool", "path", "calls"], additionalProperties: false },
 ] as const;

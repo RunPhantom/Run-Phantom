@@ -1,4 +1,3 @@
-import type { Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import { addCheck, caseEditor, startEvaluation } from "./evaluation-fixture";
 import { captureRefund, latest, REFUND_RUNS } from "./evaluation-w3-a-fixture";
@@ -33,7 +32,7 @@ for (const [theme, width] of [["light", 1440], ["dark", 1440], ["light", 390], [
   const revision = await latest(request, url, id);
   expect(revision.cases[0].rules.at(-1)).toEqual({ kind: "value", from: { in: "responseJson", path: "status", inText: true }, test: { is: "equals", value: "refunded" } });
   expect((await startEvaluation(request, url, revision, REFUND_RUNS.fenced, "Fenced")).results[0].checks.at(-1)?.status).toBe("pass");
-  expect((await startEvaluation(request, url, revision, REFUND_RUNS.good, "Prose")).results[0].checks.at(-1)).toMatchObject({ status: "fail", reason: "The response holds no JSON object or list." });
+  expect((await startEvaluation(request, url, revision, REFUND_RUNS.good, "Prose")).results[0].checks.at(-1)).toMatchObject({ status: "fail", reason: "The response holds no JSON object with fields." });
 });
 
 test("the fields of a code block add a check, and its shape can be learned", async ({ page, request, runPhantom: { url } }, info) => {
