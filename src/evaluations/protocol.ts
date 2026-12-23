@@ -150,8 +150,12 @@ export interface ReportedCheck {
 export interface Snapshot {
   version: typeof SNAPSHOT_VERSION; runId: string; runName: string; capturedAt: number;
   complete: boolean; warnings: string[]; input: string | null;
-  output: { value: string | null; spanId: string | null; source: "agentRoot" | "selected" | "terminalGeneration" | "unavailable"; complete: boolean };
-  tools: Array<{ spanId: string; name: string; startedAt: number | null; endedAt: number | null; error: boolean; arguments?: ToolArgumentEvidence; result?: ToolResultEvidence }>;
+  output: { value: string | null; spanId: string | null; source: "agentRoot" | "selected" | "terminalGeneration" | "unavailable"; complete: boolean;
+    /** Set when a mask hides part of the text. Absent in older snapshots, so their results stay as they were. */
+    masked?: true };
+  tools: Array<{ spanId: string; name: string; startedAt: number | null; endedAt: number | null; error: boolean; arguments?: ToolArgumentEvidence; result?: ToolResultEvidence;
+    /** An earlier step with the same call ID that ran at the same time. */
+    sameCallAs?: string }>;
   toolsComplete: boolean;
   /** Set only when every call that may be missing is a request for one of these tools. Absent with incomplete tools means any tool may be missing. */
   unrecordedTools?: string[];

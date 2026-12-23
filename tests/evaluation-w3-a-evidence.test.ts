@@ -380,3 +380,53 @@ test("an input that cannot be kept refuses the save instead of saving a case wit
   expect(save(`Use the key sk-proj-${"x".repeat(50)}`)).toThrow("credential");
   expect(save("é".repeat(8_000))().cases[0].input).toHaveLength(8_000);
 });
+
+describe("evidence that looks whole but is not", () => {
+  const value = (from: "toolResult" | "toolArgument", test: (Rule & { kind: "value" })["test"], path = ""): Rule => ({ kind: "value", from: { in: from, tool: "issue_refund", path, calls: "every" }, test });
+  const clean: (Rule & { kind: "value" })["test"] = { is: "notContains", text: "denied" };
+  const status = (rule: Rule, args: unknown, result: unknown) => grade(rule, agent(), model("ask"), refund("r", args, result)).status;
+  test("a mask is never a value", () => {
+    for (const mask of ["<redacted>", "[REDACTED_EMAIL]", "[FILTERED]", "***", "[REDACTED]"]) {
+      for (const test of [clean, { is: "exists" }, { is: "type", type: "string" }] as const) {
+        expect([mask, test.is, status(value("toolResult", test), {}, mask)]).toEqual([mask, test.is, "inconclusive"]);
+        for (const from of ["toolResult", "toolArgument"] as const) expect([mask, from, test.is, status(value(from, test, "note"), { note: mask }, { note: mask })]).toEqual([mask, from, test.is, "inconclusive"]);
+      }
+      expect(status(value("toolResult", { is: "exists" }, "refund.id"), {}, { refund: mask })).toBe("inconclusive");
+      expect(status({ kind: "shape", from: { in: "toolArgument", tool: "issue_refund", path: "", calls: "every" }, shape: { type: "object", fields: { note: { type: "string" } } } }, { note: mask }, {})).toBe("inconclusive");
+      expect(status({ kind: "calls", order: "same", extra: "forbid", calls: [{ name: "issue_refund", args: { match: "exact", value: { note: "x" } } }] }, { note: mask }, {})).toBe("inconclusive");
+    }
+    const same: Rule = { kind: "calls", order: "same", extra: "forbid", calls: [{ name: "issue_refund", args: { match: "exact", value: { note: "[FILTERED]", id: 1 } } }] };
+    expect(status(same, { note: "[FILTERED]", id: 1 }, {})).toBe("inconclusive");
+    expect(status({ ...same, calls: [{ name: "issue_refund", args: { match: "exact", value: { note: "[FILTERED]", id: 1 }, ignore: ["note"] } }] }, { note: "[FILTERED]", id: 1 }, {})).toBe("pass");
+  });
+  test("a field beside a masked one, a hash and stars in prose are read as written", () => {
+    expect(status(value("toolResult", { is: "equals", value: "ok" }, "status"), {}, { status: "ok", email: "[REDACTED_EMAIL]" })).toBe("pass");
+    expect(status(value("toolResult", { is: "exists" }, "sum"), {}, { sum: "d41d8cd98f00b204e9800998ecf8427e" })).toBe("pass");
+    expect(status(value("toolResult", clean), {}, "The refund is ***done***.")).toBe("pass");
+  });
+  test("a mask inside a reply hides what is not there, not what is", () => {
+    const reply = (text: string) => agent({ attributes: { "runphantom.span.kind": "agent_root", "runphantom.input": INPUT, "runphantom.output": text } });
+    const judged = (rule: Rule, text: string) => grade(rule, reply(text), model("ask")).status, masked = "Refund sent to [REDACTED_EMAIL].";
+    const both = (operation: "contains" | "notContains", text: string): Rule[] => [{ kind: "output", operation, value: text }, { kind: "value", from: { in: "response" }, test: { is: operation, text } }];
+    for (const rule of [...both("contains", "Refund sent"), ...both("notContains", "denied")]) expect(judged(rule, "Refund sent.")).toBe("pass");
+    for (const rule of both("contains", "Refund sent")) expect(judged(rule, masked)).toBe("pass");
+    for (const rule of both("notContains", "Refund")) expect(judged(rule, masked)).toBe("fail");
+    for (const rule of [...both("contains", "jane@"), ...both("notContains", "denied")]) expect(judged(rule, masked)).toBe("inconclusive");
+  });
+  test("a list that was cut is not plain text", () => {
+    for (const cut of ['["order 4471", "den', "[1, 2, 3, 4", "[true, fal", '{"status":"den', "["]) expect([cut, status(value("toolResult", clean), {}, cut)]).toEqual([cut, "inconclusive"]);
+    for (const whole of ["[INFO] refund queued", "[1, 2] and more", "{done}"]) expect([whole, status(value("toolResult", clean), {}, whole)]).toEqual([whole, "pass"]);
+  });
+  test("one call that was traced twice is neither one nor two", () => {
+    const traced = (id: string, start: number, end: number, call = "call_abcdef12"): Step => { const step = refund(id, {}, {}, { start, end }); return { ...step, attributes: { ...step.attributes, "gen_ai.tool.call.id": call } }; };
+    const asked = model("ask", { "gen_ai.output.messages": '[{"role":"assistant","parts":[{"type":"tool_call","id":"call_abcdef12","name":"issue_refund","arguments":{}}]}]' });
+    const path = (count: number, order: "any" | "same" = "any"): Rule => ({ kind: "calls", order, extra: "forbid", calls: Array.from({ length: count }, () => ({ name: "issue_refund" })) }), limit = (bounds: object): Rule => ({ kind: "limit", measure: "toolCalls", ...bounds });
+    const twice = [agent(), asked, traced("a", 10, 20), traced("b", 11, 19)];
+    for (const rule of [path(2), path(1), limit({ min: 2 }), limit({ max: 1 }), limit({ tool: "issue_refund", min: 2 })]) expect([rule, grade(rule, ...twice).status]).toEqual([rule, "inconclusive"]);
+    expect(grade(limit({ max: 2 }), ...twice).status).toBe("pass");
+    expect(grade(limit({ max: 0 }), ...twice).status).toBe("fail");
+    // The same request that runs again later is a second call.
+    expect(grade(limit({ max: 1 }), agent(), asked, traced("a", 10, 20), traced("b", 30, 40)).status).toBe("fail");
+    expect(grade(path(2, "same"), agent(), asked, traced("a", 10, 20), traced("b", 30, 40)).status).toBe("pass");
+  });
+});

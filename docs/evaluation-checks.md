@@ -41,7 +41,8 @@ Some rules apply to all of them:
 - A field path uses dots, such as `order.items.0.sku`. A path that is not there fails the check.
 - If the model asked for a tool and the trace has no step for it, checks on that tool cannot be decided. If a reply was
   cut, withheld or not captured at all, it might hide such a request, so no tool can be proven unused.
-- Unreadable, redacted or cut-off values cannot be checked. They are never treated as empty.
+- Unreadable, redacted, masked or cut-off values cannot be checked. They are never treated as empty.
+- If two steps carry the same call ID at the same time, a check that counts calls decides only when one call and two calls give the same answer.
 - The reasons in JSON and JUnit reports contain no captured text. The app shows the recorded value next to a failed check.
 
 ### Patterns

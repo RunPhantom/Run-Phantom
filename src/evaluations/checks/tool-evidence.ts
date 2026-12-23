@@ -1,4 +1,4 @@
-import { UNAVAILABLE_EVIDENCE, type Snapshot, type ToolArgumentEvidence, type ToolResultEvidence } from "../protocol";
+import { UNAVAILABLE_EVIDENCE, type CheckOutcome, type Snapshot, type ToolArgumentEvidence, type ToolResultEvidence } from "../protocol";
 import * as requested from "../tool-evidence";
 import { isToolName } from "../validation-primitives";
 
@@ -29,12 +29,27 @@ export function toolInventory(snapshot: Snapshot, names?: readonly string[]): { 
   return { calls: calls.sort((a, b) => a.startedAt - b.startedAt || a.endedAt - b.endedAt), gap: null };
 }
 
+/**
+ * Two tracing libraries can write a step each for one call, but an agent can also run one request twice. So a check that
+ * counts calls decides only if both readings give the same answer.
+ */
+export function countedOnce<R>(evaluate: (rule: R, snapshot: Snapshot) => CheckOutcome): (rule: R, snapshot: Snapshot) => CheckOutcome {
+  return (rule, snapshot) => {
+    const outcome = evaluate(rule, snapshot), repeats = snapshot.tools.filter(tool => tool.sameCallAs !== undefined);
+    if (!repeats.length || outcome.status === "inconclusive") return outcome;
+    const tools = snapshot.tools.filter(tool => tool.sameCallAs === undefined), { toolCalls } = snapshot.metrics;
+    const other = evaluate(rule, { ...snapshot, tools, metrics: { ...snapshot.metrics, toolCalls: toolCalls === null ? null : toolCalls - repeats.length } });
+    return other.status === outcome.status ? outcome : { status: "inconclusive", expected: outcome.expected, spanIds: cite([...new Set(repeats.flatMap(({ spanId, sameCallAs }) => [sameCallAs!, spanId]))].map(spanId => ({ spanId }))),
+      reason: "Two steps carry the same call ID at the same time, so they may describe one call or two." };
+  };
+}
+
 /** Calls that share a start time have no order, even when the first one took no time. */
 export function isAfter(call: TimedCall, earlier: TimedCall): boolean { return call.startedAt >= earlier.endedAt && call.startedAt > earlier.startedAt; }
 
 /** A saved result keeps five steps and is marked as cut when it gets more, which drops its score from score distributions. */
 const MAX_CITED_STEPS = 5;
-export function cite(calls: readonly TimedCall[]): string[] { return calls.slice(0, MAX_CITED_STEPS).map(call => call.spanId); }
+export function cite(calls: ReadonlyArray<Pick<TimedCall, "spanId">>): string[] { return calls.slice(0, MAX_CITED_STEPS).map(call => call.spanId); }
 
 const LOSS: Record<ToolResultEvidence["status"], string> = {
   available: "are not usable", missing: "were not captured", withheld: "were withheld when the trace was captured", redacted: "were redacted", truncated: "were shortened",
