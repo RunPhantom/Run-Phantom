@@ -35,7 +35,7 @@ export function outcomeSentence(run: ConversationRecord): string {
     case "checkFailed": return `A check failed at ${last}.${later}`;
     case "evidenceMissing": {
       const broken = run.turns.findIndex(turn => turn.status === "inconclusive") + 1;
-      if (broken > 0 && broken < sent) return `Stopped after ${last}, because the trace of turn ${broken} changed or was deleted.${later}`;
+      if (broken > 0 && broken < sent && run.turns[sent - 1].status !== "inconclusive") return `Stopped after ${last}, because the trace of turn ${broken} changed or was deleted.${later}`;
       return `Stopped at ${last}, because a trace could not be checked.${later}`;
     }
     case "agentFailed": return run.turns[sent - 1]?.status !== "inconclusive" ? `Turn ${sent + 1} was not sent, because the agent is no longer allowed.` : `The agent did not finish ${last}.${later}`;
@@ -45,6 +45,6 @@ export function outcomeSentence(run: ConversationRecord): string {
     case "playerFailed": return `The model that plays the user could not continue after ${last}.`;
     case "cancelled": return `Stopped by you at ${last}.${later} A stopped conversation has no result.`;
     case "interrupted": return `Run Phantom stopped at ${last}.${later} Nothing is sent again, and there is no result.`;
-    case null: return `Playing turn ${Math.max(1, sent)}${run.kind === "scripted" ? ` of ${run.turns.length}` : ""}.`;
+    case null: return run.kind === "played" && run.turns.every(turn => turn.status !== "notPlayed") ? `The player is writing message ${run.turns.length + 1}.` : `Playing turn ${Math.max(1, sent)}${run.kind === "scripted" ? ` of ${run.turns.length}` : ""}.`;
   }
 }

@@ -42,6 +42,8 @@ export class PassWatch {
   }
   /** For the passes of an earlier daemon, after they were added. */
   recall(): void { if (this.#watched.size) { this.#searchStored = true; this.#schedule(0); } }
+  /** Forgets results whose transcript was removed. */
+  retain(ids: ReadonlySet<string>): void { for (const id of this.#watched.keys()) if (!ids.has(id)) this.#watched.delete(id); }
   /** A conversation that ended without a pass has nothing to lose. */
   ended(id: string): void { if (!this.#watched.get(id)?.passed) this.#watched.delete(id); }
   /** Only takes note, because the caller is still answering whoever sent the steps. */
@@ -54,9 +56,12 @@ export class PassWatch {
   settle(runIds: readonly string[]): void {
     for (const runId of runIds) for (const id of this.#note(runId)) this.#lookNow(id);
   }
-  /** Called before a result is read, so that it never says less than what is stored. */
+  /**
+   * Called before a result is read, so that it knows every step that arrived. After a start it also reads the newest of the
+   * stored runs, because the last daemon most likely missed those.
+   */
   catchUp(): void {
-    try { this.#sort(); for (const id of this.#waiting) this.#lookNow(id); }
+    try { this.#sort(); this.#sortStored(); for (const id of this.#waiting) this.#lookNow(id); }
     catch { this.#remember(); this.#schedule(RETRY_MS); }
   }
   /** Nothing would remember what is still to be looked at. What cannot be written now is found again at the next start. */
@@ -110,7 +115,7 @@ export class PassWatch {
       const runIds = [...this.#watched.values()].flatMap(item => [...item.runIds]);
       const { runs, first } = this.db.query("SELECT count(DISTINCT s.run_id) runs,min(s.rowid) first FROM json_each(?) r JOIN spans s ON s.run_id=r.value").get(JSON.stringify(runIds)) as { runs: number; first: number | null };
       // When a checked run is gone, nothing says where to begin.
-      this.#stored = (this.db.query("SELECT DISTINCT run_id id FROM spans WHERE rowid>=?").all(runs === runIds.length ? first ?? 0 : 0) as Array<{ id: string }>).map(run => run.id);
+      this.#stored = (this.db.query("SELECT run_id id FROM spans WHERE rowid>=? GROUP BY run_id ORDER BY max(rowid)").all(runs === runIds.length ? first ?? 0 : 0) as Array<{ id: string }>).map(run => run.id);
       this.#searchStored = false;
     }
     for (const until = performance.now() + SLICE_MS; this.#stored.length && performance.now() < until; this.#stored.pop()) this.#note(this.#stored.at(-1)!, false);

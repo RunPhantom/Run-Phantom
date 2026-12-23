@@ -26,7 +26,7 @@ function Checks({ turn }: { turn: Turn }) {
 
 /** What was really said, turn by turn. Nothing here comes from the script except messages that were not sent. */
 export function Transcript({ run, onStop, stopping }: { run: ConversationRecord; onStop: () => void; stopping: boolean }) {
-  const playing = isPlaying(run), current = playing ? Math.max(0, run.turns.findIndex(turn => turn.status === "notPlayed")) : -1;
+  const playing = isPlaying(run), current = playing ? run.turns.findIndex(turn => turn.status === "notPlayed") : -1;
   const heading = useRef<HTMLHeadingElement>(null), wasPlaying = useRef(playing);
   // The Stop button that had focus disappears when the conversation ends.
   useEffect(() => { if (wasPlaying.current && !playing && (document.activeElement === document.body || !document.activeElement)) heading.current?.focus({ preventScroll: true }); wasPlaying.current = playing; }, [playing]);

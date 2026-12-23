@@ -559,3 +559,23 @@ test("a slow look before Play never offers old text, and a result says which rev
     await expect(page.getByRole("button", { name: "Passed Revision 2, before your changes" })).toBeVisible(); await page.keyboard.press("ControlOrMeta+s"); await expect(page.getByRole("button", { name: "Passed Revision 2, not the latest" })).toBeVisible(); await page.screenshot({ path: testInfo.outputPath("jump-390.png"), animations: "disabled" });
   });
 });
+
+test("a newer revision keeps the cursor, Play opens once, and the wait for the player is not called the agent's", async ({ page, request, runPhantom }) => {
+  await withAgent(runPhantom.runtime.profile, runPhantom.url, () => correct[0], async () => {
+    const { scenarioId } = await saveConversation(request, runPhantom.url, { ...refund, turns: refund.turns.slice(0, 1) }), one = `${runPhantom.url}/api/evaluations/scenarios/${scenarioId}`; await page.goto(`${runPhantom.url}/evaluations/conversations/${scenarioId}`);
+    const field = page.getByLabel("User says, turn 1"); await field.click();
+    expect((await request.put(one, { data: { expectedVersion: 1, scenario: { ...refund, turns: [{ ...refund.turns[0], user: "Newer" }] } } })).ok()).toBe(true);
+    await page.keyboard.press("ControlOrMeta+s"); await expect(field).toHaveValue("Newer"); await expect(field).toBeFocused();
+    let reads = 0, release = () => {}; const held = new Promise<void>(resolve => { release = resolve; });
+    await page.route(one, async route => { if (route.request().method() === "GET" && ++reads > 1) await held; await route.continue().catch(() => {}); });
+    const button = page.getByRole("button", { name: "Play conversation" }); await button.dblclick(); const dialog = page.getByRole("dialog"); await dialog.getByLabel(consent).check(); await dialog.getByRole("button", { name: /^Send/ }).click(); await expect(dialog).toHaveCount(0);
+    release(); await expect(verdict(page)).toContainText("The turn passed.", { timeout: 20_000 }); await expect(page.getByRole("dialog")).toHaveCount(0);
+  });
+  const passed = { status: "pass", source: "code", evaluatorVersion: "code:2", score: null, reason: "", spanIds: [], redacted: false, truncated: false }, turn = { user: "Hi", reply: "ok", runId: "r", status: "pass", reason: "", rules: [{ kind: "errors", max: 0 }], checks: [passed], sideEffects: "may_have_occurred" };
+  const run = { kind: "played", name: "Waiting", conversationId: "c", endpointName: "a", scenario: null, repeatable: false, playerCostUsd: 0, createdAt: Date.now(), completedAt: null };
+  await page.route("**/api/evaluations/conversations/waiting", route => route.fulfill({ json: { ...run, id: "waiting", status: "running", verdict: null, stopReason: null, turns: [{ ...turn, index: 0, turnId: "a" }] } }));
+  await page.goto(`${runPhantom.url}/evaluations/conversations/played/waiting`); await expect(page.locator(".conversation-outcome")).toContainText("The player is writing message 2."); await expect(page.getByText("Agent is working")).toHaveCount(0);
+  const lost = { ...turn, status: "inconclusive", checks: [] };
+  await page.route("**/api/evaluations/conversations/late", route => route.fulfill({ json: { ...run, id: "late", status: "completed", verdict: "inconclusive", stopReason: "evidenceMissing", turns: [{ ...lost, index: 0, turnId: "a", reason: "New steps arrived." }, { ...lost, index: 1, turnId: "b", reason: "No trace arrived for this turn." }] } }));
+  await page.goto(`${runPhantom.url}/evaluations/conversations/played/late`); await expect(page.locator(".conversation-outcome")).toContainText("Stopped at turn 2, because a trace could not be checked.");
+});

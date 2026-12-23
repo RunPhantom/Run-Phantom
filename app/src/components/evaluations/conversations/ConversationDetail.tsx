@@ -75,8 +75,10 @@ function Editor({ saved, latest, onCreated }: { saved: ScenarioRevision | null; 
   // Another tab may have saved a newer revision. Without unsaved work there is nothing to ask about.
   useEffect(() => {
     if (!saved || !base || saved.hash === base.hash && saved.version === base.version || saved.scenarioId === base.scenarioId && saved.version < base.version || dirty || saving || conflict) return;
-    const next = draftOf(saved.scenario); setBase(saved); setDraft(next); setClean(next);
-  }, [saved, base, dirty, saving, conflict]);
+    // The turns keep their identity, so the field with the cursor stays.
+    const read = draftOf(saved.scenario), next = { ...read, turns: read.turns.map((turn, index) => ({ ...turn, id: draft.turns[index]?.id ?? turn.id })) };
+    setBase(saved); setDraft(next); setClean(next);
+  }, [saved, base, draft, dirty, saving, conflict]);
 
   const change = (next: ConversationDraft) => { setProblem(""); setDraft(next); };
   // An effect, because after a request the alert can appear later than the next frame.
@@ -156,8 +158,11 @@ function Editor({ saved, latest, onCreated }: { saved: ScenarioRevision | null; 
     const nothing = !dirty && !!base && over === base, next = await save(over);
     if (next && !nothing) notify(`Saved as revision ${next.version}.`, conversationPath(next.scenarioId));
   }
+  const opening = useRef(false);
   async function openPlay() {
-    const next = await save();
+    if (opening.current) return;
+    opening.current = true;
+    const next = await save().finally(() => { opening.current = false; });
     if (next) setPlaying(next);
     else if (!dirty && latestState.current.dirty) notify("You changed the script. Save it before you play it.");
   }

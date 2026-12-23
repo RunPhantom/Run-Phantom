@@ -30,12 +30,15 @@ export function conversationOf(db: Database, runId: string): string | null {
   return (db.query("SELECT convo_id conversation FROM runs WHERE id=?").get(runId) as { conversation: string | null } | null)?.conversation ?? null;
 }
 
-/** Every conversation and turn that any step of this trace names. The run itself keeps only the first of each. */
+/** Every conversation and turn that any step or live message of this trace names. The run itself keeps only one of each. */
 export function idsNamedIn(db: Database, runId: string): Set<string> {
   const run = db.query("SELECT event_id turn,convo_id conversation FROM runs WHERE id=?").get(runId) as { turn: string | null; conversation: string | null } | null;
   const ids = new Set<string>([run?.turn, run?.conversation].filter(id => !!id) as string[]);
   for (const values of attributesOf(db, runId, ["runphantom", "traceloop.association", "conversation.id", "session.id"])) {
     for (const id of [...NAMES.map(key => values[key]), replayRunIdOf(key => values[key])]) if (typeof id === "string" && id) ids.add(id);
+  }
+  for (const { metadata } of db.query("SELECT DISTINCT metadata FROM live_events WHERE trace_id=? AND metadata IS NOT NULL").iterate(runId) as Iterable<{ metadata: string }>) {
+    try { const { eventId, event_id, convoId } = JSON.parse(metadata) as Record<string, unknown>; for (const id of [eventId, event_id, convoId]) if (typeof id === "string" && id) ids.add(id); } catch { /* Nothing readable was reported here. */ }
   }
   return ids;
 }
