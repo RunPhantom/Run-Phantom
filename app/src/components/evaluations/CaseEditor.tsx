@@ -76,6 +76,8 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
   const older = useQuery({ queryKey: ["runs", "case-agent", runId], enabled: !saved && !!runId && !!runs.data && !listed, retry: false, queryFn: async ({ signal }) => (await lookupRunFacts([runId], signal)).get(runId) ?? null });
   const run = listed ?? older.data, agent = run ? agentOf(run) : snapshot?.runName ?? "", knownAgents = useMemo(() => [...new Set(runs.data?.map(agentOf))], [runs.data]);
   const linkedDataset = source.datasetId;
+  // Until the agent is known, the dataset that is filled in may be the wrong one.
+  const findingAgent = !saved && !!runId && datasetChoice === null && (runs.isLoading || older.isLoading);
   const datasetId = datasetChoice ?? (datasets.some(item => item.id === linkedDataset) ? linkedDataset : datasetToOffer(agent, datasets, knownAgents)) ?? NEW_DATASET, dataset = datasets.find(item => item.id === datasetId);
   const datasetName = newName ?? (agent ? `${agent} cases`.slice(0, L.MAX_NAME) : "");
   const failedTools = [...new Set(snapshot?.tools.filter(tool => tool.error && tool.name !== "Unavailable").map(tool => tool.name))];
@@ -132,6 +134,7 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
     if (!ownInput && !runId) return stop("Choose a source run or write the input yourself.");
     if (ownInput && !runId && !input.trim()) return stop("Write the input that the agent gets.");
     if (runId && !snapshot && !saved) return stop(evidence.isError ? "The source run could not be read. Choose another run or try again." : "The source run is still loading.");
+    if (findingAgent) return stop("The agent of this run is still being looked up. Save again in a moment.");
     if (!checks.length) return stop("Add at least one check. A case without checks cannot fail.");
     const loose = root.current?.querySelector<HTMLElement>("[data-unfinished]"), looseCheck = loose?.closest<HTMLElement>("[data-check]")?.dataset.check;
     if (loose && looseCheck) { setPane("checks"); setEditing(looseCheck); return stop(loose.dataset.unfinished!, () => loose.focus()); }
@@ -241,7 +244,7 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
     {!readOnly && <footer className="case-footer">
       {problem && <div className="evaluation-alert"><span role="alert">{problem.text}</span>{problem.conflict && <Button type="button" variant="outline" size="sm" onClick={() => void save(true)}>{problem.conflict.deleted ? "Add it back" : `Save over revision ${problem.conflict.latest.version}`}</Button>}</div>}
       <Verdict graded={graded} waiting={preview.waiting} snapshot={snapshot} failing={suggestions.some(item => item.selected)} />
-      <div className="case-footer-actions"><Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button><Button type="button" loading={busy} disabled={busy || !!saved && !changed} onClick={() => void save()}>Save case</Button></div></footer>}
+      <div className="case-footer-actions"><Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button><Button type="button" loading={busy} disabled={busy || findingAgent || !!saved && !changed} onClick={() => void save()}>Save case</Button></div></footer>}
     <CheckPicker open={picking} onOpenChange={setPicking} onPick={option => { picked.current = true; setPicking(false); add(option.create(facts), true); }}
       onCloseAutoFocus={event => { if (picked.current) event.preventDefault(); else pickerFocus.onCloseAutoFocus(event); }} />
   </div></UnfinishedText.Provider>;

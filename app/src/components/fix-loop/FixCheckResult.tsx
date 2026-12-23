@@ -88,9 +88,9 @@ function Elapsed({ ms }: { ms: number }) {
 }
 
 function SaveCase({ view, onChange }: { view: FixCheckView; onChange: (view: FixCheckView) => void }) {
-  const [open, setOpen] = useState(false), [name, setName] = useState(view.runName.slice(0, 128)), [chosen, setChosen] = useState<string | null>(null), [fresh, setFresh] = useState(view.agent.slice(0, 128)), id = useId(), first = useRef<HTMLInputElement>(null), link = useRef<HTMLAnchorElement>(null), opener = useRef<HTMLButtonElement>(null), saved = useRef(false), closed = useRef(false);
+  const [open, setOpen] = useState(false), [name, setName] = useState(view.runName.slice(0, 128)), [chosen, setChosen] = useState<string | null>(null), [named, setFresh] = useState<string | null>(null), id = useId(), first = useRef<HTMLInputElement>(null), link = useRef<HTMLAnchorElement>(null), opener = useRef<HTMLButtonElement>(null), saved = useRef(false), closed = useRef(false);
   const datasets = useQuery({ queryKey: ["evaluations", "datasets"], queryFn: evaluationsApi.datasets, enabled: open });
-  const run = useQuery({ queryKey: ["runs", "case-agent", view.runId], enabled: open, retry: false, queryFn: async ({ signal }) => (await lookupRunFacts([view.runId], signal)).get(view.runId) ?? null }), agent = run.data ? agentOf(run.data) : view.agent;
+  const run = useQuery({ queryKey: ["runs", "case-agent", view.runId], enabled: open, retry: false, queryFn: async ({ signal }) => (await lookupRunFacts([view.runId], signal)).get(view.runId) ?? null }), agent = run.data ? agentOf(run.data) : view.agent, fresh = named ?? agent.slice(0, 128);
   const room = datasets.data?.filter(item => item.caseCount < 50) ?? [], target = chosen ?? datasetToOffer(agent, room) ?? "new";
   const save = useMutation({ mutationFn: () => fixLoopApi.saveCase(view.id, { name: name.trim(), ...(target === "new" ? { newDataset: fresh.trim() } : { datasetId: target }) }), onSuccess: next => { saved.current = true; if (next.savedCase) rememberDataset(agent, next.savedCase.datasetId); onChange(next); } });
   useEffect(() => { if (open) first.current?.focus(); else if (closed.current) { closed.current = false; opener.current?.focus(); } }, [open]);

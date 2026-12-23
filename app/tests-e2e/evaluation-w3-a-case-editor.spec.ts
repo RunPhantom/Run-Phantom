@@ -303,3 +303,17 @@ test("a case of a second agent does not go into the dataset of the first one", a
   await page.goto(newCase(url, "twice"));
   await expect(picked).toHaveText(/^Support agent cases/);
 });
+
+test("a case cannot be saved before the agent of its run is known", async ({ page, request, runPhantom: { url } }) => {
+  await captureRefund(request, url, "twice");
+  let release = () => {};
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route(/\/api\/runs(\?|$)/, async route => { await held; await route.continue(); });
+  await page.goto(newCase(url, "twice"));
+  await expect(evidence(page)).toContainText("issue_refund");
+  const button = page.getByRole("button", { name: "Save case" });
+  await expect(button).toBeDisabled();
+  release();
+  await expect(button).toBeEnabled();
+  await saveCase(page, "Support agent cases", 2);
+});
