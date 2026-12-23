@@ -57,6 +57,14 @@ test("doctor before any install says the hooks are not installed", async () => {
   expect(result.error).toContain(process.platform === "win32" ? "not available on Windows" : `bun x runphantom-dev hooks install claude --global --cwd '${home}'`);
 });
 
+test("doctor keeps the original error when the database cannot be opened", async () => {
+  fs.writeFileSync(path.join(home, "hooks.db"), "not a database".repeat(100));
+  const result = await hooks("doctor", "claude", "--global", "--cwd", home);
+  expect(result.status).toBe(64);
+  expect(result.error).not.toContain("hooks are installed for this project");
+  expect(result.error).not.toMatch(/^\s+at /m);
+});
+
 test("doctor names a mistyped project folder", async () => {
   const missing = path.join(home, "typo");
   expect((await hooks("doctor", "claude", "--local", "--cwd", missing)).error).toContain(`Project folder not found: ${missing}`);

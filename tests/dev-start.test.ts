@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import net from "node:net";
 import path from "node:path";
 import { chooseDevPorts, devCommands, withLoopbackDirect, type PortProbe } from "../scripts/dev";
+import { isPortAnswering } from "../src/port-check";
 
 const probe = (busy: number[], runPhantom: number[] = []): PortProbe => ({
   isFree: async port => !busy.includes(port) && !runPhantom.includes(port),
@@ -66,7 +67,17 @@ test("the real probe sees a listener that is not Run Phantom", async () => {
   } finally { await new Promise(resolve => server.close(resolve)); }
 });
 
+test("a listening port answers and a closed one does not", async () => {
+  const server = net.createServer(socket => socket.destroy());
+  await new Promise<void>(resolve => server.listen(0, "0.0.0.0", resolve));
+  const { port } = server.address() as net.AddressInfo;
+  try { expect(await isPortAnswering(port)).toBe(true); }
+  finally { await new Promise(resolve => server.close(resolve)); }
+  expect(await isPortAnswering(port)).toBe(false);
+});
+
 test("loopback requests bypass a proxy and keep the existing exceptions", () => {
   expect(withLoopbackDirect({})).toBe("localhost,127.0.0.1");
   expect(withLoopbackDirect({ no_proxy: "intranet.example" })).toBe("intranet.example,localhost,127.0.0.1");
+  expect(withLoopbackDirect({ no_proxy: "a.example", NO_PROXY: "b.example" })).toBe("a.example,b.example,localhost,127.0.0.1");
 });

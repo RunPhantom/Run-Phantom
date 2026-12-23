@@ -170,7 +170,7 @@ export async function runDev(
 
 /** Loopback requests must not go through HTTP_PROXY: a proxy cannot reach this machine's ports. */
 export function withLoopbackDirect(env: NodeJS.ProcessEnv): string {
-  return [env.NO_PROXY || env.no_proxy, "localhost", "127.0.0.1"].filter(Boolean).join(",");
+  return [...new Set([env.no_proxy, env.NO_PROXY]), "localhost", "127.0.0.1"].filter(Boolean).join(",");
 }
 
 async function main(): Promise<void> {

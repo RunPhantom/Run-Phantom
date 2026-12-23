@@ -113,7 +113,8 @@ async function missingInstallation(argv: string[]): Promise<string | null> {
   let id: string;
   if (vendor === "cursor") id = (await import("./cursor-install")).cursorInstallationId(input.scope, path.join(global ? home : input.workspace, ".cursor/hooks.json"));
   else id = installationIdForSettings(input.scope, global ? path.join(path.resolve(process.env.CLAUDE_CONFIG_DIR || path.join(home, ".claude")), "settings.json") : path.join(input.workspace, ".claude/settings.local.json"));
-  if (new CodingHookStore(getDrizzleDb().$client).readInstallation(id)) return null;
+  const installed = new CodingHookStore(getDrizzleDb().$client).readInstallation(id);
+  if (installed && (!global || installed.registrations.some(value => value.registeredWorkspace === input.workspace))) return null;
   const absent = `No ${vendor} hooks are installed for this project.`;
   if (process.platform === "win32") return `${absent} Session capture is not available on Windows.`;
   return `${absent} Add them with:\n  ${IS_PACKAGED_RUNTIME ? "runphantom" : "bun x runphantom-dev"} hooks install ${vendor} --${input.scope} --cwd '${input.workspace.replace(/'/g, "'\\''")}'`;
@@ -126,7 +127,8 @@ export async function cmdCodingHooks(argv: string[], start?: HookDaemonStarter):
   }
   try { console.log(JSON.stringify(await (argv[0] === "activate-context-v2" ? manageClaudeContextActivation(activationIds(argv)) : manageClaudeHooks(command(argv), start)))); return 0; }
   catch (error) {
-    const missing = argv[0] === "doctor" ? await missingInstallation(argv) : null;
+    // An unreadable database fails this lookup too; the original error is then the one to show.
+    const missing = argv[0] === "doctor" ? await missingInstallation(argv).catch(() => null) : null;
     if (missing) console.error(missing);
     else console.error(error instanceof Error ? error.message : "Hook management unavailable");
     return 64;
