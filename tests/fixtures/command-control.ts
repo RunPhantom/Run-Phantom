@@ -447,6 +447,11 @@ await play({
     const gate = async () => { const [row] = await api<Array<{ latestExperimentId: string; gate: string | null; outdated: boolean; trend: unknown[] }>>("/api/evaluations/overview"); return [row.latestExperimentId, row.gate, row.outdated, row.trend.length]; };
     const before = await gate(); assert.deepEqual(before, [failed.id, "blocked", false, 2]);
     plan({}); await prove(0, [...proof, ...GO, "--runs", "2"], /Fixed 2 of 2/); assert.deepEqual(await gate(), before);
+    // Neither does its own report, and nobody can approve it as the baseline.
+    await prove(0, [...proof, ...GO, "--runs", "1"], /Fixed 1 of 1/); const single = await latest(), report = await api<EvaluationReport>(`/api/evaluations/experiments/${single.id}/report?baseline=${good.id}`);
+    assert.deepEqual([report.gate.pass, report.gate.decision], [false, "noDecision"]); assert.match(report.gate.reasons.join(" "), /proof of a fix cannot decide a release/);
+    assert.match((await api<{ error: string }>(`/api/evaluations/datasets/${good.datasetId}/baselines`, 409, { version: single.datasetVersion, experimentId: single.id, acceptFailures: true })).error, /proof of a fix only repeats one failed case/);
+    assert.deepEqual(await gate(), before);
     // A proof of the old failure does not make a newer result look out of date either.
     save({ ...value, cases: value.cases.map(item => ({ ...item, rules: [...item.rules, noTool] })) }); await expectCode(0, [...GO, "--apply"], /Passed/); const now = await gate(); assert.deepEqual(now.slice(1, 3), ["noDecision", false]);
     plan({ "*": { output: "no" } }); await prove(1, [...proof, ...GO, "--runs", "1"], /Still failing 1 of 1/); assert.deepEqual(await gate(), now);

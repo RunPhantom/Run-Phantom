@@ -42,6 +42,7 @@ const PROBLEMS: Readonly<Record<GateProblem, { reason: string; text: string; bas
   invalidGate: { reason: "The saved gate is not valid.", text: "The saved gate is not valid.", baseline: "The gate saved with the baseline is not valid." },
   unfinished: { reason: "Experiment has not completed.", text: "This experiment has not finished.", baseline: "The baseline has not finished." },
   outdated: { reason: OUTDATED, text: OUTDATED, baseline: "The baseline is out of date." },
+  proof: { reason: "The proof of a fix cannot decide a release.", text: "The proof of a fix cannot decide a release, because it only repeats one failed case.", baseline: "The baseline is the proof of a fix, which only repeats one failed case." },
   promptRun: { reason: "A prompt run cannot decide a release.", text: "A prompt run cannot decide a release, because it never ran your agent.", baseline: "The baseline is a prompt run, which never ran your agent." },
   passMissing: { reason: COMPARISON_PROBLEMS.passMissing, text: COMPARISON_PROBLEMS.passMissing, baseline: "Some passes of the baseline are missing." },
   inconsistent: { reason: "The evidence for this decision is not consistent.", text: "The evidence for this decision is not consistent.", baseline: "The saved evidence of the baseline is not consistent." },
