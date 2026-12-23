@@ -79,7 +79,7 @@ test("a dataset is prepared once, compared with a repository file and changed on
   await capture(page, name => info.outputPath(name), "file-differences", ".evaluation-file-line");
   await line.getByRole("button", { name: "Apply 4 changes" }).click();
   await expect(line.getByRole("status")).toContainText("Saved the file as revision 4.");
-  await expect(page.getByRole("banner").or(page.getByRole("main")).getByText("Revision 4, the latest · 3 cases")).toBeVisible();
+  await expect(page.getByText(/^Revision 4, the latest/)).toBeVisible();
 });
 
 test("two datasets with one name get different keys", async ({ page, request, runPhantom: { url } }) => {

@@ -11,6 +11,7 @@ import { checkToolPath, countAttempts, explainTools } from "./tool-policy";
 import { explainBudget, explainErrors, explainMismatch } from "./reasons";
 import { shown } from "./checks/parsing";
 import { isMasked } from "./tool-response";
+import { hidesArgument, holdsMask, isMaskedAt } from "./checks/masks";
 import { checkFor, evidenceGap, isNewCodeRule, readsTools } from "./checks";
 import { CODE_EVALUATOR_VERSION, evaluatorVersion, RUBRIC_EVALUATOR_VERSION } from "./evaluator-versions";
 
@@ -153,7 +154,7 @@ export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEv
         unavailable = true; continue;
       }
       const serialized = JSON.stringify(captured.value);
-      if (serialized === undefined || UNAVAILABLE_EVIDENCE.test(serialized)) { unavailable = true; continue; }
+      if (serialized === undefined || UNAVAILABLE_EVIDENCE.test(serialized) || hidesArgument(snapshot, captured.value, rule.path)) { unavailable = true; continue; }
       const selected = selectPath(captured.value, rule.path);
       const matches = selected.found && structurallyEqual(selected.value, rule.equals);
       observations.push({ spanId: tool.spanId, found: selected.found, value: selected.value });
@@ -193,6 +194,7 @@ export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEv
   }
   if (rule.kind === "json") return make("pass", "The response is valid JSON.", json, "valid JSON", spanIds);
   const selected = selectPath(json, rule.path);
+  if (output.masked && (isMaskedAt(json, rule.path) || holdsMask(selected.value))) return unknown("This part of the response was masked.");
   if (!selected.found) return make("fail", explainMismatch("Response JSON", rule.path, selected, rule.equals), null, rule.equals, spanIds);
   if (UNAVAILABLE_EVIDENCE.test(JSON.stringify(selected.value))) return unknown("This part of the response is redacted or shortened.");
   const pass = structurallyEqual(selected.value, rule.equals);

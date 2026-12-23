@@ -44,7 +44,9 @@ export function suggestChecks(run: Snapshot, good: Snapshot | null = null, linke
     const key = JSON.stringify(parsed);
     if (!found.some(item => JSON.stringify(item.rule) === key)) found.push({ rule: parsed, selected, why });
   };
-  const calls = toolInventory(run).calls, goodCalls = good && toolInventory(good).calls;
+  // Steps that may repeat another one are no reason to suggest a limit.
+  const certain = (snapshot: Snapshot) => toolInventory(snapshot).calls?.filter(call => !call.sameCallAs) ?? null;
+  const calls = certain(run), goodCalls = good && certain(good);
 
   if (calls) {
     const covered = new Set<string>();
