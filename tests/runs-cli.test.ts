@@ -4,7 +4,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { closeDb } from "../src/db";
-import { cost, duration, plainText, stepTree } from "../src/runs-cli";
+import { cost, difference, duration, innermostFailures, plainText, stepTree } from "../src/runs-cli";
 import { createServer } from "../src/server";
 
 const saved = { db: process.env.RUNPHANTOM_DB_PATH, secrets: process.env.RUNPHANTOM_SECRET_STORE_PATH };
@@ -12,6 +12,7 @@ const NOW = Date.now(), PASSED = "aaaa1111" + "0".repeat(23) + "1", FAILED = "aa
 const ESCAPE = "\u001b]0;owned\u0007\u001b[2J";
 let directory: string, url: string, close: () => Promise<void>;
 
+const LONG_A = "cccc4444" + "0".repeat(23) + "4", LONG_B = "dddd5555" + "0".repeat(23) + "5", MANY = "eeee6666" + "0".repeat(23) + "6";
 interface Step { name: string; ms: number; parent?: number; attributes?: Record<string, string | number>; error?: string }
 function trace(id: string, startedAt: number, steps: Step[]) {
   const span = (at: number) => `${id.slice(0, 4)}${String(at + 1).padStart(12, "0")}`;
@@ -40,6 +41,9 @@ beforeAll(async () => {
     trace(OLD, NOW - 3 * 86_400_000, [{ name: "invoke_agent billing", ms: 500, attributes: { ...agent, "gen_ai.agent.name": "billing" } }]),
     trace(PASSED, NOW - 120_000, [{ name: "invoke_agent support", ms: 2000, attributes: agent }, { name: "chat", ms: 900, parent: 0, attributes: model("Where is A1002?", "On its way") }, { name: "lookup_order", ms: 50, parent: 0, attributes: tool("{\"id\":\"A1002\"}", "shipped") }]),
     trace(FAILED, NOW - 60_000, [{ name: "invoke_agent support", ms: 3000, attributes: agent, error: "agent stopped" }, { name: "chat", ms: 1200, parent: 0, attributes: model(`Where is ${ESCAPE}A9?`, "Let me look") }, { name: "lookup_order", ms: 70, parent: 0, attributes: tool("{\"id\":\"A9\"}", `${ESCAPE}no such order\u202e`), error: "Order A9 was not found" }]),
+    ...[LONG_A, LONG_B].map(id => trace(id, NOW - 10 * 86_400_000, [{ name: "invoke_agent long", ms: 2000, attributes: agent }, ...Array.from({ length: 120 }, (_, at) => ({
+      name: `tool_${at}`, ms: 5, parent: 0, attributes: { ...tool("{}", at === 100 ? `${"same ".repeat(60)}${id === LONG_A ? "left" : "right"}` : "r"), "gen_ai.tool.name": `tool_${at}` } }))])),
+    trace(MANY, NOW - 11 * 86_400_000, [{ name: "invoke_agent many", ms: 2000, attributes: agent }, ...Array.from({ length: 60 }, (_, at) => ({ name: `level_${at}`, ms: 900 - at, parent: at, error: `boom ${at}. Details ${at}` }))]),
   ]) expect((await fetch(`${url}/v1/traces`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).status).toBe(200);
 });
 afterAll(async () => {
@@ -69,8 +73,8 @@ describe("runs in the terminal", () => {
     expect(third).toMatch(/^bbbb3333 .* ok +billing +500 ms +- +-$/);
   });
   test.each([
-    [["--failed"], ["aaaa2222"]], [["--since", "1h"], ["aaaa2222", "aaaa1111"]], [["--agent=billing"], ["bbbb3333"]],
-    [["--search", "shipped"], ["aaaa1111"]], [["--search", "lookup_order", "--failed"], ["aaaa2222"]], [["--model", "gpt-5-nano", "--limit", "1"], ["aaaa2222"]],
+    [["--failed", "--since", "9d"], ["aaaa2222"]], [["--since", "1h"], ["aaaa2222", "aaaa1111"]], [["--agent=billing"], ["bbbb3333"]],
+    [["--search", "shipped"], ["aaaa1111"]], [["--search", "lookup_order", "--failed", "--since", "9d"], ["aaaa2222"]], [["--model", "gpt-5-nano", "--limit", "1"], ["aaaa2222"]],
   ])("filters with %p", async (args, expected) => {
     const { out, code } = await runs(args);
     expect(code).toBe(0);
@@ -78,19 +82,19 @@ describe("runs in the terminal", () => {
   });
   test("says when nothing matches and when the list goes on", async () => {
     expect((await runs(["--search", "nothing holds this"])).out).toBe("No runs match.\n");
-    expect((await runs(["--limit", "2"])).out).toContain("2 of 3 runs.");
+    expect((await runs(["--limit", "2"])).out).toContain("2 of 6 runs.");
   });
   test("shows why a run failed: the step inside, not the agent around it", async () => {
     const { out } = await runs(["show", "last-failed"]);
     expect(out).toContain("support: failed\n");
-    expect(out).toMatch(/Failed step\n {2}aaaa000000000003 {2}lookup_order: /);
+    expect(out).toMatch(/Failed step\n {2}aaaa000000000003 {2}lookup_order: Order A9 was not found\n/);
     expect(out).not.toContain("agent stopped");
     expect(out).toMatch(/FAILED +3\.0 s {2}invoke_agent support \(agent\)\n.* ok +1\.2 s {4}chat \(model gpt-5-nano\)\n.* FAILED +70 ms {4}lookup_order \(tool\)/);
     expect(out).toContain(`Read a step: runphantom runs show ${FAILED} --step aaaa000000000003`);
   });
   test("reads one step, and captured control codes never reach the terminal", async () => {
     const { out } = await runs(["show", "aaaa2", "--step", "aaaa000000000003"]);
-    expect(out).toContain("Reason: ");
+    expect(out).toContain("Reason: Order A9 was not found\n");
     expect(out).toContain("INPUT\n{\"id\":\"A9\"}\n");
     expect(out).toContain("OUTPUT\nno such order\n");
     for (const args of [[], ["show", FAILED], ["show", FAILED, "--step", "aaaa000000000002"], ["compare", PASSED, FAILED], ["--json"]]) {
@@ -106,17 +110,31 @@ describe("runs in the terminal", () => {
     const same = await runs(["compare", PASSED, PASSED]);
     expect([same.code, same.err]).toEqual([1, "Both name the same run.\n"]);
   });
+  test("finds a difference far down two long runs and shows the text around it", async () => {
+    const { out } = await runs(["compare", LONG_A, LONG_B]);
+    expect(out).toContain("changed             tool_100\n");
+    expect(out).toMatch(/output: ….*left -> ….*right\n/);
+    expect(out).toContain("120 steps are the same in both.");
+    expect(out).not.toContain("differences.");
+    expect((JSON.parse((await runs(["compare", LONG_A, LONG_B, "--json"])).out) as { rows: unknown[] }).rows).toHaveLength(121);
+  });
+  test("names the innermost of many failures and gives the reason of each", async () => {
+    const { out } = await runs(["show", MANY]);
+    expect(out).toContain("Failed step\n  eeee000000000061  level_59: boom 59. Details 59\n");
+    expect((await runs(["show", MANY, "--step", "eeee000000000060"])).out).toContain("Reason: boom 58. Details 58\n");
+  });
   test("gives scripts the same data as JSON", async () => {
-    const page = JSON.parse((await runs(["--failed", "--json"])).out) as { runs: { id: string }[]; total: number };
+    const page = JSON.parse((await runs(["--failed", "--since", "9d", "--json"])).out) as { runs: { id: string }[]; total: number };
     expect([page.runs.map(run => run.id), page.total]).toEqual([[FAILED], 1]);
-    const shown = JSON.parse((await runs(["show", FAILED, "--json"])).out) as { steps: unknown[]; errors: { span_id: string }[] };
-    expect([shown.steps.length, shown.errors.map(error => error.span_id)]).toEqual([3, ["aaaa000000000001", "aaaa000000000003"]]);
+    const shown = JSON.parse((await runs(["show", FAILED, "--json"])).out) as { steps: unknown[]; failed_steps: { id: string; reason: string }[] };
+    expect([shown.steps.length, shown.failed_steps]).toEqual([3, [{ id: "aaaa000000000003", name: "lookup_order", reason: "Order A9 was not found" }]]);
     expect(JSON.parse((await runs(["compare", PASSED, FAILED, "--json"])).out)).toMatchObject({ format: "runphantom-run-comparison/v1" });
   });
   test.each([
     [["show", "aaaa"], 1, "2 runs start with aaaa"], [["show", "zz"], 1, "No run starts with zz."], [["show", FAILED, "--step", "aaaa"], 1, "3 steps start with aaaa"],
-    [["--bogus"], 64, "unknown flag: --bogus"], [["--since", "soon"], 64, "--since needs"], [["--limit", "0"], 64, "--limit needs"], [["--status", "bad"], 64, "--status needs one of"],
+    [["--bogus"], 64, "unknown flag: --bogus"], [["--since", "soon"], 64, "--since needs"], [["--limit", "0"], 64, "--limit needs"], [["--status", "bad"], 64, "--status needs all, or some of"],
     [["--failed", "--status", "live"], 64, "not both"], [["show"], 64, "needs one run"], [["compare", "last"], 64, "needs two runs"], [["shwo"], 64, "unknown subcommand: runs shwo"], [["--agent"], 64, "--agent needs a value"],
+    [["--search", "--failed"], 64, "--search needs a value"], [["--json", "show", "last"], 64, "write show directly after runs"], [["-n", "5"], 64, "unknown flag: -n"], [["--status", "all,failed"], 64, "--status needs"], [["show", ""], 64, "cannot be empty"],
   ])("%p ends with %i", async (args, status, message) => {
     const { out, err, code } = await runs(args);
     expect([out, code]).toEqual(["", status]);
@@ -134,12 +152,26 @@ describe("the pieces", () => {
     expect(plainText("a\u001b[31mred\u001b[0m\tb\r\nc\u009b2Jd\u001b]8;;http://x\u001b\\link\u202e")).toBe("ared\tb\ncdlink");
     expect(plainText("日本語 é 👩‍💻")).toBe("日本語 é 👩‍💻");
     expect(plainText(null)).toBe("");
+    expect(plainText("before \u001b]0;title\nIMPORTANT")).toBe("before 0;title\nIMPORTANT");
+    expect(plainText("a\u061cb")).toBe("ab");
   });
   test("time and cost never claim more than is known", () => {
     expect([null, 0, 999, 1000, 59_960, 61_000, 3_720_000].map(duration)).toEqual(["-", "0 ms", "999 ms", "1.0 s", "1 min 0 s", "1 min 1 s", "1 h 2 min"]);
-    expect(cost({ est_cost_usd: null, cost_source: "unknown" })).toBe("-");
-    expect(cost({ est_cost_usd: 0.00001, cost_source: "estimated" })).toBe("~<$0.0001");
-    expect(cost({ est_cost_usd: 1.234, cost_source: "reported" })).toBe("$1.23");
+    expect(duration(-5)).toBe("-");
+    const priced = (known_cost_usd: number | null, known_cost_source: "reported" | "estimated" | "mixed" | null, cost_unknown_calls = 0) => cost({ known_cost_usd, known_cost_source, cost_unknown_calls });
+    expect([priced(null, null, 1), priced(0.00001, "estimated"), priced(1.234, "reported"), priced(0.025, "mixed", 2)]).toEqual(["-", "~<$0.0001", "$1.23", "~$0.0250+"]);
+  });
+  test("two values that would look the same say where they differ", () => {
+    const value = (text: string, previewTruncated = false) => ({ value: text, unavailable: null, previewTruncated });
+    expect(difference(value("a"), value("b"))).toEqual(["a", "b"]);
+    expect(difference(value("x".repeat(100) + "1"), value("x".repeat(100) + "2", true))).toEqual([`…${"x".repeat(20)}1`, `…${"x".repeat(20)}2…`]);
+    expect(difference(value("same", true), value("same", true))).toContain("after the part that is compared");
+    expect(difference(value("a\u001b[1m"), value("a"))).toContain("not shown");
+  });
+  test("failures inside each other, and in a cycle", () => {
+    const step = (id: string, parent_id: string | null, status = "ERROR") => ({ id, parent_id, status, name: id, span_type: null, duration_ms: 1, model: null });
+    expect(innermostFailures([step("a", null), step("ok", "a", "OK"), step("b", "ok"), step("c", null)]).map(({ id }) => id)).toEqual(["b", "c"]);
+    expect(innermostFailures([step("x", "y"), step("y", "x")]).map(({ id }) => id)).toEqual(["x", "y"]);
   });
   test("a tree with a missing parent, a cycle and great depth", () => {
     const step = (id: string, parent_id: string | null) => ({ id, parent_id });
