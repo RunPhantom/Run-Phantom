@@ -76,7 +76,8 @@ export async function removeConfiguredCodexHooks(home = os.homedir()): Promise<n
   let resolved: string;
   try { resolved = await realpath(home); } catch (e) { if (missing(e)) return 0; throw e; }
   const root = stateRoot(resolved);
-  try { await privateDirectory(root); } catch (e) { if (missing(e)) return 0; throw e; }
+  // privateDirectory refuses every folder on Windows, so look for the folder first.
+  try { await lstat(root); await privateDirectory(root); } catch (e) { if (missing(e)) return 0; throw e; }
   const names = (await readdir(root)).filter(n => /^[a-f0-9]{32}\.json$/.test(n));
   if (names.length > 64) fail("registration_limit");
   for (const name of names) {
