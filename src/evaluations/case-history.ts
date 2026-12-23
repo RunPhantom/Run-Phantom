@@ -74,6 +74,19 @@ export function fullRuns(datasetId: string, summaries: readonly ExperimentSummar
   });
 }
 
+/** Marks a case that was asked for and never started, because the run stopped before it. */
+export const NOT_STARTED = "The run stopped before this case.";
+/**
+ * The newest run that was meant for every case and is not running any more, also one that broke or was stopped. It is newer than any
+ * result before it, so it must not hide behind one that passed. Runs that a person picked for some cases say nothing about the
+ * others, so they count only with a failure. `summaries` come from `listWithBatches`.
+ */
+export function latestRun(datasetId: string, summaries: readonly ExperimentSummary[]): ExperimentSummary | undefined {
+  const active = ({ status }: ExperimentSummary) => status === "queued" || status === "running";
+  return summaries.find(item => item.datasetId === datasetId && !item.derivedFrom && !item.origin && !active(item) && item.batchResult?.state !== "running"
+    && !item.partial?.missing.some(({ reason, detail }) => reason === "notSelected" && detail !== NOT_STARTED) && (!item.partial || !!item.batch || item.summary.fail > 0));
+}
+
 /** Steps that arrive after the grading take a finished result back, and that always changes the counts of its pass. */
 export const passState = (batchId: string, summaries: readonly ExperimentSummary[]): string => JSON.stringify([batchId, ...summaries.filter(item => item.batch?.id === batchId).map(({ id, summary }) => [id, summary])]);
 type Verdicts = Map<string, Status>;

@@ -1,5 +1,5 @@
 import { approvedFor, currentBaseline } from "./baselines";
-import { currentResult, datasetHistory, fullRuns, passState, verdictCounts } from "./case-history";
+import { currentResult, datasetHistory, latestRun, listWithBatches, passState, verdictCounts } from "./case-history";
 import type { DatasetOverview } from "./experiments-protocol";
 import { decideGate, OUTDATED, type GateResult } from "./gate";
 import type { ExperimentSummary } from "./protocol";
@@ -28,13 +28,13 @@ function decide(service: EvaluationService, candidateId: string, baselineId: str
 }
 
 export function overview(service: EvaluationService): DatasetOverview[] {
-  const summaries = store.listExperiments(), names = new Map(summaries.map(item => [item.id, item.name]));
+  const summaries = listWithBatches(), names = new Map(summaries.map(item => [item.id, item.name]));
   return store.listDatasets().map(({ id: datasetId }) => {
     const versions = new Map<number, boolean>(), outdatedAt = (item: ExperimentSummary) => {
       if (!versions.has(item.datasetVersion)) versions.set(item.datasetVersion, isOutdated(item));
       return versions.get(item.datasetVersion)!;
     };
-    const run = fullRuns(datasetId, summaries)[0], baseline = currentBaseline(datasetId);
+    const run = latestRun(datasetId, summaries), baseline = currentBaseline(datasetId);
     const latest = run && currentResult(run, summaries, baseline?.experimentId ?? null, outdatedAt);
     const counts = latest ? verdictCounts(latest, summaries) : null, outdated = !!latest && outdatedAt(latest);
     const row: DatasetOverview = { datasetId, latestExperimentId: latest?.id ?? null, baselineId: baseline?.experimentId ?? null, gate: null, regressions: 0, inconclusive: counts?.inconclusive ?? 0, summary: null,

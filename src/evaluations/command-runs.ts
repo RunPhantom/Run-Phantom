@@ -13,6 +13,7 @@ import { EXECUTION_LIMITS as L } from "./execution-protocol";
 import type { ExecutionRuntime } from "./execution-runtime";
 import type { MountGuarded } from "./extensions/types";
 import { changedSince, claimsOf, traceState, type GradedTrace } from "./late-steps";
+import { NOT_STARTED } from "./case-history";
 import type { GradedCase, LateStepWatch } from "./late-watch";
 import { COST_LIMIT_REACHED } from "./judge-consent";
 import { loadSnapshot } from "./loader";
@@ -280,7 +281,7 @@ export class CommandRuns {
         // instead, because all passes of one batch must be about the same cases.
         missing: revision.cases.filter(item => !graded.has(item.id)).map((item): MissingCase => {
           const left = !selected.has(item.id) || stop && pass === 1 && !byCase.has(item.id);
-          return { caseId: item.id, caseName: item.name, ...(left ? { reason: "notSelected" } : { reason: "noRun", detail: byCase.get(item.id)?.trace?.reason ?? (item.input === null ? "This case has no input to give to the command." : "The command was stopped before this run.") }) };
+          return { caseId: item.id, caseName: item.name, ...(left ? { reason: "notSelected", ...(selected.has(item.id) ? { detail: NOT_STARTED } : {}) } : { reason: "noRun", detail: byCase.get(item.id)?.trace?.reason ?? (item.input === null ? "This case has no input to give to the command." : "The command was stopped before this run.") }) };
         }),
         // One limit covers every pass, because the judge counts all of them under the ID of the batch.
         origin: { batch: { id: session.id, pass, passes: request.runsPerCase, minPassing: request.minPassing } }, ...(judged && consent ? { judgeConsent: consent } : {}) });
