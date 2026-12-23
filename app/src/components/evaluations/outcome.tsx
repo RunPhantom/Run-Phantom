@@ -12,11 +12,11 @@ export function Outcome({ status, text, quiet = false }: { status: Status | null
   return <span className="results-outcome" data-outcome={status ?? "waiting"}><Icon aria-hidden="true" /><span className={quiet ? "sr-only" : undefined}>{words}</span></span>;
 }
 
-export function CopyText({ text, label, variant = "outline" }: { text: string; label: string; variant?: "outline" | "ghost" }) {
+export function CopyText({ text, label, variant = "outline", disabled = false }: { text: string; label: string; variant?: "outline" | "ghost"; disabled?: boolean }) {
   const [state, setState] = useState<"" | "copied" | "blocked">("");
   useEffect(() => { if (state !== "copied") return; const timer = setTimeout(() => setState(""), 2000); return () => clearTimeout(timer); }, [state]);
   return <span className="inline-flex min-w-0 flex-wrap items-center gap-2">
-    <Button type="button" size="sm" variant={variant} onClick={() => { void Promise.resolve().then(() => navigator.clipboard.writeText(text)).then(() => setState("copied"), () => setState("blocked")); }}>
+    <Button type="button" size="sm" variant={variant} disabled={disabled} onClick={() => { void Promise.resolve().then(() => navigator.clipboard.writeText(text)).then(() => setState("copied"), () => setState("blocked")); }}>
       {state === "copied" ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}{state === "copied" ? "Copied" : label}</Button>
     <span role="status" className={state === "blocked" ? "evaluation-meta select-all [overflow-wrap:anywhere]" : "sr-only"}>{state === "copied" ? `${label}: copied` : state === "blocked" ? text : ""}</span>
   </span>;

@@ -226,6 +226,8 @@ export function decideGate(evidence: GateEvidence, limits: GateLimits = {}): Gat
     block(null, `${countOf(failed.length, "case")} failed.${policy.minPassRate < 1 ? " Without a baseline, every case must pass." : ""}`);
   }
   if (unknown.length) block(null, `${countOf(unknown.length, "case")} could not be checked.`);
+  const hidden = broken.length - regressed.length - newlyFailing.length;
+  if (hidden) block(`${hidden} case(s) that could not be compared fail something that passed in the baseline.`, `${countOf(hidden, "case that could not be compared fails", "cases that could not be compared fail")} something that passed in the baseline.`);
   if (notCompared.length) block("Baseline comparison contains inconclusive cases.", comparedOnly.length ? `${countOf(comparedOnly.length, "case")} could not be compared.` : null);
 
   if (fresh.length) {

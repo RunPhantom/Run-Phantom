@@ -57,9 +57,10 @@ test("the gate lists what is not met, opens those cases and writes limits into t
   await line.getByLabel("Most extra tokens per case").fill("100");
   await expect(needs).toContainText("Tokens rise by at most 100 per case");
   await line.getByRole("button", { name: "Copy CI command" }).click();
-  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`bun scripts/check-evaluation.ts --experiment ${after.id} --baseline approved --max-token-increase 100 --format markdown`);
-  await line.getByLabel("Most extra tokens per case").fill("1.5");
-  await expect(line).toContainText("No decision"); await expect(line).toContainText("A limit is not a valid number.");
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(`bun scripts/check-evaluation.ts --experiment ${after.id} --baseline approved --url ${url} --max-token-increase 100 --format markdown`);
+  const limit = gate(page).getByLabel("Most extra tokens per case"), copy = gate(page).getByRole("button", { name: "Copy CI command" });
+  for (const text of ["1e3", "-5", "2.5", "many"]) { await limit.fill(text); await expect(gate(page).getByRole("status").first()).toHaveText("Most extra tokens per case is not a valid limit. Use a plain number of 0 or more, without decimals."); await expect(copy).toBeDisabled(); }
+  await limit.fill("100"); await expect(copy).toBeEnabled();
 });
 
 test("after a check changed, the baseline is graded again without an agent call", async ({ page, request, runPhantom: { url } }) => {
@@ -285,6 +286,29 @@ test("the case list stays where a keyboard reader went when the window changes",
   expect(await list.evaluate(box => box.scrollTop)).toBeGreaterThan(300);
 });
 
+test("baseline runs can be added one case at a time", async ({ page, request, runPhantom: { url } }) => {
+  const inputs = ["Is my card safe?", "Do you ship abroad?"], rules = [says("Yes")], capture = (input: string) => captureRun(request, url, { input, reply: "Yes.", tools: [] });
+  const dataset = await createDataset(request, url, "Shop questions", [{ name: "Opening hours", input: "Are you open?", rules }]), before = await gradeRuns(request, url, dataset, [await capture("Are you open?")], "old"); await approve(request, url, before);
+  const next = await editDataset(request, url, dataset, cases => [...cases, ...inputs.map(input => ({ name: input, input, rules }))]);
+  const older = [await capture(inputs[0]), await capture(inputs[1])], after = await gradeRuns(request, url, next, [await capture("Are you open?"), await capture(inputs[0]), await capture(inputs[1])], "new");
+  await page.goto(`${url}/evaluations/compare?candidate=${after.id}&baseline=approved`);
+  const pane = comparison(page), dialog = page.getByRole("dialog", { name: "Add baseline runs" }), open = pane.getByRole("button", { name: "Add baseline runs" });
+  await expect(pane.getByRole("button", { name: "New cases 2" })).toBeVisible();
+  await open.click(); await dialog.getByLabel(inputs[0]).selectOption(older[0]); await dialog.getByRole("button", { name: "Use 1 run" }).click();
+  await expect(pane.getByRole("button", { name: "New cases 1" })).toBeVisible();
+  await open.click(); await expect(dialog.getByLabel(inputs[0])).toHaveValue(older[0]);
+  await dialog.getByLabel(inputs[1]).selectOption(older[1]); await dialog.getByRole("button", { name: "Use 2 runs" }).click();
+  await expect(pane.getByRole("button", { name: "Still passing 3" })).toBeVisible();
+  await expect(pane.getByRole("button", { name: /New cases/ })).toHaveCount(0); await expect(gate(page)).toContainText("Passes");
+});
+
+test("the sample on the empty overview agrees with itself", async ({ page, runPhantom: { url } }) => {
+  await page.goto(`${url}/evaluations`);
+  const rows = await page.locator("[data-evaluations-ghost]").innerText();
+  const cases = [...rows.matchAll(/(\d+) cases/g)].map(match => match[1]), totals = [...rows.matchAll(/\d+ of (\d+) passed/g)].map(match => match[1]);
+  expect(cases).toHaveLength(3); expect(totals).toEqual(cases);
+});
+
 test("choosing a case keeps the whole list when nothing regressed", async ({ page, request, runPhantom: { url } }) => {
   const names = ["Track a parcel", "Say which card was charged", "Find a lost invoice"], pane = comparison(page), evidence = pane.getByRole("group", { name: "Case evidence" });
   const dataset = await createDataset(request, url, "Support agent", names.map(name => ({ name, input: `${name}, please.`, rules: [says("Friday")] })));
@@ -301,7 +325,7 @@ test("choosing a case keeps the whole list when nothing regressed", async ({ pag
 test("a baseline case that no other run can complete says what to do instead", async ({ page, request, runPhantom: { url } }) => {
   const rules = [{ kind: "tools" as const, operation: "forbidden" as const, names: ["issue_refund"] }], input = "Refund it.", capture = (tools: string[]) => captureRun(request, url, { input, reply: "Done.", tools });
   const dataset = await createDataset(request, url, "Refunds", [{ name: "No refund yet", input, rules }]), before = await gradeRuns(request, url, dataset, [await capture(["issue_refund"])], "old"); await approve(request, url, before);
-  const next = await editDataset(request, url, dataset, cases => cases.map(item => ({ ...item, name: "No early refund" }))), after = await gradeRuns(request, url, next, [await capture([])], "new");
+  const next = await editDataset(request, url, dataset, cases => cases.map(item => ({ ...item, name: "No early refund", rules: [{ kind: "tools" as const, operation: "forbidden" as const, names: ["send_voucher"] }] }))), after = await gradeRuns(request, url, next, [await capture([])], "new");
   await page.goto(`${url}/evaluations/compare?candidate=${after.id}&baseline=approved`);
   await expect(comparison(page)).toContainText("1 baseline case cannot be completed with another run, because the saved run already failed a check or was judged: No early refund.");
   await expect(comparison(page).getByRole("button", { name: "Add baseline runs" })).toHaveCount(0);

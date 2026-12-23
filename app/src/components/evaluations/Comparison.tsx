@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { evaluationsApi, type ExperimentSummary } from "../../api/evaluations";
 import { experimentsApi } from "../../api/evaluations-c";
 import type { GateEvidence } from "../../../../src/evaluations/gate";
+import type { Assignment, Experiment, RegradePlan } from "../../../../src/evaluations/protocol";
 import { useRegisterShortcuts } from "../../shell/commands";
 import { plural } from "../../utils/helpers";
 import { Button } from "../ui/button";
@@ -64,8 +65,10 @@ export function ExperimentComparison({ experiments, selection, onSelect }: { exp
   useEffect(() => { setPreparing(false); setError(""); setNotice(""); setAdding(false); }, [baseline, candidateId]);
   useEffect(() => { if (view && !waiting) setPreparing(false); }, [view, waiting]);
   const cases = useMemo(() => comparison ? changedCases(comparison) : [], [comparison]), { change, hidden, missing } = linkedCase(cases, selection.caseId, selection.change), shown = cases.filter(item => change === "all" || item.change === change);
+  const comparedId = view?.baselineId ?? "", before = useQuery({ queryKey: ["evaluations", "experiment", comparedId], queryFn: ({ signal }) => evaluationsApi.experiment(comparedId, signal), enabled: adding && !!comparedId });
   const source = view?.baselineId ? experiments.find(item => item.id === view.baselineId) : undefined, original = source?.derivedFrom?.experimentId ?? view?.baselineId ?? null;
   const plan = useQuery({ queryKey: ["evaluations", "regrade-plan", original, subject?.datasetVersion], queryFn: ({ signal }) => experimentsApi.regradePlan(original!, { version: subject!.datasetVersion }, signal), enabled: !!original && !!subject && !!source?.derivedFrom && original === approved?.experimentId, retry: false });
+  const approvedRuns = useQuery({ queryKey: ["evaluations", "experiment", original], queryFn: ({ signal }) => evaluationsApi.experiment(original!, signal), enabled: adding && !!original });
   const planned = original === approved?.experimentId ? plan.data?.cases ?? [] : [];
   const settled = planned.filter(item => item.evidence === "needsRun" && !item.acceptsRun && comparison?.cases.some(row => row.caseId === item.caseId && row.baseline === "inconclusive"));
   const gaps = planned.filter(item => item.acceptsRun && comparison?.cases.some(row => row.caseId === item.caseId && row.baseline === "inconclusive") || item.evidence === "newCase" && comparison?.newCases?.some(row => row.caseId === item.caseId));
@@ -113,7 +116,14 @@ export function ExperimentComparison({ experiments, selection, onSelect }: { exp
       </div>}
     </div>}
     {regrading && subject && <RegradeDialog experiment={subject} mode="rules" onClose={() => setRegrading(false)} onStarted={next => { setRegrading(false); void refresh(); onSelect({ candidate: next.id, caseId: "", change: "" }, false); }} />}
-    {adding && plan.data && full.data && <BaselineRunsDialog plan={plan.data} name={`${name(plan.data.experimentId)} on r${plan.data.toVersion}`.slice(0, 128)} exclude={new Set(full.data.results.map(item => item.runId))} onClose={() => setAdding(false)} onDone={() => { setAdding(false); setPreparing(true); void refresh(); }} />}
+    {adding && (plan.error || full.error || before.error || approvedRuns.error) && <p role="alert" className="text-rp-danger">Could not load the baseline runs. {message(plan.error ?? full.error ?? before.error ?? approvedRuns.error)}</p>}
+    {adding && plan.data && full.data && before.data && approvedRuns.data && <BaselineRunsDialog earlier={addedRuns(before.data, approvedRuns.data, plan.data)} plan={plan.data} name={`${name(plan.data.experimentId)} on r${plan.data.toVersion}`.slice(0, 128)} exclude={new Set(full.data.results.map(item => item.runId))} onClose={() => setAdding(false)} onDone={() => { setAdding(false); setPreparing(true); void refresh(); }} />}
   </section>;
 }
 const failing = (evidence: GateEvidence) => evidence.cases.filter(item => item.runs.some(run => run === "fail" || Array.isArray(run) && run.includes("fail"))).map(item => item.caseName);
+/** The runs of a regraded baseline that its approved experiment does not have. */
+function addedRuns(regraded: Experiment, approved: Experiment, plan: RegradePlan): Assignment[] {
+  const own = new Map(approved.results.map(item => [item.caseId, item.runId])), open = new Set(plan.cases.filter(item => item.acceptsRun).map(item => item.caseId));
+  return regraded.results.filter(item => open.has(item.caseId) && item.runId !== own.get(item.caseId))
+    .map(({ caseId, runId, snapshot: { output } }) => ({ caseId, runId, ...(output.source === "selected" && output.spanId ? { outputSpanId: output.spanId } : {}) }));
+}

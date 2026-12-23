@@ -120,6 +120,17 @@ describe("false passes", () => {
     expect((await api(`/compare?baseline=${before.id}&candidate=${after.id}`)).body.summary).toEqual({ regressions: 0, improvements: 0, unchanged: 0, inconclusive: 1 });
     expect((await app.command(after.id, "--baseline", before.id)).code).toBe(1);
   }, 20_000);
+  test("a run on both sides blocks in every format of the command, with and without a limit", async () => {
+    for (const id of ["a", "b", "c", "e", "f"]) run(id);
+    const first = dataset([{}, {}, {}]), before = await grade(first, ["a", "b", "c"]), after = await grade(first, ["a", "e", "f"]), page = decideGate((await release(after.id, before.id)).evidence);
+    expect(page).toMatchObject({ decision: "blocked", counts: { notCompared: 1, stillPassing: 2 } });
+    for (const format of ["json", "junit", "markdown"]) for (const limit of [[], ["--max-token-increase", "100"]]) {
+      const { code, stderr } = await app.command(after.id, "--baseline", before.id, "--format", format, ...limit);
+      expect({ format, limit, code, stderr }).toEqual({ format, limit, code: page.exitCode, stderr: "Evaluation gate failed. See the report for details.\n" });
+    }
+    const markdown = await fetch(`${app.base}/api/evaluations/experiments/${after.id}/report?baseline=${before.id}&format=markdown`);
+    expect(markdown.status).toBe(200); expect(await markdown.text()).toContain("**FAIL**");
+  }, 30_000);
   test("changing the gate later leaves old reports identical", async () => {
     run("a"); run("b", "Refused"); run("c"); run("d", "Refused"); const first = dataset([{}, {}]);
     await api(`/datasets/${first.datasetId}/gate`, { minPassRate: 1, mustPassTags: [] }, "PUT");

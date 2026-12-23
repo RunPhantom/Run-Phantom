@@ -4,7 +4,7 @@ import { evaluatorVersion } from "./evaluator-versions";
 import { snapshotTag } from "./candidates";
 import { loadSnapshot } from "./loader";
 import { normalizeEvaluationInput, type Assignment, type CaseResult, type DatasetCase, type DatasetRevision, type Experiment, type MissingReason, type RegradePlan, type RegradeRequest, type Rule, type RuleResult, type Snapshot } from "./protocol";
-import { evaluateRule } from "./rules";
+import { evaluateRule, UNPROVEN_TOOLS } from "./rules";
 import { EvaluationRefusal, listNames } from "./refusal";
 import { pendingCase, type EvaluationService, type PreparedExperiment } from "./service";
 import * as store from "./store";
@@ -12,7 +12,6 @@ import { boundedText, EvaluationError, fields, object, parseAssignments, parseId
 
 type Mode = RegradeRequest["mode"];
 type PlannedCase = RegradePlan["cases"][number];
-export const OLD_TOOL_EVIDENCE = "Saved before Run Phantom checked for missing tool steps. Run this case once more.";
 const INPUT_CHANGED = "The input changed after this case ran, so the saved run answers another question.";
 /** What a judge check says when no answer came back. Any other unknown is an answer about the evidence and is not asked again. */
 const UNFINISHED_JUDGE = new Set(["Pending evaluation", "Model judge timed out", "Model judge was cancelled", "Model judge could not produce a usable result",
@@ -50,7 +49,7 @@ function savedEvidence(item: DatasetCase, saved: CaseResult): Pick<PlannedCase, 
   const unknown = checks.filter(({ check }) => check.status === "inconclusive");
   if (!unknown.length) return { evidence: "frozen", reason: null };
   const old = snapshot.toolInventory !== "reconciled" && unknown.some(({ rule }) => readsTools(rule));
-  return { evidence: "needsRun", reason: old ? OLD_TOOL_EVIDENCE : unknown[0].check.reason };
+  return { evidence: "needsRun", reason: old ? UNPROVEN_TOOLS : unknown[0].check.reason };
 }
 
 /** Everything a chain of regrades started from, nearest first. It ends early when one of them was removed. */

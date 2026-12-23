@@ -104,9 +104,11 @@ export function experimentLabels({ partial, summary, derivedFrom, origin, batch 
     ...(origin ? ["Prompt run"] : []), ...(batch && batch.passes > 1 ? [`Pass ${batch.pass} of ${batch.passes}`] : [])];
 }
 
-export function gateCommand(candidate: string, baseline: string | null, limits: { durationMs?: number; totalTokens?: number; costUsd?: number } = {}): string {
+/** The command asks this address unless it is told another one. */
+const DEFAULT_ORIGINS = ["http://127.0.0.1:5947", "http://localhost:5947"];
+export function gateCommand(candidate: string, baseline: string | null, limits: { durationMs?: number; totalTokens?: number; costUsd?: number } = {}, origin = globalThis.location?.origin): string {
   const plain = (value: number) => value.toLocaleString("en-US", { useGrouping: false, maximumFractionDigits: 20 });
-  return [`bun scripts/check-evaluation.ts --experiment ${candidate}`, ...(baseline ? [`--baseline ${baseline}`] : []),
+  return [`bun scripts/check-evaluation.ts --experiment ${candidate}`, ...(baseline ? [`--baseline ${baseline}`] : []), ...(origin && !DEFAULT_ORIGINS.includes(origin) ? [`--url ${origin}`] : []),
     ...(baseline && limits.durationMs !== undefined ? [`--max-duration-increase-ms ${plain(limits.durationMs)}`] : []), ...(baseline && limits.totalTokens !== undefined ? [`--max-token-increase ${plain(limits.totalTokens)}`] : []),
     ...(baseline && limits.costUsd !== undefined ? [`--max-cost-increase-usd ${plain(limits.costUsd)}`] : []), "--format markdown"].join(" ");
 }

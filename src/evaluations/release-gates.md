@@ -1,6 +1,6 @@
 # Review a release against a frozen baseline
 
-Open a finished experiment in **Evaluations** and choose **Compare with baseline**. The **Release gate** line gives the same decision as the command below, and **Copy CI command** copies that command with both sides and your limits filled in. Choose **Download Markdown** for a file to keep. The file covers every case, including rows hidden by the current filter. It uses the candidate report's case order, starting at 1. Find a regressed case by its position in that report or open the **Regressions** filter in the comparison.
+Open a finished experiment in **Evaluations** and choose **Compare with baseline**. The **Release gate** line gives the same decision as the command below, and **Copy CI command** copies that command with both sides, your limits and, unless it is the default, the address of the page filled in. Choose **Download Markdown** for a file to keep. The file covers every case, including rows hidden by the current filter. It uses the candidate report's case order, starting at 1. Find a regressed case by its position in that report or open the **Regressions** filter in the comparison.
 
 The Markdown file contains counts, revision number, case positions and measured changes. Experiment names, case names, IDs, prompts, responses, model explanations and free-form check messages stay out. Default JSON and JUnit reports still include labels and identifiers. Review those artifacts before sharing them.
 

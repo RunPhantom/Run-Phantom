@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { analyzeTrials } from "../src/evaluations/trials";
 import { hasUnfinishedChecks } from "../src/evaluations/regrade";
-import type { RuleResult } from "../src/evaluations/protocol";
+import type { Rule, RuleResult } from "../src/evaluations/protocol";
 import * as store from "../src/evaluations/store";
 import { daemon, judge, markReconciled, never, says, sql } from "./helpers/evaluation-w3-c-daemon";
 
@@ -45,10 +45,22 @@ describe("regrading", () => {
   test("old tool evidence is not certified again", async () => {
     run("a"); const first = dataset([{ rules: [never("issue_refund")] }]), before = await grade(first, ["a"]);
     expect(before.verdict).toBe("pass");
-    expect((await api(`/experiments/${before.id}/regrade-plan?version=2`)).body.cases[0]).toMatchObject({ evidence: "needsRun", reason: expect.stringContaining("missing tool steps") });
+    expect((await api(`/experiments/${before.id}/regrade-plan?version=2`)).body.cases[0]).toMatchObject({ evidence: "needsRun", reason: expect.stringContaining("whether a tool step is missing") });
     expect(await regrade(before.id, 2)).toMatchObject({ verdict: "inconclusive", results: [{ status: "inconclusive" }] });
     markReconciled(before.id);
     expect((await regrade(before.id, 2, { name: "Reconciled" })).verdict).toBe("pass");
+  });
+  test("a recorded call stays a fact, and only what needs the missing evidence becomes unknown", async () => {
+    const limit = (max: number): Rule => ({ kind: "toolCount", name: "send_refund", groupBy: "", max }), tools = (operation: "forbidden" | "required" | "allowed" | "exact", ...names: string[]): Rule => ({ kind: "tools", operation, names }), calls = (max: number): Rule => ({ kind: "budget", metric: "toolCalls", max });
+    run("a", "Answer", { tools: ["send_refund", "send_refund"] });
+    const rules: Array<[Rule, string]> = [[limit(1), "fail"], [never("send_refund"), "fail"], [tools("allowed", "lookup"), "fail"], [tools("exact", "send_refund"), "fail"], [calls(1), "fail"], [tools("required", "send_refund"), "pass"],
+      [limit(2), "inconclusive"], [never("lookup"), "inconclusive"], [tools("required", "lookup"), "inconclusive"], [tools("allowed", "send_refund"), "inconclusive"], [tools("exact", "send_refund", "send_refund"), "inconclusive"], [calls(2), "inconclusive"]];
+    const first = dataset(rules.map(([rule]) => ({ rules: [rule] }))), before = await grade(first, rules.map(() => "a")), after = await regrade(before.id, first.version);
+    expect(after.results.map(result => result.status)).toEqual(rules.map(([, status]) => status) as RuleResult["status"][]);
+    const plan = (await api(`/experiments/${before.id}/regrade-plan?version=2`)).body.cases as Array<{ evidence: string; reason: string | null }>;
+    expect(plan.map(item => item.evidence)).toEqual(rules.map(([, status]) => status === "inconclusive" ? "needsRun" : "frozen"));
+    // The advice has to work: another run of the same case, graded on this revision, is decided.
+    for (const item of plan.slice(6)) expect(item.reason).toBe("The saved run does not show whether a tool step is missing. A run graded on this revision can decide this check.");
   });
   test("a changed input is unknown, never missing and never new", async () => {
     run("a"); const first = dataset([{}]), before = await grade(first, ["a"]);
@@ -111,10 +123,10 @@ describe("regrading", () => {
   });
   test("an accepted failure of the baseline is not exchanged for another run", async () => {
     run("bad", "Answer", { tools: ["issue_refund"] }); run("good"); const first = dataset([{ rules: [never("issue_refund")] }]), before = await grade(first, ["bad"]); await approve(before, { acceptFailures: true });
-    for (const names of [["issue_refund"], ["issue_refund", "other"]]) {
-      const next = edit({ ...first, version: names.length + 1 }, cases => cases.map(item => ({ ...item, name: `Renamed ${names.length}`, rules: [{ kind: "tools", operation: "forbidden", names }] })));
-      expect((await api(`/experiments/${before.id}/regrade-plan`)).body.cases[0]).toMatchObject({ evidence: "needsRun", acceptsRun: false });
-      expect(await api(`/experiments/${before.id}/regrade`, { name: "R", version: next.version, mode: "rules", assignments: [{ caseId: first.cases[0].id, runId: "good" }], acceptFailures: true })).toMatchObject({ status: 409, body: { error: expect.stringContaining("already failed a check") } });
+    for (const [at, { names, evidence, error }] of [{ names: ["issue_refund"], evidence: "frozen", error: "already has a usable saved run" }, { names: ["issue_refund", "other"], evidence: "frozen", error: "already has a usable saved run" }, { names: ["other"], evidence: "needsRun", error: "already failed a check" }].entries()) {
+      const next = edit({ ...first, version: at + 2 }, cases => cases.map(item => ({ ...item, name: `Renamed ${at}`, rules: [{ kind: "tools", operation: "forbidden", names }] })));
+      expect((await api(`/experiments/${before.id}/regrade-plan`)).body.cases[0]).toMatchObject({ evidence, acceptsRun: false });
+      expect(await api(`/experiments/${before.id}/regrade`, { name: "R", version: next.version, mode: "rules", assignments: [{ caseId: first.cases[0].id, runId: "good" }], acceptFailures: true })).toMatchObject({ status: 409, body: { error: expect.stringContaining(error) } });
     }
   });
   test("a failing run for a new case or a new input needs the same yes as an approval", async () => {

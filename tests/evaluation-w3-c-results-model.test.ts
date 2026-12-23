@@ -54,6 +54,8 @@ describe("the comparison", () => {
   test("the copied command repeats the limits in a form that the command accepts", () => {
     expect(gateCommand("c", "approved", { costUsd: 0.0000001, totalTokens: 1000 })).toBe("bun scripts/check-evaluation.ts --experiment c --baseline approved --max-token-increase 1000 --max-cost-increase-usd 0.0000001 --format markdown");
     expect(gateCommand("c", null, { costUsd: 1 })).toBe("bun scripts/check-evaluation.ts --experiment c --format markdown");
+    for (const usual of ["http://127.0.0.1:5947", "http://localhost:5947"]) expect(gateCommand("c", null, {}, usual)).toBe("bun scripts/check-evaluation.ts --experiment c --format markdown");
+    expect(gateCommand("c", "b", {}, "http://127.0.0.1:6001")).toBe("bun scripts/check-evaluation.ts --experiment c --baseline b --url http://127.0.0.1:6001 --format markdown");
     expect(readLimits({ totalTokens: "1.5", durationMs: "250", costUsd: " " })).toEqual({ limits: { durationMs: 250 }, invalid: ["Most extra tokens per case"] });
   });
 });

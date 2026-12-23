@@ -15,7 +15,7 @@ function sample(now: number): { datasets: Dataset[]; experiments: ExperimentSumm
     { id: "sample-orders", name: "Order status questions", latestVersion: 2, caseCount: 8, createdAt: now - 48 * HOUR },
     { id: "sample-tools", name: "Tool errors the agent should recover from", latestVersion: 1, caseCount: 5, createdAt: now - 20 * HOUR },
   ];
-  const rates = [[11, 12], [12, 12], [7, 8], [8, 8], [3, 5], [4, 5], [10, 12], [6, 8]];
+  const rates = [[11, 12], [8, 8], [4, 5], [12, 12], [7, 8], [3, 5], [10, 12], [6, 8]];
   const experiments = rates.map(([pass, total], index): ExperimentSummary => {
     const dataset = datasets[index % datasets.length];
     return {

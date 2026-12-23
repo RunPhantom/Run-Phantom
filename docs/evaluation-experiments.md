@@ -27,8 +27,8 @@ After you change a check, **Regrade** applies the new checks to the saved eviden
 - A changed input cannot be answered by an old run. The case shows as could not check.
 - A case added later has no result until you give it a run. In a comparison it is a **new case**: it must pass, and it is neither a regression nor an improvement.
 - A case without a run in the source stays marked as that.
-- Tool checks need evidence that was searched for missing tool steps. Experiments saved by an older version need one new run.
-- Runs can be added only to the approved baseline, and only for a case without usable evidence. To grade other runs of a candidate, start a new experiment.
+- A saved run shows which tools ran, but not whether a tool step is missing. A regrade therefore keeps every tool result that the recorded calls prove, such as a forbidden tool that ran. The rest shows as could not check. A run graded on the new revision, in a new experiment or added to the baseline, can decide it.
+- Runs can be added only to the approved baseline, and only for a case without usable evidence. Each regrade starts from the approved experiment, so a request has to repeat the runs that were added before. The page does that by itself. To grade other runs of a candidate, start a new experiment.
 - An added run cannot replace a run that failed a check or that a model judged. It must pass every check that the saved run passed, in the form the check had then. An input that differs only in spaces is another input.
 - An added run that fails, or that a model still has to judge, needs `acceptFailures`, like a failure in an approval.
 - Checks by a model are asked again only after you set a limit.

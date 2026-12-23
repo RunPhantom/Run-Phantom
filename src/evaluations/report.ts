@@ -110,8 +110,9 @@ export function createEvaluationReport(experiment: Experiment, comparison?: Comp
   const added = sides.some(({ passes }) => passes.some(item => hasAdditions(item) || item.results.some(result => !result.checks.every(isSavedVersionKnown))));
   let decided: ReturnType<typeof decideFromReport> | null = null;
   try { if (source) decided = decideFromReport(source); } catch { /* Evidence that cannot be read decides nothing. */ }
-  // Two ordinary experiments keep the report they always had, unless its answer would differ from the one gate.
-  if (added || decided && (decided.result.decision === "passes") !== report.gate.pass || decided?.result.decision === "noDecision") {
+  // Two ordinary experiments keep the report they always had, unless its answer would differ from the one gate. A run on both
+  // sides needs the evidence as well, because the two statuses alone would read as "unchanged".
+  if (added || decided?.evidence.cases.some(item => item.sameRun) || decided && (decided.result.decision === "passes") !== report.gate.pass || decided?.result.decision === "noDecision") {
     const { decision, reasons } = decided?.result ?? noDecision("The evidence for this decision could not be read.");
     report.gate = { pass: decision === "passes", reasons, decision };
     if (decided) report.evidence = decided.evidence;
