@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { ArrowUp, Bookmark, Pencil, Trash2 } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
@@ -56,7 +56,8 @@ export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<
   const [narrowHidden, setNarrowHidden] = useState<readonly RunsTableColumn[]>([]);
   const [density, setDensity] = useState<RunsDensity>(loadDensity);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
-  const [activeIndex, setActiveIndex] = useState(-1);
+  /** The highlighted run, with its last place for when the run itself is gone. */
+  const [active, setActive] = useState<{ id: string; index: number } | null>(null);
   const [scrolled, setScrolled] = useState(false);
   const [message, setMessage] = useState("");
   const [dialog, setDialog] = useState<null | "save" | "rename" | "delete-view">(null);
@@ -70,6 +71,19 @@ export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<
   const data = useRunsTable(filters, paused);
   const rows = data.rows;
   const shortIds = useShortRunIds(rows);
+  const found = active ? rows.findIndex(row => row.id === active.id) : -1;
+  const activeIndex = !active ? -1 : found >= 0 ? found : Math.min(active.index, rows.length - 1);
+  const latest = useRef({ rows, activeIndex });
+  latest.current = { rows, activeIndex };
+  const setActiveIndex = useCallback((index: number) => {
+    const row = latest.current.rows[index];
+    latest.current.activeIndex = row ? index : -1;
+    setActive(row ? { id: row.id, index } : null);
+  }, []);
+  const activeId = rows[activeIndex]?.id;
+  useEffect(() => {
+    if (active && activeId && (active.id !== activeId || active.index !== activeIndex)) setActive({ id: activeId, index: activeIndex });
+  }, [active, activeId, activeIndex]);
   const filtered = hasActiveFilters(filters);
 
   useEffect(() => { rememberRunsSearch(params.toString()); }, [params]);
@@ -110,7 +124,7 @@ export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<
     setActiveIndex(-1);
     scrollRef.current?.scrollTo({ top: 0 });
     setScrolled(false);
-  }, [setParams, viewId]);
+  }, [setActiveIndex, setParams, viewId]);
 
   const clearFilters = useCallback(() => {
     latestFilters.current = {};
@@ -119,7 +133,7 @@ export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<
     setActiveIndex(-1);
     // The button that was pressed disappears with the filters.
     searchRef.current?.focus({ preventScroll: true });
-  }, [setParams]);
+  }, [setActiveIndex, setParams]);
 
   const openMenu = useCallback((row: RunListRow) => setMenu(previous => previous?.id === row.id ? null : row), []);
   const open = useCallback((id: string) => navigate(runPath(id)), [navigate]);
@@ -164,19 +178,12 @@ export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<
     const present = new Set(rows.map(row => row.id));
     if ([...selected].some(id => !present.has(id))) setSelected(new Set([...selected].filter(id => present.has(id))));
   }, [rows, selected]);
-  // The highlight stays with its run when others arrive above it.
-  const activeId = useRef<string | undefined>(undefined);
-  useLayoutEffect(() => {
-    const at = activeId.current === undefined ? -1 : rows.findIndex(row => row.id === activeId.current);
-    if (at >= 0) setActiveIndex(at); else setActiveIndex(index => Math.min(index, rows.length - 1));
-  }, [rows]);
-  useLayoutEffect(() => { activeId.current = rows[activeIndex]?.id; }, [activeIndex]); // eslint-disable-line react-hooks/exhaustive-deps
-
   const move = useCallback((delta: number) => {
     if (rows.length === 0) return;
-    setActiveIndex(index => Math.max(0, Math.min(rows.length - 1, index < 0 ? 0 : index + delta)));
+    const index = latest.current.activeIndex;
+    setActiveIndex(Math.max(0, Math.min(rows.length - 1, index < 0 ? 0 : index + delta)));
     if (document.activeElement === document.body || !document.activeElement) gridRef.current?.focus({ preventScroll: true });
-  }, [rows.length]);
+  }, [rows.length, setActiveIndex]);
 
   const activeRow = activeIndex >= 0 ? rows[activeIndex] : undefined;
   const focusIsNeutral = () => {

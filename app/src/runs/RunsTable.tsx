@@ -131,13 +131,16 @@ export function RunsTable(props: RunsTableProps) {
     if (hasMore && !loadingMore && !loadMoreError && last >= rows.length - LOAD_MORE_AHEAD) props.onLoadMore();
   }, [hasMore, last, loadMoreError, loadingMore, props, rows.length]);
 
+  // Only when another run is highlighted. Runs that arrive above it must not move the list under the reader.
+  const activeId = rows[activeIndex]?.id, place = useRef(activeIndex);
+  place.current = activeIndex;
   useEffect(() => {
-    const element = scrollRef.current;
-    if (!element || activeIndex < 0) return;
+    const element = scrollRef.current, activeIndex = place.current;
+    if (!element || activeId === undefined) return;
     const top = headerHeight + activeIndex * rowHeight;
     if (top < element.scrollTop + headerHeight) element.scrollTop = top - headerHeight;
     else if (top + rowHeight > element.scrollTop + element.clientHeight) element.scrollTop = top + rowHeight - element.clientHeight;
-  }, [activeIndex, rowHeight, scrollRef]);
+  }, [activeId, rowHeight, scrollRef]);
 
   const onGridKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget || event.altKey || event.ctrlKey || event.metaKey) return;

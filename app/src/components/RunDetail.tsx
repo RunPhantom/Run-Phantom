@@ -538,7 +538,7 @@ function ViewHeader({
       ) : (
         <>
           <div data-run-header className="rp-run-header flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-            <div data-run-header-title className="flex min-w-[12rem] flex-1 items-center gap-2">
+            <div data-run-header-title className="flex min-w-[12rem] flex-auto items-center gap-2">
               {status.status === "live" && <span aria-hidden="true" className="pulse-dot size-2 flex-shrink-0 rounded-full bg-rp-mark-success" />}
               <span className="flex min-w-[3rem]">
                 {onFork && !active ? (
