@@ -30,6 +30,7 @@ function evidenceValue(value: unknown): string { if (value === null || value ===
 
 export { StartExperiment, startBlocker } from "./StartExperiment";
 
+const LATE_POLL_MS = 5000;
 const statusWords = { queued: "queued", running: "running", completed: "completed", cancelled: "cancelled" } as const;
 
 const deleted = (error: Error | null) => error instanceof ApiError && error.status === 404;
@@ -39,7 +40,8 @@ export function ExperimentResults({ experimentId, linkedCaseId: requested }: { e
   const experiment = useQuery({
     queryKey: ["evaluations", "experiment", experimentId], queryFn: () => evaluationsApi.experiment(experimentId),
     retry: (failures, cause) => failures < 1 && !deleted(cause),
-    refetchInterval: ({ state }) => !deleted(state.error) && (!state.data || state.error || ["queued", "running"].includes(state.data.status)) ? 1000 : false,
+    // Later steps of an agent run take its result back, so a finished one is looked at again.
+    refetchInterval: ({ state }) => deleted(state.error) ? false : !state.data || state.error || ["queued", "running"].includes(state.data.status) ? 1000 : state.data.batch ? LATE_POLL_MS : false,
   });
   const reviews = useQuery({ queryKey: ["evaluations", "reviews", experimentId], queryFn: () => evaluationsApi.reviews(experimentId) });
   const connected = useRunPhantomConnected();
@@ -197,6 +199,17 @@ export function CompareExperiments({ experiments, selection, onSelect }: {
     catch (cause) { if (current === generation.current) setError(cause instanceof Error ? cause.message : "Comparison failed."); }
     finally { if (current === generation.current) setBusy(false); }
   }
+  const live = !!comparison && !busy && experiments.some(item => !!item.batch && (item.id === comparison.baselineId || item.id === comparison.candidateId));
+  useEffect(() => {
+    if (!live) return;
+    const timer = setInterval(() => {
+      const current = generation.current;
+      evaluationsApi.compare(comparison.baselineId, comparison.candidateId).then(next => {
+        if (current === generation.current) setComparison(shown => JSON.stringify(shown) === JSON.stringify(next) ? shown : next);
+      }, () => { /* The last known comparison stays, and the next look may succeed. */ });
+    }, LATE_POLL_MS);
+    return () => clearInterval(timer);
+  }, [live, comparison]);
   useEffect(() => {
     setBaseline(linkedBaseline); setCandidate(selection.candidate);
     if (compareBlocker(linkedBaseline, selection.candidate)) { generation.current++; setComparison(null); setError(""); setBusy(false); }

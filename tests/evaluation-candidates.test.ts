@@ -184,8 +184,8 @@ test("earlier runs are never counted or described as exact candidates", () => {
     expect(statuses(revision, id, { checked: { ...checked, responseBytes: null } })).toEqual(["Check response" + hint]);
     expect(statuses(revision, id, { checked: { ...checked, input: "different" } })).toEqual(["Input differs · grading will be inconclusive"]);
   }
-  for (const id of ["new-1", "new-2", "regressed"]) {
-    expect(statuses(revision, id)).toEqual(["Exact input"]);
+  for (const [id, status] of [["new-1", "Exact input"], ["new-2", "Newest of 2 matching runs"], ["regressed", "Exact input"]]) {
+    expect(statuses(revision, id)).toEqual([status]);
     expect(statuses(revision, id, { checked })).toEqual(["Exact input"]);
   }
 });
