@@ -469,11 +469,13 @@ function ViewHeader({
   useEffect(() => {
     if (savePopoverOpen && savingFromMenu) document.querySelector<HTMLElement>('[role=dialog][aria-label$="folder"] button')?.focus();
   }, [savePopoverOpen, savingFromMenu]);
+  /** On the next frame: the Enter press that closed a popover would also press a button focused now. */
+  const returnFocus = (button: React.RefObject<HTMLButtonElement | null>) => {
+    window.requestAnimationFrame(() => { if (!document.activeElement || document.activeElement === document.body) button.current?.focus(); });
+  };
   const closeSave = () => {
     setSavePopoverOpen(false);
-    const button = isPhone ? moreBtnRef : saveBtnRef;
-    // On the next frame: the Enter press that closed the popover would also press a button focused now.
-    window.requestAnimationFrame(() => { if (!document.activeElement || document.activeElement === document.body) button.current?.focus(); });
+    returnFocus(isPhone ? moreBtnRef : saveBtnRef);
   };
   const openSave = (fromMenu = false) => {
     setSavingFromMenu(fromMenu);
@@ -734,7 +736,7 @@ function ViewHeader({
                 {annotationPopoverOpen && onAnnotateRun && (
                   <AnnotationCreatePopover
                     anchorRef={moreBtnRef}
-                    onClose={() => setAnnotationPopoverOpen(false)}
+                    onClose={() => { setAnnotationPopoverOpen(false); returnFocus(moreBtnRef); }}
                     onSubmit={onAnnotateRun}
                     error={annotationError}
                   />

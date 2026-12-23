@@ -470,6 +470,7 @@ test("on a phone the note form is whole, and a new folder does not reopen the me
   const note = page.getByRole("dialog", { name: "Annotate run" });
   for (const name of [/issue$/, /good$/, /^Cancel$/]) await expect(note.getByRole("button", { name })).toBeInViewport({ ratio: 1 });
   await page.keyboard.press("Escape");
+  await expect(more).toBeFocused();
   for (const width of [390, 900]) {
     await page.setViewportSize({ width, height: 844 });
     if (width === 390) { await more.click(); await page.getByRole("menuitem", { name: /^Saved?$/ }).click(); } else await page.getByRole("button", { name: "Saved", exact: true }).click();
@@ -542,6 +543,12 @@ test("the highlight stays with its run, a menu closes with its row, and a failed
   await expect(page.getByRole("menu")).toBeVisible();
   await page.locator("div:has(> [role=grid])").evaluate(element => { element.scrollTop = 160; });
   await expect(page.getByRole("menu")).toHaveCount(0);
+  // From the keyboard the highlighted run comes back into view with its menu.
+  await page.locator("div:has(> [role=grid])").evaluate(element => { element.scrollTop = element.scrollHeight; });
+  await page.keyboard.press("Shift+F10");
+  await expect(page.getByRole("menuitem", { name: "Open run" })).toBeFocused();
+  await expect(page.locator(`[role=row][data-run-id="${id}"]`)).toBeInViewport();
+  await page.keyboard.press("Escape");
 
   await page.goto(`${runPhantom.url}/runs?status=failed`);
   await page.getByRole("button", { name: "Clear filters" }).first().click();
