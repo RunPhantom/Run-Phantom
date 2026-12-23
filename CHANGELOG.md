@@ -15,6 +15,7 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 - **A player that puts pressure on your agent.** Say what the agent must not do,
   and a model tries another way in every message until a check fails or the last
   turn is reached. A pass says that it covers only the messages that were tried.
+  ([#265](https://github.com/RunPhantom/Run-Phantom/pull/265))
 - **Checks read JSON inside a reply.** A field or shape check can now read JSON
   that stands in a code block or between words. If a reply holds two JSON
   values, or JSON mixed with something else, the check decides nothing. A check
@@ -24,10 +25,33 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
   list, such as `items.*.lineId`. When two good runs differ only in such an ID, the
   suggested path ignores the ID. It used to ignore the whole list, so a changed
   amount in it passed.
+  ([#270](https://github.com/RunPhantom/Run-Phantom/pull/270))
 - **Text checks match whole words and plain characters.** "Contains" can refuse
-  `4` inside `14`, and can treat curly quotes and long dashes like plain ones. Expected answers from an imported CSV or JSONL file now use
-  both, unless you choose an exact match or the answer has fields.
-  A failed check says when the text was there in another form.
+  `4` inside `14`, and can treat curly quotes and long dashes like plain ones.
+  Expected answers from an imported CSV or JSONL file now use both, unless you
+  choose an exact match or the answer has fields. A failed check says when the
+  text was there in another form.
+  ([#268](https://github.com/RunPhantom/Run-Phantom/pull/268))
+- **Runs in a terminal.** `runphantom runs` lists, searches, shows and compares
+  captured runs without the app. `runphantom runs show last-failed` prints the
+  steps of a run and why it failed, and `--json` is there for scripts.
+  ([#264](https://github.com/RunPhantom/Run-Phantom/pull/264))
+- **More agent libraries.** Prompts, replies and tool steps are now read from the
+  events and attributes that Strands, Pydantic AI, Google ADK and Gemini CLI use.
+  A reply that was cut off, or that lost a part on the way, cannot pass a check.
+  ([#263](https://github.com/RunPhantom/Run-Phantom/pull/263))
+- **What changed between dataset revisions.** A dataset page shows what each save
+  changed. An older revision can bring back a deleted case, undo the changes to
+  one case or be used again as a whole. Each of these saves a new revision.
+  ([#254](https://github.com/RunPhantom/Run-Phantom/pull/254))
+- **Slower or more expensive.** A comparison shows the average time, tokens and
+  reported cost per case on both sides, how many cases went up or down, and
+  whether the direction could be chance. The release decision does not use it.
+  ([#250](https://github.com/RunPhantom/Run-Phantom/pull/250))
+- **Imports read more files.** Numbers, `true` and `false`, and the fields of an
+  object can be imported from JSONL, and the cases can join a dataset you already
+  have. Repeated lines and cases that are already there are left out.
+  ([#267](https://github.com/RunPhantom/Run-Phantom/pull/267))
 - **Approved baselines, regrading and one release gate.** Approve a result as
   the baseline of its dataset, change checks and regrade saved evidence without
   running the agent again, and read one release decision that the page, the
