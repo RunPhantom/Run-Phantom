@@ -1,4 +1,4 @@
-import { MAX_KEY, CALLISH_KEY, firstText, identity, object, parseWhole, readWrapper, ResponseReader, type Entry, type ToolRequest } from "./tool-response";
+import { MAX_KEY, CALLISH_KEY, callId, firstText, identity, isItemId, isRequest, object, parseWhole, readWrapper, ResponseReader, type Entry, type ToolRequest } from "./tool-response";
 import { inNamespace } from "./tool-matching";
 import { OTLP_EVIDENCE_LIMITS as STORED } from "../spans/otlp-evidence";
 
@@ -31,6 +31,8 @@ export interface SpanRequests {
   full: boolean;
 }
 
+/** OpenInference writes this in place of content that it was told not to record. */
+export const HIDDEN = "__REDACTED__";
 const CALL_LISTS = new Set(["ai.response.toolCalls", "lk.response.function_calls"]);
 /** Attributes that hold the model's words, or its whole response. Unknown exporters are recognized by the last word of the key. */
 const REPLIES = /^(?:runphantom\.output|gen_ai\.completion\.\d+\.content|llm\.output_messages\.\d+\.(?:message\.)?content)$/;
@@ -71,8 +73,8 @@ function distinct(calls: ToolRequest[]): ToolRequest[] {
 
 /** The calls of one reading. A result that belongs to one of them is not another call. */
 function requestsIn(reader: ResponseReader): ToolRequest[] {
-  const found = distinct(reader.found);
-  return [...found, ...unmatched(distinct(reader.results), found, true)];
+  const [found, results] = [reader.found, reader.results].map(calls => distinct(calls).map(call => call.id !== null && isItemId(call.id) ? { ...call, id: null } : call));
+  return [...found, ...unmatched(results, found, true)];
 }
 
 /**
@@ -197,7 +199,7 @@ export class ToolNames {
 function namedTools(attributes: Entry): ToolRequest[] {
   const [names, ids] = ["gen_ai.tool.name", "gen_ai.tool.call.id"].map(key => [attributes[key]].flat().flatMap(value => typeof value === "string" ? value.split(",") : []).map(item => item.trim()).filter(Boolean));
   if (names.length && ids.length && names.length !== ids.length) return names.map(name => ({ id: null, name: identity(name) }));
-  return Array.from({ length: Math.max(names.length, ids.length) }, (_, index) => ({ id: identity(ids[index]), name: identity(names[index]) }));
+  return Array.from({ length: Math.max(names.length, ids.length) }, (_, index) => ({ id: callId(ids[index]), name: identity(names[index]) }));
 }
 
 /** Calls that a span around the model lists, such as a chain with its messages or its steps. */
@@ -227,12 +229,13 @@ function exchange(value: unknown): { messages: Entry[]; reply: Entry[] } | null 
 export function holdsResponse(attributes: Entry): boolean {
   const keys = Object.keys(attributes);
   return keys.some(key => /(?:^|[._])llm_response$/.test(key))
-    || typeof attributes["gen_ai.request.model"] === "string" && !/embed/i.test(attributes["gen_ai.request.model"]) && keys.some(key => key === "events" || key === "response_data");
+    || typeof attributes["gen_ai.request.model"] === "string" && !/embed/i.test(attributes["gen_ai.request.model"]) && keys.some(key => key === "events" || key === "response_data"
+      || key === "request_data" && typeof attributes[key] === "string" && Array.isArray(object(parseWhole(attributes[key])).messages));
 }
 /** Whether the attributes of a failed call show that some of a response had arrived. */
 function answered(attributes: Entry, stored: ModelEvents | null): boolean {
   return !!stored?.streamed || !!stored?.events.some(event => !INPUT_EVENT.test(event.name))
-    || Object.entries(attributes).some(([key, value]) => /^(?:gen_ai|ai|llm)\.response\.|first_?(?:chunk|token)/i.test(key) || FINISH_KEY.test(key) || /(?:output|completion)_?tokens$/i.test(key) && Number(value) > 0);
+    || Object.entries(attributes).some(([key, value]) => /^(?:gen_ai|ai|llm)\.response\.|first_?(?:chunk|token)/i.test(key) || FINISH_KEY.test(key) || /(?:output|completion)_?tokens$|token_count\.(?:output|completion)$/i.test(key) && Number(value) > 0);
 }
 
 /**
@@ -244,7 +247,7 @@ export function readToolRequests(attributes: Entry, stored: ModelEvents | null, 
   const finishes: unknown[] = [], conversations: unknown[] = generation ? indexedMessages(attributes) : [], wrapped: ToolRequest[][] = [];
   // `described`: the attributes list the calls of the response. `whole`: a single one does, so none can be missing.
   // `replied`: the attributes hold at least some of the response.
-  let described = false, whole = false, replied = false, unreadable = false, said = false;
+  let described = false, whole = false, replied = false, unreadable = false, said = false, asks = false;
   const replies = new Set(Object.entries(attributes).flatMap(([key, value]) => typeof value === "string" && (REPLIES.test(key) || WORDS.test(key)) ? [value.trim()] : []));
   const describe = (key: string, value: unknown): ResponseReader => {
     const reader = new ResponseReader(), reply = REPLIES.test(key) || typeof value === "string" && replies.has(value.trim());
@@ -258,7 +261,9 @@ export function readToolRequests(attributes: Entry, stored: ModelEvents | null, 
     return reader;
   };
   const read = (key: string, raw: unknown): "response" | "text" | "cut" | null => {
-    if (raw === null || raw === undefined) return null;
+    if (raw === null || raw === undefined || generation && raw === HIDDEN) return null;
+    // LlamaIndex marks the step that prepares a request as a model call, with the request as its output.
+    if (generation && key === "output.value" && typeof raw === "string" && raw.startsWith("{") && raw.includes('"messages"') && isRequest(parseWhole(raw))) { asks = true; return null; }
     if (generation && HISTORIES.test(key)) conversations.push(typeof raw === "string" ? parseWhole(raw) : raw);
     else if (generation && key === "events") {
       const read = exchange(raw);
@@ -295,19 +300,19 @@ export function readToolRequests(attributes: Entry, stored: ModelEvents | null, 
       const field = part[part.length - 1];
       let call = indexed.get(part[1]);
       if (!call) { indexed.set(part[1], call = { id: null, name: null }); append(descriptions, part.length > 3 ? part[2] ?? part[3] : "listed calls", [call]); }
-      if (field === "id" || field === "name") call[field] = identity(value);
+      if (field === "id") call.id = callId(value); else if (field === "name") call.name = identity(value);
       described = replied = said = true;
     } else if (generation && FINISH_KEY.test(key)) finishes.push(value);
     else {
       const outcome = read(key, value);
       described ||= outcome === "response"; unreadable ||= outcome === "cut"; replied ||= outcome !== null || INDEXED_TEXT.test(key);
-      said ||= INDEXED_TEXT.test(key) && !REPLIES.test(key) && !WORDS.test(key) && !/\.type$/.test(key);
+      said ||= INDEXED_TEXT.test(key) && !REPLIES.test(key) && !WORDS.test(key) && !/\.type$/.test(key) && value !== HIDDEN;
       whole ||= outcome === "response" && !INDEXED_TEXT.test(key);
     }
   }
   // OpenLIT names the calls of a response in the attributes that otherwise describe a tool run.
   if (generation) append(descriptions, "named tools", namedTools(attributes));
-  if (generation && !said && payload !== null) {
+  if (generation && !said && !asks && payload !== null) {
     const outcome = read("runphantom.output", payload);
     described ||= outcome === "response"; unreadable ||= outcome === "cut"; replied = true;
   }
@@ -337,7 +342,7 @@ export function readToolRequests(attributes: Entry, stored: ModelEvents | null, 
   }
   names.learn(response);
   // A model always answers something, so a span without a reply or a call left it out. A failed call may have had none.
-  const silent = generation && !said && !response.length && !(failed && !answered(attributes, stored));
+  const silent = generation && !said && !response.length && !((failed || asks) && !answered(attributes, stored));
   // Stored event values are capped far below attributes. A cut event matters unless an attribute lists the whole
   // response. Plain text does not, because it can stand beside tool calls that only the event carries.
   return { response, turns: [...conversations.map(conversation => turnCalls(conversation, names)), ...wrapped].filter(calls => calls.length), mentions, possible, repeated, unreadable: unreadable || cutEvent && !described,

@@ -363,7 +363,7 @@ describe("ids and names that disagree", () => {
     } satisfies Record<string, Attributes>)) {
       const captured = snapshot(agent, search, lookup(), model("last", attributes, { start: 40, end: 50 }));
       expect([label, captured.unrecordedTools, evaluateRule(forbidden, captured).status, evaluateRule(tools("required", "lookup_order"), captured).status]).toEqual([label, undefined, "inconclusive", "pass"]);
-      expect(captured.warnings.join(" ")).toMatch(label === "tool name" ? /no recorded execution/ : /may hide a tool request/);
+      expect(captured.warnings.join(" ")).toMatch(label === "tool name" ? /no recorded execution/ : label === "OpenInference mask" ? /recorded no response content.*Turn on content capture/ : /may hide a tool request/);
       expect(evaluateRule(forbidden, snapshot(agent, search, lookup(), refund(), model("last", attributes, { start: 40, end: 50 }))).status).toBe("fail");
     }
     // Redacted wording in a readable reply hides nothing.
@@ -863,6 +863,74 @@ describe("absence needs a response that was understood in full", () => {
       [request({ "gen_ai.input.messages": "[]" }), record(said)], [request({ events: JSON.stringify([asked, asked]) }), record(said, { events: replied })], [request(), record(said, {}, { start: 30, end: 30 })],
       [request({ request_data: '{"model":"gpt-4.1"}' }), record(said, { request_data: '{"model":"gpt-4.1"}' })]];
     for (const spans of unsure) expect(step(...spans)).toEqual(open);
+  });
+
+  test("two libraries that trace one call describe it once", () => {
+    const LIBRARY = "otel.scope.name", id = "gen_ai.response.id", reply = (...items: object[]) => JSON.stringify([{ role: "assistant", parts: items }]), text = { type: "text", content: "Done." };
+    const asks = (name: string, call = "toolu_1") => ({ type: "tool_call", id: call, name, arguments: {} });
+    const traced = (output: string | null, more: Attributes = {}, place: Partial<Captured> = {}) => at("library", { "gen_ai.operation.name": "chat", [LIBRARY]: "opentelemetry.instrumentation.anthropic", "gen_ai.response.model": "claude-sonnet-4-5", [id]: "msg_0123456789", ...(output ? { "gen_ai.output.messages": output } : {}), ...more }, place);
+    const own = (more: Attributes = {}, place: Partial<Captured> = {}) => at("sdk", { "gen_ai.operation.name": "chat", [LIBRARY]: "com.anthropic.sdk.python", "gen_ai.response.model": "claude-sonnet-4-5", [id]: "msg_0123456789", "anthropic.message.stop_reason": "end_turn", "gen_ai.usage.output_tokens": "4", ...more }, { start: 41, end: 49, ...place });
+    expect(step(traced(reply(text)), own())).toEqual(settled);
+    expect(step(traced(reply(text)), own({}, { parent: "library" }))).toEqual(settled);
+    expect(step(traced(reply(asks(tool))), own({ "anthropic.message.stop_reason": "tool_use" }))).toEqual(open);
+    // Both list the call. One run covers it.
+    const both = [traced(reply(asks("lookup_order"))), own({ "gen_ai.output.messages": reply(asks("lookup_order")), "anthropic.message.stop_reason": "tool_use" }), refund({ "gen_ai.tool.name": "lookup_order", "gen_ai.tool.call.id": "toolu_1" }, { id: "ran", start: 51, end: 52 })];
+    expect(snapshot(agent, ...both)).toMatchObject({ toolsComplete: true, metrics: { toolCalls: 1 } });
+    // What only one of them lists is still a call.
+    expect(step(traced(reply(text)), own({ "gen_ai.output.messages": reply(asks(tool)) }))).toEqual(open);
+    const unsure = [[traced(reply(text)), own({ [id]: "msg_9876543210" })], [traced(reply(text)), own({ [LIBRARY]: "opentelemetry.instrumentation.anthropic" })], [traced(reply(text)), own({}, { id: "one" }), own({}, { id: "two" })],
+      [traced(reply(text), { [id]: "1" }), own({ [id]: "1" })], [traced(null), own()], [traced(reply(text)), own({ [LIBRARY]: "" })]];
+    for (const spans of unsure) expect(step(...spans)).toEqual(open);
+    // LangChain states the id only in its output, and not at all for a streamed reply.
+    const chain = (metadata: object, more: Attributes = {}) => at("library", { "openinference.span.kind": "LLM", [LIBRARY]: "openinference.instrumentation.langchain", "llm.model_name": "claude-sonnet-4-5", "llm.token_count.completion": "4",
+      "output.value": JSON.stringify({ generations: [[{ text: "Done.", message: { lc: 1, type: "constructor", id: ["langchain", "schema", "messages", "AIMessage"], kwargs: { content: "Done.", response_metadata: metadata, type: "ai", tool_calls: [], invalid_tool_calls: [] } } }]], llm_output: null }), ...more });
+    const inner = (more: Attributes = {}, place: Partial<Captured> = {}) => own(more, { parent: "library", ...place });
+    expect(step(chain({ id: "msg_0123456789" }, { "llm.token_count.completion": "9" }), inner())).toEqual(settled);
+    expect(step(chain({}), inner())).toEqual(settled);
+    for (const spans of [[chain({}), inner({ "gen_ai.usage.output_tokens": "5" })], [chain({}), inner({ "gen_ai.response.model": "claude-haiku-4-5" })], [chain({}, { [id]: "msg_other_one_1" }), inner()], [chain({}), inner(), inner({}, { id: "again" })], [chain({}), own()]]) expect(step(...spans)).toEqual(open);
+  });
+
+  test("the id of an output item is not the id of a call", () => {
+    const listed = (output: Attributes) => at("asks", { "gen_ai.operation.name": "chat", ...output }, { start: 11, end: 12 }), ran = (more: Attributes = {}, name = "lookup_order") => refund({ "gen_ai.tool.name": name, ...more }, { id: "ran", start: 13, end: 15 });
+    const messages = (...calls: object[]) => JSON.stringify([{ role: "assistant", parts: calls.map(call => ({ type: "tool_call", name: "lookup_order", arguments: {}, ...call })) }]), done = model("done", { "gen_ai.output.messages": '[{"role":"assistant","parts":[{"type":"text","content":"Done."}]}]' }, { start: 40, end: 50 });
+    const counts = (...spans: Captured[]) => snapshot(agent, ...spans, done).toolsComplete;
+    expect(counts(listed({ "gen_ai.output.messages": messages({ id: "fc_0123456789" }) }), ran({ "gen_ai.tool.call.id": "call_1" }))).toBe(true);
+    // OpenLIT writes both ids on one span.
+    expect(counts(listed({ "gen_ai.output.messages": messages({ id: "fc_0123456789" }), "gen_ai.tool.name": "lookup_order", "gen_ai.tool.call.id": "call_1" }), ran({ "gen_ai.tool.call.id": "call_1" }))).toBe(true);
+    expect(counts(listed({ "gen_ai.output.messages": messages({ id: "fc_0123456789" }, { id: "fc_1123456789" }) }), ran({ "gen_ai.tool.call.id": "call_1" }))).toBe(false);
+    expect(counts(listed({ "gen_ai.output.messages": messages({ id: "fc_0123456789", name: tool }) }), ran({ "gen_ai.tool.call.id": "call_1" }))).toBe(false);
+    // The next input can list the call under one id and its result under the other.
+    const next = model("done", { "gen_ai.input.messages": JSON.stringify([{ role: "user", content: INPUT }, { role: "assistant", parts: [{ type: "tool_call", id: "fc_0123456789", name: "lookup_order", arguments: {} }] }, { role: "tool", parts: [{ type: "tool_call_response", id: "call_1", response: "ok" }] }]),
+      "gen_ai.output.messages": '[{"role":"assistant","parts":[{"type":"text","content":"Done."}]}]' }, { start: 40, end: 50 });
+    expect(snapshot(agent, listed({ "gen_ai.output.messages": messages({ id: "call_1" }) }), ran(), next).toolsComplete).toBe(true);
+  });
+
+  test("a prepared request is no model call, unless it could be one that lost its reply", () => {
+    const chat = (role: string) => `ChatMessage(role=<MessageRole.${role.toUpperCase()}: '${role}'>, additional_kwargs={'tool_calls': [Call(id='c1', name='lookup_order')]}, blocks=[])`, offered = [{ type: "function", function: { name: tool, description: "Refund.", parameters: { type: "object", properties: {} } } }];
+    const prepared = (value: object, more: Attributes = {}) => step(at("prepare", { "openinference.span.kind": "LLM", "output.value": JSON.stringify(value), ...more }), at("answer", { "gen_ai.operation.name": "chat", "gen_ai.output.messages": '[{"role":"assistant","parts":[{"type":"text","content":"Done."}]}]' }));
+    for (const last of [chat("tool"), chat("user"), { role: "user", content: INPUT }]) expect(prepared({ messages: [chat("assistant"), last], tools: offered })).toEqual(settled);
+    for (const value of [{ messages: [chat("user"), chat("assistant")], tools: offered }, { messages: [chat("tool")] }, { messages: [chat("tool")], tools: [{ name: tool, arguments: {} }] }, { messages: [chat("tool")], tools: offered, choices: [] }]) expect([value, prepared(value)]).toEqual([value, open]);
+    expect(prepared({ messages: [chat("tool")], tools: offered }, { "llm.token_count.completion": "4" })).toEqual(open);
+  });
+
+  test("Strands results, printed copies of a reply and parts without content are understood", () => {
+    const result = (id: string) => ({ name: "gen_ai.choice", attributes: { message: JSON.stringify([{ toolUse: { toolUseId: "call_0", name: "lookup_order", input: {} } }]), "tool.result": JSON.stringify([{ toolResult: { toolUseId: id, status: "success", content: [{ text: '{"total":249}' }] } }]) } });
+    const reply = at("chat", { "gen_ai.operation.name": "chat" }, { events: [{ name: "gen_ai.choice", attributes: { finish_reason: "end_turn", message: '[{"text":"Done."}]' } }] });
+    const cycle = (id: string) => at("cycle", { "gen_ai.operation.name": "execute_event_loop_cycle" }, { start: 10, end: 20, events: [result(id)] });
+    expect(step(cycle("call_0"), reply)).toEqual(settled);
+    expect(step(cycle("call_7"), reply)).toEqual(open);
+    const printed = (calls: string) => `ChatCompletion(id='chatcmpl-1', choices=[Choice(finish_reason='stop', index=0, message=ChatCompletionMessage(content='Done.', role='assistant', function_call=None, tool_calls=${calls}))], created=1)`, one = (name: string) => `[Call(id='c1', function=Function(arguments='{"order":"25"}', name='${name}'), type='function')]`;
+    const copied = (raw: string, message: object = { content: "Done.", tool_calls: null }) => step(at("chat", { "openinference.span.kind": "LLM", "output.value": JSON.stringify({ role: "assistant", ...message, raw }) }));
+    expect(copied(printed("None"))).toEqual(settled);
+    for (const raw of [printed(one(tool)), printed("None").slice(0, -20), printed("[REDACTED]"), printed(one("x").replace("name='x'", "name=x")), printed("None").replace("function_call=None", "function_call=Call(x)")]) expect([raw, copied(raw)]).toEqual([raw, open]);
+    const lookedUp = { content: null, tool_calls: [{ id: "call_0", type: "function", function: { name: "lookup_order", arguments: "{}" } }] };
+    expect(snapshot(agent, at("chat", { "openinference.span.kind": "LLM", "output.value": JSON.stringify({ role: "assistant", ...lookedUp, raw: printed(one("lookup_order")) }) }, { start: 10, end: 11 }), lookup()).toolsComplete).toBe(true);
+    expect(snapshot(agent, at("chat", { "openinference.span.kind": "LLM", "output.value": JSON.stringify({ role: "assistant", ...lookedUp, raw: printed(one("lookup_order").replace("]", `, ${one(tool).slice(1)}`)) }) }, { start: 10, end: 11 }), lookup()).toolsComplete).toBe(false);
+    for (const attributes of [{ "gen_ai.output.messages": '[{"role":"assistant","parts":[{"type":"text"}],"finish_reason":"stop"}]' }, output("__REDACTED__"), { "openinference.span.kind": "LLM", "llm.output_messages.0.message.content": "__REDACTED__" }] as Attributes[]) {
+      expect(judge(attributes)).toEqual(open);
+      expect(taken(attributes).responseContentMissing).toBe(true);
+    }
+    expect(judge({ "llm.token_count.completion": "3", "openinference.span.kind": "LLM" }, { failed: true })).toEqual(open);
   });
 
   test("embedding and rerank spans need no reply", () => {

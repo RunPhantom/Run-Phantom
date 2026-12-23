@@ -51,6 +51,13 @@ export function identity(...values: unknown[]): string | null {
   return text === null || isMasked(text) || /^x{3,}$/.test(text) ? null : text;
 }
 
+/** The Responses API gives a call an id of its own and another one, `fc_...`, for its place in the output. No run has that one. */
+export function callId(...values: unknown[]): string | null {
+  const id = identity(...values);
+  return id !== null && isItemId(id) ? null : id;
+}
+export const isItemId = (id: string) => /^fc_\w{6,}$/.test(id);
+
 /** One spelling for `toolName`, `tool_name` and `tool-name`. */
 const plain = (whole: string) => {
   // No name of a field or a type is longer, and some patterns take quadratic time.
@@ -210,7 +217,8 @@ export class ResponseReader {
       if (!Object.keys(value).length && depth === 0) return this;
       const { request, result: ran } = readCall(value as Entry, true)!;
       const before = this.found.length + this.results.length, listed = this.found.length;
-      if (request.name === null) this.fields(value as Entry, "raw", false, depth + 1);
+      // An id was read already. What else there is can hold the name.
+      if (request.name === null) this.fields(Object.fromEntries(Object.entries(value).filter(([key, item]) => typeof item !== "string" || !ID_KEYS.includes(plain(key)))), "raw", false, depth + 1);
       if (this.found.length + this.results.length === before) this.add(request, value as Entry, result || ran, depth);
       for (const call of this.found.slice(listed)) call.id ??= request.id;
     } else if (value === null) this.said = true;
@@ -292,6 +300,8 @@ export class ResponseReader {
       if (this.results.length === before) this.results.push(readCall(item, true)!.request);
       return;
     }
+    // An exporter that leaves out the content keeps the kind of each part.
+    if (WORDS.test(type) && [...fields.keys()].every(key => KIND_KEYS.includes(key))) return;
     const known = origin !== "detail" && (slot || isGrammar(item));
     if (strict && !known) {
       const hosted = /^(\w+)_call$/.exec(kind)?.[1];
@@ -309,7 +319,7 @@ export class ResponseReader {
     if (THOUGHT.test(type) || OTHERS.test(role) || OTHERS.test(type)) this.aside(read); else read();
   }
   private fields(item: Entry, origin: Origin, known: boolean, depth: number, words = false, others = false): void {
-    const before = this.found.length + this.results.length, possible: string[] = [];
+    const before = this.found.length + this.results.length, possible: string[] = [], copies: string[] = [], listed = this.found.length;
     let args = false;
     for (const [name, value] of Object.entries(item)) {
       const key = plain(name);
@@ -321,6 +331,7 @@ export class ResponseReader {
       if (value === null || typeof value !== "object") {
         if (!known && origin !== "detail") this.said ||= value !== null && value !== "";
         if (typeof value !== "string") continue;
+        if (known && key === "raw" && PRINTED_OBJECT.test(value)) { copies.push(value); continue; }
         if (known && CONTENT.has(key) && !words && !others) {
           if (isWithheld(value)) this.unreadable = true;
           else if (THOUGHT.test(key)) this.aside(() => this.text(value, "answer", depth + 1));
@@ -347,6 +358,8 @@ export class ResponseReader {
         this.unlisted(key, value, depth);
       }
     }
+    // The provider's reply, printed beside what was read from it, hides nothing if each of its calls was read.
+    for (const copy of copies) if (!isCopy(copy, this.found.slice(listed))) this.text(copy, "answer", depth + 1);
     for (const name of Object.keys(item)) if (typeof item[name] !== "object" && /[_.:/-]\p{L}|\p{Ll}\p{Lu}/u.test(name) && !known && origin !== "detail") this.mention(name);
     // Whatever its fields are called, a call pairs a name with arguments. In an answer that is data as often as not.
     if (args && origin === "raw" && !known && this.found.length + this.results.length === before) { this.paired ||= possible.length > 0; possible.forEach(name => this.possible.add(name)); }
@@ -390,6 +403,27 @@ function isBlocked(item: Entry, fields: Fields): boolean {
   const states = (value: unknown) => typeof value === "string" && BLOCKED.test(value), feedback = fieldsOf(object(fields.get("promptfeedback")));
   return states(feedback.get("blockreason")) || [...fields].some(([key, value]) => FINISH.test(key) && states(value))
     && (fields.has("safetyratings") || [item, object(item.message)].some(holder => "content" in holder));
+}
+
+/** Whether a printed reply is complete and shows only these calls. */
+function isCopy(text: string, calls: readonly ToolRequest[]): boolean {
+  if (isOpen(text) || UNAVAILABLE_EVIDENCE.test(text)) return false;
+  const names = [...text.matchAll(/\bname=(["'])([^"'\\]{1,256})\1/g)].map(match => match[2]), left = calls.map(call => call.name);
+  const count = (pattern: RegExp) => [...text.matchAll(pattern)].length;
+  if (count(/\b(?:function|name)=(?!None\b)/g) !== 2 * names.length || count(/\btool_calls=\[(?!\])/g) > 0 !== names.length > 0 || count(/\bfunction_call=(?!None\b)/g) > 0) return false;
+  return names.every(name => { const at = left.indexOf(name); if (at < 0) return false; left.splice(at, 1); return true; });
+}
+
+/**
+ * Whether the value is a request that waits for its answer: a conversation that ends with someone other than the model,
+ * beside the definitions of the tools that it offers.
+ */
+export function isRequest(value: unknown): boolean {
+  const { messages, tools } = object(value);
+  if (!Array.isArray(messages) || !messages.length || !Array.isArray(tools) || !tools.length || !tools.every(isDefinition)) return false;
+  const last: unknown = messages[messages.length - 1];
+  const role = typeof last === "string" ? /^\w{1,64}\(role=(?:<\w{1,64}\.\w{1,64}: )?["'](\w{1,64})["']/.exec(last)?.[1] : firstText(object(last).role);
+  return !!role && [OTHERS, RUNNERS].some(roles => roles.test(plain(role))) && !Object.keys(value as Entry).some(key => /^(?:choices|candidates|generations|output|content|message|response|text)$/.test(plain(key)));
 }
 
 /** Whether an object is a message, a part of one or a provider reply. */
@@ -438,10 +472,12 @@ function parseJson(text: string): unknown {
   if (!/,\s*[}\]]/.test(text)) return undefined;
   try { return JSON.parse([...pieces(text, '"')].map(piece => piece.quoted ? piece.text : piece.text.replace(/,(?=\s*[}\]])/g, "")).join("")); } catch { return undefined; }
 }
+/** What JSON can start with. A parse error takes much longer than this test, and a long answer holds thousands of words. */
+const JSON_START = /^\s*(?:[[{"\d-]|true|false|null)/;
 /** The JSON value that the whole text encodes, also when it was encoded more than once, or else the text. */
 export function parseWhole(text: string): unknown {
   let value: unknown = text;
-  for (let depth = 0; depth < 8 && typeof value === "string"; depth++) {
+  for (let depth = 0; depth < 8 && typeof value === "string" && JSON_START.test(value); depth++) {
     try { value = JSON.parse(value); } catch { return value; }
   }
   return value;
@@ -453,6 +489,7 @@ export function readWrapper(value: unknown): { read: unknown; names: string[] } 
     ? [...value.matchAll(/(?:name|tool|function)\\*["']?\s*[:=]\s*\\*["']([\w.:/-]+)/gi)].map(match => match[1]) : [] };
 }
 function hasRepeatedKeys(text: string): boolean {
+  if (!JSON_START.test(text)) return false;
   let value: unknown = text, encoded = text;
   try { while (typeof value === "string") { encoded = value; value = JSON.parse(value); } } catch { return false; }
   return hasDuplicateJsonKeys(encoded);
@@ -524,7 +561,7 @@ function isWholeMessage(text: string): boolean { const { ends, field } = outline
  * quote in an impossible place. A stray quote, as in `5" wide`, therefore shows a broken document. It ends where its
  * brackets do, if nothing but prose follows.
  */
-function scan(text: string): { end: number | null; whole: () => unknown } {
+function scan(text: string, inside = false): { end: number | null; whole: () => unknown } {
   const open: string[] = [];
   let quoted = false, escaped = false, comma = 0, closers = "", before = "", stray = false;
   for (let i = 0; i < text.length; i++) {
@@ -539,7 +576,7 @@ function scan(text: string): { end: number | null; whole: () => unknown } {
     else if (char === ",") { comma = i; closers = [...open].reverse().join(""); }
     if (char.trim()) before = char;
   }
-  if (stray) {
+  if (stray && !inside) {
     let depth = 0;
     for (let i = 0; i < text.length; i++) {
       if ("[{".includes(text[i])) depth++;
@@ -555,9 +592,10 @@ function scan(text: string): { end: number | null; whole: () => unknown } {
 /** JSON documents inside prose or code. */
 function* embedded(text: string): Generator<unknown> {
   const opener = /[[{]\s*(?:\{\s*)?["']/g;
-  for (let failed = 0, match = opener.exec(text); match && failed < 64; match = opener.exec(text)) {
-    const { end, whole } = scan(text.slice(match.index)), read = end === null ? undefined : whole();
-    if (read === undefined) failed++; else { yield read; opener.lastIndex = match.index + end!; }
+  // A bracket that never closes is followed to the end of the text, so only so much of a long text is read again.
+  for (let failed = 0, again = 0, match = opener.exec(text); match && failed < 64 && again < 8 * Math.max(text.length, 4096); match = opener.exec(text)) {
+    const { end, whole } = scan(text.slice(match.index), true), read = end === null ? undefined : whole();
+    if (read === undefined) { failed++; again += end ?? text.length - match.index; } else { yield read; opener.lastIndex = match.index + end!; }
   }
 }
 
@@ -599,6 +637,8 @@ function readLoose(text: string, data: boolean): { shows: boolean; mentions: str
 /** Calls that ReAct, harmony, and the XML of Cline and older Claude prompts let the model write as text. */
 function writtenCalls(text: string): string[] {
   const names: string[] = [];
+  // No marker is shorter.
+  if (text.length < 12) return names;
   if (text.includes("Action")) {
     let action = "", named = true;
     for (const line of text.split("\n")) {

@@ -1,5 +1,5 @@
-import { append, CUT_RESPONSE, holdsResponse, readToolRequests, ToolNames, unmatched, type ModelEvents, type SpanRequests } from "./tool-requests";
-import { identity, MAX_REQUESTS, object, parseWhole, type ToolRequest } from "./tool-response";
+import { append, CUT_RESPONSE, holdsResponse, HIDDEN, readToolRequests, ToolNames, unmatched, type ModelEvents, type SpanRequests } from "./tool-requests";
+import { callId, firstText, MAX_REQUESTS, object, parseWhole, type ToolRequest } from "./tool-response";
 
 export interface ToolEvidenceSpan {
   id: string; type: string | null;
@@ -48,6 +48,43 @@ function agree(left: ToolEvidenceSpan, right: ToolEvidenceSpan, keys: readonly s
 function isStreamRecord({ attributes }: ToolEvidenceSpan, request: string): boolean {
   return attributes?.duration !== undefined && (/^streaming response\b/.test(String(attributes["logfire.msg_template"])) || object(parseWhole(request)).stream === true);
 }
+const SCOPE = "otel.scope.name", RESPONSE_IDS = ["gen_ai.response.id", "ai.response.id", "llm.response.id"];
+const responseId = ({ attributes }: ToolEvidenceSpan) => firstText(...RESPONSE_IDS.map(key => attributes?.[key]));
+/**
+ * Spans that state the same response id. An SDK that traces itself and the library that instruments it both describe
+ * each call. Only spans of different libraries count: if one library states an id twice, side by side, the id is not
+ * unique. Some local servers number their responses.
+ */
+function sameResponse(readings: readonly Reading[]): Reading[][] {
+  const groups = new Map<string, Reading[]>();
+  for (const reading of readings) {
+    const id = reading.generation ? responseId(reading.span) : null;
+    if (id && id.length >= MIN_ID && reading.span.attributes?.[SCOPE]) append(groups, id, [reading]);
+  }
+  return [...groups.values()].filter(group => {
+    const scopes = new Map<unknown, ToolEvidenceSpan>();
+    return group.length > 1 && group.every(({ span }) => {
+      const scope = span.attributes![SCOPE], other = scopes.get(scope);
+      scopes.set(scope, span);
+      return !other || other.enclosing.includes(span.id) || span.enclosing.includes(other.id);
+    }) && scopes.size > 1;
+  });
+}
+/** A shorter id can be a word or a number that the output states for another reason. */
+const MIN_ID = 12;
+const MODELS = ["gen_ai.response.model", "gen_ai.request.model", "llm.model_name"], TOKENS = ["gen_ai.usage.output_tokens", "llm.token_count.completion"];
+/**
+ * Whether the only model call inside another library's span is the call of that span. The output of the span has to state
+ * the response id, as that of LangChain does. LangChain leaves it out of streamed replies. Then the model and the number
+ * of output tokens have to be the same.
+ */
+function isInner({ span: outer, full }: Reading, inner: ToolEvidenceSpan): boolean {
+  const [left, right] = [outer, inner].map(({ attributes }) => attributes ?? {}), id = responseId(inner), own = responseId(outer);
+  if (!full || !left[SCOPE] || !right[SCOPE] || left[SCOPE] === right[SCOPE] || own && own !== id) return false;
+  if (id && id.length >= MIN_ID && typeof left["output.value"] === "string" && left["output.value"].includes(`"${id}"`)) return true;
+  const [tokens, others] = [left, right].map(from => TOKENS.map(key => from[key]).find(value => value !== undefined)), models = MODELS.map(key => left[key]);
+  return Number(tokens) > 0 && Number(tokens) === Number(others) && MODELS.some(key => right[key] && models.includes(right[key]));
+}
 /**
  * Spans without a reply whose response is certain to be on another span. An SDK can describe one model call twice, but a
  * span nearby can also be another call, so both spans have to name the same one:
@@ -57,18 +94,26 @@ function isStreamRecord({ attributes }: ToolEvidenceSpan, request: string): bool
  *   has to repeat the invocation, both token counts and the finish reason.
  * - Logfire ends the span of a streamed request before the reply arrives and writes a record beside it that repeats the
  *   request. Equal requests are told apart by their number only, so each of them needs a record.
+ * - Two libraries can trace one call. Both state the id that the provider gave the response, or one span is the only
+ *   model call inside the other.
  */
-function answeredElsewhere(readings: readonly Reading[]): Set<string> {
+function answeredElsewhere(readings: readonly Reading[], groups: readonly Reading[][]): Set<string> {
   const found = new Set<string>(), spans = new Map(readings.map(reading => [reading.span.id, reading]));
-  const children = new Map<string, Reading[]>(), streams = new Map<string, { requests: Reading[]; records: Reading[] }>();
+  for (const group of groups) for (const { silent, span } of group) if (silent && group.some(other => other.full && other.span.attributes![SCOPE] !== span.attributes![SCOPE])) found.add(span.id);
+  const children = new Map<string, Reading[]>(), inside = new Map<string, Reading[]>(), streams = new Map<string, { requests: Reading[]; records: Reading[] }>();
   for (const reading of readings) {
     if (!reading.generation) continue;
     const { attributes, parent } = reading.span, request = attributes?.request_data;
+    if (parent !== null) append(inside, parent, [reading]);
     if (parent !== null && attributes?.[EVENT_ID]) append(children, parent, [reading]);
     if (typeof request !== "string" || attributes?.["error.type"] !== undefined) continue;
     const key = JSON.stringify([parent, request, attributes?.["gen_ai.input.messages"] ?? null]), group = streams.get(key) ?? { requests: [], records: [] };
     streams.set(key, group);
     if (reading.silent) group.requests.push(reading); else if (reading.full && isStreamRecord(reading.span, request)) group.records.push(reading);
+  }
+  for (const [parent, [call, another]] of inside) {
+    const outer = spans.get(parent);
+    if (outer?.generation && !another && call.silent && isInner(outer, call.span)) found.add(call.span.id);
   }
   for (const [parent, calls] of children) {
     const outer = spans.get(parent);
@@ -104,24 +149,25 @@ function withoutPlace(call: ToolRequest, ids: ReadonlySet<string | null>): ToolR
  */
 export function toolCoverageGap(spans: readonly ToolEvidenceSpan[]): ToolGap | null {
   const executed: ToolRequest[] = spans.filter(span => span.type === "TOOL_CALL")
-    .map(span => ({ id: identity(...CALL_IDS.map(key => span.attributes?.[key])), name: span.toolName }));
+    .map(span => ({ id: callId(...CALL_IDS.map(key => span.attributes?.[key])), name: span.toolName }));
   const names = new ToolNames();
   const readings = spans.filter(span => span.type !== "TOOL_CALL").map(span => {
     const roleless = (span.type === "INTERNAL" || span.type === null) && !ROLES.some(key => span.attributes?.[key] !== undefined);
     const generation = span.type === "LLM_GENERATION" || roleless && !!span.attributes && holdsResponse(span.attributes);
-    const events = generation && span.responseWithheld && span.events ? { ...span.events, events: [...span.events.events, CUT_RESPONSE] } : span.events;
+    const events = generation && span.responseWithheld && span.output !== HIDDEN && span.events ? { ...span.events, events: [...span.events.events, CUT_RESPONSE] } : span.events;
     const unclassified = roleless && !!span.events?.lostAttributes;
     const reading = span.attributes ? readToolRequests(span.attributes, events, generation, names, span.output, span.failed) : { response: [], turns: [], mentions: new Set<string>(), possible: new Set<string>(), repeated: new Set<string>(), unreadable: generation, silent: false, full: false };
     const replies = !/^(?:embedding|rerank)/i.test(String(span.attributes?.["llm.request.type"] ?? ""));
     return { span, generation, ...reading, unreadable: reading.unreadable || unclassified, silent: reading.silent && replies };
   });
-  const repeated = answeredElsewhere(readings), silent = readings.filter(reading => reading.silent && !repeated.has(reading.span.id)).length;
+  const groups = sameResponse(readings), repeated = answeredElsewhere(readings, groups), silent = readings.filter(reading => reading.silent && !repeated.has(reading.span.id)).length;
   // SDK wrappers repeat the response of the generation they enclose, so inner spans are counted first.
-  const enclosed = new Map<string, ToolRequest[]>();
+  const enclosed = new Map<string, ToolRequest[]>(), shared = new Map<string, ToolRequest[]>();
+  for (const group of groups) { const calls: ToolRequest[] = []; for (const { span } of group) shared.set(span.id, calls); }
   const requests: ToolRequest[] = [];
   for (const { span, response } of [...readings].sort((a, b) => b.span.enclosing.length - a.span.enclosing.length)) {
-    const own = unmatched(response, enclosed.get(span.id) ?? [], true);
-    requests.push(...own);
+    const twin = shared.get(span.id), own = unmatched(response, [...new Set([...enclosed.get(span.id) ?? [], ...twin ?? []])], true);
+    requests.push(...own); twin?.push(...own);
     for (const id of own.length ? span.enclosing : []) append(enclosed, id, own);
   }
   const turns = readings.flatMap(reading => reading.turns).map(calls => calls.map(call => names.resolve(call)));
