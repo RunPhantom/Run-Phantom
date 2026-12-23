@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import path from "node:path";
+import { childWaitMs } from "./helpers/state-wait";
 
 const SERVER = path.resolve(import.meta.dir, "../examples/python-chat/server.py");
 // Imports the example with its provider and web packages mocked, then serializes argv[2] with trace_json.
@@ -17,7 +18,9 @@ test("the Python example records a prompt exactly as the TypeScript example does
   const python = Bun.which("python3");
   expect(python, "python3 must be on PATH to run the Python example").not.toBeNull();
   const messages = [{ role: "user", content: "Unicode check: reply with ‘café’, 'naïve', 日本語" }];
-  const result = Bun.spawnSync([python!, "-I", "-c", PROBE, SERVER, JSON.stringify(messages)], { cwd: path.dirname(SERVER), timeout: 10_000 });
+  // Python took more than ten seconds to start once on a hosted Windows machine, where two are usual.
+  const result = Bun.spawnSync([python!, "-I", "-c", PROBE, SERVER, JSON.stringify(messages)], { cwd: path.dirname(SERVER), timeout: childWaitMs(10_000) });
+  expect(result.exitedDueToTimeout ?? false, "Python did not finish in time").toBe(false);
   expect(result.stderr.toString()).toBe("");
   expect(result.stdout.toString()).toBe(JSON.stringify(messages));
-});
+}, childWaitMs(20_000));
