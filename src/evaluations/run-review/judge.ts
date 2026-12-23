@@ -1,6 +1,5 @@
 import { createHash } from "node:crypto";
 import { UNAVAILABLE_EVIDENCE, type JudgeConsent, type RubricRule, type RuleResult, type Snapshot } from "../protocol";
-import { sanitizeSnapshotText } from "../snapshot";
 import { isToolName } from "../validation-primitives";
 import { requirementCheck } from "./checks";
 import { namedSteps, type ReviewEvidence } from "./evidence";
@@ -65,11 +64,8 @@ export function prepareRun(evidence: ReviewEvidence): PreparedRun {
   });
   if (bytes > MAX_ALL_BYTES) results = false;
   const { snapshot } = evidence, definitions = new Map(evidence.modelCalls.flatMap(call => call.exchange.tools.map(tool => [tool.name, tool] as const)));
-  const secret = (text: string) => sanitizeSnapshotText(text).redacted;
-  // A description is written by a developer, and an example in it can hold a key.
-  const described = [...definitions.values()].filter(tool => !secret(tool.name)).map(({ name, description }) => ({ name, description: description !== null && secret(description) ? WITHHELD : description }));
   const readable: Sees = !path ? "none" : results ? "results" : "path";
-  const view: JudgeView = { tools: mask(described), snapshot: { ...snapshot, input: mask(snapshot.input), output: { ...snapshot.output, value: mask(snapshot.output.value) }, ...("context" in snapshot ? { context: mask(snapshot.context) } : {}), tools, toolsComplete: path, ...(path ? { toolInventory: "reconciled" as const } : {}), metrics: { ...snapshot.metrics, toolCalls: tools.length } } };
+  const view: JudgeView = { tools: mask([...definitions.values()].map(({ name, description }) => ({ name, description }))), snapshot: { ...snapshot, input: mask(snapshot.input), output: { ...snapshot.output, value: mask(snapshot.output.value) }, ...("context" in snapshot ? { context: mask(snapshot.context) } : {}), tools, toolsComplete: path, ...(path ? { toolInventory: "reconciled" as const } : {}), metrics: { ...snapshot.metrics, toolCalls: tools.length } } };
   return { view, readable, refused: refusal(evidence), fingerprint: fingerprint(readable, view), stepsOf: id => id === undefined ? [] : namedSteps(evidence, [spans.get(id) ?? id], L.steps) };
 }
 
