@@ -13,7 +13,10 @@ const INVISIBLE = /\p{Default_Ignorable_Code_Point}/gu, OTHER_SPACES = /[\u00a0\
 /** Sorting a long run of accents takes quadratic time. No letter of any language needs this many. */
 const MANY_MARKS = /(\p{M}{16})\p{M}+/gu;
 /** The text as a person sees it: one spelling for an accented letter, plain spaces, and nothing that takes no room. */
-export const asSeen = (text: string): string => text.replace(INVISIBLE, "").replace(OTHER_SPACES, " ").replace(MANY_MARKS, "$1").normalize("NFC");
+export const asSeen = (text: string): string => plainSpaces(withoutHidden(text));
+/** The two halves of it. A search for whole numbers reads the spaces that were written, because some of them part thousands. */
+export const withoutHidden = (text: string): string => text.replace(INVISIBLE, "").replace(MANY_MARKS, "$1").normalize("NFC");
+export const plainSpaces = (text: string): string => text.replace(OTHER_SPACES, " ");
 /** The same accented letter can be stored in two ways. Everything else stays as it is written. */
 export const oneSpelling = (text: string): string => text.search(MANY_MARKS) < 0 ? text.normalize("NFC") : text;
 /** Whether a reader would find `wanted` in the text. */

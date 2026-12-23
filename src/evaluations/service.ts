@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { NO_ANSWER_RECORDED, summarizeJudgeSpend, unavailableJudgeUsage } from "./judge-usage";
 import { decimalSum } from "./decimal";
 import { normalizeEvaluationInput, EVALUATION_VERSION, SNAPSHOT_VERSION, EVALUATION_LIMITS as L, type CaseResult, type Rule, type RuleResult, type RubricRule, type Status, type DatasetCase, type DatasetCaseDraft, type DatasetExport, type DatasetFileV2, type DatasetRevision, type Experiment, type Comparison, type GatePolicy, type JudgeConsent, type JudgeUsage, type MissingCase, type Snapshot } from "./protocol";
-import { parseDatasetCreate, parseDatasetUpdate, parseDatasetExport, parseExperimentDraft, parseReviewDraft, parseComparisonPairs, parseId, EvaluationError } from "./validation";
+import { parseDatasetCreate, parseDatasetUpdate, parseRestoreRequest, parseDatasetExport, parseExperimentDraft, parseReviewDraft, parseComparisonPairs, parseId, EvaluationError } from "./validation";
 import { sanitizeInput, sanitizeSnapshotText } from "./snapshot";
 import { evaluateRule, boundRuleResult, evaluatorVersion } from "./rules";
 import { endingUnknown, UNKNOWN_ENDING, withholdPass } from "./run-ending";
@@ -15,6 +15,8 @@ import { copyCaseExtras } from "./case-extras";
 import { fitSnapshotExtras } from "./snapshot-extras";
 import { assertV1CanCarry } from "./dataset-file";
 import { hasAdditions } from "./batch-fold";
+import { isSame, restoredCases, revisionChanges } from "./revision-changes";
+import { measuredChanges, type MeasuredChanges } from "./measured-change";
 import { CHECKS_CHANGED, comparePasses, comparisonProblem, type ComparisonSide, type MeasureCase } from "./compare-new-cases";
 import { gateEvidence, type GateEvidence } from "./gate";
 import { createEvaluationReport, type EvaluationReport } from "./report";
@@ -167,6 +169,18 @@ export class EvaluationService {
     const cases = this.freezeCases(draft.cases, prior.cases);
     assertPortable(prior.datasetName, cases);
     return store.appendRevision(id, draft.expectedVersion, cases);
+  }
+  /** Copies the frozen cases, so their source evidence comes back even when the source run is gone. Revisions in between stay. */
+  restoreRevision(id: string, body: unknown): DatasetRevision {
+    parseId(id); const { version, expectedVersion, caseIds } = parseRestoreRequest(body), latest = store.getRevision(id);
+    if (latest.version !== expectedVersion) throw new EvaluationError("The dataset was saved elsewhere, so nothing was restored. Look at the changes again", 409);
+    const older = store.getRevision(id, version);
+    if (caseIds?.some(caseId => !older.cases.some(item => item.id === caseId))) throw new EvaluationError(`A chosen case is not in revision ${version}`, 404);
+    const cases = restoredCases(older.cases, latest.cases, caseIds);
+    if (cases.length > L.MAX_CASES) throw new EvaluationError(`A dataset holds ${L.MAX_CASES} cases. Remove some before you bring these back`, 409);
+    if (isSame(revisionChanges(latest.cases, cases))) throw new EvaluationError("The latest revision already has these cases as they were", 409);
+    assertPortable(latest.datasetName, cases);
+    return store.appendRevision(id, expectedVersion, cases);
   }
   importDataset(body: unknown) {
     const draft = parseDatasetExport(body);
@@ -384,10 +398,12 @@ export class EvaluationService {
     return { ...this.side(experiment), ...(againstApproved && isOutdated(experiment) ? { outdated: true } : {}) };
   }
   /** The facts that the page and the report decide from. `comparison` is null when the two cannot be compared, and the evidence says why. */
-  decision(id: string, baselineId: string | null, againstApproved = false): { evidence: GateEvidence; comparison: Comparison | null } {
+  decision(id: string, baselineId: string | null, againstApproved = false): { evidence: GateEvidence; comparison: Comparison | null; measured: MeasuredChanges | null } {
     const experiment = store.getExperiment(parseId(id)), baseline = baselineId === null ? null : store.getExperiment(parseId(baselineId));
     const candidate = this.candidate(experiment, againstApproved), before = baseline && this.side(baseline);
-    return { evidence: gateEvidence(candidate, before, measureCase), comparison: before && comparisonProblem(before, candidate) === null ? comparePasses(before, candidate, measureCase) : null };
+    const compared = before && comparisonProblem(before, candidate) === null ? before : null, comparison = compared && comparePasses(compared, candidate, measureCase);
+    return { evidence: gateEvidence(candidate, before, measureCase), comparison,
+      measured: compared && comparison && measuredChanges(compared, candidate, comparison.cases.map(item => item.caseId), comparison.newCases?.length ?? 0) };
   }
   /** Cases without a run are collected last, but a reader counts positions in the dataset. */
   report(id: string, baselineId?: string, detailed = false, againstApproved = false): EvaluationReport {

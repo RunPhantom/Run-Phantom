@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { EVALUATION_LIMITS as L, type Rule } from "../src/evaluations/protocol";
-import { decodeCaseFile, IMPORT_LIMITS, importDatasets, planImport, readCaseFile, suggestColumns, type ColumnMatch, type ImportChecks } from "../src/evaluations/case-import";
+import { EVALUATION_LIMITS as L, type DatasetCase, type Rule } from "../src/evaluations/protocol";
+import { addToDataset, cellText, decodeCaseFile, IMPORT_LIMITS, importDatasets, isShortAnswer, planImport, readCaseFile, suggestColumns, type ColumnMatch, type ImportChecks } from "../src/evaluations/case-import";
 import { formatDatasetFile, readDatasetFile } from "../src/evaluations/dataset-file";
-import { contains, everyRule, fileCase, readers } from "./helpers/evaluation-w3-d";
+import { evaluateRule } from "../src/evaluations/rules";
+import { replying } from "./helpers/evaluation-w3-a";
+import { contains, everyRule, fileCase, readers, saysAnswer } from "./helpers/evaluation-w3-d";
 
 const shared: ImportChecks = { containsExpectedAnswer: true, rules: [{ kind: "errors", max: 0 }] };
 const input = (text: string) => readCaseFile(text, "csv").rows.map(row => row.cells.get("input"));
@@ -19,7 +21,7 @@ describe("CSV cells keep their content", () => {
     const cells = ["=1+1", "+1", "-1", "@SUM(A1:A2)", '=HYPERLINK("http://x.test","y")', "007", "1e5", "  padded  ", "TRUE", "\tx"];
     expect(input(`input,n\n${cells.map(cell => `"${cell.replaceAll('"', '""')}",1`).join("\n")}`)).toEqual(cells);
     expect(input("input,n\n=1+1,1\n007,1\n  padded  ,1")).toEqual(["=1+1", "007", "  padded  "]);
-    expect(csv('input,want\n"  =1+1\n",  42 \n', { input: "input", expectedAnswer: "want" }).ready[0].case).toMatchObject({ input: "  =1+1\n", expectedAnswer: "  42 ", rules: [contains("42"), { kind: "errors" }] });
+    expect(csv('input,want\n"  =1+1\n",  42 \n', { input: "input", expectedAnswer: "want" }).ready[0].case).toMatchObject({ input: "  =1+1\n", expectedAnswer: "  42 ", rules: [saysAnswer("42"), { kind: "errors" }] });
     expect(csv('input,want\n"=1+1",=2\n', { input: "input", expectedAnswer: "want" }).ready[0].case).toMatchObject({ input: "=1+1", expectedAnswer: "=2" });
   });
   test("a byte order mark is dropped only at the start", () => {
@@ -122,16 +124,66 @@ describe("JSONL", () => {
     expect(table.columns).toEqual(["input", "want"]);
     const plan = planImport(table, { input: "input", expectedAnswer: "want" }, shared, readers);
     expect(plan.ready.map(item => item.case.expectedAnswer)).toEqual([undefined, "yes"]);
-    expect(rejected(plan)).toEqual(["Line 3: input is empty."]);
+    expect(rejected(plan)).toEqual(["Line 3: has no field input, which is chosen as the input."]);
   });
-  test("a value that is not text is rejected, because its exact text is unknown", () => {
+  test("fields or a list instead of text are rejected, and an empty answer is none", () => {
     const plan = jsonl('{"input":{"q":"a"}}\n{"input":42}\n{"input":"a","want":1.0}\n{"input":"b","want":null}', { input: "input", expectedAnswer: "want" });
-    expect(rejected(plan)).toEqual(["Line 1: input must be text.", "Line 2: input must be text.", "Line 3: expected answer must be text."]);
-    expect(plan.ready).toHaveLength(1);
+    expect(rejected(plan)).toEqual(["Line 1: input holds fields instead of text. Choose a column that holds the text."]);
+    expect(plan.ready.map(item => [item.case.input, item.case.expectedAnswer])).toEqual([["42", undefined], ["a", "1.0"], ["b", undefined]]);
+    expect(rejected(jsonl('{"input":"q","want":["Paris","Paris, France"]}', { input: "input", expectedAnswer: "want" }))[0]).toContain("one answer or several");
+    expect(jsonl('{"input":"q","want":{}}', { input: "input", expectedAnswer: "want" }).ready[0].case).not.toHaveProperty("expectedAnswer");
+    expect(rejected(jsonl('{"input":["a"]}'))).toEqual(["Line 1: input must be text."]);
+  });
+  test("numbers keep the digits they were written with, whatever else is on the line", () => {
+    const line = (value: string) => readCaseFile(`{"input":"q","want":${value},"note":"1.0 \\"2.0\\"","score":1.0,"meta":{"t":0.50}}`, "jsonl"), match = { input: "input", expectedAnswer: "want" };
+    for (const value of ["4", "0", "-3", "2.5", "1234567", "1.0", "2.50", "1e3", "-0", "4E2"]) expect(planImport(line(value), match, shared, readers).ready[0].case).toMatchObject({ expectedAnswer: value, rules: [saysAnswer(value), { kind: "errors", max: 0 }] });
+    const table = line("4"), [row] = table.rows;
+    expect(["want", "note", "score", "meta", "meta.t", "none"].map(column => cellText(row, column))).toEqual(["4", '1.0 "2.0"', "1.0", '{"t":0.50}', "0.50", ""]);
+  });
+  test("a null character is refused, and text that only looks like one changes nothing", () => {
+    const plan = jsonl('{"input":"q","want":1.50,"note":"\\u0000"}\n{"input":"q","want":1.50,"note":"\\\\u0000"}\n{"input":"q","want":"\\\\u00001.0","n":1.0}', { input: "input", expectedAnswer: "want" });
+    expect(rejected(plan)).toEqual(["Line 1: has a null character, which cannot be saved."]);
+    expect(plan.ready.map(item => item.case.expectedAnswer)).toEqual(["1.50", "\\u00001.0"]);
+  });
+  test("a yes or no does not pass inside another word", () => {
+    const [{ case: item }] = jsonl('{"input":"q","want":true}', { input: "input", expectedAnswer: "want" }).ready;
+    expect(item.rules[0]).toEqual({ kind: "value", from: { in: "response" }, test: { is: "contains", text: "true", ignoreCase: true, wholeWords: true, ignoreTypography: true } });
+    const says = (value: string) => evaluateRule(item.rules[0], replying(value)).status;
+    expect([says("True."), says("That is untrue.")]).toEqual(["pass", "fail"]);
+  });
+  test("a yes or no is found in any case, as code prints it", () => {
+    const [{ case: item }] = jsonl('{"input":"q","want":true}', { input: "input", expectedAnswer: "want" }).ready;
+    expect(item).toMatchObject({ expectedAnswer: "true", rules: [{ kind: "value", from: { in: "response" }, test: { is: "contains", text: "true", ignoreCase: true } }, { kind: "errors", max: 0 }] });
+    expect(jsonl('{"input":"q","want":true}', { input: "input", expectedAnswer: "want" }, { ...shared, exactAnswer: true }).ready[0].case.rules[0]).toEqual({ kind: "output", operation: "equals", value: "true" });
+  });
+  test("an answer with fields is compared as JSON, whichever check was chosen for text", () => {
+    for (const exactAnswer of [true, false]) {
+      const [{ case: item }] = jsonl('{"input":"q","want":{"city":"Oslo","zip":[1,2.0]}}', { input: "input", expectedAnswer: "want" }, { ...shared, exactAnswer }).ready;
+      expect(item).toMatchObject({ expectedAnswer: '{"city":"Oslo","zip":[1,2.0]}', rules: [{ kind: "jsonPath", path: "", equals: { city: "Oslo", zip: [1, 2] } }, { kind: "errors", max: 0 }] });
+    }
+    expect(jsonl('{"input":"q","want":"Oslo"}', { input: "input", expectedAnswer: "want" }, { containsExpectedAnswer: true, exactAnswer: true, rules: [] }).ready[0].case.rules).toEqual([{ kind: "output", operation: "equals", value: "Oslo" }]);
+  });
+  test("fields inside an object can be chosen, and the question is found by itself", () => {
+    const text = '{"input":{"question":"Where?","lang":"en"},"expected":"Oslo"}\n{"input":{"question":"When?"},"expected":"Today"}\n{"input":"plain","expected":"x"}', table = readCaseFile(text, "jsonl");
+    expect(table.columns).toEqual(["input", "expected", "input.question", "input.lang"]);
+    const match = suggestColumns(table.columns, table.rows);
+    expect(match).toEqual({ input: "input.question", expectedAnswer: "expected" });
+    const plan = planImport(table, match as ColumnMatch, shared, readers);
+    expect(plan.ready.map(item => item.case.input)).toEqual(["Where?", "When?"]); expect(rejected(plan)).toEqual(["Line 3: has no field input.question, which is chosen as the input."]);
+    const suggested = (line: string) => { const read = readCaseFile(line, "jsonl"); return suggestColumns(read.columns, read.rows).input; };
+    expect(suggested('{"input":{"text":"a"}}')).toBe("input.text"); expect(suggested('{"input":{"a":"1","b":"2"}}')).toBe("input"); expect(suggested('{"input":{"body":{"question":"deep"}}}')).toBe("input");
+    expect(readCaseFile('{"input":{"q":"inner"},"input.q":"own"}', "jsonl").rows[0].cells.get("input.q")).toBe("own");
+    const wide = readCaseFile(JSON.stringify({ input: Object.fromEntries(Array.from({ length: 100 }, (_, index) => [`f${index}`, "x"])) }), "jsonl");
+    expect([wide.rows.length, wide.rejected.length, wide.columns.length]).toEqual([1, 0, 64]);
+    const crowded = readCaseFile(JSON.stringify({ metadata: Object.fromEntries(Array.from({ length: 70 }, (_, index) => [`m${index}`, "x"])), input: { question: "Q?" } }), "jsonl");
+    expect(crowded.leftOut).toBe(9); expect(readCaseFile('{"input":{"q":"a"}}', "jsonl")).not.toHaveProperty("leftOut");
+    const last = readCaseFile(JSON.stringify({ expected: Object.fromEntries(Array.from({ length: 70 }, (_, index) => [`e${index}`, "x"])), input: { ...Object.fromEntries(Array.from({ length: 70 }, (_, index) => [`i${index}`, "x"])), question: "Q?" }, inputs: { question: "Q?" } }), "jsonl");
+    expect(last.columns).toContain("input.question"); expect(last.columns).toContain("inputs.question");
+    expect([crowded.columns.length, crowded.columns.includes("input.question")]).toEqual([64, true]);
   });
   test("a field named like an object method cannot reach the case", () => {
     expect(rejected(jsonl('{"__proto__":{"input":"x"}}\n{"input":"y"}'))).toEqual(["Line 1: has a field name that is not supported."]);
-    expect(rejected(jsonl('{"other":"x"}\n{"input":"y"}'))).toEqual(["Line 1: input is empty."]);
+    expect(rejected(jsonl('{"other":"x"}\n{"input":"y"}'))).toEqual(["Line 1: has no field input, which is chosen as the input."]);
     expect(() => jsonl('{"input":"x"}', { input: "toString" })).toThrow("no column named");
   });
 });
@@ -161,15 +213,15 @@ describe("a long number does not stall the page", () => {
 describe("matching columns and checks", () => {
   test("space around an answer, or its kind of line break, does not turn a right reply into a fail", () => {
     const check = (cell: string) => csv(`input, want\nIs it refunded?,${cell}`, { input: "input", expectedAnswer: "want" }).ready[0].case;
-    expect(check(" yes")).toMatchObject({ expectedAnswer: " yes", rules: [contains("yes"), { kind: "errors" }] });
-    expect(check("yes\t ").rules[0]).toEqual(contains("yes"));
-    expect(check('"Refunded.\r\nOrder 249\r\n"')).toMatchObject({ expectedAnswer: "Refunded.\r\nOrder 249\r\n", rules: [contains("Refunded.\nOrder 249"), { kind: "errors" }] });
-    expect(check("not  yet").rules[0]).toEqual(contains("not  yet"));
-    expect(jsonl('{"input":"q","want":" yes "}', { input: "input", expectedAnswer: "want" }).ready[0].case.rules[0]).toEqual(contains("yes"));
+    expect(check(" yes")).toMatchObject({ expectedAnswer: " yes", rules: [saysAnswer("yes"), { kind: "errors" }] });
+    expect(check("yes\t ").rules[0]).toEqual(saysAnswer("yes"));
+    expect(check('"Refunded.\r\nOrder 249\r\n"')).toMatchObject({ expectedAnswer: "Refunded.\r\nOrder 249\r\n", rules: [saysAnswer("Refunded.\nOrder 249"), { kind: "errors" }] });
+    expect(check("not  yet").rules[0]).toEqual(saysAnswer("not  yet"));
+    expect(jsonl('{"input":"q","want":" yes "}', { input: "input", expectedAnswer: "want" }).ready[0].case.rules[0]).toEqual(saysAnswer("yes"));
   });
   test("an answer too long for its check says so, at the length the check really allows", () => {
     const plan = (answer: string, checks = shared) => jsonl(JSON.stringify({ input: "q", want: answer }), { input: "input", expectedAnswer: "want" }, checks);
-    for (const answer of ["e".repeat(4093), "e".repeat(4094), `  ${"e".repeat(4094)}`, '"'.repeat(2047)]) expect(plan(answer).ready[0].case.rules[0]).toEqual(contains(answer.trim()));
+    for (const answer of ["e".repeat(4093), "e".repeat(4094), `  ${"e".repeat(4094)}`, '"'.repeat(2047)]) expect(plan(answer).ready[0].case.rules[0]).toEqual(saysAnswer(answer.trim()));
     for (const answer of ["e".repeat(4095), "e".repeat(4096), '"'.repeat(2048)]) expect(rejected(plan(answer))).toEqual(["Line 1: expected answer is too long for a check on the response, which holds 4,094 characters and counts each quote or line break as two."]);
     // Without that check the full length is fine.
     for (const answer of ["e".repeat(4095), "e".repeat(4096)]) expect(plan(answer, { ...shared, containsExpectedAnswer: false }).ready[0].case.expectedAnswer).toBe(answer);
@@ -182,7 +234,7 @@ describe("matching columns and checks", () => {
   });
   test("the expected answer becomes a check on the response", () => {
     const [{ case: item }] = csv("input,want\nq,Refunded once", { input: "input", expectedAnswer: "want" }).ready;
-    expect(item).toEqual({ key: "q", name: "q", input: "q", expectedAnswer: "Refunded once", rules: [contains("Refunded once"), { kind: "errors", max: 0 }] });
+    expect(item).toEqual({ key: "q", name: "q", input: "q", expectedAnswer: "Refunded once", rules: [saysAnswer("Refunded once"), { kind: "errors", max: 0 }] });
     const [{ case: plain }] = csv("input,want\nq,yes", { input: "input", expectedAnswer: "want" }, { ...shared, containsExpectedAnswer: false }).ready;
     expect(plain.rules).toEqual(shared.rules as Rule[]);
   });
@@ -226,8 +278,43 @@ describe("matching columns and checks", () => {
     expect(rejected(plan)).toEqual(["Line 2: input is empty.", "Line 3: repeats the stable key of line 2."]);
   });
   test("generated keys are distinct", () => {
-    expect(csv("input\nsame\nsame\nsame").ready.map(item => item.case.key)).toEqual(["same", "same-2", "same-3"]);
-    expect(new Set(csv(`input\n${"same\n".repeat(IMPORT_LIMITS.MAX_ROWS)}`).ready.map(item => item.case.key)).size).toBe(IMPORT_LIMITS.MAX_ROWS);
+    expect(csv('input\n"same\n1"\n"same\n2"\n"same\n3"').ready.map(item => item.case.key)).toEqual(["same", "same-2", "same-3"]);
+    expect(new Set(csv(`input\n${Array.from({ length: IMPORT_LIMITS.MAX_ROWS }, (_, index) => `"same\n${index}"`).join("\n")}`).ready.map(item => item.case.key)).size).toBe(IMPORT_LIMITS.MAX_ROWS);
+  });
+  test("a line that repeats another one is listed, and one that differs in anything is not", () => {
+    const plan = csv("input,want,tag\na,b,x\na,b,x\na,c,x\na,b,y\na,b,x", { input: "input", expectedAnswer: "want", tags: "tag" });
+    expect(plan.ready.map(item => item.line)).toEqual([2, 4, 5]);
+    expect(rejected(plan)).toEqual(["Line 3: repeats line 2, so the same case would count twice.", "Line 6: repeats line 2, so the same case would count twice."]);
+    expect(csv("input,id\na,one\na,two", { input: "input", key: "id" }).ready).toHaveLength(2);
+    expect(csv("input,name\na,one\na,two", { input: "input", name: "name" }).ready).toHaveLength(2);
+    const lines = (...rows: string[]) => jsonl(rows.join("\n"), { input: "input", expectedAnswer: "want", tags: "tags" }).ready.map(item => item.line);
+    expect(lines('{"input":"q","want":{"a":1,"b":2},"tags":["x","y"]}', '{"input":"q","want":{"b":2,"a":1},"tags":["y","x"]}')).toEqual([1]);
+    expect(lines('{"input":"q","want":{"a":1},"tags":[]}', '{"input":"q","want":"{\\"a\\":1}"}')).toEqual([1, 2]);
+    const both = csv(`input,name\nq,${"n".repeat(129)}\nq,${"n".repeat(129)}`, { input: "input", name: "name" });
+    expect(rejected(both).every(reason => reason.includes("at most 128"))).toBe(true);
+  });
+  test("numbers and very short answers are easy to find in a wrong reply", () => {
+    for (const answer of ["4", "42", " 7 ", "-3.5", "1,200", "1e3", "no", "yes", "A", "true", "False"]) expect(isShortAnswer(answer)).toBe(true);
+    for (const answer of ["4 days", "Oslo", "{\"a\":1}"]) expect(isShortAnswer(answer)).toBe(false);
+  });
+  test("cases join a dataset once, with their own keys or new ones", () => {
+    const saved = (name: string, value: string, key?: string): DatasetCase => ({ id: name, name, input: name, sourceRunId: null, sourceSpanId: null, sourceOutput: null, tags: [], rules: [{ value, operation: "contains", kind: "output" }], sourceCapturedAt: null, sourceRedacted: false, sourceTruncated: false, sourceSnapshotVersion: null, ...(key ? { key } : {}) });
+    const [one, two] = [fileCase("one", { input: "one", rules: [contains("x")] }), fileCase("two", { input: "two", rules: [contains("x")] })];
+    expect(addToDataset([saved("one", "x")], [one, two], false)).toEqual({ added: [{ name: two.name, input: "two", rules: two.rules }], already: 1, older: 0, taken: [] });
+    // Earlier imports saved the answer check in its old form.
+    const imported = { ...one, expectedAnswer: "4", rules: [saysAnswer("4")] }, old = { ...saved("one", ""), expectedAnswer: "4", rules: [contains("4")] };
+    expect(addToDataset([old], [imported], false)).toEqual({ added: [], already: 1, older: 1, taken: [] });
+    expect(addToDataset([old, { ...old, id: "new", rules: imported.rules }], [imported], false)).toMatchObject({ already: 1, older: 0 });
+    expect(addToDataset([{ ...old, rules: [contains("5")] }], [imported], false).added).toHaveLength(1);
+    expect(addToDataset([saved("one", "changed")], [one], false)).toMatchObject({ added: [{ input: "one" }], already: 0 });
+    expect(addToDataset([saved("other", "x", "zzz")], [one], true).added[0].key).toBe("one");
+    expect(addToDataset([saved("other", "x", "one")], [one, two], true)).toMatchObject({ added: [{ key: "two" }], already: 0, taken: ["one"] });
+    const answered = (text: string) => jsonl(`{"input":"s","want":${text}}`, { input: "input", expectedAnswer: "want" }).ready[0].case, { rules, expectedAnswer } = answered('{"a":"x","b":2}');
+    for (const text of ['{"b":2,"a":"x"}', '{"a":"x", "b":2.0}']) for (const own of [true, false]) expect(addToDataset([{ ...saved("s", ""), rules, expectedAnswer, key: "s" }], [answered(text)], own)).toEqual({ added: [], already: 1, older: 0, taken: [] });
+    expect(addToDataset([{ ...saved("s", ""), rules, expectedAnswer }], [answered('{"a":"x","b":3}')], false).added).toHaveLength(1);
+    expect(addToDataset([saved("one", "x", "one")], [{ ...one, expectedAnswer: "new" }], false).added).toHaveLength(1);
+    const many = Array.from({ length: 49 }, (_, index) => saved(`n${index}`, "x"));
+    expect(addToDataset(many, [one], false).added).toHaveLength(1); expect(() => addToDataset(many, [one, two], false)).toThrow("has 49 cases and holds 50, so 2 more do not fit");
   });
   test("every row is either ready or listed with a reason", () => {
     const lines = Array.from({ length: 300 }, (_, index) => index % 7 === 0 ? "," : index % 5 === 0 ? "a,b,c" : `q${index},yes`);

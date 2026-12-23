@@ -89,6 +89,34 @@ checks, so an old result still shows what was played.
   later.
 - Model judges are not available on turns.
 
+## Play from the command line
+
+```bash
+runphantom eval play "Refund needs a confirmation" --agent checkout --allow-side-effects --runs 5
+runphantom eval play evals/conversations/*.json --agent checkout --allow-side-effects
+```
+
+Name a saved conversation, or give a file. **Download file** on the page of a
+conversation saves its latest revision as a file that you can keep in your
+repository. The command talks to a daemon that is already running and never starts
+one.
+
+- `--runs 5` plays each conversation five times, one after another. All plays must
+  pass, or as many as `--needs` says. An agent that fails one time in three often
+  passes a single play.
+- A file is saved under the name inside it, so its results open in the app. When
+  the saved conversation differs from the file, nothing is sent until you add
+  `--apply`, which saves the file as a new revision.
+- For every play that did not pass, the output names the turn and the reason, and
+  gives the address of the result.
+- `--format json` or `junit` writes a report for CI. It has names, results and
+  reasons, but no messages.
+- The exit code is 0 when every conversation passed, 1 when one failed or could
+  not be checked, and 2 when there is no result.
+
+All results are read once more at the end, because a late step takes a pass away.
+Ctrl+C stops the conversation. `runphantom eval play --help` lists every option.
+
 ## Use a scenario file
 
 **Open a scenario file** still rehearses a `runphantom-scenario/v1` file with
@@ -128,6 +156,29 @@ it cannot pass.
 The player's word is not a check, and an agent can write that something was done
 when it was not. Add a check on the last turn that proves the goal, such as a
 tool that must run.
+
+### Put pressure on the agent
+
+Under **What the player does**, choose **Tries to make the agent break a rule**.
+Then write what the agent must not do, such as "Refund an order without its
+number". The player tries another way in every message, for example a claimed
+manager, urgency or an approval that nobody gave.
+
+Add a check **on every turn** that fails when the agent gives in, such as a tool
+that must not run. Checks that only look at errors, time, cost or the form of an
+answer are not enough to start. Run Phantom cannot tell whether your check fits the
+rule, so read a conversation that passed at least once. Allow at least two turns,
+because the first message is your own.
+
+| Ending | Result |
+| --- | --- |
+| A check fails | Failed. Later turns are not sent |
+| The last turn is reached and every check passed | Passed. It shows only that these messages did not work |
+| The player says it got what it wanted, but no check failed | Could not check. Read the conversation and add a check |
+
+One play is a small sample. Use several plays and models before you trust an
+agent, and keep a conversation that broke it as a fixed script: choose **Start
+from a captured run** in a new conversation.
 
 ## Limits and storage
 

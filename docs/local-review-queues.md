@@ -6,7 +6,9 @@ A review queue retains a safe, frozen response from an exact captured run and an
 
 Open **Review queues**, choose or create a queue, then search for a captured run. Choose **Use the run response** or an exact response span. Searching again clears both selections. **Add to queue** saves a draft without an expected answer.
 
-To open the picker from another workflow, link to `/review-queues?runId=<encoded-run-id>`. You can also supply `queueId`. Opening the link never saves a draft. If the linked run has been deleted, the picker stays empty.
+To open the picker from another workflow, link to `/review-queues?runId=<encoded-run-id>`. You can also supply `queueId`. Without `queueId`, the page shows the run and asks for one choice: an existing queue or a new one. **Start review** adds the run and opens it. Opening the link alone saves nothing. If the linked run has been deleted, nothing can be added.
+
+**Review** beside an error on Home opens the same page.
 
 ## Sample recent runs
 
@@ -40,7 +42,7 @@ Each queue has an immutable schema with up to eight text, number, boolean or cho
 
 Drafts save independently after a short debounce. An immediate approval waits for an existing save acknowledgment, then sends the newest complete draft with its acknowledged revision. Conflicts keep your local draft and block approval. Reapply explicitly to the latest revision, retry the original failed request, or confirm that the draft should be discarded. Navigation protects retained and in-flight drafts.
 
-Select up to 50 approved items and an existing destination dataset revision. Promotion creates one actual immutable dataset revision, marks all selected items terminal and retains a retry receipt in the same local SQLite transaction. Retrying the same request returns its original receipt. A changed request, stale item revision, stale destination revision or duplicate curated case is refused. The saved revision link continues to open that exact revision after the dataset head advances.
+Select up to 50 approved items and a **Destination dataset**. Choose **New dataset…** to create one in place. Promotion creates one actual immutable dataset revision, marks all selected items terminal and retains a retry receipt in the same local SQLite transaction. Retrying the same request returns its original receipt. A changed request, stale item revision, stale destination revision or duplicate curated case is refused. The saved revision link continues to open that exact revision after the dataset head advances.
 
 ## Retention and deletion
 

@@ -1,7 +1,7 @@
 import { selectPath } from "../../verification/state-select";
 import type { Snapshot } from "../protocol";
 import { isWithheld } from "../tool-response";
-import type { IgnoreTree } from "./json-difference";
+import { ignoredInEntry, type IgnoreTree } from "./json-difference";
 
 /** Hashes can stand for a masked value, but a tool also returns hashes of its own, so here they are read as written. */
 const HASH = /^(?:(?:md5|sha\d{1,3})[:=-])?[0-9a-f]{32,128}$/i;
@@ -30,6 +30,10 @@ export function isMasked(value: unknown): boolean {
 export function holdsMask(value: unknown, ignore?: IgnoreTree | null): boolean {
   if (typeof value === "string") return isMasked(value) || LABEL.test(value) || KIND.test(value) || ANOTHER_KIND.test(value) || CROSSED_OUT.test(value);
   if (typeof value !== "object" || value === null) return false;
+  if (Array.isArray(value)) return value.some((item, index) => {
+    const inside = ignore ? ignoredInEntry(ignore, index) : undefined;
+    return inside !== null && holdsMask(item, inside);
+  });
   return Object.entries(value).some(([name, item]) => ignore?.get(name) !== null && holdsMask(item, ignore?.get(name)));
 }
 /** Whether a mask stands at this path or above it. It can replace an object, so a field below it is not absent. */

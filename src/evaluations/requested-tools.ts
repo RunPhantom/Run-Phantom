@@ -1,7 +1,7 @@
 import { isReplyless, onlyOtherAgentsAsked } from "./own-model-calls";
 import { holdsWords } from "./empty-reply";
 import { couldMean, lastWord } from "./tool-matching";
-import { append, CUT_RESPONSE, holdsResponse, HIDDEN, isModelOperation, isReplyText, isResponseKey, readToolRequests, statedRole, ToolNames, unmatched, type ModelEvents, type SpanRequests } from "./tool-requests";
+import { append, CUT_RESPONSE, holdsResponse, HIDDEN, isModelOperation, isReplyText, isResponseKey, namedTools, readToolRequests, statedRole, ToolNames, unmatched, type ModelEvents, type SpanRequests } from "./tool-requests";
 import { callId, firstText, MAX_REQUESTS, object, parseWhole, type ToolRequest } from "./tool-response";
 
 export interface ToolEvidenceSpan {
@@ -192,6 +192,9 @@ function readModelSpans(spans: readonly ToolEvidenceSpan[], names: ToolNames) {
     const reading = span.attributes ? readToolRequests(span.attributes, events, generation, names, span.output, span.failed, roleless) : { response: [], turns: [], mentions: new Set<string>(), possible: new Set<string>(), repeated: new Set<string>(), called: new Set<string>(), unreadable: generation, silent: false, full: false, prepares: false };
     const replies = !generation || !isReplyless(span.attributes, span.output);
     if (role === "tool") reading.called.add(span.label);
+    // A step that names a tool, and is neither a model call nor a run of it, leaves open whether the tool ran.
+    const named = generation || !span.attributes ? [] : namedTools(span.attributes).filter(call => call.name !== null);
+    if (named.length) reading.turns.push(named);
     return { span, generation, silentRoot: root === "silent", replies, asked: generation && replies && !reading.prepares && !span.delegated, ...reading, unreadable: reading.unreadable || unclassified, silent: reading.silent && replies };
   });
 }

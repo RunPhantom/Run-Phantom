@@ -52,6 +52,18 @@ Some rules apply to all of them:
 - A field path uses dots, such as `order.items.0.sku`. A path that is not there fails the check.
 - If the model asked for a tool and the trace has no step for it, checks on that tool cannot be decided. If a reply was
   cut, withheld or not captured at all, it might hide such a request, so no tool can be proven unused.
+- "Response is valid JSON" needs the whole response to be JSON. Fields and shapes do too, unless you allow JSON in a code
+  block or between other text (`"inText": true` in a file). Then the one JSON object or list of the response is read. The check cannot
+  decide when there are two, in a code block or not, or when the text around it looks like more JSON. Broken or cut JSON fails.
+  Between words, `{}` and a list without objects, such as `[1]`, do not count as JSON.
+- An ignored argument of a tool path can name every entry of a list with a star: `items.*.lineId` ignores the line ID of each item
+  and still compares the rest. The number of entries is compared too. To leave out the whole list, ignore `items`.
+- "Contains" finds text inside longer words too: `4` is found in `14`. With "Whole words and numbers only" (`"wholeWords": true`)
+  it is not, nor in `4.5`, `-4` or `4k`, but `4` is found in `4 kg` and `4kg`, and `129` in `129.00`. In `4,5`, which can be one number or
+  two, and beside a mask the check cannot decide. Chinese, Japanese, Korean, Thai, Arabic and Hebrew
+  text is searched as before, because its words have no such edge. Expected answers from an imported file use this option, unless you choose an exact match or the answer has fields.
+- Models often write `can’t` with a curly quote or a long dash for a hyphen. `"ignoreTypography": true` treats these like the plain
+  characters. A failed "contains" check says when only the letter case, such characters or a longer word stood in the way.
 - Unreadable, redacted, masked or cut-off values cannot be checked. They are never treated as empty.
 - A mask is a marker in brackets such as `[REDACTED]`, `<masked>` or `<EMAIL_ADDRESS>`, four or more stars, or a crossed-out
   group such as `XXX-XX-1234` or `***-**-1234`, and the word `REDACTED` in capitals. A mask in another form is read as ordinary text. Text beside a mask still counts.

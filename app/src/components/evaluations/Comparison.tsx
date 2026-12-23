@@ -14,6 +14,7 @@ import { CaseReview } from "./CaseReview";
 import { downloadReport } from "./Experiments";
 import { ExperimentCodeChange } from "../fix-loop/CodeChange";
 import { GateLine } from "./GateLine";
+import { MeasuredChanges } from "./MeasuredChanges";
 import { message } from "./outcome";
 import { previousComparable } from "./overview-model";
 import { consentOf, JudgeLimit, RegradeDialog, startingLimit } from "./RegradeDialog";
@@ -100,6 +101,7 @@ export function ExperimentComparison({ experiments, selection, onSelect }: { exp
     {view && subject && !same && <div className="space-y-4">
       <GateLine key={`${candidateId}:${baseline}`} view={view} running={isActive(subject.status)} baseline={baseline || null} onOpenCase={caseId => onSelect({ caseId, change: "all" }, true)} />
       {view.outdated && !view.evidence.problems.includes("outdated") && <p className="results-warning">The dataset changed after this experiment. This compares results for the checks of revision {subject.datasetVersion}.</p>}
+      {view.measured && <MeasuredChanges changes={view.measured} onOpenCase={caseId => onSelect({ caseId, change: "all" }, true)} />}
       {comparison && <ExperimentCodeChange baselineId={comparison.baselineId} candidateId={comparison.candidateId} />}
       {isActive(subject.status) && <p role="status">Waiting for {name(candidateId)} to finish. {subject.summary.pass + subject.summary.fail} of {plural(subject.summary.total, "case")} have a result.</p>}
       {waiting && approved && !view.outdated && (waiting.code === "needsRegrade" || waiting.code === "needsConsent") && <PrepareBaseline key={`${candidateId}:${waiting.code}`} approvedId={approved.experimentId} name={name(approved.experimentId)} version={subject.datasetVersion} needsConsent={waiting.code === "needsConsent"} reason={waiting.message} experiments={experiments} onChanged={running => { setPreparing(running); void refresh(); }} />}

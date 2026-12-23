@@ -6,7 +6,8 @@ import { Button } from "../ui/button";
 import { Input, Select } from "../ui/input";
 import { shownValue } from "./check-text";
 import { useUnfinished, type RuleFormProps } from "./rule-forms/form";
-import { fieldsOf } from "./run-facts";
+import { EVERY_ENTRY } from "../../../../src/evaluations/checks/json-difference";
+import { fieldsOf, isInside } from "./run-facts";
 
 type Mode = "exact" | "partial" | "none";
 
@@ -33,7 +34,7 @@ export function ToolPathEditor({ rule: given, onChange, facts }: RuleFormProps) 
       <label className="check-field"><span className="rp-field-label">Order</span><Select value={rule.order} onChange={event => onChange({ ...rule, order: event.target.value as CallsRule["order"] })}><option value="same">Same order</option><option value="any">Any order</option></Select></label>
       <label className="check-field"><span className="rp-field-label">Extra calls</span><Select value={rule.extra} onChange={event => onChange({ ...rule, extra: event.target.value as CallsRule["extra"] })}><option value="forbid">Not allowed</option><option value="allow">Allowed</option></Select></label>
     </div>
-    {calls.some(call => call.args) && <p className="evaluation-hint">Select an argument to ignore it, for example a request ID that changes on every run.</p>}
+    {calls.some(call => call.args) && <p className="evaluation-hint">Select an argument to ignore it, for example a request ID that changes on every run.{calls.some(call => call.args && hasEntries(call.args.value)) && " A star stands for every entry of a list."}</p>}
     {!!calls.length && <ol className="check-calls" aria-label="Expected calls">{calls.map((call, index) =>
       <li key={keys[index]} data-dragged={dragged === index || undefined} onDragOver={event => { if (dragged !== null) event.preventDefault(); }}
         onDrop={event => { event.preventDefault(); if (dragged !== null) move(dragged, index); setDragged(null); }}>
@@ -58,10 +59,11 @@ export function ToolPathEditor({ rule: given, onChange, facts }: RuleFormProps) 
   </div>;
 }
 
+const hasEntries = (value: unknown) => fieldsOf(value, "together").some(({ path }) => path.split(".").includes(EVERY_ENTRY));
 function CallArguments({ call, number, onChange }: { call: CallExpectation; number: number; onChange: (call: CallExpectation) => void }) {
   const { args } = call, mode: Mode = args?.match ?? "none", ignored = args?.ignore ?? [];
   const [kept, setKept] = useState(args), [text, setText] = useState<string | null>(null), [problem, setProblem] = useState("");
-  const fields = args ? fieldsOf(args.value) : [], gone = ignored.filter(path => !fields.some(field => field.path === path));
+  const fields = args ? fieldsOf(args.value, "together").filter(field => !ignored.some(path => isInside(field.path, path))) : [], gone = ignored.filter(path => !fields.some(field => field.path === path));
   const setArgs = (next: NonNullable<CallExpectation["args"]>) => onChange({ name: call.name, args: { match: next.match, value: next.value, ...(next.ignore?.length ? { ignore: next.ignore } : {}) } });
   const toggle = (path: string) => setArgs({ ...args!, ignore: ignored.includes(path) ? ignored.filter(item => item !== path) : [...ignored, path] });
   return <div className="check-call-body">

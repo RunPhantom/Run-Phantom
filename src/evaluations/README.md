@@ -21,7 +21,7 @@ Downloads still include the full experiment. Rubric templates are editable
 starting points. Applying one makes no network request and never grants
 permission to run a model.
 
-Choose **Review** on a result to focus its rating. Saving a case that leaves
+Open a case to rate it, and choose **Pass** or **Fail** under **Human review**. Saving a case that leaves
 the chosen filter moves on to the next case in it. Once a filter is empty,
 all cases are shown again. Filtering or switching cases keeps unfinished
 notes separate. They stay while you move between the Evaluations tabs, until
@@ -41,15 +41,15 @@ without sending any requests or changing the frozen experiment.
 1. Open an agent run and choose **Create regression case**. You can also open a dataset and choose to add a case, then paste a run or write one without a run.
 2. Read the input and the response that will be judged. If several responses could represent the result, select the step yourself.
 3. Keep, change or remove the suggested checks. Each shows whether this run passes it. A case built from a bad run should have at least one check that fails.
-4. Name the case for what goes wrong, choose a dataset or create one, and save. Saving adds one dataset revision.
-5. Choose a captured candidate run for every case and start an experiment. A later replay can supply another candidate run after its trace finishes.
+4. Name the case for what a good run must do, such as "One refund for each order", choose a dataset or create one, and save. Saving adds one dataset revision.
+5. Choose **Run and compare** on the dataset. It takes the newest captured run with the same input for each case, or sends the cases to your agent. See [Run and compare](../../docs/dataset-runs.md).
 6. Inspect each result and its evidence. Compare a baseline and candidate experiment against the same dataset revision, then add a separate human review where useful.
 
 The [guide to checks](../../docs/evaluation-checks.md) describes every check and how your own code can report one.
 
 To start from a tool call, open the step and choose **Create regression case**. The link carries only the run and span IDs. The tool is suggested as a check only when its step can be identified. If the capture is incomplete, redacted or truncated, the editor says what it could not read.
 
-Evaluation scores captured evidence. Starting an experiment does not automatically rerun registered agents or reproduce their environment. The recorded candidate input must match the frozen case input; missing, redacted or different inputs make the case inconclusive. This prevents unrelated tasks from appearing to prove an improvement.
+Evaluation scores captured evidence. **Captured runs** grades saved evidence and never calls your agent. **Run my agent** does call it. Neither reproduces the environment of the original run. The recorded candidate input must match the frozen case input; missing, redacted or different inputs make the case inconclusive. This prevents unrelated tasks from appearing to prove an improvement.
 
 Input matching and response checks operate on captured text. Prompts whose normalization would discard images, audio or files are unavailable for matching; identical text alone does not establish that two multimodal requests are the same.
 
@@ -191,6 +191,8 @@ prove a JSON-path match. A syntax-only check still accepts valid JSON.
 
 Saving a dataset edit appends a new revision; concurrent edits use an expected-version check. Each revision retains its source links, source snapshots, rules and content hash. Exported JSON contains portable definitions and can be imported as a new dataset without executing code.
 
+**What changed in revision N** on the dataset page compares the latest revision with the one before it. Choose an older revision to see everything that changed since, case by case. **Bring back** adds a deleted case again, **Undo changes** puts one case back as it was, and **Use revision N again** does so for the whole dataset. Each of them saves one new revision and leaves every other revision and experiment as it is. A case that comes back keeps its frozen source response, even when the source run is gone. If the dataset has stable keys, a single case that comes back never takes the key of another case, and a whole revision gets the keys it had. The request is `POST /api/evaluations/datasets/:id/restore` with `{ version, expectedVersion, caseIds? }`.
+
 Experiments freeze the selected revision, every candidate snapshot and the evaluator versions before scoring. Completed machine scores remain unchanged. Comparisons require compatible evaluator/snapshot versions and identical dataset revisions and case membership. Every case contributes to the denominator, including inconclusive results. A missing measurement yields an unavailable delta.
 
 Tool arguments use `toolargs:3`, tool names and sequences use `trajectory:2`,
@@ -199,7 +201,9 @@ JSON-path checks use `jsonpath:1`. Text, JSON syntax, other budgets and recorded
 error checks retain `code:2`. Tool paths, limits, values and answer shapes use
 `calls:2`, `limit:2`, `value:2` and `shape:2`. The tool versions changed when these checks began to
 need proof that a tool did not run. Results with the earlier versions still open,
-but they cannot be compared with newer ones, and the comparison says so. Model
+but they cannot be compared with newer ones, and the comparison says so. A tool path
+whose ignored paths name every entry of a list with `*` uses `calls:3`, because `*` matched
+nothing in a list before. Other tool paths stay on `calls:2`. Model
 rubrics use `rubric:2` so that stricter handling of duplicate fields, rounded
 scores and contradictory completion markers stays visible in the evidence.
 The CLI still reads historical `code:1`, `code:2`, `rubric:1`, `toolargs:1`,

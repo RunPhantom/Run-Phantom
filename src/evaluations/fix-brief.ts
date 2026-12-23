@@ -69,9 +69,10 @@ const KINDS: Record<Rule["kind"], true> = { output: true, json: true, jsonPath: 
 /** Every word that a check can use to say how it works. */
 const SETTINGS: ReadonlySet<unknown> = new Set(["equals", "contains", "notContains", "required", "forbidden", "sequence", "allowed", "unordered", "exact", "any", "all", "every", "last", "same", "forbid", "allow",
   "inputTokens", "outputTokens", "totalTokens", "durationMs", "costUsd", "toolCalls", "modelCalls", "toolTimeTotalMs", "toolTimeSlowestMs", "openai", "anthropic", "local", "response", "responseJson", "toolArgument", "toolResult",
-  "oneOf", "startsWith", "endsWith", "containsAny", "pattern", "atLeast", "atMost", "between", "length", "type", "exists"]);
+  "oneOf", "startsWith", "endsWith", "containsAny", "pattern", "atLeast", "atMost", "between", "length", "type", "exists", "inText", "ignoreCase", "wholeWords", "ignoreTypography"]);
 const EVIDENCE: ReadonlySet<unknown> = new Set(["available", "missing", "withheld", "redacted", "truncated", "invalid", "incomplete", "shed"]);
 
+const inText = ({ from }: Extract<Rule, { kind: "value" | "shape" }>) => from?.in === "responseJson" && from.inText ? ["inText"] : [];
 function settings(rule: Rule): unknown[] {
   switch (rule.kind) {
     case "output": case "tools": return [rule.operation];
@@ -79,8 +80,8 @@ function settings(rule: Rule): unknown[] {
     case "budget": return [rule.metric];
     case "rubric": return [rule.provider];
     case "calls": return [rule.order, rule.extra];
-    case "value": return [rule.from?.in, rule.test?.is];
-    case "shape": return [rule.from?.in];
+    case "value": return [rule.from?.in, ...inText(rule), rule.test?.is, ...["ignoreCase", "wholeWords", "ignoreTypography"].filter(name => rule.test && Object.hasOwn(rule.test, name))];
+    case "shape": return [rule.from?.in, ...inText(rule)];
     case "limit": return [rule.measure];
     default: return [];
   }

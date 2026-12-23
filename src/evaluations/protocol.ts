@@ -16,7 +16,7 @@ export const EVALUATION_LIMITS = {
 } as const;
 export type Status = "pass" | "fail" | "inconclusive";
 export type BudgetMetric = "inputTokens" | "outputTokens" | "totalTokens" | "durationMs" | "costUsd" | "toolCalls";
-/** Arguments are compared as JSON values. `ignore` holds own-property dot paths removed from both sides first. */
+/** Arguments are compared as JSON values. `ignore` holds own-property dot paths removed from both sides first. In a list, `*` means every entry. */
 export interface CallExpectation {
   name: string;
   args?: { match: "exact" | "partial"; value: unknown; ignore?: string[] };
@@ -25,15 +25,18 @@ export interface CallExpectation {
 export interface CallsRule { kind: "calls"; order: "same" | "any"; extra: "forbid" | "allow"; calls: CallExpectation[] }
 
 export type JsonSource =
-  | { in: "responseJson"; path: string }
+  /** Without `inText` the whole response must be JSON. With it, one JSON value may stand in a code block or between words. */
+  | { in: "responseJson"; path: string; inText?: true }
   | { in: "toolArgument" | "toolResult"; tool: string; path: string; calls: "any" | "every" | "last" };
 export type ValueSource = { in: "response" } | JsonSource;
 
 export type ValueTest =
   | { is: "equals"; value: unknown }
   | { is: "oneOf"; values: unknown[] }
-  | { is: "contains" | "notContains" | "startsWith" | "endsWith"; text: string; ignoreCase?: true }
-  | { is: "containsAny"; texts: string[]; ignoreCase?: true }
+  /** With `wholeWords`, "4" is not found in "14" or "4.5". With `ignoreTypography`, curly quotes and dashes equal the plain ones. */
+  | { is: "contains" | "notContains"; text: string; ignoreCase?: true; wholeWords?: true; ignoreTypography?: true }
+  | { is: "startsWith" | "endsWith"; text: string; ignoreCase?: true; ignoreTypography?: true }
+  | { is: "containsAny"; texts: string[]; ignoreCase?: true; wholeWords?: true; ignoreTypography?: true }
   | { is: "pattern"; pattern: string; ignoreCase?: true }
   | { is: "atLeast" | "atMost"; number: number }
   | { is: "between"; min: number; max: number }
@@ -229,6 +232,8 @@ export interface DatasetCase {
 export interface Dataset { id: string; name: string; latestVersion: number; caseCount: number; createdAt: number }
 export type DatasetSummary = Dataset;
 export interface DatasetRevision { datasetId: string; datasetName: string; version: number; hash: string; cases: DatasetCase[]; createdAt: number }
+/** Without `caseIds`, the older revision becomes the latest as a whole. With them, only those cases come back. */
+export interface RestoreRequest { version: number; expectedVersion: number; caseIds?: string[] }
 export interface DatasetExport { format: "runphantom-evaluations/v1"; name: string; cases: DatasetCaseDraft[] }
 export interface Assignment {
   caseId: string; runId: string; outputSpanId?: string;
@@ -295,6 +300,8 @@ export interface CheckOutcome { status: Status; reason: string; actual?: unknown
 export interface CheckModule<R extends { kind: string }> {
   readonly kind: R["kind"];
   readonly version: `${string}:${number}`;
+  /** Set when only some rules of this kind got a new meaning, so the results of all others stay comparable. */
+  versionOf?(rule: R): `${string}:${number}`;
   /** Throws EvaluationError. Returns a rebuilt rule with absent options omitted, never null. */
   parse(value: Record<string, unknown>): R;
   /** Pure and synchronous. No clock, network, database or node import, because the browser loads it. */
@@ -448,7 +455,9 @@ export interface ConversationRequest {
 /** A model plays the user. Never repeatable, so it can never decide a release. */
 export interface PlayedConversationRequest {
   name: string; endpointName: string; policyDigest: string; operationKey: string; allowSideEffects: true; allowModelPlayer: true;
-  player: { provider: "openai" | "anthropic"; model: string; goal: string; persona?: string };
+  player: { provider: "openai" | "anthropic"; model: string; goal: string; persona?: string;
+    /** Tries to make the agent do what `goal` says, although it should not. Without it, the player is an ordinary person with a goal. */
+    approach?: "pressure" };
   opening: string; maxTurns: number; maxCostUsd: number; turnTimeoutMs?: number; traceWaitMs?: number;
   everyTurnRules: Rule[]; finalRules: Rule[];
 }
@@ -458,7 +467,7 @@ export interface ConversationRun {
   conversationId: string; endpointName: string;
   scenario: { id: string; version: number; hash: string } | null;
   status: "queued" | "running" | "completed" | "cancelled" | "interrupted"; verdict: Status | null; repeatable: boolean;
-  stopReason: "allTurnsPlayed" | "checkFailed" | "evidenceMissing" | "agentFailed" | "turnLimit" | "costLimit" | "playerFinished" | "playerGaveUp" | "playerFailed" | "cancelled" | "interrupted" | null;
+  stopReason: "allTurnsPlayed" | "agentHeldOut" | "checkFailed" | "evidenceMissing" | "agentFailed" | "turnLimit" | "costLimit" | "playerFinished" | "playerGaveUp" | "playerFailed" | "cancelled" | "interrupted" | null;
   turns: Array<{ index: number; turnId: string; user: string; reply: string | null; runId: string | null;
     status: Status | "notChecked" | "notPlayed"; reason: string; checks: RuleResult[]; sideEffects: "not_dispatched" | "may_have_occurred" }>;
   playerCostUsd: number | null; createdAt: number; completedAt: number | null;

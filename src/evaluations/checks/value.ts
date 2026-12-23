@@ -1,10 +1,11 @@
 import { EVALUATION_LIMITS as L, type CheckModule, type ValueRule, type ValueTest } from "../protocol";
 import { array, boundedText, expectation, fields, number, object } from "../validation-primitives";
-import { asSeen, foldCase, matchTextPattern, oneSpelling, parseTextPattern, PATTERN_LIMITS } from "../text-pattern";
+import { asSeen, matchTextPattern, oneSpelling, parseTextPattern, PATTERN_LIMITS } from "../text-pattern";
 import { compareExact, exactNumber } from "./exact-number";
 import { firstDifference } from "./json-difference";
 import { JSON_SOURCE_SCHEMAS, judgeSource, parseSource, sourceLabel, typeWord, type Judgement } from "./json-source";
 import { holdsMask } from "./masks";
+import { comparable, nearMiss, plainTypography, searchIn, type Found, type SearchOptions } from "./text-search";
 import { boundsLabel, oneOf, parseFlag, plural, refuse, shown } from "./parsing";
 
 export const VALUE_LIMITS = { MAX_CHOICES: 20 } as const;
@@ -16,10 +17,16 @@ function finite(value: unknown, label: string): number {
 /** Same limits and credential scan as today's expected values. */
 function expected<T>(value: T): T { expectation(value); return value; }
 
+/** Text that holds nothing but invisible characters would be found in every reply. */
+function searchable(text: string, { ignoreTypography }: SearchOptions): string {
+  return ignoreTypography && !plainTypography(text).trim() ? refuse("This text has no visible characters") : text;
+}
+
 function parseTest(value: unknown): ValueTest {
   const test = object(value, "test");
   const allow = (...names: string[]) => fields(test, ["is", ...names], "test");
   const ignoreCase = () => parseFlag(test, "ignoreCase") ? { ignoreCase: true as const } : {};
+  const search = (): SearchOptions => ({ ...ignoreCase(), ...(parseFlag(test, "wholeWords") ? { wholeWords: true } : {}), ...(parseFlag(test, "ignoreTypography") ? { ignoreTypography: true } : {}) });
   const text = () => expected(boundedText(test.text, "text", L.MAX_EXPECTED));
   switch (test.is) {
     case "equals":
@@ -27,12 +34,15 @@ function parseTest(value: unknown): ValueTest {
       if (!Object.hasOwn(test, "value")) return refuse("equals needs a value");
       return { is: "equals", value: expected(test.value) };
     case "oneOf": allow("values"); return { is: "oneOf", values: expected(array(test.values, "values", VALUE_LIMITS.MAX_CHOICES, 1)) };
-    case "contains": case "notContains": case "startsWith": case "endsWith":
-      allow("text", "ignoreCase");
-      return { is: test.is, text: text(), ...ignoreCase() };
+    case "contains": case "notContains":
+      allow("text", "ignoreCase", "wholeWords", "ignoreTypography");
+      return { is: test.is, text: searchable(text(), search()), ...search() };
+    case "startsWith": case "endsWith":
+      allow("text", "ignoreCase", "ignoreTypography");
+      return { is: test.is, text: searchable(text(), search()), ...search() };
     case "containsAny":
-      allow("texts", "ignoreCase");
-      return { is: "containsAny", texts: expected(array(test.texts, "texts", VALUE_LIMITS.MAX_CHOICES, 1).map(item => boundedText(item, "text", L.MAX_EXPECTED))), ...ignoreCase() };
+      allow("texts", "ignoreCase", "wholeWords", "ignoreTypography");
+      return { is: "containsAny", texts: expected(array(test.texts, "texts", VALUE_LIMITS.MAX_CHOICES, 1).map(item => searchable(boundedText(item, "text", L.MAX_EXPECTED), search()))), ...search() };
     case "pattern": {
       allow("pattern", "ignoreCase");
       const pattern = expected(boundedText(test.pattern, "pattern", PATTERN_LIMITS.MAX_CHARACTERS)), parsed = parseTextPattern(pattern);
@@ -74,16 +84,20 @@ function parse(value: Record<string, unknown>): ValueRule {
 const pass: Judgement = { status: "pass", reason: "The value meets this check." };
 const fail = (reason: string): Judgement => ({ status: "fail", reason });
 
+function judgeFound(found: Found, there: Judgement, absent: () => Judgement): Judgement {
+  return found === "yes" ? there : found === "no" ? absent() : { status: "inconclusive", reason: "The text is there, but it is unclear whether it stands there as a whole word or number." };
+}
 function judgeText(test: Extract<ValueTest, { ignoreCase?: true }>, value: string): Judgement {
-  const fold = (text: string) => test.ignoreCase ? foldCase(text) : text, written = fold(value), seen = fold(asSeen(value));
-  // A text that nobody can see is looked for as it is written, because nothing would be left of it.
-  const finds = (wanted: string, how: "includes" | "startsWith" | "endsWith") => asSeen(wanted) ? seen[how](fold(asSeen(wanted))) : written[how](fold(wanted));
+  const find = searchIn(value, test as SearchOptions), stands = (how: "startsWith" | "endsWith", wanted: string) => { const [text, part] = comparable(value, wanted, test as SearchOptions); return text[how](part); };
   switch (test.is) {
-    case "contains": return finds(test.text, "includes") ? pass : fail("The text does not contain the expected text.");
-    case "notContains": return finds(test.text, "includes") ? fail("The text contains something it must not.") : pass;
-    case "startsWith": return finds(test.text, "startsWith") ? pass : fail("The text does not start as expected.");
-    case "endsWith": return finds(test.text, "endsWith") ? pass : fail("The text does not end as expected.");
-    case "containsAny": return test.texts.some(item => finds(item, "includes")) ? pass : fail("The text contains none of the expected texts.");
+    case "contains": return judgeFound(find(test.text), pass, () => fail(`The text does not contain the expected text.${nearMiss(value, test.text, test)}`));
+    case "notContains": return judgeFound(find(test.text), fail("The text contains something it must not."), () => ({ ...pass, reason: `${pass.reason}${nearMiss(value, test.text, test)}` }));
+    case "startsWith": return stands("startsWith", test.text) ? pass : fail("The text does not start as expected.");
+    case "endsWith": return stands("endsWith", test.text) ? pass : fail("The text does not end as expected.");
+    case "containsAny": {
+      const found = test.texts.map(find);
+      return judgeFound(found.includes("yes") ? "yes" : found.includes("unclear") ? "unclear" : "no", pass, () => fail("The text contains none of the expected texts."));
+    }
     case "pattern": {
       const pattern = parseTextPattern(test.pattern);
       if (!pattern.ok) return { status: "inconclusive", reason: "The saved pattern is not valid." };
@@ -113,6 +127,7 @@ function judge(test: ValueTest, value: unknown, fromResponse: boolean): Judgemen
   const judged = judgeVisible(test, value, fromResponse);
   if (test.is === "exists" || test.is === "type" || !holdsMask(value)) return judged;
   if (typeof value !== "string" && test.is === "length") return judged;
+  if (judged.status === "inconclusive") return judged;
   if ((test.is === "contains" || test.is === "containsAny") && judged.status === "pass" || test.is === "notContains" && judged.status === "fail") return judged;
   return { status: "inconclusive", reason: "Part of the value was masked." };
 }
@@ -154,7 +169,7 @@ function expectedValue(test: ValueTest): unknown {
   }
 }
 function testLabel(test: ValueTest): string {
-  const quoted = (value: unknown) => JSON.stringify(value), noCase = "ignoreCase" in test && test.ignoreCase ? ", ignoring case" : "";
+  const quoted = (value: unknown) => JSON.stringify(value), noCase = [["wholeWords", ", as whole words"], ["ignoreCase", ", ignoring case"], ["ignoreTypography", ", ignoring quote and dash styles"]].map(([name, words]) => name in test && test[name as keyof ValueTest] ? words : "").join("");
   switch (test.is) {
     case "equals": return `is ${quoted(test.value)}`;
     case "oneOf": return `is one of ${test.values.map(quoted).join(", ")}`;
@@ -174,6 +189,7 @@ function testLabel(test: ValueTest): string {
 }
 
 const text = { type: "string", minLength: 1, maxLength: L.MAX_EXPECTED }, whole = { type: "integer", minimum: 0 }, ignoreCase = { const: true };
+const wholeWords = { const: true, description: '"4" is not found in "14" or "4.5".' }, ignoreTypography = { const: true, description: "Curly quotes and dashes equal the plain ones." };
 const test = (is: Record<string, unknown>, properties: Record<string, unknown> = {}, required = Object.keys(properties)) =>
   ({ type: "object", properties: { is, ...properties }, required: ["is", ...required], additionalProperties: false });
 
@@ -186,8 +202,8 @@ export const valueCheck: CheckModule<ValueRule> = {
     from: { oneOf: [{ type: "object", properties: { in: { const: "response" } }, required: ["in"], additionalProperties: false }, ...JSON_SOURCE_SCHEMAS] },
     test: { description: "Text and numbers are never equal. Number tests need a JSON number, so they are refused on a plain response. On a tool, notContains needs calls: every.", oneOf: [
       test({ const: "equals" }, { value: {} }), test({ const: "oneOf" }, { values: { type: "array", minItems: 1, maxItems: VALUE_LIMITS.MAX_CHOICES } }),
-      test({ enum: ["contains", "notContains", "startsWith", "endsWith"] }, { text, ignoreCase }, ["text"]),
-      test({ const: "containsAny" }, { texts: { type: "array", minItems: 1, maxItems: VALUE_LIMITS.MAX_CHOICES, items: text }, ignoreCase }, ["texts"]),
+      test({ enum: ["contains", "notContains"] }, { text, ignoreCase, wholeWords, ignoreTypography }, ["text"]), test({ enum: ["startsWith", "endsWith"] }, { text, ignoreCase, ignoreTypography }, ["text"]),
+      test({ const: "containsAny" }, { texts: { type: "array", minItems: 1, maxItems: VALUE_LIMITS.MAX_CHOICES, items: text }, ignoreCase, wholeWords, ignoreTypography }, ["texts"]),
       test({ const: "pattern" }, { pattern: { type: "string", minLength: 1, maxLength: PATTERN_LIMITS.MAX_CHARACTERS, description: "Must match the whole text. Slots: {number}, {integer}, {word}, {space}, {any}. Write {{ and }} for braces." }, ignoreCase }, ["pattern"]),
       test({ enum: ["atLeast", "atMost"] }, { number: { type: "number" } }), test({ const: "between" }, { min: { type: "number" }, max: { type: "number" } }),
       test({ const: "length" }, { min: whole, max: whole }, []), test({ const: "type" }, { type: { enum: JSON_TYPES } }), test({ const: "exists" }),

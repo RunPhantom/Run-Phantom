@@ -1,3 +1,4 @@
+import { eventFinishReasons, lastPlaces, recordedEvents } from "../../spans/adapters/library-messages";
 import { parseJsonOrRaw } from "../../spans/adapters/helpers";
 
 /** One thing a model was shown or produced. The order is the order of the conversation. */
@@ -197,7 +198,7 @@ function nestedFinish(value: unknown, found: string[], part = false, depth = 0):
 export function finishReasons(attributes: Fields): string[] {
   const found: string[] = [];
   for (const [key, value] of Object.entries(attributes)) if (FINISH_KEY.test(key)) collectReasons(value, found);
-  return [...new Set(found)];
+  return lastPlaces(found);
 }
 const ADK_RESPONSE = "gcp.vertex.agent.llm_response";
 /** Google ADK records the response on a step of its own around the model call. */
@@ -222,6 +223,8 @@ export function readFinish(attributes: Fields, output: string | null, events: Re
   if (found.length) return [...new Set(found)];
   for (const source of [...["gen_ai.output.messages", "output.value", "traceloop.entity.output", "events"].map(key => attributes[key]), output]) nestedFinish(source, found);
   for (const list of [indexed.get("gen_ai.completion"), indexed.get("llm.output_messages")]) if (list) nestedFinish(list, found, true);
+  // Pydantic AI and Logfire write the events of a call to one attribute.
+  if (attributes.events !== undefined) collectReasons(eventFinishReasons(recordedEvents(attributes.events)), found);
   return [...new Set(found)];
 }
 /** Everything a model call was shown, in one text. Empty when it was not recorded. */

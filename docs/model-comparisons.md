@@ -1,13 +1,12 @@
 # Model comparisons
 
-Open **Prompts**, select a saved prompt and choose **Compare models** above the
-editor. Choose one to four targets, set the output and temperature limits, and
+Open **Prompts**, select a saved prompt and choose **Compare models**. Choose one to four targets, set the output and temperature limits, and
 confirm **Run comparison**. The saved revision and literal variables are frozen;
 unsaved editor changes are excluded. Merely opening history, compiling or
 exporting never submits a provider request.
 
-The closed standard text roster contains GPT-5.4, GPT-4.1, Claude Opus 4.6 and
-Claude Sonnet 4.6. Each target retains its own queued, running or terminal state,
+The closed standard text roster contains GPT-5.4, GPT-4.1, GPT-6.1 Terra, Claude
+Opus 4.6, Claude Sonnet 4.6 and Claude Sonnet 5.5. Each target retains its own queued, running or terminal state,
 reason, plain text output when available, observed usage, frozen rate reference
 and accounting record. A failure, timeout or cancellation preserves every
 requested row. Provider invoices and account balances are unavailable.

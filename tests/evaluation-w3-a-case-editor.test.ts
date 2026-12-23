@@ -49,7 +49,7 @@ describe("a check in the form", () => {
     const none = { ...runFacts(), snapshot: null };
     for (const option of CHECK_GROUPS.flatMap(group => group.options)) {
       const read = readCheck(option.create(none));
-      expect([option.id, read.ok]).toEqual([option.id, ["json", "errors", "shape"].includes(option.id)]);
+      expect([option.id, read.ok]).toEqual([option.id, ["json", "json-in-text", "errors", "shape"].includes(option.id)]);
       if (!read.ok) expect(read.problem).toMatch(/^[A-Z].*\.$/);
     }
     expect(readCheck({ kind: "calls", order: "same", extra: "forbid", calls: [{ name: "a", args: { match: "exact", value: undefined } }] })).toEqual({ ok: false, problem: "Correct the arguments of every call." });
@@ -104,7 +104,7 @@ describe("the words of a check", () => {
     const ids = (query: string) => findChecks(query).flatMap(group => group.options.map(option => option.id));
     expect(ids("twice")).toEqual(["count"]);
     expect(ids("schema")).toEqual(["shape"]);
-    expect(ids("RESPONSE json")).toEqual(["json-field", "shape", "json"]);
+    expect(ids("RESPONSE json")).toEqual(["json-field", "shape", "json-in-text", "json"]);
     expect(ids("zzz")).toEqual([]);
   });
 });

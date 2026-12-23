@@ -7,41 +7,33 @@
 <p align="center"><strong>See the run. Find the reason.</strong></p>
 
 <p align="center">
-  <a href="#quick-start">Quick start</a> ·
+  <a href="#install">Install</a> ·
+  <a href="#a-first-result-in-five-minutes">First result</a> ·
+  <a href="#the-daily-journey">Daily journey</a> ·
   <a href="#connect-your-agent">Connect your agent</a> ·
-  <a href="#a-tour-of-the-app">Tour</a> ·
-  <a href="#shared-projects">Team setup</a> ·
-  <a href="#documentation">Documentation</a> ·
-  <a href="#contributing">Contributing</a> ·
+  <a href="./docs/README.md">Guides</a> ·
   <a href="./LICENSE">MIT license</a>
 </p>
 
-Run Phantom is an open-source debugger for AI agents that runs on your machine.
-Point your agent's OpenTelemetry exporter at it and every run appears with its
-prompts, model calls, tool calls, errors, timing, tokens and estimated cost.
-When a run goes wrong, Run Phantom names the step that failed and shows you its
-input and output.
+Run Phantom shows what an AI agent did, step by step, and helps you make sure
+that a mistake you fixed stays fixed. It is for people who build agents that
+call models and tools.
 
-Traces are stored in SQLite on your computer. Capturing, inspecting, searching
-and code-checked evaluations need no account and no provider API key.
+Your agent sends its trace, which is the record of one run, to Run Phantom on
+your computer. You see the prompts, model calls, tool calls, errors, time,
+tokens and estimated cost. You can turn a bad run into a test case, run the case
+again after a change, and stop a release that fails it.
 
-![A failed run in Run Phantom: the header names the failed step, the waterfall shows each model and tool call, and the step drawer shows the tool error, input and output](./screenshots/hero-run-detail.png)
+Everything is stored in one SQLite file on your machine. You need no account.
+Capturing, searching and checking runs also need no API key.
 
-<p align="center"><sub>Real runs of the bundled <code>examples/tool-agent</code> support agent on OpenAI, Anthropic and Gemini models.</sub></p>
+![A run in Run Phantom. The header says which tool failed and why. Below it, each model call and tool call has a bar on a time line, and a panel shows the error, input and output of the failed step](./screenshots/run-detail.webp)
 
-## What you get
+<p align="center"><sub>Simulated data, as in every picture on this page.</sub></p>
 
-| Your goal | What Run Phantom gives you |
-| --- | --- |
-| **See how your agents are doing** | A Home overview of runs, error rate, p95 duration, tokens and cost, with the runs that need a look. |
-| **Understand a failure** | A runs table, a nested waterfall of every step, a one-sentence failure reason, and a step drawer with the error, input, output, tools, usage and attributes. |
-| **Try a fix** | A Playground that runs a prompt on up to three OpenAI, Anthropic or Gemini models side by side, recorded as runs. |
-| **Check the fix** | Evaluation datasets built from captured runs, frozen experiments, comparisons, and JSON or JUnit reports for CI. |
-| **Investigate together** | A separate team service with project roles, shared traces, notes and saved checks. |
+## Install
 
-## Quick start
-
-**Requires Git and Bun 1.4.0 or newer.** Clone the repository and start the app:
+You need Git and [Bun](https://bun.sh) 1.4.0 or newer.
 
 ```bash
 git clone https://github.com/RunPhantom/Run-Phantom.git
@@ -50,320 +42,185 @@ bun install --frozen-lockfile
 bun run dev
 ```
 
-Open **[http://localhost:5948](http://localhost:5948)**. On the empty Runs page
-you can:
+Open **[http://localhost:5948](http://localhost:5948)**. Stop it with `Ctrl+C`.
+Traces go to `http://127.0.0.1:5947/v1/traces`.
 
-- **Send a test span** to check that the connection works;
-- **Load sample runs** to explore the app with sample data that makes no
-  provider calls; on desktop, the runs table labels them **Sample**;
-- copy the command that runs the bundled example agent (below).
-
-| Local service | Default address |
-| --- | --- |
-| Development UI | `http://localhost:5948` |
-| Daemon API and WebSocket | `http://127.0.0.1:5947` |
-| OTLP/HTTP trace endpoint | `http://127.0.0.1:5947/v1/traces` |
-
-Set `RUNPHANTOM_PORT` and `RUNPHANTOM_UI_PORT` before `bun run dev` to use
-other ports; the in-app commands follow the port the daemon actually uses.
-
-<details>
-<summary><strong>Run the built UI or install a local binary</strong></summary>
-
-To serve the built UI from the daemon without the Vite development server, stop
-`bun run dev`, then run:
-
-```bash
-bun run build
-bun x runphantom-dev
-```
-
-The CLI starts the daemon and opens the built UI on port `5947`. The
-`runphantom-dev` wrapper is linked during dependency installation.
-
-To build, install, and smoke-test a standalone binary in a persistent location
+To use the `runphantom` command in the folder of your own agent, build it once
 on macOS or Linux:
 
 ```bash
 bun run install:local --install-dir="$HOME/.local/bin"
-export PATH="$HOME/.local/bin:$PATH"
-runphantom --help
+export PATH="$HOME/.local/bin:$PATH"   # add this line to your shell configuration
+runphantom                             # starts Run Phantom and opens http://localhost:5947
 ```
 
-Add the `PATH` export to your shell configuration to retain it in future shells.
-Without `--install-dir`, the installer uses `/tmp/runphantom-local/bin`.
+Stop `bun run dev` before you start `runphantom`, because both use port 5947.
 
-</details>
+Without the installed command, for example on Windows, run `bun run build` once
+in the Run Phantom folder. Then write `bun /path/to/Run-Phantom/src/index.ts`
+instead of `runphantom`, in the folder of your own agent.
+
+## A first result in five minutes
+
+This uses the built-in sample runs. It needs no key and calls no model.
+
+1. Start Run Phantom, open **Connect an agent** and choose **Load sample runs**.
+   The samples play for a few seconds.
+2. Open **Runs** and select the run of `code_review_agent` that says
+   **1 tool error**. The header names the step that failed: `run_tests`.
+3. Choose **Create regression case**. Run Phantom copies the input and suggests
+   checks from what went wrong. **Failed** is right here: the case catches the
+   mistake.
+4. Choose **Save case**. You now have a dataset with one test case. When your own
+   agent gets the same input, Run Phantom can tell you whether it does better.
+
+Then [connect your agent](#connect-your-agent) and do the same with a real run.
+
+## The daily journey
+
+### 1. Capture a run
+
+Run your agent as usual. Each run appears in **Runs** as it happens, with its
+status, model, time, tokens, cost and errors. **Home** shows the last hour, day,
+week or month and lists the runs that need a look.
+
+![The Home page with the number of runs, the error rate, time, tokens and cost of the last day, a chart of runs per hour, and a list of errors that need a look](./screenshots/home.webp)
+
+### 2. Find what went wrong
+
+Open a run. The header names the failed step. **Span Tree** shows every step on
+a time line, and a selected step shows its error, input and output.
+**Review run** looks for known problems, such as a reply that says something
+worked although the tool failed. **What filled the prompt** shows which text took
+up the space in each model call. See [Review a run](./docs/run-review.md).
+
+### 3. Turn it into a check
+
+Choose **Create regression case**. A case is one input with the checks that a
+good run must pass, such as "`issue_refund` is called at most once for each
+order". Every check except a model judge shows at once whether it passes on this
+run. Cases are kept in a dataset. See [Evaluation checks](./docs/evaluation-checks.md).
+
+![A regression case made from a run. The left side shows the tool calls of the run, the right side shows two checks that failed on it](./screenshots/create-case.webp)
+
+### 4. Repeat it
+
+Change your agent and run the cases again. Choose what fits:
+
+| You want to | Use |
+| --- | --- |
+| Repeat one failed run after a fix | **Check my fix**, on a run that failed or on a failed case in an experiment. Your agent needs a one-time setup. See [Check a fix](./docs/fix-loop.md). |
+| Run all cases with a command | `runphantom eval exec support-agent.json -- bun agent.ts`. See [Run cases with your own command](./docs/run-your-own-command.md). |
+| Grade all cases on the page | **Run and compare** on the dataset. It takes the newest captured run with the same input, or sends each case to your agent. See [Run and compare](./docs/dataset-runs.md). |
+| Test a prompt without the agent | **Run on a dataset** on a prompt. See [Test a prompt](./docs/prompt-runs.md). |
+| Repeat a talk with several turns | **Conversations**. See [Play a conversation](./docs/evaluation-conversations.md). |
+
+Agents do not always answer in the same way, so you can run each case up to ten
+times. If a case still fails, **Copy fix brief** gives a coding agent the failed
+check, the first wrong step and the command that proves the fix. Repeating a run
+calls your real agent. It can cost money and change data, so Run Phantom asks
+first.
+
+### 5. Compare
+
+An experiment is the result of one pass over a dataset. **Compare** puts two of
+them side by side and shows which cases got worse, which were fixed, and the
+first step that differs. **Approve as baseline** makes a good result the one
+that later results are compared with. Without one, the last full result is used.
+
+![Two experiments compared. The release gate says Blocked because of two regressions, and the first regression shows which check failed](./screenshots/compare.webp)
+
+### 6. Gate a release
+
+The release gate answers one question: may this version go out? The same answer
+appears on the page, in the report and as an exit code:
+
+```bash
+runphantom eval exec support-agent.json --allow-side-effects -- bun agent.ts
+```
+
+Your command gets the input of a case on standard input. It must record that
+text as the input of its trace and send the trace before it ends. See
+[what your command receives](./docs/run-your-own-command.md#what-your-command-receives).
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | The gate passed. |
+| `1` | Blocked. A case failed, got worse or could not be checked. |
+| `2` | No decision, for example because an argument is wrong or only some cases ran. |
+
+`support-agent.json` is the dataset file that you download from the dataset page
+and keep in your repository. In CI, Run Phantom has to run on the same machine:
+start it with `runphantom start` first. See
+[Decide a release](./docs/evaluation-experiments.md#the-release-gate).
+
+| Command | What it does |
+| --- | --- |
+| `runphantom eval exec` | Starts your own command once per case and decides the release. |
+| `runphantom eval run` | Sends the cases to a [registered local agent](./docs/dataset-execution.md) and decides the release. |
+| `runphantom eval sync` | Compares a dataset file with the saved dataset, and saves it with `--apply`. |
+| `runphantom eval prove` | Runs one failed case again and says whether it is fixed. |
+| `runphantom eval play` | Plays a [saved conversation](./docs/evaluation-conversations.md) against a registered local agent, up to ten times. |
+
+`--baseline approved` compares with the approved baseline. The baseline is stored
+on one machine, so a new CI machine has none and the command ends with `2`.
+Leave the option out there, and every case must pass.
+
+`bun scripts/check-evaluation.ts`, in the Run Phantom folder, checks results that
+are already saved and [limits time, tokens and cost](./src/evaluations/release-gates.md).
+
+After the release, [live checks](./docs/live-checks.md) apply such checks, except
+model judges, to every new run and count errors that repeat.
 
 ## Connect your agent
 
-Run Phantom receives traces over **OTLP/HTTP**. Point your exporter at the
-local daemon:
+Run Phantom reads OpenTelemetry traces over HTTP. OpenTelemetry is an open
+standard, and many agent libraries can already send it. Point the exporter at
+your machine:
 
 ```bash
 export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:5947/v1/traces
 ```
 
-`runphantom-dev connect --print` prints the same address as
-`http://localhost:5947/v1/traces`; either host reaches the local daemon.
+It reads the OpenTelemetry GenAI and OpenInference names for model and tool
+calls. Turn on message content in your instrumentation if you want to see
+prompts and replies, and send the last trace before a short program ends.
 
-It reads the OpenTelemetry GenAI and OpenInference conventions, so existing
-instrumentation works without a Run Phantom SDK. What a run shows depends on
-what your instrumentation captures: turn on message content capture when you
-want prompts and responses, and flush the exporter before a short-lived process
-exits.
+**Connect an agent** in the app has ready snippets for TypeScript, Python,
+OpenTelemetry, curl and coding agents such as
+[Claude Code](./docs/claude-hooks.md), [Codex](./docs/codex-hooks.md) and
+[Cursor](./docs/cursor-hooks.md). **Send a test span** shows whether the
+connection works.
 
-**Connect an agent** in the sidebar has copy-ready snippets for TypeScript or
-Node, Python, the OpenTelemetry SDK, curl and coding agents, all filled in with
-your daemon's real port. **Send a test span** confirms the path end to end, and
-the page shows the new run as soon as it arrives.
-
-### Try the example agent
-
-[`examples/tool-agent`](./examples/tool-agent/README.md) is a small support
-agent with real tool calls, recoverable and fatal tool failures, multi-turn
-conversations and an optional sub-agent. It has no dependencies beyond Bun and
-calls OpenAI, Anthropic or Gemini directly:
+To see a real agent with tools, run the bundled example in a second terminal. It
+calls the provider you choose, and one question costs well under a cent with the
+default model:
 
 ```bash
 cd examples/tool-agent
-export OPENAI_API_KEY=...          # or ANTHROPIC_API_KEY / GEMINI_API_KEY
+export OPENAI_API_KEY=...   # or ANTHROPIC_API_KEY or GEMINI_API_KEY
 bun agent.ts --provider openai --prompt "Where is order A1002?"
-bun scenarios.ts --provider openai # five scenarios: success, tool error, failure, sub-agent, follow-up
 ```
 
-The default models are `gpt-5.4-nano`, `claude-haiku-4-5-20251001` and
-`gemini-3.8-flash`. A full scenario batch on all three providers costs well
-under $0.10.
-
-The [example applications](./examples/README.md) also cover chat servers in
-TypeScript/Bun, Python, Go and Rust that export OTLP/HTTP JSON directly.
-
-To write the exporter target into your agent project's `.env` from this checkout:
-
-```bash
-bun x runphantom-dev connect --file=/path/to/agent-project/.env
-```
-
-This configures the destination and opens the built UI. Your application still
-needs instrumentation. Use `bun x runphantom-dev connect --print` to print the
-target without changing files.
-
-## A tour of the app
-
-### Home
-
-How your agents are doing over the last hour, day, week or month: runs, error
-rate, p95 duration, tokens and estimated cost, each against the previous
-window. Runs per time bucket, runs that need a look, failing tools, agents,
-models and the latest activity all link to the matching runs.
-
-![Home overview with run, error-rate, duration, token and cost tiles, a runs-per-five-minutes chart, failing tools, and agent and model tables](./screenshots/home.png)
-
-### Runs
-
-Every run in one table: status, agent, input preview, model, duration, tokens,
-cost, errors and start time. Sort, filter by status, agent, model or time,
-choose columns, and save the current filters as a named view in the sidebar.
-Select runs to compare, export, add to a test set or delete. New runs stream in
-live.
-
-![Runs table filtered to the support agent: complete runs, runs that finished with a tool error and failed runs on Gemini, Claude and GPT models, with duration, tokens, cost and errors](./screenshots/runs.png)
-
-### Run detail
-
-The run header states why a run failed in one sentence, followed by model,
-duration, model calls, tools, sub-agents, tokens and estimated cost. **Span
-Tree** shows each step as a nested waterfall with kind filters, zoom, Find
-step, a jump to the next failed step and `j`/`k` navigation. Selecting a step
-opens a resizable drawer with the error first, then input and output, tools,
-timing, usage, cost and every attribute. **Open in Playground** loads a captured
-model call into the Playground.
-
-![Run detail in the dark theme: a nested waterfall with a researcher sub-agent and the drawer for its first model call, showing the question it was given and the search_kb call it requested](./screenshots/run-detail-dark.png)
-
-### Conversation and sub-agents
-
-**Conversation** shows the run as a chat: the user's message, each tool call
-and the reply. A sub-agent appears as a card with its tool calls, duration,
-tokens and cost; open it to see what it was asked, the tools it used and its
-output. Turns that share a conversation id are grouped.
-
-![Conversation tab with two turns of one conversation: a lookup_order tool call, a researcher sub-agent card with two tool calls, duration, tokens and cost, and the agent's replies](./screenshots/conversation-subagent.png)
-
-### Playground
-
-Write a system prompt and messages, then run them on up to three models side by
-side with streaming output, latency, time to first token, tokens and estimated
-cost. **Show differences** highlights word changes against a column you choose.
-Every call is recorded as a run, and **History** reloads earlier comparisons.
-
-![Playground comparing GPT-5 nano, Claude Haiku 4.5 and Gemini 3.8 Flash on the same warranty question, with latency, first token, tokens and cost for each](./screenshots/playground-compare.png)
-
-### Cost & usage
-
-Spend and tokens over time, by model and by agent, and the most expensive runs.
-A cost reported by your instrumentation is used when present; otherwise Run
-Phantom estimates it from a bundled, dated price list that works offline.
-Estimates are labelled as estimates with the price-list date, partly priced
-totals end in `+`, and calls it cannot price stay unpriced rather than guessed.
-
-![Cost and usage for the last hour: estimated spend, model calls, input and output tokens, spend per hour, and tables by model and by agent](./screenshots/cost-usage.png)
-
-### Evaluations
-
-Turn captured runs into regression cases and check a change against them:
-
-1. Open a run and choose **Create regression case**. The input, suggested checks and a name
-   are filled in, and each check shows what it says about this run.
-2. Pick more [checks](./docs/evaluation-checks.md): the response, a JSON field or
-   its shape, tool calls with their arguments and results, errors, limits, or a
-   check that your own code reports. Save the case to a dataset.
-3. Start an experiment that assigns a captured run to each case.
-4. Read **pass**, **fail** or **inconclusive** for each case, and compare an
-   experiment with the previous one on the same revision.
-
-Experiments freeze the dataset revision, the candidate evidence and evaluator
-versions. They score captured runs; starting an experiment does not rerun your
-agent. Optional model grading needs a provider key and asks before sending data.
-
-![Evaluations page with one dataset of four cases, six finished experiments, the latest pass rate and a pass-rate distribution](./screenshots/evaluations.png)
-
-**Review queues** collect runs for human review, **Prompts** keeps versioned
-prompt templates, **Search** finds text across inputs, outputs and step names,
-**Saved** keeps runs you bookmark, and **Verification** checks explicit
-outcomes in a connected web application.
-
-## Evaluations in CI
-
-Export a **JSON report** or **JUnit report** from the UI, or check saved results
-from a script:
-
-```bash
-bun scripts/check-evaluation.ts --experiment EXPERIMENT_ID
-
-bun scripts/check-evaluation.ts \
-  --experiment CANDIDATE_ID \
-  --baseline BASELINE_ID \
-  --format junit \
-  --output results.junit.xml
-```
-
-| Exit code | Meaning |
-| --- | --- |
-| `0` | Every case passed and the experiment is complete. |
-| `1` | Failed, inconclusive, or unfinished evidence. |
-| `2` | No decision: invalid arguments, incompatible comparison, only some cases were chosen, a check version this command does not know, or an operational error. |
-
-Baseline comparisons require the same dataset revision and compatible evaluator
-versions. `--output` creates a new file and never overwrites an existing one.
-Use `--url` or `RUNPHANTOM_URL` to select a daemon.
-
-Reports omit raw captured inputs/outputs, expected/actual payload values, and
-free-form model explanations. Inconclusive JUnit results are errors rather than
-successful skips. Report generation makes no provider calls.
-
-**Repeated trials:** select 2–20 compatible terminal experiments to inspect
-pass/fail/unknown counts, resolved coverage, and missing-evidence bounds. Every
-selected trial contributes to the result. These bounds describe unresolved
-evidence; they are not statistical confidence intervals.
-
-Read the [evaluation guide](./src/evaluations/README.md) for rule semantics,
-versioning, model grading, and repeated-trial requirements.
-To run a dataset file with your own agent, paid or free, and let the exit code
-decide a release, see [Run dataset cases with your own command](./docs/run-your-own-command.md).
-
-## Keyboard shortcuts
-
-Press `?` anywhere to see every shortcut for the current page. `Mod` is Command
-on macOS and Control elsewhere.
-
-| Keys | Action |
-| --- | --- |
-| `Mod`+`K` | Open the command palette: go to a page, open a recent run, search, or run an action |
-| `?` | Show keyboard shortcuts |
-| `/` | Focus the search or filter field on Runs and Search |
-| `Mod`+`B` | Collapse or expand the sidebar |
-| `Mod`+`J` | Open or hide the coding-agent pane |
-| `g` then `h` `r` `s` `b` `e` `q` `p` `y` `v` `c` `,` | Go to Home, Runs, Search, Saved, Evaluations, Review queues, Prompts, Playground, Verification, Cost & usage, Settings |
-| `j` / `k` | Next / previous run, search result or step |
-| `Enter` | Open the highlighted run, result or step |
-| `x` | Select or clear the highlighted run (Runs) |
-| `e` | Jump to the next failed step (run detail) |
-| `Mod`+`F` | Find a step in the trace (run detail) |
-| `\` | Show or hide the run list (run detail) |
-| `Esc` | Clear the selection, step search or drawer |
-
-The theme can be light, dark or follow the system, from the header button or
-the palette.
-
-## Provider keys
-
-Core features need no key. A provider key is used only when you ask for
-something that calls a model: the Playground, model graders in Evaluations,
-provider summaries of saved runs, and Ask with a captured model.
-
-- **Settings** > **Provider API keys** has a slot for OpenAI, Anthropic and
-  Google Gemini, a **Test connection** button that makes one models-list
-  request, and a note saying which key is in use.
-- **Environment variables** `OPENAI_API_KEY`, `ANTHROPIC_API_KEY` and
-  `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) are read by the daemon at start.
-- **A key saved in Settings wins** over the environment. Clear the saved key to
-  use the environment key again.
-
-Saved keys are stored in `~/.runphantom/secrets.json`, in a folder only your
-user can read. Keys stay in the daemon: the UI is never sent a key value back,
-and each key is sent only to its own provider.
+The [examples](./examples/README.md) also cover Python, Go and Rust.
 
 ## Privacy
 
-Run Phantom is local-first. The daemon listens on `127.0.0.1` by default,
-traces and settings live under `~/.runphantom/`, and the app sends no usage
-analytics. Nothing leaves your machine unless you start an action that calls a
-provider or a service you configure, and those actions say where the data goes
-first. Trace downloads include captured payloads and notes; review them before
-sharing.
-
-<details>
-<summary><strong>Search, import and export behaviour</strong></summary>
-
-Search matches literal text, with bounded execution and paged results. Narrow a
-query if it exceeds the time limit. Pagination follows the live store rather
-than a frozen snapshot.
-
-Choose **More actions** > **Download** on a run to save it as versioned JSON,
-and use **Import trace** on the Search page to open an exported capture. Importing a trace with an
-existing ID replaces its captured spans. Identical annotations can be
-reimported, while conflicting annotation identities or changes that would
-orphan notes reject the whole import.
-
-Exports recovered only from a saved cache are marked as legacy captures and may
-contain compacted payloads.
-
-</details>
-
-## Replay and verification
-
-Replay sends a new execution request to a registered, project-owned endpoint.
-Follow the [replay setup guide](./skills/setup-agent-replay/SKILL.md) to add the
-endpoint and `.runphantom/agents.yaml` to your agent project, then register it
-from this checkout:
-
-```bash
-bun x runphantom-dev replay register --cwd=/path/to/agent-project
-```
-
-Your endpoint controls tool side effects, provider calls, and runtime state.
-Replay does not restore arbitrary process checkpoints.
-
-For a connected web application, the **Verification** workspace checks explicit
-browser outcomes and keeps the resulting evidence. See the
-[application verification guide](./src/verification/README.md).
+- Run Phantom listens on `127.0.0.1` and keeps its data in `~/.runphantom/`. It
+  sends no usage data.
+- Your runs, prompts and notes leave your machine only when you use a feature
+  that sends them, and **Settings** lists each of these features. The Playground
+  sends your prompt as soon as you press **Run**. A model judge or a review by a
+  model shows what is sent and asks first.
+- If you add an Anthropic key, opening a run asks Anthropic for its list of
+  models. This request holds nothing from the run.
+- Provider keys stay in the local service. The page never gets a saved key back.
+- Traces can hold private text. Review a download before you share it.
 
 ## Shared projects
 
-Team mode gives colleagues a shared workspace for captured traces, notes, and
-deterministic checks. It runs as a **separate service with its own database**.
+Team mode gives colleagues one place for traces, notes and checks. It runs as a
+**separate service with its own database**.
 
 ```bash
 bun run build
@@ -388,122 +245,20 @@ For network sharing, configure a dedicated HTTPS origin and explicitly trusted
 reverse-proxy peers. The [team service guide](./src/team/README.md) covers the
 exporter endpoint, setup codes, roles, deployment, backups, and storage limits.
 
-## Configuration and CLI
+## More
 
-| Setting | Purpose | Default |
-| --- | --- | --- |
-| `RUNPHANTOM_PORT` | Local daemon port; setting it requires that exact port | `5947` when available |
-| `RUNPHANTOM_BIND_HOST` | Local daemon bind address | `127.0.0.1` |
-| `RUNPHANTOM_UI_PORT` | Development UI port | `5948` |
-| `RUNPHANTOM_DB_PATH` | Local SQLite file; on macOS and Linux each start removes access for other users | `~/.runphantom/runphantom.db` |
-| `RUNPHANTOM_URL` | Daemon URL for MCP and supporting scripts | `http://127.0.0.1:5947` |
-
-Use exported shell variables for daemon overrides. The
-[environment reference](./.env.example) explains local settings, provider keys,
-and the permission controls for optional local agent sessions. Team configuration
-is documented separately in the [team guide](./src/team/README.md).
-
-```bash
-bun x runphantom-dev --help   # All commands and daemon settings
-bun x runphantom-dev serve    # Foreground daemon
-bun x runphantom-dev status   # Daemon health
-bun x runphantom-dev setup    # Configure supported agent integrations
-bun x runphantom-dev mcp      # MCP server over stdio
-```
-
-Build the UI first when using daemon commands from a fresh checkout.
-
-## Development
-
-The daemon, React UI, SQLite schema, CLI, MCP tools, examples, and tests are all
-in this repository.
-
-```bash
-bun run build
-bun run test
-bun run lint
-bun x tsc --noEmit
-(cd app && bun x tsc --noEmit)
-```
-
-For provider integrations, follow the [example setup guides](./examples/README.md).
-`bun run dev:examples` starts its own daemon and example suite; stop the regular
-development server first. Individual examples may need additional runtimes.
-
-<details>
-<summary><strong>Qualify an installed binary</strong></summary>
-
-Browser journeys use a fresh source daemon by default. To qualify an installed
-executable, first run `bun scripts/build-bun.ts` on the target host, then run:
-
-```bash
-bun scripts/qualify-native.ts --binary=/absolute/path/to/runphantom --sha256=<artifact-sha256> --output=/absolute/path/to/new-receipts-directory
-```
-
-The output directory must have an existing parent and must not already exist.
-Compute the SHA256 from the artifact you intend to test. The command runs the
-fresh-store and live reconnection journeys in Chromium with one worker and
-zero retries. Append managed journey filenames such as `connection-readiness.spec.ts`
-to select other tests. Each test runs a copied executable outside the checkout
-with its own empty working directory, profile and database; start and cleanup
-receipts record the artifact hashes, process identity, listener and actual exit.
-Missing artifacts, wrong digests, skipped journeys and incomplete cleanup fail
-qualification. Optional provider credentials are blank during these tests.
-
-For a direct Playwright invocation, set `RUNPHANTOM_E2E_RUNTIME=installed`,
-`RUNPHANTOM_E2E_BINARY` to an absolute executable path and
-`RUNPHANTOM_E2E_SHA256` to its SHA256. Source remains the default and is labelled
-as source in receipts. The three standalone compiled smoke gates retain their
-existing opt-in commands. The qualifier owns each copied daemon through a
-private authenticated fixture channel and closes those handles even if the
-Playwright runner is interrupted. It accepts only pinned fixture start/stop
-jobs; it cannot execute arbitrary commands or terminate supplied PIDs.
-Catchable SIGINT/SIGTERM also closes the runner and fixtures. Abrupt SIGKILL
-of the qualifier or host shutdown cannot run cleanup and is not covered by
-this JavaScript lifecycle guarantee. Selected native journeys qualify only the
-host and features actually executed; other architectures, Windows, Linux and provider
-acceptance require their own runs. Windows records the requested working
-directory separately because CIM does not expose an observed process cwd.
-
-</details>
-
-See the [agent and contributor guide](./AGENTS.md) for repository conventions
-and verification requirements.
-
-## Documentation
-
-| Guide | What you will find |
+| | |
 | --- | --- |
-| [Example applications](./examples/README.md) | Instrumentation and runnable integrations across languages. |
-| [Tool-calling agent](./examples/tool-agent/README.md) | A multi-provider support agent with tools, failures and a sub-agent. |
-| [Replay setup](./skills/setup-agent-replay/SKILL.md) | Project-owned replay endpoints and configuration. |
-| [Application verification](./src/verification/README.md) | Connected browser sessions, outcomes, and saved flows. |
-| [Evaluation checks](./docs/evaluation-checks.md) | Creating a case, every check, and reporting checks from your own code. |
-| [Regression evaluations](./src/evaluations/README.md) | Datasets, frozen evidence, grading, reports, and repeated trials. |
-| [Captured definition versions](./src/agent-definitions.md) | Exact prompt/configuration hashes, partial capture, private projections and frozen report provenance. |
-| [Shared team service](./src/team/README.md) | Accounts, project roles, ingestion, deployment, and operational limits. |
-| [Environment reference](./.env.example) | Local configuration and optional provider features. |
-| [Changelog](./CHANGELOG.md) | Unreleased changes, with links to each pull request. |
-| [Research and source audit](./RESEARCH.md) | Inspected architecture references and the limits of the comparison evidence. |
-
-## Contributing
-
-Contributions are welcome. Read the [contributing guide](./CONTRIBUTING.md) to set
-up a development environment and run the checks, then pick an issue labelled
-[`good first issue`](https://github.com/RunPhantom/Run-Phantom/labels/good%20first%20issue)
-or ask in [Discussions](https://github.com/RunPhantom/Run-Phantom/discussions).
-Everyone taking part follows the [Code of Conduct](./CODE_OF_CONDUCT.md). Report
-security problems privately as described in [SECURITY.md](./SECURITY.md).
-
-## Credits
-
-[Credits](./CREDITS.md) names the open-source tracing, monitoring and
-evaluation projects whose ideas shaped recent features, with their licences and
-how they were used. [Third-party notices](./THIRD_PARTY_NOTICES.md) cover
-dependency and trademark notes.
+| [All guides](./docs/README.md) | Guides for capture, evaluation, verification and shared projects. |
+| [Settings, commands and shortcuts](./docs/reference.md) | Ports, provider keys, the command line and the keyboard. |
+| [Changelog](./CHANGELOG.md) | What changed. There is no tagged release yet. |
+| [Contributing](./CONTRIBUTING.md) | How to set up the repository and run its checks. Good first tasks are labelled [`good first issue`](https://github.com/RunPhantom/Run-Phantom/labels/good%20first%20issue). |
+| [Discussions](https://github.com/RunPhantom/Run-Phantom/discussions) | Questions and ideas. |
+| [Security](./SECURITY.md) | How to report a security problem in private. |
+| [Credits](./CREDITS.md), [notices](./THIRD_PARTY_NOTICES.md), [research](./RESEARCH.md) | Licences and background. |
 
 ## License
 
 Run Phantom is owned and maintained by **Divyam Talwar** and released under the
-[MIT license](./LICENSE). Retain its copyright and permission notice in copies
-and substantial portions of the software.
+[MIT license](./LICENSE). Keep its copyright and permission notice in copies and
+substantial portions of the software.

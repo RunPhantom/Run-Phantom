@@ -1,10 +1,30 @@
-# Fix loop
+# Check a fix
 
-Three connected features for one failed run: check the fix, see what changed in the code, and hand the failure to a coding agent.
+You changed your agent because one run went wrong. **Check my fix** sends the same input to your agent again, five times by default, and lets the checks decide. One good run is not enough, because agents do not always answer in the same way.
 
-## Fix check
+## Before you start
 
-"Check my fix" on a failed run sends the same input to the registered replay agent again, five times by default, and lets the checks decide.
+Run Phantom has to know how to start your agent. [Replay setup](../skills/setup-agent-replay/SKILL.md) describes the small server that your agent project needs. Then register the project once:
+
+```bash
+runphantom replay register --cwd=/path/to/agent-project
+```
+
+## Check it
+
+1. Open the failed run, or the failed case in an experiment, and choose **Check my fix**. A run that completed with only a tool error does not show the button. Save it as a case, grade the case in an experiment, and open the failed case there.
+2. Choose what must pass: the checks of a case that failed on this run, or **Other checks** that you write here. The panel shows what they say about the original run.
+3. Choose how many times to run it, from 1 to 10, and start. This runs your real agent. It may cost money and change data.
+
+The same in a terminal:
+
+```bash
+runphantom eval prove --experiment EXPERIMENT_ID --case CASE_ID
+```
+
+It asks first, or needs `--allow-side-effects`. It exits with 0 only when every run passed, with 1 when it still fails, and with 2 when nothing was decided.
+
+## Read the answer
 
 | Answer | Meaning |
 |---|---|
@@ -25,24 +45,22 @@ Three connected features for one failed run: check the fix, see what changed in 
 - It never switches a branch and never changes the release gate.
 - Only one check runs at a time. The newest 100 results are kept. A request keeps its identity after its result is removed, so it cannot run twice. A result keeps the values that the checks compared. Deleting the original run deletes them. Deleting a repeat deletes what its checks read, and keeps its verdict.
 
-`runphantom eval prove --experiment ID --case ID` does the same from a terminal and exits with 0 only when every run passed, 1 when it still fails, and 2 when nothing was decided. It asks a person first, or needs `--allow-side-effects`.
-
 Without a registered agent, put the command that starts yours after `--`:
 
 ```bash
-runphantom eval prove --experiment ID --case ID -- bun agent.ts
+runphantom eval prove --experiment EXPERIMENT_ID --case CASE_ID -- bun agent.ts
 ```
 
-It starts that command once per run in the terminal, under the [contract, consent and cost rules](../../docs/run-your-own-command.md) of `runphantom eval exec`. `--stop-after-usd`, `--call-timeout` and `--trace-wait` work as they do there, and a model judge always needs `--allow-judges` and `--max-judge-cost-usd`. The checks are those of the failed result, also when the dataset has changed since. The command only names its runs. The daemon reads from its own record which runs it made, grades them, and keeps the answer, so "Check my fix" shows it as well. Each run is saved as a partial result of one case, which never decides a release.
+It starts that command once per run in the terminal, under the [contract, consent and cost rules](run-your-own-command.md) of `runphantom eval exec`. `--stop-after-usd`, `--call-timeout` and `--trace-wait` work as they do there, and a model judge always needs `--allow-judges` and `--max-judge-cost-usd`. The checks are those of the failed result, also when the dataset has changed since. The command only names its runs. The daemon reads from its own record which runs it made, grades them, and keeps the answer, so "Check my fix" shows it as well. Each run is saved as a partial result of one case, which never decides a release.
 
 ## What changed in the code
 
-For runs that Run Phantom started, `code-version.ts` records the commit, whether anything was uncommitted, and one fingerprint per file that Git tracks or would add. It stores names and fingerprints, never contents, and runs no hook, filter or other program of the repository.
+For runs that Run Phantom started, it records the commit, whether anything was uncommitted, and one fingerprint per file that Git tracks or would add. It stores names and fingerprints, never contents, and runs no hook, filter or other program of the repository.
 
 - A run that another process sent shows "Code version not recorded". The version is never guessed from the time.
 - Files that Git ignores are not recorded. Neither are files inside a nested repository, and the list then says that it is not complete. A change of the file mode alone is not seen.
 - `GET /api/evaluations/code-changes?baseline=ID&candidate=ID` compares two experiments. A side whose runs used different code has no single version.
 
-## Fix brief
+## Hand the failure to a coding agent
 
-"Copy fix brief", `GET /api/evaluations/experiments/:id/cases/:caseId/fix-brief` and the MCP tool `get_fix_brief` return the same text: the failed check, the first wrong step, the matching step from a good run, the changed files and the command that proves the fix. It holds no text from the run, and says where to read it.
+**Copy fix brief** stands beside a failed case in an experiment and in the panel of **Check my fix**. It copies a short text that you can paste into a coding agent. `GET /api/evaluations/experiments/:id/cases/:caseId/fix-brief` and the MCP tool `get_fix_brief` return the same text. It names the failed check, the first wrong step, the matching step from a good run, the changed files and the command that proves the fix. It holds no text from the run, and says where to read it.

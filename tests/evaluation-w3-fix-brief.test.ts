@@ -46,6 +46,10 @@ describe("what it says", () => {
     expect(text).toContain("Kind: calls (same, forbid), version calls:1, decided by code.");
     expect(text).toContain("Captured: 2025-10-09T08:55:00.000Z");
   });
+  test("says how a text was looked for", () => {
+    const rule: Rule = { kind: "value", from: { in: "response" }, test: { is: "contains", text: "4", wholeWords: true, ignoreTypography: true } };
+    expect(brief({ failed: failed({ rule, check: { evaluatorVersion: "value:2" } }), good: null })).toContain("Kind: value (response, contains, wholeWords, ignoreTypography), version value:2");
+  });
   test("tells the reader where to open the evidence", () => {
     const text = brief();
     expect(text).toContain(`http://localhost:5947/evaluations/experiments/${EXPERIMENT}?case=${CASE}`);

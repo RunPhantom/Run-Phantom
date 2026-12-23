@@ -100,6 +100,7 @@ describe("a run of the OpenAI Agents SDK, as OpenInference records it", () => {
   });
   test.each([["output.value", "Refused."], ["gen_ai.output.messages", reply]])("takes the reply that the outer agent itself states in %s", (key, value) => {
     expect(snapshot(with_(1, { [key]: value }))).toMatchObject({ input: null, output: { value: "Refused.", spanId: spanId(1), source: "agentRoot" } });
+    expect(evaluateRule(says("in transit"), snapshot(with_(1, { [key]: value }))).status).toBe("fail");
   });
   test.each<[Values]>([[{ "gen_ai.operation.name": "chat" }], [{ "gen_ai.operation.name": "execute_tool" }], [{ "gen_ai.operation.name": "generate_content" }], [{ "openinference.span.kind": "GENERATION" }], [{ "openinference.span.kind": "llm" }], [{ "openinference.span.kind": "weird" }]])("chooses nothing when a step outside the inner agent calls itself %j", values => {
     // Without the kind of an agent, the outermost step is no agent, and the inner one is the only agent of the run.

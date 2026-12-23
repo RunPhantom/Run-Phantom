@@ -10,7 +10,9 @@ import { doubtReason, CONTENT_MISSING, noModelCall, mayHaveMoreRuns, recordedToo
 import { withholdPass } from "./run-ending";
 import { checkToolPath, countAttempts, explainTools } from "./tool-policy";
 import { explainBudget, explainErrors, explainMismatch } from "./reasons";
+import { notJson } from "./checks/json-in-text";
 import { shown } from "./checks/parsing";
+import { nearMiss } from "./checks/text-search";
 import { includesAsSeen, oneSpelling } from "./text-pattern";
 import { isMasked } from "./tool-response";
 import { hidesArgument, holdsMask, isMaskedAt } from "./checks/masks";
@@ -194,8 +196,8 @@ function decide(rule: Rule, snapshot: Snapshot, options: { frozenEvidence?: true
     const found = rule.operation !== "equals" && includesAsSeen(output.value, rule.value);
     if (masked && !found) return unknown("Part of the response was masked.");
     const pass = rule.operation === "equals" ? oneSpelling(output.value) === oneSpelling(rule.value) : rule.operation === "contains" ? found : !found;
-    return make(pass ? "pass" : "fail", ({ equals: pass ? "The response is the expected text." : "The response is not the expected text.", contains: pass ? "The response contains the expected text." : "The response does not contain the expected text.",
-      notContains: pass ? "The response does not contain the unwanted text." : "The response contains text it must not." })[rule.operation], output.value, rule.value, spanIds);
+    return make(pass ? "pass" : "fail", ({ equals: pass ? "The response is the expected text." : `The response is not the expected text.${output.value.trim() === rule.value.trim() ? " Only spaces or line breaks at its start or end differ." : ""}`, contains: pass ? "The response contains the expected text." : `The response does not contain the expected text.${nearMiss(output.value, rule.value)}`,
+      notContains: pass ? `The response does not contain the unwanted text.${nearMiss(output.value, rule.value)}` : "The response contains text it must not." })[rule.operation], output.value, rule.value, spanIds);
   }
   let json: unknown;
   try { json = parseUniqueJsonEvidence(output.value); } catch (error) {
@@ -205,7 +207,7 @@ function decide(rule: Rule, snapshot: Snapshot, options: { frozenEvidence?: true
     if (error instanceof LossyJsonNumberError) return rule.kind === "json"
       ? make("pass", "The response is valid JSON, although one of its numbers is too long to read exactly.", output.value, "valid JSON", spanIds)
       : unknown("A number in the response JSON is too long to compare exactly.");
-    return make("fail", "The response is not valid JSON.", output.value, "valid JSON", spanIds);
+    return make("fail", notJson(output.value), output.value, "valid JSON", spanIds);
   }
   if (rule.kind === "json") return make("pass", "The response is valid JSON.", json, "valid JSON", spanIds);
   const selected = selectPath(json, rule.path);

@@ -23,13 +23,13 @@ const evidence = (cases: Array<Partial<GateCase> & { status?: CaseStatus; agains
 
 describe("what passes", () => {
   test("every case passed and nothing got worse", () => {
-    expect(judge(lettered("next", "ppp"), lettered("base", "ppf"))).toMatchObject({ decision: "passes", exitCode: 0, reasons: [], summary: "All 3 cases passed and nothing got worse.",
+    expect(judge(lettered("next", "ppp"), lettered("base", "ppf"))).toMatchObject({ decision: "passes", exitCode: 0, reasons: [], summary: "All 3 cases passed and no result got worse.",
       counts: { regressions: 0, stillFailing: 0, fixed: 1, stillPassing: 2, notCompared: 0, newCases: 0, notChecked: 0 } });
     expect(judge(lettered("next", "ppp"))).toMatchObject({ decision: "passes", exitCode: 0, summary: "All 3 cases passed. No baseline was compared." });
   });
   test("a lower rate allows only failures the baseline already had", () => {
     const allowed = judge(lettered("next", "pppppppppf", { gate: gate(0.9) }), lettered("base", "pppppppppf"));
-    expect(allowed).toMatchObject({ decision: "passes", exitCode: 0, reasons: [], summary: "9 of 10 cases passed and nothing got worse. 1 case also failed in the baseline." });
+    expect(allowed).toMatchObject({ decision: "passes", exitCode: 0, reasons: [], summary: "9 of 10 cases passed and no result got worse. 1 case also failed in the baseline." });
   });
   test("a new case that passed is named and does not block", () => {
     const baseline = lettered("base", "p", { derivedFrom: { experimentId: "a", mode: "rules", removedCases: [] }, partial: { missing: [missing("c2", "newCase")] } });
@@ -267,7 +267,7 @@ describe("doubtful failures", () => {
       change((side === "base" ? baseline : candidate).results[1]);
       return judge(candidate, baseline);
     };
-    expect(run(() => undefined)).toMatchObject({ decision: "passes", summary: "1 of 2 cases passed and nothing got worse. 1 case also failed in the baseline." });
+    expect(run(() => undefined)).toMatchObject({ decision: "passes", summary: "1 of 2 cases passed and no result got worse. 1 case also failed in the baseline." });
     const doubts: Array<(result: Experiment["results"][number]) => void> = [
       result => { result.inputMatch = "mismatch"; }, result => { result.snapshot.complete = false; }, result => { result.checks[0].status = "pass"; }];
     for (const change of doubts) {

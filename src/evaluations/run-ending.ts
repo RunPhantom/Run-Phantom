@@ -1,3 +1,4 @@
+import { leavesRequestOpen, libraryRequests } from "../spans/adapters/library-messages";
 import { withoutEllipsis } from "./empty-reply";
 import { isReplyless } from "./own-model-calls";
 import { finishReasons, holdsAdkResponse, readFinish, readShown, readReply } from "./run-review/conversation";
@@ -220,7 +221,13 @@ export function runEnding(evidence: EndingEvidence): RunEnding {
   const worked = calls.filter(call => !call.broken && !call.wrapper), texts = textsOf(reply.value);
   const known = new Map<Call, ReturnType<typeof readReply>>();
   const written = (call: Call) => {
-    const said = known.get(call) ?? (call.attributes ? readReply(call.attributes, call.output) : { text: call.output ?? "", asks: false, tools: [] });
+    const before = known.get(call);
+    if (before) return before;
+    const said = call.attributes ? readReply(call.attributes, call.output) : { text: call.output ?? "", asks: false, tools: [] };
+    // A request can stand only in an event of the call, beside words that are no reply yet.
+    const events = call.events ?? [], attributes = call.attributes ?? {};
+    said.asks ||= leavesRequestOpen(attributes, events);
+    if (!said.tools.length) said.tools = libraryRequests(attributes, events).flatMap(({ name }) => typeof name === "string" ? [name] : []);
     known.set(call, said);
     return said;
   };
