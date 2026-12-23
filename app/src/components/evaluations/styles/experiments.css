@@ -102,7 +102,7 @@
 .tag-summary[open] > .evaluation-table-scroll { margin-bottom: 8px; }
 .tag-table tbody th { min-width: 120px; }
 .evaluation-workspace .tag-table button { color: var(--rp-blue); }
-.case-panel { position: sticky; top: 16px; min-width: 0; border: 1px solid var(--rp-line); border-radius: var(--rp-radius-lg); background: var(--rp-surface); }
+.case-panel { min-width: 0; border: 1px solid var(--rp-line); border-radius: var(--rp-radius-lg); background: var(--rp-surface); }
 .case-panel-body { display: grid; gap: 16px; align-content: start; min-width: 0; padding: 16px; font-size: 13px; line-height: 20px; }
 .case-panel > .case-panel-body { max-height: calc(100vh - 120px); overflow: auto; overscroll-behavior: contain; }
 .case-check:focus-visible { outline: 2px solid var(--rp-focus); outline-offset: -2px; }
@@ -110,9 +110,12 @@
 .case-check { display: grid; gap: 6px; padding: 12px; border: 1px solid var(--rp-line); border-radius: var(--rp-radius-md); font-size: 13px; line-height: 20px; }
 .case-check[data-outcome="fail"] { border-color: var(--rp-danger-border); }
 .case-check-verdict { display: inline-flex; flex: none; align-items: center; gap: 6px; }
-.case-sheet.evaluation-workspace { inset: 0 0 0 auto; width: 100%; max-width: 560px; height: 100%; max-height: none; margin: 0; padding: 0; border-width: 0 0 0 1px; border-radius: 0; }
-.case-sheet > div:first-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
-.case-sheet > * + * { margin-top: 0; }
+.case-panel-body h3:focus-visible { outline-offset: 4px !important; }
+.case-slot { min-width: 0; position: sticky; top: 16px; }
+.case-scrim { position: fixed; inset: 0; z-index: 49; background: var(--rp-scrim-soft); }
+.case-sheet.evaluation-workspace { position: fixed; inset: 0 0 0 auto; z-index: 50; width: 100%; max-width: 560px; margin: 0; padding: 0; border-left: 1px solid var(--rp-line); background: var(--rp-surface); box-shadow: var(--rp-e4); }
+.case-sheet > .case-panel-body { height: 100%; overflow: auto; overscroll-behavior: contain; padding-bottom: calc(16px + env(safe-area-inset-bottom)); }
+@media (prefers-reduced-motion: no-preference) { .case-sheet { animation: rp-fade-rise var(--rp-dur-panel) var(--rp-ease-standard) both; } }
 .gate-line { display: grid; gap: 8px; padding: 14px 16px; border: 1px solid var(--rp-line); border-left-width: 3px; border-radius: var(--rp-radius-md); background: var(--rp-surface); font-size: 13px; line-height: 20px; }
 .gate-line[data-decision="passes"] { border-left-color: var(--rp-success); }
 .gate-line[data-decision="blocked"] { border-left-color: var(--rp-danger); }

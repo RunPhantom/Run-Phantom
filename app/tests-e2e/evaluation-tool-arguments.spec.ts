@@ -5,6 +5,7 @@ import { test, expect } from "./fixtures";
 import type { DatasetRevision, Experiment } from "../../src/evaluations/protocol";
 
 const runs = { good: "0000000000000000000000000000a101", wrong: "0000000000000000000000000000a102", missing: "0000000000000000000000000000a103", mixed: "0000000000000000000000000000a104" };
+const words = { pass: "Passed", fail: "Failed", inconclusive: "Could not check" } as const;
 const input = "Refund order 7 to customer-1.";
 const numericError = "JSON numbers must be representable without rounding, underflow or overflow.";
 const invalidExpectations = [
@@ -69,15 +70,17 @@ test("tool arguments: user declares every/any, detects wrong calls and downloads
     await controls.getByRole("button", { name: "Start experiment", exact: true }).click();
     await expect(results.getByRole("heading", { name, exact: true })).toBeVisible();
     await expect(results.getByRole("status").first()).toHaveText("completed");
+    await results.getByRole("button", { name: `${words[outcome]} Correct refund recipient`, exact: true }).click();
     await expect(results.getByRole("article", { name: `Correct refund recipient: ${outcome}`, exact: true })).toBeVisible();
-    const id = await page.getByRole("combobox", { name: "View experiment", exact: true }).inputValue();
+    const id = new URL(page.url()).pathname.split("/").pop()!;
     const experiment = await (await request.get(`${runPhantom.url}/api/evaluations/experiments/${id}`)).json() as Experiment;
     expect(experiment.results[0].checks[0].evaluatorVersion).toBe("toolargs:2");
     return experiment;
   };
   await start("good", "pass");
   const wrong = await start("wrong", "fail");
-  await expect(results.getByText("A captured tool call has a different argument value", { exact: true })).toBeVisible();
+  await expect(results.getByRole("article").getByText("A captured tool call has a different argument value", { exact: true })).toBeVisible();
+  await results.getByText("Reports and CI", { exact: true }).click();
   for (const format of ["JSON", "JUnit"]) {
     const pendingDownload = page.waitForEvent("download");
     await results.getByRole("button", { name: `Download ${format} report`, exact: true }).click();

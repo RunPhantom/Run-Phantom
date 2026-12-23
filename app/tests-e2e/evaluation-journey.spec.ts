@@ -1,6 +1,8 @@
-import type { Locator } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
 import { createEvaluationDataset, EVALUATION_RUNS, seedEvaluationRuns, startEvaluation } from "./evaluation-fixture";
+
+const caseRow = (page: Page, name: string) => page.getByRole("region", { name: "Experiment results", exact: true }).getByRole("table").getByRole("button", { name, exact: true });
 
 test("tabs, saved experiments and comparisons move keyboard focus and survive reload", async ({ page, request, runPhantom }, testInfo) => {
   const url = runPhantom.url;
@@ -24,7 +26,7 @@ test("tabs, saved experiments and comparisons move keyboard focus and survive re
   await tabs.getByRole("link", { name: "Experiments" }).press("Enter");
   await expect(title("Experiments")).toBeFocused();
   await expect(change).toBeVisible();
-  for (const next of [page.getByRole("button", { name: "Refresh", exact: true }), page.getByRole("link", { name: "Repeated trials" }),
+  for (const next of [page.getByRole("button", { name: "Refresh", exact: true }),
     page.getByRole("link", { name: "Compare", exact: true }), page.getByRole("searchbox", { name: "Search experiments" })]) {
     await page.keyboard.press("Tab");
     await expect(next).toBeFocused();
@@ -33,19 +35,25 @@ test("tabs, saved experiments and comparisons move keyboard focus and survive re
   await expect(title("Experiment results")).toBeFocused();
   await expect(result.getByRole("heading", { name: "Declined", exact: true })).toBeInViewport({ ratio: 1 });
   await expect(page).toHaveURL(`${url}/evaluations/experiments/${candidate.id}`);
+  await caseRow(page, "Failed Checkout result").press("Enter");
+  await expect(result.getByRole("article", { name: "Checkout result: fail" }).getByRole("heading", { name: "Checkout result", exact: true })).toBeFocused();
   await page.reload();
   await expect(result.getByRole("article", { name: "Checkout result: fail" })).toBeVisible();
-  await result.getByRole("combobox", { name: "Review case", exact: true }).selectOption({ label: "Checkout result" });
+  await expect(result.getByRole("combobox", { name: "Review case", exact: true }).locator("option:checked")).toHaveText("Checkout result");
   const note = result.getByRole("textbox", { name: "Review note" });
   await note.fill("Keep the review draft when moving between tabs.");
   await tabs.getByRole("link", { name: "Overview" }).press("Enter");
   await expect(title("Evaluations")).toBeFocused();
-  await page.getByRole("button", { name: "Inspect latest result for Declined, 0% passed" }).press("Enter");
+  await page.getByRole("region", { name: "Dataset list", exact: true }).getByRole("row", { name: /Checkout quality.*Declined/ }).getByRole("link", { name: "0 of 1 passed", exact: true }).press("Enter");
   await expect(title("Experiment results")).toBeFocused();
+  await expect(result.getByRole("heading", { name: "Declined", exact: true })).toBeVisible();
+  await expect(result).toContainText("1 unsaved review.");
+  await result.getByRole("button", { name: "Continue the review" }).press("Enter");
   await expect(note).toHaveValue("Keep the review draft when moving between tabs.");
 
   await tabs.getByRole("link", { name: "Experiments" }).press("Enter");
   await expect(title("Experiments")).toBeFocused();
+  await page.locator("summary", { hasText: "Score distribution" }).press("Enter");
   await expect(page.getByRole("region", { name: "Score distribution analysis" })).toBeVisible();
   await change.press("Enter");
   await expect(title("Compare experiments")).toBeFocused();
@@ -104,7 +112,7 @@ test("narrow screens expose every workspace, touch targets and linked-run instru
     const dataset = page.getByRole("region", { name: "Dataset list", exact: true });
     expect(await dataset.evaluate(element => element.scrollWidth <= element.clientWidth + 1)).toBe(true);
     await expect(dataset.getByRole("button", { name: "Open dataset Checkout reference" })).toBeVisible();
-    await expect(dataset.getByText("Declined", { exact: true })).toBeVisible();
+    await expect(dataset.getByText(/^Declined · /)).toBeVisible();
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
     await tabs.getByRole("link", { name: "Experiments" }).click();
     await tallEnough([page.getByRole("button", { name: "Open experiment Declined" }), page.getByRole("button", { name: "Show 1 regression against Approved" })]);
@@ -160,10 +168,11 @@ test("a failed experiment list leaves datasets usable and does not claim a false
   await page.route("**/api/evaluations/experiments", route => route.fulfill({ status: 503, json: { error: "Experiment storage unavailable" } }));
   await page.goto(`${url}/evaluations`);
   await expect(page.getByRole("alert")).toContainText("Experiment storage unavailable");
-  await expect(page.getByLabel("Evaluation summary", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("region", { name: "Needs attention" })).toHaveCount(0);
   const datasets = page.getByRole("region", { name: "Dataset list", exact: true });
   await expect(datasets).toContainText("Unavailable");
   await expect(datasets).not.toContainText("Not run yet");
+  await expect(datasets).not.toContainText(/\d+ of \d+ passed/);
   await datasets.getByRole("button", { name: "Open dataset Checkout reference" }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Checkout reference", exact: true })).toBeFocused();
   await expect(page.getByRole("region", { name: "Dataset cases", exact: true })).toBeVisible();
@@ -172,7 +181,8 @@ test("a failed experiment list leaves datasets usable and does not claim a false
   await page.unroute("**/api/evaluations/experiments");
   await page.getByRole("button", { name: "Refresh evaluations" }).click();
   await expect(datasets).toContainText("First run");
-  await expect(page.getByLabel("Evaluation summary", { exact: true })).toContainText("1 finished");
+  await expect(datasets).toContainText("1 of 1 passed");
+  await expect(page.getByRole("region", { name: "Needs attention" })).toContainText("Nothing needs attention.");
 });
 
 test("experiment links recover retained results without substituting a different result for unavailable IDs", async ({ page, request, runPhantom }) => {
@@ -207,8 +217,12 @@ test("clearing the workspace removes linked evidence, result notes, draft inputs
   await tabs.getByRole("link", { name: "Experiments" }).click();
   await page.getByRole("button", { name: "Open experiment Private run" }).click();
   await expect(page).toHaveURL(`${url}/evaluations/experiments/${experiment.id}`);
-  await page.getByRole("combobox", { name: "Review case", exact: true }).selectOption({ label: "Checkout result" });
+  await caseRow(page, "Passed Checkout result").click();
   await page.getByRole("textbox", { name: "Review note" }).fill("Private note");
+  // An open case is its own step in the history.
+  await page.goBack();
+  await expect(page).toHaveURL(`${url}/evaluations/experiments/${experiment.id}`);
+  await expect(page.getByRole("article")).toHaveCount(0);
   await page.goBack();
   await page.goBack();
   await expect(page.getByRole("region", { name: "Source snapshot" })).toContainText('{"status":"paid"}');
@@ -337,18 +351,27 @@ for (const width of [1440, 390]) {
     await page.setViewportSize({ width, height: 844 });
     await page.goto(`${url}/evaluations?experimentId=${opened.id}`);
     const result = page.getByRole("group", { name: "Selected experiment", exact: true });
-    const note = result.getByRole("textbox", { name: "Review note" });
-    await result.getByRole("combobox", { name: "Review case" }).selectOption({ label: "Checkout result" });
+    const note = page.getByRole("textbox", { name: "Review note" });
+    // Below 1280 px the case is a modal, so the page behind it is only reachable once it is closed.
+    const modal = width < 1280;
+    const leaveCase = async () => { if (modal) { await page.keyboard.press("Escape"); await expect(page.getByRole("dialog")).toHaveCount(0); } };
+    const returnToCase = async () => { if (modal) await result.getByRole("button", { name: "Continue the review" }).click(); };
+    await caseRow(page, "Passed Checkout result").click();
     await note.fill("Refund wording needs a second look.");
+    await leaveCase();
     await page.route("**/api/evaluations/experiments", route => route.fulfill({ status: 503, json: { error: "Experiment storage unavailable" } }));
     await page.getByRole("button", { name: "Refresh", exact: true }).click();
     const failure = page.getByRole("alert").filter({ hasText: "Experiment storage unavailable" });
     await expect(failure).toBeVisible();
-    await expect(note).toHaveValue("Refund wording needs a second look.");
-    await expect(page.getByRole("combobox", { name: "View experiment" })).toHaveValue(opened.id);
+    await expect(result.getByRole("heading", { name: "First run", exact: true })).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/evaluations/experiments/${opened.id}(\\?|$)`));
     await expect(page.getByText("Showing the experiments loaded before this error.")).toBeVisible();
+    await returnToCase();
+    await expect(note).toHaveValue("Refund wording needs a second look.");
+    await leaveCase();
     await page.unroute("**/api/evaluations/experiments");
     await expect(failure).toHaveCount(0, { timeout: 15_000 });
+    await returnToCase();
     await expect(note).toHaveValue("Refund wording needs a second look.");
   });
 
@@ -359,8 +382,9 @@ for (const width of [1440, 390]) {
     const experiment = await startEvaluation(request, url, revision, EVALUATION_RUNS.baseline, "Linked run");
     await page.setViewportSize({ width, height: 844 });
     await page.goto(`${url}/evaluations?experimentId=${experiment.id}&caseId=${revision.cases[0].id}`);
-    const result = page.getByRole("group", { name: "Selected experiment", exact: true });
-    await expect.poll(() => result.evaluate(element => element.contains(document.activeElement))).toBe(true);
-    await expect(result.getByRole("article", { name: "Checkout result: pass" })).toBeInViewport();
+    const result = width < 1280 ? page.getByRole("dialog", { name: "Case details" }) : page.getByRole("group", { name: "Selected experiment", exact: true });
+    const article = result.getByRole("article", { name: "Checkout result: pass" });
+    await expect.poll(() => article.evaluate(element => element.contains(document.activeElement))).toBe(true);
+    await expect(article).toBeInViewport();
   });
 }

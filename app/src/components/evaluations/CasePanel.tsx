@@ -1,10 +1,10 @@
-import { useEffect, useRef, type ReactNode } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { Link, NavigationType, useLocation, useNavigationType } from "react-router-dom";
 import { ArrowUpRight, ChevronLeft, ChevronRight, X } from "lucide-react";
-import type { CaseResult, RuleResult, Status } from "../../../../src/evaluations/protocol";
+import type { CaseResult, Rule, RuleResult, Status } from "../../../../src/evaluations/protocol";
 import { useIsCompactWorkspace } from "../../hooks/use-mobile";
 import { Button } from "../ui/button";
-import { Dialog, DialogContent } from "../ui/dialog";
 import { CaseOutcomes } from "../verification/RunOutcomes";
 import { JudgeUsageLine } from "./JudgeCost";
 import { ruleLabel } from "./RuleEditor";
@@ -17,12 +17,15 @@ const shown = (value: unknown): string => value === null || value === undefined 
 export const stepPath = (runId: string, spanId: string) => `/runs/${encodeURIComponent(runId)}/span/${encodeURIComponent(spanId)}`;
 const MET = { yes: "Met", no: "Not met", unknown: "Cannot tell" } as const;
 
-/** One check with everything that is known about its answer. */
-export function CheckDetail({ check, result, index, before = null }: { check: RuleResult; result: CaseResult; index: number; before?: Status | null }) {
-  const rule = result.case.rules[index], step = (spanId: string) => result.snapshot.tools.find(tool => tool.spanId === spanId)?.name;
+const readsArguments = (rule: Rule | undefined) => rule?.kind === "toolArgument" || rule?.kind === "calls" || (rule?.kind === "value" || rule?.kind === "shape") && (rule.from.in === "toolArgument" || rule.from.in === "toolResult");
+const toolOf = (rule: Rule) => rule.kind === "toolArgument" ? `${rule.name} argument check` : (rule.kind === "value" || rule.kind === "shape") && rule.from.in !== "response" && rule.from.in !== "responseJson" ? `${rule.from.tool} ${rule.from.in === "toolArgument" ? "argument" : "result"} check` : "Tool path check";
+
+/** One check with everything that is known about its answer. A comparison is often shared, so there it names no tool argument or result. */
+export function CheckDetail({ check, result, index, before = null, shared = false }: { check: RuleResult; result: CaseResult; index: number; before?: Status | null; shared?: boolean }) {
+  const rule = result.case.rules[index], hidden = shared && readsArguments(rule), step = (spanId: string) => result.snapshot.tools.find(tool => tool.spanId === spanId)?.name;
   return <li className="case-check" data-group={checkGroup(rule)} data-outcome={check.status}>
     <div className="flex items-start justify-between gap-3">
-      <p className="min-w-0 font-medium [overflow-wrap:anywhere]">{rule ? ruleLabel(rule) : "Retained check"}</p>
+      <p className="min-w-0 font-medium [overflow-wrap:anywhere]">{!rule ? "Retained check" : hidden ? toolOf(rule) : ruleLabel(rule)}</p>
       <span className="case-check-verdict">{before && before !== check.status && <><Outcome status={before} /><span aria-hidden="true">→</span><span className="sr-only">then</span></>}<Outcome status={check.status} /></span>
     </div>
     <p className="text-rp-ink-muted [overflow-wrap:anywhere]">{check.reason}</p>
@@ -32,9 +35,9 @@ export function CheckDetail({ check, result, index, before = null }: { check: Ru
     {check.source === "llm" && <><p aria-label="Model judge score">Score: {measurement(check.score)}</p>
       {check.reusedFrom ? <p>Kept from <Link to={`/evaluations/experiments/${encodeURIComponent(check.reusedFrom.experimentId)}`}>an earlier experiment</Link>, judged {new Date(check.reusedFrom.judgedAt).toLocaleString()}.</p> : <JudgeUsageLine usage={check.usage} />}</>}
     {(check.redacted || check.truncated) && <p className="text-rp-warning">{check.redacted ? "Sensitive values were redacted. " : ""}{check.truncated ? "Some expected or actual text was cut short." : ""}</p>}
-    <details><summary title={`Evaluator ${check.evaluatorVersion}`}>Expected and actual values</summary><dl className="space-y-2">
+    {!hidden && <details><summary title={`Evaluator ${check.evaluatorVersion}`}>Expected and actual values</summary><dl className="space-y-2">
       <div><dt className="font-medium">Expected</dt><dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">{shown(check.expected)}</dd></div>
-      <div><dt className="font-medium">Actual</dt><dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">{shown(check.actual)}</dd></div></dl></details>
+      <div><dt className="font-medium">Actual</dt><dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">{shown(check.actual)}</dd></div></dl></details>}
     {!!check.spanIds.length && <p className="flex flex-wrap gap-x-4">{check.spanIds.map((spanId, at) => <Link key={spanId} to={stepPath(result.runId, spanId)}>Open {step(spanId) ?? (spanId === result.snapshot.output.spanId ? "the response step" : `step ${at + 1}`)}</Link>)}</p>}
   </li>;
 }
@@ -72,24 +75,76 @@ function Details({ row, datasetId, version, children }: { row: CaseRow; datasetI
   </>;
 }
 
+/** Offsets by history entry and case, so Back from a run returns to the same check. They last until the tab reloads. */
+const places = new Map<string, number>();
+const RESTORE_MS = 2000;
+
+/** One element for both layouts. Moving it keeps notes, open details and dialogs that a second render would lose. */
+function useCaseHost(compact: boolean, onClose: () => void) {
+  const slot = useRef<HTMLDivElement>(null), [host] = useState(() => document.createElement("div")), close = useRef(onClose);
+  useEffect(() => { close.current = onClose; });
+  useLayoutEffect(() => {
+    const focused = document.activeElement, held = focused instanceof HTMLElement && host.contains(focused) ? focused : null, top = host.querySelector("article")?.scrollTop ?? 0;
+    host.className = compact ? "case-sheet evaluation-workspace" : "case-panel";
+    host.setAttribute("role", compact ? "dialog" : "complementary");
+    host.setAttribute("aria-label", "Case details");
+    if (compact) host.setAttribute("aria-modal", "true"); else host.removeAttribute("aria-modal");
+    const app = document.getElementById("root"), scrim = document.createElement("div");
+    if (compact) {
+      scrim.className = "case-scrim";
+      scrim.addEventListener("click", () => close.current());
+      document.body.append(scrim, host);
+      app?.setAttribute("inert", "");
+    } else slot.current?.append(host);
+    host.querySelector("article")?.scrollTo({ top });
+    held?.focus({ preventScroll: true });
+    return () => { scrim.remove(); app?.removeAttribute("inert"); };
+  }, [compact, host]);
+  useLayoutEffect(() => () => host.remove(), [host]);
+  return { slot, host };
+}
+
 /** Beside the table on a wide screen. On a narrower one it covers the page, holds focus and closes with Escape. */
 export function CasePanel({ row, group, position, datasetId, version, onClose, onMove, children }: {
   row: CaseRow; group: CheckGroup | ""; position: { index: number; total: number }; datasetId: string; version: number;
   onClose: () => void; onMove: (step: 1 | -1) => void; children?: ReactNode;
 }) {
-  const compact = useIsCompactWorkspace(), body = useRef<HTMLElement>(null);
+  const compact = useIsCompactWorkspace(), body = useRef<HTMLElement>(null), { slot, host } = useCaseHost(compact, onClose);
+  const { key } = useLocation(), arrival = useNavigationType(), place = `${key} ${row.caseId}`, first = useRef(true);
   useEffect(() => {
-    const frame = requestAnimationFrame(() => {
-      const root = body.current, target = group ? root?.querySelector<HTMLElement>(`[data-group="${group}"]`) : null, heading = root?.querySelector("h3");
-      if (!root || !heading || root.contains(document.activeElement) && !target) return;
+    const root = body.current, heading = root?.querySelector("h3"), saved = first.current && arrival === NavigationType.Pop ? places.get(place) : undefined;
+    first.current = false;
+    if (!root || !heading) return;
+    let frame = 0;
+    const deadline = performance.now() + RESTORE_MS;
+    // The runs and reviews of a case load after it, so wait until the panel is tall enough.
+    const restore = () => {
+      if (saved === undefined || root.scrollTop) return;
+      if (root.scrollHeight - root.clientHeight >= saved) root.scrollTop = saved;
+      else if (performance.now() < deadline) frame = requestAnimationFrame(restore);
+    };
+    frame = requestAnimationFrame(() => {
+      const target = group && saved === undefined ? root.querySelector<HTMLElement>(`[data-group="${group}"]`) : null;
+      if (root.contains(document.activeElement) && !target) return;
       (target ?? heading).tabIndex = -1;
       (target ?? heading).focus({ preventScroll: true });
       if (target) target.scrollIntoView({ block: "nearest" });
-      else root.scrollTop = 0;
+      else if (saved === undefined) root.scrollTop = 0;
+      else restore();
     });
     return () => cancelAnimationFrame(frame);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- Only another case or group moves the reader.
   }, [row.caseId, group]);
-  const content = <article ref={body} aria-label={`${row.caseName}: ${row.status}`} className="case-panel-body">
+  useEffect(() => {
+    const root = body.current, record = () => { if (root) places.set(place, root.scrollTop); };
+    root?.addEventListener("scroll", record, { passive: true });
+    return () => root?.removeEventListener("scroll", record);
+  }, [place]);
+  const keep = (event: KeyboardEvent<HTMLElement>) => {
+    // Escape inside a dialog that this case opened belongs to that dialog.
+    if (compact && event.key === "Escape" && !event.defaultPrevented && host.contains(event.target as Node)) { event.preventDefault(); onClose(); }
+  };
+  return <><div ref={slot} className="case-slot" hidden={compact} />{createPortal(<article ref={body} onKeyDown={keep} aria-label={`${row.caseName}: ${row.status}`} className="case-panel-body">
     <header className="flex items-start justify-between gap-2">
       <div className="min-w-0 space-y-1"><h3 className="[overflow-wrap:anywhere]">{row.caseName}</h3><Outcome status={row.status} /></div>
       <div className="flex shrink-0 items-center gap-1">
@@ -100,9 +155,5 @@ export function CasePanel({ row, group, position, datasetId, version, onClose, o
       </div>
     </header>
     <Details row={row} datasetId={datasetId} version={version}>{children}</Details>
-  </article>;
-  if (!compact) return <aside aria-label="Case details" className="case-panel">{content}</aside>;
-  return <Dialog open onOpenChange={next => { if (!next) onClose(); }}>
-    <DialogContent hideClose title="Case details" aria-describedby={undefined} className="case-sheet evaluation-workspace" onOpenAutoFocus={event => event.preventDefault()} onCloseAutoFocus={event => event.preventDefault()}>{content}</DialogContent>
-  </Dialog>;
+  </article>, host)}</>;
 }

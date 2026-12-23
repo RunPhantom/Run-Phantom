@@ -1,5 +1,8 @@
+import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
 import { createEvaluationDataset, EVALUATION_RUNS, seedEvaluationRuns, startEvaluation } from "./evaluation-fixture";
+
+const caseRow = (page: Page, name: string) => page.getByRole("region", { name: "Experiment results", exact: true }).getByRole("table").getByRole("button", { name, exact: true });
 
 test("review a failure group, reconcile a disagreement and preview a rubric", async ({ page, request, runPhantom }) => {
   const url = runPhantom.url;
@@ -11,7 +14,8 @@ test("review a failure group, reconcile a disagreement and preview a rubric", as
   const coverage = page.getByRole("region", { name: "Review coverage" });
   await coverage.getByRole("button", { name: "JSON value 1" }).click();
   await expect(coverage.getByRole("button", { name: "20% sample 1" })).toBeVisible();
-  await page.getByRole("combobox", { name: "Review case", exact: true }).selectOption({ label: "Checkout result" });
+  await caseRow(page, "Failed Checkout result").click();
+  await expect(page.getByRole("combobox", { name: "Review case", exact: true }).locator("option:checked")).toHaveText("Checkout result");
   const save = page.getByRole("button", { name: "Save human review", exact: true });
   await save.click();
   await coverage.getByRole("button", { name: "Disagreements 1" }).click();
@@ -41,22 +45,27 @@ test("a hidden case cannot receive a rating from a filtered review", async ({ pa
     ],
   } });
   expect(update.ok()).toBe(true);
-  await startEvaluation(request, url, await update.json(), EVALUATION_RUNS.rejected, "Mixed");
+  const experiment = await startEvaluation(request, url, await update.json(), EVALUATION_RUNS.rejected, "Mixed");
   await page.goto(url + "/evaluations/experiments");
   await page.getByRole("button", { name: "Open experiment Mixed", exact: true }).click();
   const select = page.getByRole("combobox", { name: "Review case", exact: true });
   const note = page.getByRole("textbox", { name: "Review note" });
   const rating = page.getByRole("combobox", { name: "Human rating" });
-  await select.selectOption({ label: "Shape" });
+  await caseRow(page, "Passed Shape").click();
   await note.fill("For Shape only");
   await rating.selectOption("fail");
   await page.getByRole("button", { name: "JSON value 1" }).click();
-  await expect(select).toHaveValue("");
-  await expect(select.getByRole("option", { name: "Shape" })).toHaveCount(0);
+  // The open case stays in its panel under its own name. Once closed it is hidden, and then nothing can rate it.
+  await expect(caseRow(page, "Passed Shape")).toHaveCount(0);
+  await expect(page.getByRole("article", { name: "Shape: pass" })).toBeVisible();
+  await expect(select.locator("option:checked")).toHaveText("Shape");
   const save = page.getByRole("button", { name: "Save human review", exact: true });
-  await expect(save).toBeDisabled();
-  await expect(note).toHaveValue("");
-  await select.selectOption({ label: "Value" });
+  await page.getByRole("button", { name: "Close case" }).click();
+  await expect(page.getByRole("article")).toHaveCount(0);
+  await expect(save).toHaveCount(0);
+  await caseRow(page, "Failed Value").click();
+  await expect(select.locator("option:checked")).toHaveText("Value");
+  await expect(select.getByRole("option", { name: "Shape" })).toHaveCount(0);
   await expect(rating).toHaveValue("pass");
   await expect(note).toHaveValue("");
   await note.fill("For Value only");
@@ -73,6 +82,8 @@ test("a hidden case cannot receive a rating from a filtered review", async ({ pa
     await expect(rating).toBeDisabled();
   } finally { release(); }
   await expect(page.getByText(/Latest human review: Pass — For Value only/)).toBeVisible();
+  const saved = await (await request.get(`${url}/api/evaluations/experiments/${experiment.id}/reviews`)).json();
+  expect(saved).toMatchObject([{ caseId: experiment.results.find(row => row.caseName === "Value")!.caseId, rating: "pass", note: "For Value only" }]);
   await page.getByRole("button", { name: "All cases 2" }).click();
   await select.selectOption({ label: "Shape" });
   await expect(note).toHaveValue("For Shape only");
@@ -89,7 +100,9 @@ test("a failed review keeps its case, rating and note ready to retry", async ({ 
   const coverage = page.getByRole("region", { name: "Review coverage" });
   await coverage.getByRole("combobox", { name: "Sample", exact: true }).selectOption("50");
   await expect(coverage.getByRole("button", { name: "50% sample 1" })).toHaveAttribute("aria-pressed", "true");
-  await page.getByRole("button", { name: "Review case Checkout result" }).click();
+  await caseRow(page, "Passed Checkout result").click();
+  await expect(page.getByRole("article", { name: "Checkout result: pass" }).getByRole("heading", { name: "Checkout result", exact: true })).toBeFocused();
+  await page.keyboard.press("p");
   const form = page.getByRole("region", { name: "Human review", exact: true });
   const rating = form.getByRole("combobox", { name: "Human rating" });
   const note = form.getByRole("textbox", { name: "Review note" });

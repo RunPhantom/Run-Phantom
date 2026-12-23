@@ -104,7 +104,7 @@ function Checks({ left, right }: { left: Result | undefined; right: Result }) {
   const checks = right.checks.map((check, index) => ({ check, index, before: left?.checks[index]?.status ?? null }));
   const changed = left ? checks.filter(({ check, before }) => check.status !== before) : checks.filter(({ check }) => check.status !== "pass"), rest = checks.filter(item => !changed.includes(item));
   const still = rest.filter(({ check }) => check.status !== "pass");
-  const list = (items: typeof checks) => <ol className="space-y-3">{items.map(({ check, index, before }) => <CheckDetail key={index} check={check} index={index} result={right} before={before} />)}</ol>;
+  const list = (items: typeof checks) => <ol className="space-y-3">{items.map(({ check, index, before }) => <CheckDetail key={index} check={check} index={index} result={right} before={before} shared />)}</ol>;
   return <div className="evaluation-rule-deltas">
     {!!changed.length && list(changed)}
     {!!still.length && left && <><p className="evaluation-meta">{plural(still.length, "check")} did not pass on either side.</p>{list(still)}</>}

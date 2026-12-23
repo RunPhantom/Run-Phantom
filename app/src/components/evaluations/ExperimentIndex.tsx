@@ -31,8 +31,10 @@ function reference(item: ExperimentSummary, experiments: readonly ExperimentSumm
   return previousComparable(item, experiments);
 }
 
-export function ExperimentIndex({ experiments, overview, filters, datasetName, onFilter, onOpen, onCompare, onRepeats }: {
-  experiments: ExperimentSummary[]; overview: readonly DatasetOverview[]; onRepeats: (ids: string[]) => void; filters: ExperimentFilters;
+export function ExperimentIndex({ experiments, overview, ready, filters, datasetName, onFilter, onOpen, onCompare, onRepeats }: {
+  experiments: ExperimentSummary[]; overview: readonly DatasetOverview[];
+  /** False while the approved baselines are still unknown, because they decide what to compare with. */
+  ready: boolean; onRepeats: (ids: string[]) => void; filters: ExperimentFilters;
   /** Names the dataset that `filters.dataset` limits the list to. */
   datasetName: string;
   onFilter: (filters: ExperimentFilters) => void; onOpen: (id: string) => void;
@@ -54,7 +56,7 @@ export function ExperimentIndex({ experiments, overview, filters, datasetName, o
   const comparisons = useQuery({
     queryKey: ["evaluations", "compare-summaries", requests, overview.map(item => item.waitingFor)],
     queryFn: ({ signal }) => evaluationsApi.compareSummaries(requests, signal),
-    enabled: requests.length > 0, staleTime: Infinity, retry: false,
+    enabled: ready && requests.length > 0, staleTime: Infinity, retry: false,
   });
   const setPage = (next: number) => onFilter({ ...filters, page: next });
   function reset() {

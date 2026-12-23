@@ -51,7 +51,7 @@ export function ExperimentsPage() {
             <p>No experiments yet. Open a dataset and choose New experiment to grade captured runs against its cases.</p>
             <Button asChild variant="outline"><Link to={datasetName ? datasetPath(datasetId, "latest") : DATASETS_PATH}>{datasetName ? `Open ${datasetName}` : "Go to datasets"}</Link></Button>
           </div>
-            : <ExperimentIndex experiments={list} overview={overview.data ?? []} filters={filters} datasetName={datasetId ? datasetName ?? "an unavailable dataset" : ""} onFilter={filter}
+            : <ExperimentIndex experiments={list} overview={overview.data ?? []} ready={!overview.isLoading} filters={filters} datasetName={datasetId ? datasetName ?? "an unavailable dataset" : ""} onFilter={filter}
               onOpen={id => void navigate(experimentPath(id))}
               onCompare={(baseline, candidate, change) => void navigate(withQuery(COMPARE_PATH, { baseline, candidate, ...(change ? { change } : {}) }))}
               onRepeats={ids => void navigate(withQuery(`${EXPERIMENTS_PATH}/repeats`, { ids: ids.join(",") }))} />}
