@@ -9,6 +9,15 @@ export interface PatternMatch { result: "match" | "noMatch" | "textTooLong"; ste
 
 const encoder = new TextEncoder();
 
+const INVISIBLE = /[\u00ad\u200b-\u200d\u2060\ufeff]/g, OTHER_SPACES = /[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]/g;
+/** The text as a person sees it: one spelling for an accented letter, plain spaces, and nothing that takes no room. */
+export const asSeen = (text: string): string => text.replace(INVISIBLE, "").replace(OTHER_SPACES, " ").normalize("NFC");
+/** Whether a reader would find `wanted` in the text. */
+export function includesAsSeen(text: string, wanted: string): boolean {
+  const seen = asSeen(wanted);
+  return seen ? asSeen(text).includes(seen) : text.includes(wanted);
+}
+
 /** Folds case one character at a time. Whole-string folding turns "ß" into "ss", which would move slot boundaries. */
 export function foldCase(text: string): string {
   let folded = "";

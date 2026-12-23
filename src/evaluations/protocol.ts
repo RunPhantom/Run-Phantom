@@ -168,6 +168,8 @@ export interface AgentContext {
 export interface Snapshot {
   version: typeof SNAPSHOT_VERSION; runId: string; runName: string; capturedAt: number;
   complete: boolean; warnings: string[]; input: string | null;
+  /** How many steps the trace had. Absent in older snapshots. */
+  spanCount?: number;
   output: { value: string | null; spanId: string | null; source: "agentRoot" | "selected" | "terminalGeneration" | "unavailable"; complete: boolean;
     /** Set when a mask hides part of the text. Absent in older snapshots, so their results stay as they were. */
     masked?: true };
@@ -246,6 +248,8 @@ export interface Experiment {
   origin?: "promptRun";
   judgeConsent?: JudgeConsent;
 }
+/** `changedRuns`: graded runs whose trace now holds other steps. The result still describes what was graded. */
+export type ExperimentDetail = Experiment & { changedRuns?: string[] };
 export type ExperimentSummary = Omit<Experiment, "results">;
 export interface Review { id: string; experimentId: string; caseId: string; rating: "pass" | "fail"; note: string; createdAt: number }
 export interface CaseRuns { caseId: string; pass: number; fail: number; inconclusive: number; needed: number }

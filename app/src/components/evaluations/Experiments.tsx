@@ -148,6 +148,7 @@ export function ExperimentResults({ experimentId, experiments, query, onQuery, o
     {active && <p role="status" aria-live="polite" className="text-13">{finished} of {plural(data.results.length, "case")} finished.</p>}
     {data.results.some(result => result.checks.some(check => check.source === "llm")) && <JudgeSpendSummary spend={data.summary.judgeSpend} localCalls={data.results.flatMap(result => result.checks).filter(check => check.sent && !check.usage).length} />}
     {!!data.partial?.missing.some(item => item.reason === "notSelected") && <p className="results-warning">This experiment left cases out, so it cannot be used for a release gate.</p>}
+    {!!data.changedRuns?.length && <p role="status" className="results-warning">{data.changedRuns.length === 1 ? "The trace of 1 run has" : `The traces of ${data.changedRuns.length} runs have`} changed since this was graded. This result describes the steps from before. Start a new experiment to include the others.</p>}
     {experiment.error && <p role="alert" className="text-13 text-rp-danger">These results could not be refreshed. {experiment.error.message}</p>}
     {(error || data.error) && <p role="alert" className="text-13 text-rp-danger">{error || data.error}</p>}
     {notice && <p role="status" className="text-13">{notice}</p>}

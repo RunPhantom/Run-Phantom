@@ -1,6 +1,6 @@
 # Compare experiments and decide a release
 
-An experiment grades captured runs against one revision of a dataset. It keeps its own copy of the evidence, so its result never changes when a run, a dataset or a check changes later.
+An experiment grades captured runs against one revision of a dataset. It keeps its own copy of the evidence, so its result never changes when a run, a dataset or a check changes later. If the trace of a graded run has other steps now, the page says so.
 
 ## Read a result
 

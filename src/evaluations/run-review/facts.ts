@@ -94,7 +94,9 @@ function reviewEnding({ status, rootError, modelCalls, snapshot }: ReviewEvidenc
   else if (status.status === "interrupted" && answered) drafts.push({ area: "ending", level: "note", title: "The end of the run was not recorded", detail: "The model gave a complete answer, but the outer step of the run never arrived.", spanIds: lastStep ? [lastStep] : [], check: { check: null, noCheck: NEEDS_NO_CHECK } });
   else if (status.status === "interrupted") drafts.push({ area: "ending", level: "problem", title: "The run never finished", detail: "No step has arrived for 10 minutes and the end of the run was never recorded. It may have crashed.", spanIds: lastStep ? [lastStep] : snapshot.tools.slice(-1).map(tool => tool.spanId), check: { check: null, noCheck: NEEDS_NO_CHECK } });
   // A failed model call with a later one that worked is a retry.
-  const failed = modelCalls.filter(call => call.failed), recovered = modelCalls.at(-1)?.failed === null;
+  // An outer step ends after the call inside it, so its error and its success are no other request.
+  const worked = modelCalls.filter(call => !call.failed && !call.outer), errors = modelCalls.filter(call => call.failed), requests = errors.filter(call => !call.outer), failed = requests.length ? requests : errors;
+  const recovered = errors.every(call => worked.some(other => (other.endedAt ?? 0) > (call.endedAt ?? Infinity) || (other.startedAt ?? 0) >= (call.endedAt ?? Infinity)));
   if (failed.length && !(status.status === "failed" && !recovered)) drafts.push({ area: "ending", level: recovered ? "note" : "problem", title: recovered ? `${plural(failed.length, "model call")} failed and a later one worked` : "The last model call failed",
     detail: recovered ? "The run carried on." : "The run ended without another try.", found: failed.at(-1)!.failed, spanIds: failed.map(call => call.spanId), candidates: [noFailedStep()] });
   return { drafts, gap: status.status === "unknown" || status.status === "interrupted" && answered ? "This trace does not record whether the run finished." : null };
@@ -357,7 +359,7 @@ function reviewClaims({ snapshot, calls, modelCalls, unreadable }: ReviewEvidenc
     if (other && !saidBefore.includes(sentence)) unmatched.push(sentence);
     if (!covered && !changes.length && claimsAnyAction(sentence, asked) && !saidBefore.some(before => claimsAnyAction(before, asked))) unmatched.push(sentence);
   }
-  const compared = steps.length ? `Compared the IDs, dates, times and numbers in the reply with ${plural(steps.length, "tool result")}.` : elsewhere ? "What the reply says about its work is covered under Tool calls." : "No statement about finished work was found in the reply.";
+  const compared = steps.length ? `Compared the IDs, dates, times and numbers in the reply with ${plural(steps.length, "tool result")}. Names, units and currencies are not compared, and states only in part.` : elsewhere ? "What the reply says about its work is covered under Tool calls." : "No statement about finished work was found in the reply.";
   const shownFigures = unknown.slice(0, 4).map(figure => quote(figure)).join(", ") + (unknown.length > 4 ? " and more" : "");
   const gap = foreign ? "The reply is not in English, so it was not checked whether it claims work that no tool did." : tooLarge ? "The tool results are too large to compare with the reply." : lost ? `${plural(lost, "tool result")} ${lost === 1 ? "was" : "were"} not recorded in full, so the reply could not be compared.` : unreadable.modelCalls ? "Some model calls are too large to read, so the reply could not be compared with everything the agent saw."
     : fewer ? `The reply says “${quote(fewer.sentence)}” and ${shown(fewer.name)} worked ${plural(fewer.made, "time")}. Whether that covers everything could not be decided.`

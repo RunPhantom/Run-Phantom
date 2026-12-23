@@ -1,6 +1,6 @@
 import { EVALUATION_LIMITS as L, type CheckModule, type ValueRule, type ValueTest } from "../protocol";
 import { array, boundedText, expectation, fields, number, object } from "../validation-primitives";
-import { foldCase, matchTextPattern, parseTextPattern, PATTERN_LIMITS } from "../text-pattern";
+import { asSeen, foldCase, matchTextPattern, parseTextPattern, PATTERN_LIMITS } from "../text-pattern";
 import { compareExact, exactNumber } from "./exact-number";
 import { firstDifference } from "./json-difference";
 import { JSON_SOURCE_SCHEMAS, judgeSource, parseSource, sourceLabel, typeWord, type Judgement } from "./json-source";
@@ -75,7 +75,9 @@ const pass: Judgement = { status: "pass", reason: "The value meets this check." 
 const fail = (reason: string): Judgement => ({ status: "fail", reason });
 
 function judgeText(test: Extract<ValueTest, { ignoreCase?: true }>, value: string): Judgement {
-  const fold = (text: string) => test.ignoreCase ? foldCase(text) : text, text = fold(value);
+  // A text that nobody can see is compared as it is written, because nothing would be left of it.
+  const wanted = "text" in test ? [test.text] : "texts" in test ? test.texts : [], read = wanted.some(item => !asSeen(item)) ? (text: string) => text : asSeen;
+  const fold = (text: string) => test.ignoreCase ? foldCase(read(text)) : read(text), text = fold(value);
   switch (test.is) {
     case "contains": return text.includes(fold(test.text)) ? pass : fail("The text does not contain the expected text.");
     case "notContains": return text.includes(fold(test.text)) ? fail("The text contains something it must not.") : pass;
@@ -83,9 +85,9 @@ function judgeText(test: Extract<ValueTest, { ignoreCase?: true }>, value: strin
     case "endsWith": return text.endsWith(fold(test.text)) ? pass : fail("The text does not end as expected.");
     case "containsAny": return test.texts.some(item => text.includes(fold(item))) ? pass : fail("The text contains none of the expected texts.");
     case "pattern": {
-      const pattern = parseTextPattern(test.pattern);
+      const pattern = parseTextPattern(asSeen(test.pattern));
       if (!pattern.ok) return { status: "inconclusive", reason: "The saved pattern is not valid." };
-      const { result } = matchTextPattern(pattern.parts, value, test.ignoreCase);
+      const { result } = matchTextPattern(pattern.parts, read(value), test.ignoreCase);
       return result === "match" ? pass : result === "noMatch" ? fail("The text does not match the pattern.") : { status: "inconclusive", reason: "The text is longer than a pattern can read." };
     }
   }
@@ -103,6 +105,9 @@ function judgeLength(test: Extract<ValueTest, { is: "length" }>, value: unknown)
   return test.max !== undefined && length > test.max ? fail(`${has} The maximum is ${test.max}.`) : pass;
 }
 
+/** The same accented letter can be stored in two ways. */
+const oneSpelling = (value: unknown) => typeof value === "string" ? value.normalize("NFC") : value;
+
 /** A mask can hide the text that decides. Only text that is plainly there decides on its own. */
 function judge(test: ValueTest, value: unknown, fromResponse: boolean): Judgement {
   const judged = judgeVisible(test, value, fromResponse);
@@ -114,14 +119,14 @@ function judge(test: ValueTest, value: unknown, fromResponse: boolean): Judgemen
 function judgeVisible(test: ValueTest, value: unknown, fromResponse: boolean): Judgement {
   switch (test.is) {
     case "equals": {
-      const difference = firstDifference(value, test.value, "exact");
+      const difference = firstDifference(oneSpelling(value), oneSpelling(test.value), "exact");
       if (!difference) return pass;
       const [got, want] = [typeWord(difference.actual), typeWord(difference.expected)], at = difference.path === "" ? "The value" : `The value at ${shown(difference.path)}`;
       if (difference.problem === "missing") return fail(`${at} is missing.`);
       if (difference.problem === "unexpected") return fail(`${at} has a field that was not expected.`);
       return fail(got === want ? `${at} is not the expected value.` : `${at} is ${got}, not ${want}.`);
     }
-    case "oneOf": return test.values.some(item => firstDifference(value, item, "exact") === null) ? pass : fail("The value is not one of the expected values.");
+    case "oneOf": return test.values.some(item => firstDifference(oneSpelling(value), oneSpelling(item), "exact") === null) ? pass : fail("The value is not one of the expected values.");
     case "atLeast": case "atMost": case "between": return typeof value === "number" ? judgeNumber(test, value) : fail(`The value is ${typeWord(value)}, not a number.`);
     case "length": return judgeLength(test, value);
     case "type": {

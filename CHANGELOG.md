@@ -183,6 +183,12 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
+- Text checks compare text the way it looks, so a forbidden word is found when
+  its accents are stored differently or a special space or an invisible character
+  sits inside it. More redaction markers are read as hidden text.
+- The run review no longer reports a retry when only the step around a model
+  call failed, and it says what it does not compare. An experiment says when
+  the trace of a graded run has changed since.
 - Searching for "error" or "failed" now finds failed runs and ranks them first.
   ([#170](https://github.com/RunPhantom/Run-Phantom/pull/170))
 - Runs are marked interrupted only after ten minutes of silence and real
