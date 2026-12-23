@@ -134,8 +134,8 @@ export function ImportCases({ fileName, table, target, onTarget, onCancel, onImp
         <div className="space-y-3">
           <h3>Checks for every imported case</h3>
           {match.expectedAnswer !== undefined && <><Field label="Check on the expected answer" hint={`A line without an answer uses only the other checks.${structured ? ` ${plural(structured, "answer")} with fields ${structured === 1 ? "is" : "are"} compared as JSON instead, so that whole reply must be JSON.` : ""}`}><Select value={answerMode} onChange={event => setAnswerMode(event.target.value as typeof answerMode)}>
-            <option value="contains">The response contains it</option><option value="equals">The response is exactly it</option><option value="none">No check</option></Select></Field>
-            {short > 0 && <p className="evaluation-caution">{plural(short, "answer")} {short === 1 ? "is" : "are"} a number, a yes or no, or very short. A wrong reply can contain {short === 1 ? "it" : "them"} by accident, as 42 contains 4.</p>}</>}
+            <option value="contains">The response contains it as whole words and numbers</option><option value="equals">The response is exactly it</option><option value="none">No check</option></Select></Field>
+            {short > 0 && <p className="evaluation-caution">{plural(short, "answer")} {short === 1 ? "is" : "are"} a number, a yes or no, or very short. A wrong reply can contain {short === 1 ? "it" : "them"} by accident, as “3 or 4” contains 4.</p>}</>}
           <UnfinishedText.Provider value={reportUnfinished}>{drafts.length > 0 && <ol className="check-list">{drafts.map(({ id, rule }, index) => <CheckSentence key={id} id={String(id)} position={index + 1} rule={rule} read={reads[index]} snapshot={null} facts={NO_RUN}
             result={null} waiting={false} showProblem={false} editing={editing === id} onEdit={open => setEditing(open ? id : null)} onChange={next => setDrafts(list => list.map(item => item.id === id ? { id, rule: next } : item))}
             onRemove={() => { setDrafts(list => list.filter(item => item.id !== id)); addButton.current?.focus(); }} />)}</ol>}</UnfinishedText.Provider>

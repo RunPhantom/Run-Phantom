@@ -33,8 +33,10 @@ export type ValueSource = { in: "response" } | JsonSource;
 export type ValueTest =
   | { is: "equals"; value: unknown }
   | { is: "oneOf"; values: unknown[] }
-  | { is: "contains" | "notContains" | "startsWith" | "endsWith"; text: string; ignoreCase?: true }
-  | { is: "containsAny"; texts: string[]; ignoreCase?: true }
+  /** With `wholeWords`, "4" is not found in "14" or "4.5". With `ignoreTypography`, curly quotes, dashes and special spaces equal the plain ones. */
+  | { is: "contains" | "notContains"; text: string; ignoreCase?: true; wholeWords?: true; ignoreTypography?: true }
+  | { is: "startsWith" | "endsWith"; text: string; ignoreCase?: true; ignoreTypography?: true }
+  | { is: "containsAny"; texts: string[]; ignoreCase?: true; wholeWords?: true; ignoreTypography?: true }
   | { is: "pattern"; pattern: string; ignoreCase?: true }
   | { is: "atLeast" | "atMost"; number: number }
   | { is: "between"; min: number; max: number }

@@ -72,14 +72,16 @@ datasets.
 - **An expected answer with fields** in JSONL is compared as JSON. The whole
   reply must be JSON, in any order and spacing. A list is rejected, because it
   can mean one answer or several.
-- **The check on the expected answer** looks for the answer inside the reply or
-  wants exactly that reply. The page warns about numbers, a yes or no and
-  very short answers, because a wrong reply can contain them by accident.
+- **The check on the expected answer** looks for the answer in the reply as
+  whole words and numbers, so `4` is not found in `14`, or wants exactly that
+  reply. The page warns about numbers, a yes or no and very short answers,
+  because a wrong reply such as "3 or 4" can still contain them.
 - **Repeated lines** are listed and left out, unless the file has stable keys.
 - **Save to** adds the cases to a dataset you already have, as one new revision.
   It only adds. Cases that are already there with the same input, answer and
   checks are left out, and so are cases whose stable key the dataset uses for
-  other content.
+  other content. A case from an earlier import, which looked for the answer
+  anywhere in the reply, counts as already there and keeps its check.
 
 ## Keep a dataset in your repository
 

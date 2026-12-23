@@ -16,10 +16,12 @@ const blank = undefined as unknown;
 function newTest(is: Is, before: ValueTest): ValueTest {
   const values = "text" in before ? [before.text] : "texts" in before ? before.texts : before.is === "equals" ? [before.value] : before.is === "oneOf" ? before.values : before.is === "pattern" ? [before.pattern.replace(/\{\{|\}\}/g, brace => brace[0])] : [];
   const texts = values.filter(value => typeof value === "string" && value !== "") as string[], text = texts[0] ?? "";
-  const fold = "ignoreCase" in before && before.ignoreCase ? { ignoreCase: true as const } : {};
+  const kept = <K extends "ignoreCase" | "wholeWords" | "ignoreTypography">(name: K): { [P in K]?: true } => (before as { [P in K]?: true })[name] ? { [name]: true } as { [P in K]?: true } : {};
+  const fold = kept("ignoreCase"), style = { ...fold, ...kept("ignoreTypography") }, search = { ...style, ...kept("wholeWords") };
   switch (is) {
-    case "contains": case "notContains": case "startsWith": case "endsWith": return { is, text, ...fold };
-    case "containsAny": return { is, texts: texts.length ? texts : [""], ...fold };
+    case "contains": case "notContains": return { is, text, ...search };
+    case "startsWith": case "endsWith": return { is, text, ...style };
+    case "containsAny": return { is, texts: texts.length ? texts : [""], ...search };
     case "pattern": return { is, pattern: text.replace(/[{}]/g, "$&$&"), ...fold };
     case "equals": return { is, value: text || blank };
     case "oneOf": return { is, values: values.length ? [...values] : [blank] };
@@ -92,7 +94,15 @@ function ValueForm({ rule: given, onChange, facts }: RuleFormProps) {
       const { ignoreCase: _off, ...rest } = test;
       set({ test: (event.target.checked ? rest : { ...rest, ignoreCase: true }) as ValueTest });
     }} />Match upper and lower case</label>}
+    {(test.is === "contains" || test.is === "notContains" || test.is === "containsAny") && <Option name="wholeWords" test={test} onChange={next => set({ test: next })}>Whole words and numbers only, so 4 is not found in 14</Option>}
+    {("text" in test || "texts" in test) && <Option name="ignoreTypography" test={test} onChange={next => set({ test: next })}>Treat curly quotes, long dashes and special spaces like plain ones</Option>}
   </FormGrid>;
+}
+function Option({ name, test, onChange, children }: { name: "wholeWords" | "ignoreTypography"; test: ValueTest; onChange: (test: ValueTest) => void; children: string }) {
+  return <label className="check-toggle check-wide"><input type="checkbox" checked={name in test} onChange={event => {
+    const { [name]: _off, ...rest } = test as ValueTest & Partial<Record<typeof name, true>>;
+    onChange((event.target.checked ? { ...rest, [name]: true } : rest) as ValueTest);
+  }} />{children}</label>;
 }
 const bounds = (min?: number, max?: number): ValueTest => ({ is: "length", ...(min === undefined ? {} : { min }), ...(max === undefined ? {} : { max }) });
 const isText = (value: unknown): value is string | undefined => value === undefined || typeof value === "string";

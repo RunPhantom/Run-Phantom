@@ -224,6 +224,8 @@ function derivedName(input: string): string {
   return letters.length > IMPORT_LIMITS.MAX_DERIVED_NAME ? `${letters.slice(0, IMPORT_LIMITS.MAX_DERIVED_NAME).join("")}…` : letters.join("");
 }
 
+/** An answer such as "4" must not pass on "14", and a model may write "can\u2019t" for "can't". */
+const saysAnswer = (text: string): Rule => ({ kind: "value", from: { in: "response" }, test: { is: "contains", text, wholeWords: true, ignoreTypography: true } });
 /**
  * The case keeps the answer as it was written. The check does not: "input, want" leaves a space before every answer, and a right
  * reply without that space would fail.
@@ -231,10 +233,10 @@ function derivedName(input: string): string {
 function answerRule(expectedAnswer: string, exact: boolean): Rule {
   const value = expectedAnswer.replace(/\r\n?/g, "\n").trim();
   if (JSON.stringify(value).length > L.MAX_EXPECTED) reject(`expected answer is too long for a check on the response, which holds ${(L.MAX_EXPECTED - 2).toLocaleString("en-US")} characters and counts each quote or line break as two.`);
-  return { kind: "output", operation: exact ? "equals" : "contains", value };
+  return exact ? { kind: "output", operation: "equals", value } : saysAnswer(value);
 }
-/** Code often prints a yes or no with a capital, so its case does not matter. */
-const booleanRule = (text: string): Rule => ({ kind: "value", from: { in: "response" }, test: { is: "contains", text, ignoreCase: true } });
+/** Code often prints a yes or no with a capital, so its case does not matter. "true" must not pass on "untrue". */
+const booleanRule = (text: string): Rule => ({ kind: "value", from: { in: "response" }, test: { is: "contains", text, ignoreCase: true, wholeWords: true, ignoreTypography: true } });
 /** An answer with fields is compared as JSON, so the reply may order and space them as it likes. */
 function answerCell(row: ImportRow, column: string | undefined): { text: string; value: unknown } | undefined {
   const value = column === undefined ? undefined : row.cells.get(column);
@@ -243,7 +245,7 @@ function answerCell(row: ImportRow, column: string | undefined): { text: string;
   const text = textCell(row, column, "expected answer");
   return text === undefined ? undefined : { text, value };
 }
-/** Such an answer is easily found inside a wrong reply, as "4" is in "42" and "true" in "untrue". */
+/** Such an answer is easily found in a wrong reply, as "4" is in "3 or 4" and "true" in "not true". */
 export const isShortAnswer = (answer: string): boolean => { const text = answer.trim(); return [...text].length <= 3 || /^(?:[+-]?\d[\d.,]*(?:e[+-]?\d+)?|true|false|none|null)$/i.test(text); };
 
 export function planImport(table: ImportTable, match: ColumnMatch, checks: ImportChecks, readers: CaseReaders): ImportPlan {
@@ -294,7 +296,9 @@ function answerContent(answer: string): unknown {
   if (!answer.startsWith("{")) return answer;
   try { return parseUniqueJsonEvidence(answer); } catch { return answer; }
 }
-const caseContent = ({ input, expectedAnswer, rules }: Pick<FileCase, "input" | "expectedAnswer" | "rules">) => canonicalJson([input ?? null, answerContent(expectedAnswer ?? ""), rules]);
+/** Earlier imports looked for the answer anywhere in the response. Importing such a file again must not add every case a second time. */
+const sameCheck = (rule: Rule): Rule => rule.kind === "output" && rule.operation === "contains" ? saysAnswer(rule.value) : rule;
+const caseContent = ({ input, expectedAnswer, rules }: Pick<FileCase, "input" | "expectedAnswer" | "rules">) => canonicalJson([input ?? null, answerContent(expectedAnswer ?? ""), rules.map(sameCheck)]);
 /**
  * Joins imported cases to a dataset. It only adds: a case whose input, answer and checks are already there is left out, and so is
  * one whose key the dataset uses for something else. `ownKeys` says that the file named the keys. Keys made from names are
