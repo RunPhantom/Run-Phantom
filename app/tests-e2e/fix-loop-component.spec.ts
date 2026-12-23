@@ -265,6 +265,7 @@ test("copies the brief, or shows it when the browser refuses", async ({ page, co
   await open(page, answers);
   await page.getByRole("button", { name: "Copy fix brief" }).click();
   await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Copied" })).toBeFocused();
   // The clipboard of Windows writes its own line endings.
   expect((await page.evaluate(() => navigator.clipboard.readText())).replaceAll("\r\n", "\n")).toBe(answers.brief);
   await page.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error("refused")); });
@@ -332,4 +333,36 @@ test("a run is not called fixed while another of its failed cases is open", asyn
   answers.overview = overview({ sources: [source, other], checks: [listed({ ...states.fixed, id: "check-2", source: { kind: "experiment", experimentId: "experiment-1", caseId: "case-2" } }), listed(states.fixed)] });
   await page.reload();
   await expect(page.getByRole("button", { name: "Fixed 5 of 5" })).toBeVisible();
+});
+
+test("an answer of other checks is found again, and one on screen stays there", async ({ page }) => {
+  const own = { ...states.own, id: "check-own" }, answers: Answers = { overview: overview({ sources: [source], checks: [listed(own)] }), check: own };
+  await open(page, answers);
+  await page.getByRole("button", { name: "1 case left to check" }).click();
+  await expect(panel(page)).toContainText("Latest check, for checks written for this run: Fixed 5 of 5.");
+  await panel(page).getByRole("button", { name: "Open it" }).click();
+  await expect(panel(page).getByRole("heading", { name: "Fixed 5 of 5" })).toBeFocused();
+  // It is opened while it runs, and then it ends.
+  const running = { ...states.running, id: "check-own", caseName: null, source: own.source };
+  answers.overview = overview({ sources: [source], checks: [listed(running)] }); answers.check = running;
+  await page.reload();
+  await page.getByRole("button", { name: "Checking the fix" }).click();
+  await expect(panel(page).getByRole("heading", { name: "Run 3 of 5" })).toBeVisible();
+  answers.overview = overview({ sources: [source], checks: [listed(own)] }); answers.check = own;
+  await expect(panel(page).getByRole("heading", { name: "Fixed 5 of 5" })).toBeVisible();
+});
+
+test("a check that starts elsewhere does not take the form away", async ({ page }) => {
+  const other = { ...states.fixed, id: "check-1" }, mine = { ...source, caseId: "case-2", caseName: "Never refunds alone" }, answers: Answers = { overview: overview({ sources: [mine, source], checks: [listed(other)] }), check: other };
+  await open(page, answers);
+  await page.getByRole("button", { name: "1 case left to check" }).click();
+  await panel(page).getByRole("radio", { name: /Other checks/ }).check();
+  await panel(page).getByRole("button", { name: "Add check" }).click();
+  await page.getByRole("dialog", { name: "Add a check" }).getByRole("button", { name: /^Response contains some text/ }).click();
+  await panel(page).getByLabel("Text", { exact: true }).last().fill("paid");
+  const running = { ...states.running, id: "check-2" };
+  answers.overview = overview({ sources: [mine, source], checks: [listed(running), listed(other)] }); answers.check = running;
+  await page.evaluate(() => { window.dispatchEvent(new Event("visibilitychange")); });
+  await expect(page.getByRole("button", { name: "Checking the fix", includeHidden: true })).toHaveCount(1);
+  await expect(panel(page).locator("textarea:focus")).toHaveValue("paid");
 });

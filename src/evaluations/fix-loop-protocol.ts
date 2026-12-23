@@ -42,7 +42,7 @@ export type CheckSource =
 export interface JudgeLimit {
   /** The most that grading one run can cost, with room for longer answers than the original one. Null when no price is known. */
   perRunUsd: number | null;
-  /** A lower limit could not pay for grading the first new run, so it is refused. */
+  /** A lower limit could not pay for one answer, so it is refused. */
   minimumUsd?: number;
   targets: Array<{ provider: RubricRule["provider"]; model: string; sends: JudgeInput[] }>;
   /** True when a judge would not see the agent's own instructions. */

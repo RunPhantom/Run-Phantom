@@ -12,7 +12,7 @@ import { CodeChange } from "./CodeChange";
 import { CopyFixBrief } from "./CopyFixBrief";
 import { CheckReason, CheckRow, checkTitle, OpenRequirements, Section } from "./parts";
 import { StatusMark } from "./StatusMark";
-import { dollars, duration, plural, reportedCost, VERDICT_STATUS } from "./words";
+import { dollars, duration, plural, reportedCost, VERDICT_STATUS, when } from "./words";
 
 const FAILURE = { same: null, different: "Another failure than the original", unclear: "It may be another failure than the original" } as const;
 const STEP = { original: "Reading the original run", agent: "Waiting for your agent to answer", late: "Waiting for late steps" } as const;
@@ -33,7 +33,7 @@ export function FixCheckResult({ view, silent, onChange, onAgain, onLeave }: { v
   return <>
     <div className="px-5 pb-4 pt-1 sm:px-6">
       <h3 tabIndex={-1} data-fix-check-headline className="flex items-center gap-2 text-xl font-semibold leading-7 outline-none"><StatusMark status={running ? "running" : status} word="none" className="[&_svg]:size-5" /><span className="text-rp-ink">{headline(view)}</span></h3>
-      <p className="mt-1 break-words text-xs leading-5 text-rp-ink-muted">{view.caseName ? `For the case “${view.caseName}”` : "For checks written for this run"}</p>
+      <p className="mt-1 break-words text-xs leading-5 text-rp-ink-muted">{view.caseName ? `For the case “${view.caseName}”` : "For checks written for this run"}, {when(view.createdAt)}</p>
       <p role="status" className="sr-only">{running ? repeats.length ? `${plural(repeats.length, "run")} of ${view.planned} finished` : "Fix check started" : result.headline}</p>
       {silent && <p role="status" className="mt-2 flex items-start gap-1.5 text-[13px] leading-5 text-rp-ink"><TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-rp-warning" />Run Phantom does not answer. This is what it said last.</p>}
       {view.problem && <p className="mt-2 break-words text-[13px] leading-5 text-rp-ink">{view.problem}</p>}

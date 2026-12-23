@@ -20,6 +20,8 @@ import { createServer } from "../../src/server";
 export interface Call { replayRunId: string; systemPrompt?: string; providerOptions?: unknown; messages: Array<{ role: string; content: string }> }
 export interface Step { name: string; args?: unknown; result?: unknown; error?: string }
 export interface Behaviour { reply?: string; steps?: Step[]; lateSteps?: Step[]; lateMs?: number; trace?: boolean; status?: number; error?: string; input?: string; delayMs?: number; hangMs?: number; hangUp?: true; holdRootMs?: number;
+  /** Records no system prompt. */
+  bare?: true;
   /** Sends the steps under a trace that already exists. */
   reuse?: string;
   /** Sends a second trace with the same mark after this many milliseconds. */
@@ -58,11 +60,11 @@ const nanos = (ms: number) => String(BigInt(Math.round(ms)) * 1_000_000n);
 export const newTrace = () => randomUUID().replaceAll("-", "");
 interface Sent { root: string; at: number }
 /** `only` sends the steps without their root, or the root without its steps, as an exporter with a delay would. */
-export async function send(trace: string, input: string, { reply = "ok", steps = [], error }: Behaviour, attributes: Record<string, string>, sent: Sent = { root: trace.slice(16), at: Date.now() }, only?: "root" | "steps"): Promise<Sent> {
+export async function send(trace: string, input: string, { reply = "ok", steps = [], error, bare }: Behaviour, attributes: Record<string, string>, sent: Sent = { root: trace.slice(16), at: Date.now() }, only?: "root" | "steps"): Promise<Sent> {
   const value = (item: Record<string, string>) => Object.entries(item).map(([key, stringValue]) => ({ key, value: { stringValue } }));
   const root = { traceId: trace, spanId: sent.root, name: "ai.generateText.doGenerate", status: { code: error ? 2 : 1, ...(error ? { message: error } : {}) }, startTimeUnixNano: nanos(sent.at), endTimeUnixNano: nanos(sent.at + 900),
     attributes: value({ "ai.operationId": "ai.generateText.doGenerate", "ai.model.id": "fixture-model", "ai.response.text": reply, "ai.telemetry.metadata.runphantom.eventName": "shop",
-      "ai.prompt.messages": JSON.stringify([{ role: "system", content: "The recorded prompt" }, { role: "user", content: input }]), ...attributes }) };
+      "ai.prompt.messages": JSON.stringify([...(bare ? [] : [{ role: "system", content: "The recorded prompt" }]), { role: "user", content: input }]), ...attributes }) };
   const children = steps.map((step, index) => ({ traceId: trace, spanId: randomUUID().replaceAll("-", "").slice(0, 16), parentSpanId: sent.root, name: "ai.toolCall", status: { code: step.error ? 2 : 1, ...(step.error ? { message: step.error } : {}) },
     startTimeUnixNano: nanos(sent.at + 10 + index * 20), endTimeUnixNano: nanos(sent.at + 20 + index * 20),
     attributes: value({ "ai.operationId": "ai.toolCall", "ai.toolCall.name": step.name, "ai.toolCall.args": JSON.stringify(step.args ?? {}), "ai.toolCall.result": JSON.stringify(step.result ?? {}), ...attributes }) }));
@@ -138,7 +140,7 @@ export async function command(args: string[]): Promise<{ code: number | null; ou
 export function runner(timing: Partial<RunnerTiming>, judge?: () => Promise<RuleResult>) {
   const generation = Symbol(), evaluations = createEvaluationService(judge ? { judge } : {}), spend = createSpendLedger(db(), { providerCeilings: { openai: 5, anthropic: 5 } }), counter = callCounter(db());
   if (!judge) evaluations.useJudgeHooks({ consent: (consent, operationId) => consentedJudge({ spend, consent, operationId, purpose: "judge", calls: counter }) });
-  const checks = new FixCheckRunner({ database: db(), evaluations, authority: { capture: () => generation, assertCurrent() {} }, spend: null as never, waitForTraces: createTraceWait(db), broadcast() {} }, timing);
+  const checks = new FixCheckRunner({ database: db(), evaluations, authority: { capture: () => generation, assertCurrent() {} }, spend, waitForTraces: createTraceWait(db), broadcast() {} }, timing);
   return { checks, generation, check: async (source: unknown, runs: number, extra = {}) => {
     const { id } = checks.start(ask(source, runs, extra), generation);
     for (;;) { const view = checks.get(id); if (view.status !== "running") return view; await Bun.sleep(50); }

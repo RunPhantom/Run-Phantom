@@ -88,7 +88,8 @@ async function prove({ source, runs, sideEffects, judges, judgeCostUsd, url }: O
   const { limit } = plan.judge;
   if (calls && limit && judgeCostUsd === null) {
     if (limit.perRunUsd === null) throw new Refused("No price is known for the model of this judge, so a limit cannot be enforced. Choose another model in the check.");
-    throw new Refused(`This judge reads more than the answer, so it needs a cost limit. These calls can cost up to $${(Math.ceil(limit.perRunUsd * (runs + (plan.judge.original ? 1 : 0)) * 10_000) / 10_000).toFixed(4)}. Add --max-judge-cost-usd X.`);
+    const most = limit.perRunUsd * (runs + (plan.judge.original ? 1 : 0)), highest = EVALUATION_LIMITS.MAX_JUDGE_COST_USD;
+    throw new Refused(`This judge reads more than the answer, so it needs a cost limit. These calls can cost up to $${(Math.ceil(most * 10_000) / 10_000).toFixed(4)}. ${most > highest ? `The highest limit is $${highest}, so use fewer runs or a cheaper judge, or add --max-judge-cost-usd ${highest} and accept that some runs may stay undecided.` : "Add --max-judge-cost-usd X."}`);
   }
   if (!sideEffects) {
     if (!io.ask) throw new Refused("Nothing was run. A person must agree first. When they have, add --allow-side-effects.");

@@ -12,8 +12,9 @@ import { HIDDEN, type FailureSignature } from "./failure-signature";
 import type { FixCheck, SameFailure } from "./fix-loop-protocol";
 
 export const NOT_FAILED = "The original run did not fail a check, so there is no failure to compare with.";
+export const INPUT_UNAVAILABLE = "The input of the original run is too long, was redacted or was not recorded, so a new run cannot be compared with it.";
 export const RATE_UNKNOWN = "We do not know how often this failed before.";
-const PENDING = "Pending evaluation";
+export const PENDING = "Pending evaluation";
 /** A failure this likely to stay away by chance is worth a warning. The same 5% as in change-strength.ts. */
 const UNLIKELY = 0.05;
 
@@ -108,6 +109,7 @@ function mismatch(original: CaseResult, { result }: Repeat, used: ReadonlySet<st
 /** Why nothing can be compared with this run, or null. Known before the agent runs, so ask before starting anything. */
 export function comparisonProblem(first: CaseResult | null): string | null {
   return !first?.checks.length ? "A fix check needs at least one check. A run without an error does not prove a fix."
+    : first.inputMatch === "unavailable" ? INPUT_UNAVAILABLE
     : caseVerdict(first) !== "fail" || !first.checks.some(check => check.status === "fail") ? NOT_FAILED
     : first.snapshot.origin === "promptRun" ? "The original was a prompt run, which does not run your agent."
     : first.inputMatch !== "match" ? "The original run is not known to have used this input." : null;
