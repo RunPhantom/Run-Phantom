@@ -445,8 +445,8 @@ export function FlameTimeline({ spans, subAgents = EMPTY_AGENTS, onDiveIn, known
             const labelHovered = hoveredLabelName === String(row);
             const label = (
               <div
-                className={cn("flex min-w-0 items-center truncate px-4 font-mono text-[12px]", llmNames.has(name) ? "text-rp-blue" : "text-rp-ink")}
-                style={{ height: ROW }}
+                className={cn("min-w-0 truncate px-4 font-mono text-[12px]", llmNames.has(name) ? "text-rp-blue" : "text-rp-ink")}
+                style={{ height: ROW, lineHeight: `${ROW}px` }}
                 title={name}
               >
                 {name}

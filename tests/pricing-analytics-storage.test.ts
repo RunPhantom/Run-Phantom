@@ -166,6 +166,40 @@ describe("actual local SQLite analytics acquisition", () => {
     db.transaction(() => { for (let i = 0; i < ANALYTICS_LIMITS.spans; i++) db.query("INSERT INTO spans(run_id,id,name,span_type,start_time_ms) VALUES('run',?,'Context','INTERNAL',1)").run(`context-${i}`); })();
     expect(() => getLocalCostAnalytics(input)).toThrow("complete-population limit");
   });
+  test("long captured prompts neither hide what a call used nor refuse the window", () => {
+    const db = local(); db.query("DELETE FROM spans").run();
+    const prompt = "Read this contract. ".repeat(5_000);
+    const insert = db.query("INSERT INTO spans(run_id,id,name,span_type,start_time_ms,model,provider,input_tokens,output_tokens,attributes) VALUES('run',?,'Synthetic',?,1000,'fixture-model','fixture-provider',200,300,?)");
+    const calls = Math.ceil(ANALYTICS_LIMITS.attributeBytes / prompt.length) + 1;
+    db.transaction(() => {
+      for (let i = 0; i < calls; i++) insert.run(`call-${i}`, "LLM_GENERATION", JSON.stringify({ "ai.prompt": prompt, "runphantom.usage.tier": "standard", "gen_ai.usage.cost_usd": .123 }));
+      insert.run("tool", "TOOL_CALL", JSON.stringify({ "ai.toolCall.result": prompt }));
+    })();
+    const result = getLocalCostAnalytics(input);
+    expect(result.population).toMatchObject({ acquiredSpans: calls + 1, selectedGenerations: calls });
+    expect(result.tokens.input.completeTotal).toBe(200 * calls);
+    expect(result.reportedUsd.completeTotal).toBeCloseTo(.123 * calls, 9);
+    expect(result.estimatedUsd.completeTotal).toBeCloseTo(.0051 * calls, 9);
+  });
+  test.each([6_000, 100_000])("long decimals beside a %p character prompt keep the call's tokens and exact cost", length => {
+    const db = local();
+    db.query("UPDATE spans SET attributes=?").run(JSON.stringify({ "ai.prompt": "p".repeat(length), "runphantom.usage.tier": "standard", "ai.response.avgOutputTokensPerSecond": 37.81512605042017, 'odd"key.\\': 412.3456789999999, "gen_ai.usage.cost_usd": 0.5758920000000001 }));
+    const result = getLocalCostAnalytics(input);
+    expect(result.reportedUsd.completeTotal).toBe(0.5758920000000001);
+    expect(result.tokens.input.completeTotal).toBe(200);
+  });
+  test.each([
+    ["repeated keys", (prompt: string) => `{"ai.prompt":${JSON.stringify(prompt)},"gen_ai.usage.cost_usd":1,"gen_ai.usage.cost_usd":2}`],
+    ["text that is not JSON", (prompt: string) => `{"ai.prompt":${JSON.stringify(prompt)}`],
+    ["a JSON list", (prompt: string) => JSON.stringify([prompt])],
+    ["a model name too long to be one", (prompt: string) => JSON.stringify({ "ai.prompt": prompt, "gen_ai.response.model": prompt, "gen_ai.usage.cost_usd": .5 })],
+  ])("long attributes with %s are judged as short ones are", (_label, attributes) => {
+    const db = local(); const write = db.query("UPDATE spans SET attributes=?");
+    const read = () => { const { byModel, reportedUsd, estimatedUsd, tokens } = getLocalCostAnalytics(input); return { byModel, reportedUsd, estimatedUsd, tokens }; };
+    write.run(attributes("p".repeat(300))); const short = read();
+    write.run(attributes("p".repeat(100_000)));
+    expect(read()).toEqual(short);
+  });
   test("secret model identities remain unavailable and never enter groups", () => {
     const db = local(); const secret = "rp_team_session_" + "A".repeat(43);
     db.query("UPDATE spans SET model=?,attributes=?").run(secret, JSON.stringify({ "gen_ai.response.model": secret, "gen_ai.usage.cost_usd": .123, "secret.payload": "private prompt text" }));

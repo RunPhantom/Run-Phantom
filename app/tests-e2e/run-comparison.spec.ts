@@ -12,7 +12,7 @@ function evidence(candidate: boolean) {
     status: "OK", input_payload: '{"order":"local-42"}', output_payload: '{"ok":true}', model: "fixture-model", provider: "local-fixture",
     start_time_ms: at, end_time_ms: at + 10, duration_ms: 10, input_tokens: 0, output_tokens: 0, attributes: null, ...extra,
   });
-  const spans = [span("root", "Comparison checkout", { output_payload: candidate ? "Checkout verified" : "Checkout failed" }),
+  const spans = [span("root", "Comparison checkout", { model: null, output_payload: candidate ? "Checkout verified" : "Checkout failed" }),
     span("payment", "fixture_payment", { status: candidate ? "OK" : "ERROR", input_payload: candidate ? '{"dryRun":true}' : '{"dryRun":false}',
       output_payload: candidate ? '{"ok":true}' : '{"error":"declined"}', input_tokens: null }),
     span("catalog", "catalog_lookup"), span("retry-a", "duplicate_retry"), span("retry-b", "duplicate_retry")];
@@ -43,6 +43,13 @@ for (const mobile of [false, true]) test(`captured comparison shows actual field
   await expect(payment.locator('[data-comparison-field="status"]')).toContainText("ERROR");
   await expect(payment.locator('[data-comparison-field="status"]')).toContainText("OK");
   await expect(payment.locator('[data-comparison-field="input_tokens"]')).toContainText("Unavailable · missing");
+  const checkout = comparison.locator('[data-comparison-row="changed"]').filter({ has: page.locator("summary", { hasText: "Comparison checkout" }) });
+  await checkout.locator("summary").first().click();
+  await expect(checkout.locator('[data-comparison-field="output_payload"]')).toBeVisible();
+  await expect(checkout.locator('[data-comparison-field="model"]')).toBeHidden();
+  await checkout.getByText("All captured field comparisons").click();
+  await expect(checkout.locator('[data-comparison-field="model"]')).toContainText("Unavailable · missing");
+  await checkout.locator("summary").first().click();
   const originalLink = payment.getByRole("link", { name: "Open baseline span fixture_payment in a new tab", exact: true });
   const [detail] = await Promise.all([page.waitForEvent("popup"), originalLink.click()]);
   try {
