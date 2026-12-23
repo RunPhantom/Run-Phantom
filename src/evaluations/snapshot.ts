@@ -287,7 +287,12 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
   }
   // With several agents, the model call that ended last shows which of them had the last word.
   const speaker = innerAgent ?? (agentRoots.length === 1 ? agentRoots[0] : undefined);
-  if (speaker && speaker.output === null && !speaker.row.unavailable?.output) speaker.output = lastGenAiReply(speaker.attrs["gen_ai.output.messages"]) ?? null;
+  if (speaker && (speaker.output === null || onlyInMessages(speaker, "output")) && !speaker.row.unavailable?.output) {
+    speaker.output ??= lastGenAiReply(speaker.attrs["gen_ai.output.messages"]) ?? null;
+    // Only the model call that streamed the text knows whether it is whole.
+    const written = speaker.output?.trim(), author = written && speaker.outputCompletion === "unconfirmed" ? mainGenerations.find((view) => view.output?.trim() === written) : undefined;
+    if (author) speaker.outputCompletion = author.outputCompletion;
+  }
   const agentsWith = (text: "input" | "output") => {
     // With several agents, the first and the last model call show who was asked and who had the last word. One of them may have stopped before its reply.
     const own = agentRoots.filter((view) => view[text] !== null && (agentRoots.length === 1 || !onlyInMessages(view, text)));

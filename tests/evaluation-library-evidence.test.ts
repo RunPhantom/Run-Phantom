@@ -150,6 +150,20 @@ describe("an agent that stopped on a request for a tool has no reply of its own"
   });
 });
 
+test("a tool that the provider ran inside the reply leaves nothing open, and one without a result does", () => {
+  const parts = (...middle: object[]) => ({ role: "assistant", parts: [{ type: "text", content: "Let me look." }, { type: "tool_call", id: "s1", name: "web_search", arguments: {} }, ...middle, { type: "text", content: "fine" }] });
+  const both = (message: object) => [[agent({ events: [["gen_ai.choice", { message }]] }), model({ events: [["gen_ai.choice", { message }]] })], [agent({ values: { "gen_ai.output.messages": [message] } }), model({ values: { ...CHAT, "gen_ai.output.messages": [message] }, events: [] })]];
+  for (const steps of both(parts({ type: "tool_call_response", id: "s1", response: "x" }))) expect(snapshot(...steps)).toMatchObject({ ending: "finished", output: { source: "agentRoot", complete: true } });
+  for (const steps of both(parts())) expect(judge(text("contains", "fine"), ...steps)).toBe("inconclusive");
+});
+
+test("a streamed reply of an agent is whole when the model call that wrote it says so", () => {
+  const messages = [{ role: "assistant", parts: [{ type: "text", content: "fine" }] }], values = { "gen_ai.output.messages": messages, "gen_ai.is_streaming": "true" };
+  const steps = (reasons: string[]) => [agent({ values }), model({ values: { ...CHAT, ...values, "gen_ai.response.finish_reasons": reasons, "gen_ai.output.messages": [{ ...messages[0], finish_reason: reasons[0] }] }, events: [] })];
+  expect(judge(text("contains", "fine"), ...steps(["stop"]))).toBe("pass");
+  expect(judge(text("contains", "fine"), ...steps([]))).toBe("inconclusive");
+});
+
 describe("of two agents that state everything in messages", () => {
   const messages = (role: string, content: string, more: object[] = []) => [{ role, parts: [{ type: "text", content }, ...more] }];
   const pair = (own: number, at: number, reply: object[], stated = reply): Step[] => { const asked = { "gen_ai.input.messages": messages("user", "Where?") };

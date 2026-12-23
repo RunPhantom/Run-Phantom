@@ -149,21 +149,26 @@ const spoken = (value: unknown, role: string): Row[] => rows(list(value).map(ite
 
 const REQUEST = /^(?:tool[-_]?(?:calls?|use)|function[-_]?call)$/i;
 const isRequestPart = (value: unknown): boolean => { const part = row(value); return !!part && (REQUEST.test(String(part.type)) || ["functionCall", "function_call", "toolUse"].some(key => !!part[key]) || part.type === "other" && isRequestPart(part.value)); };
-/** Whether a message ends with a request for a tool, in the form of any provider, also when the request has no name. */
-function endsWithRequest(item: Row): boolean {
+const isResultPart = (value: unknown): boolean => { const part = row(value); return !!part && (/(?:result|response|output)$/i.test(String(part.type)) || ["functionResponse", "function_response", "toolResult"].some(key => !!part[key]) || part.type === "other" && isResultPart(part.value)); };
+const isOpen = (blocks: readonly unknown[]): boolean => blocks.some((item, index) => isRequestPart(item) && !blocks.slice(index + 1).some(isResultPart));
+/**
+ * Whether a request for a tool is open in a message, in the form of any provider, also when the request has no name. A
+ * provider that runs a tool itself puts the result behind the request.
+ */
+function hasOpenRequest(item: Row): boolean {
   const from = wrappedMessage(item.message) ?? item, body = decode(from.parts ?? from.content), calls = decode(from.tool_calls ?? item.tool_calls);
-  return Array.isArray(calls) && calls.length > 0 || !!from.function_call || !!item.function_call || isRequestPart(Array.isArray(body) ? body.at(-1) : body) || isRequestPart(list(message("assistant", item)?.parts).at(-1));
+  return Array.isArray(calls) && calls.length > 0 || !!from.function_call || !!item.function_call || isOpen(Array.isArray(body) ? body : [body]) || isOpen(list(message("assistant", item)?.parts));
 }
-/** An agent can record its whole turn or the whole conversation. Its reply is the last message, if the agent wrote it and it does not end with a request for a tool. */
+/** An agent can record its whole turn or the whole conversation. Its reply is the last message, if the agent wrote it and no request for a tool is open in it. */
 export function finalMessage(messages: readonly unknown[]): Row | null {
   const last = row(messages.at(-1));
-  return last && roleOf(last.role ?? "assistant") === "assistant" && !endsWithRequest(last) ? last : null;
+  return last && roleOf(last.role ?? "assistant") === "assistant" && !hasOpenRequest(last) ? last : null;
 }
 
-/** Whether the response that a step states as messages ends with a request for a tool. */
+/** Whether the response that a step states as messages leaves a request for a tool open. */
 function asksInMessages(messages: unknown): boolean {
   const last = list(messages).at(-1);
-  return !!last && roleOf(last.role ?? "assistant") === "assistant" && endsWithRequest(last);
+  return !!last && roleOf(last.role ?? "assistant") === "assistant" && hasOpenRequest(last);
 }
 
 /** A message list, or the text alone. */
@@ -196,9 +201,9 @@ export function libraryConversation(attrs: Row, given: readonly SpanEventInput[]
   return events.input.length || events.output.length ? events : eventConversation(recordedEvents(attrs.events));
 }
 
-/** Whether a model call ended with a request for a tool, in its messages or in events. Such words are no reply yet. */
-export function endsAsking(attributes: Record<string, unknown>, events: readonly SpanEventInput[]): boolean {
-  return asksInMessages(attributes["gen_ai.output.messages"]) || asksInMessages(libraryConversation(attributes, events).output) || libraryRequests(attributes, events).length > 0;
+/** Whether a model call left a request for a tool open, in its messages or in events. Words beside it are no reply yet. */
+export function leavesRequestOpen(attributes: Record<string, unknown>, events: readonly SpanEventInput[]): boolean {
+  return asksInMessages(attributes["gen_ai.output.messages"]) || asksInMessages(libraryConversation(attributes, events).output);
 }
 
 /** The tools a model call asked for, where its reply is not in the GenAI attributes. */

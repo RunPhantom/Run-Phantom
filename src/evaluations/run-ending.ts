@@ -1,4 +1,4 @@
-import { endsAsking } from "../spans/adapters/library-messages";
+import { leavesRequestOpen, libraryRequests } from "../spans/adapters/library-messages";
 import { withoutEllipsis } from "./empty-reply";
 import { isReplyless } from "./own-model-calls";
 import { finishReasons, holdsAdkResponse, readFinish, readShown, readReply } from "./run-review/conversation";
@@ -120,6 +120,7 @@ function textsOf(reply: string | null): string[] {
   // The last message of a conversation, or a quoted text, is the whole reply, however short it is.
   return conversation && texts.length ? texts : [whole, ...texts];
 }
+const TOOL_NAMES = ["gen_ai.tool.name", "ai.toolCall.name", "tool.name", "traceloop.entity.name"];
 /** A shorter text can stand in a reply by chance. */
 const MIN_PART = 20;
 function isWrittenBy([whole, ...parts]: readonly string[], written: string): boolean {
@@ -186,9 +187,11 @@ export function runEnding(evidence: EndingEvidence): RunEnding {
   const written = (call: Call) => {
     const before = known.get(call);
     if (before) return before;
-    const said = call.attributes ? readReply(call.attributes, call.output) : { text: call.output ?? "", asks: false };
+    const said = call.attributes ? readReply(call.attributes, call.output) : { text: call.output ?? "", asks: false, tools: [] };
     // A request can stand only in an event of the call, beside words that are no reply yet.
-    said.asks ||= endsAsking(call.attributes ?? {}, call.events ?? []);
+    const events = call.events ?? [], attributes = call.attributes ?? {};
+    said.asks ||= leavesRequestOpen(attributes, events);
+    if (!said.tools.length) said.tools = libraryRequests(attributes, events).flatMap(({ name }) => typeof name === "string" ? [name] : []);
     known.set(call, said);
     return said;
   };
@@ -205,7 +208,11 @@ export function runEnding(evidence: EndingEvidence): RunEnding {
   const shown = (call: Call) => call.attributes ? readShown(call.attributes, call.input) : "";
   /** An agent can add to what the model wrote, such as its sources. */
   const isInReply = (other: Call) => [written(other).text, other.output ?? ""].some(text => text.trim().length >= MIN_PART && texts.some(part => part.includes(text.trim())));
-  const ranTool = (other: Call) => written(other).asks && steps.some(step => step.type === "TOOL_CALL" && startOf(step) >= startOf(other));
+  const ranTool = (other: Call) => written(other).asks && steps.some(step => {
+    if (step.type !== "TOOL_CALL" || startOf(step) < startOf(other)) return false;
+    const name = TOOL_NAMES.map(key => step.attributes?.[key]).find(value => typeof value === "string"), { tools: asked } = written(other);
+    return !name || !asked.length || asked.includes(name as string);
+  });
   /** A title after a failed call works as well. Where the reply is known, a call that took over wrote it, ran a tool or was shown the same messages. */
   const tookOver = (other: Call, call: Call) => !texts.length || share(other) > 0 || isInReply(other) || ranTool(other) || shown(call).length <= 2 || shown(other) === shown(call);
   const recovered = (call: Call) => worked.some(other => isAfter(other, call) && (!other.inTool || call.inTool) && tookOver(other, call)) || !!author && !stopped(author.finish) && startOf(call) < endOf(author) && !author.above.includes(call.id);

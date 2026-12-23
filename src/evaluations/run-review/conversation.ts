@@ -230,11 +230,11 @@ export function readFinish(attributes: Fields, output: string | null, events: Re
 /** Everything a model call was shown, in one text. Empty when it was not recorded. */
 export const readShown = (attributes: Fields, input: string | null): string => JSON.stringify(readExchange(attributes, { input, output: null }).input ?? "");
 /** The text that a model call wrote, whichever attribute holds it, and whether it asked for a tool. */
-export function readReply(attributes: Fields, output: string | null): { text: string; asks: boolean } {
+export function readReply(attributes: Fields, output: string | null): { text: string; asks: boolean; /** The names of the tools it asked for. */ tools: string[] } {
   // The input repeats the whole conversation in every call, and it is not needed here.
   const own = Object.fromEntries(Object.entries(attributes).filter(([key]) => !INPUT_KEYS.includes(key) && !TOOL_KEYS.includes(key) && !/^(?:gen_ai\.prompt|llm\.input_messages|llm\.tools|llm\.request\.functions)\./.test(key)));
   const parts = readExchange(own, { input: null, output }).output;
-  return { text: parts.flatMap(part => part.type === "text" ? [part.text] : []).join("\n"), asks: parts.some(part => part.type === "request") };
+  return { text: parts.flatMap(part => part.type === "text" ? [part.text] : []).join("\n"), asks: parts.some(part => part.type === "request"), tools: parts.flatMap(part => part.type === "request" && part.name ? [part.name] : []) };
 }
 function definitions(value: unknown, found: Map<string, ToolDefinition>, depth = 0): void {
   if (depth > 5) return;

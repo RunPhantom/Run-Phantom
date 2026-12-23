@@ -377,7 +377,8 @@ async function earlierDatabaseHistory(): Promise<Detail> {
   proc.stdout?.on("data", chunk => { output += chunk.toString(); });
   proc.stderr?.on("data", chunk => { stderr += chunk.toString(); });
   const exited = once(proc, "exit");
-  const deadline = setTimeout(() => proc.kill("SIGTERM"), 4000);
+  // Starting a process can take seconds on a busy Windows machine. This only ends one that hangs.
+  const deadline = setTimeout(() => proc.kill("SIGTERM"), 30_000);
   const errors: unknown[] = [];
   let result: Detail | undefined;
   try {
