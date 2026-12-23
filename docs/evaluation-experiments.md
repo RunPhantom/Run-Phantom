@@ -45,13 +45,13 @@ The sentence about chance is an exact two-sided sign test on the cases that chan
 
 The gate looks at results only. A candidate can pass every case and still be slower or more expensive, so the comparison also shows the average time, tokens and reported cost of a case on both sides.
 
-- Only cases with a number for every run on both sides count. The page says how many are left out.
-- A case that ran several times counts once, with the average of its runs. One captured run on both sides shows no change and is left out.
-- **Higher in 7 of 8 cases** counts directions, so one slow outlier cannot look like a general change. The sentence about chance is the same sign test as for results.
+- A number needs every run of a case on both sides. The page says how many cases lack one, how many use the same captured run on both sides and how many are new.
+- A case that ran several times counts once, with the average of its runs.
+- The page counts in how many cases a number went up or down, so one slow outlier cannot look like a general change. The sentence about chance is the same sign test as for results, and it is about that count and not about the average.
 - **Largest rise** opens the case that grew most.
 - A run that fails can stop early, which makes it look fast and cheap. The page says how many measured cases did not pass.
 
-These numbers never change the gate. Set a limit under **Details** if they should.
+These numbers change the gate only through a limit that you set under **Details**. A limit needs one run of each case on each side.
 
 ## HTTP
 

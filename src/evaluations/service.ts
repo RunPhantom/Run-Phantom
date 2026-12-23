@@ -15,7 +15,7 @@ import { copyCaseExtras } from "./case-extras";
 import { fitSnapshotExtras } from "./snapshot-extras";
 import { assertV1CanCarry } from "./dataset-file";
 import { hasAdditions } from "./batch-fold";
-import { measuredChanges, type MeasuredChange } from "./measured-change";
+import { measuredChanges, type MeasuredChanges } from "./measured-change";
 import { CHECKS_CHANGED, comparePasses, comparisonProblem, type ComparisonSide, type MeasureCase } from "./compare-new-cases";
 import { gateEvidence, type GateEvidence } from "./gate";
 import { createEvaluationReport, type EvaluationReport } from "./report";
@@ -378,11 +378,12 @@ export class EvaluationService {
     return { id: experiment.id, passes: experiment.batch ? store.batchPasses(experiment.batch.id) : [experiment] };
   }
   /** The facts that the page and the report decide from. `comparison` is null when the two cannot be compared, and the evidence says why. */
-  decision(id: string, baselineId: string | null): { evidence: GateEvidence; comparison: Comparison | null; measured: MeasuredChange[] } {
+  decision(id: string, baselineId: string | null): { evidence: GateEvidence; comparison: Comparison | null; measured: MeasuredChanges | null } {
     const experiment = store.getExperiment(parseId(id)), baseline = baselineId === null ? null : store.getExperiment(parseId(baselineId));
     const candidate = this.side(experiment), before = baseline && this.side(baseline);
-    const compared = before && comparisonProblem(before, candidate) === null ? before : null;
-    return { evidence: gateEvidence(candidate, before, measureCase), comparison: compared && comparePasses(compared, candidate, measureCase), measured: compared ? measuredChanges(compared, candidate) : [] };
+    const compared = before && comparisonProblem(before, candidate) === null ? before : null, comparison = compared && comparePasses(compared, candidate, measureCase);
+    return { evidence: gateEvidence(candidate, before, measureCase), comparison,
+      measured: compared && comparison && measuredChanges(compared, candidate, comparison.cases.map(item => item.caseId), comparison.newCases?.length ?? 0) };
   }
   /** Cases without a run are collected last, but a reader counts positions in the dataset. */
   report(id: string, baselineId?: string, detailed = false): EvaluationReport {

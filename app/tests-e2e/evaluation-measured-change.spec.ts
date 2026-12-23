@@ -16,12 +16,21 @@ test("a candidate that passes everything but is slower says so beside the gate",
     await expect(tab.getByRole("region", { name: "Release gate" })).toContainText("All 6 cases passed and no result got worse.");
     const panel = tab.getByRole("region", { name: "Time, tokens and cost" });
     await expect(panel).toContainText("1.5 s → 4 s (+167%)");
-    await expect(panel).toContainText("Higher in all 6 cases. Unlikely to be chance (3.1%).");
-    await expect(panel).toContainText("1,000 → 1,000The same in all 6 cases.");
-    await expect(panel).toContainText("No case has a number on both sides.");
+    await expect(panel).toContainText("Higher in all 6 measured cases. That most cases got higher is unlikely to be chance (3.1%).");
+    await expect(panel).toContainText("1,000 → 1,000The same in all 6 measured cases.");
+    await expect(panel).toContainText("No case has a number for every run on both sides.");
     expect(await tab.evaluate(noSidewaysScroll)).toBe(true);
-    await panel.getByRole("button", { name: "Cancel" }).press("Enter");
+    await panel.getByRole("button", { name: "Cancel, largest rise in time" }).press("Enter");
     await expect(tab.getByRole("group", { name: "Case evidence" })).toContainText("Time +7,500 ms");
+    if (theme === "light" && width === 1440) {
+      await tab.getByRole("region", { name: "Release gate" }).getByText("Details", { exact: true }).click();
+      await tab.getByLabel("Most extra time per case (ms)").fill("1000");
+      await expect(tab.getByRole("region", { name: "Release gate" })).toContainText("Blocked");
+      await expect(panel).toContainText("change the gate only through a limit you set under Details");
+    }
     await tab.close();
   }
+  const again = await gradeRuns(request, url, dataset, after.results.map(item => item.runId), "The same runs again");
+  await page.goto(`${url}/evaluations/compare?baseline=${after.id}&candidate=${again.id}`);
+  await expect(page.getByRole("region", { name: "Time, tokens and cost" })).toContainText("6 cases use the same run on both sides, so nothing can be measured there.");
 });

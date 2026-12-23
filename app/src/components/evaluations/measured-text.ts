@@ -1,33 +1,55 @@
 import { percent } from "../../../../src/evaluations/change-strength";
-import type { MeasuredChange, MeasuredMetric } from "../../../../src/evaluations/measured-change";
+import { sameNumber, type MeasuredChange, type MeasuredChanges, type MeasuredMetric } from "../../../../src/evaluations/measured-change";
 import { plural } from "../../utils/helpers";
 
 const NAMES: Readonly<Record<MeasuredMetric, string>> = { durationMs: "Time", totalTokens: "Tokens", costUsd: "Reported cost" };
 const digits = (value: number, options: Intl.NumberFormatOptions) => value.toLocaleString("en-US", options);
 function amount(metric: MeasuredMetric, value: number): string {
-  if (metric === "totalTokens") return digits(value, { maximumFractionDigits: value < 10 ? 1 : 0 });
-  if (metric === "durationMs") return value < 1000 ? `${digits(value, { maximumFractionDigits: value < 10 ? 1 : 0 })} ms` : `${digits(value / 1000, { maximumFractionDigits: 2 })} s`;
-  return `$${digits(value, value !== 0 && value < 1 ? { maximumSignificantDigits: 3 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  if (metric === "costUsd") return `$${digits(value, value !== 0 && value < 1 ? { minimumFractionDigits: 2, maximumFractionDigits: 6 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  const plain = (number: number) => digits(number, { maximumFractionDigits: number < 10 ? 1 : 0 });
+  if (metric === "totalTokens") return plain(value);
+  if (value < 999.5) return `${plain(value)} ms`;
+  if (value < 60_000) return `${digits(value / 1000, { maximumFractionDigits: 2 })} s`;
+  return `${digits(value / 60_000, { maximumFractionDigits: 1 })} min`;
 }
 /** A percentage of nothing has no meaning, and a change that rounds to 0% still happened. */
 function share(before: number, after: number): string {
-  if (!before || before === after) return "";
+  if (!before || sameNumber(before, after)) return "";
   const change = (after - before) / before * 100, size = Math.abs(change), sign = change > 0 ? "+" : "−";
   return size < 0.1 ? ` (under 0.1% ${change > 0 ? "higher" : "lower"})` : ` (${sign}${digits(size, { maximumFractionDigits: size < 10 ? 1 : 0 })}%)`;
 }
+const all = (count: number) => count === 1 ? "the only measured case" : count === 2 ? "both measured cases" : `all ${count} measured cases`;
 function directions({ higher, lower, same, measured }: MeasuredChange): string {
-  const all = [[higher, "Higher"], [lower, "Lower"], [same, "The same"]] as const, only = all.find(([count]) => count === measured);
-  if (only) return measured === 1 ? `${only[1]} in the only measured case.` : `${only[1]} in all ${measured} cases.`;
-  return `${all.filter(([count]) => count).map(([count, word], index) => `${index ? word.toLowerCase() : word} in ${count}`).join(", ")} of ${measured} cases.`;
+  const groups = [[higher, "Higher"], [lower, "Lower"], [same, "The same"]] as const, only = groups.find(([count]) => count === measured);
+  if (only) return `${only[1]} in ${all(measured)}.`;
+  return `${groups.filter(([count]) => count).map(([count, word], index) => `${index ? word.toLowerCase() : word} in ${count}`).join(", ")} of ${measured} measured cases.`;
 }
-const chance = ({ verdict, probability }: MeasuredChange): string => verdict === "unlikelyChance" ? ` Unlikely to be chance (${percent(probability!)}).`
-  : verdict === "couldBeChance" ? " This could still be chance." : verdict === "tooFew" ? " With so few changes this could be chance." : "";
+/** The test looks at how many cases moved each way, so it names that direction. The average can point the other way. */
+function chance({ verdict, probability, higher, lower, before, after }: MeasuredChange): string {
+  if (verdict === "tooFew") return " With so few changes this could be chance.";
+  if (verdict === "couldBeChance") return " That split could still be chance.";
+  if (verdict !== "unlikelyChance") return "";
+  const up = higher > lower, against = after !== null && before !== null && !sameNumber(before, after) && up !== after > before;
+  return ` That most cases got ${up ? "higher" : "lower"} is unlikely to be chance (${percent(probability!)}).${against ? ` The average went ${up ? "down" : "up"} because of a few large changes.` : ""}`;
+}
 
-export interface MeasuredText { name: string; value: string | null; detail: string; gap: string }
+export interface MeasuredText { name: string; value: string | null; detail: string }
 export function measuredText(change: MeasuredChange): MeasuredText {
-  const { metric, cases, measured, before, after } = change, name = NAMES[metric];
-  if (before === null || after === null) return { name, value: null, detail: "No case has a number on both sides.", gap: "" };
-  return { name, value: `${amount(metric, before)} → ${amount(metric, after)}${share(before, after)}`, detail: directions(change) + chance(change),
-    gap: measured < cases ? `${plural(cases - measured, "case")} not measured on both sides.` : "" };
+  const { metric, unmeasured, before, after } = change, name = NAMES[metric];
+  if (before === null || after === null) return { name, value: null, detail: unmeasured ? "No case has a number for every run on both sides." : "No case has different runs to compare." };
+  return { name, value: `${amount(metric, before)} → ${amount(metric, after)}${share(before, after)}`,
+    detail: directions(change) + chance(change) + (unmeasured ? ` Without a number on both sides: ${plural(unmeasured, "case")}.` : "") };
 }
 export const largestText = ({ metric, largest }: MeasuredChange): string | null => largest && `+${amount(metric, largest.increase)}`;
+
+/** What the numbers leave out and how far they can be trusted. */
+export function measuredNotes({ metrics, sameRun, newCases, notPassed, runs }: MeasuredChanges): string[] {
+  const counted = metrics.some(item => item.measured > 0);
+  return [
+    ...(sameRun ? [`${plural(sameRun, "case")} ${sameRun === 1 ? "uses" : "use"} the same run on both sides, so nothing can be measured there.`] : []),
+    ...(newCases ? [`${plural(newCases, "new case")} ${newCases === 1 ? "is" : "are"} not included, because the baseline never had ${newCases === 1 ? "it" : "them"}.`] : []),
+    ...(notPassed ? [`${plural(notPassed, "measured case")} did not pass in every run. A run that fails can stop early, which also makes it faster and cheaper.`] : []),
+    ...(counted && runs > 1 ? ["A case that ran several times counts once, with the average of its runs. Limits of the gate need one run on each side."] : []),
+    ...(counted ? ["Time also depends on how busy this machine and the model provider were. These numbers change the gate only through a limit you set under Details."] : []),
+  ];
+}
