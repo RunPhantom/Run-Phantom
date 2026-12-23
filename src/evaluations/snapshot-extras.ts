@@ -5,6 +5,7 @@ import { receiptOf } from "./long-attributes";
 import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 import { EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type CaseResult, type ReportedCheck, type Rule, type Snapshot, type SnapshotSpan, type ToolResultEvidence } from "./protocol";
 import { holdsMask } from "./checks/masks";
+import { responseIdOf } from "./run-ending";
 import { callId } from "./tool-response";
 import { isToolName } from "./validation-primitives";
 
@@ -77,7 +78,6 @@ function markRepeats(snapshot: Snapshot, spans: readonly CapturedSpan[], limit: 
 const cost = (result: ToolResultEvidence) => size({ result });
 const shed = ({ source }: ToolResultEvidence): ToolResultEvidence => ({ status: "shed", source, format: null, value: null });
 
-const RESPONSE_IDS = ["gen_ai.response.id", "ai.response.id", "llm.response.id"];
 /**
  * How many model calls may be a second record of another one. Two tracing libraries give both the same response ID and
  * overlapping times. A server that numbers its responses repeats an ID as well, but for one call after the other.
@@ -86,7 +86,7 @@ function countRepeats(calls: readonly CapturedSpan[]): number {
   const ends = new Map<string, number>();
   let repeats = 0;
   for (const { attributes, row } of [...calls].sort((a, b) => a.row.start_time_ms! - b.row.start_time_ms!)) {
-    const id = RESPONSE_IDS.map(key => attributes?.[key]).find((value): value is string => typeof value === "string" && !!value);
+    const id = responseIdOf(attributes);
     if (id === undefined) continue;
     const before = ends.get(id), start = row.start_time_ms!, end = row.end_time_ms!;
     if (before !== undefined && (start < before || start === end && start === before)) repeats++;

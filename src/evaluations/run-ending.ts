@@ -26,6 +26,23 @@ const lastOf = <T extends EndingStep>(steps: readonly T[]): T | undefined =>
   steps.reduce<T | undefined>((last, step) => !last || endOf(step) > endOf(last) || endOf(step) === endOf(last) && startOf(step) >= startOf(last) ? step : last, undefined);
 const isAfter = (step: EndingStep, earlier: EndingStep) => endOf(step) > endOf(earlier) || startOf(step) >= endOf(earlier) || endOf(step) === endOf(earlier) && startOf(step) > startOf(earlier);
 
+const RESPONSE_IDS = ["gen_ai.response.id", "ai.response.id", "llm.response.id"];
+export const responseIdOf = (attributes: Record<string, unknown> | null): string | undefined => RESPONSE_IDS.map(key => attributes?.[key]).find((value): value is string => typeof value === "string" && !!value);
+/** The reasons of each model call. Two tracing libraries can record one call, and then only one of them may say why it ended. Both state the same response ID at the same time. */
+function sharedReasons(models: readonly EndingStep[]): Map<string, string[]> {
+  const shared = new Map<string, string[]>(), open = new Map<string, { end: number; finish: string[] }>();
+  for (const step of [...models].sort((a, b) => startOf(a) - startOf(b))) {
+    const own = step.attributes ? readFinish(step.attributes, step.output) : [], id = responseIdOf(step.attributes), before = id === undefined ? undefined : open.get(id);
+    if (before && (startOf(step) < before.end || startOf(step) === endOf(step) && startOf(step) === before.end)) {
+      before.finish.push(...own); before.end = Math.max(before.end, endOf(step)); shared.set(step.id, before.finish);
+    } else {
+      shared.set(step.id, own);
+      if (id !== undefined) open.set(id, { end: endOf(step), finish: own });
+    }
+  }
+  return shared;
+}
+
 /** Whether the outermost steps say that the run failed. */
 function crashed({ steps }: EndingEvidence): boolean {
   const roots = steps.filter(step => !step.above.length), outer = roots.filter(step => step.type === "AGENT_ROOT");
@@ -73,8 +90,9 @@ export function runEnding(evidence: EndingEvidence): RunEnding {
   // A picture, sound or a label after a failed or cut reply does not make up for it. Alone, such a call is the work of the agent.
   const { steps, reply } = evidence, asked = steps.filter(step => step.type === "LLM_GENERATION"), replying = asked.filter(step => !isReplyless(step.attributes, step.output)), models = replying.length ? replying : asked;
   const outer = new Set(models.flatMap(step => step.above)), tools = new Set(steps.filter(step => step.type === "TOOL_CALL").map(step => step.id));
+  const reasons = sharedReasons(models);
   const calls = models.map(step => {
-    const finish = step.attributes ? readFinish(step.attributes, step.output) : [];
+    const finish = reasons.get(step.id)!;
     return { ...step, finish, broken: step.failed || finish.some(reason => BROKEN_OFF.test(reason)), wrapper: outer.has(step.id), inTool: step.above.some(id => tools.has(id)) };
   });
   type Call = typeof calls[number];
