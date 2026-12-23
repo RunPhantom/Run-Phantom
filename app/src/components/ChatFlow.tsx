@@ -609,7 +609,10 @@ export function ChatFlow({ spans, liveEvents, subAgents = EMPTY_SUB_AGENTS, onDi
     const own = focused && scrollRef.current?.contains(focused) ? focused : null;
     const at = failures.findIndex(failure => failure.id === (own ? own.dataset.toolSpanId ?? own.dataset.failedStep ?? own.dataset.subAgent : lastFailure.current));
     // From a step that did not fail, such as a retry, the next one is the first failure below it. A closed card stands for what it holds.
-    const isBelow = ({ id, within }: (typeof failures)[number]) => [id, ...[...within].reverse()].map(findStep).find(Boolean)?.compareDocumentPosition(own!) === Node.DOCUMENT_POSITION_PRECEDING;
+    const isBelow = ({ id, within }: (typeof failures)[number]) => {
+      const step = [id, ...[...within].reverse()].map(findStep).find(Boolean);
+      return !!step && (step === own || (step.compareDocumentPosition(own!) & Node.DOCUMENT_POSITION_PRECEDING) !== 0);
+    };
     const next = (own && at < 0 ? failures.find(isBelow) : undefined) ?? failures[(at + 1) % failures.length]!;
     lastFailure.current = awaited.current = next.id;
     if (next.within.some(id => !expanded.has(id))) setExpanded(previous => new Set([...previous, ...next.within]));
