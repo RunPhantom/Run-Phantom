@@ -4,7 +4,7 @@ import { normalizeStoredSpan } from "../spans/normalize";
 import type { NormalizedSpan } from "../spans/normalized";
 import { outputCompletionEvidence, type OutputCompletion } from "../spans/completion";
 import { sanitizeWithReport } from "../verification/serialization";
-import { agentModelCalls, toolCoverageGap } from "./requested-tools";
+import { agentModelCalls, toolCoverageGap, wroteWords } from "./requested-tools";
 import { isReplyless } from "./own-model-calls";
 import { receiptOf, wholeAttributes } from "./long-attributes";
 import { EMPTY_REPLY_CONTRADICTED, EMPTY_REPLY_UNPROVEN, isEmptyReply, statesEmptyReply } from "./empty-reply";
@@ -339,7 +339,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     && (statesEmptyReply(last.view.attrs["output.value"]) || last.view.outputTokens === 0 && (last.view.inputTokens ?? 0) > 0);
   // A wrapper around a stream often records an empty reply, so an answer that a model call did write contradicts it.
   // After a handoff another agent gives the reply.
-  const handedOver = emptyReply && generations.some((view) => view.complete && view.ended! > (last?.view.ended ?? 0) && !mainGenerations.includes(view) && !isEmptyReply(view.output) && view.output !== null
+  const handedOver = emptyReply && generations.some((view) => view.complete && view.ended! > (last?.view.ended ?? 0) && !mainGenerations.includes(view) && requests.some((request) => request.id === view.row.id && wroteWords(request))
     && !ancestry.get(view.row.id)!.some((ancestor) => ancestor.row.span_type === "TOOL_CALL") && !modelCalls.some((call) => call.view === view) && !isReplyless(view.attrs, view.output));
   const contradicted = handedOver || !!last?.answered || !wroteNothing && !gap?.silent && modelCalls.some(({ answered }) => answered);
   // Without such a statement, every call has to be known to have asked only for tools. Run Phantom writes the answer of its own prompt runs, so an empty one is what the model sent.

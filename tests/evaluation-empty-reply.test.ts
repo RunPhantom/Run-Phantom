@@ -78,7 +78,7 @@ test("an answer anywhere in the run contradicts an empty reply", () => {
 });
 
 describe("a last model call that asks for a tool", () => {
-  const WORDS = "I issued the refund.", ran = span("close", "TOOL_CALL", { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "close", "gen_ai.tool.call.id": "1" }, { start_time_ms: 21, end_time_ms: 25 });
+  const WORDS = "I issued the refund.", JSON_ANSWER = '{"decision":"refund"}', ran = span("close", "TOOL_CALL", { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "close", "gen_ai.tool.call.id": "1" }, { start_time_ms: 21, end_time_ms: 25 });
   const event = (body: object) => JSON.stringify({ capture: { droppedEvents: 0 }, events: [{ name: "gen_ai.choice", attributes: Object.entries(body).map(([key, value]) => ({ key, value: { stringValue: String(value) } })) }] });
   /** The same response as several exporters write it, with or without words beside the request. */
   const shapes = (words: string | null, args: object): Record<string, SnapshotSpan> => {
@@ -100,12 +100,21 @@ describe("a last model call that asks for a tool", () => {
       for (const args of [{}, { text: "hello", content: "hello" }]) expect([args, capture(root(""), shapes(null, args)[name], ran).output]).toEqual([args, expect.objectContaining({ empty: true, complete: true })]);
     });
     test(`${name}: contradicts an empty reply if it wrote words as well`, () => {
-      const captured = capture(root(""), shapes(WORDS, {})[name], ran);
-      expect(captured.output.empty ?? false).toBe(false);
-      expect(statuses(captured)).toEqual(Array(6).fill("inconclusive"));
+      for (const words of [WORDS, JSON_ANSWER]) {
+        const captured = capture(root(""), shapes(words, {})[name], ran);
+        expect([words, captured.output.empty ?? false, statuses(captured)]).toEqual([words, false, Array(6).fill("inconclusive")]);
+      }
     });
   }
+  test("what a model only thought is no reply", () => {
+    const thought = span("chat", "LLM_GENERATION", { "gen_ai.operation.name": "generate_content", "gcp.vertex.agent.llm_response": JSON.stringify({ content: { role: "model", parts: [{ text: "planning", thought: true }, { function_call: { id: "1", name: "close", args: {} } }] } }) });
+    expect(capture(root(""), thought, ran).output).toMatchObject({ empty: true, complete: true });
+  });
   test("a handoff leaves the reply to the other agent", () => {
+    for (const answer of Object.values(shapes(WORDS, {}))) {
+      const sub = span("agent.subagent", "AGENT_ROOT", { "runphantom.agent.role": "subagent" }, { start_time_ms: 30, end_time_ms: 60 });
+      expect(statuses(capture(root(""), shapes(null, {})["GenAI messages"], ran, sub, { ...answer, id: "reply", parent_span_id: "agent.subagent", start_time_ms: 31, end_time_ms: 50 }))).toEqual(Array(6).fill("inconclusive"));
+    }
     const sub = span("agent.subagent", "AGENT_ROOT", { "runphantom.agent.role": "subagent" }, { start_time_ms: 30, end_time_ms: 60 }), reply = span("reply", "LLM_GENERATION", messages(WORDS), { parent_span_id: "agent.subagent", start_time_ms: 31, end_time_ms: 50 });
     expect(statuses(capture(root(""), shapes(null, {})["GenAI messages"], ran, sub, reply))).toEqual(Array(6).fill("inconclusive"));
   });

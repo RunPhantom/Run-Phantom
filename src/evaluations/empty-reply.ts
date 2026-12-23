@@ -26,15 +26,18 @@ export function holdsWords(value: unknown, depth = 0): boolean {
     if (isEmptyReply(value)) return false;
     const read = /^\s*[[{]/.test(value) ? parsed(value) : value;
     if (!read || typeof read !== "object") return true;
-    // A list of parts or a message has to be read. Any other JSON is an answer in itself, and the reader of tool requests knows it.
-    return holdsWords(read, depth + 1);
+    // A list of parts or a message has to be read. Any other JSON inside a message is an answer in itself.
+    return holdsWords(read, depth + 1) || depth > 0 && !isMessage(read);
   }
   if (Array.isArray(value)) return afterOthers(value).some(item => typeof item === "object" && holdsWords(item, depth + 1));
   if (typeof value !== "object") return false;
   const item = value as Record<string, unknown>;
+  if (item.thought === true) return false;
   if (["type", "kind", "part_kind"].some(key => typeof item[key] === "string" && NO_WORDS.test(item[key])) || typeof item.role === "string" && OTHER_SPEAKERS.test(item.role)) return false;
   return Object.entries(item).some(([key, inner]) => /^(?:text|content|refusal|output_text|combined_chunk_content)$/.test(key) ? holdsWords(inner, depth + 1) : !ASIDE.test(key) && !!inner && typeof inner === "object" && holdsWords(inner, depth + 1));
 }
+const MESSAGE_KEYS = ["type", "kind", "part_kind", "role", "content", "parts", "text", "message", "messages", "choices", "candidates", "output", "outputs", "generations", "response", "delta", "tool_calls", "toolCalls", "function_call", "functionCall"];
+const isMessage = (value: unknown, inList = false): boolean => Array.isArray(value) ? !inList && value.some(item => isMessage(item, true)) : !!value && typeof value === "object" && MESSAGE_KEYS.some(key => Object.hasOwn(value, key));
 /** A list can start with the conversation so far. Only what follows the last words of somebody else is the response. */
 function afterOthers(items: readonly unknown[]): readonly unknown[] {
   const isOther = (item: unknown) => { const entry = item && typeof item === "object" ? item as Record<string, unknown> : {}; return typeof entry.role === "string" && OTHER_SPEAKERS.test(entry.role) || /^gen_ai\.(?:user|system|tool)\.message$/.test(String(entry["event.name"])); };
