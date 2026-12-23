@@ -148,7 +148,7 @@ export function ExperimentResults({ experimentId, experiments, query, onQuery, o
     </div>
     {active && <p role="status" aria-live="polite" className="text-13">{finished} of {plural(data.results.length, "case")} finished.</p>}
     {data.results.some(result => result.checks.some(check => check.source === "llm")) && <JudgeSpendSummary spend={data.summary.judgeSpend} localCalls={data.results.flatMap(result => result.checks).filter(check => check.sent && !check.usage).length} />}
-    {stopped && <p className="results-warning">This batch was stopped. {stopped.saved} of {data.batch!.passes} runs per case were saved, so no case has a result yet.</p>}
+    {stopped && <p className="results-warning">This batch was stopped. {stopped.saved} of {data.batch!.passes} runs per case were saved, so the batch has no result.</p>}
     {!active && release.data?.outdated && <p className="results-warning">The dataset changed after this experiment. These are the results for the checks of revision {data.datasetVersion}. Regrade to use the current checks on the same runs.</p>}
     {!!data.partial?.missing.some(item => item.reason === "notSelected") && <p className="results-warning">This experiment left cases out, so it cannot be used for a release gate.</p>}
     {experiment.error && <p role="alert" className="text-13 text-rp-danger">These results could not be refreshed. {experiment.error.message}</p>}
