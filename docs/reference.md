@@ -21,6 +21,9 @@ and each key is sent only to its own provider.
 Prompt runs, model comparisons and a model that plays the user also need a
 spending limit. It is zero until you set `RUNPHANTOM_COMPARISON_OPENAI_BUDGET_USD`
 or `RUNPHANTOM_COMPARISON_ANTHROPIC_BUDGET_USD` where you start Run Phantom.
+This limit is a total for each provider, not for one run. It counts everything
+that is already recorded for them in this database, and a restart does not reset
+it. Raise the number when it is used up.
 
 ## Settings and commands
 
@@ -49,9 +52,10 @@ runphantom eval --help  # Datasets, fixes and the release gate
 runphantom mcp          # MCP server over standard input and output
 ```
 
-`runphantom` is the installed command. Without it, write `bun x runphantom-dev`
-in the Run Phantom folder. Run `bun run build` there first, because the command
-serves the built page.
+`runphantom` is the installed command. Without it, run `bun run build` once in
+the Run Phantom folder, then write `bun /path/to/Run-Phantom/src/index.ts`
+instead. Commands that start your agent or write a file use the folder you are
+in.
 
 ## Keyboard shortcuts
 
@@ -76,6 +80,25 @@ on macOS and Control elsewhere.
 
 The theme can be light, dark or follow the system, from the header button or
 the palette.
+
+## Playground
+
+The Playground sends one prompt to up to three OpenAI, Anthropic or Gemini models
+and shows the answers side by side, with time, tokens and estimated cost. **Open
+in Playground** on a captured model call loads it there. Every call is saved as a
+run.
+
+## Costs
+
+A cost that your trace reports is used as it is. Otherwise Run Phantom estimates
+it from a price list that is part of the program and works offline.
+
+- `est.` marks an estimate.
+- A `+` after a total means that a part of it has no known price or token count.
+  The real total is higher.
+- A call without a known price shows no cost.
+
+**Cost & usage** shows spending and tokens over time, by model and by agent.
 
 ## Search, import and export
 

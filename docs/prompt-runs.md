@@ -20,7 +20,10 @@ RUNPHANTOM_COMPARISON_OPENAI_BUDGET_USD=1 runphantom serve
 ```
 
 For Claude models the variable is `RUNPHANTOM_COMPARISON_ANTHROPIC_BUDGET_USD`.
-[Model comparisons](model-comparisons.md) use the same limit.
+[Model comparisons](model-comparisons.md) use the same limit. It is a total for
+each provider and counts everything already spent on both and on a model that
+plays the user. A restart does not reset it, so raise the number when it is used
+up.
 
 ## Run it
 

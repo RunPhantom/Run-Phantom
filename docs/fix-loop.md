@@ -12,7 +12,7 @@ runphantom replay register --cwd=/path/to/agent-project
 
 ## Check it
 
-1. Open the failed run and choose **Check my fix**. You can also open the failed case in an experiment.
+1. Open the failed run, or the failed case in an experiment, and choose **Check my fix**. A run that completed with only a tool error does not show the button. Save it as a case, grade the case in an experiment, and open the failed case there.
 2. Choose what must pass: the checks of a case that failed on this run, or **Other checks** that you write here. The panel shows what they say about the original run.
 3. Choose how many times to run it, from 1 to 10, and start. This runs your real agent. It may cost money and change data.
 
@@ -55,4 +55,4 @@ For runs that Run Phantom started, it records the commit, whether anything was u
 
 ## Hand the failure to a coding agent
 
-**Copy fix brief** copies a short text that you can paste into a coding agent. `GET /api/evaluations/experiments/:id/cases/:caseId/fix-brief` and the MCP tool `get_fix_brief` return the same text. It names the failed check, the first wrong step, the matching step from a good run, the changed files and the command that proves the fix. It holds no text from the run, and says where to read it.
+**Copy fix brief** stands beside a failed case in an experiment and in the panel of **Check my fix**. It copies a short text that you can paste into a coding agent. `GET /api/evaluations/experiments/:id/cases/:caseId/fix-brief` and the MCP tool `get_fix_brief` return the same text. It names the failed check, the first wrong step, the matching step from a good run, the changed files and the command that proves the fix. It holds no text from the run, and says where to read it.

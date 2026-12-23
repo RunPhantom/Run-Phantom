@@ -55,14 +55,17 @@ runphantom                             # starts Run Phantom and opens http://loc
 ```
 
 Stop `bun run dev` before you start `runphantom`, because both use port 5947.
-Without the installed command, write `bun x runphantom-dev` in the Run Phantom
-folder instead of `runphantom`.
+
+Without the installed command, for example on Windows, run `bun run build` once
+in the Run Phantom folder. Then write `bun /path/to/Run-Phantom/src/index.ts`
+instead of `runphantom`, in the folder of your own agent.
 
 ## A first result in five minutes
 
 This uses the built-in sample runs. It needs no key and calls no model.
 
 1. Start Run Phantom, open **Connect an agent** and choose **Load sample runs**.
+   The samples play for a few seconds.
 2. Open **Runs** and select the run of `code_review_agent` that says
    **1 tool error**. The header names the step that failed: `run_tests`.
 3. Choose **Create regression case**. Run Phantom copies the input and suggests
@@ -95,8 +98,8 @@ up the space in each model call. See [Review a run](./docs/run-review.md).
 
 Choose **Create regression case**. A case is one input with the checks that a
 good run must pass, such as "`issue_refund` is called at most once for each
-order". Every check shows at once whether it passes on this run. Cases are kept
-in a dataset. See [Evaluation checks](./docs/evaluation-checks.md).
+order". Every check except a model judge shows at once whether it passes on this
+run. Cases are kept in a dataset. See [Evaluation checks](./docs/evaluation-checks.md).
 
 ![A regression case made from a run. The left side shows the tool calls of the run, the right side shows two checks that failed on it](./screenshots/create-case.webp)
 
@@ -106,7 +109,7 @@ Change your agent and run the cases again. Choose what fits:
 
 | You want to | Use |
 | --- | --- |
-| Repeat one failed run after a fix | **Check my fix** on the run. See [Check a fix](./docs/fix-loop.md). |
+| Repeat one failed run after a fix | **Check my fix**, on a run that failed or on a failed case in an experiment. Your agent needs a one-time setup. See [Check a fix](./docs/fix-loop.md). |
 | Run all cases with a command | `runphantom eval exec support-agent.json -- bun agent.ts`. See [Run cases with your own command](./docs/run-your-own-command.md). |
 | Grade all cases on the page | **Run and compare** on the dataset. It takes the newest captured run with the same input, or sends each case to your agent. See [Run and compare](./docs/dataset-runs.md). |
 | Test a prompt without the agent | **Run on a dataset** on a prompt. See [Test a prompt](./docs/prompt-runs.md). |
@@ -136,6 +139,10 @@ appears on the page, in the report and as an exit code:
 runphantom eval exec support-agent.json --allow-side-effects -- bun agent.ts
 ```
 
+Your command gets the input of a case on standard input. It must record that
+text as the input of its trace and send the trace before it ends. See
+[what your command receives](./docs/run-your-own-command.md#what-your-command-receives).
+
 | Exit code | Meaning |
 | --- | --- |
 | `0` | The gate passed. |
@@ -154,12 +161,15 @@ start it with `runphantom start` first. See
 | `runphantom eval sync` | Compares a dataset file with the saved dataset, and saves it with `--apply`. |
 | `runphantom eval prove` | Runs one failed case again and says whether it is fixed. |
 
-`--baseline approved` compares with the approved baseline.
+`--baseline approved` compares with the approved baseline. The baseline is stored
+on one machine, so a new CI machine has none and the command ends with `2`.
+Leave the option out there, and every case must pass.
+
 `bun scripts/check-evaluation.ts`, in the Run Phantom folder, checks results that
 are already saved and [limits time, tokens and cost](./src/evaluations/release-gates.md).
 
-After the release, [live checks](./docs/live-checks.md) apply the same kinds of
-checks to every new run and count errors that repeat.
+After the release, [live checks](./docs/live-checks.md) apply such checks, except
+model judges, to every new run and count errors that repeat.
 
 ## Connect your agent
 
@@ -197,9 +207,10 @@ The [examples](./examples/README.md) also cover Python, Go and Rust.
 
 - Run Phantom listens on `127.0.0.1` and keeps its data in `~/.runphantom/`. It
   sends no usage data.
-- Nothing leaves your machine unless you start something that calls a provider,
-  such as the Playground or a model judge. The page says what is sent before you
-  agree.
+- Nothing leaves your machine unless you start something that contacts a
+  provider. The Playground sends your prompt as soon as you press **Run**. A
+  model judge or a review by a model shows what is sent and asks first.
+  **Settings** lists what each feature sends.
 - Provider keys stay in the local service. The page never gets a saved key back.
 - Traces can hold private text. Review a download before you share it.
 
@@ -235,7 +246,7 @@ exporter endpoint, setup codes, roles, deployment, backups, and storage limits.
 
 | | |
 | --- | --- |
-| [All guides](./docs/README.md) | Every feature, one page each. |
+| [All guides](./docs/README.md) | Guides for capture, evaluation, verification and shared projects. |
 | [Settings, commands and shortcuts](./docs/reference.md) | Ports, provider keys, the command line and the keyboard. |
 | [Changelog](./CHANGELOG.md) | What changed. There is no tagged release yet. |
 | [Contributing](./CONTRIBUTING.md) | How to set up the repository and run its checks. Good first tasks are labelled [`good first issue`](https://github.com/RunPhantom/Run-Phantom/labels/good%20first%20issue). |
