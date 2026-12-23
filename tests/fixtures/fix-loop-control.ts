@@ -588,6 +588,17 @@ await run({
         behave(passing);
       }
 
+      // Somebody else's process is still loading when the check starts, and takes the port before the new one does.
+      behave({ ...passing, startMs: 4_000 });
+      const loading = spawn(process.execPath, ["agent.ts"], { cwd: folder, stdio: "ignore", env: { ...process.env, RUNPHANTOM_LOCAL_DEBUGGER: `http://127.0.0.1:${daemon.port}/v1/` } });
+      try {
+        await Bun.sleep(1_500);
+        behave({ ...failing, startMs: 4_000 });
+        const early = await check(rules(run), 1);
+        assert.deepEqual([early.result.verdict, early.repeats.length], ["couldNotCheck", 0], early.result.headline);
+        assert.equal(loading.exitCode, null);
+      } finally { loading.kill(); if (loading.exitCode === null && loading.signalCode === null) await once(loading, "close"); }
+
       // A slow start is not a failure while the process is still running.
       behave({ ...passing, startMs: 11_000 });
       assert.equal((await check(rules(run), 1)).result.headline, "Fixed 1 of 1");

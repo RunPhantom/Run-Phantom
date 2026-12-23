@@ -3,7 +3,7 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSyn
 import { spawn } from "node:child_process";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { listStartedAgents, rememberStartedAgent, startedAgentsDir, stopStartedAgents } from "../src/replay-processes";
+import { answersWithout, listStartedAgents, rememberStartedAgent, startedAgentsDir, stopStartedAgents } from "../src/replay-processes";
 import { runUninstall } from "../src/uninstall";
 
 let home: string, state: string;
@@ -43,6 +43,19 @@ test("a number that now belongs to another process is left alone and forgotten",
   expect(await stopStartedAgents(state)).toEqual({ stopped: [], running: [] });
   expect(alive(stranger.pid)).toBe(true);
   expect(readdirSync(startedAgentsDir(state))).toEqual(["notes.txt"]);
+});
+
+test.skipIf(process.platform === "win32")("an answer while the agent is paused is known to come from another process", async () => {
+  const answering = async () => {
+    const started = spawn(process.execPath, ["-e", 'const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("ok") }); console.log(server.port)'], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
+    pids.push(started.pid!);
+    const port = Number(await new Promise<string>(resolve => started.stdout.once("data", (chunk: Buffer) => resolve(String(chunk)))));
+    return { pid: started.pid!, probe: () => fetch(`http://127.0.0.1:${port}`, { signal: AbortSignal.timeout(500), headers: { connection: "close" } }).then(() => true, () => false) };
+  };
+  const [own, other] = [await answering(), await answering()];
+  expect(await answersWithout(own.pid, own.probe)).toBe(false);
+  expect(await answersWithout(own.pid, other.probe)).toBe(true);
+  expect(await own.probe()).toBe(true);
 });
 
 test("uninstall stops the agents that Run Phantom started, and a dry run only names them", async () => {
