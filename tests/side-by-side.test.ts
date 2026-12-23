@@ -34,6 +34,8 @@ test("every suite file is in the list", async () => {
   expect(found.map(file => file.replace(/\.suite\.ts$/, "").replaceAll("\\", "/")).sort()).toEqual([...suites].sort());
 });
 
+/** Every scenario has a daemon of its own and a limit that counts from its start. With all of a file at once, each one takes several times as long. */
+const SCENARIOS = "6";
 /** Long before the CI job ends, so that a suite that hangs is named and its output is shown. */
 const LIMIT_MS = process.platform === "win32" ? 900_000 : 420_000;
 /** No evidence is no pass: a file without tests, or one that ends its process early, also exits with 0. */
@@ -56,7 +58,7 @@ test("a suite that proves nothing does not pass", () => {
 });
 
 for (const suite of suites) test.concurrent(suite, () => inLane(async () => {
-  const child = Bun.spawn([process.execPath, "--no-orphans", "test", "--timeout", "20000", `./tests/${suite}.suite.ts`], { cwd: root, env, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: LIMIT_MS, killSignal: "SIGKILL" });
+  const child = Bun.spawn([process.execPath, "--no-orphans", "test", "--timeout", "20000", "--max-concurrency", SCENARIOS, `./tests/${suite}.suite.ts`], { cwd: root, env, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: LIMIT_MS, killSignal: "SIGKILL" });
   const [code, output, errors] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   // Printed as a whole, so that the lines of two files never mix.
   console.log(output + errors);
