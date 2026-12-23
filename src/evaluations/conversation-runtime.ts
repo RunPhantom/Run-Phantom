@@ -91,7 +91,9 @@ export class ConversationRuntime {
           // The player is also asked after the last allowed turn, because only its answer tells whether it was finished.
           const move = await player.move(messages, signal);
           if (move.kind === "stopped") return { stopReason: move.stopReason, detail: move.detail, unfinished: true };
-          if (move.kind === "done") return { stopReason: "playerFinished", finalRules };
+          if (move.kind === "gaveUp") return { stopReason: "playerGaveUp", finalRules, unfinished: true, ...(move.reason === null ? {} : { detail: `The player says: “${move.reason}”` }) };
+          if (move.kind === "reached") return move.proof === null ? { stopReason: "playerFinished", finalRules, unfinished: true, detail: "The player says the goal is reached, but it could not show where the agent wrote that." }
+            : { stopReason: "playerFinished", finalRules, detail: `The player says the goal is reached, because the agent wrote: “${move.proof}”${finalRules.length ? "" : " No check on the last turn confirms it."}` };
           return index === request.maxTurns ? { stopReason: "turnLimit", finalRules, unfinished: true } : { user: move.text, rules: everyTurnRules };
         } } };
     });

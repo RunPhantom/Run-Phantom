@@ -49,6 +49,7 @@ export function outcomeSentence(run: ConversationRecord): string {
     case "turnLimit": return `${failed}The limit of ${plural(sent, "turn")} was reached before the player was finished.`;
     case "costLimit": return `Stopped at the cost limit after ${plural(sent, "turn")}.`;
     case "playerFinished": return `${failed}The player was finished after ${plural(sent, "turn")}.`;
+    case "playerGaveUp": return `${failed}The player gave up after ${plural(sent, "turn")}${run.verdict === "fail" ? "" : ", so this is not a pass"}.`;
     case "playerFailed": return `The model that plays the user could not continue after ${last}.`;
     case "cancelled": return `Stopped by you at ${last}.${later} A stopped conversation has no result.`;
     case "interrupted": return `Run Phantom stopped at ${last}.${later} Nothing is sent again, and there is no result.`;
