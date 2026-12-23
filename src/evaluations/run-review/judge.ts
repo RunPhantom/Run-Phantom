@@ -3,7 +3,7 @@ import { UNAVAILABLE_EVIDENCE, type JudgeConsent, type RubricRule, type RuleResu
 import { isToolName } from "../validation-primitives";
 import { requirementCheck } from "./checks";
 import { namedSteps, type ReviewEvidence } from "./evidence";
-import { mask, WITHHELD } from "./private";
+import { mask } from "./private";
 import { quote } from "./facts";
 import { MOST_EXACT_FIRST, REVIEW_QUESTIONS, reviewRule, type ReviewQuestion } from "./questions";
 import { RUN_REVIEW_LIMITS as L, type AiReview, type ReviewFinding } from "./types";

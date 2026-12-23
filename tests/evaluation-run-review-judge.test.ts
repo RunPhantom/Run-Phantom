@@ -301,6 +301,13 @@ describe("a review that costs money", () => {
     expect(readAiReview(getDrizzleDb().$client, "a")).toBeNull();
     expect(jobs.get(OPERATION).status).toBe("cancelled");
   });
+  test("a stop right after the start sends nothing", async () => {
+    captureScene({ id: "a" });
+    const { judge, sent } = fakeJudge(), jobs = jobsWith(judge);
+    jobs.start(ask(["a"])); jobs.cancel(OPERATION);
+    await Bun.sleep(10);
+    expect(sent).toEqual([]);
+  });
   test("a clear waits for the work, forgets it, and lets nothing start in between", async () => {
     captureScene({ id: "a" });
     const { judge, sent, release } = held(), jobs = jobsWith(judge);

@@ -315,3 +315,35 @@ test("every check that needs no model passes once the agent is repaired", () => 
     else if (!check.usesJudge) for (const rule of check.rules) expect([index, evaluateRule(rule, good).status]).toEqual([index, "pass"]);
   }
 });
+
+describe("rules that only a pair of runs can show", () => {
+  test("a provider that broke off is a problem, whatever the text looks like", () => {
+    for (const [index, finish] of ["error", "malformed_function_call"].entries()) expect(problems(review({ id: `broken-off-${index}`, reply: "There are 12 packs left.", finish }))).toEqual(["The reply was broken off"]);
+  });
+  test("a tool that shows something in the app needs no answer, and another tool does", () => {
+    const last = (tool: string) => review({ id: tool, steps: [{ tool, unanswered: true }], reply: null });
+    expect(problems(last("show_seating_plan"))).toEqual([]);
+    expect(notes(last("show_timetable"))).toEqual(["The last request, show_timetable, has no recorded answer"]);
+    expect(problems(last("move_lesson"))).toEqual(["The run ended before move_lesson was answered"]);
+  });
+  test("a sentence about one field must repeat it, and a sentence that calculates may give another number", () => {
+    const stock = { tool: "get_stock", result: { on_hand: 12, reorder_at: 5 } };
+    expect(problems(review({ id: "field", steps: [stock], reply: "There are 17 packs on hand." }))).toHaveLength(1);
+    expect(problems(review({ id: "sum", steps: [stock], reply: "With the reorder amount added, you would have 17 packs in total." }))).toEqual([]);
+  });
+  test("sums and averages of a list are worked out", () => {
+    const usage = { tool: "get_usage", result: { weeks: [11.37, 7.91, 9.46, 23.18, 41.73].map(used => ({ used })) } };
+    expect(review({ id: "sums", steps: [usage], reply: "You used 93.65 litres over five weeks, and 51.92 of them in the first four." }).findings).toEqual([]);
+    expect(problems(review({ id: "wrong sum", steps: [usage], reply: "You used 97.65 litres over five weeks." }))).toHaveLength(1);
+  });
+  test("a date may lie a stated time after another one only when the sentence speaks of that", () => {
+    const loan = { system: "A loan can be renewed for 7 days.", steps: [{ tool: "get_loan", result: { due_date: "2026-12-03" } }] };
+    expect(problems(review({ ...loan, id: "wrong", reply: "The due date is 10 December 2026." }))).toHaveLength(1);
+    expect(problems(review({ ...loan, id: "later", reply: "You could keep it 7 days longer after a renewal, until 10 December 2026." }))).toEqual([]);
+  });
+  test("an answer that repeats an earlier claim is no new claim", () => {
+    const turn = (role: string, content: string) => ({ role, parts: [{ type: "text", content }] }), asked = { user: "Thanks. Cancel worked, then?", tools: ["cancel_hold"], reply: "Yes, I've cancelled your hold." };
+    expect(problems(review({ ...asked, id: "repeat", history: [turn("user", "Cancel my hold"), turn("assistant", "I've cancelled your hold.")] }))).toEqual([]);
+    expect(problems(review({ ...asked, id: "first" }))).toEqual(["The reply says it was done, but cancel_hold was never called"]);
+  });
+});

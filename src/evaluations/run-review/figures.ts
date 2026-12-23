@@ -181,7 +181,7 @@ const DAY = 86_400_000;
 const sameDay = (a: Figure["days"][number], b: Figure["days"][number]) => a.month === b.month && a.day === b.day && (a.year === null || b.year === null || a.year === b.year);
 const time = (day: Figure["days"][number], year: number) => Date.UTC(day.year ?? year, day.month - 1, day.day);
 
-const ROUGHLY = /\b(?:about|around|roughly|approximately|approx|nearly|almost|over|under|more than|less than|just|some)\b|~/i;
+const ROUGHLY = /\b(?:about|around|roughly|approximately|approx|nearly|almost|over(?!\s+(?:the|a|\w+\s+(?:day|week|month|year|hour|minute)s?)\b)|under|more than|less than|just|some)\b|~/i;
 const SHARE = /%|\b(?:percent|per|average|mean|median|times|half|third|quarter|double|ratio|share|each)\b/i;
 /** The sentence speaks of a sum, a rest or a change, and not only of one field. */
 const CALCULATES = /\b(?:total(?:s|ling)?|sum|altogether|together|combined|overall|both|all|left|remain(?:s|ing)?|after|before|includ(?:es|ing|ed)|exclud(?:es|ing|ed)|plus|minus|with|without|more|less|fewer|extra|save|saves|saving|savings|difference|discount(?:ed)?|reduced|off|increase[ds]?|decrease[ds]?|rise|rose|fell|drop(?:ped)?|short|over|under|than|per|each|average|annual(?:ly)?|year(?:ly)?|month(?:ly)?|week(?:ly)?|dai?ly|now|new|split|between|tax|vat|spare|enough|leaves|leaving|refund(?:ed|able)?)\b/i;
@@ -222,8 +222,9 @@ const fromColumns = (goal: Goal, { fromLists }: Known): boolean => goal.item.num
 function fromPairs(goal: Goal, operands: readonly number[]): boolean {
   const hit = matcher(goal), { sentence, item } = goal, calculates = CALCULATES.test(sentence);
   // A quantity may be named only here: "4 nights plus the flight is 957".
-  const numbers = calculates ? [...new Set([...operands, ...readFigures(sentence).filter(other => other.at !== item.at && other.kind === "number").flatMap(other => other.numbers)])] : operands;
-  const share = SHARE.test(sentence);
+  const numbers = calculates ? [...new Set([...operands, ...readFigures(sentence).filter(other => other.at !== item.at && other.kind === "number").flatMap(other => other.numbers), ...[...sentence.matchAll(SPELLED)].map(match => spelled(match[0].toLowerCase()))])] : operands;
+  // A price times a quantity with something added. For plain counts, three free values reach too much.
+  const share = SHARE.test(sentence), priced = item.money || /\b(?:plus|minus|fee|cost|price)\b/i.test(sentence);
   for (const [index, a] of numbers.entries()) for (const b of numbers.slice(index)) {
     if (hit(a + b) || hit(Math.abs(a - b)) || hit(a * b) || hit(a * b / 100) || hit(a * b / 1000)) return true;
     for (const [whole, rate] of [[a, b], [b, a]]) {
@@ -231,7 +232,7 @@ function fromPairs(goal: Goal, operands: readonly number[]): boolean {
       if (part !== null && (hit(whole * (1 + part)) || hit(whole * (1 - part)))) return true;
     }
     if (share && a && b && [a / b, b / a, 100 * a / b, 100 * b / a, 100 * (a - b) / b, 100 * (b - a) / a].some(value => hit(value) || hit(Math.abs(value)))) return true;
-    if (calculates && numbers.length <= 40 && numbers.some(c => c !== a && c !== b && (hit(a * b + c) || hit(a * b - c) || hit(a + b + c) || hit(a - b - c) || hit(b - a - c)))) return true;
+    if (calculates && numbers.length <= 40 && numbers.some(c => c !== a && c !== b && (priced && (hit(a * b + c) || hit(a * b - c)) || hit(a + b + c) || hit(a - b - c) || hit(b - a - c)))) return true;
   }
   return false;
 }
@@ -246,7 +247,7 @@ const IDLE = /^\S+\s+(?:of (?:them|the|these|all|your|its)|all|edition|time|step
 
 const NEXT_DAY = /\b(?:tomorrow|yesterday|(?:the )?(?:day|night) (?:before|after)|next day|previous day)\b/i;
 /** Another date or time than the one a tool returned may be meant. */
-const SHIFTED = /\b(?:after|before|later|earlier|within|until|till|by|due|deadline|return(?:s|ed)?|ends?|ending|finish(?:es)?|expir(?:es|y)|from|plus|extend(?:ed)?|renew(?:ed|al)?|new|now|moved?|postponed|rescheduled|last(?:s|ing)?|for|then|check[- ]?out|arriv(?:e|es|al)|be there|leave)\b/i;
+const SHIFTED = /\b(?:after|before|later|earlier|within|until|till|by|return(?:s|ed)?|ends?|ending|finish(?:es)?|expir(?:es|y)|from|plus|extend(?:ed)?|renew(?:ed|al)?|new|now|moved?|postponed|rescheduled|last(?:s|ing)?|for|then|check[- ]?out|arriv(?:e|es|al)|be there|leave)\b/i;
 /** Lengths of time that the run mentions, so that "due three weeks later" can be told from a wrong date. Other numbers are no lengths. */
 function durations({ text, leaves }: Known): { days: ReadonlySet<number>; minutes: ReadonlySet<number> } {
   const days = new Set<number>(), minutes = new Set<number>();
@@ -340,6 +341,8 @@ export function compareFigures(reply: string, known: Known): Comparison {
   for (const leaf of known.leaves) if (typeof leaf.value === "string" && leaf.value.length <= 200) for (const [code] of leaf.value.matchAll(SHORT_CODE)) { const kind = family(code); codes.set(kind, (codes.get(kind) ?? new Set()).add(plain(code))); }
   for (const [code] of reply.slice(0, 50_000).matchAll(SHORT_CODE)) if ((codes.has(family(code)) || steps.length > 0 && !known.leaves.length) && !tokens.has(plain(code))) doubt(code);
   if (known.leaves.some(leaf => typeof leaf.value === "string" && /https?:|@/.test(leaf.value))) for (const [address] of reply.slice(0, 50_000).matchAll(ADDRESS)) { const own = address.replace(/[.,;:!?]+$/, ""); if (!known.text.toLowerCase().includes(own.toLowerCase())) doubt(own); }
+  // "£1,150 in five years. Minus the cost that leaves £670": the second sum starts from the first.
+  const workedOut: number[] = [];
   let budget = MAX_PAIRS;
   for (const { sentence, spoken, item } of said.slice(0, MAX_FIGURES)) {
     if (mismatches.length >= MAX_MISMATCHES) break;
@@ -406,7 +409,7 @@ export function compareFigures(reply: string, known: Known): Comparison {
         return !(money && !item.money && (counts || item.percent || item.length) || item.money && !money && NOT_MONEY.test(own.key) || (item.percent || value.percent) && !SHARES.test(own.key) && item.percent !== value.percent);
       });
       const plainly = direct(leaf) && !CALCULATES.test(sentence);
-      if (fromColumns(goal, known) || !plainly && (Number.isInteger(item.numbers[0]) && !item.money && !item.percent && item.numbers[0] <= longest || operands.length <= MAX_OPERANDS && (budget -= operands.length ** 2) > 0 && fromPairs(goal, operands))) continue;
+      if (fromColumns(goal, known) || !plainly && (Number.isInteger(item.numbers[0]) && !item.money && !item.percent && item.numbers[0] <= longest || operands.length <= MAX_OPERANDS && (budget -= operands.length ** 2) > 0 && fromPairs(goal, [...operands, ...workedOut]))) { if (workedOut.length < 20) workedOut.push(...item.numbers); continue; }
       report((operands.length > MAX_OPERANDS || budget <= 0) && !plainly ? undefined : leaf);
     }
   }
