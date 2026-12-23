@@ -81,6 +81,7 @@ test("a failure that only the tool's result reports is counted, shown and reache
   await sendRun(runPhantom.url, RUN, MINUTE, [...conversation([0, 1]), search(2, flagged), search(3), search(4)]);
   await page.goto(`${runPhantom.url}/runs/${RUN}`);
   await expect(page.getByRole("button", { name: "search_docs, 5 calls, 1 failed. Show all 5 calls" })).toBeVisible();
+  await expect(pill(page, "s2").getByText("failed in its result")).toBeVisible();
   await expect(page.locator("[data-tool-span-id]")).toHaveCount(1);
   await page.keyboard.press("e");
   await expect(pill(page, "s2").getByRole("button")).toBeFocused();

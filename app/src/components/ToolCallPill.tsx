@@ -21,6 +21,8 @@ export function ToolCallPill({ span, initiallyOpen = false, onOpen }: { span: Sp
   const prefersReducedMotion = usePrefersReducedMotion();
   const ref = useRef<HTMLDivElement>(null);
   const err = toolFailed(span);
+  // The counts in the run header come from the status of a step, which is fine here.
+  const inResult = err && span.status !== "ERROR";
   const name = getNormalizedTool(span)?.name ?? span.name;
   const pending = span.status === "UNSET" && !span.end_time_ms;
   const icon = pending ? <Spinner style={{ marginRight: 3 }} /> : err ? <AlertCircle /> : <Check />;
@@ -87,6 +89,7 @@ export function ToolCallPill({ span, initiallyOpen = false, onOpen }: { span: Sp
         )}
         {span.duration_ms > 0 && <span className="rp-num ml-0.5 text-[11px] font-normal text-rp-ink-muted">{fmt(span.duration_ms)}</span>}
         {resultTokens && <span className="rp-num text-[11px] font-normal text-rp-ink-muted">{resultTokens}</span>}
+        {inResult && <span className="text-[11px] font-normal">failed in its result</span>}
         <Chevron open={open} size={10} />
       </button>
 

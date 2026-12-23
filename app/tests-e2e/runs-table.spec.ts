@@ -681,3 +681,20 @@ test("every action of the More menu can be reached on a short phone", async ({ b
   await expect(menu.getByRole("menuitem", { name: "Delete run" })).toBeInViewport({ ratio: 1 });
   await phone.close();
 });
+
+test("a slow press on another row's menu button opens that row's menu although runs are waiting", async ({ page, runPhantom }) => {
+  for (let index = 0; index < 12; index++) await postRun(runPhantom.url, { id: `f${String(index).padStart(31, "0")}`, agent: "shop_agent", input: `Order ${index}`, inputTokens: 10, outputTokens: 5, durationMs: 500, startedAgoMs: HOUR + index * 60_000 });
+  await page.goto(`${runPhantom.url}/runs`);
+  await rows(page).nth(1).hover();
+  await rows(page).nth(1).getByRole("button", { name: /^Actions for/ }).click();
+  await postRun(runPhantom.url, { id: PRICEY, agent: "shop_agent", input: "Newest", inputTokens: 10, outputTokens: 5, durationMs: 500, startedAgoMs: 1000 });
+  await expect(page.getByRole("button", { name: "1 new run" })).toBeVisible();
+  const target = rows(page).nth(9), id = await target.getAttribute("data-run-id");
+  await target.hover();
+  await target.getByRole("button", { name: /^Actions for/ }).click({ delay: 400 });
+  await expect(page.getByRole("menuitem", { name: "Open run" })).toHaveAttribute("href", new RegExp(`${id}$`));
+  // Pressing the heading keeps the keyboard in the menu.
+  await page.getByRole("menu").locator("p").click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+});

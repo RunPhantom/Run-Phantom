@@ -46,7 +46,8 @@ export function RunRowMenu({ row, shortId, onClose, announce }: {
   }, [placed]);
   useEffect(() => {
     // The button that opened the menu closes it itself.
-    const away = (event: Event) => { if (event.target instanceof Node && !ref.current?.contains(event.target) && !rowMenuButton(row.id)?.contains(event.target)) { close.current(false); keepClickFromRuns(event.target); } };
+    // Another row's button switches the menu with its click. Closing now would let the waiting runs in and move that button away.
+    const away = (event: Event) => { if (event.target instanceof Element && event.target.closest(".rp-row-menu")) return; if (event.target instanceof Node && !ref.current?.contains(event.target) && !rowMenuButton(row.id)?.contains(event.target)) { close.current(false); keepClickFromRuns(event.target); } };
     const follow = () => place.current();
     document.addEventListener("pointerdown", away);
     document.addEventListener("scroll", follow, true);
@@ -77,7 +78,7 @@ export function RunRowMenu({ row, shortId, onClose, announce }: {
   const id = encodeURIComponent(row.id);
 
   return (
-    <div ref={ref} role="menu" aria-label={`Actions for ${runDisplayName(row)} ${shortId}`} onKeyDown={onKeyDown}
+    <div ref={ref} role="menu" tabIndex={-1} aria-label={`Actions for ${runDisplayName(row)} ${shortId}`} onKeyDown={onKeyDown}
       className="rp-pop fixed z-50 w-[232px] rounded-md border border-rp-line bg-rp-surface p-1 shadow-e3"
       style={position ?? { top: 0, left: 0, visibility: "hidden" }}>
       <p aria-hidden="true" className="flex items-baseline gap-2 px-3 pb-1 pt-1.5 text-[12px] text-rp-ink-muted"><span className="truncate">{runDisplayName(row)}</span><span className="ml-auto max-w-[9ch] shrink-0 truncate font-mono text-[11px]">{shortId}</span></p>
