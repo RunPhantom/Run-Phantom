@@ -212,7 +212,8 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
   const generations = views.filter((view) => view.row.span_type === "LLM_GENERATION");
   const agentRoots = views.filter((view) => view.row.span_type === "AGENT_ROOT"
     && !ancestry.get(view.row.id)?.some((ancestor) => ancestor.row.span_type === "AGENT_ROOT" || ancestor.row.span_type === "TOOL_CALL"));
-  const isSubagent = (view: SpanView) => view.row.name === "agent.subagent" || view.attrs["runphantom.agent.role"] === "subagent" || !!view.attrs["runphantom.agent.parent_id"];
+  // A subagent captured as a run of its own is the agent of that run.
+  const isSubagent = (view: SpanView) => !!view.row.parent_span_id && (view.row.name === "agent.subagent" || view.attrs["runphantom.agent.role"] === "subagent" || !!view.attrs["runphantom.agent.parent_id"]);
   const mainGenerations = generations.filter((view) => view.row.name !== "agent.subagent" && view.attrs["runphantom.agent.role"] !== "subagent"
     && !view.attrs["runphantom.agent.parent_id"] && !ancestry.get(view.row.id)?.some((ancestor) => ancestor.row.span_type === "TOOL_CALL"
       || ancestor.row.name === "agent.subagent" || ancestor.attrs["runphantom.agent.role"] === "subagent"
