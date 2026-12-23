@@ -111,7 +111,7 @@ export class EvaluationService {
     }
   }
   createDataset(body: unknown) { return store.createDataset(safeText(parseDatasetCreate(body).name)); }
-  private freezeCases(drafts: DatasetCaseDraft[], prior: DatasetCase[] = []): DatasetCase[] {
+  private freezeCases(drafts: DatasetCaseDraft[], prior: DatasetCase[] = [], imported = false): DatasetCase[] {
     const cases = drafts.map((draft) => {
       const existing = prior.find((item) => item.id === draft.id);
       const sourceRunId = draft.sourceRunId ?? null, sourceSpanId = draft.sourceSpanId ?? null;
@@ -132,6 +132,9 @@ export class EvaluationService {
       }
       if (draft.input !== undefined) {
         const safe = sanitizeSnapshotText(draft.input); input = sanitizeInput(draft.input);
+        // Saving a case without the input someone wrote would leave a case that can never be graded.
+        if (input === null && !imported) throw new EvaluationError(safe.redacted ? `The input of ${JSON.stringify(draft.name)} looks like it holds a credential, which is never saved. Remove it from the input.`
+          : `The input of ${JSON.stringify(draft.name)} is longer than ${L.MAX_TEXT_BYTES / 1024} KiB or was already shortened. Use a shorter input.`);
         frozen.sourceRedacted ||= safe.redacted; frozen.sourceTruncated ||= safe.truncated;
       }
       return { id: draft.id ?? randomUUID(), name: safeText(draft.name), input, sourceRunId, sourceSpanId, ...frozen,
@@ -150,7 +153,7 @@ export class EvaluationService {
   }
   importDataset(body: unknown) {
     const draft = parseDatasetExport(body);
-    const name = safeText(draft.name), cases = this.freezeCases(draft.cases);
+    const name = safeText(draft.name), cases = this.freezeCases(draft.cases, [], true);
     assertPortable(name, cases);
     return store.createDataset(name, cases);
   }

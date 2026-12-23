@@ -14,14 +14,15 @@ const blank = undefined as unknown;
 
 /** Keeps the words when the new test also looks for text. */
 function newTest(is: Is, before: ValueTest): ValueTest {
-  const text = "text" in before ? before.text : "texts" in before ? before.texts[0] ?? "" : before.is === "equals" && typeof before.value === "string" ? before.value : "";
+  const values = "text" in before ? [before.text] : "texts" in before ? before.texts : before.is === "equals" ? [before.value] : before.is === "oneOf" ? before.values : before.is === "pattern" ? [before.pattern] : [];
+  const texts = values.filter(value => typeof value === "string" && value !== "") as string[], text = texts[0] ?? "";
   const fold = "ignoreCase" in before && before.ignoreCase ? { ignoreCase: true as const } : {};
   switch (is) {
     case "contains": case "notContains": case "startsWith": case "endsWith": return { is, text, ...fold };
-    case "containsAny": return { is, texts: [text], ...fold };
-    case "pattern": return { is, pattern: "", ...fold };
+    case "containsAny": return { is, texts: texts.length ? texts : [""], ...fold };
+    case "pattern": return { is, pattern: text.replace(/[{}]/g, "$&$&"), ...fold };
     case "equals": return { is, value: text || blank };
-    case "oneOf": return { is, values: [text || blank] };
+    case "oneOf": return { is, values: values.length ? [...values] : [blank] };
     case "atLeast": case "atMost": return { is, number: blank as number };
     case "between": return { is, min: blank as number, max: blank as number };
     case "type": return { is, type: "string" };
@@ -81,7 +82,7 @@ function ValueForm({ rule: given, onChange, facts }: RuleFormProps) {
       ? <label className="check-field check-wide"><span className="rp-field-label">Text</span><textarea className="check-textarea" rows={2} value={test.value ?? ""} onChange={event => change({ value: event.target.value })} /><span className="rp-field-hint">Leave it empty to expect an empty response.</span></label>
       : <div className="check-wide"><ValueField label="Expected value" value={test.value} parse={parseUniqueJsonEvidence} onChange={value => change({ value })} /></div>)}
     {test.is === "oneOf" && <ListField key={`${test.is}-${from.in === "response"}`} label="Expected value" hint="Any one of them is enough." values={test.values} blank={blank} max={VALUE_LIMITS.MAX_CHOICES} onChange={values => change({ values })}>
-      {(value, label, set) => from.in === "response" && isText(value) ? <TextArea label={label} value={value ?? ""} onChange={set} /> : <ValueField label={label} value={value} parse={parseUniqueJsonEvidence} onChange={set} />}</ListField>}
+      {(value, label, set) => from.in === "response" && isText(value) ? <TextArea label={label} value={value ?? ""} onChange={set} /> : <ValueField label={label} typeLabel={`Type of ${label.toLowerCase()}`} value={value} parse={parseUniqueJsonEvidence} onChange={set} />}</ListField>}
     {(test.is === "atLeast" || test.is === "atMost") && <NumberField key={test.is} label="Number" value={test.number} onChange={value => change({ number: value })} />}
     {test.is === "between" && <><NumberField label="From" value={test.min} onChange={min => change({ min })} /><NumberField label="To" value={test.max} onChange={max => change({ max })} /></>}
     {test.is === "length" && <><NumberField label="At least" min={0} step="1" value={test.min} onChange={min => set({ test: bounds(min, test.max) })} /><NumberField label="At most" min={0} step="1" value={test.max} onChange={max => set({ test: bounds(test.min, max) })} /></>}

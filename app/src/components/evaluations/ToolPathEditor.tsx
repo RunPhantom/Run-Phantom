@@ -5,7 +5,7 @@ import { parseUniqueJsonEvidence } from "../../../../src/evaluations/json-eviden
 import { Button } from "../ui/button";
 import { Input, Select } from "../ui/input";
 import { shownValue } from "./check-text";
-import type { RuleFormProps } from "./rule-forms/form";
+import { useUnfinished, type RuleFormProps } from "./rule-forms/form";
 import { fieldsOf } from "./run-facts";
 
 type Mode = "exact" | "partial" | "none";
@@ -16,6 +16,7 @@ export function ToolPathEditor({ rule: given, onChange, facts }: RuleFormProps) 
   // Rows keep their own text while someone types, so each needs an identity that survives a move.
   const [keys, setKeys] = useState(() => calls.map((_, index) => index)), [next, setNext] = useState(calls.length);
   const [announcement, setAnnouncement] = useState("");
+  const another = useUnfinished(added.trim() ? `Add the call “${added.trim()}” or clear it.` : undefined);
   const set = (list: CallExpectation[]) => onChange({ ...rule, calls: list });
   function move(from: number, to: number) {
     if (to < 0 || to >= calls.length || from === to) return;
@@ -49,7 +50,7 @@ export function ToolPathEditor({ rule: given, onChange, facts }: RuleFormProps) 
     <p role="status" className="sr-only">{announcement}</p>
     {calls.length < L.MAX_EXPECTED_CALLS ? <div className="space-y-2">
       {!!facts.tools.length && <ul className="check-chips">{facts.tools.map(name => <li key={name}><button type="button" className="check-chip check-chip-add" onClick={() => add(name)}><Plus aria-hidden="true" /><code>{name}</code></button></li>)}</ul>}
-      <div className="flex gap-2"><Input aria-label="Another call" value={added} maxLength={128} placeholder="Another call" data-unfinished={added.trim() ? `Add the call “${added.trim()}” or clear it.` : undefined} onChange={event => setAdded(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); add(added); } }} />
+      <div className="flex gap-2"><Input aria-label="Another call" value={added} maxLength={128} placeholder="Another call" {...another} onChange={event => setAdded(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); add(added); } }} />
         <Button variant="outline" disabled={!added.trim()} onClick={() => add(added)}>Add call</Button></div>
     </div> : <p className="evaluation-hint">A tool path holds up to {L.MAX_EXPECTED_CALLS} calls.</p>}
   </div>;

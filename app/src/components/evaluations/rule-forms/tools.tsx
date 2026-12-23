@@ -3,7 +3,7 @@ import { Plus, X } from "lucide-react";
 import type { Rule } from "../../../../../src/evaluations/protocol";
 import { Button } from "../../ui/button";
 import { Input, Select } from "../../ui/input";
-import { FormGrid, NumberField, SuggestField, ToolField, type RuleFormProps } from "./form";
+import { FormGrid, NumberField, SuggestField, ToolField, useUnfinished, type RuleFormProps } from "./form";
 
 type ToolsRule = Extract<Rule, { kind: "tools" }>;
 const OPERATIONS: Array<[ToolsRule["operation"], string]> = [["required", "are called"], ["forbidden", "are never called"], ["allowed", "are the only tools that may be called"], ["sequence", "are called in this order"], ["exact", "are the exact calls, in order"], ["unordered", "are the exact calls, in any order"]];
@@ -12,6 +12,7 @@ const UNIQUE: readonly ToolsRule["operation"][] = ["required", "forbidden", "all
 export function ToolsForm({ rule: given, onChange, facts }: RuleFormProps) {
   const rule = given as ToolsRule, [other, setOther] = useState(""), unique = UNIQUE.includes(rule.operation);
   const set = (names: string[], operation = rule.operation) => onChange({ ...rule, operation, names: UNIQUE.includes(operation) ? [...new Set(names)] : names });
+  const another = useUnfinished(other.trim() ? `Add the tool “${other.trim()}” or clear it.` : undefined);
   const add = (name: string) => { if (name.trim() && rule.names.length < 20) set([...rule.names, name.trim()]); };
   const offered = facts.tools.filter(name => !unique || !rule.names.includes(name));
   return <FormGrid>
@@ -20,7 +21,7 @@ export function ToolsForm({ rule: given, onChange, facts }: RuleFormProps) {
       <ul className="check-chips">{rule.names.map((name, index) => <li key={index}><span className="check-chip"><code>{name}</code>
         <button type="button" aria-label={`Remove ${name}`} onClick={() => set(rule.names.filter((_, at) => at !== index))}><X aria-hidden="true" /></button></span></li>)}
       {offered.map(name => <li key={`add-${name}`}><button type="button" className="check-chip check-chip-add" onClick={() => add(name)}><Plus aria-hidden="true" /><code>{name}</code></button></li>)}</ul>
-      <div className="flex gap-2"><Input aria-label="Another tool" value={other} maxLength={128} placeholder="Another tool" data-unfinished={other.trim() ? `Add the tool “${other.trim()}” or clear it.` : undefined} onChange={event => setOther(event.target.value)}
+      <div className="flex gap-2"><Input aria-label="Another tool" value={other} maxLength={128} placeholder="Another tool" {...another} onChange={event => setOther(event.target.value)}
         onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); add(other); setOther(""); } }} />
       <Button variant="outline" disabled={!other.trim()} onClick={() => { add(other); setOther(""); }}>Add tool</Button></div>
     </div>

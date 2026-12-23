@@ -7,7 +7,7 @@ import { selectPath } from "../../../../../src/verification/state-select";
 import { Button } from "../../ui/button";
 import { Input, Select } from "../../ui/input";
 import { responseJson, type RunFacts } from "../run-facts";
-import { FormGrid, NumberField, type RuleForm, type RuleFormProps } from "./form";
+import { FormGrid, NumberField, useUnfinished, type RuleForm, type RuleFormProps } from "./form";
 import { SourceFields } from "./value";
 
 const TYPES: Array<[Shape["type"], string]> = [["string", "text"], ["number", "number"], ["integer", "whole number"], ["boolean", "true or false"], ["null", "null"], ["object", "object"], ["array", "list"], ["any", "anything"]];
@@ -54,9 +54,10 @@ function ShapeNode({ shape, label, onChange, onRename, isTaken, onRemove }: { sh
   const [name, setName] = useState(label), [added, setAdded] = useState("");
   const flag = (key: "optional" | "nullable", on: boolean) => { const { [key]: _old, ...rest } = shape; onChange((on ? { ...rest, [key]: true } : rest) as Shape); };
   const shown = onRename ? name : label, taken = name !== label && (!name.trim() || !!isTaken?.(name));
+  const rename = useUnfinished(taken ? "Another field already has this name, or the name is empty." : undefined), another = useUnfinished(added.trim() ? `Add the field “${added.trim()}” or clear it.` : undefined);
   return <div className="check-shape-node" role="group" aria-label={shown}>
     <div className="check-shape-row">
-      {onRename ? <Input aria-label="Field name" className="font-mono" value={name} maxLength={128} aria-invalid={taken} data-commit-on-blur data-unfinished={taken ? "Another field already has this name, or the name is empty." : undefined} onChange={event => setName(event.target.value)} onBlur={() => { if (name !== label && !taken) onRename(name); }} />
+      {onRename ? <Input aria-label="Field name" className="font-mono" value={name} maxLength={128} aria-invalid={taken} data-commit-on-blur {...rename} onChange={event => setName(event.target.value)} onBlur={() => { if (name !== label && !taken) onRename(name); }} />
         : <span className="check-shape-name">{label}</span>}
       <Select aria-label={`Type of ${shown}`} value={shape.type} onChange={event => onChange(newShape(event.target.value as Shape["type"], shape))}>{TYPES.map(([type, text]) => <option key={type} value={type}>{text}</option>)}</Select>
       {onRemove && <Button variant="ghost" size="icon-sm" aria-label={`Remove field ${shown}`} onClick={onRemove}><X aria-hidden="true" /></Button>}
@@ -72,7 +73,7 @@ function ShapeNode({ shape, label, onChange, onRename, isTaken, onRemove }: { sh
         isTaken={next => Object.hasOwn(shape.fields, next)}
         onRename={next => onChange({ ...shape, fields: Object.fromEntries(Object.entries(shape.fields).map(([key, value]) => [key === field ? next : key, value])) })} />)}
       <div className="flex flex-wrap items-center gap-2">
-        <Input aria-label={`New field in ${shown}`} className="check-new-field font-mono" placeholder="New field" data-unfinished={added.trim() ? `Add the field “${added.trim()}” or clear it.` : undefined} value={added} maxLength={128} onChange={event => setAdded(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); addField(); } }} />
+        <Input aria-label={`New field in ${shown}`} className="check-new-field font-mono" placeholder="New field" {...another} value={added} maxLength={128} onChange={event => setAdded(event.target.value)} onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); addField(); } }} />
         <Button variant="outline" size="sm" disabled={!added.trim() || Object.hasOwn(shape.fields, added.trim())} onClick={addField}><Plus aria-hidden="true" />Add field</Button>
         <label className="check-toggle"><input type="checkbox" checked={shape.extra !== "forbid"} onChange={event => { const { extra: _old, ...rest } = shape; onChange(event.target.checked ? rest : { ...rest, extra: "forbid" }); }} />Other fields are fine</label>
       </div>

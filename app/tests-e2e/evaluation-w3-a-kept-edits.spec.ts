@@ -40,9 +40,10 @@ test("a list of expected values keeps text, numbers, line breaks and empty text 
   await page.goto(`${url}/evaluations/datasets/${revision.datasetId}/cases/${revision.cases[0].id}`);
   await open(page, 1);
   await row(page, 1).getByRole("button", { name: "Add another" }).click();
-  await row(page, 1).getByRole("textbox", { name: "Expected value 5" }).pressSequentially("paid");
+  await expect(row(page, 1).getByRole("textbox", { name: "Expected value 5" })).toBeFocused();
+  await page.keyboard.type("paid");
   await row(page, 1).getByRole("button", { name: "Add another" }).click();
-  await row(page, 1).getByRole("combobox", { name: "Type" }).nth(5).selectOption("number");
+  await row(page, 1).getByRole("combobox", { name: "Type of expected value 6" }).selectOption("number");
   await row(page, 1).getByRole("textbox", { name: "Expected value 6" }).pressSequentially("2.05");
   await open(page, 2);
   await row(page, 2).getByRole("textbox", { name: "Expected value" }).press("End");
@@ -178,6 +179,22 @@ test("half a number is refused, and a failed preview leaves no check waiting", a
   await expect(caseEditor(page).locator("footer").getByRole("alert")).toHaveText("“At least” is not a number.");
 });
 
+test("every control of a shape and a tool path is reachable at 320 px", async ({ page, request, runPhantom: { url } }) => {
+  await captureRefund(request, url, "json");
+  await page.setViewportSize({ width: 320, height: 900 });
+  await page.goto(`${url}/evaluations/cases/new?runId=${REFUND_RUNS.json}`);
+  const shape = await addCheck(page, "Response JSON has the right shape");
+  await shape.getByRole("button", { name: "Learn from this run" }).click();
+  await addCheck(page, "A tool returns the right value");
+  await open(page, 1);
+  const cut = () => page.getByRole("region", { name: "Checks", exact: true }).evaluate(pane => { const edge = pane.getBoundingClientRect().right + 1; return [...pane.querySelectorAll("button, input, select, textarea")].filter(item => item.getBoundingClientRect().right > edge).length; });
+  await expect(shape.getByRole("button", { name: "Remove field sku" })).toBeVisible();
+  expect(await cut()).toBe(0);
+  await page.getByRole("button", { name: /this run’s tool path|good run’s tool path/ }).click();
+  await expect(row(page, 3).getByRole("button", { name: "Remove call 3" })).toBeVisible();
+  expect(await cut()).toBe(0);
+});
+
 for (const width of [1440, 390]) test(`long values and long tool names stay inside their pane at ${width} px`, async ({ page, request, runPhantom: { url } }) => {
   await captureRefund(request, url, "good", { input: "word".repeat(200) });
   const at = (ms: number) => String((1_797_000_000_000n + BigInt(ms)) * 1_000_000n), text = (key: string, stringValue: string) => ({ key, value: { stringValue } });
@@ -190,4 +207,37 @@ for (const width of [1440, 390]) test(`long values and long tool names stay insi
   await expect(pane.getByText("t".repeat(120))).toBeVisible();
   const right = await pane.evaluate(element => element.getBoundingClientRect().right);
   expect(await pane.locator("button").evaluateAll((buttons, edge) => buttons.filter(button => button.getBoundingClientRect().right > edge + 1).length, right)).toBe(0);
+});
+
+test("half-typed text in a saved case asks before it is lost, and the words of a check outlive its condition", async ({ page, request, runPhantom: { url } }) => {
+  const revision = await refundDataset(request, url, [{ name: "Tools", rules: [{ kind: "tools", operation: "required", names: ["lookup_order"] }, { kind: "output", operation: "contains", value: "$129" }] }]);
+  page.on("dialog", dialog => void dialog.accept());
+  await page.goto(`${url}/evaluations/datasets/${revision.datasetId}/cases/${revision.cases[0].id}`);
+  await open(page, 2);
+  const condition = row(page, 2).getByRole("combobox", { name: "Condition" });
+  for (const next of ["containsAny", "oneOf", "pattern", "equals", "contains"]) await condition.selectOption(next);
+  await expect(row(page, 2).getByRole("textbox", { name: "Text", exact: true })).toHaveValue("$129");
+  await page.reload();
+  await expect(save(page)).toBeDisabled();
+  await open(page, 1);
+  await row(page, 1).getByRole("textbox", { name: "Another tool" }).fill("issue_refund");
+  await page.getByRole("link", { name: "Reports", exact: true }).click();
+  await expect(page.getByRole("alertdialog")).toContainText("unsaved case");
+  await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
+  await save(page).click();
+  await expect(caseEditor(page).locator("footer").getByRole("alert")).toHaveText("Add the tool “issue_refund” or clear it.");
+});
+
+test("a lost answer while the dataset is made does not make a second one", async ({ page, request, runPhantom: { url } }) => {
+  await page.goto(`${url}/evaluations/cases/new`);
+  await name(page).fill("Only");
+  await page.getByRole("textbox", { name: "Dataset name" }).fill("Lost");
+  await page.getByRole("textbox", { name: /^Input/ }).fill(REFUND_INPUT);
+  await addCheck(page, "Response is valid JSON");
+  await page.route("**/api/evaluations/datasets", async route => { if (route.request().method() !== "POST") return route.continue(); await route.fetch(); await route.abort("connectionreset"); });
+  await save(page).click();
+  await expect(page.getByRole("alert").filter({ hasText: "may or may not exist" })).toBeVisible();
+  await page.unrouteAll();
+  await saveCase(page, "Lost", 2);
+  expect(await (await request.get(`${url}/api/evaluations/datasets`)).json()).toHaveLength(1);
 });

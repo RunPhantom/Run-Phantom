@@ -40,13 +40,13 @@ afterAll(() => {
 
 type Value = string | number | boolean;
 interface Event { name: string; attributes: Array<[string, Value]>; droppedAttributesCount?: number }
-interface Step { id: string; parent?: string | null; attributes: Record<string, Value>; start?: number; end?: number; code?: number; events?: Event[]; droppedEventsCount?: number }
+interface Step { id: string; parent?: string | null; attributes: Record<string, Value>; start?: number; end?: number; code?: number; events?: Event[]; droppedEventsCount?: number; droppedAttributesCount?: number }
 const wire = (value: Value) => typeof value === "string" ? { stringValue: value } : typeof value === "boolean" ? { boolValue: value } : Number.isInteger(value) ? { intValue: String(value) } : { doubleValue: value };
 const listed = (attributes: Array<[string, Value]>) => attributes.map(([key, value]) => ({ key, value: wire(value) }));
 function capture(runId: string, steps: Step[], times: { startedAt?: number } = {}) {
-  const parsed = parseOtlpRequest({ resourceSpans: [{ scopeSpans: [{ spans: steps.map(({ id, parent = "root", attributes, start = 1, end = 100, code = 1, events, droppedEventsCount }) => ({
+  const parsed = parseOtlpRequest({ resourceSpans: [{ scopeSpans: [{ spans: steps.map(({ id, parent = "root", attributes, start = 1, end = 100, code = 1, events, droppedEventsCount, droppedAttributesCount }) => ({
     traceId: runId, spanId: id, parentSpanId: id === "root" ? undefined : parent, name: id, status: { code }, startTimeUnixNano: String(start * 1_000_000), endTimeUnixNano: String(end * 1_000_000),
-    attributes: listed(Object.entries(attributes)), ...(droppedEventsCount === undefined ? {} : { droppedEventsCount }),
+    attributes: listed(Object.entries(attributes)), ...(droppedEventsCount === undefined ? {} : { droppedEventsCount }), ...(droppedAttributesCount === undefined ? {} : { droppedAttributesCount }),
     ...(events ? { events: events.map(event => ({ ...event, timeUnixNano: "1", attributes: listed(event.attributes) })) } : {}) })) }] }] });
   sql().query("INSERT INTO runs(id,name,started_at,last_updated_at) VALUES(?,?,?,10)").run(runId, runId, times.startedAt ?? 1);
   for (const span of parsed) sql().query(`INSERT INTO spans(run_id,id,parent_span_id,name,span_type,status,input_payload,output_payload,start_time_ms,end_time_ms,attributes,otlp_evidence) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
@@ -101,6 +101,9 @@ describe("a tool that the model asked for and no step shows", () => {
       ["a payload with JSON in a JSON string", model("ask"), JSON.stringify(asked())],
       ["a choice event", model("ask", {}, { events: [event("gen_ai.choice", { finish_reason: "tool_calls", message: '{"tool_calls":[{"id":"c1","function":{"name":"lookup"}},{"id":"c2","function":{"name":"issue_refund"}}]}' })] })],
       ["an event with the details of the call", model("ask", {}, { events: [event("gen_ai.client.inference.operation.details", { "gen_ai.output.messages": asked() })] })],
+      ["attributes that were dropped", model("ask", { "gen_ai.prompt.0.content": "hi" }, { droppedAttributesCount: 9 })],
+      ["a raw event stream", model("ask"), 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c2","function":{"name":"issue_refund"}}]}}]}\n\ndata: [DONE]'],
+      ["a message cut to its first character", model("ask", { "gen_ai.output.messages": "[" })],
       ["events that were dropped", model("ask", {}, { droppedEventsCount: 1 })],
     ];
     for (const [name, step, payload] of sources) test(name, () => {
@@ -121,6 +124,18 @@ describe("a tool that the model asked for and no step shows", () => {
       const captured = loadSnapshot("run");
       expect(captured.toolInventory).toBe("reconciled");
       expect(evaluateRule(never[0], captured).status).toBe("pass");
+    });
+    test("a long prompt does not hide a short reply, in one attribute or in many", () => {
+      const said = JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: "ok" }] }]), long = "p".repeat(L.MAX_PAYLOAD_BYTES + 5_000);
+      const prompts: Array<Record<string, Value>> = [{ "gen_ai.input.messages": long }, Object.fromEntries(Array.from({ length: 100 }, (_, index) => [`gen_ai.prompt.${index}.content`, "p".repeat(800)]))];
+      for (const prompt of prompts) {
+        expect(evaluateRule(never[0], snapshot(agent(), model("ask", { ...prompt, "gen_ai.output.messages": said }), lookup)).status).toBe("pass");
+        expect(snapshot(agent(), model("ask", { ...prompt, "gen_ai.output.messages": asked() }), lookup)).not.toHaveProperty("toolInventory");
+      }
+    });
+    test("a reply that starts like JSON or talks about tools is still whole", () => {
+      for (const content of ['{"status":"ok"}\n\nAnything else?', '{"a":1}\n{"a":2}', "[[Refunds]] are described here.", "[{placeholder}] is yours to fill.", 'Send {"tool_calls": []} to stop.'])
+        expect([content, snapshot(agent(), model("ask", { "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content }] }]) }), lookup).toolInventory]).toEqual([content, "reconciled"]);
     });
     test("a run without a model step is judged by its own output", () => {
       expect(snapshot(agent({ attributes: { "runphantom.span.kind": "agent_root", "runphantom.input": INPUT, "runphantom.output": asked() } }))).not.toHaveProperty("toolInventory");
@@ -336,4 +351,11 @@ test("a dataset that fitted before tool results were kept still fits", async () 
 test("agents are told about every check that can be saved", () => {
   const schema = JSON.stringify(EVALUATION_TOOLS.find(tool => tool.name === "eval_dataset")!.inputSchema);
   for (const kind of ["calls", "value", "shape", "limit", "reported"]) expect(schema).toContain(`"const":"${kind}"`);
+});
+
+test("an input that cannot be kept refuses the save instead of saving a case without it", () => {
+  const { datasetId } = service.createDataset({ name: "Inputs" }), rules = [{ kind: "json" }], save = (input: string) => () => service.updateDataset(datasetId, { expectedVersion: 1, cases: [{ name: "Long", input, rules }] });
+  expect(save("é".repeat(10_000))).toThrow("longer than 16 KiB");
+  expect(save(`Use the key sk-proj-${"x".repeat(50)}`)).toThrow("credential");
+  expect(save("é".repeat(8_000))().cases[0].input).toHaveLength(8_000);
 });

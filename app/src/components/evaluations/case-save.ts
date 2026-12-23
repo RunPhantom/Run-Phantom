@@ -32,6 +32,22 @@ async function write(revision: DatasetRevision, cases: DatasetCaseDraft[]): Prom
   catch (error) { throw changedMeanwhile(error); }
 }
 
+/** Creates a dataset, or finds the empty one that an earlier try created without an answer. */
+export async function createDatasetOnce(name: string, unanswered: { current: ReadonlySet<string> | null }): Promise<string> {
+  const datasets = await evaluationsApi.datasets(), before = unanswered.current;
+  const earlier = before && datasets.find(item => !before.has(item.id) && item.name === name && !item.caseCount);
+  if (earlier) return earlier.id;
+  if (!before) unanswered.current = new Set(datasets.map(item => item.id));
+  try {
+    const { datasetId } = await evaluationsApi.createDataset(name);
+    unanswered.current = null;
+    return datasetId;
+  } catch (error) {
+    if (error instanceof ApiError) { unanswered.current = null; throw error; }
+    throw new NoAnswer("Run Phantom did not answer, so the dataset may or may not exist. Your case is still here. Save again: the dataset will not be made twice.");
+  }
+}
+
 /** The cases a dataset had before a save that got no answer, so the next try can tell whether that save worked. */
 export type Unanswered = Map<string, ReadonlySet<string>>;
 /** Reads the dataset again first. A new case never collides with what someone else saved, so it simply joins it. */

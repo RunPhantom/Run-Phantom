@@ -64,37 +64,57 @@ const REPLY_KEYS = /^(?:gen_ai\.output\.messages|ai\.response\.toolCalls|lk\.res
 function requestsAreMatched(spans: readonly CapturedSpan[]): boolean {
   if (toolCoverageGap(spans.map(span => span.request))) return false;
   const models = spans.filter(({ row }) => row.span_type === "LLM_GENERATION");
-  // Without a model step, the output of the run is the only place that can show a request.
-  const replying = new Set(models.length ? models : spans.filter(({ row }) => row.span_type !== "TOOL_CALL" && !row.parent_span_id));
+  // Without a recorded reply, the output of the run is the only place that can show a request.
+  const replying = new Set(models.length && models.every(hasReply) ? models : [...models, ...spans.filter(({ row }) => row.span_type !== "TOOL_CALL" && row.span_type !== "LLM_GENERATION" && !row.parent_span_id)]);
   let readable = true;
   const merged = spans.map((span): ToolEvidenceSpan => {
     if (!replying.has(span)) return span.request;
     const { row, output, attributes, request } = span, events = readReplyEvents(row);
     if (!request.attributes || row.unavailable?.output || row.output_payload !== null && output === null || !events) { readable = false; return request; }
-    const replies = [...Object.entries(attributes).flatMap(([key, value]) => REPLY_KEYS.test(key) ? [value] : []), output, ...events];
-    if (replies.some(isCut)) { readable = false; return request; }
+    const recorded = Object.entries(attributes).flatMap(([key, value]) => REPLY_KEYS.test(key) ? [value] : []);
+    // The payload is then only the text of that reply, and a reply may talk about tools.
+    const payload = recorded.some(isStructured) ? null : output, replies = [...recorded, payload, ...events];
+    if (replies.some(isUnreadable)) { readable = false; return request; }
     // These names are read as further descriptions of the same reply, so a request in several places counts once.
-    return { ...request, type: "LLM_GENERATION", attributes: { ...attributes, "gen_ai.completion.998.content": JSON.stringify(decoded(events)), "gen_ai.completion.999.content": JSON.stringify(decoded(output)) } };
+    return { ...request, type: "LLM_GENERATION", attributes: { ...attributes, "gen_ai.completion.998.content": JSON.stringify(decoded(events)), "gen_ai.completion.999.content": JSON.stringify(decoded(payload)) } };
   });
   return readable && !toolCoverageGap(merged);
 }
-/** Returns null when an event with a reply may be missing. */
+const hasReply = ({ attributes, output, row }: CapturedSpan) => output !== null || /"name":"gen_ai\./.test(row.otlp_evidence ?? "")
+  || Object.keys(attributes).some(key => /finish|stop_reason|completion|output|tool_?calls|response\.(?:text|object)/i.test(key) && !/usage|token|request|input/i.test(key));
+/** Returns null when part of a reply may be missing. */
 function readReplyEvents({ otlp_evidence: raw, unavailable }: SnapshotSpan): Array<Record<string, unknown>> | null {
   if (unavailable?.otlpEvidence) return null;
-  if (!raw || !/"gen_ai\.(?:choice|content\.completion|client\.inference)|"dropped(?:Events|EventsCount)":[1-9]/.test(raw)) return [];
+  if (!raw || !/"gen_ai\.(?:choice|content\.completion|client\.inference)|"dropped(?:Events|EventsCount|AttributesCount)":[1-9]/.test(raw)) return [];
   const evidence = size(raw) > OTLP_EVIDENCE_LIMITS.bytes ? undefined : readCaptureReceipt(raw);
-  if (!evidence || evidence.capture.droppedEvents || evidence.droppedEventsCount) return null;
+  if (!evidence || evidence.capture.droppedEvents || evidence.droppedEventsCount || evidence.droppedAttributesCount) return null;
   const events = evidence.events.filter(event => REPLY_EVENTS.has(event.name));
   return events.some(event => event.droppedAttributesCount) ? null
     : events.map(event => Object.fromEntries(event.attributes.filter(({ key }) => !NOT_A_REPLY.test(key)).map(({ key, value }) => [key, plain(value) ?? value])));
 }
-/** Half a JSON document can hide a request. Prose cannot. */
-function isCut(value: unknown): boolean {
-  if (value && typeof value === "object") return Object.values(value).some(isCut);
+function isStructured(value: unknown): boolean {
+  if (typeof value !== "string") return false;
+  try { const parsed: unknown = JSON.parse(value); return parsed !== null && typeof parsed === "object"; } catch { return false; }
+}
+/** Half a JSON document can hide a request, and so can text in a form that nobody parses here. Prose cannot. */
+function isUnreadable(value: unknown): boolean {
+  if (value && typeof value === "object") return Object.values(value).some(isUnreadable);
   if (typeof value !== "string") return false;
   if (UNAVAILABLE_EVIDENCE.exec(value)?.[0] === value.trim()) return true;
-  if (!CUT_JSON.test(value)) return false;
-  try { JSON.parse(value); return false; } catch { return true; }
+  try { JSON.parse(value); return false; } catch { return isCut(value) || /["']?(?:tool_?calls?|tool_?use|function_?call)["']?\s*:|["'](?:tool_?calls?|tool_?use|function_?call)["']/i.test(value); }
+}
+/** Whether text that starts as JSON ends before its brackets close. JSON followed by a sentence is whole. */
+function isCut(text: string): boolean {
+  if (!/^\s*[[{]/.test(text)) return false;
+  let depth = 0, quoted = false;
+  for (let index = 0; index < text.length; index++) {
+    const character = text[index];
+    if (quoted) { if (character === "\\") index++; else if (character === '"') quoted = false; }
+    else if (character === '"') quoted = depth > 0;
+    else if (character === "[" || character === "{") depth++;
+    else if ((character === "]" || character === "}") && depth) depth--;
+  }
+  return depth > 0;
 }
 /** Some exporters write JSON inside a JSON string. */
 function decoded(value: unknown, depth = 0): unknown {
