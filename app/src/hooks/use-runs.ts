@@ -128,7 +128,8 @@ export function useConversationDetail(convoId: string | null | undefined) {
 
   return {
     turns: runs.map((run, index) => ({
-      run,
+      // Only the detail carries the error counts that a run's status is derived from.
+      run: detailQueries[index]?.data?.run ?? run,
       spans: detailQueries[index]?.data?.spans ?? [],
       subAgents: detailQueries[index]?.data?.subAgents ?? [],
     })),

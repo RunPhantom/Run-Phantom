@@ -138,3 +138,22 @@ describe("conversation stream for a run that failed after a reply", () => {
       .toEqual(["user_msg", "I'll look up your order.", "tools:lookup_order", "I'm issuing a $249 refund now.", "tools:issue_refund"]);
   });
 });
+
+describe("a model call that failed in a conversation", () => {
+  const prompt = JSON.stringify([{ role: "user", content: "Still restarting" }]);
+  const failed = (o: Record<string, unknown>) => ({ ...(span({ id: "llm", span_type: "LLM_GENERATION", start_time_ms: 1000, input_payload: prompt, ...o }) as object), status: "ERROR", ...o }) as never;
+  const shape = (spans: never[], turnRun = run) => buildConvoEvents([{ run: turnRun, spans }]).filter(event => event.type !== "turn_start");
+
+  test("ends the turn with the provider's reason instead of nothing", () => {
+    expect(shape([failed({ attributes: JSON.stringify({ "otel.status.message": "429 Rate limit reached" }) })]))
+      .toMatchObject([{ type: "user_msg", content: "Still restarting" }, { type: "llm_stop", error: "429 Rate limit reached", reason: null }]);
+  });
+  test("is not presented as the agent's reply when the error text is its output", () => {
+    expect(shape([failed({ output_payload: "Error: overloaded" })])).toMatchObject([{ type: "user_msg" }, { type: "llm_stop", error: "Error: overloaded" }]);
+  });
+  test("a call cut off before any answer says why", () => {
+    expect(shape([span({ id: "llm", span_type: "LLM_GENERATION", start_time_ms: 1000, input_payload: prompt, attributes: null }) as never])).toMatchObject([{ type: "user_msg" }]);
+    const cut = { ...(span({ id: "llm", span_type: "LLM_GENERATION", start_time_ms: 1000, input_payload: prompt }) as object), attributes: JSON.stringify({ "gen_ai.response.finish_reasons": ["length"] }) } as never;
+    expect(shape([cut])).toMatchObject([{ type: "user_msg" }, { type: "llm_stop", error: null, reason: expect.stringContaining("length") }]);
+  });
+});

@@ -1,4 +1,4 @@
-import { isActive } from "../utils/helpers";
+import { displayPayload, isActive } from "../utils/helpers";
 import { messagesFromSpan } from "../utils/messageParsing";
 import type { Run, Span, SubAgent } from "../utils/types";
 import { buildChatItems, outermostSubAgents, type ToolGroupItem } from "./chat-items";
@@ -12,6 +12,7 @@ export type ConvoEvent =
   | { type: "user_msg"; content: string; time: number; turnIndex: number }
   | { type: "tool_group"; spans: Span[]; items: ConvoToolItem[]; turnSpans: Span[]; time: number; turnIndex: number }
   | { type: "llm_out"; content: string; time: number; turnIndex: number }
+  | { type: "llm_stop"; error: string | null; reason: string | null; time: number; turnIndex: number }
   | { type: "active"; time: number; turnIndex: number };
 
 export function buildConvoEvents(turns: { run: Run; spans: Span[]; subAgents?: readonly SubAgent[] }[]): ConvoEvent[] {
@@ -74,12 +75,16 @@ export function buildConvoEvents(turns: { run: Run; spans: Span[]; subAgents?: r
     const toItem = (item: ToolGroupItem): ConvoToolItem => item.type === "tool"
       ? { kind: "tool", span: item.span }
       : subAgentItem(item.agent);
-    let replied = false;
+    let replied = false, stopped = false;
     for (const item of buildChatItems({ spans: turnSpans, liveEvents: [], subAgents })) {
       if (item.type === "tool_group" && item.items.length > 0) {
         const items = item.items.map(toItem);
         const groupSpans = items.flatMap(entry => entry.kind === "tool" ? [entry.span] : []);
         events.push({ type: "tool_group", spans: groupSpans, items, turnSpans, time: item.time, turnIndex: i });
+      } else if (item.type === "llm_stop" || (item.type === "llm_out" && item.span.status === "ERROR" && item.span.output_payload)) {
+        stopped = true;
+        const error = item.type === "llm_stop" ? item.error : item.span.output_payload;
+        events.push({ type: "llm_stop", error: displayPayload(error), reason: item.type === "llm_stop" ? item.reason : null, time: item.time, turnIndex: i });
       } else if (item.type === "llm_out" && item.span.output_payload) {
         replied = true;
         events.push({ type: "llm_out", content: item.span.output_payload, time: item.time, turnIndex: i });
@@ -101,7 +106,7 @@ export function buildConvoEvents(turns: { run: Run; spans: Span[]; subAgents?: r
         continue;
       }
     }
-    if (!replied && isActive(run)) events.push({ type: "active", time: Date.now(), turnIndex: i });
+    if (!replied && !stopped && isActive(run)) events.push({ type: "active", time: Date.now(), turnIndex: i });
   }
 
   return events;
