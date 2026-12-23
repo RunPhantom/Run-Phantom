@@ -99,6 +99,10 @@ describe("what tracers add to an input", () => {
   test("an unknown frame with the ID of the call decides nothing", () => {
     expect(check(runWith([1, 2].map(id => lookup({ id: 1, context: { tool_call_id: `call_${id}` } }))), rule(1)).status).toBe("inconclusive");
   });
+  test("other names for the ID of a call are known too, and a tool with fields of the same name keeps its input", () => {
+    for (const name of ["call_id", "callId", "tool_use_id", "toolUseId"]) expect(check(runWith([1, 2].map(id => lookup({ id: 1, [name]: `call_${id}` }))), rule(1)).status).toBe("inconclusive");
+    expect(check(runWith(["x", "y"].map(tag => lookup({ input_str: "a", tags: [tag] }))), rule(1)).status).toBe("pass");
+  });
   test("a mask in a field name and a shortened text are no equal inputs", () => {
     for (const value of [{ "<EMAIL_ADDRESS>": 1 }, { text: "abc [truncated 300 chars]" }, { text: "abc[500 characters truncated]" }, { text: "abc <truncated>" }]) expect(check(runWith([lookup(value), lookup(value)]), rule(1)).status).toBe("inconclusive");
   });
@@ -111,6 +115,8 @@ describe("one call in two steps", () => {
     const pairs = (count: number) => runWith(times(count, () => 0).flatMap((_, index) => [at(100 + index * 100, 150 + index * 100), at(110 + index * 100, 115 + index * 100)]));
     expect(check(pairs(2)).status).toBe("inconclusive");
     expect(check(pairs(3))).toMatchObject({ status: "fail", reason: "lookup_order was called 3 times with the same input. The maximum is 2." });
+    // A trace keeps whole milliseconds, so a short call and the step inside it can have no length.
+    expect(check(runWith([at(100, 100), at(100, 100)]), rule(1)).status).toBe("inconclusive");
     expect(check(runWith([at(100, 110), at(110, 120)]), rule(1)).status).toBe("fail");
   });
   test("an outer step without an input does not hide what the inner ones prove", () => {

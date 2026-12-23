@@ -40,15 +40,15 @@ function evaluate(rule: LimitRule, snapshot: Snapshot): CheckOutcome {
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
-const LANGCHAIN_FIELDS = new Set(["input_str", "inputs", "tags", "metadata", "kwargs"]);
+const LANGCHAIN_FIELDS = ["input_str", "inputs", "tags", "metadata", "kwargs"];
 /** Some tracers wrap the input in facts about this one call, such as its ID and step number, so no two would ever be the same. */
 function ownInput(value: unknown): unknown {
   if (!isObject(value)) return value;
-  if (typeof value.input_str === "string" && Object.keys(value).every(key => LANGCHAIN_FIELDS.has(key))) return value.inputs ?? value.input_str;
+  if (typeof value.input_str === "string" && Object.keys(value).length === LANGCHAIN_FIELDS.length && LANGCHAIN_FIELDS.every(key => Object.hasOwn(value, key))) return value.inputs ?? value.input_str;
   const { _meta, ...rest } = value;
   return _meta === undefined ? value : rest;
 }
-const CALL_ID = /^(?:lc_)?tool_?call_?id$/i, CUT = /[[<(][^\])>]{0,40}\btruncated\b[^\])>]{0,40}[\])>]/i;
+const CALL_ID = /^(?:(?:lc_)?tool_?)?call_?id$|^tool_?use_?id$/i, CUT = /[[<(][^\])>]{0,40}\btruncated\b[^\])>]{0,40}[\])>]/i;
 /** Two inputs that look the same prove a repeat only if nothing in them was hidden or cut. */
 function isDoubtful(value: unknown): boolean {
   if (typeof value === "string") return CUT.test(value) || holdsMask(value);
@@ -61,7 +61,7 @@ interface RepeatedStep { call: TimedCall; key: string | null; loss: string }
 function mayBeOneCall(a: RepeatedStep, b: RepeatedStep): boolean {
   if (a.call.name !== b.call.name) return false;
   if ((a.call.sameCallAs ?? a.call.spanId) === (b.call.sameCallAs ?? b.call.spanId)) return true;
-  const inside = (inner: TimedCall, outer: TimedCall) => inner.startedAt >= outer.startedAt && inner.endedAt <= outer.endedAt && outer.endedAt > outer.startedAt;
+  const inside = (inner: TimedCall, outer: TimedCall) => inner.startedAt >= outer.startedAt && inner.endedAt <= outer.endedAt && (outer.endedAt > outer.startedAt || inner.startedAt === outer.startedAt);
   return a.key !== null && a.key === b.key && (inside(a.call, b.call) || inside(b.call, a.call));
 }
 interface Repeats { certain: TimedCall[]; steps: TimedCall[]; possible: number; unread: RepeatedStep | null }
