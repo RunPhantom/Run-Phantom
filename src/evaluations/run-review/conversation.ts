@@ -39,8 +39,10 @@ function expandIndexed(attributes: Fields): Map<IndexedGroup, unknown[]> {
 const REQUEST_BLOCK = /^(?:tool[-_](?:call|use)|(?:function|custom_tool)_call)$/;
 const RESULT_BLOCK = /^(?:tool[-_]result|tool_call_response|(?:function|custom_tool)_call_output)$/;
 
-function unwrapResult(value: unknown): unknown {
-  if (typeof value === "string") return parseJsonOrRaw(value);
+/** The answer itself, without the wrapping of an SDK. */
+export function unwrapResult(value: unknown): unknown {
+  if (typeof value === "string") { const parsed = parseJsonOrRaw(value); return typeof parsed === "string" ? parsed : unwrapResult(parsed); }
+  if (isObject(value) && Array.isArray(value.content) && Object.keys(value).every(key => ["content", "isError", "is_error", "structuredContent", "_meta", "meta"].includes(key))) return unwrapResult(value.content);
   // The AI SDK tags its results, and MCP and Anthropic return text blocks.
   if (isObject(value) && (value.type === "json" || value.type === "text" || value.type === "error-text" || value.type === "error-json") && Object.hasOwn(value, "value")) return unwrapResult(value.value);
   if (Array.isArray(value) && value.length && value.every(item => isObject(item) && item.type === "text" && typeof item.text === "string")) {
@@ -68,8 +70,12 @@ function readBlock(block: unknown, role: string, out: Raw[]): void {
     const value = block.content ?? block.response ?? block.result ?? block.output;
     out.push({ type: "result", id: text(block.tool_use_id, block.tool_call_id, block.toolCallId, block.call_id, block.id), name: text(block.name, block.toolName),
       value: unwrapResult(value), failed: block.is_error === true || block.isError === true || isObject(value) && typeof value.type === "string" && value.type.startsWith("error-") });
-  } else if (isObject(block.functionCall)) out.push(readRequest(block.functionCall));
-  else if (isObject(block.functionResponse)) out.push({ type: "result", id: text(block.functionResponse.id), name: text(block.functionResponse.name), value: unwrapResult(block.functionResponse.response), failed: false });
+  } else if (isObject(block.functionCall ?? block.function_call)) out.push(readRequest(block.functionCall ?? block.function_call));
+  else if (isObject(block.functionResponse ?? block.function_response)) {
+    const answer = (block.functionResponse ?? block.function_response) as Fields;
+    out.push({ type: "result", id: text(answer.id), name: text(answer.name), value: unwrapResult(answer.response), failed: false });
+  // `ai.response.toolCalls` lists requests without saying that they are.
+  } else if (!type && text(block.toolName) && (text(block.toolCallId) || block.args !== undefined || block.input !== undefined)) out.push(readRequest(block));
   else {
     const content = text(block.text, block.content);
     if (content) out.push({ type: "text", role, text: content });
@@ -77,9 +83,11 @@ function readBlock(block: unknown, role: string, out: Raw[]): void {
 }
 function readMessage(value: unknown, fallbackRole: string, out: Raw[]): void {
   if (!isObject(value)) return;
-  const message = isObject(value.message) ? value.message : value;
+  // A Gemini candidate keeps its message under `content`.
+  const message = isObject(value.message) ? value.message : isObject(value.content) && Array.isArray(value.content.parts) ? value.content : value;
   if (typeof message.type === "string" && (REQUEST_BLOCK.test(message.type) || RESULT_BLOCK.test(message.type))) { readBlock(message, fallbackRole, out); return; }
-  const role = text(message.role) ?? fallbackRole;
+  if (!message.role && text(message.toolName) && (text(message.toolCallId) || message.args !== undefined || message.input !== undefined)) { readBlock(message, fallbackRole, out); return; }
+  const role = text(message.role) === "model" ? "assistant" : text(message.role) ?? fallbackRole;
   let content = message.parts ?? message.contents ?? message.content;
   if (typeof content === "string" && /^\s*\[\s*\{/.test(content)) {
     const parsed = parseJsonOrRaw(content);
@@ -87,7 +95,7 @@ function readMessage(value: unknown, fallbackRole: string, out: Raw[]): void {
   }
   const blocks = Array.isArray(content) ? content : content === undefined || content === null ? [] : [content];
   if (role === "tool" || role === "function") {
-    if (blocks.some(block => isObject(block) && (RESULT_BLOCK.test(String(block.type)) || isObject(block.functionResponse)))) for (const block of blocks) readBlock(block, role, out);
+    if (blocks.some(block => isObject(block) && (RESULT_BLOCK.test(String(block.type)) || isObject(block.functionResponse ?? block.function_response)))) for (const block of blocks) readBlock(block, role, out);
     else out.push({ type: "result", id: text(message.tool_call_id, message.toolCallId), name: text(message.name), value: unwrapResult(content), failed: message.is_error === true || message.isError === true });
     return;
   }
@@ -100,7 +108,7 @@ function readMessages(source: unknown, fallbackRole: string): Raw[] {
   const out: Raw[] = [];
   const value = typeof source === "string" ? parseJsonOrRaw(source) : source;
   if (typeof value === "string") return value.trim() ? [{ type: "text", role: fallbackRole, text: value }] : out;
-  const nested = isObject(value) ? value.messages ?? value.items ?? value.input ?? value.choices ?? value.output : undefined;
+  const nested = isObject(value) ? value.messages ?? value.items ?? value.contents ?? value.candidates ?? value.input ?? value.choices ?? value.output : undefined;
   if (isObject(value) && !Array.isArray(nested) && typeof value.prompt === "string" && value.prompt) return [...typeof value.system === "string" && value.system ? [{ type: "text" as const, role: "system", text: value.system }] : [], { type: "text", role: "user", text: value.prompt }];
   const list = Array.isArray(value) ? value : Array.isArray(nested) ? nested : [value];
   for (const item of list) {
@@ -136,6 +144,8 @@ const INPUT_KEYS = ["gen_ai.input.messages", "ai.prompt.messages", "ai.prompt", 
 const OUTPUT_KEYS = ["gen_ai.output.messages", "ai.response.toolCalls", "lk.response.function_calls", "traceloop.entity.output", "output.value", "runphantom.output"];
 const TOOL_KEYS = ["gen_ai.tool.definitions", "gen_ai.request.tools", "ai.prompt.tools", "lk.function_tools", "llm.request.tools"];
 const FINISH_KEY = /(?:^|[._])(?:finish_?reasons?|stop_?reason)$/i;
+/** Python writes an enum with its class, as in `FinishReason.MAX_TOKENS`. */
+const bare = (reason: string) => reason.trim().toLowerCase().replace(/^.*\bfinish_?reason[.:]/, "");
 
 export interface ToolDefinition { name: string; description: string | null }
 export interface Exchange {
@@ -152,7 +162,7 @@ export interface Exchange {
 function finishReasons(value: unknown, found: string[], depth = 0): void {
   if (depth > 6) return;
   const parsed = typeof value === "string" && /^\s*[[{]/.test(value) ? parseJsonOrRaw(value) : value;
-  if (typeof parsed === "string") { if (parsed.trim()) found.push(parsed.trim().toLowerCase()); }
+  if (typeof parsed === "string") { if (bare(parsed)) found.push(bare(parsed)); }
   else if (Array.isArray(parsed)) for (const item of parsed) finishReasons(item, found, depth + 1);
   else if (isObject(parsed) && typeof parsed.unified === "string") finishReasons(parsed.unified, found, depth + 1);
 }
@@ -160,6 +170,8 @@ function finishReasons(value: unknown, found: string[], depth = 0): void {
 function nestedFinish(value: unknown, found: string[], depth = 0): void {
   const parsed = depth === 0 && typeof value === "string" ? parseJsonOrRaw(value) : value;
   if (depth > 5 || !parsed || typeof parsed !== "object") return;
+  if (isObject(parsed) && isObject(parsed.incomplete_details)) finishReasons(parsed.incomplete_details.reason, found);
+  if (isObject(parsed) && parsed.status === "incomplete" && !isObject(parsed.incomplete_details)) found.push("incomplete");
   for (const [key, item] of Object.entries(parsed)) if (FINISH_KEY.test(key)) finishReasons(item, found); else nestedFinish(item, found, depth + 1);
 }
 function definitions(value: unknown, found: Map<string, ToolDefinition>, depth = 0): void {
@@ -186,7 +198,7 @@ export function readExchange(attributes: Fields, payload: { input: string | null
   const tools = new Map<string, ToolDefinition>(), finish: string[] = [];
   for (const source of [...TOOL_KEYS.map(key => attributes[key]), indexed.get("llm.request.functions"), indexed.get("llm.tools")]) if (source !== undefined) definitions(source, tools);
   for (const [key, value] of Object.entries(attributes)) if (FINISH_KEY.test(key)) finishReasons(value, finish);
-  for (const key of ["gen_ai.output.messages", "output.value", "traceloop.entity.output"]) nestedFinish(attributes[key], finish);
+  for (const source of [...["gen_ai.output.messages", "output.value", "traceloop.entity.output"].map(key => attributes[key]), payload.output]) nestedFinish(source, finish);
   for (const list of [indexed.get("gen_ai.completion"), indexed.get("llm.output_messages")]) if (list) nestedFinish(list, finish);
   const keys = new CallKeys(), parts = keys.apply(input);
   // A system prompt alone does not show what the model was asked.

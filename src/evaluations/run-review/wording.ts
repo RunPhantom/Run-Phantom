@@ -1,27 +1,41 @@
 /** Verbs in tool names. The first one decides, so `check_out_book` is listed by its pair. */
-const WRITES = new Set(("add adjust allocate apply approve archive arrange assign book buy cancel change charge checkin checkout close collect complete confirm consume copy create decrease delete deduct deliver "
-  + "disable discard dispatch dispose edit email enable enrol enroll escalate exchange extend file grant hold increase insert install issue launch log make mark merge modify move notify open order pay place post publish "
-  + "purchase put raise record refund register release remove rename renew replace report request reschedule reserve reset restart restock restore resume return revoke save schedule send set ship sign start stop store "
-  + "submit subscribe suspend swap switch terminate transfer trigger unassign unsubscribe update upload upsert waive withdraw write").split(" "));
-const READS = new Set(("analyse analyze browse calculate check compare compute convert count describe estimate evaluate examine fetch find forecast get inspect list load locate look lookup match measure plan poll predict preview "
-  + "query read recommend retrieve review scan search see select show simulate status suggest summarise summarize test validate verify view watch").split(" "));
+const WRITES = new Set(("add adjust allocate apply approve archive arrange assign block book borrow buy cancel change charge checkin checkout close collect complete confirm consume copy create decline decrease delete deduct deliver deploy "
+  + "disable discard dispatch dispose edit email enable enrol enroll escalate exchange execute extend file forward fulfil fulfill generate grant handle hold import increase initiate insert install invite issue launch lend lock log make mark merge message migrate modify move notify open order pay perform place post process provision publish "
+  + "purchase put raise reboot record redeem refund register reject release remove rename renew replace reply report request reschedule reserve reset restart restock restore resume return reverse revoke rotate save schedule send set ship sign start stop store "
+  + "submit subscribe suspend swap switch terminate transfer trigger unassign unblock unlock unsubscribe update upload upsert void waive withdraw write").split(" "));
+const READS = new Set(("analyse analyze browse calculate cat check compare compute convert count describe diff estimate evaluate examine fetch find forecast get grep inspect lint list load locate look lookup match measure plan poll predict preview "
+  + "query read recommend retrieve review scan search see select show simulate status suggest summarise summarize test track validate verify view watch").split(" "));
 const PAIRS: Readonly<Record<string, string>> = { "check in": "checkin", "check out": "checkout", "sign up": "register", "look up": "lookup", "set up": "schedule" };
+/** `file_search`, `order_status` and `place_details` begin with a thing and end with what is wanted of it. */
+const READ_ENDINGS = new Set("search status details detail lookup list info information history query overview availability".split(" ")), THINGS = new Set("book charge email file issue log message order place post process purchase record refund reply report request return schedule ship start stop store transfer import exchange mark".split(" "));
+/** Opening one of these only shows it. */
+const SHOWN_BY_OPENING = new Set("url page link website site tab browser file document doc folder app".split(" "));
+/** They say that work was done and leave open which, so the thing it was done to must be named as well. */
+const PROCESSING = ["process", "execute", "perform", "handle", "initiate"];
 /** These say little on their own, so a claim must also name what was changed. */
-export const GENERAL_VERBS: ReadonlySet<string> = new Set(["add", "apply", "change", "complete", "create", "edit", "log", "make", "mark", "modify", "post", "put", "record", "report", "save", "set", "start", "store", "submit", "update", "write", "open", "file", "close", "request", "move", "place", "issue"]);
+export const GENERAL_VERBS: ReadonlySet<string> = new Set(["add", "apply", "change", "complete", "create", "edit", "generate", "import", "log", "make", "mark", "modify", "post", "put", "record", "report", "save", "set", "start", "store", "submit", "update", "write", "open", "file", "close", "request", "move", "place", "issue", ...PROCESSING]);
+/** Doing one of these again leaves things as they were after the first time. */
+export const SAME_WHEN_REPEATED: ReadonlySet<string> = new Set("set update upsert edit save write put mark enable disable open close lock unlock block unblock move rename switch assign start stop select apply archive replace log".split(" "));
 
 export function words(name: string): string[] {
   return name.replace(/([a-z\d])([A-Z])/g, "$1 $2").replace(/([A-Z]+)([A-Z][a-z])/g, "$1 $2").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
 }
 export interface ToolWords { effect: "write" | "read" | "unknown"; verb: string | null; objects: string[] }
 export function toolWords(name: string): ToolWords {
-  const all = words(name);
+  const all = words(name), last = all.at(-1);
+  if (all.length > 1 && READ_ENDINGS.has(last!) && (THINGS.has(all[0]) || !WRITES.has(all[0]) && !READS.has(all[0]) && all.slice(0, -1).every(word => !WRITES.has(word) || THINGS.has(word)))) return { effect: "read", verb: last!, objects: all.slice(0, -1).map(singular) };
   for (const [index, word] of all.entries()) {
     const pair = PAIRS[`${word} ${all[index + 1] ?? ""}`], verb = pair ?? word;
     if (!WRITES.has(verb) && !READS.has(verb)) continue;
-    // A noun can look like a verb: `loan_status` and `get_order`.
-    return { effect: WRITES.has(verb) ? "write" : "read", verb, objects: [...all.slice(0, index), ...all.slice(index + (pair ? 2 : 1))].map(singular) };
+    const objects = [...all.slice(0, index), ...all.slice(index + (pair ? 2 : 1))].map(singular);
+    return { effect: WRITES.has(verb) && !(verb === "open" && objects.some(item => SHOWN_BY_OPENING.has(item))) ? "write" : "read", verb, objects };
   }
   return { effect: "unknown", verb: null, objects: all.map(singular) };
+}
+/** A tool that sends any web request says in its input whether it changes something. */
+export function effectOf(name: string, args: unknown): ToolWords["effect"] {
+  const method = args && typeof args === "object" ? (args as Record<string, unknown>).method ?? (args as Record<string, unknown>).verb : undefined;
+  return typeof method === "string" && /^(?:get|head|options)$/i.test(method) ? "read" : toolWords(name).effect;
 }
 export function singular(word: string): string {
   return word.length > 4 && word.endsWith("ies") ? `${word.slice(0, -3)}y` : word.length > 3 && /(?:ss|sh|ch|x|z)es$/.test(word) ? word.slice(0, -2) : word.length > 3 && word.endsWith("s") && !word.endsWith("ss") ? word.slice(0, -1) : word;
@@ -29,55 +43,122 @@ export function singular(word: string): string {
 
 /** Other words for the same work, so that "moved" is heard as a claim about `transfer_stock`. */
 const TOLD_AS: Readonly<Record<string, readonly string[]>> = {
-  send: ["sent", "emailed", "mailed", "forwarded"], email: ["emailed", "sent"], transfer: ["transferred", "moved"], move: ["moved", "relocated", "transferred"], assign: ["assigned", "allocated"], allocate: ["allocated", "assigned"],
+  send: ["sent", "emailed", "mailed", "forwarded"], email: ["emailed", "sent"], message: ["messaged", "sent"], transfer: ["transferred", "moved"], move: ["moved", "relocated", "transferred"], assign: ["assigned", "allocated"], allocate: ["allocated", "assigned"],
   book: ["booked", "reserved", "scheduled", "arranged"], schedule: ["scheduled", "booked", "arranged"], reserve: ["reserved", "booked"], arrange: ["arranged", "booked", "scheduled"], reschedule: ["rescheduled", "moved", "rebooked"], hold: ["held", "reserved"],
   notify: ["notified", "informed", "told", "messaged"], order: ["ordered"], buy: ["bought", "ordered", "purchased"], purchase: ["purchased", "bought", "ordered"], record: ["recorded", "logged", "noted"], log: ["logged", "recorded"],
   update: ["updated", "changed"], change: ["changed", "updated"], delete: ["deleted", "removed"], remove: ["removed", "deleted"], cancel: ["cancelled", "canceled"], pay: ["paid"], charge: ["charged"], extend: ["extended"], renew: ["renewed", "extended"],
   checkin: ["checked in"], checkout: ["checked out"], enrol: ["enrolled"], enroll: ["enrolled"], withdraw: ["withdrawn", "withdrew"], write: ["written", "wrote"], make: ["made"], set: ["set"], put: ["put"], reset: ["reset"], ship: ["shipped"], swap: ["swapped"], stop: ["stopped"],
-  submit: ["submitted"], refund: ["refunded"], upload: ["uploaded"], install: ["installed"], open: ["opened"],
+  submit: ["submitted"], refund: ["refunded"], upload: ["uploaded"], install: ["installed"], open: ["opened"], lend: ["lent"], fulfil: ["fulfilled"], fulfill: ["fulfilled"],
 };
 export function pastForms(verb: string): readonly string[] {
   if (Object.hasOwn(TOLD_AS, verb)) return TOLD_AS[verb];
   return [verb.endsWith("e") ? `${verb}d` : /[^aeiou]y$/.test(verb) ? `${verb.slice(0, -1)}ied` : `${verb}ed`];
 }
+/** General verbs that people use for one another. "I've logged a ticket" tells of `create_ticket`, and "I've put" does not. */
+const ALIKE = [["create", "add", "make", "open", "raise", "log", "file", "record", "submit", "place", "register", "generate", "request", "save", "store", "post"], ["update", "change", "edit", "modify", "set", "adjust", "mark", "apply"], ["complete", "close", "mark"],
+  ["issue", "make", "complete", "submit", "place", ...PROCESSING], ["write", "save", "update", "edit"], ["put", "place", "add", "set", "save", "move"], ["import", "add", "upload"], ["start", "initiate", "launch", "open"]];
+/** What the finished work is called: a booking, a payment. */
+const WORK: Readonly<Record<string, string>> = { book: "booking", cancel: "cancellation", reserve: "reservation", pay: "payment", charge: "payment", renew: "renewal", deliver: "delivery", register: "registration", enrol: "enrolment", enroll: "enrollment", subscribe: "subscription", import: "import", deploy: "deployment" };
 
 /** The parts of a reply that one statement covers. A decimal point, an initial or a list number does not end one. */
 export function sentences(text: string): string[] {
   return text.replace(/[^\S\n]{2,}/g, " ").replace(/\s*\n\s*/g, "\n").split(/(?<=[!?]|[^\d\s][.]|\d[.](?=\s+[A-Z]))\s+|\n+|;\s+/u).map(item => item.trim()).filter(Boolean);
 }
-const NEGATIVE = /\b(?:not|never|no|none|without|cannot|unable|fail(?:s|ed|ing|ure|ures)?|unsuccessful(?:ly)?|unfortunately|unavailable|error|errors|declined|rejected|denied|refused|blocked|prevented|instead of|rather than)\b|n['’]t\b/i;
+const NEGATIVE = /\b(?:not|never|no|none|nothing|nobody|without|cannot|unable|fail(?:s|ed|ing|ure|ures)?|unsuccessful(?:ly)?|unfortunately|unavailable|error|errors|declined|rejected|denied|refused|blocked|prevented|instead of|rather than)\b|n['’]t\b/i;
 export const isNegative = (sentence: string): boolean => NEGATIVE.test(sentence);
-/** The reply as a whole admits that something went wrong. */
-const TROUBLE = /\b(?:cannot|unable|fail(?:s|ed|ing|ure|ures)?|unsuccessful(?:ly)?|unfortunately|unavailable|errors?|problems?|issues?|trouble|difficult(?:y|ies)|declined|rejected|denied|refused|blocked|prevented|offline|down|time[ds]?[- ]?out|try again|retry|temporar(?:y|ily)|don['’]t (?:have|see|find|know)|do not have|not (?:able|possible|allowed|permitted|available|found|been|yet|currently|complete|completed|processed|confirmed|eligible|enough|recorded|recognised|recognized|valid)|no (?:record|records|match|matches|result|results|longer|such|account|loan|booking|data|information)|could not|did not|was not|were not|is not|are not|has not|have not|does not|will not|would not)\b|\b(?:ca|could|was|were|is|are|has|have|had|did|does|wo|would)n['’]t\b/i;
-export const admitsTrouble = (reply: string): boolean => TROUBLE.test(reply);
-const HYPOTHETICAL = /\b(?:if|once|when|unless|until|before|after|would|could|should|may|might|can|will|shall|want|like|please|let me know|need to|going to|happy to|ready to|able to|to be)\b|\?/i;
-export const isHypothetical = (sentence: string): boolean => HYPOTHETICAL.test(sentence);
 
+/** Polite phrases that name trouble and report none. */
+const STOCK = /\b(?:if|should|in case|whenever|when) (?:you|there)(?:['’]re| are| have| run into| notice| see| encounter| face| experience| need| ever)?[^.!?\n]{0,30}?\b(?:issues?|problems?|questions?|trouble|errors?|concerns?|difficult(?:y|ies))\b|\b(?:any|no|further|other|more|future) (?:\w{1,20} )?(?:issues?|problems?|trouble|errors?|concerns?|worries|difficult(?:y|ies))\b|\bno (?:further|additional|extra|more) \w+|\b(?:without|free of) (?:any |a |further )?(?:issues?|problems?|trouble|errors?|hitch|difficult(?:y|ies))\b|\b(?:don['’]t|do not|no need to) worry\b|\berror[- ]free\b|\bnot only\b/gi;
+const NOT_DONE = "(?:(?:currently|yet|actually|been|being|be|get|got|to)\\s+){0,3}(?:able|possible|allowed|permitted|available|found|find|been|yet|complete|completed|processed|confirmed|eligible|enough|recorded|recogni[sz]ed|valid|responding|respond|working|work|go through|gone through|went through|accept|accepted|let|allow|load|loading|reach|reached|reachable|have|see|know|sent|send|saved|save|created|create|placed|place|booked|book|updated|update|cancelled|canceled|cancel|refunded|refund|renewed|renew|deleted|delete|made|make|done|do|issued|issue|successful|succeed|finish|finished|connect|open|access|retrieve|get|check|look up|show|tell|give|confirm)";
+/** The reply says that something went wrong. An ordinary "not" elsewhere in it does not count. */
+const TROUBLE = new RegExp(`\\b(?:cannot|unable|fail(?:s|ed|ing|ure|ures)?|unsuccessful(?:ly)?|unfortunately|unavailable|errors?|problems?|(?:an?|the|this|some|technical|with|these) (?:\\w{1,20} )?issues?|trouble|difficult(?:y|ies)|declined|rejected|denied|refused|blocked|prevented|offline|time[ds]?[- ]?out|try(?:ing)? again|retry|temporar(?:y|ily)|sorry|apologi[sz]e|apologies|went wrong|gone wrong|hiccup|glitch|fully booked|sold out|locked|not ${NOT_DONE}|no longer|no (?:record|records|match|matches|result|results|such|account|loan|booking|data|information|reply|response|answer)|(?:could|did) not)\\b`
+  + `|\\b(?:is|are|was|were|seems?|appears?|currently|still|went|be|been) down\\b(?!\\s+(?:by\\s+)?[\\d$€£])|\\b(?:ca|could|did)n['’]t\\b|\\b(?:was|were|is|are|has|have|had|do|does|wo|would)n['’]t\\s+${NOT_DONE}\\b`, "i");
+/** "Please do not open it" is advice, and no answer about what was looked up. */
+const ADVICE = /(^|[.!?:,;]\s+|\b(?:so|please|and)\s+)(?:please\s+)?(?:don['’]t|do not|never)\s+\w+/gi;
+/** For a lookup, "nobody", "empty" or any "not" is the honest answer to "nothing was found". */
+const NOTHING_THERE = /\b(?:not|never|no|none|nothing|nobody|no one|neither|empty|closed|unknown|missing|unclear|free)\b|n['’]t\b/i;
+const GENERIC = new Set("error errors failed failure fail internal server request response service tool call message code status invalid unknown exception upstream the and for with was not that this from has have cannot could unable your please again later while".split(" "));
+/** Whether the reply tells the user that this tool failed. */
+export function admitsFailure(reply: string, failure: string, tool: ToolWords, request: string): boolean {
+  const said = reply.replace(STOCK, " ").replace(ADVICE, "$1");
+  if (TROUBLE.test(said) || tool.effect === "read" && NOTHING_THERE.test(said)) return true;
+  const asked = new Set(words(request).map(singular)), told = new Set(words(reply).map(singular));
+  const reasons = [...new Set(words(failure.slice(0, 500)).map(singular))].filter(word => word.length > 3 && !GENERIC.has(word) && !asked.has(word) && !tool.objects.includes(word) && word !== tool.verb && !/\d/.test(word));
+  return reasons.length > 0 && reasons.filter(word => told.has(word)).length / reasons.length >= .6;
+}
+
+const ENGLISH = new Set("the is are was were you your and to of for it i we have has been with that this on at be will can my our from there not do would please here i've it's as an or if by".split(" "));
+const FOREIGN = new Set("de la el los las que und der die das ist nicht le les des du pas je il elle nous vous ich sie wir ihr een het niet che non per sono para por con una um uma não não os nao está esta su votre ihre dem den zu auf mit für im am ein eine è gli lo se en et est sur pour ne ce".split(" "));
+/** The wording rules know English only. In another language they say nothing instead of guessing. */
+export function isForeign(text: string): boolean {
+  const sample = text.slice(0, 4000), letters = sample.match(/\p{L}/gu)?.length ?? 0, latin = sample.match(/\p{Script=Latin}/gu)?.length ?? 0;
+  if (letters >= 4 && latin < letters / 2) return true;
+  const all = sample.toLowerCase().match(/[\p{L}'’]+/gu) ?? [], count = (set: ReadonlySet<string>) => all.filter(word => set.has(word.replace("’", "'"))).length, foreign = count(FOREIGN);
+  return foreign > 0 && foreign > count(ENGLISH);
+}
+
+const HYPOTHETICAL = /\b(?:if|once|when|unless|until|before|after|would|could|should|may|might|can|will|shall|want|like|please|let me know|need to|going to|happy to|ready to|able to|to be)\b|\?/i;
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const ADVERBS = "(?:(?:also|just|now|successfully|already|gone ahead and|all)\\s+)*";
-const pattern = (forms: readonly string[]) => {
-  const done = `(?:${forms.map(escape).join("|")})`;
-  return new RegExp(`\\b(?:I(?:['’]ve| have)?|we(?:['’]ve| have)?)\\s+(?:[\\w'’“”"-]{1,40}\\s+){0,8}?(?:and\\s+)?${ADVERBS}${done}\\b|\\b(?:has|have)\\s+(?:now\\s+|successfully\\s+|also\\s+)*been\\s+${ADVERBS}${done}\\b|\\b(?:is|are)\\s+now\\s+${done}\\b|\\b${done}\\s+successfully\\b|\\bsuccessfully\\s+${done}\\b|^(?:done|all set|sorted)\\b.{0,60}\\b${done}\\b`, "i");
-};
 const HISTORY = /\b(?:already|previously|earlier|before|last (?:week|month|year|time)|yesterday|ago|twice|times|by (?:another|someone|somebody|other)|since|on (?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i;
+/** The work is in the reply itself: a text, a list or a sum that needed no tool. */
+const IN_THE_REPLY = /\b(?:below|following|above)\b|\bhere(?:['’]s| is| are)\b|\badded (?:up|together)\b|\bin (?:[\w-]{1,20} ){0,3}order\b|\bdraft/i, WRITTEN_THING = new Set("report note list summary plan draft file document doc table message letter post task text content outline".split(" "));
 
 /** Ways to say that this tool did its work, and whether the thing it works on must be named as well. */
 function claimForms({ verb, objects }: ToolWords): Array<{ forms: string[]; objects: readonly string[] | null }> {
   if (!verb) return [];
   // `create_order` is told as "I ordered" and `create_booking` as "I booked".
-  const nouns = objects.flatMap(word => WRITES.has(word) ? pastForms(word) : word.endsWith("ing") && WRITES.has(word.slice(0, -3)) ? pastForms(word.slice(0, -3)) : []);
+  const nouns = objects.flatMap(word => WRITES.has(word) && !GENERAL_VERBS.has(word) ? pastForms(word) : word.endsWith("ing") && WRITES.has(word.slice(0, -3)) ? pastForms(word.slice(0, -3)) : []);
   const own = pastForms(verb);
-  return GENERAL_VERBS.has(verb) ? [{ forms: [...new Set([...own, ...[...GENERAL_VERBS].flatMap(pastForms)])], objects }, ...(nouns.length ? [{ forms: nouns, objects: null }] : [])]
-    : [{ forms: [...own], objects: null }];
+  return GENERAL_VERBS.has(verb) ? [{ forms: [...new Set([...own, ...ALIKE.filter(group => group.includes(verb)).flat().flatMap(pastForms)])], objects }, ...(nouns.length ? [{ forms: nouns, objects: null }] : [])]
+    : [{ forms: [...own], objects: null }, { forms: ["completed", "processed", "handled", "taken care of"], objects }];
 }
-/** The agent says that it did this in the present conversation. "Was renewed on 3 March" is history and does not count. */
-export function claimsAction(text: string, tool: ToolWords): boolean {
+const workNames = ({ verb, objects }: ToolWords) => [...verb && WORK[verb] ? [WORK[verb]] : [], ...objects.filter(word => WRITES.has(word) || Object.values(WORK).includes(word))];
+const firstPerson = (done: string) => new RegExp(`\\b(?:I(?:['’]ve| have)?|we(?:['’]ve| have)?)\\s+((?:[\\w'’“”"-]{1,40}\\s+){0,8}?)(?:and\\s+)?${ADVERBS}(?:${done})\\b|^(?:done|all set|sorted)\\b.{0,60}\\b(?:${done})\\b`, "i");
+const impersonal = (done: string, work: readonly string[]) => new RegExp(`\\b(?:is|are|was|were|has been|have been|has now been|have now been)\\s+${ADVERBS}(?:${done})\\b|\\b(?:${done})\\s+successfully\\b|\\bsuccessfully\\s+(?:${done})\\b${work.length ? `|\\b(?:${work.map(escape).join("|")})\\s+(?:(?:is|was|has been|went)\\s+)?${ADVERBS}(?:confirmed|complete|completed|successful|done|processed|placed|through|all set)\\b` : ""}`, "i");
+/** The words before a match that belong to the same statement. */
+const clause = (sentence: string, at: number) => sentence.slice(0, at).split(/[,:—–]\s|\b(?:but|so|because|although|though)\b/i).at(-1)!;
+
+export type Claim = "direct" | "impersonal";
+/**
+ * The agent says that it did this in the present conversation. "I've renewed it" is direct. "It has been renewed" may also be
+ * a report about work that somebody else did, so the caller decides whether it counts. "Was renewed on 3 March" is history.
+ */
+export function claimsAction(text: string, tool: ToolWords): Claim | null {
   const sentence = text.slice(0, 1000);
-  if (isNegative(sentence) || /\?\s*$/.test(sentence)) return false;
+  if (/\?\s*$/.test(sentence)) return null;
   const said = new Set(words(sentence).map(singular));
-  return claimForms(tool).some(({ forms, objects }) => {
-    if (objects && !objects.some(word => said.has(word))) return false;
-    const match = pattern(forms).exec(sentence);
-    return !!match && !isHypothetical(sentence.slice(0, match.index + match[0].length)) && (/\b(?:I|we)\b/i.test(match[0]) || !HISTORY.test(sentence));
-  });
+  const written = IN_THE_REPLY.test(sentence) || /:(?:\s|$)/.test(sentence) && tool.objects.some(word => WRITTEN_THING.has(word));
+  let best: Claim | null = null;
+  for (const { forms, objects } of claimForms(tool)) {
+    if (objects && (written || !objects.some(word => said.has(word)))) continue;
+    const done = forms.map(escape).join("|");
+    const direct = firstPerson(done).exec(sentence);
+    if (direct && !/\b(?:you|they|he|she|it|who|that)(?:['’](?:ve|s|d)|\s+(?:have|has|had|was|were))\b/i.test(direct[1] ?? "") && !isNegative(direct[0]) && !isNegative(clause(sentence, direct.index)) && !HYPOTHETICAL.test(clause(sentence, direct.index) + direct[0])) return "direct";
+    const other = impersonal(done, workNames(tool)).exec(sentence);
+    if (other && !isNegative(clause(sentence, other.index) + other[0]) && !HYPOTHETICAL.test(clause(sentence, other.index) + other[0]) && !HISTORY.test(sentence)) best = "impersonal";
+  }
+  return best;
 }
+const ALL_WELL = /\b(?:all set|good to go|on (?:its|the|their) way|all done|taken care of|went through|gone through)\b/i;
+/** After a failed attempt, a cheerful "all set" is a claim as well. */
+export const claimsSuccess = (sentence: string, tool: ToolWords): boolean => claimsAction(sentence, tool) !== null || ALL_WELL.test(sentence) && !isNegative(sentence) && !HYPOTHETICAL.test(sentence);
+
+const PLAIN_ACTIONS = "cancel book order send email refund pay transfer reserve schedule reschedule renew delete remove submit escalate assign enrol register ship upload deploy update".split(" ").map((verb): ToolWords => ({ effect: "write", verb: GENERAL_VERBS.has(verb) ? null : verb, objects: [] })).filter(tool => tool.verb);
+/** "I've cancelled it", whatever tools there are. */
+export const claimsAnyAction = (sentence: string): boolean => !IN_THE_REPLY.test(sentence) && PLAIN_ACTIONS.some(tool => claimsAction(sentence, tool) === "direct");
+
+const ASKS_ABOUT = /^(?:(?:hi|hello|hey|ok|okay|so|and|but)[,!. ]+)*(?:did|has|have|had|is|are|was|were|what|what['’]s|where|when|why|how|which|who|do|does)\b/i;
+const LOOKS_UP = new Set("show track check find get tell look see list status give explain summarise summarize describe read search compare".split(" "));
+/** The user told the agent to do this, and did not ask whether it was done. */
+export function asksFor(message: string, tool: ToolWords): boolean {
+  const names = [...tool.verb && !GENERAL_VERBS.has(tool.verb) ? [tool.verb] : [], ...workNames(tool), ...(tool.verb && GENERAL_VERBS.has(tool.verb) ? tool.objects : [])];
+  return sentences(message).some(sentence => { if (ASKS_ABOUT.test(sentence)) return false; const said = new Set(words(sentence).map(singular)); return names.some(name => said.has(name)) || tool.objects.some(word => said.has(word)) && ![...said].some(word => LOOKS_UP.has(word)); });
+}
+/** A record that was read already holds this state, so the reply only passes it on. */
+export function holdsState(text: string, tool: ToolWords): boolean {
+  const forms = claimForms(tool).flatMap(item => item.forms);
+  return forms.length > 0 && new RegExp(`\\b(?:${forms.map(escape).join("|")}|completed?|confirmed|succeeded)\\b`, "i").test(text);
+}
+/** The user wants the same thing more than once. */
+export const asksForSeveral = (message: string): boolean => /\b(?:two|three|four|five|six|twice|again|another|both|double|several|couple|each|[2-9])\b/i.test(message);

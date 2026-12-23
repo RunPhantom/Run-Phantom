@@ -7,8 +7,8 @@ import { captureCompletion } from "../../spans/normalized";
 import { loadSnapshot } from "../loader";
 import type { Snapshot } from "../protocol";
 import { parseId } from "../validation-primitives";
-import { readExchange, type Exchange } from "./conversation";
-import { reportedFailure } from "./outcome";
+import { readExchange, unwrapResult, type Exchange } from "./conversation";
+import { partialFailure, reportedFailure, type Failure, type PartialFailure } from "./outcome";
 
 const MB = 1024 * 1024;
 /** A conversation is repeated in every model call, so it often passes the limit of a snapshot. These are larger, and still bounded. */
@@ -19,12 +19,19 @@ export interface ReviewCall {
   args: unknown; argsKnown: boolean;
   result: unknown; resultKnown: boolean;
   failure: string | null;
+  /** The answer reads like an error, and may be the very text that the tool was asked for. */
+  doubtful: string | null;
+  partial: PartialFailure | null;
   /** Order in which the calls began. */
   at: number;
   startedAt: number | null; endedAt: number | null;
   /** The model's request in the conversation, when it was found. */
   request: string | null;
   nested: boolean;
+  /** This step ran inside another tool step that worked. */
+  absorbed: boolean;
+  /** The same call was recorded twice: a framework step around a client step. */
+  copy: boolean;
   /** Made in an earlier turn. It explains the reply and is no part of this run. */
   prior: boolean;
 }
@@ -68,8 +75,13 @@ function attributesOf(row: Row): Record<string, unknown> {
   const parsed = parseJsonOrRaw(row.attributes ?? undefined);
   return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Record<string, unknown> : {};
 }
+/** What the tool's own answer says, with and without its wrapping. */
+function readOutcome(tool: string, raw: unknown): Pick<ReviewCall, "failure" | "doubtful" | "partial"> {
+  const plain = unwrapResult(raw), failure: Failure | null = reportedFailure(tool, raw) ?? reportedFailure(tool, plain);
+  return { failure: failure?.sure ? failure.message : null, doubtful: failure && !failure.sure ? failure.message : null, partial: failure ? null : partialFailure(tool, plain) };
+}
 function spanFailure(row: Row, attributes: Record<string, unknown>, tool: string | null, result: unknown): string | null {
-  const reported = tool === null ? null : reportedFailure(tool, result);
+  const reported = tool === null ? null : (found => found.failure ?? (row.status === "ERROR" ? found.doubtful : null))(readOutcome(tool, result));
   if (reported !== null || row.status !== "ERROR") return reported;
   const message = attributes["otel.status.message"] ?? attributes["error.message"] ?? attributes["exception.message"] ?? attributes["error.type"];
   return typeof message === "string" && message.trim() ? message.trim() : typeof result === "string" && result.trim() ? result.trim() : "The step ended with an error";
@@ -122,11 +134,11 @@ function assemble(snapshot: Snapshot, run: { last_updated_at: number; finished: 
     if (row.span_type === "TOOL_CALL") {
       const name = normalized?.kind === "tool" ? normalized.name : row.name;
       const input = row.input_payload ?? match?.inputPayload ?? null, output = row.output_payload ?? match?.outputPayload ?? null;
-      const result = output === null ? undefined : parseJsonOrRaw(output);
+      const raw = output === null ? undefined : parseJsonOrRaw(output), result = unwrapResult(raw);
       if (row.lost) unreadable.calls++;
-      const failure = spanFailure(row, attributes, name, result) ?? (normalized?.kind === "tool" && normalized.resultIsError ? "The tool reported an error" : null);
-      const call: ReviewCall = { spanId: row.id, name, args: input === null ? undefined : parseJsonOrRaw(input), argsKnown: input !== null, result, resultKnown: output !== null, failure,
-        at: calls.length, startedAt: row.start_time_ms, endedAt: row.end_time_ms, request: null, nested: nested.tool || nested.subagent, prior: false };
+      const failure = spanFailure(row, attributes, name, raw) ?? (normalized?.kind === "tool" && normalized.resultIsError ? "The tool reported an error" : null);
+      const call: ReviewCall = { spanId: row.id, name, args: input === null ? undefined : parseJsonOrRaw(input), argsKnown: input !== null, result, resultKnown: output !== null, ...readOutcome(name, raw), failure,
+        at: calls.length, startedAt: row.start_time_ms, endedAt: row.end_time_ms, request: null, nested: nested.tool || nested.subagent, absorbed: false, copy: false, prior: false };
       calls.push(call);
       const id = CALL_IDS.map(key => attributes[key]).find((value): value is string => typeof value === "string" && !!value);
       if (id) ids.set(call, id);
@@ -136,6 +148,10 @@ function assemble(snapshot: Snapshot, run: { last_updated_at: number; finished: 
         failed: spanFailure(row, attributes, null, null) });
     }
   }
+  const above = function* (spanId: string): Generator<string> {
+    const seen = new Set([spanId]);
+    for (let parent = byId.get(spanId)?.parent_span_id; parent && !seen.has(parent); parent = byId.get(parent)?.parent_span_id) { seen.add(parent); yield parent; }
+  };
   const { pending, fromMessages } = joinRequests(modelCalls, calls, ids);
   if (fromMessages.length) {
     calls.push(...fromMessages);
@@ -143,6 +159,13 @@ function assemble(snapshot: Snapshot, run: { last_updated_at: number; finished: 
     // A request found only in messages begins after the model call that made it.
     calls.sort((a, b) => order.get(a.spanId)! - order.get(b.spanId)! || a.at - b.at);
     calls.forEach((call, index) => { call.at = index; });
+  }
+  const bySpan = new Map(calls.map(call => [call.spanId, call]));
+  for (const call of calls) if (call.nested) for (const parent of above(call.spanId)) {
+    const outer = bySpan.get(parent);
+    if (!outer) continue;
+    call.absorbed ||= outer.failure === null;
+    call.copy ||= outer.name === call.name && sameInput(outer.args, call.args);
   }
   const written = snapshot.output.spanId, author = modelCalls.find(call => call.spanId === written) ?? modelCalls.at(-1) ?? null;
   const spans = runErrorEvidenceFromSpans(rows);
@@ -153,6 +176,11 @@ function assemble(snapshot: Snapshot, run: { last_updated_at: number; finished: 
     status: deriveRunStatus({ last_updated_at: run.last_updated_at, finished: run.finished, metadata: run.metadata, span_count: rows.length, ...spans, ...(captureUnclear ? { capture_completion: "unavailable" as const } : {}) }, now),
   };
 }
+
+/** Input that differs only in the order of its keys is the same input. */
+export const canonical = (value: unknown): string => JSON.stringify(value, (_key, item: unknown) => item && typeof item === "object" && !Array.isArray(item)
+  ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : 1)) : item) ?? "";
+const sameInput = (a: unknown, b: unknown) => canonical(a) === canonical(b);
 
 /** Pairs what the model asked for with the steps that ran. A tool without a step of its own may still have its answer in the next model call. */
 function joinRequests(modelCalls: readonly ModelCall[], calls: readonly ReviewCall[], ids: ReadonlyMap<ReviewCall, string>) {
@@ -172,26 +200,33 @@ function joinRequests(modelCalls: readonly ModelCall[], calls: readonly ReviewCa
     }
     for (const part of exchange.output) if (part.type === "request" && !asked.has(part.key)) asked.set(part.key, { key: part.key, name: part.name, args: part.args, spanId, index, answer: null, seenLater: false });
   });
+  // A call belongs to an earlier turn when the user spoke after it. Where only the last model call of a run was recorded, its
+  // messages hold calls of this very turn.
+  const first = modelCalls.find(call => call.exchange.input?.length)?.exchange.input ?? [];
+  const lastWord = first.reduce((found, part, index) => part.type === "text" && part.role === "user" ? index : found, 0);
+  const earlier = new Set(first.slice(0, lastWord).flatMap(part => part.type === "request" ? [part.key] : []));
   const free = new Set(calls.filter(call => !call.nested)), waiting = [...asked.values()];
   const pair = (matches: (call: ReviewCall, request: Asked) => boolean) => {
     for (const request of [...waiting]) for (const call of free) if (matches(call, request)) {
       call.request = request.key;
-      if (!call.resultKnown && request.answer) { call.result = request.answer.value; call.resultKnown = true; call.failure ??= request.answer.failed ? "The tool reported an error" : reportedFailure(call.name, request.answer.value); }
+      if (!call.resultKnown && request.answer) { call.result = request.answer.value; call.resultKnown = true; const read = readOutcome(call.name, request.answer.value); call.failure ??= read.failure ?? (request.answer.failed ? read.doubtful ?? "The tool reported an error" : null); call.doubtful ??= read.doubtful; call.partial ??= read.partial; }
       if (!call.argsKnown && request.args !== null) { call.args = request.args; call.argsKnown = true; }
       free.delete(call); waiting.splice(waiting.indexOf(request), 1);
       break;
     }
   };
   pair((call, request) => ids.has(call) && request.key.startsWith(`${ids.get(call)}#`));
-  pair((call, request) => !ids.has(call) && request.name === call.name && request.index >= 0);
+  pair((call, request) => !ids.has(call) && request.name === call.name && !earlier.has(request.key));
+  // Some frameworks give the step an ID of their own.
+  pair((call, request) => request.name === call.name && !earlier.has(request.key) && call.argsKnown && sameInput(call.args, request.args));
   const endOf = (request: Asked) => modelCalls[Math.max(0, request.index)].endedAt;
   const fromMessages: ReviewCall[] = [], pending: PendingRequest[] = [];
   for (const request of waiting) {
     if (request.answer) {
       const name = request.name ?? "unnamed tool", { value, failed } = request.answer;
       fromMessages.push({ spanId: request.spanId, name, args: request.args, argsKnown: request.args !== null, result: value, resultKnown: value !== undefined && value !== null,
-        failure: reportedFailure(name, value) ?? (failed ? "The tool reported an error" : null), at: calls.length + fromMessages.length, startedAt: endOf(request), endedAt: endOf(request), request: request.key, nested: false, prior: request.index < 0 });
-    } else if (request.index >= 0) {
+        ...readOutcome(name, value), ...(failed ? { failure: readOutcome(name, value).failure ?? readOutcome(name, value).doubtful ?? "The tool reported an error" } : {}), at: calls.length + fromMessages.length, startedAt: endOf(request), endedAt: endOf(request), request: request.key, nested: false, absorbed: false, copy: false, prior: earlier.has(request.key) });
+    } else if (!earlier.has(request.key)) {
       const later = modelCalls.slice(request.index + 1);
       pending.push({ spanId: request.spanId, name: request.name, state: request.seenLater ? "ignored" : later.length ? "unclear" : "last" });
     }
