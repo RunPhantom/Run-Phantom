@@ -43,4 +43,4 @@ All paths start with `/api/evaluations`.
 
 ## Effect on capture
 
-Capture notes once per batch when a run arrived, and adds the run to a queue. While runs keep arriving, checking uses about 1/40 of the daemon's time. `bun scripts/measure-live-check-ingest.ts burst` and `steady` measure the effect on your machine.
+Capture notes once per batch when a run arrived, and adds the run to a queue. While runs keep arriving, checking uses about 1/80 of the daemon's time. `bun scripts/measure-live-check-ingest.ts burst` and `steady` measure the effect on your machine.
