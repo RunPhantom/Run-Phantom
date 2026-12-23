@@ -66,6 +66,7 @@
 .results-outcome[data-outcome="waiting"] { color: var(--rp-ink-muted); }
 .evaluation-workspace button.evaluation-experiment-name { min-height: 24px; }
 .evaluation-workspace button.evaluation-change { min-height: 24px; }
+.results-unknown { color: var(--rp-warning); font-size: 12px; line-height: 18px; font-weight: 500; }
 .results-labels { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .results-label { padding: 1px 6px; border: 1px solid var(--rp-line); border-radius: var(--rp-radius-sm); background: var(--rp-canvas-grey); color: var(--rp-ink-soft); font-size: 11px; line-height: 16px; font-weight: 500; }
 .results-warning { padding: 10px 14px; border-radius: var(--rp-radius-md); background: var(--rp-warning-soft); color: var(--rp-warning); font-size: 13px; line-height: 20px; }

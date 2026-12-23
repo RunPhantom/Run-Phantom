@@ -27,8 +27,9 @@ const statusLabel = { queued: "Queued", running: "Running", completed: "Finished
 function reference(item: ExperimentSummary, experiments: readonly ExperimentSummary[], overview: readonly DatasetOverview[]): { id: string; name: string } | null {
   const row = overview.find(entry => entry.datasetId === item.datasetId);
   if (item.status !== "completed" || row?.baselineId === item.id) return null;
-  if (row?.baselineId && item.derivedFrom?.experimentId !== row.baselineId) return { id: "approved", name: row.baselineName ?? "the approved baseline" };
-  return previousComparable(item, experiments);
+  // A regraded baseline is the reference itself, and a regrade of old runs has no result before it.
+  if (item.derivedFrom?.experimentId === row?.baselineId && item.derivedFrom || item.derivedFrom && !row?.baselineId) return null;
+  return row?.baselineId ? { id: "approved", name: row.baselineName ?? "the approved baseline" } : previousComparable(item, experiments);
 }
 
 export function ExperimentIndex({ experiments, overview, ready, filters, datasetName, onFilter, onOpen, onCompare, onRepeats }: {
@@ -113,6 +114,7 @@ export function ExperimentIndex({ experiments, overview, ready, filters, dataset
                     : <span className="evaluation-change-counts">
                       <ChangeButton count={summary.regressions} kind="regression" against={previous.name} onClick={() => onCompare(previous.id, item.id, "regression")} />
                       <ChangeButton count={summary.improvements} kind="improvement" against={previous.name} onClick={() => onCompare(previous.id, item.id, "improvement")} />
+                      {summary.inconclusive > 0 && <span className="results-unknown">{summary.inconclusive} could not compare</span>}
                       <span className="evaluation-meta">against {previous.name}</span>
                     </span>}</td>
             </tr>;

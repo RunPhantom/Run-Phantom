@@ -145,8 +145,8 @@ export function CasePanel({ row, group, position, datasetId, version, onClose, o
     if (compact && event.key === "Escape" && !event.defaultPrevented && host.contains(event.target as Node)) { event.preventDefault(); onClose(); }
   };
   return <><div ref={slot} className="case-slot" hidden={compact} />{createPortal(<article ref={body} onKeyDown={keep} aria-label={`${row.caseName}: ${row.status}`} className="case-panel-body">
-    <header className="flex items-start justify-between gap-2">
-      <div className="min-w-0 space-y-1"><h3 className="[overflow-wrap:anywhere]">{row.caseName}</h3><Outcome status={row.status} /></div>
+    <header className="flex items-start justify-between gap-4">
+      <div className="min-w-0 space-y-2"><h3 className="[overflow-wrap:anywhere]">{row.caseName}</h3><Outcome status={row.status} /></div>
       <div className="flex shrink-0 items-center gap-1">
         <span className="evaluation-meta mr-1 tabular-nums">{position.index + 1} of {position.total}</span>
         <Button variant="ghost" size="icon-sm" aria-label="Previous case" disabled={position.index <= 0} onClick={() => onMove(-1)}><ChevronLeft aria-hidden="true" /></Button>

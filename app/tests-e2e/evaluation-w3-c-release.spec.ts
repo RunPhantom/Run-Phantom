@@ -86,6 +86,10 @@ test("after a check changed, the baseline is graded again without an agent call"
   await expect(dialog).toHaveCount(0);
   await expect(pane.getByRole("button", { name: /New cases/ })).toHaveCount(0);
   await expect(pane.getByRole("button", { name: "Still passing 1" })).toBeVisible();
+  await page.goto(`${url}/evaluations/experiments`);
+  const row = (name: string) => page.getByRole("region", { name: "Experiment list" }).getByRole("row").filter({ has: page.getByRole("button", { name: `Open experiment ${name}`, exact: true }) });
+  await expect(row("support-agent 1.4")).toContainText("against support-agent 1.2");
+  await expect(row("support-agent 1.2 on r3").first()).not.toContainText("against");
   const list = await call<Experiment[]>(request, url, "/experiments");
   expect(list.filter(item => item.derivedFrom).every(item => item.derivedFrom!.experimentId === before.id)).toBe(true);
 });
@@ -220,4 +224,12 @@ test("two selected experiments open a comparison, and more open as repeats", asy
   await page.getByRole("group", { name: "Selected experiments" }).getByRole("button", { name: "Compare" }).click();
   await expect(comparison(page).getByRole("combobox", { name: "Compare baseline" })).toHaveValue(before.id);
   await expect(comparison(page).getByRole("combobox", { name: "Compare candidate" })).toHaveValue(after.id);
+});
+
+test("a list row says how many cases could not be compared, instead of only two zeros", async ({ page, request, runPhantom: { url } }) => {
+  const { dataset, oldRuns } = await seedShop(request, url);
+  await gradeRuns(request, url, dataset, oldRuns, "same runs again");
+  await page.goto(`${url}/evaluations/experiments`);
+  const row = page.getByRole("region", { name: "Experiment list" }).getByRole("row", { name: /same runs again/ });
+  await expect(row).toContainText("0 regressions"); await expect(row).toContainText("10 could not compare");
 });
