@@ -223,11 +223,13 @@ test("leaving after a failed addition says so, and Back returns to the open item
   await expect(page.getByRole("region", { name: "Captured run" })).toContainText("Question 1");
   await page.getByRole("button", { name: "Add regressions and live check failures" }).click();
   await page.getByRole("button", { name: "Add 2 runs" }).click();
+  await expect(page.getByText("Adding runs… 1 of 2")).toBeVisible();
   await page.getByRole("link", { name: /Home/ }).first().click();
   const failed = page.getByRole("dialog", { name: "2 runs could not be added" });
   await expect(failed).toContainText("Stay on this page to see which ones and why.");
   await failed.getByRole("button", { name: "Stay on this page" }).click();
   await expect(page.getByRole("alert")).toContainText("2 runs could not be added.");
+  for (const id of ["gone1", "gone2"]) await expect(page.getByRole("alert")).toContainText(`agent ${id}: `);
   // Once the message is gone, a later dialog must not refer to it.
   await page.getByRole("textbox", { name: "Review note" }).fill("Checked");
   await expect(page.getByRole("alert")).toHaveCount(0);
