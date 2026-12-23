@@ -227,7 +227,8 @@ function summary(evidence: GateEvidence): string[] {
 
 async function run(flags: Flags, daemon: Daemon, signal: AbortSignal): Promise<number> {
   const plan = parsePlan(flags), dataset = await readFileCases(flags.file);
-  // A looser flag must be found before anything is sent.
+  // A report that cannot be saved and a looser flag must be found before anything is sent.
+  if (plan.output && await stat(plan.output).then(() => true, () => false)) stop("Could not create the report file, because it exists. Choose a new path.");
   const policy = tightenGate(dataset.gate ?? null, plan.gate), rubrics = dataset.cases.reduce((sum, item) => sum + item.rules.filter(rule => rule.kind === "rubric").length, 0);
   if (rubrics && !plan.judges) stop(`${plural(rubrics, "check")} in this file ${rubrics === 1 ? "uses" : "use"} a model judge. Add --allow-judges, --max-judge-calls and --max-judge-cost-usd to allow it.`);
   await daemon.connect();

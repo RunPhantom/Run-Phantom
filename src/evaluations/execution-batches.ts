@@ -255,8 +255,7 @@ export class BatchRunner {
 
   get(id: string): ExecutionBatch {
     this.#executions.capture();
-    // A verdict without them could be a pass that is already known to be wrong.
-    if (!this.#watch.settle(id)) throw new EvaluationError("Late steps are still being recorded. Try again in a moment.", 503);
+    this.#watch.settle(id);
     return this.#view(this.#row(id));
   }
   /** The newest first, so a page that was closed can find its batch again. */
@@ -267,7 +266,7 @@ export class BatchRunner {
 
   #view(row: Row): ExecutionBatch {
     const record = this.#record(row), { runsPerCase, minPassing } = record, running = row.status === "running";
-    const changed = record.graded.filter(item => item.late), late = new Set(changed.map(item => `${item.pass}:${item.caseId}`)), lateCases = new Set(changed.map(item => item.caseId));
+    const changed = record.graded.filter(item => item.late || this.#watch.changed(item.runId)), late = new Set(changed.map(item => `${item.pass}:${item.caseId}`)), lateCases = new Set(changed.map(item => item.caseId));
     // A run whose trace grew afterwards was graded on part of the evidence, so it proves nothing either way.
     const passes = batchPasses(row.id).filter(experiment => experiment.status !== "queued" && experiment.status !== "running").map((experiment): Experiment => ({ ...experiment,
       results: experiment.results.map(result => late.has(`${experiment.batch!.pass}:${result.caseId}`) ? { ...result, status: "inconclusive", checks: [] } : result) }));

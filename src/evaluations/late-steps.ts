@@ -2,9 +2,9 @@ import { createHash } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import { getReplayTraces } from "../replay-map";
 import type { TraceState } from "./execution-protocol";
-import type { Experiment } from "./protocol";
+import type { CaseResult, Experiment } from "./protocol";
 import { aggregate } from "./service";
-import { amendExperiment, getExperiment } from "./store";
+import { amendExperiment, getExperimentRecord } from "./store";
 import { EvaluationError } from "./validation";
 
 export const LATE_STEPS = "The trace changed after it was graded, so this result is unknown.";
@@ -32,9 +32,21 @@ export function changedSince(db: Database, { runId, attemptId, digest }: GradedT
 }
 
 const unfinished = ({ status }: Pick<Experiment, "status">) => status === "queued" || status === "running";
+/** Changes the experiment and returns true when a finished result was still standing. */
+export function takeBack(experiment: Experiment, affected: (result: CaseResult) => boolean): boolean {
+  if (unfinished(experiment)) return false;
+  const results = experiment.results.filter(result => affected(result) && (result.snapshot.complete || result.checks.some(check => check.reason !== LATE_STEPS)));
+  for (const result of results) {
+    result.snapshot = { ...result.snapshot, complete: false, warnings: [...result.snapshot.warnings, LATE_STEPS] };
+    // What the judge used stays on record. It was spent.
+    result.checks = result.checks.map(check => ({ ...check, status: "inconclusive", score: null, reason: LATE_STEPS }));
+  }
+  if (results.length) aggregate(experiment);
+  return results.length > 0;
+}
 /**
- * Takes the verdict back in the saved experiment and in every regrade of its evidence, because pages, reports and gates
- * read only those. Returns false while one of them is still being graded. Call it again after that.
+ * Saves that in the experiment and in every regrade of its evidence. Returns false while one of them is still being
+ * graded. Call it again after that.
  */
 export function withdrawResults(db: Database, experimentId: string, caseIds: ReadonlySet<string>): boolean {
   return db.transaction(() => {
@@ -45,17 +57,9 @@ export function withdrawResults(db: Database, experimentId: string, caseIds: Rea
       seen.add(id);
       open.push(...(db.query("SELECT id FROM evaluation_experiments WHERE json_extract(summary,'$.derivedFrom.experimentId')=?").all(id) as Array<{ id: string }>).map(row => row.id));
       let experiment: Experiment;
-      try { experiment = getExperiment(id); } catch (error) { if (error instanceof EvaluationError && error.status === 404) continue; throw error; }
-      if (unfinished(experiment)) { done = false; continue; }
-      const affected = experiment.results.filter(result => caseIds.has(result.caseId) && result.checks.some(check => check.reason !== LATE_STEPS));
-      if (!affected.length) continue;
-      for (const result of affected) {
-        result.snapshot = { ...result.snapshot, complete: false, warnings: [...result.snapshot.warnings, LATE_STEPS] };
-        // What the judge used stays on record. It was spent.
-        result.checks = result.checks.map(check => ({ ...check, status: "inconclusive", score: null, reason: LATE_STEPS }));
-      }
-      aggregate(experiment);
-      amendExperiment(experiment);
+      try { ({ experiment } = getExperimentRecord(id)); } catch (error) { if (error instanceof EvaluationError && error.status === 404) continue; throw error; }
+      if (unfinished(experiment)) done = false;
+      else if (takeBack(experiment, result => caseIds.has(result.caseId))) amendExperiment(experiment);
     }
     return done;
   }).immediate();

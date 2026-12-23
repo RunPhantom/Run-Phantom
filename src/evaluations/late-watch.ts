@@ -1,24 +1,27 @@
 import type { Database } from "bun:sqlite";
 import { getReplayTraces } from "../replay-map";
-import { changedSince, withdrawResults, type GradedTrace } from "./late-steps";
+import { changedSince, takeBack, withdrawResults, type GradedTrace } from "./late-steps";
+import { correctReads } from "./store";
 
 /** One graded case in the record of a batch. `late` stays, also when the trace is deleted afterwards. */
 export type GradedCase = { pass: number; caseId: string; late?: true } & GradedTrace;
-const POLL_MS = 500, MAX_RETRY_MS = 30_000;
+const POLL_MS = 500, MAX_RETRY_MS = 5000;
 /** Traces checked in one go after a start, so that a large history does not hold up everything else. */
 const CHUNK = 10;
-const add = (list: Map<string, Set<string>>, batchId: string, runId: string) => { list.set(batchId, (list.get(batchId) ?? new Set()).add(runId)); };
+type ByBatch = Map<string, Set<string>>;
+const add = (list: ByBatch, batchId: string, runId: string) => { list.set(batchId, (list.get(batchId) ?? new Set()).add(runId)); };
 
 /**
  * Follows the traces that batches graded. A change is recorded in the batch and taken back in every saved result.
- * Nothing is dropped from the lists below before it is recorded, because the database can be busy at any moment.
+ * The database can be busy or full at any moment, so a change stays in memory until all of that is written, and every
+ * result that is read until then is corrected on the way.
  */
 export class LateStepWatch {
   readonly #batchesOf = new Map<string, Set<string>>(); readonly #attempts = new Map<string, { batchId: string; runId: string }>();
   /** Runs with new steps, and by batch the graded runs to compare: those with news at once, those that only might have some in small parts. */
-  readonly #updated = new Set<string>(); readonly #due = new Map<string, Set<string>>(); readonly #unsure = new Map<string, Set<string>>();
-  /** Batches whose saved results are to be taken back. */
-  readonly #withdrawing = new Set<string>();
+  readonly #updated = new Set<string>(); readonly #due: ByBatch = new Map(); readonly #unsure: ByBatch = new Map();
+  /** Graded runs that did change, by batch, until everything saved about them says so. */
+  readonly #changed: ByBatch = new Map();
   #cancel: (() => void) | null = null;
   #failures = 0;
 
@@ -28,12 +31,17 @@ export class LateStepWatch {
       AND EXISTS(SELECT 1 FROM json_each(b.experiment_ids) e JOIN evaluation_experiments x ON x.id=e.value)`).iterate() as Iterable<{ id: string; graded: string }>) {
       this.follow(id, JSON.parse(graded) as GradedCase[]);
     }
+    correctReads({
+      runIds: () => [...this.#changed.values()].flatMap(runs => [...runs]),
+      // A run that a person chose was graded as it was at that moment, so only results of agent calls are corrected.
+      correct: experiment => { if (this.#changed.size && (experiment.batch || experiment.derivedFrom)) takeBack(experiment, result => this.changed(result.runId)); },
+    });
   }
 
   /** Each trace is compared once more now, because it could change between its grading and this call. */
   follow(batchId: string, graded: readonly GradedCase[]): void {
     for (const { runId, attemptId, late } of graded) {
-      if (late) { this.#withdrawing.add(batchId); continue; }
+      if (late) { add(this.#changed, batchId, runId); continue; }
       this.#batchesOf.set(runId, (this.#batchesOf.get(runId) ?? new Set()).add(batchId));
       this.#attempts.set(attemptId, { batchId, runId });
       add(this.#unsure, batchId, runId);
@@ -46,11 +54,13 @@ export class LateStepWatch {
     for (const id of runIds) this.#updated.add(id);
     this.#schedule(0);
   }
-  /** True when everything that arrived for this batch until now is in its record. */
-  settle(batchId: string): boolean { this.#work(batchId); return !this.#updated.size && !this.#due.has(batchId) && !this.#unsure.has(batchId); }
+  /** Looks at everything that arrived for this batch until now. */
+  settle(batchId: string): void { this.#work(batchId); }
+  /** Whether a graded run is known to have changed and that is not written everywhere yet. */
+  changed(runId: string): boolean { return [...this.#changed.values()].some(runs => runs.has(runId)); }
   forget(): void {
     this.#cancel?.(); this.#cancel = null;
-    for (const list of [this.#batchesOf, this.#attempts, this.#updated, this.#due, this.#unsure, this.#withdrawing]) list.clear();
+    for (const list of [this.#batchesOf, this.#attempts, this.#updated, this.#due, this.#unsure, this.#changed]) list.clear();
   }
 
   #schedule(ms: number): void {
@@ -62,23 +72,25 @@ export class LateStepWatch {
   #work(only?: string): void {
     // A new owner of the profile does this at its own start.
     try { this.assertOwner(); } catch { return; }
+    let failure: unknown = null;
     try {
       this.#resolve();
       this.#compare(this.#due, Infinity, only);
       this.#compare(this.#unsure, only === undefined ? CHUNK : Infinity, only);
-      for (const id of this.#withdrawing) if (this.#withdraw(id)) this.#withdrawing.delete(id);
-      this.#failures = 0;
-    } catch (error) { if (!this.#failures++) console.error("[runphantom] Late steps of a graded trace could not be recorded yet. Run Phantom keeps trying.", error); }
-    if (this.#updated.size || this.#due.size || this.#unsure.size || this.#withdrawing.size) this.#schedule(this.#failures ? Math.min(POLL_MS * 2 ** (this.#failures - 1), MAX_RETRY_MS) : this.#due.size || this.#unsure.size ? 0 : POLL_MS);
-  }
-  #compare(list: Map<string, Set<string>>, limit: number, only: string | undefined): void {
-    for (const batchId of only === undefined ? [...list.keys()] : [only]) {
-      const waiting = list.get(batchId), runs = new Set(waiting ? [...waiting].slice(0, limit) : []);
-      if (!waiting || !runs.size) continue;
-      limit -= runs.size;
-      if (this.#mark(batchId, runs)) this.#withdrawing.add(batchId);
-      for (const id of runs) waiting.delete(id);
-      if (!waiting.size) list.delete(batchId);
+    } catch (error) { failure = error; }
+    // One damaged record must not keep the others from being written.
+    for (const [batchId, runs] of this.#changed) if (only === undefined || only === batchId) try {
+      this.#mark(batchId, runs);
+      if (this.#withdraw(batchId)) this.#changed.delete(batchId);
+    } catch (error) {
+      failure = error;
+      // Each further try would wait for the same lock again.
+      if ((error as { code?: unknown }).code === "SQLITE_BUSY") break;
+    }
+    if (failure === null) this.#failures = 0;
+    else if (!this.#failures++) console.error("[runphantom] Late steps of a graded trace could not be recorded yet. Run Phantom keeps trying.", failure);
+    if (this.#updated.size || this.#due.size || this.#unsure.size || this.#changed.size) {
+      this.#schedule(this.#failures ? Math.min(POLL_MS * 2 ** (this.#failures - 1), MAX_RETRY_MS) : this.#due.size || this.#unsure.size ? 0 : POLL_MS);
     }
   }
   /** An update can belong to a graded run, or to another run that claims the same call. */
@@ -92,23 +104,35 @@ export class LateStepWatch {
     for (const [attemptId, { batchId, runId }] of this.#attempts) if (getReplayTraces(attemptId).some(id => this.#updated.has(id))) add(this.#due, batchId, runId);
     this.#updated.clear();
   }
-  #mark(batchId: string, runs: ReadonlySet<string>): boolean {
-    return this.db.transaction(() => {
+  /** Only reads, so it finds a change also while nothing can be written. */
+  #compare(list: ByBatch, limit: number, only: string | undefined): void {
+    for (const batchId of only === undefined ? [...list.keys()] : [only]) {
+      const waiting = list.get(batchId), runs = new Set(waiting ? [...waiting].slice(0, limit) : []);
+      if (!waiting || !runs.size) continue;
+      limit -= runs.size;
+      for (const item of this.#graded(batchId)?.graded ?? []) if (runs.has(item.runId) && !item.late && changedSince(this.db, item)) add(this.#changed, batchId, item.runId);
+      for (const id of runs) waiting.delete(id);
+      if (!waiting.size) list.delete(batchId);
+    }
+  }
+  #graded(batchId: string): { graded: GradedCase[]; experiments: string[] } | null {
+    const row = this.db.query("SELECT json_extract(record,'$.graded') graded,experiment_ids experiments FROM dataset_execution_batches WHERE id=? AND record IS NOT NULL").get(batchId) as { graded: string; experiments: string } | null;
+    return row && { graded: JSON.parse(row.graded) as GradedCase[], experiments: JSON.parse(row.experiments) as string[] };
+  }
+  #mark(batchId: string, runs: ReadonlySet<string>): void {
+    this.db.transaction(() => {
       const row = this.db.query("SELECT record FROM dataset_execution_batches WHERE id=? AND record IS NOT NULL").get(batchId) as { record: string } | null;
-      if (!row) return false;
-      const record = JSON.parse(row.record) as { graded: GradedCase[] }, changed = record.graded.filter(item => runs.has(item.runId) && !item.late && changedSince(this.db, item));
+      if (!row) return;
+      const record = JSON.parse(row.record) as { graded: GradedCase[] }, changed = record.graded.filter(item => runs.has(item.runId) && !item.late);
       for (const item of changed) item.late = true;
       if (changed.length) this.db.query("UPDATE dataset_execution_batches SET record=? WHERE id=?").run(JSON.stringify(record), batchId);
-      return changed.length > 0;
     }).immediate();
   }
   /** False while a result is still being graded, so that it is taken back afterwards. */
   #withdraw(batchId: string): boolean {
-    const row = this.db.query("SELECT json_extract(record,'$.graded') graded,experiment_ids experiments FROM dataset_execution_batches WHERE id=? AND record IS NOT NULL").get(batchId) as { graded: string; experiments: string } | null;
-    if (!row) return true;
-    const graded = JSON.parse(row.graded) as GradedCase[];
-    return (JSON.parse(row.experiments) as string[]).map((experimentId, index) => {
-      const cases = new Set(graded.filter(item => item.late && item.pass === index + 1).map(item => item.caseId));
+    const saved = this.#graded(batchId);
+    return !saved || saved.experiments.map((experimentId, index) => {
+      const cases = new Set(saved.graded.filter(item => item.late && item.pass === index + 1).map(item => item.caseId));
       return !cases.size || withdrawResults(this.db, experimentId, cases);
     }).every(Boolean);
   }

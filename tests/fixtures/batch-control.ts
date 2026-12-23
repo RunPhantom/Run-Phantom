@@ -123,16 +123,25 @@ await play({
     agent.reply = async body => { const trace = newTrace(body); traces.push(trace); await sendTool(trace, "refund"); await sendRoot(trace, body.userMessage); };
     const revision = await importDataset(file(1, { rules: [oneRefund] }));
     const block = (when: string) => db().run(`CREATE TRIGGER blocked BEFORE ${when} BEGIN SELECT RAISE(ABORT,'busy'); END`), unblock = () => db().run("DROP TRIGGER blocked");
-    const withdrawn = (value: ExecutionBatch) => until(() => experiment(value.experimentIds[0]), item => item.verdict === "inconclusive", 10_000);
-    for (const between of [async () => {}, restart]) {
-      const graded = await run(revision);
-      block("UPDATE ON dataset_execution_batches");
-      await sendTool(traces.at(-1)!, "refund");
-      // The saved result cannot be trusted now, so no verdict is given.
-      await api(`${BATCHES}/${graded.id}`, 503);
-      await between(); unblock();
+    const stored = (id: string) => (db().query("SELECT json_extract(data,'$.verdict') verdict FROM evaluation_experiments WHERE id=?").get(id) as { verdict: string }).verdict;
+    const withdrawn = (value: ExecutionBatch) => until(async () => stored(value.experimentIds[0]), verdict => verdict === "inconclusive", 10_000);
+    for (const [between, table] of [[async () => {}, "dataset_execution_batches"], [restart, "dataset_execution_batches"], [restart, "evaluation_experiments"]] as const) {
+      const graded = await run(revision), [id] = graded.experimentIds, other = await importDataset(file(1)), healthy = await run(other);
+      const [trace, beside] = traces.slice(-2);
+      block(`UPDATE ON ${table} WHEN new.id IN ('${graded.id}','${id}')`);
+      await sendTool(trace, "refund");
+      // Nothing can be written now, and still no reader may get the pass.
+      assert.equal(stored(id), "pass");
+      const honest = async () => {
+        assert.deepEqual([(await experiment(id)).verdict, (await report(id)).gate.decision], ["inconclusive", "blocked"]);
+        assert.deepEqual((await api<Experiment[]>("/api/evaluations/experiments")).filter(item => item.id === id || item.id === healthy.experimentIds[0]).map(item => item.verdict), ["pass", "inconclusive"]);
+        for (const value of [await batch(graded.id), ...(await api<{ items: ExecutionBatch[] }>(`${BATCHES}?datasetId=${revision.datasetId}`)).items.filter(item => item.id === graded.id)]) assert.deepEqual([value.cases[0].status, value.cases[0].lateSteps], ["inconclusive", true]);
+      };
+      await honest(); assert.equal(stored(id), "pass");
+      await between(); await honest(); unblock();
       await withdrawn(graded);
-      assert.equal((await report(graded.experimentIds[0])).gate.decision, "blocked");
+      // One result that cannot be written does not hold up another.
+      block(`UPDATE ON evaluation_experiments WHEN new.id='${id}'`); await sendTool(beside, "late"); await withdrawn(healthy); unblock();
     }
     const graded = await run(revision);
     block("DELETE ON runs"); await api("/api/clear", 500, {}); unblock();

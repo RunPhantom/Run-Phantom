@@ -140,7 +140,7 @@ function evictable(tx: Transaction, needed: number, newBatch: string | undefined
 /** Every saved pass of one batch, in pass order. */
 export function batchPasses(batchId: string): Experiment[] {
   return getDrizzleDb().select({ data: experiments.data }).from(experiments).where(eq(batchOf, batchId)).all()
-    .map(row => { const experiment = JSON.parse(row.data) as Experiment; validateFrozenDefinitions(experiment); return experiment; })
+    .map(row => { const experiment = JSON.parse(row.data) as Experiment; validateFrozenDefinitions(experiment); return corrected(experiment); })
     .sort((a, b) => (a.batch?.pass ?? 0) - (b.batch?.pass ?? 0));
 }
 const sha256 = (value: string) => createHash("sha256").update(value).digest("hex");
@@ -179,7 +179,12 @@ export function getExperimentRecord(id: string) {
   const experiment = JSON.parse(row.data) as Experiment; validateFrozenDefinitions(experiment);
   return { experiment, token: row.job_token, completedChecks: row.completed_checks };
 }
-export function getExperiment(id: string): Experiment { return getExperimentRecord(id).experiment; }
+/** What is known about saved results before it could be written. Every reader of a result goes through it. */
+export interface ReadCorrection { runIds: () => string[]; correct: (experiment: Experiment) => void }
+let correction: ReadCorrection | null = null;
+export function correctReads(value: ReadCorrection | null): void { correction = value; }
+function corrected(experiment: Experiment): Experiment { correction?.correct(experiment); return experiment; }
+export function getExperiment(id: string): Experiment { return corrected(getExperimentRecord(id).experiment); }
 export function readExperimentSelection(ids: string[], consume: (experiment: Experiment) => void): TrialRatings {
   parseTrialSelection({ experimentIds: ids });
   const ratings: TrialRatings = new Map();
@@ -202,7 +207,7 @@ function readFrozenSelection(ids: string[], consume: (experiment: Experiment) =>
       try { experiment = JSON.parse(row.data) as Experiment; }
       catch { throw new EvaluationError("Frozen experiment evidence is invalid", 409); }
       validateFrozenDefinitions(experiment);
-      consume(experiment);
+      consume(corrected(experiment));
     }
     if (!ratings) return;
     // Read only the ratings in the same snapshot, using the review history's tie breaker.
@@ -218,8 +223,12 @@ function readFrozenSelection(ids: string[], consume: (experiment: Experiment) =>
   });
 }
 export function listExperiments(): ExperimentSummary[] {
+  const runIds = correction?.runIds() ?? [];
+  const doubted = new Set(!runIds.length ? [] : (getDrizzleDb().$client.query("SELECT DISTINCT experiment_id id FROM evaluation_case_index WHERE run_id IN (SELECT value FROM json_each(?))").all(JSON.stringify(runIds)) as Array<{ id: string }>).map(row => row.id));
   return getDrizzleDb().select({ summary: experiments.summary }).from(experiments).orderBy(desc(experiments.created_at)).limit(L.MAX_EXPERIMENTS).all()
-    .map((row) => JSON.parse(row.summary));
+    .map((row) => { const summary = JSON.parse(row.summary) as ExperimentSummary; if (!doubted.has(summary.id)) return summary;
+      // A damaged record must not take the whole list with it.
+      try { return summarize(getExperiment(summary.id)); } catch { return { ...summary, verdict: "inconclusive" as const }; } });
 }
 /** Totals across every stored experiment summary; summaries frozen before judge usage recording are counted, not guessed. */
 export function judgeSpendTotals(): { experiments: number; experimentsWithJudgeCalls: number; experimentsWithoutUsageRecord: number; spend: JudgeSpend | null } {

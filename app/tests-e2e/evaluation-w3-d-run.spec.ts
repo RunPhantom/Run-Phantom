@@ -158,6 +158,8 @@ test.describe("with a local agent", () => {
   });
 
   test("a finished run is compared with the result before it, and later steps take its passes back", async ({ page, request, runPhantom: { url, runtime } }, info) => {
+    // Three agent runs, and three waits for a page that looks again every five seconds.
+    test.setTimeout(120_000);
     let release = () => {}, held: Promise<void> | null = null, bad = -1;
     let answer: (() => string) | null = null;
     const hold = () => { held = new Promise<void>(resolve => { release = resolve; }); };
@@ -220,10 +222,17 @@ test.describe("with a local agent", () => {
       const claim = (call: AgentCall) => sendTrace(url, { input: call.userMessage, output: "I refunded it.", eventId: call.replayRunId });
       await claim(calls.find((call, position) => position >= sent && call.userMessage === question(ORDERS[1]))!);
       await expect(page.getByRole("region", { name: "Experiment comparison" }).getByRole("status").first()).toContainText("Regressions: 0", { timeout: 10_000 });
-      await page.goto(`${url}/evaluations/experiments/${third}`);
-      await expect(page.getByText(/2 \/ 4 cases passed/)).toBeVisible();
+      await page.getByRole("list", { name: "Compared cases" }).getByRole("button", { name: ORDERS[2] }).click();
+      const evidence = page.getByRole("region", { name: "Candidate evidence" });
+      await expect(evidence.getByText("Pass", { exact: true })).toBeVisible();
       await claim(calls.find((call, position) => position >= sent && call.userMessage === question(ORDERS[2]))!);
-      await expect(page.getByText(/1 \/ 4 cases passed/)).toBeVisible({ timeout: 10_000 });
+      await expect(evidence.getByText("Inconclusive", { exact: true })).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByRole("region", { name: "Experiment comparison" }).getByText("The trace changed after it was graded, so this result is unknown.").first()).toBeVisible({ timeout: 10_000 });
+      await capture(page, name => info.outputPath(name), "comparison-late", "main");
+      await page.goto(`${url}/evaluations/experiments/${third}`);
+      await expect(page.getByText(/1 \/ 4 cases passed/)).toBeVisible();
+      await claim(calls.find((call, position) => position >= sent && call.userMessage === question(ORDERS[0]))!);
+      await expect(page.getByText(/0 \/ 4 cases passed/)).toBeVisible({ timeout: 10_000 });
       await expect(page.getByText("The trace changed after it was graded, so this result is unknown.").first()).toBeVisible();
       await capture(page, name => info.outputPath(name), "experiment-late", "main");
 
