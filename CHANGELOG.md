@@ -9,8 +9,9 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 - **Checks read JSON inside a reply.** A field or shape check can now read JSON
   that stands in a code block or between words. If a reply holds two JSON
-  values, or JSON mixed with something else, the check decides nothing. A check that needs the whole
-  reply to be JSON still fails, and now says that JSON was there.
+  values, or JSON mixed with something else, the check decides nothing. A check
+  that needs the whole reply to be JSON still fails, and now says that JSON was
+  there. ([#253](https://github.com/RunPhantom/Run-Phantom/pull/253))
 - **Approved baselines, regrading and one release gate.** Approve a result as
   the baseline of its dataset, change checks and regrade saved evidence without
   running the agent again, and read one release decision that the page, the

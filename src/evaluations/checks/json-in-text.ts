@@ -52,6 +52,14 @@ function hasLaterBlock(part: string): boolean {
 }
 const JSON_FENCE = /(?:`{3}|~{3})json\s*$/i;
 
+/** `{status: "open"}` or `{'status': 'open'}`. Not JSON, but it may be the answer that the reader means. */
+const LOOSE_START = /^\{\s*(?:['\u2018\u201C]?[\w$-]+['\u2019\u201D]?\s*:|"|$)/;
+/** Whether the text beside the only value found shows that the value is a part of something, or not the only one. */
+function hasOtherJson(outside: string, skipped: readonly string[], ownFence: boolean): boolean {
+  return FIELD.test(outside) || /[}\]]/.test(outside) || skipped.some(part => LOOSE_START.test(part))
+    || (outside.match(/(?:`{3}|~{3})json\b/gi)?.length ?? 0) > Number(ownFence);
+}
+
 /**
  * The one JSON value of a reply that may also hold prose and code fences. It has to stand on its own: a value inside other
  * brackets can be part of something larger. More than one candidate gives no answer, because choosing one could pass a check on
@@ -63,16 +71,22 @@ export function findJson(text: string): FoundJson {
     const whole = readJson(text);
     if (whole.found !== "broken") return whole;
   }
-  const candidates: FoundJson[] = [], bracket = /[{[]/g;
+  const candidates: FoundJson[] = [], skipped: string[] = [], bracket = /[{[]/g;
+  let outside = "", from = 0, ownFence = false;
   for (let match = bracket.exec(text); match && candidates.length < 2; match = bracket.exec(text)) {
     const end = closingEnd(text, match.index), part = text.slice(match.index, end ?? undefined), read = end === null ? { found: "broken" as const } : readJson(part);
-    if (read.found === "unclear") candidates.push(read);
-    else if (read.found === "value") { if (hasFields(read.value) || JSON_FENCE.test(text.slice(Math.max(0, match.index - 32), match.index))) candidates.push(read); }
+    const fenced = JSON_FENCE.test(text.slice(Math.max(0, match.index - 32), match.index));
+    outside += `${text.slice(from, match.index)} `; from = end ?? text.length;
+    if (read.found === "unclear" || read.found === "value" && (fenced || hasFields(read.value))) { candidates.push(read); ownFence = fenced; }
     // Cut JSON takes everything behind it along, also a later code block with fields of its own.
-    else if (JSON_START.test(part)) candidates.push(end === null && hasLaterBlock(part) ? { found: "mixed" } : read);
+    else if (JSON_START.test(part)) candidates.push(end === null && hasLaterBlock(part) ? { found: "mixed" } : { found: "broken" });
     else if (FIELD.test(part)) candidates.push({ found: "mixed" });
+    else skipped.push(part);
     if (end === null) break;
     bracket.lastIndex = end;
   }
-  return candidates.length === 0 ? { found: "none" } : candidates.length > 1 ? { found: "several" } : candidates[0];
+  if (candidates.length === 0) return { found: "none" };
+  if (candidates.length > 1) return { found: "several" };
+  const [only] = candidates;
+  return only.found !== "broken" && hasOtherJson(outside + text.slice(from), skipped, ownFence) ? { found: "mixed" } : only;
 }

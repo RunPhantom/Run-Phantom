@@ -41,6 +41,12 @@ describe("JSON inside a response", () => {
     for (const reply of [`{\n  // previous\n  "previous": ${ORDER},\n  "status": "open"\n}`, `{ /* draft */ "previous": ${ORDER} }`, `{'order': ${ORDER}, 'note': 'x'}`, `Result: {order: ${ORDER}}`, `Result: {order: ${ORDER}`, `{${ORDER}}`, `{{ ${ORDER} }}`,
       `Use {"name} here. Result: ${ORDER}`, `${block('{"status":', "")}\n${block(ORDER, "")}`, `> {\n>   "status": "paid"\n> }`]) expect([reply, check(reply).status, check(reply).reason]).toEqual([reply, "inconclusive", "The JSON in the response is mixed with other text, so it is unclear what to check."]);
   });
+  test("what stands around the only value can show that it is not the answer", () => {
+    const rest = `"previous": ${ORDER}, "status": "open"}`;
+    for (const reply of [rest, block(rest), `{"status":"paid"}, "status":"open"}`, `${ORDER}}`, `1, ${ORDER}]`, `${ORDER}\n${FENCE}json\n{\n  "`, `${ORDER}\n{"status"`, `${ORDER}\n{`,
+      ...['{status: open}', '"open"', "[]"].map(other => `Example ${ORDER}\n${block(other)}`), `Example ${ORDER}\n${FENCE}json title\n[]\n${FENCE}`, `Example ${ORDER}\n> ${FENCE}json\n> []\n> ${FENCE}`,
+      `Example ${ORDER}. Result: {status: "open"}`, `Example ${ORDER}. Result: {'status': 'open'}`, `Example ${ORDER}. Result: {\u201Cstatus\u201D: 1}`]) expect([reply, check(reply).status]).toEqual([reply, "inconclusive"]);
+  });
   test("broken or cut JSON fails, and a part of it is never taken for the answer", () => {
     for (const reply of [`{"order": ${ORDER}, oops}`, `Result: {"order": ${ORDER}`, block(`{"order": ${ORDER},}`), block(`{"order": ${ORDER}`), `${FENCE}json\n{"order": ${ORDER}`]) {
       expect([reply, check(reply)]).toMatchObject([reply, { status: "fail", reason: "The JSON in the response is not valid or not complete." }]);

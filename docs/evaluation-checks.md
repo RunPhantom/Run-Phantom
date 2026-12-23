@@ -43,7 +43,7 @@ Some rules apply to all of them:
   cut, withheld or not captured at all, it might hide such a request, so no tool can be proven unused.
 - "Response is valid JSON" needs the whole response to be JSON. Fields and shapes do too, unless you allow JSON in a code
   block or between other text (`"inText": true` in a file). Then the one JSON object or list of the response is read. The check cannot
-  decide when there are two, in a code block or not, or when JSON is mixed with something else, such as comments. Broken or cut JSON fails.
+  decide when there are two, in a code block or not, or when the text around it looks like more JSON. Broken or cut JSON fails.
   Between words, `{}` and a list without objects, such as `[1]`, do not count as JSON.
 - Unreadable, redacted, masked or cut-off values cannot be checked. They are never treated as empty.
 - A mask is a marker in brackets such as `[REDACTED]`, `<masked>` or `<EMAIL_ADDRESS>`, four or more stars, or a crossed-out
