@@ -337,17 +337,31 @@ test.each([
   expect(polls).toBeGreaterThan(1); expect(alive(owned.child.pid!)).toBe(false);
 }, 20_000);
 
-test("an older process with a reused parent number is no part of the tree", async () => {
+/** Stops a process while each look at the process table shows a live, older one as its child, with the birth that `birthOf` makes of that of the parent. */
+async function stopBeside(birthOf: (parent: string, look: number) => string | null) {
   const older = launchOwnedProcess(process.execPath, ["-e", 'console.log("ready");setInterval(()=>{},1000)'], root, process.env);
   let owned: ReturnType<typeof launchOwnedProcess> | undefined;
   try {
-    await ready(older); await older.identity; await Bun.sleep(50);
-    const own = observedProcess(async () => (await runtime.processRows()).map(row => row.pid === older.child.pid ? { ...row, parent: own.child.pid! } : row));
+    await ready(older); const real = await older.identity, pid = older.child.pid!; await Bun.sleep(50);
+    let looks = 0;
+    const own = observedProcess(async () => {
+      const parent = (await own.identity)!, birth = birthOf(parent.slice(parent.indexOf(":") + 1), ++looks);
+      return [...(await runtime.processRows()).filter(row => row.pid !== pid), { pid, parent: own.child.pid!, identity: birth === null ? real! : `${pid}:${birth}` }];
+    });
     owned = own;
-    await ready(own); await own.identity;
-    expect((await stopOwnedProcess(own)).closeObserved).toBe(true); owned = undefined;
-    expect(alive(older.child.pid!)).toBe(true);
-  } finally { if (owned) await stopOwnedProcess(owned); await stopOwnedProcess(older); }
+    await ready(own); await own.identity; while (looks < 2) await Bun.sleep(25);
+    const { closeObserved } = await stopOwnedProcess(own); owned = undefined;
+    return { closeObserved, olderAlive: alive(pid) };
+  } finally { if (owned) await stopOwnedProcess(owned).catch(() => {}); await stopOwnedProcess(older); }
+}
+test("an older process with a reused parent number is no part of the tree", async () => {
+  expect(await stopBeside(() => null)).toEqual({ closeObserved: true, olderAlive: true });
+}, 20_000);
+test("a child that ended is no failure when its number belongs to another process", async () => {
+  expect(await stopBeside(parent => parent)).toEqual({ closeObserved: true, olderAlive: true });
+}, 20_000);
+test("a number that two children had one after the other names the later one", async () => {
+  expect(await stopBeside((parent, look) => look === 1 ? parent : parent.replace(/\d+(?=\D*$)/, "$&1"))).toEqual({ closeObserved: true, olderAlive: true });
 }, 20_000);
 
 test("the order of two births is read in the form of each system", () => {
