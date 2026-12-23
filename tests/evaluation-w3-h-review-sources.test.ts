@@ -21,6 +21,7 @@ describe("live check failures offered for review", () => {
     expect(readTrends([{ check, trend: trend([0], 0) }], 1)).toMatchObject({ clean: null, gaps: ["1 more live check was not looked at."] });
     expect(readTrends([{ check, trend: { ...trend([0], 0), missed: 2, waiting: 1 } }])).toMatchObject({ clean: null, gaps: ["Refund once: 3 runs were not checked."] });
     expect(readTrends([{ check, trend: { ...trend([0], 0), days: [{ ...day(0), inconclusive: 9 }] } }])).toMatchObject({ clean: null, gaps: ["Refund once: 9 runs could not be checked."] });
+    expect(readTrends([{ check, trend: trend([0], 0) }], 0, 1)).toMatchObject({ clean: null, gaps: ["1 switched-off live check was not looked at."] });
     expect(readTrends([]).clean).toBeNull();
     const some = readTrends([{ check, trend: trend([3], 2) }]);
     expect(some.sources.map(item => item.label)).toEqual(["Refund once: 2 recent runs failed this live check"]);
@@ -47,6 +48,11 @@ describe("regressions offered for review", () => {
     expect(read.clean).toBeNull();
     expect(read.gaps[0]).toStartWith("1 dataset has an experiment in between that could not be used");
   });
+  test("a newest experiment that did not finish is named", () => {
+    const { pairs, unfinished } = latestPairs([experiment("a1", 1), experiment("a2", 2), experiment("a3", 3, { status: "cancelled" })]);
+    expect(unfinished).toBe(1);
+    expect(readComparisons(pairs, 0, [{ regressions: 0, improvements: 0, unchanged: 1, inconclusive: 0 }], unfinished)).toMatchObject({ clean: null, gaps: ["The newest experiment of 1 dataset did not finish or is still running, so it was not looked at."] });
+  });
   test("says that no case got worse only when every pair was compared in full", () => {
     const { pairs } = latestPairs([experiment("a1", 1), experiment("a2", 2)]), summary = (changes = {}) => ({ regressions: 0, improvements: 0, unchanged: 1, inconclusive: 0, ...changes });
     expect(readComparisons(pairs, 0, [summary()])).toMatchObject({ clean: "No case got worse in the latest experiment of a dataset.", gaps: [] });
@@ -65,7 +71,7 @@ describe("regressions offered for review", () => {
   test("the passes of a batch are one experiment, and only their failed runs are offered", () => {
     const pass = (id: string, createdAt: number, batch: string) => experiment(id, createdAt, { batch: { id: batch, pass: 1, passes: 3, minPassing: 3 } });
     expect(ids([pass("a1", 1, "A"), pass("a2", 2, "A"), pass("b1", 3, "B"), pass("b2", 4, "B"), pass("b3", 5, "B")])).toEqual([["a2", "b3", false]]);
-    expect(latestPairs([pass("a1", 1, "A"), pass("a2", 2, "A")])).toEqual({ pairs: [], without: 0 });
+    expect(latestPairs([pass("a1", 1, "A"), pass("a2", 2, "A")])).toEqual({ pairs: [], without: 0, unfinished: 0 });
     const good = { ...result("1", "ok"), status: "pass" } as Experiment["results"][number];
     expect(regressedRuns({ cases: [compared("1", "regression")] } as Comparison, [{ results: [good] }, { results: [result("1", "bad")] }]).map(run => run.runId)).toEqual(["bad"]);
   });

@@ -16,12 +16,15 @@ export interface Pair { baseline: ExperimentSummary; candidate: ExperimentSummar
 
 /**
  * For each dataset, the newest finished experiment that has an earlier one to be compared with. An experiment that lacks results for some
- * cases cannot be the earlier one. The passes of a batch are one experiment, and any of them stands for all. `without` counts datasets with several finished experiments and no such pair.
+ * cases cannot be the earlier one. The passes of a batch are one experiment, and any of them stands for all. `without` counts datasets with several finished experiments and no such pair, `unfinished` those whose newest experiment has not completed.
  */
-export function latestPairs(experiments: readonly ExperimentSummary[]): { pairs: Pair[]; without: number } {
+export function latestPairs(experiments: readonly ExperimentSummary[]): { pairs: Pair[]; without: number; unfinished: number } {
   const byDataset = new Map<string, ExperimentSummary[]>();
   for (const item of experiments) if (item.status === "completed") byDataset.set(item.datasetId, [...byDataset.get(item.datasetId) ?? [], item]);
   let without = 0;
+  const newest = new Map<string, ExperimentSummary>();
+  for (const item of experiments) if (item.createdAt > (newest.get(item.datasetId)?.createdAt ?? -1)) newest.set(item.datasetId, item);
+  const unfinished = [...byDataset.keys()].filter(id => newest.get(id)!.status !== "completed").length;
   const pairs = [...byDataset.values()].flatMap((own): Pair[] => {
     own.sort((left, right) => right.createdAt - left.createdAt);
     const seen = new Set<string>(), separate = own.filter(({ id, batch }) => { const key = batch ? `batch:${batch.id}` : id; return !seen.has(key) && seen.add(key); }), whole = separate.filter(item => !item.partial);
@@ -32,7 +35,7 @@ export function latestPairs(experiments: readonly ExperimentSummary[]): { pairs:
     if (separate.length > 1) without++;
     return [];
   });
-  return { pairs: pairs.sort((left, right) => right.candidate.createdAt - left.candidate.createdAt), without };
+  return { pairs: pairs.sort((left, right) => right.candidate.createdAt - left.candidate.createdAt), without, unfinished };
 }
 
 /** Results saved before checks explained themselves only name the method, so the check that was not met says more. */
@@ -61,7 +64,7 @@ export function regressedRuns(comparison: Comparison, passes: readonly Pick<Expe
 interface Found { sources: FailureSource[]; /** What was not looked at or not found out. */ gaps: string[]; /** Set only when everything was read and nothing failed. */ clean: string | null }
 
 /** `summaries` has one entry per pair, null when the pair was refused. */
-export function readComparisons(pairs: readonly Pair[], without: number, summaries: ReadonlyArray<Comparison["summary"] | null>): Pick<Found, "gaps" | "clean"> & { regressed: Array<{ pair: Pair; count: number }> } {
+export function readComparisons(pairs: readonly Pair[], without: number, summaries: ReadonlyArray<Comparison["summary"] | null>, unfinished = 0): Pick<Found, "gaps" | "clean"> & { regressed: Array<{ pair: Pair; count: number }> } {
   const regressed = pairs.flatMap((pair, index) => { const count = summaries[index]?.regressions ?? 0; return count ? [{ pair, count }] : []; });
   const refused = without + pairs.filter((_, index) => !summaries[index]).length, older = pairs.filter((pair, index) => pair.older && summaries[index]).length;
   const between = pairs.filter((pair, index) => pair.passedOver && summaries[index]).length;
@@ -69,6 +72,7 @@ export function readComparisons(pairs: readonly Pair[], without: number, summari
   const gaps = [
     ...refused ? [`The experiments of ${plural(refused, "dataset")} could not be compared.`] : [],
     ...older ? [`The newest experiment of ${plural(older, "dataset")} has nothing to be compared with, so an earlier one was used.`] : [],
+    ...unfinished ? [`The newest experiment of ${plural(unfinished, "dataset")} did not finish or is still running, so it was not looked at.`] : [],
     ...between ? [`${plural(between, "dataset")} ${between === 1 ? "has" : "have"} an experiment in between that could not be used, for example because it lacks results for some cases.`] : [],
     ...cases ? [`${plural(cases, "case")} could not be compared.`] : [],
   ];
@@ -76,11 +80,11 @@ export function readComparisons(pairs: readonly Pair[], without: number, summari
 }
 
 async function regressionSources(signal: AbortSignal): Promise<Found> {
-  const experiments = await evaluationsApi.experiments(), { pairs: all, without } = latestPairs(experiments), pairs = all.slice(0, MAX_COMPARISONS);
+  const experiments = await evaluationsApi.experiments(), { pairs: all, without, unfinished } = latestPairs(experiments), pairs = all.slice(0, MAX_COMPARISONS);
   const summaries: Array<Comparison["summary"] | null> = [];
   for (let at = 0; at < pairs.length; at += PAIRS_AT_ONCE)
     summaries.push(...await evaluationsApi.compareSummaries(pairs.slice(at, at + PAIRS_AT_ONCE).map(({ baseline, candidate }) => ({ baseline: baseline.id, candidate: candidate.id })), signal));
-  const { regressed, gaps, clean } = readComparisons(pairs, without, summaries), skipped = all.length - pairs.length;
+  const { regressed, gaps, clean } = readComparisons(pairs, without, summaries, unfinished), skipped = all.length - pairs.length;
   return {
     gaps: [...gaps, ...skipped ? [`${plural(skipped, "older dataset")} ${skipped === 1 ? "was" : "were"} not looked at.`] : []], clean: skipped ? null : clean,
     sources: regressed.map(({ pair: { baseline, candidate }, count }) => ({
@@ -95,7 +99,7 @@ async function regressionSources(signal: AbortSignal): Promise<Found> {
 }
 
 /** `trends` holds null for a check that could not be read. `skipped` counts the checks that were not asked for. */
-export function readTrends(trends: ReadonlyArray<{ check: Pick<StandingCheck, "id" | "name">; trend: StandingTrend | null }>, skipped = 0): Found {
+export function readTrends(trends: ReadonlyArray<{ check: Pick<StandingCheck, "id" | "name">; trend: StandingTrend | null }>, skipped = 0, off = 0): Found {
   const gaps: string[] = [], unread = trends.filter(({ trend }) => !trend).length;
   const sources = trends.flatMap(({ check, trend }): FailureSource[] => {
     if (!trend) return [];
@@ -112,6 +116,7 @@ export function readTrends(trends: ReadonlyArray<{ check: Pick<StandingCheck, "i
   });
   if (unread) gaps.push(`${plural(unread, "live check")} could not be read.`);
   if (skipped) gaps.push(`${plural(skipped, "more live check")} ${skipped === 1 ? "was" : "were"} not looked at.`);
+  if (off) gaps.push(`${plural(off, "switched-off live check")} ${off === 1 ? "was" : "were"} not looked at.`);
   return { sources, gaps, clean: trends.length && !sources.length && !gaps.length ? `No live check failed in the last ${LIVE_DAYS} days.` : null };
 }
 
@@ -130,7 +135,7 @@ async function liveCheckSources(signal: AbortSignal): Promise<Found> {
   return readTrends(await Promise.all(asked.map(async check => {
     const trend = await apiJsonOrNull<StandingTrend>(`${root}/${encodeURIComponent(check.id)}/trend?days=${LIVE_DAYS}`, options);
     return { check, trend: isTrend(trend) ? trend : null };
-  })), enabled.length - asked.length);
+  })), enabled.length - asked.length, checks.length - enabled.length);
 }
 
 export async function failureSources(signal: AbortSignal): Promise<{ sources: FailureSource[]; gaps: string[]; clean: string[] }> {
