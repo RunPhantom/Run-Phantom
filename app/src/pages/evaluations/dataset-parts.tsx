@@ -129,7 +129,7 @@ export function useNewExperiment({ visibleRevision, revision, historical }: Data
   const { notify } = useEvaluationWorkspace();
   const [open, setOpen] = useState(false);
   const [proposed, setProposed] = useState<ExperimentCandidates>();
-  const focus = useReturnFocus(), reasonId = useId();
+  const focus = useReturnFocus(), opener = useRef<HTMLButtonElement>(null), reasonId = useId();
   const blocker = revision.isLoading ? "Loading the selected revision…"
     : !visibleRevision ? "Choose a dataset first."
       : historical ? "Select the latest revision to start an experiment."
@@ -144,6 +144,8 @@ export function useNewExperiment({ visibleRevision, revision, historical }: Data
     setProposed(undefined);
     setOpen(true);
   }, [asked, blocker, location.pathname, location.search, navigate]);
+  /** A link on another page opened the dialog, so the control that would open it here takes the focus. */
+  const closeFocus = (event: Event) => { focus.onCloseAutoFocus(event); if (!event.defaultPrevented && opener.current) { event.preventDefault(); opener.current.focus(); } };
   function openResult(path: string, message: string) {
     if (!isCurrent()) return;
     void queryClient.invalidateQueries({ queryKey: ["evaluations", "experiments"] });
@@ -151,10 +153,10 @@ export function useNewExperiment({ visibleRevision, revision, historical }: Data
     setOpen(false);
     void navigate(path);
   }
-  const button = <Button disabled={!!blocker} aria-describedby={blocker ? reasonId : undefined} onClick={() => launch()}><FlaskConical aria-hidden="true" />Run and compare</Button>;
+  const button = <Button ref={opener} disabled={!!blocker} aria-describedby={blocker ? reasonId : undefined} onClick={() => launch()}><FlaskConical aria-hidden="true" />Run and compare</Button>;
   const hint = (action: ReactNode) => blocker && <div className="evaluation-next-step"><DisabledReason id={reasonId} reason={blocker} />{action}</div>;
   const dialog = <Dialog open={open} onOpenChange={setOpen}>
-    <DialogContent title="Run and compare" description={visibleRevision ? `${visibleRevision.datasetName} · revision ${visibleRevision.version} · ${plural(visibleRevision.cases.length, "case")}` : undefined} className="max-w-2xl" onCloseAutoFocus={focus.onCloseAutoFocus}>
+    <DialogContent title="Run and compare" description={visibleRevision ? `${visibleRevision.datasetName} · revision ${visibleRevision.version} · ${plural(visibleRevision.cases.length, "case")}` : undefined} className="max-w-2xl" onCloseAutoFocus={closeFocus}>
       <div className="evaluation-dialog-body mt-5">{visibleRevision && <RunAndCompare key={`${visibleRevision.datasetId}:${visibleRevision.version}`} revision={visibleRevision} candidates={proposed} onOpen={openResult} />}</div>
     </DialogContent>
   </Dialog>;

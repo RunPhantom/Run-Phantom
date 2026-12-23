@@ -86,6 +86,8 @@ test("a failed case can be checked and handed to a coding agent, and a compariso
     await details.getByRole("button", { name: "Fixed 1 of 1", exact: true }).click();
     await panel(page).getByRole("link", { name: "Run and compare the dataset", exact: true }).click();
     await expect(page.getByRole("dialog", { name: "Run and compare" })).toContainText("Support agent · revision 1 · 2 cases");
+    await page.keyboard.press("Escape");
+    await expect(page.getByRole("button", { name: "Run and compare", exact: true })).toBeFocused();
     await page.reload();
     await expect(page.getByRole("heading", { name: "Support agent", level: 1 })).toBeVisible();
     await expect(page.getByRole("button", { name: "Run and compare", exact: true })).toBeEnabled();

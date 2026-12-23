@@ -5,7 +5,6 @@ import { ArrowUpRight, RotateCcw, Square, TriangleAlert } from "lucide-react";
 import type { FixCheckRepeat, FixCheckView } from "../../../../src/evaluations/fix-loop-protocol";
 import { evaluationsApi } from "../../api/evaluations";
 import { fixLoopApi } from "../../api/fix-loop";
-import { datasetPath, RUN_AND_COMPARE } from "../../pages/evaluations/legacy-path";
 import { Field } from "../evaluations/field";
 import { Button } from "../ui/button";
 import { Input, Select } from "../ui/input";
@@ -14,6 +13,7 @@ import { CopyFixBrief } from "./CopyFixBrief";
 import { CheckReason, CheckRow, checkTitle, OpenRequirements, Section } from "./parts";
 import { StatusMark } from "./StatusMark";
 import { dollars, duration, plural, reportedCost, VERDICT_STATUS, when } from "./words";
+import { datasetPath, RUN_AND_COMPARE } from "../../pages/evaluations/legacy-path";
 
 const FAILURE = { same: null, different: "Another failure than the original", unclear: "It may be another failure than the original" } as const;
 const STEP = { original: "Reading the original run", agent: "Waiting for your agent to answer", late: "Waiting for late steps" } as const;
