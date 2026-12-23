@@ -52,6 +52,7 @@ export function countAttempts(rule: Extract<Rule, { kind: "toolCount" }>, snapsh
   return { status, reason, actual: { observedMax, missingKeys }, spanIds: largest };
 }
 
+const listed = (names: readonly string[]) => names.slice(0, 3).join(", ") + (names.length > 3 ? ` and ${names.length - 3} more` : "");
 type PathRule = Extract<Rule, { kind: "tools" }>;
 /** `reason` is set only when nothing could be decided. `explainTools` explains the rest. */
 interface PathResult { status: Status; reason: string }
@@ -66,7 +67,7 @@ export function checkToolPath(rule: PathRule, snapshot: Snapshot): PathResult {
     case "required":
       return states.every(state => state === "ran") ? pass : states.includes("absent") ? fail : unknown();
     case "forbidden":
-      return states.includes("ran") ? fail : states.every(state => state === "absent") ? pass : unknown();
+      return states.includes("ran") ? { status: "fail", reason: `${listed(rule.names.filter((_, at) => states[at] === "ran"))} ran, but must not be called` } : states.every(state => state === "absent") ? pass : unknown();
     case "allowed":
       return names.some(name => !rule.names.includes(name)) ? fail
         : evidence.unrecorded?.every(name => rule.names.includes(name)) ? pass : unknown();

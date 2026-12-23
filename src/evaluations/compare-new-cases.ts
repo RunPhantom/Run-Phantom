@@ -22,8 +22,10 @@ export const COMPARISON_PROBLEMS: Readonly<Record<ComparisonProblem, string>> = 
   partialBaseline: "This baseline has cases without a result. Only cases added after it may be missing.",
   caseList: "These experiments do not cover the same cases.",
 };
+/** Added to the public message, so that a changed check does not read as a changed agent. */
+export const CHECKS_CHANGED = "Comparison requires completed experiments with identical dataset revisions and evaluator versions. Run Phantom has changed how it grades a check since one of them ran, so a different result may not come from your agent. Evaluate both sets of runs again to compare them";
 /** Refusals that existed before batches and new cases. Their message is part of the public API. */
-const EARLIER = new Set<ComparisonProblem>(["unfinished", "differentRevision", "differentCheckVersions", "caseList"]);
+const EARLIER = new Set<ComparisonProblem>(["unfinished", "differentRevision", "caseList"]);
 
 /** A left-out case still belongs in the comparison, as unknown, so that it cannot disappear from it. */
 function allCases({ cases, omitted, passes }: FoldedPasses): FoldedCase[] {
@@ -136,7 +138,7 @@ export function comparePasses(baseline: ComparisonSide, candidate: ComparisonSid
   if (paired.problem !== null) {
     const { problem } = paired;
     throw new EvaluationError(problem === "sameExperiment" ? "Choose two different experiments to compare"
-      : EARLIER.has(problem) ? "Comparison requires completed experiments with identical dataset revisions and evaluator versions" : COMPARISON_PROBLEMS[problem], 409);
+      : problem === "differentCheckVersions" ? CHECKS_CHANGED : EARLIER.has(problem) ? "Comparison requires completed experiments with identical dataset revisions and evaluator versions" : COMPARISON_PROBLEMS[problem], 409);
   }
   const { pairs } = paired, order = new Map(left.cases.map((item, index) => [item.caseId, index]));
   const summary = { regressions: 0, improvements: 0, unchanged: 0, inconclusive: 0 };

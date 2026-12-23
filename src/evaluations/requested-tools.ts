@@ -20,6 +20,8 @@ export interface ToolEvidenceSpan {
   label: string;
   /** Ancestors in the same agent loop, so the walk stops at the first tool call. */
   enclosing: readonly string[];
+  /** The span belongs to a tool or a subagent, so it says nothing about what the agent itself asked for. */
+  delegated?: boolean;
 }
 export interface ToolGap {
   /** Tools the model requested, or may have requested, without a recorded run that provably belongs to the request. */
@@ -27,13 +29,20 @@ export interface ToolGap {
   /** Names that a response states without a request that could be read. Only a check for one of them is in doubt. */
   mentions: string[];
   /** Why any other tool may be missing as well. Null means that only the named ones are in doubt. */
-  unknown: "unnamed" | "unreadable" | "silent" | null;
+  unknown: "unnamed" | "unreadable" | "noModel" | "silent" | null;
   /** How many model calls have no recorded response content. */
   silent: number;
+  /** No model call of the agent was recorded, so nothing shows which tools it requested. */
+  noModel: boolean;
 }
 
 /** Attributes that state what a span is. A span without them that lost attributes can be a model response or a tool run. */
 const ROLES = ["runphantom.span.kind", "openinference.span.kind", "traceloop.span.kind", "gen_ai.operation.name", "ai.operationId", "llm.request.type"];
+/** Attributes that say a call returns vectors or scores and can never ask for a tool. */
+const REPLYLESS = ["llm.request.type", "gen_ai.operation.name", "logfire.msg_template"];
+/** An agent without framework spans can record its only model call on the root itself. */
+const isRootCall = (attributes: Record<string, unknown>) => /^(?:chat|text_completion|generate_content)$/.test(String(attributes["gen_ai.operation.name"]))
+  || /^ai\.(?:generate|stream)(?:Text|Object)\b/.test(String(attributes["ai.operationId"]));
 const CALL_IDS = ["ai.toolCall.id", "gen_ai.tool.call.id", "tool_call.id", "lk.function_tool.id"];
 
 type Reading = Pick<SpanRequests, "silent" | "full"> & { span: ToolEvidenceSpan; generation: boolean };
@@ -169,15 +178,18 @@ export function toolCoverageGap(spans: readonly ToolEvidenceSpan[]): ToolGap | n
   const readings = spans.filter(span => span.type !== "TOOL_CALL").map(span => {
     const roleless = (span.type === "INTERNAL" || span.type === null) && !ROLES.some(key => span.attributes?.[key] !== undefined);
     const role = roleless && span.attributes ? statedRole(span.attributes) : null;
-    const generation = span.type === "LLM_GENERATION" || !!span.attributes && isModelOperation(span.attributes) || role === "model" || roleless && !!span.attributes && holdsResponse(span.attributes);
+    const rootCall = span.type === "AGENT_ROOT" && !!span.attributes && isRootCall(span.attributes);
+    const generation = span.type === "LLM_GENERATION" || rootCall || !!span.attributes && isModelOperation(span.attributes) || role === "model" || roleless && !!span.attributes && holdsResponse(span.attributes);
     const events = generation && span.responseWithheld && span.output !== HIDDEN && span.events ? { ...span.events, events: [...span.events.events, CUT_RESPONSE] } : span.events;
     const unclassified = roleless && !!span.events?.lostAttributes;
-    const reading = span.attributes ? readToolRequests(span.attributes, events, generation, names, span.output, span.failed, roleless) : { response: [], turns: [], mentions: new Set<string>(), possible: new Set<string>(), repeated: new Set<string>(), called: new Set<string>(), unreadable: generation, silent: false, full: false };
-    const replies = !/^(?:embedding|rerank)/i.test(String(span.attributes?.["llm.request.type"] ?? ""));
+    const reading = span.attributes ? readToolRequests(span.attributes, events, generation, names, span.output, span.failed, roleless) : { response: [], turns: [], mentions: new Set<string>(), possible: new Set<string>(), repeated: new Set<string>(), called: new Set<string>(), unreadable: generation, silent: false, full: false, prepares: false };
+    const replies = !REPLYLESS.some(key => /^(?:embedding|rerank)/i.test(String(span.attributes?.[key] ?? "")));
     if (role === "tool") reading.called.add(span.label);
-    return { span, generation, ...reading, unreadable: reading.unreadable || unclassified, silent: reading.silent && replies };
+    return { span, generation, rootCall, asked: generation && replies && !reading.prepares && !span.delegated, ...reading, unreadable: reading.unreadable || unclassified, silent: reading.silent && replies };
   });
-  const twins = sameResponse(readings), pieces = fragments(readings), groups = [...twins, ...pieces], repeated = answeredElsewhere(readings, twins, pieces), silent = readings.filter(reading => reading.silent && !repeated.has(reading.span.id)).length;
+  const twins = sameResponse(readings), pieces = fragments(readings), groups = [...twins, ...pieces], repeated = answeredElsewhere(readings, twins, pieces), asked = readings.filter(reading => reading.asked),
+    // A root that also states a model operation can leave the reply to the model calls below it.
+    silent = readings.filter(reading => reading.silent && !(reading.rootCall && asked.some(other => other !== reading)) && !repeated.has(reading.span.id)).length;
   // SDK wrappers repeat the response of the generation they enclose, so inner spans are counted first.
   const enclosed = new Map<string, ToolRequest[]>(), shared = new Map<string, ToolRequest[]>();
   for (const group of groups) { const calls: ToolRequest[] = []; for (const { span } of group) shared.set(span.id, calls); }
@@ -195,9 +207,10 @@ export function toolCoverageGap(spans: readonly ToolEvidenceSpan[]): ToolGap | n
 
   // The responses and every follow-up input each describe calls from this run. Each has to be covered on its own.
   const ids = new Set(executed.map(call => call.id));
+  const noModel = !asked.length;
   const missing = [requests, ...turns].flatMap(calls => unmatched(calls.map(call => withoutPlace(call, ids)), executed));
   const unknown = missing.some(call => call.name === null || call.joined) || readings.some(({ response }) => response.length >= MAX_REQUESTS) ? "unnamed"
-    : readings.some(reading => reading.unreadable) ? "unreadable" : silent ? "silent" : null;
+    : readings.some(reading => reading.unreadable) ? "unreadable" : noModel ? "noModel" : silent ? "silent" : null;
   const ran = new Set(executed.map(call => call.name));
   const mentions = [...new Set(readings.flatMap(reading => [...reading.mentions, ...[...reading.repeated].filter(name => !ran.has(name))]))];
   // The shape gives no id, so not even a recorded run with the same name shows that this was its request.
@@ -208,5 +221,5 @@ export function toolCoverageGap(spans: readonly ToolEvidenceSpan[]): ToolGap | n
   const isKnown = (name: string) => !!byWord.get(lastWord(name))?.some(other => comparisons-- > 0 && couldMean(name, other));
   for (const name of new Set(readings.flatMap(reading => [...reading.called]))) if (possible.size <= MAX_REQUESTS && !isKnown(name)) possible.add(name);
   return missing.length || unknown || mentions.length || possible.size
-    ? { names: [...new Set([...missing.flatMap(call => call.name ?? []), ...possible])], mentions, unknown, silent } : null;
+    ? { names: [...new Set([...missing.flatMap(call => call.name ?? []), ...possible])], mentions, unknown, silent, noModel } : null;
 }

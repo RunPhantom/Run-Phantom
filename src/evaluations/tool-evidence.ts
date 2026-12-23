@@ -6,7 +6,7 @@ import { isToolName } from "./validation-primitives";
  * The evidence rule for tool use. Every check that asks whether a tool ran uses it, and nothing else decides it.
  *
  * - `ran`: a recorded run states exactly this name. That is certain, whatever else is missing.
- * - `absent`: no recorded run could be this tool, every model response was understood in full, every request that could
+ * - `absent`: a model call of the agent was recorded, no recorded run could be this tool, every model response was understood in full, every request that could
  *   be this tool has its own recorded run, and no response states its name anywhere else in its data.
  * - `unknown`: everything else.
  *
@@ -27,6 +27,8 @@ export interface ToolEvidence {
   mentioned?: readonly string[];
   /** Any tool may be missing only because the exporter did not record the answers. */
   contentMissing?: boolean;
+  /** Any tool may be missing only because no model call was recorded. */
+  modelCallMissing?: boolean;
 }
 
 /** Runs with a certain identity. */
@@ -35,7 +37,7 @@ export function recordedTools(snapshot: Snapshot): Snapshot["tools"] {
 }
 export function toolEvidence(snapshot: Snapshot): ToolEvidence {
   return { recorded: recordedTools(snapshot).map(tool => tool.name),
-    unrecorded: snapshot.toolsComplete ? [] : snapshot.unrecordedTools?.length ? snapshot.unrecordedTools : null, mentioned: snapshot.mentionedNames, contentMissing: snapshot.responseContentMissing };
+    unrecorded: snapshot.toolsComplete ? [] : snapshot.unrecordedTools?.length ? snapshot.unrecordedTools : null, mentioned: snapshot.mentionedNames, contentMissing: snapshot.responseContentMissing, modelCallMissing: snapshot.modelCallMissing };
 }
 /** Whether a tool may have run more often than its recorded name shows. */
 export function mayHaveMoreRuns({ recorded, unrecorded, mentioned }: ToolEvidence, name: string): boolean {
@@ -47,9 +49,13 @@ export function toolState(evidence: ToolEvidence, name: string): ToolState {
 }
 /** The user can fix this one, so it never shares its words with damaged evidence. */
 export const CONTENT_MISSING = "The exporter recorded no response content, so the capture cannot show which tools the model requested. Turn on content capture in the exporter to decide this check";
-export function doubtReason({ recorded, unrecorded, mentioned, contentMissing }: ToolEvidence, names: readonly string[] = []): string {
+/** Unlike a model that called nothing, this says nothing about tools. The user can fix it as well. */
+export const noModelCall = (toolsRecorded: boolean) =>
+  `No model call was recorded for the agent, so Run Phantom cannot tell whether ${toolsRecorded ? "another" : "a"} tool ran. Turn on tracing of model calls in the exporter and capture the run again`;
+export function doubtReason({ recorded, unrecorded, mentioned, contentMissing, modelCallMissing }: ToolEvidence, names: readonly string[] = []): string {
   const spelled = recorded.find(other => names.some(name => other !== name && inNamespace(other, name)));
   if (unrecorded === null && contentMissing) return CONTENT_MISSING;
+  if (unrecorded === null && modelCallMissing) return noModelCall(recorded.length > 0);
   if (unrecorded === null) return "The capture does not show whether every tool the model requested ran";
   if (!unrecorded.length && spelled) return `The recorded tool ${spelled} may be the declared tool under a server namespace`;
   // A reason is copied into reports, and what the response states can hold other text of the reply, such as a web address.

@@ -62,10 +62,12 @@ One rule in `tool-evidence.ts` decides this for every check, including scenarios
 | State | Evidence |
 | --- | --- |
 | **Ran** | A recorded run states exactly this name. This stays certain whatever else is missing. |
-| **Absent** | No recorded run could be this tool, every model span states a response that was understood in full, every request that could be this tool has its own recorded run, and no response states its name elsewhere in its data. |
+| **Absent** | At least one model call of the agent was recorded, no recorded run could be this tool, every model span states a response that was understood in full, every request that could be this tool has its own recorded run, and no response states its name elsewhere in its data. |
 | **Unknown** | Anything else. |
 
 A recorded forbidden or unexpected call fails, even beside missing evidence. A pass, or a failure because a call is missing, also needs every tool that could change the answer to be settled. Otherwise the check is inconclusive. If only a hosted `web_search` or an output tool such as `final_result` has no recorded run, **required** `lookup_order` can still pass, while exact paths and tool-call budgets cannot.
+
+A trace without a model call of the agent leaves every absent tool unknown. That includes a trace with only an agent root, one with only embedding or rerank calls, and one whose only model calls are inside a tool or a marked subagent. A model call recorded on the agent root itself counts. An agent root nested in another one without a subagent mark counts too, because frameworks add such a span around the same agent. Nothing in it shows which tools the model asked for, so **no tools expected**, **forbidden**, **required**, closed lists and call limits are inconclusive. Recorded tool runs do not change that: they prove that those tools ran, not that no other tool did. So a recorded forbidden or unexpected call still fails, a recorded required call still passes, and a call limit still fails once it is exceeded. The check, the conversation and the source preview all say that no model call was recorded. Turn on tracing of model calls in the exporter, for example by instrumenting the model library, and capture the run again. An agent that never calls a model cannot be checked for absent tools.
 
 Requests are read from model responses, from span events such as `gen_ai.choice`, and from the messages after the last user message in a later model input. A request has its own run only if their ids and names agree:
 
@@ -121,7 +123,7 @@ These limits can still hide a call:
 - Text that a response itself marks as text is what the model said. It can put a named tool in doubt, but **allowed** and other closed lists do not see it. The same holds for JSON answers in reply attributes, for a name without arguments, for a name used as a key, and for a one-word name such as `refund` in an unknown shape.
 - A call listed under a field for sources, such as `citations`, `annotations` or `sources`, is taken as an earlier result that the reply cites. It puts the tool it names in doubt, but **allowed** and other closed lists do not see it.
 - A span around the model counts only for calls in a known shape. Data there that is cut, unknown or only printed gives doubt about a tool only if its text names it as one, as in `tool_name='issue_refund'`.
-- Some exporters use span types and names of their own. Model calls of MLflow, Langfuse and Semantic Kernel are recognized, and so are the outputs that Haystack's own tracer writes if its content tracing is on. If it is off, which is the default, a tool request without a recorded run is missed. The tool runs of these exporters are not recognized, except those of Semantic Kernel. A tool that they show stays in doubt instead of counting as run. Genkit spans (`genkit:output`) are not recognized at all, so their tool requests are missed. OpenLLMetry for CrewAI and AutoGen's own tracing write no model spans. Send the OpenTelemetry `gen_ai.*` attributes, or instrument the model library as well.
+- Some exporters use span types and names of their own. Model calls of MLflow, Langfuse and Semantic Kernel are recognized, and so are the outputs that Haystack's own tracer writes if its content tracing is on. If it is off, which is the default, a tool request without a recorded run is missed. The tool runs of these exporters are not recognized, except those of Semantic Kernel. A tool that they show stays in doubt instead of counting as run. Genkit spans (`genkit:output`) are not recognized at all. OpenLLMetry for CrewAI and AutoGen's own tracing write no model spans. Traces with only such spans have no recorded model call, so an absent tool stays unknown. If another library records one model call beside them, their tool requests are missed. Send the OpenTelemetry `gen_ai.*` attributes, or instrument the model library as well.
 - DSPy chain spans with `next_tool_name` or `tool_name_0` are not read. The model span below them usually is.
 - A field that labels a provider, a category, a reason or a format is not taken as the name of a call for closed lists, even beside an object.
 - Attributes and events under names that do not speak of a response, an output, a completion or tool calls are not read. Events are kept only if their name starts with `gen_ai.`.
@@ -185,13 +187,16 @@ Saving a dataset edit appends a new revision; concurrent edits use an expected-v
 
 Experiments freeze the selected revision, every candidate snapshot and the evaluator versions before scoring. Completed machine scores remain unchanged. Comparisons require compatible evaluator/snapshot versions and identical dataset revisions and case membership. Every case contributes to the denominator, including inconclusive results. A missing measurement yields an unavailable delta.
 
-Tool arguments use `toolargs:2`, tool names and sequences use `trajectory:1`,
-attempt limits use `toolcount:1`, and JSON-path checks use `jsonpath:1`.
-Text, JSON syntax, budgets and recorded error checks retain `code:2`. Model
+Tool arguments use `toolargs:3`, tool names and sequences use `trajectory:2`,
+attempt limits use `toolcount:2`, tool-call budgets use `toolbudget:1`, and
+JSON-path checks use `jsonpath:1`. Text, JSON syntax, other budgets and recorded
+error checks retain `code:2`. The tool versions changed when these checks began to
+need proof that a tool did not run. Results with the earlier versions still open,
+but they cannot be compared with newer ones, and the comparison says so. Model
 rubrics use `rubric:2` so that stricter handling of duplicate fields, rounded
 scores and contradictory completion markers stays visible in the evidence.
-The CLI still reads historical `code:1`, `code:2`, `rubric:1` and `toolargs:1`
-results. Comparisons and repeated trials require the same
+The CLI still reads historical `code:1`, `code:2`, `rubric:1`, `toolargs:1`,
+`toolargs:2`, `toolcount:1` and `trajectory:1` results. Comparisons and repeated trials require the same
 evaluator version for each corresponding rule. Re-evaluate both sides of a
 comparison when a rule version has changed.
 

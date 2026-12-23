@@ -177,6 +177,8 @@ export interface Snapshot {
   unrecordedTools?: string[];
   /** The only reason why any tool may be missing is that the exporter did not record what the model answered. */
   responseContentMissing?: true;
+  /** The only reason why any tool may be missing is that no model call of the agent was recorded. */
+  modelCallMissing?: true;
   /** Names that a response states outside any request that could be read. They leave a tool with that name in doubt, and no other. */
   mentionedNames?: string[];
   metrics: SnapshotMetrics;
