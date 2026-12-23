@@ -67,7 +67,7 @@ test("tool arguments: user declares every/any, detects wrong calls and downloads
     await controls.getByRole("combobox", { name: "Candidate run for Correct refund recipient", exact: true }).selectOption(runs[kind]);
     await controls.getByRole("button", { name: /^(?:Grade|Compare) \d+ runs?$/ }).click();
     await expect(results.getByRole("heading", { name, exact: true })).toBeVisible();
-    await expect(results.getByRole("status").first()).toHaveText("completed");
+    await expect(results.getByRole("status").first()).toHaveText("finished");
     await results.getByRole("button", { name: `${words[outcome]} Correct refund recipient`, exact: true }).click();
     await expect(results.getByRole("article", { name: `Correct refund recipient: ${outcome}`, exact: true })).toBeVisible();
     const id = new URL(page.url()).pathname.split("/").pop()!;

@@ -3,9 +3,20 @@
 .evaluation-index-filters > :nth-child(2) { flex: 1 1 180px; min-width: 0; }
 .evaluation-experiment-index { display: grid; gap: 16px; }
 .evaluation-index-count { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; }
-.evaluation-index-count > span { display: none; }
-@container evaluations (max-width: 790px) { .evaluation-index-count > span { display: inline; } }
-.evaluation-execution-state { display: block; margin-top: 4px; font-family: var(--font-mono); font-size: 11px; letter-spacing: .02em; text-transform: capitalize; }
+.evaluation-experiment-scroll { container: experiment-list / inline-size; }
+.evaluation-experiment-list .evaluation-compact-label { display: none; }
+@container experiment-list (max-width: 739px) {
+  .evaluation-experiment-list { display: block; min-width: 0; }
+  .evaluation-experiment-list thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .evaluation-experiment-list tbody { display: block; }
+  .evaluation-experiment-list tbody tr { position: relative; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 12px 16px; padding: 12px 14px; }
+  .evaluation-experiment-table.evaluation-experiment-list tbody :is(th, td) { width: auto; min-width: 0; padding: 0; }
+  .evaluation-experiment-list tbody th { grid-column: 1 / -1; padding-right: 44px !important; }
+  .evaluation-experiment-list tbody .results-pick { position: absolute; top: 4px; right: 4px; }
+  .evaluation-experiment-list .evaluation-numeric, .evaluation-experiment-list .evaluation-pass-rate-value { white-space: normal; }
+  .evaluation-experiment-list .evaluation-compact-label { display: block; margin: 0 0 4px; color: var(--rp-ink-muted); font-family: var(--font-mono); font-size: 10px; line-height: 14px; letter-spacing: .04em; text-transform: uppercase; }
+}
+.evaluation-execution-state { display: block; margin-top: 4px; font-family: var(--font-mono); font-size: 11px; letter-spacing: .02em; }
 .evaluation-pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .evaluation-pagination > p { font-family: var(--font-mono); font-size: 11px; }
 .evaluation-pagination > div { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -129,7 +140,7 @@
 .gate-line[data-decision="noDecision"] .gate-verdict > :is(svg, strong) { color: var(--rp-warning); }
 .gate-summary { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
 .gate-requirements { display: grid; gap: 4px; }
-.gate-requirements li { display: grid; grid-template-columns: 68px minmax(0, 1fr); gap: 0 12px; }
+.gate-requirements li { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 0 12px; }
 .gate-state { font-weight: 500; color: var(--rp-success); }
 .gate-requirements li[data-state="notMet"] .gate-state { color: var(--rp-danger); }
 .gate-requirements li[data-state="unknown"] .gate-state { color: var(--rp-warning); }

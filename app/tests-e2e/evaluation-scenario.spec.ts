@@ -56,7 +56,7 @@ test("scenarios detect early tools, invalidate stale results and round-trip the 
   await page.screenshot({ path: testInfo.outputPath("scenario-editor.png"), fullPage: true, animations: "disabled" });
   await execute.click();
   await expect(page.getByText("issue_refund ran early. It first belongs on turn 3.")).toBeVisible();
-  await expect(page.getByRole("status").filter({ hasText: "2 of 3 turns passed" })).toContainText("fail");
+  await expect(page.getByRole("status").filter({ hasText: "2 of 3 turns passed" })).toContainText("Failed");
   await expect(page.getByRole("heading", { name: "Turn 2", exact: true })).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("scenario-diagnosis.png"), fullPage: true, animations: "disabled" });
 
@@ -154,7 +154,7 @@ test("captured turns come from a complete real conversation and ignore the simul
   await page.getByLabel("User message", { exact: true }).fill("Wrong starting input");
   await compare.click();
   await expect(page.getByText(/captured input differs/)).toBeVisible();
-  await expect(page.getByRole("status").filter({ hasText: "Captured conversation" })).toContainText("inconclusive");
+  await expect(page.getByRole("status").filter({ hasText: "Captured conversation" })).toContainText("Could not check");
   expect((await request.post(`${runPhantom.url}/api/clear`)).ok()).toBe(true);
   await expect(page.getByText(/Local captures were cleared/)).toBeVisible();
   await expect(page.getByLabel("Scenario name")).toHaveValue("Refund after confirmation");
@@ -191,7 +191,7 @@ test("a model-only capture that asked for a refund stays inconclusive, and Windo
   await page.getByRole("button", { name: "Check capture" }).click();
   const summary = page.getByRole("status").filter({ hasText: "Captured conversation" });
   await expect(summary).toContainText("1 of 2 turns passed");
-  await expect(summary).toContainText("inconclusive");
+  await expect(summary).toContainText("Could not check");
   await expect(page.getByRole("heading", { name: "Turn 2", exact: true })).toBeVisible();
   await expect(page.getByText("The model requested issue_refund, but not every request has a recorded run.")).toBeVisible();
   await expect(page.getByText("No recorded calls")).toBeVisible();
@@ -220,7 +220,7 @@ test("a recorded refund fails the turn although a hosted web search has no recor
   await page.getByLabel("Expected reply", { exact: true }).fill(reply);
   await page.getByRole("button", { name: "Check capture" }).click();
   await expect(page.getByText("Unexpected call to issue_refund.")).toBeVisible();
-  await expect(page.getByRole("status").filter({ hasText: "Captured conversation" })).toContainText("fail");
+  await expect(page.getByRole("status").filter({ hasText: "Captured conversation" })).toContainText("Failed");
   await expect(page.getByRole("link", { name: "issue_refund" })).toHaveAttribute("href", `/runs/${last}/span/aa02aa0200000003`);
   await expect(page.getByRole("list", { name: "Requested without a recorded run" })).toContainText("web_search");
   await page.screenshot({ path: testInfo.outputPath("scenario-refund-beside-web-search.png"), fullPage: true, animations: "disabled" });
@@ -231,7 +231,7 @@ test("a recorded refund fails the turn although a hosted web search has no recor
   await page.getByLabel("Expected tools", { exact: true }).fill("issue_refund");
   await page.getByRole("button", { name: "Check capture" }).click();
   await expect(page.getByText("The model requested web_search, but not every request has a recorded run.")).toBeVisible();
-  await expect(page.getByRole("status").filter({ hasText: "Captured conversation" })).toContainText("inconclusive");
+  await expect(page.getByRole("status").filter({ hasText: "Captured conversation" })).toContainText("Could not check");
 });
 
 test("a refund that reuses a recorded call id is named as unrecorded, and a redacted reply cannot hide a recorded one", async ({ page, request, runPhantom }, testInfo) => {
@@ -261,14 +261,14 @@ test("a refund that reuses a recorded call id is named as unrecorded, and a reda
   };
   await check(first);
   await expect(page.getByText("The model requested issue_refund, but not every request has a recorded run.")).toBeVisible();
-  await expect(outcome).toContainText("inconclusive");
+  await expect(outcome).toContainText("Could not check");
   await expect(page.getByRole("list", { name: "Requested without a recorded run" })).toHaveText(/^issue_refund/);
   await page.screenshot({ path: testInfo.outputPath("scenario-reused-call-id.png"), fullPage: true, animations: "disabled" });
   page.once("dialog", dialog => void dialog.accept());
   await check(last);
   await expect(page.getByText("Unexpected call to issue_refund.")).toBeVisible();
   await expect(page.getByText("The capture is incomplete, redacted or missing a clear reply.")).toBeVisible();
-  await expect(outcome).toContainText("fail");
+  await expect(outcome).toContainText("Failed");
   await expect(page.getByRole("link", { name: "issue_refund" })).toBeVisible();
   await expect(page.locator("body")).not.toContainText("hidden-reply");
   await page.screenshot({ path: testInfo.outputPath("scenario-redacted-reply.png"), fullPage: true, animations: "disabled" });
@@ -294,7 +294,7 @@ test("a reply that starts with JSON passes, and a response that the exporter dro
   await capture(last, { droppedAttributesCount: 5 });
   const outcome = page.getByRole("status").filter({ hasText: "Captured conversation" });
   page.on("dialog", dialog => void dialog.accept());
-  for (const [runId, verdict] of [[first, "1 of 1 turns passed"], [last, "inconclusive"]]) {
+  for (const [runId, verdict] of [[first, "1 of 1 turns passed"], [last, "Could not check"]]) {
     await page.goto(`${runPhantom.url}/evaluations?view=scenarios&runId=${runId}`);
     await page.getByRole("button", { name: "Start from messages" }).click();
     await page.getByRole("button", { name: "Copy messages" }).click();
@@ -353,7 +353,7 @@ test("a broken, bare, twice encoded or unknown request for another tool keeps th
     await page.getByLabel("Expected reply", { exact: true }).fill(reply);
     await page.getByLabel("Expected tools", { exact: true }).fill("lookup_order");
     await page.getByRole("button", { name: "Check capture" }).click();
-    await expect(page.getByRole("status").filter({ hasText: "Captured conversation" })).toContainText("inconclusive");
+    await expect(page.getByRole("status").filter({ hasText: "Captured conversation" })).toContainText("Could not check");
   }
 });
 
@@ -485,7 +485,7 @@ test("a run captured without response content says how to make its tool checks d
     await page.getByLabel("Expected reply", { exact: true }).fill(reply);
     await page.getByLabel("Expected tools", { exact: true }).fill("lookup_order");
     await page.getByRole("button", { name: "Check capture" }).click();
-    await expect(page.getByRole("status").filter({ hasText: "Captured conversation" })).toContainText(contentOn ? "1 of 1 turns passed" : "inconclusive");
+    await expect(page.getByRole("status").filter({ hasText: "Captured conversation" })).toContainText(contentOn ? "1 of 1 turns passed" : "Could not check");
     const advice = page.getByText(/The exporter recorded no response content.*Turn on content capture in the exporter/);
     await expect(advice).toHaveCount(contentOn ? 0 : 1);
     if (!contentOn) await expect(advice).toBeVisible();

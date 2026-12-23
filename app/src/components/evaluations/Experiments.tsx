@@ -10,7 +10,7 @@ import { FixCheckButton } from "../fix-loop/FixCheckButton";
 import { CasePanel } from "./CasePanel";
 import { CopyText, Outcome, OUTCOME_WORDS } from "./outcome";
 import { RegradeDialog } from "./RegradeDialog";
-import { ResultsMatrix, rowId, type MatrixView } from "./ResultsMatrix";
+import { isWaiting, ResultsMatrix, rowId, type MatrixView } from "./ResultsMatrix";
 import { TagSummary } from "./TagSummary";
 import { tagKey } from "../../../../src/evaluations/tag-results";
 import { evaluationsApi, type Experiment, type ExperimentSummary, type Status } from "../../api/evaluations";
@@ -24,7 +24,7 @@ import { ReviewFilters } from "./ReviewFilters";
 import { caseAfterReview, judgeCalibration, reviewBreakdown, type SamplePercent } from "./review-model";
 import { HumanReview } from "./HumanReview";
 import { useExperimentReview } from "./drafts";
-import { percent } from "./overview-model";
+import { percent, savedRuns } from "./overview-model";
 import { caseRows, CHECK_GROUPS, experimentLabels, gateCommand, sortRows, type CheckGroup, type Sort } from "./results-model";
 import { isActive, LATE_POLL_MS, useBaselines, useRelease } from "./use-experiments";
 import { experimentPath } from "../../pages/evaluations/legacy-path";
@@ -52,7 +52,7 @@ export function readResultsQuery(params: URLSearchParams): ResultsQuery {
     status: Object.hasOwn(OUTCOME_WORDS, status) ? status as Status : "", view: view === "checks" || view === "repeats" || view === "history" ? view : "" };
 }
 
-const statusWords = { queued: "queued", running: "running", completed: "completed", cancelled: "cancelled" } as const;
+const statusWords = { queued: "queued", running: "running", completed: "finished", cancelled: "stopped" } as const;
 const deleted = (error: Error | null) => error instanceof ApiError && error.status === 404;
 const FILTERS = [["", "All"], ["fail", "Failed"], ["inconclusive", "Could not check"], ["pass", "Passed"]] as const;
 
@@ -133,20 +133,23 @@ export function ExperimentResults({ experimentId, experiments, query, onQuery, o
   if (experiment.isLoading) return <p role="status" className="text-13">Loading experiment results…</p>;
   if (experiment.error && (!data || gone)) return <p role="alert" className="text-13 text-rp-danger">{experiment.error.message}</p>;
   if (!data || !summary) return null;
-  const count = (status: Status) => rows.filter(row => row.status === status).length, passed = count("pass"), unknown = count("inconclusive"), finished = data.results.filter(row => !row.checks.some(check => check.reason === "Pending evaluation")).length;
+  const count = (status: Status) => rows.filter(row => row.status === status).length, passed = count("pass"), waiting = active ? rows.filter(isWaiting).length : 0, unknown = count("inconclusive") - (active ? rows.filter(row => row.status === "inconclusive" && isWaiting(row)).length : 0), finished = data.results.filter(row => !row.checks.some(check => check.reason === "Pending evaluation")).length;
+  const batchResult = experiments.find(item => item.id === data.id)?.batchResult, unfinishedBatch = batchResult && batchResult.state !== "finished" ? batchResult : null, stopped = unfinishedBatch?.state === "stopped" ? unfinishedBatch : null;
   const labels = experimentLabels(data), source = data.derivedFrom && experiments.find(item => item.id === data.derivedFrom!.experimentId);
   const unfinished = !active && !!release.data?.unfinished;
   const latest = open && summary.latest.get(open.caseId), reviewed = visible.flatMap(row => row.result ?? []);
   return <section aria-label="Experiment results" className="experiment-results space-y-3">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0 space-y-1"><h2 className="[overflow-wrap:anywhere]">{data.name}</h2>
-        <p className="text-13 text-rp-ink-muted [overflow-wrap:anywhere]">{data.datasetName} · revision {data.datasetVersion} · {passed} / {plural(rows.length, "case")} passed ({percent(rows.length ? passed / rows.length : 0)}) · {count("fail")} failed · {unknown} could not be checked{passes > 1 && `, counting all ${passes} runs`}.</p>
+        <p className="text-13 text-rp-ink-muted [overflow-wrap:anywhere]">{data.datasetName} · revision {data.datasetVersion} · {unfinishedBatch ? `${savedRuns(unfinishedBatch, data.batch!)} saved` : <>{passed} / {plural(rows.length, "case")} passed ({percent(rows.length ? passed / rows.length : 0)}) · {count("fail")} failed · {unknown} could not be checked{waiting > 0 && ` · ${waiting} still being checked`}{passes > 1 && `, counting all ${passes} runs`}</>}.</p>
         {!!labels.length && <p className="flex flex-wrap items-center gap-2">{labels.map(label => <span key={label} className="results-label">{label}</span>)}
           {data.derivedFrom && <Link className="text-13" to={experimentPath(data.derivedFrom.experimentId)}>From {source?.name ?? "its source experiment"}</Link>}</p>}</div>
-      <div className="flex items-center gap-3"><span role="status" className="rp-meta capitalize">{statusWords[data.status]}</span><Outcome status={active ? null : passes > 1 ? count("fail") ? "fail" : unknown ? "inconclusive" : "pass" : data.verdict} text={active ? "Running" : undefined} /></div>
+      <div className="flex items-center gap-3"><span role="status" className="rp-meta capitalize">{stopped ? "stopped" : batchResult?.state === "running" ? "running" : statusWords[data.status]}</span><Outcome status={active || unfinishedBatch ? null : passes > 1 ? count("fail") ? "fail" : unknown ? "inconclusive" : "pass" : data.verdict} text={stopped ? "No result" : active || unfinishedBatch ? "Running" : undefined} /></div>
     </div>
     {active && <p role="status" aria-live="polite" className="text-13">{finished} of {plural(data.results.length, "case")} finished.</p>}
     {data.results.some(result => result.checks.some(check => check.source === "llm")) && <JudgeSpendSummary spend={data.summary.judgeSpend} localCalls={data.results.flatMap(result => result.checks).filter(check => check.sent && !check.usage).length} />}
+    {stopped && <p className="results-warning">This batch was stopped. {savedRuns(stopped, data.batch!)} were saved, so the batch has no result.</p>}
+    {!active && release.data?.outdated && <p className="results-warning">The dataset changed after this experiment. These are the results for the checks of revision {data.datasetVersion}. Regrade to use the current checks on the same runs.</p>}
     {!!data.partial?.missing.some(item => item.reason === "notSelected") && <p className="results-warning">This experiment left cases out, so it cannot be used for a release gate.</p>}
     {experiment.error && <p role="alert" className="text-13 text-rp-danger">These results could not be refreshed. {experiment.error.message}</p>}
     {(error || data.error) && <p role="alert" className="text-13 text-rp-danger">{error || data.error}</p>}
@@ -154,7 +157,7 @@ export function ExperimentResults({ experimentId, experiments, query, onQuery, o
     <div className="results-actions">
       {!active && <Button size="sm" variant="outline" disabled={data.status !== "completed"} onClick={() => setRegrade("rules")}>Regrade</Button>}
       {unfinished && <Button size="sm" variant="outline" onClick={() => setRegrade("unfinished")}>Retry unfinished checks</Button>}
-      {active && <Button size="sm" variant="outline" disabled={busy} onClick={() => void perform(async () => { await evaluationsApi.cancel(data.id); await experiment.refetch(); setNotice("Cancelling. Checks that already finished keep their result; the rest are marked inconclusive."); })}>Cancel experiment</Button>}
+      {active && <Button size="sm" variant="outline" disabled={busy} onClick={() => void perform(async () => { await evaluationsApi.cancel(data.id); await experiment.refetch(); setNotice("Cancelling. Checks that already finished keep their result; the rest will show as could not check."); })}>Cancel experiment</Button>}
       <ApproveBaseline experiment={{ ...data, failing: rows.filter(row => row.status === "fail").map(row => row.caseName) }} problem={release.data?.approval} onApproved={setNotice} />
       <details><summary>Reports and CI</summary><div className="flex flex-wrap items-center gap-2 pb-2">
         {(["json", "junit"] as const).map(format => <Button key={format} size="sm" variant="outline" disabled={busy} title="Lists each case result. The report fails unless every case passed. Prompts, responses and grader explanations stay on this machine." onClick={() => void perform(async () => {
@@ -168,7 +171,7 @@ export function ExperimentResults({ experimentId, experiments, query, onQuery, o
     </div>
     {query.caseId && !open && !active && <p role="alert" className="evaluation-alert">The linked case is unavailable in this experiment.</p>}
     <div className="results-toolbar">
-      <div role="group" aria-label="Show results" className="evaluation-filter-chips">{FILTERS.map(([value, label]) => <button key={label} type="button" aria-pressed={query.status === value} onClick={() => onQuery({ status: value }, true)}>{label} {value ? shared.filter(row => row.status === value).length : shared.length}</button>)}</div>
+      <div role="group" aria-label="Show results" className="evaluation-filter-chips">{FILTERS.map(([value, label]) => <button key={label} type="button" aria-pressed={query.status === value} onClick={() => onQuery({ status: value }, true)}>{label} {value ? shared.filter(row => row.status === value && !(active && value === "inconclusive" && isWaiting(row))).length : shared.length}</button>)}</div>
       {(query.tag || group) && <Button size="sm" variant="ghost" onClick={() => { onQuery({ tag: "" }, true); setFilter("All cases"); }}>Clear {query.tag ? `tag ${query.tag === "untagged:" ? "Untagged" : query.tag.slice(4)}` : filter}</Button>}
       {watched && !active && !sort && <Button size="sm" variant="outline" onClick={() => setWatched(false)}>Sort failures first</Button>}
       <Input type="search" aria-label="Search cases" placeholder="Search cases" value={search} onChange={event => setSearch(event.target.value)} />

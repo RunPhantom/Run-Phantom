@@ -29,6 +29,8 @@ export interface ToolEvidence {
   contentMissing?: boolean;
   /** Any tool may be missing only because no model call was recorded. */
   modelCallMissing?: boolean;
+  /** There are model calls, but only those of another agent. */
+  otherAgentAsked?: boolean;
 }
 
 /** A saved snapshot shows that a tool did not run only if it was checked for unrecorded requests and for a model call of the agent. */
@@ -39,7 +41,7 @@ export function recordedTools(snapshot: Snapshot): Snapshot["tools"] {
 }
 export function toolEvidence(snapshot: Snapshot): ToolEvidence {
   return { recorded: recordedTools(snapshot).map(tool => tool.name),
-    unrecorded: snapshot.toolsComplete ? [] : snapshot.unrecordedTools?.length ? snapshot.unrecordedTools : null, mentioned: snapshot.mentionedNames, contentMissing: snapshot.responseContentMissing, modelCallMissing: snapshot.modelCallMissing };
+    unrecorded: snapshot.toolsComplete ? [] : snapshot.unrecordedTools?.length ? snapshot.unrecordedTools : null, mentioned: snapshot.mentionedNames, contentMissing: snapshot.responseContentMissing, modelCallMissing: snapshot.modelCallMissing, otherAgentAsked: snapshot.otherAgentAsked };
 }
 /** Whether a tool may have run more often than its recorded name shows. */
 export function mayHaveMoreRuns({ recorded, unrecorded, mentioned }: ToolEvidence, name: string): boolean {
@@ -52,12 +54,12 @@ export function toolState(evidence: ToolEvidence, name: string): ToolState {
 /** The user can fix this one, so it never shares its words with damaged evidence. */
 export const CONTENT_MISSING = "The exporter recorded no response content, so the capture cannot show which tools the model requested. Turn on content capture in the exporter to decide this check";
 /** Unlike a model that called nothing, this says nothing about tools. The user can fix it as well. */
-export const noModelCall = (toolsRecorded: boolean) =>
-  `No model call was recorded for the agent, so Run Phantom cannot tell whether ${toolsRecorded ? "another" : "a"} tool ran. Turn on tracing of model calls in the exporter and capture the run again`;
-export function doubtReason({ recorded, unrecorded, mentioned, contentMissing, modelCallMissing }: ToolEvidence, names: readonly string[] = []): string {
+export const noModelCall = (toolsRecorded: boolean, otherAgent = false) =>
+  `No model call was recorded for the agent${otherAgent ? " itself, only for an agent with another name" : ""}, so Run Phantom cannot tell whether ${toolsRecorded ? "another" : "a"} tool ran. ${otherAgent ? "Trace the model calls of the main agent as well, or give both agent steps one name if they are the same agent" : "Turn on tracing of model calls in the exporter and capture the run again"}`;
+export function doubtReason({ recorded, unrecorded, mentioned, contentMissing, modelCallMissing, otherAgentAsked }: ToolEvidence, names: readonly string[] = []): string {
   const spelled = recorded.find(other => names.some(name => other !== name && inNamespace(other, name)));
   if (unrecorded === null && contentMissing) return CONTENT_MISSING;
-  if (unrecorded === null && modelCallMissing) return noModelCall(recorded.length > 0);
+  if (unrecorded === null && modelCallMissing) return noModelCall(recorded.length > 0, otherAgentAsked);
   if (unrecorded === null) return "The capture does not show whether every tool the model requested ran";
   if (!unrecorded.length && spelled) return `The recorded tool ${spelled} may be the declared tool under a server namespace`;
   // A reason is copied into reports, and what the response states can hold other text of the reply, such as a web address.

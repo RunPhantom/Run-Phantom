@@ -16,6 +16,8 @@ bun scripts/check-evaluation.ts \
 
 `--baseline approved` uses the baseline that is approved for the dataset on that daemon. If its checks have changed since, the command gives no decision until you open the comparison once and the baseline is regraded. A fresh CI machine has no approved baseline, so pass an experiment ID there.
 
+The approved baseline asks whether the dataset passes as it is now. If a case, its input, checks, tags or expected answer changed after the experiment, the command gives no decision (exit code 2) and the report says that the result is out of date. Regrade the experiment on the latest revision, or run the dataset again. A new case name changes nothing. A report between two experiments that you name is history, so it stays as it was.
+
 The CLI uses `http://127.0.0.1:5947` by default. Set `RUNPHANTOM_URL` or supply `--url` to select a different trusted origin. The output path must be new. Omit `--output` to write the report to standard output. Diagnostics go to standard error.
 
 | Exit | Meaning |

@@ -187,6 +187,13 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
   the player says that the goal is reached, the result quotes the words of the
   agent that show it.
   ([#251](https://github.com/RunPhantom/Run-Phantom/pull/251))
+- **Evaluation results say only what was checked.** A result from before a
+  dataset changed no longer shows as a passing gate: the overview, Compare, the
+  report and the command say that it is out of date. An empty reply that was
+  never recorded no longer passes a check, a stopped batch no longer reads as
+  finished, and a human rating is no longer preset to Pass. Experiments graded
+  before this keep their results until you regrade them.
+  ([#244](https://github.com/RunPhantom/Run-Phantom/pull/244))
 - Searching for "error" or "failed" now finds failed runs and ranks them first.
   ([#170](https://github.com/RunPhantom/Run-Phantom/pull/170))
 - Runs are marked interrupted only after ten minutes of silence and real

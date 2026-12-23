@@ -1,5 +1,6 @@
 import { UNAVAILABLE_EVIDENCE, type CheckOutcome, type Snapshot, type ToolArgumentEvidence, type ToolResultEvidence } from "../protocol";
 import * as requested from "../tool-evidence";
+import { isMasked } from "../tool-response";
 import { isToolName } from "../validation-primitives";
 
 export type ToolCall = Snapshot["tools"][number];
@@ -30,10 +31,20 @@ export function toolInventory(snapshot: Snapshot, names?: readonly string[]): { 
   return { calls: calls.sort((a, b) => a.startedAt - b.startedAt || a.endedAt - b.endedAt), gap: null };
 }
 
-/** The recorded calls of a run whose model calls are missing. There may be more, so they can only break a rule, never meet one. */
+/** The recorded calls that are certain although others may be missing. So they can break a rule, but never meet one. */
 export function callsBeyondDoubt(snapshot: Snapshot): TimedCall[] {
-  if (!snapshot.modelCallMissing) return [];
-  return toolInventory({ ...snapshot, toolsComplete: true, modelCallMissing: undefined, metrics: { ...snapshot.metrics, toolCalls: snapshot.tools.length } }).calls ?? [];
+  if (snapshot.origin === "promptRun" || !snapshot.complete) return [];
+  // A masked name can be any tool, an expected one as well.
+  const tools = snapshot.tools.filter(({ name, startedAt, endedAt }) => isToolName(name) && name !== "Unavailable" && !isMasked(name) && startedAt !== null && endedAt !== null && endedAt >= startedAt);
+  return toolInventory({ ...snapshot, tools, toolsComplete: true, toolInventory: "reconciled", unrecordedTools: undefined, mentionedNames: undefined, metrics: { ...snapshot.metrics, toolCalls: tools.length } }).calls ?? [];
+}
+/** Older evidence was never searched for calls that two libraries traced. Steps of one tool that ran at the same time may be such a pair. */
+function withPossibleRepeats(snapshot: Snapshot): Snapshot {
+  if (snapshot.toolInventory === "reconciled") return snapshot;
+  return { ...snapshot, tools: snapshot.tools.map((tool, index) => {
+    const same = tool.sameCallAs ?? snapshot.tools.slice(0, index).find(other => other.name === tool.name && tool.startedAt !== null && other.endedAt !== null && tool.startedAt <= other.endedAt && (other.startedAt ?? Infinity) <= (tool.endedAt ?? -Infinity))?.spanId;
+    return same === undefined ? tool : { ...tool, sameCallAs: same };
+  }) };
 }
 
 const MAX_REPEATS = 20;
@@ -42,7 +53,8 @@ const MAX_REPEATS = 20;
  * counts calls decides only if both readings give the same answer.
  */
 export function countedOnce<R>(evaluate: (rule: R, snapshot: Snapshot) => CheckOutcome): (rule: R, snapshot: Snapshot) => CheckOutcome {
-  return (rule, snapshot) => {
+  return (rule, saved) => {
+    const snapshot = withPossibleRepeats(saved);
     const outcome = evaluate(rule, snapshot), repeats = snapshot.tools.filter(tool => tool.sameCallAs !== undefined);
     if (!repeats.length || outcome.status === "inconclusive") return outcome;
     const { toolCalls } = snapshot.metrics, without = (count: number) => {

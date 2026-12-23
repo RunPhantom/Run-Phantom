@@ -5,7 +5,7 @@ import type { DatasetOverview } from "../../api/evaluations-c";
 import { ago, plural, runDisplayName, runStatus } from "../../utils/helpers";
 import type { Run } from "../../utils/types";
 import { COMPARE_PATH, datasetPath, experimentPath, withQuery } from "../../pages/evaluations/legacy-path";
-import { datasetRows, EXPERIMENT_LIST_LIMIT, percent } from "./overview-model";
+import { batchName, datasetRows, EXPERIMENT_LIST_LIMIT, percent } from "./overview-model";
 import { day, Outcome } from "./outcome";
 import { useOverview } from "./use-experiments";
 
@@ -59,12 +59,13 @@ export function DatasetRows({ datasets, experiments, overview, onOpen, unavailab
           <th scope="row"><button type="button" className="evaluation-experiment-name" aria-label={`Open dataset ${dataset.name}`} onClick={() => onOpen(dataset.id)}>{dataset.name}</button>
             <span className="evaluation-meta">Revision {dataset.latestVersion} · {plural(dataset.caseCount, "case")}</span></th>
           <td><span className="evaluation-compact-label" aria-hidden="true">Latest result</span>
-            {result && item?.trend[0] ? <Link className="evaluation-dataset-name" to={experimentPath(result.id)}>{item.trend[0].pass} of {item.trend[0].total} passed</Link> : <span className="evaluation-meta">{unavailable ?? (experiments.length >= EXPERIMENT_LIST_LIMIT ? "No saved result" : "Not run yet")}</span>}
-            {result && <span className="evaluation-meta">{result.name} · {ago(result.completedAt ?? result.createdAt)}{result.datasetVersion !== dataset.latestVersion && ` · revision ${result.datasetVersion}`}</span>}
+            {result && item?.latest ? <Link className="evaluation-dataset-name" to={experimentPath(result.id)}>{item.latest.pass} of {item.latest.total} passed</Link> : <span className="evaluation-meta">{unavailable ?? (experiments.length >= EXPERIMENT_LIST_LIMIT ? "No saved result" : "Not run yet")}</span>}
+            {result && <span className="evaluation-meta">{batchName(result)} · {ago(result.completedAt ?? result.createdAt)}{result.datasetVersion !== dataset.latestVersion && ` · revision ${result.datasetVersion}`}</span>}
+            {item?.outdated && <span className="results-unknown block">Older than the current checks</span>}
             {running && <span className="evaluation-meta">Running, {latest.summary.pass + latest.summary.fail} of {latest.summary.total}</span>}</td>
           <td><span className="evaluation-compact-label" aria-hidden="true">Baseline</span>{item?.baselineId ? <><Link className="evaluation-dataset-name" to={experimentPath(item.baselineId)}>{item.baselineName ?? "Approved"}</Link><span className="evaluation-meta">{item.baselineApprovedAt !== null && day(item.baselineApprovedAt)}</span></> : <span className="evaluation-meta">Not set</span>}</td>
           <td><span className="evaluation-compact-label" aria-hidden="true">Last 10</span><Trend trend={item?.trend ?? []} name={dataset.name} /></td>
-          <td><span className="evaluation-compact-label" aria-hidden="true">Gate</span>{item?.gate ? <Link className="results-gate-link" title={item.summary ?? undefined} to={withQuery(COMPARE_PATH, { candidate: item.latestExperimentId!, baseline: "approved" })}><Outcome status={gateStatus[item.gate]} text={GATES[item.gate]} /></Link>
+          <td><span className="evaluation-compact-label" aria-hidden="true">Gate</span>{item?.gate ? <Link className="results-gate-link" title={item.summary ?? undefined} to={withQuery(COMPARE_PATH, { candidate: item.latestExperimentId!, baseline: "approved" })}><Outcome status={gateStatus[item.gate]} text={item.outdated ? "Out of date" : GATES[item.gate]} /></Link>
             : <span className="evaluation-meta">{!item?.latestExperimentId ? "–" : item.baselineId ? "This is the baseline" : "No baseline"}</span>}</td>
         </tr>; })}</tbody>
     </table>
@@ -78,11 +79,12 @@ export function NeedsAttention({ datasets, experiments, overview }: { datasets: 
   const rows = overview.flatMap((item): Attention[] => {
     const dataset = datasets.find(row => row.id === item.datasetId), result = experiments.find(row => row.id === item.latestExperimentId);
     if (!dataset || !result) return [];
-    const compare = withQuery(COMPARE_PATH, { candidate: result.id, baseline: "approved" }), base = { id: dataset.id, name: dataset.name, run: result.name };
+    const compare = withQuery(COMPARE_PATH, { candidate: result.id, baseline: "approved" }), base = { id: dataset.id, name: dataset.name, run: batchName(result) };
+    if (item.outdated && item.baselineId) return [{ ...base, rank: 1, status: "inconclusive", text: "The dataset changed after the latest result, so the current checks have no result yet", ...(item.gate ? { action: "Regrade", to: compare } : { action: "Open dataset", to: datasetPath(dataset.id) }) }];
     if (item.gate === "blocked") return [{ ...base, rank: item.regressions ? 0 : 1, status: "fail", text: item.regressions ? `${plural(item.regressions, "regression")} against the approved baseline` : item.summary ?? "The release gate is blocked", action: "Review", to: compare }];
     if (item.waitingFor === "needsRegrade" || item.waitingFor === "needsConsent" || item.waitingFor === "candidateOutdated") return [{ ...base, rank: 3, status: "inconclusive", text: "The checks changed since the baseline was approved", action: "Compare", to: compare }];
     if (item.gate === "noDecision") return [{ ...base, rank: 2, status: "inconclusive", text: item.summary ?? "There is no decision", action: "See why", to: compare }];
-    if (!item.baselineId && result.verdict === "fail") return [{ ...base, rank: 2, status: "fail", text: `${plural(result.summary.fail, "case")} failed`, action: "Review", to: withQuery(experimentPath(result.id), { status: "fail" }) }];
+    if (!item.baselineId && item.latest?.fail) return [{ ...base, rank: 2, status: "fail", text: `${plural(item.latest.fail, "case")} failed`, action: "Review", to: withQuery(experimentPath(result.id), { status: "fail" }) }];
     if (item.inconclusive) return [{ ...base, rank: 2, status: "inconclusive", text: `${plural(item.inconclusive, "case")} could not be checked`, action: "See why", to: withQuery(experimentPath(result.id), { status: "inconclusive" }) }];
     return [];
   }).sort((a, b) => a.rank - b.rank);

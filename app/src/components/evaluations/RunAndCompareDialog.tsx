@@ -13,6 +13,7 @@ import { Input } from "../ui/input";
 import { BatchProgress } from "./BatchProgress";
 import type { ExperimentCandidates } from "./experiment-candidates";
 import { DisabledReason, Field, Select } from "./field";
+import { batchName } from "./overview-model";
 import { sentText } from "./judge-text";
 import { StartExperiment } from "./StartExperiment";
 
@@ -38,7 +39,6 @@ function comparable(experiments: readonly ExperimentSummary[], { datasetId, vers
     && !item.partial && !item.derivedFrom && !item.origin && (!item.batch || item.batch.pass === 1 && finished.get(item.batch.id) === item.batch.passes)).sort((a, b) => b.createdAt - a.createdAt).slice(0, BASELINE_OPTIONS);
 }
 /** The first pass stands for the whole batch, so its own number would mislead. */
-const titleOf = ({ name, batch }: ExperimentSummary) => batch && batch.passes > 1 ? name.replace(` · run ${batch.pass} of ${batch.passes}`, "") : name;
 /** The newest result that asked about every case. A case without a usable run did not pass either, so it must stay on offer. */
 const rerunnable = (experiments: readonly ExperimentSummary[], { datasetId, version, hash }: DatasetRevision) => experiments.filter(item => item.datasetId === datasetId && item.datasetVersion === version && item.datasetHash === hash
   && item.status === "completed" && !item.error && !item.derivedFrom && !item.origin && !item.partial?.missing.some(({ reason }) => reason === "notSelected")
@@ -50,7 +50,7 @@ const hasUnfinished = (experiment: ExperimentSummary, experiments: readonly Expe
 export interface RunAndCompareProps {
   revision: DatasetRevision; candidates?: ExperimentCandidates;
   /** Opens the page that shows the result, and closes the window. */
-  onOpen: (path: string, message: string) => void;
+  onOpen: (path: string, message: string, whileRunning?: boolean) => void;
 }
 
 export function RunAndCompare({ revision, candidates, onOpen }: RunAndCompareProps) {
@@ -64,7 +64,7 @@ export function RunAndCompare({ revision, candidates, onOpen }: RunAndComparePro
   const [caseChoice, setCaseChoice] = useState("all"), [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const [chosenBaseline, setChosenBaseline] = useState<string | null>(null);
   const [batch, setBatch] = useState<{ value: ExecutionBatch; against: Against } | null>(null), [waitingFor, setWaitingFor] = useState<{ experiment: Experiment; against: Against } | null>(null);
-  const listed = experiments.data ?? [], taken = new Set(listed.map(item => item.name));
+  const listed = experiments.data ?? [], taken = new Set([...listed.map(item => batchName(item)), ...batches.data?.items.map(item => item.name) ?? []]);
   // Two results of one minute would otherwise look the same in every list.
   const name = typed ?? (taken.has(suggested) ? `${suggested} (${Array.from({ length: taken.size + 1 }, (_, index) => index + 2).find(count => !taken.has(`${suggested} (${count})`))})` : suggested);
   const options = comparable(listed, revision);
@@ -88,11 +88,11 @@ export function RunAndCompare({ revision, candidates, onOpen }: RunAndComparePro
   };
 
   function started(experiment: Experiment) {
-    if (!baseline) onOpen(experimentPath(experiment.id), `Experiment ${experiment.name} started. Results fill in as each check finishes.`);
+    if (!baseline) onOpen(experimentPath(experiment.id), `Experiment ${experiment.name} started. Results fill in as each check finishes.`, true);
     else setWaitingFor({ experiment, against });
   }
   if (waitingFor) return <GradingProgress experiment={waitingFor.experiment} onFinished={() => onOpen(comparePath(waitingFor.against.id, waitingFor.experiment.id), `${waitingFor.experiment.name} is compared with ${waitingFor.against.name}.`)}
-    onOpen={() => onOpen(experimentPath(waitingFor.experiment.id), `Experiment ${waitingFor.experiment.name} is still being graded.`)} />;
+    onOpen={() => onOpen(experimentPath(waitingFor.experiment.id), `Experiment ${waitingFor.experiment.name} is still being graded.`, true)} />;
   if (active) return <BatchProgress key={active.value.id} initial={active.value} resultPath={value => pathFor(value, value.status === "completed" && !value.omittedCases ? active.against.id : "")}
     onAgain={() => { setBatch(null); found.current = null; void batches.refetch(); }} />;
   if (batches.isLoading || reopened) return <p role="status" className="evaluation-meta">Checking for calls that are still running…</p>;
@@ -109,12 +109,12 @@ export function RunAndCompare({ revision, candidates, onOpen }: RunAndComparePro
     <div className="evaluation-run-options">
       <Field label="Cases"><Select value={caseChoice} onChange={event => setCaseChoice(event.target.value)}>
         <option value="all">All {revision.cases.length}</option>
-        {latest && hasUnfinished(latest, listed) && <option value="failed">Not passed in {titleOf(latest)}</option>}
+        {latest && hasUnfinished(latest, listed) && <option value="failed">Not passed in {batchName(latest)}</option>}
         <option value="some">Choose cases</option>
       </Select></Field>
       <Field label="Compare with"><Select value={baseline} onChange={event => setChosenBaseline(event.target.value)}>
         {approved && <option value="approved">Approved baseline: {approvedName ?? `revision ${approved.version}`}</option>}
-        {options.map((item, index) => <option key={item.id} value={item.id}>{index === 0 ? `Last finished: ${titleOf(item)}` : titleOf(item)}{item.batch && item.batch.passes > 1 ? ` (${item.batch.passes} runs per case)` : ""}</option>)}
+        {options.map((item, index) => <option key={item.id} value={item.id}>{index === 0 ? `Last finished: ${batchName(item)}` : batchName(item)}{item.batch && item.batch.passes > 1 ? ` (${item.batch.passes} runs per case)` : ""}</option>)}
         <option value="">Nothing</option>
       </Select></Field>
     </div>

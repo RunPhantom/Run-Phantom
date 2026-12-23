@@ -3,6 +3,7 @@ import { readsTools } from "./checks";
 import { evaluatorVersion } from "./evaluator-versions";
 import { isNeverAsked, judgeGap } from "./judge";
 import { judgeInputs } from "./judge-request";
+import { planCheck } from "./judge-estimate";
 import { snapshotTag } from "./candidates";
 import { loadSnapshot } from "./loader";
 import { normalizeEvaluationInput, type Assignment, type CaseResult, type DatasetCase, type DatasetRevision, type Experiment, type MissingCase, type RegradePlan, type RegradeRequest, type Rule, type RuleResult, type Snapshot } from "./protocol";
@@ -90,7 +91,7 @@ function readSource(id: string, version: number, mode: Mode): Source {
   if (mode === "unfinished" && !passes.some(hasUnfinishedChecks)) throw new EvaluationError("Every check of this experiment finished.", 409);
 
   const rank = { frozen: 0, needsRun: 1, inputChanged: 2, newCase: 3 } as const;
-  let calls = 0, cost: number | null = 0;
+  let calls = 0, cost: number | null = 0, ceiling: number | null = 0;
   const targets = new Map<string, RegradePlan["judge"]["targets"][number]>();
   const receives = (rule: Rule) => {
     if (rule.kind !== "rubric") return;
@@ -116,6 +117,9 @@ function readSource(id: string, version: number, mode: Mode): Source {
         // The same question cost this much before. Without that, no number is better than a guess.
         const known = JSON.stringify(saved.case.rules[index]) === JSON.stringify(rule) ? before?.usage?.costUsd ?? null : null;
         cost = cost === null || known === null ? null : cost + known;
+        // The same request as a real call, so a limit made from this covers every one of them. A check that sends nothing costs nothing.
+        const most = planCheck(rule, { ...saved, case: item, inputMatch: "match" });
+        ceiling = ceiling === null || most.gap === null && most.ceiling === null ? null : ceiling + (most.gap === null ? most.ceiling! : 0);
       });
     }
     const saved = requested.results.find(result => result.caseId === item.id);
@@ -130,7 +134,7 @@ function readSource(id: string, version: number, mode: Mode): Source {
   }
   const removedCases = [...before, ...[...requested.results, ...requested.partial?.missing ?? []].filter(item => !present.has(item.caseId)).map(item => item.caseName)];
   return { requested, passes, revision, plan: { experimentId: requested.id, datasetId: requested.datasetId, fromVersion: requested.datasetVersion, toVersion: version, toHash: revision.hash, cases, removedCases,
-    judge: { calls, estimatedCostUsd: calls ? cost : 0, targets: [...targets.values()] } } };
+    judge: { calls, estimatedCostUsd: calls ? cost : 0, maximumCostUsd: ceiling === null ? null : ceiling / 1_000_000, targets: [...targets.values()] } } };
 }
 
 export function planRegrade(id: string, version?: number, mode: Mode = "rules"): RegradePlan {
@@ -220,8 +224,8 @@ export function startRegrade(service: EvaluationService, id: string, body: unkno
   }
   // A new batch: the passes of the old one were judged by other checks, and their verdicts must never be counted together.
   const batch = requested.batch && { ...requested.batch, id: randomUUID() };
-  // The newest one counts, so a clock that was set back must not put this one behind an earlier regrade.
-  const notBefore = Math.max(0, ...store.listExperiments().filter(item => item.derivedFrom?.experimentId === requested.id).map(item => item.createdAt + 1));
+  // The newest one counts, so a clock that was set back must not put this one behind its source or an earlier regrade.
+  const notBefore = Math.max(requested.createdAt + 1, ...store.listExperiments().filter(item => item.derivedFrom?.experimentId === requested.id).map(item => item.createdAt + 1));
   const prepared: Array<{ source: string; experiment: PreparedExperiment }> = [];
   for (const pass of passes) {
     const saved = new Map(pass.results.map(result => [result.caseId, result])), finishedChecks = new Map<string, Array<RuleResult | null>>();

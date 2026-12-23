@@ -12,6 +12,7 @@ import { explainBudget, explainErrors, explainMismatch } from "./reasons";
 import { shown } from "./checks/parsing";
 import { isMasked } from "./tool-response";
 import { hidesArgument, holdsMask, isMaskedAt } from "./checks/masks";
+import { emptyReplyGap } from "./empty-reply";
 import { checkFor, evidenceGap, isNewCodeRule, readsTools } from "./checks";
 import { CODE_EVALUATOR_VERSION, evaluatorVersion, RUBRIC_EVALUATOR_VERSION } from "./evaluator-versions";
 
@@ -101,7 +102,6 @@ export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEv
   if (gap !== null) return unknown(gap);
   // Evidence saved before missing tool steps were looked for could certify that a tool was never called.
   if (options.frozenEvidence && readsTools(rule) && !stepsConfirmed(snapshot)) {
-    if (isNewCodeRule(rule)) return unknown(UNPROVEN_TOOLS);
     // A recorded call stays a fact. Read as if any other tool could be missing, only what the recorded calls prove is left.
     // A masked name can be any tool, an allowed one as well, so it proves nothing.
     const { unrecordedTools: _requested, mentionedNames: _mentioned, responseContentMissing: _silent, ...rest } = snapshot;
@@ -119,7 +119,7 @@ export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEv
       return make("fail", `Tools were called at least ${recorded} times. The limit is ${rule.max}.`, recorded, rule.max, snapshot.tools.map((tool) => tool.spanId));
     }
     if (actual === null || !Number.isFinite(actual)) return unknown(rule.metric === "toolCalls" && snapshot.responseContentMissing ? `${CONTENT_MISSING}.`
-      : rule.metric === "toolCalls" && snapshot.modelCallMissing ? `${noModelCall(recorded > 0)}.` : explainBudget(rule, null));
+      : rule.metric === "toolCalls" && snapshot.modelCallMissing ? `${noModelCall(recorded > 0, snapshot.otherAgentAsked)}.` : explainBudget(rule, null));
     return make(actual <= rule.max ? "pass" : "fail", explainBudget(rule, actual), actual, rule.max);
   }
   if (rule.kind === "errors") {
@@ -172,7 +172,8 @@ export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEv
     return make(pass ? "pass" : "fail", `${pass ? "Every" : "No"} call to ${shown(rule.name)} has the expected ${rule.path === "" ? "input" : shown(rule.path)}.`, observations,
     rule.equals, observations.map(({ spanId }) => spanId));
   }
-  const output = snapshot.output;
+  const output = snapshot.output, unproven = emptyReplyGap(output);
+  if (unproven !== null) return unknown(unproven);
   if (!output.complete || output.value === null || UNAVAILABLE_EVIDENCE.test(output.value)) return unknown("No complete response was captured.");
   const spanIds = output.spanId ? [output.spanId] : [];
   if (rule.kind === "output") {

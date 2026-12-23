@@ -170,7 +170,9 @@ export interface Snapshot {
   complete: boolean; warnings: string[]; input: string | null;
   output: { value: string | null; spanId: string | null; source: "agentRoot" | "selected" | "terminalGeneration" | "unavailable"; complete: boolean;
     /** Set when a mask hides part of the text. Absent in older snapshots, so their results stay as they were. */
-    masked?: true };
+    masked?: true;
+    /** Set when the reply is empty and the capture proves that the agent wrote nothing. False when a model call wrote an answer that the reply lacks. Unless it is true, an empty reply decides nothing. */
+    empty?: boolean };
   tools: Array<{ spanId: string; name: string; startedAt: number | null; endedAt: number | null; error: boolean; arguments?: ToolArgumentEvidence; result?: ToolResultEvidence;
     /** An earlier step with the same call ID that ran at the same time. */
     sameCallAs?: string }>;
@@ -181,6 +183,8 @@ export interface Snapshot {
   responseContentMissing?: true;
   /** The only reason why any tool may be missing is that no model call of the agent was recorded. */
   modelCallMissing?: true;
+  /** Set beside it when there are model calls, but only those of an agent with another name. */
+  otherAgentAsked?: true;
   /** How many of `metrics.errorSpans` stand for the whole run. Set when a step inside failed as well, because run lists count such a failure once. */
   failedRoots?: number;
   /** Whether a model call of the agent itself was recorded. Absent means that nobody looked, so the snapshot cannot show that a tool did not run. */
@@ -246,7 +250,10 @@ export interface Experiment {
   origin?: "promptRun";
   judgeConsent?: JudgeConsent;
 }
-export type ExperimentSummary = Omit<Experiment, "results">;
+/** What all passes of one batch say together. A pass that is missing or stopped leaves no verdict. */
+export interface BatchResult { state: "running" | "finished" | "stopped"; saved: number; pass: number; fail: number; inconclusive: number; total: number }
+/** The list of experiments adds `batchResult` to each pass of a batch with several passes. */
+export type ExperimentSummary = Omit<Experiment, "results"> & { batchResult?: BatchResult };
 export interface Review { id: string; experimentId: string; caseId: string; rating: "pass" | "fail"; note: string; createdAt: number }
 export interface CaseRuns { caseId: string; pass: number; fail: number; inconclusive: number; needed: number }
 export interface Comparison {
@@ -303,8 +310,8 @@ export interface RegradePlan {
     /** False when the saved run already settled the case, so that another run would be refused. */
     acceptsRun: boolean }>;
   removedCases: string[];
-  /** `targets` says what each provider would receive. */
-  judge: { calls: number; estimatedCostUsd: number | null; targets: Array<{ provider: RubricRule["provider"]; sends: JudgeInput[] }> };
+  /** `estimatedCostUsd` is what the same questions cost before, and `maximumCostUsd` the most they can cost now. Null when unknown. `targets` says what each provider would receive. */
+  judge: { calls: number; estimatedCostUsd: number | null; maximumCostUsd: number | null; targets: Array<{ provider: RubricRule["provider"]; sends: JudgeInput[] }> };
 }
 export interface RegradeRequest {
   name: string; version: number; mode: "rules" | "unfinished"; assignments?: Assignment[];

@@ -140,7 +140,7 @@ describe.serial("bounded optional model judges", () => {
   });
 
   test("threshold is inclusive and explicit empty context remains distinguishable from missing", async () => {
-    const candidate = snapshot(); candidate.input = ""; candidate.output.value = "";
+    const candidate = snapshot(); candidate.input = ""; candidate.output = { ...candidate.output, value: "", empty: true };
     const result = await evaluateRubric(openaiRule, candidate, "", { fetch: fetchStub(() => reply("openai", { score: 0.8, reason: "At threshold." })) });
     expect(result.status).toBe("pass");
     expect(result.score).toBe(0.8);

@@ -42,12 +42,16 @@ test("saving from a filter names the reviewed case and moves on to the next one 
   await expect(rating).toBeFocused();
   for (const [reviewed, next] of [["Value", "Total"], ["Total", "Shape"]]) {
     await note.fill(`Checked ${reviewed}`);
+    await rating.selectOption("pass");
     await save.press("Enter");
     await expect(form.getByRole("status")).toContainText(`Human review saved for ${reviewed}`);
     await expect(reviewCase.locator("option:checked")).toHaveText(next);
     await expect(rating).toBeFocused();
     await expect(note).toHaveValue("");
+    await expect(rating).toHaveValue("");
+    await expect(save).toBeDisabled();
   }
+  await rating.selectOption("pass");
   await save.press("Enter");
   await expect(form.getByRole("status")).toContainText("Human review saved for Shape");
   await expect(coverage.getByRole("button", { name: "All cases 3" })).toHaveAttribute("aria-pressed", "true");
@@ -56,10 +60,11 @@ test("saving from a filter names the reviewed case and moves on to the next one 
 
 test("saving a case that stays listed keeps keyboard focus in the review form", async ({ page, request, runPhantom }) => {
   await startCases(request, runPhantom.url, ["Shape", "Value"]);
-  const { form, reviewCase, note, save } = await openExperiment(page, runPhantom.url);
+  const { form, reviewCase, rating, note, save } = await openExperiment(page, runPhantom.url);
   await caseRow(page, "Shape").click();
   await expect(reviewCase.locator("option:checked")).toHaveText("Shape");
   await note.fill("Totals match the receipt.");
+  await rating.selectOption("pass");
   let fail = true;
   await page.route("**/experiments/*/reviews", route => fail && route.request().method() === "POST" ? route.fulfill(UNAVAILABLE) : route.continue());
   await save.press("Enter");
@@ -118,12 +123,13 @@ test("unfinished review notes survive a short daemon outage", async ({ page, req
 
 test("refreshing during an outage keeps the last results and unfinished notes", async ({ page, request, runPhantom }) => {
   const { datasetId } = await startCases(request, runPhantom.url, ["Shape"]);
-  const { reviewCase, note, save } = await openExperiment(page, runPhantom.url);
+  const { reviewCase, rating, note, save } = await openExperiment(page, runPhantom.url);
   const results = page.getByRole("region", { name: "Experiment results" });
   const refresh = page.getByRole("button", { name: "Refresh", exact: true });
   await caseRow(page, "Shape").click();
   await expect(reviewCase.locator("option:checked")).toHaveText("Shape");
   await note.fill("Shape is missing the refund line.");
+  await rating.selectOption("fail");
   // With every dataset deleted, only the experiment list keeps this panel open.
   expect((await request.delete(`${runPhantom.url}/api/evaluations/datasets/${datasetId}`)).ok()).toBe(true);
   await refresh.click();
@@ -195,8 +201,9 @@ test("long case and experiment names wrap inside a narrow screen", async ({ page
   const caseName = "mcp__linear_server__update_pull_request_review_finding_status".repeat(2).slice(0, 100);
   const experimentName = `nightly_${"checkout_regression_".repeat(5)}`.slice(0, 100);
   await startCases(request, runPhantom.url, [caseName], experimentName);
-  const { form, save } = await openExperiment(page, runPhantom.url, experimentName);
+  const { form, rating, save } = await openExperiment(page, runPhantom.url, experimentName);
   await caseRow(page, caseName).click();
+  await rating.selectOption("pass");
   await save.click();
   await expect(form.getByRole("status")).toBeVisible();
   await form.getByText("Review history (1)").click();

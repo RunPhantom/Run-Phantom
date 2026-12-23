@@ -1,5 +1,5 @@
 import { computeScoreAggregates } from "./aggregation";
-import { decideGate, removedSentence } from "./gate";
+import { decideGate, OUTDATED, removedSentence } from "./gate";
 import type { Comparison, Status } from "./protocol";
 import type { EvaluationReport } from "./report";
 import { EvaluationError, fields, object } from "./validation";
@@ -66,6 +66,7 @@ function decidedReport(report: EvaluationReport, limits: ReleaseLimits) {
       ...result.requirements.map(({ label, state, caseIds }) => `| ${label} | ${STATES[state]} | ${caseIds.map(id => position.get(id)).join(", ") || "—"} |`));
   }
   if (decision !== "passes") lines.push("", decision === "blocked" ? "This release is blocked. Inspect the frozen results locally." : "There is no decision, because the evidence cannot answer the question. Inspect the frozen results locally.");
+  if (evidence?.problems.includes("outdated")) lines.push("", OUTDATED);
   const title = { passes: "PASS", blocked: "FAIL", noDecision: "NO DECISION" }[decision];
   return { report: { ...report, gate: { pass: decision === "passes", reasons, decision } }, markdown: [`## Run Phantom evaluation · **${title}**`, "", ...lines, ""].join("\n") };
 }

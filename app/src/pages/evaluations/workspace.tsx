@@ -5,8 +5,10 @@ export interface EvaluationWorkspace {
   /** False once the daemon has cleared its data, so a late response cannot bring old work back. */
   isCurrent: () => boolean;
   /** Shows a message on this page, or on the page an action is about to open. */
-  notify: (text: string, destination?: string) => void;
+  notify: (text: string, destination?: string, whileRunning?: boolean) => void;
   notice: string;
+  /** The message describes work in progress, so it has to go once that work has ended. */
+  noticeWhileRunning: boolean;
 }
 
 export const EvaluationWorkspaceContext = createContext<EvaluationWorkspace | null>(null);
@@ -31,11 +33,11 @@ export function useIsCurrent(): () => boolean {
 /** A message stays with the page it belongs to. It also waits while a draft guard holds back the page it names. */
 export function useNotice() {
   const { pathname } = useLocation();
-  const [notice, setNotice] = useState<{ text: string; paths: string[] } | null>(null);
-  const notify = useCallback((text: string, destination?: string) => {
+  const [notice, setNotice] = useState<{ text: string; paths: string[]; whileRunning: boolean } | null>(null);
+  const notify = useCallback((text: string, destination?: string, whileRunning = false) => {
     const paths = [window.location.pathname];
     if (destination) paths.push(new URL(destination, window.location.origin).pathname);
-    setNotice({ text, paths });
+    setNotice({ text, paths, whileRunning });
   }, []);
   useEffect(() => {
     setNotice(current => !current ? null
@@ -43,12 +45,12 @@ export function useNotice() {
         : current.paths.includes(pathname) ? current : null);
   }, [pathname]);
   const clear = useCallback(() => setNotice(null), []);
-  return { notice: notice?.paths.includes(pathname) ? notice.text : "", notify, clear };
+  return { notice: notice?.paths.includes(pathname) ? notice.text : "", whileRunning: notice?.whileRunning === true, notify, clear };
 }
 
 export const NOTICE_ID = "evaluation-notice";
 
-export function WorkspaceNotice() {
-  const { notice } = useEvaluationWorkspace();
-  return notice ? <p id={NOTICE_ID} role="status" className="evaluation-notice">{notice}</p> : null;
+export function WorkspaceNotice({ running = true }: { running?: boolean }) {
+  const { notice, noticeWhileRunning } = useEvaluationWorkspace();
+  return notice && (running || !noticeWhileRunning) ? <p id={NOTICE_ID} role="status" className="evaluation-notice">{notice}</p> : null;
 }

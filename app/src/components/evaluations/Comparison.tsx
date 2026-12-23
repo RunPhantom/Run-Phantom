@@ -16,7 +16,7 @@ import { ExperimentCodeChange } from "../fix-loop/CodeChange";
 import { GateLine } from "./GateLine";
 import { message } from "./outcome";
 import { previousComparable } from "./overview-model";
-import { consentOf, JudgeLimit, RegradeDialog } from "./RegradeDialog";
+import { consentOf, JudgeLimit, RegradeDialog, startingLimit } from "./RegradeDialog";
 import { changedCases, CHANGES, CHANGE_LABELS, linkedCase, type Change } from "./results-model";
 import { isActive, useBaselines, useRefreshExperiments, useRelease } from "./use-experiments";
 
@@ -29,10 +29,10 @@ export interface ComparisonSelection {
 
 /** Grades the approved baseline on the candidate's revision. It starts by itself only when no model judge is involved. */
 function PrepareBaseline({ approvedId, name, version, needsConsent, reason, experiments, onChanged }: { experiments: ExperimentSummary[]; approvedId: string; name: string; version: number; needsConsent: boolean; reason: string; onChanged: (running: boolean) => void }) {
-  const [error, setError] = useState(""), [busy, setBusy] = useState(false), [cost, setCost] = useState("0.50"), [agreed, setAgreed] = useState(false), started = useRef(false), [regradeId, setRegradeId] = useState("");
+  const [error, setError] = useState(""), [busy, setBusy] = useState(false), [typedCost, setCost] = useState<string | null>(null), [agreed, setAgreed] = useState(false), started = useRef(false), [regradeId, setRegradeId] = useState("");
   const regrade = experiments.find(item => item.id === regradeId), failed = regrade && (regrade.status === "cancelled" || regrade.error !== null) ? "The baseline regrade stopped before it finished." : "";
   const plan = useQuery({ queryKey: ["evaluations", "regrade-plan", approvedId, version], queryFn: ({ signal }) => experimentsApi.regradePlan(approvedId, { version }, signal), enabled: needsConsent, retry: 1 });
-  const calls = plan.data?.judge.calls ?? 0, consent = needsConsent ? consentOf(calls, cost, agreed) : null;
+  const calls = plan.data?.judge.calls ?? 0, cost = typedCost ?? startingLimit(plan.data?.judge.maximumCostUsd), consent = needsConsent ? consentOf(calls, cost, agreed) : null;
   async function start() {
     setBusy(true); setError(""); setRegradeId("");
     try { const next = await experimentsApi.regrade(approvedId, { name: `${name} on r${version}`.slice(0, 128), version, mode: "rules", allowMissing: true, ...(consent ? { judgeConsent: consent } : {}) }); setRegradeId(next.id); onChanged(true); }
@@ -44,7 +44,7 @@ function PrepareBaseline({ approvedId, name, version, needsConsent, reason, expe
   useEffect(() => { if (needsConsent || started.current) return; started.current = true; void start(); });
   return <div className="prepare-baseline space-y-3" role="group" aria-label="Prepare the baseline">
     {!needsConsent && !error && <p role="status">Regrading the baseline from saved evidence. No agent and no model is called.</p>}
-    {needsConsent && <><p>{reason}</p>{plan.data && <JudgeLimit calls={calls} targets={plan.data.judge.targets} estimate={plan.data.judge.estimatedCostUsd} cost={cost} onCost={setCost} agreed={agreed} onAgreed={setAgreed} />}</>}
+    {needsConsent && <><p>{reason}</p>{plan.data && <JudgeLimit calls={calls} targets={plan.data.judge.targets} estimate={plan.data.judge.estimatedCostUsd} maximum={plan.data.judge.maximumCostUsd} cost={cost} onCost={setCost} agreed={agreed} onAgreed={setAgreed} />}</>}
     {(error || plan.error) && <p role="alert" className="text-rp-danger">{error || plan.error?.message}</p>}
     {(needsConsent || error) && <Button size="sm" loading={busy} disabled={needsConsent && !consent} onClick={() => void start()}>{error ? "Try again" : "Regrade the baseline"}</Button>}
   </div>;
@@ -99,13 +99,14 @@ export function ExperimentComparison({ experiments, selection, onSelect }: { exp
     {error && <p role="alert" className="text-rp-danger">{error}</p>}{notice && <p role="status">{notice}</p>}
     {view && subject && !same && <div className="space-y-4">
       <GateLine key={`${candidateId}:${baseline}`} view={view} running={isActive(subject.status)} baseline={baseline || null} onOpenCase={caseId => onSelect({ caseId, change: "all" }, true)} />
+      {view.outdated && !view.evidence.problems.includes("outdated") && <p className="results-warning">The dataset changed after this experiment. This compares results for the checks of revision {subject.datasetVersion}.</p>}
       {comparison && <ExperimentCodeChange baselineId={comparison.baselineId} candidateId={comparison.candidateId} />}
       {isActive(subject.status) && <p role="status">Waiting for {name(candidateId)} to finish. {subject.summary.pass + subject.summary.fail} of {plural(subject.summary.total, "case")} have a result.</p>}
-      {waiting && approved && (waiting.code === "needsRegrade" || waiting.code === "needsConsent") && <PrepareBaseline key={`${candidateId}:${waiting.code}`} approvedId={approved.experimentId} name={name(approved.experimentId)} version={subject.datasetVersion} needsConsent={waiting.code === "needsConsent"} reason={waiting.message} experiments={experiments} onChanged={running => { setPreparing(running); void refresh(); }} />}
-      {waiting?.code === "candidateOutdated" && <Button size="sm" onClick={() => setRegrading(true)}>Regrade this experiment</Button>}
+      {waiting && approved && !view.outdated && (waiting.code === "needsRegrade" || waiting.code === "needsConsent") && <PrepareBaseline key={`${candidateId}:${waiting.code}`} approvedId={approved.experimentId} name={name(approved.experimentId)} version={subject.datasetVersion} needsConsent={waiting.code === "needsConsent"} reason={waiting.message} experiments={experiments} onChanged={running => { setPreparing(running); void refresh(); }} />}
+      {(waiting?.code === "candidateOutdated" || view.evidence.problems.includes("outdated")) && <Button size="sm" onClick={() => setRegrading(true)}>Regrade this experiment</Button>}
       {different && baseline !== "approved" && <Button size="sm" loading={busy} onClick={() => void regradeBoth()}>Regrade both on the latest revision</Button>}
       <div className="flex flex-wrap items-center gap-2">
-        {comparison && <Button size="sm" variant="outline" disabled={busy} title="Export all cases and measured changes without names, prompts or responses." onClick={() => void perform(async () => downloadReport(await evaluationsApi.report(comparison.candidateId, "markdown", comparison.baselineId), "runphantom-comparison.md"))}>Download Markdown</Button>}
+        {comparison && <Button size="sm" variant="outline" disabled={busy} title="Export all cases and measured changes without names, prompts or responses." onClick={() => void perform(async () => downloadReport(await evaluationsApi.report(comparison.candidateId, "markdown", baseline === "approved" ? "approved" : comparison.baselineId), "runphantom-comparison.md"))}>Download Markdown</Button>}
         <ApproveBaseline experiment={{ ...subject, failing: failing(view.evidence) }} problem={view.approval} onApproved={setNotice} />
       </div>
       {!!gaps.length && <p className="results-warning">{plural(gaps.length, "baseline case")} cannot be compared from saved evidence. <Button variant="link" size="sm" onClick={() => setAdding(true)}>Add baseline runs</Button></p>}

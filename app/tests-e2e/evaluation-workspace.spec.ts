@@ -47,6 +47,7 @@ test("evaluation workspace: find saved experiments without changing original out
   const review = results.getByRole("region", { name: "Human review", exact: true });
   await review.getByRole("combobox", { name: "Review case", exact: true }).selectOption(revision.cases[0].id);
   await review.getByRole("textbox", { name: "Review note", exact: true }).fill("Retain the measured output and original verdict.");
+  await review.getByRole("combobox", { name: "Human rating", exact: true }).selectOption("pass");
   await review.getByRole("button", { name: "Save human review", exact: true }).click();
   await expect(results.getByText(/Latest human review: Pass — Retain the measured output/)).toBeVisible();
   const appearance = await page.evaluate(async () => { await document.fonts.ready; return { accent: getComputedStyle(document.documentElement).getPropertyValue("--rp-accent").trim().toUpperCase(), heading: getComputedStyle(document.querySelector("h1")!).fontFamily, syne: document.fonts.check("28px Syne"), inter: [...document.fonts].some(font => font.family.replace(/["']/g, "") === "Inter Variable" && font.status === "loaded") }; });
@@ -67,9 +68,12 @@ test("evaluation workspace: find saved experiments without changing original out
   await page.screenshot({ path: testInfo.outputPath("evaluation-workspace-mobile.png"), fullPage: true });
   await list.scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath("evaluation-experiments-mobile.png"), fullPage: true });
-  await list.focus();
-  await page.keyboard.press("ArrowRight");
-  await expect.poll(() => list.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
+  // Nothing hides behind sideways scrolling on a phone, so every column of a row is in view.
+  expect(await list.evaluate(element => element.scrollWidth - element.clientWidth)).toBe(0);
+  for (const label of ["Dataset", "Result", "Pass rate", "Changes"]) {
+    const box = await list.locator(".evaluation-compact-label", { hasText: label }).first().boundingBox();
+    expect(box!.x).toBeGreaterThanOrEqual(0); expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+  }
   await page.emulateMedia({ reducedMotion: "reduce" });
   const nav = page.getByRole("navigation", { name: "Evaluation workspaces", exact: true });
   const motionSeconds = await nav.getByRole("link", { name: "Reports", exact: true }).evaluate(element => getComputedStyle(element).transitionDuration.split(",").map(value => parseFloat(value)));

@@ -57,7 +57,7 @@ test("evaluations: user creates a regression case, compares frozen candidates, r
     await start.focus();
     await start.press("Enter");
     await expect(results.getByRole("heading", { name, exact: true })).toBeVisible();
-    await expect(results.getByRole("status").first()).toHaveText("completed");
+    await expect(results.getByRole("status").first()).toHaveText("finished");
     await results.getByRole("button", { name: `${words[outcome]} Checkout result`, exact: true }).click();
     await expect(results.getByRole("article", { name: `Checkout result: ${outcome}`, exact: true })).toBeVisible();
     return new URL(page.url()).pathname.split("/").pop()!;

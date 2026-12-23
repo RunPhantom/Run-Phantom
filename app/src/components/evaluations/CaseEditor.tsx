@@ -172,7 +172,7 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
   return <UnfinishedText.Provider value={reportUnfinished}><div ref={root} role="form" className="case-editor" aria-label={saved ? "Edit case" : "New case"} onInput={() => setProblem(null)}
     onKeyDown={event => { if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s" && root.current?.closest('[role="dialog"]')) { event.preventDefault(); void save(); } }}>
     <fieldset disabled={busy || readOnly} className="case-basics">
-      <Field label="Case name"><Input ref={nameField} value={caseName} maxLength={L.MAX_NAME} placeholder="Refund issued twice for one order" aria-invalid={asked && !caseName.trim()} onChange={event => { setName(event.target.value); setProblem(null); }}
+      <Field label="Case name"><Input ref={nameField} value={caseName} maxLength={L.MAX_NAME} placeholder="One refund for each order" aria-invalid={asked && !caseName.trim()} onChange={event => { setName(event.target.value); setProblem(null); }}
         /></Field>
       {!saved && <Field label="Dataset"><Select value={datasetId} onChange={event => { setDatasetChoice(event.target.value); setProblem(null); }}>
         {datasets.map(item => <option key={item.id} value={item.id} disabled={item.caseCount >= L.MAX_CASES}>{item.name} · {item.caseCount >= L.MAX_CASES ? "full" : plural(item.caseCount, "case")}</option>)}
@@ -239,7 +239,7 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
       {problem && <div className="evaluation-alert"><span role="alert">{problem.text}</span>{problem.conflict && <Button type="button" variant="outline" size="sm" onClick={() => void save(true)}>{problem.conflict.deleted ? "Add it back" : `Save over revision ${problem.conflict.latest.version}`}</Button>}</div>}
       <Verdict graded={graded} waiting={preview.waiting} snapshot={snapshot} failing={suggestions.some(item => item.selected)} />
       <div className="case-footer-actions"><Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button><Button type="button" loading={busy} disabled={busy || !!saved && !changed} onClick={() => void save()}>Save case</Button></div></footer>}
-    <CheckPicker open={picking} onOpenChange={setPicking} onPick={option => { picked.current = true; setPicking(false); add(option.create(facts), true); }}
+    <CheckPicker open={picking} onOpenChange={setPicking} onPick={option => { picked.current = true; setPicking(false); if (option.id === "path" && (compared ?? snapshot)?.tools.length) addPath(); else add(option.create(facts), true); }}
       onCloseAutoFocus={event => { if (picked.current) event.preventDefault(); else pickerFocus.onCloseAutoFocus(event); }} />
   </div></UnfinishedText.Provider>;
 }

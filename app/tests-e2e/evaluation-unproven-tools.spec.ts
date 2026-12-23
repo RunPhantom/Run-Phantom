@@ -34,7 +34,7 @@ test("a run without a recorded model call never passes a check that a tool did n
     await page.getByLabel("Expected reply", { exact: true }).fill(reply);
     await page.getByRole("button", { name: "Check capture" }).click();
     const summary = page.getByRole("status").filter({ hasText: "Captured conversation" });
-    await expect(summary).toContainText(verdict);
+    await expect(summary).toContainText({ pass: "Passed", fail: "Failed", inconclusive: "Could not check" }[verdict]);
     await expect(summary).toContainText(`${verdict === "pass" ? 1 : 0} of 1 turns passed`);
     if (runId === ROOT_ONLY) {
       await expect(page.getByText(reason)).toBeVisible();
@@ -43,7 +43,7 @@ test("a run without a recorded model call never passes a check that a tool did n
       await page.getByRole("button", { name: "Edit turn" }).click();
       await page.getByLabel("Expected tools", { exact: true }).fill("issue_refund");
       await page.getByRole("button", { name: "Check capture" }).click();
-      await expect(summary).toContainText("inconclusive");
+      await expect(summary).toContainText("Could not check");
       await expect(page.getByText(/Missing calls/)).toHaveCount(0);
     }
     await page.screenshot({ path: testInfo.outputPath(`conversation-${verdict}.png`), fullPage: true, animations: "disabled" });

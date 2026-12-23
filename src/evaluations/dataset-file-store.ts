@@ -17,6 +17,11 @@ function saved(datasetId: string, version?: number): SavedDataset {
 function atomically<T>(work: () => T): T { return getDrizzleDb().transaction(work, { behavior: "immediate" }); }
 
 export function exportFile(datasetId: string, version?: number): DatasetFileV2 { return exportDatasetFile(saved(datasetId, version), caseReaders); }
+/** Null when nobody has prepared this dataset for a file yet. That is a normal state, so a page that only asks gets an answer and no error. */
+export function exportFileIfPrepared(datasetId: string, version?: number): DatasetFileV2 | null {
+  const dataset = saved(datasetId, version);
+  return dataset.key === null || dataset.cases.some(item => item.key === undefined) ? null : exportDatasetFile(dataset, caseReaders);
+}
 export function importFile(service: EvaluationService, body: unknown): DatasetRevision {
   return service.createFromFile(parseDatasetFile(body, caseReaders));
 }
