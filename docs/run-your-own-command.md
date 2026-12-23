@@ -119,8 +119,8 @@ runphantom eval prove --experiment EXPERIMENT_ID --case CASE_ID -- bun agent.ts
 ```
 
 Open the failed case, choose **Check my fix** or **Copy fix brief**, and copy the command with both IDs. Only the
-program and its script are saved, because other arguments can hold secrets, so write the rest of your command yourself. It runs that one case five times
-with the checks that failed, asks first, and accepts `--runs`, `--stop-after-usd`, `--call-timeout` and `--trace-wait`. Exit code 0 means that every run
+program and its script are saved, because other arguments can hold secrets, so write your whole command in place of `YOUR_COMMAND`. It runs that one case five times
+with the checks that failed, asks first, stops as soon as one run cannot be checked, and accepts `--runs`, `--stop-after-usd`, `--call-timeout` and `--trace-wait`. Exit code 0 means that every run
 passed, 1 that it still fails, and 2 that nothing was decided. It never changes the release gate.
 
 ## Several runs and comparisons

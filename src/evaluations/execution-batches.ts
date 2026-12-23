@@ -22,6 +22,8 @@ export interface BatchRecord {
   cases: Array<{ id: string; name: string; tags: string[] }>;
   /** Set when a person's own command made the calls. Only that command can continue or stop them. */
   ownCommand?: true;
+  /** The failed result that these runs were started for, to prove a fix of it. */
+  proves?: { experimentId: string; caseId: string };
   /** What was graded: the pass, the case and its trace at that moment. */
   graded: GradedCase[];
 }

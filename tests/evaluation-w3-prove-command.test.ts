@@ -75,8 +75,8 @@ test("text from a run cannot control the terminal", async () => {
 });
 
 test("an agent that Run Phantom cannot start gets the command that works, and nothing starts", async () => {
-  const command = "runphantom eval prove --experiment e --case c -- bun agent.ts";
-  for (const [own, hint] of [[true, "write the whole command as you used it"], [false, "Replace bun agent.ts with the command that starts your agent"]] as const) {
+  const command = "runphantom eval prove --experiment e --case c -- YOUR_COMMAND";
+  for (const [own, hint] of [[true, "Replace YOUR_COMMAND with the whole command as you used it"], [false, "Replace YOUR_COMMAND with the command that starts your agent"]] as const) {
     const told = await prove(AGREE, { answers: [plan({ agentReady: false, problem: "Only you can start it again.", terminal: { command, own } })] });
     expect([told.code, started(told.sent)]).toEqual([2, 0]);
     expect(told.text).toContain(`Only you can start it again.\n\n    ${command}\n\n`); expect(told.text).toContain(hint);
@@ -91,4 +91,5 @@ test("a judge for a person's own command always needs a cost limit that can pay 
   expect(asked({ perRun: 1, original: 0 }, null)).toThrow("--max-judge-cost-usd");
   expect(asked({ perRun: 1, original: 0, limit: { perRunUsd: 0.01, minimumUsd: 0.02, targets: [] } }, 0.01)).toThrow("$0.0200");
   expect(asked({ perRun: 1, original: 0, limit: { perRunUsd: 0.01, minimumUsd: 0.02, targets: [] } }, 0.05)()).toBe(2);
+  expect(asked({ perRun: 1, original: 0, minimumUsd: 0.02 }, 0)).toThrow("$0.0200");
 });

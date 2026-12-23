@@ -13,7 +13,7 @@ import { decimalSum } from "./decimal";
 import { EXECUTION_LIMITS as L } from "./execution-protocol";
 import { tightenGate } from "./gate";
 import type { CodeChangeView } from "./fix-loop-protocol";
-import { EVALUATION_LIMITS, type Baseline, type DatasetCase, type DatasetRevision, type GatePolicy, type JudgeConsent, type SyncResult } from "./protocol";
+import { EVALUATION_LIMITS, type Baseline, type DatasetCase, type DatasetRevision, type Experiment, type GatePolicy, type JudgeConsent, type SyncResult } from "./protocol";
 import { isMustPass } from "./tag-results";
 import { EvaluationError } from "./validation-primitives";
 
@@ -63,6 +63,8 @@ EXIT CODES
 const KINDS: Record<string, Kind> = { "--url": "text", "--apply": "switch", "--allow-side-effects": "switch", "--stop-after-usd": "text", "--case": "list", "--runs": "text", "--needs": "text", "--call-timeout": "text", "--trace-wait": "text", "--keep-going": "switch",
   "--allow-judges": "switch", "--max-judge-calls": "text", "--max-judge-cost-usd": "text", "--baseline": "text", "--min-pass-rate": "text", "--must-pass": "list", "--format": "text", "--output": "text" };
 export interface Plan {
+  /** Every run has to count, so nothing more starts once one cannot. */
+  proof?: true;
   runs: number; needs: number; timeoutMs: number; traceWaitMs: number; traceWaitFull: boolean; stopAfterUsd: number | undefined; keys: string[] | undefined; keepGoing: boolean;
   judges: JudgeConsent | undefined; baseline: string | undefined; gate: Partial<GatePolicy>; format: ReportFormat; output: string | undefined;
 }
@@ -199,6 +201,10 @@ export class Runner {
         say(`Waiting for traces and checking ${this.plan.runs > 1 ? `run ${pass} of ${this.plan.runs} of each case` : "the results"}.`);
         session = await this.#until(await this.daemon.read<CommandSession>(`${base}/grade`, early === null ? {} : { stop: true }), current => current.experimentIds.length === pass);
         this.#explain(session, pass);
+        if (this.plan.proof && early === null && pass < this.plan.runs) {
+          const [result] = (await this.daemon.read<Experiment>(`${EVALUATIONS}/experiments/${encodeURIComponent(session.experimentIds[pass - 1])}`)).results, open = result?.status === "inconclusive" ? result.checks.find(check => check.status === "inconclusive") : undefined;
+          if (open) { early = `Run ${pass} could not be checked. ${open.reason} ${plural(this.plan.runs - pass, "run")} did not start.`; session = await this.daemon.read<CommandSession>(`${base}/cancel`, {}); }
+        }
       }
       return { session, early };
     } catch (cause) {
@@ -233,7 +239,7 @@ export class Runner {
     interrupt.throwIfStopped();
     const end: CommandEnd = { outcome: timedOut ? "timedOut" : "exited", exitCode: exit.exitCode, signal: exit.signal, ...(this.#code && changed === null ? { sameCode: true } : {}) }, left = this.#total - this.#done;
     let session = await daemon.read<CommandSession>(`${base}/runs/${runId}/end`, end), cost = "";
-    const first = this.#done === 1 && left > 0 && !plan.keepGoing, look = first || plan.stopAfterUsd !== undefined;
+    const first = this.#done === 1 && left > 0 && !plan.keepGoing, look = first || plan.stopAfterUsd !== undefined || !!plan.proof && left > 0, advice = plan.proof ? "" : " Fix this first, or add --keep-going.";
     let early: string | null = null;
     if (look) {
       session = await this.#until(await daemon.read<CommandSession>(`${base}/runs/${runId}/look`, {}), current => !!current.runs.find(run => run.id === runId)?.trace);
@@ -247,8 +253,9 @@ export class Runner {
         else if (left && spent >= plan.stopAfterUsd) early = `The captured cost of ${showUsd(spent)} reached the limit of ${plan.stopAfterUsd} USD.`;
       }
       // The other runs would only cost time and money, because the same thing is wrong with all of them.
-      if (first && !trace.usable) early = `The first run left nothing to check. ${trace.reason} Fix this first, or add --keep-going.`;
-      else if (first && !trace.inputMatches) early = `The first run could not be checked. ${WRONG_INPUT} Fix this first, or add --keep-going.`;
+      const which = first ? "The first run" : "This run";
+      if ((first || plan.proof && left) && !trace.usable) early = `${which} left nothing to check. ${trace.reason}${advice}`;
+      else if ((first || plan.proof && left) && !trace.inputMatches) early = `${which} could not be checked. ${WRONG_INPUT}${advice}`;
     }
     say(`${String(this.#done).padStart(String(this.#total).length)} of ${this.#total}  ${item.name}${plan.runs > 1 ? `, run ${pass}` : ""}: ${how(exit, timedOut, plan.timeoutMs)} after ${took}${cost}`);
     if (exit.leftovers) say("        Stopped processes that this run had left in the background.");

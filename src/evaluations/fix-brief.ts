@@ -22,6 +22,7 @@ import { caseVerdict } from "./batch-fold";
 import { toolInventory } from "./checks/tool-evidence";
 import { KNOWN_EVALUATOR_VERSIONS } from "./evaluator-versions";
 import { compareCode, NOT_RECORDED, type CodeVersion } from "./code-change";
+import { YOUR_COMMAND } from "./fix-loop-protocol";
 import { blamedStep, sameExpectedAnswer, stable } from "./fix-check";
 
 export const FIX_BRIEF_LIMITS = { MAX_FILES: 20, MAX_NAME: 64, MAX_PATH: 160 } as const;
@@ -198,8 +199,8 @@ export function fixBrief({ failed, good, experimentId, code, port = 5947, ownCom
     "## Changed files", "", ...files.lines, "",
     "## What could not be checked", "", ...(gaps.length ? gaps.map(gap => `- ${gap}`) : ["Every check was decided, and no gap in the evidence was recorded."]), "",
     "## Prove the fix", "",
-    ...(experiment && caseId ? ["After changing the code, run this command. It runs the agent again on the same input, five times, and grades every new run.", "", "```sh", `${PROVE_COMMAND} --experiment ${experiment} --case ${caseId}${ownCommand ? " -- YOUR COMMAND" : ""}`, "```", "",
-      ownCommand ? "A person started the failed run with their own command. Replace YOUR COMMAND with that whole command, and run it in the folder where the agent runs. If you do not know the command, ask for it. It needs no replay setup."
+    ...(experiment && caseId ? ["After changing the code, run this command. It runs the agent again on the same input, five times, and grades every new run.", "", "```sh", `${PROVE_COMMAND} --experiment ${experiment} --case ${caseId}${ownCommand ? ` -- ${YOUR_COMMAND}` : ""}`, "```", "",
+      ownCommand ? "A person started the failed run with their own command. Replace YOUR_COMMAND with that whole command, and run it in the folder where the agent runs. If you do not know the command, ask for it. It needs no replay setup."
         : "This uses the agent that is registered for replay. If none is registered, add ` -- ` and the command that starts the agent, such as ` -- bun agent.ts`, and run it in the folder where the agent runs.", "",
       "The agent may call paid models and change real data, so the command asks a person first. Do not agree for them.",
       "Exit code 0 means that every new run passed. Exit code 1 means that it still fails, and 2 that it could not be checked.",

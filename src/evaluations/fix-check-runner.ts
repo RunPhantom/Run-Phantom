@@ -13,7 +13,7 @@ import { recordCodeVersion, rewrittenFiles, type RecordedCode } from "./code-ver
 import { codeChangeView, readRunCode, saveRunCode } from "./code-version-store";
 import type { ExtensionContext } from "./extensions/types";
 import { comparisonProblem, fixCheck, LATE_STEPS, NOT_FAILED, PENDING, stable, withLateRuns, withoutProof, type Repeat } from "./fix-check";
-import { FIX_CHECK_LIMITS as L, type CheckSource, type CommandFixCheckRequest, type FixCheck, type FixCheckPlan, type FixCheckRepeat, type FixCheckRequest, type FixCheckSource, type FixCheckView, type FixLoopOverview, type GradedCheck, type JudgeLimit, type SaveCaseRequest } from "./fix-loop-protocol";
+import { FIX_CHECK_LIMITS as L, YOUR_COMMAND, type CheckSource, type CommandFixCheckRequest, type FixCheck, type FixCheckPlan, type FixCheckRepeat, type FixCheckRequest, type FixCheckSource, type FixCheckView, type FixLoopOverview, type GradedCheck, type JudgeLimit, type SaveCaseRequest } from "./fix-loop-protocol";
 import { callCeiling } from "./judge-consent";
 import { missingKey, planCheck } from "./judge-estimate";
 import { scoreGap } from "./judge";
@@ -47,8 +47,6 @@ export interface RunnerTiming { waitMs: number; quietMs: number; lateMs: number;
 /** A trace exporter may hold steps back for five seconds, so the last repeat is looked at once more after that. A model judge waits as long, because its answer is paid for once. */
 const TIMING: RunnerTiming = { waitMs: 30_000, quietMs: 2_000, lateMs: 6_000, callMs: L.CALL_MS, errorWaitMs: 5_000 };
 const DEFAULT_PORT = 5947;
-/** Words that every shell passes on unchanged, because a person copies them into one. */
-const PLAIN_COMMAND = /^[A-Za-z0-9_@%+:,./-]+(?: [A-Za-z0-9_@%+:,./-]+)?$/;
 const SETUP_HELP = "In your coding agent, open the repository of this agent and run /setup-agent-replay. Then try again.";
 
 function runCount(value: unknown): number {
@@ -246,7 +244,7 @@ export class FixCheckRunner {
     const original = this.#load(source), known = getAgentEndpoint(original.agent);
     const ready = !!(known?.url || known?.command) || !!original.agent && !!(await discoverReplayAgents())[original.agent];
     const label = ownCommandOf(this.#db, original.result.runId), terminal = source.kind === "experiment" && original.terminalProblem === null
-      ? { command: `${PROVE_COMMAND} --experiment ${source.experimentId} --case ${source.caseId}${port === DEFAULT_PORT ? "" : ` --url http://127.0.0.1:${port}`} -- ${label !== null && PLAIN_COMMAND.test(label) ? label : "bun agent.ts"}`, own: label !== null } : null;
+      ? { command: `${PROVE_COMMAND} --experiment ${source.experimentId} --case ${source.caseId}${port === DEFAULT_PORT ? "" : ` --url http://127.0.0.1:${port}`} -- ${YOUR_COMMAND}`, own: label !== null } : null;
     const unknown = label !== null ? `Your own command (${shown(label)}) made this run, so only you can start it again. ${terminal ? "Run it from your terminal." : "Choose a failed case from an experiment to get the command for your terminal."}`
       : `Run Phantom does not know how to run ${shown(original.agent)}. ${SETUP_HELP}${terminal ? " Or run your agent from your terminal." : ""}`;
     return { terminal, terminalProblem: original.terminalProblem, runId: original.result.runId, runName: original.runName, agent: shown(original.agent), agentReady: ready, checks: gradedChecks(original.result),
@@ -411,7 +409,9 @@ export class FixCheckRunner {
     if (original.terminalProblem !== null) throw new EvaluationError(original.terminalProblem, 409);
     const row = this.#db.query("SELECT status,experiment_ids ids,record FROM dataset_execution_batches WHERE id=? AND record IS NOT NULL").get(commandId) as { status: string; ids: string; record: string } | null, batch = row && JSON.parse(row.record) as BatchRecord;
     if (!row || !batch?.ownCommand) throw new EvaluationError("Run Phantom has no record of that command", 404);
-    if (row.status !== "completed") throw new EvaluationError("That command has not finished its runs", 409);
+    // One that was stopped keeps what it graded, and its missing runs count as unknown.
+    if (row.status === "running") throw new EvaluationError("That command has not finished its runs", 409);
+    if (batch.proves?.experimentId !== source.experimentId || batch.proves.caseId !== source.caseId) throw new EvaluationError("That command was not started to prove this fix", 409);
     if (batch.datasetId !== failed.datasetId || batch.version !== failed.datasetVersion || batch.cases.length !== 1 || batch.cases[0].id !== source.caseId) throw new EvaluationError("That command ran another case or another revision", 409);
 
     const { result } = original, code = readRunCode(this.#db, result.runId), evidence: CheckRecord["evidence"] = {}, saved = (JSON.parse(row.ids) as string[]).map(getExperiment);
@@ -419,7 +419,8 @@ export class FixCheckRunner {
       const found = experiment.results.find(item => item.caseId === source.caseId), trace = batch.graded.find(item => item.pass === index + 1 && item.caseId === source.caseId);
       if (experiment.status !== "completed" || !found || trace?.runId !== found.runId) return none(experiment.partial?.missing.find(item => item.caseId === source.caseId)?.detail ?? "This run left nothing to check.", null);
       const used = readRunCode(this.#db, found.runId), state = traceState(this.#db, found.runId);
-      if (trace.late || state === null || changedSince(this.#db, trace)) return none(LATE_STEPS, used);
+      if (state === null) return none("This run was deleted before it was counted.", used);
+      if (trace.late || changedSince(this.#db, trace)) return none(LATE_STEPS, used);
       evidence[found.runId] = { state, eventId: trace.attemptId };
       return this.#read(found, original, used, this.#brokenOff(found.runId, found.snapshot), state);
     });
@@ -651,6 +652,6 @@ function judgePlan(base: CaseResult, unanswered: readonly number[]): JudgePlan {
   }
   const answerUsd = answer / 1_000_000, minimumUsd = (answer + reading) / 1_000_000;
   if (limited && minimumUsd > EVALUATION_LIMITS.MAX_JUDGE_COST_USD) problem ??= `This model judge can cost more than $${EVALUATION_LIMITS.MAX_JUDGE_COST_USD} for one run, the highest limit. Choose a cheaper model in the check.`;
-  return { problem, answerUsd, minimumUsd, plan: { perRun: count, original: unanswered.length,
+  return { problem, answerUsd, minimumUsd, plan: { perRun: count, original: unanswered.length, ...(answer ? { minimumUsd: answerUsd } : {}),
     ...(limited ? { limit: { perRunUsd: perRun === null ? null : perRun * ROOM_FOR_LONGER_RUNS / 1_000_000, minimumUsd, targets, ...(withoutSystemPrompt ? { withoutSystemPrompt: true as const } : {}) } } : {}) } };
 }

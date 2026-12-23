@@ -4,8 +4,12 @@ import type { JudgeConsent, JudgeInput, RubricRule, Rule, RuleResult, Status } f
 
 export const FIX_CHECK_LIMITS = { DEFAULT_RUNS: 5, MAX_RUNS: 10, BODY_BYTES: 64 * 1024, CALL_MS: 10 * 60_000, RECORDS: 100 } as const;
 
-/** The saved name of a command leaves out its arguments, because they can hold secrets. */
-export const TERMINAL_HINT = { own: "Only the program and its script are saved. After --, write the whole command as you used it, and run it in the same folder.", other: "Replace bun agent.ts with the command that starts your agent, and run it in its own folder." } as const;
+/**
+ * Stands for the command that a person has to write. The saved name of a command leaves out its arguments, because they can hold
+ * secrets, and is never offered in its place: `sh -c "…"` is saved as `sh`, which would run the input of the case as code.
+ */
+export const YOUR_COMMAND = "YOUR_COMMAND";
+export const TERMINAL_HINT = { own: `Replace ${YOUR_COMMAND} with the whole command as you used it, and run it in the same folder.`, other: `Replace ${YOUR_COMMAND} with the command that starts your agent, such as bun agent.ts, and run it in its own folder.` } as const;
 
 export type SameFailure = "same" | "different" | "unclear";
 export interface FixCheck {
@@ -56,7 +60,7 @@ export interface FixCheckPlan {
   /** The checks as they read on the original run. A judge check that has no answer yet is inconclusive. */
   checks: GradedCheck[];
   /** Model calls for one repeat, and for grading the original run first when it has no answer. */
-  judge: { perRun: number; original: number; limit?: JudgeLimit };
+  judge: { perRun: number; original: number; limit?: JudgeLimit; /** The price of the dearest single answer. */ minimumUsd?: number };
   /** Why the check cannot start, or null. */
   problem: string | null;
   /** For a person who starts the agent from a terminal. Null when that cannot answer this source either. */
