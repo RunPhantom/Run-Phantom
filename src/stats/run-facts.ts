@@ -257,7 +257,16 @@ const SLICE_RUNS = 20;
  * still one snapshot and computes whatever changed or is missing by then.
  */
 export async function prepareRunWindow(db: Database, path: string, where: string, params: readonly (number | string)[], cancelled: () => boolean = () => false): Promise<void> {
-  readRunWindow(db, path, "0 = 1", []); // Drops facts from before another connection's commit.
+  // A commit by another connection drops every fact, also those of the first slices. Two rounds are enough, because the later read is right either way.
+  for (let round = 0; round < 2; round++) {
+    readRunWindow(db, path, "0 = 1", []);
+    const cache = caches.get(db);
+    await prepareSlices(db, path, where, params, cancelled);
+    if (caches.get(db) === cache || cancelled()) return;
+  }
+}
+
+async function prepareSlices(db: Database, path: string, where: string, params: readonly (number | string)[], cancelled: () => boolean): Promise<void> {
   const absent = (id: string) => !caches.get(db)?.facts.has(id);
   const ids = (db.query(`SELECT r.id FROM runs r WHERE ${where} ORDER BY r.last_updated_at DESC`).all(...params) as { id: string }[]).map(row => row.id).filter(absent);
   for (let offset = 0; offset < ids.length && !cancelled(); offset += SLICE_RUNS) {

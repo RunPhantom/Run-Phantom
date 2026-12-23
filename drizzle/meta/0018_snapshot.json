@@ -5547,6 +5547,14 @@
           ],
           "isUnique": false,
           "where": "\"runs\".\"event_id\" IS NOT NULL"
+        },
+        "idx_runs_convo_id": {
+          "name": "idx_runs_convo_id",
+          "columns": [
+            "convo_id"
+          ],
+          "isUnique": false,
+          "where": "\"runs\".\"convo_id\" IS NOT NULL"
         }
       },
       "foreignKeys": {},

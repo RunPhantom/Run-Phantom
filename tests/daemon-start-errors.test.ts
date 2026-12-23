@@ -81,3 +81,14 @@ test("a second daemon on the same database is refused in one plain sentence", as
   ]);
   expect(await healthyPid(port)).not.toBeNull();
 }, TEST_TIMEOUT_MS);
+
+test("a port that another program uses is refused in one plain sentence", async () => {
+  const other = net.createServer();
+  await new Promise<void>((resolve, reject) => { other.once("error", reject); other.listen(0, "127.0.0.1", resolve); });
+  const { port } = other.address() as net.AddressInfo;
+  try {
+    const { status, stderr } = await run(["serve"], { RUNPHANTOM_PORT: String(port) });
+    expect(status).toBe(1);
+    expect(stderr.trim().split("\n")).toEqual([`Port ${port} is already in use. Stop the program that uses it, or set RUNPHANTOM_PORT to a free port, then try again.`]);
+  } finally { await new Promise(resolve => other.close(resolve)); }
+}, TEST_TIMEOUT_MS);

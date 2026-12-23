@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { Database } from "bun:sqlite";
-import { insertSpan, upsertRun } from "../../src/db";
+import { getDrizzleDb, insertSpan, upsertRun } from "../../src/db";
 import type { ConversationAgent, TurnRequest } from "../../src/evaluations/conversation-agent";
 import type { ConversationRequest, ConversationRun, Rule, ScenarioRevision, ScenarioV2 } from "../../src/evaluations/protocol";
 import type { ConversationRuntime } from "../../src/evaluations/conversation-runtime";
@@ -35,6 +35,8 @@ export function addTool(traceId: string, root: string | undefined, tool: string 
   const { name, error = false, args = "{}" } = typeof tool === "string" ? { name: tool } : tool;
   insertSpan({ id: randomBytes(8).toString("hex"), run_id: traceId, parent_span_id: root, name, span_type: "TOOL_CALL", status: error ? "ERROR" : "OK", input_payload: args, output_payload: "{}",
     start_time_ms: at, end_time_ms: at, duration_ms: 0, attributes: JSON.stringify({ "ai.operationId": "ai.toolCall", "ai.toolCall.name": name }) } as Parameters<typeof insertSpan>[0]);
+  // Every way of capturing steps also writes their run.
+  getDrizzleDb().$client.query("UPDATE runs SET last_updated_at=last_updated_at WHERE id=?").run(traceId);
 }
 
 export type Behavior = (turn: TurnRequest, signal: AbortSignal) => Reply | null | Promise<Reply | null>;
