@@ -219,6 +219,24 @@ describe("evidence that changes after the last check", () => {
     runtime.runsUpdated([stray]); await Bun.sleep(20);
     expect(runtime.get(run.id).verdict).toBe("inconclusive");
   });
+  /** A trace that names another conversation first and this one only in a later step. */
+  function hiddenClaim(run: ConversationRun): string {
+    const stray = capture({ turnId: "other", conversationId: "other", index: 0, messages: [{ role: "user", content: "x" }] });
+    addTool(stray, undefined, "issue_refund"); db.query("UPDATE spans SET attributes=json_set(attributes,'$.\"runphantom.conversation.id\"',?) WHERE run_id=? AND span_type='TOOL_CALL'").run(run.conversationId, stray);
+    return stray;
+  }
+  test("a hidden second trace that arrived just before a crash is found at the next start", async () => {
+    const { play } = setup(() => ({})), run = await play(one); hiddenClaim(run);
+    const next = setup(() => ({})).runtime; await Bun.sleep(50); expect(next.get(run.id).verdict).toBe("inconclusive");
+  });
+  test("a hidden second trace is found at the next start when the checked run is gone", async () => {
+    const { play } = setup(() => ({})), run = await play(one); hiddenClaim(run); for (const [table, key] of [["spans", "run_id"], ["runs", "id"]]) db.query(`DELETE FROM ${table} WHERE ${key}=?`).run(run.turns[0].runId);
+    const next = setup(() => ({})).runtime; await Bun.sleep(50); expect(next.get(run.id).verdict).toBe("inconclusive");
+  });
+  test("closing first writes down what is already known", async () => {
+    const { play, runtime } = setup(() => ({})), run = await play(one); runtime.runsUpdated([hiddenClaim(run)]); await runtime.close();
+    db.exec("DELETE FROM spans; DELETE FROM runs"); expect(setup(() => ({})).runtime.get(run.id).verdict).toBe("inconclusive");
+  });
   test("a withdrawal that waits to be written survives the deletion of its evidence", async () => {
     const { play, runtime } = setup(() => ({})), run = await play(one);
     db.exec("CREATE TRIGGER locked BEFORE UPDATE ON conversation_content BEGIN SELECT RAISE(ABORT,'busy'); END");

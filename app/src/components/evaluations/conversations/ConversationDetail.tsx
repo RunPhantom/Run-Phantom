@@ -203,7 +203,7 @@ function Editor({ saved, latest, onCreated }: { saved: ScenarioRevision | null; 
       </section>
     </div>
     {playing && <PlayDialog revision={playing} onClose={() => setPlaying(null)} onStarted={show} returnFocus={() => playButton.current} resultFocus={() => result.current} unanswered={unanswered} find={find} />}
-    {copying && <CopyDialog dirty={dirty} onClose={() => setCopying(false)} onCopied={next => { change(next); setCopying(false); }} returnFocus={() => root.current?.querySelector<HTMLElement>("section input")} />}
+    {copying && <CopyDialog dirty={dirty} onClose={() => setCopying(false)} onCopied={next => { change({ ...next, name: draft.name }); setCopying(false); }} returnFocus={() => root.current?.querySelector<HTMLElement>("section input")} />}
   </div></UnfinishedText.Provider>;
 }
 

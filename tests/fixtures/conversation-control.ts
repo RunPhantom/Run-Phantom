@@ -64,6 +64,12 @@ async function exercise() {
   assert.equal(passed.verdict, "pass", JSON.stringify(passed.turns)); assert.equal(calls.length, 2);
   assert.equal(calls[0].conversationTurn.maximumCostMicrousd, 0);
 
+  // Another agent claims a turn on the live route and its run is deleted, while nobody has the result open.
+  const claim = randomBytes(16).toString("hex");
+  await request("/v1/live", 200, post({ traceId: claim, type: "text", content: "x", metadata: { eventId: passed.turns[0].turnId } }));
+  await Bun.sleep(50); await request(`/api/runs/${claim}`, 200, { method: "DELETE" });
+  assert.equal((await request<ConversationRecord>(`${root}/${started.id}`)).verdict, "inconclusive");
+
   // A daemon that dies during a turn never sends that turn again and never reports a result.
   holdTurn = 1;
   const held = await request<ConversationRecord>(root, 202, post(draft()));

@@ -1,7 +1,7 @@
 .conversation-page { overflow-wrap: anywhere; }
 .conversation-columns { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
 .conversation-columns > * { min-width: 0; }
-.conversation-save[aria-disabled="true"] { opacity: .5; cursor: default; }
+.conversation-save[aria-disabled="true"], .conversation-quick > button[aria-disabled="true"] { opacity: .5; cursor: default; }
 .conversation-page .evaluation-panel h2 { margin: 0; }
 .conversation-page .conversation-revision { width: auto; max-width: 260px; min-height: 36px; font-size: 13px; }
 .conversation-script, .conversation-form { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); }
