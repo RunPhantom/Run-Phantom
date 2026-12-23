@@ -83,7 +83,10 @@ test("repeated errors: a pattern marked as fixed comes back with the next run th
   expect(await page.locator("body").innerText()).not.toContain("hunter2");
   await row.getByRole("button", { name: "Mark as fixed: connection refused" }).press("Enter");
   await expect(row.getByText("Fixed", { exact: true })).toBeVisible();
-  await captureLive(request, url, [{ id: "e", at: Date.now(), failing: refused }]);
+  // A captured run takes 0.9 seconds, and only one that started after the mark counts as a return.
+  const marked = Date.now();
+  await expect.poll(() => Date.now() - marked).toBeGreaterThan(1_000);
+  await captureLive(request, url, [{ id: "e", at: Date.now() - 900, failing: refused }]);
   await expect(row.getByText("Came back", { exact: true })).toBeVisible({ timeout: 15_000 });
   await expect(row).toContainText("3 runs");
 

@@ -139,7 +139,7 @@ test("samples and Playground runs are left out, and a check on one agent ignores
   await live.ingest("playground", [root("playground", { error: "Broken", attributes: { ...agentRoot("playground"), "runphantom.playground": true } })]);
   live.database.query("INSERT INTO runs(id,name,started_at,last_updated_at) VALUES('demo_x','Sample',?,?)").run(live.now, live.now);
   live.database.query("INSERT INTO spans(id,run_id,name,status,start_time_ms,end_time_ms) VALUES('a','demo_x','Sample','ERROR',?,?)").run(live.now, live.now);
-  live.pass(2_000);
+  live.pass(3_000);
   expect(totals(await live.trend(all.id))).toEqual({ ...NONE, pass: 1, fail: 1 });
   expect(totals(await live.trend(support.id))).toEqual({ ...NONE, pass: 1 });
 });
@@ -258,10 +258,10 @@ test("a check that is off keeps its results when another check looks at the run 
   const off = await live.check(noErrors, { name: "Off" });
   await live.ingest("bad", [root(), { id: "tool", parent: "root", error: "Broken" }]);
   await live.ingest("other", [root()]);
-  live.pass(2_000);
+  live.pass(3_000);
   await put(off, { enabled: false });
   await live.ingest("bad", [{ id: "harmless", parent: "root", attributes: tool("lookup") }]);
-  live.pass(2_000);
+  live.pass(3_000);
   const trend = await live.trend(off.id);
   expect(totals(trend)).toEqual({ ...NONE, pass: 1 });
   // The failure is not repeated as fact, but it does not vanish either.

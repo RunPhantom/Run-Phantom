@@ -18,8 +18,8 @@ const CLOCK: StandingClock = {
     return () => { clearTimeout(timer); };
   },
 };
-/** While runs arrive, checking them may use this share of the daemon's thread. It has the thread to itself otherwise. */
-const BUSY_SHARE = 1 / 40, BUSY_FOR_MS = 1_000, MAX_PAUSE_MS = 5_000;
+/** The share of the daemon's thread that checking may use while runs arrive, and otherwise. A queue worked off in one go would slow down the next arrivals. */
+const BUSY_SHARE = 1 / 80, QUIET_SHARE = 1 / 2, BUSY_FOR_MS = 1_000, MAX_PAUSE_MS = 5_000;
 const breathe = () => new Promise<void>(resolve => { setImmediate(resolve); });
 
 interface Queued { seenAt: number; dueAt: number; failures?: number }
@@ -97,7 +97,7 @@ export class StandingRuntime {
       this.#guard(() => { throw error; });
     }
     const spent = performance.now() - started;
-    this.#notBefore = this.clock.now() + (now - this.#lastArrival < BUSY_FOR_MS ? Math.min(MAX_PAUSE_MS, spent / BUSY_SHARE) : 0);
+    this.#notBefore = this.clock.now() + Math.min(MAX_PAUSE_MS, spent / (now - this.#lastArrival < BUSY_FOR_MS ? BUSY_SHARE : QUIET_SHARE));
   }
   #check(id: string, item: Queued, now: number): void {
     const [run] = this.store.runs.select("r.id=?", [id]);
