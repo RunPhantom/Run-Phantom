@@ -132,7 +132,9 @@ test("two actual processes serialize legacy inspection and record exactly one OT
     const db = new Database(filename); apply(db, priorFolder(root, 7, true)); seed(db, true);
     const before = retained(db, true); db.exec("PRAGMA journal_mode=WAL"); db.close(true);
     const worker = path.join(root, "worker.ts");
-    fs.writeFileSync(worker, `import { getDrizzleDb,closeDb } from ${JSON.stringify(path.resolve(import.meta.dir, "../src/db.ts"))}; const db=getDrizzleDb().$client;console.log(JSON.stringify(db.query("SELECT count(*) AS n FROM __drizzle_migrations").get()));closeDb();`);
+    // A second process waits one second for the first. A hosted Windows disk can hold back a single flush for longer, so these do not flush.
+    fs.writeFileSync(worker, `import { Database } from "bun:sqlite"; const run=Database.prototype.exec; Database.prototype.exec=function(sql){ const result=run.call(this,sql); if(/journal_mode/.test(sql))run.call(this,"PRAGMA synchronous=OFF"); return result; };
+import { getDrizzleDb,closeDb } from ${JSON.stringify(path.resolve(import.meta.dir, "../src/db.ts"))}; const db=getDrizzleDb().$client;console.log(JSON.stringify(db.query("SELECT count(*) AS n FROM __drizzle_migrations").get()));closeDb();`);
     const children = [0, 1].map(() => Bun.spawn([process.execPath, worker], { stdout: "pipe", stderr: "pipe", env: { ...process.env, RUNPHANTOM_DB_PATH: filename, ANTHROPIC_API_KEY: "", OPENAI_API_KEY: "" } }));
     const results = await Promise.all(children.map(async child => ({ code: await child.exited, output: await new Response(child.stdout).text(), error: await new Response(child.stderr).text() })));
     for (const result of results) { expect(result.error).toBe(""); expect(result.code).toBe(0); expect(JSON.parse(result.output)).toEqual({ n: journal.entries.length }); }

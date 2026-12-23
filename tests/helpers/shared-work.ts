@@ -1,6 +1,12 @@
 import { availableParallelism, constants, setPriority } from "node:os";
 
 /**
+ * These processes use every core. Tests that run beside them and wait for something come first. The priority is set before
+ * the start, because later it would only cover the main thread, and not the ones that compile.
+ */
+const gently = process.platform === "win32" ? [] : ["nice", "-n", "19"];
+
+/**
  * Splits long, independent work of one test over a process for each core. A test file runs on one core only.
  *
  * `fixture` is a file that calls `answerShares`. Every process gets the same questions and answers for its own share.
@@ -9,7 +15,7 @@ export function startShares<Question, Answer>(fixture: string): { ask: (question
   const parts = Math.min(availableParallelism(), 4);
   const children = Array.from({ length: parts }, (_, part) => {
     let settle: { resolve: (answer: Answer) => void; reject: (error: Error) => void } | undefined, ended: Error | undefined;
-    const child = Bun.spawn([process.execPath, "--no-env-file", fixture, String(part), String(parts)], { stdin: "ignore", stdout: "inherit", stderr: "inherit", ipc: (answer: Answer) => { settle?.resolve(answer); } });
+    const child = Bun.spawn([...gently, process.execPath, "--no-env-file", fixture, String(part), String(parts)], { stdin: "ignore", stdout: "inherit", stderr: "inherit", ipc: (answer: Answer) => { settle?.resolve(answer); } });
     void child.exited.then(status => { ended = new Error(`Process ${part + 1} of ${parts} ended with status ${status}. Its error is above.`); settle?.reject(ended); });
     return { child, ask: (question: Question) => new Promise<Answer>((resolve, reject) => { if (ended) { reject(ended); return; } settle = { resolve, reject }; child.send(question); }) };
   });
@@ -39,8 +45,8 @@ export function wholeWork(shares: ReadonlyArray<Pick<Share, "listed" | "taken">>
 export function answerShares<Question, Answer>(isMain: boolean, answer: (question: Question, share: (block: number) => Share) => Answer): void {
   if (!isMain) return;
   const [part, parts] = process.argv.slice(2).map(Number);
-  // These processes use every core. Tests that run beside them and wait for something come first.
-  setPriority(constants.priority.PRIORITY_LOW);
+  // See `gently`. On Windows a priority covers the whole process, also after its start.
+  if (process.platform === "win32") setPriority(constants.priority.PRIORITY_LOW);
   process.on("message", question => { process.send!(answer(question as Question, block => new Share(part, parts, block))); });
   // The test has gone, whatever the reason.
   process.on("disconnect", () => process.exit());
