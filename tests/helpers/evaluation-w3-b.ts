@@ -13,7 +13,7 @@ export function tool(spanId: string, name: string, at: number, args: unknown, re
 export function snapshot(runId = "run", changes: Partial<Snapshot> = {}): Snapshot {
   const tools = changes.tools ?? [tool(`${runId}-lookup`, "lookup_order", 10, { orderId: "ord_4471" }, { status: "paid", amountUsd: 129 }), tool(`${runId}-refund`, "issue_refund", 20, { orderId: "ord_4471", amountUsd: 129 }, { ok: true })];
   return { version: 1, runId, runName: "Refund agent", capturedAt: 1, complete: true, warnings: [], input: INPUT, output: { value: REPLY, spanId: `${runId}-root`, source: "agentRoot", complete: true },
-    tools, toolsComplete: true, toolInventory: "reconciled", models: [], redacted: false, truncated: false, context: context(),
+    tools, toolsComplete: true, toolInventory: "reconciled", agentCalls: "recorded", models: [], redacted: false, truncated: false, context: context(),
     metrics: { inputTokens: 1, outputTokens: 1, totalTokens: 2, durationMs: 30, costUsd: null, toolCalls: tools.length, errorSpans: 0 }, ...changes };
 }
 export type Met = "yes" | "no" | "unknown";

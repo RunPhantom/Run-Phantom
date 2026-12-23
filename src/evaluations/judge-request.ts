@@ -1,6 +1,7 @@
 import { comparisonModelSettings } from "../prompts/comparison-types";
 import { evidenceLoss, toolInventory, type TimedCall } from "./checks/tool-evidence";
 import { holdsMask } from "./checks/masks";
+import { stepsConfirmed } from "./tool-evidence";
 import { normalizeEvaluationInput, UNAVAILABLE_EVIDENCE, type AgentMessage, type JudgeInput, type RubricRule, type Snapshot } from "./protocol";
 
 const instructions = [
@@ -123,7 +124,7 @@ export function judgeEvidence(rule: RubricRule, snapshot: Snapshot, input: strin
 
   let calls: TimedCall[] = [];
   if (rule.evidence?.toolPath) {
-    if (snapshot.origin !== "promptRun" && snapshot.toolsComplete && snapshot.toolInventory !== "reconciled") return gap(UNCONFIRMED_STEPS);
+    if (snapshot.origin !== "promptRun" && snapshot.toolsComplete && !stepsConfirmed(snapshot)) return gap(UNCONFIRMED_STEPS);
     const inventory = toolInventory(snapshot);
     if (inventory.gap !== null) return gap(inventory.gap);
     calls = inventory.calls;
