@@ -221,8 +221,8 @@ const fromColumns = (goal: Goal, { fromLists }: Known): boolean => goal.item.num
  */
 function fromPairs(goal: Goal, operands: readonly number[]): boolean {
   const hit = matcher(goal), { sentence, item } = goal, calculates = CALCULATES.test(sentence);
-  // A quantity may be named only here: "4 nights plus the flight is 957".
-  const numbers = calculates ? [...new Set([...operands, ...readFigures(sentence).filter(other => other.at !== item.at && other.kind === "number").flatMap(other => other.numbers), ...[...sentence.matchAll(SPELLED)].map(match => spelled(match[0].toLowerCase()))])] : operands;
+  // A quantity may be named only here: "4 nights plus the flight is 957". Other figures of the sentence would vouch for each other.
+  const numbers = calculates ? [...new Set([...operands, ...readFigures(sentence).filter(other => other.at !== item.at && other.kind === "number" && !other.money).flatMap(other => other.numbers.filter(value => Number.isInteger(value) && value <= 100)), ...[...sentence.matchAll(SPELLED)].map(match => spelled(match[0].toLowerCase()))])] : operands;
   // A price times a quantity with something added. For plain counts, three free values reach too much.
   const share = SHARE.test(sentence), priced = item.money || /\b(?:plus|minus|fee|cost|price)\b/i.test(sentence);
   for (const [index, a] of numbers.entries()) for (const b of numbers.slice(index)) {
@@ -393,7 +393,7 @@ export function compareFigures(reply: string, known: Known): Comparison {
       if (sameAmount(goal, stated)) continue;
       // Small numbers are everywhere in ordinary speech. One counts only where the sentence names a field that holds another number.
       if (item.word || item.numbers.every(value => Number.isInteger(value) && value <= 3) && !item.percent && !item.money && !item.length) {
-        if (!fromColumns(goal, known) && !IDLE.test(sentence.slice(item.at)) && labelled(own => { const value = amount(own); return !!value && (!isIdentifier(own.key) || /(?:position|rank)$/i.test(own.key)) && !value.percent && !MONEY.test(own.key); })) doubt(item.text);
+        if (!fromColumns(goal, known) && !IDLE.test(sentence.slice(item.at)) && !/\b(?:first|last|next|past|previous|top|these|those|all)\s+$/i.test(sentence.slice(0, item.at)) && labelled(own => { const value = amount(own); return !!value && (!isIdentifier(own.key) || /(?:position|rank)$/i.test(own.key)) && !value.percent && !MONEY.test(own.key); })) doubt(item.text);
         continue;
       }
       // A reference made of digits. Two of them swapped is no matter of arithmetic.
