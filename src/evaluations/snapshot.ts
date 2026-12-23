@@ -139,6 +139,15 @@ function isStructural(receipt: string | null, stored: Record<string, unknown>): 
   } catch { return false; }
 }
 
+/** The output of the outermost step that holds a reply, such as a graph below a web request. Null when several say something at the same height. */
+function replyAround(views: readonly SpanView[], ancestry: ReadonlyMap<string, readonly SpanView[]>): string | null {
+  const holding = new Set(views.flatMap((view) => view.row.span_type === "LLM_GENERATION" ? ancestry.get(view.row.id)!.map((ancestor) => ancestor.row.id) : []));
+  const outputOf = (view: SpanView) => view.output ?? (typeof view.attrs["output.value"] === "string" ? view.attrs["output.value"] : null);
+  const saying = views.filter((view) => holding.has(view.row.id) && view.row.span_type !== "LLM_GENERATION" && view.row.span_type !== "TOOL_CALL" && !!outputOf(view)?.trim() && !ancestry.get(view.row.id)!.some((ancestor) => ancestor.row.span_type === "TOOL_CALL"));
+  const height = Math.min(...saying.map((view) => ancestry.get(view.row.id)!.length)), highest = saying.filter((view) => ancestry.get(view.row.id)!.length === height);
+  return highest.length === 1 ? outputOf(highest[0]) : null;
+}
+
 /** Build one immutable evaluation view from bounded SQL rows; never fetches data or contacts a provider. */
 export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanId?: string): Snapshot {
   parseId(run.id);
@@ -401,10 +410,12 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     requests: group.length, errorSpans: group.every((view) => view.statusKnown) ? group.filter((view) => view.error).length : null,
     inputTokens: metric(group, "inputTokens"), outputTokens: metric(group, "outputTokens"), costUsd: metric(group, "cost") }));
   if (groups.size > models.length) { truncated = true; warn("Provider/model evidence list was bounded."); }
+  const requested = new Map(requests.map((request) => [request.id, request]));
   const ending = runEnding({ agents: new Set((innerAgent ? [innerAgent] : agentRoots).map((view) => view.row.id)), // The last own model call only stands in for a reply that nobody recorded.
-    reply: source === "agentRoot" || source === "selected" ? { value: selected!.output, spanId: selected!.row.id } : { value: roots.length === 1 && roots[0].row.span_type !== "LLM_GENERATION" ? roots[0].output ?? (typeof roots[0].attrs["output.value"] === "string" ? roots[0].attrs["output.value"] : null) : null, spanId: null },
+    reply: source === "agentRoot" || source === "selected" ? { value: selected!.output, spanId: selected!.row.id } : { value: replyAround(views, ancestry), spanId: null },
     steps: views.map((view) => ({ id: view.row.id, type: view.row.span_type, failed: view.error, started: view.started, ended: view.ended, above: ancestry.get(view.row.id)!.map((ancestor) => ancestor.row.id),
-      attributes: view.attrsAvailable ? view.attrs : wholeAttributes(view.row), output: view.output })) });
+      attributes: view.attrsAvailable ? view.attrs : wholeAttributes(view.row), input: view.input, output: view.output,
+      events: requested.get(view.row.id)?.events?.events ?? [], lossy: requested.get(view.row.id)?.events?.lostAttributes ?? false })) });
   if (complete && ending !== "finished") warn(endingGap({ ending })!);
   const snapshot: Snapshot = {
     version: SNAPSHOT_VERSION, runId: run.id, runName: clipped(text(run.display_name ?? run.event_name ?? run.name ?? run.id) ?? "Unavailable", L.MAX_NAME), capturedAt: Date.now(),

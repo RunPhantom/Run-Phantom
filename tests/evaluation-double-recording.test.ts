@@ -32,7 +32,7 @@ describe("one call that two tracing libraries recorded", () => {
   beforeAll(() => { capture("twice", [{ at: 100, library: "one" }, { at: 101, library: "two" }]); });
   test("is neither one call nor two, unless both give the same answer", () => {
     for (const rule of [count(1), count(1, "orderId"), calls(1), path("exact", refund), path("unordered", refund), path("unordered", refund, refund)]) {
-      expect(status("twice", rule), J(rule)).toMatchObject({ status: "inconclusive", score: null, reason: "Two steps carry the same call ID at the same time, so they may describe one call or two." });
+      expect(status("twice", rule), J(rule)).toMatchObject({ status: "inconclusive", score: null, reason: "Two steps may be two records of one call, so they may describe one call or two." });
     }
     for (const rule of [count(2), calls(2), path("required", refund), path("allowed", refund), path("sequence", refund), errors(0)]) expect(status("twice", rule), J(rule)).toMatchObject({ status: "pass", score: 1 });
     for (const rule of [count(0), calls(0), path("forbidden", refund), path("unordered"), path("unordered", refund, refund, refund)].filter(rule => rule.kind !== "tools" || rule.names.length)) expect(status("twice", rule), J(rule)).toMatchObject({ status: "fail", score: 0 });
@@ -53,6 +53,34 @@ test("one failed call that was recorded twice may be one failure, and a failure 
   capture("noticed", [{ at: 100 }, { at: 101, library: "two", failed: true }]);
   expect(status("noticed", errors(0)).status).toBe("fail");
   expect(problems(review("noticed")).join()).toContain("issue_refund failed");
+});
+describe("two libraries without a shared call ID", () => {
+  type Tool = { id: string; at: number; end: number; library: string; parent?: string; args?: unknown; callId?: string };
+  const record = (name: string, tools: Tool[]) => insertRun(name, [{ id: `${name}-root`, parent: null, name: "agent", type: "AGENT_ROOT", start: T, end: T + 900, input: "Refund", output: "Done." },
+    { id: `${name}-ask`, parent: `${name}-root`, name: "chat", type: "LLM_GENERATION", start: T + 1, end: T + 5, attributes: { "gen_ai.operation.name": "chat", "gen_ai.output.messages": J([{ role: "assistant", parts: tools.filter(tool => tool.callId).map(tool => ({ type: "tool_call", id: tool.callId, name: refund, arguments: { orderId: "4471" } })) }]) } },
+    ...tools.map(({ id, at, end, library, parent, args = { orderId: "4471" }, callId }): Span => ({ id: `${name}-${id}`, parent: `${name}-${parent ?? "root"}`, name: `execute_tool ${refund}`, type: "TOOL_CALL", start: T + at, end: T + end, attributes: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": refund, "otel.scope.name": library, ...(callId ? { "gen_ai.tool.call.id": callId } : {}), ...(args ? { "gen_ai.tool.call.arguments": J(args) } : {}) } }))]);
+  const pairs = (name: string) => loadSnapshot(name).tools.filter(tool => tool.sameCallAs).length;
+  test("a tool and the MCP request inside it, or two instrumentations side by side, may be one call", () => {
+    record("mcp-inside", [{ id: "a", at: 100, end: 200, library: "ai", callId: "c1" }, { id: "b", at: 110, end: 190, library: "mcp", parent: "a", args: null }]);
+    record("beside", [{ id: "a", at: 100, end: 200, library: "openinference", callId: "c1" }, { id: "b", at: 101, end: 199, library: "traceloop" }]);
+    for (const name of ["mcp-inside", "beside"]) {
+      expect(pairs(name), name).toBe(1);
+      expect([count(1), path("unordered", refund, refund), { kind: "limit", measure: "toolCalls", min: 2 } as Rule].map(rule => status(name, rule).status)).toEqual(["inconclusive", "inconclusive", "inconclusive"]);
+      expect(problems(review(name))).toEqual([]);
+    }
+  });
+  test("two parallel calls that both libraries recorded are two pairs", () => {
+    record("parallel", [{ id: "a", at: 100, end: 200, library: "one", callId: "c1" }, { id: "b", at: 101, end: 200, library: "one", callId: "c2" }, { id: "c", at: 102, end: 199, library: "two" }, { id: "d", at: 103, end: 199, library: "two" }]);
+    expect(pairs("parallel")).toBe(2);
+    expect([count(1), count(3), count(4)].map(rule => status("parallel", rule).status)).toEqual(["fail", "inconclusive", "pass"]);
+  });
+  test("other inputs, one library, another time or IDs of their own are calls of their own", () => {
+    record("other-input", [{ id: "a", at: 100, end: 200, library: "one", callId: "c1" }, { id: "b", at: 101, end: 199, library: "two", args: { orderId: "9902" } }]);
+    record("one-library", [{ id: "a", at: 100, end: 200, library: "one" }, { id: "b", at: 101, end: 199, library: "one" }]);
+    record("later", [{ id: "a", at: 100, end: 200, library: "one" }, { id: "b", at: 300, end: 400, library: "two" }]);
+    record("own-ids", [{ id: "a", at: 100, end: 200, library: "one", callId: "c1" }, { id: "b", at: 101, end: 199, library: "two", callId: "c2" }]);
+    for (const name of ["other-input", "one-library", "later", "own-ids"]) expect([name, pairs(name)]).toEqual([name, 0]);
+  });
 });
 describe("two real calls stay two", () => {
   test.each([["with IDs of their own", [{ at: 100, id: "a" }, { at: 101, id: "b" }]], ["one after the other", [{ at: 100 }, { at: 300 }]]] as Array<[string, Refund[]]>)("%s", (name, refunds) => {

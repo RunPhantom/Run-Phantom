@@ -79,7 +79,7 @@ export function countedOnce<R, O extends CheckOutcome>(evaluate: (rule: R, snaps
     };
     if (readings(repeats).every(left => without(left).status === outcome.status)) return outcome;
     return { status: "inconclusive", expected: outcome.expected, spanIds: cite([...new Set(repeats.flatMap(({ spanId, sameCallAs }) => [sameCallAs, spanId]))].map(spanId => ({ spanId }))),
-      reason: "Two steps carry the same call ID at the same time, so they may describe one call or two." };
+      reason: "Two steps may be two records of one call, so they may describe one call or two." };
   };
 }
 

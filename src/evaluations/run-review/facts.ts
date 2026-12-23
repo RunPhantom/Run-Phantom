@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { plural, shown } from "../checks/parsing";
-import { BROKEN_OFF, CUT_OFF, FILTERED } from "../run-ending";
+import { BROKEN_OFF, CUT_OFF, endingGap, FILTERED } from "../run-ending";
 import { sanitizeSnapshotText } from "../snapshot";
 import { calledOnce, checkThatFails, isCalled, noFailedStep, replyContains, replyLacks, requirementCheck, type Candidate } from "./checks";
 import { canonical, namedSteps, type ReviewCall, type ReviewEvidence } from "./evidence";
@@ -103,6 +103,9 @@ function reviewEnding({ status, rootError, modelCalls, snapshot }: ReviewEvidenc
     detail: recovered ? "The run carried on." : "The run ended without another try.", found: failed.at(-1)!.failed, spanIds: failed.map(call => call.spanId), candidates: [noFailedStep()] });
   else if (around.length && status.status !== "failed") drafts.push({ area: "ending", level: around.every(after) ? "note" : "problem", title: "The step around a model call failed", detail: "The model answered, and the step that called it ended with an error.",
     found: around.at(-1)!.failed, spanIds: around.map(call => call.spanId), candidates: [noFailedStep()] });
+  // The checks know more places where a trace says that the agent broke off. The reply has an area of its own for a text that was cut.
+  const broke = endingGap(snapshot);
+  if (broke && !drafts.some(draft => draft.level === "problem") && status.status !== "unknown") drafts.push({ area: "ending", level: "problem", title: "The agent did not finish", detail: broke, spanIds: lastStep ? [lastStep] : [], check: { check: null, noCheck: NEEDS_NO_CHECK } });
   return { drafts, gap: status.status === "unknown" || status.status === "interrupted" && answered ? "This trace does not record whether the run finished." : null };
 }
 
@@ -261,11 +264,11 @@ function reviewRepeats(calls: readonly ReviewCall[], { modelCalls }: ReviewEvide
   }
   const twice = [...new Set(calls.filter(call => call.twice).map(call => shown(call.name)))].slice(0, 3).join(", ");
   const gaps = [open.length ? `Whether ${[...new Set(open)].join(", ")} was meant to run more than once could not be decided.` : "",
-    twice ? `Several steps for ${twice} carry the same call ID at the same time. They were read as one call that more than one tracing library recorded.` : ""].filter(Boolean);
+    twice ? `Several steps for ${twice} ran at the same time and look like one call. They were read as one call that more than one tracing library recorded.` : ""].filter(Boolean);
   return { drafts, gap: gaps.length ? gaps.join(" ") : null, any: [...groups.values()].some(group => group.length > 1) };
 }
 
-const NORMAL = /^(?:stop|stop_sequence|end_turn|eos(?:_token)?|end_of_text|completed?|finished|done|success|tool[-_ ]?(?:use|calls?)|function_call|pause_turn|other|unknown|null|unspecified|finish_reason_unspecified)$/;
+const NORMAL = /^(?:stop|stop_sequence|end_turn|eos(?:_token)?|end_of_text|completed?|finished|done|success|tool[-_ ]?(?:use|calls?)|function_call|other|unknown|null|unspecified|finish_reason_unspecified)$/;
 const COMPLETE_REPLY = "The reply is complete. It does not stop in the middle of a sentence, a list or a code block.";
 /** A reply that stops on one of these was going to continue. */
 const UNFINISHED_TEXT = /(?:[,({[–—]|\b(?:and|or|the|because))\s*$/i, NEEDS_A_NOUN = /\b(?:and|or|of|with|is|for|in|to|as|from|by)\s+an?\s*$/, MAY_BE_UNFINISHED = /\b(?:a|an|to|of|with|for|by|from|your|is|are|that|which)\s*$/;

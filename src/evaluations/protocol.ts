@@ -165,8 +165,8 @@ export interface AgentContext {
   /** `earlier` came before the graded input. `later` was said from then on, before the final reply. */
   messages: { status: "available" | "unreadable" | "shed"; earlier: AgentMessage[]; later: Array<AgentMessage & { at: number; /** Stood in another model call of the agent. Who wrote it is not known. */ side?: true }> };
 }
-/** `failed`: the step for the whole run ended with an error. `modelFailed`: a model call failed and no later one worked. `cutOff` and `filtered`: the model stopped before its reply was whole. `unreadable`: the last model call cannot be read. */
-export type RunEnding = "finished" | "failed" | "modelFailed" | "cutOff" | "filtered" | "unreadable";
+/** `failed`: the step for the whole run ended with an error. `modelFailed`: a model call failed and no later one worked. `cutOff` and `filtered`: the model stopped before its reply was whole. `paused`: it asked to go on later. `unreadable`: the last model call cannot be read. */
+export type RunEnding = "finished" | "failed" | "modelFailed" | "cutOff" | "filtered" | "paused" | "unreadable";
 export interface Snapshot {
   version: typeof SNAPSHOT_VERSION; runId: string; runName: string; capturedAt: number;
   complete: boolean; warnings: string[]; input: string | null;
