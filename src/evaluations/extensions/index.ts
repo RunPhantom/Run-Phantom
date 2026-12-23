@@ -7,9 +7,10 @@ import { createDExtension } from "./d";
 import { createEExtension } from "./e";
 import { createFExtension } from "./f";
 import { createGExtension } from "./g";
+import { createRunReviewExtension } from "./run-review";
 import type { CreateExtension, ExtensionContext } from "./types";
 
-const LANES: readonly CreateExtension[] = [createAExtension, createBExtension, createCExtension, createDExtension, createEExtension, createFExtension, createGExtension];
+const LANES: readonly CreateExtension[] = [createAExtension, createBExtension, createCExtension, createDExtension, createEExtension, createFExtension, createGExtension, createRunReviewExtension()];
 const BASE = "/api/evaluations";
 
 export interface EvaluationExtensions {
