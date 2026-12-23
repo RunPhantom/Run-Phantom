@@ -50,10 +50,11 @@ function printPortFallback(requestedPort: number, port: number): void {
 }
 
 async function runBackend(): Promise<void> {
+  // Loading takes a while. A port that was free before it may be taken after it.
+  const [{ createServer }, { getDbPath }, { CodingHookOwnerRefusal }] = await Promise.all([import("./server"), import("./db"), import("./coding-hooks/owner")]);
   const requestedPort = getConfiguredPort();
   const port = hasExplicitPort() ? requestedPort : await findFreePort(requestedPort);
   const bindHost = getConfiguredBindHost();
-  const [{ createServer }, { getDbPath }, { CodingHookOwnerRefusal }] = await Promise.all([import("./server"), import("./db"), import("./coding-hooks/owner")]);
   const { server, close } = await createServer(port).catch((error: unknown) => {
     if (!(error instanceof CodingHookOwnerRefusal) || error.reason !== "occupied") throw error;
     throw new CliError(`Another Run Phantom daemon is already using ${getDbPath()}; stop it with \`${STOP_COMMAND}\`, or press Ctrl+C in its terminal, then try again. To run both, set RUNPHANTOM_DB_PATH to a different file.`);
