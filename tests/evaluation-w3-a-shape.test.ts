@@ -163,7 +163,7 @@ describe("labels", () => {
     expect(label({ type: "object", fields: Object.fromEntries(["a", "b", "c", "d", "e"].map(name => [name, list])) })).toContain("an empty list is allowed at a, b, c and 2 more");
   });
   test("the schema names the kind and the sources it accepts", () => {
-    expect(shapeCheck).toMatchObject({ kind: "shape", version: "shape:1", schema: { type: "object", additionalProperties: false, required: ["kind", "from", "shape"] } });
+    expect(shapeCheck).toMatchObject({ kind: "shape", version: "shape:2", schema: { type: "object", additionalProperties: false, required: ["kind", "from", "shape"] } });
     expect(JSON.stringify(shapeCheck.schema)).not.toContain('"response"');
   });
 });

@@ -22,7 +22,7 @@ export interface CapturedTurn {
   reply: string | null;
   calls: { name: string; error: boolean; spanId: string }[];
   /** Requested tools without a recorded run of their own. Null `tools` means that any tool may be missing. */
-  unrecorded: { tools: string[] | null; reason: string; contentMissing?: true } | null;
+  unrecorded: { tools: string[] | null; reason: string; contentMissing?: true; modelCallMissing?: true } | null;
   /** Names that a response states outside any request that could be read. */
   mentioned?: readonly string[];
   /** Why the turn cannot pass. Any listed calls are still certain. */
@@ -45,6 +45,7 @@ export interface ScenarioResult {
 }
 
 function safeText(value: unknown, label: string, max: number = SCENARIO_LIMITS.text, allowEmpty = false): string {
+  if (!allowEmpty && typeof value === "string" && !value.trim()) throw new EvaluationError(`${label} is empty. Fill it in.`);
   const text = boundedText(value, label, max, allowEmpty);
   if (/[\uD800-\uDFFF]/u.test(text)) throw new EvaluationError(`${label} contains invalid Unicode.`);
   let parsed: unknown;

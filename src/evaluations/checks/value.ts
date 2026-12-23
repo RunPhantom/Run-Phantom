@@ -173,7 +173,7 @@ const test = (is: Record<string, unknown>, properties: Record<string, unknown> =
   ({ type: "object", properties: { is, ...properties }, required: ["is", ...required], additionalProperties: false });
 
 export const valueCheck: CheckModule<ValueRule> = {
-  kind: "value", version: "value:1", parse,
+  kind: "value", version: "value:2", parse,
   evaluate: (rule, snapshot) => judgeSource(rule.from, snapshot, expectedValue(rule.test), value => judge(rule.test, value, rule.from.in === "response")),
   label: rule => `${sourceLabel(rule.from)} ${testLabel(rule.test)}`,
   schema: { type: "object", required: ["kind", "from", "test"], additionalProperties: false, properties: {
