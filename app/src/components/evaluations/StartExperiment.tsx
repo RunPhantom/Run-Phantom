@@ -177,9 +177,9 @@ export function StartExperiment({ revision, candidates: proposed, name, chosen, 
   }, [revision, assignments, evidence]);
   const approvalKey = JSON.stringify(evidence.map(row => row?.snapshotTag));
   // Judge checks that send more than the response ask for a limit, which then covers every judge check here.
-  const chosen = cases.filter(item => assignments.has(item.id)), limited = chosen.some(item => item.rules.some(rule => evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION));
+  const assigned = useMemo(() => cases.filter(item => assignments.has(item.id)), [cases, assignments]), limited = assigned.some(item => item.rules.some(rule => evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION));
   const judged = useMemo(() => !limited || stale ? null : { datasetId: revision.datasetId, version: revision.version,
-    assignments: chosen.map(item => { const { runId, outputSpanId, updatedAt } = assignments.get(item.id)!; return { caseId: item.id, runId, expectedUpdatedAt: updatedAt, ...(outputSpanId ? { outputSpanId } : {}) }; }) }, [limited, stale, revision, assignments]);
+    assignments: assigned.map(item => { const { runId, outputSpanId, updatedAt } = assignments.get(item.id)!; return { caseId: item.id, runId, expectedUpdatedAt: updatedAt, ...(outputSpanId ? { outputSpanId } : {}) }; }) }, [limited, stale, revision, assigned, assignments]);
   const judgedKey = JSON.stringify(judged), allowed = judged && allowance?.key === judgedKey ? allowance.value : null;
   const allow = useCallback((value: JudgeAllowance | null) => setAllowance(value && { key: judgedKey, value }), [judgedKey]);
   const needsPreview = !limited && revision.cases.some((item, index) => assignments.has(item.id) && !evidence[index]?.snapshotTag &&

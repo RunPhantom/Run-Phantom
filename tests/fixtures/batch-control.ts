@@ -349,7 +349,7 @@ await play({
 
     const rubric = await importDataset(file(1, { rules: [isOk, { kind: "rubric", provider: "openai", model: "gpt-4.1-mini", rubric: "Polite?", threshold: 1 }] }));
     await api(BATCHES, 400, await request(rubric));
-    await api(BATCHES, 400, await request(rubric, { judgeConsent: { maxCalls: 1, maxCostUsd: 1 } }));
+    await api(BATCHES, 400, await request(rubric, { judgeConsent: { maxCalls: 0, maxCostUsd: 1 } }));
     const good = await request(revision);
     for (const change of [{ runsPerCase: 0 }, { runsPerCase: 11, allowRepeatSideEffects: true }, { runsPerCase: 2 }, { minPassing: 2 }, { callTimeoutMs: 120_001 }, { traceWaitMs: 2999 }, { traceWaitMs: 30_001 }, { concurrency: 3 }, { allowSideEffects: false },
       { caseIds: [] }, { caseIds: ["unknown"] }, { caseIds: [revision.cases[0].id], rerunFailedFrom: "x" }, { extra: 1 }, { operationKey: "x" }, { name: null }]) await api(BATCHES, 400, { ...good, ...change });

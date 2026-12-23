@@ -8,7 +8,7 @@ import { toolCoverageGap } from "./requested-tools";
 import { receiptOf, wholeAttributes } from "./long-attributes";
 import { modelEvents } from "./tool-requests";
 import { isMasked, isWithheld } from "./tool-response";
-import { EVALUATION_LIMITS as L, SNAPSHOT_VERSION, UNAVAILABLE_EVIDENCE, type Snapshot, type SnapshotRun, type SnapshotSpan, type ToolArgumentEvidence, type ToolResultEvidence } from "./protocol";
+import { EVALUATION_LIMITS as L, SNAPSHOT_VERSION, type Snapshot, type SnapshotRun, type SnapshotSpan, type ToolArgumentEvidence, type ToolResultEvidence } from "./protocol";
 import { EvaluationError, isToolName, parseId } from "./validation";
 import { hasDuplicateJsonKeys } from "../json-keys";
 import { LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";

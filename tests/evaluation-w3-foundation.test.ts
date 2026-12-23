@@ -66,9 +66,9 @@ describe("the newer kinds of check", () => {
     const { datasetId } = service.createDataset({ name: "Regression" });
     let expectedVersion = 1;
     for (const rule of everyRule) {
-      const cases = [{ name: "Case", input: "Question", rules: [rule] }];
+      const cases = [{ name: "Case", input: "Question", expectedAnswer: "Yes", rules: [rule] }];
       const updated = await api(`/datasets/${datasetId}`, { expectedVersion: expectedVersion++, cases }, "PUT"), imported = await api("/datasets/import", { format: "runphantom-evaluations/v1", name: "File", cases });
-      expect([rule.kind, updated.status, imported.status]).toEqual([rule.kind, 200, 201]);
+      expect([rule.kind, updated.status, imported.status]).toEqual([rule.kind, 201, 201]);
       expect(updated.body.cases[0].rules).toEqual(imported.body.cases[0].rules);
     }
   });

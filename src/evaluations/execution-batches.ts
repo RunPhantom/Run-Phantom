@@ -6,10 +6,9 @@ import { EXECUTION_LIMITS as L, type ExecutionRequest } from "./execution-protoc
 import type { AdmittedPass, ExecutionRuntime } from "./execution-runtime";
 import { parseExecutionRequest, parseTraceWait } from "./executor";
 import { LateStepWatch, type GradedCase } from "./late-watch";
-import type { BatchRequest, DatasetCase, DatasetRevision, ExecutionBatch, Experiment, GatePolicy, JudgeConsent, MissingCase, Status } from "./protocol";
+import type { BatchRequest, DatasetCase, DatasetRevision, ExecutionBatch, Experiment, GatePolicy, MissingCase, Status } from "./protocol";
 import { pendingCase, type EvaluationService } from "./service";
 import { sanitizeSnapshotText } from "./snapshot";
-import type { SpendLedger } from "./spend";
 import { batchPasses, datasetSettings, getExperiment } from "./store";
 import { boundedText, EvaluationError, fields, object, parseId, parseJudgeConsent } from "./validation";
 
@@ -22,7 +21,7 @@ interface BatchRecord {
   /** What was graded: the pass, the case and its trace at that moment. */
   graded: GradedCase[];
 }
-export interface BatchContext { database: Database; evaluations: EvaluationService; executions: ExecutionRuntime; spend: SpendLedger }
+export interface BatchContext { database: Database; evaluations: EvaluationService; executions: ExecutionRuntime }
 
 const FIELDS = ["datasetId", "version", "datasetHash", "endpointName", "policyDigest", "operationKey", "runsPerCase", "minPassing", "concurrency", "callTimeoutMs", "traceWaitMs", "traceWaitFull",
   "allowSideEffects", "allowRepeatSideEffects", "judgeConsent", "caseIds", "rerunFailedFrom", "name"];
@@ -86,11 +85,11 @@ interface Plan { id: string; request: BatchRequest; revision: DatasetRevision; c
  * and only one batch runs at a time. There are no automatic retries, because a retry would hide an unreliable agent.
  */
 export class BatchRunner {
-  readonly #db: Database; readonly #evaluations: EvaluationService; readonly #executions: ExecutionRuntime; readonly #spend: SpendLedger;
+  readonly #db: Database; readonly #evaluations: EvaluationService; readonly #executions: ExecutionRuntime;
   #job: Job | null = null;
   readonly #watch: LateStepWatch;
-  constructor({ database, evaluations, executions, spend }: BatchContext) {
-    this.#db = database; this.#evaluations = evaluations; this.#executions = executions; this.#spend = spend;
+  constructor({ database, evaluations, executions }: BatchContext) {
+    this.#db = database; this.#evaluations = evaluations; this.#executions = executions;
     // A batch of an earlier daemon stays stopped. Its agent may have acted, so nothing is sent again.
     for (const { id } of database.query("SELECT id FROM dataset_execution_batches WHERE status='running'").all() as Array<{ id: string }>) {
       this.#finish(id, "interrupted", "Run Phantom restarted during this batch. Nothing was sent again.");
