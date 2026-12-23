@@ -13,6 +13,7 @@ import { EmptyPanel } from "../../components/ui/empty-panel";
 import { Skeleton } from "../../components/ui/skeleton";
 import { SegmentedControl } from "../../components/ui/tabs";
 import { PageHeader } from "../../components/ui/typography";
+import { plural } from "../../utils/helpers";
 import { runPath } from "../../utils/navigation";
 import { EvaluationAlert, useRefreshEvaluations } from "./data";
 import { withQuery } from "./legacy-path";
@@ -70,10 +71,11 @@ export function ErrorPatternsPage() {
 
 /** What the list does not show. Always visible, so that a short list never reads as few failures. */
 function Coverage({ report }: { report: FailurePatterns }) {
-  if (!report.failedRuns) return null;
+  if (!report.failedRuns && !report.datedEarlier) return null;
   return <section aria-labelledby="live-coverage" className="live-coverage">
     <h2 id="live-coverage" className="sr-only">What is not in this list</h2>
-    <p>{report.ungrouped ? <strong>{runs(report.ungrouped)} {report.ungrouped === 1 ? "was" : "were"} not grouped.</strong> : "Every failed run is in a group."}{report.ungrouped > 0 && " Errors that cannot be compared safely are left apart instead of guessed at."}</p>
+    {report.datedEarlier > 0 && <p><strong>{plural(report.datedEarlier, "failed run")} arrived in this period but {report.datedEarlier === 1 ? "is" : "are"} dated before it.</strong> {report.datedEarlier === 1 ? "It is" : "They are"} not in this list. The clock of the agent may be wrong. Try a longer period.</p>}
+    {report.failedRuns > 0 && <p>{report.ungrouped ? <strong>{runs(report.ungrouped)} {report.ungrouped === 1 ? "was" : "were"} not grouped.</strong> : "Every failed run is in a group."}{report.ungrouped > 0 && " Errors that cannot be compared safely are left apart instead of guessed at."}</p>}
     {report.failedRuns > report.scannedRuns && <p>Only the latest {report.scannedRuns.toLocaleString("en-US")} of {report.failedRuns.toLocaleString("en-US")} failed runs were read.</p>}
     {report.hasMore && report.groups.length >= 100 && <p>Only the 100 most frequent patterns are shown.</p>}
     {!!report.ungroupedExamples.length && <details><summary>See {report.ungrouped === 1 ? "it" : report.ungrouped > report.ungroupedExamples.length ? `the newest ${report.ungroupedExamples.length}` : "them"}</summary>

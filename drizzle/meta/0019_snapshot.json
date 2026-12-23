@@ -2,7 +2,7 @@
   "version": "6",
   "dialect": "sqlite",
   "id": "8ea559cf-f247-4aca-bd5d-26f800fd12fe",
-  "prevId": "f7c5d269-94f5-424a-8d75-d64136d91176",
+  "prevId": "5f648b8d-762b-4e24-955d-994334038a5d",
   "tables": {
     "annotations": {
       "name": "annotations",
@@ -6305,6 +6305,92 @@
         "standing_results_status": {
           "name": "standing_results_status",
           "value": "\"standing_results\".\"status\" IN ('pass','fail','inconclusive')"
+        }
+      }
+    },
+    "standing_unchecked": {
+      "name": "standing_unchecked",
+      "columns": {
+        "check_id": {
+          "name": "check_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "revision": {
+          "name": "revision",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "run_id": {
+          "name": "run_id",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "autoincrement": false
+        }
+      },
+      "indexes": {
+        "standing_unchecked_run": {
+          "name": "standing_unchecked_run",
+          "columns": [
+            "run_id"
+          ],
+          "isUnique": false
+        }
+      },
+      "foreignKeys": {
+        "standing_unchecked_check_id_standing_checks_id_fk": {
+          "name": "standing_unchecked_check_id_standing_checks_id_fk",
+          "tableFrom": "standing_unchecked",
+          "tableTo": "standing_checks",
+          "columnsFrom": [
+            "check_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "standing_unchecked_run_id_runs_id_fk": {
+          "name": "standing_unchecked_run_id_runs_id_fk",
+          "tableFrom": "standing_unchecked",
+          "tableTo": "runs",
+          "columnsFrom": [
+            "run_id"
+          ],
+          "columnsTo": [
+            "id"
+          ],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "standing_unchecked_check_id_run_id_pk": {
+          "columns": [
+            "check_id",
+            "run_id"
+          ],
+          "name": "standing_unchecked_check_id_run_id_pk"
+        }
+      },
+      "uniqueConstraints": {},
+      "checkConstraints": {
+        "standing_unchecked_reason": {
+          "name": "standing_unchecked_reason",
+          "value": "\"standing_unchecked\".\"reason\" IN ('missed','unknownAgent')"
         }
       }
     },

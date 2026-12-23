@@ -41,4 +41,6 @@ export interface FailurePattern extends FailureGroup {
 export interface FailurePatterns extends FailureReport {
   groups: FailurePattern[];
   ungroupedExamples: UngroupedRun[];
+  /** Failed runs that arrived in this period but say that they started before it. They are in no other count. */
+  datedEarlier: number;
 }

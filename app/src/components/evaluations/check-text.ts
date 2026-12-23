@@ -104,6 +104,7 @@ function missingPart(rule: Rule): string | null {
   if (rule.kind === "toolCount") return tool(rule.name);
   if (rule.kind === "calls") return !rule.calls.length ? "Add at least one call." : rule.calls.some(call => !call.name.trim()) ? "Name the tool in every call." : rule.calls.some(call => call.args && call.args.value === undefined) ? "Correct the arguments of every call." : null;
   if (rule.kind === "reported") return rule.name.trim() ? null : "Enter the name your code reports.";
+  if ((rule.kind === "budget" || rule.kind === "errors") && rule.max === undefined) return "Enter a limit.";
   if (rule.kind === "limit") return rule.min === undefined && rule.max === undefined ? "Enter a limit." : null;
   if (rule.kind === "shape") return "tool" in rule.from ? tool(rule.from.tool) : null;
   if (rule.kind !== "value") return null;

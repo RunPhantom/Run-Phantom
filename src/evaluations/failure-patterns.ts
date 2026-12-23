@@ -66,6 +66,8 @@ export class FailurePatternReader {
   #signatures = new Map<string, { writes: number; agent: string | null; signature: FailureSignature }>();
   constructor(private readonly db: Database, private readonly checks: StandingStore, private readonly now: () => number = Date.now) {}
   forget(): void { this.#signatures.clear(); }
+  /** A run that was deleted and sent again counts its writes from one again. */
+  forgetRun(id: string): void { this.#signatures.delete(id); }
 
   #signature(run: RunHead): FailureSignature {
     const hit = this.#signatures.get(run.id);
@@ -139,8 +141,9 @@ export class FailurePatternReader {
   }
 
   report(days: FailurePatterns["days"], now = this.now()): FailurePatterns {
-    const { groups, scanned, total, ungrouped } = this.#read(now - days * 86_400_000);
-    return { days, scannedRuns: scanned, failedRuns: total, ungrouped: ungrouped.length, hasMore: total > scanned || groups.length > F.MAX_GROUPS, groups: groups.slice(0, F.MAX_GROUPS), ungroupedExamples: ungrouped.slice(0, F.MAX_EXAMPLES) };
+    const from = now - days * 86_400_000, { groups, scanned, total, ungrouped } = this.#read(from);
+    const datedEarlier = this.checks.runs.select(`r.started_at<? AND a.last_at>=? AND (${FAILED_STEP_SQL} OR ${FAILED_CHECK_SQL})`, [from, from]).length;
+    return { days, scannedRuns: scanned, failedRuns: total, ungrouped: ungrouped.length, hasMore: total > scanned || groups.length > F.MAX_GROUPS, groups: groups.slice(0, F.MAX_GROUPS), ungroupedExamples: ungrouped.slice(0, F.MAX_EXAMPLES), datedEarlier };
   }
   mark(key: string, resolved: boolean, now = this.now()): FailurePattern {
     if (!/^[0-9a-f]{64}$/.test(key)) throw new EvaluationError("Invalid error pattern");

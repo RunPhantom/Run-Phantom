@@ -108,6 +108,20 @@ test("samples, Playground runs and runs outside the period are left out", async 
   expect((await live.call("GET", "/api/evaluations/failures?days=3")).status).toBe(400);
 });
 
+test("a failed run dated before the period is still mentioned", async () => {
+  await failed("ancient", "Service unavailable", {}, 1_000);
+  expect(await failures(30)).toMatchObject({ failedRuns: 0, groups: [], datedEarlier: 1 });
+});
+
+test("a run that is deleted and sent again is grouped by its new error", async () => {
+  const run = await failed("one", "Service unavailable");
+  await failed("two", "connection refused");
+  expect((await failures()).groups).toHaveLength(2);
+  await live.call("DELETE", `/api/runs/${run}`);
+  await failed("one", "connection refused");
+  expect((await failures()).groups).toMatchObject([{ pattern: "connection refused", runs: 2 }]);
+});
+
 test("error fields are read from where instrumentation puts them, and never guessed from a message", () => {
   const read = (attributes: object | null, changes: object = {}) => failureFields({ attributes: attributes && JSON.stringify(attributes), oversized: 0, output: null, evidence: null, ...changes });
   expect(read({ "error.type": "429", "otel.status.message": "Slow down" })).toEqual({ errorClass: null, errorCode: null, httpStatus: 429, message: "Slow down" });

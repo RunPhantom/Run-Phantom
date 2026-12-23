@@ -882,6 +882,18 @@ export const run_arrivals = sqliteTable("run_arrivals", {
   index("run_arrivals_unchecked").on(t.last_at).where(sql`${t.writes}<>${t.checked_writes}`),
 ]);
 
+/** Runs that a live check has to count but never checked, and why. Kept apart, so that they never push out a real result. */
+export const standing_unchecked = sqliteTable("standing_unchecked", {
+  check_id: text("check_id").notNull().references(() => standing_checks.id, { onDelete: "cascade" }),
+  revision: integer("revision").notNull(),
+  run_id: text("run_id").notNull().references(() => runs.id, { onDelete: "cascade" }),
+  reason: text("reason").notNull(),
+}, t => [
+  primaryKey({ columns: [t.check_id, t.run_id] }),
+  index("standing_unchecked_run").on(t.run_id),
+  check("standing_unchecked_reason", sql`${t.reason} IN ('missed','unknownAgent')`),
+]);
+
 /** The newest answer of a model judge about a whole run. The facts of a review are never stored, because they are read from the trace. */
 export const run_reviews = sqliteTable("run_reviews", {
   run_id: text("run_id").primaryKey().references(() => runs.id, { onDelete: "cascade" }),

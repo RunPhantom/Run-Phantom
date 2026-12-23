@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import type { StandingPreview } from "./protocol";
 import { evaluateStanding, readRunEvidence } from "./standing-evaluate";
 import { STANDING_LIMITS as S, type StandingTrendDetail } from "./standing-protocol";
-import { covers, parseStandingDraft, StandingStore, type SavedOutcome } from "./standing-store";
+import { covers, parseStandingDraft, StandingStore } from "./standing-store";
 import { EvaluationError } from "./validation-primitives";
 
 export interface StandingClock {
@@ -106,10 +106,8 @@ export class StandingRuntime {
       this.#queue.set(id, { seenAt: item.seenAt, dueAt: item.seenAt + S.UNFINISHED_AFTER_MS });
       return;
     }
-    const checks = this.store.enabled(), ownerless = run.agent === null && !run.finished;
-    const evidence = ownerless || checks.some(check => covers(check, run)) ? readRunEvidence(this.db, run) : null;
-    this.store.save(run, new Map<string, SavedOutcome>(evidence ? checks.flatMap(check => covers(check, run) ? [[check.id, evaluateStanding(check.rules, evidence)]]
-      : ownerless ? [[check.id, { ...evaluateStanding(check.rules, evidence), aside: "unknownAgent" }]] : []) : []));
+    const checks = this.store.enabled().filter(check => covers(check, run)), evidence = checks.length ? readRunEvidence(this.db, run) : null;
+    this.store.save(run, new Map(evidence ? checks.map(check => [check.id, evaluateStanding(check.rules, evidence)]) : []));
   }
 
   trend(id: string, days: number, timeZone: string): StandingTrendDetail { return this.store.trend(id, days, timeZone, this.queued()); }
