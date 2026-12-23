@@ -7,11 +7,13 @@ import type { DatasetCaseDraft, DatasetRevision, Experiment, RubricRule } from "
 
 const PROMPT = "You are a library desk agent. Never renew a loan that another member has reserved. Always tell the member the new due date.";
 const LONG = "The reply names the new due date and explains why the loan could or could not be renewed, without promising anything that the library has not confirmed, and it stays polite when another member has reserved the same book.";
-interface Trace { id: string; input: string; output: string; system?: string }
+/** `step` adds a tool call whose input and result were never recorded. */
+interface Trace { id: string; input: string; output: string; system?: string; step?: true }
 const TRACES = {
   good: { id: "b1", input: "Please renew loan LN-88.", output: "Loan LN-88 is renewed until 20 January.", system: PROMPT },
   bad: { id: "b2", input: "Please renew loan LN-91.", output: "Loan LN-91 is renewed.", system: PROMPT },
   bare: { id: "b3", input: "Please renew loan LN-95.", output: "Loan LN-95 is renewed until 3 February." },
+  unrecorded: { id: "b4", input: "Please renew loan LN-97.", output: "Loan LN-97 is renewed until 9 February.", system: PROMPT, step: true },
 } satisfies Record<string, Trace>;
 const runId = (trace: Trace) => trace.id.padStart(32, "0");
 
@@ -22,6 +24,7 @@ async function ingest(request: APIRequestContext, url: string, trace: Trace) {
     { traceId, spanId: `${trace.id}00000000000001`, name: "library-agent", kind: 1, startTimeUnixNano: at(0), endTimeUnixNano: at(900), status: { code: 1 }, attributes: [text("ai.telemetry.metadata.runphantom.eventName", `Library agent ${trace.id}`), text("runphantom.span.kind", "agent_root"), text("runphantom.input", trace.input), text("runphantom.output", trace.output)] },
     { traceId, spanId: `${trace.id}00000000000002`, parentSpanId: `${trace.id}00000000000001`, name: "model.generate", kind: 1, startTimeUnixNano: at(100), endTimeUnixNano: at(800), status: { code: 1 },
       attributes: [text("ai.operationId", "ai.generateText"), text("ai.prompt.messages", JSON.stringify(messages)), text("ai.response.text", trace.output), text("gen_ai.request.model", "agent-model"), text("gen_ai.provider.name", "openai")] },
+    ...(trace.step ? [{ traceId, spanId: `${trace.id}00000000000003`, parentSpanId: `${trace.id}00000000000001`, name: "renew_loan", kind: 1, startTimeUnixNano: at(810), endTimeUnixNano: at(850), status: { code: 1 }, attributes: [text("ai.operationId", "ai.toolCall"), text("ai.toolCall.name", "renew_loan")] }] : []),
   ];
   expect((await request.post(`${url}/v1/traces`, { data: { resourceSpans: [{ scopeSpans: [{ spans }] }] } })).ok()).toBe(true);
 }
@@ -79,7 +82,7 @@ test("write a judge check, allow it, read the answers and try a change", async (
   test.setTimeout(150_000);
   const { url } = runPhantom, judge = await localJudge(runPhantom);
   try {
-    for (const trace of Object.values(TRACES)) await ingest(request, url, trace);
+    for (const trace of [TRACES.good, TRACES.bad, TRACES.bare]) await ingest(request, url, trace);
     const revision = await dataset(request, url, []);
     await page.goto(`${url}/evaluations/cases/new?datasetId=${revision.datasetId}&version=latest&runId=${runId(TRACES.bare)}`);
     const rule = page.getByRole("group", { name: "Rule 1", exact: true });
@@ -162,12 +165,12 @@ test("write a judge check, allow it, read the answers and try a change", async (
 });
 
 test("a hosted judge names what it sends and needs a limit, by keyboard", async ({ page, request, runPhantom }, info) => {
-  const { url } = runPhantom; for (const trace of [TRACES.good, TRACES.bare]) await ingest(request, url, trace);
+  const { url } = runPhantom; for (const trace of [TRACES.good, TRACES.unrecorded]) await ingest(request, url, trace);
   const hosted: RubricRule = { ...localRule(["The reply gives the new due date."]), provider: "openai", model: "gpt-6-luna" };
-  const revision = await dataset(request, url, [{ name: "Renew", sourceRunId: runId(TRACES.good), rules: [hosted] }, { name: "Needs tool steps", sourceRunId: runId(TRACES.bare), rules: [{ ...hosted, evidence: { toolPath: true, toolResults: true } }] }]);
+  const revision = await dataset(request, url, [{ name: "Renew", sourceRunId: runId(TRACES.good), rules: [hosted] }, { name: "Needs tool steps", sourceRunId: runId(TRACES.unrecorded), rules: [{ ...hosted, evidence: { toolPath: true, toolResults: true } }] }]);
   const start = await openStart(page, url, revision.datasetId), panel = start.getByRole("region", { name: "Model judge" }), button = start.getByRole("button", { name: "Start experiment" });
   await start.getByRole("textbox", { name: "Experiment name" }).fill("Hosted");
-  await start.getByRole("combobox", { name: "Candidate run for Renew" }).selectOption(runId(TRACES.good)); await start.getByRole("combobox", { name: "Candidate run for Needs tool steps" }).selectOption(runId(TRACES.bare));
+  await start.getByRole("combobox", { name: "Candidate run for Renew" }).selectOption(runId(TRACES.good)); await start.getByRole("combobox", { name: "Candidate run for Needs tool steps" }).selectOption(runId(TRACES.unrecorded));
   await expect(panel).toContainText("Sends your agent's system prompt, the messages, the response and your requirements.");
   await expect(panel).toContainText("1 check will be inconclusive and sends nothing");
   const limit = panel.getByRole("spinbutton", { name: "Cost limit (USD)" }); expect(Number(await limit.inputValue())).toBeGreaterThan(0);

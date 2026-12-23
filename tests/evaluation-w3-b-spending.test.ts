@@ -257,9 +257,10 @@ describe("the estimate", () => {
     const revision = dataset([[rule()], [rule()], [rule({ provider: "local", model: "llama" })]]);
     sql().query("INSERT INTO runs(id,name,started_at,last_updated_at) VALUES('trace','trace',1,10)").run();
     sql().query("INSERT INTO spans(run_id,id,name,span_type,status,input_payload,output_payload,start_time_ms,end_time_ms,attributes) VALUES('trace','root','agent','AGENT_ROOT','OK',?,'Done',1,10,'{}')").run(INPUT);
+    // A step whose input and result were never recorded.
+    sql().query("INSERT INTO spans(run_id,id,parent_span_id,name,span_type,status,start_time_ms,end_time_ms,attributes) VALUES('trace','step','root','lookup_order','TOOL_CALL','OK',2,3,'{}')").run();
     const ask = () => api<JudgeEstimate>("/judges/estimate", { datasetId: revision.datasetId, version: revision.version, assignments: revision.cases.map(item => ({ caseId: item.id, runId: "trace" })) });
     const { body } = await ask();
-    // Nothing reconciles tool steps on this branch yet, so a check that needs them is named as not sent.
     expect(body).toMatchObject({ calls: 0, maximumCostUsd: 0, targets: [] }); expect(body.notSent).toHaveLength(3); expect(body.notSent[0]).toMatchObject({ caseName: "Case 1", check: 0 });
     const plain = dataset([[rule({ evidence: {} })]]);
     const second = (await api<JudgeEstimate>("/judges/estimate", { datasetId: plain.datasetId, version: plain.version, assignments: [{ caseId: plain.cases[0].id, runId: "trace" }] })).body;
