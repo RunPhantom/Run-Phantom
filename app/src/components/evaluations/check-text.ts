@@ -120,7 +120,7 @@ function missingTest(test: ValueRule["test"]): string | null {
 export type CheckedRule = { ok: true; rule: Rule } | { ok: false; problem: string };
 /**
  * The rule that would be saved, or what is still wrong with it. `saved` is the check before any edit. It stays exactly as
- * it was until someone changes it, and a check of a newer kind keeps its kind, because the older kinds ask for less evidence.
+ * it was until someone changes it, and a check of a newer kind keeps its kind, so its results stay comparable.
  */
 export function readCheck(draft: Rule, saved?: Rule): CheckedRule {
   if (draft === saved) return { ok: true, rule: draft };

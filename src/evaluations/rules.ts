@@ -6,7 +6,8 @@ import { isToolName, parseId } from "./validation";
 import { boundJudgeUsage } from "./judge-usage";
 import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 
-import { countAttempts, explainTools, sameCalls } from "./tool-policy";
+import { doubtReason, CONTENT_MISSING, mayHaveMoreRuns, recordedTools, toolEvidence } from "./tool-evidence";
+import { checkToolPath, countAttempts, explainTools } from "./tool-policy";
 import { explainBudget, explainErrors, explainMismatch } from "./reasons";
 import { shown } from "./checks/parsing";
 import { checkFor, evidenceGap, isNewCodeRule, readsTools } from "./checks";
@@ -104,7 +105,11 @@ export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEv
   }
   if (rule.kind === "budget") {
     const actual = snapshot.metrics[rule.metric];
-    if (actual === null || !Number.isFinite(actual)) return unknown(explainBudget(rule, null));
+    const recorded = snapshot.tools.length;
+    if (rule.metric === "toolCalls" && actual === null && recorded > rule.max) {
+      return make("fail", `Tools were called at least ${recorded} times. The limit is ${rule.max}.`, recorded, rule.max, snapshot.tools.map((tool) => tool.spanId));
+    }
+    if (actual === null || !Number.isFinite(actual)) return unknown(rule.metric === "toolCalls" && snapshot.responseContentMissing ? `${CONTENT_MISSING}.` : explainBudget(rule, null));
     return make(actual <= rule.max ? "pass" : "fail", explainBudget(rule, actual), actual, rule.max);
   }
   if (rule.kind === "errors") {
@@ -125,60 +130,23 @@ export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEv
     return make(result.status, result.reason, result.actual, rule, result.spanIds);
   }
   if (rule.kind === "tools") {
-    if (!snapshot.toolsComplete) return unknown("Some tool steps are missing or unreadable in this trace, so its tool calls cannot be checked.");
-    const tools = snapshot.tools, names = tools.map((tool) => tool.name);
-    let pass: boolean;
-    if (rule.operation === "exact" || rule.operation === "unordered" || rule.operation === "allowed") {
-      if (rule.operation === "allowed") pass = names.every(name => rule.names.includes(name));
-      else {
-        pass = sameCalls(names, rule.names);
-        if (pass && rule.operation === "exact") {
-          if (tools.some(t => t.startedAt === null || t.endedAt === null || t.endedAt < t.startedAt)) {
-            return unknown("A tool step has no clear start or end, so the order cannot be checked.");
-          }
-          const ordered = [...tools].sort((a, b) => a.startedAt! - b.startedAt!);
-          if (ordered.some((t, i) => i > 0 && (t.startedAt! < ordered[i-1].endedAt! || t.startedAt === ordered[i-1].startedAt))) {
-            return unknown("Some tool calls overlap, so their order is unclear.");
-          }
-          pass = ordered.every((t, i) => t.name === rule.names[i]);
-        }
-      }
-      return make(pass ? "pass" : "fail", ...explainTools(rule, tools, pass));
-    }
-    if (rule.operation === "required") pass = rule.names.every((name) => names.includes(name));
-    else if (rule.operation === "forbidden") pass = rule.names.every((name) => !names.includes(name));
-    else {
-      if (tools.some((tool) => tool.startedAt === null || tool.endedAt === null || tool.endedAt < tool.startedAt)) return unknown("A tool step has no clear start or end, so the order cannot be checked.");
-      let previousEnd = -Infinity;
-      const selected = new Set<string>();
-      pass = true;
-      for (const name of rule.names) {
-        const next = tools.filter((tool) => tool.name === name && !selected.has(tool.spanId) && tool.startedAt! >= previousEnd)
-          .sort((a, b) => a.endedAt! - b.endedAt!)[0];
-        if (!next) { pass = false; break; }
-        selected.add(next.spanId); previousEnd = next.endedAt!;
-      }
-      if (!pass) {
-        const relevant = tools.filter((tool) => rule.names.includes(tool.name));
-        if (relevant.some((a, i) => relevant.slice(i + 1).some((b) => a.startedAt! < b.endedAt! && b.startedAt! < a.endedAt!))) {
-          return unknown("Some of these tool calls overlap, so their order is unclear.", names);
-        }
-      }
-    }
-    return make(pass ? "pass" : "fail", ...explainTools(rule, tools, pass));
+    const { status, reason } = checkToolPath(rule, snapshot), tools = recordedTools(snapshot);
+    if (status === "inconclusive") return make(status, reason, tools.map((tool) => tool.name), rule.names, tools.map((tool) => tool.spanId));
+    return make(status, ...explainTools(rule, tools, status === "pass"));
   }
   if (rule.kind === "toolArgument") {
-    const calls = snapshot.tools.filter((tool) => tool.name === rule.name);
-    let unavailable = !snapshot.toolsComplete;
+    const calls = recordedTools(snapshot).filter((tool) => tool.name === rule.name);
+    const evidence = toolEvidence(snapshot), missingCalls = mayHaveMoreRuns(evidence, rule.name);
+    let unavailable = missingCalls;
     const observations: Array<{ spanId: string; found: boolean; value: unknown }> = [];
     for (const tool of calls) {
-      const evidence = tool.arguments;
-      if (evidence?.status !== "available" || evidence.source === null || tool.startedAt === null || tool.endedAt === null || tool.endedAt < tool.startedAt) {
+      const captured = tool.arguments;
+      if (captured?.status !== "available" || captured.source === null || tool.startedAt === null || tool.endedAt === null || tool.endedAt < tool.startedAt) {
         unavailable = true; continue;
       }
-      const serialized = JSON.stringify(evidence.value);
+      const serialized = JSON.stringify(captured.value);
       if (serialized === undefined || UNAVAILABLE_EVIDENCE.test(serialized)) { unavailable = true; continue; }
-      const selected = selectPath(evidence.value, rule.path);
+      const selected = selectPath(captured.value, rule.path);
       const matches = selected.found && structurallyEqual(selected.value, rule.equals);
       observations.push({ spanId: tool.spanId, found: selected.found, value: selected.value });
       if (rule.match === "any" && matches || rule.match === "all" && !matches) {
@@ -187,7 +155,8 @@ export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEv
         selected.value, rule.equals, [tool.spanId]);
       }
     }
-    if (unavailable) return unknown(snapshot.toolsComplete ? `The input of a call to ${shown(rule.name)} was not captured in full.` : "Some tool steps are missing or unreadable in this trace, so its tool calls cannot be checked.");
+    if (missingCalls) return unknown(`${doubtReason(evidence, [rule.name])}.`);
+    if (unavailable) return unknown(`The input of a call to ${shown(rule.name)} was not captured in full.`);
     if (!calls.length) return make("fail", `${shown(rule.name)} was never called.`, [], rule.name);
     const pass = rule.match === "all";
     return make(pass ? "pass" : "fail", `${pass ? "Every" : "No"} call to ${shown(rule.name)} has the expected ${rule.path === "" ? "input" : shown(rule.path)}.`, observations,

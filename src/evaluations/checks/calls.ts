@@ -47,7 +47,9 @@ function compareCalls(expected: readonly CallExpectation[], calls: readonly Time
 }
 
 function evaluate(rule: CallsRule, snapshot: Snapshot): CheckOutcome {
-  const inventory = toolInventory(snapshot), expected = rule.calls.map(call => call.name);
+  const expected = rule.calls.map(call => call.name), everyCall = toolInventory(snapshot);
+  // Without extra calls every tool matters. Either way, no expected tool may have run unseen.
+  const inventory = rule.extra === "forbid" && everyCall.gap !== null ? everyCall : toolInventory(snapshot, expected);
   if (inventory.gap !== null) return { status: "inconclusive", reason: inventory.gap, expected };
   const calls = inventory.calls, edges = compareCalls(rule.calls, calls);
   const actual = calls.map(call => call.name);

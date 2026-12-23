@@ -1,10 +1,9 @@
 import { OTLP_EVIDENCE_LIMITS, type EvidenceEvent, type EvidenceValue } from "../spans/otlp-evidence";
 import { readCaptureReceipt } from "../spans/adapters/capture-visibility";
 import { sanitizeWithReport } from "../verification/serialization";
-import { hasDuplicateJsonKeys } from "../json-keys";
+import { receiptOf } from "./long-attributes";
 import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 import { EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type CaseResult, type ReportedCheck, type Rule, type Snapshot, type SnapshotSpan, type ToolResultEvidence } from "./protocol";
-import { toolCoverageGap, type ToolEvidenceSpan } from "./requested-tools";
 import { isToolName } from "./validation-primitives";
 
 export const SNAPSHOT_EXTRAS_READY = true;
@@ -14,9 +13,8 @@ const size = (value: unknown) => encoder.encode(typeof value === "string" ? valu
 /** What the snapshot already worked out for each span. `text` is the cleaned payload, or null when it cannot be kept. */
 export interface CapturedSpan {
   row: SnapshotSpan; complete: boolean; output: string | null; outputSource: ToolResultEvidence["source"];
-  attributes: Record<string, unknown>; ancestors: readonly string[];
-  /** The span as the older tool checks see it: its attributes, without payloads and events. */
-  request: ToolEvidenceSpan;
+  /** Null when they were withheld or malformed. */
+  attributes: Record<string, unknown> | null; ancestors: readonly string[];
 }
 export type CleanText = (value: unknown) => { value: string | null; redacted: boolean; truncated: boolean };
 
@@ -33,7 +31,7 @@ export function addSnapshotExtras(snapshot: Snapshot, spans: readonly CapturedSp
     snapshot[key] = value; room -= cost;
     return true;
   };
-  if (requestsAreMatched(spans)) add("toolInventory", "reconciled");
+  add("toolInventory", "reconciled");
   add("modelCalls", snapshot.complete ? countModelCalls(spans) : null);
   const reported = readReportedChecks(spans, clean);
   while (!add("reportedChecks", reported) && reported.items.length) { reported.items.pop(); reported.complete = false; }
@@ -53,85 +51,6 @@ export function addSnapshotExtras(snapshot: Snapshot, spans: readonly CapturedSp
   return snapshot;
 }
 
-/** Events that hold a reply. The others repeat the prompt, with the tools that earlier turns asked for. */
-const REPLY_EVENTS = new Set(["gen_ai.choice", "gen_ai.content.completion", "gen_ai.client.inference.operation.details"]);
-const NOT_A_REPLY = /(?:^|\.)(?:input|prompt|request|system)/;
-const REPLY_KEYS = /^(?:gen_ai\.output\.messages|ai\.response\.toolCalls|lk\.response\.function_calls|output\.value|traceloop\.entity\.output|runphantom\.output|gen_ai\.completion(?:\.\d+\.content)?)$/;
-
-/**
- * Whether every tool that the model asked for has a step. Older checks read only attributes, and trust a trace that
- * records some tools even when a reply is cut. Newer checks also need every reply to be readable, wherever it was captured.
- */
-function requestsAreMatched(spans: readonly CapturedSpan[]): boolean {
-  if (toolCoverageGap(spans.map(span => span.request))) return false;
-  const models = spans.filter(({ row }) => row.span_type === "LLM_GENERATION");
-  // Without a recorded reply, the output of the run is the only place that can show a request.
-  const replying = new Set(models.length && models.every(hasReply) ? models : [...models, ...spans.filter(({ row }) => row.span_type !== "TOOL_CALL" && row.span_type !== "LLM_GENERATION" && !row.parent_span_id)]);
-  let readable = true;
-  const merged = spans.map((span): ToolEvidenceSpan => {
-    if (!replying.has(span)) return span.request;
-    const { row, output, request } = span, attributes = replyAttributes(span), events = readReplyEvents(row);
-    if (!attributes || row.unavailable?.output || row.output_payload !== null && output === null || !events) { readable = false; return request; }
-    const recorded = Object.entries(attributes).flatMap(([key, value]) => REPLY_KEYS.test(key) ? [value] : []);
-    // The payload is then only the text of that reply, and a reply may talk about tools.
-    const payload = recorded.some(isStructured) ? null : output, replies = [...recorded, payload, ...events];
-    if (replies.some(isUnreadable)) { readable = false; return request; }
-    // These names are read as further descriptions of the same reply, so a request in several places counts once.
-    return { ...request, type: "LLM_GENERATION", attributes: { ...attributes, "gen_ai.completion.998.content": JSON.stringify(decoded(events)), "gen_ai.completion.999.content": JSON.stringify(decoded(payload)) } };
-  });
-  return readable && !toolCoverageGap(merged);
-}
-const hasReply = (span: CapturedSpan) => span.output !== null || !!readReplyEvents(span.row)?.length
-  || Object.keys(replyAttributes(span) ?? {}).some(key => /finish|stop_reason|completion|output|tool_?calls|response\.(?:text|object)/i.test(key) && !/usage|token|request|input|\.type$/i.test(key));
-/** Returns null when the attributes cannot be read. */
-function replyAttributes({ row, attributes, request }: CapturedSpan): Record<string, unknown> | null {
-  if (request.attributes) return attributes;
-  const kept = row.reply?.attributes;
-  return kept && !hasDuplicateJsonKeys(kept) ? JSON.parse(kept) as Record<string, unknown> : null;
-}
-const receiptOf = ({ reply, unavailable, otlp_evidence }: SnapshotSpan) => reply ? reply.receipt : unavailable?.otlpEvidence ? null : otlp_evidence ?? "";
-/** Returns null when part of a reply may be missing. */
-function readReplyEvents(row: SnapshotSpan): Array<Record<string, unknown>> | null {
-  const raw = receiptOf(row);
-  if (raw === null) return null;
-  if ( !/"gen_ai\.(?:choice|content\.completion|client\.inference)|"dropped(?:Events|EventsCount|AttributesCount)":[1-9]/.test(raw)) return [];
-  const evidence = size(raw) > OTLP_EVIDENCE_LIMITS.bytes ? undefined : readCaptureReceipt(raw);
-  if (!evidence || evidence.capture.droppedEvents || evidence.droppedEventsCount || evidence.droppedAttributesCount) return null;
-  const events = evidence.events.filter(event => REPLY_EVENTS.has(event.name));
-  return events.some(event => event.droppedAttributesCount) ? null
-    : events.map(event => Object.fromEntries(event.attributes.filter(({ key }) => !NOT_A_REPLY.test(key)).map(({ key, value }) => [key, plain(value) ?? value])));
-}
-function isStructured(value: unknown): boolean {
-  if (typeof value !== "string") return false;
-  try { const parsed: unknown = JSON.parse(value); return parsed !== null && typeof parsed === "object"; } catch { return false; }
-}
-/** Half a JSON document can hide a request, and so can text in a form that nobody parses here. Prose cannot. */
-function isUnreadable(value: unknown): boolean {
-  if (value && typeof value === "object") return Object.values(value).some(isUnreadable);
-  if (typeof value !== "string") return false;
-  if (UNAVAILABLE_EVIDENCE.exec(value)?.[0] === value.trim()) return true;
-  try { JSON.parse(value); return false; } catch { return isCut(value) || /["']?(?:tool_?calls?|tool_?use|function_?call)["']?\s*:|["'](?:tool_?calls?|tool_?use|function_?call)["']/i.test(value); }
-}
-/** Whether text that starts as JSON ends before its brackets close. JSON followed by a sentence is whole. */
-function isCut(text: string): boolean {
-  if (!/^\s*[[{]/.test(text)) return false;
-  let depth = 0, quoted = false;
-  for (let index = 0; index < text.length; index++) {
-    const character = text[index];
-    if (quoted) { if (character === "\\") index++; else if (character === '"') quoted = false; }
-    else if (character === '"') quoted = depth > 0;
-    else if (character === "[" || character === "{") depth++;
-    else if ((character === "]" || character === "}") && depth) depth--;
-  }
-  return depth > 0;
-}
-/** Some exporters write JSON inside a JSON string. */
-function decoded(value: unknown, depth = 0): unknown {
-  if (depth > 12) return value;
-  if (typeof value === "string") { try { const inner: unknown = JSON.parse(value); return inner && typeof inner === "object" || typeof inner === "string" ? decoded(inner, depth + 1) : value; } catch { return value; } }
-  if (Array.isArray(value)) return value.map(item => decoded(item, depth + 1));
-  return value && typeof value === "object" ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, decoded(item, depth + 1)])) : value;
-}
 const cost = (result: ToolResultEvidence) => size({ result });
 const shed = ({ source }: ToolResultEvidence): ToolResultEvidence => ({ status: "shed", source, format: null, value: null });
 
@@ -141,7 +60,7 @@ function countModelCalls(spans: readonly CapturedSpan[]): number | null {
   const wrappers = new Set<string>();
   const enclosing = ({ ancestors }: CapturedSpan) => ancestors.flatMap(id => calls.get(id) ?? []);
   for (const call of calls.values()) for (const outer of enclosing(call)) {
-    const inner = replyAttributes(call)?.["ai.operationId"], name = replyAttributes(outer)?.["ai.operationId"];
+    const inner = call.attributes?.["ai.operationId"], name = outer.attributes?.["ai.operationId"];
     if (typeof inner === "string" && typeof name === "string" && inner.startsWith(`${name}.`)) wrappers.add(outer.row.id);
   }
   const real = [...calls.values()].filter(call => !wrappers.has(call.row.id));

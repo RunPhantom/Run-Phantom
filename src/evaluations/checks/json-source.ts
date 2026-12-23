@@ -55,7 +55,7 @@ function readResponse(from: { in: "response" } | { in: "responseJson"; path: str
 }
 
 function readCalls(from: Extract<ValueSource, { tool: string }>, snapshot: Snapshot, judge: (value: unknown) => Judgement): Reading {
-  const inventory = toolInventory(snapshot);
+  const inventory = toolInventory(snapshot, [from.tool]);
   if (inventory.gap !== null) return unknown(inventory.gap);
   const calls = inventory.calls.filter(call => call.name === from.tool), name = shown(from.tool);
   if (!calls.length) return fail(`${name} was never called.`, []);

@@ -42,7 +42,7 @@ function measureModelCalls({ complete, modelCalls }: Snapshot): Measured | strin
 }
 
 function measureTools({ measure, tool }: LimitRule, snapshot: Snapshot): Measured | string {
-  const inventory = toolInventory(snapshot);
+  const inventory = toolInventory(snapshot, tool === undefined ? undefined : [tool]);
   if (inventory.gap !== null) return inventory.gap;
   const calls = tool === undefined ? inventory.calls : inventory.calls.filter(call => call.name === tool);
   const spanIds = cite(calls), name = tool === undefined ? undefined : shown(tool);

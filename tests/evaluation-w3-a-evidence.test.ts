@@ -54,7 +54,9 @@ function capture(runId: string, steps: Step[], times: { startedAt?: number } = {
 }
 const INPUT = "Refund order 4471", REPLY = "I refunded $129.";
 const agent = (more: Partial<Step> = {}): Step => ({ id: "root", attributes: { "runphantom.span.kind": "agent_root", "runphantom.input": INPUT, "runphantom.output": REPLY }, ...more });
-const model = (id: string, attributes: Record<string, Value> = {}, more: Partial<Step> = {}): Step => ({ id, start: 2, end: 9, ...more, attributes: { "gen_ai.operation.name": "chat", ...attributes } });
+/** A model step always says something. Without its reply nobody can know which tools it asked for. */
+const SAID = { "gen_ai.output.messages": '[{"role":"assistant","parts":[{"type":"text","content":"One moment."}]}]' };
+const model = (id: string, attributes: Record<string, Value> = SAID, more: Partial<Step> = {}): Step => ({ id, start: 2, end: 9, ...more, attributes: { "gen_ai.operation.name": "chat", ...attributes } });
 const refund = (id: string, args: unknown, result: unknown, more: Partial<Step> = {}): Step => ({ id, start: 10, end: 20, ...more, attributes: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "issue_refund",
   "gen_ai.tool.call.arguments": typeof args === "string" ? args : JSON.stringify(args), ...(result === undefined ? {} : { "gen_ai.tool.call.result": typeof result === "string" ? result : JSON.stringify(result) }) } });
 const report = (fields: Record<string, Value>): Event => ({ name: "runphantom.check", attributes: Object.entries(fields).map(([key, value]) => [`runphantom.check.${key}`, value]) });
@@ -77,15 +79,13 @@ describe("a tool that the model asked for and no step shows", () => {
   for (const [name, steps] of shapes) test(`${name}: no tool check decides anything`, () => {
     const captured = snapshot(...steps);
     expect(captured.complete).toBe(true);
-    expect(captured).not.toHaveProperty("toolInventory");
     for (const rule of never) expect([rule, evaluateRule(rule, captured).status]).toEqual([rule, "inconclusive"]);
   });
   test("a request that only the payload of a reply holds stops every new tool check", () => {
-    snapshot(agent(), model("ask"));
+    snapshot(agent(), model("ask", {}));
     sql().query("UPDATE spans SET output_payload=? WHERE id='ask'").run('[{"role":"assistant","tool_calls":[{"id":"c1","type":"function","function":{"name":"issue_refund","arguments":"{}"}}]}]');
     const captured = loadSnapshot("run");
-    expect(captured).not.toHaveProperty("toolInventory");
-    for (const rule of never.filter(item => ["limit", "calls", "value", "shape"].includes(item.kind))) expect(evaluateRule(rule, captured).status).toBe("inconclusive");
+    for (const rule of never) expect([rule, evaluateRule(rule, captured).status]).toEqual([rule, "inconclusive"]);
   });
   describe("one tool has a step and another only a trace of its request", () => {
     const asked = (text = "") => JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: text }, { type: "tool_call", id: "c1", name: "lookup", arguments: {} }, { type: "tool_call", id: "c2", name: "issue_refund", arguments: {} }] }]);
@@ -95,14 +95,13 @@ describe("a tool that the model asked for and no step shows", () => {
       ["a message that the exporter cut", model("ask", { "gen_ai.output.messages": asked().slice(0, 150) })],
       ["a list of calls that the exporter cut", model("ask", { "ai.response.toolCalls": '[{"toolCallId":"c1","toolName":"lookup","input":"{}"},{"toolCallId":"c2","toolName":"issue' })],
       ["attributes too large to load", model("ask", { "gen_ai.output.messages": asked("x".repeat(L.MAX_PAYLOAD_BYTES)) })],
-      ["a payload too large to load", model("ask"), asked("x".repeat(L.MAX_PAYLOAD_BYTES))],
-      ["a cut payload", model("ask"), asked().slice(0, 150)],
-      ["a payload beside another recorded reply", model("ask", { "runphantom.output": "Done." }), asked()],
-      ["a payload with JSON in a JSON string", model("ask"), JSON.stringify(asked())],
+      ["a payload too large to load", model("ask", {}), asked("x".repeat(L.MAX_PAYLOAD_BYTES))],
+      ["a cut payload", model("ask", {}), asked().slice(0, 150)],
+      ["a payload with JSON in a JSON string", model("ask", {}), JSON.stringify(asked())],
       ["a choice event", model("ask", {}, { events: [event("gen_ai.choice", { finish_reason: "tool_calls", message: '{"tool_calls":[{"id":"c1","function":{"name":"lookup"}},{"id":"c2","function":{"name":"issue_refund"}}]}' })] })],
       ["an event with the details of the call", model("ask", {}, { events: [event("gen_ai.client.inference.operation.details", { "gen_ai.output.messages": asked() })] })],
       ["attributes that were dropped", model("ask", { "gen_ai.prompt.0.content": "hi" }, { droppedAttributesCount: 9 })],
-      ["a raw event stream", model("ask"), 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c2","function":{"name":"issue_refund"}}]}}]}\n\ndata: [DONE]'],
+      ["a raw event stream", model("ask", {}), 'data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"c2","function":{"name":"issue_refund"}}]}}]}\n\ndata: [DONE]'],
       ["a message cut to its first character", model("ask", { "gen_ai.output.messages": "[" })],
       ["events that were dropped", model("ask", {}, { droppedEventsCount: 1 })],
     ];
@@ -111,18 +110,16 @@ describe("a tool that the model asked for and no step shows", () => {
         snapshot(...steps);
         if (payload) sql().query("UPDATE spans SET output_payload=? WHERE id='ask'").run(payload);
         const captured = loadSnapshot("run");
-        expect(captured).not.toHaveProperty("toolInventory");
-        for (const rule of never.filter(item => ["limit", "calls", "value", "shape"].includes(item.kind))) expect(evaluateRule(rule, captured).status).toBe("inconclusive");
+        // The step that is recorded may still break a rule by itself.
+        for (const rule of never) expect([rule, evaluateRule(rule, captured).status]).toEqual([rule, steps.length > 2 && rule.kind === "budget" ? "fail" : "inconclusive"]);
       }
     });
-    test("requests of earlier turns, and one request described in several places, do not count again", () => {
+    test("one request that is described in several places counts once", () => {
       const once = '[{"role":"assistant","tool_calls":[{"id":"c1","type":"function","function":{"name":"lookup","arguments":"{}"}}]}]';
-      const step = model("ask", { "gen_ai.output.messages": once }, { events: [event("gen_ai.choice", { finish_reason: "tool_calls", message: once }), event("gen_ai.assistant.message", { tool_calls: '[{"id":"old","function":{"name":"issue_refund"}}]' }),
-        event("gen_ai.client.inference.operation.details", { "gen_ai.input.messages": asked(), "gen_ai.output.messages": once })] });
+      const step = model("ask", { "gen_ai.output.messages": once }, { events: [event("gen_ai.choice", { finish_reason: "tool_calls", message: once }), event("gen_ai.client.inference.operation.details", { "gen_ai.output.messages": once })] });
       snapshot(agent(), step, lookup);
       sql().query("UPDATE spans SET output_payload=? WHERE id='ask'").run(once);
       const captured = loadSnapshot("run");
-      expect(captured.toolInventory).toBe("reconciled");
       expect(evaluateRule(never[0], captured).status).toBe("pass");
     });
     test("a long prompt does not hide a short reply, in one attribute or in many", () => {
@@ -130,13 +127,13 @@ describe("a tool that the model asked for and no step shows", () => {
       const prompts: Array<Record<string, Value>> = [{ "gen_ai.input.messages": long }, Object.fromEntries(Array.from({ length: 100 }, (_, index) => [`gen_ai.prompt.${index}.content`, "p".repeat(800)]))];
       for (const prompt of prompts) {
         expect(evaluateRule(never[0], snapshot(agent(), model("ask", { ...prompt, "gen_ai.output.messages": said }), lookup)).status).toBe("pass");
-        expect(snapshot(agent(), model("ask", { ...prompt, "gen_ai.output.messages": asked() }), lookup)).not.toHaveProperty("toolInventory");
+        expect(evaluateRule(never[0], snapshot(agent(), model("ask", { ...prompt, "gen_ai.output.messages": asked() }), lookup)).status).toBe("inconclusive");
       }
     });
     test("a long step stored before receipts were kept is no less clear than a short one", () => {
       snapshot(agent(), model("ask", { "gen_ai.input.messages": "p".repeat(L.MAX_PAYLOAD_BYTES), "gen_ai.output.messages": '[{"role":"assistant","parts":[{"type":"text","content":"ok"}]}]' }), lookup);
       sql().query("UPDATE spans SET otlp_evidence=NULL WHERE id='ask'").run();
-      expect(loadSnapshot("run")).toMatchObject({ toolInventory: "reconciled", reportedChecks: { complete: true } });
+      expect(loadSnapshot("run")).toMatchObject({ toolsComplete: true, reportedChecks: { complete: true } });
     });
     test("a long prompt never becomes the input of a case by accident", () => {
       const chat = (tools: string) => snapshot({ ...model("root", { "gen_ai.input.messages": '[{"role":"system","parts":[{"type":"text","content":"You are a bot"}]},{"role":"user","parts":[{"type":"text","content":"Refund 4471"}]}]',
@@ -146,15 +143,14 @@ describe("a tool that the model asked for and no step shows", () => {
     });
     test("a reply that starts like JSON or talks about tools is still whole", () => {
       for (const content of ['{"status":"ok"}\n\nAnything else?', '{"a":1}\n{"a":2}', "[[Refunds]] are described here.", "[{placeholder}] is yours to fill.", 'Send {"tool_calls": []} to stop.'])
-        expect([content, snapshot(agent(), model("ask", { "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content }] }]) }), lookup).toolInventory]).toEqual([content, "reconciled"]);
+        expect([content, evaluateRule(never[0], snapshot(agent(), model("ask", { "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content }] }]) }), lookup)).status]).toEqual([content, "pass"]);
     });
     test("a run without a model step is judged by its own output", () => {
-      expect(snapshot(agent({ attributes: { "runphantom.span.kind": "agent_root", "runphantom.input": INPUT, "runphantom.output": asked() } }))).not.toHaveProperty("toolInventory");
+      expect(evaluateRule(never[0], snapshot(agent({ attributes: { "runphantom.span.kind": "agent_root", "runphantom.input": INPUT, "runphantom.output": asked() } }))).status).toBe("inconclusive");
     });
   });
   test("a run without any request can say that no tool ran", () => {
     const captured = snapshot(agent(), model("ask", { "gen_ai.output.messages": '[{"role":"assistant","parts":[{"type":"text","content":"No."}]}]' }));
-    expect(captured.toolInventory).toBe("reconciled");
     expect(evaluateRule(never[0], captured).status).toBe("pass");
   });
 });

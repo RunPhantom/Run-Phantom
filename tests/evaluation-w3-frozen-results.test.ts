@@ -59,7 +59,11 @@ function asBefore(value: unknown): Record<string, any> {
 
 describe("results saved before the third evaluation wave", () => {
   test("the same runs still give identical hashes, snapshots, verdicts, judge requests and reports, apart from new fields and listed wording", async () => {
-    const built = asBefore(await buildFrozenResults());
+    const built = asBefore(await buildFrozenResults()), { requested } = built.snapshots;
+    // The one verdict that was meant to change: a tool the model asked for, without a recorded run, no longer reads as "no tool was called".
+    expect(requested.snapshot).toEqual({ ...frozen.snapshots.requested.snapshot, toolsComplete: false, unrecordedTools: ["issue_refund"],
+      warnings: [expect.stringContaining("The model requested a tool that has no recorded execution (issue_refund)")], metrics: { ...frozen.snapshots.requested.snapshot.metrics, toolCalls: null } });
+    built.snapshots.requested = frozen.snapshots.requested;
     // Compare sections first, so that a difference names the contract that moved.
     for (const key of Object.keys(frozen)) expect(built[key]).toEqual(frozen[key]);
     expect(JSON.stringify(built)).toBe(JSON.stringify(frozen));

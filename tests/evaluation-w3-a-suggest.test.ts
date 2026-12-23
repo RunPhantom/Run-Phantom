@@ -24,8 +24,8 @@ describe("a tool path from a good run", () => {
     const reason = (snapshot: Snapshot, order: "same" | "any" = "same", args: "exact" | "none" = "exact") => { const draft = callsFromSnapshot(snapshot, { order, args }); return draft.ok ? "ok" : draft.reason; };
     const { toolInventory: _inventory, ...older } = good, hidden = runWith([toolCall("issue_refund", {}, { arguments: lostArguments("redacted") })]), together = runWith([toolCall("a", {}, { startedAt: 1, endedAt: 9 }), toolCall("b", {}, { startedAt: 2, endedAt: 5 })]);
     expect(reason(runWith())).toBe("This run called no tools.");
-    expect(reason({ ...good, toolsComplete: false })).toContain("missing or unreadable");
-    expect(reason(older)).toContain("no step in this trace");
+    expect(reason({ ...good, toolsComplete: false })).toContain("does not show whether every tool");
+    expect(reason(older)).toContain("looked for missing tool steps");
     expect(reason(runWith(Array.from({ length: 21 }, () => refund())))).toBe("This run made 21 tool calls. A tool path holds at most 20.");
     expect(reason(hidden)).toBe("The arguments of issue_refund were redacted. Compare names only instead.");
     expect([reason(hidden, "same", "none"), reason(together, "any")]).toEqual(["ok", "ok"]);
