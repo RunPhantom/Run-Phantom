@@ -9,6 +9,7 @@ import type { EvaluationReport } from "../../src/evaluations/report";
 import { api, db, experiment, file, isOk, origin, play, until } from "./batch-daemon";
 import { answers, rule } from "../helpers/evaluation-w3-b";
 import { holdLifeline, openLifelines } from "../helpers/lifeline";
+import { childWaitMs } from "../helpers/state-wait";
 import type { Step } from "./command-agent";
 
 const root = path.resolve(import.meta.dir, "../.."), directory = mkdtempSync(path.join(realpathSync(os.tmpdir()), "rp-exec-")), target = path.join(directory, "cases.json");
@@ -40,6 +41,8 @@ const experiments = () => api<ExperimentSummary[]>("/api/evaluations/experiments
 const latest = async (): Promise<Experiment> => experiment((await experiments())[0].id);
 const children = () => lines("children.log").map(Number);
 const allEnd = () => { assert.equal(lifelines.seen, children().length); return lifelines.allEnded(); };
+/** The text a person sees in a terminal. A busy Windows console paints a line in pieces, with cursor moves for its spaces. */
+const visible = (painted: string) => Bun.stripANSI(painted.replaceAll("\u001b[C", " ").replaceAll("\u001b[1C", " "));
 const noTool: Rule = { kind: "toolCount", name: "refund", groupBy: "", max: 0 };
 
 /** A local judge that says yes, says no or gives no answer. */
@@ -84,6 +87,12 @@ async function unpriced(steps: Step[]) {
   }
 }
 
+/** Runs that prove nothing, each after the same failure. */
+async function neverProved(never: ReadonlyArray<[Step, RegExp]>): Promise<void> {
+  save(file(1)); plan({ "*": { output: "no" } }); await expectCode(1, GO, /Blocked/); const { proof } = await failure();
+  for (const [step, text] of never) { plan({ "*": step }); assert.doesNotMatch((await prove(2, [...proof, ...GO, "--runs", "1"], text)).out, /^Fixed/m, JSON.stringify(step)); }
+}
+
 await play({
   async consent() {
     save(file(3)); plan({});
@@ -111,14 +120,23 @@ await play({
   async asked() {
     // A person in a terminal is asked. Only a clear yes starts anything.
     save(file(1)); plan({});
+    // Ends before the limit of the scenario, so that a stall shows what the terminal had printed.
+    const deadline = Date.now() + childWaitMs(45_000);
     // The Enter key sends a carriage return. A Windows console does not take a line feed for it and would wait forever.
     for (const [answer, code] of [["n\r", 2], ["\r", 2], ["\u0003", 2], ["y\r", 0]] as const) {
       let shown = "", answered = false;
-      const child = Bun.spawn([...command, "eval", "exec", target, "--url", origin(), "--trace-wait", "1", "--", ...AGENT], { cwd: directory, env: { HOME: os.homedir(), USERPROFILE: os.homedir(), PATH: process.env.PATH!, TERM: "xterm", ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) },
-        terminal: { cols: 120, rows: 40, data(terminal, data) { shown += Buffer.from(data).toString(); if (!answered && shown.includes("Start 1 run? [y/N]")) { answered = true; terminal.write(answer); } } } });
-      assert.equal(await child.exited, code, shown);
+      // Bun closes a terminal of its own as soon as the command ends. On Windows that can wait forever for output that nobody reads any more.
+      const terminal = new Bun.Terminal({ cols: 120, rows: 40, data(terminal, data) { shown += Buffer.from(data).toString(); if (!answered && /Start 1 run\?\s*\[y\/N\]/.test(visible(shown))) { answered = true; terminal.write(answer); } } });
+      terminal.unref();
+      const child = Bun.spawn([...command, "eval", "exec", target, "--url", origin(), "--trace-wait", "1", "--", ...AGENT], { cwd: directory, terminal, env: { HOME: os.homedir(), USERPROFILE: os.homedir(), PATH: process.env.PATH!, TERM: "xterm", ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) } });
+      let stall = "";
+      const timer = setTimeout(() => { stall = answered ? "no end after the answer" : "the question was not seen"; child.kill("SIGKILL"); }, deadline - Date.now()), ended = await child.exited;
+      clearTimeout(timer); assert.equal(stall, "", JSON.stringify(shown)); assert.equal(ended, code, JSON.stringify(shown));
+      // The last lines can arrive after the command has ended.
+      await until(async () => visible(shown), text => /Nothing was started|Passed/.test(text), 10_000);
+      const painted = shown; shown = visible(painted);
       assert.equal(calls().length, code ? 0 : 1, shown); assert.match(shown, code ? /Nothing was started/ : /Passed/);
-      assert.equal(shown.includes("\u001b[31m"), false, "ordinary lines are not errors");
+      assert.equal(painted.includes("\u001b[31m"), false, "ordinary lines are not errors");
     }
   },
 
@@ -457,11 +475,8 @@ await play({
     plan({ "*": { output: "no" } }); await prove(1, [...proof, ...GO, "--runs", "1"], /Still failing 1 of 1/); assert.deepEqual(await gate(), now);
   },
 
-  async unprovable() {
-    save(file(1)); plan({ "*": { output: "no" } }); await expectCode(1, GO, /Blocked/); const { proof } = await failure();
-    const never: Array<[Step, RegExp]> = [[{ trace: "none" }, /No trace arrived/], [{ trace: "twice" }, /More than one trace/], [{ exit: 7 }, /exit code 7/], [{ input: "Order 9" }, /exactly the text from standard input/], [{ output: "" }, /without a reply/], [{ trace: "unended" }, /Could not check/], [{ modelEnds: "failed" }, /The last model call failed/], [{ modelEnds: "length" }, /The reply was cut off/]];
-    for (const [step, text] of never) { plan({ "*": step }); assert.doesNotMatch((await prove(2, [...proof, ...GO, "--runs", "1"], text)).out, /^Fixed/m, JSON.stringify(step)); }
-  },
+  async unprovable() { await neverProved([[{ trace: "none" }, /No trace arrived/], [{ trace: "twice" }, /More than one trace/], [{ exit: 7 }, /exit code 7/], [{ input: "Order 9" }, /exactly the text from standard input/]]); },
+  async unprovableEnd() { await neverProved([[{ output: "" }, /without a reply/], [{ trace: "unended" }, /Could not check/], [{ modelEnds: "failed" }, /The last model call failed/], [{ modelEnds: "length" }, /The reply was cut off/]]); },
 
   async unprovableRest() {
     save(file(1)); plan({ "*": { output: "no" } }); await expectCode(1, GO, /Blocked/); const { proof } = await failure();

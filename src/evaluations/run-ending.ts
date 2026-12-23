@@ -55,11 +55,23 @@ function sharedReasons(models: readonly EndingStep[]): Map<string, string[]> {
   return shared;
 }
 
-/** Chains and graphs do the work of an agent under another name. The failed ones that held a model call and that no later model call or agent made up for. */
-function failedChains(steps: readonly EndingStep[]): EndingStep[] {
+const isModelCall = (step: EndingStep) => step.type === "LLM_GENERATION" || holdsAdkResponse(step.attributes);
+/** Whether a model call could answer. A picture, sound or a label after a failed or cut reply does not make up for it. */
+const canReply = (step: EndingStep) => isModelCall(step) && !isReplyless(step.attributes, step.output);
+/** The model calls that show how the work went. Where the agent itself asked for nothing but pictures, sound or labels, those are its work. */
+function workOf(steps: readonly EndingStep[]): EndingStep[] {
+  const tools = new Set(steps.filter(step => step.type === "TOOL_CALL").map(step => step.id)), replying = steps.filter(canReply);
+  return replying.some(step => !step.above.some(id => tools.has(id))) ? replying : steps.filter(isModelCall);
+}
+/** The steps outside of any tool, and when the last work among them began that can make up for a failed step. An agent counts by its model calls. Only where none are recorded does it stand for itself. */
+function workOutside(steps: readonly EndingStep[]): { outside: EndingStep[]; latest: number } {
   const tools = new Set(steps.filter(step => step.type === "TOOL_CALL").map(step => step.id)), outside = steps.filter(step => !step.above.some(id => tools.has(id)));
-  const holding = new Set(outside.flatMap(step => step.type === "LLM_GENERATION" ? step.above : []));
-  const latest = outside.filter(step => !step.failed && (step.type === "AGENT_ROOT" || step.type === "LLM_GENERATION")).reduce((last, step) => Math.max(last, startOf(step)), -Infinity);
+  const worked = (outside.some(isModelCall) ? outside.filter(canReply) : outside.filter(step => step.type === "AGENT_ROOT")).filter(step => !step.failed);
+  return { outside, latest: worked.reduce((last, step) => Math.max(last, startOf(step)), -Infinity) };
+}
+/** Chains and graphs do the work of an agent under another name. The failed ones that held a model call and that nothing made up for. */
+function failedChains(steps: readonly EndingStep[]): EndingStep[] {
+  const { outside, latest } = workOutside(steps), holding = new Set(outside.flatMap(step => isModelCall(step) ? step.above : []));
   return outside.filter(step => step.failed && holding.has(step.id) && !["AGENT_ROOT", "LLM_GENERATION", "TOOL_CALL"].includes(step.type ?? "") && latest < endOf(step));
 }
 
@@ -69,15 +81,15 @@ function crashed({ steps }: EndingEvidence): boolean {
   if (outer.length) { if (outer.some(step => step.failed)) return true; }
   else {
     // Without a step for the whole run each call stands alone, and an early one may have failed and been tried again. A step that ends last, such as saving a session, does not hide one that held the model calls.
-    const working = new Set(steps.flatMap(step => step.type === "LLM_GENERATION" ? step.above.at(-1) ?? step.id : []));
+    const working = new Set(workOf(steps).map(step => step.above.at(-1) ?? step.id));
     if (lastOf(roots)?.failed || lastOf(roots.filter(step => working.has(step.id)))?.failed) return true;
     // An attempt that is made again has no reply. One that replied and then failed is followed by other work.
     if (roots.some(step => step.failed && working.has(step.id) && step.type !== "LLM_GENERATION" && step.output?.trim())) return true;
   }
-  // An agent can stand below a web request, or below a workflow agent that ends well whatever happened inside. One that failed is made up for only by an agent or a model call that worked after it.
-  const tools = new Set(steps.filter(step => step.type === "TOOL_CALL").map(step => step.id)), outside = steps.filter(step => !step.above.some(id => tools.has(id)));
-  const working = outside.filter(step => !step.failed && (step.type === "AGENT_ROOT" || step.type === "LLM_GENERATION"));
-  return outside.some(step => step.failed && step.type === "AGENT_ROOT" && !working.some(other => !step.above.includes(other.id) && startOf(other) >= endOf(step)));
+  // An agent can stand below a web request, or below a workflow agent that ends well whatever happened inside. One that failed is made up for only by work that began after it.
+  const { outside, latest } = workOutside(steps);
+  // A chain that failed before its first model call holds none, and a step that ends later, such as saving a session, says nothing about it.
+  return outside.some(step => step.failed && latest < endOf(step) && (step.type === "AGENT_ROOT" || step.type === "TRACE" && !step.above.length));
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
@@ -143,9 +155,8 @@ function cutWithoutAuthor<T extends EndingStep & { finish: string[] }>(calls: re
  */
 export function runEnding(evidence: EndingEvidence): RunEnding {
   if (crashed(evidence)) return "failed";
-  // A picture, sound or a label after a failed or cut reply does not make up for it. Alone, such a call is the work of the agent.
-  const { steps, reply } = evidence, asked = steps.filter(step => step.type === "LLM_GENERATION" || holdsAdkResponse(step.attributes)), replying = asked.filter(step => !isReplyless(step.attributes, step.output)), models = replying.length ? replying : asked;
-  const outer = new Set(models.flatMap(step => step.above)), tools = new Set(steps.filter(step => step.type === "TOOL_CALL").map(step => step.id));
+  const { steps, reply } = evidence, tools = new Set(steps.filter(step => step.type === "TOOL_CALL").map(step => step.id)), models = workOf(steps);
+  const outer = new Set(models.flatMap(step => step.above));
   const reasons = sharedReasons(models);
   const calls = models.map(step => {
     const finish = reasons.get(step.id)!;

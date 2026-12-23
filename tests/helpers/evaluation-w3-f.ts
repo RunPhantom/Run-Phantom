@@ -12,6 +12,7 @@ import type { EvaluationExtension } from "../../src/evaluations/extensions/types
 import type { StandingCheckView, StandingTrendDetail } from "../../src/evaluations/standing-protocol";
 import type { Rule } from "../../src/evaluations/protocol";
 import { createServer } from "../../src/server";
+import { skipDiskFlushes } from "./skip-disk-flushes";
 
 const { createEvaluationExtensions } = extensions;
 type Value = string | number | boolean;
@@ -55,6 +56,7 @@ export class LiveDaemon {
     process.env.RUNPHANTOM_DB_PATH = path.join(this.#directory, "workspace.db");
     const spy = spyOn(extensions, "createEvaluationExtensions").mockImplementation(context => {
       this.database = context.database;
+      skipDiskFlushes(this.database);
       return createEvaluationExtensions(context, [() => this.#lane = createFExtension(context, { now: () => this.now, elapsed: () => this.#elapsed++, after: (ms, work) => {
         const timer = { at: this.now + ms, work };
         this.#timers.add(timer);

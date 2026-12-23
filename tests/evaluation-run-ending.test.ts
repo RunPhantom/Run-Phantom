@@ -72,6 +72,8 @@ Object.assign(finished, {
   "a helper whose answer could not be parsed after the reply": run([{ id: "graph", at: 2, end: 95, name: "LangGraph", span_type: "TRACE", output_payload: J({ messages: [{ type: "human", content: INPUT }, { type: "ai", content: LONG }] }) }, model("a", 10, "stop", LONG, { parent_span_id: "graph" }),
     { id: "helper", at: 30, end: 60, name: "RunnableSequence", span_type: "TRACE", status: "ERROR", parent_span_id: "graph" }, model("b", 32, "stop", "not json", { parent_span_id: "helper" })], { span_type: "INTERNAL", name: "POST /chat", output_payload: null }),
   "the model's own JSON with results": run([model("a", 10, undefined, J({ results: [{ stop_reason: "length" }], generation: "x", stop_reason: "error" }))], { output_payload: J({ results: [{ stop_reason: "length" }], generation: "x", stop_reason: "error" }) }),
+  "a failed agent that was started again, and no model call is recorded": run([{ id: "one", at: 5, end: 20, name: "chat", span_type: "AGENT_ROOT", status: "ERROR" }, { id: "two", at: 30, end: 90, name: "chat", span_type: "AGENT_ROOT", output_payload: LONG }], { span_type: "INTERNAL", name: "POST /chat", output_payload: null }),
+  "a root chain that failed before its first model call, and the next one worked": run([{ id: "one", at: 0, end: 10, name: "workflow", span_type: "TRACE", status: "ERROR" }, { id: "two", at: 20, end: 90, name: "workflow", span_type: "TRACE", output_payload: LONG }, model("a", 30, "stop", LONG, { parent_span_id: "two" })], null),
   "a paused turn that went on": run([model("a", 10, "pause_turn", "Searching"), model("b", 30, "stop", LONG)], { output_payload: LONG }),
   "a finished call with dropped attributes that states its reason": run([{ ...model("a", 10, "stop", LONG), otlp_evidence: J({ attributes: [], droppedAttributesCount: 3, events: [], droppedEventsCount: 0, capture: {} }) }], { output_payload: LONG }),
   "a title that was cut below a chain": run([model("a", 10, "stop", LONG, { parent_span_id: "chain" }), model("title", 30, "length", "Refund for", { parent_span_id: "chain" }), { id: "chain", at: 0, end: 90, name: "LangGraph", span_type: "TRACE", output_payload: J({ messages: [{ role: "user", content: INPUT }, { role: "assistant", content: LONG }] }) }], null),
@@ -126,6 +128,9 @@ const broken: Record<string, [RunEnding, ReturnType<typeof run>]> = {
   ...Object.fromEntries((["failed", "cutOff"] as const).map(ending => [`the question was put in other words by a chain of its own, and then the answer ${ending === "failed" ? "failed" : "was cut"}`, [ending, run([{ id: "ask", at: 5, end: 20, name: "condense_question", span_type: "TRACE", output_payload: "What is the refund status of order 4471?" }, model("q", 6, "stop", "What is the refund status of order 4471?", { parent_span_id: "ask", attributes: system("Rewrite the question") }),
     { id: "graph", at: 30, end: 90, name: "LangGraph", span_type: "TRACE", ...(ending === "failed" ? { status: "ERROR" } : {}) }, model("a", 40, ending === "failed" ? "stop" : "length", ending === "failed" ? LONG : CUT, { parent_span_id: "graph" })], { span_type: "INTERNAL", name: "POST /chat", output_payload: null })]])),
   "a short filtered reply, then a longer title": ["filtered", run([model("a", 10, "content_filter", "I cannot"), model("title", 30, "stop", "A question about the refund for order 4471", { attributes: system("Write a title") })], { span_type: "INTERNAL", name: "POST /chat", output_payload: null })],
+  ...Object.fromEntries(([["only made speech", [{ id: "tts", at: 60, name: "speech", span_type: "LLM_GENERATION", parent_span_id: "voice", attributes: { "gen_ai.operation.name": "text_to_speech", "gen_ai.output.type": "speech" } }]], ["made no model call", []]] as Array<[string, Row[]]>).map(([what, calls]) => [`a chat agent failed below a web request, and a later agent ${what}`, ["failed",
+    run([{ id: "chat", at: 5, end: 40, name: "chat", span_type: "AGENT_ROOT", status: "ERROR" }, model("a", 10, "stop", LONG, { parent_span_id: "chat" }), { id: "voice", at: 50, end: 90, name: "voice", span_type: "AGENT_ROOT" }, ...calls], { span_type: "INTERNAL", name: "POST /chat", output_payload: null })]])),
+  "a root chain failed before its first model call, and a session was saved": ["failed", run([{ id: "chain", at: 0, end: 10, name: "workflow", span_type: "TRACE", status: "ERROR", input_payload: INPUT }, { id: "save", at: 20, name: "persist_session" }], null)],
   "a title was made in a chain of its own that has an output": ["cutOff", run([model("a", 10, "length", CUT), { id: "chain", at: 29, end: 60, name: "title_chain", span_type: "TRACE", output_payload: "Refund for order 4471, asked for today" }, model("title", 30, "stop", "Refund for order 4471, asked for today", { parent_span_id: "chain", attributes: system("Write a title") })], { span_type: "INTERNAL", name: "POST /chat", output_payload: null })],
   "a title call that was shown the cut reply": ["cutOff", run([model("a", 10, "length", CUT), model("title", 30, "stop", "Refund for 4471", { attributes: shows(`Name this conversation: ${CUT}`) })], { span_type: "INTERNAL", name: "POST /chat", output_payload: null })],
   "a helper chain failed, and nobody recorded the reply": ["failed", run([model("a", 10, "stop", LONG), { id: "helper", at: 30, end: 60, name: "RunnableSequence", span_type: "TRACE", status: "ERROR" }, model("b", 32, "stop", "not json", { parent_span_id: "helper" })], { output_payload: null })],
@@ -168,8 +173,16 @@ describe("a call that cannot reply says nothing about the reply", () => {
     expect(cut.output.value).toBe(CUT);
     // The other way round, a good reply stays one when the call beside it fails.
     expect(run([model("a", 10, "stop"), call("s", 20, { status: "ERROR" })]).ending).toBe("finished");
-    // Where nothing else was asked, it is the work of the agent.
+    // Where nothing else was asked, it is the work of the agent. A model that one of its tools asked does not change that.
     expect(run([call("s", 20, { status: "ERROR" })], silent).ending).toBe("modelFailed");
+    const inTool = [tool("t", 10, { end: 19 }), model("n", 12, "stop", "A text for the picture.", { parent_span_id: "t" })];
+    expect(run([...inTool, call("s", 20, { status: "ERROR" })], { output_payload: "Done." }).ending).toBe("modelFailed");
+    // Nor does it make up for an agent that ended in an error, below a request or as a chain of its own.
+    const crashed: Row = { id: "agent", at: 5, end: 18, name: "agent", span_type: "AGENT_ROOT", status: "ERROR" };
+    expect(run([crashed, call("s", 20)], { span_type: "INTERNAL", name: "POST /chat" }).ending).toBe("failed");
+    expect(run([{ ...crashed, span_type: "INTERNAL", name: "chain" }, model("a", 10, "stop", undefined, { parent_span_id: "agent" }), call("s", 20)], null).ending).toBe("failed");
+    // A chain that made nothing but such a call did its work there. Saving the session afterwards does not make up for its error.
+    expect(run([{ ...crashed, span_type: "INTERNAL", name: "chain" }, call("s", 10, { parent_span_id: "agent" }), { id: "save", at: 30, name: "persist_session" }], null).ending).toBe("failed");
   });
 });
 describe("a run that finished", () => {

@@ -77,7 +77,7 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
   const run = listed ?? older.data, agent = run ? agentOf(run) : snapshot?.runName ?? "", knownAgents = useMemo(() => [...new Set(runs.data?.map(agentOf))], [runs.data]);
   const linkedDataset = source.datasetId;
   // Until the agent is known, the dataset that is filled in may be the wrong one.
-  const lookingUp = !saved && !!runId && (runs.isLoading || older.isLoading), findingAgent = lookingUp && datasetChoice === null;
+  const lookingUp = !saved && !!runId && (runs.isLoading || older.isLoading), findingAgent = lookingUp && (datasetChoice === null || datasetChoice === NEW_DATASET && newName === null);
   const datasetId = datasetChoice ?? (datasets.some(item => item.id === linkedDataset) ? linkedDataset : datasetToOffer(agent, datasets, knownAgents)) ?? NEW_DATASET, dataset = datasets.find(item => item.id === datasetId);
   const datasetName = newName ?? (agent ? `${agent} cases`.slice(0, L.MAX_NAME) : "");
   const failedTools = [...new Set(snapshot?.tools.filter(tool => tool.error && tool.name !== "Unavailable").map(tool => tool.name))];
