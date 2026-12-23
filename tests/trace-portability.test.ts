@@ -5,6 +5,7 @@ import { createServer as createSocket } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { TRACE_FORMAT, TRACE_LIMITS } from "../src/trace-export";
+import { childWaitMs } from "./helpers/state-wait";
 
 const directory = mkdtempSync(path.join(tmpdir(), "rp-portable-"));
 const processes: ChildProcess[] = [];
@@ -25,7 +26,7 @@ async function startStore(name: string): Promise<string> {
   });
   processes.push(proc);
   const url = `http://127.0.0.1:${port}`;
-  for (let attempt = 0; attempt < 400; attempt++) {
+  for (let attempt = 0; attempt < childWaitMs(10_000) / 25; attempt++) {
     if (proc.exitCode !== null) throw new Error(`Fixture daemon exited: ${proc.exitCode}`);
     try { if ((await fetch(`${url}/health`)).ok) return url; } catch { /* process starting */ }
     await Bun.sleep(25);
@@ -33,7 +34,7 @@ async function startStore(name: string): Promise<string> {
   throw new Error("Fixture daemon failed to start");
 }
 
-beforeAll(async () => { [source, destination] = await Promise.all([startStore("source"), startStore("destination")]); }, 30_000);
+beforeAll(async () => { [source, destination] = await Promise.all([startStore("source"), startStore("destination")]); }, childWaitMs(30_000));
 beforeEach(async () => { await Promise.all([source, destination].map(url => fetch(`${url}/api/clear`, { method: "POST" }))); });
 afterAll(async () => {
   await Promise.all(processes.map(proc => new Promise<void>(resolve => {

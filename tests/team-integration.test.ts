@@ -4,6 +4,7 @@ import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { startTeamFixture, type TeamFixture } from "./helpers/team-server";
 import type { Check, Project, SessionResponse } from "../src/team/protocol";
+import { childWaitMs } from "./helpers/state-wait";
 
 type Session = Extract<SessionResponse, { authenticated: true }> & { cookie: string };
 let fixture: TeamFixture;
@@ -89,7 +90,7 @@ beforeAll(async () => {
   expect((await ingest(keyA.token, telemetry(trace, "A unique answer 100%_literal"))).status).toBe(200);
   expect((await ingest(keyA.token, telemetry(candidate, "A unique answer 100%_literal"), true)).status).toBe(200);
   expect((await ingest(keyB.token, telemetry(trace, "B private answer"))).status).toBe(200);
-}, 30_000);
+}, childWaitMs(30_000));
 
 afterAll(async () => { await fixture?.close(); });
 
