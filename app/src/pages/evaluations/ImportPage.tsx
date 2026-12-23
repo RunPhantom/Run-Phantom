@@ -1,5 +1,5 @@
 import { useId, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useSearchParams } from "react-router-dom";
 import { decodeCaseFile, readCaseFile, type ImportTable } from "../../../../src/evaluations/case-import";
 import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "../../../../src/evaluations/json-evidence";
 import { evaluationsApi, type DatasetRevision } from "../../api/evaluations";
@@ -12,6 +12,7 @@ import { textareaClass } from "../../components/evaluations/RuleEditor";
 import { Button } from "../../components/ui/button";
 import { PageHeader } from "../../components/ui/typography";
 import { useOpenDataset, useOperation, useSavedRevision } from "./dataset-parts";
+import { plural } from "../../utils/helpers";
 import { DATASETS_PATH } from "./legacy-path";
 
 const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
@@ -20,7 +21,7 @@ type CaseFile = { name: string; table: ImportTable };
 export function ImportPage() { return <LeaveGuard title="Discard this import?"><ImportFile /></LeaveGuard>; }
 
 function ImportFile() {
-  const [json, setJson] = useImportDraft();
+  const [params] = useSearchParams(), [json, setJson] = useImportDraft();
   const [cases, setCases] = useState<CaseFile | null>(null);
   const { busy, error, perform } = useOperation();
   const open = useOpenDataset(), keepWork = useKeepWork();
@@ -44,7 +45,8 @@ function ImportFile() {
     if (!format) { setCases(null); setJson(await file.text()); return; }
     setCases({ name: file.name, table: readCaseFile(decodeCaseFile(new Uint8Array(await file.arrayBuffer())), format) });
   }
-  function imported(revisions: DatasetRevision[]) {
+  function imported(revisions: DatasetRevision[], added?: { count: number; already: number }) {
+    if (added) return saved(revisions[0], `Added ${plural(added.count, "case")} to ${revisions[0].datasetName}, revision ${revisions[0].version}.${added.already ? ` ${added.already} already there.` : ""}`);
     const count = revisions.reduce((sum, item) => sum + item.cases.length, 0);
     saved(revisions[0], revisions.length === 1 ? `Imported ${count} ${count === 1 ? "case" : "cases"}.` : `Imported ${count} cases as ${revisions.length} datasets. This is the first one.`);
   }
@@ -52,7 +54,7 @@ function ImportFile() {
     <PageHeader title="Import a dataset" className="evaluation-header"
       eyebrow={<Link to={DATASETS_PATH}>Datasets</Link>}
       description="Use a CSV or JSONL file with one case per line, or a JSON file exported from Run Phantom. Nothing is saved until you confirm." />
-    {cases ? <ImportCases fileName={cases.name} table={cases.table} onCancel={() => setCases(null)} onImported={imported} />
+    {cases ? <ImportCases fileName={cases.name} table={cases.table} target={params.get("datasetId") ?? ""} onCancel={() => setCases(null)} onImported={imported} />
       : <section aria-label="Dataset file" className="evaluation-panel evaluation-import space-y-4">
         <Field label="Import dataset file"><input type="file" accept=".csv,.jsonl,.ndjson,.json,text/csv,application/json" className="text-xs" disabled={busy} onChange={event => {
           const file = event.target.files?.[0];

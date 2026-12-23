@@ -1,13 +1,16 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
-import { importDatasets, planImport, suggestColumns, type ColumnMatch, type ImportPlan, type ImportTable } from "../../../../src/evaluations/case-import";
+import { useQuery } from "@tanstack/react-query";
+import { addToDataset, importDatasets, isShortAnswer, planImport, suggestColumns, type ColumnMatch, type ImportPlan, type ImportTable } from "../../../../src/evaluations/case-import";
 import { caseReaders } from "../../../../src/evaluations/case-readers";
 import { EVALUATION_LIMITS, type DatasetFileV2, type Rule } from "../../../../src/evaluations/protocol";
-import type { DatasetRevision } from "../../api/evaluations";
+import { evaluationsApi, type DatasetRevision } from "../../api/evaluations";
+import { ApiError } from "../../api/request";
 import { executionApi } from "../../api/evaluations-d";
 import { plural } from "../../utils/helpers";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { DisabledReason, Field, Select } from "./field";
+import { savedDraft } from "./case-save";
 import { CheckPicker } from "./CheckPicker";
 import { CheckSentence } from "./CheckSentence";
 import { readCheck } from "./check-text";
@@ -25,12 +28,12 @@ const BELONGS_TO = ["file"] as const;
 const SHOWN_ROWS = 3, SHOWN_PROBLEMS = 50;
 const text = (value: unknown) => typeof value === "string" ? value : value === undefined || value === null ? "" : JSON.stringify(value);
 const message = (cause: unknown) => cause instanceof Error ? cause.message : "Could not finish this.";
-interface Outcome { plan: ImportPlan | null; datasets: DatasetFileV2[]; problem: string }
+interface Outcome { plan: ImportPlan | null; datasets: DatasetFileV2[]; joining: ReturnType<typeof addToDataset> | null; problem: string }
 
 /** Two steps after a file is chosen: match its columns, then check every line. Nothing is saved before the last button. */
-export function ImportCases({ fileName, table, onCancel, onImported }: { fileName: string; table: ImportTable; onCancel: () => void; onImported: (revisions: DatasetRevision[]) => void }) {
-  const [match, setMatch] = useState<Partial<ColumnMatch>>(() => suggestColumns(table.columns));
-  const [contains, setContains] = useState(true), [drafts, setDrafts] = useState<Array<{ id: number; rule: Rule }>>([]);
+export function ImportCases({ fileName, table, target: linked, onCancel, onImported }: { fileName: string; table: ImportTable; target: string; onCancel: () => void; onImported: (revisions: DatasetRevision[], added?: { count: number; already: number }) => void }) {
+  const [match, setMatch] = useState<Partial<ColumnMatch>>(() => suggestColumns(table.columns, table.rows));
+  const [answerMode, setAnswerMode] = useState<"contains" | "equals" | "none">("contains"), [drafts, setDrafts] = useState<Array<{ id: number; rule: Rule }>>([]);
   const [picking, setPicking] = useState(false), [editing, setEditing] = useState<number | null>(null), nextId = useRef(0), picked = useRef(false);
   const [unfinished, setUnfinished] = useState<ReadonlySet<string>>(new Set());
   const reportUnfinished = useCallback((id: string, open: boolean) => setUnfinished(before => { if (before.has(id) === open) return before; const next = new Set(before); if (open) next.add(id); else next.delete(id); return next; }), []);
@@ -42,7 +45,10 @@ export function ImportCases({ fileName, table, onCancel, onImported }: { fileNam
   useEffect(() => { heading.current?.focus(); }, []);
   const confirmLoss = useConfirmLoss();
   useUnsavedWork(true, "file and its checks", BELONGS_TO);
-  const answerCheck = contains && match.expectedAnswer !== undefined, checkCount = drafts.length + Number(answerCheck);
+  const lists = useQuery({ queryKey: ["evaluations", "datasets"], queryFn: evaluationsApi.datasets });
+  const [chosenTarget, setTarget] = useState(linked), target = lists.data?.some(item => item.id === chosenTarget) ? chosenTarget : "";
+  const targetRevision = useQuery({ queryKey: ["evaluations", "revision", target, undefined], queryFn: () => evaluationsApi.revision(target), enabled: !!target, refetchOnMount: "always" });
+  const answerCheck = answerMode !== "none" && match.expectedAnswer !== undefined, checkCount = drafts.length + Number(answerCheck);
 
   const reads = useMemo(() => drafts.map(draft => readCheck(draft.rule)), [drafts]);
   const rules = useMemo((): { rules: Rule[]; problem: string } => {
@@ -55,22 +61,37 @@ export function ImportCases({ fileName, table, onCancel, onImported }: { fileNam
     if (match.input === undefined) return { plan: null, problem: "Choose the column that holds the input." };
     if (!checkCount) return { plan: null, problem: "Add at least one check. A case without checks cannot fail." };
     if (rules.problem) return { plan: null, problem: rules.problem };
-    try { return { plan: planImport(table, match as ColumnMatch, { containsExpectedAnswer: answerCheck, rules: rules.rules }, caseReaders), problem: "" }; }
+    try { return { plan: planImport(table, match as ColumnMatch, { containsExpectedAnswer: answerCheck, exactAnswer: answerMode === "equals", rules: rules.rules }, caseReaders), problem: "" }; }
     catch (cause) { return { plan: null, problem: message(cause) }; }
-  }, [table, match, answerCheck, checkCount, rules]);
+  }, [table, match, answerCheck, answerMode, checkCount, rules]);
   const outcome = useMemo((): Outcome => {
-    if (!plan) return { plan, datasets: [], problem };
-    if (!plan.ready.length) return { plan, datasets: [], problem: "No line of this file can become a case." };
-    if (!name.trim()) return { plan, datasets: [], problem: "Name the dataset." };
-    try { return { plan, datasets: importDatasets(name.trim(), plan.ready.map(item => item.case), caseReaders), problem: "" }; }
-    catch (cause) { return { plan, datasets: [], problem: message(cause) }; }
-  }, [plan, problem, name]);
-  const { datasets } = outcome, ready = plan?.ready.length ?? 0, rejected = plan?.rejected ?? [], locked = saved.length > 0;
+    const stop = (reason: string): Outcome => ({ plan, datasets: [], joining: null, problem: reason });
+    if (!plan) return stop(problem);
+    if (!plan.ready.length) return stop("No line of this file can become a case.");
+    const cases = plan.ready.map(item => item.case);
+    try {
+      if (!target) return name.trim() ? { plan, datasets: importDatasets(name.trim(), cases, caseReaders), joining: null, problem: "" } : stop("Name the dataset.");
+      if (!targetRevision.data) return stop(targetRevision.isError ? "The chosen dataset could not be loaded." : "Loading the chosen dataset…");
+      const joining = addToDataset(targetRevision.data.cases, cases, match.key !== undefined);
+      return joining.added.length ? { plan, datasets: [], joining, problem: "" } : stop("Every case of this file is already in the dataset.");
+    } catch (cause) { return stop(message(cause)); }
+  }, [plan, problem, name, target, targetRevision.data, targetRevision.isError, match.key]);
+  const { datasets, joining } = outcome, ready = plan?.ready.length ?? 0, rejected = plan?.rejected ?? table.rejected, locked = saved.length > 0;
 
   async function run() {
     if (busy || outcome.problem) return;
     setBusy(true); setError("");
     const done = [...saved];
+    if (joining && targetRevision.data) {
+      const { datasetId, version, cases } = targetRevision.data;
+      try { onImported([await evaluationsApi.saveRevision(datasetId, version, [...cases.map(savedDraft), ...joining.added])], { count: joining.added.length, already: joining.already }); }
+      catch (cause) {
+        // The list above is made again from what is saved now, so trying again cannot add a case twice.
+        await targetRevision.refetch();
+        setError(cause instanceof ApiError && cause.status !== 409 ? cause.message : "The dataset changed or did not answer. It was read again. Check the count and import again.");
+      } finally { setBusy(false); }
+      return;
+    }
     try {
       for (const dataset of datasets.slice(done.length)) { done.push(await executionApi.importFile(dataset)); setSaved([...done]); }
       onImported(done);
@@ -79,6 +100,7 @@ export function ImportCases({ fileName, table, onCancel, onImported }: { fileNam
       setError(done.length ? `${done.length} of ${datasets.length} datasets were saved. ${reason} You can continue with the rest.` : reason);
     } finally { setBusy(false); }
   }
+  const short = answerMode === "contains" ? plan?.ready.filter(({ case: item }) => item.rules[0].kind === "output" && item.expectedAnswer !== undefined && isShortAnswer(item.expectedAnswer)).length ?? 0 : 0;
   const rows = table.rows.slice(0, SHOWN_ROWS), used = FIELDS.filter(({ field }) => match[field] !== undefined);
   return <fieldset disabled={busy} className="min-w-0 space-y-6">
     <section aria-labelledby="import-match" className="evaluation-panel space-y-4">
@@ -95,7 +117,9 @@ export function ImportCases({ fileName, table, onCancel, onImported }: { fileNam
         </table></div>}
         <div className="space-y-3">
           <h3>Checks for every imported case</h3>
-          {match.expectedAnswer !== undefined && <label className="evaluation-consent"><input type="checkbox" checked={contains} onChange={event => setContains(event.target.checked)} /><span>The response contains the expected answer. A line without an answer uses only the other checks.</span></label>}
+          {match.expectedAnswer !== undefined && <><Field label="Check on the expected answer" hint="A line without an answer uses only the other checks. An answer with fields is compared as JSON."><Select value={answerMode} onChange={event => setAnswerMode(event.target.value as typeof answerMode)}>
+            <option value="contains">The response contains it</option><option value="equals">The response is exactly it</option><option value="none">No check</option></Select></Field>
+            {short > 0 && <p className="evaluation-caution">{plural(short, "answer")} {short === 1 ? "is" : "are"} a number or very short. A wrong reply can contain {short === 1 ? "it" : "them"} by accident, as 42 contains 4.</p>}</>}
           <UnfinishedText.Provider value={reportUnfinished}>{drafts.length > 0 && <ol className="check-list">{drafts.map(({ id, rule }, index) => <CheckSentence key={id} id={String(id)} position={index + 1} rule={rule} read={reads[index]} snapshot={null} facts={NO_RUN}
             result={null} waiting={false} showProblem={false} editing={editing === id} onEdit={open => setEditing(open ? id : null)} onChange={next => setDrafts(list => list.map(item => item.id === id ? { id, rule: next } : item))}
             onRemove={() => { setDrafts(list => list.filter(item => item.id !== id)); addButton.current?.focus(); }} />)}</ol>}</UnfinishedText.Provider>
@@ -111,11 +135,13 @@ export function ImportCases({ fileName, table, onCancel, onImported }: { fileNam
       {rejected.length > 0 && <div className="space-y-2"><ul className="evaluation-batch-cases" aria-label="Rejected lines" tabIndex={0}>{rejected.slice(0, SHOWN_PROBLEMS).map(({ line, reason }) => <li key={line}>Line {line}: {reason}</li>)}</ul>
         {rejected.length > SHOWN_PROBLEMS && <p className="evaluation-meta">{rejected.length - SHOWN_PROBLEMS} more lines are not shown.</p>}
         <p className="evaluation-meta">Rejected lines are left out. Correct the file and choose it again to include them.</p></div>}
-      <Field label="Dataset name"><Input value={name} maxLength={128} disabled={locked && datasets.length > 1} onChange={event => setName(event.target.value)} /></Field>
+      {!!lists.data?.length && <Field label="Save to"><Select value={target} disabled={locked} onChange={event => { setTarget(event.target.value); setError(""); }}><option value="">A new dataset</option>{lists.data.map(item => <option key={item.id} value={item.id}>{item.name} ({plural(item.caseCount, "case")})</option>)}</Select></Field>}
+      {joining && joining.already > 0 && <p className="evaluation-meta">{plural(joining.already, "case")} of this file {joining.already === 1 ? "is" : "are"} already in the dataset and will not be added again.</p>}
+      {!target && <Field label="Dataset name"><Input value={name} maxLength={128} disabled={locked && datasets.length > 1} onChange={event => setName(event.target.value)} /></Field>}
       {datasets.length > 1 && <p className="evaluation-caution">This file has {ready} cases. A dataset holds {EVALUATION_LIMITS.MAX_CASES}, so they become {datasets.length} datasets, in the order of the file.</p>}
       {error && <p role="alert" className="text-13 text-rp-danger">{error}</p>}
       <div className="flex flex-wrap items-center gap-3">
-        <Button loading={busy} disabled={!!outcome.problem} aria-describedby={outcome.problem ? reasonId : undefined} onClick={() => void run()}>{locked ? `Import the remaining ${plural(datasets.length - saved.length, "dataset")}` : `Import ${plural(ready, "case")}${datasets.length > 1 ? ` as ${datasets.length} datasets` : ""}`}</Button>
+        <Button loading={busy} disabled={!!outcome.problem} aria-describedby={outcome.problem ? reasonId : undefined} onClick={() => void run()}>{joining ? `Add ${plural(joining.added.length, "case")}` : locked ? `Import the remaining ${plural(datasets.length - saved.length, "dataset")}` : `Import ${plural(ready, "case")}${datasets.length > 1 ? ` as ${datasets.length} datasets` : ""}`}</Button>
         <Button variant="ghost" onClick={() => confirmLoss(BELONGS_TO, onCancel)}>Choose another file</Button>
         <DisabledReason id={reasonId} reason={!busy && outcome.problem} />
       </div>
