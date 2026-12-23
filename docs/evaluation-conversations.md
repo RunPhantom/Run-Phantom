@@ -46,9 +46,11 @@ Record the model calls of the agent as well. Without one, a trace cannot show th
 a tool did not run, so a check such as "No tool is called" becomes **Could not
 check**.
 
-Every step that names a turn must name this one. An agent that uses event IDs of its
-own reports the received ID as `runphantom.replay.run_id`, and gives all steps of the
-turn the same event ID.
+Steps do not all need these attributes, but a step that has one must name this turn
+and this conversation. An agent that uses event IDs of its own reports the received
+ID as `runphantom.replay.run_id`, and gives all steps of the turn the same event ID,
+a new one for every turn. A step in another trace that names none of these cannot be
+noticed, so keep all steps of a turn in one trace.
 
 A turn has only one trace. If another trace names the same turn or conversation in
 any of its steps, the result becomes **Could not check**.

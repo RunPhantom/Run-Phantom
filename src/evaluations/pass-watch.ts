@@ -4,6 +4,7 @@ import { idsNamedIn, type TurnEvidence } from "./turn-evidence";
 import { EvaluationError } from "./validation";
 
 interface Watched { conversationId: string; runIds: ReadonlySet<string>; turnIds: ReadonlySet<string>; carriers: Set<string>; passed: boolean }
+const ownEvents = (evidence: readonly TurnEvidence[]) => evidence.flatMap(item => item.eventId ?? []);
 /** A growing trace is read again after every batch of its steps, so that may take only this part of the time. */
 const RETRY_MS = 1000, REST = 20;
 /** Stored runs read in one go after a start, so that a large history does not hold up a request. */
@@ -30,14 +31,14 @@ export class PassWatch {
   constructor(private readonly db: Database, private readonly look: (id: string, carriers: readonly string[], write?: boolean) => boolean) {}
 
   /** Called before each message, because another trace can arrive before the last turn is checked. */
-  playing(id: string, conversationId: string, turnIds: readonly string[]): void {
-    this.#watched.set(id, { conversationId, runIds: new Set(), turnIds: new Set(turnIds), carriers: this.#watched.get(id)?.carriers ?? new Set(), passed: false });
+  playing(id: string, conversationId: string, turnIds: readonly string[], evidence: readonly TurnEvidence[]): void {
+    this.#watched.set(id, { conversationId, runIds: new Set(evidence.map(item => item.runId)), turnIds: new Set([...turnIds, ...ownEvents(evidence)]), carriers: this.#watched.get(id)?.carriers ?? new Set(), passed: false });
   }
   /** Everything that arrived until now, because a result must not be made from less. */
   carriersOf(id: string): string[] { this.#sort(); return [...this.#watched.get(id)?.carriers ?? []]; }
   passed(id: string, conversationId: string, evidence: readonly TurnEvidence[]): void {
     const carriers = this.#watched.get(id)?.carriers ?? new Set<string>();
-    this.#watched.set(id, { conversationId, runIds: new Set(evidence.map(item => item.runId)), turnIds: new Set(evidence.map(item => item.turnId)), carriers, passed: true });
+    this.#watched.set(id, { conversationId, runIds: new Set(evidence.map(item => item.runId)), turnIds: new Set([...evidence.map(item => item.turnId), ...ownEvents(evidence)]), carriers, passed: true });
     this.#lookAt(id);
   }
   /** For the passes of an earlier daemon, after they were added. */

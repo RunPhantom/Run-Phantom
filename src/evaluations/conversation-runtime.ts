@@ -111,14 +111,14 @@ export class ConversationRuntime {
     if (agent.policyDigest !== request.policyDigest) throw new EvaluationError("The agent's policy changed. Review it before playing.", 409);
     this.#store.assertIdle();
     const { script, ...content } = prepare(id);
-    const { run, token, reused } = this.#store.admit({ id, kind, ...content, conversationId: randomUUID(), endpointName: request.endpointName, status: "running", verdict: null,
+    const { run, token, reused } = this.#store.admit({ id, kind, ...content, conversationId: id, endpointName: request.endpointName, status: "running", verdict: null,
       repeatable: kind === "scripted", stopReason: null, playerCostUsd: null, createdAt: Date.now(), completedAt: null }, admission);
     if (reused) return this.#priced(run);
 
     this.#passes.retain(this.#store.ids());
     const controller = new AbortController(), assertCurrent = () => authority.assertCurrent(generation);
     const done = playConversation(structuredClone(run), { db, agent, script, signal: controller.signal, waitForTraces, assertCurrent, carriers: () => this.#passes.carriersOf(id), publish: (next, evidence) => {
-        this.#passes.playing(id, next.conversationId, next.turns.map(turn => turn.turnId));
+        this.#passes.playing(id, next.conversationId, next.turns.map(turn => turn.turnId), evidence);
         const saved = this.#store.publish(next, token, evidence);
         if (saved && next.verdict === "pass") this.#passes.passed(id, next.conversationId, evidence);
         return saved;
