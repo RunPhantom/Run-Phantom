@@ -1,6 +1,5 @@
 import { apiJson, jsonInit } from "./request";
 import type { CandidatePreview } from "../../../src/evaluations/protocol";
-import type { CapturedTurn } from "../../../src/evaluations/scenario";
 import type { Dataset, DatasetRevision, DatasetCaseDraft, DatasetExport, Snapshot, Experiment, ExperimentSummary, ExperimentDraft, Comparison, Review, JudgeSpend } from "../../../src/evaluations/protocol";
 export interface JudgeSpendTotals { experiments: number; experimentsWithJudgeCalls: number; experimentsWithoutUsageRecord: number; spend: JudgeSpend | null }
 export type { Rule, RuleResult, Snapshot, Dataset, DatasetRevision, DatasetCase, DatasetCaseDraft, DatasetExport, Assignment, Experiment, ExperimentSummary, ExperimentDraft, Review, Comparison, Status } from "../../../src/evaluations/protocol";
@@ -29,7 +28,6 @@ export const evaluationsApi = {
   },
   exportDataset: (id: string, version?: number) => apiJson<DatasetExport>(`${datasetPath(id)}/export${versionQuery(version)}`),
   importDataset: (value: unknown) => apiJson<DatasetRevision>(`${root}/datasets/import`, jsonInit("POST", value)),
-  scenarioTurns: (id: string, signal: AbortSignal) => apiJson<CapturedTurn[]>(`${root}/runs/${encodeURIComponent(id)}/scenario-turns`, { signal, cache: "no-store" }),
   snapshot: (id: string, outputSpanId?: string, signal?: AbortSignal) => apiJson<Snapshot & { snapshotTag: string }>(`${root}/runs/${encodeURIComponent(id)}/snapshot${outputSpanId ? `?outputSpanId=${encodeURIComponent(outputSpanId)}` : ""}`, { signal, cache: "no-store" }),
   responseSpans: (runId: string, signal?: AbortSignal) => apiJson<{ spans: Array<{ id: string; name: string; spanType: string | null }>; truncated: boolean }>(`${root}/runs/${encodeURIComponent(runId)}/response-spans`, { signal, cache: "no-store" }),
   analyzeTrials: (experimentIds: string[], signal?: AbortSignal) => apiJson<TrialAnalysis>(`${root}/analyses/repeated-trials`, jsonInit("POST", { experimentIds }, { signal })),
@@ -49,6 +47,7 @@ export const evaluationsApi = {
   cancel: (id: string) => apiJson<Experiment>(`${experimentPath(id)}/cancel`, { method: "POST" }),
   compareSummaries: (pairs: Array<{ baseline: string; candidate: string }>, signal?: AbortSignal) =>
     apiJson<Array<Comparison["summary"] | null>>(`${root}/compare-summaries`, { ...jsonInit("POST", { pairs }), signal }),
+  scenarioTurns: (id: string, signal: AbortSignal) => apiJson<CapturedTurn[]>(`${root}/runs/${encodeURIComponent(id)}/scenario-turns`, { signal, cache: "no-store" }),
   compare: (baseline: string, candidate: string) => apiJson<Comparison>(`${root}/compare?${new URLSearchParams({ baseline, candidate })}`),
   reviews: (id: string) => apiJson<Review[]>(`${experimentPath(id)}/reviews`),
   review: (id: string, caseId: string, rating: "pass" | "fail", note: string) => apiJson<Review>(`${experimentPath(id)}/reviews`, jsonInit("POST", { caseId, rating, note })),
@@ -60,6 +59,7 @@ export type EvidenceInventoryAnchor = EvidenceAttachment | { kind: "dataset_revi
 interface EvidenceOperationTimings { availability: "measured_in_current_daemon" | "unavailable"; acquisitionWallMs: number | null; queueWallMs: number | null; workerLifetimeWallMs: number | null; publicationWallMs: number | null; totalOperationWallMs: number | null; cpuMs: null; rssBytes: null }
 interface EvidenceImportReceipt { job: EvidenceJob; reused: boolean; timings: EvidenceOperationTimings }
 import type { EvidenceCapabilities } from "../components/evaluations/evidence-upload";
+import type { CapturedTurn } from "../../../src/evaluations/scenario";
 export type { EvidenceAttachment, EvidenceExpectedSource, EvidenceInventoryRevision, EvidenceJob, EvidenceSetView, EvidenceSourceObservation } from "../../../src/evaluations/evidence-protocol";
 const evidenceRoot = `${root}/evidence`;
 const evidenceSet = (id: string) => `${evidenceRoot}/sets/${encodeURIComponent(id)}`;

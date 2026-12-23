@@ -9,6 +9,9 @@ runphantom hooks doctor codex --local
 runphantom hooks uninstall codex --local
 ```
 
+From a source checkout, replace `runphantom` with `bun x runphantom-dev` and run
+the commands in the Run Phantom folder with `--cwd` set to your project.
+
 Use `--cwd PATH` for a different project and `--port PORT` when the daemon uses
 a nondefault port. Start the local daemon separately. Installation changes only
 owned entries in that project's `.codex/hooks.json`; it preserves unrelated

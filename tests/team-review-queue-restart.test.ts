@@ -8,6 +8,7 @@ import path from "node:path";
 import { randomBytes, randomUUID, createHash } from "node:crypto";
 import type { TeamReviewItem, TeamReviewReceipt } from "../src/team/review-queue-protocol";
 import { processIdentity } from "../app/tests-e2e/daemon-runtime";
+import { childWaitMs } from "./helpers/state-wait";
 
 type Daemon = { child: ChildProcess; url: string; birth: string; closed: Promise<void> };
 
@@ -25,7 +26,7 @@ test("two genuine Team daemon processes race receipts and survive killed ACK res
     processes.push(row);
     if (child.pid) row.birth = await processIdentity(child.pid, true) ?? "unavailable";
     if (row.birth === "unavailable") throw new Error("Native daemon birth could not be confirmed");
-    for (let attempt = 0; attempt < 400; attempt++) { if (launchError || child.exitCode !== null) throw new Error(`Owned native daemon failed: ${output}`); try { if ((await fetch(url + "/api/team/session", { signal: AbortSignal.timeout(500) })).status === 200) return row; } catch { /* bounded readiness */ } await new Promise(resolve => setTimeout(resolve, 25)); }
+    for (let attempt = 0; attempt < childWaitMs(10_000) / 25; attempt++) { if (launchError || child.exitCode !== null) throw new Error(`Owned native daemon failed: ${output}`); try { if ((await fetch(url + "/api/team/session", { signal: AbortSignal.timeout(500) })).status === 200) return row; } catch { /* bounded readiness */ } await new Promise(resolve => setTimeout(resolve, 25)); }
     throw new Error("Owned native daemon startup failed");
   }
   async function stop({ child, closed }: Daemon, signal: "SIGTERM" | "SIGKILL" = "SIGTERM") {
@@ -87,4 +88,4 @@ test("two genuine Team daemon processes race receipts and survive killed ACK res
     if (evidence && report) writeFileSync(evidence, JSON.stringify({ ...report, reaping, profileDeleted: true }, null, 2) + "\n");
   }
   expect(reaping.every(row => row.listenerRefused)).toBe(true);
-}, 30000);
+}, childWaitMs(30_000));
