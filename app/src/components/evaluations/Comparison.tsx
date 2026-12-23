@@ -109,7 +109,7 @@ export function ExperimentComparison({ experiments, selection, onSelect }: { exp
         {source?.derivedFrom && <p className="evaluation-meta">The baseline is {name(source.derivedFrom.experimentId)}, graded with revision {source.datasetVersion} from its saved runs.</p>}
         {missing && <p role="alert" className="evaluation-alert">The linked case is not part of this comparison.{shown.length > 0 && " Another case is shown."}</p>}
         {hidden && <p role="status" className="results-warning">The linked case, {hidden.caseName}, is hidden by this filter. <Button variant="link" size="sm" onClick={() => onSelect({ change: hidden.change }, true)}>Show it</Button></p>}
-        {!shown.length ? <p className="evaluation-empty-note">No cases in this group.</p> : <CaseReview cases={shown} baseline={comparison.baselineId} candidate={candidateId} candidatePasses={passes} selected={selection.caseId} onSelect={caseId => onSelect({ caseId }, true)} runs={runs} onAddRun={gaps.length ? () => setAdding(true) : null} />}
+        {!shown.length ? <p className="evaluation-empty-note">No cases in this group.</p> : <CaseReview cases={shown} baseline={comparison.baselineId} candidate={candidateId} candidatePasses={passes} selected={selection.caseId} onSelect={caseId => onSelect({ caseId, change }, true)} runs={runs} onAddRun={gaps.length ? () => setAdding(true) : null} />}
       </div>}
     </div>}
     {regrading && subject && <RegradeDialog experiment={subject} mode="rules" onClose={() => setRegrading(false)} onStarted={next => { setRegrading(false); void refresh(); onSelect({ candidate: next.id, caseId: "", change: "" }, false); }} />}

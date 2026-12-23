@@ -257,6 +257,19 @@ test("a comparison link shows its case, or says why another one is shown", async
   await expect(pane.getByRole("alert")).toContainText("The linked case is not part of this comparison. Another case is shown.");
 });
 
+test("choosing a case keeps the whole list when nothing regressed", async ({ page, request, runPhantom: { url } }) => {
+  const names = ["Track a parcel", "Say which card was charged", "Find a lost invoice"], pane = comparison(page), evidence = pane.getByRole("group", { name: "Case evidence" });
+  const dataset = await createDataset(request, url, "Support agent", names.map(name => ({ name, input: `${name}, please.`, rules: [says("Friday")] })));
+  const capture = async (replies: string[]) => { const ids: string[] = []; for (const [index, reply] of replies.entries()) ids.push(await captureRun(request, url, { input: `${names[index]}, please.`, reply, tools: [] })); return ids; };
+  const before = await gradeRuns(request, url, dataset, await capture(["Friday.", "I do not know.", "Friday."]), "old"), after = await gradeRuns(request, url, dataset, await capture(["Friday.", "Friday.", "Friday."]), "new");
+  const all = pane.getByRole("button", { name: "All 3" });
+  await page.goto(`${url}/evaluations/compare?baseline=${before.id}&candidate=${after.id}`);
+  await expect(all).toHaveAttribute("aria-pressed", "true");
+  for (const name of names.slice(1)) { await page.keyboard.press("j"); await expect(evidence.getByRole("heading", { name })).toBeVisible(); await expect(all).toHaveAttribute("aria-pressed", "true"); }
+  await pane.getByRole("list", { name: "Compared cases" }).getByRole("button", { name: names[0] }).click();
+  await expect(evidence.getByRole("heading", { name: names[0] })).toBeVisible(); await expect(all).toHaveAttribute("aria-pressed", "true");
+});
+
 test("a baseline case that no other run can complete says what to do instead", async ({ page, request, runPhantom: { url } }) => {
   const rules = [{ kind: "tools" as const, operation: "forbidden" as const, names: ["issue_refund"] }], input = "Refund it.", capture = (tools: string[]) => captureRun(request, url, { input, reply: "Done.", tools });
   const dataset = await createDataset(request, url, "Refunds", [{ name: "No refund yet", input, rules }]), before = await gradeRuns(request, url, dataset, [await capture(["issue_refund"])], "old"); await approve(request, url, before);
