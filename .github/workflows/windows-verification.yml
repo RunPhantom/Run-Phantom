@@ -38,11 +38,6 @@ jobs:
       - name: Install Chromium
         working-directory: app
         run: bun x playwright install chromium
-      - name: Real browser end-to-end journeys against isolated local daemons
-        working-directory: app
-        env:
-          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report-source
-        run: bun x playwright test --project=chromium --output=test-results/windows-source
       - name: Compile native Windows application
         run: bun scripts/build-bun.ts --target=bun-windows-x64 --skip-ui
       - name: Exercise the executable outside the source checkout
@@ -101,7 +96,44 @@ jobs:
           name: windows-browser-evidence-${{ github.sha }}
           path: |
             app/test-results/
-            app/playwright-report-source/
             app/playwright-report-installed/
             app/output/windows-installed/
+          if-no-files-found: ignore
+  windows-browser:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
+    env:
+      ANTHROPIC_API_KEY: ''
+      OPENAI_API_KEY: ''
+      RUNPHANTOM_OPENAI_API_KEY: ''
+      RUNPHANTOM_CLAUDE_CLI_CHAT: '0'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.0
+      - name: Install locked dependencies
+        run: bun install --frozen-lockfile
+      - name: Build application and verify generated assets
+        run: bun run build
+      - name: Install Chromium
+        working-directory: app
+        run: bun x playwright install chromium
+      - name: Real browser end-to-end journeys against isolated local daemons
+        working-directory: app
+        env:
+          PLAYWRIGHT_HTML_OUTPUT_DIR: playwright-report-source
+        run: bun x playwright test --project=chromium --shard=${{ matrix.shard }}/4 --output=test-results/windows-source
+      - name: Preserve browser evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-browser-evidence-${{ github.sha }}-${{ matrix.shard }}
+          path: |
+            app/test-results/
+            app/playwright-report-source/
           if-no-files-found: ignore
