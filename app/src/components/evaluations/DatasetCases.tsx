@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Link, useSearchParams } from "react-router-dom";
+import { Link, NavigationType, useLocation, useNavigationType, useSearchParams } from "react-router-dom";
 import { Plus, Search } from "lucide-react";
 import { EVALUATION_LIMITS as L, type DatasetRevision } from "../../../../src/evaluations/protocol";
 import { useRegisterShortcuts } from "../../shell/commands";
@@ -16,11 +16,13 @@ export function DatasetCases({ revision, readOnly, caseHref, addHref, importHref
 }) {
   // The address follows the filters a moment later. Reading them back from it would lose what someone changes meanwhile.
   const [params, setParams] = useSearchParams(), linkedQuery = params.get("q") ?? "", linkedTag = params.get("tag") ?? "";
-  const [{ query, tag }, setFilters] = useState({ query: linkedQuery, tag: linkedTag }), written = useRef<string | null>(null);
+  const [{ query, tag }, setFilters] = useState({ query: linkedQuery, tag: linkedTag }), written = useRef<string | null>(null), { key: visit } = useLocation(), arrival = useNavigationType();
   useEffect(() => {
-    if (written.current === null) setFilters({ query: linkedQuery, tag: linkedTag });
+    // Filters only ever replace the address. Going back, forward or to another revision brings filters of its own.
+    if (written.current === null || arrival !== NavigationType.Replace) { written.current = null; setFilters({ query: linkedQuery, tag: linkedTag }); }
     else if (written.current === `${linkedQuery}\n${linkedTag}`) written.current = null;
-  }, [linkedQuery, linkedTag]);
+    // A change that was undone at once ends at the same address, so only the visit tells that it has arrived.
+  }, [linkedQuery, linkedTag, visit, arrival]);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set()), [edit, setEdit] = useState<BulkEdit | null>(null);
   const list = useRef<HTMLUListElement>(null), field = useId();
   const { cases, version } = revision, tags = [...new Set(cases.flatMap(item => item.tags))].sort((a, b) => a.localeCompare(b)), shown = filterCases(cases, query, tag);

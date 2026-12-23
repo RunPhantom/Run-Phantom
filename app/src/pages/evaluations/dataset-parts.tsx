@@ -75,15 +75,15 @@ export function useNewDataset({ onCreated }: { onCreated: (revision: DatasetRevi
         keepNewFocus.current = false;
         event.preventDefault();
       }}>
-      <div className="evaluation-dialog-body mt-5 space-y-4">
+      <form className="evaluation-dialog-body mt-5 space-y-4" onSubmit={event => { event.preventDefault(); if (!blocker) create(); }}>
         <Field label="Dataset name"><Input value={name} onChange={event => setName(event.target.value)} placeholder="Checkout regression cases" maxLength={128} /></Field>
         <div className="space-y-2">
-          <Button disabled={busy || !!blocker} aria-describedby={blocker ? dialogReason : undefined} onClick={create}>Create dataset</Button>
+          <Button type="submit" disabled={busy || !!blocker} aria-describedby={blocker ? dialogReason : undefined}>Create dataset</Button>
           <DisabledReason id={dialogReason} reason={!busy && blocker} />
         </div>
         {error && <p role="alert" className="text-13 text-rp-danger">{error}</p>}
         <p className="border-t border-rp-line-muted pt-4"><Link to={`${DATASETS_PATH}/import`}>Import a dataset file instead</Link></p>
-      </div>
+      </form>
     </DialogContent>
   </Dialog>;
   return { open: () => { setError(""); focus.remember(); setOpen(true); }, dialog };
@@ -110,9 +110,10 @@ export function DatasetPicker({ workspace, disabled, onSelect }: {
   </div>;
 }
 
-export function DatasetAlert({ workspace, error, onRefresh }: { workspace: DatasetWorkspace; error?: string; onRefresh: () => void }) {
+export function DatasetAlert({ workspace, error, onRefresh, children }: { workspace: DatasetWorkspace; error?: string; onRefresh: () => void; children?: ReactNode }) {
   return <EvaluationAlert message={error || workspace.error} onRefresh={onRefresh}>
     {workspace.missing && <Button asChild variant="outline" size="sm"><Link to={DATASETS_PATH}>See all datasets</Link></Button>}
+    {children}
   </EvaluationAlert>;
 }
 

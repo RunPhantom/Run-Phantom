@@ -65,7 +65,9 @@ function SavedCase({ datasetId, caseId }: { datasetId: string; caseId: string })
   return <div className="evaluation-workspace">
     <PageHeader title={item?.name ?? "Case"} className="evaluation-header" eyebrow={<Link to={back}>{revision?.datasetName ?? workspace.dataset?.name ?? "Dataset"}</Link>}
       description={revision ? historical || latestVersion > revision.version ? `Revision ${revision.version}. The latest is ${latestVersion}.` : `Revision ${revision.version}, the latest` : undefined} />
-    <DatasetAlert workspace={workspace} onRefresh={() => void workspace.refetch()} />
+    <DatasetAlert workspace={workspace} onRefresh={() => void workspace.refetch()}>
+      {!!workspace.selectionError && !workspace.missing && <Button variant="outline" size="sm" onClick={() => setParams({ version: "latest" }, { state: { keepControlFocus: true } })}>Go to latest</Button>}
+    </DatasetAlert>
     <WorkspaceNotice />
     {historical && item && <div role="status" className="evaluation-notice"><span>You are viewing revision {revision!.version}. Go to the latest one to make changes.</span>
       <Button variant="link" onClick={() => setParams({ version: "latest" }, { state: { keepControlFocus: true } })}>Go to latest</Button></div>}

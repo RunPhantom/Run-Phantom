@@ -258,3 +258,41 @@ test("a filter that is changed right after another keeps both changes", async ({
   await page.reload();
   await expect(page.getByRole("searchbox", { name: "Search cases" })).toHaveValue("refund");
 });
+
+test("a filter that is undone at once still lets Back restore the earlier one", async ({ page, request, runPhantom: { url } }) => {
+  const revision = await refundDataset(request, url, [{ name: "Refund", rules: [JSON_CHECK] }, { name: "Invoice", rules: [JSON_CHECK] }]);
+  await page.goto(`${url}/evaluations/datasets/${revision.datasetId}?version=latest&q=invoice`);
+  const search = page.getByRole("searchbox", { name: "Search cases" });
+  await expect(page.getByRole("link", { name: /^Invoice/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Refund/ })).toHaveCount(0);
+  await page.getByRole("combobox", { name: "Revision", exact: true }).selectOption("2");
+  await expect(search).toHaveValue("");
+  await search.focus();
+  await Promise.all([page.keyboard.press("a"), page.keyboard.press("Backspace")]);
+  await expect(search).toHaveValue("");
+  await page.goBack();
+  await expect(search).toHaveValue("invoice");
+  await expect(page.getByRole("link", { name: /^Refund/ })).toHaveCount(0);
+});
+
+test("a link to a revision that does not exist leads to the latest case", async ({ page, request, runPhantom: { url } }) => {
+  const revision = await refundDataset(request, url, [{ name: "Refund", rules: [JSON_CHECK] }]);
+  for (const version of ["99", "none"]) {
+    await page.goto(`${url}/evaluations/datasets/${revision.datasetId}/cases/${revision.cases[0].id}?version=${version}`);
+    await page.getByRole("button", { name: "Go to latest" }).click();
+    await expect(name(page)).toHaveValue("Refund");
+    await expect(page).toHaveURL(/version=latest$/);
+  }
+});
+
+test("Enter creates the dataset that was just named", async ({ page, request, runPhantom: { url } }) => {
+  await page.goto(`${url}/evaluations/datasets`);
+  await page.getByRole("button", { name: /^(New dataset|Create a dataset)$/ }).first().click();
+  const field = page.getByRole("dialog", { name: "New dataset" }).getByRole("textbox", { name: "Dataset name", exact: true });
+  await field.press("Enter");
+  await expect(page.getByRole("dialog", { name: "New dataset" })).toBeVisible();
+  await field.fill("Checkout");
+  await field.press("Enter");
+  await expect(page.getByRole("heading", { level: 1, name: "Checkout", exact: true })).toBeVisible();
+  expect(await (await request.get(`${url}/api/evaluations/datasets`)).json()).toHaveLength(1);
+});
