@@ -1,6 +1,7 @@
 export const EVALUATIONS_PATH = "/evaluations";
 export const DATASETS_PATH = `${EVALUATIONS_PATH}/datasets`;
 export const EXPERIMENTS_PATH = `${EVALUATIONS_PATH}/experiments`;
+export const JUDGE_TRIALS_PATH = `${EVALUATIONS_PATH}/judge-trials`;
 export const COMPARE_PATH = `${EVALUATIONS_PATH}/compare`;
 export const NEW_CASE_PATH = `${EVALUATIONS_PATH}/cases/new`;
 export const CONVERSATIONS_PATH = `${EVALUATIONS_PATH}/conversations`;

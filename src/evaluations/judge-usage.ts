@@ -16,6 +16,8 @@ export function unavailableJudgeUsage(provider: JudgeUsage["provider"], model: s
     costUsd: null, rateRevision: null, costUnavailableReason: reason };
 }
 
+export const NO_ANSWER_RECORDED = "The request was sent, and no answer was recorded";
+
 /** Prices the provider-reported usage with the same frozen rates as prompt comparisons, else bundled list prices; unpriced models keep their tokens. */
 export function measureJudgeUsage(provider: JudgeUsage["provider"], model: string, envelope: unknown): JudgeUsage {
   if (!envelope || typeof envelope !== "object" || Array.isArray(envelope) || (envelope as Record<string, unknown>).usage === undefined) {

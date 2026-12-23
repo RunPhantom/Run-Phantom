@@ -1,6 +1,8 @@
 import type { NewCodeRule, Rule, RuleResult, Snapshot, Status, ValueRule } from "../../../../src/evaluations/protocol";
 import { checkFor, isNewCodeRule } from "../../../../src/evaluations/checks";
 import { parseRule } from "../../../../src/evaluations/validation";
+import { EVIDENCE_RUBRIC_EVALUATOR_VERSION, evaluatorVersion } from "../../../../src/evaluations/evaluator-versions";
+import { buildRubric, rubricLabel } from "./rule-forms/rubric";
 
 /** The words people see for a result. The stored values never change. */
 export const STATUS_WORDS: Record<Status, string> = { pass: "Passed", fail: "Failed", inconclusive: "Could not check" };
@@ -28,7 +30,8 @@ export function checkSentence(rule: Rule): string {
     case "budget": return { inputTokens: `At most ${number(rule.max)} input tokens`, outputTokens: `At most ${number(rule.max)} output tokens`, totalTokens: `At most ${number(rule.max)} tokens`,
       durationMs: `Takes at most ${number(rule.max)} ms`, costUsd: `Costs at most ${number(rule.max)} USD`, toolCalls: `At most ${number(rule.max)} tool ${rule.max === 1 ? "call" : "calls"}` }[rule.metric];
     case "errors": return rule.max === 0 ? "No step fails" : `At most ${number(rule.max)} ${rule.max === 1 ? "step fails" : "steps fail"}`;
-    case "rubric": return `${rule.provider === "local" ? "Local model" : rule.provider === "openai" ? "OpenAI" : "Anthropic"} judge ${rule.model} scores at least ${rule.threshold}`;
+    case "rubric": if (evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION) return rubricLabel(rule);
+      return `${rule.provider === "local" ? "Local model" : rule.provider === "openai" ? "OpenAI" : "Anthropic"} judge ${rule.model} scores at least ${rule.threshold}`;
   }
 }
 function newSentence(rule: NewCodeRule): string {
@@ -102,7 +105,6 @@ function missingPart(rule: Rule): string | null {
   if (rule.kind === "reported") return rule.name.trim() ? null : "Enter the name your code reports.";
   if (rule.kind === "limit") return rule.min === undefined && rule.max === undefined ? "Enter a limit." : null;
   if (rule.kind === "shape") return "tool" in rule.from ? tool(rule.from.tool) : null;
-  if (rule.kind === "rubric") return !rule.model.trim() ? "Enter a judge model." : !rule.rubric.trim() ? "Describe what a good response does." : null;
   if (rule.kind !== "value") return null;
   return ("tool" in rule.from ? tool(rule.from.tool) : null) ?? missingTest(rule.test);
 }
@@ -126,7 +128,7 @@ export function readCheck(draft: Rule, saved?: Rule): CheckedRule {
   if (draft === saved) return { ok: true, rule: draft };
   const missing = missingPart(draft);
   if (missing) return { ok: false, problem: missing };
-  try { return { ok: true, rule: parseRule(saved && isNewCodeRule(saved) ? draft : simplifyRule(draft)) }; }
+  try { return { ok: true, rule: draft.kind === "rubric" ? parseRule(buildRubric({ ...draft, threshold: String(draft.threshold) })) : parseRule(saved && isNewCodeRule(saved) ? draft : simplifyRule(draft)) }; }
   catch (error) { return { ok: false, problem: sentence(error instanceof Error ? error.message : "This check is not complete") }; }
 }
 const sentence = (text: string) => `${text.charAt(0).toUpperCase()}${text.slice(1).replace(/\.$/, "")}.`;

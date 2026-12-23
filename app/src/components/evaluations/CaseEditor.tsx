@@ -68,7 +68,7 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
   const settled = !runId || evidence.isError || !!snapshot && !goodRuns.isLoading && !goodSnapshot.isLoading;
   const automatic = useMemo(() => settled ? suggestions.filter(item => item.selected).slice(0, L.MAX_RULES).map((item, index): Check => ({ id: `auto-${index}-${item.rule.kind}`, rule: item.rule })) : [], [settled, suggestions]);
   const checks = edited ?? automatic, reads = checks.map(check => readCheck(check.rule, check.saved)), ready = reads.flatMap(read => read.ok ? [read.rule] : []);
-  const facts = useMemo(() => runFacts(snapshot, compared), [snapshot, compared]);
+  const facts = useMemo(() => ({ ...runFacts(snapshot, compared), expectedAnswer: answer }), [snapshot, compared, answer]);
   const preview = useCheckPreview(runId, spanId, snapshot?.snapshotTag ?? "", ready);
 
   const run = runs.data?.find(item => item.id === runId), agent = run ? runDisplayName(run) : snapshot?.runName ?? "";
@@ -229,7 +229,7 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
       <details><summary>Tags, expected answer and response step</summary><div className="case-basics">
         <Field label="Tags" hint={`Up to ${L.MAX_TAGS}, separated by commas.`}><Input value={tags ?? savedTags.join(", ")} onChange={event => setTags(event.target.value)} placeholder="refunds, must-pass" /></Field>
         {runId && <ResponseSpanSelect runId={runId} value={spanId} onChange={setSpanId} label="Response step" />}
-        <Field label="Expected answer" hint="What a good reply says. Shown beside the reply when you review a result."><textarea className="check-textarea" rows={3} value={answer} onChange={event => setAnswer(event.target.value)} /></Field>
+        <Field label="Expected answer" hint="What a good reply says. Shown beside the reply when you review a result, and to a model judge if its check asks for it."><textarea className="check-textarea" rows={3} value={answer} onChange={event => setAnswer(event.target.value)} /></Field>
       </div></details>
     </fieldset>
 

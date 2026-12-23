@@ -2,7 +2,7 @@ import { parseCapturedAgentDefinitions } from "../agent-definitions";
 import { randomUUID, createHash } from "node:crypto";
 import { and, asc, desc, eq, inArray, isNull, count, sql } from "drizzle-orm";
 import { getDrizzleDb } from "../db";
-import { evaluation_datasets as datasets, evaluation_revisions as revisions, evaluation_experiments as experiments, evaluation_reviews as reviews, evaluation_case_index as caseIndex, evaluation_baselines as baselines } from "../db/schema";
+import { evaluation_datasets as datasets, evaluation_revisions as revisions, evaluation_experiments as experiments, evaluation_reviews as reviews, evaluation_case_index as caseIndex, evaluation_baselines as baselines, evaluation_judge_index as judgeIndex } from "../db/schema";
 import { canonicalCaseDefinitions, EvaluationError, parseDatasetExport } from "./validation";
 import { EVALUATION_LIMITS as L, type Dataset, type DatasetCase, type DatasetRevision, type Experiment, type ExperimentSummary, type GatePolicy, type JudgeSpend, type Review, normalizeEvaluationInput } from "./protocol";
 import { MAX_TRIAL_ACQUISITION_BYTES, parseTrialSelection, type TrialRatings } from "./trials";
@@ -159,6 +159,10 @@ export function indexCases(tx: DatasetTransaction, experiment: Experiment): void
   }), ...(experiment.partial?.missing ?? []).map(({ caseId, reason }): typeof caseIndex.$inferInsert => ({ ...shared, case_id: caseId, status: null, missing_reason: reason,
     origin: experiment.origin ?? "agentRun", evaluator_versions: "[]" }))];
   if (rows.length) tx.insert(caseIndex).values(rows).onConflictDoNothing().run();
+  // A reused answer keeps the date of its original, so reusing one never extends how long it counts.
+  const judged = experiment.results.flatMap(({ caseId, checks }) => checks.flatMap((check, index) => check.judgeKey && !check.reusedFrom && check.status !== "inconclusive"
+    ? { judge_key: check.judgeKey, experiment_id: experiment.id, case_id: caseId, check_index: index, judged_at: experiment.completedAt ?? experiment.createdAt } : []));
+  if (judged.length) tx.insert(judgeIndex).values(judged).onConflictDoNothing().run();
 }
 
 export function insertExperiment(experiment: Experiment, token: string): void {

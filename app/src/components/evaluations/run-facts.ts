@@ -31,7 +31,7 @@ export function responseJson(snapshot: Snapshot): unknown {
 }
 
 /** Names and paths to offer in a form, so nobody has to remember how a tool or a field is spelled. */
-export interface RunFacts { tools: string[]; responseFields: string[]; inputs: Record<string, string[]>; results: Record<string, string[]>; reported: string[]; snapshot: Snapshot | null }
+export interface RunFacts { tools: string[]; responseFields: string[]; inputs: Record<string, string[]>; results: Record<string, string[]>; reported: string[]; snapshot: Snapshot | null; expectedAnswer?: string }
 export function runFacts(...snapshots: ReadonlyArray<Snapshot | null | undefined>): RunFacts {
   const runs = snapshots.filter(item => !!item), facts: RunFacts = { tools: [], responseFields: [], inputs: {}, results: {}, reported: [], snapshot: runs[0] ?? null };
   const add = (list: string[], items: readonly string[]) => { for (const item of items) if (!list.includes(item)) list.push(item); };

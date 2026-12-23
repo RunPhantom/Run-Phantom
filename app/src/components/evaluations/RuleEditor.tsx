@@ -3,6 +3,7 @@ import type { Rule } from "../../api/evaluations";
 import type { NewCodeRule, RubricRule } from "../../../../src/evaluations/protocol";
 import { checkFor, isNewCodeRule } from "../../../../src/evaluations/checks";
 import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "../../../../src/evaluations/json-evidence";
+import { rubricLabel } from "./rule-forms/rubric";
 
 export const textareaClass = `${fieldClassName} min-h-20 resize-y py-2 leading-5`;
 /** A check as shared projects edit it. They do not support the kinds that have their own form in the case editor. */
@@ -48,6 +49,6 @@ export function ruleLabel(rule: Rule): string {
     case "toolArgument": return `${rule.match === "all" ? "Every" : "At least one"} ${rule.name} call: argument ${rule.path || "root"} equals ${JSON.stringify(rule.equals)}`;
     case "budget": return `${({ inputTokens: "Input tokens", outputTokens: "Output tokens", totalTokens: "Total tokens", durationMs: "Duration (ms)", costUsd: "Reported cost (USD)", toolCalls: "Recorded tool calls" })[rule.metric]} ≤ ${rule.max}`;
     case "errors": return `Recorded error spans ≤ ${rule.max}`;
-    case "rubric": return `${rule.provider} / ${rule.model}: score ≥ ${rule.threshold}`;
+    case "rubric": return rubricLabel(rule);
   }
 }

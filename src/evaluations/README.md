@@ -213,7 +213,7 @@ Use the **Score distribution** section of Evaluations to analyze one precise fro
 
 ## Optional model grading
 
-A rubric rule can request an OpenAI or Anthropic score using credentials configured through Run Phantom's existing Settings or environment. Starting such an experiment requires an explicit opt-in to send the selected, bounded trace data to that provider. Local rules and browsing need no provider call.
+A [model judge](../../docs/evaluation-judges.md) can check written requirements against the tool path (`rubric:3`), with a call and a cost limit. An older rubric rule (`rubric:2`) can request an OpenAI or Anthropic score using credentials configured through Run Phantom's existing Settings or environment. Starting such an experiment requires an explicit opt-in to send the selected, bounded trace data to that provider. Local rules and browsing need no provider call.
 
 The result records the rubric, provider, model, threshold, score and explanation. Model judgment is advisory evidence. Missing credentials, unavailable input/output, invalid responses, cancellation and provider failures produce an inconclusive check. Judge calls cannot run tools, execute test-definition code or select an arbitrary endpoint.
 

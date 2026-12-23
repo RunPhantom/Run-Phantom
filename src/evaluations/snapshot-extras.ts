@@ -23,8 +23,8 @@ export type CleanText = (value: unknown) => { value: string | null; redacted: bo
  * room that is left, so it can never push out evidence that older checks rely on. Nothing here marks the snapshot as cut:
  * the state of a tool result stays on its own call, and a large result does not make a healthy run unusable.
  */
-export function addSnapshotExtras(snapshot: Snapshot, spans: readonly CapturedSpan[], clean: CleanText): Snapshot {
-  let room = L.MAX_SNAPSHOT - size(snapshot);
+export function addSnapshotExtras(snapshot: Snapshot, spans: readonly CapturedSpan[], clean: CleanText, limit: number = L.MAX_SNAPSHOT): Snapshot {
+  let room = limit - size(snapshot);
   const add = <K extends "toolInventory" | "modelCalls" | "reportedChecks">(key: K, value: Snapshot[K]): boolean => {
     const cost = size({ [key]: value });
     if (cost > room) return false;
@@ -133,7 +133,7 @@ function plain(value: EvidenceValue): unknown {
 }
 
 type FrozenCase = Pick<CaseResult, "case" | "snapshot">;
-const readsResults = (rule: Rule) => (rule.kind === "value" || rule.kind === "shape") && rule.from.in === "toolResult";
+const readsResults = (rule: Rule) => rule.kind === "rubric" ? rule.evidence?.toolResults === true : (rule.kind === "value" || rule.kind === "shape") && rule.from.in === "toolResult";
 /**
  * Makes an experiment fit its limit by giving up evidence that no older check reads. Cases whose checks do not read
  * tool results lose them first. A dataset that fitted before these fields existed always fits.

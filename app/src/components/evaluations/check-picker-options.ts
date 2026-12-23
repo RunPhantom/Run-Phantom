@@ -1,5 +1,6 @@
 import type { Rule } from "../../../../src/evaluations/protocol";
 import type { RunFacts } from "./run-facts";
+import { newRubricDraft } from "./rule-forms/rubric";
 
 export interface CheckOption { id: string; label: string; hint: string; words: string; create: (facts: RunFacts) => Rule }
 interface CheckGroup { title: string; options: CheckOption[] }
@@ -34,7 +35,7 @@ export const CHECK_GROUPS: CheckGroup[] = [
     { id: "model-calls", label: "Makes at most a number of model calls", hint: "Catches agents that loop.", words: "llm steps loop", create: () => ({ kind: "limit", measure: "modelCalls" }) },
   ] },
   { title: "Judge", options: [
-    { id: "judge", label: "A model judges the response", hint: "Sends data to the provider. An experiment asks first.", words: "llm rubric quality openai anthropic", create: () => ({ kind: "rubric", provider: "openai", model: "", rubric: "", threshold: 0.8 }) },
+    { id: "judge", label: "A model judges the response", hint: "Sends data to the provider. An experiment asks first.", words: "llm rubric quality openai anthropic", create: () => ({ kind: "rubric", ...newRubricDraft(), threshold: 1 }) },
   ] },
   { title: "Your code", options: [
     { id: "reported", label: "A check from your own code passes", hint: "Your agent reports it as a span event.", words: "reported custom event runphantom.check", create: facts => ({ kind: "reported", name: only(facts.reported) }) },

@@ -61,19 +61,16 @@ async function command(id: string) {
   return { code, stdout, stderr };
 }
 
-describe("checks that are not available yet", () => {
-  test("saving any of them is refused, by update and by import", async () => {
+describe("the newer kinds of check", () => {
+  test("all of them can be saved, by update and by import", async () => {
     const { datasetId } = service.createDataset({ name: "Regression" });
-    const waiting = everyRule.filter(rule => rule.kind === "rubric" && rule.evidence);
-    expect(waiting).toHaveLength(1);
-    for (const rule of waiting) {
+    let expectedVersion = 1;
+    for (const rule of everyRule) {
       const cases = [{ name: "Case", input: "Question", rules: [rule] }];
-      for (const reply of [await api(`/datasets/${datasetId}`, { expectedVersion: 1, cases }, "PUT"), await api("/datasets/import", { format: "runphantom-evaluations/v1", name: "File", cases })]) {
-        expect(reply.status).toBe(400);
-        expect(reply.body.error).toContain("This check is not available yet");
-      }
+      const updated = await api(`/datasets/${datasetId}`, { expectedVersion: expectedVersion++, cases }, "PUT"), imported = await api("/datasets/import", { format: "runphantom-evaluations/v1", name: "File", cases });
+      expect([rule.kind, updated.status, imported.status]).toEqual([rule.kind, 200, 201]);
+      expect(updated.body.cases[0].rules).toEqual(imported.body.cases[0].rules);
     }
-    expect(store.getRevision(datasetId).version).toBe(1);
   });
   test("judge limits and reuse are refused, not ignored", () => {
     run("one"); const revision = dataset(1), draft = { datasetId: revision.datasetId, name: "Run", assignments: [{ caseId: revision.cases[0].id, runId: "one" }] };

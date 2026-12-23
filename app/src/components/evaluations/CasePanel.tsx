@@ -6,7 +6,7 @@ import type { CaseResult, Rule, RuleResult, Status } from "../../../../src/evalu
 import { useIsCompactWorkspace } from "../../hooks/use-mobile";
 import { Button } from "../ui/button";
 import { CaseOutcomes } from "../verification/RunOutcomes";
-import { JudgeUsageLine } from "./JudgeCost";
+import { JudgeResult } from "./JudgeResult";
 import { ruleLabel } from "./RuleEditor";
 import { measurement, SnapshotPreview } from "./SnapshotPreview";
 import { Outcome } from "./outcome";
@@ -15,7 +15,6 @@ import { datasetPath } from "../../pages/evaluations/legacy-path";
 
 const shown = (value: unknown): string => value === null || value === undefined ? "Unavailable" : typeof value === "string" ? value === "" ? "(Empty text)" : value : JSON.stringify(value);
 export const stepPath = (runId: string, spanId: string) => `/runs/${encodeURIComponent(runId)}/span/${encodeURIComponent(spanId)}`;
-const MET = { yes: "Met", no: "Not met", unknown: "Cannot tell" } as const;
 
 const readsArguments = (rule: Rule | undefined) => rule?.kind === "toolArgument" || rule?.kind === "calls" || (rule?.kind === "value" || rule?.kind === "shape") && (rule.from.in === "toolArgument" || rule.from.in === "toolResult");
 const toolOf = (rule: Rule) => rule.kind === "toolArgument" ? `${rule.name} argument check` : (rule.kind === "value" || rule.kind === "shape") && rule.from.in !== "response" && rule.from.in !== "responseJson" ? `${rule.from.tool} ${rule.from.in === "toolArgument" ? "argument" : "result"} check` : "Tool path check";
@@ -29,11 +28,7 @@ export function CheckDetail({ check, result, index, before = null, shared = fals
       <span className="case-check-verdict">{before && before !== check.status && <><Outcome status={before} /><span aria-hidden="true">→</span><span className="sr-only">then</span></>}<Outcome status={check.status} /></span>
     </div>
     <p className="text-rp-ink-muted [overflow-wrap:anywhere]">{check.reason}</p>
-    {check.requirements && <ul className="space-y-1">{check.requirements.map(({ id, met, note, spanId }) => <li key={id} className="[overflow-wrap:anywhere]">
-      <strong>{MET[met]}:</strong> {rule?.kind === "rubric" ? rule.requirements?.find(item => item.id === id)?.text ?? id : id}{note && <span className="text-rp-ink-muted"> {note}</span>}
-      {spanId && <> <Link to={stepPath(result.runId, spanId)}>See {step(spanId) ?? "the cited step"}</Link></>}</li>)}</ul>}
-    {check.source === "llm" && <><p aria-label="Model judge score">Score: {measurement(check.score)}</p>
-      {check.reusedFrom ? <p>Kept from <Link to={`/evaluations/experiments/${encodeURIComponent(check.reusedFrom.experimentId)}`}>an earlier experiment</Link>, judged {new Date(check.reusedFrom.judgedAt).toLocaleString()}.</p> : <JudgeUsageLine usage={check.usage} />}</>}
+    {check.source === "llm" && <><p aria-label="Model judge score">Score: {measurement(check.score)}</p><JudgeResult check={check} rule={rule?.kind === "rubric" ? rule : undefined} runId={result.runId} running={check.reason === "Pending evaluation"} /></>}
     {(check.redacted || check.truncated) && <p className="text-rp-warning">{check.redacted ? "Sensitive values were redacted. " : ""}{check.truncated ? "Some expected or actual text was cut short." : ""}</p>}
     {!hidden && <details><summary title={`Evaluator ${check.evaluatorVersion}`}>Expected and actual values</summary><dl className="space-y-2">
       <div><dt className="font-medium">Expected</dt><dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">{shown(check.expected)}</dd></div>
