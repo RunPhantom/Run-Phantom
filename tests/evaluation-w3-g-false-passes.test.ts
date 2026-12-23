@@ -16,10 +16,10 @@ const says = (value: string): Rule => ({ kind: "output", operation: "contains", 
 const input = "Please refund order 4471";
 const time = (ms: number) => (BigInt(ms) * 1_000_000n).toString();
 /** What an instrumented agent sends for one finished run. */
-async function agentRun(text = "Order received.", question = input): Promise<string> {
+async function agentRun(text = "Order received.", question = input, code = 1): Promise<string> {
   const traceId = randomUUID().replaceAll("-", ""), now = Date.now();
   const attributes = Object.entries({ "runphantom.span.kind": "agent_root", "runphantom.input": question, "runphantom.output": text }).map(([key, stringValue]) => ({ key, value: { stringValue } }));
-  await daemon.ok("/v1/traces", { resourceSpans: [{ scopeSpans: [{ spans: [{ traceId, spanId: traceId.slice(0, 16), name: "support-agent", startTimeUnixNano: time(now), endTimeUnixNano: time(now + 5), status: { code: 1 }, attributes }] }] }] });
+  await daemon.ok("/v1/traces", { resourceSpans: [{ scopeSpans: [{ spans: [{ traceId, spanId: traceId.slice(0, 16), name: "support-agent", startTimeUnixNano: time(now), endTimeUnixNano: time(now + 5), status: { code }, attributes }] }] }] });
   return traceId;
 }
 
@@ -116,6 +116,13 @@ test("prompt runs do not push runs of the agent out of the monitor", async () =>
   expect(rows).toMatchObject([{ status: "fail" }, { status: "inconclusive", reason: "A prompt run never ran your agent." }]);
   const listed = async (query: string) => (await daemon.ok<{ runs: Array<{ id: string }>; total: number }>(`/api/runs?envelope=1&limit=8${query}`));
   expect((await listed("&agentsOnly=1")).runs.map(run => run.id)).toEqual([agentRunId]); expect((await listed("")).total).toBe(101); expect((await daemon.call("/api/runs?agentsOnly=yes")).status).toBe(400);
+}, 20_000);
+
+test("prompt runs do not push failed runs of the agent out of the review intake", async () => {
+  const failed = await agentRun("Order received.", input, 2), dataset = await daemon.dataset(Array.from({ length: 50 }, (_, index) => ({ name: `Case ${index}`, input: `${input} ${index}`, rules: [says("Order")] }))), prompt = await daemon.prompt("{{question}}");
+  for (let i = 0; i < 2; i++) await daemon.run(daemon.request(prompt, dataset), { maxCostUsd: 0.9 });
+  const { id } = await daemon.ok<{ id: string }>("/api/review-queues", { name: "Failures" });
+  for (const scope of ["errors", "finished"]) expect(await daemon.ok(`/api/review-queues/${id}/intake/preview`, { scope, samplePercent: 100, limit: 10 })).toMatchObject({ scanned: 1, candidates: [{ runId: failed }] });
 }, 20_000);
 
 test.each(["stop", "MAX_TOKENS"])("a Playground answer too long to read back is still known as a prompt (%s)", async finish => {

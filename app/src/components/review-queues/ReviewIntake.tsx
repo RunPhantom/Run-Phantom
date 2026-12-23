@@ -45,7 +45,7 @@ function SampleForm({ queueId, busy, onStored }: IntakeProps) {
   const watching = watchLimit > 0;
   const disabled = busy || watching || !!pending;
 
-  useRunPhantomEvent<{ runIds?: unknown }>("spans", data => watch.current?.receive(data?.runIds));
+  useRunPhantomEvent<{ runIds?: unknown; promptOnly?: boolean }>("spans", data => watch.current?.receive(data?.promptOnly ? undefined : data?.runIds));
   useRunPhantomEvent("clear", () => { watch.current?.stop(); request.current?.abort(); });
   useLayoutEffect(() => {
     if (watching) stopButton.current?.focus();
