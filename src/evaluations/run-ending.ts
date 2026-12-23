@@ -45,6 +45,11 @@ function sharedReasons(models: readonly EndingStep[]): Map<string, string[]> {
 
 /** Whether a model call could answer. A picture, sound or a label after a failed or cut reply does not make up for it. */
 const canReply = (step: EndingStep) => step.type === "LLM_GENERATION" && !isReplyless(step.attributes, step.output);
+/** The model calls that show how the work went. Where the agent itself asked for nothing but pictures, sound or labels, those are its work. */
+function workOf(steps: readonly EndingStep[]): EndingStep[] {
+  const tools = new Set(steps.filter(step => step.type === "TOOL_CALL").map(step => step.id)), replying = steps.filter(canReply);
+  return replying.some(step => !step.above.some(id => tools.has(id))) ? replying : steps.filter(step => step.type === "LLM_GENERATION");
+}
 
 /** Whether the outermost steps say that the run failed. */
 function crashed({ steps }: EndingEvidence): boolean {
@@ -52,7 +57,7 @@ function crashed({ steps }: EndingEvidence): boolean {
   if (outer.length) { if (outer.some(step => step.failed)) return true; }
   else {
     // Without a step for the whole run each call stands alone, and an early one may have failed and been tried again. A step that ends last, such as saving a session, does not hide one that held the model calls.
-    const working = new Set(steps.flatMap(step => canReply(step) ? step.above.at(-1) ?? step.id : []));
+    const working = new Set(workOf(steps).map(step => step.above.at(-1) ?? step.id));
     if (lastOf(roots)?.failed || lastOf(roots.filter(step => working.has(step.id)))?.failed) return true;
     // An attempt that is made again has no reply. One that replied and then failed is followed by other work.
     if (roots.some(step => step.failed && working.has(step.id) && step.type !== "LLM_GENERATION" && step.output?.trim())) return true;
@@ -90,9 +95,7 @@ function isWrittenBy([whole, ...parts]: readonly string[], written: string): boo
  */
 export function runEnding(evidence: EndingEvidence): RunEnding {
   if (crashed(evidence)) return "failed";
-  const { steps, reply } = evidence, tools = new Set(steps.filter(step => step.type === "TOOL_CALL").map(step => step.id)), replying = steps.filter(canReply);
-  // Where the agent itself asked for nothing but pictures, sound or labels, those calls are its work.
-  const models = replying.some(step => !step.above.some(id => tools.has(id))) ? replying : steps.filter(step => step.type === "LLM_GENERATION");
+  const { steps, reply } = evidence, tools = new Set(steps.filter(step => step.type === "TOOL_CALL").map(step => step.id)), models = workOf(steps);
   const outer = new Set(models.flatMap(step => step.above));
   const reasons = sharedReasons(models);
   const calls = models.map(step => {

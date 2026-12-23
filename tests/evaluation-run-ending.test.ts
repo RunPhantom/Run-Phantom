@@ -140,6 +140,8 @@ describe("a call that cannot reply says nothing about the reply", () => {
     const crashed: Row = { id: "agent", at: 5, end: 18, name: "agent", span_type: "AGENT_ROOT", status: "ERROR" };
     expect(run([crashed, call("s", 20)], { span_type: "INTERNAL", name: "POST /chat" }).ending).toBe("failed");
     expect(run([{ ...crashed, span_type: "INTERNAL", name: "chain" }, model("a", 10, "stop", undefined, { parent_span_id: "agent" }), call("s", 20)], null).ending).toBe("failed");
+    // A chain that made nothing but such a call did its work there. Saving the session afterwards does not make up for its error.
+    expect(run([{ ...crashed, span_type: "INTERNAL", name: "chain" }, call("s", 10, { parent_span_id: "agent" }), { id: "save", at: 30, name: "persist_session" }], null).ending).toBe("failed");
   });
 });
 describe("a run that finished", () => {
