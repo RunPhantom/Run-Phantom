@@ -348,4 +348,15 @@ test("a finished save moves focus to the dataset, unless the reader has moved on
   await page.evaluate(() => new Promise(resolve => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
   await expect(remove).toBeFocused();
   await expect(remove).toBeInViewport();
+
+  await page.goto(`${url}/evaluations/cases/new?datasetId=${datasetId}`);
+  await save("Third name");
+  await page.getByRole("button", { name: "New dataset", exact: true }).click();
+  const name = page.getByRole("dialog").getByRole("textbox", { name: "Dataset name", exact: true });
+  await name.fill("Check");
+  release();
+  await expect(page.getByText(`Revision ${version + 3} · Latest`)).toBeAttached();
+  await page.evaluate(() => new Promise(resolve => { requestAnimationFrame(() => requestAnimationFrame(resolve)); }));
+  await page.keyboard.type("out");
+  await expect(name).toHaveValue("Checkout");
 });
