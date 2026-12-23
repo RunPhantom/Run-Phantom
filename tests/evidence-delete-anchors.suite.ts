@@ -13,11 +13,13 @@ import { evidenceDigest } from "../src/evaluations/evidence-validation";
 import { EvidenceStore } from "../src/evaluations/evidence-store";
 import type { EvidenceAttachment } from "../src/evaluations/evidence-protocol";
 import { WebSocket } from "ws";
+import { skipDiskFlushes } from "./helpers/skip-disk-flushes";
 
 let directory: string, previous: string | undefined, server: Server | undefined, demoDrainUntil = 0;
 let demoStateBeforeTeardown: (() => void) | undefined;
 beforeEach(() => {
   directory = mkdtempSync(join(tmpdir(), "runphantom-f04-delete-")); previous = process.env.RUNPHANTOM_DB_PATH; closeDb(); process.env.RUNPHANTOM_DB_PATH = join(directory, "actual.db");
+  skipDiskFlushes(getDrizzleDb().$client);
   getDrizzleDb().$client.exec("INSERT INTO evaluation_evidence_scopes VALUES('local:local',1,1)");
   demoDrainUntil = 0;
   demoStateBeforeTeardown = undefined;
