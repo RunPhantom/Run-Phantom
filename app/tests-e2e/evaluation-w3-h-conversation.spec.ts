@@ -137,3 +137,21 @@ test("E moves on from a failed streamed answer, and an open fold stays open when
   await expect(page.locator("[data-tool-span-id]")).toHaveCount(5);
   await expect(fold.getByRole("button", { name: /Fold$/ })).toBeFocused();
 });
+
+test("E goes on from a retry that worked, and after a header button was used", async ({ page, runPhantom }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await sendRun(runPhantom.url, RUN, MINUTE, [...conversation([0, 1, 2], [0]), { id: "ok", parent: "root", name: "read_file", kind: "tool", at: 300 }, { id: "bad1", parent: "root", name: "write_file", kind: "tool", at: 350, error: "Denied" },
+    { id: "ok2", parent: "root", name: "read_file", kind: "tool", at: 400 }, { id: "bad2", parent: "root", name: "send_mail", kind: "tool", at: 450, error: "Offline" }]);
+  await page.goto(`${runPhantom.url}/runs/${RUN}`);
+  await pill(page, "ok2").getByRole("button").click();
+  await page.keyboard.press("e");
+  await expect(pill(page, "bad2").getByRole("button")).toBeFocused();
+  await pill(page, "ok").getByRole("button").click();
+  await page.keyboard.press("e");
+  await expect(pill(page, "bad1").getByRole("button")).toBeFocused();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Saved", exact: true })).toBeFocused();
+  await page.keyboard.press("e");
+  await expect(pill(page, "bad2").getByRole("button")).toBeFocused();
+});
