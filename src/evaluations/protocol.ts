@@ -16,7 +16,7 @@ export const EVALUATION_LIMITS = {
 } as const;
 export type Status = "pass" | "fail" | "inconclusive";
 export type BudgetMetric = "inputTokens" | "outputTokens" | "totalTokens" | "durationMs" | "costUsd" | "toolCalls";
-/** Arguments are compared as JSON values. `ignore` holds own-property dot paths removed from both sides first. */
+/** Arguments are compared as JSON values. `ignore` holds own-property dot paths removed from both sides first. In a list, `*` means every entry. */
 export interface CallExpectation {
   name: string;
   args?: { match: "exact" | "partial"; value: unknown; ignore?: string[] };
@@ -274,6 +274,8 @@ export interface CheckOutcome { status: Status; reason: string; actual?: unknown
 export interface CheckModule<R extends { kind: string }> {
   readonly kind: R["kind"];
   readonly version: `${string}:${number}`;
+  /** Set when only some rules of this kind got a new meaning, so the results of all others stay comparable. */
+  versionOf?(rule: R): `${string}:${number}`;
   /** Throws EvaluationError. Returns a rebuilt rule with absent options omitted, never null. */
   parse(value: Record<string, unknown>): R;
   /** Pure and synchronous. No clock, network, database or node import, because the browser loads it. */

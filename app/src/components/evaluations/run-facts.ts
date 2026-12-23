@@ -1,20 +1,22 @@
 import type { Snapshot } from "../../../../src/evaluations/protocol";
 import { evidenceLoss } from "../../../../src/evaluations/checks/tool-evidence";
 import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "../../../../src/evaluations/json-evidence";
+import { EVERY_ENTRY } from "../../../../src/evaluations/checks/json-difference";
 import { isSensitiveKey } from "../../../../src/verification/redaction";
 
 export interface FieldValue { path: string; value: unknown }
 const MAX_FIELDS = 60, MAX_DEPTH = 4;
 
-/** Every value that a path can name, in the order it was captured. Lists show their first entries only. */
-export function fieldsOf(value: unknown): FieldValue[] {
+/** Every value that a path can name, in the order it was captured. Lists show their first entries only, or one field for all entries. */
+export function fieldsOf(value: unknown, entries: "first" | "together" = "first"): FieldValue[] {
   const found: FieldValue[] = [];
   const visit = (item: unknown, path: string, depth: number) => {
     if (found.length >= MAX_FIELDS) return;
-    if (typeof item !== "object" || item === null || depth === MAX_DEPTH) { if (path) found.push({ path, value: item }); return; }
-    const entries = Array.isArray(item) ? item.slice(0, 3).map((entry, index): [string, unknown] => [String(index), entry]) : Object.entries(item);
-    if (!entries.length && path) found.push({ path, value: item });
-    for (const [key, entry] of entries) if (key.trim() && !key.includes(".") && !isSensitiveKey(key)) visit(entry, path ? `${path}.${key}` : key, depth + 1);
+    const add = () => { if (path && !found.some(field => field.path === path)) found.push({ path, value: item }); };
+    if (typeof item !== "object" || item === null || depth === MAX_DEPTH) { add(); return; }
+    const inside = !Array.isArray(item) ? Object.entries(item) : entries === "together" ? item.map((entry): [string, unknown] => [EVERY_ENTRY, entry]) : item.slice(0, 3).map((entry, index): [string, unknown] => [String(index), entry]);
+    if (!inside.length) add();
+    for (const [key, entry] of inside) if (key.trim() && !key.includes(".") && !isSensitiveKey(key)) visit(entry, path ? `${path}.${key}` : key, depth + 1);
   };
   visit(value, "", 0);
   return found;
@@ -28,6 +30,12 @@ export function responseJson(snapshot: Snapshot): unknown {
     if (error instanceof SyntaxError || error instanceof DuplicateJsonKeyError || error instanceof LossyJsonNumberError) return undefined;
     throw error;
   }
+}
+
+/** Whether an ignored path takes a field away as a part of something larger. */
+export function isInside(field: string, ignored: string): boolean {
+  const names = field.split("."), above = ignored.split(".");
+  return above.length < names.length && above.every((name, index) => name === names[index]);
 }
 
 /** Names and paths to offer in a form, so nobody has to remember how a tool or a field is spelled. */

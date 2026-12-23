@@ -41,6 +41,8 @@ Some rules apply to all of them:
 - A field path uses dots, such as `order.items.0.sku`. A path that is not there fails the check.
 - If the model asked for a tool and the trace has no step for it, checks on that tool cannot be decided. If a reply was
   cut, withheld or not captured at all, it might hide such a request, so no tool can be proven unused.
+- An ignored argument of a tool path can name every entry of a list with a star: `items.*.lineId` ignores the line ID of each item
+  and still compares the rest. The number of entries is compared in any case. To leave out the whole list, ignore `items`.
 - Unreadable, redacted, masked or cut-off values cannot be checked. They are never treated as empty.
 - A mask is a marker in brackets such as `[REDACTED]`, `<masked>` or `<EMAIL_ADDRESS>`, four or more stars, or a crossed-out
   group such as `XXX-XX-1234`. A mask in another form is read as ordinary text. Text beside a mask still counts.

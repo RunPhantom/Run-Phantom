@@ -195,7 +195,9 @@ JSON-path checks use `jsonpath:1`. Text, JSON syntax, other budgets and recorded
 error checks retain `code:2`. Tool paths, limits, values and answer shapes use
 `calls:2`, `limit:2`, `value:2` and `shape:2`. The tool versions changed when these checks began to
 need proof that a tool did not run. Results with the earlier versions still open,
-but they cannot be compared with newer ones, and the comparison says so. Model
+but they cannot be compared with newer ones, and the comparison says so. A tool path
+whose ignored paths name every entry of a list with `*` uses `calls:3`, because `*` matched
+nothing in a list before. Other tool paths stay on `calls:2`. Model
 rubrics use `rubric:2` so that stricter handling of duplicate fields, rounded
 scores and contradictory completion markers stays visible in the evidence.
 The CLI still reads historical `code:1`, `code:2`, `rubric:1`, `toolargs:1`,

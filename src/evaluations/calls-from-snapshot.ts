@@ -1,5 +1,6 @@
 import { EVALUATION_LIMITS as L, type CallExpectation, type CallsRule, type Snapshot } from "./protocol";
 import { callsCheck } from "./checks/calls";
+import { EVERY_ENTRY } from "./checks/json-difference";
 import { shown } from "./checks/parsing";
 import { evidenceLoss, isAfter, toolInventory, type TimedCall } from "./checks/tool-evidence";
 import { EvaluationError } from "./validation-primitives";
@@ -35,6 +36,8 @@ export function callsFromSnapshot(snapshot: Snapshot, { order, args, ignore = []
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 function differing(a: unknown, b: unknown, path: string, found: string[]): void {
+  // A list of the same length changed inside its entries, so what stayed the same in them is still compared.
+  if (path && Array.isArray(a) && Array.isArray(b) && a.length === b.length) { a.forEach((entry, index) => differing(entry, b[index], `${path}.${EVERY_ENTRY}`, found)); return; }
   if (isRecord(a) && isRecord(b)) {
     for (const key of new Set([...Object.keys(a), ...Object.keys(b)])) if (key && !key.includes(".")) {
       differing(Object.hasOwn(a, key) ? a[key] : undefined, Object.hasOwn(b, key) ? b[key] : undefined, path ? `${path}.${key}` : key, found);
@@ -51,6 +54,6 @@ export function changingPaths(good: Snapshot, other: Snapshot): string[][] {
   return a.map((call, index) => {
     const found: string[] = [];
     if ([call, b[index]].every((item: TimedCall) => evidenceLoss(item.arguments) === null)) differing(call.arguments!.value, b[index].arguments!.value, "", found);
-    return found.slice(0, 20);
+    return [...new Set(found)].slice(0, 20);
   });
 }
