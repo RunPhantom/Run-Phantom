@@ -61,6 +61,46 @@ describe("an agent step that states its reply only as messages", () => {
   });
 });
 
+describe("what an agent step states as its last message", () => {
+  const ANSWER = "Order 4471 was paid on the 3rd and I refunded it today.";
+  const root = (last: object | null, more: Partial<Step> = {}, id = "a"): Step => ({ id, name: "invoke_agent support", at: 0, end: 900, ...more, values: { "gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": "support", ...(last ? { "gen_ai.output.messages": J([last]) } : {}), ...more.values } });
+  const says = (content: string) => ({ role: "assistant", parts: [{ type: "text", content }] });
+  const chat = (id: string, at: number, text: string | null, more: { shown?: string; asks?: boolean; parent?: string } = {}): Step => ({ id, parent: more.parent ?? "a", name: "chat", at, end: at + 50, failed: text === null, values: { "gen_ai.operation.name": "chat", "gen_ai.request.model": "gpt-4.1-mini", "gen_ai.input.messages": messages("user", more.shown ?? QUESTION),
+    ...(text === null ? {} : { "gen_ai.output.messages": more.asks ? J([{ role: "assistant", parts: [{ type: "text", content: text }, { type: "tool_call", id: "c1", name: "lookup_order", arguments: {} }] }]) : messages("assistant", text), "gen_ai.response.finish_reasons": [more.asks ? "tool_calls" : "stop"] }) } });
+  const tool = (at: number): Step => ({ id: "f", parent: "a", name: "execute_tool lookup_order", at, end: at + 20, values: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "lookup_order", "gen_ai.tool.call.id": "c1", "gen_ai.tool.call.result": "paid" } });
+
+  test("is no reply when it asks for a tool", () => {
+    const LOOK = "Let me look up order 4471 for you first.";
+    for (const last of [{ role: "assistant", parts: [{ type: "text", content: LOOK }, { type: "tool_call", id: "c1", name: "lookup_order", arguments: {} }] }, { role: "assistant", content: LOOK, tool_calls: [{ id: "c1", function: { name: "lookup_order", arguments: "{}" } }] }]) {
+      const seen = run([root(last), chat("b", 10, LOOK, { asks: true }), tool(70)]);
+      expect(seen.ending).toBe("unanswered");
+      expect(evaluateRule(never, seen).status).toBe("inconclusive");
+    }
+  });
+  test("is no reply when it is empty, so the words of the model count", () => {
+    expect(run([root(says("")), chat("b", 10, ANSWER)])).toMatchObject({ ending: "finished", output: { value: ANSWER, complete: true } });
+  });
+  test("may add to what the model wrote, also after another call failed", () => {
+    const sources = says(`${ANSWER}\n\nSources: orders`);
+    for (const shown of ["Which topic is this? Refund order 4471", `As a careful assistant, answer: ${QUESTION}`]) {
+      const seen = run([root(sources), chat("b", 10, null, { shown }), chat("d", 70, ANSWER)]);
+      expect(seen.ending, shown).toBe("finished");
+      expect(evaluateRule(never, seen).status).toBe("pass");
+    }
+  });
+  test("is not made up for by a title that is written through a tool", () => {
+    const title = chat("d", 70, "Refund", { shown: "Write a title", asks: true });
+    expect(run([root(says("Sorry, something went wrong.")), chat("b", 10, null), title]).ending).toBe("modelFailed");
+    // A call whose tool really ran went on with the work.
+    expect(run([root(says("Sorry, that order is closed.")), chat("b", 10, null), title, tool(130)]).ending).toBe("finished");
+  });
+  test("decides only for a single agent, because the last of several answers", () => {
+    const triage = root(says("This is about billing."), { parent: "e", at: 10, end: 300 }), billing = root(says(ANSWER), { parent: "e", at: 310, end: 800, name: "invoke_agent billing", values: { "gen_ai.agent.name": "billing" } }, "c");
+    const seen = run([{ id: "e", name: "POST /chat", at: 0, end: 900, values: { "http.request.method": "POST" } }, triage, chat("b", 20, "This is about billing."), billing, chat("d", 320, ANSWER, { parent: "c" })]);
+    expect(seen).toMatchObject({ ending: "finished", output: { value: ANSWER } });
+  });
+});
+
 test("every documented reason for a reply that is not whole is known", () => {
   const ending = (reason: string) => run([{ id: "a", name: "invoke_agent support", at: 0, end: 900, values: { "gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": "support", "gen_ai.input.messages": messages("user", QUESTION) } },
     { id: "b", parent: "a", name: "chat", at: 10, end: 100, values: { "gen_ai.operation.name": "chat", "gen_ai.request.model": "model", "gen_ai.input.messages": messages("user", QUESTION), "gen_ai.output.messages": messages("assistant", "The order"), "gen_ai.response.finish_reasons": [reason] } }]).ending;

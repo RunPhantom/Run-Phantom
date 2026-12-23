@@ -204,7 +204,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     try {
       const match = normalizeStoredSpan({ ...row, attributes: attrsAvailable ? row.attributes : null,
         input_payload: unavailableInput ? null : row.input_payload, output_payload: unavailableOutput ? null : row.output_payload });
-      normalized = match.normalized; adapterInput = match.inputPayload; adapterOutput = match.outputPayload ?? (row.span_type === "AGENT_ROOT" ? lastGenAiReply(attrs["gen_ai.output.messages"]) : undefined);
+      normalized = match.normalized; adapterInput = match.inputPayload; adapterOutput = match.outputPayload;
     } catch { warn("A span's SDK payload could not be normalized."); }
     const input = unavailableInput ? null : row.input_payload ?? adapterInput ?? (typeof attrs["runphantom.input"] === "string" ? attrs["runphantom.input"] : null);
     const inputSource: ToolArgumentEvidence["source"] = row.input_payload !== null ? "inputPayload" : adapterInput !== undefined ? "adapterInput"
@@ -271,6 +271,9 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
       innerAgent = inner[0]; mainGenerations = generationsOf([outer, innerAgent]);
     }
   }
+  // With several agents, the model call that ended last shows which of them had the last word.
+  const speaker = innerAgent ?? (agentRoots.length === 1 ? agentRoots[0] : undefined);
+  if (speaker && speaker.output === null && !speaker.row.unavailable?.output) speaker.output = lastGenAiReply(speaker.attrs["gen_ai.output.messages"]) ?? null;
   const agentsWith = (text: "input" | "output") => {
     const own = agentRoots.filter((view) => view[text] !== null);
     return own.length || !innerAgent || innerAgent[text] === null ? own : [innerAgent];
