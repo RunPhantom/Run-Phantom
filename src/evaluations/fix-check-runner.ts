@@ -354,7 +354,7 @@ export class FixCheckRunner {
     if (written.length) { end(record => { record.changedDuring = written; record.problem = `Files changed while ${record.agent} was starting, so its code is not known. Check again. A file that the agent writes itself belongs in .gitignore.`; }); return; }
     const foreign = !endpoint.attemptedStart;
     if (foreign && canStartAgent(original.agent)) {
-      end(record => { record.problem = `${record.agent} was already running and was not started by Run Phantom, so it may still use older code. Stop the process at ${new URL(endpoint.config!.url!).host}, then check again. Run Phantom then starts it with the code on disk.`; });
+      end(record => { record.problem = `${record.agent} was already running and Run Phantom cannot restart it, so it may still use older code. Stop the process at ${new URL(endpoint.config!.url!).host}, then check again. Run Phantom then starts it with the code on disk.`; });
       return;
     }
     const read = () => version(folder);

@@ -1,8 +1,9 @@
 import fs from "fs";
 import path from "path";
 import os from "os";
+import net from "net";
 import { spawn } from "child_process";
-import { rememberStartedAgent, stopStartedAgents } from "./replay-processes";
+import { listStartedAgents, rememberStartedAgent, stopStartedAgents } from "./replay-processes";
 
 const STATE_DIR = path.join(os.homedir(), ".runphantom");
 const AGENTS_CONFIG_PATH = path.join(STATE_DIR, "agents.json");
@@ -734,6 +735,21 @@ export function canStartAgent(eventName: string): boolean {
   try { return !!parseSimpleAgentsYaml(fs.readFileSync(configPath, "utf8"))[name]?.command; } catch { return false; }
 }
 
+const START_MS = 10_000;
+/** For a process that is still running, because loading a model or a large program takes longer. */
+const SLOW_START_MS = 60_000;
+
+/** The ports where an agent could answer that something holds already, also when it is too busy to say who it is. */
+async function heldAgentPorts(config: AgentConfig): Promise<Set<number>> {
+  const ports = new Set(Array.from({ length: REPLAY_PORT_END - REPLAY_PORT_START + 1 }, (_, index) => REPLAY_PORT_START + index));
+  if (isValidPort(config.lastSeenPort)) ports.add(config.lastSeenPort);
+  const held = await Promise.all([...ports].map(port => new Promise<number[]>(resolve => {
+    const socket = net.connect({ port, host: "127.0.0.1" }), done = (found: number[]) => { socket.destroy(); resolve(found); };
+    socket.once("connect", () => done([port])).once("error", () => done([])).setTimeout(1_000, () => done([port]));
+  })));
+  return new Set(held.flat());
+}
+
 /**
  * `restart` first stops this agent if Run Phantom started it, because a process keeps the code that it loaded. When the result then says
  * `attemptedStart: false`, somebody else runs the agent and its code is unknown.
@@ -780,10 +796,13 @@ export async function ensureAgentEndpointDetailed(eventName: string, { restart =
       reason: "not_registered",
     };
   }
+  const held = await heldAgentPorts(config);
   const logPath = await spawnReplayCommand(name, config) ?? replayLogPath(config) ?? undefined;
+  /** An answer from a port that was held before is not from the process that was just started. */
+  const isStarted = (found: AgentConfig) => { const port = effectivePort(new URL(found.url!)); return port !== null && !held.has(port); };
 
-  const deadline = Date.now() + 10_000;
-  while (Date.now() < deadline) {
+  const startedAt = Date.now();
+  while (Date.now() < startedAt + START_MS || Date.now() < startedAt + SLOW_START_MS && (await listStartedAgents(STATE_DIR)).some(agent => agent.eventName === name)) {
     await new Promise(resolve => setTimeout(resolve, 300));
     const healthy = await findHealthyAgent(name, config);
     if (healthy?.url) {
@@ -791,7 +810,7 @@ export async function ensureAgentEndpointDetailed(eventName: string, { restart =
         eventName: name,
         config: { ...config, ...healthy },
         registered: true,
-        attemptedStart: true,
+        attemptedStart: isStarted(healthy),
         command: config.command,
         cwd: config.cwd,
         logPath,
@@ -803,7 +822,7 @@ export async function ensureAgentEndpointDetailed(eventName: string, { restart =
         eventName: name,
         config: rescanned[name],
         registered: true,
-        attemptedStart: true,
+        attemptedStart: isStarted(rescanned[name]),
         command: config.command,
         cwd: config.cwd,
         logPath,
