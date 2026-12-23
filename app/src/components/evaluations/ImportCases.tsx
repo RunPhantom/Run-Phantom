@@ -14,13 +14,15 @@ import { CheckSentence } from "./CheckSentence";
 import { readCheck } from "./check-text";
 import { UnfinishedText } from "./rule-forms/form";
 import { runFacts } from "./run-facts";
-import { useWarnBeforeUnload } from "./unsaved-work";
+import { useConfirmLoss, useUnsavedWork } from "./unsaved-work";
 
 const FIELDS: ReadonlyArray<{ field: keyof ColumnMatch; label: string; none: string }> = [
   { field: "input", label: "Input", none: "Choose a column" }, { field: "name", label: "Case name", none: "Use the input" }, { field: "expectedAnswer", label: "Expected answer", none: "None" },
   { field: "tags", label: "Tags", none: "None" }, { field: "key", label: "Stable key", none: "Create from the name" },
 ];
 const NO_RUN = runFacts();
+/** "file" is what choosing another file drops. */
+const BELONGS_TO = ["file"] as const;
 const SHOWN_ROWS = 3, SHOWN_PROBLEMS = 50;
 const text = (value: unknown) => typeof value === "string" ? value : value === undefined || value === null ? "" : JSON.stringify(value);
 const message = (cause: unknown) => cause instanceof Error ? cause.message : "Could not finish this.";
@@ -39,7 +41,8 @@ export function ImportCases({ fileName, table, onCancel, onImported }: { fileNam
   const [saved, setSaved] = useState<DatasetRevision[]>([]);
   const heading = useRef<HTMLHeadingElement>(null), reasonId = useId();
   useEffect(() => { heading.current?.focus(); }, []);
-  useWarnBeforeUnload(true);
+  const confirmLoss = useConfirmLoss();
+  useUnsavedWork(true, "file and its checks", BELONGS_TO);
   const answerCheck = contains && match.expectedAnswer !== undefined, checkCount = drafts.length + Number(answerCheck);
 
   const rules = useMemo((): { rules: Rule[]; problem: string } => {
@@ -115,7 +118,7 @@ export function ImportCases({ fileName, table, onCancel, onImported }: { fileNam
       {error && <p role="alert" className="text-13 text-rp-danger">{error}</p>}
       <div className="flex flex-wrap items-center gap-3">
         <Button loading={busy} disabled={!!outcome.problem} aria-describedby={outcome.problem ? reasonId : undefined} onClick={() => void run()}>{locked ? `Import the remaining ${plural(datasets.length - saved.length, "dataset")}` : `Import ${plural(ready, "case")}${datasets.length > 1 ? ` as ${datasets.length} datasets` : ""}`}</Button>
-        <Button variant="ghost" onClick={onCancel}>Choose another file</Button>
+        <Button variant="ghost" onClick={() => confirmLoss(BELONGS_TO, onCancel)}>Choose another file</Button>
         <DisabledReason id={reasonId} reason={!busy && outcome.problem} />
       </div>
     </section>

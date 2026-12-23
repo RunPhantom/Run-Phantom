@@ -6,6 +6,8 @@ import { evaluationsApi, type DatasetRevision } from "../../api/evaluations";
 import { useImportDraft } from "../../components/evaluations/drafts";
 import { DisabledReason, Field } from "../../components/evaluations/field";
 import { ImportCases } from "../../components/evaluations/ImportCases";
+import { LeaveGuard } from "../../components/evaluations/leave-guard";
+import { useKeepWork } from "../../components/evaluations/unsaved-work";
 import { textareaClass } from "../../components/evaluations/RuleEditor";
 import { Button } from "../../components/ui/button";
 import { PageHeader } from "../../components/ui/typography";
@@ -15,11 +17,14 @@ import { DATASETS_PATH } from "./legacy-path";
 const MAX_IMPORT_BYTES = 2 * 1024 * 1024;
 type CaseFile = { name: string; table: ImportTable };
 
-export function ImportPage() {
+export function ImportPage() { return <LeaveGuard title="Discard this import?"><ImportFile /></LeaveGuard>; }
+
+function ImportFile() {
   const [json, setJson] = useImportDraft();
   const [cases, setCases] = useState<CaseFile | null>(null);
   const { busy, error, perform } = useOperation();
-  const open = useOpenDataset(), saved = useSavedRevision(open);
+  const open = useOpenDataset(), keepWork = useKeepWork();
+  const saved = useSavedRevision(revision => { let path = ""; keepWork(() => { path = open(revision); }); return path; });
   const reasonId = useId();
   const blocker = !json.trim() ? "Choose a file or paste the dataset JSON." : null;
   async function importJson() {

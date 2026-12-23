@@ -441,7 +441,7 @@ describe("evidence that looks whole but is not", () => {
   test("the marks of common redaction tools are known", () => {
     for (const mark of ["****4242", "**** **** **** 4242", "j***@example.com", "sk-****1234", "XXX-XX-1234", "<EMAIL_ADDRESS>", "<PERSON>", "[EMAIL]", "[PII]", "[REDACTED:email]", "[NAME_1]"])
       expect([mark, status(value("toolResult", { is: "notContains", text: "4111" }), {}, `card or person ${mark} here`)]).toEqual([mark, "inconclusive"]);
-    for (const plain of ["**bold** and ***both***", "XXX", "a [link](https://a.test)", "<b>EMAIL</b>", "[1] first", "x * 2 ** 3"]) expect([plain, status(value("toolResult", clean), {}, plain)]).toEqual([plain, "pass"]);
+    for (const plain of ["**bold** and ***both***", "Your total is **129** today", "| **2024** | ok |", "2**100", "XXX", "a [link](https://a.test)", "<b>EMAIL</b>", "[1] first", "x * 2 ** 3"]) expect([plain, status(value("toolResult", clean), {}, plain)]).toEqual([plain, "pass"]);
   });
   test("a masked reply without room for its mark decides nothing", () => {
     const absent: Rule = { kind: "output", operation: "notContains", value: "zz" }, answer = [{ role: "assistant", parts: [{ type: "text", content: "k" }] }], marked = new Set<boolean>();

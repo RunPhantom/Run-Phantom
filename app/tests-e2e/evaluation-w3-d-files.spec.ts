@@ -32,6 +32,13 @@ test("a CSV file becomes cases exactly as written, and every rejected line says 
   await page.getByRole("button", { name: /^Remove check 1/ }).click();
   await expect(check.getByRole("button", { name: /^Import/ })).toHaveAccessibleDescription("Add at least one check. A case without checks cannot fail.");
   await page.getByRole("checkbox", { name: /contains the expected answer/ }).check();
+  for (const leave of [page.getByRole("link", { name: "Reports", exact: true }), check.getByRole("button", { name: "Choose another file" })]) {
+    await leave.click();
+    const question = page.getByRole("alertdialog", { name: "Discard this import?" });
+    await expect(question).toContainText("Your file and its checks will be lost.");
+    await question.getByRole("button", { name: "Cancel" }).click();
+    await expect(check.getByRole("status")).toHaveText("2 ready · 2 rejected");
+  }
   await check.getByRole("button", { name: "Import 2 cases", exact: true }).click();
   await expect(page.getByText("Imported 2 cases.")).toBeVisible();
   const [{ id }] = await (await request.get(`${url}/api/evaluations/datasets`)).json() as Dataset[], saved = await (await request.get(`${url}/api/evaluations/datasets/${id}`)).json() as DatasetRevision;
