@@ -224,3 +224,20 @@ test("text that only starts like JSON is whole, and a call is known by either of
   const items = [{ type: "function_call", id: "fc_1", call_id: "call_1", name: "get", arguments: "{}" }, { type: "function_call_output", call_id: "call_1", output: "res" }];
   expect(only({ "gen_ai.input.messages": items }).messages!.at(-1)).toEqual({ role: "tool", content: "res", toolName: "get" });
 });
+
+test("stored JSON that a length limit cut without a mark makes the prompt incomplete", () => {
+  const message = { "gen_ai.input.messages": [{ role: "user", content: "Where is it?" }] }, cut = (value: unknown) => JSON.stringify(value).slice(0, -6);
+  const tool = { name: "search", description: "Finds things", parameters: { type: "object" } };
+  for (const attributes of [{ "gen_ai.tool.definitions": cut([tool]) }, { "gen_ai.system_instructions": cut([{ type: "text", content: "Rule one." }]) }, { "llm.tools.0.tool.json_schema": cut(tool) },
+    { "llm.request.functions.0.name": "search", "llm.request.functions.0.parameters": cut(tool.parameters) }, { "ai.prompt.tools": [cut(tool)] }]) {
+    const call = only({ ...message, ...attributes });
+    expect(call.messagesComplete).toBe(false);
+    expect(promptFill([call]).blocks.some(block => block.cut)).toBe(true);
+  }
+  expect(only({ ...message, "gen_ai.system_instructions": cut([{ type: "text", content: "Rule one." }]) }).messages![0]!.content).toStartWith("Rule");
+  const blocks = cut([{ type: "text", text: "First" }, { type: "text", text: "Second part" }]);
+  expect(only({ "gen_ai.prompt.0.role": "user", "gen_ai.prompt.0.content": blocks })).toMatchObject({ messagesComplete: false, messages: [{ role: "user" }] });
+  // Text and tool results that only look like broken JSON are what was sent.
+  for (const role of ["user", "tool"]) expect(only({ "gen_ai.prompt.0.role": role, "gen_ai.prompt.0.content": '{"a": 1, oops' }).messagesComplete).toBe(true);
+  expect(only({ ...message, "gen_ai.system_instructions": "[Rules] Be kind.", "gen_ai.tool.definitions": [tool] }).messagesComplete).toBe(true);
+});
