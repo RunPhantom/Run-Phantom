@@ -445,6 +445,8 @@ async function wipeState(
   // Replay command logs use the project basename in the filename, and each owner of the database has a lock file, so glob.
   try {
     for (const entry of fs.readdirSync(root)) {
+      // This command holds the lock of the daemon, and removes that file when it lets go.
+      if (!opts.dryRun && entry === "runphantom.db.hook-owner.lock") continue;
       if (/^replay-.*\.log$/.test(entry) || /^runphantom\.db\.[\w.-]+\.lock$/.test(entry)) {
         await removePath(path.join(root, entry), "Run Phantom state", opts);
       }
@@ -537,7 +539,7 @@ export async function runUninstall(opts: RunUninstallOptions = {}): Promise<RunU
 
   // The steps above take a while, and what they waited for may have been a daemon that has started since.
   const database = path.join(stateDir(homeDir), "runphantom.db");
-  let hold: ReturnType<typeof holdDatabase> = null;
+  let hold: ReturnType<typeof holdDatabase> = null, wiped = false;
   if (wipe && !dryRun && !daemonStopFailed && !hookCleanupFailed) {
     // Held until everything is deleted, so that no daemon starts to use what is about to go.
     let reason = "";
@@ -546,14 +548,14 @@ export async function runUninstall(opts: RunUninstallOptions = {}): Promise<RunU
   }
   try {
   if (wipe && !daemonStopFailed && !hookCleanupFailed) {
-    await wipeState(homeDir, { dryRun, removed, failures });
+    await wipeState(homeDir, { dryRun, removed, failures }); wiped = true;
   } else if (wipe) {
     warnings.push("skipped local state wipe because daemon or hook cleanup did not complete");
   }
 
   if (!daemonStopFailed && !hookCleanupFailed) removeBinary(opts.execPath ?? process.execPath, homeDir, { dryRun, removed, warnings, failures });
   else warnings.push("kept the Run Phantom binary because daemon or hook cleanup must be retried");
-  } finally { hold?.release(); }
+  } finally { hold?.release(wiped || undefined); }
 
   if (!dryRun) cleanupEmptyStateDirs(homeDir);
   warnings.push(...keptData(homeDir, wipe && !daemonStopFailed && !hookCleanupFailed));

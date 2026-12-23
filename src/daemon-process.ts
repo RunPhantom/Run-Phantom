@@ -89,9 +89,9 @@ export function databaseInUse(databasePath: string): boolean {
 
 /**
  * Takes the lock of a daemon, so that none can start to use the database until `release`. Null when one uses it.
- * The lock file needs no database: a daemon creates both.
+ * The lock file needs no database: a daemon creates both. It goes with `release` when it was not there before, or when `remove` is set.
  */
-export function holdDatabase(databasePath: string): { release(): void } | null {
+export function holdDatabase(databasePath: string): { release(remove?: boolean): void } | null {
   let file: string;
   try { file = path.join(realpathSync(path.dirname(databasePath)), path.basename(databasePath)); } catch { return { release() {} }; }
   try { file = realpathSync(file); } catch { /* No database yet. */ }
@@ -99,10 +99,12 @@ export function holdDatabase(databasePath: string): { release(): void } | null {
   const existed = existsSync(file), lock = new Database(file, { readwrite: true, create: true });
   try { lock.exec("PRAGMA busy_timeout=0"); lock.exec("BEGIN EXCLUSIVE"); }
   catch (error) { lock.close(); if ((error as { code?: string }).code === "SQLITE_BUSY") return null; throw error; }
-  return { release() {
-    // A file that was not there before goes while it is held. Windows removes no open file and keeps it.
-    if (!existed) try { rmSync(file, { force: true }); } catch { /* It is empty and harmless. */ }
+  return { release(remove = !existed) {
+    const drop = () => { try { rmSync(file, { force: true }); } catch { /* It is empty and harmless. */ } };
+    // It goes while it is held, or the lock of a daemon that takes it next would go. Windows removes no open file, so there it goes afterwards.
+    if (remove && process.platform !== "win32") drop();
     lock.close();
+    if (remove && process.platform === "win32") drop();
   } };
 }
 
