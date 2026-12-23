@@ -1,16 +1,21 @@
 import { UNAVAILABLE_EVIDENCE, type Snapshot, type ToolArgumentEvidence, type ToolResultEvidence } from "../protocol";
+import * as requested from "../tool-evidence";
 import { isToolName } from "../validation-primitives";
 
 export type ToolCall = Snapshot["tools"][number];
 export type TimedCall = ToolCall & { startedAt: number; endedAt: number };
 
-/** Every verdict about tools rests on a complete list of calls. Returns that list in order, or why it cannot be trusted. */
-export function toolInventory(snapshot: Snapshot): { calls: TimedCall[]; gap: null } | { calls: null; gap: string } {
+/**
+ * Verdicts about tools rest on a complete list of calls. Returns that list in order, or why it cannot be trusted. A check
+ * that only asks about `names` does not depend on what is unknown about other tools.
+ */
+export function toolInventory(snapshot: Snapshot, names?: readonly string[]): { calls: TimedCall[]; gap: null } | { calls: null; gap: string } {
   const unknown = (gap: string) => ({ calls: null, gap });
   if (snapshot.origin === "promptRun") return unknown("A prompt run has no tool steps to check.");
   if (!snapshot.complete) return unknown("The trace has no finished end, so later tool calls may be missing.");
-  if (!snapshot.toolsComplete) return unknown("Some tool steps are missing or unreadable in this trace.");
-  if (snapshot.toolInventory !== "reconciled") return unknown("Saved before Run Phantom checked for missing tool steps. Run this case once more.");
+  if (snapshot.toolInventory !== "reconciled") return unknown("This run was saved before Run Phantom looked for missing tool steps. Run this case once more.");
+  const evidence = requested.toolEvidence(snapshot);
+  if (names ? names.some(name => requested.mayHaveMoreRuns(evidence, name)) : !snapshot.toolsComplete) return unknown(`${requested.doubtReason(evidence, names)}.`);
   const seen = new Set<string>(), calls: TimedCall[] = [];
   for (const tool of snapshot.tools) {
     const { startedAt, endedAt } = tool;
@@ -20,7 +25,7 @@ export function toolInventory(snapshot: Snapshot): { calls: TimedCall[]; gap: nu
     seen.add(tool.spanId);
     calls.push({ ...tool, startedAt, endedAt });
   }
-  if (snapshot.metrics.toolCalls !== calls.length) return unknown("The number of tool calls and the list of tool steps do not agree.");
+  if (snapshot.toolsComplete && snapshot.metrics.toolCalls !== calls.length) return unknown("The number of tool calls and the list of tool steps do not agree.");
   return { calls: calls.sort((a, b) => a.startedAt - b.startedAt || a.endedAt - b.endedAt), gap: null };
 }
 

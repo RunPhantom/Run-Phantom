@@ -107,3 +107,17 @@ export async function chooseReportFiles(scope: Page | Locator, files: Parameters
   await expect(input).toBeEnabled();
   await input.setInputFiles(files);
 }
+
+export const caseEditor = (page: Page) => page.getByRole("form", { name: /^(New|Edit) case$/ });
+/** Adds a check by the words it has in the picker and returns its row, open for editing. */
+export async function addCheck(page: Page, label: string): Promise<Locator> {
+  const rows = caseEditor(page).getByRole("group", { name: /^Check \d$/ }), before = await rows.count();
+  await caseEditor(page).getByRole("button", { name: "Add check", exact: true }).click();
+  await page.getByRole("dialog", { name: "Add a check" }).getByRole("button", { name: label }).click();
+  await expect(rows).toHaveCount(before + 1);
+  return caseEditor(page).getByRole("group", { name: `Check ${before + 1}`, exact: true });
+}
+export async function saveCase(page: Page, dataset: string, version: number): Promise<void> {
+  await caseEditor(page).getByRole("button", { name: "Save case", exact: true }).click();
+  await expect(page.getByText(`Saved in ${dataset}, revision ${version}.`)).toBeVisible();
+}

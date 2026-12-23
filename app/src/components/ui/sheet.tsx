@@ -44,18 +44,22 @@ const sheetVariants = cva(
 
 interface SheetContentProps
   extends React.ComponentPropsWithoutRef<typeof SheetPrimitive.Content>,
-    VariantProps<typeof sheetVariants> {}
+    VariantProps<typeof sheetVariants> {
+  /** Read aloud when the sheet opens. The content shows its own heading. */
+  title?: string;
+  description?: string;
+}
 
 const SheetContent = React.forwardRef<
   React.ElementRef<typeof SheetPrimitive.Content>,
   SheetContentProps
->(({ side = "right", className, children, ...props }, ref) => (
+>(({ side = "right", title = "Navigation", description = "Sidebar navigation", className, children, ...props }, ref) => (
   <SheetPortal>
     <SheetOverlay />
     <SheetPrimitive.Content ref={ref} className={cn(sheetVariants({ side }), className)} {...props}>
       <VisuallyHidden.Root>
-        <SheetPrimitive.Title>Navigation</SheetPrimitive.Title>
-        <SheetPrimitive.Description>Sidebar navigation</SheetPrimitive.Description>
+        <SheetPrimitive.Title>{title}</SheetPrimitive.Title>
+        <SheetPrimitive.Description>{description}</SheetPrimitive.Description>
       </VisuallyHidden.Root>
       {children}
       <SheetPrimitive.Close className="absolute right-2 top-3 flex size-11 items-center justify-center rounded-control text-rp-ink-muted transition-colors duration-250 ease-standard hover:bg-rp-row-hover hover:text-rp-ink disabled:pointer-events-none">

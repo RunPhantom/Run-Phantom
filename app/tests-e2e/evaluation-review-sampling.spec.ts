@@ -1,5 +1,5 @@
 import { test, expect } from "./fixtures";
-import { createEvaluationDataset, EVALUATION_RUNS, seedEvaluationRuns, startEvaluation } from "./evaluation-fixture";
+import { addCheck, createEvaluationDataset, EVALUATION_RUNS, seedEvaluationRuns, startEvaluation } from "./evaluation-fixture";
 
 test("review a failure group, reconcile a disagreement and preview a rubric", async ({ page, request, runPhantom }) => {
   const url = runPhantom.url;
@@ -20,8 +20,8 @@ test("review a failure group, reconcile a disagreement and preview a rubric", as
   await save.click();
   await expect(coverage).toContainText("agree on 1 of 1");
   await expect(coverage.getByRole("button", { name: "All cases 1" })).toHaveAttribute("aria-pressed", "true");
-  await page.goto(`${url}/evaluations/datasets/${rev.datasetId}`);
-  await page.getByRole("combobox", { name: "Rule type", exact: true }).first().selectOption("rubric");
+  await page.goto(`${url}/evaluations/cases/new?datasetId=${rev.datasetId}`);
+  await addCheck(page, "A model judges the response");
   await page.getByText("Start with a rubric template").first().click();
   await page.getByRole("combobox", { name: "Rubric template", exact: true }).first().selectOption({ label: "Grounding in supplied context" });
   const text = page.getByRole("textbox", { name: "Rubric", exact: true }).first();

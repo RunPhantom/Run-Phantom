@@ -1,4 +1,5 @@
 import { selectPath } from "../verification/state-select";
+import { plural, shown } from "./checks/parsing";
 import { UNAVAILABLE_EVIDENCE, type Rule, type Snapshot, type Status } from "./protocol";
 import { doubtReason, mayHaveMoreRuns, recordedTools, toolEvidence, toolState } from "./tool-evidence";
 import { inOrder } from "./tool-matching";
@@ -14,7 +15,7 @@ type PolicyResult = {
 export function countAttempts(rule: Extract<Rule, { kind: "toolCount" }>, snapshot: Snapshot): PolicyResult {
   const unknown = (reason: string): PolicyResult => ({ status: "inconclusive", reason, actual: null, spanIds: [] });
   if (!snapshot.complete || snapshot.toolsComplete && snapshot.metrics.toolCalls !== snapshot.tools.length) {
-    return unknown("Counting requires a complete inventory of tool calls");
+    return unknown("Some tool steps are missing or unreadable in this trace, so calls cannot be counted.");
   }
   const seen = new Set<string>();
   const groups = new Map<string, string[]>();
@@ -22,7 +23,7 @@ export function countAttempts(rule: Extract<Rule, { kind: "toolCount" }>, snapsh
   let largest: string[] = [];
   for (const tool of recordedTools(snapshot)) {
     if (seen.has(tool.spanId) || tool.startedAt === null || tool.endedAt === null || tool.endedAt < tool.startedAt) {
-      return unknown("Tool identity or timing is ambiguous");
+      return unknown("A tool step has an unclear identity or time, so calls cannot be counted.");
     }
     seen.add(tool.spanId);
     if (tool.name !== rule.name) continue;
@@ -46,20 +47,20 @@ export function countAttempts(rule: Extract<Rule, { kind: "toolCount" }>, snapsh
   const observedMax = largest.length;
   const evidence = toolEvidence(snapshot), missingCalls = mayHaveMoreRuns(evidence, rule.name);
   const status = observedMax > rule.max ? "fail" : missingKeys || missingCalls ? "inconclusive" : "pass";
-  const reason = status === "inconclusive" ? missingCalls ? doubtReason(evidence, [rule.name]) : "A matching call lacks a usable string grouping key"
-    : `Observed ${observedMax} attempt(s)${rule.groupBy ? " for the busiest key" : ""} against a limit of ${rule.max}`;
+  const reason = status === "inconclusive" ? missingCalls ? `${doubtReason(evidence, [rule.name])}.` : `A call to ${shown(rule.name)} has no readable text in ${shown(rule.groupBy)}, so repeats cannot be counted.`
+    : `${shown(rule.name)} was called ${plural(observedMax, "time")}${rule.groupBy ? ` with the same ${shown(rule.groupBy)}` : ""}. The limit is ${rule.max}.`;
   return { status, reason, actual: { observedMax, missingKeys }, spanIds: largest };
 }
 
 type PathRule = Extract<Rule, { kind: "tools" }>;
+/** `reason` is set only when nothing could be decided. `explainTools` explains the rest. */
 interface PathResult { status: Status; reason: string }
 
 /** Judge what the recorded calls prove first, then withhold any answer that a tool of unknown state could change. */
 export function checkToolPath(rule: PathRule, snapshot: Snapshot): PathResult {
   const tools = recordedTools(snapshot), names = tools.map(tool => tool.name), evidence = toolEvidence(snapshot);
-  const compared = "Compared the recorded normalized tool calls with the declared requirement";
-  const pass: PathResult = { status: "pass", reason: compared }, fail: PathResult = { status: "fail", reason: compared };
-  const unknown = (reason = doubtReason(evidence, rule.names)): PathResult => ({ status: "inconclusive", reason });
+  const pass: PathResult = { status: "pass", reason: "" }, fail: PathResult = { status: "fail", reason: "" };
+  const unknown = (reason = `${doubtReason(evidence, rule.names)}.`): PathResult => ({ status: "inconclusive", reason });
   const states = rule.names.map(name => toolState(evidence, name));
   switch (rule.operation) {
     case "required":
@@ -79,16 +80,16 @@ export function checkToolPath(rule: PathRule, snapshot: Snapshot): PathResult {
     }
     if (remaining.some(name => !mayHaveMoreRuns(evidence, name))) return fail;
     if (rule.operation === "exact") {
-      if (!validIntervals(tools)) return unknown("Exact order requires complete tool intervals");
+      if (!validIntervals(tools)) return unknown("A tool step has no clear start or end, so the order cannot be checked.");
       const ordered = [...tools].sort((a, b) => a.startedAt! - b.startedAt!);
       if (ordered.some((tool, i) => i > 0 && (tool.startedAt! < ordered[i - 1].endedAt! || tool.startedAt === ordered[i - 1].startedAt))) {
-        return unknown("Exact order is ambiguous for overlapping or simultaneous calls");
+        return unknown("Some tool calls overlap, so their order is unclear.");
       }
       if (!inOrder(ordered.map(tool => tool.name), rule.names)) return fail;
     }
     return evidence.unrecorded?.length === 0 && !remaining.length ? pass : unknown();
   }
-  if (!validIntervals(tools)) return unknown("Tool order requires valid start and end timestamps");
+  if (!validIntervals(tools)) return unknown("A tool step has no clear start or end, so the order cannot be checked.");
   const found = (sequence: readonly string[]) => {
     let previousEnd = -Infinity;
     const selected = new Set<string>();
@@ -106,9 +107,42 @@ export function checkToolPath(rule: PathRule, snapshot: Snapshot): PathResult {
   if (settled.length < rule.names.length && found(settled)) return unknown();
   const relevant = tools.filter(tool => settled.includes(tool.name));
   return relevant.some((a, i) => relevant.slice(i + 1).some(b => a.startedAt! < b.endedAt! && b.startedAt! < a.endedAt!))
-    ? unknown("Requested strict tool order is ambiguous because relevant calls overlap") : fail;
+    ? unknown("Some of these tool calls overlap, so their order is unclear.") : fail;
 }
 
 function validIntervals(tools: Snapshot["tools"]): boolean {
   return tools.every(tool => tool.startedAt !== null && tool.endedAt !== null && tool.endedAt >= tool.startedAt);
+}
+
+const list = (names: readonly string[]) => names.length > 3 ? `${names.slice(0, 3).join(", ")} and ${names.length - 3} more` : names.join(", ");
+const PASSED: Record<ToolsRule["operation"], string> = {
+  required: "Every required tool was called.", forbidden: "No forbidden tool was called.", sequence: "The tools were called in the expected order.",
+  exact: "The run used exactly the expected tool path.", unordered: "The run made exactly the expected calls.", allowed: "Only allowed tools were called.",
+};
+type ToolsRule = Extract<Rule, { kind: "tools" }>;
+/** The reason, the evidence and the steps to cite. A step that explains a failure comes first, because only five are kept. */
+export function explainTools({ operation, names }: ToolsRule, tools: Snapshot["tools"], pass: boolean): [string, string[], string[], string[]] {
+  const called = tools.map(tool => tool.name), all = tools.map(tool => tool.spanId);
+  const say = (reason: string, first: readonly string[] = []): [string, string[], string[], string[]] => [reason, called, names, [...new Set([...first, ...all])]];
+  if (pass) return say(PASSED[operation]);
+  const count = (from: readonly string[], name: string) => from.filter(item => item === name).length;
+  const missing = [...new Set(names)].filter(name => !called.includes(name)).map(shown), wasNever = `${list(missing)} ${missing.length === 1 ? "was" : "were"} never called.`;
+  if (operation === "forbidden" || operation === "allowed") {
+    const index = tools.findIndex(tool => names.includes(tool.name) === (operation === "forbidden"));
+    return say(`${shown(called[index])} was called at step ${index + 1}${operation === "allowed" ? " but is not an allowed tool" : ""}.`, [all[index]]);
+  }
+  if (missing.length && operation !== "exact") return say(wasNever);
+  if (operation === "sequence") {
+    const pair = names.findIndex((name, index) => index > 0 && called.lastIndexOf(name) < called.indexOf(names[index - 1]));
+    if (pair < 0) return say("The tools were not called in the expected order.");
+    return say(`${shown(names[pair])} came before ${shown(names[pair - 1])}.`, [all[called.lastIndexOf(names[pair])], all[called.indexOf(names[pair - 1])]]);
+  }
+  const uneven = [...new Set([...names, ...called])].find(name => count(called, name) !== count(names, name));
+  if (uneven !== undefined) {
+    const got = count(called, uneven), want = count(names, uneven);
+    const reason = got === 0 ? wasNever : want === 0 ? `${shown(uneven)} was called but is not in the expected path.` : `${shown(uneven)} was called ${plural(got, "time")}. Expected ${want}.`;
+    return say(reason, tools.filter(tool => tool.name === uneven).map(tool => tool.spanId));
+  }
+  const step = called.findIndex((name, index) => name !== names[index]);
+  return say(`Step ${step + 1} was ${shown(called[step])}. Expected ${shown(names[step])}.`, [all[step]]);
 }

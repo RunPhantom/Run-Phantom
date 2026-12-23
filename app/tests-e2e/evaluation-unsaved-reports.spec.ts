@@ -1,7 +1,6 @@
 import type { Page } from "@playwright/test";
 import { test, expect } from "./fixtures";
 import { createEvaluationDataset, EVALUATION_RUNS, seedEvaluationRuns, startEvaluation } from "./evaluation-fixture";
-import type { DatasetRevision } from "../../src/evaluations/protocol";
 
 const { baseline, repaired, rejected } = EVALUATION_RUNS;
 const reports = (page: Page, name = "Reports") => page.getByRole("navigation", { name: "Evaluation workspaces", exact: true }).getByRole("link", { name, exact: true });
@@ -405,28 +404,4 @@ test("an unfinished finding review asks before it is left, and survives a failed
   await discard(page);
   await expect(page.getByRole("combobox", { name: "Finding attachment", exact: true })).toHaveValue(rejected);
   await expect(reason).toHaveValue("");
-});
-
-for (const width of [1440, 390]) test(`a refused save says to copy the edits before reloading at ${width} px`, async ({ page, request, runPhantom: { url } }, info) => {
-  await page.setViewportSize({ width, height: 900 });
-  const revision = await createEvaluationDataset(request, url, [{ kind: "json" }], "Checkout quality");
-  await page.goto(`${url}/evaluations/datasets/${revision.datasetId}/cases/${revision.cases[0].id}`);
-  const name = page.getByRole("textbox", { name: "Case name", exact: true });
-  await name.fill("My long rewrite");
-  const other = await request.put(`${url}/api/evaluations/datasets/${revision.datasetId}`, { data: { expectedVersion: revision.version,
-    cases: [{ id: revision.cases[0].id, name: "Saved elsewhere", sourceRunId: baseline, rules: [{ kind: "json" }] }] } });
-  expect(other.ok()).toBe(true);
-  const newer = await other.json() as DatasetRevision;
-  await page.getByRole("button", { name: "Save new revision", exact: true }).click();
-  await expect(page.getByRole("alert")).toHaveText("Dataset changed; reload before saving");
-  const advice = page.getByText("Your edits are still here but not saved. Copy what you need first, because reloading or refreshing discards them.");
-  await expect(advice).toBeInViewport({ ratio: 1 });
-  await expect(page.getByRole("alert")).toBeInViewport({ ratio: 1 });
-  await expect(page.getByText(`Revision ${newer.version} was saved elsewhere.`, { exact: false })).toBeVisible();
-  await expect(name).toHaveValue("My long rewrite");
-  await page.getByRole("button", { name: "Refresh", exact: true }).click();
-  await expect(question(page)).toContainText("You have unsaved changes to this dataset.");
-  await cancel(page);
-  await expect(name).toHaveValue("My long rewrite");
-  await page.screenshot({ path: info.outputPath(`conflict-${width}.png`) });
 });

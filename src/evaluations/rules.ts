@@ -6,8 +6,10 @@ import { isToolName, parseId } from "./validation";
 import { boundJudgeUsage } from "./judge-usage";
 import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 
-import { CONTENT_MISSING, doubtReason, mayHaveMoreRuns, recordedTools, toolEvidence } from "./tool-evidence";
-import { checkToolPath, countAttempts } from "./tool-policy";
+import { doubtReason, CONTENT_MISSING, mayHaveMoreRuns, recordedTools, toolEvidence } from "./tool-evidence";
+import { checkToolPath, countAttempts, explainTools } from "./tool-policy";
+import { explainBudget, explainErrors, explainMismatch } from "./reasons";
+import { shown } from "./checks/parsing";
 import { checkFor, evidenceGap, isNewCodeRule, readsTools } from "./checks";
 import { CODE_EVALUATOR_VERSION, evaluatorVersion, RUBRIC_EVALUATOR_VERSION } from "./evaluator-versions";
 
@@ -90,7 +92,7 @@ export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEv
       reason, actual, expected, spanIds, redacted: false, truncated: false });
   const unknown = (reason: string, actual: unknown = null) => make("inconclusive", reason, actual);
   if (rule.kind === "rubric") return unknown("Model rubric requires the opted-in model evaluator");
-  if (!snapshot.complete) return unknown("Captured trace is incomplete; a finished-run outcome cannot be certified");
+  if (!snapshot.complete) return unknown("The trace has no finished end, so later steps may be missing.");
   const gap = evidenceGap(rule, snapshot);
   if (gap !== null) return unknown(gap);
   // Evidence saved before missing tool steps were looked for could certify that a tool was never called.
@@ -105,22 +107,22 @@ export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEv
     const actual = snapshot.metrics[rule.metric];
     const recorded = snapshot.tools.length;
     if (rule.metric === "toolCalls" && actual === null && recorded > rule.max) {
-      return make("fail", `At least ${recorded} recorded tool calls exceed the declared maximum ${rule.max}`, recorded, rule.max, snapshot.tools.map((tool) => tool.spanId));
+      return make("fail", `Tools were called at least ${recorded} times. The limit is ${rule.max}.`, recorded, rule.max, snapshot.tools.map((tool) => tool.spanId));
     }
-    if (actual === null || !Number.isFinite(actual)) return unknown(rule.metric === "toolCalls" && snapshot.responseContentMissing ? CONTENT_MISSING : `The ${rule.metric} measurement is unavailable`);
-    return make(actual <= rule.max ? "pass" : "fail", `Recorded ${rule.metric} ${actual} ${actual <= rule.max ? "is within" : "exceeds"} the declared maximum ${rule.max}`, actual, rule.max);
+    if (actual === null || !Number.isFinite(actual)) return unknown(rule.metric === "toolCalls" && snapshot.responseContentMissing ? `${CONTENT_MISSING}.` : explainBudget(rule, null));
+    return make(actual <= rule.max ? "pass" : "fail", explainBudget(rule, actual), actual, rule.max);
   }
   if (rule.kind === "errors") {
     const actual = snapshot.metrics.errorSpans;
-    if (actual === null) return unknown("Recorded error count is unavailable");
-    return make(actual <= rule.max ? "pass" : "fail", "Compared recorded error spans with the declared maximum", actual, rule.max);
+    if (actual === null) return unknown("Run Phantom could not tell whether every step succeeded.");
+    return make(actual <= rule.max ? "pass" : "fail", explainErrors(rule.max, actual, snapshot), actual, rule.max, snapshot.tools.filter(tool => tool.error).map(tool => tool.spanId).slice(0, 5));
   }
   // Historical revisions and snapshots can predate tool name validation.
   if (rule.kind === "tools" || rule.kind === "toolCount" || rule.kind === "toolArgument") {
     const names = rule.kind === "tools" ? rule.names : [rule.name];
     if (!names.every(isToolName)) return unknown("A declared tool name is invalid. Save a corrected dataset revision.");
     if (snapshot.toolsComplete && (snapshot.metrics.toolCalls !== snapshot.tools.length || snapshot.tools.some(tool => !isToolName(tool.name)))) {
-      return unknown("Recorded tool identities are incomplete");
+      return unknown("Some tool steps have no clear name, so this trace's tool calls cannot be checked.");
     }
   }
   if (rule.kind === "toolCount") {
@@ -129,7 +131,8 @@ export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEv
   }
   if (rule.kind === "tools") {
     const { status, reason } = checkToolPath(rule, snapshot), tools = recordedTools(snapshot);
-    return make(status, reason, tools.map((tool) => tool.name), rule.names, tools.map((tool) => tool.spanId));
+    if (status === "inconclusive") return make(status, reason, tools.map((tool) => tool.name), rule.names, tools.map((tool) => tool.spanId));
+    return make(status, ...explainTools(rule, tools, status === "pass"));
   }
   if (rule.kind === "toolArgument") {
     const calls = recordedTools(snapshot).filter((tool) => tool.name === rule.name);
@@ -147,40 +150,40 @@ export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEv
       const matches = selected.found && structurallyEqual(selected.value, rule.equals);
       observations.push({ spanId: tool.spanId, found: selected.found, value: selected.value });
       if (rule.match === "any" && matches || rule.match === "all" && !matches) {
-        return make(matches ? "pass" : "fail", matches ? "At least one captured tool call has the declared argument value"
-          : selected.found ? "A captured tool call has a different argument value" : "The declared argument path is absent from a complete captured tool input",
+        const call = `${shown(rule.name)} call ${calls.indexOf(tool) + 1}`;
+        return make(matches ? "pass" : "fail", matches ? `${call} has the expected ${rule.path === "" ? "input" : shown(rule.path)}.` : explainMismatch(`${call} input`, rule.path, selected, rule.equals),
         selected.value, rule.equals, [tool.spanId]);
       }
     }
-    if (missingCalls) return unknown(doubtReason(evidence, [rule.name]));
-    if (unavailable) return unknown("Tool argument or identity evidence is missing, withheld, incomplete, redacted, truncated or invalid");
-    if (!calls.length) return make("fail", "No captured call has the declared tool name", [], rule.name);
+    if (missingCalls) return unknown(`${doubtReason(evidence, [rule.name])}.`);
+    if (unavailable) return unknown(`The input of a call to ${shown(rule.name)} was not captured in full.`);
+    if (!calls.length) return make("fail", `${shown(rule.name)} was never called.`, [], rule.name);
     const pass = rule.match === "all";
-    return make(pass ? "pass" : "fail", pass ? "Every captured call with the declared name has the expected argument value"
-      : "No captured call with the declared name has the expected argument value", observations,
+    return make(pass ? "pass" : "fail", `${pass ? "Every" : "No"} call to ${shown(rule.name)} has the expected ${rule.path === "" ? "input" : shown(rule.path)}.`, observations,
     rule.equals, observations.map(({ spanId }) => spanId));
   }
   const output = snapshot.output;
-  if (!output.complete || output.value === null || UNAVAILABLE_EVIDENCE.test(output.value)) return unknown("The selected response is unavailable, redacted, truncated or ambiguous");
+  if (!output.complete || output.value === null || UNAVAILABLE_EVIDENCE.test(output.value)) return unknown("No complete response was captured.");
   const spanIds = output.spanId ? [output.spanId] : [];
   if (rule.kind === "output") {
     const pass = rule.operation === "equals" ? output.value === rule.value : rule.operation === "contains" ? output.value.includes(rule.value) : !output.value.includes(rule.value);
-    return make(pass ? "pass" : "fail", `Applied ${rule.operation} to the selected captured response`, output.value, rule.value, spanIds);
+    return make(pass ? "pass" : "fail", ({ equals: pass ? "The response is the expected text." : "The response is not the expected text.", contains: pass ? "The response contains the expected text." : "The response does not contain the expected text.",
+      notContains: pass ? "The response does not contain the unwanted text." : "The response contains text it must not." })[rule.operation], output.value, rule.value, spanIds);
   }
   let json: unknown;
   try { json = parseUniqueJsonEvidence(output.value); } catch (error) {
     if (error instanceof DuplicateJsonKeyError) return rule.kind === "json"
-      ? make("pass", "Selected response is valid JSON with duplicate keys. The original text is retained.", output.value, "valid JSON", spanIds)
-      : unknown("Duplicate keys make the captured JSON value ambiguous");
+      ? make("pass", "The response is valid JSON, although a field appears twice.", output.value, "valid JSON", spanIds)
+      : unknown("A field appears twice in the response JSON, so its value is unclear.");
     if (error instanceof LossyJsonNumberError) return rule.kind === "json"
-      ? make("pass", "Selected response is valid JSON; numeric evidence is retained as captured text", output.value, "valid JSON", spanIds)
-      : unknown("Captured JSON numeric values cannot be compared without rounding, overflow or underflow");
-    return make("fail", "Selected response is not valid JSON", output.value, "valid JSON", spanIds);
+      ? make("pass", "The response is valid JSON, although one of its numbers is too long to read exactly.", output.value, "valid JSON", spanIds)
+      : unknown("A number in the response JSON is too long to compare exactly.");
+    return make("fail", "The response is not valid JSON.", output.value, "valid JSON", spanIds);
   }
-  if (rule.kind === "json") return make("pass", "Selected response is valid JSON", json, "valid JSON", spanIds);
+  if (rule.kind === "json") return make("pass", "The response is valid JSON.", json, "valid JSON", spanIds);
   const selected = selectPath(json, rule.path);
-  if (!selected.found) return make("fail", "The declared own-property JSON path is absent from the complete response", null, rule.equals, spanIds);
-  if (UNAVAILABLE_EVIDENCE.test(JSON.stringify(selected.value))) return unknown("Selected JSON value contains unavailable evidence");
+  if (!selected.found) return make("fail", explainMismatch("Response JSON", rule.path, selected, rule.equals), null, rule.equals, spanIds);
+  if (UNAVAILABLE_EVIDENCE.test(JSON.stringify(selected.value))) return unknown("This part of the response is redacted or shortened.");
   const pass = structurallyEqual(selected.value, rule.equals);
-  return make(pass ? "pass" : "fail", "Compared the selected JSON value using structural equality", selected.value, rule.equals, spanIds);
+  return make(pass ? "pass" : "fail", pass ? `Response JSON${rule.path === "" ? "" : `, ${shown(rule.path)}`} is the expected value.` : explainMismatch("Response JSON", rule.path, selected, rule.equals), selected.value, rule.equals, spanIds);
 }

@@ -123,6 +123,8 @@ export interface SnapshotSpan {
   start_time_ms?: number | null; end_time_ms?: number | null; duration_ms?: number | null;
   model?: string | null; provider?: string | null; input_tokens?: number | null; output_tokens?: number | null;
   attributes: string | null; otlp_evidence?: string | null; unavailable?: PayloadUnavailable;
+  /** The whole text of a model step that is over the limit. It answers which tools were asked for, and is never kept. */
+  whole?: { attributes: string | null; receipt: string | null };
 }
 export interface SnapshotMetrics {
   inputTokens: number | null; outputTokens: number | null; totalTokens: number | null;
@@ -161,7 +163,7 @@ export interface Snapshot {
   models: Array<{ provider: string; model: string; requests: number; errorSpans: number | null; inputTokens: number | null; outputTokens: number | null; costUsd: number | null }>;
   redacted: boolean; truncated: boolean;
   agentDefinitions?: CapturedAgentDefinitions;
-  /** Present only when tool requests in model output were matched with executed tool spans. Absent means not captured. */
+  /** Present when tool requests in model output were compared with executed tool spans. `toolsComplete` and the fields beside it hold the answer. Absent means that nobody looked. */
   toolInventory?: "reconciled";
   modelCalls?: number | null;
   reportedChecks?: { complete: boolean; items: ReportedCheck[] };

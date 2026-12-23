@@ -1,0 +1,100 @@
+import { toolInventory, evidenceLoss, type TimedCall } from "./checks/tool-evidence";
+import { plural, shown } from "./checks/parsing";
+import { EVALUATION_LIMITS as L, type Rule, type Snapshot } from "./protocol";
+import { parseRule } from "./validation";
+
+/** `selected` marks checks that describe what went wrong. The others are only worth offering. */
+export interface CheckSuggestion { rule: Rule; selected: boolean; why: string }
+
+const MAX_VALUES = 2, MAX_PAIRS = 2, MAX_PLAIN_TOOLS = 3, ALLOWANCE = 1.2;
+const names = (calls: readonly TimedCall[]) => [...new Set(calls.map(call => call.name))];
+const uses = (calls: readonly TimedCall[], name: string) => calls.filter(call => call.name === name).length;
+
+/** Text values that identify what a call was about. IDs come first, because a repeat of the same ID is a repeat of the same work. */
+function textPaths(value: unknown, path = ""): string[] {
+  if (typeof value === "string") return path && value.trim() ? [path] : [];
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return [];
+  const found = Object.entries(value).flatMap(([key, item]) => key && !key.includes(".") ? textPaths(item, path ? `${path}.${key}` : key) : []);
+  const isId = (item: string) => /(?:^|[._])id$|Id$|ID$/.test(item);
+  return [...found.filter(isId), ...found.filter(item => !isId(item))];
+}
+interface Repeat { name: string; groupBy: string; times: number }
+function repeats(calls: readonly TimedCall[]): Repeat[] {
+  const groups = new Map<string, TimedCall[]>();
+  for (const call of calls) {
+    if (evidenceLoss(call.arguments) !== null) continue;
+    const key = JSON.stringify([call.name, call.arguments!.value]);
+    groups.set(key, [...groups.get(key) ?? [], call]);
+  }
+  return [...groups.values()].filter(group => group.length > 1).map(group => ({ name: group[0].name, times: group.length, groupBy: textPaths(group[0].arguments!.value)[0] ?? "" }));
+}
+
+/** Amounts, order numbers and other figures that the good reply states and this one does not. */
+function missingFigures(good: string, reply: string): string[] {
+  const found = good.match(/[$€£]\s?\d[\d,]*(?:\.\d+)?|(?<![\w.])\d[\d,]*(?:\.\d+)?%?(?![\w])/gu) ?? [];
+  return [...new Set(found.map(item => item.replace(/,$/, "")))].filter(item => item.length > 1 && !reply.includes(item)).slice(0, MAX_VALUES);
+}
+
+/** Proposes checks from a run, and from a good run with the same input when there is one. Never proposes a check that cannot be saved. */
+export function suggestChecks(run: Snapshot, good: Snapshot | null = null, linkedTool: string | null = null): CheckSuggestion[] {
+  const found: CheckSuggestion[] = [];
+  const add = (rule: Rule, selected: boolean, why: string) => {
+    let parsed: Rule;
+    try { parsed = parseRule(rule); } catch { return; }
+    const key = JSON.stringify(parsed);
+    if (!found.some(item => JSON.stringify(item.rule) === key)) found.push({ rule: parsed, selected, why });
+  };
+  const calls = toolInventory(run).calls, goodCalls = good && toolInventory(good).calls;
+
+  if (calls) {
+    const covered = new Set<string>();
+    for (const { name, groupBy, times } of repeats(calls)) {
+      if (goodCalls && repeats(goodCalls).some(item => item.name === name && item.times >= times)) continue;
+      covered.add(name);
+      add({ kind: "toolCount", name, groupBy, max: 1 }, true, `This run called ${shown(name)} ${plural(times, "time")} with the same input.`);
+    }
+    for (const name of goodCalls ? names(calls) : []) {
+      const [here, there] = [uses(calls, name), uses(goodCalls!, name)];
+      if (there && here > there && !covered.has(name)) add({ kind: "toolCount", name, groupBy: "", max: there }, true, `The good run called ${shown(name)} ${plural(there, "time")}. This run called it ${here}.`);
+    }
+  }
+
+  const failedSteps = run.metrics.errorSpans;
+  if (failedSteps) {
+    const failed = run.tools.filter(tool => tool.error), list = [...new Set(failed.map(tool => tool.name))].slice(0, 3).map(shown).join(", ");
+    add({ kind: "errors", max: 0 }, true, list ? `${list} failed in this run.` : `${plural(failedSteps, "step")} failed in this run.`);
+    const recovered = calls && failed.length === failedSteps && failed.every(tool => calls.some(call => call.name === tool.name && !call.error && call.startedAt > (tool.startedAt ?? Infinity)));
+    if (recovered) add({ kind: "errors", max: failedSteps }, false, `${list} failed and then worked. Use this instead to allow it.`);
+  }
+
+  if (calls && goodCalls) {
+    const missing = names(goodCalls).filter(name => !uses(calls, name));
+    if (missing.length) add({ kind: "tools", operation: "required", names: missing.slice(0, 20) }, true, "The good run called this and this run did not.");
+    const first = (from: readonly TimedCall[], name: string) => from.findIndex(call => call.name === name);
+    const order = names(goodCalls).filter(name => uses(calls, name));
+    let pairs = 0;
+    for (let index = 1; index < order.length && pairs < MAX_PAIRS; index++) {
+      const [before, after] = [order[index - 1], order[index]];
+      if (first(calls, after) > first(calls, before)) continue;
+      pairs++;
+      add({ kind: "tools", operation: "sequence", names: [before, after] }, true, `The good run called ${shown(before)} first.`);
+    }
+  }
+
+  if (good?.output.complete && good.output.value !== null) {
+    for (const value of missingFigures(good.output.value, run.output.value ?? "")) add({ kind: "output", operation: "contains", value }, false, "The good run's response says this.");
+  }
+  for (const [metric, label] of good ? [["totalTokens", "tokens"], ["durationMs", "ms"], ["toolCalls", "tool calls"]] as const : []) {
+    const [here, there] = [run.metrics[metric], good!.metrics[metric]];
+    if (here !== null && there && here > there * ALLOWANCE) {
+      add({ kind: "budget", metric, max: Math.ceil(there * ALLOWANCE) }, false, `The good run used ${Math.round(there).toLocaleString("en-US")} ${label}. This run used ${Math.round(here).toLocaleString("en-US")}.`);
+    }
+  }
+
+  if (linkedTool !== null) add({ kind: "tools", operation: "required", names: [linkedTool] }, !found.some(item => item.selected), `You opened this from ${shown(linkedTool)}.`);
+  if (!found.length) {
+    for (const name of calls ? names(calls).slice(0, MAX_PLAIN_TOOLS) : []) add({ kind: "tools", operation: "required", names: [name] }, false, "This run called it.");
+    add({ kind: "errors", max: 0 }, false, "No step may fail.");
+  }
+  return found.slice(0, L.MAX_RULES * 2);
+}

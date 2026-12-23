@@ -1,6 +1,6 @@
 import type { Snapshot } from "./protocol";
 import { couldMean, inNamespace, mayName } from "./tool-matching";
-import { isToolName } from "./validation";
+import { isToolName } from "./validation-primitives";
 
 /**
  * The evidence rule for tool use. Every check that asks whether a tool ran uses it, and nothing else decides it.
