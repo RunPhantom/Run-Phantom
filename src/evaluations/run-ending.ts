@@ -1,6 +1,8 @@
+import { withoutEllipsis } from "./empty-reply";
 import { isReplyless } from "./own-model-calls";
 import { finishReasons, holdsAdkResponse, readFinish, readShown, readReply } from "./run-review/conversation";
 import type { RuleResult, RunEnding, Snapshot } from "./protocol";
+import { isResponseKey } from "./tool-requests";
 
 export const CUT_OFF = /^(?:length|max_?tokens|max_?output_?tokens|model_length|max_?length|token_limit|max_?new_?tokens|error_limit|incomplete|(?:model_)?context_window(?:_exceeded)?|context_length_exceeded)$/;
 export const FILTERED = /^(?:content[-_]?filter(?:ed)?|safety|recitation|blocklist|prohibited_content|guardrail_intervened|refusal|spii|image_safety|image_prohibited_content|image_recitation|language|model_armor|error_toxic)$/;
@@ -24,8 +26,10 @@ export interface EndingEvidence {
   steps: readonly EndingStep[];
   /** The outermost agents, wherever they stand in the trace. */
   agents: ReadonlySet<string>;
-  /** `holder` is the step whose output is the reply. */
-  reply: { value: string | null; spanId: string | null; holder: string | null };
+  /** `holder` is the step whose output is the reply. `unrecorded`: no step of the agent holds a reply, so the text of a model call stands in for it. */
+  reply: { value: string | null; spanId: string | null; holder: string | null; unrecorded?: boolean };
+  /** Whether a call asked only for the tool through which its framework returns the final answer. */
+  answersWithTool?: (id: string) => boolean;
 }
 
 const endOf = ({ ended }: EndingStep) => ended ?? Infinity, startOf = ({ started }: EndingStep) => started ?? Infinity;
@@ -118,7 +122,7 @@ function textsOf(reply: string | null): string[] {
 /** A shorter text can stand in a reply by chance. */
 const MIN_PART = 20;
 function isWrittenBy([whole, ...parts]: readonly string[], written: string): boolean {
-  const own = written.trim(), ends = (text: string) => text.endsWith(own) || text.replace(/\s*(?:…|\.{3})$/, "").endsWith(own);
+  const own = written.trim(), ends = (text: string) => text.endsWith(own) || withoutEllipsis(text).endsWith(own);
   return !!own && whole !== undefined && (whole === own || own.length >= MIN_PART && [whole, ...parts].some(ends));
 }
 
@@ -149,6 +153,15 @@ function cutWithoutAuthor<T extends EndingStep & { finish: string[] }>(calls: re
     if (!madeUp) return cut;
   }
   return null;
+}
+
+/** A provider that runs a tool itself puts the result into the same response, and goes on with its answer. */
+const RAN_BY_PROVIDER = /"(?:tool_call_response|tool_result|web_search_tool_result|code_execution_tool_result|server_tool_call_response|builtin-tool-return)"|"builtin"\s*:\s*true|"(?:web_search|file_search|code_interpreter)_call"/;
+function isOpenRequest({ attributes, finish }: { attributes: Record<string, unknown> | null; finish: readonly string[] }, asks: boolean): boolean {
+  // An object can be generated through a forced tool, and is then the reply.
+  if (Object.hasOwn(attributes ?? {}, "ai.response.object")) return false;
+  if (finish.some(reason => /^(?:tool|function)/.test(reason))) return true;
+  return asks && !Object.entries(attributes ?? {}).some(([key, value]) => isResponseKey(key) && typeof value === "string" && RAN_BY_PROVIDER.test(value));
 }
 
 /**
@@ -208,13 +221,16 @@ export function runEnding(evidence: EndingEvidence): RunEnding {
     if (found) return found;
     if (final.some(reason => BROKEN_OFF.test(reason))) return "modelFailed";
   }
-  return last && (!last.attributes || last.lossy && !last.finish.length) ? "unreadable" : "finished";
+  if (last && (!last.attributes || last.lossy && !last.finish.length)) return "unreadable";
+  // Nobody recorded a reply of the agent, and the last thing that the model did was to ask for a tool. A loop that reached its limit ends like this.
+  return last && reply.unrecorded && isOpenRequest(last, written(last).asks) && !evidence.answersWithTool?.(last.id) ? "unanswered" : "finished";
 }
 
 const WHY: Record<Exclude<RunEnding, "finished" | "unreadable">, string> = {
   failed: "The run ended with an error",
   modelFailed: "The last model call failed",
   cutOff: "The reply was cut off, because the model reached its output limit",
+  unanswered: "The last model call asked for a tool, and no reply of the agent was recorded after it",
   filtered: "The provider stopped the reply before it was complete",
   paused: "The model stopped before it was done, and nothing went on with it",
 };

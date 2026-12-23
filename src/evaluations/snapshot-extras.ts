@@ -5,6 +5,7 @@ import { receiptOf } from "./long-attributes";
 import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 import { EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type CaseResult, type ReportedCheck, type Rule, type Snapshot, type SnapshotSpan, type ToolResultEvidence } from "./protocol";
 import { holdsMask } from "./checks/masks";
+import { isCutJson } from "./empty-reply";
 import { responseIdOf } from "./run-ending";
 import { callId } from "./tool-response";
 import { isToolName } from "./validation-primitives";
@@ -136,19 +137,6 @@ function countModelCalls(spans: readonly CapturedSpan[]): { calls: number; repea
   return real.some(call => enclosing(call).some(outer => !wrappers.has(outer.row.id))) ? null : { calls: real.length, repeats: countRepeats(real) };
 }
 
-/** Half a JSON document is not the text a tool returned. A log line that starts with a bracket is, because it closes it. */
-function isCutJson(text: string): boolean {
-  if (!/^\s*[[{]/.test(text)) return false;
-  let depth = 0, quoted = false;
-  for (let index = 0; index < text.length; index++) {
-    const character = text[index];
-    if (quoted) { if (character === "\\") index++; else if (character === '"') quoted = false; }
-    else if (character === '"') quoted = depth > 0;
-    else if (character === "[" || character === "{") depth++;
-    else if ((character === "]" || character === "}") && depth) depth--;
-  }
-  return depth > 0;
-}
 function readResult({ row, complete, output, outputSource: source }: CapturedSpan, clean: CleanText): ToolResultEvidence {
   const unavailable = (status: Exclude<ToolResultEvidence["status"], "available">): ToolResultEvidence => ({ status, source, format: null, value: null });
   if (!complete) return unavailable("incomplete");
