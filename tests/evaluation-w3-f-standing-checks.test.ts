@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import type { StandingCheckView, StandingPreview } from "../src/evaluations/standing-protocol";
 import { STANDING_LIMITS } from "../src/evaluations/standing-protocol";
-import { agentRoot, LiveDaemon, root, runId, tool, totals } from "./helpers/evaluation-w3-f";
+import { agentRoot, LiveDaemon, modelCall, root, runId, tool, totals } from "./helpers/evaluation-w3-f";
 
 let live: LiveDaemon;
 beforeEach(async () => { live = await new LiveDaemon().start(); });
@@ -426,4 +426,12 @@ test("a run without an agent is counted once when more of its steps arrive, and 
   await put(check, { enabled: false });
   await live.ingest("lost", [root("code-agent")]);
   expect(await live.trend(check.id)).toMatchObject({ unknownAgent: 0, missed: 0 });
+});
+
+test("a run without a recorded model call cannot pass or fail a check on a tool that was not called", async () => {
+  const { id } = await live.check([{ kind: "tools", operation: "forbidden", names: ["issue_refund"] }], { name: "No refund" });
+  await live.ingest("bare", [root()]);
+  await live.ingest("whole", [root(), modelCall]);
+  live.pass(3_000);
+  expect(totals(await live.trend(id))).toEqual({ ...NONE, pass: 1, inconclusive: 1 });
 });

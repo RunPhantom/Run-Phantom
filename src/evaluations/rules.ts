@@ -6,7 +6,7 @@ import { isToolName, parseId } from "./validation";
 import { boundJudgeUsage } from "./judge-usage";
 import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 
-import { doubtReason, CONTENT_MISSING, mayHaveMoreRuns, recordedTools, toolEvidence } from "./tool-evidence";
+import { doubtReason, CONTENT_MISSING, noModelCall, mayHaveMoreRuns, recordedTools, stepsConfirmed, toolEvidence } from "./tool-evidence";
 import { checkToolPath, countAttempts, explainTools } from "./tool-policy";
 import { explainBudget, explainErrors, explainMismatch } from "./reasons";
 import { shown } from "./checks/parsing";
@@ -100,7 +100,7 @@ export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEv
   const gap = evidenceGap(rule, snapshot);
   if (gap !== null) return unknown(gap);
   // Evidence saved before missing tool steps were looked for could certify that a tool was never called.
-  if (options.frozenEvidence && readsTools(rule) && snapshot.toolInventory !== "reconciled") {
+  if (options.frozenEvidence && readsTools(rule) && !stepsConfirmed(snapshot)) {
     if (isNewCodeRule(rule)) return unknown(UNPROVEN_TOOLS);
     // A recorded call stays a fact. Read as if any other tool could be missing, only what the recorded calls prove is left.
     // A masked name can be any tool, an allowed one as well, so it proves nothing.
@@ -118,7 +118,8 @@ export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEv
     if (rule.metric === "toolCalls" && actual === null && recorded > rule.max) {
       return make("fail", `Tools were called at least ${recorded} times. The limit is ${rule.max}.`, recorded, rule.max, snapshot.tools.map((tool) => tool.spanId));
     }
-    if (actual === null || !Number.isFinite(actual)) return unknown(rule.metric === "toolCalls" && snapshot.responseContentMissing ? `${CONTENT_MISSING}.` : explainBudget(rule, null));
+    if (actual === null || !Number.isFinite(actual)) return unknown(rule.metric === "toolCalls" && snapshot.responseContentMissing ? `${CONTENT_MISSING}.`
+      : rule.metric === "toolCalls" && snapshot.modelCallMissing ? `${noModelCall(recorded > 0)}.` : explainBudget(rule, null));
     return make(actual <= rule.max ? "pass" : "fail", explainBudget(rule, actual), actual, rule.max);
   }
   if (rule.kind === "errors") {
