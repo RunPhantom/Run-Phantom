@@ -1,4 +1,5 @@
 import type { GateEvidence } from "./gate";
+import type { MeasuredChange } from "./measured-change";
 import type { CaseHistory, CaseHistoryEntry, Comparison, DatasetHistory, OverviewRow } from "./protocol";
 
 export type RefusalCode = "noBaseline" | "needsRegrade" | "regrading" | "needsConsent" | "candidateOutdated" | "missingRuns" | "knownFailures";
@@ -16,6 +17,8 @@ export interface ReleaseView {
   /** Why the approved baseline cannot be used yet. */
   waiting: { code: RefusalCode | null; message: string } | null;
   comparison: Comparison | null; evidence: GateEvidence;
+  /** Time, tokens and cost of the compared cases. Empty when there is no comparison. */
+  measured: MeasuredChange[];
   /** Why this experiment cannot be approved, or null. */
   approval: string | null;
   /** Some judge checks never got an answer and can be asked again. */

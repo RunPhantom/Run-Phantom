@@ -118,7 +118,7 @@ await play({
     // An experiment of the same revision can be the baseline. One of an older revision cannot.
     agent.reply = answer("ok");
     const [{ id }] = await api<Array<{ id: string }>>("/api/evaluations/datasets"), saved = await run(await api<DatasetRevision>(`/api/evaluations/datasets/${id}`));
-    await expectCode(0, [...GO, "--baseline", saved.experimentIds[0]], /nothing got worse/);
+    await expectCode(0, [...GO, "--baseline", saved.experimentIds[0]], /no result got worse/);
     value.cases[0].name = "Renamed"; save(value);
     await expectCode(2, [...GO, "--apply", "--baseline", saved.experimentIds[0]], /Regrade/);
     // Only the newest regrade of the approved baseline counts. One that stopped is found before anything is sent.
@@ -129,7 +129,7 @@ await play({
       return started;
     };
     await regrade("First");
-    await expectCode(0, [...GO, "--baseline", "approved"], /nothing got worse/);
+    await expectCode(0, [...GO, "--baseline", "approved"], /no result got worse/);
     db().query("UPDATE evaluation_experiments SET summary=json_set(summary,'$.error','Interrupted by daemon restart') WHERE id=?").run(await regrade("Second"));
     const sent = calls.length;
     await expectCode(2, [...GO, "--baseline", "approved"], /Regrade it in the app first/);

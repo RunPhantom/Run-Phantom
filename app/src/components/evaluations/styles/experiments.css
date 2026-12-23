@@ -175,3 +175,13 @@
   .attention-list a, .evaluation-workspace :is(.case-check, .case-panel-body, .history-entry, .baseline-line) a { display: inline-flex; align-items: center; min-height: 44px; }
 }
 @media (min-width: 1024px) { .evaluation-panel:has(.experiment-results) { padding-block: 16px; } }
+.measured-changes { display: grid; gap: 10px; padding: 14px 16px; border: 1px solid var(--rp-line); border-radius: var(--rp-radius-md); overflow-wrap: anywhere; }
+.measured-changes h2 { font-size: 13px; line-height: 20px; font-weight: 500; }
+.measured-changes dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px 24px; }
+.measured-changes dt { color: var(--rp-ink-muted); font-size: 12px; }
+.measured-changes dd { font-size: 12px; line-height: 18px; }
+.measured-changes strong { display: block; font-size: 14px; line-height: 22px; font-weight: 600; font-variant-numeric: tabular-nums; }
+.measured-changes strong[data-missing] { color: var(--rp-ink-muted); font-weight: 500; }
+.evaluation-workspace .measured-changes button { min-height: 24px; padding: 0; color: var(--rp-blue); text-align: left; text-decoration: underline; text-underline-offset: 3px; }
+.measured-changes button:focus-visible { outline: 2px solid var(--rp-focus); outline-offset: 2px; border-radius: 2px; }
+@media (pointer: coarse), (max-width: 600px) { .evaluation-workspace .measured-changes button { min-height: 44px; } }

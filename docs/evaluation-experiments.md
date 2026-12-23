@@ -41,6 +41,18 @@ The page, the report and the command share one decision. See [release gates](../
 
 The sentence about chance is an exact two-sided sign test on the cases that changed. Fewer than six changes can never rule out chance. It is information only and never changes the gate.
 
+## Time, tokens and cost
+
+The gate looks at results only. A candidate can pass every case and still be slower or more expensive, so the comparison also shows the average time, tokens and reported cost of a case on both sides.
+
+- Only cases with a number for every run on both sides count. The page says how many are left out.
+- A case that ran several times counts once, with the average of its runs. One captured run on both sides shows no change and is left out.
+- **Higher in 7 of 8 cases** counts directions, so one slow outlier cannot look like a general change. The sentence about chance is the same sign test as for results.
+- **Largest rise** opens the case that grew most.
+- A run that fails can stop early, which makes it look fast and cheap. The page says how many measured cases did not pass.
+
+These numbers never change the gate. Set a limit under **Details** if they should.
+
 ## HTTP
 
 All paths start with `/api/evaluations`.
@@ -49,7 +61,7 @@ All paths start with `/api/evaluations`.
 | --- | --- |
 | `GET /experiments/:id/regrade-plan?version=N` | What a regrade would change. `mode=unfinished` plans a retry |
 | `POST /experiments/:id/regrade` | `{ name, version, mode, assignments?, judgeConsent?, allowMissing?, acceptFailures? }`. Repeating a request returns the same experiment |
-| `GET /experiments/:id/release?baseline=ID` | The comparison and the evidence behind the gate. `approved` is accepted |
+| `GET /experiments/:id/release?baseline=ID` | The comparison, the measured changes and the evidence behind the gate. `approved` is accepted |
 | `GET`, `POST /datasets/:id/baselines` | List approvals, or approve `{ version, experimentId, note?, acceptFailures? }` |
 | `DELETE /datasets/:id/baselines/current` | End the approval |
 | `GET`, `PUT`, `DELETE /datasets/:id/gate` | Read, set or remove `{ minPassRate, mustPassTags }` |
