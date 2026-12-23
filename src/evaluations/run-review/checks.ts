@@ -29,11 +29,11 @@ export function requirementCheck(requirements: ReadonlyArray<{ id: string; text:
   catch { return { check: null, noCheck: "Only a model could check this, and checks by a model are not available yet." }; }
 }
 
-export const noFailedStep = (): Candidate => ({ rule: { kind: "errors", max: 0 }, sentence: "No step fails" });
+export const noFailedStep = (): Candidate => ({ rule: { kind: "errors", max: 0 }, sentence: "No step fails", limit: "It counts every failed step, also one that worked on a second try or that the reply admits." });
 export const isCalled = (name: string): Candidate => ({ rule: { kind: "tools", operation: "required", names: [name] }, sentence: `${shown(name)} is called` });
 export const replyContains = (value: string): Candidate => ({ rule: { kind: "output", operation: "contains", value }, sentence: `The reply contains “${value}”`, limit: "It asks for this exact text, so change it when the right value changes." });
 export const replyLacks = (value: string): Candidate => ({ rule: { kind: "output", operation: "notContains", value }, sentence: `The reply does not contain “${value}”`, limit: "It recognises this exact text only. Another wrong value passes it." });
-export const resultIs = (tool: string, path: string, value: unknown): Candidate => ({ rule: { kind: "value", from: { in: "toolResult", tool, path, calls: "every" }, test: { is: "equals", value } }, sentence: `${shown(tool)} always returns ${path} as ${JSON.stringify(value)}` });
+
 
 function textPaths(value: unknown, path = ""): string[] {
   if (typeof value === "string") return path && value.trim() ? [path] : [];

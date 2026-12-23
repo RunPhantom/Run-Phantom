@@ -16,7 +16,7 @@ export function temporaryWorkspace(): () => void {
   return () => { closeDb(); if (previous === undefined) delete process.env.RUNPHANTOM_DB_PATH; else process.env.RUNPHANTOM_DB_PATH = previous; rmSync(directory, { recursive: true, force: true }); };
 }
 
-export interface Step { tool: string; args?: unknown; result?: unknown; error?: string; /** Leaves the step out of the trace, as many SDKs do. The answer is still in the next model call. */ unrecorded?: true; /** No answer anywhere. */ unanswered?: true }
+export interface Step { tool: string; args?: unknown; result?: unknown; error?: string; /** Leaves the step out of the trace, as many SDKs do. The answer is still in the next model call. */ unrecorded?: true; /** No answer anywhere. */ unanswered?: true; /** Neighbours with the same number were requested by one model call. */ group?: number }
 export interface Scene {
   id?: string; user?: string; system?: string; steps?: Step[]; reply?: string | null; finish?: string;
   tools?: string[]; history?: unknown[]; ended?: boolean; root?: boolean; failed?: string;
@@ -42,16 +42,18 @@ export function captureScene({ id = "run", user = "How many packs of agarose are
       ...(system ? { "gen_ai.system_instructions": JSON.stringify([{ type: "text", content: system }]) } : {}), ...(tools ? { "gen_ai.tool.definitions": JSON.stringify(tools.map(tool => ({ type: "function", name: tool }))) } : {}) } });
     at += 10; input.push({ role: "assistant", parts });
   };
-  steps.forEach((step, index) => {
-    if (says[index]) input.push({ role: "user", parts: [{ type: "text", content: says[index] }] });
-    const call = `call-${index}`;
-    model(`ask-${index}`, [{ type: "tool_call", id: call, name: step.tool, arguments: step.args ?? {} }], "tool_calls");
-    const result = step.result ?? (step.error ? { error: step.error } : { ok: true });
-    if (!step.unrecorded && !step.unanswered) spans.push({ id: `tool-${index}`, parent, name: `execute_tool ${step.tool}`, type: "TOOL_CALL", status: step.error ? "ERROR" : "OK", start: at, end: at + 5,
-      attributes: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": step.tool, "gen_ai.tool.call.id": call, "gen_ai.tool.call.arguments": JSON.stringify(step.args ?? {}), "gen_ai.tool.call.result": typeof result === "string" ? result : JSON.stringify(result) } });
-    at += 10;
-    if (!step.unanswered) input.push({ role: "tool", parts: [{ type: "tool_call_response", id: call, response: typeof result === "string" ? result : JSON.stringify(result) }] });
-  });
+  for (let from = 0, to = 0; from < steps.length; from = to) {
+    do to++; while (to < steps.length && steps[from].group !== undefined && steps[to].group === steps[from].group);
+    const together = steps.slice(from, to).map((step, offset) => ({ step, index: from + offset, call: `call-${from + offset}`, result: step.result ?? (step.error ? { error: step.error } : { ok: true }) }));
+    if (says[from]) input.push({ role: "user", parts: [{ type: "text", content: says[from] }] });
+    model(`ask-${from}`, together.map(({ step, call }) => ({ type: "tool_call", id: call, name: step.tool, arguments: step.args ?? {} })), "tool_calls");
+    for (const { step, index, call, result } of together) {
+      if (!step.unrecorded && !step.unanswered) spans.push({ id: `tool-${index}`, parent, name: `execute_tool ${step.tool}`, type: "TOOL_CALL", status: step.error ? "ERROR" : "OK", start: at, end: at + 5,
+        attributes: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": step.tool, "gen_ai.tool.call.id": call, "gen_ai.tool.call.arguments": JSON.stringify(step.args ?? {}), "gen_ai.tool.call.result": typeof result === "string" ? result : JSON.stringify(result) } });
+      at += 10;
+      if (!step.unanswered) input.push({ role: "tool", parts: [{ type: "tool_call_response", id: call, response: typeof result === "string" ? result : JSON.stringify(result) }] });
+    }
+  }
   if (reply !== null) model("reply", reply ? [{ type: "text", content: reply }] : [], finish);
   if (root && ended) spans.unshift({ id: "root", parent: null, name: "agent", type: "AGENT_ROOT", status: failed ? "ERROR" : "OK", start: START, end: at, input: user, output: failed ? null : reply, attributes: failed ? { "otel.status.message": failed } : {} });
   insertRun(id, spans);

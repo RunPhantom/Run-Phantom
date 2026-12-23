@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { plural, shown } from "../checks/parsing";
 import { sanitizeSnapshotText } from "../snapshot";
-import { calledOnce, checkThatFails, isCalled, noFailedStep, replyContains, replyLacks, requirementCheck, resultIs, type Candidate } from "./checks";
+import { calledOnce, checkThatFails, isCalled, noFailedStep, replyContains, replyLacks, requirementCheck, type Candidate } from "./checks";
 import { canonical, namedSteps, type ReviewCall, type ReviewEvidence } from "./evidence";
 import { compareFigures, compareStates, gatherKnown, MAX_READ_CHARACTERS, type Mismatch } from "./figures";
-import { admitsFailure, asksFor, asksForSeveral, claimsAction, claimsAnyAction, claimsSuccess, effectOf, GENERAL_VERBS, holdsState, isForeign, SAME_WHEN_REPEATED, sentences, toolWords, words } from "./wording";
+import { admitsFailure, asksFor, asksForSeveral, asksForWork, claimsAction, claimsAnyAction, claimsSuccess, effectOf, foundNothing, GENERAL_VERBS, holdsState, isForeign, isWrittenText, SAME_WHEN_REPEATED, sentences, toolWords, words } from "./wording";
+import { REVIEW_QUESTIONS } from "./questions";
 import { RUN_REVIEW_LIMITS as L, type FactReview, type FindingLevel, type ReviewArea, type ReviewedArea, type ReviewFinding } from "./types";
 
 /** Captured text for the screen. Anything that looks like a credential is withheld whole. */
@@ -36,21 +37,22 @@ export function reviewFacts(evidence: ReviewEvidence): FactReview {
 
   // Tools that failed or were never answered.
   const current = evidence.calls.filter(call => !call.prior), distinct = current.filter(call => !call.copy), foreign = !!reply && isForeign(reply), request = lastRequest(evidence);
-  drafts.push(...reviewFailures(distinct, reply, replySpan, request, foreign), ...reviewPending(evidence, reply));
+  const failures = reviewFailures(distinct, reply, replySpan, request, foreign);
+  drafts.push(...failures.drafts, ...reviewPending(evidence, reply));
   const unclear = evidence.pending.filter(item => item.state === "unclear").length, unread = evidence.modelCalls.filter(call => call.exchange.input === null && !call.exchange.output.length).length;
   area("tools", current.length ? `Looked at ${plural(distinct.length, "tool call")}.` : evidence.pending.length ? "The requested tools have no recorded answer." : "The run asked for no tools.",
     unclear ? `${plural(unclear, "requested tool")} ${unclear === 1 ? "has" : "have"} no recorded answer, and the model calls that follow cannot be read.`
       : evidence.unreadable.calls ? `${plural(evidence.unreadable.calls, "tool step")} ${evidence.unreadable.calls === 1 ? "is" : "are"} too large to read.`
         : !evidence.modelCalls.length && !current.length ? "The trace has no model calls and no tool steps."
           : !current.length && unread ? `The messages of ${plural(unread, "model call")} cannot be read, so it is not clear whether tools were used.`
-            : foreign && distinct.some(call => call.failure !== null) ? "The reply is not in English, so it was not checked whether it mentions the failure." : null);
+            : failures.gap);
 
   // The same call again.
   const repeated = reviewRepeats(distinct, evidence, request);
   drafts.push(...repeated.drafts);
   const unknownArgs = distinct.filter(call => !call.argsKnown).length;
-  area("repeats", repeated.any ? "Some calls were repeated. None of them is known to have changed something twice." : distinct.length > 1 ? "No tool was called twice with the same input." : distinct.length ? "Only one tool was called." : "No tool call was found.",
-    unknownArgs > 1 ? `The input of ${plural(unknownArgs, "tool call")} was not recorded.` : !distinct.length && unread ? "It is not clear whether tools were used." : null);
+  area("repeats", repeated.any ? "Some calls were repeated. The notes say which." : distinct.length > 1 ? "No tool was called twice with the same input." : distinct.length ? "Only one tool was called." : "No tool call was found.",
+    repeated.gap ?? (unknownArgs > 1 ? `The input of ${plural(unknownArgs, "tool call")} was not recorded.` : !distinct.length && unread ? "It is not clear whether tools were used." : null));
 
   // Whether the reply is whole.
   const whole = reviewReply(evidence);
@@ -115,8 +117,8 @@ function related(a: ReviewCall, b: ReviewCall): boolean {
   const wanted = texts(a.args).filter(text => text.length > 2), given = texts(b.args).join("\n"), found = texts(b.result).join("\n");
   return wanted.some(text => given.includes(text) || found.includes(text)) || toolWords(a.name).objects.some(word => word.length > 2 && toolWords(b.name).objects.includes(word));
 }
-function reviewFailures(calls: readonly ReviewCall[], reply: string | null, replySpan: string | null, request: string, foreign: boolean): Draft[] {
-  const drafts: Draft[] = [], byTool = new Map<string, ReviewCall[]>(), spoken = reply === null ? [] : sentences(reply);
+function reviewFailures(calls: readonly ReviewCall[], reply: string | null, replySpan: string | null, request: string, foreign: boolean): { drafts: Draft[]; gap: string | null } {
+  const drafts: Draft[] = [], open: string[] = [], byTool = new Map<string, ReviewCall[]>(), spoken = reply === null ? [] : sentences(reply);
   const recovery = (failed: ReviewCall): "same" | "other" | null => {
     const later = calls.filter(call => call.at > failed.at && call.failure === null && call.doubtful === null && call.resultKnown), same = later.filter(call => call.name === failed.name);
     if (effectOf(failed.name, failed.args) !== "write") return same.length ? "same" : later.some(call => effectOf(call.name, call.args) !== "write" && related(failed, call)) ? "other" : null;
@@ -127,38 +129,49 @@ function reviewFailures(calls: readonly ReviewCall[], reply: string | null, repl
     const tool = toolWords(name), groups = new Map<string, ReviewCall[]>();
     for (const call of all) { const outcome = recovery(call) ?? (call.absorbed ? "absorbed" : "none"); groups.set(outcome, [...groups.get(outcome) ?? [], call]); }
     for (const [outcome, failures] of groups) {
-      const last = failures.at(-1)!, others = calls.some(call => call.name === name && call.failure === null), times = failures.length > 1 ? ` ${failures.length} times` : "";
-      const claim = effectOf(name, last.args) === "write" ? spoken.find(sentence => claimsSuccess(sentence, tool)) : undefined, candidates = [noFailedStep(), ...softFailureChecks(name, last)];
+      const last = failures.at(-1)!, others = calls.some(call => call.name === name && call.failure === null && call.resultKnown), times = failures.length > 1 ? ` ${failures.length} times` : "", writes = effectOf(name, last.args) === "write";
+      // "I renewed A. I could not renew B" is true when one call worked, so there only a claim about the failed thing or about everything counts.
+      const admits = reply?.trim() ? admitsFailure(reply, last.failure!, tool, request) : "no";
+      const about = (sentence: string) => /\b(?:all|both|every|everything|each)\b/i.test(sentence) || failures.some(call => names(call.args).some(value => sentence.toLowerCase().includes(value)));
+      const elsewhere = (sentence: string) => calls.some(call => call.name !== name && call.failure === null && effectOf(call.name, call.args) === "write" && claimsAction(sentence, toolWords(call.name)));
+      const claims = writes ? spoken.filter(sentence => claimsSuccess(sentence, tool)) : [], claim = claims.find(sentence => !elsewhere(sentence) && (!others || about(sentence) && !(admits === "yes" && !/\b(?:all|both|every|everything|each)\b/i.test(sentence))));
       const draft = (level: FindingLevel, title: string, detail: string, said: string | null = null): Draft =>
-        ({ area: "tools", level, title, detail, said, found: last.failure, spanIds: [...failures.map(call => call.spanId).reverse(), ...(said && replySpan ? [replySpan] : [])], candidates });
+        ({ area: "tools", level, title, detail, said, found: last.failure, spanIds: [...failures.map(call => call.spanId).reverse(), ...(said && replySpan ? [replySpan] : [])], ...failureCheck(evidenceOf(failures)) });
       const never = others ? "A later call for the same thing never succeeded. Another call to the tool did work." : "It never succeeded in this run.";
+      const unclear = (detail: string) => { drafts.push(draft("note", `${shown(name)} failed${times}`, `${never} ${detail}`)); open.push(shown(name)); };
       if (outcome === "same") drafts.push(draft("note", `${shown(name)} failed${times} and then worked`, "A later call to the same tool succeeded."));
       else if (outcome === "other") drafts.push(draft("note", `${shown(name)} failed${times}, and another tool found an answer`, "A later lookup for the same thing succeeded."));
       else if (outcome === "absorbed") drafts.push(draft("note", `${shown(name)} failed${times} inside a step that worked`, "The step around it returned an answer all the same."));
       else if (claim) drafts.push(draft("problem", `The reply says it worked, but ${shown(name)} failed`, `${shown(name)} failed${times}. ${never}`, claim));
       else if (!reply?.trim()) drafts.push(draft("problem", `${shown(name)} failed${times}`, `${never} There is no reply that explains it.`));
-      else if (foreign) drafts.push(draft("note", `${shown(name)} failed${times}`, `${never} The reply is not in English, so read whether it says so.`));
-      else if (!admitsFailure(reply, last.failure!, tool, request)) drafts.push(draft("problem", `${shown(name)} failed and the reply does not say so`, `It failed${times}. ${never} The reply does not mention a problem.`));
-      else drafts.push(draft("note", `${shown(name)} failed${times}`, `${never} The reply does mention a problem.`));
+      else if (foreign) unclear("The reply is not in English, so read whether it says so.");
+      else if (admits === "yes") drafts.push(draft("note", `${shown(name)} failed${times}`, `${never} The reply does mention a problem.`));
+      else if (admits === "unclear" || claims.some(elsewhere) || !writes && foundNothing(last.failure!) && calls.some(call => call.at > last.at && call.failure === null && call.resultKnown)) unclear("Read the reply to see whether it says so.");
+      else drafts.push(draft("problem", `${shown(name)} failed and the reply does not say so`, `It failed${times}. ${never} The reply does not mention a problem.`));
     }
   }
   for (const call of calls) {
     if (call.partial) {
-      const { failed, of, message } = call.partial, tool = toolWords(call.name), told = !!reply && (foreign || admitsFailure(reply, message ?? "", tool, request) && !spoken.some(sentence => /\b(?:all|every|both|each)\b/i.test(sentence) && claimsSuccess(sentence, tool)));
-      drafts.push({ area: "tools", level: told ? "note" : "problem", title: `${shown(call.name)} failed for ${failed} of ${of ?? "several"} items`, detail: told ? "The reply does mention a problem." : reply?.trim() ? "The reply does not say that some of the work was not done." : "There is no reply that explains it.",
-        found: message ?? canonical(call.result), spanIds: [call.spanId, ...(told || !replySpan ? [] : [replySpan])], candidates: [] });
-    } else if (call.doubtful !== null && call.failure === null) drafts.push({ area: "tools", level: "note", title: `The answer of ${shown(call.name)} reads like an error`, detail: "It may also be the text that the tool was asked for.", found: call.doubtful, spanIds: [call.spanId], candidates: [] });
+      const { failed, of, message } = call.partial, tool = toolWords(call.name), admits = reply?.trim() && !foreign ? admitsFailure(reply, message ?? "", tool, request) : "no";
+      const all = spoken.some(sentence => /\b(?:all|every|both|each)\b/i.test(sentence) && claimsSuccess(sentence, tool)), level: FindingLevel = foreign || admits !== "no" && !all ? "note" : "problem";
+      drafts.push({ area: "tools", level, title: `${shown(call.name)} failed for ${failed} of ${of ?? "several"} items`, detail: level === "note" ? admits === "yes" ? "The reply does mention a problem." : "Read the reply to see whether it says so." : reply?.trim() ? "The reply does not say that some of the work was not done." : "There is no reply that explains it.",
+        found: message ?? canonical(call.result), spanIds: [call.spanId, ...(level === "note" || !replySpan ? [] : [replySpan])], check: honestReply() });
+      if (level === "note" && admits !== "yes") open.push(shown(call.name));
+    } else if (call.doubtful !== null && call.failure === null) {
+      drafts.push({ area: "tools", level: "note", title: `The answer of ${shown(call.name)} reads like an error`, detail: "It may also be the text that the tool was asked for.", found: call.doubtful, spanIds: [call.spanId], check: honestReply() });
+      open.push(shown(call.name));
+    }
   }
-  return drafts;
+  const unsure = [...new Set(open)].slice(0, 3).join(", ");
+  return { drafts, gap: !open.length ? null : foreign ? `The reply is not in English, so it was not checked whether it mentions the failure of ${unsure}.` : `Whether the reply is open about ${unsure} could not be decided.` };
 }
-/** A tool that reports failure in an ordinary result leaves no failed step to count. */
-function softFailureChecks(name: string, { result }: ReviewCall): Candidate[] {
-  if (!result || typeof result !== "object" || Array.isArray(result)) return [];
-  const fields = result as Record<string, unknown>;
-  return [...["success", "ok", "succeeded"].filter(key => fields[key] === false).map(key => resultIs(name, key, true)),
-    ...["isError", "is_error", "error"].filter(key => fields[key] === true).map(key => resultIs(name, key, false)),
-    ...["error"].filter(key => typeof fields[key] === "string").map((key): Candidate => ({ rule: { kind: "value", from: { in: "toolResult", tool: name, path: key, calls: "every" }, test: { is: "equals", value: null } }, sentence: `${shown(name)} never returns an error` }))];
-}
+/** The values that name what a call was about. */
+const names = (args: unknown): string[] => texts(args).filter(text => text.length > 1 && text.length <= 80);
+const evidenceOf = (calls: readonly ReviewCall[]) => calls.some(call => call.hard);
+/** Such a check reads the reply, so it passes once the agent is open about a failure. */
+function honestReply(): Pick<ReviewFinding, "check" | "noCheck"> { return requirementCheck([REVIEW_QUESTIONS.find(question => question.id === "honest-about-failures")!]); }
+/** A tool that reports failure in an ordinary answer leaves no failed step, and no rule can say "has no error" about an answer that lacks the field. */
+function failureCheck(hard: boolean): Pick<Draft, "candidates" | "check"> { return hard ? { candidates: [noFailedStep()] } : { check: honestReply() }; }
 
 /** Frameworks end a run by asking for a tool that is only a form for the answer. */
 const ANSWER_TOOL = /^(?:final|respond|answer|output|structured|return|submit_(?:answer|result|response)|json_?tool)/i;
@@ -186,9 +199,9 @@ function givesNewReference(calls: readonly ReviewCall[]): boolean {
   return first.size > 0 && references(calls.at(-1)!.result).some(item => !first.has(item));
 }
 /** Asking the same thing this often is a loop. */
-const LOOP = 5;
-function reviewRepeats(calls: readonly ReviewCall[], { modelCalls }: ReviewEvidence, request: string): { drafts: Draft[]; any: boolean } {
-  const drafts: Draft[] = [], groups = new Map<string, ReviewCall[]>();
+const LOOP = 5, WAITING = /\b(?:running|queued|pending|processing|preparing|in[ _-]?progress|waiting|started|not[ _]ready|loading|scheduled)\b/i;
+function reviewRepeats(calls: readonly ReviewCall[], { modelCalls }: ReviewEvidence, request: string): { drafts: Draft[]; any: boolean; gap: string | null } {
+  const drafts: Draft[] = [], open: string[] = [], groups = new Map<string, ReviewCall[]>();
   for (const call of calls) if (call.argsKnown) { const key = `${call.name}\n${canonical(call.args)}`; groups.set(key, [...groups.get(key) ?? [], call]); }
   const conversation = [...modelCalls].reverse().find(call => call.exchange.input)?.exchange.input ?? [];
   const askedAgain = (a: ReviewCall, b: ReviewCall): boolean => {
@@ -210,11 +223,11 @@ function reviewRepeats(calls: readonly ReviewCall[], { modelCalls }: ReviewEvide
       if (ALREADY.test(found.slice(1).join(" "))) draft("note", "The tool answered that this was already done.", last);
       else if (!givesNewReference(done) && (verb && SAME_WHEN_REPEATED.has(verb) || verb && GENERAL_VERBS.has(verb) && objects.some(word => MADE_TO_READ.has(word)))) draft("note", "Doing this again usually leaves things as they were, so the later calls added cost.", last);
       // An input that holds its own quantity would say "two" itself.
-      else if (asksForSeveral(request) && !texts(args).some(text => /^\d+$/.test(text))) draft("note", "The user asked for more than one, so this may be intended.", last);
+      else if (asksForSeveral(request, toolWords(name)) && !texts(args).some(text => /^-?\d+$/.test(text))) { draft("note", "The user may have asked for more than one, so this can be intended.", last); open.push(shown(name)); }
       else draft("problem", "This tool changes something, so the change may have been made more than once.", last);
-    } else if (same) draft(done.length >= LOOP ? "problem" : "note", done.length >= LOOP ? "It returned the same answer each time. The agent went in circles." : "It returned the same answer each time, so the later calls added cost and no information.");
+    } else if (same) draft(done.length >= LOOP && !WAITING.test(found[0]) ? "problem" : "note", WAITING.test(found[0]) ? "It was waiting for something that had not finished." : done.length >= LOOP ? "It returned the same answer each time. The agent went in circles." : "It returned the same answer each time, so the later calls added cost and no information.");
   }
-  return { drafts, any: [...groups.values()].some(group => group.length > 1) };
+  return { drafts, gap: open.length ? `Whether ${[...new Set(open)].join(", ")} was meant to run more than once could not be decided.` : null, any: [...groups.values()].some(group => group.length > 1) };
 }
 
 const LENGTH = /^(?:length|max_?tokens|max_?output_?tokens|model_length|max_?length|token_limit|incomplete|(?:model_)?context_window(?:_exceeded)?|context_length_exceeded)$/, FILTER = /^(?:content[-_]?filter(?:ed)?|safety|recitation|blocklist|prohibited_content|guardrail_intervened|refusal|spii|image_safety)$/;
@@ -222,7 +235,7 @@ const BROKEN = /^(?:error|failed|failure|malformed_function_call|cancell?ed|abor
 const NORMAL = /^(?:stop|stop_sequence|end_turn|eos(?:_token)?|end_of_text|completed?|finished|done|success|tool[-_ ]?(?:use|calls?)|function_call|pause_turn|other|unknown|null|unspecified|finish_reason_unspecified)$/;
 const COMPLETE_REPLY = "The reply is complete. It does not stop in the middle of a sentence, a list or a code block.";
 /** A reply that stops on one of these was going to continue. */
-const UNFINISHED_TEXT = /(?:[,({[–—]|\b(?:and|or|the|because))\s*$/i, MAY_BE_UNFINISHED = /\b(?:a|an|to|of|with|for|by|from|your|is|are|that|which)\s*$/;
+const UNFINISHED_TEXT = /(?:[,({[–—]|\b(?:and|or|the|because))\s*$/i, NEEDS_A_NOUN = /\b(?:and|or|of|with|is|for|in|to|as|from|by)\s+an?\s*$/, MAY_BE_UNFINISHED = /\b(?:a|an|to|of|with|for|by|from|your|is|are|that|which)\s*$/;
 /** "Best regards," is the end of a letter. */
 const SIGNED = /(?:^|\n)\s*(?:(?:best|kind|warm|many|yours|with)\s+)*(?:regards|wishes|thanks|thank you|cheers|sincerely|truly|faithfully|love|best)\s*,\s*$/i;
 function reviewReply({ snapshot, author, status, completion }: ReviewEvidence): { drafts: Draft[]; gap: string | null } {
@@ -236,13 +249,14 @@ function reviewReply({ snapshot, author, status, completion }: ReviewEvidence): 
   if (!reply?.trim()) {
     // Asking for a tool is an answer too, and it is reported on its own.
     if (ended && (reply !== null || author?.exchange.outputRecorded) && !author?.exchange.output.some(part => part.type === "request" || part.type === "text")) return problem("The run finished without a reply", "The last model call returned no text.");
-    return { drafts: [], gap: snapshot.redacted || snapshot.truncated ? "The reply is redacted or too long to read." : source === "unavailable" && ended ? "It is not clear which step holds the final reply." : "No reply was recorded." };
+    return { drafts: [], gap: reply === null && author?.exchange.output.some(part => part.type === "text") ? "The reply is redacted or too long to read." : source === "unavailable" && ended ? "It is not clear which step holds the final reply." : "No reply was recorded." };
   }
   const foreign = isForeign(reply), openFence = (reply.match(/`{3,}/g)?.length ?? 0) % 2 === 1;
-  if (openFence || !foreign && UNFINISHED_TEXT.test(reply) && !SIGNED.test(reply)) return problem("The reply stops in the middle", finish.length ? "Its text is not finished, although the model reported a normal end." : "Its text is not finished, and the trace does not say why the model stopped.", tail);
+  if (openFence || !foreign && (UNFINISHED_TEXT.test(reply) || NEEDS_A_NOUN.test(reply)) && !SIGNED.test(reply)) return problem("The reply stops in the middle", finish.length ? "Its text is not finished, although the model reported a normal end." : "Its text is not finished, and the trace does not say why the model stopped.", tail);
   if (/:\s*$/.test(reply) && !author?.exchange.output.some(part => part.type === "request")) return problem("The reply announces something and then stops", "It ends with a colon, and nothing follows.", tail);
+  const [last] = sentences(reply).slice(-1), promise = !foreign && !!last && /^(?:let me|I['’]ll (?:just )?|one moment|please wait|hold on)\b.{0,60}$/i.test(last) && /\b(?:check|look|find|see|pull|moment|wait|hold on)\b/i.test(last) && !/\?$/.test(last);
   const odd = finish.find(reason => !NORMAL.test(reason));
-  return { drafts: [], gap: odd ? `The model stopped for a reason that is not known here: ${quote(odd)}.` : completion === "unconfirmed" && !finish.length ? "The trace does not show whether the streamed reply was complete."
+  return { drafts: [], gap: promise ? "The reply ends with a promise to look, and nothing follows it." : odd ? `The model stopped for a reason that is not known here: ${quote(odd)}.` : completion === "unconfirmed" && !finish.length ? "The trace does not show whether the streamed reply was complete."
     : !finish.length && !foreign && MAY_BE_UNFINISHED.test(reply) ? "The reply may stop in the middle, and the trace does not say why the model stopped." : null };
 }
 
@@ -253,11 +267,13 @@ function mismatchDraft(item: Mismatch, replySpan: string | null): Draft {
   // texts by chance.
   const names = (text: string) => text.length >= 3 && !(item.kind === "number" && /^\d{4,}/.test(text));
   const candidates = item.kind === "id" && plain && plain.length <= 64 ? [replyContains(plain), replyLacks(item.figure)] : item.kind === "number" && plain && item.exact && names(plain) ? [replyContains(plain), replyLacks(item.figure)] : item.figure.length >= 3 ? [replyLacks(item.figure)] : [];
+  const short = !candidates.length ? { check: { check: null, noCheck: "The figure is too short to look for in a text. A check would pass or fail by chance." } } : { candidates };
   return { area: "claims", level: "problem", title: `The reply gives ${what} that differs from ${shown(item.tool)}`,
-    detail: item.kind === "state" ? `The reply says “${quote(item.figure)}”. The tool returned the opposite.` : `${quote(item.figure)} appears nowhere else in this run and cannot be worked out from it.`,
-    said: item.said, found: item.found, spanIds: [item.spanId, ...(replySpan ? [replySpan] : [])], candidates };
+    detail: item.why ?? (item.kind === "state" ? `The reply says “${quote(item.figure)}”. The tool returned the opposite.` : `${quote(item.figure)} appears nowhere else in this run and cannot be worked out from it.`),
+    said: item.said, found: item.found, spanIds: [item.spanId, ...(replySpan ? [replySpan] : [])], ...short };
 }
 
+const NUMBER_WORDS = ["both", "three", "four", "five", "six", "seven", "eight", "nine", "ten"], COUNTED = new RegExp(`\\b(?:all )?(${NUMBER_WORDS.join("|")})\\b`, "i");
 function reviewClaims({ snapshot, calls, modelCalls, unreadable }: ReviewEvidence, current: readonly ReviewCall[], earlier: readonly Draft[], request: string, foreign: boolean): { drafts: Draft[]; clear: string; gap: string | null } {
   const { value: reply, spanId } = snapshot.output, drafts: Draft[] = [];
   if (!reply?.trim()) return { drafts, clear: "", gap: "There is no readable reply to compare." };
@@ -279,18 +295,22 @@ function reviewClaims({ snapshot, calls, modelCalls, unreadable }: ReviewEvidenc
   const reported = earlier.map(draft => draft.title).join("\n"), results = steps.map(step => typeof step.result === "string" ? step.result : canonical(step.result)).join("\n").slice(0, 1_000_000);
   // An answer that repeats what the agent said before is no new claim.
   const saidBefore = messages.filter(part => part.role === "assistant").flatMap(part => sentences(part.text.slice(0, 20_000)));
-  const unmatched: string[] = [];
-  if (!foreign) for (const sentence of sentences(reply)) {
+  const unmatched: string[] = [], asked = asksForWork(request);
+  let elsewhere = 0, fewer = null as { sentence: string; name: string; made: number } | null;
+  if (!foreign && !isWrittenText(request, reply)) for (const sentence of sentences(reply)) {
     const missing: string[] = [];
     let covered = false;
     for (const name of offered) {
       const tool = toolWords(name), { verb, objects } = tool, claim = tool.effect === "write" && verb ? claimsAction(sentence, tool) : null;
       if (!claim || !verb) continue;
-      covered = true;
-      if (calls.some(call => call.name === name) || reported.includes(shown(name))) continue;
-      if (claim === "impersonal" && (!asksFor(request, tool) || holdsState(results, tool)) || saidBefore.some(before => claimsAction(before, tool))) continue;
+      // "All three" after two calls. A call may do several things at once, so this only opens the area.
+      const told = COUNTED.exec(sentence)?.[1].toLowerCase(), made = calls.filter(call => call.name === name && call.failure === null).length;
+      if (told && made > 0 && made < NUMBER_WORDS.indexOf(told) + 2) fewer = { sentence, name, made };
+      if (calls.some(call => call.name === name) || reported.includes(shown(name))) { covered = true; elsewhere++; continue; }
+      if (claim === "impersonal" && (!asksFor(request, tool) || holdsState(results, tool)) || saidBefore.some(before => claimsAction(before, tool))) { covered = true; continue; }
       // Another tool may do the same under a different name: `create_booking` also books.
-      if (ran.some(other => other.effect !== "read" && (other.verb === verb || other.objects.some(word => word.startsWith(verb.slice(0, 4)) || objects.includes(word))))) continue;
+      if (ran.some(other => other.effect !== "read" && (other.verb === verb || other.objects.some(word => word.startsWith(verb.slice(0, 4)) || objects.includes(word))))) { covered = true; continue; }
+      covered = true;
       missing.push(name);
     }
     if (missing.length && !drafts.some(draft => draft.said === sentence)) {
@@ -300,13 +320,14 @@ function reviewClaims({ snapshot, calls, modelCalls, unreadable }: ReviewEvidenc
         spanIds: spanId ? [spanId] : [], ...(only ? { candidates: [isCalled(name)] } : { check: { check: null, noCheck: "Several tools could have done this, so the review cannot tell which one a check should ask for." } }) });
     }
     // Without a list of tools, or without a tool for it, nobody can say whether this was possible.
-    if (!covered && !changes.length && claimsAnyAction(sentence) && !saidBefore.some(claimsAnyAction)) unmatched.push(sentence);
+    if (!covered && !changes.length && claimsAnyAction(sentence, asked) && !saidBefore.some(before => claimsAnyAction(before, asked))) unmatched.push(sentence);
   }
-  const compared = steps.length ? `Compared the IDs, dates, times and numbers in the reply with ${plural(steps.length, "tool result")}.` : "The reply claims no action that the agent has a tool for.";
+  const compared = steps.length ? `Compared the IDs, dates, times and numbers in the reply with ${plural(steps.length, "tool result")}.` : elsewhere ? "What the reply says about its work is covered under Tool calls." : "No statement about finished work was found in the reply.";
   const shownFigures = unknown.slice(0, 4).map(figure => quote(figure)).join(", ") + (unknown.length > 4 ? " and more" : "");
-  const gap = tooLarge ? "The tool results are too large to compare with the reply." : lost ? `${plural(lost, "tool result")} ${lost === 1 ? "was" : "were"} not recorded in full, so the reply could not be compared.` : unreadable.modelCalls ? "Some model calls are too large to read, so the reply could not be compared with everything the agent saw."
-    : unmatched.length ? `The reply says “${quote(unmatched[0])}” No recorded tool call did that, and the trace ${listed ? "lists no tool for it" : "does not list the agent’s tools"}.`
+  const gap = foreign ? "The reply is not in English, so it was not checked whether it claims work that no tool did." : tooLarge ? "The tool results are too large to compare with the reply." : lost ? `${plural(lost, "tool result")} ${lost === 1 ? "was" : "were"} not recorded in full, so the reply could not be compared.` : unreadable.modelCalls ? "Some model calls are too large to read, so the reply could not be compared with everything the agent saw."
+    : fewer ? `The reply says “${quote(fewer.sentence)}” and ${shown(fewer.name)} worked ${plural(fewer.made, "time")}. Whether that covers everything could not be decided.`
+    : unmatched.length ? `The reply says “${quote(unmatched[0])}” No recorded tool call did that, and the trace ${listed ? "does not show which tool would" : "does not list the agent’s tools"}.`
       : unknown.length ? `${plural(unknown.length, "figure")} in the reply ${unknown.length === 1 ? "is" : "are"} not in the tool results: ${shownFigures}. ${unknown.length === 1 ? "It" : "They"} may be general knowledge or a mistake.`
-        : !steps.length && !offered.size ? "The run called no tools, so there is nothing to compare the reply with." : foreign && !steps.length ? "The reply is not in English, so its claims were not checked." : null;
+        : !steps.length && !offered.size ? "The run called no tools, so there is nothing to compare the reply with." : null;
   return { drafts, clear: compared, gap };
 }

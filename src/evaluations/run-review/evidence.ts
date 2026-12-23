@@ -22,6 +22,8 @@ export interface ReviewCall {
   /** The answer reads like an error, and may be the very text that the tool was asked for. */
   doubtful: string | null;
   partial: PartialFailure | null;
+  /** The step itself is marked as failed. */
+  hard: boolean;
   /** Order in which the calls began. */
   at: number;
   startedAt: number | null; endedAt: number | null;
@@ -138,7 +140,7 @@ function assemble(snapshot: Snapshot, run: { last_updated_at: number; finished: 
       if (row.lost) unreadable.calls++;
       const failure = spanFailure(row, attributes, name, raw) ?? (normalized?.kind === "tool" && normalized.resultIsError ? "The tool reported an error" : null);
       const call: ReviewCall = { spanId: row.id, name, args: input === null ? undefined : parseJsonOrRaw(input), argsKnown: input !== null, result, resultKnown: output !== null, ...readOutcome(name, raw), failure,
-        at: calls.length, startedAt: row.start_time_ms, endedAt: row.end_time_ms, request: null, nested: nested.tool || nested.subagent, absorbed: false, copy: false, prior: false };
+        at: calls.length, startedAt: row.start_time_ms, endedAt: row.end_time_ms, request: null, nested: nested.tool || nested.subagent, absorbed: false, copy: false, hard: row.status === "ERROR", prior: false };
       calls.push(call);
       const id = CALL_IDS.map(key => attributes[key]).find((value): value is string => typeof value === "string" && !!value);
       if (id) ids.set(call, id);
@@ -225,7 +227,7 @@ function joinRequests(modelCalls: readonly ModelCall[], calls: readonly ReviewCa
     if (request.answer) {
       const name = request.name ?? "unnamed tool", { value, failed } = request.answer;
       fromMessages.push({ spanId: request.spanId, name, args: request.args, argsKnown: request.args !== null, result: value, resultKnown: value !== undefined && value !== null,
-        ...readOutcome(name, value), ...(failed ? { failure: readOutcome(name, value).failure ?? readOutcome(name, value).doubtful ?? "The tool reported an error" } : {}), at: calls.length + fromMessages.length, startedAt: endOf(request), endedAt: endOf(request), request: request.key, nested: false, absorbed: false, copy: false, prior: earlier.has(request.key) });
+        ...readOutcome(name, value), ...(failed ? { failure: readOutcome(name, value).failure ?? readOutcome(name, value).doubtful ?? "The tool reported an error" } : {}), at: calls.length + fromMessages.length, startedAt: endOf(request), endedAt: endOf(request), request: request.key, nested: false, absorbed: false, copy: false, hard: false, prior: earlier.has(request.key) });
     } else if (!earlier.has(request.key)) {
       const later = modelCalls.slice(request.index + 1);
       pending.push({ spanId: request.spanId, name: request.name, state: request.seenLater ? "ignored" : later.length ? "unclear" : "last" });

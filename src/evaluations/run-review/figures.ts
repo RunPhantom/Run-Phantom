@@ -59,7 +59,8 @@ export function readFigures(text: string): Figure[] {
   });
   // A list number is layout. It is taken out so that it is not compared.
   left = left.replace(/(?:^|\n)[ \t]{0,8}\d{1,2}[.)](?=\s)/g, all => " ".repeat(all.length));
-  const NUMBER = /(?<![\w.,-]|\d\s?[-–]\s?)([$€£¥]\s?)?(\d{1,3}(?:[.,\u00a0\u202f ]\d{3})+(?!\d)|\d+)([.,]\d+)?(?:(\s?%| percent\b)|([kKMB]|m(?=\b)|\s?(?:mn|bn|thousand|million|billion|trillion))\b)?(\s?(?:[€£$¥]|(?:EUR|USD|GBP|euros?|dollars?|pounds?|cents?|pence)\b))?(?![.,]?\d|(?:st|nd|rd|th)\b)/gi;
+  const NUMBER = /(?<![\w.,-]|\d\s?[-–]\s?)(?:(?<=[\s:([]|^)[-−](?=[$€£¥\d]))?([$€£¥]\s?)?(\d{1,3}(?:[.,\u00a0\u202f ]\d{3})+(?!\d)|\d+)([.,]\d+)?(?:(\s?%| percent\b)|([kKMB]|m(?=\b)|\s?(?:mn|bn|thousand|million|billion|trillion))\b)?(\s?(?:[€£$¥]|(?:EUR|USD|GBP|euros?|dollars?|pounds?|cents?|pence)\b))?(?![.,]?\d|(?:st|nd|rd|th)\b)/gi;
+  // The sign is dropped on both sides: 79.4 below zero, -79.4, and a change of -2 told as "2 fewer".
   take(NUMBER, match => {
     const [, sign, whole, rest = "", percent, scale, unit] = match, factor = scale === "m" && !sign ? 1 : SCALES[scale?.trim().toLowerCase() ?? ""] ?? 1, readings = new Set<number>(), places = Math.max(0, rest.length - 1);
     const separators = [...new Set(whole.replace(/\d/g, ""))];
@@ -153,19 +154,23 @@ function readLists(steps: readonly EvidenceStep[], leaves: readonly Leaf[]): Pic
 }
 const ZONED = /T(\d{2}):(\d{2})(?::\d{2}(?:\.\d{1,9})?)?(?:Z|[+-]\d{2}:?\d{2})/g;
 const ZONE = /\b(?:UTC|GMT|[ECMP][SD]T|CES?T|BST|IST|JST|AE[SD]T|time ?zones?|(?:Eastern|Central|Mountain|Pacific|local|your|my|our) time|Eastern|(?:in|from) [A-Z][a-z]+(?: [A-Z][a-z]+)?|[A-Z][a-z]+ time)\b|\b(?:Europe|America|Asia|Africa|Australia|Pacific)\/[A-Z]/;
+/** Numbers in a table with separators, where a comma does not belong to the number. */
+const cells = (text: string): number[] => [...text.matchAll(/(?<=[,;|\t])[ ]?(\d{1,15}(?:\.\d{1,6})?)(?=[ ]?(?:[,;|\t\r\n"\\]|$))/g)].map(match => Number(match[1]));
 /** Everything the agent was shown in this run. */
 export function gatherKnown(steps: readonly EvidenceStep[], messages: readonly string[], instructions: readonly string[]): Known {
   const data = [...messages, ...steps.flatMap(step => [step.args, step.result].map(value => typeof value === "string" ? value : JSON.stringify(value) ?? ""))].join("\n"), all = [...instructions, data].join("\n");
   // The caller refuses to compare this much, so there is no reason to read it.
   if (all.length > MAX_READ_CHARACTERS) return { operands: [], text: all, figures: [], leaves: [], steps, fromLists: sorted([]), longestList: 0, zoned: new Set(), speaksOfZones: false };
   const leaves = leavesOf(steps), numeric = leaves.flatMap(leaf => typeof leaf.value === "number" ? [leaf.value] : []), figures = readFigures(all);
+  const moments: number[] = [];
   for (const value of numeric) {
     const at = value >= 1e9 && value < 4e9 ? value * 1000 : value >= 1e12 && value < 4e12 ? value : null;
     // A moment as a number. The day depends on the reader's zone.
+    if (at !== null) { const minute = Math.floor(at / 60_000) % 1440; moments.push(minute); figures.push(figure("time", String(value), 0, { minutes: [minute] })); }
     if (at !== null) figures.push(figure("date", String(value), 0, { days: [-DAY / 2, 0, DAY / 2].map(shift => new Date(at + shift)).map(date => ({ year: date.getUTCFullYear(), month: date.getUTCMonth() + 1, day: date.getUTCDate() })) }));
   }
-  return { operands: [...new Set([...numeric, ...readFigures(data).flatMap(item => item.kind === "number" ? item.numbers : [])])], text: all, figures, leaves, steps, ...readLists(steps, leaves),
-    zoned: new Set([...data.matchAll(ZONED)].map(match => Number(match[1]) * 60 + Number(match[2]))), speaksOfZones: ZONE.test([...instructions, ...messages].join("\n").slice(0, 100_000)) };
+  return { operands: [...new Set([...numeric.map(Math.abs), ...readFigures(data).flatMap(item => item.kind === "number" ? item.numbers : []), ...cells(data)])], text: all, figures, leaves, steps, ...readLists(steps, leaves),
+    zoned: new Set([...moments, ...[...data.matchAll(ZONED)].map(match => Number(match[1]) * 60 + Number(match[2]))]), speaksOfZones: ZONE.test([...instructions, ...messages].join("\n").slice(0, 100_000)) };
 }
 
 const plain = (id: string) => id.toLowerCase().replace(/[^a-z\d]/g, "");
@@ -180,7 +185,9 @@ const SHARE = /%|\b(?:percent|per|average|mean|median|times|half|third|quarter|d
 const CALCULATES = /\b(?:total(?:s|ling)?|sum|altogether|together|combined|overall|both|all|left|remain(?:s|ing)?|after|before|includ(?:es|ing|ed)|exclud(?:es|ing|ed)|plus|minus|with|without|more|less|fewer|extra|save|saves|saving|savings|difference|discount(?:ed)?|reduced|off|increase[ds]?|decrease[ds]?|rise|rose|fell|drop(?:ped)?|short|over|under|than|per|each|average|annual(?:ly)?|year(?:ly)?|month(?:ly)?|week(?:ly)?|dai?ly|now|new|split|between|tax|vat|spare|enough|leaves|leaving|refund(?:ed|able)?)\b/i;
 /** Units with a fixed factor. Each needs its word in the sentence, so that a chance product does not pass for a conversion. */
 const UNITS: ReadonlyArray<{ word: RegExp; factors: readonly number[] }> = [
-  { word: /./, factors: [1, 100, .01, 1000, .001] },
+  { word: /./, factors: [1] },
+  { word: /%|per ?cent|\bpence\b|\d\s?p\b|\bcents?\b/i, factors: [100, .01] },
+  { word: /\bk[a-z]{1,3}\b|\bkilo|\bm[lgmsw]h?\b|milli|\bl\b|lit(?:re|er)|\bgrams?\b|\bg\b|met(?:re|er)|\bm\b|tonnes?|\bt\b|\bwh?\b|watt|second|\bms\b|\bµ|\bul\b/i, factors: [1000, .001, 1e6, 1e-6] },
   { word: /hour|min(?:ute)?s?\b|second|\bh\b|\d\s?(?:h|m|s|hrs?|secs?)\b/i, factors: [60, 1 / 60, 3600, 1 / 3600, 1 / 3_600_000, 1 / 60_000] },
   { word: /year|annual|month|age|old/i, factors: [12, 1 / 12, 365, 1 / 365, 1 / 365.25, 30, 1 / 30, 52, 1 / 52] },
   { word: /week|fortnight|day|hour|night/i, factors: [7, 1 / 7, 24, 1 / 24, 5, 1 / 5, 1 / 1440, 1 / 86_400] },
@@ -199,6 +206,8 @@ const matcher = (goal: Goal) => { const wanted = goal.item.numbers.map(value => 
 /** The same amount in the same or another unit. The numbers are sorted. */
 function sameAmount(goal: Goal, numbers: Float64Array): boolean {
   const sentence = goal.item.length ? "minutes" : goal.sentence, factors = UNITS.filter(unit => unit.word.test(sentence)).flatMap(unit => unit.factors), degrees = DEGREES.test(sentence);
+  // Many services keep money in the smaller unit: 1490 is 14.90.
+  if (goal.item.money) factors.push(.01);
   return goal.item.numbers.some(value => { const slack = slackOf(goal, value); return factors.some(factor => near(numbers, value / factor, slack / factor)) || degrees && (near(numbers, (value - 32) * 5 / 9, slack * 5 / 9) || near(numbers, value * 9 / 5 + 32, slack * 9 / 5)); });
 }
 /** A count, a sum or an average over values that stand under one name. */
@@ -224,6 +233,8 @@ function fromPairs(goal: Goal, operands: readonly number[]): boolean {
   }
   return false;
 }
+/** A temperature or a balance below zero, told without its sign, is another value. */
+const MAY_BE_NEGATIVE = /temp|balance|degree/i, COLD = /[-−]\s?[$€£]?\d|\b(?:minus|below|negative|under|overdrawn|owe[sd]?|debt|freez\w*)\b/i;
 /** With more operands than this, some pair reaches almost any value, and trying them all proves nothing. */
 const MAX_OPERANDS = 200;
 
@@ -244,7 +255,7 @@ function durations({ text, leaves }: Known): { days: ReadonlySet<number>; minute
   return { days, minutes };
 }
 
-export interface Mismatch { kind: FigureKind | "state"; said: string; figure: string; found: string; foundValue: Leaf["value"]; spanId: string; tool: string; path: string; /** The sentence is about this one field and nothing else. */ exact: boolean }
+export interface Mismatch { kind: FigureKind | "state"; said: string; figure: string; found: string; foundValue: Leaf["value"]; spanId: string; tool: string; path: string; /** Said instead of the usual explanation. */ why?: string; /** The sentence is about this one field and nothing else. */ exact: boolean }
 export interface Comparison { mismatches: Mismatch[]; /** Figures that the run does not contain, where nothing shows what the right one would be. */ unknown: string[] }
 /** A reply with more figures than this is a table, and the first ones show whether it can be trusted. */
 const MAX_FIGURES = 300;
@@ -253,7 +264,27 @@ const MAX_MISMATCHES = 6;
 const IDENTIFIES = /(?:^|_|\b)(?:ids?|number|num|no|index|idx|week|page|year|code|phone|zip|postcode|lat|lng|lon|latitude|longitude|rank|position|timestamp|created_at|updated_at)$/i, isIdentifier = (key: string) => IDENTIFIES.test(words(key).join("_"));
 const MONEY = /(?:price|cost|fee|fare|total|amount|charge|revenue|income|balance|subtotal|tax|salary|budget|deposit|saving|fine|due|owed|paid|debt|gbp|usd|eur)/i, NOT_MONEY = /(?:kwh|_kw|kg|_km|qty|quantity|count|day|hour|minute|week|month|percent|pct|stock|hand|seat|size|level|temp|page|room|score|rating|used|limit|left)/i, SHARES = /(?:percent|pct|rate|share|ratio|humid|level|discount|vat|tax|progress|complet|battery|usage|used|chance|probab|score|growth|margin)/i;
 /** Ways of speaking that contain a number and state none. */
-const IDIOM = /\b24\/7\b|\b\d{1,3}\/(?:5|10|100)\b|\bout of (?:5|10|100)\b|\btop \d{1,3}\b|\b(?:24|12|48)[- ]hours?\b|\b(?:step|option|part|section|chapter|version|room|page|line|question|tip|day|week) \d{1,3}\b|\b1 in \d+\b/gi;
+const IDIOM = /\b24\/7\b|\b\d{1,3}\/(?:5|10|100)\b|\bout of (?:5|10|100)\b|\btop \d{1,3}\b|\b(?:24|12|48)[- ]hours?\b|\b(?:step|option|part|section|chapter|version|line|question|tip) \d{1,3}\b|\b1 in \d+\b/gi;
+
+/** A phone number, ISBN or barcode is one thing, however its digits are grouped. */
+const GROUPED = /(?<![\w.,])\+?\(?\d[\d()]*(?:[ \u00a0-]\(?\d[\d()]*){1,8}(?![\w])/g, DATE_LIKE = /\d{4}-\d{2}-\d{2}/;
+function withoutGrouped(sentence: string, digits: string): string {
+  return sentence.replace(GROUPED, text => {
+    const joined = text.replace(/\D/g, "");
+    return joined.length >= 8 && !DATE_LIKE.test(text) && (digits.includes(joined) || digits.includes(joined.replace(/^0/, "")) || digits.includes(joined.slice(-9))) ? " ".repeat(text.length) : text;
+  });
+}
+const DAYS = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"], WEEKDAY = "(Mon|Tues?|Wed(?:nes)?|Thu(?:rs)?|Fri|Sat(?:ur)?|Sun)(?:day)?";
+/** The day of the week that a sentence gives for this date, when it is another than the calendar says. */
+function wrongWeekday(sentence: string, item: Figure, known: ReadonlyArray<Figure["days"][number]>): { said: string; real: string } | null {
+  const before = new RegExp(`\\b${WEEKDAY}[,.]?\\s+(?:the\\s+|\\()?$`, "i").exec(sentence.slice(0, item.at)), after = new RegExp(`^[\\s,]*(?:\\(|is a |on a )?${WEEKDAY}\\b`, "i").exec(sentence.slice(item.at + item.text.length)), found = before ?? after;
+  const dates = item.days.flatMap(day => day.year !== null ? [day] : known.filter(other => other.year !== null && sameDay(day, other)));
+  if (!found || !dates.length) return null;
+  const real = dates.map(day => new Date(Date.UTC(day.year!, day.month - 1, day.day)).getUTCDay());
+  return real.some(day => found[1].toLowerCase().startsWith(DAYS[day])) ? null : { said: `${found[0].trim().replace(/^[\s,(]+|[,(]+$/g, "")}`, real: ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"][real[0]] };
+}
+/** Advice and general knowledge give figures of their own, and a tool result does not make them wrong. */
+const ADVISES = /\b(?:I['’]d|I would|suggest|recommend(?:ed)?|you (?:should|could|may want)|aim for|typical(?:ly)?|usual(?:ly)?|normal(?:ly)?|general(?:ly)?|most (?:people|homes|houses|schools|labs|libraries)|ideal(?:ly)?|as a rule|rule of thumb|for comparison|similar (?:homes|houses)|between .{1,24} and|buy|order (?:at least|about|another))\b/i;
 
 /**
  * Figures in a reply that disagree with what the tools returned. A figure counts only when it appears nowhere in the run,
@@ -263,15 +294,16 @@ const IDIOM = /\b24\/7\b|\b\d{1,3}\/(?:5|10|100)\b|\bout of (?:5|10|100)\b|\btop
 export function compareFigures(reply: string, known: Known): Comparison {
   const mismatches: Mismatch[] = [], unknown: string[] = [], { operands } = known;
   const knownDays = [...new Map(known.figures.flatMap(item => item.days).map(day => [`${day.year}-${day.month}-${day.day}`, day])).values()], knownMinutes = new Set(known.figures.flatMap(item => item.minutes));
-  const stated = sorted(new Set([...known.figures.flatMap(item => item.numbers), ...operands])), ids = known.figures.filter(item => item.kind === "id"), flat = plain(known.text);
+  const stated = sorted(new Set([...known.figures.flatMap(item => item.numbers), ...operands])), ids = known.figures.filter(item => item.kind === "id");
   const years = knownDays.flatMap(day => day.year ?? []), year = years.length ? Math.max(...years) : new Date().getUTCFullYear();
   const longest = known.longestList, terms = durations(known), whole = readFigures(reply), lower = reply.toLowerCase(), keyCounts = new Map<string, number>();
   for (const leaf of known.leaves) keyCounts.set(leaf.key, (keyCounts.get(leaf.key) ?? 0) + 1);
-  const said = sentences(reply).flatMap(sentence => {
+  const digits = known.text.replace(/(?<=\d)[ \u00a0()-]+(?=\d)/g, ""), tokens = new Set((known.text.match(/[\p{L}\d]+(?:[-_.][\p{L}\d]+)*/gu) ?? []).map(plain));
+  const said = sentences(reply).map(sentence => withoutGrouped(sentence, digits)).flatMap(sentence => {
     const spoken = heard(sentence), idioms = [...sentence.matchAll(IDIOM)].map(match => [match.index, match.index + match[0].length]);
     return readFigures(sentence).filter(item => item.kind !== "number" || !idioms.some(([from, to]) => item.at >= from && item.at < to || item.at + item.text.length > from && item.at + item.text.length <= to)).map(item => ({ sentence, spoken, item }));
   });
-  const readings = new Map<Leaf, Figure[]>(), figuresOf = (leaf: Leaf) => { if (!readings.has(leaf)) readings.set(leaf, typeof leaf.value === "string" ? leaf.value.length <= 500 ? readFigures(leaf.value) : [] : typeof leaf.value === "number" ? [figure("number", String(leaf.value), 0, { numbers: [leaf.value] })] : []); return readings.get(leaf)!; };
+  const readings = new Map<Leaf, Figure[]>(), figuresOf = (leaf: Leaf) => { if (!readings.has(leaf)) readings.set(leaf, typeof leaf.value === "string" ? leaf.value.length <= 500 ? readFigures(leaf.value) : [] : typeof leaf.value === "number" ? [figure("number", String(leaf.value), 0, { numbers: [Math.abs(leaf.value)] })] : []); return readings.get(leaf)!; };
   const amount = (leaf: Leaf): Figure | null => { const all = figuresOf(leaf); return all.length === 1 && all[0].kind === "number" && (typeof leaf.value === "number" || all[0].text === String(leaf.value).trim()) ? all[0] : null; };
   /** The reply gives this value somewhere, so another figure beside it is about something else. */
   const answers = new Map<Leaf, boolean>(), given = (leaf: Leaf): boolean => { if (!answers.has(leaf)) answers.set(leaf, isGiven(leaf)); return answers.get(leaf)!; };
@@ -283,20 +315,30 @@ export function compareFigures(reply: string, known: Known): Comparison {
   for (const { sentence, spoken, item } of said.slice(0, MAX_FIGURES)) {
     if (mismatches.length >= MAX_MISMATCHES) break;
     const overlap = (leaf: Leaf) => [...leaf.labels].filter(label => spoken.has(label)).length;
-    const labelled = (reads: (leaf: Leaf) => boolean): Leaf | undefined => known.leaves.filter(leaf => overlap(leaf) > 0 && reads(leaf)).sort((a, b) => overlap(b) / b.labels.size - overlap(a) / a.labels.size || overlap(b) - overlap(a) || b.order - a.order).find(leaf => !given(leaf));
+    const labelled = (reads: (leaf: Leaf) => boolean, evenGiven = false): Leaf | undefined => known.leaves.filter(leaf => overlap(leaf) > 0 && reads(leaf)).sort((a, b) => overlap(b) / b.labels.size - overlap(a) / a.labels.size || overlap(b) - overlap(a) || b.order - a.order).find(leaf => evenGiven || !given(leaf));
     /** The sentence names this one field and nothing else, so its value should simply be repeated. */
     const direct = (leaf: Leaf | undefined): boolean => !!leaf && keyCounts.get(leaf.key) === 1 && overlap(leaf) === leaf.labels.size;
+    const advises = item.kind === "number" && ADVISES.test(sentence);
     const report = (leaf: Leaf | undefined, kind: Mismatch["kind"] = item.kind) => {
-      if (leaf) mismatches.push({ kind, said: sentence, figure: item.text, found: `${leaf.path || leaf.tool}: ${String(leaf.value)}`, foundValue: leaf.value, spanId: leaf.spanId, tool: leaf.tool, path: leaf.path, exact: direct(leaf) });
+      if (leaf && !advises) mismatches.push({ kind, said: sentence, figure: item.text, found: `${leaf.path || leaf.tool}: ${String(leaf.value)}`, foundValue: leaf.value, spanId: leaf.spanId, tool: leaf.tool, path: leaf.path, exact: direct(leaf) });
       else if (!unknown.includes(item.text)) unknown.push(item.text);
     };
     if (item.kind === "id") {
-      if (flat.includes(plain(item.text))) continue;
+      const own = plain(item.text);
+      // The beginning of a long ID is enough to recognise it. PO-1002 is no short form of PO-10023.
+      if (tokens.has(own) || own.length >= 8 && [...tokens].some(token => token.length >= 16 && token.startsWith(own))) continue;
       const alike = ids.filter(other => family(other.text) === family(item.text) && family(item.text) !== "");
       const holds = (leaf: Leaf) => typeof leaf.value === "string" && alike.some(other => (leaf.value as string).includes(other.text));
       const only = (leaf: Leaf) => { const all = figuresOf(leaf); return all.length === 1 && all[0].kind === "id" && all[0].text === String(leaf.value).trim(); };
       report(alike.length ? labelled(holds) ?? known.leaves.filter(leaf => holds(leaf) && !given(leaf)).at(-1) : REFERENCE.test(sentence) ? labelled(only) : undefined);
     } else if (item.kind === "date") {
+      const calendar = wrongWeekday(sentence, item, knownDays);
+      if (calendar) {
+        const leaf = [...known.leaves].reverse().find(own => figuresOf(own).some(other => other.days.some(day => item.days.some(mine => sameDay(mine, day)))));
+        if (leaf) mismatches.push({ kind: "date", said: sentence, figure: `${calendar.said} ${item.text}`, found: `${leaf.path || leaf.tool}: ${String(leaf.value)}`, foundValue: leaf.value, spanId: leaf.spanId, tool: leaf.tool, path: leaf.path, exact: true, why: `${item.text} is a ${calendar.real}, and the reply says ${calendar.said}.` });
+        else unknown.push(`${calendar.said} ${item.text}`);
+        continue;
+      }
       if (item.days.some(day => knownDays.some(other => sameDay(day, other)))) continue;
       const leaf = labelled(own => figuresOf(own).some(other => other.kind === "date")), gaps = item.days.flatMap(day => knownDays.map(other => Math.abs(time(day, year) - time(other, year)) / DAY));
       const zone = known.zoned.size > 0 && gaps.includes(1);
@@ -311,6 +353,11 @@ export function compareFigures(reply: string, known: Known): Comparison {
       report(zone ? undefined : leaf);
     } else {
       const goal = { item, sentence };
+      // "9.30" is a time as well as an amount.
+      const clock = /^(\d{1,2})\.([0-5]\d)$/.exec(item.text), minute = clock ? Number(clock[1]) * 60 + Number(clock[2]) : NaN;
+      if (knownMinutes.has(minute) || knownMinutes.has(minute + 720)) continue;
+      const cold = COLD.test(sentence) ? undefined : labelled(own => typeof own.value === "number" && own.value < 0 && MAY_BE_NEGATIVE.test(own.key) && item.numbers.includes(-own.value), true);
+      if (cold && !operands.some(value => value > 0 && item.numbers.includes(value) && !known.leaves.some(own => own.value === -value))) { report(cold); continue; }
       if (item.numbers.every(value => Number.isInteger(value) && value <= 3) && !item.percent && !item.money && !item.length || sameAmount(goal, stated)) continue;
       // A reference made of digits. Two of them swapped is no matter of arithmetic.
       if (/^\d{5,}$/.test(item.text)) {
@@ -343,10 +390,11 @@ export function compareStates(reply: string, leaves: readonly Leaf[]): Mismatch[
     if (new Set(list.map(leaf => leaf.value)).size > 1) continue;
     const value = list[0].value as boolean, name = words(key).filter(word => !["is", "has", "can", "was", "are"].includes(word));
     if (!name.length || name.some(word => ["not", "no", "non"].includes(word))) continue;
-    const spoken = name.join("[\\s-]+");
-    const stated = new RegExp(`\\b(?:(?:is|are|it['’]s|they['’]re)\\s+(not\\s+|no longer\\s+)?(?:currently\\s+|now\\s+|still\\s+|also\\s+)*(not\\s+)?|(?:we|I)\\s+(?:do\\s+)?have\\s+(?:it|this|that|them|one)\\s+)${spoken}\\b${ELSEWHERE}`, "i");
+    const spoken = name.join("[\\s-]+"), last = name.at(-1)!;
+    const stated = new RegExp(`\\b(?:(?:is|are|it['’]s|they['’]re)\\s+(not\\s+|no longer\\s+)?(?:currently\\s+|now\\s+|still\\s+|also\\s+)*(not\\s+)?|(?:we|I)\\s+(?:do\\s+)?have\\s+(?:it|this|that|them|one)\\s+)${spoken}\\b${ELSEWHERE}`, "i"), yes = new RegExp(`^yes\\b.{0,80}?\\b(?:is|are)\\s+(?:currently\\s+|now\\s+)?${last}\\b`, "i");
+    const about = name.slice(0, -1);
     const found = sentences(reply).flatMap(sentence => {
-      const match = stated.exec(sentence);
+      const affirmed = value ? null : yes.exec(sentence), match = affirmed && about.every(word => new RegExp(`\\b${word}`, "i").test(sentence)) ? affirmed : stated.exec(sentence);
       return match && !/\?\s*$/.test(sentence) && !/\b(?:if|once|when|unless|until|whether)\b/i.test(sentence) ? [{ sentence, match, denies: !!(match[1] || match[2]) }] : [];
     });
     const wrong = found.find(item => item.denies === value && (item.denies || !isNegative(item.sentence)));

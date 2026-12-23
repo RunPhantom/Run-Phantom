@@ -1,4 +1,4 @@
-import { toolWords, words as nameWords } from "./wording";
+import { pastForms, toolWords, words as nameWords } from "./wording";
 
 export interface Failure { message: string; /** False when the text may be what the tool was asked to read, and not a failure to read it. */ sure: boolean }
 export interface PartialFailure { failed: number; /** Null when the tool does not say how many there were. */ of: number | null; message: string | null }
@@ -35,7 +35,7 @@ function textFailure(tool: string, text: string): Failure | null {
 }
 function structuredFailure(tool: string, value: Record<string, unknown>, depth: number): Failure | null {
   const { effect, verb } = toolWords(tool), judges = nameWords(tool).some(word => JUDGES_OTHERS.has(word)), found = (message: string | null, sure = true): Failure => ({ message: message ?? "The tool reported an error", sure });
-  const message = () => words(value.error) ?? words(value.message) ?? words(value.error_message) ?? words(value.errorMessage) ?? words(value.reason) ?? words(value.detail) ?? words(value.errors) ?? words(value.text) ?? words(value.body) ?? words(value.stderr);
+  const message = () => words(value.error) ?? words(value.message) ?? words(value.error_message) ?? words(value.errorMessage) ?? words(value.reason) ?? words(value.why) ?? words(value.detail) ?? words(value.code) ?? words(value.errors) ?? words(value.text) ?? words(value.body) ?? words(value.stderr);
   if (value.isError === true || value.is_error === true) return found(message() ?? words(value.content));
   // A record that was read may well hold its own error: a job with an ID, a state and the reason why it stopped.
   const record = effect === "read" && Object.keys(value).some(key => /^(?:id|state|name)$|_id$|[a-z]Id$/.test(key));
@@ -44,6 +44,8 @@ function structuredFailure(tool: string, value: Record<string, unknown>, depth: 
   if (truthy(named)) return found(message() ?? words(named), !record);
   if (truthy(value.errors) && typeof value.errors !== "number" && !judges) return found(words(value.errors) ?? words(Object.entries(value.errors as object).map(([key, item]) => `${key}: ${words(item) ?? "invalid"}`)[0]) ?? message(), !record);
   for (const key of ["success", "ok", "succeeded"]) if (value[key] === false || typeof value[key] === "string" && /^false$/i.test(value[key].trim())) return found(message() ?? `${key} is false`);
+  // `{ "moved": false }` is how `move_lot` says no, and `{ "deleted": 0 }` may be.
+  if (effect === "write" && verb) for (const key of [...pastForms(verb), "accepted", "applied", "completed", "delivered", "processed", "saved"]) if (Object.hasOwn(value, key) && (value[key] === false || value[key] === 0)) return found(message() ?? `${key} is ${value[key]}`, value[key] === false);
   const code = number(pick(value, ["statusCode", "status_code", "httpStatus", "http_status", "httpStatusCode"])) ?? (typeof value.status === "number" ? value.status : typeof value.code === "number" && (value.message !== undefined || value.error !== undefined) ? value.code : null);
   if (code !== null && code >= 400 && code < 600) return found([String(code), message()].filter(Boolean).join(": "));
   const exit = number(pick(value, ["exit_code", "exitCode", "returncode", "return_code"]));
@@ -73,7 +75,14 @@ export function reportedFailure(tool: string, value: unknown): Failure | null {
 const itemFailed = (item: Record<string, unknown>) => item.success === false || item.ok === false || truthy(item.error) || typeof item.status === "string" && (FAILED_STATE.test(item.status) || REFUSED_STATE.test(item.status));
 /** A tool that worked on several things and could not do them all. Nothing in the answer as a whole says so. */
 export function partialFailure(tool: string, value: unknown): PartialFailure | null {
-  if (toolWords(tool).effect === "read" || !value || typeof value !== "object") return null;
+  if (toolWords(tool).effect === "read") return null;
+  if (typeof value === "string") {
+    if (value.length > MAX_SHORT) return null;
+    const share = /\b(\d{1,6}) (?:of|out of|\/) (\d{1,6})\b/i.exec(value), lost = /\b([1-9]\d{0,5}) (?:\w{1,20} )?(?:failed|bounced|rejected|skipped|refused|not (?:sent|printed|saved|updated|created))\b/i.exec(value);
+    const short = share && Number(share[1]) < Number(share[2]) ? Number(share[2]) - Number(share[1]) : null;
+    return lost ? { failed: Number(lost[1]), of: share ? Number(share[2]) : null, message: value.trim() } : short !== null && /\b(?:sent|printed|saved|updated|created|imported|moved|deleted|done|processed|succeeded|ok)\b/i.test(value) ? { failed: short, of: Number(share![2]), message: value.trim() } : null;
+  }
+  if (!value || typeof value !== "object") return null;
   for (const list of [value, ...Object.values(value), ...Object.values(value).filter(isObject).flatMap(item => Object.values(item))]) {
     if (!Array.isArray(list) || list.length < 2 || !list.every(isObject)) continue;
     const failed = list.filter(itemFailed);
