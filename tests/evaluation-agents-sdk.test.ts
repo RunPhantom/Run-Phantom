@@ -14,19 +14,19 @@ const spanId = (id: number) => id.toString(16).padStart(16, "0");
 
 /** The counters of hosted tools that every Responses API reply carries, as recorded on 23 December 2026. */
 const counters = (searches: number) => ({ image_gen: { input_tokens: 0, input_tokens_details: { image_tokens: 0, text_tokens: 0 }, output_tokens: 0, total_tokens: 0, cached_tokens: null }, web_search: { num_requests: searches } });
-const response = (output: unknown[], searches = 0) => JSON.stringify({ id: "resp_1", object: "response", model: "gpt-4.1-mini", status: "completed", instructions: "You are a support agent.", output, parallel_tool_calls: true, tool_choice: "auto",
-  tools: [{ type: "function", name: "lookup_order", parameters: { type: "object", properties: {} } }, { type: "function", name: "issue_refund", parameters: { type: "object", properties: {} } }], tool_usage: counters(searches), usage: { input_tokens: 84, output_tokens: 18, total_tokens: 102 } });
+const response = (output: unknown[], usage: unknown = counters(0)) => JSON.stringify({ id: "resp_1", object: "response", model: "gpt-4.1-mini", status: "completed", instructions: "You are a support agent.", output, parallel_tool_calls: true, tool_choice: "auto",
+  tools: [{ type: "function", name: "lookup_order", parameters: { type: "object", properties: {} } }, { type: "function", name: "issue_refund", parameters: { type: "object", properties: {} } }], tool_usage: usage, usage: { input_tokens: 84, output_tokens: 18, total_tokens: 102 } });
 const model = (values: Values): Values => ({ "openinference.span.kind": "LLM", "llm.model_name": "gpt-4.1-mini", "llm.system": "openai", "input.value": JSON.stringify([{ role: "user", content: QUESTION }]), "llm.input_messages.0.message.role": "user", "llm.input_messages.0.message.content": QUESTION, ...values });
 const says_ = (text: string): Values => model({ "output.value": response([{ type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text, annotations: [] }] }]), "llm.output_messages.0.message.role": "assistant", "llm.output_messages.0.message.content": text });
-const asks = (searches = 0): Values => model({ "output.value": response([{ type: "function_call", name: "lookup_order", call_id: CALL, arguments: "{\"order_id\":\"A1002\"}", status: "completed" }], searches), "llm.output_messages.0.message.role": "assistant",
+const asks = (usage?: unknown): Values => model({ "output.value": response([{ type: "function_call", name: "lookup_order", call_id: CALL, arguments: "{\"order_id\":\"A1002\"}", status: "completed" }], usage), "llm.output_messages.0.message.role": "assistant",
   "llm.output_messages.0.message.tool_calls.0.tool_call.id": CALL, "llm.output_messages.0.message.tool_calls.0.tool_call.function.name": "lookup_order", "llm.output_messages.0.message.tool_calls.0.tool_call.function.arguments": "{\"order_id\":\"A1002\"}" });
 const agent = (id: number, parent: number | undefined, name: string, at: number, end: number, values: Values = {}): Step => ({ id, parent, name, at, end, values: { "openinference.span.kind": "AGENT", ...values } });
 const chain = (id: number, parent: number, name: string, at: number, end: number): Step => ({ id, parent, name, at, end, values: { "openinference.span.kind": "CHAIN" } });
 const tool = (id: number, parent: number, name: string, at: number, end: number): Step => ({ id, parent, name, at, end, values: { "openinference.span.kind": "TOOL", "tool.name": name, "input.value": "{\"order_id\":\"A1002\"}", "output.value": "in transit" } });
 
 /** What OpenInference sends for one run of the OpenAI Agents SDK: a workflow agent without text around the agent. */
-const run = (searches = 0): Step[] => [agent(1, undefined, "Agent workflow", 0, 100), chain(2, 1, "Agent workflow", 0, 100), agent(3, 2, "support", 1, 99), chain(4, 3, "turn", 2, 50),
-  { id: 5, parent: 4, name: "response", at: 3, end: 30, values: asks(searches) }, tool(6, 4, "lookup_order", 31, 40), chain(7, 3, "turn", 51, 98), { id: 8, parent: 7, name: "response", at: 52, end: 97, values: says_(REPLY) }];
+const run = (usage?: unknown): Step[] => [agent(1, undefined, "Agent workflow", 0, 100), chain(2, 1, "Agent workflow", 0, 100), agent(3, 2, "support", 1, 99), chain(4, 3, "turn", 2, 50),
+  { id: 5, parent: 4, name: "response", at: 3, end: 30, values: asks(usage) }, tool(6, 4, "lookup_order", 31, 40), chain(7, 3, "turn", 51, 98), { id: 8, parent: 7, name: "response", at: 52, end: 97, values: says_(REPLY) }];
 function snapshot(steps: Step[]) {
   const nanos = (ms: number) => String(BigInt(1_798_000_000_000 + ms) * 1_000_000n);
   const spans = parseOtlpRequest({ resourceSpans: [{ scopeSpans: [{ spans: steps.map(step => ({ traceId: RUN.id, spanId: spanId(step.id), parentSpanId: step.parent === undefined ? undefined : spanId(step.parent), name: step.name,
@@ -51,7 +51,7 @@ describe("a run of the OpenAI Agents SDK, as OpenInference records it", () => {
   });
 
   test("leaves a hosted search open that is counted and not listed", () => {
-    expect(evaluateRule(never("web_search"), snapshot(run(2))).status).toBe("inconclusive");
+    expect(evaluateRule(never("web_search"), snapshot(run(counters(2)))).status).toBe("inconclusive");
   });
 
   test("chooses no reply when the workflow passes the question on to a second agent", () => {
@@ -67,5 +67,26 @@ describe("a run of the OpenAI Agents SDK, as OpenInference records it", () => {
   test("never takes the reply of a marked subagent", () => {
     const steps = run().map(step => step.id === 3 ? { ...step, values: { ...step.values, "runphantom.agent.role": "subagent" } } : step);
     expect(snapshot(steps).output).toMatchObject({ value: null, source: "unavailable" });
+  });
+
+  const wider = (...more: Step[]) => [...run(), ...more].map(step => step.id < 3 ? { ...step, end: 200 } : step);
+  const with_ = (id: number, values: Values) => run().map(step => step.id === id ? { ...step, values: { ...step.values, ...values } } : step);
+  const marked = { "runphantom.agent.role": "subagent" };
+  const refused = (id: number, parent: number, values: Values = {}): Step => ({ id, parent, name: "response", at: 110, end: 120, values: { ...says_("Refused."), ...values } });
+  test.each<[string, Step[]]>([
+    ["the outer agent has a reply that is too large to read", with_(1, { "output.value": "x".repeat(70_000) })],
+    ["the outer agent has a question that is too large to read", with_(1, { "input.value": "x".repeat(70_000) })],
+    ["the outer agent answers in a call that is marked as another agent's", wider(refused(9, 1, { "runphantom.agent.parent_id": "other" }))],
+    ["the outer agent is itself a subagent", with_(1, marked)],
+    ["a marked subagent answers later", wider(agent(9, 1, "critic", 100, 130, marked), refused(10, 9))],
+    ["an agent inside a tool answers later", wider(tool(9, 1, "delegate", 100, 130), agent(10, 9, "critic", 101, 129), refused(11, 10))],
+    ["the outer agent runs a tool itself", wider(tool(9, 1, "issue_refund", 100, 130))],
+    ["a step around the inner agent has a reply of its own", with_(2, { "output.value": "Refused." })],
+  ])("chooses nothing when %s", (_, steps) => {
+    expect(snapshot(steps)).toMatchObject({ input: null, output: { value: null, source: "unavailable" } });
+  });
+
+  test.each([[{ issue_refund: {} }], [{ issue_refund: null }], [{ issue_refund: { amount: 0 } }], [{ issue_refund: { arguments: {} } }], [{ issue_refund: { num_requests: 0 } }], [[{}]], [{ web_search: {} }], [{ web_search: { query: 0 } }], [{ web_search: { num_requests: "0" } }]])("does not take %j for a counter of hosted tools", usage => {
+    expect(evaluateRule(never("issue_refund"), snapshot(run(usage))).status).toBe("inconclusive");
   });
 });

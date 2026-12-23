@@ -224,12 +224,17 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
       || ancestor.row.name === "agent.subagent" || ancestor.attrs["runphantom.agent.role"] === "subagent"
       || ancestor.row.span_type === "AGENT_ROOT" && !agents.includes(ancestor)));
   let mainGenerations = generationsOf(agentRoots);
-  // Some SDKs put a workflow agent around the agent that does the work. Two agents inside it could be a pipeline, so then nobody can say whose reply counts.
+  // Some SDKs put a silent workflow agent around the agent that does the work. Its question and reply stand for the run only if nothing
+  // outside of it could hold another: no text, no other agent, no model call and no tool.
   let innerAgent: SpanView | undefined;
   if (!mainGenerations.length && agentRoots.length === 1) {
-    const inner = views.filter((view) => view.row.span_type === "AGENT_ROOT" && view !== agentRoots[0] && !isSubagent(view)
-      && ancestry.get(view.row.id)!.every((ancestor) => ancestor === agentRoots[0] || ancestor.row.span_type !== "AGENT_ROOT" && ancestor.row.span_type !== "TOOL_CALL" && !isSubagent(ancestor)));
-    if (inner.length === 1) { innerAgent = inner[0]; mainGenerations = generationsOf([agentRoots[0], innerAgent]); }
+    const [outer] = agentRoots, inner = views.filter((view) => view.row.span_type === "AGENT_ROOT" && ancestry.get(view.row.id)!.find((ancestor) => ancestor.row.span_type === "AGENT_ROOT") === outer);
+    const silent = (view: SpanView) => view.attrsAvailable && view.input === null && view.output === null && view.row.input_payload === null && view.row.output_payload === null
+      && !view.row.unavailable?.input && !view.row.unavailable?.output && view.row.name !== "agent.subagent" && view.attrs["runphantom.agent.role"] !== "subagent" && !view.attrs["runphantom.agent.parent_id"]
+      && !["AGENT_ROOT", "LLM_GENERATION", "TOOL_CALL"].includes(view === outer ? "" : view.row.span_type ?? "");
+    if (inner.length === 1 && !isSubagent(inner[0]) && views.every((view) => view === inner[0] || ancestry.get(view.row.id)!.includes(inner[0]) || silent(view))) {
+      innerAgent = inner[0]; mainGenerations = generationsOf([outer, innerAgent]);
+    }
   }
   const agentsWith = (text: "input" | "output") => {
     const own = agentRoots.filter((view) => view[text] !== null);

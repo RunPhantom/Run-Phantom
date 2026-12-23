@@ -110,8 +110,19 @@ const ID_KEYS = ["callid", "toolcallid", "tooluseid", "id"];
 const NAME_KEYS = ["toolname", "functionname", "recipientname", "name", "tool", "function"];
 const ARGUMENT_KEYS = ["arguments", "args", "input", "toolinput", "toolargs", "toolarguments", "toolkwargs", "kwargs", "rawinput"];
 const KIND_KEYS = ["type", "partkind", "blocktype", "contenttype", "itemtype", "kind"];
-/** Every Responses API reply counts the use of hosted tools, also when none ran. A count above zero stays a call that is not listed. */
-const countsNothing = (value: unknown): boolean => value === null || value === 0 || typeof value === "object" && Object.values(value).every(countsNothing);
+/**
+ * Every Responses API reply counts the use of these hosted tools, also when none ran. Only that exact form is known to mean nothing.
+ * A count above zero, another name or another field stays a call that is not listed.
+ */
+const COUNTED_TOOLS = ["image_gen", "web_search"], COUNTER = /^(?:num_requests|(?:[a-z]+_)*tokens(?:_details)?)$/;
+const isZeroCount = (value: unknown): boolean => {
+  const counts = Object.entries(object(value));
+  return counts.some(([, count]) => count === 0) && counts.every(([key, count]) => COUNTER.test(key) && (count === 0 || count === null || key.endsWith("_details") && isZeroCount(count)));
+};
+const countsNothing = (value: unknown): boolean => {
+  const tools = Object.entries(object(value));
+  return tools.length > 0 && tools.every(([name, counts]) => COUNTED_TOOLS.includes(name) && isZeroCount(counts));
+};
 /** Settings and plans that a reply repeats. They name tools without calling one. */
 const SETTINGS = words("toolchoice toolconfig toolplan paralleltoolcalls maxtoolcalls disableparalleltooluse");
 /** Where a reply lists the tools that the model could have called. */
