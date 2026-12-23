@@ -441,7 +441,7 @@ await play({
 
   async unprovable() {
     save(file(1)); plan({ "*": { output: "no" } }); await expectCode(1, GO, /Blocked/); const { proof } = await failure();
-    const never: Array<[Step, RegExp]> = [[{ trace: "none" }, /No trace arrived/], [{ trace: "twice" }, /More than one trace/], [{ exit: 7 }, /exit code 7/], [{ input: "Order 9" }, /exactly the text from standard input/], [{ output: "" }, /without a reply/], [{ trace: "unended" }, /Could not check/]];
+    const never: Array<[Step, RegExp]> = [[{ trace: "none" }, /No trace arrived/], [{ trace: "twice" }, /More than one trace/], [{ exit: 7 }, /exit code 7/], [{ input: "Order 9" }, /exactly the text from standard input/], [{ output: "" }, /without a reply/], [{ trace: "unended" }, /Could not check/], [{ modelEnds: "failed" }, /The last model call failed/], [{ modelEnds: "length" }, /The reply was cut off/]];
     for (const [step, text] of never) { plan({ "*": step }); assert.doesNotMatch((await prove(2, [...proof, ...GO, "--runs", "1"], text)).out, /^Fixed/m, JSON.stringify(step)); }
   },
 
