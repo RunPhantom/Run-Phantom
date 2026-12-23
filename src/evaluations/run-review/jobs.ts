@@ -21,7 +21,7 @@ export function parsePlanRequest(value: unknown): string[] {
 }
 export function parseReviewRequest(value: unknown): AiReviewRequest {
   const body = object(value, "run review");
-  fields(body, ["runs", "operationKey", "again", "consent"], "run review");
+  fields(body, ["runs", "operationKey", "consent"], "run review");
   const operationKey = boundedText(body.operationKey, "operationKey", 64).toLowerCase();
   if (!/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(operationKey)) throw new EvaluationError("operationKey must be a UUID");
   const consent = object(body.consent, "consent");
@@ -32,20 +32,20 @@ export function parseReviewRequest(value: unknown): AiReviewRequest {
   }
   const runs = array(body.runs, "runs", L.runs, 1).map(item => {
     const run = object(item, "run"), fingerprint = boundedText(run.fingerprint, "fingerprint", 32);
-    fields(run, ["runId", "fingerprint"], "run");
+    fields(run, ["runId", "fingerprint", "again"], "run");
+    if (typeof run.again !== "boolean") throw new EvaluationError("again must be true or false");
     if (!/^[0-9a-f]{32}$/.test(fingerprint)) throw new EvaluationError("fingerprint must come from a plan");
-    return { runId: parseId(run.runId), fingerprint };
+    return { runId: parseId(run.runId), fingerprint, again: run.again };
   });
   different(runs.map(run => run.runId));
-  if (typeof body.again !== "boolean") throw new EvaluationError("again must be true or false");
-  return { runs, operationKey, again: body.again, consent: limits };
+  return { runs, operationKey, consent: limits };
 }
 
 /** Lets other requests through, because reading a large trace takes a while. */
 const pause = () => new Promise<void>(resolve => setTimeout(resolve, 0));
 let reading: Promise<unknown> = Promise.resolve();
 /** One trace at a time, with a pause after each, however many runs are open. */
-function readInTurn<T>(read: () => T): Promise<T> {
+export function readInTurn<T>(read: () => T): Promise<T> {
   const turn = reading.then(read);
   reading = turn.then(pause, pause);
   return turn;
@@ -90,8 +90,8 @@ export class ReviewJobs {
     return plan;
   }
 
-  start({ runs, operationKey, again, consent }: AiReviewRequest): AiReviewJob {
-    const request = JSON.stringify([runs, again, consent]), known = this.jobs.get(operationKey);
+  start({ runs, operationKey, consent }: AiReviewRequest): AiReviewJob {
+    const request = JSON.stringify([runs, consent]), known = this.jobs.get(operationKey);
     if (known) {
       if (known.request !== request) throw new EvaluationError("This operation key was used for another review", 409);
       return this.show(known);
@@ -105,7 +105,7 @@ export class ReviewJobs {
     // Two windows can ask at the same moment, and the same run must not be paid for twice.
     if (runs.some(run => this.activeFor(run.runId))) throw new EvaluationError(runs.length === 1 ? "A model is already reading this run." : "A model is already reading one of these runs. Wait until it has finished.", 409);
     // Another window may have asked and been answered in the meantime.
-    if (!again && runs.some(run => readAiReview(this.db, run.runId)?.fingerprint === run.fingerprint)) throw new EvaluationError(runs.length === 1 ? "This run has an answer already. Nothing was sent." : "One of these runs has an answer by now. Nothing was sent. Look again at what would be sent.", 409);
+    if (runs.some(run => !run.again && readAiReview(this.db, run.runId)?.fingerprint === run.fingerprint)) throw new EvaluationError(runs.length === 1 ? "This run has an answer already. Nothing was sent." : "One of these runs has an answer by now. Nothing was sent. Look again at what would be sent.", 409);
     const job: Job = { request, fingerprints: new Map(runs.map(run => [run.runId, run.fingerprint])), abort: new AbortController(), work: Promise.resolve(),
       view: { id: operationKey, status: "running", createdAt: this.now(), runs: runs.map(({ runId }) => ({ runId, status: "waiting", reason: null })), costUsd: 0, unknownCostCalls: 0 } };
     for (const [id, old] of this.jobs) if (this.jobs.size >= L.keptJobs && old.view.status !== "running") this.jobs.delete(id);

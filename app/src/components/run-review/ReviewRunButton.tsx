@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils";
 import { Button } from "../ui/button";
 import { useReturnFocus } from "../ui/confirm-dialog";
 import { Dialog, DialogContent } from "../ui/dialog";
-import { keepWhileEditing } from "./CreateCheck";
+import { focusPanel, keepWhileEditing } from "./panel-events";
 import { RunReviewPanel } from "./RunReviewPanel";
 
 export const REVIEW_PANEL = "run-review-panel";
@@ -25,7 +25,7 @@ export function ReviewRunButton({ runId, className, labelClassName }: { runId: s
     <Button ref={button} type="button" size="sm" variant="secondary" className={className} aria-haspopup="dialog" aria-label="Review run" title="Look for problems in this run" onClick={() => setOpen(true)}>
       <ScanSearch aria-hidden="true" /><span data-action-label className={labelClassName}>Review</span></Button>
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent title="Review of this run" description="Reads the recorded steps. Nothing leaves this machine unless you ask a model." className={cn(REVIEW_PANEL)} onEscapeKeyDown={keepWhileEditing} onOpenAutoFocus={focus.capture} onCloseAutoFocus={focus.restore}>
+      <DialogContent title="Review of this run" description="Reads the recorded steps. Nothing leaves this machine unless you ask a model." className={cn(REVIEW_PANEL)} onEscapeKeyDown={keepWhileEditing} onOpenAutoFocus={event => { focus.capture(); focusPanel(event); }} onCloseAutoFocus={focus.restore}>
         <RunReviewPanel key={runId} runId={runId} onLeave={() => undefined} />
       </DialogContent>
     </Dialog>

@@ -29,10 +29,7 @@ async function save({ check, runId, datasetId, datasetName, caseName }: { check:
   return result(await evaluationsApi.saveRevision(revision.datasetId, revision.version, cases), false);
 }
 
-/** Escape puts the form away. The panel around it hears the key first and would close with everything that was typed. */
-export const keepWhileEditing = (event: { preventDefault: () => void }) => { if (document.activeElement?.closest("form.run-review-create")) event.preventDefault(); };
-
-export function CreateCheck({ check, runId, title, onClose, onLeave, newTab }: { newTab: boolean; check: ReviewCheck; runId: string; title: string; onClose: () => void; onLeave: () => void }) {
+export function CreateCheck({ check, runId, title, onClose, onLeave, newTab, note }: { newTab: boolean; /** The finding is a note and no problem. */ note: boolean; check: ReviewCheck; runId: string; title: string; onClose: () => void; onLeave: () => void }) {
   const client = useQueryClient(), datasets = useQuery({ queryKey: ["evaluation-datasets"], queryFn: evaluationsApi.datasets });
   const [chosen, setChosen] = useState<string | null>(null), [datasetName, setDatasetName] = useState("Problems from reviewed runs"), [caseName, setCaseName] = useState(title.slice(0, MAX_NAME));
   const list = datasets.data ?? [], last = remembered(), target = chosen ?? (list.some(item => item.id === last) ? last : list[0]?.id ?? NEW);
@@ -62,7 +59,7 @@ export function CreateCheck({ check, runId, title, onClose, onLeave, newTab }: {
   return <form className="run-review-create" aria-label={`Create a check: ${title}`} onSubmit={submit}
     onKeyDown={event => { if (event.key === "Escape" && !saving.isPending) { event.stopPropagation(); event.preventDefault(); onClose(); } }}>
     <p><strong>{check.sentence}</strong></p>
-    <p className="run-review-meta">{check.usesJudge ? "A model decides this check each time it runs, which costs money." : `This run fails it, so it catches ${check.limit ? "this mistake" : "the same problem"} again.${check.limit ? ` ${check.limit}` : ""}`}</p>
+    <p className="run-review-meta">{check.usesJudge ? "A model decides this check each time it runs, which costs money." : `${note ? "This run fails it, so every run where this happens fails it." : `This run fails it, so it catches ${check.limit ? "this mistake" : "the same problem"} again.`}${check.limit ? ` ${check.limit}` : ""}`}</p>
     {datasets.isLoading ? <p role="status" className="run-review-muted">Loading datasets…</p> : <>
       <label htmlFor={datasetId}>Dataset</label>
       <Select id={datasetId} ref={first} value={target} disabled={saving.isPending} onChange={event => setChosen(event.target.value)}>

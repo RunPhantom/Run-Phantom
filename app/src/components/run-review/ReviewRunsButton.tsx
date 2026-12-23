@@ -7,7 +7,7 @@ import { Button } from "../ui/button";
 import { useReturnFocus } from "../ui/confirm-dialog";
 import { Dialog, DialogContent } from "../ui/dialog";
 import { AiReviewSection } from "./AiReviewSection";
-import { keepWhileEditing } from "./CreateCheck";
+import { focusPanel, keepWhileEditing } from "./panel-events";
 import { openQuestions, outcomeOf, plural, problemsOf, uncheckedOf, type Outcome } from "./review-model";
 import { REVIEW_PANEL } from "./ReviewRunButton";
 import { RunReviewPanel } from "./RunReviewPanel";
@@ -28,7 +28,7 @@ export function ReviewRunsButton({ runs, returnFocus }: { runs: readonly Reviewe
       onClick={() => { setLast(null); setRunId(one ? runs[0].id : null); setOpen(true); }}><ScanSearch aria-hidden="true" />Review</Button>
     {tooMany && <span id={limit} className="run-review-limit">Select at most {MAX_REVIEWED_RUNS} runs to review them together.</span>}
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent title={runId ? `Review of ${runs.find(run => run.id === runId)?.name ?? "this run"}` : `Review of ${plural(runs.length, "run")}`} description="Reads the recorded steps. Nothing leaves this machine unless you ask a model." className={REVIEW_PANEL} onEscapeKeyDown={keepWhileEditing} onOpenAutoFocus={focus.capture} onCloseAutoFocus={focus.restore}>
+      <DialogContent title={runId ? `Review of ${runs.find(run => run.id === runId)?.name ?? "this run"}` : `Review of ${plural(runs.length, "run")}`} description="Reads the recorded steps. Nothing leaves this machine unless you ask a model." className={REVIEW_PANEL} onEscapeKeyDown={keepWhileEditing} onOpenAutoFocus={event => { focus.capture(); focusPanel(event); }} onCloseAutoFocus={focus.restore}>
         {runId && !one && <Button ref={back} size="sm" variant="ghost" className="run-review-back" onClick={() => setRunId(null)}><ArrowLeft aria-hidden="true" />All {runs.length} runs</Button>}
         {runId ? <RunReviewPanel key={runId} runId={runId} onLeave={() => setOpen(false)} newTab={!one} /> : <RunList runs={runs} focused={last} onOpen={id => { setLast(id); setRunId(id); }} />}
       </DialogContent>
@@ -37,7 +37,7 @@ export function ReviewRunsButton({ runs, returnFocus }: { runs: readonly Reviewe
 }
 
 const OUTCOME: Record<Outcome, { tone: "danger" | "neutral" | "accent"; text: (review: RunReview) => string }> = {
-  problems: { tone: "danger", text: review => plural(problemsOf(review).length, "problem") },
+  problems: { tone: "danger", text: review => `${plural(problemsOf(review).length, "problem")}${review.findings.some(finding => finding.level === "problem") ? "" : ", says a model"}` },
   noneFound: { tone: "neutral", text: () => "None found" },
   running: { tone: "accent", text: () => "Still working" },
 };

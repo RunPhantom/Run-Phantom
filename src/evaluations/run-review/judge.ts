@@ -1,5 +1,4 @@
 import { createHash } from "node:crypto";
-import { sanitizeWithReport } from "../../verification/serialization";
 import { UNAVAILABLE_EVIDENCE, type JudgeConsent, type RubricRule, type RuleResult, type Snapshot } from "../protocol";
 import { sanitizeSnapshotText } from "../snapshot";
 import { isToolName } from "../validation-primitives";
@@ -31,9 +30,11 @@ const rounded = (value: unknown): boolean => typeof value === "number" ? Number.
 type Value = { ok: true; value: unknown; bytes: number } | { ok: false };
 /** One private field must not cost the judge the whole step, so only the field is left out, and the judge can see that it was. */
 function sendable(value: unknown): Value {
-  const { value: safe, truncation } = sanitizeWithReport(value), text = (JSON.stringify(safe) as string | undefined)?.replaceAll(/\[REDACTED\]|__REDACTED__/gi, WITHHELD);
-  const bytes = text === undefined ? 0 : Buffer.byteLength(text);
-  return truncation || rounded(value) || text === undefined || bytes > MAX_VALUE_BYTES || UNAVAILABLE_EVIDENCE.test(text) ? { ok: false } : { ok: true, value: mask(JSON.parse(text)), bytes };
+  if (rounded(value)) return { ok: false };
+  const text = JSON.stringify(value) as string | undefined;
+  if (text === undefined || Buffer.byteLength(text) > MAX_VALUE_BYTES || UNAVAILABLE_EVIDENCE.test(text.replaceAll(/\[REDACTED\]|__REDACTED__/gi, ""))) return { ok: false };
+  const safe = mask(value);
+  return { ok: true, value: safe, bytes: Buffer.byteLength(JSON.stringify(safe)) };
 }
 
 /** Only what is sent counts. A new name for the run makes no answer an old one. */

@@ -26,9 +26,9 @@ export function FindingCard({ finding, runId, onLeave, newTab }: {
       {steps.map(step => <Button key={step.spanId} asChild size="sm" variant="secondary">
         <Link to={traceSpanPath("/runs", runId, step.spanId)} {...(newTab ? { target: "_blank", rel: "noreferrer" } : { onClick: onLeave })}>
           <span className="run-review-step">Open {step.name}</span>{newTab ? <><ExternalLink aria-hidden="true" /><span className="sr-only">(opens a new tab)</span></> : <ArrowRight aria-hidden="true" />}</Link></Button>)}
-      {check && !creating && <Button ref={create} size="sm" variant="secondary" onClick={() => setCreating(true)}><ListChecks aria-hidden="true" />Create check</Button>}
+      {check && !creating && <Button ref={create} aria-describedby={title} size="sm" variant="secondary" onClick={() => setCreating(true)}><ListChecks aria-hidden="true" />Create check</Button>}
     </div>
     {!check && noCheck && level === "problem" && <p className="run-review-meta">{noCheck}</p>}
-    {check && creating && <CreateCheck check={check} runId={runId} title={finding.title} onClose={() => { closed.current = true; setCreating(false); }} onLeave={onLeave} newTab={newTab} />}
+    {check && creating && <CreateCheck check={check} runId={runId} title={finding.title} onClose={() => { closed.current = true; setCreating(false); }} onLeave={onLeave} newTab={newTab} note={level === "note"} />}
   </li>;
 }

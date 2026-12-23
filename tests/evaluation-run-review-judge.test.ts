@@ -30,7 +30,7 @@ function fakeJudge(changes: Partial<{ reply: (view: JudgeView, signal: AbortSign
 }
 const fingerprint = (runId: string) => { try { return prepareRun(loadReviewEvidence(runId, LATER)).fingerprint; } catch { return "0".repeat(32); } };
 /** A request for these runs as they are now, as the screen makes it after a plan. */
-const ask = (runIds: string[], operationKey = OPERATION) => ({ runs: runIds.map(runId => ({ runId, fingerprint: fingerprint(runId) })), operationKey, again: false, consent: LIMITS });
+const ask = (runIds: string[], operationKey = OPERATION) => ({ runs: runIds.map(runId => ({ runId, fingerprint: fingerprint(runId), again: false })), operationKey, consent: LIMITS });
 const OTHER = "1f8fad5b-d9cb-469f-a165-70867728950e";
 const jobsWith = (judge: ReviewJudge) => new ReviewJobs(getDrizzleDb().$client, judge, () => LATER);
 async function finished(jobs: ReviewJobs, id = OPERATION) {
@@ -64,6 +64,9 @@ describe("what the judge receives", () => {
       { steps: [{ tool: "find_member", args: {}, result: { content: [{ type: "text", text: "Found:" }, { type: "text", text: body }] } }] },
       { steps: [{ tool: "read_settings", args: {}, result: [{ name: "API_KEY", value: secret }] }] },
       { steps: [{ tool: "read_settings", args: {}, result: `{'password': '${secret}'}` }] },
+      // An answer of a sign-in begins with the token, and the text around it is JSON as well.
+      { steps: [{ tool: "bash", args: {}, result: { stdout: JSON.stringify({ status: 200, body: JSON.stringify({ access_token: secret }) }), exit_code: 0 } }] },
+      { steps: [{ tool: "fetch_page", args: {}, result: `HTTP 200\n${JSON.stringify({ headers: JSON.stringify({ token: [secret, `a"${secret}`] }), password: `a"b${secret}` })}` }] },
     ];
     for (const [index, scene] of scenes.entries()) {
       captureScene({ ...scene, id: `secret-${index}` });
@@ -78,6 +81,10 @@ describe("what the judge receives", () => {
     const { view } = prepareRun({ ...evidence, snapshot: { ...evidence.snapshot, context, output: { ...evidence.snapshot.output, value: `I used ${body}.` } } as typeof evidence.snapshot });
     expect(JSON.stringify(view)).not.toContain(secret);
     expect(JSON.stringify(view)).toContain("desk");
+  });
+  test("a document of several thousand characters is sent whole", () => {
+    captureScene({ steps: [{ tool: "read_policy", args: { id: "P-1" }, result: "A borrower may renew a loan twice. ".repeat(300) }, { tool: "list_items", args: {}, result: Array.from({ length: 150 }, (_, index) => index) }] });
+    expect(prepared().readable).toBe("results");
   });
   test("a number that JavaScript cannot keep is left out and never sent changed", () => {
     captureScene({ steps: [{ tool: "get_item", args: { shelf: 1 }, result: '{"barcode":29876543210987654321,"on_hand":4}' }] });
@@ -199,7 +206,10 @@ describe("a review that costs money", () => {
     const { judge, sent } = fakeJudge(), jobs = jobsWith(judge);
     jobs.start(ask(["run"])); await finished(jobs);
     expect(() => jobs.start(ask(["run"], OTHER))).toThrow("This run has an answer already. Nothing was sent.");
-    jobs.start({ ...ask(["run"], OTHER), again: true }); await finished(jobs, OTHER);
+    captureScene({ id: "new" });
+    const both = ask(["run", "new"], OTHER);
+    expect(() => jobs.start({ ...both, runs: both.runs.map(run => ({ ...run, again: run.runId === "new" })) })).toThrow("One of these runs has an answer by now.");
+    jobs.start({ ...ask(["run"], OTHER), runs: ask(["run"]).runs.map(run => ({ ...run, again: true })) }); await finished(jobs, OTHER);
     expect(sent).toHaveLength(2);
   });
   test("a new name for the run changes nothing about its answer", async () => {
@@ -324,10 +334,10 @@ describe("a review that costs money", () => {
 });
 
 test("a request needs both limits, known fields and different runs", () => {
-  const run = (runId: string) => ({ runId, fingerprint: "a".repeat(32) }), good = { runs: [run("a")], operationKey: OPERATION, again: false, consent: LIMITS };
+  const run = (runId: string) => ({ runId, fingerprint: "a".repeat(32), again: false }), good = { runs: [run("a")], operationKey: OPERATION, consent: LIMITS };
   expect(parseReviewRequest(good)).toEqual(good);
   // Otherwise the same key in capitals would start a second review.
   expect(parseReviewRequest({ ...good, operationKey: OPERATION.toUpperCase() })).toEqual(good);
-  for (const bad of [{ ...good, again: undefined }, { ...good, consent: undefined }, { ...good, consent: { maxCalls: 1 } }, { ...good, consent: { maxCalls: 0, maxCostUsd: 1 } }, { ...good, consent: { maxCalls: 1, maxCostUsd: 6 } }, { ...good, consent: { maxCalls: 1, maxCostUsd: -1 } },
+  for (const bad of [{ ...good, runs: [{ ...run("a"), again: undefined }] }, { ...good, consent: undefined }, { ...good, consent: { maxCalls: 1 } }, { ...good, consent: { maxCalls: 0, maxCostUsd: 1 } }, { ...good, consent: { maxCalls: 1, maxCostUsd: 6 } }, { ...good, consent: { maxCalls: 1, maxCostUsd: -1 } },
     { ...good, runs: [] }, { ...good, runs: [run("a"), run("a")] }, { ...good, runs: ["a"] }, { ...good, runs: [{ runId: "a" }] }, { ...good, runs: [{ runId: "a", fingerprint: "yes" }] }, { ...good, runs: Array.from({ length: 51 }, (_, index) => run(`r${index}`)) }, { ...good, operationKey: "x" }, { ...good, model: "gpt" }]) expect(() => parseReviewRequest(bad)).toThrow();
 });

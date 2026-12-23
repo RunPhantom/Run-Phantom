@@ -30,16 +30,19 @@ export function AiReviewSection({ runIds, reviewed, active, blocked, names }: As
   const refresh = () => refreshReviews(client, runIds);
   const plan = useMutation({ mutationFn: () => runReviewApi.plan(runIds), onSuccess: refresh }), keys = useRef(new Map<string, string>());
   const start = useMutation({
-    mutationFn: ({ runs, again, usd }: { runs: AiReviewRequest["runs"]; again: boolean; usd: number }) => {
-      const choice = JSON.stringify([runs, again]), operationKey = keys.current.get(choice) ?? crypto.randomUUID();
+    mutationFn: ({ runs, usd }: { runs: AiReviewRequest["runs"]; usd: number }) => {
+      const choice = JSON.stringify(runs), operationKey = keys.current.get(choice) ?? crypto.randomUUID();
       keys.current.set(choice, operationKey);
-      return runReviewApi.start({ runs, operationKey, again, consent: { maxCalls: runs.length, maxCostUsd: usd } });
+      return runReviewApi.start({ runs, operationKey, consent: { maxCalls: runs.length, maxCostUsd: usd } });
     },
-    onSuccess: next => { keys.current.clear(); set(next); plan.reset(); }, onError: refresh,
+    onSuccess: next => { keys.current.clear(); set(next); plan.reset(); refresh(); }, onError: refresh,
   });
-  const stop = useMutation({ mutationFn: (id: string) => runReviewApi.cancel(id), onSuccess: set });
+  const stop = useMutation({ mutationFn: (id: string) => runReviewApi.cancel(id), onSuccess: next => { set(next); refresh(); } });
   const one = runIds.length === 1, running = job?.status === "running" && !lost;
   const status = useRef<HTMLParagraphElement>(null), ask = useRef<HTMLButtonElement>(null), wasRunning = useRef(false), cancelled = useRef(false);
+  // A start whose answer was lost is found again through the run itself.
+  const { reset: dropPlan } = plan, { reset: dropStart } = start;
+  useEffect(() => { if (running) { dropPlan(); dropStart(); } }, [running, dropPlan, dropStart]);
   // The button that had the focus is gone once the review starts, when it ends, and when the plan is put away.
   useEffect(() => {
     const nowhere = !document.activeElement || document.activeElement === document.body || document.activeElement.getAttribute("role") === "dialog";
@@ -56,11 +59,12 @@ export function AiReviewSection({ runIds, reviewed, active, blocked, names }: As
   </div>;
 
   if (plan.data) return <PlanForm plan={plan.data} one={one} names={names} busy={start.isPending} error={start.isError ? startError(start.error) : null}
-    onCancel={() => { cancelled.current = true; keys.current.clear(); plan.reset(); start.reset(); }} onSend={(runs, again, usd) => start.mutate({ runs, again, usd })} />;
+    onCancel={() => { cancelled.current = true; keys.current.clear(); plan.reset(); start.reset(); }} onSend={(runs, usd) => start.mutate({ runs, usd })} />;
 
   return <div className="run-review-ai-state">
     {lost ? <p ref={status} tabIndex={-1} role="alert" className="run-review-error">Run Phantom no longer knows this review. It may have restarted. Runs that were already reviewed keep their answers. OpenAI may have charged for a run that was being read.</p>
       : job && <p ref={status} tabIndex={-1} role="status" className="run-review-muted">{ended(job, one, reviewed)}</p>}
+    {!lost && job && !one && <NotReviewed job={job} names={names} />}
     {!reviewed && !job && <p className="run-review-muted">A model can answer what facts cannot, for example whether the agent followed its own instructions and answered the whole request.</p>}
     {blocked ? <p className="run-review-warning">{blocked} <Link to="/settings">Open Settings</Link></p>
       : <Button ref={ask} size="sm" variant={reviewed || job ? "secondary" : "primary"} loading={plan.isPending} onClick={() => plan.mutate()}>{reviewed ? "Ask again" : job && one ? "Try again" : "See what would be sent"}</Button>}
@@ -82,8 +86,15 @@ function ended(job: AiReviewJob, one: boolean, reviewed: boolean): string {
   return `${job.status === "cancelled" ? "Stopped. " : ""}${done} of ${plural(job.runs.length, "run")} reviewed. ${cost}`;
 }
 
+/** Money may have been spent on these as well, so each one is named with the reason. */
+function NotReviewed({ job, names }: { job: AiReviewJob; names?: ReadonlyMap<string, string> }) {
+  const reasons = new Map<string, string[]>();
+  for (const run of job.runs) if (run.status === "notReviewed") { const reason = run.reason ?? "It was not reviewed."; reasons.set(reason, [...reasons.get(reason) ?? [], names?.get(run.runId) ?? run.runId.slice(0, 12)]); }
+  return !reasons.size ? null : <ul className="run-review-warning" aria-label="Not reviewed">{[...reasons].map(([reason, runs]) => <li key={reason}><strong>{plural(runs.length, "run")}:</strong> {reason}{runs.length < job.runs.length && ` (${runs.slice(0, 5).join("; ")}${runs.length > 5 ? " and more" : ""})`}</li>)}</ul>;
+}
+
 function PlanForm({ plan, one, names, busy, error, onCancel, onSend }: {
-  plan: AiReviewPlan; one: boolean; names?: ReadonlyMap<string, string>; busy: boolean; error: string | null; onCancel: () => void; onSend: (runs: AiReviewRequest["runs"], again: boolean, usd: number) => void;
+  plan: AiReviewPlan; one: boolean; names?: ReadonlyMap<string, string>; busy: boolean; error: string | null; onCancel: () => void; onSend: (runs: AiReviewRequest["runs"], usd: number) => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null), again = useId(), [includeReviewed, setIncludeReviewed] = useState(one);
   const failure = useRef<HTMLParagraphElement>(null);
@@ -94,7 +105,7 @@ function PlanForm({ plan, one, names, busy, error, onCancel, onSend }: {
   const ceilings = chosen.map(run => run.ceilingUsd), limit = ceilings.includes(null) ? null : costLimit(ceilings.reduce<number>((sum, usd) => sum + usd!, 0));
   const blocked = plan.unavailable ?? (!chosen.length ? "There is nothing to send." : limit === null ? "No price is known for this model, so a limit cannot be enforced." : null);
   const any = (test: (run: AiReviewPlan["runs"][number]) => boolean) => chosen.some(test);
-  const parts = ["the user’s messages", any(run => run.seesInstructions) && "the agent’s instructions", "the names and descriptions of its tools", any(run => run.seesTools === "results") ? "its tool calls with their results" : any(run => run.seesTools === "path") && "its tool calls without their results", "the reply"].filter((part): part is string => !!part);
+  const parts = ["the user’s messages", any(run => run.seesInstructions) && "the agent’s instructions", "the names and descriptions of the agent’s tools", any(run => run.seesTools === "results") ? "the tool calls with their results" : any(run => run.seesTools === "path") && "the tool calls without their results", "the reply"].filter((part): part is string => !!part);
   const list = `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`;
   return <section aria-label="What would be sent" className="run-review-plan">
     <h4 ref={heading} tabIndex={-1}>What leaves this machine</h4>
@@ -114,7 +125,7 @@ function PlanForm({ plan, one, names, busy, error, onCancel, onSend }: {
     {blocked && !(refused.length && !chosen.length) && <p role="alert" className="run-review-error">{blocked}{plan.unavailable && <> <Link to="/settings">Open Settings</Link></>}</p>}
     {error && <p ref={failure} tabIndex={-1} role="alert" className="run-review-error">{error}</p>}
     <div className="run-review-actions">
-      <Button size="sm" variant="primary" loading={busy} disabled={blocked !== null} onClick={() => onSend(chosen.map(run => ({ runId: run.runId, fingerprint: run.fingerprint! })), chosen.some(run => run.reviewed), limit!.usd)}>
+      <Button size="sm" variant="primary" loading={busy} disabled={blocked !== null} onClick={() => onSend(chosen.map(run => ({ runId: run.runId, fingerprint: run.fingerprint!, again: run.reviewed })), limit!.usd)}>
         {limit === null || !chosen.length ? "Send" : `Send ${one ? "" : `${plural(chosen.length, "run")} `}for at most ${limit.text}`}</Button>
       <Button size="sm" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
     </div>
@@ -127,6 +138,6 @@ export function AiAnswers({ review, stale, onLeave, newTab }: { review: AiReview
     {review.findings.length > 0 && <ul className="run-review-findings">{review.findings.map(finding => <FindingCard key={finding.id} finding={finding} runId={review.runId} onLeave={onLeave} newTab={newTab} />)}</ul>}
     {review.met.length > 0 && <ul className="run-review-areas" aria-label="Answered yes">{review.met.map(text => <li key={text} data-state="clear"><Check aria-hidden="true" /><p>{text}</p></li>)}</ul>}
     {review.unknown.length > 0 && <ul className="run-review-areas" aria-label="Could not be answered">{review.unknown.map(({ question, note }) => <li key={question} data-state="notChecked"><CircleHelp aria-hidden="true" /><p><strong>{question}: could not tell.</strong>{note && ` ${note}`}</p></li>)}</ul>}
-    <p className="run-review-meta">{review.model} · {new Date(review.reviewedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}{review.usage?.costUsd != null && ` · ${spentText(review.usage.costUsd)}`}. A model can be wrong, so open the step before you act on an answer.</p>
+    <p className="run-review-meta">{review.model} · {new Date(review.reviewedAt).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })}{review.usage?.costUsd != null && ` · ${spentText(review.usage.costUsd)}`}. A model can be wrong{review.findings.some(finding => finding.steps.length) ? ", so open the step before you act on an answer." : ", so read the run before you act on an answer."}</p>
   </div>;
 }

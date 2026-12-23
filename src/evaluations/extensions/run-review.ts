@@ -1,7 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
 import { loadReviewEvidence } from "../run-review/evidence";
 import { reviewFacts } from "../run-review/facts";
-import { parsePlanRequest, parseReviewRequest, ReviewJobs } from "../run-review/jobs";
+import { parsePlanRequest, parseReviewRequest, readInTurn, ReviewJobs } from "../run-review/jobs";
 import { prepareRun, type ReviewJudge } from "../run-review/judge";
 import { readAiReview } from "../run-review/store";
 import type { RunReview } from "../run-review/types";
@@ -17,13 +17,12 @@ export const createRunReviewExtension = (connect?: (context: Parameters<CreateEx
   return {
     mount(router) {
       router.get("/run-reviews/:runId", (req: Request, res: Response, next: NextFunction) => {
-        try {
+        // A selection asks for many runs at once, and other requests must get their turn in between.
+        readInTurn((): RunReview => {
           fields(req.query, [], "run review query");
           const runId = parseId(req.params.runId), evidence = loadReviewEvidence(runId), ai = readAiReview(context.database, runId);
-          const review: RunReview = { ...reviewFacts(evidence), ai, aiStale: ai !== null && prepareRun(evidence).fingerprint !== ai.fingerprint, aiAvailable: jobs !== null, aiBlocked: jobs?.blocked() ?? null, aiJob: jobs?.activeFor(runId) ?? null };
-          res.setHeader("Cache-Control", "no-store");
-          res.json(review);
-        } catch (error) { next(error); }
+          return { ...reviewFacts(evidence), ai, aiStale: ai !== null && prepareRun(evidence).fingerprint !== ai.fingerprint, aiAvailable: jobs !== null, aiBlocked: jobs?.blocked() ?? null, aiJob: jobs?.activeFor(runId) ?? null };
+        }).then(review => { res.setHeader("Cache-Control", "no-store"); res.json(review); }).catch(next);
       });
     },
     // These routes can spend money, so they take requests from this machine only.

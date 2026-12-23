@@ -23,7 +23,9 @@ export function headline(review: RunReview): { title: string; detail: string } {
   const problems = problemsOf(review).length, unchecked = uncheckedOf(review).length, checked = review.areas.length - unchecked;
   const open = openQuestions(review);
   const gaps = `${unchecked ? ` ${plural(unchecked, "area")} could not be checked.` : ""}${review.ai && review.aiStale ? " The answer of the model is out of date." : open ? ` The model could not answer ${plural(open, "question")}.` : ""}`;
-  if (problems) return { title: `${plural(problems, "problem")} found`, detail: `Open a step to see the evidence.${gaps}` };
+  // What a model thinks is no recorded fact.
+  const onlyModel = problems > 0 && !review.findings.some(finding => finding.level === "problem"), steps = problemsOf(review).some(finding => finding.steps.length);
+  if (problems) return { title: onlyModel ? `The model reports ${plural(problems, "problem")}` : `${plural(problems, "problem")} found`, detail: `${steps ? "Open a step to see the evidence." : onlyModel ? "It named no step." : "The trace has no step to open."}${gaps}` };
   return { title: "No problems found", detail: `${plural(checked, "area")} checked.${gaps}${answeredByModel(review) ? "" : ` Whether the answer is right was not ${open ? "fully " : ""}checked.`}` };
 }
 

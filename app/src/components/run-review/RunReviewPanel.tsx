@@ -11,7 +11,7 @@ import { useRunReview } from "./use-run-review";
 import "./run-review.css";
 
 const ICON = { clear: Check, problem: CircleAlert, notChecked: CircleHelp } as const;
-const STATE = { clear: "Nothing found", problem: "Problem found", notChecked: "Not checked" } as const;
+const STATE = { clear: "No problem found", problem: "Problem found", notChecked: "Not checked" } as const;
 
 function Areas({ areas }: { areas: readonly ReviewedArea[] }) {
   return <ul className="run-review-areas">{areas.map(({ area, state, text }) => {
