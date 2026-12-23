@@ -64,6 +64,23 @@ rejected lines before you confirm. Cells are kept as text: `=1+1` and `007`
 stay as they are. A dataset holds 50 cases, so a longer file becomes several
 datasets.
 
+- **Numbers and true or false** in JSONL become text, with the digits as the
+  file wrote them.
+- **An object** can be opened one level deep: choose one of its fields, such as
+  `input.question`, as the column. A file can have 64 columns with those fields, and
+  the page says how many did not fit.
+- **An expected answer with fields** in JSONL is compared as JSON. The whole
+  reply must be JSON, in any order and spacing. A list is rejected, because it
+  can mean one answer or several.
+- **The check on the expected answer** looks for the answer inside the reply or
+  wants exactly that reply. The page warns about numbers, a yes or no and
+  very short answers, because a wrong reply can contain them by accident.
+- **Repeated lines** are listed and left out, unless the file has stable keys.
+- **Save to** adds the cases to a dataset you already have, as one new revision.
+  It only adds. Cases that are already there with the same input, answer and
+  checks are left out, and so are cases whose stable key the dataset uses for
+  other content.
+
 ## Keep a dataset in your repository
 
 **Repository file** on a dataset page adds a stable key to each case once, then

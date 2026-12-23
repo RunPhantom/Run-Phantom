@@ -77,7 +77,7 @@ export function DatasetPage() {
         <DatasetFileLine datasetId={datasetId} />
       </>}
       {visibleRevision && <DatasetCases key={visibleRevision.datasetId} revision={visibleRevision} readOnly={historical} caseHref={id => casePath(datasetId, id, historical ? visibleRevision.version : "latest")}
-        addHref={withQuery(NEW_CASE_PATH, { datasetId })} importHref={`${DATASETS_PATH}/import`} onSaved={saved} />}
+        addHref={withQuery(NEW_CASE_PATH, { datasetId })} importHref={withQuery(`${DATASETS_PATH}/import`, { datasetId })} onSaved={saved} />}
       {!!count && visibleRevision && <>
         <DatasetExecution revision={visibleRevision} onUseCaptures={experiment.launch} />
         <p className="evaluation-meta"><Link to={withQuery(LIVE_PATH, { dataset: datasetId, version: String(visibleRevision.version) })}>Check recent runs against this revision</Link></p>
