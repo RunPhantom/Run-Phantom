@@ -10,6 +10,9 @@ export type MatrixView = "checks" | "repeats" | "history";
 export const rowId = (caseId: string) => `case-row-${caseId}`;
 const MISSING = { newCase: "New case, no run", noRun: "No run", notSelected: "Not run" };
 
+/** Before its check ran, a result says "Pending evaluation". While the experiment runs, that is waiting and not unknown. */
+export const isWaiting = ({ result }: CaseRow) => !!result?.checks.some(check => check.reason === "Pending evaluation");
+
 /** Rows hold ordinary buttons, so this stays a plain table and not a grid. */
 export function ResultsMatrix({ rows, view, running, selected, reviews, history, passes, sort, onSort, onOpen }: {
   rows: CaseRow[]; view: MatrixView; running: boolean; selected: string; reviews: ReadonlyMap<string, "pass" | "fail">; history: DatasetHistory | undefined; passes: number;
@@ -18,8 +21,7 @@ export function ResultsMatrix({ rows, view, running, selected, reviews, history,
   const body = useRef<HTMLTableSectionElement>(null);
   const groups = CHECK_GROUPS.filter(group => rows.some(({ result }) => result && groupCell(result, group)));
   const columns = history?.experiments ?? [], past = new Map(history?.cases.map(item => [item.caseId, item.statuses]));
-  // Before its check ran, a result says "Pending evaluation". That is waiting, not unknown.
-  const waiting = (row: CaseRow) => running && !!row.result && row.result.checks.some(check => check.reason === "Pending evaluation");
+  const waiting = (row: CaseRow) => running && isWaiting(row);
   const heading = (key: SortKey, label: string) => <th scope="col" className="results-number" data-extra aria-sort={sort?.key === key ? sort.descending ? "descending" : "ascending" : undefined}>
     <button type="button" onClick={() => onSort(key)}>{label}{sort?.key === key && (sort.descending ? <ArrowDown aria-hidden="true" /> : <ArrowUp aria-hidden="true" />)}</button></th>;
   const names = { checks: "Results by check", repeats: "Results by run", history: "Results in earlier experiments" };

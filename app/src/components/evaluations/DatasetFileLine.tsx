@@ -28,8 +28,8 @@ function changedFields(before: FileCase | undefined, after: FileCase | undefined
 export function DatasetFileLine({ datasetId }: { datasetId: string }) {
   const queryClient = useQueryClient(), navigate = useNavigate(), inputId = useId();
   const [compared, setCompared] = useState<Compared | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState("");
-  const saved = useQuery({ queryKey: ["evaluations", "dataset-file", datasetId], queryFn: ({ signal }) => executionApi.exportFile(datasetId, signal), retry: false, staleTime: 0 });
-  const unprepared = saved.error instanceof ApiError && saved.error.status === 409 && /stable keys/.test(saved.error.message);
+  const saved = useQuery({ queryKey: ["evaluations", "dataset-file", datasetId], queryFn: ({ signal }) => executionApi.exportFileIfPrepared(datasetId, signal), retry: false, staleTime: 0 });
+  const unprepared = saved.data === null;
   async function perform(work: () => Promise<void>) {
     if (busy) return;
     setBusy(true); setError(""); setNotice("");

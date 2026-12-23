@@ -1,3 +1,4 @@
+import { listWithBatches } from "./case-history";
 import express, { type Request, type Response, type NextFunction } from "express";
 import type { EvaluationService } from "./service";
 import { parseId, parseVersion, EvaluationError } from "./validation";
@@ -9,7 +10,7 @@ import * as store from "./store";
 import { redactText } from "../verification/serialization";
 import { evaluationReportJUnit } from "./report";
 import { DATASET_FILE_FORMAT } from "./dataset-file";
-import { exportFile, importFile } from "./dataset-file-store";
+import { exportFile, exportFileIfPrepared, importFile } from "./dataset-file-store";
 import { releaseReport } from "./release-report";
 import { analyzeTrials, parseTrialSelection } from "./trials";
 import { analyzeScoreDistribution, parseDistributionRequest } from "./distributions";
@@ -53,7 +54,7 @@ export function createEvaluationRouter(service: EvaluationService, evidence?: { 
   router.get("/datasets/:id/candidates", candidates);
   router.post("/datasets/:id/candidates", candidates);
   router.get("/datasets/:id/export", route((req, res) => {
-    if (req.query.format === "v2") { res.json(exportFile(parseId(req.params.id), version(req.query.version))); return; }
+    if (req.query.format === "v2") { res.json((req.query.ifPrepared === "1" ? exportFileIfPrepared : exportFile)(parseId(req.params.id), version(req.query.version))); return; }
     res.json(service.exportDataset(parseId(req.params.id), version(req.query.version)));
   }));
   router.get("/datasets/:id", route((req, res) => res.json(store.getRevision(parseId(req.params.id), version(req.query.version)))));
@@ -65,7 +66,7 @@ export function createEvaluationRouter(service: EvaluationService, evidence?: { 
     res.json({ ...snapshot, snapshotTag: snapshotTag(snapshot) });
   }));
   router.get("/runs/:id/response-spans", route((req, res) => res.json(listResponseSpans(parseId(req.params.id)))));
-  router.get("/experiments", route((_req, res) => res.json(store.listExperiments())));
+  router.get("/experiments", route((_req, res) => res.json(listWithBatches())));
   router.get("/runs/:id/scenario-turns", route((req, res) => {
     res.setHeader("Cache-Control", "no-store");
     if (!evidence || !isLoopbackRemoteAddress(req.socket.remoteAddress)) throw new EvaluationError("A local workspace is required.", 403);

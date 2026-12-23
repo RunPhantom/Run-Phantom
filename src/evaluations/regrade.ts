@@ -3,6 +3,7 @@ import { readsTools } from "./checks";
 import { EVIDENCE_RUBRIC_EVALUATOR_VERSION, evaluatorVersion } from "./evaluator-versions";
 import { scoreGap } from "./judge";
 import { judgeEvidence, judgeInputs } from "./judge-request";
+import { planCheck } from "./judge-estimate";
 import { snapshotTag } from "./candidates";
 import { loadSnapshot } from "./loader";
 import { normalizeEvaluationInput, type Assignment, type CaseResult, type DatasetCase, type DatasetRevision, type Experiment, type MissingCase, type RegradePlan, type RegradeRequest, type Rule, type RuleResult, type Snapshot } from "./protocol";
@@ -89,7 +90,7 @@ function readSource(id: string, version: number, mode: Mode): Source {
   if (mode === "unfinished" && !passes.some(hasUnfinishedChecks)) throw new EvaluationError("Every check of this experiment finished.", 409);
 
   const rank = { frozen: 0, needsRun: 1, inputChanged: 2, newCase: 3 } as const;
-  let calls = 0, cost: number | null = 0;
+  let calls = 0, cost: number | null = 0, ceiling: number | null = 0;
   const targets = new Map<string, RegradePlan["judge"]["targets"][number]>();
   const receives = (rule: Rule) => {
     if (rule.kind !== "rubric") return;
@@ -115,6 +116,9 @@ function readSource(id: string, version: number, mode: Mode): Source {
         // The same question cost this much before. Without that, no number is better than a guess.
         const known = JSON.stringify(saved.case.rules[index]) === JSON.stringify(rule) ? before?.usage?.costUsd ?? null : null;
         cost = cost === null || known === null ? null : cost + known;
+        // The same request as a real call, so a limit made from this covers every one of them. A check that sends nothing costs nothing.
+        const most = planCheck(rule, { ...saved, case: item, inputMatch: "match" });
+        ceiling = ceiling === null || most.gap === null && most.ceiling === null ? null : ceiling + (most.gap === null ? most.ceiling! : 0);
       });
     }
     const saved = requested.results.find(result => result.caseId === item.id);
@@ -129,7 +133,7 @@ function readSource(id: string, version: number, mode: Mode): Source {
   }
   const removedCases = [...before, ...[...requested.results, ...requested.partial?.missing ?? []].filter(item => !present.has(item.caseId)).map(item => item.caseName)];
   return { requested, passes, revision, plan: { experimentId: requested.id, datasetId: requested.datasetId, fromVersion: requested.datasetVersion, toVersion: version, toHash: revision.hash, cases, removedCases,
-    judge: { calls, estimatedCostUsd: calls ? cost : 0, targets: [...targets.values()] } } };
+    judge: { calls, estimatedCostUsd: calls ? cost : 0, maximumCostUsd: ceiling === null ? null : ceiling / 1_000_000, targets: [...targets.values()] } } };
 }
 
 export function planRegrade(id: string, version?: number, mode: Mode = "rules"): RegradePlan {

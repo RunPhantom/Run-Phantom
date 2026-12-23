@@ -2,12 +2,12 @@ import { useEffect, useId, useRef, useState, type RefObject } from "react";
 import { Link } from "react-router-dom";
 import type { Experiment, Review } from "../../api/evaluations";
 import { JUDGE_TRIALS_PATH, withQuery } from "../../pages/evaluations/legacy-path";
-import type { ReviewDraft as Draft } from "./drafts";
+import type { FinishedReview, ReviewDraft as Draft } from "./drafts";
 import { Button } from "../ui/button";
 import { DisabledReason, Field, Select } from "./field";
 import { textareaClass } from "./RuleEditor";
 
-const empty: Draft = { rating: "pass", note: "" };
+const empty: Draft = { rating: "", note: "" };
 
 export function HumanReview({ cases, visible, selected, onSelect, drafts, onDraft, onSettled, ratingRef, busy, active, reviews, error, onSave, onRetry }: {
   cases: Experiment["results"];
@@ -24,7 +24,7 @@ export function HumanReview({ cases, visible, selected, onSelect, drafts, onDraf
   reviews: Review[] | undefined;
   error: Error | null;
   /** Resolves to the case to review next: the same case while it stays listed, or "" when none are left. */
-  onSave: (caseId: string, draft: Draft) => Promise<string>;
+  onSave: (caseId: string, draft: FinishedReview) => Promise<string>;
   onRetry: () => void;
 }) {
   const reasonId = useId();
@@ -48,7 +48,7 @@ export function HumanReview({ cases, visible, selected, onSelect, drafts, onDraf
   const trialSource = !active && !error && cases.some(row => row.case.rules.length === 1 && row.case.rules[0].kind === "rubric" && reviewed.has(row.caseId)) ? reviews?.[0]?.experimentId : undefined;
   const blocker = active ? "Wait for the experiment to finish before reviewing it."
     : error ? "Refresh the review history before saving."
-      : !reviews ? "Loading reviews…" : !caseId ? "Choose the case you reviewed." : null;
+      : !reviews ? "Loading reviews…" : !caseId ? "Choose the case you reviewed." : null, unrated = !blocker && !draft.rating ? "Choose Pass or Fail." : null;
 
   function change(patch: Partial<Draft>) {
     setFeedback(null);
@@ -56,12 +56,12 @@ export function HumanReview({ cases, visible, selected, onSelect, drafts, onDraf
   }
 
   async function save() {
-    if (busy || blocker) return;
+    if (busy || blocker || !draft.rating) return;
     const name = names.get(caseId);
     let next: string;
     setFeedback(null);
     try {
-      next = await onSave(caseId, draft);
+      next = await onSave(caseId, { rating: draft.rating, note: draft.note });
     } catch (cause) {
       focusAfterSave.current = saveButton;
       setFeedback({ role: "alert", message: `The review for ${name} was not saved. ${cause instanceof Error ? cause.message : ""}` });
@@ -85,7 +85,7 @@ export function HumanReview({ cases, visible, selected, onSelect, drafts, onDraf
         </Field>
         <Field label="Human rating">
           <Select ref={ratingRef} disabled={!caseId} value={draft.rating} onChange={event => change({ rating: event.target.value as Draft["rating"] })}>
-            <option value="pass">Pass</option><option value="fail">Fail</option>
+            <option value="">Choose a rating</option><option value="pass">Pass</option><option value="fail">Fail</option>
           </Select>
         </Field>
       </div>
@@ -93,8 +93,8 @@ export function HumanReview({ cases, visible, selected, onSelect, drafts, onDraf
         <textarea className={textareaClass} disabled={!caseId} maxLength={2000} value={draft.note} onChange={event => change({ note: event.target.value })} />
       </Field>
       <div className="flex flex-wrap items-center gap-3">
-        <Button ref={saveButton} disabled={!!blocker} aria-describedby={blocker ? reasonId : undefined} onClick={() => void save()}>Save human review</Button>
-        <DisabledReason id={reasonId} reason={blocker} />
+        <Button ref={saveButton} disabled={!!(blocker ?? unrated)} aria-describedby={blocker || unrated && !feedback ? reasonId : undefined} onClick={() => void save()}>Save human review</Button>
+        <DisabledReason id={reasonId} reason={blocker ?? (feedback ? null : unrated)} />
         {feedback && <p role={feedback.role}
           className={`min-w-0 text-13 [overflow-wrap:anywhere] ${feedback.role === "alert" ? "text-rp-danger" : ""}`}>{feedback.message}</p>}
       </div>

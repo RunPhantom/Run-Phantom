@@ -209,7 +209,7 @@ describe("model judges", () => {
   test("are asked again only with a limit", async () => {
     asked = 0; answer = () => "pass"; run("a"); const first = dataset([{ rules: [judge] }]), before = await grade(first, ["a"], "Judged", { allowModelJudges: true });
     expect(asked).toBe(1);
-    expect((await api(`/experiments/${before.id}/regrade-plan`)).body.judge).toEqual({ calls: 1, estimatedCostUsd: null, targets: [{ provider: "openai", sends: ["request", "response", "requirements"] }] });
+    expect((await api(`/experiments/${before.id}/regrade-plan`)).body.judge).toEqual({ calls: 1, estimatedCostUsd: null, maximumCostUsd: expect.any(Number), targets: [{ provider: "openai", sends: ["request", "response", "requirements"] }] });
     expect(await api(`/experiments/${before.id}/regrade`, { name: "R", version: 2, mode: "rules" })).toMatchObject({ status: 409, body: { code: "needsConsent" } });
     expect(asked).toBe(1);
     expect((await regrade(before.id, 2, consent)).judgeConsent).toEqual(consent.judgeConsent); expect(asked).toBe(2);

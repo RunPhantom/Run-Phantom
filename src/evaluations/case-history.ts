@@ -1,7 +1,7 @@
 import { getDrizzleDb } from "../db";
 import { foldPasses } from "./batch-fold";
 import type { HistoryChange, MarkedCaseHistory, MarkedHistoryEntry } from "./experiments-protocol";
-import { normalizeEvaluationInput, type CaseHistoryEntry, type DatasetHistory, type Experiment, type ExperimentSummary, type Status } from "./protocol";
+import { normalizeEvaluationInput, type BatchResult, type CaseHistoryEntry, type DatasetHistory, type Experiment, type ExperimentSummary, type Status } from "./protocol";
 import * as store from "./store";
 import { EvaluationError, parseId } from "./validation";
 
@@ -99,6 +99,21 @@ export function verdictCounts(item: ExperimentSummary, summaries: readonly Exper
   const counts = { pass: 0, fail: 0, inconclusive: 0, total: 0 };
   for (const status of batchVerdicts(item.batch.id, summaries).values()) { counts[status]++; counts.total++; }
   return counts;
+}
+
+/** The saved experiments, with the state of its whole batch on every pass. One finished pass must not read as a finished batch. */
+export function listWithBatches(): ExperimentSummary[] {
+  const summaries = store.listExperiments(), results = new Map<string, BatchResult>();
+  const ids = new Set(summaries.flatMap(({ batch }) => batch && batch.passes > 1 ? [batch.id] : []));
+  if (!ids.size) return summaries;
+  const running = new Set((getDrizzleDb().$client.query("SELECT id FROM dataset_execution_batches WHERE status='running' AND id IN (SELECT value FROM json_each(?))").all(JSON.stringify([...ids])) as Array<{ id: string }>).map(row => row.id));
+  for (const id of ids) {
+    const own = summaries.filter(item => item.batch?.id === id), saved = own.filter(item => item.status === "completed" && item.error === null).length;
+    const state = running.has(id) || own.some(item => item.status === "queued" || item.status === "running") ? "running" : saved === own[0].batch!.passes ? "finished" : "stopped";
+    // A batch that is not finished decides nothing, so its passes are not read.
+    results.set(id, { state, saved, ...(state === "finished" ? verdictCounts(own[0], summaries) : { pass: 0, fail: 0, inconclusive: own[0].summary.total, total: own[0].summary.total }) });
+  }
+  return summaries.map(item => { const batchResult = item.batch && results.get(item.batch.id); return batchResult ? { ...item, batchResult } : item; });
 }
 
 /** What stands for a full run now: its newest finished regrade on the current checks, or the run itself. */

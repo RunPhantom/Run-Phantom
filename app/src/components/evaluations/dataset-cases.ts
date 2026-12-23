@@ -13,11 +13,12 @@ function groupOf(rule: Rule): Group {
   if (full.kind === "tools" || full.kind === "toolCount" || full.kind === "calls") return "tool";
   return "from" in full && "tool" in full.from ? "tool" : "response";
 }
-/** "2 tool, 1 response": what a case looks at, without listing every check. */
+/** "3 checks: 2 tool, 1 response": what a case looks at, without listing every check. */
 export function checksSummary(rules: readonly Rule[]): string {
   const counts = new Map<Group, number>();
   for (const rule of rules) counts.set(groupOf(rule), (counts.get(groupOf(rule)) ?? 0) + 1);
-  return [...counts].map(([group, count]) => `${count} ${group === "own" ? "from your code" : group}`).join(", ");
+  const name = (group: Group) => group === "own" ? "from your code" : group;
+  return `${plural(rules.length, "check")}: ${[...counts].map(([group, count]) => counts.size === 1 ? name(group) : `${count} ${name(group)}`).join(", ")}`;
 }
 export const firstLine = (input: string | null): string => input === null ? "No input" : input.trim().split(/\r?\n/)[0] || "Empty input";
 

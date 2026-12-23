@@ -104,7 +104,7 @@
 .evaluation-workspace .evaluation-experiment-name { display: block; min-height: 28px; width: 100%; text-align: left; color: var(--rp-blue); font-weight: 600; overflow-wrap: anywhere; padding: 0; transition: color var(--rp-dur-standard) var(--rp-ease-standard); }
 .evaluation-experiment-name:hover { color: var(--rp-blue-hover); text-decoration: underline; text-underline-offset: 3px; }
 .evaluation-dataset-name { display: block; overflow-wrap: anywhere; }
-.evaluation-outcome { display: inline-flex; align-items: center; gap: 6px; text-transform: capitalize; font-size: 11px; font-weight: 500; line-height: 16px; padding: 2px 6px; border: 1px solid var(--rp-line); border-radius: var(--rp-radius-sm); background: var(--rp-n4); color: var(--rp-ink-muted); white-space: nowrap; }
+.evaluation-outcome { display: inline-flex; align-items: center; gap: 6px; font-size: 11px; font-weight: 500; line-height: 16px; padding: 2px 6px; border: 1px solid var(--rp-line); border-radius: var(--rp-radius-sm); background: var(--rp-n4); color: var(--rp-ink-muted); white-space: nowrap; }
 .evaluation-outcome::before { content: ""; width: 6px; height: 6px; border-radius: 999px; background: currentColor; }
 .evaluation-outcome[data-outcome="pass"] { color: var(--rp-success); background: var(--rp-success-soft); border-color: transparent; }
 .evaluation-outcome[data-outcome="fail"] { color: var(--rp-danger); background: var(--rp-danger-soft); border-color: transparent; }

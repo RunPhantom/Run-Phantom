@@ -242,7 +242,10 @@ export interface Experiment {
   origin?: "promptRun";
   judgeConsent?: JudgeConsent;
 }
-export type ExperimentSummary = Omit<Experiment, "results">;
+/** What all passes of one batch say together. A pass that is missing or stopped leaves no verdict. */
+export interface BatchResult { state: "running" | "finished" | "stopped"; saved: number; pass: number; fail: number; inconclusive: number; total: number }
+/** The list of experiments adds `batchResult` to each pass of a batch with several passes. */
+export type ExperimentSummary = Omit<Experiment, "results"> & { batchResult?: BatchResult };
 export interface Review { id: string; experimentId: string; caseId: string; rating: "pass" | "fail"; note: string; createdAt: number }
 export interface CaseRuns { caseId: string; pass: number; fail: number; inconclusive: number; needed: number }
 export interface Comparison {
@@ -299,8 +302,8 @@ export interface RegradePlan {
     /** False when the saved run already settled the case, so that another run would be refused. */
     acceptsRun: boolean }>;
   removedCases: string[];
-  /** `targets` says what each provider would receive. */
-  judge: { calls: number; estimatedCostUsd: number | null; targets: Array<{ provider: RubricRule["provider"]; sends: JudgeInput[] }> };
+  /** `estimatedCostUsd` is what the same questions cost before, and `maximumCostUsd` the most they can cost now. Null when unknown. `targets` says what each provider would receive. */
+  judge: { calls: number; estimatedCostUsd: number | null; maximumCostUsd: number | null; targets: Array<{ provider: RubricRule["provider"]; sends: JudgeInput[] }> };
 }
 export interface RegradeRequest {
   name: string; version: number; mode: "rules" | "unfinished"; assignments?: Assignment[];
