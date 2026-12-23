@@ -17,6 +17,7 @@ import { countedLlmSpans } from "./run-detail/trace-model";
 import { buildChatItems, subAgentsWithin, type ChatItem } from "./chat-items";
 import { failedSteps, foldTranscript, toolFailed } from "./conversation-steps";
 import { FoldedCalls } from "./FoldedCalls";
+import { PromptFillPanel } from "./run-detail/PromptFillPanel";
 import { useRegisterShortcuts } from "../shell/commands";
 
 function PreviousMessages({ messages }: { messages: { role: string; content: string }[] }) {
@@ -523,8 +524,10 @@ function ChatItemList({ items, spans, subAgents, onDiveIn, md, onMdChange, onEdi
   });
 }
 
-export function ChatFlow({ spans, liveEvents, subAgents = EMPTY_SUB_AGENTS, onDiveIn, isActive, lastUpdatedAt, onEditMessage, replayError, asSubAgent = false, agentRootSpanId }: {
+export function ChatFlow({ spans, liveEvents, subAgents = EMPTY_SUB_AGENTS, onDiveIn, onOpenStep, isActive, lastUpdatedAt, onEditMessage, replayError, asSubAgent = false, agentRootSpanId }: {
   spans: Span[]; liveEvents: LiveEvent[]; subAgents?: SubAgent[]; onDiveIn?: (rootSpanId: string) => void; isActive?: boolean; lastUpdatedAt?: number; onEditMessage?: (content: string) => void; replayError?: { code: string; message: string } | null;
+  /** Opens a step in the span tree. */
+  onOpenStep?: (spanId: string) => void;
   /** The transcript is a focused sub-agent's: its input came from the parent agent, not the user. */
   asSubAgent?: boolean;
   /** The focused sub-agent's own span, left out of `spans`; its children's parent link points at it. */
@@ -662,6 +665,7 @@ export function ChatFlow({ spans, liveEvents, subAgents = EMPTY_SUB_AGENTS, onDi
       <div ref={scrollRef} data-transcript className="space-y-1.5 py-2 pb-24">
         {spans.some(span => span.normalized?.capture) && <div role="status" className="rp-meta px-4">Producer-reported observations · Partial capture · Runtime unverified</div>}
         <div className="min-w-0 px-3 pt-1 sm:px-4"><FlameTimeline spans={spans} subAgents={subAgents} onDiveIn={onDiveIn} knownRootSpanId={agentRootSpanId} /></div>
+        <PromptFillPanel spans={spans} onOpenStep={onOpenStep} />
         <ChatItemList items={items} spans={spans} subAgents={subAgents} onDiveIn={onDiveIn} md={md} onMdChange={handleMdChange} onEditMessage={onEditMessage} asSubAgent={asSubAgent} />
         <ActiveSpinner isActive={isActive} lastUpdatedAt={lastUpdatedAt} liveEvents={liveEvents} spans={spans} />
       </div>
