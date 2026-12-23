@@ -122,7 +122,8 @@ export class FailurePatternReader {
         const counted = new Set<string>();
         for (const check of checks) {
           const key = createHash("sha256").update(JSON.stringify([`standing-check:${SIGNATURE_VERSION}`, check.id, run.agent, check.rule])).digest("hex");
-          if (counted.has(key)) continue;
+          // The error itself already has a pattern, and that one says more than "a step failed".
+          if (counted.has(key) || check.rule.kind === "errors" && signature?.grouped) continue;
           counted.add(key);
           add(run, key, { source: "standingCheck", agent: shownAgent(run.agent), step: check.name, errorClass: null, errorCode: null, httpStatus: null, pattern: null, messageUse: "absent", check: { id: check.id, rule: check.rule } });
         }

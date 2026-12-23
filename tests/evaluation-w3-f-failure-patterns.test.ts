@@ -78,6 +78,17 @@ test("a failing live check forms its own pattern even when no step failed", asyn
   expect(groups).toMatchObject([{ source: "standingCheck", agent: "support-agent", step: "Policy first", runs: 2, check: { rule: { kind: "tools" } } }, { agent: "code-agent", runs: 1 }]);
 });
 
+test("a check that no step fails does not count the same error twice", async () => {
+  await live.check([{ kind: "errors", max: 0 }], { name: "No step fails" });
+  await failed("grouped", "Service unavailable");
+  await failed("alone", "Password hunter2 was rejected");
+  live.pass(2_000);
+  live.pass(5_000);
+  const { groups, ungrouped } = await failures();
+  expect(groups.map(group => [group.source, group.exampleRunIds]).sort()).toEqual([["error", [runId("grouped")]], ["standingCheck", [runId("alone")]]]);
+  expect(ungrouped).toBe(1);
+});
+
 test("samples, Playground runs and runs outside the period are left out", async () => {
   await failed("old", "Service unavailable", {}, live.now - 2 * 86_400_000);
   await live.ingest("play", [root("playground", { error: "Broken", attributes: { ...agentRoot("playground"), "runphantom.playground": true } })]);

@@ -7,9 +7,9 @@ import { parseStandingDraft, StandingStore } from "./standing-store";
 import { EvaluationError } from "./validation-primitives";
 
 export interface StandingClock {
-  now(): number;
+  now: () => number;
   /** Calls `work` once after `ms`, and returns what cancels it. */
-  after(ms: number, work: () => void): () => void;
+  after: (ms: number, work: () => void) => () => void;
 }
 const CLOCK: StandingClock = {
   now: Date.now,
