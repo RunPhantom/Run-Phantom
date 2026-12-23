@@ -38,7 +38,8 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
   ([#264](https://github.com/RunPhantom/Run-Phantom/pull/264))
 - **More agent libraries.** Prompts, replies and tool steps are now read from the
   events and attributes that Strands, Pydantic AI, Google ADK and Gemini CLI use.
-  A reply that was cut off, or that lost a part on the way, cannot pass a check.
+  A reply that was cut off cannot pass a check, and one that lost a part on the
+  way cannot pass a check of its text.
   ([#263](https://github.com/RunPhantom/Run-Phantom/pull/263))
 - **What changed between dataset revisions.** A dataset page shows what each save
   changed. An older revision can bring back a deleted case, undo the changes to
@@ -46,7 +47,8 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
   ([#254](https://github.com/RunPhantom/Run-Phantom/pull/254))
 - **Slower or more expensive.** A comparison shows the average time, tokens and
   reported cost per case on both sides, how many cases went up or down, and
-  whether the direction could be chance. The release decision does not use it.
+  whether the direction could be chance. The release decision uses these numbers
+  only if you set a limit.
   ([#250](https://github.com/RunPhantom/Run-Phantom/pull/250))
 - **Imports read more files.** Numbers, `true` and `false`, and the fields of an
   object can be imported from JSONL, and the cases can join a dataset you already
