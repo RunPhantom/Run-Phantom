@@ -1,5 +1,7 @@
 import { normalizeOtelId } from "./ids";
 import { inferSpanType, type CaptureVisibilityV1 } from "./spans/adapters/capture-visibility";
+import type { SpanEventInput } from "./spans/adapters/library-messages";
+import { surroundingPayload } from "./spans/adapters/library-spans";
 import { normalizeSpan } from "./spans/normalize";
 import type { NormalizedSpan } from "./spans/normalized";
 import { isCapturedCategoricalTag } from "./captured-tags";
@@ -184,22 +186,21 @@ function numericAttr(value: string | number | boolean | undefined): number | und
  * Why a span failed, or undefined when it did not. Successful spans also carry events with a `message`, such as the
  * reply in `gen_ai.choice` or a log line, and adapters treat any message found here as a failed call.
  */
-function spanErrorMessage(span: any): string | undefined {
+function spanErrorMessage(spanStatus: any, events: readonly SpanEventInput[]): string | undefined {
   const text = (value: unknown) => typeof value === "string" && value ? value : undefined;
-  const described = text(span.status?.message);
+  const described = text(spanStatus?.message);
   if (described) return described;
-  const events: any[] = span.events ?? [];
-  const exceptions = events.filter(event => event?.name === "exception" || first(event?.attributes ?? [], "exception.message", "exception.type") !== undefined);
-  const outcome = spanOutcome(span.status?.code);
+  const outcome = spanOutcome(spanStatus?.code);
   if (outcome !== "OK") {
+    const exceptions = events.filter(({ name, attributes }) => name === "exception" || attributes["exception.message"] !== undefined || attributes["exception.type"] !== undefined);
     // A type alone says too little to call a step failed that did not report an error.
     for (const key of ["exception.message", "message", ...(outcome === "ERROR" ? ["exception.type"] : [])]) {
-      for (const event of exceptions) { const message = text(first(event.attributes ?? [], key)); if (message) return message; }
+      for (const { attributes } of exceptions) { const message = text(attributes[key]); if (message) return message; }
     }
   }
   if (outcome !== "ERROR") return undefined;
-  for (const event of events) {
-    const message = String(event?.name ?? "").startsWith("gen_ai.") ? undefined : text(first(event?.attributes ?? [], "message"));
+  for (const { name, attributes } of events) {
+    const message = name.startsWith("gen_ai.") ? undefined : text(attributes.message);
     if (message) return message;
   }
   return undefined;
@@ -209,6 +210,23 @@ function spanErrorMessage(span: any): string | undefined {
 function parentId(value: string | undefined): string | undefined {
   const id = normalizeOtelId(value, 8);
   return id && !/^0{16}$/.test(id) ? id : undefined;
+}
+
+/** Events are extra evidence, so one that cannot be read must not reject the span. */
+function spanEvents(events: unknown): SpanEventInput[] {
+  if (!Array.isArray(events)) return [];
+  return events.flatMap(event => {
+    if (!event || typeof event !== "object") return [];
+    const attributes: Record<string, unknown> = Object.create(null);
+    for (const entry of Array.isArray(event.attributes) ? event.attributes : []) {
+      if (typeof entry?.key !== "string") continue;
+      try {
+        const value = decodeAnyValue(entry.value);
+        if (value !== undefined) attributes[entry.key] = value;
+      } catch { /* The attribute is malformed. The stored receipt counts it as invalid. */ }
+    }
+    return [{ name: typeof event.name === "string" ? event.name : "", attributes }];
+  });
 }
 
 function otlpNanosToMs(value: unknown): number {
@@ -285,7 +303,8 @@ export function parseOtlpRequest(body: any, ambiguousTags?: WeakSet<object>): Pa
         if (typeof s.status?.code === "number" || typeof s.status?.code === "string") {
           allAttrs["otel.status.code"] = s.status.code;
         }
-        const errorMessage = spanErrorMessage(s);
+        const events = spanEvents(s.events);
+        const errorMessage = spanErrorMessage(s.status, events);
         if (errorMessage) allAttrs["otel.status.message"] = errorMessage;
 
         const operationId = getAttr(attrs, "ai.operationId") as string | undefined;
@@ -313,6 +332,7 @@ export function parseOtlpRequest(body: any, ambiguousTags?: WeakSet<object>): Pa
           traceId: normalizeOtelId(s.traceId, 16) ?? s.traceId, spanId: normalizeOtelId(s.spanId, 8) ?? s.spanId, otlpEvidence,
           spanName: name,
           attrs: allAttrs,
+          events,
           spanType,
           operationId,
           traceloopKind,
@@ -329,6 +349,7 @@ export function parseOtlpRequest(body: any, ambiguousTags?: WeakSet<object>): Pa
           if (!match.outputUnavailable) {
             outputPayload = first(attrs, "runphantom.output", "traceloop.entity.output", "tool.output", "output.value") as string | undefined;
           }
+          if (inputPayload === undefined && outputPayload === undefined) ({ input: inputPayload, output: outputPayload } = surroundingPayload(spanType, allAttrs, events));
         }
 
         const model = first(attrs, "gen_ai.response.model", "ai.response.model", "llm.response.model_name", "gen_ai.request.model", "ai.model.id", "llm.request.model", "llm.model_name", "llm.request.model_name") as string | undefined;
