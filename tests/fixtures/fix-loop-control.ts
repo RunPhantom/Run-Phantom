@@ -1,3 +1,4 @@
+import { newCallId } from "../../src/call-id";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
@@ -9,7 +10,7 @@ import { stopStartedAgents } from "../../src/replay-processes";
 import { callFixBriefTool } from "../../src/mcp/fix-brief-tool";
 import type { DatasetRevision, Rule } from "../../src/evaluations/protocol";
 import type { FixCheckView } from "../../src/evaluations/fix-loop-protocol";
-import { agentProcess, ask, ASKS, base, behave, calls, captured, changes, check, command, daemon, dataset, db, deskRun, experiment, failing, finished, folder, git, hooks, INPUT, overview, passing, plan, prompt, registerCommand, request, restart, rules, run, runner, send } from "./fix-loop-daemon";
+import { agentProcess, ask, ASKS, base, behave, calls, captured, changes, check, command, daemon, dataset, db, deskRun, experiment, failing, finished, folder, git, hooks, INPUT, newTrace, overview, passing, plan, prompt, registerCommand, request, restart, rules, run, runner, send } from "./fix-loop-daemon";
 
 const REFUND_ONCE: Rule = { kind: "toolCount", name: "issue_refund", groupBy: "", max: 1 };
 const NO_ERRORS: Rule = { kind: "errors", max: 0 };
@@ -107,6 +108,16 @@ await run({
     assert.deepEqual(summary(await check(rules(twice, [REFUND_ONCE]), 1)), ["stillFailing", "Still failing 1 of 1"], "a step within the quiet time is graded");
     behave({ steps: [{ name: "issue_refund" }], lateSteps: [{ name: "issue_refund" }], lateMs: 4_000 });
     assert.deepEqual(summary(await check(rules(twice, [REFUND_ONCE]), 1)), ["stillFailing", "Still failing 1 of 1"], "a step after the first grade is graded again");
+  },
+  async foreign() {
+    const needsRefund: Rule = { kind: "tools", operation: "exact", names: ["issue_refund"] }, old = newCallId(), runId = newTrace();
+    await send(runId, INPUT, { steps: [] }, { "runphantom.event.id": old });
+    behave({ steps: [], lateSteps: [{ name: "issue_refund" }], lateMs: 4_000, lateNames: { "runphantom.replay.run_id": "someone-else" } });
+    const late = await check(rules(runId, [needsRefund]), 1);
+    assert.deepEqual(summary(late), ["couldNotCheck", "Could not check 1 of 1"], "a late step of another run proves no fix");
+    assert.match(late.repeats[0].problem!, /name another run/);
+    behave({ steps: [{ name: "issue_refund" }], names: { "runphantom.event.id": old } });
+    assert.deepEqual(summary(await check(rules(runId, [needsRefund]), 1)), ["fixed", "Fixed 1 of 1"], "an agent may repeat the event ID of the run that it plays again");
   },
   async open() {
     const twice = await captured({ steps: [{ name: "issue_refund" }, { name: "issue_refund" }] });

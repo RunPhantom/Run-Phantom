@@ -6,6 +6,7 @@ import path from "node:path";
 import { createHash, randomUUID } from "node:crypto";
 import { clearAll, closeDb, getDrizzleDb, upsertLiveEvent, upsertRun } from "../src/db";
 import { conversationFromScenario, parseConversationRequest, parseScenarioV2 } from "../src/evaluations/conversation-protocol";
+import { newCallId } from "../src/call-id";
 import type { TurnRequest } from "../src/evaluations/conversation-agent";
 import { ConversationRuntime } from "../src/evaluations/conversation-runtime";
 import { ConversationStore } from "../src/evaluations/conversation-store";
@@ -391,6 +392,26 @@ describe("evidence that changes after the last check", () => {
   for (const kept of [true, false]) test(`a turn of an earlier conversation is never an event ID of the agent's own, ${kept ? "with" : "without"} its captured run`, async () => {
     const first = await setup(() => ({})).play(one); if (!kept) db.exec("DELETE FROM spans; DELETE FROM runs");
     expect((await setup(turn => { withOwnId(turn, first.turns[0].turnId); return null; }).play(one)).verdict).toBe("inconclusive");
+  });
+  for (const key of ["session.id", "runphantom.event.id"]) test(`a turn of a deleted conversation is recognised by ${key}`, async () => {
+    const first = await setup(() => ({})).play(one); scenarios.delete(first.scenario!.id); db.exec("DELETE FROM spans; DELETE FROM runs"); _clearReplayTraces();
+    const old = first.turns[0].turnId, { play } = setup(turn => {
+      const id = key === "session.id" ? capture(turn, {}) : withOwnId(turn, old); addTool(id, undefined, "issue_refund"); setAttribute(id, key, old, "span_type='TOOL_CALL'"); return null;
+    });
+    expect((await play(talk([{ user: "Refund it", rules: [onlyTools("issue_refund")] }]))).verdict).toBe("inconclusive");
+  });
+  test("a step of a dataset call never satisfies a check of a conversation", async () => {
+    const { play } = setup(turn => { const id = capture(turn, {}); addTool(id, undefined, "issue_refund"); setAttribute(id, "session.id", newCallId(), "span_type='TOOL_CALL'"); return null; });
+    expect((await play(talk([{ user: "Refund it", rules: [onlyTools("issue_refund")] }]))).verdict).toBe("inconclusive");
+  });
+  const live = (runId: string, metadata: Record<string, string>) => { upsertLiveEvent({ traceId: runId, type: "text", timestamp: Date.now(), metadata }); };
+  for (const [metadata, verdict] of [[{ eventId: "other" }, "inconclusive"], [{ replayRunId: "other" }, "inconclusive"], [{ convoId: "other" }, "inconclusive"], [{ conversationId: "my-thread" }, "pass"], [{ note: "done" }, "pass"]] as const) test(`a live message with ${JSON.stringify(metadata)} after the check leaves ${verdict}`, async () => {
+    const { play, runtime } = setup(() => ({})), run = await play(one); expect(run.verdict).toBe("pass");
+    live(run.turns[0].runId!, metadata); runtime.runsUpdated([run.turns[0].runId!]); await Bun.sleep(10); expect(runtime.get(run.id).verdict).toBe(verdict);
+  });
+  test("a live message in the trace of turn 1 that names turn 2 takes the pass away", async () => {
+    let first = ""; const { play } = setup(turn => { if (turn.index === 0) { first = capture(turn, {}); return null; } live(first, { replayRunId: turn.turnId }); return {}; });
+    expect((await play(two)).verdict).toBe("inconclusive");
   });
   test("a step with a second event ID counts as foreign, also when the first is the agent's own", async () => {
     const { play } = setup(turn => { const id = withOwnId(turn, "own"); addTool(id, undefined, "issue_refund"); setAttribute(id, "runphantom.event.id", "earlier", "span_type='TOOL_CALL'"); return null; }), run = await play(talk([{ user: "Refund it", rules: [onlyTools("issue_refund")] }]));

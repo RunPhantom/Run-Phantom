@@ -5,6 +5,7 @@ import { getRunWithSpans } from "../db";
 import { promoteLocalReplayRun, runReplay, type ReplaySink } from "../replay";
 import { getReplayTraces } from "../replay-map";
 import { changedSince } from "./late-steps";
+import { idsNamedIn, namesAnotherCall } from "./turn-evidence";
 import type { BatchRecord } from "./execution-batches";
 import { PROVE_COMMAND } from "./fix-brief";
 import { observationReplayUnavailable } from "../spans/normalized";
@@ -124,6 +125,7 @@ const NOTHING: FixCheckRepeat = { runId: null, status: "inconclusive", failure: 
 interface Original { result: CaseResult; runName: string; agent: string; outputSpanId: string | null; /** Judge checks that have no answer yet. */ unanswered: number[]; judge: FixCheckPlan["judge"]; /** The price of the dearest single answer of a judge. */ answerUsd: number; minimumUsd: number; problem: string | null; terminalProblem: string | null }
 interface Job { id: string; abort: AbortController; stopAs: "cancelled" | "interrupted"; done: Promise<void>; spent: () => FixCheckView["judgeSpend"] }
 type Ask = (index: number, snapshot: Snapshot) => Promise<RuleResult>;
+const FOREIGN_STEPS = "Some steps in the trace name another run. The agent must put only the steps of one run in a trace.";
 /** `placeholder` is the ID that the agent was given. `error` stays also when a trace was found. `mark` separates the runs that existed before the call. */
 interface ReplayOutcome { placeholder: string | null; runId: string | null; error: { code: string; message: string; status?: number } | null; mark: number }
 /** `open` means that a step had not ended when the wait was over. */
@@ -406,6 +408,7 @@ export class FixCheckRunner {
       if (!graded) continue;
       const { runId } = graded, seen = evidence[runId];
       if (this.#hasOther(runId, seen.eventId)) { keep(index, none(TWO_TRACES, used)); continue; }
+      if (this.#foreign(runId, seen.eventId, original)) { keep(index, none(FOREIGN_STEPS, used)); continue; }
       const snapshot = traceState(this.#db, runId) === seen.state ? null : this.#snapshot(runId);
       if (!snapshot) continue;
       // The judge has answered once. Asking again would cost more calls than the person agreed to.
@@ -460,6 +463,9 @@ export class FixCheckRunner {
   }
 
   /** Whether another trace carries the ID that this run was given. */
+  #foreign(runId: string, callId: string, original: Original): boolean {
+    return callId !== "" && namesAnotherCall(this.#db, runId, callId, { echoed: idsNamedIn(this.#db, original.result.runId) });
+  }
   #hasOther(runId: string, eventId: string): boolean {
     if (!eventId) return false;
     const claims = this.#db.query("SELECT id FROM runs WHERE event_id=? LIMIT 3").all(eventId) as Array<{ id: string }>;
@@ -503,6 +509,7 @@ export class FixCheckRunner {
       if (trace?.status !== "settled" || !trace.runId) return trace?.status === "unsettled" ? { ...none("Steps were still arriving when the wait ended.", code), open: true } : none("The trace was removed before it could be graded.", code);
       const row = this.#db.query("SELECT rowid mark FROM runs WHERE id=?").get(trace.runId) as { mark: number } | null;
       if (row && row.mark <= outcome.mark) return none("The agent sent its steps under a run that already existed, so this is not a new run.", code);
+      if (this.#foreign(trace.runId, placeholder, original)) return none(FOREIGN_STEPS, code);
       const snapshot = this.#snapshot(trace.runId);
       if (!snapshot) return none("The trace is too large to grade, or it was removed.", code);
       // It is quiet, but a step has not ended. The end may still be on its way.

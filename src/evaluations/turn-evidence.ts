@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Database } from "bun:sqlite";
+import { isCallId } from "../call-id";
 import { idText, replayRunIdsOf } from "../parse";
 import { getReplayTraces } from "../replay-map";
 
@@ -84,17 +85,39 @@ export function ownNames(db: Database, runId: string, turnId: string, conversati
   for (const id of liveIds(db, runId, ["convoId"])) if (isOther(id)) return null;
   for (const id of liveIds(db, runId, LIVE_SESSIONS)) sessions.add(id);
   // Two IDs on the steps of one turn would let a step of another turn hide behind the second.
-  if (own.size > 1 || [...events].some(id => !own.has(id)) || wasPlayed(db, [...sessions, ...own].filter(id => id !== turnId && isOther(id)))) return null;
+  if (own.size > 1 || [...events].some(id => !own.has(id)) || wasGiven(db, [...sessions, ...own].filter(id => id !== turnId && isOther(id)))) return null;
   const [eventId] = own;
   return eventId === undefined ? {} : { eventId };
 }
-/** Receipts are kept for good. Conversations played by an older version had another ID, which only the transcript shows. */
-function wasPlayed(db: Database, ids: readonly string[]): boolean {
-  // Every ID that was ever given out has this form, and reading all transcripts takes a while.
-  const given = JSON.stringify(ids.filter(id => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)));
-  if (given === "[]") return false;
+/** Every event and replay ID on one step. */
+export const callsNamedOn = (values: Record<string, unknown>): string[] => [...idsIn(values, EVENT_NAMES), ...replayRunIdsOf(key => values[key])];
+/**
+ * Whether a step of this trace belongs to another call of an agent. An event ID can be the agent's own, so it counts only
+ * when it was given to another call. The conversation can be the one that a case was made from, so it says nothing.
+ * `echoed` are the IDs of a run that is replayed, because an agent may report them again. `ownReplays` is for an agent
+ * that was given no replay ID.
+ */
+export function namesAnotherCall(db: Database, runId: string, callId: string, { echoed, ownReplays = false }: { echoed?: ReadonlySet<string>; ownReplays?: boolean } = {}): boolean {
+  const own = new Set<string>();
+  for (const values of attributesOf(db, runId, ["runphantom", "traceloop.association"])) {
+    const named = [...replayRunIdsOf(key => values[key])], replays = named.filter(id => id !== callId);
+    if (replays.length && !ownReplays) return true;
+    // A step that names this call as well belongs to it, whatever event ID its agent has kept.
+    if (named.includes(callId)) continue;
+    for (const id of [...replays, ...idsIn(values, EVENT_NAMES)]) if (id !== callId && !echoed?.has(id)) own.add(id);
+  }
+  return wasGiven(db, [...own]);
+}
+/** Whether an agent received one of these IDs for a call or a conversation. */
+function wasGiven(db: Database, ids: readonly string[], transcripts = true): boolean {
+  // Every ID that was ever given out has this form.
+  const shaped = ids.filter(id => /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)), given = JSON.stringify(shaped);
+  if (!shaped.length) return false;
+  if (shaped.some(isCallId)) return true;
+  // Receipts are kept for good. What an older version gave out is known only while its call or transcript is stored.
   return db.query("SELECT 1 FROM conversation_receipts WHERE id IN (SELECT value FROM json_each(?)) LIMIT 1").get(given) !== null
-    || db.query(`SELECT 1 FROM (SELECT json_extract(record,'$.run.conversationId') id FROM conversation_content
+    || db.query("SELECT 1 FROM dataset_execution_attempts WHERE attempt_id IN (SELECT value FROM json_each(?)) LIMIT 1").get(given) !== null
+    || transcripts && db.query(`SELECT 1 FROM (SELECT json_extract(record,'$.run.conversationId') id FROM conversation_content
       UNION ALL SELECT json_extract(t.value,'$.turnId') FROM conversation_content c,json_each(c.record,'$.run.turns') t) WHERE id IN (SELECT value FROM json_each(?)) LIMIT 1`).get(given) !== null;
 }
 /** SQLite writes the arrival, from a clock that is less exact than `Date.now()`. A trace can seem to have come before a conversation that it belongs to. */
@@ -103,6 +126,14 @@ const CLOCK_MARGIN_MS = 1_000;
 export function isSharedEvent(db: Database, eventId: string, runId: string, since: number): boolean {
   if (db.query("SELECT 1 FROM runs WHERE event_id=? AND id<>? LIMIT 1").get(eventId, runId) !== null) return true;
   return (db.query("SELECT run_id id FROM run_arrivals WHERE last_at>=? AND run_id<>?").all(since - CLOCK_MARGIN_MS, runId) as Array<{ id: string }>).some(({ id }) => idsNamedIn(db, id).has(eventId));
+}
+
+/** A live message is no step, so it does not change what was checked. It can still say that the trace belongs elsewhere. */
+function liveNamesAnother(db: Database, { runId, turnId, eventId }: TurnEvidence, conversationId: string): boolean {
+  for (const id of liveIds(db, runId, LIVE_TURNS)) if (id !== turnId && id !== eventId) return true;
+  for (const id of liveIds(db, runId, ["convoId"])) if (id !== conversationId) return true;
+  // Asked for every saved result in a list, so it does not read all transcripts.
+  return wasGiven(db, [...liveIds(db, runId, LIVE_SESSIONS)].filter(id => id !== turnId && id !== conversationId), false);
 }
 
 const digests = new WeakMap<Database, Map<string, { version: string; digest: string }>>();
@@ -143,14 +174,15 @@ function readDigest(db: Database, runId: string): string {
  */
 export function brokenEvidence(db: Database, conversationId: string, evidence: readonly TurnEvidence[], carriers: readonly string[] = [], passed = true): Map<string, string | null> {
   const broken = new Map<string, string | null>(), known = new Set(evidence.map(item => item.runId));
-  for (const { turnId, runId, digest, eventId } of evidence) {
+  for (const item of evidence) {
+    const { turnId, runId, digest, eventId } = item;
     const named = (id: string) => db.query("SELECT 1 FROM runs WHERE event_id=? AND id<>? LIMIT 1").get(id, runId) !== null;
     const others = named(turnId) || getReplayTraces(turnId).some(id => id !== runId);
     const current = traceDigest(db, runId);
     if (others) broken.set(turnId, SECOND_TRACE);
     else if (eventId !== undefined && named(eventId)) broken.set(turnId, SHARED_EVENT);
     else if (current === null) broken.set(turnId, null);
-    else if (current !== digest) broken.set(turnId, LATE_STEPS);
+    else if (current !== digest || liveNamesAnother(db, item, conversationId)) broken.set(turnId, LATE_STEPS);
   }
   // Every play has a new conversation ID, so any other trace that carries it holds steps that no turn was checked for.
   const last = evidence.at(-1);

@@ -86,6 +86,7 @@ import { detectProvider, getProviderBaseURL, getProviderHeaders, isSupportedProv
 import { runReplay } from "./replay";
 import { discoverReplayAgents, loadAgentsConfig, saveAgentsConfig, extractContextFromTrace, registerReplayProjectIfPresent, setActiveDaemonPort } from "./agents-config";
 import { resolveBuiltAppDir } from "./ui-assets";
+import { isCallId } from "./call-id";
 import { setReplayTrace } from "./replay-map";
 import { getClaudeSession, getLatestClaudeLoadout, type ClaudeLoadout } from "./claude-sessions";
 import { getCodexSession } from "./codex-sessions";
@@ -1389,16 +1390,10 @@ export async function createServer(port: number, options: { comparisons?: Compar
       // silently become "read_file" as more spans arrived.
       const root = traceSpans.find(s => !s.parentSpanId);
 
-      // Record mapping if this trace carries a replayRunId so the
-      // replay system can find this run by its replayRunId
-      const replayRunId = traceSpans.find(s => s.replayRunId)?.replayRunId;
-      if (replayRunId) {
-        setReplayTrace(replayRunId, traceId);
-      }
+      const priorEventId = getRunById(traceId)?.event_id;
 
       // The process keeps its claim on the trace, but gives it a name only when no span ever did.
       const processRunIds = new Set(traceSpans.flatMap(s => s.processRunId ?? [])), [processRunId] = processRunIds;
-      for (const id of processRunIds) setReplayTrace(id, traceId);
       const eventId = traceSpans.find(s => s.eventId)?.eventId
         ?? (processRunId && !getRunById(traceId)?.event_id ? processRunId : undefined);
 
@@ -1412,10 +1407,11 @@ export async function createServer(port: number, options: { comparisons?: Compar
         convo_id: traceSpans.find(s => s.convoId)?.convoId,
         started_at: minStart || now, last_updated_at: maxEnd || now,
       });
-      const seenSpanIds = new Set<string>();
-      for (const s of traceSpans) {
-        if (seenSpanIds.has(s.spanId)) continue;
-        seenSpanIds.add(s.spanId);
+      // The run keeps one event ID. A trace that names more calls has a claim on each. Event IDs of the agent's own are not kept, because there can be any number.
+      for (const id of new Set([priorEventId, ...traceSpans.map(s => s.eventId)])) if (id && isCallId(id)) setReplayTrace(id, traceId);
+      for (const id of new Set([...traceSpans.flatMap(s => s.replayRunIds), ...processRunIds])) setReplayTrace(id, traceId);
+      // The last copy of a step counts, as it does when the copies arrive one after the other.
+      for (const s of new Map(traceSpans.map(span => [span.spanId, span])).values()) {
         spansPersisted++;
         insertSpan({
           id: s.spanId, run_id: traceId, parent_span_id: s.parentSpanId,

@@ -1,4 +1,4 @@
-import { randomUUID } from "crypto";
+import { newCallId } from "./call-id";
 import type { Response as ExpressResponse } from "express";
 import { getDrizzleDb, getRunWithSpans, upsertRun, updateRunMetadata, countReplaysBySource, findRunByEventId, deleteRun, reassignAnnotations } from "./db";
 import { getReplayTrace } from "./replay-map";
@@ -126,7 +126,7 @@ function waitForReplayPoll(ms: number, signal?: AbortSignal): Promise<boolean> {
 }
 
 function generateReplayRunId(): string {
-  return randomUUID();
+  return newCallId();
 }
 
 function missingAgentEndpointMessage(eventName: string): string {
