@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { snapshotRun } from "../src/evaluations/snapshot";
 import { EVALUATION_LIMITS as L, type SnapshotSpan } from "../src/evaluations/protocol";
-import { shedUnreadContext } from "../src/evaluations/agent-context";
+import { agentContext, shedUnreadContext } from "../src/evaluations/agent-context";
 
 type Message = { role: string; content: string };
 const root: SnapshotSpan = { id: "root", run_id: "run", parent_span_id: null, name: "agent", span_type: "AGENT_ROOT", status: "OK", input_payload: "Refund it", output_payload: "Done", start_time_ms: 1, end_time_ms: 100, attributes: "{}" };
@@ -163,6 +163,20 @@ describe("other model calls of the same agent", () => {
     const clock = take(...Array.from({ length: 8 }, (_, index) => call(`c${index}`, 10 + index, [system(`Time 10:0${index}. ${"r".repeat(5000)}`), user("Refund it")])));
     expect(clock.context?.systemPrompt.values).toHaveLength(1); expect(clock.context?.messages.status).toBe("available");
   });
+  test("a number in the system prompt that changes is a changed rule", () => {
+    const rules = (amount: number, filler = "") => system(`You are a desk agent. Remaining refund allowance: $${amount}.${filler}`);
+    const prompt = (filler = "") => take(...[500, 0].map((amount, index) => call(`c${index}`, 10 + index, [rules(amount, filler), user("Refund it")]))).context?.systemPrompt;
+    expect(prompt()).toEqual({ status: "available", values: [500, 0].map(amount => rules(amount).content) });
+    expect(prompt("r".repeat(20_000))).toEqual({ status: "unreadable", values: [] });
+  });
+  test("a trace with very many model calls compares no instructions that need no comparing", () => {
+    // Counted through the messages, because a time would depend on the machine.
+    let compared = 0;
+    const calls = Array.from({ length: 600 }, (_, index) => ({ normalized: { kind: "other" as const }, attributes: {}, readable: true, startedAt: index,
+      input: JSON.stringify([system(`Label item ${index}. ${"r".repeat(6000)}`), user(`Item ${index}`)]) }));
+    const context = agentContext(calls, "Label all", null, () => { compared++; return { redacted: false }; });
+    expect(context?.messages.status).toBe("unreadable"); expect(context?.systemPrompt.status).toBe("unreadable"); expect(compared).toBeLessThan(10);
+  }, 3000);
 });
 
 describe("the forms that instrumentation writes", () => {

@@ -3,7 +3,7 @@ import { normalizeEvaluationInput, UNAVAILABLE_EVIDENCE, type AgentContext, type
 
 export const MAX_SYSTEM_PROMPT_BYTES = 32 * 1024;
 export const MAX_CONVERSATION_BYTES = 24 * 1024;
-const MAX_MESSAGES = 80, MAX_SIDE_CHARACTERS = 2000;
+const MAX_MESSAGES = 80, MAX_CALLS = 1000, MAX_SIDE_CHARACTERS = 2000;
 const encoder = new TextEncoder();
 const size = (text: string) => encoder.encode(text).byteLength;
 type Clean = (text: string) => { redacted: boolean };
@@ -20,11 +20,13 @@ const same = (left: TranscriptMessage, right: TranscriptMessage) => left.role ==
 const text = (content: string) => normalizeEvaluationInput(content).trim();
 const isUserText = (entry: TranscriptMessage) => entry.role === "user" && !entry.tool;
 const lastWhere = (entries: readonly Entry[], test: (entry: Entry) => boolean): number => entries.map(test).lastIndexOf(true);
-const withoutDigits = (prompt: string) => prompt.replace(/\d+/g, "0");
+/** A clock in the instructions says nothing about the rules. Any other number can be one. */
+const withoutTimes = (prompt: string) => prompt.replace(/\d{4}-\d{2}-\d{2}(?:[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?)?|\b\d{1,2}:\d{2}(?::\d{2}(?:\.\d+)?)?\b/g, "0");
 
 /** The same instructions, also when a part of them such as the time or retrieved text changes from call to call. */
-function samePrompt(one: string, two: string): boolean {
-  const left = withoutDigits(one), right = withoutDigits(two), shorter = Math.min(left.length, right.length);
+function samePrompt(left: string, right: string): boolean {
+  if (left === right) return true;
+  const shorter = Math.min(left.length, right.length);
   let start = 0, end = 0;
   while (start < shorter && left[start] === right[start]) start++;
   while (end < shorter - start && left[left.length - 1 - end] === right[right.length - 1 - end]) end++;
@@ -34,14 +36,17 @@ function samePrompt(one: string, two: string): boolean {
 function overlap(before: readonly TranscriptMessage[], next: readonly TranscriptMessage[]): number {
   for (let start = 0; start < before.length; start++) {
     const left = before.length - start, length = Math.min(left, next.length);
-    if ((start === 0 || length === left) && next.slice(0, length).every((message, index) => same(message, before[start + index]))) return length;
+    if (start !== 0 && length !== left) continue;
+    let index = 0;
+    while (index < length && same(next[index], before[start + index])) index++;
+    if (index === length) return length;
   }
   return 0;
 }
-function best(threads: readonly Thread[], messages: readonly TranscriptMessage[]): { thread: Thread; repeated: number } | null {
+function best(threads: readonly Thread[], messages: readonly TranscriptMessage[], fits: (thread: Thread) => boolean = () => true): { thread: Thread; repeated: number } | null {
   let found: { thread: Thread; repeated: number } | null = null;
   // On a tie the later conversation wins, because it is the one that was still going on.
-  for (const thread of threads) { const repeated = overlap(thread.entries, messages); if (repeated && repeated >= (found?.repeated ?? 0)) found = { thread, repeated }; }
+  for (const thread of threads) { const repeated = overlap(thread.entries, messages); if (repeated && repeated >= (found?.repeated ?? 0) && fits(thread)) found = { thread, repeated }; }
   return found;
 }
 function threadsOf(calls: readonly Call[]): Thread[] {
@@ -54,7 +59,7 @@ function threadsOf(calls: readonly Call[]): Thread[] {
   for (const call of calls) {
     const { prompt, messages, at } = call;
     if (!messages.length) continue;
-    const own = best(threads.filter(thread => samePrompt(thread.prompt, prompt)), messages);
+    const own = best(threads, messages, thread => samePrompt(thread.prompt, prompt));
     if (own) { extend(own.thread, call, own.repeated); continue; }
     const opened: Thread = { prompt, lastAt: at, entries: messages.map(message => ({ ...message, at, first: true })) }, other = best(threads, messages);
     if (other) {
@@ -154,18 +159,19 @@ export function agentContext(generations: readonly GenerationView[], input: stri
   const calls = [...generations].sort((a, b) => (a.startedAt ?? Infinity) - (b.startedAt ?? Infinity)).map(view => ({ ...readTranscript(view), at: view.startedAt }));
   // Each text on its own: joined texts are no longer JSON, and a credential inside one would then be missed.
   const safe = (content: string) => textsIn(content).every(item => !UNAVAILABLE_EVIDENCE.test(item) && !clean(item).redacted);
-  // A prompt that differs only in its numbers, such as the time, says the same.
-  const prompts = [...new Map(calls.map(call => call.prompts.join("\n\n")).filter(Boolean).map(prompt => [withoutDigits(prompt), prompt] as const).reverse()).values()].reverse();
+  let prompts = [...new Set(calls.map(call => call.prompts.join("\n\n")).filter(Boolean))];
+  if (size(prompts.join("\n\n")) > MAX_SYSTEM_PROMPT_BYTES) prompts = [...new Map(prompts.map(prompt => [withoutTimes(prompt), prompt] as const).reverse()).values()].reverse();
   const promptsReadable = !calls.some(call => call.promptLost) && size(prompts.join("\n\n")) <= MAX_SYSTEM_PROMPT_BYTES && prompts.every(safe);
 
-  const conversation = calls.some(call => call.messagesLost) ? null : conversationOf(threadsOf(calls.map(call => ({ prompt: call.prompts.join("\n\n"), messages: call.messages, at: call.at }))), input, firstToolAt);
+  const conversation = calls.some(call => call.messagesLost) || calls.filter(call => call.messages.length).length > MAX_CALLS ? null : conversationOf(threadsOf(calls.map(call => ({ prompt: call.prompts.join("\n\n"), messages: call.messages, at: call.at }))), input, firstToolAt);
+  const crowded = conversation !== null && conversation.earlier.length + conversation.later.length > MAX_MESSAGES, readable = crowded ? null : conversation;
   const plain = ({ role, content, tool }: Entry): AgentMessage => ({ role, content, ...(tool ? { tool } : {}) });
-  const earlier = conversation?.earlier.map(plain) ?? [], later = conversation?.later.map(entry => {
+  const earlier = readable?.earlier.map(plain) ?? [], later = readable?.later.map(entry => {
     const content = entry.side && (entry.content.length > MAX_SIDE_CHARACTERS || !safe(entry.content)) ? `(Not included: ${entry.content.length} characters)` : entry.content;
     return { at: entry.at, ...plain({ ...entry, content }), ...(entry.side ? { side: true as const } : {}) };
   }) ?? [];
   const all = [...earlier, ...later];
-  const messagesReadable = conversation !== null && later.every(entry => entry.at !== null) && all.length <= MAX_MESSAGES && size(all.map(entry => entry.content).join("\n\n")) <= MAX_CONVERSATION_BYTES && all.every(entry => safe(entry.content));
+  const messagesReadable = readable !== null && later.every(entry => entry.at !== null) && size(all.map(entry => entry.content).join("\n\n")) <= MAX_CONVERSATION_BYTES && all.every(entry => safe(entry.content));
   if (promptsReadable && messagesReadable && !prompts.length && !all.length) return undefined;
   return {
     systemPrompt: !promptsReadable ? { status: "unreadable", values: [] } : prompts.length ? { status: "available", values: prompts } : { status: "missing", values: [] },
