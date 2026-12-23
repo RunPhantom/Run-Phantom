@@ -4,6 +4,7 @@ import { Chevron, Check, Spinner, AlertCircle } from "./Icons";
 import { cn } from "@/lib/utils";
 import { argsPreview, displayPayload, fmt, trunc, tryJson } from "../utils/helpers";
 import { getNormalizedTool, type Span } from "../utils/types";
+import { toolFailed } from "./conversation-steps";
 import { usePrefersReducedMotion } from "../hooks/use-prefers-reduced-motion";
 
 function approxTokens(s: string | null | undefined): string | null {
@@ -14,17 +15,21 @@ function approxTokens(s: string | null | undefined): string | null {
   return `~${(tokens / 1000).toFixed(1)}k tok`;
 }
 
-export function ToolCallPill({ span }: { span: Span }) {
-  const [open, setOpen] = useState(false);
+export function ToolCallPill({ span, initiallyOpen = false, onOpen }: { span: Span; initiallyOpen?: boolean; onOpen?: (spanId: string) => void }) {
+  const [open, setOpen] = useState(initiallyOpen);
   const [flash, setFlash] = useState(false);
   const prefersReducedMotion = usePrefersReducedMotion();
   const ref = useRef<HTMLDivElement>(null);
-  const err = span.status === "ERROR";
+  const err = toolFailed(span);
   const name = getNormalizedTool(span)?.name ?? span.name;
   const pending = span.status === "UNSET" && !span.end_time_ms;
   const icon = pending ? <Spinner style={{ marginRight: 3 }} /> : err ? <AlertCircle /> : <Check />;
   const preview = argsPreview(span.input_payload);
   const resultTokens = approxTokens(span.output_payload);
+
+  const opened = useRef(onOpen);
+  useEffect(() => { opened.current = onOpen; });
+  useEffect(() => { if (open) opened.current?.(span.id); }, [open, span.id]);
 
   useEffect(() => {
     const handler = (e: Event) => {

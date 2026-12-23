@@ -15,6 +15,9 @@ import { spanCost } from "../../../src/pricing/span-cost";
 import { fmtCost } from "../utils/costs";
 import { countedLlmSpans } from "./run-detail/trace-model";
 import { buildChatItems, subAgentsWithin, type ChatItem } from "./chat-items";
+import { failedSteps, foldTranscript, toolFailed } from "./conversation-steps";
+import { FoldedCalls } from "./FoldedCalls";
+import { useRegisterShortcuts } from "../shell/commands";
 
 function PreviousMessages({ messages }: { messages: { role: string; content: string }[] }) {
   const [expanded, setExpanded] = useState(false);
@@ -416,6 +419,7 @@ function ChatItemList({ items, spans, subAgents, onDiveIn, md, onMdChange, onEdi
   items: ChatItem[]; spans: Span[]; subAgents: readonly SubAgent[]; onDiveIn?: (rootSpanId: string) => void;
   md: boolean; onMdChange?: (md: boolean) => void; onEditMessage?: (content: string) => void; asSubAgent?: boolean;
 }) {
+  const folded = useMemo(() => foldTranscript(items, spans), [items, spans]);
   let seenLLM = false;
   return items.map((item, i) => {
     const isFirstLLM = !!onMdChange && item.type === "llm_out" && !seenLLM;
@@ -423,11 +427,13 @@ function ChatItemList({ items, spans, subAgents, onDiveIn, md, onMdChange, onEdi
     if (item.type === "tool_group") {
       return (
         <div key={`tg${i}`} className="flex flex-wrap gap-1.5 px-4 py-0.5 items-center">
-          {item.items.map((gi, j) =>
-            gi.type === "tool"
+          {folded.get(i)?.map((line, j) => {
+            if (line.type === "fold") return <FoldedCalls key={`fold-${line.steps[0]!.id}`} fold={line} />;
+            const gi = line.step.item!;
+            return gi.type === "tool"
               ? <ToolCallPill key={gi.span.id} span={gi.span} />
-              : <SubAgentBlock key={`sa${j}-${gi.agent.root_span_id}`} agent={gi.agent} spans={spans} subAgents={subAgents} onDiveIn={onDiveIn} />
-          )}
+              : <SubAgentBlock key={`sa${j}-${gi.agent.root_span_id}`} agent={gi.agent} spans={spans} subAgents={subAgents} onDiveIn={onDiveIn} />;
+          })}
           {item.liveTools?.map((lt, j) => lt.type === "live_tool_start" ? (
             <span key={`lts${j}`} className="inline-flex items-center gap-1.5 rounded-sm border border-rp-wash-border bg-rp-wash py-1 pl-2 pr-3 text-xs font-medium text-rp-blue">
               <Spinner style={{ marginRight: 3 }} />
@@ -467,7 +473,7 @@ function ChatItemList({ items, spans, subAgents, onDiveIn, md, onMdChange, onEdi
       const capture = s.normalized?.capture;
       const content = capture?.entityKind === "assistant" ? capture.assistantText : s.output_payload;
       return (
-        <div key={`lo${i}`} className="px-4 py-2">
+        <div key={`lo${i}`} data-failed-step={isErr ? s.id : undefined} className="px-4 py-2">
           {isFirstLLM && onMdChange && (
             <div className="mb-2 flex justify-start" data-testid="llm-render-mode-toolbar">
               <RenderModeToggle md={md} onChange={onMdChange} />
@@ -486,7 +492,7 @@ function ChatItemList({ items, spans, subAgents, onDiveIn, md, onMdChange, onEdi
 
     if (item.type === "llm_stop") {
       return (
-        <div key={`ls${i}`} className="px-4 py-2" data-testid="llm-stop">
+        <div key={`ls${i}`} data-failed-step={item.error ? item.span.id : undefined} className="px-4 py-2" data-testid="llm-stop">
           {item.error
             ? <div className="max-w-[85%]"><LLMErrorBanner content={item.error} /></div>
             : <p role="status" className="max-w-[85%] text-[13px] leading-6 text-rp-ink-muted">
@@ -574,6 +580,39 @@ export function ChatFlow({ spans, liveEvents, subAgents = EMPTY_SUB_AGENTS, onDi
 
   const items = useMemo(() => buildChatItems({ spans, liveEvents, subAgents }), [spans, liveEvents, subAgents]);
 
+  // The next failure may be inside a closed sub-agent card. Its card opens first, and focus follows once it is on the page.
+  const lastFailure = useRef<string | null>(null), awaited = useRef<string | null>(null);
+  const [failureRequest, setFailureRequest] = useState(0);
+  const goToNextFailure = () => {
+    const failures = failedSteps(items, spans, subAgents);
+    if (!failures.length) return;
+    const focused = document.activeElement?.closest<HTMLElement>("[data-tool-span-id], [data-failed-step], [data-sub-agent]");
+    const at = focused && scrollRef.current?.contains(focused) ? focused.dataset.toolSpanId ?? focused.dataset.failedStep ?? focused.dataset.subAgent : lastFailure.current;
+    const next = failures[(failures.findIndex(failure => failure.id === at) + 1) % failures.length]!;
+    lastFailure.current = awaited.current = next.id;
+    if (next.within.some(id => !expanded.has(id))) setExpanded(previous => new Set([...previous, ...next.within]));
+    setFailureRequest(request => request + 1);
+  };
+  useEffect(() => {
+    const id = awaited.current && CSS.escape(awaited.current);
+    const step = id && scrollRef.current?.querySelector(`[data-tool-span-id="${id}"], [data-failed-step="${id}"], [data-sub-agent="${id}"]`);
+    if (!step) return;
+    awaited.current = null;
+    step.querySelector<HTMLElement>("button, [tabindex]")?.focus({ preventScroll: true });
+    step.scrollIntoView({ block: "center" });
+  }, [failureRequest, expanded]);
+  // A replay comparison shows two transcripts. The key belongs to the one that holds focus, or else to the first.
+  const shortcutId = useId();
+  useRegisterShortcuts([
+    { id: `conversation:next-error:${shortcutId}`, keys: "e", scope: "Run detail", description: "Next failed step", handler: goToNextFailure, when: () => {
+      const active = document.activeElement, own = scrollRef.current;
+      if (!own || !spans.some(toolFailed)) return false;
+      if (own.contains(active)) return true;
+      const free = !active || active === document.body || active.id === "runphantom-main" || !!active.closest('[role="tablist"], nav[aria-label="Run list"]');
+      return free && document.querySelector("[data-transcript]") === own;
+    } },
+  ], [shortcutId]);
+
   if (items.length === 0) {
     if (replayError) {
       return (
@@ -620,7 +659,7 @@ export function ChatFlow({ spans, liveEvents, subAgents = EMPTY_SUB_AGENTS, onDi
 
   return (
     <AgentDisclosureContext.Provider value={disclosure}>
-      <div ref={scrollRef} className="space-y-1.5 py-2 pb-24">
+      <div ref={scrollRef} data-transcript className="space-y-1.5 py-2 pb-24">
         {spans.some(span => span.normalized?.capture) && <div role="status" className="rp-meta px-4">Producer-reported observations · Partial capture · Runtime unverified</div>}
         <div className="min-w-0 px-3 pt-1 sm:px-4"><FlameTimeline spans={spans} subAgents={subAgents} onDiveIn={onDiveIn} knownRootSpanId={agentRootSpanId} /></div>
         <ChatItemList items={items} spans={spans} subAgents={subAgents} onDiveIn={onDiveIn} md={md} onMdChange={handleMdChange} onEditMessage={onEditMessage} asSubAgent={asSubAgent} />
