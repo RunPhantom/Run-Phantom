@@ -95,11 +95,15 @@ test("write a judge check, allow it, read the answers and try a change", async (
   try {
     for (const trace of [TRACES.good, TRACES.bad, TRACES.bare]) await ingest(request, url, trace);
     const revision = await dataset(request, url, []);
+    let tell = () => {}; const known = new Promise<void>(resolve => { tell = resolve; });
+    await page.route(address => address.pathname.endsWith("/judges/local"), async route => { await known; await route.continue(); });
     await page.goto(`${url}/evaluations/cases/new?datasetId=${revision.datasetId}&version=latest&runId=${runId(TRACES.bare)}`);
     await page.getByRole("button", { name: "Add check", exact: true }).click();
     await page.getByRole("dialog", { name: "Add a check" }).getByRole("button", { name: /^A model judges the response/ }).click();
-    const rule = page.getByRole("group", { name: "Check 1", exact: true });
-    await expect(rule.getByRole("combobox", { name: "Judge model" }).or(rule.getByRole("textbox", { name: "Judge model" }))).toHaveValue("gpt-6-luna");
+    const rule = page.getByRole("group", { name: "Check 1", exact: true }), judgeModel = rule.getByRole("combobox", { name: "Judge model" }).or(rule.getByRole("textbox", { name: "Judge model" }));
+    // No key is saved. Until the local judge is known to be ready the form shows the usual model, and then the one that can answer.
+    await expect(judgeModel).toHaveValue("gpt-6-luna"); tell();
+    await expect(rule.getByRole("combobox", { name: "Judge provider" })).toHaveValue("local"); await expect(judgeModel).toHaveValue("desk-judge");
     // The warning comes before anything is saved.
     await expect(rule.getByText("This run has no system prompt. The judge will not see your agent's own rules")).toBeVisible();
     await look(page, info, "form-no-system-prompt");
