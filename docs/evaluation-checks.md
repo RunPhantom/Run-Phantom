@@ -42,12 +42,14 @@ Some rules apply to all of them:
   make the mistake. Such a run can fail a check but never pass one, and the reason says what happened. A model call that failed and then worked is
   no problem, and neither is a failed tool that the agent dealt with.
 - An agent can put its reply together from what several model calls wrote. The run cannot pass if the text of a cut call
-  stands in the reply, or if one of these calls failed or wrote nothing and nobody asked again. Run Phantom cannot notice a
-  missing part when all parts were asked the same, or when a tool wrote it.
-- If a tool fails and no model call follows, the run cannot pass, also when the agent returns the text of the tool.
+  stands in the reply, has 20 letters or more and no later call went on with it. Of a part that is missing, because its call
+  failed or was stopped before its first word, Run Phantom knows only if at least two other parts are there, one of them had
+  the same instructions, and all were asked something different.
+- If a tool fails and no model call follows, the run cannot pass, unless the same tool worked afterwards with the same input.
+  That is also so when the agent returns the text of the failed tool.
 - If a model call states no reason for its end, only clear signs of a break are noticed, such as a comma, "and", "the" or an
   open code block at the end of its text.
-- An exception that is recorded without a status counts as an error if the model call has no reply, or if it is on the agent
+- An exception that is recorded without a status counts as an error if the model call has no reply and states no reason for its end, or if it is on the agent
   and nothing went on after it. The SDK for Python marks every exception that is recorded by hand as caught, so set the status
   of the agent as well.
 - Record the reply on the step of the agent. Without it, Run Phantom has to find the reply among the model calls. If the

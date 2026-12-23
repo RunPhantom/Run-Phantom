@@ -94,7 +94,8 @@ function withExceptions(steps: readonly EndingStep[]): readonly EndingStep[] {
   return steps.map(step => {
     const { raised } = step;
     if (typeof raised !== "number" || step.failed) return step;
-    const ended = isModelCall(step) ? !step.output?.trim() && !(step.attributes && readReply(step.attributes, step.output).text.trim())
+    // A call that states why it ended keeps that reason. As a failed call it could be made up for more easily.
+    const ended = isModelCall(step) ? !step.output?.trim() && !(step.attributes && (readReply(step.attributes, step.output).text.trim() || readFinish(step.attributes, step.output, step.events).length))
       : (step.type === "AGENT_ROOT" || !step.above.length) && !steps.some(other => other !== step && other.above.includes(step.id) && endOf(other) > raised);
     return ended ? { ...step, failed: true } : step;
   });
@@ -352,7 +353,7 @@ export function runEnding(recorded: EndingEvidence): RunEnding {
   // The model waited for a tool that crashed, and never got to answer. What the agent returned is its own fixed text.
   if (last && !author && texts.length && isOpenRequest(last, written(last).asks) && !evidence.answersWithTool?.(last.id)) {
     const ran = steps.filter(step => step.type === "TOOL_CALL" && !step.above.some(id => tools.has(id)) && startOf(step) >= startOf(last)), nameOf = (step: EndingStep) => firstOf(step, TOOL_NAMES);
-    if (ran.some(step => step.failed && !ran.some(other => !other.failed && isAfter(other, step) && nameOf(other) === nameOf(step)))) return "failed";
+    if (ran.some(step => step.failed && !ran.some(other => !other.failed && isAfter(other, step) && nameOf(other) === nameOf(step) && other.input === step.input))) return "failed";
   }
   // Nobody recorded a reply of the agent, and the last thing that the model did was to ask for a tool. A loop that reached its limit ends like this.
   return last && reply.unrecorded && isOpenRequest(last, written(last).asks) && !evidence.answersWithTool?.(last.id) ? "unanswered" : "finished";
