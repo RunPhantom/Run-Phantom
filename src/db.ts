@@ -94,6 +94,8 @@ export function getDrizzleDb(): RunPhantomDb {
   try {
     _sqliteDb.exec("PRAGMA busy_timeout = 1000");
     _sqliteDb.exec("PRAGMA journal_mode = WAL");
+    // Apple's SQLite overwrites deleted rows by default; the one bundled with Bun elsewhere leaves them readable in the file.
+    _sqliteDb.exec("PRAGMA secure_delete = ON");
     // Both pragmas are required for the table rebuild in
     // 0003_span_identity_per_run.sql, which creates `__new_spans`, drops
     // `spans`, then renames. They must be set on the connection: drizzle runs
@@ -1116,6 +1118,8 @@ export function clearAll() {
     tx.delete(schema.annotations).run();
     tx.delete(schema.runs).run();
   });
+  // Until a checkpoint, the database file still holds the old pages and the write-ahead log the last copies of them.
+  database.$client.query("PRAGMA wal_checkpoint(TRUNCATE)").get();
 }
 
 export function cacheSavedRun(id: string, data: string) {
