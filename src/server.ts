@@ -1375,7 +1375,11 @@ export async function createServer(port: number, options: { comparisons?: Compar
         setReplayTrace(replayRunId, traceId);
       }
 
-      const eventId = traceSpans.find(s => s.eventId)?.eventId;
+      // The process keeps its claim on the trace, but gives it a name only when no span ever did.
+      const processRunId = traceSpans.find(s => s.processRunId)?.processRunId;
+      if (processRunId) setReplayTrace(processRunId, traceId);
+      const eventId = traceSpans.find(s => s.eventId)?.eventId
+        ?? (processRunId && !getRunById(traceId)?.event_id ? processRunId : undefined);
 
       upsertRun({
         id: traceId, event_id: eventId,

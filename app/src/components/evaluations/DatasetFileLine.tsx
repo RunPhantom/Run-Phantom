@@ -10,6 +10,7 @@ import { executionApi } from "../../api/evaluations-d";
 import { ApiError } from "../../api/request";
 import { plural } from "../../utils/helpers";
 import { Button } from "../ui/button";
+import { OwnCommand } from "./OwnCommand";
 
 const FIELD_NAMES = { name: "name", input: "input", expectedAnswer: "expected answer", tags: "tags", rules: "checks" } as const;
 const MAX_SAME_NAME = 100;
@@ -68,7 +69,7 @@ export function DatasetFileLine({ datasetId }: { datasetId: string }) {
   const changes = compared ? compared.result.added.length + compared.result.changed.length + compared.result.removed.length + Number(compared.result.gateChanged) + Number(!!compared.result.name) : 0;
   const nameOf = (key: string) => compared?.file.cases.find(item => item.key === key)?.name ?? saved.data?.cases.find(item => item.key === key)?.name ?? key;
 
-  return <section aria-label="Repository file" className="evaluation-file-line">
+  return <><section aria-label="Repository file" className="evaluation-file-line">
     <header>
       <div className="min-w-0"><h3>Repository file</h3>
         <p className="evaluation-meta">{saved.isLoading ? "Checking…" : unprepared ? "Keep these cases in a file beside your code. Each case first needs a stable key, which is added once."
@@ -95,5 +96,7 @@ export function DatasetFileLine({ datasetId }: { datasetId: string }) {
       {compared.result.removed.length > 0 && <p className="evaluation-caution">Applying this removes {plural(compared.result.removed.length, "case")} from the next revision. A removed case no longer guards against its failure.</p>}
       <div className="flex flex-wrap gap-2"><Button size="sm" disabled={busy} onClick={() => void apply(compared)}>Apply {plural(changes, "change")}</Button><Button size="sm" variant="ghost" disabled={busy} onClick={() => setCompared(null)}>Close</Button></div>
     </div>)}
-  </section>;
+  </section>
+  {saved.data && <OwnCommand fileName={`${saved.data.key}.json`} />}
+  </>;
 }
