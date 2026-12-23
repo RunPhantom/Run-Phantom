@@ -83,8 +83,8 @@ checks, so an old result still shows what was played.
 
 **Open a scenario file** still rehearses a `runphantom-scenario/v1` file with
 mock tools, or compares it with a captured conversation. See
-[Check a multi-turn conversation](evaluation-scenarios.md). **Save a file as a
-conversation** makes a copy that can be played. It keeps the exact reply, the
+[Check a multi-turn conversation](evaluation-scenarios.md). **Save as
+conversation** makes a copy of the open script that can be played. It keeps the exact reply, the
 exact tools and the rule that no step may fail. Mock tool steps and scripted
 replies are left out and listed, because your real agent now answers.
 
