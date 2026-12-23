@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { Plus, Search } from "lucide-react";
 import { EVALUATION_LIMITS as L, type DatasetRevision } from "../../../../src/evaluations/protocol";
@@ -14,17 +14,28 @@ import { Field } from "./field";
 export function DatasetCases({ revision, readOnly, caseHref, addHref, importHref, onSaved }: {
   revision: DatasetRevision; readOnly: boolean; caseHref: (caseId: string) => string; addHref: string; importHref: string; onSaved: (revision: DatasetRevision, message: string) => void;
 }) {
-  const [params, setParams] = useSearchParams(), query = params.get("q") ?? "", tag = params.get("tag") ?? "";
+  // The address follows the filters a moment later. Reading them back from it would lose what someone changes meanwhile.
+  const [params, setParams] = useSearchParams(), linkedQuery = params.get("q") ?? "", linkedTag = params.get("tag") ?? "";
+  const [{ query, tag }, setFilters] = useState({ query: linkedQuery, tag: linkedTag }), written = useRef<string | null>(null);
+  useEffect(() => {
+    if (written.current === null) setFilters({ query: linkedQuery, tag: linkedTag });
+    else if (written.current === `${linkedQuery}\n${linkedTag}`) written.current = null;
+  }, [linkedQuery, linkedTag]);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set()), [edit, setEdit] = useState<BulkEdit | null>(null);
   const list = useRef<HTMLUListElement>(null), field = useId();
   const { cases, version } = revision, tags = [...new Set(cases.flatMap(item => item.tags))].sort((a, b) => a.localeCompare(b)), shown = filterCases(cases, query, tag);
   // A filter hides rows, and nobody should delete what they cannot see.
   const chosen = shown.filter(item => selected.has(item.id)), chosenTags = [...new Set(chosen.flatMap(item => item.tags))].sort((a, b) => a.localeCompare(b));
-  const filter = (key: "q" | "tag", value: string) => setParams(previous => {
-    const next = new URLSearchParams(previous);
-    if (value) next.set(key, value); else next.delete(key);
-    return next;
-  }, { replace: true, preventScrollReset: true, state: { keepControlFocus: true } });
+  const filter = (change: { query?: string; tag?: string }) => {
+    const next = { query, tag, ...change };
+    setFilters(next);
+    written.current = `${next.query}\n${next.tag}`;
+    setParams(previous => {
+      const search = new URLSearchParams(previous);
+      for (const [key, value] of [["q", next.query], ["tag", next.tag]]) if (value) search.set(key, value); else search.delete(key);
+      return search;
+    }, { replace: true, preventScrollReset: true, state: { keepControlFocus: true } });
+  };
   const toggle = (id: string) => setSelected(previous => { const next = new Set(previous); if (!next.delete(id)) next.add(id); return next; });
   const links = () => [...list.current?.querySelectorAll<HTMLElement>("[data-case-link]") ?? []], focused = () => links().findIndex(link => link.closest("li")?.contains(document.activeElement));
   const move = (by: number) => { const all = links(), at = focused(); all[at < 0 ? by > 0 ? 0 : all.length - 1 : Math.min(Math.max(at + by, 0), all.length - 1)]?.focus(); };
@@ -42,8 +53,8 @@ export function DatasetCases({ revision, readOnly, caseHref, addHref, importHref
   const full = cases.length >= L.MAX_CASES, all = shown.length > 0 && chosen.length === shown.length;
   return <section aria-label="Dataset cases" className="dataset-cases">
     <div className="dataset-cases-bar">
-      <label className="dataset-search"><Search aria-hidden="true" /><span className="sr-only">Search cases</span><Input type="search" value={query} placeholder="Search cases" onChange={event => filter("q", event.target.value)} /></label>
-      {(tags.length > 0 || tag) && <Select aria-label="Tag" className="dataset-tag" value={tag} onChange={event => filter("tag", event.target.value)}><option value="">All tags</option>{tag && !tags.includes(tag) && <option value={tag}>{tag}</option>}{tags.map(item => <option key={item} value={item}>{item}</option>)}</Select>}
+      <label className="dataset-search"><Search aria-hidden="true" /><span className="sr-only">Search cases</span><Input type="search" value={query} placeholder="Search cases" onChange={event => filter({ query: event.target.value })} /></label>
+      {(tags.length > 0 || tag) && <Select aria-label="Tag" className="dataset-tag" value={tag} onChange={event => filter({ tag: event.target.value })}><option value="">All tags</option>{tag && !tags.includes(tag) && <option value={tag}>{tag}</option>}{tags.map(item => <option key={item} value={item}>{item}</option>)}</Select>}
       <span className="evaluation-meta" role="status">{query || tag ? `${shown.length} of ${plural(cases.length, "case")}` : `${plural(cases.length, "case")} of ${L.MAX_CASES}`}</span>
       {!readOnly && (full ? <span className="evaluation-meta dataset-add">This dataset has {L.MAX_CASES} cases, the maximum.</span> : <Button asChild variant="outline" className="dataset-add"><Link to={addHref}><Plus aria-hidden="true" />Add case</Link></Button>)}
     </div>
@@ -52,7 +63,7 @@ export function DatasetCases({ revision, readOnly, caseHref, addHref, importHref
       {!!chosen.length && <div className="flex flex-wrap gap-2"><Button variant="outline" size="sm" onClick={() => setEdit({ kind: "addTag", tag: "" })}>Add tag</Button>
         {!!chosenTags.length && <Button variant="outline" size="sm" onClick={() => setEdit({ kind: "removeTag", tag: chosenTags[0] })}>Remove tag</Button>}
         <Button variant="destructive-outline" size="sm" onClick={() => setEdit({ kind: "delete" })}>Delete</Button></div>}</div>}
-    {!shown.length ? <div className="evaluation-empty"><p>No cases match these filters.</p><Button variant="outline" onClick={() => setParams(previous => { const next = new URLSearchParams(previous); next.delete("q"); next.delete("tag"); return next; }, { replace: true, preventScrollReset: true, state: { keepControlFocus: true } })}>Clear filters</Button></div>
+    {!shown.length ? <div className="evaluation-empty"><p>No cases match these filters.</p><Button variant="outline" onClick={() => filter({ query: "", tag: "" })}>Clear filters</Button></div>
       : <ul ref={list} className="dataset-rows" aria-label="Cases">{shown.map(item => <li key={item.id} data-selected={selected.has(item.id) || undefined}>
         {!readOnly && <input type="checkbox" aria-label={`Select ${item.name}`} checked={selected.has(item.id)} onChange={() => toggle(item.id)} />}
         <Link className="dataset-row-link" data-case-link={item.id} to={caseHref(item.id)}><strong>{item.name}</strong><span>{firstLine(item.input)}</span></Link>
