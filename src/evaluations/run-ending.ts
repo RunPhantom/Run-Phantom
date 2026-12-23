@@ -89,7 +89,9 @@ function crashed({ steps }: EndingEvidence): boolean {
   // An agent can stand below a web request, or below a workflow agent that ends well whatever happened inside. One that failed is made up for only by work that began after it.
   const { outside, latest } = workOutside(steps);
   // A chain that failed before its first model call holds none, and a step that ends later, such as saving a session, says nothing about it.
-  return outside.some(step => step.failed && latest < endOf(step) && (step.type === "AGENT_ROOT" || step.type === "TRACE" && !step.above.length));
+  // Inside another chain or agent it is a part of that one, which can deal with it.
+  const around = new Set(outside.filter(step => step.type === "TRACE" || step.type === "AGENT_ROOT" || isModelCall(step)).map(step => step.id));
+  return outside.some(step => step.failed && latest < endOf(step) && (step.type === "AGENT_ROOT" || step.type === "TRACE" && !step.above.some(id => around.has(id))));
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
