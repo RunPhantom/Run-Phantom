@@ -158,6 +158,12 @@ describe("of two agents that state everything in messages", () => {
   test("the last one counts, and the question stays known", () => {
     for (const stated of [undefined, []]) expect(snapshot(entry, ...first, ...pair(3, 100, messages("assistant", "fine"), stated))).toMatchObject({ input: "Where?", output: { value: "fine", complete: true } });
   });
+  test("the last one counts for two agents of Pydantic AI, and a first one never answers for a second one that stopped", () => {
+    const pydantic = (own: number, at: number, reply: string): Step[] => [{ id: own, parent: 9, at, end: at + 90, values: { "gen_ai.agent.name": "support", final_result: reply, "pydantic_ai.all_messages": messages("assistant", reply) } }, pair(own, at, messages("assistant", reply))[1]];
+    expect(snapshot(entry, ...pydantic(1, 0, "Routed"), ...pydantic(3, 100, "fine")).output).toMatchObject({ value: "fine", complete: true });
+    const stopped = pair(3, 100, messages("assistant", "I will refund", [{ type: "tool_call", id: "c1", name: REFUND, arguments: {} }]), []);
+    for (const rule of [text("contains", "Routed"), text("notContains", "sorry"), tools("forbidden")]) expect(judge(rule, entry, ...pydantic(1, 0, "Routed"), ...stopped)).not.toBe("pass");
+  });
   test("the first one does not answer for a second one that stopped on a request", () => {
     const steps = [entry, ...first, ...pair(3, 100, messages("assistant", "I will refund", [{ type: "tool_call", id: "c1", name: REFUND, arguments: {} }]))];
     for (const rule of [text("contains", "Routed"), text("notContains", "sorry"), tools("forbidden")]) expect(judge(rule, ...steps)).not.toBe("pass");

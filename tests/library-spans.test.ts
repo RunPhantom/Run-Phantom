@@ -45,6 +45,12 @@ describe("a conversation recorded in span events", () => {
     expect(said(span)).toEqual({ system: "", messages: [["user", QUESTION]], output: undefined });
     expect(requested(span)).toEqual([{ id: "t1", name: "lookup", arguments: { id: 7 } }]);
   });
+  test("a request in the form of the Responses API keeps the ID that its result refers to", () => {
+    expect(requested(read(CHAT, [["gen_ai.choice", { message: [{ type: "function_call", id: "fc_1", call_id: "call_1", name: "lookup", arguments: "{\"id\":7}" }] }]]))).toEqual([{ id: "call_1", name: "lookup", arguments: { id: 7 } }]);
+  });
+  test("a reply in JSON that only looks like a message is kept", () => {
+    expect(read(CHAT, [["gen_ai.choice", { message: "{\"tool_calls\":[1,2]}" }]]).outputPayload).toBe("{\"tool_calls\":[1,2]}");
+  });
   test("tool calls listed beside the message", () => {
     const span = read(CHAT, [["gen_ai.choice", { message: { role: "assistant", tool_calls: [{ id: "c1", type: "function", function: { name: "lookup", arguments: "{\"id\":7}" } }] } }]]);
     expect(requested(span)).toEqual([{ id: "c1", name: "lookup", arguments: { id: 7 } }]);

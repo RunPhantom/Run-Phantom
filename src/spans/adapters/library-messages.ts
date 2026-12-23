@@ -45,7 +45,7 @@ function block(item: Row): Row {
   if (use) return { type: "tool_call", id: use.toolUseId, name: use.name, arguments: use.input };
   if (used) return { type: "tool_call_response", id: used.toolUseId, response: textOf(used.content) };
   if (typeof item.type === "string" && TEXT_BLOCK.has(item.type)) return text(item.content ?? item.text);
-  if (item.type === "tool_use" || item.type === "function_call") return { type: "tool_call", id: item.id ?? item.call_id, name: item.name, arguments: item.input ?? decode(item.arguments) };
+  if (item.type === "tool_use" || item.type === "function_call") return { type: "tool_call", id: item.call_id ?? item.id, name: item.name, arguments: item.input ?? decode(item.arguments) };
   if (item.type === undefined) return { type: item.thought === true ? "reasoning" : "text", content: item.text };
   return item;
 }
@@ -80,7 +80,7 @@ function toolCalls(value: unknown): Row[] {
   return Array.isArray(calls) ? calls.flatMap((call): Row[] => {
     const item = row(call), target = row(item?.function) ?? item;
     // A request without a name is still a request, so it is kept as something that is no text.
-    return item && target && typeof target.name === "string" ? [{ type: "tool_call", id: item.id, name: target.name, arguments: decode(target.arguments) }] : [{ type: "other", value: { type: "tool_call" } }];
+    return item && target && typeof target.name === "string" ? [{ type: "tool_call", id: item.id, name: target.name, arguments: decode(target.arguments) }] : item ? [{ type: "other", value: { type: "tool_call" } }] : [];
   }) : [];
 }
 
