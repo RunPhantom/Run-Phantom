@@ -3,7 +3,8 @@
  * It exits with 0 only when Run Phantom graded all of them as passed. The caller cannot declare success.
  */
 import { randomUUID } from "node:crypto";
-import { createInterface } from "node:readline/promises";
+import { isatty } from "node:tty";
+import { askInTerminal } from "./ask";
 import { EVALUATION_LIMITS, type JudgeInput } from "./protocol";
 import { FIX_CHECK_LIMITS as L, type FixCheckPlan, type FixCheckSource, type FixCheckView } from "./fix-loop-protocol";
 
@@ -118,10 +119,7 @@ export async function proveFromTerminal(args: readonly string[], defaultUrl: str
   const stop = new AbortController(), interrupt = () => stop.abort();
   const signals: NodeJS.EventEmitter = process;
   signals.once("SIGINT", interrupt).once("SIGTERM", interrupt);
-  const ask = process.stdin.isTTY && process.stderr.isTTY ? async (question: string) => {
-    const reader = createInterface({ input: process.stdin, output: process.stderr });
-    try { return await reader.question(question, { signal: stop.signal }); } catch { return ""; } finally { reader.close(); }
-  } : null;
+  const ask = isatty(0) && isatty(2) ? (question: string) => askInTerminal(question, { signal: stop.signal }) : null;
   try { return await runProve(args, { out: line => console.log(line), err: line => console.error(line), ask, fetch, signal: stop.signal }, defaultUrl); }
   finally { signals.off("SIGINT", interrupt).off("SIGTERM", interrupt); }
 }

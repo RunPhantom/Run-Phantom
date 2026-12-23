@@ -1,6 +1,7 @@
 import { existsSync, fstatSync, statSync } from "node:fs";
 import path from "node:path";
-import { createInterface } from "node:readline/promises";
+import { isatty } from "node:tty";
+import { askInTerminal } from "./ask";
 import { MAX_PASSES } from "./batch-fold";
 import { compareCode } from "./code-change";
 import { recordCodeVersion, rewrittenFiles, type RecordedCode } from "./code-version";
@@ -140,10 +141,8 @@ class Interrupt {
 
 async function consent(allowed: boolean, runs: number, interrupt: Interrupt): Promise<void> {
   if (allowed) return;
-  if (!process.stdin.isTTY || !process.stderr.isTTY) stop("Nothing was started. Add --allow-side-effects to accept this.");
-  const prompt = createInterface({ input: process.stdin, output: process.stderr });
-  prompt.once("SIGINT", () => interrupt.interrupt());
-  const answer = await prompt.question(`\nStart ${plural(runs, "run")}? [y/N] `, { signal: interrupt.signal }).catch(() => "").finally(() => { prompt.close(); });
+  if (!isatty(0) || !isatty(2)) stop("Nothing was started. Add --allow-side-effects to accept this.");
+  const answer = await askInTerminal(`\nStart ${plural(runs, "run")}? [y/N] `, { signal: interrupt.signal, onInterrupt: () => interrupt.interrupt() });
   if (!/^y(?:es)?$/i.test(answer.trim())) stop("Nothing was started.");
 }
 
