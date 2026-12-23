@@ -89,5 +89,5 @@ export function findJson(text: string): FoundJson {
   if (candidates.length === 0) return { found: "none" };
   if (candidates.length > 1) return { found: "several" };
   const [only] = candidates;
-  return only.found !== "broken" && (unclosed || holdsMask(outside + text.slice(from)) || hasOtherJson(outside + text.slice(from), skipped, ownFence)) ? { found: "mixed" } : only;
+  return only.found !== "broken" && (unclosed || holdsMask([outside + text.slice(from), ...skipped]) || hasOtherJson(outside + text.slice(from), skipped, ownFence)) ? { found: "mixed" } : only;
 }

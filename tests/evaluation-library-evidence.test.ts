@@ -32,11 +32,24 @@ describe("a model call that names the tool it asks for is no run of that tool", 
   ])("with %s", (_, values) => {
     const steps = [agent(), model(), { id: 3, parent: 1, at: 10, end: 19, values: { ...named, ...values } }];
     expect(snapshot(...steps).tools).toEqual([]);
-    expect(judge(tools("required"), ...steps)).not.toBe("pass");
+    for (const operation of ["required", "forbidden"] as const) expect(judge(tools(operation), ...steps)).toBe("inconclusive");
   });
   test("a step with only the name and the ID of a call still is one", () => {
     expect(judge(tools("required"), agent(), model(), { id: 3, parent: 1, at: 10, end: 19, values: named })).toBe("pass");
   });
+});
+
+test.each(["tool", "tool_call", "run_tool", "dispatch"])("a step of the operation %s with the result of a tool is a run of it", operation => {
+  const steps = [agent(), model(), { id: 3, parent: 1, at: 10, end: 19, values: { "gen_ai.operation.name": operation, "gen_ai.tool.name": REFUND, "gen_ai.tool.call.id": "c1", "gen_ai.tool.call.result": "ok" } }];
+  expect([judge(tools("required"), ...steps), judge(tools("forbidden"), ...steps)]).toEqual(["pass", "fail"]);
+});
+
+test("a Pydantic AI agent step that adds up the tokens is still the agent", () => {
+  const values = { "gen_ai.agent.name": "support", final_result: "On its way", "pydantic_ai.all_messages": [], "gen_ai.usage.input_tokens": "9", "gen_ai.usage.output_tokens": "4" };
+  const title = { id: 3, parent: 1, at: 20, end: 29, values: CHAT, events: [["gen_ai.choice", { message: "Title" }]] as Step["events"] };
+  expect(snapshot({ id: 1, at: 0, end: 100, values }, model(), title).output).toMatchObject({ value: "On its way", source: "agentRoot", complete: true });
+  const failed = [{ id: 9, at: 0, end: 101 }, { id: 1, parent: 9, at: 0, end: 100, values: { ...values, final_result: undefined }, more: { status: { code: 2, message: "UsageLimitExceeded" } } }, model()].map(step => ({ ...step, ...("values" in step ? { values: Object.fromEntries(Object.entries(step.values ?? {}).filter(([, value]) => value !== undefined)) } : {}) }));
+  for (const rule of [text("notContains", "refunded"), tools("forbidden")]) expect(judge(rule, ...failed)).toBe("inconclusive");
 });
 
 describe("a reply in events of which some are missing proves nothing about its text", () => {
@@ -52,6 +65,14 @@ describe("a reply in events of which some are missing proves nothing about its t
   test("a reply in the attributes, or with all its events, can be checked", () => {
     const written = model({ values: { ...CHAT, "gen_ai.output.messages": [{ role: "assistant", parts: [{ type: "text", content: "fine" }] }] }, more: lost });
     for (const steps of [[agent(), written], [agent(), model()]]) expect(judge(text("contains", "fine"), ...steps)).toBe("pass");
+  });
+  test("the same words in a setting do not show that the reply is whole", () => {
+    const reply = (message: string, values: Values) => judge(text("notContains", "Rejected"), agent(), model({ values: { ...CHAT, ...values }, events: [["gen_ai.choice", { message }]], more: lost }));
+    expect([reply("4", { "gen_ai.request.model": "gpt-4o" }), reply("Approved", { "gen_ai.system_instructions": [{ type: "text", content: "Approved" }] })]).toEqual(["inconclusive", "inconclusive"]);
+  });
+  test("a long conversation of which only the stored copy is short can be checked", () => {
+    const said = Array.from({ length: 130 }, (_, index): [string, Values] => [index % 2 ? "gen_ai.assistant.message" : "gen_ai.user.message", { content: `m${index}` }]);
+    expect(judge(text("contains", "fine"), agent(), model({ events: [...said, ["gen_ai.choice", { message: "fine" }]] }))).toBe("pass");
   });
   test("a message that was cut is not taken for the words of the agent", () => {
     const steps = [agent(), model({ events: [["gen_ai.choice", { message: '{"role":"assistant","content":"I ref' }]] })];

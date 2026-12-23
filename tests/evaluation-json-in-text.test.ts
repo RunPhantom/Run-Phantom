@@ -111,6 +111,6 @@ describe("editing", () => {
 });
 
 test("a mask beside the JSON can hide a second value", () => {
-  for (const reply of ['<masked> {"status":"paid"}', '{"status":"paid"} ****', '[REDACTED]\n```json\n{"status":"paid"}\n```']) expect(evaluateRule(field("status", "paid"), replying(reply)).status).toBe("inconclusive");
+  for (const reply of ['<masked> {"status":"paid"}', '{"status":"paid"} ****', '{"status":"paid"} [MASKED]', '[masked] {"status":"paid"}', '{"status":"paid"} [EMAIL]', '{"status":"paid"} {{PII}}', '[REDACTED]\n```json\n{"status":"paid"}\n```']) expect(evaluateRule(field("status", "paid"), replying(reply)).status).toBe("inconclusive");
   expect(evaluateRule(field("status", "paid"), replying('Done: {"status":"paid"}')).status).toBe("pass");
 });

@@ -85,9 +85,14 @@ export function surroundingPayload(spanType: AdapterInput["spanType"], attrs: Ad
   return { input: question(found.input.length ? found.input : list(attrs["gen_ai.input.messages"])), output: read.output ?? (present(final) && attrs["gen_ai.agent.name"] !== undefined ? String(final) : undefined) };
 }
 
-/** OpenLIT and others name the tools that a reply asks for in the attributes of a tool step. Such a step asked for a tool and ran none. */
-function statesModelCall(attrs: AdapterInput["attrs"]): boolean {
-  return attrs["gen_ai.operation.name"] !== undefined || Object.keys(attrs).some(key => /^gen_ai\.(?:(?:request|response)\.model|usage\..+|output\.messages|response\.finish_reasons)$/.test(key)
+/**
+ * OpenLIT and others name the tools that a reply asks for in the attributes of a tool step. Without a result, a step that
+ * states a model call or an operation other than a tool asked for the tool, and nothing shows that it ran.
+ */
+function onlyAsksForTool(attrs: AdapterInput["attrs"]): boolean {
+  if (["gen_ai.tool.call.result", ...TOOL_RESULTS].some(key => attrs[key] !== undefined)) return false;
+  const operation = attrs["gen_ai.operation.name"];
+  return operation !== undefined && !/tool|function/i.test(String(operation)) || Object.keys(attrs).some(key => /^gen_ai\.(?:(?:request|response)\.model|usage\..+|output\.messages|response\.finish_reasons)$/.test(key)
     || /(?:span[._]?type|observation\.type)$/i.test(key) && /^"?(?:llm|chat_model|generation)"?$/i.test(String(attrs[key])));
 }
 
@@ -99,8 +104,7 @@ export function librarySpanType(attrs: AdapterInput["attrs"]): "LLM_GENERATION" 
     if (operation === "llm_call" || operation === "tool_call" || operation === "agent_call") return kind[operation];
   }
   const names = attrs["gen_ai.tool.name"];
-  if (statesModelCall(attrs)) return null;
-  if (typeof names === "string" && names && (attrs["gen_ai.tool.call.id"] !== undefined || TOOL_ARGUMENTS.some(key => attrs[key] !== undefined))) return "TOOL_CALL";
+  if (typeof names === "string" && names && !onlyAsksForTool(attrs) && (attrs["gen_ai.tool.call.id"] !== undefined || TOOL_ARGUMENTS.some(key => attrs[key] !== undefined))) return "TOOL_CALL";
   if (attrs["gen_ai.agent.name"] !== undefined && ["final_result", "pydantic_ai.all_messages", "all_messages_events"].some(key => attrs[key] !== undefined)) return "AGENT_ROOT";
   return null;
 }

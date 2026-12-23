@@ -192,6 +192,9 @@ function readModelSpans(spans: readonly ToolEvidenceSpan[], names: ToolNames) {
     const reading = span.attributes ? readToolRequests(span.attributes, events, generation, names, span.output, span.failed, roleless) : { response: [], turns: [], mentions: new Set<string>(), possible: new Set<string>(), repeated: new Set<string>(), called: new Set<string>(), unreadable: generation, silent: false, full: false, prepares: false };
     const replies = !generation || !isReplyless(span.attributes, span.output);
     if (role === "tool") reading.called.add(span.label);
+    // A step that names a tool, and is neither a model call nor a run of it, leaves open whether the tool ran.
+    const named = span.attributes?.["gen_ai.tool.name"];
+    if (!generation && typeof named === "string") for (const name of named.split(",")) if (name.trim()) reading.called.add(name.trim());
     return { span, generation, silentRoot: root === "silent", replies, asked: generation && replies && !reading.prepares && !span.delegated, ...reading, unreadable: reading.unreadable || unclassified, silent: reading.silent && replies };
   });
 }

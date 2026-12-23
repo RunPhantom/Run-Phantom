@@ -9,6 +9,8 @@ export interface ModelEvents {
   lostAttributes: boolean;
   /** Events were left out and no model event is left, so nothing shows whether one held the response. */
   lostEvents: boolean;
+  /** The exporter left out events of the span, or attributes of a response event, so a reply read from events may lack a part. */
+  replyLost?: boolean;
   /** The span recorded that chunks of a response arrived. */
   streamed?: boolean;
 }
@@ -415,5 +417,6 @@ export function modelEvents(evidence: string | null | undefined): ModelEvents | 
   const unexplained = lost(capture.droppedAttributes) && size(stored) < STORED.attributes;
   const incomplete = kept.some(event => !INPUT_EVENT.test(event.name as string) && (unexplained || lost(event.droppedAttributesCount) || size(event) >= STORED.attributes));
   if (events.length && dropped || incomplete) events.push(CUT_RESPONSE);
-  return { events, lostAttributes: lost(stored.droppedAttributesCount), lostEvents: dropped && !events.length, streamed };
+  return { events, lostAttributes: lost(stored.droppedAttributesCount), lostEvents: dropped && !events.length, streamed,
+    replyLost: lost(stored.droppedEventsCount) || kept.some(event => !INPUT_EVENT.test(event.name as string) && lost(event.droppedAttributesCount)) };
 }

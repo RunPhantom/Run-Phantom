@@ -11,7 +11,7 @@ import { receiptOf, wholeAttributes } from "./long-attributes";
 import { EMPTY_REPLY_CONTRADICTED, EMPTY_REPLY_UNPROVEN, isEmptyReply, statesEmptyReply } from "./empty-reply";
 import { endingGap, runEnding } from "./run-ending";
 import { noModelCall } from "./tool-evidence";
-import { CUT_RESPONSE, modelEvents, type ModelEvents } from "./tool-requests";
+import { isResponseKey, modelEvents, type ModelEvents } from "./tool-requests";
 import { isMasked, isWithheld } from "./tool-response";
 import { EVALUATION_LIMITS as L, SNAPSHOT_VERSION, type Snapshot, type SnapshotRun, type SnapshotSpan, type ToolArgumentEvidence, type ToolResultEvidence } from "./protocol";
 import { EvaluationError, isToolName, parseId } from "./validation";
@@ -139,11 +139,12 @@ function isStructural(receipt: string | null, stored: Record<string, unknown>): 
   } catch { return false; }
 }
 
-/** Whether a reply was read from span events of which some are missing. The attributes can still hold all of it. */
+/** Whether a reply was read from span events of which some are missing. A response attribute can still hold all of it. */
 function hasCutEvents({ row, attrs, output }: SpanView, stored: ModelEvents | null): boolean {
-  if (output === null || stored && !stored.events.includes(CUT_RESPONSE)) return false;
+  if (output === null || stored && !stored.replyLost) return false;
   const written = JSON.stringify(output).slice(1, -1);
-  if (Object.values(attrs).some((value) => typeof value === "string" && (value === output || value.includes(written)))) return false;
+  const states = (value: unknown) => typeof value === "string" && (value === output || value.includes(`"${written}"`));
+  if (Object.entries(attrs).some(([key, value]) => (isResponseKey(key) || key === "final_result") && states(value))) return false;
   try { return normalizeStoredSpan({ ...row, output_payload: null }).outputPayload !== output; } catch { return true; }
 }
 
