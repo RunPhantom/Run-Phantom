@@ -46,7 +46,8 @@ Some rules apply to all of them:
 - A mask is a marker in brackets such as `[REDACTED]`, `<masked>` or `<EMAIL_ADDRESS>`, four or more stars, or a crossed-out
   group such as `XXX-XX-1234`. A mask in another form is read as ordinary text. Text beside a mask still counts.
 - Calls have the same input when every argument is the same. The order of the fields does not matter. If an input was
-  not captured in full and could change the answer, the check is **Could not check**.
+  lost, hidden, shortened or could not be read, and it could change the answer, the check is **Could not check**. So is a
+  repeat that may be one call recorded by two steps, one inside the other.
 - If two steps carry the same call ID at the same time, a check that counts calls decides only when one call and two calls give the same answer.
 - The reasons in JSON and JUnit reports contain no captured text. The app shows the recorded value next to a failed check.
 

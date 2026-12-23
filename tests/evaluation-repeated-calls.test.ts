@@ -39,7 +39,7 @@ describe("the same call again and again", () => {
 describe("evidence that is not enough", () => {
   const lost = toolCall("lookup_order", {}, { arguments: lostArguments("truncated") });
   test("an unreadable input decides nothing that it could change", () => {
-    expect(check(runWith([lookup(), lookup(), lost]))).toEqual({ status: "inconclusive", reason: "The input of a call to lookup_order was not captured in full, so repeats cannot be counted.", spanIds: ["span-3"] });
+    expect(check(runWith([lookup(), lookup(), lost]))).toEqual({ status: "inconclusive", reason: "The arguments of a call to lookup_order were shortened, so repeats cannot be counted.", spanIds: ["span-3"] });
     expect(check(runWith([lost, lost, lost])).status).toBe("inconclusive");
     // Even if it was the same input, there are only two.
     expect(check(runWith([lookup(), lost]))).toMatchObject({ status: "pass", reason: "No tool was called more than 2 times with the same input." });
@@ -84,5 +84,41 @@ describe("saving and showing it", () => {
     const loop = suggestChecks(runWith(times(5, () => lookup({ orderId: "4471" }))));
     expect(loop.map(item => [item.selected, item.rule])).toEqual([[true, { kind: "toolCount", name: "lookup_order", groupBy: "orderId", max: 1 }], [false, rule()]]);
     expect(suggestChecks(runWith(times(2, lookup))).some(item => item.rule.kind === "limit")).toBe(false);
+  });
+});
+
+describe("what tracers add to an input", () => {
+  /** The shape that a LangChain tracer writes for each call. Invented data. */
+  const traced = (order: string, step: number, inputs: unknown = { order }) => toolCall("lookup_order", { input_str: `{'order': '${order}'}`, tags: [`seq:step:${step}`], metadata: { langgraph_step: step, langgraph_checkpoint_ns: `tools:${step}`, lc_tool_call_id: `call_${step}` }, inputs, kwargs: { name: null, tool_call_id: `call_${step}` } });
+  test("facts about the single call do not hide a loop", () => {
+    expect(check(runWith([1, 2, 3, 4].map(step => traced("25", step))))).toMatchObject({ status: "fail", reason: "lookup_order was called 4 times with the same input. The maximum is 2." });
+    expect(check(runWith([1, 2, 3].map(step => traced("25", step, null)))).status).toBe("fail");
+    expect(check(runWith([1, 2, 3].map(step => traced(String(step), step))), rule(1)).status).toBe("pass");
+    expect(check(runWith([1, 2].map(token => lookup({ id: 1, _meta: { progressToken: token } }))), rule(1)).status).toBe("fail");
+  });
+  test("an unknown frame with the ID of the call decides nothing", () => {
+    expect(check(runWith([1, 2].map(id => lookup({ id: 1, context: { tool_call_id: `call_${id}` } }))), rule(1)).status).toBe("inconclusive");
+  });
+  test("a mask in a field name and a shortened text are no equal inputs", () => {
+    for (const value of [{ "<EMAIL_ADDRESS>": 1 }, { text: "abc [truncated 300 chars]" }, { text: "abc[500 characters truncated]" }, { text: "abc <truncated>" }]) expect(check(runWith([lookup(value), lookup(value)]), rule(1)).status).toBe("inconclusive");
+  });
+});
+
+describe("one call in two steps", () => {
+  const at = (startedAt: number, endedAt: number, more: object = {}) => ({ ...lookup(), startedAt, endedAt, ...more });
+  test("a step inside another with the same input may be the same call", () => {
+    expect(check(runWith([at(100, 150), at(110, 115)]), rule(1))).toMatchObject({ status: "inconclusive", reason: "Some steps of lookup_order may describe the same call, so repeats cannot be counted." });
+    const pairs = (count: number) => runWith(times(count, () => 0).flatMap((_, index) => [at(100 + index * 100, 150 + index * 100), at(110 + index * 100, 115 + index * 100)]));
+    expect(check(pairs(2)).status).toBe("inconclusive");
+    expect(check(pairs(3))).toMatchObject({ status: "fail", reason: "lookup_order was called 3 times with the same input. The maximum is 2." });
+    expect(check(runWith([at(100, 110), at(110, 120)]), rule(1)).status).toBe("fail");
+  });
+  test("an outer step without an input does not hide what the inner ones prove", () => {
+    const calls = times(3, () => 0).flatMap((_, index) => [at(100 + index * 100, 150 + index * 100, { arguments: lostArguments("missing") }), at(110 + index * 100, 115 + index * 100, { sameCallAs: `span-${index * 2 + 1}` })]);
+    expect(check(runWith(calls)).status).toBe("fail");
+  });
+  test("a list that cannot be trusted proves no loop", () => {
+    expect(check(runWith([{ ...lookup(), spanId: "one" }, { ...lookup(), spanId: "one" }]), rule(1)).status).toBe("inconclusive");
+    expect(check(runWith([{ ...lookup(), endedAt: null }, { ...lookup(), endedAt: null }]), rule(1)).status).toBe("inconclusive");
   });
 });
