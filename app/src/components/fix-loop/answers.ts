@@ -16,7 +16,8 @@ export function casesLeft({ sources, checks }: FixLoopOverview): Array<Extract<C
 }
 /** What to show for this case, or for the run as a whole. A run is not fixed while one of its failed cases is open. */
 export function answerFor(overview: FixLoopOverview, failedCase?: FailedCase): Answer | undefined {
-  if (failedCase) return overview.checks.find(check => answers(check, failedCase));
   const newest = overview.checks[0];
+  // Only one check runs at a time, and nobody should start to wait for a second one.
+  if (failedCase) return newest?.status === "running" ? newest : overview.checks.find(check => answers(check, failedCase));
   return newest && newest.status !== "running" && newest.result.verdict === "fixed" && casesLeft(overview).length ? undefined : newest;
 }

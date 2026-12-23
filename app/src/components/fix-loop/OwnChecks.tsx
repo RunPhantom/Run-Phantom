@@ -31,7 +31,7 @@ export function OwnChecks({ runId, checks, reads, graded, onChange, onSuggested,
   const offered = suggestions.filter(item => !reads.some(read => read.ok && JSON.stringify(read.rule) === JSON.stringify(item.rule))).slice(0, 3);
   const complete = reads.flatMap((read, index) => read.ok ? [index] : []);
   const resultOf = (index: number): RuleResult | null => { const check = graded?.[complete.indexOf(index)]; return check && !check.judge && reads[index].ok ? { ...check, source: "code", evaluatorVersion: "", score: null, redacted: false, truncated: false } : null; };
-  return <UnfinishedText.Provider value={report}><div className="evaluation-workspace mt-3 !p-0"><div className="space-y-3">
+  return <UnfinishedText.Provider value={report}><div className="evaluation-workspace mt-3 !p-0 [@media(pointer:coarse)]:[&_.check-row-remove]:!size-11 [@media(pointer:coarse)]:[&_.check-row-toggle]:!min-h-11"><div className="space-y-3">
     {!suggested && !snapshot.isError ? <p role="status" className="text-[13px] text-rp-ink-muted">Looking for what went wrong in this run…</p>
       : !checks.length && <p className="text-[13px] leading-5 text-rp-ink-soft">Say what a good run does. A run that ends without an error does not prove a fix.</p>}
     {checks.length > 0 && <ol className="check-list">{checks.map((check, index) => <CheckSentence key={check.id} id={check.id} position={index + 1} rule={check.rule} read={reads[index]} snapshot={run} facts={facts}

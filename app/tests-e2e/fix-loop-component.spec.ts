@@ -332,3 +332,20 @@ test("a run is not called fixed while another of its failed cases is open", asyn
   await page.reload();
   await expect(page.getByRole("button", { name: "Fixed 5 of 5" })).toBeVisible();
 });
+
+test("an answer of other checks is found again, and one on screen stays there", async ({ page }) => {
+  const own = { ...states.own, id: "check-own" }, answers: Answers = { overview: overview({ sources: [source], checks: [listed(own)] }), check: own };
+  await open(page, answers);
+  await page.getByRole("button", { name: "1 case left to check" }).click();
+  await expect(panel(page)).toContainText("Latest check, for checks written for this run: Fixed 5 of 5.");
+  await panel(page).getByRole("button", { name: "Open it" }).click();
+  await expect(panel(page).getByRole("heading", { name: "Fixed 5 of 5" })).toBeFocused();
+  // It is opened while it runs, and then it ends.
+  const running = { ...states.running, id: "check-own", caseName: null, source: own.source };
+  answers.overview = overview({ sources: [source], checks: [listed(running)] }); answers.check = running;
+  await page.reload();
+  await page.getByRole("button", { name: "Checking the fix" }).click();
+  await expect(panel(page).getByRole("heading", { name: "Run 3 of 5" })).toBeVisible();
+  answers.overview = overview({ sources: [source], checks: [listed(own)] }); answers.check = own;
+  await expect(panel(page).getByRole("heading", { name: "Fixed 5 of 5" })).toBeVisible();
+});
