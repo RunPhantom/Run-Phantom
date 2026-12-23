@@ -7,6 +7,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { ErrorCode } from "@modelcontextprotocol/sdk/types.js";
 import { closeDb, clearAll, getDrizzleDb } from "../src/db";
+import { skipDiskFlushes } from "./helpers/skip-disk-flushes";
 import { searchRuns, RUN_SEARCH_LIMITS, _runSearchInternal } from "../src/run-search";
 import { deriveRunStatus } from "../src/run-status";
 import { createServer } from "../src/server";
@@ -27,7 +28,7 @@ beforeAll(() => {
   process.env.RUNPHANTOM_DB_PATH = path.join(directory, "search.db");
   getDrizzleDb();
 });
-beforeEach(() => clearAll());
+beforeEach(() => { skipDiskFlushes(getDrizzleDb().$client); clearAll(); });
 afterEach(drained);
 afterAll(() => {
   closeDb();
