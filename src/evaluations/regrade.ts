@@ -7,6 +7,7 @@ import { snapshotTag } from "./candidates";
 import { loadSnapshot } from "./loader";
 import { normalizeEvaluationInput, type Assignment, type CaseResult, type DatasetCase, type DatasetRevision, type Experiment, type MissingCase, type RegradePlan, type RegradeRequest, type Rule, type RuleResult, type Snapshot } from "./protocol";
 import { evaluateRule, UNPROVEN_TOOLS } from "./rules";
+import { stepsConfirmed } from "./tool-evidence";
 import { EvaluationRefusal, listNames } from "./refusal";
 import { pendingCase, type EvaluationService, type PreparedExperiment } from "./service";
 import * as store from "./store";
@@ -47,7 +48,7 @@ function savedEvidence(item: DatasetCase, saved: CaseResult): Pick<PlannedCase, 
   if (checks.some(({ check }) => check.status === "fail")) return { evidence: "frozen", reason: null };
   const unknown = checks.filter(({ check }) => check.status === "inconclusive");
   if (!unknown.length) return { evidence: "frozen", reason: null };
-  const old = snapshot.toolInventory !== "reconciled" && unknown.some(({ rule }) => readsTools(rule));
+  const old = !stepsConfirmed(snapshot) && unknown.some(({ rule }) => readsTools(rule));
   return { evidence: "needsRun", reason: old ? UNPROVEN_TOOLS : unknown[0].check.reason };
 }
 

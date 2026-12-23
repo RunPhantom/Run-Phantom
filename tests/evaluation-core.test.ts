@@ -52,7 +52,7 @@ describe("evaluation snapshot provenance", () => {
     expect(evaluateRule({ kind: "output", operation: "equals", value: "answer" }, selected).status).toBe("inconclusive");
   });
   test("clipped tool identities are explicitly unavailable for name and order assertions", () => {
-    const snapshot = snapshotRun(run, [root(), span("tool", { span_type: "TOOL_CALL", name: "A".repeat(129) })]);
+    const snapshot = snapshotRun(run, [root(), span("generation"), span("tool", { span_type: "TOOL_CALL", name: "A".repeat(129) })]);
     expect(snapshot.toolsComplete).toBe(false);
     expect(snapshot.truncated).toBe(true);
     expect(snapshot.metrics.toolCalls).toBe(1);
@@ -185,7 +185,7 @@ describe("evaluation measurements and completeness", () => {
     expect(evaluateRule({ kind: "output", operation: "contains", value: "arbitrary" }, sensitive).status).toBe("inconclusive");
     expect(evaluateRule({ kind: "budget", metric: "inputTokens", max: 10 }, sensitive).status).toBe("pass");
     expect(sanitizeInput("a".repeat(L.MAX_TEXT_BYTES + 1))).toBeNull();
-    const manyTools = snapshotRun(run, [root(), ...Array.from({ length: 201 }, (_, i) => tool(`tool-${i}`, "lookup", 10, 20))]);
+    const manyTools = snapshotRun(run, [root(), span("generation"), ...Array.from({ length: 201 }, (_, i) => tool(`tool-${i}`, "lookup", 10, 20))]);
     expect(manyTools.toolsComplete).toBe(false);
     expect(manyTools.metrics.toolCalls).toBe(201);
   });
@@ -217,7 +217,7 @@ describe("declarative evaluation rules", () => {
     expect(evaluateRule({ kind: "errors", max: 0 }, snapshotRun(run, [root({ status: null })])).status).toBe("inconclusive");
   });
   test("normalized tool requirements and duplicate strict subsequences use actual end times", () => {
-    const snapshot = snapshotRun(run, [root(), tool("a", "lookup", 10, 20), tool("b", "lookup", 20, 25), tool("c", "save", 30, 40)]);
+    const snapshot = snapshotRun(run, [root(), span("generation"), tool("a", "lookup", 10, 20), tool("b", "lookup", 20, 25), tool("c", "save", 30, 40)]);
     expect(evaluateRule({ kind: "tools", operation: "required", names: ["lookup", "save"] }, snapshot).status).toBe("pass");
     expect(evaluateRule({ kind: "tools", operation: "forbidden", names: ["delete"] }, snapshot).status).toBe("pass");
     expect(evaluateRule({ kind: "tools", operation: "forbidden", names: ["lookup"] }, snapshot).status).toBe("fail");

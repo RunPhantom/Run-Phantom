@@ -4,7 +4,7 @@ import { firstDifference, ignoreTree, type Difference } from "./json-difference"
 import { holdsMask } from "./masks";
 import { maximumPairing } from "./pairing";
 import { oneOf, parsePath, parseToolName, plural, refuse, shown } from "./parsing";
-import { cite, countedOnce, evidenceLoss, isAfter, toolInventory, type TimedCall } from "./tool-evidence";
+import { callsBeyondDoubt, cite, countedOnce, evidenceLoss, isAfter, toolInventory, type TimedCall } from "./tool-evidence";
 
 /** A run keeps at most 16 KiB of tool input, so longer arguments could never match one. Ignored paths count towards the same total. */
 export const CALLS_LIMITS = { MAX_CALLS: 20, MAX_IGNORED: 20, MAX_ARGUMENT_CHARACTERS: 16 * 1024 } as const;
@@ -49,10 +49,22 @@ function compareCalls(expected: readonly CallExpectation[], calls: readonly Time
   });
 }
 
+/** A recorded call that no expected path has room for, whatever else ran. */
+function unexpectedCall(expected: readonly string[], calls: readonly TimedCall[]): Pick<CheckOutcome, "reason" | "actual" | "spanIds"> | null {
+  for (const { name } of calls) {
+    const same = calls.filter(call => call.name === name), want = expected.filter(other => other === name).length;
+    if (same.length > want) return { actual: calls.map(call => call.name), spanIds: cite(same),
+      reason: want ? `${shown(name)} was called ${plural(same.length, "time")}. Expected ${want}.` : `${shown(name)} was called but is not in the expected path.` };
+  }
+  return null;
+}
+
 function evaluate(rule: CallsRule, snapshot: Snapshot): CheckOutcome {
   const expected = rule.calls.map(call => call.name), everyCall = toolInventory(snapshot);
   // Without extra calls every tool matters. Either way, no expected tool may have run unseen.
   const inventory = rule.extra === "forbid" && everyCall.gap !== null ? everyCall : toolInventory(snapshot, expected);
+  const unexpected = inventory.gap !== null && rule.extra === "forbid" ? unexpectedCall(expected, callsBeyondDoubt(snapshot)) : null;
+  if (unexpected) return { status: "fail", expected, ...unexpected };
   if (inventory.gap !== null) return { status: "inconclusive", reason: inventory.gap, expected };
   const calls = inventory.calls, edges = compareCalls(rule.calls, calls);
   const actual = calls.map(call => call.name);
@@ -167,7 +179,7 @@ function label({ order, extra, calls }: CallsRule): string {
 }
 
 export const callsCheck: CheckModule<CallsRule> = {
-  kind: "calls", version: "calls:1", parse, evaluate: countedOnce(evaluate), label,
+  kind: "calls", version: "calls:2", parse, evaluate: countedOnce(evaluate), label,
   schema: { type: "object", required: ["kind", "order", "extra", "calls"], additionalProperties: false, properties: {
     kind: { const: "calls" }, order: { enum: ["same", "any"], description: "same compares the order. any pairs each expected call with its own real call." },
     extra: { enum: ["forbid", "allow"], description: "allow tolerates calls that are not listed." },

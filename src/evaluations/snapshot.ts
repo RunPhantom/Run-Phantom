@@ -6,6 +6,7 @@ import { outputCompletionEvidence, type OutputCompletion } from "../spans/comple
 import { sanitizeWithReport } from "../verification/serialization";
 import { toolCoverageGap } from "./requested-tools";
 import { receiptOf, wholeAttributes } from "./long-attributes";
+import { noModelCall } from "./tool-evidence";
 import { modelEvents } from "./tool-requests";
 import { isMasked, isWithheld } from "./tool-response";
 import { EVALUATION_LIMITS as L, SNAPSHOT_VERSION, type Snapshot, type SnapshotRun, type SnapshotSpan, type ToolArgumentEvidence, type ToolResultEvidence } from "./protocol";
@@ -210,6 +211,8 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
   const generations = views.filter((view) => view.row.span_type === "LLM_GENERATION");
   const agentRoots = views.filter((view) => view.row.span_type === "AGENT_ROOT"
     && !ancestry.get(view.row.id)?.some((ancestor) => ancestor.row.span_type === "AGENT_ROOT" || ancestor.row.span_type === "TOOL_CALL"));
+  // A subagent captured as a run of its own is the agent of that run.
+  const isSubagent = (view: SpanView) => !!view.row.parent_span_id && (view.row.name === "agent.subagent" || view.attrs["runphantom.agent.role"] === "subagent" || !!view.attrs["runphantom.agent.parent_id"]);
   const mainGenerations = generations.filter((view) => view.row.name !== "agent.subagent" && view.attrs["runphantom.agent.role"] !== "subagent"
     && !view.attrs["runphantom.agent.parent_id"] && !ancestry.get(view.row.id)?.some((ancestor) => ancestor.row.span_type === "TOOL_CALL"
       || ancestor.row.name === "agent.subagent" || ancestor.attrs["runphantom.agent.role"] === "subagent"
@@ -303,10 +306,11 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
       output: view.row.output_payload, responseWithheld: isWithheld(view.row.output_payload), failed: view.error, label: view.row.name, parent: view.row.parent_span_id ?? null, started: view.started,
       events: receiptOf(view.row) === null || !view.row.whole && bytes(view.row.otlp_evidence ?? "") > L.MAX_PAYLOAD_BYTES ? null : modelEvents(receiptOf(view.row)),
       toolName: view.normalized.kind === "tool" ? view.normalized.name : view.row.name,
-      enclosing: (tool < 0 ? ancestors : ancestors.slice(0, tool)).map((ancestor) => ancestor.row.id) };
+      enclosing: (tool < 0 ? ancestors : ancestors.slice(0, tool)).map((ancestor) => ancestor.row.id), delegated: tool >= 0 || [view, ...ancestors].some(isSubagent) };
   });
   const gap = toolCoverageGap(requests);
   let unrecordedTools: string[] | undefined;
+  const modelCallMissing = toolsComplete && gap?.unknown === "noModel";
   const mentionedNames = gap?.mentions.filter((name) => isToolName(name) && sanitizeSnapshotText(name).value === name);
   const crowded = !!mentionedNames && bytes(JSON.stringify(mentionedNames)) > L.MAX_MENTIONED_BYTES;
   if (crowded) warn("The responses state too many names to keep, so any of them may be a tool request. Checks that depend on an absent tool are inconclusive.");
@@ -318,7 +322,9 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     toolsComplete = false;
     const absent = `The exporter recorded no response content for ${gap.silent} model call${gap.silent === 1 ? "" : "s"}, so checks that depend on an absent tool cannot be decided. Turn on content capture in the exporter to fix this.`;
     if (gap.silent) warn(absent);
-    if (gap.unknown !== "silent") warn(gap.unknown === "unreadable" ? "Part of a model response may be redacted, cut, malformed, dropped or withheld, so it may hide a tool request. Checks that depend on an absent tool are inconclusive."
+    // An unfinished trace may still receive its model calls.
+    if (complete && gap.noModel) warn(`${noModelCall(tools.length > 0)}.`);
+    if (gap.unknown === "unnamed" || gap.unknown === "unreadable" || gap.names.length > 0) warn(gap.unknown === "unreadable" ? "Part of a model response may be redacted, cut, malformed, dropped or withheld, so it may hide a tool request. Checks that depend on an absent tool are inconclusive."
       : `The model requested a tool that has no recorded execution${unrecordedTools ? ` (${clipped(unrecordedTools.join(", "), L.MAX_NAME)})` : ""}. Checks that depend on it may be inconclusive.`);
   }
   const groups = new Map<string, SpanView[]>();
@@ -334,7 +340,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     version: SNAPSHOT_VERSION, runId: run.id, runName: clipped(text(run.display_name ?? run.event_name ?? run.name ?? run.id) ?? "Unavailable", L.MAX_NAME), capturedAt: Date.now(),
     complete, warnings, input, output: { value: safeOutput.value, spanId: selected?.row.id ?? null, source,
       complete: complete && !!selected?.complete && selected.outputCompletion !== "unconfirmed" && safeOutput.value !== null && !safeOutput.redacted && !safeOutput.truncated },
-    tools, toolsComplete, ...(unrecordedTools ? { unrecordedTools } : {}), ...(gap?.unknown === "silent" ? { responseContentMissing: true as const } : {}), ...(mentionedNames?.length && !crowded ? { mentionedNames } : {}), metrics: { inputTokens: metric(generations, "inputTokens"), outputTokens: metric(generations, "outputTokens"), totalTokens: metric(generations, "totalTokens"),
+    tools, toolsComplete, ...(unrecordedTools ? { unrecordedTools } : {}), ...(gap?.unknown === "silent" ? { responseContentMissing: true as const } : {}), ...(modelCallMissing ? { modelCallMissing: true as const } : {}), agentCalls: gap?.noModel ? "missing" : "recorded", ...(mentionedNames?.length && !crowded ? { mentionedNames } : {}), metrics: { inputTokens: metric(generations, "inputTokens"), outputTokens: metric(generations, "outputTokens"), totalTokens: metric(generations, "totalTokens"),
       durationMs: complete ? Math.max(...views.map((view) => view.ended!)) - Math.min(...views.map((view) => view.started!)) : null,
       costUsd: metric(generations, "cost"), toolCalls: missing || crowded ? null : toolRows.length,
       errorSpans: views.every((view) => view.statusKnown) ? views.filter((view) => view.error).length : null },

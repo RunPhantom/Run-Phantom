@@ -31,6 +31,8 @@ export interface SpanRequests {
   silent: boolean;
   /** One attribute holds the whole response of one model call. */
   full: boolean;
+  /** The span only prepares a request, so it is not a model call of its own. */
+  prepares: boolean;
 }
 
 /** OpenInference writes this in place of content that it was told not to record. */
@@ -374,7 +376,7 @@ export function readToolRequests(attributes: Entry, stored: ModelEvents | null, 
   // Stored event values are capped far below attributes. A cut event matters unless an attribute lists the whole
   // response. Plain text does not, because it can stand beside tool calls that only the event carries.
   return { response, turns: [...conversations.map(conversation => turnCalls(conversation, names)), ...wrapped].filter(calls => calls.length), mentions, possible, repeated, called, unreadable: unreadable || cutEvent && !described,
-    silent, full: generation && whole && said && !unreadable && !cutEvent && !failed };
+    silent, full: generation && whole && said && !unreadable && !cutEvent && !failed, prepares: asks && !said && !response.length && !answered(attributes, stored) };
 }
 
 function eventValue(value: unknown): unknown {

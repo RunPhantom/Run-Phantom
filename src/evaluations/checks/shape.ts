@@ -107,7 +107,7 @@ function label({ from, shape }: ShapeRule): string {
 }
 
 export const shapeCheck: CheckModule<ShapeRule> = {
-  kind: "shape", version: "shape:1", parse, label,
+  kind: "shape", version: "shape:2", parse, label,
   // The whole shape is often larger than a stored result, so `expected` holds only the part that matters.
   evaluate: (rule, snapshot) => judgeSource(rule.from, snapshot, TYPE_WORDS[rule.shape.type], value => {
     const masked: string[] = [], mismatch = firstMismatch(rule.shape, value, "", masked);

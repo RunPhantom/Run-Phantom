@@ -2,7 +2,7 @@ import type { CheckModule, CheckOutcome, LimitRule, Snapshot } from "../protocol
 import { fields, number } from "../validation-primitives";
 import { compareExact, exactNumber, sumExact, toNumber, type ExactNumber } from "./exact-number";
 import { boundsLabel, oneOf, parseToolName, plural, refuse, shown } from "./parsing";
-import { cite, countedOnce, toolInventory, type TimedCall } from "./tool-evidence";
+import { callsBeyondDoubt, cite, countedOnce, toolInventory, type TimedCall } from "./tool-evidence";
 
 const MEASURES = ["modelCalls", "toolCalls", "toolTimeTotalMs", "toolTimeSlowestMs"] as const;
 
@@ -25,7 +25,7 @@ interface Measured { value: ExactNumber; sentence: string; spanIds: string[] }
 
 function evaluate(rule: LimitRule, snapshot: Snapshot): CheckOutcome {
   const { kind: _kind, measure: _measure, tool: _tool, ...expected } = rule;
-  const measured = rule.measure === "modelCalls" ? measureModelCalls(snapshot) : measureTools(rule, snapshot);
+  const measured = rule.measure === "modelCalls" ? measureModelCalls(rule, snapshot) : measureTools(rule, snapshot);
   if (typeof measured === "string") return { status: "inconclusive", reason: measured, expected };
   const actual = toNumber(measured.value), outcome = { actual, expected, spanIds: measured.spanIds };
   const against = (limit: number) => compareExact(measured.value, exactNumber(limit));
@@ -34,17 +34,24 @@ function evaluate(rule: LimitRule, snapshot: Snapshot): CheckOutcome {
   return { status: "pass", reason: measured.sentence, ...outcome };
 }
 
-function measureModelCalls({ complete, modelCalls }: Snapshot): Measured | string {
+function measureModelCalls({ max }: LimitRule, { complete, modelCalls, agentCalls }: Snapshot): Measured | string {
   if (!complete) return "The trace has no finished end, so later model calls may be missing.";
-  if (modelCalls === undefined) return "Saved before Run Phantom counted model calls. Run this case once more.";
+  if (modelCalls === undefined || agentCalls === undefined) return "Saved before Run Phantom counted model calls. Run this case once more.";
   if (modelCalls === null || !Number.isSafeInteger(modelCalls) || modelCalls < 0) return "The number of model calls is not available.";
+  // A run without a recorded call may still have made some. Calls inside a tool are not those of the agent, but enough of them break a maximum.
+  if (modelCalls === 0 || agentCalls === "missing" && !(max !== undefined && modelCalls > max)) return "No model call was recorded for the agent, so the number of calls is not known. Turn on tracing of model calls in the exporter and capture the run again.";
   return { value: exactNumber(modelCalls), sentence: `The model was called ${plural(modelCalls, "time")}.`, spanIds: [] };
 }
 
-function measureTools({ measure, tool }: LimitRule, snapshot: Snapshot): Measured | string {
-  const inventory = toolInventory(snapshot, tool === undefined ? undefined : [tool]);
-  if (inventory.gap !== null) return inventory.gap;
-  const calls = tool === undefined ? inventory.calls : inventory.calls.filter(call => call.name === tool);
+function measureTools(rule: LimitRule, snapshot: Snapshot): Measured | string {
+  const { tool, max } = rule, inventory = toolInventory(snapshot, tool === undefined ? undefined : [tool]);
+  if (inventory.gap === null) return measureCalls(rule, inventory.calls);
+  // More calls only add to a count or a time, so what was recorded can already be too much.
+  const recorded = measureCalls(rule, callsBeyondDoubt(snapshot));
+  return max !== undefined && typeof recorded !== "string" && compareExact(recorded.value, exactNumber(max)) > 0 ? recorded : inventory.gap;
+}
+function measureCalls({ measure, tool }: LimitRule, every: readonly TimedCall[]): Measured | string {
+  const calls = tool === undefined ? every : every.filter(call => call.name === tool);
   const spanIds = cite(calls), name = tool === undefined ? undefined : shown(tool);
   if (measure === "toolCalls") {
     return { value: exactNumber(calls.length), sentence: `${name === undefined ? "Tools were" : `${name} was`} called ${plural(calls.length, "time")}.`, spanIds };
@@ -71,7 +78,7 @@ function label({ measure, tool, min, max }: LimitRule): string {
 
 const bound = { type: "number", minimum: 0, description: "Counts need a whole number. At least one bound is required." };
 export const limitCheck: CheckModule<LimitRule> = {
-  kind: "limit", version: "limit:1", parse, evaluate: countedOnce(evaluate), label,
+  kind: "limit", version: "limit:2", parse, evaluate: countedOnce(evaluate), label,
   schema: { type: "object", required: ["kind", "measure"], additionalProperties: false, properties: {
     kind: { const: "limit" }, measure: { enum: MEASURES, description: "Counts and times include calls that ended in an error. A time limit on a tool that never ran is inconclusive." },
     tool: { type: "string", minLength: 1, maxLength: 128, description: "Only for the three tool measures. Leave out to measure every tool." }, min: bound, max: bound,
