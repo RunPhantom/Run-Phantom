@@ -88,7 +88,7 @@ export function previewCandidates(datasetId: string, version: number, selection?
     const sources = sourceTimes(revision.cases, baseline);
     const result: CandidatePreview = {
       datasetId, version, hash: revision.hash, inspected: Math.min(recent.length, MAX_RECENT_RUNS),
-      hasMore: recent.length > MAX_RECENT_RUNS, unavailable: 0, samples: 0, uncheckedAt: sources.map(() => null),
+      hasMore: recent.length > MAX_RECENT_RUNS, unavailable: 0, samples: 0, uncheckedAt: sources.map(() => null), uncheckedStartedAt: sources.map(() => null),
       deletedSourceCaseIndexes: sources.flatMap((source, index) => source.deleted ? [index] : []), matches: [],
     };
     const sourceIds = new Set(revision.cases.map(item => item.sourceRunId));
@@ -97,7 +97,11 @@ export function previewCandidates(datasetId: string, version: number, selection?
       // A source run is never a candidate, so leaving it unread hides nothing.
       if (id !== null && (sourceIds.has(id) || baseline?.ids.has(id))) return;
       sources.forEach((source, index) => {
-        if (source.deleted || !(startedAt <= source.after)) result.uncheckedAt[index] = Math.max(result.uncheckedAt[index] ?? updatedAt, updatedAt);
+        if (!source.deleted && startedAt <= source.after) return;
+        result.uncheckedAt[index] = Math.max(result.uncheckedAt[index] ?? updatedAt, updatedAt);
+        // Without a start, the end can only leave more in doubt.
+        const started = Number.isSafeInteger(startedAt) ? startedAt : updatedAt;
+        result.uncheckedStartedAt[index] = Math.max(result.uncheckedStartedAt[index] ?? started, started);
       });
     };
     for (const row of recent.slice(0, MAX_RECENT_RUNS)) {

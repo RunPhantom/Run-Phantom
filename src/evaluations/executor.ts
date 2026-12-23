@@ -26,11 +26,11 @@ export function parseExecutionDraft(body: unknown): ExecutionDraft {
     maxCostPerAttemptUsd: budget(value.maxCostPerAttemptUsd ?? 0, "Maximum attempt cost"), allowSideEffects: true };
 }
 
-/** A trace counts as finished after a quiet time, so a shorter wait could never end with one. */
+/** A trace counts as finished after a quiet time, so a wait must be longer than that to ever end with one. */
 export function parseTraceWait(value: unknown): number | undefined {
   if (value === undefined || value === 0) return value;
-  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < L.TRACE_QUIET_MS || value > L.MAX_TRACE_WAIT_MS) {
-    throw new EvaluationError("The wait for late steps must be 0, or 2 to 30 seconds");
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < L.MIN_TRACE_WAIT_MS || value > L.MAX_TRACE_WAIT_MS) {
+    throw new EvaluationError("The wait for late steps must be 0, or 3 to 30 seconds");
   }
   return value;
 }

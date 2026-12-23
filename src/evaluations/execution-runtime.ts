@@ -6,7 +6,8 @@ import { strictEvidenceJson } from "./evidence-reader/json";
 import { readerLimits } from "./evidence-reader/limits";
 import { coordinateExecution, type CapturedCase } from "./execution-coordinator";
 import { executionCapabilities, registeredExecutionDispatcher } from "./execution-endpoint";
-import { EXECUTION_LIMITS, type DatasetExecution, type DispatchResult, type ExecutionCapabilities, type ExecutionRequest, type TraceState } from "./execution-protocol";
+import { EXECUTION_LIMITS, type DatasetExecution, type DispatchResult, type ExecutionCapabilities, type ExecutionRequest } from "./execution-protocol";
+import { changedSince } from "./late-steps";
 import { ExecutionStore } from "./execution-store";
 import { freezeExecution, parseExecutionRequest, type EndpointDispatch } from "./executor";
 import type { DatasetCase, DatasetRevision } from "./protocol";
@@ -83,13 +84,11 @@ export class ExecutionRuntime {
   get(id: string): DatasetExecution {
     this.capture();
     const execution = this.#store.get(id);
-    for (const { grading } of execution.cases) if (grading.runId !== null && grading.evidence && this.changed(grading.runId, grading.evidence)) grading.lateSteps = true;
+    for (const { grading: { runId, evidence }, grading, attempts } of execution.cases) {
+      const attempt = attempts.find(item => item.status === "transport_success");
+      if (runId !== null && evidence && attempt && changedSince(this.db, { runId, attemptId: attempt.id, ...evidence })) grading.lateSteps = true;
+    }
     return execution;
-  }
-  /** False for a deleted run, which leaves nothing newer to look at. */
-  changed(runId: string, graded: TraceState): boolean {
-    const row = this.db.query("SELECT last_updated_at updatedAt,(SELECT count(*) FROM spans WHERE run_id=runs.id) spanCount FROM runs WHERE id=?").get(runId) as TraceState | null;
-    return row !== null && (row.updatedAt !== graded.updatedAt || row.spanCount !== graded.spanCount);
   }
   revision(ref: RevisionRef): DatasetRevision { this.capture(); return loadFrozenRevision(this.db, ref); }
 

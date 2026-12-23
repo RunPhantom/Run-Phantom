@@ -25,11 +25,12 @@ function resultText({ status, cases, omittedCases, problem, runsPerCase, experim
 export function BatchProgress({ initial, resultPath, onAgain }: { initial: ExecutionBatch; resultPath: (batch: ExecutionBatch) => string | null; onAgain: () => void }) {
   const queryClient = useQueryClient(), heading = useRef<HTMLHeadingElement>(null);
   const { data = initial, error, refetch } = useQuery({ queryKey: ["evaluations", "batch", initial.id], queryFn: ({ signal }) => executionApi.batch(initial.id, signal), initialData: initial, retry: false,
-    refetchInterval: query => query.state.data?.status === "running" ? query.state.error ? 5000 : 1000 : false });
+    // Steps can still arrive after the end, and they take a result back.
+    refetchInterval: query => query.state.data?.status === "running" && !query.state.error ? 1000 : 5000 });
   const [stopping, setStopping] = useState(false), [stopError, setStopError] = useState("");
   const running = data.status === "running", path = running ? null : resultPath(data), late = data.cases.filter(item => item.lateSteps).length;
   useEffect(() => { heading.current?.focus(); }, []);
-  useEffect(() => { if (!running) void queryClient.invalidateQueries({ queryKey: ["evaluations", "experiments"] }); }, [queryClient, running, data.experimentIds.length]);
+  useEffect(() => { if (!running) void queryClient.invalidateQueries({ queryKey: ["evaluations", "experiments"] }); }, [queryClient, running, data.experimentIds.length, late]);
   async function stop() {
     setStopping(true); setStopError("");
     try { queryClient.setQueryData(["evaluations", "batch", initial.id], await executionApi.stopBatch(initial.id)); }

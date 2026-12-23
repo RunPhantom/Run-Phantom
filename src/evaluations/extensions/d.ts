@@ -23,6 +23,7 @@ export const createDExtension: CreateExtension = context => {
         router.post("/:id/cancel", route((req, generation) => { fields(object(body(req)), []); return batches.cancel(parseId(req.params.id), generation); }));
       });
     },
+    runsUpdated: runIds => batches.runsUpdated(runIds),
     beginClear: () => batches.beginClear(),
     close: () => batches.close(),
   };

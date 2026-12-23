@@ -4,9 +4,9 @@ import { executionCandidates } from "../../app/src/components/evaluations/execut
 import type { DatasetExecution, ExecutionCapabilities } from "../../src/evaluations/execution-protocol";
 import { ExecutionStore } from "../../src/evaluations/execution-store";
 import { freezeExecution, parseExecutionRequest } from "../../src/evaluations/executor";
-import type { DatasetRevision, ExecutionBatch, Rule } from "../../src/evaluations/protocol";
+import type { DatasetRevision, ExecutionBatch, Experiment, Rule } from "../../src/evaluations/protocol";
 import type { EvaluationReport } from "../../src/evaluations/report";
-import { agent, answer, api, batch, BATCHES, calls, db, experiment, file, importDataset, isOk, newTrace, play, policy, request, restart, run, sendRoot, sendTool, until, type Trace } from "./batch-daemon";
+import { agent, answer, api, batch, BATCHES, calls, db, experiment, file, importDataset, isOk, newTrace, play, policy, request, restart, run, sendRoot, sendTool, until, type Dispatch, type Trace } from "./batch-daemon";
 
 const oneRefund: Rule = { kind: "toolCount", name: "refund", groupBy: "", max: 1 };
 const statuses = (value: ExecutionBatch) => value.cases.map(item => item.status);
@@ -65,6 +65,56 @@ await play({
     const marked = await api<DatasetExecution>(`/api/evaluations/executions/${record.id}`);
     assert.equal(marked.cases[0].grading.lateSteps, true);
     assert.equal(executionCandidates(marked, revision), null);
+  },
+
+  /** After grading, each way a trace can stop being what was graded reaches everything that was saved about it. */
+  async unsettled() {
+    const traces: Trace[] = [];
+    agent.reply = async body => { const trace = newTrace(body); traces.push(trace); await sendTool(trace, "refund"); await sendRoot(trace, body.userMessage); };
+    const changes: Array<(trace: Trace) => Promise<unknown>> = [
+      trace => sendTool(trace, "refund"),
+      // The same step again, at the same time, with another answer.
+      async trace => { await sendRoot(trace, "Order 1", "BAD"); },
+      async trace => { await sendRoot({ ...newTrace({ replayRunId: trace.event } as Dispatch) }, "Order 1", "BAD"); },
+    ];
+    for (const change of changes) {
+      const revision = await importDataset(file(1, { rules: [oneRefund, isOk] })), clean = await run(revision), baseline = await run(revision), trace = traces.at(-2)!;
+      assert.equal((await report(clean.experimentIds[0])).gate.decision, "passes");
+      const record = await single(revision), alone = traces.at(-1)!;
+      // An exporter that sends the same bytes twice has changed nothing.
+      db().query("UPDATE runs SET last_updated_at=last_updated_at+1").run();
+      assert.equal((await api<DatasetExecution>(`/api/evaluations/executions/${record.id}`)).cases[0].grading.lateSteps, undefined);
+      await change(trace); await change(alone);
+      const saved = await experiment(clean.experimentIds[0]), again = await report(clean.experimentIds[0]);
+      assert.deepEqual([saved.verdict, saved.summary.pass, saved.summary.inconclusive, saved.results[0].snapshot.complete], ["inconclusive", 0, 1, false]);
+      assert.match(saved.results[0].checks[0].reason, /changed after it was graded/);
+      assert.equal(again.gate.decision, "blocked");
+      const listed = (await api<Experiment[]>("/api/evaluations/experiments")).find(item => item.id === saved.id)!;
+      assert.equal(listed.verdict, "inconclusive");
+      assert.deepEqual(db().query("SELECT status FROM evaluation_case_index WHERE experiment_id=?").all(saved.id), [{ status: "inconclusive" }]);
+      // As a baseline it proves nothing either.
+      assert.notEqual((await report(baseline.experimentIds[0], saved.id)).gate.decision, "passes");
+      assert.equal((await batch(clean.id)).cases[0].lateSteps, true);
+      assert.equal((await batch(baseline.id)).cases[0].lateSteps, undefined);
+      assert.equal((await api<DatasetExecution>(`/api/evaluations/executions/${record.id}`)).cases[0].grading.lateSteps, true);
+    }
+    // A regrade of that evidence is taken back too, and so is a result that is still being decided.
+    const many = await importDataset(file(20, { rules: [oneRefund, isOk] })), done = await run(many);
+    db().query(`INSERT INTO evaluation_experiments SELECT 'regrade',status,job_token,completed_checks,json_set(data,'$.id','regrade','$.derivedFrom',json(?1)),json_set(summary,'$.id','regrade','$.derivedFrom',json(?1)),created_at+1,completed_at
+      FROM evaluation_experiments WHERE id=?2`).run(JSON.stringify({ experimentId: done.experimentIds[0], mode: "rules", removedCases: [] }), done.experimentIds[0]);
+    await sendTool(traces.at(-1)!, "refund");
+    assert.deepEqual((await experiment("regrade")).summary.inconclusive, 1);
+    const { id } = await api<ExecutionBatch>(BATCHES, 202, await request(many));
+    await until(async () => db().query("SELECT status FROM evaluation_experiments WHERE json_extract(summary,'$.batch.id')=?").get(id), value => value !== null);
+    await sendTool(traces.at(-1)!, "refund");
+    const settled = await until(() => batch(id), value => value.status !== "running");
+    assert.deepEqual([(await experiment(settled.experimentIds[0])).summary.inconclusive, settled.cases.filter(item => item.lateSteps).length], [1, 1]);
+
+    // The next daemon still knows which traces it once graded.
+    const revision = await importDataset(file(1)), kept = await run(revision);
+    await restart();
+    await sendTool(traces.at(-1)!, "refund");
+    assert.equal((await experiment(kept.experimentIds[0])).verdict, "inconclusive");
   },
 
   /** Two runs claim one call while the daemon waits, and one of them is gone again long before the wait ends. */
@@ -199,7 +249,7 @@ await play({
     await api(BATCHES, 400, await request(rubric));
     await api(BATCHES, 400, await request(rubric, { judgeConsent: { maxCalls: 1, maxCostUsd: 1 } }));
     const good = await request(revision);
-    for (const change of [{ runsPerCase: 0 }, { runsPerCase: 11, allowRepeatSideEffects: true }, { runsPerCase: 2 }, { minPassing: 2 }, { callTimeoutMs: 120_001 }, { traceWaitMs: 1000 }, { traceWaitMs: 30_001 }, { concurrency: 3 }, { allowSideEffects: false },
+    for (const change of [{ runsPerCase: 0 }, { runsPerCase: 11, allowRepeatSideEffects: true }, { runsPerCase: 2 }, { minPassing: 2 }, { callTimeoutMs: 120_001 }, { traceWaitMs: 2999 }, { traceWaitMs: 30_001 }, { concurrency: 3 }, { allowSideEffects: false },
       { caseIds: [] }, { caseIds: ["unknown"] }, { caseIds: [revision.cases[0].id], rerunFailedFrom: "x" }, { extra: 1 }, { operationKey: "x" }, { name: null }]) await api(BATCHES, 400, { ...good, ...change });
     await api(BATCHES, 409, { ...good, datasetHash: "0".repeat(64) });
     await api(BATCHES, 409, { ...good, policyDigest: "0".repeat(64) });

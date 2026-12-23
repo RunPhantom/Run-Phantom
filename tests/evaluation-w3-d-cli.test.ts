@@ -5,5 +5,6 @@ playScenarios("eval-cli-control", {
   gate: "runs per case, must-pass tags and every report format show one verdict from all passes",
   baseline: "a baseline agent, an earlier experiment and a missing baseline are compared or refused",
   sync: "a file that drops a case names it, and changes nothing until someone accepts that",
+  races: "another revision or Ctrl+C at the worst moment changes neither what is graded nor who is called",
   stopped: "late steps and Ctrl+C end without a decision",
 });

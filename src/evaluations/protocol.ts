@@ -110,6 +110,8 @@ export interface CandidatePreview {
    * started after the case's source finished, or if that source is gone. Matches no newer than this may not be the only ones.
    */
   uncheckedAt: (number | null)[];
+  /** For the same unread runs, the latest start. A run counts as newer by its start, and a short one can end before an older one does. */
+  uncheckedStartedAt: (number | null)[];
   /** Cases whose source run no longer exists. Only a run that started after the case was saved is known to be newer. */
   deletedSourceCaseIndexes: number[];
   /** newerCaseIndexes is the subset of caseIndexes with no source run, or whose source is known to have finished before this run started. */

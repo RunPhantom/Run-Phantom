@@ -259,6 +259,17 @@ export function updateExperiment(experiment: Experiment, token: string, complete
   });
 }
 
+/** For finished work only, when what it was decided on turned out not to be everything. Call it inside a transaction. */
+export function amendExperiment(experiment: Experiment): void {
+  const data = encoded(experiment);
+  getDrizzleDb().transaction(tx => {
+    tx.update(experiments).set({ data, summary: JSON.stringify(summarize(experiment)) }).where(eq(experiments.id, experiment.id)).run();
+    if (experiment.status !== "completed") return;
+    tx.delete(caseIndex).where(eq(caseIndex.experiment_id, experiment.id)).run();
+    indexCases(tx, experiment);
+  });
+}
+
 export function listReviews(experimentId: string): Review[] {
   getExperiment(experimentId);
   return getDrizzleDb().select().from(reviews).where(eq(reviews.experiment_id, experimentId)).orderBy(desc(reviews.created_at), desc(reviews.id)).all()

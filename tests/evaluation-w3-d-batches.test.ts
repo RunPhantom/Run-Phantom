@@ -4,6 +4,7 @@ playScenarios("batch-control", {
   late: "a second refund that arrives a second after the reply is graded with the first",
   exporter: "an exporter that sends in batches is given time to finish an incomplete trace",
   grown: "a trace that grows after it was graded is marked, counts as unknown and cannot be saved as an experiment",
+  unsettled: "a trace that changes after it was graded leaves no pass in the experiment, its report, a comparison or the history",
   claims: "a call that two runs ever claimed stays unknown, also when one of them disappears",
   rerun: "a rerun runs exactly the cases that did not pass, and never decides the release gate",
   mustPass: "four of five passes, except for a must-pass case, and every pass decides together",

@@ -96,7 +96,7 @@ returns the available names and policy digests. POST one JSON object to the
 collection with `datasetId`, `version`, `datasetHash`, `endpointName`, matching
 `policyDigest`, a fresh UUIDv4 `operationKey` and `allowSideEffects: true`.
 For `maxAttempts` above one, include `allowRetrySideEffects: true`. Set
-`traceWaitMs` to 2,000–30,000 to wait for steps that arrive after the reply.
+`traceWaitMs` to 3,000–30,000 to wait for steps that arrive after the reply.
 Without it, only what had arrived with the reply is graded. Reuse the
 same key and unchanged request only to recover an acknowledgement. A changed
 policy, frozen request or operation identity requires fresh review.

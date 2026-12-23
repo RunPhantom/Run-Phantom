@@ -37,7 +37,7 @@ function pending(rule: Rule, reason = "Pending evaluation"): RuleResult {
     evaluatorVersion: evaluatorVersion(rule), score: null, reason,
     actual: null, expected: rule, spanIds: [], redacted: false, truncated: false });
 }
-function aggregate(experiment: Experiment): void {
+export function aggregate(experiment: Experiment): void {
   for (const result of experiment.results) result.status = fold(result.checks.map((check) => check.status));
   // A case without a result is unknown. Leaving it out of the counts would make the rest look like a full pass.
   const missing = experiment.partial?.missing.length ?? 0;

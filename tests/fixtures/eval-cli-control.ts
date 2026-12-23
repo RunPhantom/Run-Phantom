@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import http from "node:http";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -10,12 +11,24 @@ const root = path.resolve(import.meta.dir, "../.."), directory = mkdtempSync(pat
 // A compiled binary can be tested with the same scenarios.
 const command = process.env.RUNPHANTOM_TEST_BINARY ? [process.env.RUNPHANTOM_TEST_BINARY] : [process.execPath, "--no-env-file", path.join(root, "src/index.ts")];
 const save = (value: unknown) => writeFileSync(target, JSON.stringify(value, null, 2));
-const start = (args: string[]) => Bun.spawn([...command, "eval", ...args, "--url", origin()], { cwd: directory, stdout: "pipe", stderr: "pipe", env: { HOME: os.homedir(), PATH: process.env.PATH! } });
+const start = (args: string[], url = origin()) => Bun.spawn([...command, "eval", ...args, "--url", url], { cwd: directory, stdout: "pipe", stderr: "pipe", env: { HOME: os.homedir(), PATH: process.env.PATH! } });
 async function evaluate(...args: string[]) {
   const child = start(args), [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   return { code, out, err };
 }
 const RUN = ["run", target, "--agent", "local", "--trace-wait", "0"], GO = [...RUN, "--allow-side-effects"];
+/** Passes everything on to the daemon, and lets a test act right after one answer and before the command sees it. */
+async function between(act: (request: { method: string; url: string; body: string }, answer: string) => unknown) {
+  const proxy = http.createServer((req, res) => { void (async () => {
+    let body = "";
+    for await (const chunk of req) body += chunk;
+    const response = await fetch(origin() + req.url, { method: req.method, ...(body ? { body, headers: { "content-type": "application/json" } } : {}) }), text = await response.text();
+    await act({ method: req.method!, url: req.url!, body }, text);
+    res.writeHead(response.status, { "content-type": "application/json" }).end(text);
+  })(); });
+  await new Promise<void>(resolve => proxy.listen(0, "127.0.0.1", resolve));
+  return { url: `http://127.0.0.1:${(proxy.address() as { port: number }).port}`, close: () => { proxy.closeAllConnections(); proxy.close(); } };
+}
 async function expectCode(code: number, args: string[], text: RegExp) {
   const result = await evaluate(...args);
   assert.equal(result.code, code, `${args.slice(2).join(" ")}\n${result.out}\n${result.err}`);
@@ -114,6 +127,38 @@ await play({
     // Only the gate differs, which needs no new revision.
     delete other.gate; save(other);
     await expectCode(0, ["sync", target, "--apply"], /revision 2/); await expectCode(0, ["sync", target], /In sync/);
+  },
+
+  async races() {
+    const value = file(2); save(value);
+    agent.reply = answer(body => body.userMessage === "Order 2" ? "no" : "ok");
+    // Someone saves another revision without the failing case, right after this command saved its own.
+    let raced = false;
+    const edit = await between(async ({ url, body }, text) => {
+      if (raced || !url.endsWith("/sync") || !(JSON.parse(body) as { apply?: boolean }).apply) return;
+      raced = true;
+      await api("/api/evaluations/datasets/sync", 200, { dataset: { ...value, cases: [value.cases[0]] }, apply: true, expectedVersion: (JSON.parse(text) as { toVersion: number }).toVersion });
+    });
+    const child = start([...GO, "--apply"], edit.url), code = await child.exited;
+    assert.equal(raced, true); assert.equal(code, 1, await new Response(child.stderr).text());
+    assert.deepEqual(calls.map(item => item.userMessage), ["Order 1", "Order 2"]);
+    edit.close();
+
+    // Ctrl+C arrives as the baseline finishes. The new agent must not be called any more.
+    agent.reply = answer("ok");
+    await api("/api/evaluations/datasets/sync", 200, { dataset: value, apply: true, expectedVersion: 2 });
+    let hit = false;
+    const running: { child?: ReturnType<typeof start> } = {};
+    const interrupt = await between(async ({ method, url }, text) => {
+      if (hit || method !== "GET" || !url.includes("/batches/") || (JSON.parse(text) as ExecutionBatch).status !== "completed") return;
+      hit = true; running.child!.kill("SIGINT"); await Bun.sleep(100);
+    });
+    const sent = calls.length;
+    const stopped = running.child = start([...GO, "--baseline-agent", "old"], interrupt.url);
+    assert.equal(await stopped.exited, 2); assert.match(await new Response(stopped.stderr).text(), /Stopped/);
+    await Bun.sleep(300);
+    assert.equal(hit, true); assert.deepEqual(calls.slice(sent).map(item => item.agent), ["old", "old"]);
+    interrupt.close();
   },
 
   async stopped() {

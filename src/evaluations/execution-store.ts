@@ -47,7 +47,7 @@ export class ExecutionStore {
     let checks = 0;
     for (const item of final.cases) {
       checks += item.case.rules.length * (MAX_RESULT_BYTES + 16);
-      item.grading = { status: "inconclusive", checks: [], runId: text, reason: text, evidence: { updatedAt: time, spanCount: time } };
+      item.grading = { status: "inconclusive", checks: [], runId: text, reason: text, evidence: { spanCount: time, digest: text.slice(0, 64) } };
       for (const attempt of item.attempts) {
         attempt.runId = text;
         if (["not_started","running"].includes(attempt.status)) Object.assign(attempt, { status: "transport_success", startedAt: time, completedAt: time, sideEffects: "may_have_occurred", reason: text });

@@ -1,6 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import type { APIRequestContext, Page } from "@playwright/test";
-import type { DatasetFileV2, DatasetRevision, ExperimentSummary, Rule } from "../../src/evaluations/protocol";
+import type { DatasetFileV2, DatasetRevision, ExecutionBatch, ExperimentSummary, Rule } from "../../src/evaluations/protocol";
 import { expect, test } from "./fixtures";
 import { capture, policyPath, sendTrace, withAgent } from "./local-agent-fixture";
 
@@ -154,6 +154,79 @@ test.describe("with a local agent", () => {
       await capture(page, name => info.outputPath(name), "agent-stopped");
       release();
       expect(calls).toHaveLength(2);
+    });
+  });
+
+  test("a finished run is compared with the result before it, and later steps take its passes back", async ({ page, request, runPhantom: { url, runtime } }, info) => {
+    let release = () => {}, held: Promise<void> | null = null, bad = -1;
+    let answer: (() => string) | null = null;
+    const hold = () => { held = new Promise<void>(resolve => { release = resolve; }); };
+    await withAgent(runtime.profile, url, async ({ userMessage }) => { await held; return answer ? answer() : userMessage === question(ORDERS[bad]) ? "I refunded it." : "Done."; }, async calls => {
+      const revision = await dataset(request, url), batches = `${url}/api/evaluations/executions/batches`;
+      const { endpoints: [{ policyDigest }] } = await (await request.get(`${url}/api/evaluations/executions/capabilities`)).json() as { endpoints: Array<{ policyDigest: string }> };
+      const start = async (changes: object) => await (await request.post(batches, { data: { datasetId: revision.datasetId, version: 1, datasetHash: revision.hash, endpointName: "support-agent", policyDigest, operationKey: crypto.randomUUID(), concurrency: 1,
+        callTimeoutMs: 60_000, traceWaitMs: 0, allowSideEffects: true, ...changes } })).json() as ExecutionBatch;
+      const read = async (id: string) => await (await request.get(`${batches}/${id}`)).json() as ExecutionBatch;
+      const first = await start({ runsPerCase: 1, name: "First version" });
+      await expect.poll(async () => (await read(first.id)).status).toBe("completed");
+      // Its first pass is saved and clean, but it was stopped in the second, so it decides nothing.
+      const stopped = await start({ runsPerCase: 2, allowRepeatSideEffects: true, name: "Stopped" });
+      await expect.poll(async () => (await read(stopped.id)).experimentIds.length).toBe(1);
+      hold();
+      await request.post(`${batches}/${stopped.id}/cancel`, { data: {} }); release(); held = null;
+
+      const compareWith = dialog(page).getByRole("combobox", { name: "Compare with", exact: true }), progress = dialog(page).getByRole("region", { name: "Agent calls" });
+      const go = async () => {
+        await dialog(page).getByRole("radio", { name: /Run my agent/ }).check();
+        await dialog(page).getByText("More options", { exact: true }).click();
+        await dialog(page).getByLabel("Wait for late steps").selectOption("0");
+        await dialog(page).getByRole("checkbox", { name: /My agent may change real data/ }).check();
+        await dialog(page).getByRole("button", { name: "Start 4 agent calls", exact: true }).click();
+      };
+      const follow = async (baseline: string) => {
+        await progress.getByRole("link", { name: "See the comparison" }).click();
+        await expect(page).toHaveURL(/\/evaluations\/compare\?/);
+        const query = new URL(page.url()).searchParams;
+        expect(query.get("baseline")).toBe(baseline); expect(query.get("candidate")).not.toBe(baseline);
+        await expect(page.getByRole("region", { name: "Experiment comparison" })).toContainText(/1 regression|Regressions?\s*1/i);
+        return query.get("candidate")!;
+      };
+      await open(page, url, revision);
+      await expect(compareWith.getByRole("option")).toHaveText(["Last finished: First version", "Nothing"]);
+      bad = 0;
+      await go();
+      await expect(progress.getByRole("status")).toContainText("3 of 4 cases passed · 1 failed", { timeout: 20_000 });
+      // By now the new result is itself the last finished one.
+      const second = await follow((await read(first.id)).experimentIds[0]);
+
+      // The same for a window that was opened again while the calls were running.
+      bad = 1; hold();
+      const sent = calls.length;
+      await open(page, url, revision); await go();
+      await expect.poll(() => calls.length).toBe(sent + 1);
+      await page.reload();
+      await page.getByRole("button", { name: "Run and compare", exact: true }).click();
+      await expect(progress.getByRole("status")).toContainText("0 of 4 calls ended.");
+      release(); held = null;
+      await expect(progress.getByRole("status")).toContainText("3 of 4 cases passed · 1 failed", { timeout: 20_000 });
+      const last = calls.at(-1)!;
+      await sendTrace(url, { input: last.userMessage, output: "I refunded it.", eventId: last.replayRunId });
+      await expect(progress).toContainText("New steps arrived after 1 case was graded", { timeout: 10_000 });
+      await expect(progress.getByRole("status")).toContainText("2 of 4 cases passed · 1 failed · 1 could not be checked.");
+      await capture(page, name => info.outputPath(name), "agent-late");
+      const third = await follow(second);
+      await page.goto(`${url}/evaluations/experiments/${third}`);
+      await expect(page.getByText("The trace changed after it was graded, so this result is unknown.").first()).toBeVisible();
+      await capture(page, name => info.outputPath(name), "experiment-late", "main");
+
+      // One of three runs failed, and two were enough. There is nothing to run again, and the window says so.
+      let answers = 0; answer = () => ++answers === 1 ? "I refunded it." : "Done.";
+      const flaky = await start({ runsPerCase: 3, minPassing: 2, allowRepeatSideEffects: true, name: "Flaky" });
+      await expect.poll(async () => (await read(flaky.id)).status, { timeout: 20_000 }).toBe("completed");
+      await open(page, url, revision);
+      await dialog(page).getByRole("combobox", { name: "Cases", exact: true }).selectOption("failed");
+      await expect(dialog(page)).toContainText("Every case passed in enough of its runs, so there is nothing to run again.");
+      await capture(page, name => info.outputPath(name), "agent-nothing-again");
     });
   });
 

@@ -31,7 +31,7 @@ RUN
     --runs N               Run each case 1 to ${MAX_PASSES} times. More than one also allows repeated side effects.
     --needs N              How many of those runs must pass. All of them by default. A must-pass case always needs all.
     --call-timeout S       Time for one agent call, 0.1 to 120 seconds. 60 by default.
-    --trace-wait S         Wait for late steps after the last reply, 0 or 2 to 30 seconds. 10 by default.
+    --trace-wait S         Wait for late steps after the last reply, 0 or 3 to 30 seconds. 10 by default.
     --baseline             An approved baseline is kept on one machine. A fresh CI machine has none, so use --baseline-agent there.
     --baseline-agent NAME  Run the old version of your agent on the same cases first, once per case.
     --min-pass-rate R      From 0 to 1. If the file has a gate, flags can only make it stricter.
@@ -78,7 +78,7 @@ interface Plan { agent: string; baselineAgent?: string; baseline?: string; runs:
 function parsePlan(flags: Flags): Plan {
   const { text, on, lists } = flags, agent = text.get("--agent") ?? stop("Name the agent to run with --agent NAME.");
   const runs = number(flags, "--runs", 1, MAX_PASSES, true) ?? 1, traceWait = number(flags, "--trace-wait", 0, L.MAX_TRACE_WAIT_MS / 1000) ?? L.DEFAULT_TRACE_WAIT_MS / 1000;
-  if (traceWait > 0 && traceWait < L.TRACE_QUIET_MS / 1000) stop("--trace-wait must be 0, or 2 to 30 seconds.");
+  if (traceWait > 0 && traceWait < L.MIN_TRACE_WAIT_MS / 1000) stop("--trace-wait must be 0, or 3 to 30 seconds.");
   if (text.has("--needs") && runs === 1) stop("--needs has a meaning only with --runs above 1.");
   const maxCalls = number(flags, "--max-judge-calls", 1, EVALUATION_LIMITS.MAX_JUDGE_CALLS, true), maxCostUsd = number(flags, "--max-judge-cost-usd", 0, EVALUATION_LIMITS.MAX_JUDGE_COST_USD);
   if (on.has("--allow-judges") !== (maxCalls !== undefined && maxCostUsd !== undefined) || (maxCalls === undefined) !== (maxCostUsd === undefined)) stop("Judges need all three: --allow-judges, --max-judge-calls and --max-judge-cost-usd.");
@@ -158,6 +158,7 @@ const apply = (daemon: Daemon, dataset: DatasetFileV2, { fromVersion }: SyncResu
   daemon.read<SyncResult>(`${EVALUATIONS}/datasets/sync`, { dataset, apply: true, ...(fromVersion === null ? {} : { expectedVersion: fromVersion }) });
 
 async function runBatch(daemon: Daemon, request: BatchRequest, label: string, signal: AbortSignal): Promise<ExecutionBatch> {
+  if (signal.aborted) stop(`Stopped before ${label} was called.`);
   let batch = await daemon.read<ExecutionBatch>(BATCHES, request), shown = "";
   for (; batch.status === "running"; batch = await daemon.read<ExecutionBatch>(`${BATCHES}/${batch.id}`)) {
     if (signal.aborted) {
@@ -247,9 +248,9 @@ async function run(flags: Flags, daemon: Daemon, signal: AbortSignal): Promise<n
   if (rubrics && plan.judges) say(`  Up to ${plan.judges.maxCalls} judge calls and ${plan.judges.maxCostUsd} USD. Responses are sent to the judge's provider.`);
   if (!flags.on.has("--allow-side-effects")) stop("Your agent may change real data during these calls. Nothing was sent. Add --allow-side-effects to accept that.");
 
-  const datasetId = (differs(preview) ? await apply(daemon, dataset, preview) : preview).datasetId!;
-  const revision = await daemon.read<DatasetRevision>(`${EVALUATIONS}/datasets/${encodeURIComponent(datasetId)}`);
-  if (preview.fromVersion !== null && !differs(preview) && revision.version !== preview.fromVersion) stop("The dataset changed while this command ran. Run it again.");
+  const saved = differs(preview) ? await apply(daemon, dataset, preview) : preview, datasetId = saved.datasetId!;
+  // Exactly the revision that holds this file. Someone may already have saved a newer one with fewer cases.
+  const revision = await daemon.read<DatasetRevision>(`${EVALUATIONS}/datasets/${encodeURIComponent(datasetId)}?${new URLSearchParams({ version: String(saved.toVersion ?? saved.fromVersion) })}`);
   let baseline = plan.baseline && await findBaseline(daemon, plan.baseline, revision);
   // Both versions share one limit. Each gets the part that matches its number of runs.
   const share = (runs: number): Pick<BatchRequest, "judgeConsent"> => {

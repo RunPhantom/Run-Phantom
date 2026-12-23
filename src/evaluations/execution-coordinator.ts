@@ -1,5 +1,5 @@
 import { getDrizzleDb } from "../db";
-import { getReplayTraces } from "../replay-map";
+import { claimsOf, traceState, type GradedTrace } from "./late-steps";
 import { loadSnapshot } from "./loader";
 import { boundRuleResult, evaluateRule, evaluatorVersion } from "./rules";
 import { executeFrozen, type EndpointDispatch } from "./executor";
@@ -20,7 +20,7 @@ type Capture = { attempt: ExecutionAttempt; runId: string | null; snapshot: Snap
   /** Set once the trace belongs to this attempt alone, also when it is too incomplete to grade here. */
   attributed?: { snapshot: Snapshot; state: TraceState } };
 /** A trace that provably came from this case's own call, frozen in the moment it was graded. */
-export interface CapturedCase { caseId: string; runId: string; snapshot: Snapshot; state: TraceState }
+export interface CapturedCase { caseId: string; snapshot: Snapshot; graded: GradedTrace }
 export interface CoordinatorOptions {
   signal?: AbortSignal; dispatch?: EndpointDispatch; refusal?: () => string | null; callTimeoutMs?: number;
   /** Without it, only what had arrived when the agent replied is graded. */
@@ -70,10 +70,7 @@ export async function coordinateExecution(id: string, token: string, store: Exec
   options.signal?.addEventListener("abort", abort, { once: true }); if (options.signal?.aborted) abort();
   const preexisting = new Set<string>();
   // An agent may echo the identity as its event ID, its replay ID, or both. Two claims are enough to prove a conflict.
-  const claims = (attemptId: string) => new Set([
-    ...(db.query("SELECT id FROM runs WHERE event_id=? LIMIT 2").all(attemptId) as Array<{ id: string }>).map(row => row.id),
-    ...getReplayTraces(attemptId),
-  ]);
+  const claims = (attemptId: string) => claimsOf(db, attemptId);
   const observedClaims = new Map<string, Set<string>>();
   const originals = new Set(frozen.cases.flatMap(item => item.case.sourceRunId === null ? [] : [item.case.sourceRunId]));
   const guarded: EndpointDispatch = async (...args) => {
@@ -126,7 +123,7 @@ export async function coordinateExecution(id: string, token: string, store: Exec
         const [runId] = final;
         if (settled?.growing.has(attempt.id)) { capture.reason = "New steps were still arriving when the wait ended"; continue; }
         if (!settled && !observed.size) { capture.reason = "The captured trace arrived after the agent responded"; continue; }
-        const row = db.query("SELECT id,started_at,last_updated_at FROM runs WHERE id=?").get(runId) as { id: string; started_at: number | null; last_updated_at: number } | null;
+        const row = db.query("SELECT id,started_at FROM runs WHERE id=?").get(runId) as { id: string; started_at: number | null } | null;
         if (!row || !settled && !observed.has(runId)) { capture.reason = "The captured trace attribution changed after the agent responded"; continue; }
         capture.runId = row.id;
         if (originals.has(row.id)) { capture.reason = "Original dataset source cannot certify a new dispatch"; continue; }
@@ -136,7 +133,7 @@ export async function coordinateExecution(id: string, token: string, store: Exec
           capture.reason = "Captured run timing does not establish a fresh dispatch"; continue;
         }
         const snapshot = loadSnapshot(row.id);
-        capture.attributed = { snapshot, state: { updatedAt: row.last_updated_at, spanCount: timing.n } };
+        capture.attributed = { snapshot, state: traceState(db, row.id)! };
         if (!snapshot.complete || !snapshot.output.complete || snapshot.redacted || snapshot.truncated || snapshot.input !== item.case.input) {
           capture.reason = "Fresh capture is partial, withheld, or differs from the frozen literal input"; continue;
         }
@@ -150,7 +147,7 @@ export async function coordinateExecution(id: string, token: string, store: Exec
       item.grading = unavailable(item, capture?.reason ?? "No completed attributed dispatch is available");
       if (!capture || capture.runId === null) continue;
       const alone = counts.get(capture.runId) === 1;
-      if (capture.attributed && alone) frozenCases.push({ caseId: item.case.id, runId: capture.runId, ...capture.attributed });
+      if (capture.attributed && alone) frozenCases.push({ caseId: item.case.id, snapshot: capture.attributed.snapshot, graded: { runId: capture.runId, attemptId: capture.attempt.id, ...capture.attributed.state } });
       if (!capture.snapshot) continue;
       if (!alone) { item.grading = unavailable(item, "One captured run is attributed to multiple planned attempts"); continue; }
       const checks = item.case.rules.map(rule => {

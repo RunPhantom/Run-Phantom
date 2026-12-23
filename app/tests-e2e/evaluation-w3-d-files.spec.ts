@@ -80,6 +80,23 @@ test("a dataset is prepared once, compared with a repository file and changed on
   await expect(page.getByRole("group", { name: "Selected dataset revision" })).toContainText("Revision 4");
 });
 
+test("two datasets with one name get different keys", async ({ page, request, runPhantom: { url } }) => {
+  const ids: string[] = [];
+  for (let index = 0; index < 3; index++) {
+    const { datasetId } = await (await request.post(`${url}/api/evaluations/datasets`, { data: { name: "Refunds" } })).json() as DatasetRevision; ids.push(datasetId);
+    await request.put(`${url}/api/evaluations/datasets/${datasetId}`, { data: { expectedVersion: 1, cases: [{ name: "Refund twice", input: "Refund twice", rules: [{ kind: "json" }] }] } });
+  }
+  for (const [index, name] of ["refunds.json", "refunds-2.json", "refunds-3.json"].entries()) {
+    await page.goto(`${url}/evaluations/datasets/${ids[index]}?version=latest`);
+    const line = page.getByRole("region", { name: "Repository file" });
+    await line.getByRole("button", { name: "Prepare for a repository file" }).click();
+    await expect(line.getByRole("status")).toContainText("Saved as revision 3.");
+    const pending = page.waitForEvent("download");
+    await line.getByRole("button", { name: "Download file" }).click();
+    expect((await pending).suggestedFilename()).toBe(name);
+  }
+});
+
 test("a long dataset list can be searched and sorted from the address", async ({ page, request, runPhantom: { url } }, info) => {
   for (let index = 1; index <= 7; index++) await request.post(`${url}/api/evaluations/datasets`, { data: { name: `Agent ${8 - index}` } });
   await page.goto(`${url}/evaluations/datasets?sort=name`);

@@ -4,7 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { decodeCaseFile } from "../../../../src/evaluations/case-import";
 import { caseReaders } from "../../../../src/evaluations/case-readers";
 import { canonicalCase, formatDatasetFile, newStableKey, readDatasetFile, type FileCase } from "../../../../src/evaluations/dataset-file";
-import type { DatasetFileV2, SyncResult } from "../../../../src/evaluations/protocol";
+import type { DatasetFileV2, DatasetRevision, SyncResult } from "../../../../src/evaluations/protocol";
 import { evaluationsApi } from "../../api/evaluations";
 import { executionApi } from "../../api/evaluations-d";
 import { ApiError } from "../../api/request";
@@ -12,6 +12,7 @@ import { plural } from "../../utils/helpers";
 import { Button } from "../ui/button";
 
 const FIELD_NAMES = { name: "name", input: "input", expectedAnswer: "expected answer", tags: "tags", rules: "checks" } as const;
+const MAX_SAME_NAME = 100;
 interface Compared { fileName: string; file: DatasetFileV2; result: SyncResult }
 
 /** What is different in a case, by the same comparison that the sync makes. */
@@ -38,8 +39,14 @@ export function DatasetFileLine({ datasetId }: { datasetId: string }) {
     void navigate(`/evaluations/datasets/${encodeURIComponent(datasetId)}?version=latest`, { preventScrollReset: true, state: { keepControlFocus: true } });
   }
   const prepare = () => perform(async () => {
-    const revision = await evaluationsApi.revision(datasetId), key = newStableKey(revision.datasetName, []);
-    const next = await executionApi.adoptKeys(datasetId, { key, expectedVersion: revision.version });
+    const revision = await evaluationsApi.revision(datasetId), used: string[] = [];
+    let next: DatasetRevision | null = null;
+    while (!next) {
+      const key = newStableKey(revision.datasetName, used);
+      try { next = await executionApi.adoptKeys(datasetId, { key, expectedVersion: revision.version }); }
+      // Two datasets may share a name. Only the daemon knows which keys are taken.
+      catch (cause) { if (!(cause instanceof ApiError && cause.status === 409 && /already uses this key/.test(cause.message)) || used.push(key) > MAX_SAME_NAME) throw cause; }
+    }
     await openLatest(`Every case now has a stable key. Saved as revision ${next.version}.`);
   });
   const download = () => perform(async () => {

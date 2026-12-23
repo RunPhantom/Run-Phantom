@@ -56,6 +56,16 @@ test("every pass of a repeated baseline counts, not only the one that was named"
   run("between", 150);
   expect(newest(revision, first)).toEqual([[undefined, false]]);
 });
+test("an unread run that started later is in doubt, whenever either of them ended", () => {
+  const revision = dataset({ input: "refund please" }), unread = (id: string, startedAt: number, endedAt: number) => sql().query("UPDATE runs SET metadata=? WHERE id=?").run(JSON.stringify({ x: "y".repeat(9000) }), run(id, startedAt, { endedAt }));
+  run("readable", 100, { endedAt: 900 });
+  unread("older", 50, 60);
+  expect(newest(revision)).toEqual([["readable", false]]);
+  unread("newer", 200, 300);
+  expect(newest(revision)).toEqual([["readable", true]]);
+  const roster = new Map([["readable", 900]]);
+  expect(candidateChoices(revision, previewCandidates(revision.datasetId, revision.version), roster)[0].suggestion).toBeUndefined();
+});
 test("a Playground prompt answers the same question and is not a run of the agent", () => {
   const revision = dataset({ input: "refund please" });
   run("agent", 100); run("prompt", 200, { attributes: { "runphantom.playground": true } });

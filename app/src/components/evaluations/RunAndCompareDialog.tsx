@@ -15,16 +15,20 @@ import { DisabledReason, Field, Select } from "./field";
 import { StartExperiment } from "./StartExperiment";
 
 type Source = "agent" | "captured";
+/** The other side of the comparison: an experiment, "approved", or nothing. */
+interface Against { id: string; name: string }
 const SOURCE_KEY = "runphantom.evaluations.run-source";
 function savedSource(): Source { try { return localStorage.getItem(SOURCE_KEY) === "agent" ? "agent" : "captured"; } catch { return "captured"; } }
 function saveSource(source: Source) { try { localStorage.setItem(SOURCE_KEY, source); } catch { /* The choice lasts for this window only. */ } }
 
 const stamp = () => new Date().toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
 const BASELINE_OPTIONS = 20;
-/** Partial, regraded and prompt-run results never stand in for a baseline by themselves. Of a batch, one entry stands for all passes. */
+/** Partial, regraded and prompt-run results never stand in for a baseline by themselves. Of a batch, one entry stands for all passes, and only when all of them finished. */
 function comparable(experiments: readonly ExperimentSummary[], { datasetId, version, hash }: DatasetRevision): ExperimentSummary[] {
+  const finished = new Map<string, number>();
+  for (const { batch, status, error } of experiments) if (batch && status === "completed" && !error) finished.set(batch.id, (finished.get(batch.id) ?? 0) + 1);
   return experiments.filter(item => item.datasetId === datasetId && item.datasetVersion === version && item.datasetHash === hash && item.status === "completed" && !item.error
-    && !item.partial && !item.derivedFrom && !item.origin && (!item.batch || item.batch.pass === 1)).sort((a, b) => b.createdAt - a.createdAt).slice(0, BASELINE_OPTIONS);
+    && !item.partial && !item.derivedFrom && !item.origin && (!item.batch || item.batch.pass === 1 && finished.get(item.batch.id) === item.batch.passes)).sort((a, b) => b.createdAt - a.createdAt).slice(0, BASELINE_OPTIONS);
 }
 /** Looks at every pass, because a case can fail in the second run of an experiment whose first run was clean. */
 const hasUnfinished = (experiment: ExperimentSummary, experiments: readonly ExperimentSummary[]) =>
@@ -46,7 +50,7 @@ export function RunAndCompare({ revision, candidates, onOpen }: RunAndComparePro
   const [suggested] = useState(() => `${revision.datasetName.slice(0, 80)} · ${stamp()}`), [typed, setName] = useState<string | null>(null);
   const [caseChoice, setCaseChoice] = useState("all"), [picked, setPicked] = useState<ReadonlySet<string>>(new Set());
   const [chosenBaseline, setChosenBaseline] = useState<string | null>(null);
-  const [batch, setBatch] = useState<ExecutionBatch | null>(null), [waitingFor, setWaitingFor] = useState<Experiment | null>(null);
+  const [batch, setBatch] = useState<{ value: ExecutionBatch; against: Against } | null>(null), [waitingFor, setWaitingFor] = useState<{ experiment: Experiment; against: Against } | null>(null);
   const listed = experiments.data ?? [], taken = new Set(listed.map(item => item.name));
   // Two results of one minute would otherwise look the same in every list.
   const name = typed ?? (taken.has(suggested) ? `${suggested} (${Array.from({ length: taken.size + 1 }, (_, index) => index + 2).find(count => !taken.has(`${suggested} (${count})`))})` : suggested);
@@ -57,18 +61,25 @@ export function RunAndCompare({ revision, candidates, onOpen }: RunAndComparePro
   const latest = options[0], effective: Source = source === "agent" && ready ? "agent" : "captured";
   const failed = useQuery({ queryKey: ["evaluations", "unfinished-cases", latest?.id], enabled: caseChoice === "failed" && !!latest, queryFn: () => unfinishedCases(latest) });
   const chosen = useMemo(() => caseChoice === "all" ? new Set(revision.cases.map(item => item.id)) : caseChoice === "some" ? picked : failed.data ?? new Set<string>(), [caseChoice, picked, revision, failed.data]);
-  const active = batch ?? batches.data?.items.find(item => item.status === "running") ?? null;
-  const pathFor = (experimentIds: readonly string[], against: string) => !experimentIds.length ? null : against ? comparePath(against, experimentIds[0]) : experimentPath(experimentIds[0]);
+  // The result joins the list of finished ones, so what it is compared with is fixed when it starts and never looked up again.
+  const against: Against = { id: baseline, name: baseline === "approved" ? "the approved baseline" : options.find(item => item.id === baseline)?.name ?? "the baseline" };
+  const reopened = batches.data?.items.find(item => item.status === "running"), found = useRef<{ value: ExecutionBatch; against: Against } | null>(null);
+  if (reopened && !batch && found.current?.value.id !== reopened.id && !experiments.isLoading && !baselines.isLoading) {
+    const earlier = options.find(item => item.createdAt < reopened.createdAt && item.batch?.id !== reopened.id);
+    found.current = { value: reopened, against: approved ? { id: "approved", name: "the approved baseline" } : { id: earlier?.id ?? "", name: earlier?.name ?? "" } };
+  }
+  const active = batch ?? (reopened && found.current?.value.id === reopened.id ? found.current : null);
+  const pathFor = (experimentIds: readonly string[], against: string) => !experimentIds.length ? null : against && !experimentIds.includes(against) ? comparePath(against, experimentIds[0]) : experimentPath(experimentIds[0]);
 
   function started(experiment: Experiment) {
     if (!baseline) onOpen(experimentPath(experiment.id), `Experiment ${experiment.name} started. Results fill in as each check finishes.`);
-    else setWaitingFor(experiment);
+    else setWaitingFor({ experiment, against });
   }
-  if (waitingFor) return <GradingProgress experiment={waitingFor} onFinished={() => onOpen(comparePath(baseline, waitingFor.id), `${waitingFor.name} is compared with ${baseline === "approved" ? "the approved baseline" : options.find(item => item.id === baseline)?.name ?? "the baseline"}.`)}
-    onOpen={() => onOpen(experimentPath(waitingFor.id), `Experiment ${waitingFor.name} is still being graded.`)} />;
-  if (active) return <BatchProgress key={active.id} initial={active} resultPath={value => pathFor(value.experimentIds, value.status === "completed" && !value.omittedCases ? baseline : "")}
-    onAgain={() => { setBatch(null); void batches.refetch(); }} />;
-  if (batches.isLoading) return <p role="status" className="evaluation-meta">Checking for calls that are still running…</p>;
+  if (waitingFor) return <GradingProgress experiment={waitingFor.experiment} onFinished={() => onOpen(comparePath(waitingFor.against.id, waitingFor.experiment.id), `${waitingFor.experiment.name} is compared with ${waitingFor.against.name}.`)}
+    onOpen={() => onOpen(experimentPath(waitingFor.experiment.id), `Experiment ${waitingFor.experiment.name} is still being graded.`)} />;
+  if (active) return <BatchProgress key={active.value.id} initial={active.value} resultPath={value => pathFor(value.experimentIds, value.status === "completed" && !value.omittedCases ? active.against.id : "")}
+    onAgain={() => { setBatch(null); found.current = null; void batches.refetch(); }} />;
+  if (batches.isLoading || reopened) return <p role="status" className="evaluation-meta">Checking for calls that are still running…</p>;
 
   return <div className="space-y-5">
     <fieldset className="evaluation-source"><legend className="rp-field-label">Candidate</legend>
@@ -95,11 +106,12 @@ export function RunAndCompare({ revision, candidates, onOpen }: RunAndComparePro
     {approved && baseline === "approved" && approved.version !== revision.version && <p className="evaluation-meta">The approved baseline used revision {approved.version}. The comparison can grade it again from its saved evidence.</p>}
     {caseChoice === "some" && <CasePicker cases={revision.cases} picked={picked} onChange={setPicked} />}
     {caseChoice === "failed" && failed.isLoading && <p role="status" className="evaluation-meta">Reading which cases did not pass…</p>}
+    {caseChoice === "failed" && failed.data?.size === 0 && <p role="status" className="evaluation-meta">Every case passed in enough of its runs, so there is nothing to run again. Choose all cases, or some of them.</p>}
     {caseChoice === "failed" && failed.isError && <p role="alert" className="text-13 text-rp-danger">Could not read that experiment. Choose the cases instead.</p>}
     {chosen.size > 0 && chosen.size < revision.cases.length && <p className="evaluation-caution">{chosen.size} of {revision.cases.length} cases. The result cannot be used for a release gate.</p>}
     <Field label="Experiment name"><Input value={name} maxLength={100} onChange={event => setName(event.target.value)} /></Field>
     {effective === "agent"
-      ? <AgentRun revision={revision} name={name} chosen={chosen} capabilities={capabilities.data!} rerunOf={caseChoice === "failed" ? latest?.id : undefined} onStarted={setBatch} />
+      ? <AgentRun revision={revision} name={name} chosen={chosen} capabilities={capabilities.data!} rerunOf={caseChoice === "failed" ? latest?.id : undefined} onStarted={value => setBatch({ value, against })} />
       : <StartExperiment key={baselineId ?? ""} revision={revision} candidates={candidates} name={name} chosen={chosen} baselineId={baselineId} onStarted={started} />}
   </div>;
 }
