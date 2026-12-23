@@ -186,7 +186,8 @@ function spanErrorMessage(span: any): string | undefined {
   const exceptions = events.filter(event => event?.name === "exception" || first(event?.attributes ?? [], "exception.message", "exception.type") !== undefined);
   const outcome = spanOutcome(span.status?.code);
   if (outcome !== "OK") {
-    for (const key of ["exception.message", "message", "exception.type"]) {
+    // A type alone says too little to call a step failed that did not report an error.
+    for (const key of ["exception.message", "message", ...(outcome === "ERROR" ? ["exception.type"] : [])]) {
       for (const event of exceptions) { const message = text(first(event.attributes ?? [], key)); if (message) return message; }
     }
   }
