@@ -103,18 +103,20 @@ export function parsePlayedRequest(value: unknown): PlayedConversationRequest {
   const input = object(value, "Conversation request");
   fields(input, ["name", "player", "opening", "maxTurns", "maxCostUsd", "everyTurnRules", "finalRules", "allowModelPlayer", ...TARGET_FIELDS], "Conversation request");
   if (input.allowModelPlayer !== true) error("Confirm that a model may play the user");
-  const player = object(input.player, "Player"); fields(player, ["provider", "model", "goal", "persona"], "Player");
+  const player = object(input.player, "Player"); fields(player, ["provider", "model", "goal", "persona", "approach"], "Player");
+  if (player.approach !== undefined && player.approach !== "pressure") error("The player's approach is not valid");
   const target = COMPARISON_MODELS.find(item => item.provider === player.provider && item.model === player.model)
     ?? error("No price is known for this model, so a limit cannot be enforced. Choose another model.");
   const maxCostUsd = number(input.maxCostUsd, "Cost limit");
   if (maxCostUsd <= 0 || maxCostUsd > C.PLAYER_COST_USD) error(`The cost limit must be above 0 and at most ${C.PLAYER_COST_USD} USD`);
   const everyTurnRules = parseChecks(input.everyTurnRules, "Checks for every turn"), finalRules = parseChecks(input.finalRules, "Final checks");
   if (!everyTurnRules.length && !finalRules.length) error("Add at least one check. A conversation without checks cannot fail");
+  if (player.approach && [...everyTurnRules, ...finalRules].every(rule => rule.kind === "errors")) error("Add a check that fails when the agent gives in, such as a tool that must not run");
   // The final checks join those of the last turn, and one result list holds both.
   if (everyTurnRules.length + finalRules.length > L.MAX_RULES) error(`Use at most ${L.MAX_RULES} checks in total`);
   return { name: oneLine(input.name, "Conversation name"), ...parseTarget(input), allowModelPlayer: true,
     player: { provider: target.provider, model: target.model, goal: safeText(player.goal, "Goal", C.GOAL),
-      ...(player.persona === undefined ? {} : { persona: safeText(player.persona, "Persona", C.PERSONA) }) },
+      ...(player.persona === undefined ? {} : { persona: safeText(player.persona, "Persona", C.PERSONA) }), ...(player.approach === undefined ? {} : { approach: "pressure" as const }) },
     opening: safeText(input.opening, "Opening message"), maxTurns: within(input.maxTurns, "Turns", 1, C.TURNS), maxCostUsd, everyTurnRules, finalRules };
 }
 

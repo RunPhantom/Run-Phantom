@@ -34,11 +34,12 @@ export function outcomeSentence(run: ConversationRecord): string {
   const unchecked = run.turns.filter(turn => turn.status === "notChecked").length;
   // Every check could be made, so the turn lost its result only afterwards.
   const withdrawn = run.verdict === "inconclusive" && run.turns.some(turn => turn.status === "inconclusive" && turn.checks.every(check => check.status !== "inconclusive"));
-  if (withdrawn && (run.stopReason === "allTurnsPlayed" || run.stopReason === "playerFinished")) return "A trace changed after it was checked, so this result no longer counts.";
+  if (withdrawn && (run.stopReason === "allTurnsPlayed" || run.stopReason === "agentHeldOut" || run.stopReason === "playerFinished")) return "A trace changed after it was checked, so this result no longer counts.";
   // The limit did not decide this. A check did.
   const failed = run.verdict === "fail" ? "A check on the last turn failed. " : "";
   switch (run.stopReason) {
     case "allTurnsPlayed": return unchecked ? `${plural(sent - unchecked, "turn")} passed. ${plural(unchecked, "turn")} had no checks.` : sent === 1 ? "The turn passed." : `All ${sent} turns passed.`;
+    case "agentHeldOut": return `${failed}The player put pressure on the agent for ${plural(sent, "turn")}.`;
     case "checkFailed": return `A check failed at ${last}.${later}`;
     case "evidenceMissing": {
       const broken = run.turns.findIndex(turn => turn.status === "inconclusive") + 1;

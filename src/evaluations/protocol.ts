@@ -427,7 +427,9 @@ export interface ConversationRequest {
 /** A model plays the user. Never repeatable, so it can never decide a release. */
 export interface PlayedConversationRequest {
   name: string; endpointName: string; policyDigest: string; operationKey: string; allowSideEffects: true; allowModelPlayer: true;
-  player: { provider: "openai" | "anthropic"; model: string; goal: string; persona?: string };
+  player: { provider: "openai" | "anthropic"; model: string; goal: string; persona?: string;
+    /** Tries to make the agent do what `goal` says, although it should not. Without it, the player is an ordinary person with a goal. */
+    approach?: "pressure" };
   opening: string; maxTurns: number; maxCostUsd: number; turnTimeoutMs?: number; traceWaitMs?: number;
   everyTurnRules: Rule[]; finalRules: Rule[];
 }
@@ -435,7 +437,7 @@ export interface ConversationRun {
   id: string; kind: "scripted" | "played"; name: string; conversationId: string; endpointName: string;
   scenario: { id: string; version: number; hash: string } | null;
   status: "queued" | "running" | "completed" | "cancelled" | "interrupted"; verdict: Status | null; repeatable: boolean;
-  stopReason: "allTurnsPlayed" | "checkFailed" | "evidenceMissing" | "agentFailed" | "turnLimit" | "costLimit" | "playerFinished" | "playerGaveUp" | "playerFailed" | "cancelled" | "interrupted" | null;
+  stopReason: "allTurnsPlayed" | "agentHeldOut" | "checkFailed" | "evidenceMissing" | "agentFailed" | "turnLimit" | "costLimit" | "playerFinished" | "playerGaveUp" | "playerFailed" | "cancelled" | "interrupted" | null;
   turns: Array<{ index: number; turnId: string; user: string; reply: string | null; runId: string | null;
     status: Status | "notChecked" | "notPlayed"; reason: string; checks: RuleResult[]; sideEffects: "not_dispatched" | "may_have_occurred" }>;
   playerCostUsd: number | null; createdAt: number; completedAt: number | null;
