@@ -5,6 +5,7 @@ import { sanitizeSnapshotText } from "../snapshot";
 import { calledOnce, checkThatFails, isCalled, noFailedStep, replyContains, replyLacks, requirementCheck, type Candidate } from "./checks";
 import { canonical, namedSteps, type ReviewCall, type ReviewEvidence } from "./evidence";
 import { compareFigures, compareStates, gatherKnown, MAX_READ_CHARACTERS, type Mismatch } from "./figures";
+import { stopsInside } from "../unfinished-text";
 import { admitsFailure, asksFor, asksForSeveral, asksForWork, claimsAction, claimsAnyAction, claimsSuccess, effectOf, finishedWork, foundNothing, GENERAL_VERBS, holdsState, isForeign, isRunner, isWrittenText, SAME_WHEN_REPEATED, sentences, tellsOf, toolWords, words } from "./wording";
 import { REVIEW_QUESTIONS } from "./questions";
 import { doneByAnother, isOneStep, sameFreeText } from "./work";
@@ -270,10 +271,7 @@ function reviewRepeats(calls: readonly ReviewCall[], { modelCalls }: ReviewEvide
 
 const NORMAL = /^(?:stop|stop_sequence|end_turn|eos(?:_token)?|end_of_text|completed?|finished|done|success|tool[-_ ]?(?:use|calls?)|function_call|other|unknown|null|unspecified|finish_reason_unspecified)$/;
 const COMPLETE_REPLY = "The reply is complete. It does not stop in the middle of a sentence, a list or a code block.";
-/** A reply that stops on one of these was going to continue. */
-const UNFINISHED_TEXT = /(?:[,({[–—]|\b(?:and|or|the|because))\s*$/i, NEEDS_A_NOUN = /\b(?:and|or|of|with|is|for|in|to|as|from|by)\s+an?\s*$/, MAY_BE_UNFINISHED = /\b(?:a|an|to|of|with|for|by|from|your|is|are|that|which)\s*$/;
-/** "Best regards," is the end of a letter. */
-const SIGNED = /(?:^|\n)\s*(?:(?:best|kind|warm|many|yours|with)\s+)*(?:regards|wishes|thanks|thank you|cheers|sincerely|truly|faithfully|love|best)\s*,\s*$/i;
+const MAY_BE_UNFINISHED = /\b(?:a|an|to|of|with|for|by|from|your|is|are|that|which)\s*$/;
 function reviewReply({ snapshot, author, status, completion }: ReviewEvidence): { drafts: Draft[]; gap: string | null } {
   const { value: reply, source } = snapshot.output, spanIds = [author?.spanId, snapshot.output.spanId].filter((id): id is string => !!id), finish = author?.exchange.finish ?? [];
   const problem = (title: string, detail: string, said: string | null = null): { drafts: Draft[]; gap: null } => ({ gap: null, drafts: [{ area: "reply", level: "problem", title, detail, said, spanIds: spanIds.slice(0, 1), check: requirementCheck([{ id: "complete-reply", text: COMPLETE_REPLY }]) }] });
@@ -287,8 +285,8 @@ function reviewReply({ snapshot, author, status, completion }: ReviewEvidence): 
     if (ended && (reply !== null || author?.exchange.outputRecorded) && !author?.exchange.output.some(part => part.type === "request" || part.type === "text")) return problem("The run finished without a reply", "The last model call returned no text.");
     return { drafts: [], gap: reply === null && author?.exchange.output.some(part => part.type === "text") ? "The reply is redacted or too long to read." : source === "unavailable" && ended ? "It is not clear which step holds the final reply." : "No reply was recorded." };
   }
-  const foreign = isForeign(reply), openFence = (reply.match(/`{3,}/g)?.length ?? 0) % 2 === 1;
-  if (openFence || !foreign && (UNFINISHED_TEXT.test(reply) || NEEDS_A_NOUN.test(reply)) && !SIGNED.test(reply)) return problem("The reply stops in the middle", finish.length ? "Its text is not finished, although the model reported a normal end." : "Its text is not finished, and the trace does not say why the model stopped.", tail);
+  const foreign = isForeign(reply);
+  if (stopsInside(reply)) return problem("The reply stops in the middle", finish.length ? "Its text is not finished, although the model reported a normal end." : "Its text is not finished, and the trace does not say why the model stopped.", tail);
   if (/:\s*$/.test(reply) && !author?.exchange.output.some(part => part.type === "request")) return problem("The reply announces something and then stops", "It ends with a colon, and nothing follows.", tail);
   const [last] = sentences(reply).slice(-1), promise = !foreign && !!last && /^(?:let me|I['’]ll (?:just )?|one moment|please wait|hold on)\b.{0,60}$/i.test(last) && !/\b(?:shortly|soon|later|tomorrow|when|once|if)\b/i.test(last) && /\b(?:check|look|find|see|pull|moment|wait|hold on|now|right away)\b/i.test(last) && !/\?$/.test(last);
   const odd = finish.find(reason => !NORMAL.test(reason));

@@ -167,6 +167,52 @@ const side: Record<string, (id: string, at: number, more?: Partial<Row>) => Row>
   moderation: (id, at, more) => ({ id, at, name: "OpenAI", span_type: "LLM_GENERATION", output_payload: MODERATED, attributes: { "openinference.span.kind": "LLM", "llm.model_name": "omni-moderation-latest", "output.value": MODERATED }, ...more }),
 };
 const MODERATED = J({ id: "modr-1", model: "omni-moderation-latest", results: [{ flagged: false }] });
+const ONE = "First, the order was paid with a card on the 3rd and then", TWO = "The refund was made in full to the same card.", THREE = "It takes three days until you see the money.";
+const section = (id: string, at: number, text: string, finish = "stop") => model(id, at, finish, text, { attributes: shows(`Section ${id} for ${INPUT}`) }), joined = (...parts: string[]) => ({ output_payload: parts.join("\n\n") });
+const raised = (at: number, code = 0, more: object[] = []) => ({ status: "OK", otlp_evidence: J({ status: { code, message: null }, events: [{ name: "exception", timeUnixNano: `${at}000000`, attributes: [{ key: "exception.type", value: { stringValue: "ValueError" } }, ...more] }] }) });
+const asked = model("a", 10, "tool_calls", "", { attributes: { "gen_ai.output.messages": J([{ role: "assistant", parts: [{ type: "tool_call", id: "c1", name: "lookup_order", arguments: {} }] }]) } });
+const SORRY = { output_payload: "Sorry, an error occurred. Please try again later." };
+Object.assign(broken, {
+  "a cut section in a joined reply": ["cutOff", run([section("1", 10, ONE, "length"), section("2", 20, TWO), section("3", 30, THREE)], joined(ONE, TWO, THREE))],
+  "a filtered section that was written beside the others": ["filtered", run([section("1", 10, ONE, "content_filter"), section("2", 11, TWO), section("3", 12, THREE)], joined(ONE, TWO, THREE))],
+  "a section that failed and was left out": ["modelFailed", run([limited("1", 10, { attributes: shows(`Section 1 for ${INPUT}`) }), section("2", 20, TWO), section("3", 30, THREE)], joined(TWO, THREE))],
+  "a cut reply whose formatting the agent changed, and a longer side call that was shown it": ["cutOff", run([model("a", 10, "length", "**I refunded** order 4471. Please"), model("b", 30, "stop", "Where is my refund? | How long does it take? | Can I cancel order 4471?", { attributes: shows("Suggest questions about: **I refunded** order 4471. Please") })], { output_payload: "I refunded order 4471. Please" })],
+  "a crashed tool and a fixed apology": ["failed", run([asked, tool("t", 20, { status: "ERROR" })], SORRY)],
+  "an exception on the agent after its reply, without a status": ["failed", run([model("a", 10, "stop")], raised(900))],
+  "an exception on a model call without a reply or a status": ["modelFailed", run([{ ...limited("a", 10), attributes: { "gen_ai.operation.name": "chat" }, ...raised(12) }], SORRY)],
+  ...Object.fromEntries([undefined, "unknown"].map(reason => [`a text that stops inside a sentence for the reason ${reason}`, ["unreadable", run([model("a", 10, reason, CUT)], { output_payload: CUT })]])),
+  "a reason only in the last message of the agent": ["cutOff", run([model("a", 10, undefined, LONG)], { output_payload: null, attributes: { "gen_ai.output.messages": J([{ role: "assistant", parts: [{ type: "text", content: LONG }], finish_reason: "length" }]) } })],
+  ...Object.fromEntries(([[2, "cutOff"], ["3", "filtered"], [9, "modelFailed"], ["sensitive", "filtered"], ["max-tokens", "cutOff"]] as const).map(([reason, ending]) => [`the reason ${reason}`, [ending, run([model("a", 10, undefined, LONG, { attributes: { "gen_ai.completion.0.finish_reason": reason } })], { output_payload: LONG })]])),
+});
+const lastSays = (finish_reason: string) => J([{ role: "assistant", parts: [{ type: "text", content: LOOK }], finish_reason }]);
+const quiet = (id: string, at: number, reason: string, more: Row["attributes"] = {}): Row => ({ id, at, name: "chat", span_type: "LLM_GENERATION", attributes: { "gen_ai.operation.name": "chat", "gen_ai.response.finish_reasons": [reason], ...more } });
+Object.assign(broken, {
+  ...Object.fromEntries(([["length", "stop", "cutOff"], ["length", "tool_call", "cutOff"], ["content_filter", "stop", "filtered"], ["error", "stop", "modelFailed"]] as const).map(([own, last, ending]) => [`the agent says ${own} and its last message says ${last}`,
+    [ending, run([{ ...asked, attributes: { "gen_ai.operation.name": "chat", "gen_ai.output.messages": asked.attributes!["gen_ai.output.messages"] } }, tool("t", 20), { id: "b", at: 30, name: "chat", span_type: "LLM_GENERATION", attributes: { "gen_ai.operation.name": "chat" } }], { output_payload: LOOK, attributes: { "gen_ai.response.finish_reasons": [own], "gen_ai.output.messages": lastSays(last) } })]])),
+  ...Object.fromEntries([128009, 0, 1, 2].map(number => [`the number ${number} beside a reason in the response`, ["cutOff", run([{ ...openInference("a", 10, { choices: [{ finish_reason: "length", message: { role: "assistant", content: CUT } }] }), attributes: { "openinference.span.kind": "LLM", "llm.stop_reason": number, "output.value": J({ choices: [{ finish_reason: "length", message: { role: "assistant", content: CUT } }] }) } }], { output_payload: CUT })]])),
+  ...Object.fromEntries((["length", "content_filter"] as const).map(reason => [`a call stopped by ${reason} that also recorded an exception, and then a title`, [reason === "length" ? "cutOff" : "filtered",
+    run([{ ...quiet("a", 10, reason), ...raised(12, 0, [{ key: "exception.escaped", value: { stringValue: "False" } }]) }, model("title", 30, "stop", "Refund for order 4471")], { output_payload: null })]])),
+  ...Object.fromEntries([[20, 30], [30, 20]].map(([bad, good]) => [`one of two calls of the same tool crashed at ${bad}`, ["failed", run([asked, tool("t", bad!, { status: "ERROR", input_payload: J({ id: 1 }) }), tool("u", good!, { input_payload: J({ id: 2 }) })], SORRY)]])),
+  "an exception on a model call that Python says did not leave the step": ["modelFailed", run([{ ...limited("a", 10), attributes: { "gen_ai.operation.name": "chat" }, ...raised(12, 0, [{ key: "exception.escaped", value: { stringValue: "False" } }]) }], SORRY)],
+  "a section that was filtered before its first word and left out": ["filtered", run([quiet("1", 10, "content_filter", shows(`Section 1 for ${INPUT}`)), section("2", 20, TWO), section("3", 30, THREE)], joined(TWO, THREE))],
+  ...Object.fromEntries([[20, 30], [30, 20]].map(([bad, good]) => [`one of two tools crashed at ${bad} and no model call followed`, ["failed", run([asked, tool("t", bad!, { status: "ERROR" }), tool("u", good!, { attributes: { "gen_ai.tool.name": "check_stock" } })], SORRY)]])),
+});
+Object.assign(finished, {
+  "a guard that failed before a joined report": run([limited("g", 10, { attributes: { ...shows(INPUT), ...system("Is this safe?") } }), { ...section("2", 20, TWO), attributes: { ...section("2", 20, TWO).attributes, ...system("Write a section.") } }, { ...section("3", 30, THREE), attributes: { ...section("3", 30, THREE).attributes, ...system("Write a section.") } }], joined(TWO, THREE)),
+  "an exception that a retry inside a model call recorded, without the text": run([{ ...quiet("a", 10, "stop"), ...raised(12, 0, [{ key: "exception.escaped", value: { stringValue: "False" } }]) }]),
+  "a token number as the stop reason": run([model("a", 10, "stop", LONG, { attributes: { "llm.stop_reason": 2 } })], { output_payload: LONG }),
+  "sections that are all whole": run([section("1", 10, `${ONE} sent.`), section("2", 20, TWO)], joined(`${ONE} sent.`, TWO)),
+  "a section that failed and was written again": run([limited("1", 10, { attributes: shows(`Section 1 for ${INPUT}`) }), section("2", 20, TWO), section("1b", 30, THREE), { ...section("1", 40, `${ONE} sent.`), id: "again" }], joined(`${ONE} sent.`, TWO, THREE)),
+  "a cut section that was asked again and is whole": run([section("1", 10, ONE, "length"), { ...section("1", 20, `${ONE} it was sent.`), id: "again" }, section("2", 30, TWO)], joined(`${ONE} it was sent.`, TWO)),
+  "a cut section that the next call continued": run([section("1", 10, ONE, "length"), model("c", 20, "stop", " it was sent to you.", { attributes: shows(`Go on: ${ONE}`) }), section("2", 30, TWO)], joined(`${ONE} it was sent to you.`, TWO)),
+  "a tool that worked and whose result the agent wrote itself": run([asked, tool("t", 20)], { output_payload: "Order 4471 is paid." }),
+  "a tool that crashed and worked when it was called again": run([asked, tool("t", 20, { status: "ERROR" }), tool("u", 30)], { output_payload: "Order 4471 is paid." }),
+  "an exception that the agent noted before it tried again": run([limited("a", 10), model("b", 20, "stop")], raised(16)),
+  "an exception on a step that states that it is fine": run([model("a", 10, "stop")], raised(900, 1)),
+  "an exception that did not leave the step": run([model("a", 10, "stop")], raised(900, 0, [{ key: "exception.escaped", value: { boolValue: false } }])),
+  "the reason 1": run([model("a", 10, undefined, LONG, { attributes: { "gen_ai.completion.0.finish_reason": 1 } })], { output_payload: LONG }),
+});
+
 describe("a call that cannot reply says nothing about the reply", () => {
   for (const [kind, call] of Object.entries(side)) test(kind, () => {
     const sorry = { output_payload: "Sorry, something went wrong." }, silent = { output_payload: null };

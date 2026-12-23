@@ -177,6 +177,20 @@ function askedAgain(first: SpanView, agents: readonly SpanView[], calls: readonl
   return own.size > 0 && agents.some((agent) => agent !== first && agent.started !== null && agent.started >= first.ended! && questions(agent).some((question) => own.has(question)));
 }
 
+/**
+ * When the last exception was recorded on a step whose status nobody set. One that the step caught is no failure. The
+ * SDK for Python says so of every exception that is recorded by hand, so on a model call the missing reply decides.
+ */
+function exceptionAt(receipt: string | null | undefined, onModelCall: boolean): number | null {
+  if (!receipt?.includes('"exception"')) return null;
+  let stored: Partial<OtlpEvidence>;
+  try { stored = JSON.parse(receipt) as Partial<OtlpEvidence>; } catch { return null; }
+  if (stored.status?.code) return null;
+  const caught = ({ attributes }: OtlpEvidence["events"][number]) => attributes?.some(({ key, value }) => key === "exception.escaped" && ("boolValue" in value && !value.boolValue || "stringValue" in value && /^false$/i.test(value.stringValue)));
+  const times = (stored.events ?? []).flatMap((event) => event.name === "exception" && event.timeUnixNano && (onModelCall || !caught(event)) ? [Number(event.timeUnixNano) / 1e6] : []);
+  return times.length ? Math.max(...times) : null;
+}
+
 /** Build one immutable evaluation view from bounded SQL rows; never fetches data or contacts a provider. */
 export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanId?: string): Snapshot {
   parseId(run.id);
@@ -478,7 +492,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     answersWithTool: (id) => { const request = requested.get(id); return !!request && asksOnlyForOutput(request); },
     steps: views.map((view) => ({ id: view.row.id, type: view.row.span_type, failed: view.error, started: view.started, ended: view.ended, above: ancestry.get(view.row.id)!.map((ancestor) => ancestor.row.id),
       attributes: view.attrsAvailable ? view.attrs : wholeAttributes(view.row), input: view.input, output: view.output,
-      events: requested.get(view.row.id)?.events?.events ?? [], lossy: requested.get(view.row.id)?.events?.lostAttributes ?? false })) };
+      events: requested.get(view.row.id)?.events?.events ?? [], lossy: requested.get(view.row.id)?.events?.lostAttributes ?? false, raised: view.error ? null : exceptionAt(receiptOf(view.row), view.row.span_type === "LLM_GENERATION") })) };
   // Either agent can have had the last word, so both have to have finished.
   const firstEnding = overtaken ? runEnding({ ...evidence, reply: { value: overtaken.output, spanId: overtaken.row.id, holder: overtaken.row.id } }) : "finished", ending = firstEnding === "finished" ? runEnding(evidence) : firstEnding;
   if (complete && ending !== "finished") warn(endingGap({ ending })!);
