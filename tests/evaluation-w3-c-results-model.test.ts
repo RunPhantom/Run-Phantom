@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { caseRows, cellText, changedCases, checkGroup, firstChange, gateCommand, groupCell, readChange, signed, sortRows } from "../app/src/components/evaluations/results-model";
+import { caseRows, cellText, changedCases, checkGroup, firstChange, gateCommand, groupCell, linkedCase, readChange, signed, sortRows } from "../app/src/components/evaluations/results-model";
 import { readLimits } from "../app/src/components/evaluations/GateLine";
 import { gateEvidence } from "../src/evaluations/gate";
 import { comparePasses } from "../src/evaluations/compare-new-cases";
@@ -37,6 +37,13 @@ describe("the comparison", () => {
     const compared = comparePasses(side(lettered("a", "ppffi", { gate: { minPassRate: 1, mustPassTags: [] } })), side(lettered("b", "pffpp")), measure), cases = changedCases(compared);
     expect(cases.map(item => item.change)).toEqual(["stillPassing", "regression", "stillFailing", "fixed", "notCompared"]);
     expect(firstChange(cases)).toBe("regression"); expect(firstChange(cases.filter(item => item.change !== "regression"))).toBe("stillFailing"); expect(firstChange([])).toBe("all");
+  });
+  test("a link opens the group of its case, and never passes another case off as the linked one", () => {
+    const cases = changedCases(comparePasses(side(lettered("a", "pp", { gate: { minPassRate: 1, mustPassTags: [] } })), side(lettered("b", "pf")), measure));
+    expect(linkedCase(cases, "c1", "")).toEqual({ change: "stillPassing", hidden: null, missing: false });
+    expect(linkedCase(cases, "c1", "regression")).toMatchObject({ change: "regression", hidden: { caseId: "c1" }, missing: false });
+    expect(linkedCase(cases, "gone", "")).toEqual({ change: "regression", hidden: null, missing: true });
+    expect(linkedCase(cases, "", "")).toEqual({ change: "regression", hidden: null, missing: false });
   });
   test("old links still open their group", () => {
     expect(["improvement", "inconclusive", "regression", "unchanged", ""].map(readChange)).toEqual(["fixed", "notCompared", "regression", "", ""]);

@@ -15,7 +15,7 @@ import { GateLine } from "./GateLine";
 import { message } from "./outcome";
 import { previousComparable } from "./overview-model";
 import { consentOf, JudgeLimit, RegradeDialog } from "./RegradeDialog";
-import { changedCases, CHANGES, CHANGE_LABELS, firstChange, type Change } from "./results-model";
+import { changedCases, CHANGES, CHANGE_LABELS, linkedCase, type Change } from "./results-model";
 import { isActive, useBaselines, useRefreshExperiments, useRelease } from "./use-experiments";
 
 export interface ComparisonSelection {
@@ -63,10 +63,12 @@ export function ExperimentComparison({ experiments, selection, onSelect }: { exp
   const view = release.data, waiting = view?.waiting ?? null, comparison = view?.comparison ?? null;
   useEffect(() => { setPreparing(false); setError(""); setNotice(""); setAdding(false); }, [baseline, candidateId]);
   useEffect(() => { if (view && !waiting) setPreparing(false); }, [view, waiting]);
-  const cases = useMemo(() => comparison ? changedCases(comparison) : [], [comparison]), change = selection.change || firstChange(cases), shown = cases.filter(item => change === "all" || item.change === change);
+  const cases = useMemo(() => comparison ? changedCases(comparison) : [], [comparison]), { change, hidden, missing } = linkedCase(cases, selection.caseId, selection.change), shown = cases.filter(item => change === "all" || item.change === change);
   const source = view?.baselineId ? experiments.find(item => item.id === view.baselineId) : undefined, original = source?.derivedFrom?.experimentId ?? view?.baselineId ?? null;
   const plan = useQuery({ queryKey: ["evaluations", "regrade-plan", original, subject?.datasetVersion], queryFn: ({ signal }) => experimentsApi.regradePlan(original!, { version: subject!.datasetVersion }, signal), enabled: !!original && !!subject && !!source?.derivedFrom && original === approved?.experimentId, retry: false });
-  const gaps = (original === approved?.experimentId ? plan.data : undefined)?.cases.filter(item => item.acceptsRun && comparison?.cases.some(row => row.caseId === item.caseId && row.baseline === "inconclusive") || item.evidence === "newCase" && comparison?.newCases?.some(row => row.caseId === item.caseId)) ?? [];
+  const planned = original === approved?.experimentId ? plan.data?.cases ?? [] : [];
+  const settled = planned.filter(item => item.evidence === "needsRun" && !item.acceptsRun && comparison?.cases.some(row => row.caseId === item.caseId && row.baseline === "inconclusive"));
+  const gaps = planned.filter(item => item.acceptsRun && comparison?.cases.some(row => row.caseId === item.caseId && row.baseline === "inconclusive") || item.evidence === "newCase" && comparison?.newCases?.some(row => row.caseId === item.caseId));
   const passes = useMemo(() => subject?.batch ? experiments.filter(item => item.batch?.id === subject.batch!.id).sort((a, b) => a.batch!.pass - b.batch!.pass).map(item => item.id) : [candidateId], [subject, experiments, candidateId]);
   const runs = new Map(comparison?.runs?.map(item => [item.caseId, { pass: item.pass, total: item.pass + item.fail + item.inconclusive, needed: item.needed }]));
   const different = view && !waiting && !comparison && ["differentRevision", "differentCheckVersions", "partialBaseline", "caseList"].includes(view.evidence.comparisonProblem ?? "");
@@ -100,10 +102,13 @@ export function ExperimentComparison({ experiments, selection, onSelect }: { exp
         <ApproveBaseline experiment={{ ...subject, failing: failing(view.evidence) }} problem={view.approval} onApproved={setNotice} />
       </div>
       {!!gaps.length && <p className="results-warning">{plural(gaps.length, "baseline case")} cannot be compared from saved evidence. <Button variant="link" size="sm" onClick={() => setAdding(true)}>Add baseline runs</Button></p>}
+      {!!settled.length && <p className="results-warning">{plural(settled.length, "baseline case")} cannot be completed with another run, because the saved run already failed a check or was judged: {settled.map(item => item.caseName).join(", ")}. Start a new experiment with the baseline version and approve that one instead.</p>}
       {comparison && <div role="group" aria-label="Comparison results" className="space-y-3">
         <div role="group" aria-label="Show cases" className="evaluation-filter-chips">{(["all", ...CHANGES] as const).map(value => { const count = value === "all" ? cases.length : cases.filter(item => item.change === value).length;
           return (value !== "newCase" || !!count) && <button key={value} type="button" aria-pressed={change === value} onClick={() => onSelect({ change: value, caseId: "" }, true)}>{value === "all" ? "All" : CHANGE_LABELS[value]} {count}</button>; })}</div>
         {source?.derivedFrom && <p className="evaluation-meta">The baseline is {name(source.derivedFrom.experimentId)}, graded with revision {source.datasetVersion} from its saved runs.</p>}
+        {missing && <p role="alert" className="evaluation-alert">The linked case is not part of this comparison.{shown.length > 0 && " Another case is shown."}</p>}
+        {hidden && <p role="status" className="results-warning">The linked case, {hidden.caseName}, is hidden by this filter. <Button variant="link" size="sm" onClick={() => onSelect({ change: hidden.change }, true)}>Show it</Button></p>}
         {!shown.length ? <p className="evaluation-empty-note">No cases in this group.</p> : <CaseReview cases={shown} baseline={comparison.baselineId} candidate={candidateId} candidatePasses={passes} selected={selection.caseId} onSelect={caseId => onSelect({ caseId }, true)} runs={runs} onAddRun={gaps.length ? () => setAdding(true) : null} />}
       </div>}
     </div>}

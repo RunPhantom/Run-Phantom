@@ -150,6 +150,13 @@ export function CaseReview({ cases, baseline, candidate, candidatePasses, select
   const { drafts, setDraft, settleDraft } = useExperimentReview(shownId), reviewed = new Set(reviews.data?.map(item => item.caseId));
   const { totalTokens, durationMs, costUsd } = selected.deltas ?? { totalTokens: null, durationMs: null, costUsd: null };
   useEffect(() => { setPass(Math.max(0, candidatePasses.indexOf(candidate))); }, [candidate, candidatePasses]);
+  const position = useRef(at);
+  position.current = at;
+  // The list scrolls on its own, so a linked case far down would be selected but out of sight.
+  useEffect(() => {
+    const box = list.current, row = box?.querySelectorAll<HTMLElement>("li")[position.current];
+    if (box && row && (row.offsetTop < box.scrollTop || row.offsetTop + row.offsetHeight > box.scrollTop + box.clientHeight)) box.scrollTop = row.offsetTop - (box.clientHeight - row.offsetHeight) / 2;
+  }, [selected.caseId]);
   function select(index: number, focus: boolean) {
     const next = cases[index];
     if (!next) return;

@@ -24,7 +24,7 @@
 .evaluation-workspace .evaluation-filter-chips > button[aria-pressed="true"] { border-color: var(--rp-blue); background: var(--rp-wash); color: var(--rp-blue); }
 .evaluation-workspace .evaluation-filter-chips > button:focus-visible { outline: 2px solid var(--rp-focus); outline-offset: 1px; }
 .evaluation-case-review { display: grid; grid-template-columns: 260px minmax(0, 1fr); align-items: start; gap: 20px; overflow-wrap: anywhere; }
-.evaluation-case-review ul { display: grid; gap: 6px; max-height: 640px; padding: 3px; overflow: auto; }
+.evaluation-case-review ul { position: relative; display: grid; gap: 6px; max-height: 640px; padding: 3px; overflow: auto; }
 .evaluation-case-review li button { display: grid; gap: 5px; width: 100%; text-align: left; padding: 12px; border: 1px solid var(--rp-line); border-radius: var(--rp-radius-md); transition: background var(--rp-dur-standard), border-color var(--rp-dur-standard); }
 .evaluation-case-review li button:hover { background: var(--rp-row-hover); }
 .evaluation-case-review li button[aria-pressed=true] { background: var(--rp-canvas-blue); border-color: var(--rp-accent); }

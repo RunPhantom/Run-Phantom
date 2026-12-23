@@ -239,3 +239,30 @@ test("a list row says how many cases could not be compared, instead of only two 
   const row = page.getByRole("region", { name: "Experiment list" }).getByRole("row", { name: /same runs again/ });
   await expect(row).toContainText("0 regressions"); await expect(row).toContainText("10 could not compare");
 });
+
+test("a comparison link shows its case, or says why another one is shown", async ({ page, request, runPhantom: { url } }) => {
+  const { dataset, after } = await seedShop(request, url), last = dataset.cases[9], pane = comparison(page), evidence = pane.getByRole("group", { name: "Case evidence" });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${url}/evaluations/compare?candidate=${after.id}&change=all&case=${last.id}`);
+  await expect(evidence.getByRole("heading", { name: last.name })).toBeVisible();
+  const list = pane.getByRole("list", { name: "Compared cases" });
+  await expect.poll(() => list.evaluate(box => { const row = box.querySelector('[aria-pressed="true"]')!.getBoundingClientRect(), frame = box.getBoundingClientRect(); return row.top >= frame.top && row.bottom <= frame.bottom; })).toBe(true);
+  await page.goto(`${url}/evaluations/compare?candidate=${after.id}&case=${last.id}`);
+  await expect(pane.getByRole("button", { name: "Still passing 5" })).toHaveAttribute("aria-pressed", "true");
+  await page.goto(`${url}/evaluations/compare?candidate=${after.id}&change=regression&case=${last.id}`);
+  await expect(pane.getByRole("status").filter({ hasText: "is hidden by this filter" })).toContainText(last.name);
+  await pane.getByRole("button", { name: "Show it" }).click();
+  await expect(evidence.getByRole("heading", { name: last.name })).toBeVisible();
+  await page.goto(`${url}/evaluations/compare?candidate=${after.id}&case=no-such-case`);
+  await expect(pane.getByRole("alert")).toContainText("The linked case is not part of this comparison. Another case is shown.");
+});
+
+test("a baseline case that no other run can complete says what to do instead", async ({ page, request, runPhantom: { url } }) => {
+  const rules = [{ kind: "tools" as const, operation: "forbidden" as const, names: ["issue_refund"] }], input = "Refund it.", capture = (tools: string[]) => captureRun(request, url, { input, reply: "Done.", tools });
+  const dataset = await createDataset(request, url, "Refunds", [{ name: "No refund yet", input, rules }]), before = await gradeRuns(request, url, dataset, [await capture(["issue_refund"])], "old"); await approve(request, url, before);
+  const next = await editDataset(request, url, dataset, cases => cases.map(item => ({ ...item, name: "No early refund" }))), after = await gradeRuns(request, url, next, [await capture([])], "new");
+  await page.goto(`${url}/evaluations/compare?candidate=${after.id}&baseline=approved`);
+  await expect(comparison(page)).toContainText("1 baseline case cannot be completed with another run, because the saved run already failed a check or was judged: No early refund.");
+  await expect(comparison(page).getByRole("button", { name: "Add baseline runs" })).toHaveCount(0);
+  await expect(gate(page)).toContainText("Blocked");
+});

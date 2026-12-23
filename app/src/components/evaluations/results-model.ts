@@ -80,6 +80,11 @@ export function changedCases({ cases, newCases = [] }: Comparison): ChangedCase[
 }
 /** The first group that needs a person. */
 export const firstChange = (cases: readonly ChangedCase[]): Change | "all" => (["regression", "stillFailing"] as const).find(change => cases.some(item => item.change === change)) ?? "all";
+/** Where a link leads. Without a group, the group of its case. `hidden` and `missing` must be said, or another case would look like the linked one. */
+export function linkedCase(cases: readonly ChangedCase[], caseId: string, wanted: Change | "all" | ""): { change: Change | "all"; hidden: ChangedCase | null; missing: boolean } {
+  const linked = cases.find(item => item.caseId === caseId) ?? null, change = wanted || (linked?.change ?? firstChange(cases));
+  return { change, hidden: linked && change !== "all" && linked.change !== change ? linked : null, missing: !!caseId && !linked };
+}
 /** Links made before these groups existed. */
 export function readChange(value: string): Change | "all" | "" {
   return value === "improvement" ? "fixed" : value === "inconclusive" ? "notCompared" : value === "all" || (CHANGES as readonly string[]).includes(value) ? value as Change | "all" : "";
