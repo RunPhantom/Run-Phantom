@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { ArrowLeft, ChevronRight, ScanSearch } from "lucide-react";
 import type { UseQueryResult } from "@tanstack/react-query";
 import type { RunReview } from "../../api/run-review";
@@ -22,10 +22,11 @@ export function ReviewRunsButton({ runs, returnFocus }: { runs: readonly Reviewe
   const [open, setOpen] = useState(false), [runId, setRunId] = useState<string | null>(null), [last, setLast] = useState<string | null>(null), back = useRef<HTMLButtonElement>(null), focus = useReturnFocus(returnFocus);
   // The row or the button that was pressed is gone, so the focus moves to what took its place.
   useEffect(() => { if (runId && last === runId) back.current?.focus(); }, [runId, last]);
-  const tooMany = runs.length > MAX_REVIEWED_RUNS, one = runs.length === 1;
+  const limit = useId(), tooMany = runs.length > MAX_REVIEWED_RUNS, one = runs.length === 1;
   return <>
-    <Button type="button" size="sm" variant="secondary" aria-haspopup="dialog" disabled={!runs.length || tooMany} title={tooMany ? `Select at most ${MAX_REVIEWED_RUNS} runs to review them together` : "Look for problems in the selected runs"}
+    <Button type="button" size="sm" variant="secondary" aria-haspopup="dialog" aria-describedby={tooMany ? limit : undefined} disabled={!runs.length || tooMany} title="Look for problems in the selected runs"
       onClick={() => { setLast(null); setRunId(one ? runs[0].id : null); setOpen(true); }}><ScanSearch aria-hidden="true" />Review</Button>
+    {tooMany && <span id={limit} className="run-review-limit">Select at most {MAX_REVIEWED_RUNS} runs to review them together.</span>}
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent title={runId ? `Review of ${runs.find(run => run.id === runId)?.name ?? "this run"}` : `Review of ${plural(runs.length, "run")}`} description="Reads the recorded steps. Nothing leaves this machine unless you ask a model." className={REVIEW_PANEL} onEscapeKeyDown={keepWhileEditing} onOpenAutoFocus={focus.capture} onCloseAutoFocus={focus.restore}>
         {runId && !one && <Button ref={back} size="sm" variant="ghost" className="run-review-back" onClick={() => setRunId(null)}><ArrowLeft aria-hidden="true" />All {runs.length} runs</Button>}
@@ -64,7 +65,7 @@ function rowText(review: RunReview): string {
   const [first] = problemsOf(review), gaps = uncheckedOf(review).length, open = openQuestions(review);
   if (review.aiJob) return "A model is reading it.";
   if (first) return first.title;
-  return [gaps && `${plural(gaps, "area")} not checked`, review.ai && (review.aiStale ? "the answer of the model is out of date" : open ? `the model could not answer ${plural(open, "question")}` : "also read by a model")].filter(Boolean).join(", ");
+  return [gaps && `${plural(gaps, "area")} not checked`, review.ai && (review.aiStale ? "the model read an earlier state of this run" : open ? `the model could not answer ${plural(open, "question")}` : "also read by a model")].filter(Boolean).join(", ");
 }
 function RunRow({ run, result, hidden, focus, onOpen }: { run: ReviewedRun; result: UseQueryResult<RunReview>; hidden: boolean; focus: boolean; onOpen: () => void }) {
   const button = useRef<HTMLButtonElement>(null);

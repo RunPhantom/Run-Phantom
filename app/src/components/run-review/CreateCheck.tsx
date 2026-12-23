@@ -45,6 +45,8 @@ export function CreateCheck({ check, runId, title, onClose, onLeave, newTab }: {
       void client.invalidateQueries({ queryKey: ["evaluations"] });
     },
   });
+  const existing = useQuery({ queryKey: ["run-review", "case", target, runId], enabled: target !== NEW, queryFn: async () => (await evaluationsApi.revision(target)).cases.find(item => item.sourceRunId === runId)?.name ?? null });
+  const own = target === NEW ? null : existing.data ?? null;
   const loaded = !datasets.isLoading;
   useEffect(() => { if (loaded) first.current?.focus(); }, [loaded]);
   useEffect(() => { if (saving.isSuccess) done.current?.focus(); }, [saving.isSuccess]);
@@ -67,11 +69,12 @@ export function CreateCheck({ check, runId, title, onClose, onLeave, newTab }: {
         {list.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}<option value={NEW}>New dataset</option></Select>
       {datasets.isError && <p role="alert" className="run-review-error">Your datasets could not be loaded. You can still make a new one.</p>}
       {target === NEW && <><label htmlFor={newId}>Name of the new dataset</label><Input id={newId} value={datasetName} maxLength={MAX_NAME} required disabled={saving.isPending} onChange={event => setDatasetName(event.target.value)} /></>}
-      <label htmlFor={caseId}>Name of the case</label><Input id={caseId} value={caseName} maxLength={MAX_NAME} required disabled={saving.isPending} onChange={event => setCaseName(event.target.value)} />
+      {own !== null ? <p className="run-review-muted">This run already has a case there. The check is added to <strong>{own}</strong>.</p>
+        : <><label htmlFor={caseId}>Name of the case</label><Input id={caseId} value={caseName} maxLength={MAX_NAME} required disabled={saving.isPending} onChange={event => setCaseName(event.target.value)} /></>}
     </>}
     {saving.isError && <p role="alert" className="run-review-error">{saving.error.message || "The check was not saved."}</p>}
     <div className="run-review-actions">
-      <Button type="submit" size="sm" variant="primary" loading={saving.isPending} disabled={datasets.isLoading || !caseName.trim() || target === NEW && !datasetName.trim()}>Save check</Button>
+      <Button type="submit" size="sm" variant="primary" loading={saving.isPending} disabled={datasets.isLoading || target !== NEW && existing.isLoading || !caseName.trim() || target === NEW && !datasetName.trim()}>Save check</Button>
       <Button type="button" size="sm" variant="ghost" disabled={saving.isPending} onClick={onClose}>Cancel</Button>
     </div>
   </form>;

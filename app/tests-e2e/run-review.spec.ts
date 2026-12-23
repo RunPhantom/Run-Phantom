@@ -54,6 +54,11 @@ test("closing the panel returns the focus to the button", async ({ page, request
   await expect(panel(page).getByRole("status").first()).toContainText("No problems found");
   await page.keyboard.press("Escape");
   await expect(open).toBeFocused();
+  await open.press("Enter");
+  await expect(panel(page)).toBeVisible();
+  await page.goBack();
+  await expect(panel(page)).toBeHidden();
+  await expect(open).toBeFocused();
 });
 
 test("finding nothing is never called good, and says what was not checked", async ({ page, request, runPhantom: { url } }) => {
@@ -100,9 +105,11 @@ test("the same check is not added twice, and another case keeps everything", asy
   await request.put(`${url}/api/evaluations/datasets/${created.datasetId}`, { data: { expectedVersion: 1, cases: [{ name: "Older", input: "Hello", key: "older", expectedAnswer: "Hi", tags: ["smoke"], rules: [{ kind: "errors", max: 0 }] }] } });
   const read = async () => (await request.get(`${url}/api/evaluations/datasets/${created.datasetId}`)).json() as Promise<DatasetRevision>;
   const [before] = (await read()).cases;
+  const target = page.getByText("This run already has a case there.");
   for (const text of ["Saved in Mine, revision 3.", "Mine already has this check."]) {
     await page.goto(`${url}/runs/${REPEATED.runId}?review=open`);
     await panel(page).getByRole("button", { name: "Create check" }).click();
+    if (text.includes("already")) await expect(target).toContainText("place_hold ran 2 times with the same input"); else await expect(target).toBeHidden();
     await panel(page).getByRole("button", { name: "Save check" }).click();
     await expect(panel(page).getByText(text)).toBeVisible();
   }
@@ -192,6 +199,7 @@ test("a lost connection never leads to a second paid review", async ({ page, req
   await panel(page).getByRole("button", { name: "See what would be sent" }).click();
   await panel(page).getByRole("button", { name: /^Send for/ }).click();
   await expect(panel(page).getByRole("alert")).toContainText("not known whether the review started");
+  await expect(panel(page).getByRole("alert")).toBeFocused();
   await panel(page).getByRole("button", { name: /^Send for/ }).click();
   await expect(panel(page).getByText("The model is reading this run.")).toBeVisible();
   expect(keys).toHaveLength(2); expect(keys[1]).toBe(keys[0]);
@@ -207,12 +215,28 @@ test("a lost connection never leads to a second paid review", async ({ page, req
 test("a model that could not tell, or read an older run, never makes the page sound surer", async ({ page, request, runPhantom: { url } }) => {
   await send(request, url, [GOOD]);
   let stale = false;
-  await withModel(page, () => ({ ai: answer(GOOD.runId, stale ? { met: ["It dealt with the whole request"] } : { unknown: [{ question: "Facts and promises", note: null }, { question: "Its own instructions", note: null }] }), aiStale: stale }));
+  await withModel(page, () => ({ ai: answer(GOOD.runId, stale ? { met: ["It dealt with the whole request"], findings: [{ id: "ai-right-details", area: "instructions", level: "problem", title: "An old finding", detail: "It renewed another loan.", said: null, found: null, steps: [], check: null, noCheck: null }] } : { unknown: [{ question: "Facts and promises", note: null }, { question: "Its own instructions", note: null }] }), aiStale: stale }));
   await page.goto(`${url}/runs/${GOOD.runId}?review=open`);
   await expect(panel(page).getByRole("status").first()).toHaveText("No problems found5 areas checked. The model could not answer 2 questions. Whether the answer is right was not fully checked.");
   stale = true;
   await page.reload();
+  // The finding of a model about an earlier state stays readable and is no problem of the run as it is now.
+  await expect(panel(page).getByText("An old finding")).toBeVisible();
   await expect(panel(page).getByRole("status").first()).toHaveText("No problems found5 areas checked. The answer of the model is out of date. Whether the answer is right was not checked.");
+});
+
+test("a run that already has an answer is sent again only with that knowledge", async ({ page, request, runPhantom: { url } }) => {
+  await send(request, url, [GOOD]);
+  let again: unknown;
+  await withModel(page, () => ({ ai: null }));
+  await page.route(`${JOBS}/plan`, route => route.fulfill({ json: { unavailable: null, model: "test-model", preview: null, runs: [planned(GOOD, { reviewed: true })] } satisfies AiReviewPlan }));
+  await page.route(JOBS, route => { ({ again } = route.request().postDataJSON() as { again: unknown }); return route.fulfill({ status: 409, json: { error: "A model is already reading this run." } }); });
+  await page.goto(`${url}/runs/${GOOD.runId}?review=open`);
+  await panel(page).getByRole("button", { name: "See what would be sent" }).click();
+  await expect(panel(page).getByText("This run already has an answer")).toBeVisible();
+  await panel(page).getByRole("button", { name: /^Send for/ }).click();
+  await expect(panel(page).getByRole("alert")).toHaveText("A model is already reading this run.");
+  expect(again).toBe(true);
 });
 
 test("without a key the page says so first and leads to Settings", async ({ page, request, runPhantom: { url } }) => {

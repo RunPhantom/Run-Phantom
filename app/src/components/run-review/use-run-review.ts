@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { useQueries, useQuery, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
+import { useQueries, useQuery, useQueryClient, type QueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { ApiError } from "../../api/request";
 import { runReviewApi, type AiReviewJob, type RunReview } from "../../api/run-review";
 import { useRunPhantomEvent } from "../../hooks/use-runphantom-ws";
@@ -7,6 +7,8 @@ import { useRunPhantomEvent } from "../../hooks/use-runphantom-ws";
 const KEY = "run-review", POLL_MS = 700;
 const reviewKey = (runId: string) => [KEY, "run", runId] as const;
 const jobKey = (id: string) => [KEY, "job", id] as const;
+
+export const refreshReviews = (client: QueryClient, runIds: readonly string[]): void => { for (const runId of runIds) void client.invalidateQueries({ queryKey: reviewKey(runId) }); };
 
 const reviewQuery = (runId: string) => ({
   queryKey: reviewKey(runId), queryFn: ({ signal }: { signal: AbortSignal }) => runReviewApi.review(runId, signal),

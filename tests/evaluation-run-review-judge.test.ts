@@ -30,7 +30,7 @@ function fakeJudge(changes: Partial<{ reply: (view: JudgeView, signal: AbortSign
 }
 const fingerprint = (runId: string) => { try { return prepareRun(loadReviewEvidence(runId, LATER)).fingerprint; } catch { return "0".repeat(32); } };
 /** A request for these runs as they are now, as the screen makes it after a plan. */
-const ask = (runIds: string[], operationKey = OPERATION) => ({ runs: runIds.map(runId => ({ runId, fingerprint: fingerprint(runId) })), operationKey, consent: LIMITS });
+const ask = (runIds: string[], operationKey = OPERATION) => ({ runs: runIds.map(runId => ({ runId, fingerprint: fingerprint(runId) })), operationKey, again: false, consent: LIMITS });
 const OTHER = "1f8fad5b-d9cb-469f-a165-70867728950e";
 const jobsWith = (judge: ReviewJudge) => new ReviewJobs(getDrizzleDb().$client, judge, () => LATER);
 async function finished(jobs: ReviewJobs, id = OPERATION) {
@@ -55,6 +55,42 @@ describe("what the judge receives", () => {
     const { view, readable } = prepared(), text = JSON.stringify(view.snapshot.tools);
     expect(readable).toBe("results");
     expect(text).toContain("North"); expect(text).toContain("hidden from this review only"); expect(text).not.toContain("hunter2");
+  });
+  test("a password stays here wherever it stands", () => {
+    const secret = "hunter2x", body = JSON.stringify({ user: "desk", password: secret });
+    const scenes: Parameters<typeof captureScene>[0][] = [
+      { steps: [{ tool: "http_request", args: { method: "POST", url: "https://library.example/login", body }, result: { ok: true } }] },
+      { steps: [{ tool: "http_request", args: {}, result: { status: 200, body: JSON.stringify({ member: "A", api_key: secret }) } }] },
+      { steps: [{ tool: "find_member", args: {}, result: { content: [{ type: "text", text: "Found:" }, { type: "text", text: body }] } }] },
+      { steps: [{ tool: "read_settings", args: {}, result: [{ name: "API_KEY", value: secret }] }] },
+      { steps: [{ tool: "read_settings", args: {}, result: `{'password': '${secret}'}` }] },
+    ];
+    for (const [index, scene] of scenes.entries()) {
+      captureScene({ ...scene, id: `secret-${index}` });
+      const { view, readable } = prepareRun(loadReviewEvidence(`secret-${index}`, LATER));
+      expect(readable).toBe("results");
+      expect(JSON.stringify(view)).toContain("hidden from this review only");
+      expect(JSON.stringify(view)).not.toContain(secret);
+    }
+    // The judge adds the conversation and the instructions to a snapshot under `context`.
+    captureScene({ id: "messages" });
+    const evidence = loadReviewEvidence("messages", LATER), context = { systemPrompt: { values: [`Use ${body} to sign in.`] }, messages: { earlier: [{ role: "tool", content: `Found: ${JSON.stringify({ body })}` }] } };
+    const { view } = prepareRun({ ...evidence, snapshot: { ...evidence.snapshot, context, output: { ...evidence.snapshot.output, value: `I used ${body}.` } } as typeof evidence.snapshot });
+    expect(JSON.stringify(view)).not.toContain(secret);
+    expect(JSON.stringify(view)).toContain("desk");
+  });
+  test("a number that JavaScript cannot keep is left out and never sent changed", () => {
+    captureScene({ steps: [{ tool: "get_item", args: { shelf: 1 }, result: '{"barcode":29876543210987654321,"on_hand":4}' }] });
+    expect(prepared().readable).toBe("path");
+  });
+  test("a run that cannot be sent says why in plain words", () => {
+    captureScene({ id: "silent", reply: null });
+    captureScene({ id: "working", ended: false });
+    const reason = (id: string, now: number) => planRun(fakeJudge().judge, prepareRun(loadReviewEvidence(id, now))).reason;
+    expect(reason("silent", LATER)).toBe("This run has no reply that a model could read.");
+    expect(reason("working", 1_795_000_000_100)).toBe("This run is still working.");
+    captureScene({ id: "long" });
+    expect(planRun(fakeJudge({ gap: () => "Model judge requires complete, readable input and output evidence" }).judge, prepareRun(loadReviewEvidence("long", LATER))).reason).toBe("This run is too long to send whole, or part of it cannot be read.");
   });
   test("a key in the description of a tool stays here", () => {
     captureScene({ steps: [order] });
@@ -158,6 +194,24 @@ describe("a review that costs money", () => {
   /** A step that arrives late and lies inside the run, so the time of the last update stays the same. */
   const late = (runId: string) => getDrizzleDb().$client.query("INSERT INTO spans(id,run_id,parent_span_id,name,span_type,status,start_time_ms,end_time_ms,attributes) VALUES('late',?,'root','execute_tool delete_order','TOOL_CALL','OK',1795000000012,1795000000013,?)")
     .run(runId, JSON.stringify({ "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "delete_order", "gen_ai.tool.call.arguments": "{}", "gen_ai.tool.call.result": "{\"deleted\":true}" }));
+  test("another window that asks later is told about the answer, and only a person who knows of it can ask again", async () => {
+    captureScene({});
+    const { judge, sent } = fakeJudge(), jobs = jobsWith(judge);
+    jobs.start(ask(["run"])); await finished(jobs);
+    expect(() => jobs.start(ask(["run"], OTHER))).toThrow("This run has an answer already. Nothing was sent.");
+    jobs.start({ ...ask(["run"], OTHER), again: true }); await finished(jobs, OTHER);
+    expect(sent).toHaveLength(2);
+  });
+  test("a new name for the run changes nothing about its answer", async () => {
+    captureScene({ id: "a" });
+    const { judge, sent, release } = held(), jobs = jobsWith(judge), rename = (name: string) => getDrizzleDb().$client.query("UPDATE runs SET name=?,last_updated_at=last_updated_at+1 WHERE id='a'").run(name);
+    jobs.start(ask(["a"]));
+    while (!sent.length) await Bun.sleep(1);
+    rename("Renewal"); release();
+    expect((await finished(jobs)).runs[0]).toMatchObject({ status: "done" });
+    rename("Renewal again");
+    expect((await jobs.plan(["a"])).runs[0].reviewed).toBe(true);
+  });
   test("a step that arrives late makes the answer an old one", async () => {
     captureScene({});
     const jobs = jobsWith(fakeJudge().judge);
@@ -270,10 +324,10 @@ describe("a review that costs money", () => {
 });
 
 test("a request needs both limits, known fields and different runs", () => {
-  const run = (runId: string) => ({ runId, fingerprint: "a".repeat(32) }), good = { runs: [run("a")], operationKey: OPERATION, consent: LIMITS };
+  const run = (runId: string) => ({ runId, fingerprint: "a".repeat(32) }), good = { runs: [run("a")], operationKey: OPERATION, again: false, consent: LIMITS };
   expect(parseReviewRequest(good)).toEqual(good);
   // Otherwise the same key in capitals would start a second review.
   expect(parseReviewRequest({ ...good, operationKey: OPERATION.toUpperCase() })).toEqual(good);
-  for (const bad of [{ ...good, consent: undefined }, { ...good, consent: { maxCalls: 1 } }, { ...good, consent: { maxCalls: 0, maxCostUsd: 1 } }, { ...good, consent: { maxCalls: 1, maxCostUsd: 6 } }, { ...good, consent: { maxCalls: 1, maxCostUsd: -1 } },
+  for (const bad of [{ ...good, again: undefined }, { ...good, consent: undefined }, { ...good, consent: { maxCalls: 1 } }, { ...good, consent: { maxCalls: 0, maxCostUsd: 1 } }, { ...good, consent: { maxCalls: 1, maxCostUsd: 6 } }, { ...good, consent: { maxCalls: 1, maxCostUsd: -1 } },
     { ...good, runs: [] }, { ...good, runs: [run("a"), run("a")] }, { ...good, runs: ["a"] }, { ...good, runs: [{ runId: "a" }] }, { ...good, runs: [{ runId: "a", fingerprint: "yes" }] }, { ...good, runs: Array.from({ length: 51 }, (_, index) => run(`r${index}`)) }, { ...good, operationKey: "x" }, { ...good, model: "gpt" }]) expect(() => parseReviewRequest(bad)).toThrow();
 });

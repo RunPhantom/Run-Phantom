@@ -5,9 +5,11 @@ export const AREA_LABEL: Record<ReviewedArea["area"], string> = {
 };
 export const plural = (count: number, one: string, many = `${one}s`): string => `${count.toLocaleString("en-US")} ${count === 1 ? one : many}`;
 
-export const problemsOf = (review: RunReview): ReviewFinding[] => [...review.findings, ...review.ai?.findings ?? []].filter(finding => finding.level === "problem");
+export const problemsOf = (review: RunReview): ReviewFinding[] => [...review.findings, ...currentAi(review)].filter(finding => finding.level === "problem");
 export const notesOf = (review: RunReview): ReviewFinding[] => review.findings.filter(finding => finding.level === "note");
 export const uncheckedOf = (review: RunReview): ReviewedArea[] => review.areas.filter(area => area.state === "notChecked");
+/** An answer about an earlier state of the run is shown, but it is no finding about the run as it is now. */
+const currentAi = (review: RunReview): ReviewFinding[] => review.aiStale ? [] : review.ai?.findings ?? [];
 /** What a model was asked and could not tell. An answer about an older state of the run tells nothing about this one. */
 export const openQuestions = (review: RunReview): number => review.ai === null || review.aiStale ? 0 : review.ai.unknown.length;
 export const answeredByModel = (review: RunReview): boolean => review.ai !== null && !review.aiStale && openQuestions(review) === 0;

@@ -5,6 +5,7 @@ import { sanitizeSnapshotText } from "../snapshot";
 import { isToolName } from "../validation-primitives";
 import { requirementCheck } from "./checks";
 import { namedSteps, type ReviewEvidence } from "./evidence";
+import { mask, WITHHELD } from "./private";
 import { quote } from "./facts";
 import { MOST_EXACT_FIRST, REVIEW_QUESTIONS, reviewRule, type ReviewQuestion } from "./questions";
 import { RUN_REVIEW_LIMITS as L, type AiReview, type ReviewFinding } from "./types";
@@ -12,7 +13,7 @@ import { RUN_REVIEW_LIMITS as L, type AiReview, type ReviewFinding } from "./typ
 export type Sees = AiReview["sawTools"];
 /** A run as the judge reads it. Calls that only appear in messages are steps here too, and long results are kept whole. */
 export interface JudgeView { snapshot: Snapshot; tools: Array<{ name: string; description: string | null }> }
-export interface PreparedRun { view: JudgeView; stepsOf: (id: string | undefined) => ReviewFinding["steps"]; readable: Sees; /** Changes whenever anything changes that would be sent. */ fingerprint: string }
+export interface PreparedRun { view: JudgeView; stepsOf: (id: string | undefined) => ReviewFinding["steps"]; readable: Sees; /** Changes whenever anything changes that would be sent. */ fingerprint: string; /** Why this run cannot be sent, whatever the judge says. */ refused: string | null }
 
 /** What the judge extension provides. Reviews own the questions and the screen. The judge owns the request, the price and the limits. */
 export interface ReviewJudge {
@@ -25,13 +26,25 @@ export interface ReviewJudge {
 }
 
 const MAX_VALUE_BYTES = 16 * 1024, MAX_ALL_BYTES = 160 * 1024;
+/** JavaScript rounds larger whole numbers, and a judge would take the rounded one for a mistake of the agent. */
+const rounded = (value: unknown): boolean => typeof value === "number" ? Number.isInteger(value) && !Number.isSafeInteger(value) : !!value && typeof value === "object" && Object.values(value).some(rounded);
 type Value = { ok: true; value: unknown; bytes: number } | { ok: false };
-const WITHHELD = "(hidden from this review only, the tool received the real value)";
 /** One private field must not cost the judge the whole step, so only the field is left out, and the judge can see that it was. */
 function sendable(value: unknown): Value {
   const { value: safe, truncation } = sanitizeWithReport(value), text = (JSON.stringify(safe) as string | undefined)?.replaceAll(/\[REDACTED\]|__REDACTED__/gi, WITHHELD);
   const bytes = text === undefined ? 0 : Buffer.byteLength(text);
-  return truncation || text === undefined || bytes > MAX_VALUE_BYTES || UNAVAILABLE_EVIDENCE.test(text) ? { ok: false } : { ok: true, value: JSON.parse(text), bytes };
+  return truncation || rounded(value) || text === undefined || bytes > MAX_VALUE_BYTES || UNAVAILABLE_EVIDENCE.test(text) ? { ok: false } : { ok: true, value: mask(JSON.parse(text)), bytes };
+}
+
+/** Only what is sent counts. A new name for the run makes no answer an old one. */
+function fingerprint(readable: Sees, { tools, snapshot }: JudgeView): string {
+  const steps = snapshot.tools.map(({ name, error, arguments: args, result }) => [name, error, args?.value ?? null, result?.value ?? null]);
+  return createHash("sha256").update(JSON.stringify([readable, tools, steps, snapshot.input, snapshot.output.value, "context" in snapshot ? snapshot.context : null])).digest("hex").slice(0, 32);
+}
+function refusal({ status, snapshot, author }: ReviewEvidence): string | null {
+  if (status.status === "live" || status.status === "quiet") return "This run is still working.";
+  if (snapshot.output.value === null) return author?.exchange.output.some(part => part.type === "text") ? "The reply is too long or holds a private value, so it cannot be sent whole." : "This run has no reply that a model could read.";
+  return snapshot.input === null ? "The request of the user is missing, too long or holds a private value." : null;
 }
 
 export function prepareRun(evidence: ReviewEvidence): PreparedRun {
@@ -55,13 +68,14 @@ export function prepareRun(evidence: ReviewEvidence): PreparedRun {
   // A description is written by a developer, and an example in it can hold a key.
   const described = [...definitions.values()].filter(tool => !secret(tool.name)).map(({ name, description }) => ({ name, description: description !== null && secret(description) ? WITHHELD : description }));
   const readable: Sees = !path ? "none" : results ? "results" : "path";
-  const view: JudgeView = { tools: described, snapshot: { ...snapshot, tools, toolsComplete: path, ...(path ? { toolInventory: "reconciled" as const } : {}), metrics: { ...snapshot.metrics, toolCalls: tools.length } } };
-  return { view, readable, fingerprint: createHash("sha256").update(JSON.stringify([readable, view.tools, { ...view.snapshot, capturedAt: null }])).digest("hex").slice(0, 32), stepsOf: id => id === undefined ? [] : namedSteps(evidence, [spans.get(id) ?? id], L.steps) };
+  const view: JudgeView = { tools: mask(described), snapshot: { ...snapshot, input: mask(snapshot.input), output: { ...snapshot.output, value: mask(snapshot.output.value) }, ...("context" in snapshot ? { context: mask(snapshot.context) } : {}), tools, toolsComplete: path, ...(path ? { toolInventory: "reconciled" as const } : {}), metrics: { ...snapshot.metrics, toolCalls: tools.length } } };
+  return { view, readable, refused: refusal(evidence), fingerprint: fingerprint(readable, view), stepsOf: id => id === undefined ? [] : namedSteps(evidence, [spans.get(id) ?? id], L.steps) };
 }
 
 export type RunPlan = { reason: string } | { reason: null; rule: RubricRule; sees: Sees; seesInstructions: boolean; ceilingUsd: number | null; text: string };
 /** Sends as much evidence as can be read whole. A judge that sees part of a result could take the missing part for a fault. */
-export function planRun(judge: ReviewJudge, { view, readable }: PreparedRun): RunPlan {
+export function planRun(judge: ReviewJudge, { view, readable, refused }: PreparedRun): RunPlan {
+  if (refused !== null) return { reason: refused };
   const order: Sees[] = ["results", "path", "none"];
   let reason = "";
   for (const sees of order.slice(order.indexOf(readable))) {
@@ -69,7 +83,7 @@ export function planRun(judge: ReviewJudge, { view, readable }: PreparedRun): Ru
     if (plan.gap === null) return { reason: null, rule, sees, seesInstructions: plan.seesInstructions, ceilingUsd: plan.ceilingUsd, text: plan.text };
     reason ||= plan.gap;
   }
-  return { reason };
+  return { reason: /complete, readable/i.test(reason) ? "This run is too long to send whole, or part of it cannot be read." : reason };
 }
 
 export function readAnswers(result: RuleResult, run: PreparedRun, plan: Extract<RunPlan, { reason: null }>, at: { runId: string; runUpdatedAt: number; fingerprint: string; reviewedAt: number }): AiReview | { reason: string } {

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CircleHelp, Check } from "lucide-react";
 import { Link } from "react-router-dom";
 import { ApiError } from "../../api/request";
@@ -7,9 +7,9 @@ import { runReviewApi, type AiReview, type AiReviewJob, type AiReviewPlan, type 
 import { Button } from "../ui/button";
 import { FindingCard } from "./FindingCard";
 import { costLimit, plural, spentText } from "./review-model";
-import { useReviewJob } from "./use-run-review";
+import { refreshReviews, useReviewJob } from "./use-run-review";
 
-const message = (error: unknown) => error instanceof Error && error.message ? error.message : "Something went wrong.";
+const message = (error: unknown) => error instanceof ApiError ? error.message : "Run Phantom does not answer at the moment. Nothing was sent.";
 /** Without an answer from the daemon nobody knows whether it began. The same request again is safe, because it carries the same key. */
 const startError = (error: unknown) => error instanceof ApiError ? message(error) : "The connection was lost, so it is not known whether the review started. You can press Send again. The same review never starts twice.";
 
@@ -25,15 +25,17 @@ export interface AskedRuns {
 }
 /** Asks a model about one run or several. Nothing leaves this machine until the button that names the price is pressed. */
 export function AiReviewSection({ runIds, reviewed, active, blocked, names }: AskedRuns) {
-  const { job, lost, offline, set } = useReviewJob(runIds, active);
-  const plan = useMutation({ mutationFn: () => runReviewApi.plan(runIds) }), keys = useRef(new Map<string, string>());
+  const client = useQueryClient(), { job, lost, offline, set } = useReviewJob(runIds, active);
+  // Another window may have asked in the meantime, so the answers on the screen are read again as well.
+  const refresh = () => refreshReviews(client, runIds);
+  const plan = useMutation({ mutationFn: () => runReviewApi.plan(runIds), onSuccess: refresh }), keys = useRef(new Map<string, string>());
   const start = useMutation({
-    mutationFn: ({ runs, usd }: { runs: AiReviewRequest["runs"]; usd: number }) => {
-      const choice = JSON.stringify(runs), operationKey = keys.current.get(choice) ?? crypto.randomUUID();
+    mutationFn: ({ runs, again, usd }: { runs: AiReviewRequest["runs"]; again: boolean; usd: number }) => {
+      const choice = JSON.stringify([runs, again]), operationKey = keys.current.get(choice) ?? crypto.randomUUID();
       keys.current.set(choice, operationKey);
-      return runReviewApi.start({ runs, operationKey, consent: { maxCalls: runs.length, maxCostUsd: usd } });
+      return runReviewApi.start({ runs, operationKey, again, consent: { maxCalls: runs.length, maxCostUsd: usd } });
     },
-    onSuccess: next => { keys.current.clear(); set(next); plan.reset(); },
+    onSuccess: next => { keys.current.clear(); set(next); plan.reset(); }, onError: refresh,
   });
   const stop = useMutation({ mutationFn: (id: string) => runReviewApi.cancel(id), onSuccess: set });
   const one = runIds.length === 1, running = job?.status === "running" && !lost;
@@ -54,10 +56,10 @@ export function AiReviewSection({ runIds, reviewed, active, blocked, names }: As
   </div>;
 
   if (plan.data) return <PlanForm plan={plan.data} one={one} names={names} busy={start.isPending} error={start.isError ? startError(start.error) : null}
-    onCancel={() => { cancelled.current = true; keys.current.clear(); plan.reset(); start.reset(); }} onSend={(runs, usd) => start.mutate({ runs, usd })} />;
+    onCancel={() => { cancelled.current = true; keys.current.clear(); plan.reset(); start.reset(); }} onSend={(runs, again, usd) => start.mutate({ runs, again, usd })} />;
 
   return <div className="run-review-ai-state">
-    {lost ? <p ref={status} tabIndex={-1} role="alert" className="run-review-error">Run Phantom no longer knows this review. It may have restarted. Runs that were already reviewed keep their answers.</p>
+    {lost ? <p ref={status} tabIndex={-1} role="alert" className="run-review-error">Run Phantom no longer knows this review. It may have restarted. Runs that were already reviewed keep their answers. OpenAI may have charged for a run that was being read.</p>
       : job && <p ref={status} tabIndex={-1} role="status" className="run-review-muted">{ended(job, one, reviewed)}</p>}
     {!reviewed && !job && <p className="run-review-muted">A model can answer what facts cannot, for example whether the agent followed its own instructions and answered the whole request.</p>}
     {blocked ? <p className="run-review-warning">{blocked} <Link to="/settings">Open Settings</Link></p>
@@ -81,10 +83,12 @@ function ended(job: AiReviewJob, one: boolean, reviewed: boolean): string {
 }
 
 function PlanForm({ plan, one, names, busy, error, onCancel, onSend }: {
-  plan: AiReviewPlan; one: boolean; names?: ReadonlyMap<string, string>; busy: boolean; error: string | null; onCancel: () => void; onSend: (runs: AiReviewRequest["runs"], usd: number) => void;
+  plan: AiReviewPlan; one: boolean; names?: ReadonlyMap<string, string>; busy: boolean; error: string | null; onCancel: () => void; onSend: (runs: AiReviewRequest["runs"], again: boolean, usd: number) => void;
 }) {
   const heading = useRef<HTMLHeadingElement>(null), again = useId(), [includeReviewed, setIncludeReviewed] = useState(one);
+  const failure = useRef<HTMLParagraphElement>(null);
   useEffect(() => heading.current?.focus(), []);
+  useEffect(() => { if (error && !busy) failure.current?.focus(); }, [error, busy]);
   const ready = plan.runs.filter(run => run.reason === null && run.fingerprint !== null), done = ready.filter(run => run.reviewed), chosen = includeReviewed ? ready : ready.filter(run => !run.reviewed);
   const refused = plan.runs.filter(run => run.reason !== null), blind = chosen.filter(run => !run.seesInstructions), partial = chosen.filter(run => run.seesTools !== "results");
   const ceilings = chosen.map(run => run.ceilingUsd), limit = ceilings.includes(null) ? null : costLimit(ceilings.reduce<number>((sum, usd) => sum + usd!, 0));
@@ -99,6 +103,7 @@ function PlanForm({ plan, one, names, busy, error, onCancel, onSend }: {
       <p>Names, addresses and other personal details in {one ? "it" : "them"} are sent too. Only keys and passwords that Run Phantom recognises are hidden.</p></>}
     {plan.preview !== null && <details className="run-review-preview"><summary>Read everything that is sent</summary><pre tabIndex={0} aria-label="Everything that is sent">{plan.preview}</pre></details>}
     {!one && chosen.length > 0 && <p className="run-review-muted">To read everything that is sent, open one of the runs and ask about it alone.</p>}
+    {one && done.length > 0 && <p className="run-review-warning">This run already has an answer, and nothing has changed since. Sending it again costs money again.</p>}
     {blind.length > 0 && <p className="run-review-warning">{one ? "This trace does not contain the agent’s instructions. The model cannot tell whether they were followed." : `${plural(blind.length, "trace")} ${blind.length === 1 ? "does" : "do"} not contain the agent’s instructions. The model cannot tell whether they were followed.`}</p>}
     {partial.length > 0 && <p className="run-review-warning">{one ? partial[0].seesTools === "path" ? "Some tool results cannot be read in full, so all results are left out. Questions about them stay open." : "The tool calls cannot be read in full, so they are left out. Questions about them stay open."
       : `${plural(partial.length, "run")} will be sent without some tool evidence, because it cannot be read in full.`}</p>}
@@ -107,9 +112,9 @@ function PlanForm({ plan, one, names, busy, error, onCancel, onSend }: {
     {!one && done.length > 0 && <label htmlFor={again} className="run-review-choice"><input id={again} type="checkbox" className="rp-checkbox" checked={includeReviewed} disabled={busy} onChange={event => setIncludeReviewed(event.target.checked)} />
       Also ask again about {plural(done.length, "run")} that already {done.length === 1 ? "has" : "have"} an answer</label>}
     {blocked && !(refused.length && !chosen.length) && <p role="alert" className="run-review-error">{blocked}{plan.unavailable && <> <Link to="/settings">Open Settings</Link></>}</p>}
-    {error && <p role="alert" className="run-review-error">{error}</p>}
+    {error && <p ref={failure} tabIndex={-1} role="alert" className="run-review-error">{error}</p>}
     <div className="run-review-actions">
-      <Button size="sm" variant="primary" loading={busy} disabled={blocked !== null} onClick={() => onSend(chosen.map(run => ({ runId: run.runId, fingerprint: run.fingerprint! })), limit!.usd)}>
+      <Button size="sm" variant="primary" loading={busy} disabled={blocked !== null} onClick={() => onSend(chosen.map(run => ({ runId: run.runId, fingerprint: run.fingerprint! })), chosen.some(run => run.reviewed), limit!.usd)}>
         {limit === null || !chosen.length ? "Send" : `Send ${one ? "" : `${plural(chosen.length, "run")} `}for at most ${limit.text}`}</Button>
       <Button size="sm" variant="ghost" disabled={busy} onClick={onCancel}>Cancel</Button>
     </div>

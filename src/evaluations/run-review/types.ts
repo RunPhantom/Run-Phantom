@@ -94,6 +94,8 @@ export interface AiReviewPlan {
 }
 export interface AiReviewRequest {
   runs: Array<{ runId: string; fingerprint: string }>; operationKey: string;
+  /** The person knows that a current answer exists and wants another one. */
+  again: boolean;
   consent: { maxCalls: number; maxCostUsd: number };
 }
 export interface AiReviewJob {
