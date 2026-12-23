@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type Ref, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { isRunDeleting, subscribeRunDeletions } from "../hooks/use-runs";
 import { useLocation, useNavigate, useParams } from "react-router-dom";
 import {
@@ -21,7 +21,7 @@ import { SavePopover } from "./SavePopover";
 import { RotateCcw, Bookmark, Pencil, ChevronDown, ArrowDown, MessageCircle, AlertTriangle } from "lucide-react";
 import { LocalAgentSetupCTA, SetupReplayModal } from "./LocalAgentSetupCTA";
 import { cn } from "@/lib/utils";
-import { buttonVariants } from "@/components/ui/button";
+import { Button as UiButton, buttonVariants } from "@/components/ui/button";
 import { Badge as UiBadge, badgeVariants } from "@/components/ui/badge";
 import { fieldClassName } from "@/components/ui/input";
 import { plural, runDisplayName, runStatusTone, isoTimestamp, safeDecodeParam } from "../utils/helpers";
@@ -487,7 +487,7 @@ function ViewHeader({
             </svg>
             <div>
               <div className="flex items-center gap-2 mb-1">
-                <h2 className="font-display text-[18px] font-semibold tracking-[-0.02em] text-rp-ink">{displayTitle}</h2>
+                <h2 data-run-heading tabIndex={-1} className="font-display text-[18px] font-semibold tracking-[-0.02em] text-rp-ink">{displayTitle}</h2>
                 {model && <UiBadge tone="neutral" mono>{model}</UiBadge>}
                 <span className={statusPillClass} title={status.detail}>
                   {statusLabel}
@@ -503,7 +503,7 @@ function ViewHeader({
         <div className="flex flex-col gap-1">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2 flex-wrap">
-              <span className="text-[13px] font-semibold text-rp-ink">{displayTitle}</span>
+              <span data-run-heading tabIndex={-1} className="text-[13px] font-semibold text-rp-ink">{displayTitle}</span>
               {model && <UiBadge tone="neutral" mono>{model}</UiBadge>}
             </div>
             <MoreMenu runId={run?.id} />
@@ -515,7 +515,7 @@ function ViewHeader({
           <div data-run-header className="rp-run-header flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
             <div data-run-header-title className="flex min-w-[12rem] flex-1 items-center gap-2">
               {status.status === "live" && <span aria-hidden="true" className="pulse-dot size-2 flex-shrink-0 rounded-full bg-rp-mark-success" />}
-              <span className="flex min-w-[3rem]">
+              <span data-run-heading tabIndex={-1} className="flex min-w-[3rem]">
                 {onFork && !active ? (
                   <InlineEdit value={displayTitle}
                     onConfirm={handleRename}
@@ -914,13 +914,13 @@ function ScrollToBottomButton() {
 }
 const STICK_LAYOUT = "relative grid min-h-0 flex-1 grid-rows-[minmax(0,1fr)_auto] overflow-hidden";
 
-export function TraceNotFound({ runId, backPath }: { runId: string; backPath: string }) {
+export function TraceNotFound({ runId, backPath, rootRef }: { runId: string; backPath: string; rootRef?: Ref<HTMLDivElement> }) {
   const navigate = useNavigate();
   return (
-    <div className="flex h-full items-center justify-center px-6">
+    <div ref={rootRef} className="flex h-full items-center justify-center px-6">
       <div className="rp-fade-rise w-full max-w-md rounded-lg border border-dashed border-rp-line-dashed bg-rp-surface px-6 py-8 text-center">
         <p className="rp-eyebrow justify-center"><span aria-hidden="true" className="rp-eyebrow-marker" />Runs / Not found</p>
-        <div className="mt-3 font-display text-[20px] font-semibold tracking-[-0.02em] text-rp-ink">Trace not found</div>
+        <div data-run-heading tabIndex={-1} className="mt-3 font-display text-[20px] font-semibold tracking-[-0.02em] text-rp-ink">Trace not found</div>
         <div className="mt-2 text-[13px] leading-6 text-rp-ink-muted">
           This trace is not available in the current workspace. It may have been deleted, cleared, or opened from a different project.
         </div>
@@ -935,6 +935,38 @@ export function TraceNotFound({ runId, backPath }: { runId: string; backPath: st
           Back to traces
         </button>
       </div>
+    </div>
+  );
+}
+
+type RunLoadFailure = { message: string; retrying: boolean; onRetry: () => void };
+
+// Stays focusable while busy: `disabled` would drop keyboard focus to the page.
+function RetryLoadButton({ retrying, onRetry, variant }: Omit<RunLoadFailure, "message"> & { variant: "secondary" | "link" }) {
+  return (
+    <UiButton type="button" variant={variant} size="sm" aria-busy={retrying} aria-disabled={retrying} onClick={retrying ? undefined : onRetry}>
+      {retrying ? "Retrying…" : "Retry"}
+    </UiButton>
+  );
+}
+
+function RunLoadError({ message, ...retry }: RunLoadFailure) {
+  return (
+    <div className="flex h-full items-center justify-center px-6">
+      <div role="alert" className="rp-fade-rise w-full max-w-md rounded-lg border border-rp-danger-border bg-rp-danger-soft p-5">
+        <p className="text-14 font-semibold text-rp-danger">The run did not load.</p>
+        <p className="mb-3 mt-1 break-words text-13 text-rp-ink-muted">{message}</p>
+        <RetryLoadButton variant="secondary" {...retry} />
+      </div>
+    </div>
+  );
+}
+
+function RunRefreshNotice({ message, ...retry }: RunLoadFailure) {
+  return (
+    <div role="status" className="flex flex-shrink-0 flex-wrap items-center gap-x-2 gap-y-1 border-y border-rp-danger-border bg-rp-danger-soft px-4 py-2 text-13 text-rp-danger sm:px-5">
+      <span className="min-w-0">Could not refresh: {message} This run may be out of date.</span>
+      <RetryLoadButton variant="link" {...retry} />
     </div>
   );
 }
@@ -977,6 +1009,9 @@ export function RunDetail({ runId, routeBase, initialData, isReplay, onForkStart
   const selectedSpanId = usesRouteState ? routeSelectedSpanId : localSelectedSpanId;
   const [loading, setLoading] = useState(!initialData);
   const [notFound, setNotFound] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const retriedRef = useRef(false);
   const [agentTab, setAgentTab] = useState<"chat" | "tree">("chat");
   const [liveView, setLiveView] = useState<LiveView>({ base: initialData?.liveEvents ?? [], overlay: [], coverage: "legacy", lifecycle: null, generation: 0, coveredThrough: 0 });
   const liveEvents = useMemo(() => liveViewEvents(liveView), [liveView]);
@@ -1121,24 +1156,35 @@ export function RunDetail({ runId, routeBase, initialData, isReplay, onForkStart
     // publication. Retirement or a newer completion does revoke it.
     const canPublish = () => live() && lifecycle.publication === owner
       && owner.generation === lifecycle.generation && !controller.signal.aborted;
-    const publishFailure = () => {
+    const publishMissing = () => {
       lifecycle.publication = owner;
       setData(previous => canPublish() ? null : previous);
       setNotFound(previous => canPublish() ? true : previous);
+    };
+    // A failed read says nothing about the run, so it must not revoke an earlier
+    // completed read's publication; only retirement discards it.
+    const publishFailure = (message: string) => {
+      const canReport = () => live() && owner.generation === lifecycle.generation && !controller.signal.aborted;
+      setLoadError(previous => canReport() ? message : previous);
+      setLoading(previous => canReport() ? false : previous);
     };
     try {
       const res = await fetch(`/api/runs/detail/${lifecycle.runId}`, { signal: controller.signal });
       if (!isCurrent()) return;
       if (res.status === 404) {
-        publishFailure();
+        publishMissing();
         return;
       }
-      if (!res.ok) throw new Error(`Could not load run (${res.status})`);
+      if (!res.ok) {
+        publishFailure(`The local service answered with HTTP ${res.status}.`);
+        return;
+      }
       const j = await res.json() as DetailData;
       if (!isCurrent()) return;
       lifecycle.publication = owner;
       setData(previous => canPublish() ? j : previous);
       setNotFound(previous => canPublish() ? false : previous);
+      setLoadError(previous => canPublish() ? null : previous);
       setPublishedContext(previous => canPublish() ? owner.context : previous);
       const source = res.headers.get("X-RunPhantom-Live-Events");
       setLiveView(previous => {
@@ -1159,9 +1205,10 @@ export function RunDetail({ runId, routeBase, initialData, isReplay, onForkStart
           lifecycle, generation: owner.generation, coveredThrough: owner.sequence,
         };
       });
-    } catch {
+    } catch (error) {
       if (!isCurrent()) return;
-      publishFailure();
+      publishFailure(error instanceof SyntaxError ? "The local service sent a reply that could not be read."
+        : "The connection to the local service failed before the run arrived.");
     } finally {
       if (isCurrent()) {
         setLoading(previous => canPublish() ? false : previous);
@@ -1170,6 +1217,18 @@ export function RunDetail({ runId, routeBase, initialData, isReplay, onForkStart
       }
     }
   }, [lifecycle]);
+
+  const retryLoad = () => {
+    retriedRef.current = true;
+    setLoading(true);
+    void fetchData();
+  };
+  useLayoutEffect(() => {
+    if (loading || !retriedRef.current) return;
+    retriedRef.current = false;
+    // Success removes the focused Retry button; leave focus alone if it moved on.
+    if (document.activeElement === document.body) rootRef.current?.querySelector<HTMLElement>("[data-run-heading]")?.focus();
+  }, [loading]);
 
   useEffect(() => {
     const recovered = previousConnectionStatus.current !== "connected" && connectionStatus === "connected";
@@ -1211,6 +1270,8 @@ export function RunDetail({ runId, routeBase, initialData, isReplay, onForkStart
     if (initialData) return;
     setLoading(true);
     setNotFound(false);
+    setLoadError(null);
+    retriedRef.current = false;
     setData(null);
     setLiveView({ base: [], overlay: [], coverage: "legacy", lifecycle: null, generation: 0, coveredThrough: 0 }); setPublishedContext(null); setFocusedAgent(null); setAgentTab("chat"); setLocalTab("chat"); setLocalSelectedSpanId(null); setEditModal(null); fetchData();
   }, [runId, fetchData, initialData]);
@@ -1396,8 +1457,10 @@ export function RunDetail({ runId, routeBase, initialData, isReplay, onForkStart
     });
   }, [headerSpans, headerRun, agentRootIds, subAgentCount]);
 
-  if (loading) return <div role="status" className="flex h-full items-center justify-center gap-2 font-mono text-[11px] uppercase tracking-[0.14em] text-rp-ink-muted">Loading run <Dots /></div>;
-  if (notFound || !data?.run) return <TraceNotFound runId={runId} backPath={routeBase ?? "/runs"} />;
+  const loadFailure = loadError && !notFound ? { message: loadError, retrying: loading, onRetry: retryLoad } : null;
+  if (loadFailure && !data) return <RunLoadError {...loadFailure} />;
+  if (loading && !data) return <div role="status" className="flex h-full items-center justify-center gap-2 font-mono text-[11px] uppercase tracking-[0.14em] text-rp-ink-muted">Loading run <Dots /></div>;
+  if (notFound || !data?.run) return <TraceNotFound runId={runId} backPath={routeBase ?? "/runs"} rootRef={rootRef} />;
 
   const { run, spans, subAgents } = data;
   const paneData = publishedContext !== context && contextSnapshot?.context === context ? contextSnapshot.data : data;
@@ -1419,7 +1482,7 @@ export function RunDetail({ runId, routeBase, initialData, isReplay, onForkStart
     const tabStyle = (k: string) => runTabClass(agentTab === k);
 
     return (
-      <div className="h-full flex flex-col">
+      <div ref={rootRef} className="h-full flex flex-col">
         <ViewHeader
           title={agent.name}
           model={agent.model}
@@ -1438,6 +1501,7 @@ export function RunDetail({ runId, routeBase, initialData, isReplay, onForkStart
             trail: ancestors.map(ancestor => ({ name: ancestor.name, onOpen: () => setFocusedAgent(ancestor.root_span_id) })),
           }}
         />
+        {loadFailure && <RunRefreshNotice {...loadFailure} />}
         <div role="tablist" aria-label="Sub-agent views" aria-orientation="horizontal" onKeyDown={handleHorizontalTabKeys} className="flex flex-shrink-0 gap-1 overflow-x-auto border-b border-rp-line bg-rp-surface px-3 sm:px-4">
           <button type="button" id={agentOverviewTabId} className={tabStyle("chat")} role="tab" aria-selected={agentTab === "chat"} aria-controls={agentPanelId} tabIndex={agentTab === "chat" ? 0 : -1} onClick={() => setAgentTab("chat")}>Overview</button>
           <button type="button" id={agentSpansTabId} className={tabStyle("tree")} role="tab" aria-selected={agentTab === "tree"} aria-controls={agentPanelId} tabIndex={agentTab === "tree" ? 0 : -1} onClick={() => setAgentTab("tree")}>Span Tree</button>
@@ -1484,7 +1548,7 @@ export function RunDetail({ runId, routeBase, initialData, isReplay, onForkStart
   const tabStyle = (k: string) => runTabClass(activeTab === k);
 
   return (
-    <div className="h-full flex flex-col">
+    <div ref={rootRef} className="h-full flex flex-col">
       <ViewHeader
         title={runDisplayName(run)}
         model={model}
@@ -1509,6 +1573,7 @@ export function RunDetail({ runId, routeBase, initialData, isReplay, onForkStart
           userMessage: lastUserMessage,
         } : undefined}
       />
+      {loadFailure && <RunRefreshNotice {...loadFailure} />}
       {routeBase && <AttachedReportsLink runId={runId} />}
       <TraceAnnotations
         annotations={annotationsApi.annotations}

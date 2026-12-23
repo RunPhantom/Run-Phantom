@@ -290,10 +290,23 @@ for (const fault of ["403", "404", "503", "json", "transport"] as const) {
       ws.replay(); await expect.poll(async () => (await observations(page)).frames.length).toBeGreaterThan(before);
       releaseError.release();
       const recovered = await reads.next(0);
-      await expect(page.getByText("This trace is not available in the current workspace.", { exact: false })).toBeVisible();
+      const notice = page.getByRole("status").filter({ hasText: "Could not refresh:" });
+      if (fault === "404") {
+        await expect(page.getByText("This trace is not available in the current workspace.", { exact: false })).toBeVisible();
+      } else {
+        await expect(notice).toContainText({
+          "403": "The local service answered with HTTP 403.", "503": "The local service answered with HTTP 503.",
+          json: "The local service sent a reply that could not be read.",
+          transport: "The connection to the local service failed before the run arrived.",
+        }[fault]);
+        await expect(notice).toContainText("This run may be out of date.");
+        await expect(page.getByRole("button", { name: "Rename snapshot-0", exact: true })).toBeVisible();
+        await expect(page.getByText("This trace is not available in the current workspace.", { exact: false })).toHaveCount(0);
+      }
       await expect(page.getByRole("status").filter({ hasText: /^Loading run\s*$/ })).toHaveCount(0);
       recovered.release(); await recovered.delivered; await finished(recovered.request);
       await expect(page.getByRole("button", { name: "Rename snapshot-0", exact: true })).toBeVisible();
+      await expect(notice).toHaveCount(0);
     } finally { releaseError.release(); reads.dispose(); }
   });
 }
