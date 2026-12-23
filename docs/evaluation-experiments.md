@@ -1,6 +1,10 @@
 # Compare experiments and decide a release
 
-An experiment grades captured runs against one revision of a dataset. It keeps its own copy of the evidence, so its result never changes when a run, a dataset or a check changes later. If the trace of a graded run has other steps now, the page says so.
+An experiment grades captured runs against one revision of a dataset. It keeps its own copy of the evidence, so its result stays the same when a dataset or a check changes later.
+
+If a check, an input, a tag or an expected answer changes after the experiment, the release gate against the approved baseline says **Out of date** and gives no decision. Regrade the experiment, or run the dataset again.
+
+A result can still be taken back. When Run Phantom ran the agent itself and more steps of that run arrive after it was graded, the case changes to could not check, because the result was based on part of the run. Run it again with a longer [wait for late steps](dataset-runs.md#wait-for-late-steps). Runs that you chose with **Captured runs** keep their result, and the page says when their trace has other steps now.
 
 ## Read a result
 

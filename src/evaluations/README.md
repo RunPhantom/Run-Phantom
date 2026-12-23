@@ -21,7 +21,7 @@ Downloads still include the full experiment. Rubric templates are editable
 starting points. Applying one makes no network request and never grants
 permission to run a model.
 
-Choose **Review** on a result to focus its rating. Saving a case that leaves
+Open a case to rate it, and choose **Pass** or **Fail** under **Human review**. Saving a case that leaves
 the chosen filter moves on to the next case in it. Once a filter is empty,
 all cases are shown again. Filtering or switching cases keeps unfinished
 notes separate. They stay while you move between the Evaluations tabs, until
@@ -41,15 +41,15 @@ without sending any requests or changing the frozen experiment.
 1. Open an agent run and choose **Create regression case**. You can also open a dataset and choose to add a case, then paste a run or write one without a run.
 2. Read the input and the response that will be judged. If several responses could represent the result, select the step yourself.
 3. Keep, change or remove the suggested checks. Each shows whether this run passes it. A case built from a bad run should have at least one check that fails.
-4. Name the case for what goes wrong, choose a dataset or create one, and save. Saving adds one dataset revision.
-5. Choose a captured candidate run for every case and start an experiment. A later replay can supply another candidate run after its trace finishes.
+4. Name the case for what a good run must do, such as "One refund for each order", choose a dataset or create one, and save. Saving adds one dataset revision.
+5. Choose **Run and compare** on the dataset. It takes the newest captured run with the same input for each case, or sends the cases to your agent. See [Run and compare](../../docs/dataset-runs.md).
 6. Inspect each result and its evidence. Compare a baseline and candidate experiment against the same dataset revision, then add a separate human review where useful.
 
 The [guide to checks](../../docs/evaluation-checks.md) describes every check and how your own code can report one.
 
 To start from a tool call, open the step and choose **Create regression case**. The link carries only the run and span IDs. The tool is suggested as a check only when its step can be identified. If the capture is incomplete, redacted or truncated, the editor says what it could not read.
 
-Evaluation scores captured evidence. Starting an experiment does not automatically rerun registered agents or reproduce their environment. The recorded candidate input must match the frozen case input; missing, redacted or different inputs make the case inconclusive. This prevents unrelated tasks from appearing to prove an improvement.
+Evaluation scores captured evidence. **Captured runs** grades saved evidence and never calls your agent. **Run my agent** does call it. Neither reproduces the environment of the original run. The recorded candidate input must match the frozen case input; missing, redacted or different inputs make the case inconclusive. This prevents unrelated tasks from appearing to prove an improvement.
 
 Input matching and response checks operate on captured text. Prompts whose normalization would discard images, audio or files are unavailable for matching; identical text alone does not establish that two multimodal requests are the same.
 

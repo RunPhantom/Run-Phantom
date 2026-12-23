@@ -41,6 +41,71 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
   in a repository file. `runphantom eval run` decides a release from that file
   with exit codes 0, 1 and 2.
   ([#216](https://github.com/RunPhantom/Run-Phantom/pull/216))
+- **Live checks and repeated errors.** Checks that stay on and grade every new run,
+  and a count of errors that repeat, with a mark for errors that come back.
+  ([#231](https://github.com/RunPhantom/Run-Phantom/pull/231))
+- **Conversations against your agent.** Write what the user says at each turn and
+  what must be true, and play it against a local agent. A model can also play
+  the user, within a cost limit.
+  ([#224](https://github.com/RunPhantom/Run-Phantom/pull/224))
+- **Prompt runs.** Send a saved prompt to a model for every case of a dataset and
+  compare two revisions of the prompt.
+  ([#223](https://github.com/RunPhantom/Run-Phantom/pull/223))
+- **Check a fix.** Run one failed input again up to ten times and let its checks
+  decide, on the page or with `runphantom eval prove`. **Copy fix brief** hands
+  the failure to a coding agent.
+  ([#225](https://github.com/RunPhantom/Run-Phantom/pull/225))
+- **Your own command.** `runphantom eval exec` starts any command once per case and
+  decides the release gate.
+  ([#222](https://github.com/RunPhantom/Run-Phantom/pull/222))
+- **Review a run without checks.** Known problems in a run are found on your
+  machine. A model can answer further questions after you agree.
+  ([#229](https://github.com/RunPhantom/Run-Phantom/pull/229))
+- **Faster everyday screens.** Runs show what was asked first, Home groups failures by
+  error pattern, the run header has **Create regression case**, and **What
+  filled the prompt** shows the text sent in each model call.
+  ([#230](https://github.com/RunPhantom/Run-Phantom/pull/230))
+- **New checks and a case editor.** Say what must be true in plain words, start from
+  suggestions, and see at once what each check says about the run.
+  ([#218](https://github.com/RunPhantom/Run-Phantom/pull/218))
+- **Model judges with written requirements.** A judge answers each requirement and
+  names the step it relied on, within a call and cost limit. A local model can
+  be used.
+  ([#217](https://github.com/RunPhantom/Run-Phantom/pull/217))
+- **Conversation checks turn by turn.** Rehearse a scenario file or compare it with a
+  captured conversation.
+  ([#232](https://github.com/RunPhantom/Run-Phantom/pull/232))
+- **A page per task in Evaluations.** Overview, Datasets, Experiments, Conversations,
+  Live checks and Reports.
+  ([#203](https://github.com/RunPhantom/Run-Phantom/pull/203),
+  [#233](https://github.com/RunPhantom/Run-Phantom/pull/233))
+- **Matching runs to cases.** Find the captured runs that fit a dataset and see the
+  highest judge cost first.
+  ([#212](https://github.com/RunPhantom/Run-Phantom/pull/212))
+- **Registered local agents.** Send a saved dataset to an agent on this machine.
+  ([#202](https://github.com/RunPhantom/Run-Phantom/pull/202))
+- **Release limits.** Gate a release on time, tokens and cost as well.
+  ([#201](https://github.com/RunPhantom/Run-Phantom/pull/201))
+- **Review work.** Fill a review queue from a sample of failures, and sort experiment
+  reviews by failure, sample and disagreement.
+  ([#200](https://github.com/RunPhantom/Run-Phantom/pull/200),
+  [#210](https://github.com/RunPhantom/Run-Phantom/pull/210))
+- **Finding unstable cases.** See which cases fail only sometimes, and the first tool
+  call where two versions differ.
+  ([#198](https://github.com/RunPhantom/Run-Phantom/pull/198),
+  [#199](https://github.com/RunPhantom/Run-Phantom/pull/199))
+- **Protected drafts.** Unsaved case edits survive navigation, a reconnect and a
+  save from somewhere else, and a failed tool call can become a case.
+  ([#205](https://github.com/RunPhantom/Run-Phantom/pull/205))
+- **Watch a dataset.** See live results for new runs that match a saved case.
+  ([#206](https://github.com/RunPhantom/Run-Phantom/pull/206))
+- **Outcome evidence.** See what a connected application reported next to what the
+  agent said.
+  ([#207](https://github.com/RunPhantom/Run-Phantom/pull/207))
+- **More from the keyboard and from Home.** Reach runs, views and evaluations from the
+  keyboard, and act on failures from Home.
+  ([#204](https://github.com/RunPhantom/Run-Phantom/pull/204),
+  [#208](https://github.com/RunPhantom/Run-Phantom/pull/208))
 - **Home overview.** Opening Run Phantom now shows how your agents are doing:
   runs, error rate, p95 duration, tokens and cost for the last hour, day, week
   or month, each with a sparkline and a change against the previous window.
@@ -52,7 +117,7 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 - **Runs table.** Runs are a full-width table with status, agent, input
   preview, model, duration, tokens, cost, errors and start time. You can sort
   and filter it, choose columns, and select several runs to compare, export,
-  add to a test set or delete. New runs stream in live, and the list pauses
+  add to a dataset or delete. New runs stream in live, and the list pauses
   while you scroll or select.
   ([#178](https://github.com/RunPhantom/Run-Phantom/pull/178))
 - **Saved views.** Save the current Runs filters and sort as a named view. Views
@@ -288,6 +353,31 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
   stream in. The runs table sizes its columns to their content, and the span
   drawer keeps the time track visible at laptop widths.
   ([#191](https://github.com/RunPhantom/Run-Phantom/pull/191))
+- A tool counts as unused only with proof. A capture without a model call, or
+  with a masked reply, leaves the check open instead of passing it.
+  ([#234](https://github.com/RunPhantom/Run-Phantom/pull/234),
+  [#238](https://github.com/RunPhantom/Run-Phantom/pull/238),
+  [#241](https://github.com/RunPhantom/Run-Phantom/pull/241))
+- Captured text no longer loads remote images.
+  ([#220](https://github.com/RunPhantom/Run-Phantom/pull/220))
+- The trace database can be read only by its owner on macOS and Linux.
+  ([#221](https://github.com/RunPhantom/Run-Phantom/pull/221))
+- The Runs page, its filters and live capture stay fast with long histories, and
+  large captured texts no longer hold up the daemon.
+  ([#227](https://github.com/RunPhantom/Run-Phantom/pull/227),
+  [#235](https://github.com/RunPhantom/Run-Phantom/pull/235),
+  [#236](https://github.com/RunPhantom/Run-Phantom/pull/236))
+- Model calls with long prompts show their tokens and cost again, and a failed
+  model call shows the reason that the provider gave.
+  ([#228](https://github.com/RunPhantom/Run-Phantom/pull/228))
+- A failed refresh keeps the loaded run on the screen.
+  ([#240](https://github.com/RunPhantom/Run-Phantom/pull/240))
+- A refused start and an invalid port are explained in one line, and a busy
+  default port no longer separates the page from the daemon.
+  ([#226](https://github.com/RunPhantom/Run-Phantom/pull/226),
+  [#239](https://github.com/RunPhantom/Run-Phantom/pull/239))
+- Saved runs report a failed change and keep what was stored.
+  ([#237](https://github.com/RunPhantom/Run-Phantom/pull/237))
 
 ### Internal
 
