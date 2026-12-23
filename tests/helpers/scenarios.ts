@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { limit } from "./limit";
 import { childWaitMs } from "./state-wait";
 
 const root = path.resolve(import.meta.dir, "../..");
@@ -16,7 +17,9 @@ async function play(fixture: string, scenario: string) {
     expect(output).toContain("passed " + scenario);
   } finally { rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
 }
+/** Each scenario starts a daemon. On Windows that takes several times as long, and twenty at once came close to the time limit of each. */
+const inTurn = limit(process.platform === "win32" ? 6 : 20);
 /** Each scenario has its own process, home and daemon. Windows cannot check the owner of the policy file, so it has no local agents. */
 export function playScenarios(fixture: string, scenarios: Record<string, string>, { windows = false } = {}): void {
-  for (const [scenario, title] of Object.entries(scenarios)) test.concurrent.skipIf(process.platform === "win32" && !windows)(title, () => play(fixture, scenario), childWaitMs(60_000));
+  for (const [scenario, title] of Object.entries(scenarios)) test.concurrent.skipIf(process.platform === "win32" && !windows)(title, () => inTurn(() => play(fixture, scenario)), process.platform === "win32" ? 600_000 : 60_000);
 }

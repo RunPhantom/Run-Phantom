@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { availableParallelism } from "node:os";
 import path from "node:path";
+import { limit } from "./helpers/limit";
 
 /**
  * Files that mostly wait, or that use several processes anyway. Bun runs test files one after another, so together they
@@ -10,20 +11,16 @@ import path from "node:path";
  * To run one of them: `bun test --timeout 20000 ./tests/verification-backend.suite.ts`. The longest come first.
  */
 const suites = [
-  "evaluation-tool-evidence", "evaluation-w3-x-exec-command", "evaluation-w3-x-exec-result", "evaluation-w3-fix-loop-daemon", "team-evidence-http", "evidence-delete-anchors",
-  "verification-change-context-backend", "evaluation-w3-e-daemon", "evaluation-w3-g-prompt-runs", "verification-backend", "otlp-evidence", "evaluation-w3-d-batches", "prompt-comparison-store", "evaluation-w3-c-invariants", "verification-source-vite",
-  "upgrade-path-smoke",
+  "evaluation-tool-evidence", "evaluation-w3-x-exec-command", "team-evidence-http", "evidence-delete-anchors", "verification-change-context-backend", "evaluation-w3-e-daemon",
+  "evaluation-w3-x-exec-result", "evaluation-w3-g-prompt-runs", "evaluation-w3-fix-loop-daemon", "verification-backend", "otlp-evidence", "evaluation-w3-d-batches",
+  "prompt-comparison-store", "evaluation-w3-c-invariants", "verification-source-vite", "upgrade-path-smoke",
   "verification-source-backend", "verification-business-backend", "verification-tauri", "verification-causal-backend", "review-queue-watch", "prompt-comparison-owner", "verification-electron",
 ];
-/** Starting a process costs far more on Windows, so fewer run at once there. */
-const lanes = process.platform === "win32" ? 3 : availableParallelism() + 1;
+/** Each of these starts up to 20 daemons at once, and each daemon has a time limit. Two such files together come too close to it. */
+const crowded = new Set(["evaluation-w3-x-exec-command", "evaluation-w3-x-exec-result", "evaluation-w3-fix-loop-daemon", "evaluation-w3-d-batches"]);
 
-let free = lanes;
-const waiting: Array<() => void> = [];
-async function inLane(work: () => Promise<void>): Promise<void> {
-  if (free > 0) free--; else await new Promise<void>(resolve => { waiting.push(resolve); });
-  try { await work(); } finally { const next = waiting.shift(); if (next) next(); else free++; }
-}
+/** Starting a process costs far more on Windows, so fewer run at once there. */
+const inLane = limit(process.platform === "win32" ? 3 : availableParallelism() + 1), inCrowd = limit(1);
 
 const root = path.resolve(import.meta.dir, "..");
 // Files that ran before this one in the same process may have left their own settings behind.
@@ -55,11 +52,12 @@ test("a suite that proves nothing does not pass", () => {
   expect(() => { assertPassed("empty", 0, null, " 0 pass\n 0 fail\nRan 0 tests across 1 file. [5.00ms]\n"); }).toThrow("empty did not report its tests");
 });
 
-for (const suite of suites) test.concurrent(suite, () => inLane(async () => {
+const run = async (suite: string) => {
   const child = Bun.spawn([process.execPath, "--no-orphans", "test", "--timeout", "20000", `./tests/${suite}.suite.ts`], { cwd: root, env, stdin: "ignore", stdout: "pipe", stderr: "pipe", timeout: LIMIT_MS, killSignal: "SIGKILL" });
   const [code, output, errors] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   // Printed as a whole, so that the lines of two files never mix.
   console.log(output + errors);
   assertPassed(suite, code, child.signalCode, output + errors);
-  // The limit counts from the start of the file. This one also covers the wait for a lane.
-}), 4 * LIMIT_MS);
+};
+// The limit counts from the start of the file. This one also covers the wait for a lane. A crowded file waits without taking one.
+for (const suite of suites) test.concurrent(suite, () => crowded.has(suite) ? inCrowd(() => inLane(() => run(suite), true)) : inLane(() => run(suite)), 4 * LIMIT_MS);
