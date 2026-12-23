@@ -241,3 +241,20 @@ test("a lost answer while the dataset is made does not make a second one", async
   await saveCase(page, "Lost", 2);
   expect(await (await request.get(`${url}/api/evaluations/datasets`)).json()).toHaveLength(1);
 });
+
+test("a filter that is changed right after another keeps both changes", async ({ page, request, runPhantom: { url } }) => {
+  const revision = await refundDataset(request, url, [{ name: "Refund", tags: ["money"], rules: [JSON_CHECK] }, { name: "Parcel", rules: [JSON_CHECK] }]);
+  await page.goto(`${url}/evaluations/datasets/${revision.datasetId}?version=latest&q=nothing`);
+  await expect(page.getByText("No cases match these filters.")).toBeVisible();
+  const browser = await page.context().newCDPSession(page);
+  await browser.send("Emulation.setCPUThrottlingRate", { rate: 20 });
+  await page.getByRole("button", { name: "Clear filters" }).click();
+  await page.getByRole("combobox", { name: "Tag", exact: true }).selectOption("money");
+  await page.getByRole("searchbox", { name: "Search cases" }).pressSequentially("refund");
+  await browser.send("Emulation.setCPUThrottlingRate", { rate: 1 });
+  await expect(page.getByRole("link", { name: /^Refund/ })).toBeVisible();
+  await expect(page.getByRole("link", { name: /^Parcel/ })).toHaveCount(0);
+  await expect(page).toHaveURL(/version=latest&q=refund&tag=money|version=latest&tag=money&q=refund/);
+  await page.reload();
+  await expect(page.getByRole("searchbox", { name: "Search cases" })).toHaveValue("refund");
+});

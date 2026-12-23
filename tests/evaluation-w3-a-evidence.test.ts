@@ -133,6 +133,11 @@ describe("a tool that the model asked for and no step shows", () => {
         expect(snapshot(agent(), model("ask", { ...prompt, "gen_ai.output.messages": asked() }), lookup)).not.toHaveProperty("toolInventory");
       }
     });
+    test("a long step stored before receipts were kept is no less clear than a short one", () => {
+      snapshot(agent(), model("ask", { "gen_ai.input.messages": "p".repeat(L.MAX_PAYLOAD_BYTES), "gen_ai.output.messages": '[{"role":"assistant","parts":[{"type":"text","content":"ok"}]}]' }), lookup);
+      sql().query("UPDATE spans SET otlp_evidence=NULL WHERE id='ask'").run();
+      expect(loadSnapshot("run")).toMatchObject({ toolInventory: "reconciled", reportedChecks: { complete: true } });
+    });
     test("a long prompt never becomes the input of a case by accident", () => {
       const chat = (tools: string) => snapshot({ ...model("root", { "gen_ai.input.messages": '[{"role":"system","parts":[{"type":"text","content":"You are a bot"}]},{"role":"user","parts":[{"type":"text","content":"Refund 4471"}]}]',
         "gen_ai.output.messages": '[{"role":"assistant","parts":[{"type":"text","content":"ok"}]}]', "gen_ai.tool.definitions": tools }) });

@@ -123,7 +123,7 @@ export interface SnapshotSpan {
   start_time_ms?: number | null; end_time_ms?: number | null; duration_ms?: number | null;
   model?: string | null; provider?: string | null; input_tokens?: number | null; output_tokens?: number | null;
   attributes: string | null; otlp_evidence?: string | null; unavailable?: PayloadUnavailable;
-  /** What is left of a model step without its prompt, when the whole step is over the limit. */
+  /** What is left of a model step without its prompt, when the whole step is over the limit. Null means withheld. */
   reply?: { attributes: string | null; receipt: string | null };
 }
 export interface SnapshotMetrics {

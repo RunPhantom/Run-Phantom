@@ -36,7 +36,7 @@ export function readLongAttributes(db: Database, runId: string, spans: readonly 
   for (const { id, failed, attributes, receipt } of rows) {
     const span = byId.get(id)!;
     if (failed) span.status = "ERROR";
-    if (span.span_type === "LLM_GENERATION") span.reply = { attributes: span.unavailable!.attributes ? attributes : span.attributes, receipt: span.unavailable!.otlpEvidence ? receipt : span.otlp_evidence ?? null };
+    if (span.span_type === "LLM_GENERATION") span.reply = { attributes: span.unavailable!.attributes ? attributes : span.attributes, receipt: span.unavailable!.otlpEvidence ? receipt : span.otlp_evidence ?? "" };
     else if (attributes !== null) { span.attributes = attributes; span.unavailable!.attributes = false; }
   }
 }
