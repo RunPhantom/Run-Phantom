@@ -13,7 +13,7 @@ import { consentOf, JudgeLimit } from "./RegradeDialog";
 
 /** Fills the gaps of a baseline with captured runs. The daemon refuses a run for a case that already has usable evidence. */
 export function BaselineRunsDialog({ plan, name, exclude, onClose, onDone }: { plan: RegradePlan; name: string; exclude: ReadonlySet<string>; onClose: () => void; onDone: () => void }) {
-  const gaps = plan.cases.filter(item => item.evidence !== "frozen"), focus = useReturnFocus();
+  const gaps = plan.cases.filter(item => item.acceptsRun), focus = useReturnFocus();
   const matches = useQuery({ queryKey: ["evaluations", "candidates", plan.datasetId, plan.toVersion], queryFn: ({ signal }) => evaluationsApi.candidates(plan.datasetId, plan.toVersion, signal), retry: 1, gcTime: 0 });
   const [chosen, setChosen] = useState<Record<string, string>>({}), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [failing, setFailing] = useState<string[]>([]), [accepted, setAccepted] = useState(false), [calls, setCalls] = useState(0), [cost, setCost] = useState("0.50"), [agreed, setAgreed] = useState(false);

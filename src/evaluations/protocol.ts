@@ -256,7 +256,9 @@ export interface AdoptKeysRequest { key: string; expectedVersion: number }
 
 export interface RegradePlan {
   experimentId: string; datasetId: string; fromVersion: number; toVersion: number; toHash: string;
-  cases: Array<{ caseId: string; caseName: string; evidence: "frozen" | "needsRun" | "inputChanged" | "newCase"; reason: string | null; rulesChanged: boolean }>;
+  cases: Array<{ caseId: string; caseName: string; evidence: "frozen" | "needsRun" | "inputChanged" | "newCase"; reason: string | null; rulesChanged: boolean;
+    /** False when the saved run already settled the case, so that another run would be refused. */
+    acceptsRun: boolean }>;
   removedCases: string[];
   judge: { calls: number; estimatedCostUsd: number | null };
 }

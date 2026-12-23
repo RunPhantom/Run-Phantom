@@ -113,6 +113,7 @@ describe("regrading", () => {
     run("bad", "Answer", { tools: ["issue_refund"] }); run("good"); const first = dataset([{ rules: [never("issue_refund")] }]), before = await grade(first, ["bad"]); await approve(before, { acceptFailures: true });
     for (const names of [["issue_refund"], ["issue_refund", "other"]]) {
       const next = edit({ ...first, version: names.length + 1 }, cases => cases.map(item => ({ ...item, name: `Renamed ${names.length}`, rules: [{ kind: "tools", operation: "forbidden", names }] })));
+      expect((await api(`/experiments/${before.id}/regrade-plan`)).body.cases[0]).toMatchObject({ evidence: "needsRun", acceptsRun: false });
       expect(await api(`/experiments/${before.id}/regrade`, { name: "R", version: next.version, mode: "rules", assignments: [{ caseId: first.cases[0].id, runId: "good" }], acceptFailures: true })).toMatchObject({ status: 409, body: { error: expect.stringContaining("already failed a check") } });
     }
   });
@@ -137,6 +138,12 @@ describe("regrading", () => {
     const third = edit(second, cases => [...cases, { id, name: "B", input: input!, tags, rules }]), candidate = await grade(third, ["b", "b"]), last = await regrade(middle.id, third.version, { allowMissing: true });
     expect(last).toMatchObject({ partial: { missing: [{ caseName: "B", reason: "newCase" }] }, derivedFrom: { removedCases: ["B"] } });
     expect((await api(`/compare?baseline=approved&candidate=${candidate.id}`)).body).toMatchObject({ baselineId: last.id, newCases: [{ caseId: id }], removedCases: ["B"] });
+  });
+  test("of two removed cases with one name, one coming back never hides the other", async () => {
+    run("a"); const first = dataset([{ name: "Kept" }, { name: "B" }, { name: "B" }]), before = await grade(first, ["a", "a", "a"]), second = edit(first, cases => cases.slice(0, 1)), { id, name, input, tags, rules } = first.cases[1];
+    const middle = await regrade(before.id, second.version), third = edit(second, cases => [...cases, { id, name, input: input!, tags, rules }]);
+    const one = await regrade(middle.id, third.version, { allowMissing: true }), two = await regrade(one.id, third.version, { allowMissing: true });
+    expect([one, two].map(item => item.derivedFrom!.removedCases)).toEqual([["B"], ["B"]]);
   });
   test("every pass of a batch is regraded together, under a new batch", async () => {
     run("a"); run("b", "Refused"); const first = dataset([{}]), { pendingCase } = await import("../src/evaluations/service"), { loadSnapshot } = await import("../src/evaluations/loader");

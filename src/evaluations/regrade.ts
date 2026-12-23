@@ -32,6 +32,10 @@ export function parseRegradeRequest(value: unknown): RegradeRequest {
 const sameInput = (a: string | null, b: string | null) => a !== null && b !== null && normalizeEvaluationInput(a) === normalizeEvaluationInput(b);
 const isJudge = (rule: Rule) => rule.kind === "rubric";
 
+/** A recorded call stays a fact, even where the old evidence cannot show that no other call was missed. */
+const hasFailed = (item: DatasetCase, { checks, snapshot }: CaseResult) => checks.some(check => check.status === "fail") || item.rules.some(rule => !isJudge(rule) && evaluateRule(rule, snapshot).status === "fail");
+const wasJudged = (item: DatasetCase, { checks }: CaseResult) => item.rules.some(isJudge) && checks.some(check => check.source === "llm");
+
 /** Whether one saved run can still answer the checks of `item`. */
 function savedEvidence(item: DatasetCase, saved: CaseResult): Pick<PlannedCase, "evidence" | "reason"> {
   const { snapshot } = saved;
@@ -100,12 +104,13 @@ function readSource(id: string, version: number, mode: Mode): Source {
         cost = cost === null || known === null ? null : cost + known;
       });
     }
-    return { caseId: item.id, caseName: item.name, ...worst, rulesChanged };
+    const saved = requested.results.find(result => result.caseId === item.id);
+    return { caseId: item.id, caseName: item.name, ...worst, rulesChanged, acceptsRun: worst.evidence !== "frozen" && passes.length === 1 && !(saved && sameInput(item.input, saved.snapshot.input) && (hasFailed(item, saved) || wasJudged(item, saved))) };
   });
   const present = new Set(revision.cases.map(item => item.id));
   // Names that an earlier regrade already removed stay, or a second one would hide them. A case that came back under its own ID is no longer removed.
   const before = [...requested.derivedFrom?.removedCases ?? []], earlier = before.length ? ancestors(requested) : [];
-  for (const { id } of revision.cases) if (!requested.results.some(result => result.caseId === id)) {
+  for (const { id } of revision.cases) if (!requested.results.some(result => result.caseId === id) && !requested.partial?.missing.some(item => item.caseId === id)) {
     const known = earlier.flatMap(source => source.results.filter(result => result.caseId === id))[0], at = known ? before.indexOf(known.caseName) : -1;
     if (at >= 0) before.splice(at, 1);
   }
@@ -130,11 +135,10 @@ function assignedCase(item: DatasetCase, assignment: Assignment, saved: CaseResu
   if (snapshot.origin !== undefined) throw new EvaluationError("A prompt run cannot stand in for a run of your agent", 409);
   if (saved && sameInput(item.input, saved.snapshot.input)) {
     const name = listNames([item.name]), { checks, case: { rules } } = saved, code = item.rules.filter(rule => !isJudge(rule));
-    // A recorded call stays a fact, even where the old evidence cannot show that no other call was missed.
-    if (checks.some(check => check.status === "fail") || code.some(rule => evaluateRule(rule, saved.snapshot).status === "fail")) {
+    if (hasFailed(item, saved)) {
       throw new EvaluationError(`The saved run for ${name} already failed a check, and another run cannot replace it. Start a new experiment and approve that one instead.`, 409);
     }
-    if (item.rules.some(isJudge) && checks.some(check => check.source === "llm")) {
+    if (wasJudged(item, saved)) {
       throw new EvaluationError(`A model judge passed the saved run for ${name}, and another run could be judged differently. Start a new experiment and approve that one instead.`, 409);
     }
     const passed = [...rules.filter((rule, index) => !isJudge(rule) && checks[index]?.status === "pass"), ...code.filter(rule => evaluateRule(rule, saved.snapshot, { frozenEvidence: true }).status === "pass")];
