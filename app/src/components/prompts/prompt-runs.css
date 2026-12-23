@@ -95,6 +95,9 @@
 @media (max-width: 1023px) { .prompt-run-setup, .prompt-run-start { grid-template-columns: minmax(0, 1fr); } .prompt-start-action { padding-top: 0; } }
 @media (max-width: 640px) {
   .prompt-run-result { padding: 16px; }
+  .prompt-table :is(th, td) { padding-right: 10px; }
+  .prompt-table thead th { white-space: normal; }
+  .prompt-table :is(th, td):last-child { padding-right: 0; }
   .prompt-panel { padding: 16px; }
   .prompt-facts { grid-template-columns: minmax(0, 1fr); gap: 12px; }
   .prompt-form-row { grid-template-columns: minmax(0, 1fr); }
