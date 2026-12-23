@@ -1,25 +1,22 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
-import { evaluationsApi, type DatasetCaseDraft, type DatasetRevision } from "../../api/evaluations";
+import { EVALUATION_LIMITS } from "../../../../src/evaluations/protocol";
+import { evaluationsApi, type DatasetRevision } from "../../api/evaluations";
 import type { ReviewCheck } from "../../api/run-review";
+import { savedDraft } from "../evaluations/case-save";
 import { Button } from "../ui/button";
 import { Input, Select } from "../ui/input";
 
-const NEW = "", MAX_CASES = 50, MAX_RULES = 8, MAX_NAME = 128, LAST = "runphantom:run-review-dataset";
+const { MAX_CASES, MAX_RULES, MAX_NAME } = EVALUATION_LIMITS, NEW = "", LAST = "runphantom:run-review-dataset";
 const remembered = () => { try { return localStorage.getItem(LAST) ?? NEW; } catch { return NEW; } };
 const remember = (id: string) => { try { localStorage.setItem(LAST, id); } catch { /* The choice is only a convenience. */ } };
-
-/** Every field of a saved case goes back unchanged, so adding one check never alters another case. */
-const draftOf = ({ id, name, input, sourceRunId, sourceSpanId, tags, rules, key, expectedAnswer }: DatasetRevision["cases"][number]): DatasetCaseDraft => ({
-  id, name, tags, rules, ...(input === null ? {} : { input }), ...(sourceRunId ? { sourceRunId } : {}), ...(sourceSpanId ? { sourceSpanId } : {}), ...(key === undefined ? {} : { key }), ...(expectedAnswer === undefined ? {} : { expectedAnswer }),
-});
 
 interface Saved { datasetId: string; datasetName: string; version: number; caseId: string; existed: boolean }
 /** A run gets one case, and each finding adds a check to it. The same check is never added twice. */
 async function save({ check, runId, datasetId, datasetName, caseName }: { check: ReviewCheck; runId: string; datasetId: string; datasetName: string; caseName: string }): Promise<Saved> {
   const revision = datasetId === NEW ? await evaluationsApi.createDataset(datasetName) : await evaluationsApi.revision(datasetId);
-  const cases = revision.cases.map(draftOf), own = cases.find(item => item.sourceRunId === runId), has = (rule: unknown) => own?.rules.some(other => JSON.stringify(other) === JSON.stringify(rule));
+  const cases = revision.cases.map(savedDraft), own = cases.find(item => item.sourceRunId === runId), has = (rule: unknown) => own?.rules.some(other => JSON.stringify(other) === JSON.stringify(rule));
   const rules = check.rules.filter(rule => !has(rule));
   const result = (saved: DatasetRevision, existed: boolean): Saved => ({ datasetId: saved.datasetId, datasetName: saved.datasetName, version: saved.version, existed, caseId: saved.cases.find(item => item.sourceRunId === runId)!.id });
   if (own && !rules.length) return result(revision, true);
