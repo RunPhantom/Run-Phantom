@@ -158,9 +158,15 @@ export class StandingStore {
         day[row.status]++;
         if (row.notFinished) notFinished++;
       }
-      const unchecked = this.db.query(`SELECT u.reason,r.started_at startedAt FROM standing_unchecked u JOIN runs r ON r.id=u.run_id JOIN run_arrivals a ON a.run_id=u.run_id
-        WHERE u.check_id=? AND u.revision=? AND (r.started_at>=? OR a.last_at>=?)`).all(id, check.revision, from, from) as Array<{ reason: Unchecked; startedAt: number }>;
-      for (const { reason, startedAt } of unchecked) if (reason === "missed") miss(startedAt); else unknownAgent++;
+      // While the check is on, a run with new steps is found again below. Without it, the run may have named its agent since.
+      const noted = this.db.query(`SELECT u.run_id runId,u.reason,r.started_at startedAt FROM standing_unchecked u JOIN runs r ON r.id=u.run_id JOIN run_arrivals a ON a.run_id=u.run_id
+        WHERE u.check_id=? AND u.revision=? AND (r.started_at>=? OR a.last_at>=?) AND NOT (? AND a.writes<>a.checked_writes)`).all(id, check.revision, from, from, Number(check.enabled)) as Array<{ runId: string; reason: Unchecked; startedAt: number }>;
+      for (const { reason, startedAt } of noted) if (reason === "missed") miss(startedAt);
+      const unclaimed = noted.filter(({ reason }) => reason === "unknownAgent").map(({ runId }) => runId);
+      if (unclaimed.length) for (const run of this.runs.select("r.id IN (SELECT value FROM json_each(?))", [JSON.stringify(unclaimed)])) {
+        const reason = whyUnchecked(check, run);
+        if (reason === "unknownAgent") unknownAgent++; else if (reason === "missed") miss(run.startedAt);
+      }
       if (check.enabled) for (const run of this.#uncheckedNow(queued)) {
         const isQueued = waitingIds.has(run.id), reason = whyUnchecked(check, run);
         if (!reason || !isQueued && run.arrivedAt < check.updatedAt || run.arrivedAt < from) continue;

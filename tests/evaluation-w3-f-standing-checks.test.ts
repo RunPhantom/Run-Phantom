@@ -414,3 +414,16 @@ test("a run whose agent became known leaves the count of runs without one", asyn
   expect(trend.unknownAgent).toBe(0);
   expect(totals(trend)).toEqual({ ...NONE, pass: 1 });
 });
+
+test("a run without an agent is counted once when more of its steps arrive, and not at all once it names another agent", async () => {
+  const check = await live.check(noErrors, { agent: "support-agent" });
+  await live.ingest("lost", [{ id: "lookup", parent: "root", attributes: tool("lookup") }]);
+  live.pass(300_000);
+  await live.ingest("lost", [{ id: "more", parent: "root", attributes: tool("lookup") }]);
+  expect(await live.trend(check.id)).toMatchObject({ unknownAgent: 1, waiting: 0 });
+  live.pass(300_000);
+  expect((await live.trend(check.id)).unknownAgent).toBe(1);
+  await put(check, { enabled: false });
+  await live.ingest("lost", [root("code-agent")]);
+  expect(await live.trend(check.id)).toMatchObject({ unknownAgent: 0, missed: 0 });
+});
