@@ -330,7 +330,7 @@ export function parseOtlpRequest(body: any, ambiguousTags?: WeakSet<object>): Pa
         const legacyToolName = first(attrs, "ai.toolCall.name", "tool.name", "lk.function_tool.name");
         const spanType = inferSpanType(operationId, traceloopKind, typeof legacyToolName === "string" && !!legacyToolName, runPhantomSpanKind, allAttrs);
         // The reply is read from the events too. Without the reason beside it, a reply that was cut off looks finished.
-        const finish = spanType === "TOOL_CALL" || allAttrs["gen_ai.response.finish_reasons"] !== undefined ? [] : eventFinishReasons(events);
+        const finish = spanType === "TOOL_CALL" || !["", "[]", "undefined"].includes(String(allAttrs["gen_ai.response.finish_reasons"]).trim()) ? [] : eventFinishReasons(events);
         if (finish.length) allAttrs["gen_ai.response.finish_reasons"] = JSON.stringify(finish);
         const toolName = legacyToolName ?? (spanType === "TOOL_CALL" ? getAttr(attrs, "gen_ai.tool.name") : undefined);
         const toolCallName = typeof toolName === "string" && toolName ? toolName : undefined;

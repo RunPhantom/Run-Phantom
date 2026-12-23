@@ -97,9 +97,21 @@ describe("a reply that was stopped, as only its event says", () => {
     // The stored copy of a long message is short, and it could have asked for a tool.
     for (const reason of ["stop", "end_turn"]) for (const rule of [text("contains", "way"), ...(name.includes("too long") ? [] : [tools("forbidden")])]) expect([reason, judge(rule, ...steps(reason))]).toEqual([reason, "pass"]);
   });
+  test("of several calls the last reason counts, also when it came before", () => {
+    const turn = (...reasons: string[]) => [agent({ events: reasons.map((reason): [string, Values] => ["gen_ai.choice", { message: "On its way", finish_reason: reason }]) }), ...reasons.map((_, index) => model({ id: index + 2, at: 1 + index * 10, end: 9 + index * 10, events: [["gen_ai.choice", { message: "On its way" }]] }))];
+    expect([judge(text("contains", "way"), ...turn("length", "stop", "length")), judge(text("contains", "way"), ...turn("stop", "length", "stop"))]).toEqual(["inconclusive", "pass"]);
+  });
+  test("an attribute without a reason does not hide the one of the event", () => {
+    for (const empty of ["", "[]"]) expect(judge(text("contains", "way"), agent(), model({ values: { ...CHAT, "gen_ai.response.finish_reasons": empty }, events: [["gen_ai.choice", { message: "On its way", finish_reason: "length" }]] }))).toBe("inconclusive");
+  });
   test("a reply in JSON with such a field states no reason", () => {
     expect(judge(text("contains", "length"), agent(), model({ events: [["gen_ai.choice", { message: '{"finish_reason":"length"}' }]] }))).toBe("pass");
   });
+});
+
+test("a step that lists the tools it asks for leaves each of them open", () => {
+  const listed: Step = { id: 3, parent: 1, at: 10, end: 19, values: { "gen_ai.operation.name": "dispatch", "gen_ai.tool.name": [REFUND, "lookup"] } };
+  expect(judge(tools("forbidden"), agent(), model(), listed)).toBe("inconclusive");
 });
 
 test("a tool that was asked for twice and ran once leaves the count open", () => {

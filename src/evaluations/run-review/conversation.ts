@@ -1,4 +1,4 @@
-import { eventFinishReasons, recordedEvents } from "../../spans/adapters/library-messages";
+import { eventFinishReasons, lastPlaces, recordedEvents } from "../../spans/adapters/library-messages";
 import { parseJsonOrRaw } from "../../spans/adapters/helpers";
 
 /** One thing a model was shown or produced. The order is the order of the conversation. */
@@ -193,7 +193,7 @@ function nestedFinish(value: unknown, found: string[], part = false, depth = 0):
 export function finishReasons(attributes: Fields): string[] {
   const found: string[] = [];
   for (const [key, value] of Object.entries(attributes)) if (FINISH_KEY.test(key)) collectReasons(value, found);
-  return [...new Set(found)];
+  return lastPlaces(found);
 }
 /** Every reason that a model call gives for its end. What its attributes state directly comes before anything found inside the recorded response. */
 export function readFinish(attributes: Fields, output: string | null, indexed = expandIndexed(attributes)): string[] {

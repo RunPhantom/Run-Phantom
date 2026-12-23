@@ -127,14 +127,16 @@ export function eventConversation(events: readonly SpanEventInput[]): Conversati
 }
 
 const FINISH = /^(?:gen_ai\.)?(?:response\.)?(?:finish_?reasons?|stop_?reason)$/i;
+/** Each value once, where it stands last. The last reason is the one about the end of the run. */
+export const lastPlaces = (values: readonly string[]): string[] => [...new Set([...values].reverse())].reverse();
 /** Why the model stopped, as the events of a response state it: beside the message, or in it. */
 export function eventFinishReasons(events: readonly SpanEventInput[]): string[] {
   const stated = (source: unknown) => Object.entries(row(decode(source)) ?? {}).flatMap(([key, value]) => FINISH.test(key) ? [decode(value)].flat() : []);
-  return [...new Set(events.filter(({ name }) => name.startsWith("gen_ai.") && !MESSAGE_EVENT.test(name)).flatMap(({ attributes }) => {
+  return lastPlaces(events.filter(({ name }) => name.startsWith("gen_ai.") && !MESSAGE_EVENT.test(name)).flatMap(({ attributes }) => {
     const body = row(decode(attributes["gen_ai.event.content"])), message = attributes.message ?? body?.message, lists = [attributes["gen_ai.output.messages"], attributes["gen_ai.completion"]];
     // As text, a message has to name a speaker, because the reply itself can be JSON with such a field.
     return [...stated(attributes), ...stated(body), ...(typeof message === "string" && !wrappedMessage(message) ? [] : stated(message)), ...lists.flatMap(items => list(items).flatMap(stated))];
-  }).filter((reason): reason is string => typeof reason === "string" && !!reason.trim()))];
+  }).filter((reason): reason is string => typeof reason === "string" && !!reason.trim()));
 }
 
 const rows = (items: readonly unknown[]): Row[] => items.map(row).filter((item): item is Row => item !== null);

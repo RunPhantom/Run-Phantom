@@ -215,7 +215,7 @@ export class ToolNames {
 
 /** Several calls share one attribute, with a comma between them. */
 export function namedTools(attributes: Entry): ToolRequest[] {
-  const [names, ids] = ["gen_ai.tool.name", "gen_ai.tool.call.id"].map(key => [attributes[key]].flat().flatMap(value => typeof value === "string" ? value.split(",") : []).map(item => item.trim()).filter(Boolean));
+  const [names, ids] = ["gen_ai.tool.name", "gen_ai.tool.call.id"].map(key => [typeof attributes[key] === "string" && attributes[key].trim().startsWith("[") ? parseWhole(attributes[key]) : attributes[key]].flat().flatMap(value => typeof value === "string" ? value.split(",") : []).map(item => item.trim()).filter(Boolean));
   if (names.length && ids.length && names.length !== ids.length) return names.map(name => ({ id: null, name: identity(name) }));
   return Array.from({ length: Math.max(names.length, ids.length) }, (_, index) => ({ id: callId(ids[index]), name: identity(names[index]) }));
 }
