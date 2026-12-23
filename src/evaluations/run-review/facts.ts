@@ -253,6 +253,8 @@ function reviewRepeats(calls: readonly ReviewCall[], { modelCalls }: ReviewEvide
     } else if (same && circles && between.includes("unknown")) draft("note", "It returned the same answer each time. Other tools ran in between, and what they changed is not known.");
     else if (same) draft(circles ? "problem" : "note", WAITING.test(found[0]) ? "It was waiting for something that had not finished." : done.length >= LOOP ? "It returned the same answer each time. The agent went in circles." : "It returned the same answer each time, so the later calls added cost and no information.");
   }
+  const twice = [...new Set(calls.filter(call => call.twice).map(call => shown(call.name)))].slice(0, 3).join(", ");
+  if (twice) return { drafts, any: [...groups.values()].some(group => group.length > 1), gap: `Two steps for ${twice} carry the same call ID at the same time. They were read as one call that two tracing libraries recorded.` };
   return { drafts, gap: open.length ? `Whether ${[...new Set(open)].join(", ")} was meant to run more than once could not be decided.` : null, any: [...groups.values()].some(group => group.length > 1) };
 }
 

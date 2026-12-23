@@ -183,6 +183,10 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
+- One tool call that two tracing libraries recorded no longer counts as two.
+  "At most one refund" failed and the review reported a repeated refund,
+  although there was one call, and a check that expects two calls passed. Every
+  check that counts calls now decides only when both readings agree.
 - Searching for "error" or "failed" now finds failed runs and ranks them first.
   ([#170](https://github.com/RunPhantom/Run-Phantom/pull/170))
 - Runs are marked interrupted only after ten minutes of silence and real

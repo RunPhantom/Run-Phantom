@@ -75,6 +75,13 @@ function markRepeats(snapshot: Snapshot, spans: readonly CapturedSpan[], limit: 
 const cost = (result: ToolResultEvidence) => size({ result });
 const shed = ({ source }: ToolResultEvidence): ToolResultEvidence => ({ status: "shed", source, format: null, value: null });
 
+const RESPONSE_IDS = ["gen_ai.response.id", "ai.response.id", "llm.response.id"];
+/** Two tracing libraries can write a step each for one model call. A server that numbers its responses gives two calls the same ID, but not at the same time. */
+function isSameResponse({ attributes: left, row: a }: CapturedSpan, { attributes: right, row: b }: CapturedSpan): boolean {
+  const [id, other] = [left, right].map(attributes => RESPONSE_IDS.map(key => attributes?.[key]).find(value => typeof value === "string" && value));
+  return id !== undefined && id === other && a.start_time_ms! <= b.end_time_ms! && b.start_time_ms! <= a.end_time_ms!;
+}
+
 /** SDKs that wrap a model call in a span of their own name the inner one after it: ai.generateText and ai.generateText.doGenerate. */
 function countModelCalls(spans: readonly CapturedSpan[]): number | null {
   const calls = new Map(spans.filter(span => span.row.span_type === "LLM_GENERATION").map(span => [span.row.id, span]));
@@ -85,6 +92,7 @@ function countModelCalls(spans: readonly CapturedSpan[]): number | null {
     if (typeof inner === "string" && typeof name === "string" && inner.startsWith(`${name}.`)) wrappers.add(outer.row.id);
   }
   const real = [...calls.values()].filter(call => !wrappers.has(call.row.id));
+  if (real.some((call, index) => real.slice(0, index).some(other => isSameResponse(call, other)))) return null;
   // Any other nesting may describe one request twice, so the count is unknown.
   return real.some(call => enclosing(call).some(outer => !wrappers.has(outer.row.id))) ? null : real.length;
 }

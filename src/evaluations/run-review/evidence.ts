@@ -34,6 +34,8 @@ export interface ReviewCall {
   absorbed: boolean;
   /** The same call was recorded twice: a framework step around a client step. */
   copy: boolean;
+  /** Another step carries the same call ID at the same time, so this may be one call or two. */
+  twice?: true;
   /** Made in an earlier turn. It explains the reply and is no part of this run. */
   prior: boolean;
 }
@@ -168,6 +170,13 @@ function assemble(snapshot: Snapshot, run: { last_updated_at: number; finished: 
     if (!outer) continue;
     call.absorbed ||= outer.failure === null;
     call.copy ||= outer.name === call.name && sameInput(outer.args, call.args);
+  }
+  // Two tracing libraries can write a step each for one call. The step that holds more is kept, and a failure is never dropped.
+  for (const { spanId, sameCallAs } of snapshot.tools) {
+    const call = bySpan.get(spanId), first = sameCallAs === undefined ? undefined : bySpan.get(sameCallAs);
+    if (!call || !first || call.copy || first.copy) continue;
+    const known = (item: ReviewCall) => Number(item.failure !== null) * 4 + Number(item.argsKnown) * 2 + Number(item.resultKnown), [kept, dropped] = known(call) > known(first) ? [call, first] : [first, call];
+    dropped.copy = true; kept.twice = true;
   }
   const written = snapshot.output.spanId, author = modelCalls.find(call => call.spanId === written) ?? modelCalls.at(-1) ?? null;
   const spans = runErrorEvidenceFromSpans(rows);

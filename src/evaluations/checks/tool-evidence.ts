@@ -41,13 +41,15 @@ const MAX_REPEATS = 20;
  * Two tracing libraries can write a step each for one call, but an agent can also run one request twice. So a check that
  * counts calls decides only if both readings give the same answer.
  */
-export function countedOnce<R>(evaluate: (rule: R, snapshot: Snapshot) => CheckOutcome): (rule: R, snapshot: Snapshot) => CheckOutcome {
+export function countedOnce<R, O extends CheckOutcome>(evaluate: (rule: R, snapshot: Snapshot) => O): (rule: R, snapshot: Snapshot) => O | CheckOutcome {
   return (rule, snapshot) => {
     const outcome = evaluate(rule, snapshot), repeats = snapshot.tools.filter(tool => tool.sameCallAs !== undefined);
     if (!repeats.length || outcome.status === "inconclusive") return outcome;
-    const { toolCalls } = snapshot.metrics, without = (count: number) => {
-      const dropped = new Set(repeats.slice(0, count).map(({ spanId }) => spanId));
-      return evaluate(rule, { ...snapshot, tools: snapshot.tools.filter(({ spanId }) => !dropped.has(spanId)), metrics: { ...snapshot.metrics, toolCalls: toolCalls === null ? null : toolCalls - count } });
+    const { toolCalls, errorSpans } = snapshot.metrics, failed = new Set(snapshot.tools.filter(tool => tool.error).map(tool => tool.spanId)), without = (count: number) => {
+      const left = repeats.slice(0, count), dropped = new Set(left.map(({ spanId }) => spanId));
+      // A failure that only the repeated step states is still the only record of it.
+      const twice = left.filter(tool => tool.error && failed.has(tool.sameCallAs!)).length;
+      return evaluate(rule, { ...snapshot, tools: snapshot.tools.filter(({ spanId }) => !dropped.has(spanId)), metrics: { ...snapshot.metrics, toolCalls: toolCalls === null ? null : toolCalls - count, errorSpans: errorSpans === null ? null : errorSpans - twice } });
     };
     // Any number of the repeated steps may be calls of their own.
     const agreed = repeats.length <= MAX_REPEATS && repeats.every((_, index) => without(index + 1).status === outcome.status);
