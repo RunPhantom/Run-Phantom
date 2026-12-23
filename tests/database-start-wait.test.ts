@@ -18,9 +18,9 @@ function start(code: string) {
   children.push(child);
   return child;
 }
-/** Another copy updates the database for this long. */
+/** A daemon updates the database for this long. */
 async function updating(ms: number, journal = "WAL"): Promise<void> {
-  const other = start(`const { Database } = require("bun:sqlite"); const db = new Database(${JSON.stringify(database)}); db.exec("PRAGMA journal_mode=${journal}"); db.exec("BEGIN IMMEDIATE"); console.log(1); setTimeout(() => { db.exec("COMMIT"); process.exit(); }, ${ms})`);
+  const other = start(`const { Database } = require("bun:sqlite"); const lock = new Database(${JSON.stringify(`${database}.hook-owner.lock`)}, { create: true }), db = new Database(${JSON.stringify(database)}); lock.exec("BEGIN EXCLUSIVE"); db.exec("PRAGMA journal_mode=${journal}"); db.exec("BEGIN IMMEDIATE"); console.log(1); setTimeout(() => { db.exec("COMMIT"); process.exit(); }, ${ms})`);
   await other.stdout.getReader().read();
 }
 
@@ -48,10 +48,6 @@ test("a database that stays locked is not a reason to delete it", async () => {
 
 test("a daemon that loses the race for the database is refused before it opens it", async () => {
   await updating(55_000);
-  const lock = new Database(`${database}.hook-owner.lock`, { create: true });
-  try {
-    lock.exec("BEGIN EXCLUSIVE");
-    const second = start(`const { createServer } = await import(${JSON.stringify(path.resolve(import.meta.dir, "../src/server"))}); createServer(0).then(() => process.exit(0), error => { console.log(error.reason ?? error.message); process.exit(3); })`);
-    expect((await new Response(second.stdout).text()).trim()).toBe("occupied"); expect(await second.exited).toBe(3);
-  } finally { lock.close(); }
+  const second = start(`const { createServer } = await import(${JSON.stringify(path.resolve(import.meta.dir, "../src/server"))}); createServer(0).then(() => process.exit(0), error => { console.log(error.reason ?? error.message); process.exit(3); })`);
+  expect((await new Response(second.stdout).text()).trim()).toBe("occupied"); expect(await second.exited).toBe(3);
 }, TEST_TIMEOUT_MS);

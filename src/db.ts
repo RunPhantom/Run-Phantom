@@ -21,6 +21,7 @@ import { clearEvaluationExtras } from "./evaluations/clear-extras";
 import { EvidenceError } from "./evaluations/evidence-protocol";
 import { bridgeLegacyFindingMigration } from "./db/legacy-finding-migration";
 import { migrateDatabase } from "./db/migrate";
+import { databaseInUse } from "./daemon-process";
 
 const RUNPHANTOM_DB_PATH_ENV_VAR = "RUNPHANTOM_DB_PATH";
 
@@ -137,14 +138,14 @@ export function ensureDatabaseFile(): string {
   }
 }
 
-/** An update of a large database on a slow disk takes this long at most. A copy that starts meanwhile waits for it. */
-const UPDATE_WAIT_MS = 60_000;
+/** A daemon can update a large database on a slow disk for this long. Another writer is not known to end, so it is reported early. */
+const UPDATE_WAIT_MS = 60_000, REQUEST_WAIT_MS = 1_000;
 
 const isLocked = (error: unknown) => /^SQLITE_(?:BUSY|LOCKED)/.test(String((error as { code?: unknown } | null)?.code));
 
 /** SQLite refuses to change the journal of a locked database at once, whatever its busy timeout. */
-function useWriteAheadLog(database: Database): void {
-  for (const deadline = Date.now() + UPDATE_WAIT_MS; ;) {
+function useWriteAheadLog(database: Database, waitMs: number): void {
+  for (const deadline = Date.now() + waitMs; ;) {
     try { database.exec("PRAGMA journal_mode = WAL"); return; }
     catch (error) { if (!isLocked(error) || Date.now() >= deadline) throw error; }
     Bun.sleepSync(50);
@@ -153,7 +154,7 @@ function useWriteAheadLog(database: Database): void {
 
 export function openingError(error: unknown, dbPath: string): Error {
   if (isLocked(error)) return new Error(
-    `The Run Phantom database at ${dbPath} is in use by another process, for example a copy that is updating it. Nothing was changed. Wait for it to finish or stop it, then try again.`);
+    `The Run Phantom database at ${dbPath} is locked by another process, for example a copy that is updating it. Nothing was changed. Wait for it to finish or stop it, then try again.`);
   return new Error(
     `Failed to migrate Run Phantom DB at ${dbPath}: ${(error as Error).message}\n` +
       `If you do not need the local trace history, run: runphantom reset`,
@@ -168,8 +169,9 @@ export function getDrizzleDb(): RunPhantomDb {
   _sqliteDb = new Database(actualDbPath, { create: true });
   _drizzleDb = drizzle(_sqliteDb, { schema });
   try {
-    _sqliteDb.exec(`PRAGMA busy_timeout = ${UPDATE_WAIT_MS}`);
-    useWriteAheadLog(_sqliteDb);
+    const waitMs = databaseInUse(actualDbPath) ? UPDATE_WAIT_MS : REQUEST_WAIT_MS;
+    _sqliteDb.exec(`PRAGMA busy_timeout = ${waitMs}`);
+    useWriteAheadLog(_sqliteDb, waitMs);
     restrictDatabaseFiles(actualDbPath);
     // Apple's SQLite overwrites deleted rows by default; the one bundled with Bun elsewhere leaves them readable in the file.
     _sqliteDb.exec("PRAGMA secure_delete = ON");
@@ -200,7 +202,7 @@ export function getDrizzleDb(): RunPhantomDb {
     _sqliteDb.exec("PRAGMA foreign_keys = ON");
     _sqliteDb.exec("PRAGMA legacy_alter_table = OFF");
     validateLegacyUpgrade?.();
-    _sqliteDb.exec("PRAGMA busy_timeout = 1000");
+    _sqliteDb.exec(`PRAGMA busy_timeout = ${REQUEST_WAIT_MS}`);
   } catch (err) {
     closeDb();
     throw openingError(err, dbPath);

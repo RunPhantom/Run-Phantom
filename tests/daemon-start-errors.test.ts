@@ -108,7 +108,9 @@ test("two starts at once both succeed while the database takes long to update", 
   const holder = Bun.spawn([process.execPath, "-e", `const { Database } = require("bun:sqlite"); const db = new Database(${JSON.stringify(database())}); db.exec("PRAGMA journal_mode=WAL"); db.exec("BEGIN IMMEDIATE"); console.log(1); setTimeout(() => process.exit(), 7000)`], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
   children.push(holder); await holder.stdout.getReader().read();
   const port = await freePort(), env = { RUNPHANTOM_PORT: String(port) };
-  const starts = await Promise.all([run(["start"], env), run(["start"], env)]);
+  // The first one is recorded as soon as its daemon runs. Before that both would try out the port at the same moment.
+  const first = run(["start"], env); await until(() => existsSync(state("pid")));
+  const starts = await Promise.all([first, run(["start"], env)]);
   const pid = await healthyPid(port); if (pid) detached.push(pid);
   expect(starts.map(start => [start.status, start.stderr])).toEqual([[0, ""], [0, ""]]);
 }, TEST_TIMEOUT_MS);
