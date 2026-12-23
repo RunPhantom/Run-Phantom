@@ -1,4 +1,4 @@
-import { libraryRequests } from "../spans/adapters/library-messages";
+import { endsAsking } from "../spans/adapters/library-messages";
 import { withoutEllipsis } from "./empty-reply";
 import { isReplyless } from "./own-model-calls";
 import { finishReasons, holdsAdkResponse, readFinish, readShown, readReply } from "./run-review/conversation";
@@ -188,7 +188,7 @@ export function runEnding(evidence: EndingEvidence): RunEnding {
     if (before) return before;
     const said = call.attributes ? readReply(call.attributes, call.output) : { text: call.output ?? "", asks: false };
     // A request can stand only in an event of the call, beside words that are no reply yet.
-    said.asks ||= libraryRequests(call.attributes ?? {}, call.events ?? []).length > 0;
+    said.asks ||= endsAsking(call.attributes ?? {}, call.events ?? []);
     known.set(call, said);
     return said;
   };

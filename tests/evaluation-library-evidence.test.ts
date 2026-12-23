@@ -134,10 +134,34 @@ test("of two agents that state their replies in events, the one with the last wo
   expect(snapshot({ id: 9, at: 0, end: 300 }, ...one(1, 0, "This is about billing."), ...one(3, 100, "fine")).output).toMatchObject({ value: "fine", source: "terminalGeneration", complete: true });
 });
 
-test("an agent that stopped on a request for a tool has no reply of its own", () => {
-  const asks = { message: { role: "assistant", content: "I will refund it", tool_calls: call } };
-  const steps = [agent({ events: [["gen_ai.choice", asks]] }), model({ events: [["gen_ai.choice", asks]] })];
-  for (const rule of [text("contains", "refund"), tools("forbidden")]) expect(judge(rule, ...steps)).toBe("inconclusive");
+describe("an agent that stopped on a request for a tool has no reply of its own", () => {
+  const said = "I will refund it", shapes: [string, Values][] = [
+    ["tool_calls", { content: said, tool_calls: call }], ["function_call", { content: said, function_call: { name: REFUND, arguments: "{}" } }], ["tool_use", { content: [{ type: "text", text: said }, { type: "tool_use", id: "c1", name: REFUND, input: {} }] }],
+    ["functionCall", { parts: [{ text: said }, { functionCall: { name: REFUND, args: {} } }] }], ["toolUse", { content: [{ text: said }, { toolUse: { toolUseId: "c1", name: REFUND, input: {} } }] }], ["a call without a name", { parts: [{ type: "text", content: said }, { type: "tool_call", id: "c1" }] }],
+  ];
+  test.each(shapes)("%s", (_, body) => {
+    const message = { role: "assistant", ...body }, ran: Step = { id: 3, parent: 1, at: 10, end: 19, values: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": REFUND, "gen_ai.tool.call.id": "c1", "gen_ai.tool.call.result": "ok" } };
+    const inEvents = [agent({ events: [["gen_ai.choice", { message }]] }), model({ events: [["gen_ai.choice", { message }]] }), ran];
+    const inAttributes = [agent({ values: { "gen_ai.output.messages": [message] } }), model({ values: { ...CHAT, "gen_ai.output.messages": [message] }, events: [] }), ran];
+    for (const steps of [inEvents, inAttributes]) {
+      expect(snapshot(...steps).output.source).not.toBe("agentRoot");
+      expect(judge(text("contains", "refund"), ...steps)).toBe("inconclusive");
+    }
+  });
+});
+
+describe("of two agents that state everything in messages", () => {
+  const messages = (role: string, content: string, more: object[] = []) => [{ role, parts: [{ type: "text", content }, ...more] }];
+  const pair = (own: number, at: number, reply: object[], stated = reply): Step[] => { const asked = { "gen_ai.input.messages": messages("user", "Where?") };
+    return [agent({ id: own, parent: 9, at, end: at + 90, values: { ...asked, ...(stated.length ? { "gen_ai.output.messages": stated } : {}) } }), model({ id: own + 1, parent: own, at: at + 1, end: at + 80, values: { ...CHAT, ...asked, "gen_ai.output.messages": reply }, events: [] })]; };
+  const entry: Step = { id: 9, at: 0, end: 300 }, first = pair(1, 0, messages("assistant", "Routed to billing"));
+  test("the last one counts, and the question stays known", () => {
+    for (const stated of [undefined, []]) expect(snapshot(entry, ...first, ...pair(3, 100, messages("assistant", "fine"), stated))).toMatchObject({ input: "Where?", output: { value: "fine", complete: true } });
+  });
+  test("the first one does not answer for a second one that stopped on a request", () => {
+    const steps = [entry, ...first, ...pair(3, 100, messages("assistant", "I will refund", [{ type: "tool_call", id: "c1", name: REFUND, arguments: {} }]))];
+    for (const rule of [text("contains", "Routed"), text("notContains", "sorry"), tools("forbidden")]) expect(judge(rule, ...steps)).not.toBe("pass");
+  });
 });
 
 test("the reply of an agent that recorded its whole turn is what it said after the last tool", () => {

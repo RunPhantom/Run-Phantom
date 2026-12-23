@@ -140,8 +140,10 @@ function isStructural(receipt: string | null, stored: Record<string, unknown>): 
   } catch { return false; }
 }
 
-/** Whether an agent step states its reply only as a message. With several such agents, the model call that ended last shows which one had the last word. */
-const repliesInMessages = ({ row, attrs, output }: SpanView): boolean => output === lastGenAiReply(attrs["gen_ai.output.messages"]) || /"name":\s?"gen_ai\.(?:choice|content\.completion|client\.inference\.operation\.details)"/.test(receiptOf(row) ?? "");
+const OWN_TEXT = { input: ["runphantom.input", "traceloop.entity.input", "tool.input", "input.value"], output: ["runphantom.output", "traceloop.entity.output", "tool.output", "output.value", "final_result"] };
+const IN_EVENTS = { input: /"name":\s?"gen_ai\.(?:user\.message|content\.prompt|client\.inference\.operation\.details)"/, output: /"name":\s?"gen_ai\.(?:choice|content\.completion|client\.inference\.operation\.details)"/ };
+/** Whether an agent step states its question or its reply only in messages. */
+const onlyInMessages = ({ row, attrs }: SpanView, side: "input" | "output"): boolean => !OWN_TEXT[side].some((key) => attrs[key] !== undefined) && (attrs[`gen_ai.${side}.messages`] !== undefined || IN_EVENTS[side].test(receiptOf(row) ?? ""));
 
 /** Whether a reply was read from span events of which some are missing. A response attribute can still hold all of it. */
 function hasCutEvents({ row, attrs, output }: SpanView, stored: ModelEvents | null): boolean {
@@ -287,7 +289,8 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
   const speaker = innerAgent ?? (agentRoots.length === 1 ? agentRoots[0] : undefined);
   if (speaker && speaker.output === null && !speaker.row.unavailable?.output) speaker.output = lastGenAiReply(speaker.attrs["gen_ai.output.messages"]) ?? null;
   const agentsWith = (text: "input" | "output") => {
-    const own = agentRoots.filter((view) => view[text] !== null);
+    // With several agents, the first and the last model call show who was asked and who had the last word. One of them may have stopped before its reply.
+    const own = agentRoots.filter((view) => view[text] !== null && (agentRoots.length === 1 || !onlyInMessages(view, text)));
     return own.length || !innerAgent || innerAgent[text] === null ? own : [innerAgent];
   };
   const generationProvenanceKnown = generations.every((view) => view.attrsAvailable
@@ -301,7 +304,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     if (selected.output === null) throw new EvaluationError("Selected response span has no readable output payload");
     source = "selected";
   } else {
-    const stated = agentsWith("output").filter((view) => view.complete), rootOutputs = stated.length > 1 && stated.every(repliesInMessages) ? [] : stated;
+    const rootOutputs = agentsWith("output").filter((view) => view.complete);
     if (rootOutputs.length === 1) { selected = rootOutputs[0]; source = "agentRoot"; }
     else if (rootOutputs.length > 1) warn("Multiple agent roots contain output; select the intended response span.");
     else if (generationProvenanceKnown) {

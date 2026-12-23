@@ -45,6 +45,7 @@ function block(item: Row): Row {
   if (use) return { type: "tool_call", id: use.toolUseId, name: use.name, arguments: use.input };
   if (used) return { type: "tool_call_response", id: used.toolUseId, response: textOf(used.content) };
   if (typeof item.type === "string" && TEXT_BLOCK.has(item.type)) return text(item.content ?? item.text);
+  if (item.type === "tool_use" || item.type === "function_call") return { type: "tool_call", id: item.id ?? item.call_id, name: item.name, arguments: item.input ?? decode(item.arguments) };
   if (item.type === undefined) return { type: item.thought === true ? "reasoning" : "text", content: item.text };
   return item;
 }
@@ -76,9 +77,10 @@ function parts(content: unknown): Row[] {
 
 function toolCalls(value: unknown): Row[] {
   const calls = decode(value);
-  return Array.isArray(calls) ? calls.flatMap(call => {
+  return Array.isArray(calls) ? calls.flatMap((call): Row[] => {
     const item = row(call), target = row(item?.function) ?? item;
-    return item && target && typeof target.name === "string" ? [{ type: "tool_call", id: item.id, name: target.name, arguments: decode(target.arguments) }] : [];
+    // A request without a name is still a request, so it is kept as something that is no text.
+    return item && target && typeof target.name === "string" ? [{ type: "tool_call", id: item.id, name: target.name, arguments: decode(target.arguments) }] : [{ type: "other", value: { type: "tool_call" } }];
   }) : [];
 }
 
@@ -96,7 +98,8 @@ function wrappedMessage(value: unknown): Row | null {
 function message(role: string, source: Row): Row | null {
   const wrapped = wrappedMessage(source.message), from = wrapped ?? source;
   const content = wrapped ? from.parts ?? from.content : source.parts ?? source.content ?? source.message;
-  const all = [...parts(content), ...toolCalls(from.tool_calls ?? source.tool_calls)];
+  const older = from.function_call ?? source.function_call;
+  const all = [...parts(content), ...toolCalls(from.tool_calls ?? source.tool_calls), ...(older ? toolCalls([{ function: older }]) : [])];
   if (!all.length) return null;
   const id = source.id ?? from.tool_call_id;
   if (role === "tool" && all.every(item => item.type === "text")) {
@@ -144,10 +147,23 @@ export const list = (value: unknown): Row[] => { const items = decode(value); re
 
 const spoken = (value: unknown, role: string): Row[] => rows(list(value).map(item => message(roleOf(item.role ?? role), item)));
 
-/** An agent can record its whole turn. Its reply is the last message, unless that ends with a request for a tool. The same rule as `lastGenAiReply`. */
-export function finalReply(messages: readonly Row[]): Row[] {
-  const last = messages.at(-1), role = roleOf(last?.role ?? "assistant");
-  return last && role === "assistant" && list(message(role, last)?.parts).at(-1)?.type !== "tool_call" ? [last] : [];
+const REQUEST = /^(?:tool[-_]?(?:calls?|use)|function[-_]?call)$/i;
+const isRequestPart = (value: unknown): boolean => { const part = row(value); return !!part && (REQUEST.test(String(part.type)) || ["functionCall", "function_call", "toolUse"].some(key => !!part[key]) || part.type === "other" && isRequestPart(part.value)); };
+/** Whether a message ends with a request for a tool, in the form of any provider, also when the request has no name. */
+function endsWithRequest(item: Row): boolean {
+  const from = wrappedMessage(item.message) ?? item, body = decode(from.parts ?? from.content), calls = decode(from.tool_calls ?? item.tool_calls);
+  return Array.isArray(calls) && calls.length > 0 || !!from.function_call || !!item.function_call || isRequestPart(Array.isArray(body) ? body.at(-1) : body) || isRequestPart(list(message("assistant", item)?.parts).at(-1));
+}
+/** An agent can record its whole turn or the whole conversation. Its reply is the last message, if the agent wrote it and it does not end with a request for a tool. */
+export function finalMessage(messages: readonly unknown[]): Row | null {
+  const last = row(messages.at(-1));
+  return last && roleOf(last.role ?? "assistant") === "assistant" && !endsWithRequest(last) ? last : null;
+}
+
+/** Whether the response that a step states as messages ends with a request for a tool. */
+function asksInMessages(messages: unknown): boolean {
+  const last = list(messages).at(-1);
+  return !!last && roleOf(last.role ?? "assistant") === "assistant" && endsWithRequest(last);
 }
 
 /** A message list, or the text alone. */
@@ -178,6 +194,11 @@ export function libraryConversation(attrs: Row, given: readonly SpanEventInput[]
   if (attrs[ADK_REQUEST] !== undefined || attrs[ADK_RESPONSE] !== undefined) return adkConversation(attrs);
   const events = eventConversation(given);
   return events.input.length || events.output.length ? events : eventConversation(recordedEvents(attrs.events));
+}
+
+/** Whether a model call ended with a request for a tool, in its messages or in events. Such words are no reply yet. */
+export function endsAsking(attributes: Record<string, unknown>, events: readonly SpanEventInput[]): boolean {
+  return asksInMessages(attributes["gen_ai.output.messages"]) || asksInMessages(libraryConversation(attributes, events).output) || libraryRequests(attributes, events).length > 0;
 }
 
 /** The tools a model call asked for, where its reply is not in the GenAI attributes. */

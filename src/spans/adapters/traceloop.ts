@@ -1,3 +1,4 @@
+import { finalMessage } from "./library-messages";
 import type { SpanAdapter, AdapterMatch } from "./types";
 import type { NormalizedMessage } from "../normalized";
 import { extractContent, lastUserText, parseJsonOrRaw, roleOrUnknown } from "./helpers";
@@ -162,17 +163,10 @@ export function readGenAiConversation(input: unknown, output: unknown, system: u
   return { messages, userMessage: lastUserText(messages), systemPrompt, output: outputText };
 }
 
-/**
- * The reply that an agent step states as messages. Such a step can list the whole conversation, so only its last message is
- * the reply, and only if it does not end with a request for a tool.
- */
+/** The text of the reply that an agent step states as messages, in its attributes or its events. */
 export function lastGenAiReply(messages: unknown): string | undefined {
-  if (typeof messages !== "string") return undefined;
-  const parsed = parseJsonOrRaw(messages), last: unknown = Array.isArray(parsed) ? parsed.at(-1) : undefined;
-  if (!last || typeof last !== "object" || /^(?:user|system|tool)$/.test(String((last as Record<string, unknown>).role))) return undefined;
-  const { parts, content, tool_calls: calls, function_call: call } = last as Record<string, unknown>, list: unknown[] = Array.isArray(parts) ? parts : Array.isArray(content) ? content : [];
-  if (call || Array.isArray(calls) && calls.length || /^(?:tool[-_]?(?:call|use)|function_?call)$/i.test(String((list.at(-1) as Record<string, unknown> | undefined)?.type))) return undefined;
-  const text = genAiHasTextContent(last) ? genAiTextContent(last) : "";
+  const parsed = typeof messages === "string" ? parseJsonOrRaw(messages) : messages, last = Array.isArray(parsed) ? finalMessage(parsed) : null;
+  const text = last && genAiHasTextContent(last) ? genAiTextContent(last) : "";
   return text.trim() ? text : undefined;
 }
 

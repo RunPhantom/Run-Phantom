@@ -1,6 +1,6 @@
-import { ADK_REQUEST, ADK_RESPONSE, eventConversation, finalReply, libraryConversation, list, present, type Row, type SpanEventInput } from "./library-messages";
+import { ADK_REQUEST, ADK_RESPONSE, eventConversation, libraryConversation, list, present, type Row, type SpanEventInput } from "./library-messages";
 import { parseJsonOrRaw } from "./helpers";
-import { readGenAiConversation } from "./traceloop";
+import { lastGenAiReply, readGenAiConversation } from "./traceloop";
 import type { AdapterInput, SpanAdapter } from "./types";
 
 /** Model calls. On a stored span the message list is in the input payload. */
@@ -80,9 +80,9 @@ export function surroundingPayload(spanType: AdapterInput["spanType"], attrs: Ad
   }
   if (spanType !== "AGENT_ROOT") return {};
   const found = eventConversation(events);
-  const read = readGenAiConversation([], finalReply(found.output.length ? found.output : list(attrs["gen_ai.output.messages"])), null);
+  const reply = lastGenAiReply(found.output.length ? found.output : attrs["gen_ai.output.messages"]);
   const final = attrs.final_result;
-  return { input: question(found.input.length ? found.input : list(attrs["gen_ai.input.messages"])), output: (read.output?.trim() ? read.output : undefined) ?? (present(final) && attrs["gen_ai.agent.name"] !== undefined ? String(final) : undefined) };
+  return { input: question(found.input.length ? found.input : list(attrs["gen_ai.input.messages"])), output: reply ?? (present(final) && attrs["gen_ai.agent.name"] !== undefined ? String(final) : undefined) };
 }
 
 /**
