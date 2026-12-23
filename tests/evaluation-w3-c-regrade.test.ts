@@ -221,6 +221,20 @@ describe("regrading", () => {
     expect(all.map(item => [item.results[0].runId, item.derivedFrom!.experimentId])).toEqual(passes.map((item, index) => [["a", "b"][index], item.experiment.id]));
     expect((await api(`/experiments/${all[0].id}/report`)).body.gate).toMatchObject({ decision: "blocked" });
   });
+  test("a batch is not given back while any of its passes would no longer hold", async () => {
+    run("a", "Answer", { tools: ["issue_refund"] }); run("b"); const first = dataset([{ rules: [never("issue_refund")] }]), { pendingCase } = await import("../src/evaluations/service"), { loadSnapshot } = await import("../src/evaluations/loader");
+    const passes = ["a", "b"].map((id, index) => app.service.enqueue({ name: "Batch", revision: first, results: [pendingCase(first.cases[0], id, loadSnapshot(id))], origin: { batch: { id: "old", pass: index + 1, passes: 2, minPassing: 1 } } }));
+    await Promise.all(passes.map(item => item.finished));
+    const whole = async (id: string) => { const all = store.batchPasses(store.getExperiment(id).batch!.id); for (const item of all) await app.finished(item.id); return store.batchPasses(all[0].batch!.id); };
+    const source = passes[0].experiment.id, old = await whole((await regrade(source, first.version)).id);
+    expect(old.map(item => item.verdict)).toEqual(["fail", "pass"]);
+    sql().exec(`UPDATE spans SET attributes='{"gen_ai.response.finish_reasons":["length"]}' WHERE id='model'`);
+    for (const { id } of [...passes.map(item => item.experiment), ...old]) markUnreconciled(id, "ending");
+    // Asked from the pass that failed, and still fails, the other one counts too.
+    const again = await whole((await regrade(source, first.version)).id);
+    expect(again.map(item => item.verdict)).toEqual(["fail", "inconclusive"]);
+    expect((await regrade(source, first.version)).id).toBe(again[0].id);
+  });
   test("a batch is regraded as a whole or not at all, and a broken one is not given back", async () => {
     run("a"); const first = dataset([{}]), { pendingCase } = await import("../src/evaluations/service"), { loadSnapshot } = await import("../src/evaluations/loader");
     const pass = (batch: string, index: number, passes: number) => app.service.enqueue({ name: "Batch", revision: first, results: [pendingCase(first.cases[0], "a", loadSnapshot("a"))], origin: { batch: { id: batch, pass: index + 1, passes, minPassing: 1 } } });

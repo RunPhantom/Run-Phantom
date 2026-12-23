@@ -132,8 +132,14 @@ describe("a call that cannot reply says nothing about the reply", () => {
     expect(cut.output.value).toBe(CUT);
     // The other way round, a good reply stays one when the call beside it fails.
     expect(run([model("a", 10, "stop"), call("s", 20, { status: "ERROR" })]).ending).toBe("finished");
-    // Where nothing else was asked, it is the work of the agent.
+    // Where nothing else was asked, it is the work of the agent. A model that one of its tools asked does not change that.
     expect(run([call("s", 20, { status: "ERROR" })], silent).ending).toBe("modelFailed");
+    const inTool = [tool("t", 10, { end: 19 }), model("n", 12, "stop", "A text for the picture.", { parent_span_id: "t" })];
+    expect(run([...inTool, call("s", 20, { status: "ERROR" })], { output_payload: "Done." }).ending).toBe("modelFailed");
+    // Nor does it make up for an agent that ended in an error, below a request or as a chain of its own.
+    const crashed: Row = { id: "agent", at: 5, end: 18, name: "agent", span_type: "AGENT_ROOT", status: "ERROR" };
+    expect(run([crashed, call("s", 20)], { span_type: "INTERNAL", name: "POST /chat" }).ending).toBe("failed");
+    expect(run([{ ...crashed, span_type: "INTERNAL", name: "chain" }, model("a", 10, "stop", undefined, { parent_span_id: "agent" }), call("s", 20)], null).ending).toBe("failed");
   });
 });
 describe("a run that finished", () => {
