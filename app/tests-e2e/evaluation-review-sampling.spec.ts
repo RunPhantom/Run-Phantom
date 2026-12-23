@@ -22,6 +22,7 @@ test("review a failure group, reconcile a disagreement and preview a rubric", as
   await expect(coverage.getByRole("button", { name: "All cases 1" })).toHaveAttribute("aria-pressed", "true");
   await page.goto(`${url}/evaluations/datasets/${rev.datasetId}`);
   await page.getByRole("combobox", { name: "Rule type", exact: true }).first().selectOption("rubric");
+  await page.getByRole("combobox", { name: "How it is judged", exact: true }).first().selectOption("score");
   await page.getByText("Start with a rubric template").first().click();
   await page.getByRole("combobox", { name: "Rubric template", exact: true }).first().selectOption({ label: "Grounding in supplied context" });
   const text = page.getByRole("textbox", { name: "Rubric", exact: true }).first();

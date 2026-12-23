@@ -39,6 +39,7 @@
 .judge-table tbody th { font-weight: 500; overflow-wrap: anywhere; }
 .judge-table [data-number] { font-variant-numeric: tabular-nums; }
 .judge-table [data-wrong="true"] { color: var(--rp-danger); font-weight: 500; }
+.judge-trial-cases tbody th { min-width: 120px; }
 .judge-trial-cases td:last-child { min-width: 180px; color: var(--rp-ink-muted); overflow-wrap: anywhere; }
 @container evaluations (max-width: 860px) { .judge-trial-grid { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 600px) {

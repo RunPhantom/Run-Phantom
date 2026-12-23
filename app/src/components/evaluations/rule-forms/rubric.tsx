@@ -9,7 +9,7 @@ import { judgesApi } from "../../../api/evaluations-b";
 import { Button } from "../../ui/button";
 import { fieldClassName, Input } from "../../ui/input";
 import { Field, Select } from "../field";
-import { listed, PROVIDER_NAMES, requirementId, sentText } from "../judge-text";
+import { PROVIDER_NAMES, requirementId, sentText } from "../judge-text";
 import { RubricPresets } from "../RubricPresets";
 
 export const DEFAULT_JUDGE_MODEL = "gpt-6-luna";
@@ -125,7 +125,7 @@ export function RubricForm({ draft, onChange, source, expectedAnswer = "" }: { d
         {([["toolPath", "Tool steps and their arguments"], ["toolResults", "Tool results"], ["expectedAnswer", "The expected answer of the case"]] as const).map(([name, label]) => <label key={name} className="judge-option">
           <input type="checkbox" checked={evidence[name] === true} disabled={name === "toolResults" && !evidence.toolPath} onChange={event => setEvidence(name, event.target.checked)} />{label}</label>)}
       </fieldset>
-      <p className="rp-field-hint">{draft.provider === "local" ? "Gives" : "Sends"} {listed([sentText(sends)])} to {PROVIDER_NAMES[draft.provider]}. Nothing is sent until you start an experiment and allow it.</p>
+      <p className="rp-field-hint">{draft.provider === "local" ? "Gives" : "Sends"} {sentText(sends)} to {PROVIDER_NAMES[draft.provider]}. Nothing is sent until you allow it.</p>
       <SourceEvidence rule={rule} source={source} expectedAnswer={expectedAnswer} />
     </>}
   </div>;

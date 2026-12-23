@@ -47,7 +47,7 @@ export function ConsentFields({ calls, maximumCostUsd, targets, onChange, allowR
 
 export function JudgePlan({ estimate }: { estimate: Pick<JudgeEstimate, "calls" | "maximumCostUsd" | "targets"> }) {
   return <>
-    <div className="flex flex-wrap justify-between gap-1 font-medium"><h3>{plural(estimate.calls, "judge call")}</h3>
+    <div className="flex flex-wrap justify-between gap-1 font-medium"><p>{plural(estimate.calls, "judge call")}</p>
       <span className="rp-num">{estimate.targets.every(target => target.provider === "local") ? "Not priced" : estimate.maximumCostUsd === null ? "Price unknown" : `At most ${usd(ceilUsd(estimate.maximumCostUsd))}`}</span></div>
     <ul className="space-y-2">{estimate.targets.map(target => <li key={`${target.provider}:${target.model}`} className="text-xs leading-relaxed">
       <span className="font-medium [overflow-wrap:anywhere]">{target.provider === "local" ? "Local" : PROVIDER_NAMES[target.provider]} · {target.model} · {plural(target.calls, "call")}</span>
@@ -65,7 +65,7 @@ export function JudgeConsentPanel({ selection, onChange }: { selection: { datase
     {estimate.isLoading ? <p role="status">Working out what the judge would receive…</p>
       : estimate.isError ? <div role="alert" className="space-y-2"><p className="text-rp-danger">The judge calls could not be worked out. {estimate.error.message}</p><Button size="sm" variant="outline" onClick={() => void estimate.refetch()}>Try again</Button></div>
         : data && <>
-          {nothing ? <h3 className="font-medium">No judge call will be made</h3> : <JudgePlan estimate={data} />}
+          {nothing ? <p className="font-medium">No judge call will be made</p> : <JudgePlan estimate={data} />}
           {data.notSent.length > 0 && <details open={nothing}><summary>{plural(data.notSent.length, "check")} will be inconclusive and {data.notSent.length === 1 ? "sends" : "send"} nothing</summary>
             <ul className="mt-2 space-y-1 text-xs">{data.notSent.map(item => <li key={`${item.caseId}:${item.check}`}><span className="font-medium">{item.caseName}</span>: {item.reason}</li>)}</ul></details>}
           {data.withoutSystemPrompt.length > 0 && <p role="status" className="judge-warning">{plural(data.withoutSystemPrompt.length, "case")} without a captured system prompt: {data.withoutSystemPrompt.join(", ")}. The judge will not see your agent&apos;s own rules there.</p>}
