@@ -232,6 +232,15 @@ test("a tool that the provider ran inside the reply leaves nothing open, and one
   for (const steps of both(parts())) expect(judge(text("contains", "fine"), ...steps)).toBe("inconclusive");
 });
 
+test("a request for the final answer does not show that a stream has ended", () => {
+  const message = { role: "assistant", content: "fine", tool_calls: [{ id: "c1", type: "function", function: { name: "final_result", arguments: "{}" } }] };
+  const steps = (streaming: string, reason?: string) => [agent(), model({ values: { ...CHAT, "gen_ai.is_streaming": streaming }, events: [["gen_ai.choice", { message, ...(reason ? { finish_reason: reason } : {}) }]] })];
+  for (const rule of [text("contains", "fine"), text("notContains", "sorry")]) {
+    expect(judge(rule, ...steps("true"))).toBe("inconclusive");
+    for (const whole of [steps("true", "stop"), steps("false")]) expect(judge(rule, ...whole)).toBe("pass");
+  }
+});
+
 test("a streamed reply of an agent is whole when the model call that wrote it says so", () => {
   const messages = [{ role: "assistant", parts: [{ type: "text", content: "fine" }] }], values = { "gen_ai.output.messages": messages, "gen_ai.is_streaming": "true" };
   const steps = (reasons: string[]) => [agent({ values }), model({ values: { ...CHAT, ...values, "gen_ai.response.finish_reasons": reasons, "gen_ai.output.messages": [{ ...messages[0], finish_reason: reasons[0] }] }, events: [] })];
