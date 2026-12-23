@@ -2986,6 +2986,8 @@ export async function createServer(port: number, options: { comparisons?: Compar
 
   app.post("/api/import-run", (req, res) => {
     try {
+      // It replaces the stored steps, like a deletion.
+      if (typeof req.body?.run?.id === "string") extensions.runsDeleting([req.body.run.id]);
       const imported = importTrace(req.body);
       broadcastTrace("spans", { runIds: [imported.runId] });
       res.json({ ok: true, ...imported });

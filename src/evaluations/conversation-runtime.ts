@@ -113,6 +113,7 @@ export class ConversationRuntime {
       repeatable: kind === "scripted", stopReason: null, playerCostUsd: null, createdAt: Date.now(), completedAt: null }, admission);
     if (reused) return this.#priced(run);
 
+    this.#passes.retain(this.#store.ids());
     const controller = new AbortController(), assertCurrent = () => authority.assertCurrent(generation);
     const done = playConversation(structuredClone(run), { db, agent, script, signal: controller.signal, waitForTraces, assertCurrent, carriers: () => this.#passes.carriersOf(id), publish: (next, evidence) => {
         this.#passes.playing(id, next.conversationId, next.turns.map(turn => turn.turnId));

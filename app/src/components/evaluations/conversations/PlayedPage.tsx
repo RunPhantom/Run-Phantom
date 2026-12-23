@@ -1,8 +1,10 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import { Play } from "lucide-react";
 import { COMPARISON_MODELS } from "../../../../../src/prompts/comparison-types";
 import { CONVERSATION_LIMITS } from "../../../../../src/evaluations/conversation-protocol";
+import { getSecretStatuses } from "../../../api/secrets";
 import { conversationsApi, type ConversationRecord } from "../../../api/evaluations-e";
 import { useRunPhantomEvent } from "../../../hooks/use-runphantom-ws";
 import { CONVERSATIONS_PATH } from "../../../pages/evaluations/legacy-path";
@@ -18,6 +20,7 @@ import { useKeepWork, useUnsavedWork } from "../unsaved-work";
 import { AgentFields, chosenAgent, hasConsent, NO_AGENT, useAgents } from "./AgentFields";
 import { ChecksEditor } from "./ChecksEditor";
 import { DraftProblem, finishChecks, newCheck, NO_ERRORS, same, type ChecksDraft } from "./conversation-draft";
+import { focusHeading } from "./outcome";
 import { TooLong } from "./TooLong";
 import { Transcript } from "./Transcript";
 import { RunProblem, usePlay } from "./use-play";
@@ -61,6 +64,9 @@ function PlayedFormFields({ source }: { source?: ConversationRecord }) {
   useRunPhantomEvent("clear", () => { if (dirty) setTimeout(() => notify("The workspace was cleared. The conversation you were setting up was removed.", CONVERSATIONS_PATH)); });
   const shown = problem || error;
   useEffect(() => { if (shown) alert.current?.focus(); }, [shown]);
+  // The page that showed the loading had the focus on a heading of its own.
+  useEffect(focusHeading, []);
+  const keys = useQuery({ queryKey: ["secret-statuses"], queryFn: getSecretStatuses, retry: false, refetchOnWindowFocus: true, staleTime: 0 });
   const set = (next: Partial<typeof form>) => { setProblem(""); clearError(); setForm({ ...form, ...next }); };
   const agent = chosenAgent(agents.data, choice.name), [provider, model] = form.model.split(":") as [keyof typeof PROVIDER, string], cost = Number(form.cost);
   const costValid = form.cost.trim() !== "" && Number.isFinite(cost) && cost > 0 && cost <= CONVERSATION_LIMITS.PLAYER_COST_USD;
@@ -106,6 +112,7 @@ function PlayedFormFields({ source }: { source?: ConversationRecord }) {
       <section className="evaluation-panel conversation-form" aria-labelledby={`${id}-play`}><h2 id={`${id}-play`}>Limits and permission</h2>
         <Field label="Model that plays the user" htmlFor={`${id}-model`}><Select id={`${id}-model`} value={form.model} disabled={busy} onChange={event => { set({ model: event.target.value }); setAllowed(false); }}>
           {COMPARISON_MODELS.map(item => <option key={item.model} value={`${item.provider}:${item.model}`}>{item.model} · {PROVIDER[item.provider]}</option>)}</Select></Field>
+        {keys.data && !keys.data[provider].configured && <p className="evaluation-meta">No {PROVIDER[provider]} key is saved. <Link to="/settings#settings-providers" target="_blank" rel="noreferrer">Add one in Settings</Link></p>}
         <div className="conversation-limits">
           <Field label="Most turns" htmlFor={`${id}-turns`}><Select id={`${id}-turns`} value={form.maxTurns} disabled={busy} onChange={event => set({ maxTurns: Number(event.target.value) })}>{Array.from({ length: CONVERSATION_LIMITS.TURNS }, (_, i) => <option key={i} value={i + 1}>{i + 1}</option>)}</Select></Field>
           <Field label="Cost limit in USD" htmlFor={`${id}-cost`}><Input id={`${id}-cost`} inputMode="decimal" value={form.cost} disabled={busy} aria-invalid={!costValid} onChange={event => { set({ cost: event.target.value }); setAllowed(false); }} /></Field>

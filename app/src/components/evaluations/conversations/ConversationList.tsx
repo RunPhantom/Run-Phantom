@@ -11,7 +11,7 @@ import { Button } from "../../ui/button";
 import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Skeleton } from "../../ui/skeleton";
 import { PageHeader } from "../../ui/typography";
-import { isPlaying, Mark, playMark } from "./outcome";
+import { focusHeading, isPlaying, Mark, playMark } from "./outcome";
 import { PLAYED_PATH } from "./PlayedPage";
 import { HISTORY_REFRESH_MS } from "./use-play";
 
@@ -29,6 +29,8 @@ export function ConversationList() {
   const saved = useQuery({ queryKey: ["evaluations", "conversations"], queryFn: ({ signal }) => conversationsApi.list(signal), retry: false, refetchInterval: query => query.state.data?.some(item => item.lastRun && isPlaying(item.lastRun)) ? 2000 : HISTORY_REFRESH_MS });
   const played = useQuery({ queryKey: ["evaluations", "conversations-played"], queryFn: ({ signal }) => conversationsApi.playedHistory(signal), retry: false, refetchInterval: query => query.state.data?.items.some(isPlaying) ? 2000 : HISTORY_REFRESH_MS });
   const [removing, setRemoving] = useState<ScenarioSummary | null>(null), [slow, setSlow] = useState(false);
+  // A clear opens this list while something else had the cursor.
+  useEffect(focusHeading, []);
   useEffect(() => { const timer = setTimeout(() => setSlow(true), 150); return () => clearTimeout(timer); }, []);
   useRunPhantomEvent("clear", () => { setRemoving(null); void saved.refetch(); void played.refetch(); });
   const items = saved.data, plays = played.data?.items ?? [], error = saved.error ?? played.error;

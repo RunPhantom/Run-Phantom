@@ -75,9 +75,14 @@ function Editor({ saved, latest, onCreated }: { saved: ScenarioRevision | null; 
   // Another tab may have saved a newer revision. Without unsaved work there is nothing to ask about.
   useEffect(() => {
     if (!saved || !base || saved.hash === base.hash && saved.version === base.version || saved.scenarioId === base.scenarioId && saved.version < base.version || dirty || saving || conflict) return;
-    const next = draftOf(saved.scenario); setBase(saved); setDraft(next); setClean(next);
-  }, [saved, base, dirty, saving, conflict]);
+    // The turns keep their identity, so the field with the cursor stays.
+    const read = draftOf(saved.scenario), next = { ...read, turns: read.turns.map((turn, index) => ({ ...turn, id: draft.turns[index]?.id ?? turn.id })) };
+    setBase(saved); setDraft(next); setClean(next); setAdopted(saved.version);
+  }, [saved, base, draft, dirty, saving, conflict]);
 
+  // The turn or the check that had the cursor may not exist in the newer revision.
+  const [adopted, setAdopted] = useState(0);
+  useEffect(() => { if (adopted && document.activeElement === document.body) saveButton.current?.focus(); }, [adopted]);
   const change = (next: ConversationDraft) => { setProblem(""); setDraft(next); };
   // An effect, because after a request the alert can appear later than the next frame.
   const [alerts, setAlerts] = useState(0), pointOut = () => setAlerts(count => count + 1);
@@ -156,8 +161,15 @@ function Editor({ saved, latest, onCreated }: { saved: ScenarioRevision | null; 
     const nothing = !dirty && !!base && over === base, next = await save(over);
     if (next && !nothing) notify(`Saved as revision ${next.version}.`, conversationPath(next.scenarioId));
   }
+  const presses = useRef({ open: false, last: 0 });
   async function openPlay() {
+    // A second press adds nothing, unless there is something new to save.
+    if (presses.current.open && !dirty) return;
+    const press = ++presses.current.last;
+    presses.current.open = true;
     const next = await save();
+    if (press !== presses.current.last) return;
+    presses.current.open = false;
     if (next) setPlaying(next);
     else if (!dirty && latestState.current.dirty) notify("You changed the script. Save it before you play it.");
   }

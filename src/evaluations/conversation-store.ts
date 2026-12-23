@@ -11,6 +11,7 @@ export interface Admission { operationKey: string; requestDigest: string; policy
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 const isActive = (status: string) => status === "queued" || status === "running";
+const BUSY_MS = 900;
 const REMOVED = "The transcript of this conversation was removed";
 
 /** Ends a run that will not continue. It never has a verdict, whatever its earlier turns said. */
@@ -22,6 +23,7 @@ export function stopRun(run: ConversationRecord, status: "cancelled" | "interrup
 
 export class ConversationStore {
   readonly #unwritten = new Map<string, ConversationRecord>();
+  #busyUntil = 0;
   constructor(private readonly db: Database) {}
 
   #receipt(id: string): Receipt {
@@ -57,7 +59,9 @@ export class ConversationStore {
     const { id } = saved.run, run = this.#corrected({ ...saved, run: this.#unwritten.get(id) ?? saved.run }, carriers);
     if (run === saved.run) return run;
     this.#unwritten.set(id, run);
-    this.#write({ ...saved, run });
+    // Each try can wait a second for a locked database, and nothing else is answered meanwhile. One try stands for all.
+    if (performance.now() < this.#busyUntil) throw new Error("The database is busy");
+    try { this.#write({ ...saved, run }); } catch (error) { this.#busyUntil = performance.now() + BUSY_MS; throw error; }
     this.#unwritten.delete(id);
     return run;
   }
@@ -86,6 +90,8 @@ export class ConversationStore {
       try { const saved = this.#read(id); return saved.run.verdict === "pass" ? [saved] : []; } catch { return []; }
     });
   }
+  /** Conversations whose transcript is still there. */
+  ids(): Set<string> { return new Set((this.db.query("SELECT conversation_id id FROM conversation_content").all() as Array<{ id: string }>).map(row => row.id)); }
   get(id: string): ConversationRecord { this.#receipt(id); return this.#current(this.#read(id)); }
 
   history({ scenarioId, kind }: HistoryFilter = {}): ConversationHistory {

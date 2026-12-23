@@ -22,6 +22,12 @@ export const chosenAgent = (data: ExecutionCapabilities | undefined, name: strin
 };
 export const hasConsent = (agent: ReturnType<typeof chosenAgent>, { accepted }: AgentChoice) => !!agent && accepted === agent.policyDigest;
 
+const TURN_LIMITS = [10_000, 30_000, 60_000, 120_000], TRACE_LIMITS = [5000, 10_000, 30_000];
+/** An earlier play can have been started with a limit that is not in the list. */
+function Limits({ from, value }: { from: readonly number[]; value: number }) {
+  return [...new Set([...from, value])].sort((a, b) => a - b).map(ms => <option key={ms} value={ms}>{ms === 120_000 ? "2 minutes" : `${ms / 1000} ${ms === 1000 ? "second" : "seconds"}`}</option>);
+}
+
 export function AgentFields({ agents, value, onChange, disabled }: { agents: ReturnType<typeof useAgents>; value: AgentChoice; onChange: (value: AgentChoice) => void; disabled: boolean }) {
   const id = useId(), ready = readyAgents(agents.data), agent = chosenAgent(agents.data, value.name);
   if (agents.isLoading) return <p role="status" className="evaluation-meta">Looking for local agents…</p>;
@@ -44,9 +50,9 @@ export function AgentFields({ agents, value, onChange, disabled }: { agents: Ret
     </Select></Field> : <p><span className="rp-field-label">Agent</span> <strong>{agent!.name}</strong></p>}
     <details><summary>Time limits</summary><div className="conversation-limits">
       <Field label="Time for each turn" htmlFor={`${id}-turn`}><Select id={`${id}-turn`} disabled={disabled} value={value.turnTimeoutMs} onChange={event => onChange({ ...value, turnTimeoutMs: Number(event.target.value) })}>
-        <option value={10_000}>10 seconds</option><option value={30_000}>30 seconds</option><option value={60_000}>60 seconds</option><option value={120_000}>2 minutes</option></Select></Field>
+        <Limits from={TURN_LIMITS} value={value.turnTimeoutMs} /></Select></Field>
       <Field label="Wait for the trace" htmlFor={`${id}-trace`}><Select id={`${id}-trace`} disabled={disabled} value={value.traceWaitMs} onChange={event => onChange({ ...value, traceWaitMs: Number(event.target.value) })}>
-        <option value={5_000}>5 seconds</option><option value={10_000}>10 seconds</option><option value={30_000}>30 seconds</option></Select></Field>
+        <Limits from={TRACE_LIMITS} value={value.traceWaitMs} /></Select></Field>
     </div></details>
     <label className="conversation-consent"><input type="checkbox" checked={hasConsent(agent, value)} disabled={disabled || !agent} onChange={event => onChange({ ...value, accepted: event.target.checked ? agent!.policyDigest : "" })} />
       <span>My agent may change real data during this conversation. I accept that.</span></label>

@@ -6,7 +6,7 @@ import { loadSnapshot } from "./loader";
 import { normalizeEvaluationInput, type ConversationRun, type Rule, type Snapshot } from "./protocol";
 import { evaluateRule } from "./rules";
 import type { WaitForTraces } from "./trace-wait";
-import { brokenEvidence, conversationOf, traceDigest, type TurnEvidence } from "./turn-evidence";
+import { brokenEvidence, conversationOf, idsNamedIn, namesOtherTurn, traceDigest, type TurnEvidence } from "./turn-evidence";
 
 export type StopReason = NonNullable<ConversationRun["stopReason"]>;
 export interface NextTurn { user: string; rules: readonly Rule[] }
@@ -139,6 +139,15 @@ export async function playConversation(run: ConversationRecord, context: PlayCon
     if (answer !== "answered") { stop("agentFailed", NOT_ANSWERED[answer]); return; }
 
     const finding = await observe(turn, run.conversationId, sentAt, context);
+    const foundId = "ok" in finding ? finding.ok.evidence.runId : finding.runId, names = foundId === undefined ? null : idsNamedIn(context.db, foundId), mixed = observed.filter(item => names?.has(item.evidence.turnId));
+    if (mixed.length) {
+      // A tool that was started in an earlier turn would otherwise count for neither.
+      for (const item of mixed) { item.turn.status = "inconclusive"; item.turn.reason = `Some of its steps are in the trace of turn ${index + 1}. Put all steps of a turn in one trace.`; }
+      turn.runId = foundId!;
+      stop("evidenceMissing", `This trace also holds steps of turn ${mixed.map(item => item.turn.index + 1).join(" and ")}. Put the steps of each turn in a trace of their own.`);
+      return;
+    }
+    if (foundId !== undefined && namesOtherTurn(context.db, foundId, turn.turnId)) { turn.runId = foundId; stop("evidenceMissing", "Some steps in this trace name another turn. Put only the steps of one turn in a trace, and give them the replayRunId that was received."); return; }
     if ("problem" in finding) { turn.runId = finding.runId ?? null; stop("evidenceMissing", finding.problem); return; }
     const { ok } = finding;
     if (observed.some(item => item.evidence.runId === ok.evidence.runId)) { stop("evidenceMissing", "This trace already stands for an earlier turn."); return; }
