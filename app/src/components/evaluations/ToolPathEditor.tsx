@@ -25,6 +25,8 @@ export function ToolPathEditor({ rule: given, onChange, facts }: RuleFormProps) 
     setAnnouncement(`${calls[from].name} is now call ${to + 1} of ${calls.length}.`);
   }
   function add(name: string) {
+    const unnamed = calls.findIndex(call => !call.name.trim());
+    if (name.trim() && unnamed >= 0) { set(calls.map((call, at) => at === unnamed ? { ...call, name: name.trim() } : call)); setAdded(""); return; }
     if (!name.trim() || calls.length >= L.MAX_EXPECTED_CALLS) return;
     set([...calls, { name: name.trim() }]); setKeys([...keys, next]); setNext(next + 1); setAdded("");
   }
@@ -40,7 +42,7 @@ export function ToolPathEditor({ rule: given, onChange, facts }: RuleFormProps) 
         <div className="check-call-head">
           <span className="check-call-grip" draggable onDragStart={event => { event.dataTransfer.effectAllowed = "move"; event.dataTransfer.setData("text/plain", call.name); setDragged(index); }} onDragEnd={() => setDragged(null)} aria-hidden="true"><GripVertical /></span>
           <span className="rp-num check-call-number">{index + 1}</span>
-          <Input aria-label={`Tool of call ${index + 1}`} className="font-mono" value={call.name} maxLength={128} onChange={event => set(calls.map((item, at) => at === index ? { ...item, name: event.target.value } : item))} />
+          <Input aria-label={`Tool of call ${index + 1}`} className="font-mono" value={call.name} placeholder="Tool name" maxLength={128} onChange={event => set(calls.map((item, at) => at === index ? { ...item, name: event.target.value } : item))} />
           <span className="check-call-tools">
             <Button type="button" variant="ghost" size="icon-sm" aria-label={`Move call ${index + 1} up`} disabled={index === 0} onClick={() => move(index, index - 1)}><ArrowUp aria-hidden="true" /></Button>
             <Button type="button" variant="ghost" size="icon-sm" aria-label={`Move call ${index + 1} down`} disabled={index === calls.length - 1} onClick={() => move(index, index + 1)}><ArrowDown aria-hidden="true" /></Button>
@@ -62,13 +64,14 @@ function CallArguments({ call, number, onChange }: { call: CallExpectation; numb
   const { args } = call, mode: Mode = args?.match ?? "none", ignored = args?.ignore ?? [];
   const [kept, setKept] = useState(args), [text, setText] = useState<string | null>(null), [problem, setProblem] = useState("");
   const fields = args ? fieldsOf(args.value) : [], gone = ignored.filter(path => !fields.some(field => field.path === path));
-  const setArgs = (next: NonNullable<CallExpectation["args"]>) => onChange({ name: call.name, args: { match: next.match, value: next.value, ...(next.ignore?.length ? { ignore: next.ignore } : {}) } });
+  const setArgs = (next: NonNullable<CallExpectation["args"]>) => onChange({ ...call, args: { match: next.match, value: next.value, ...(next.ignore?.length ? { ignore: next.ignore } : {}) } });
   const toggle = (path: string) => setArgs({ ...args!, ignore: ignored.includes(path) ? ignored.filter(item => item !== path) : [...ignored, path] });
   return <div className="check-call-body">
     <label className="check-call-mode"><span className="rp-field-label">Compare</span>
       <Select aria-label={`Arguments of call ${number}`} value={mode} onChange={event => { const match = event.target.value as Mode; const known = args ?? kept;
-        if (match === "none") { setKept(args); onChange({ name: call.name }); } else setArgs({ match, value: known ? known.value : {}, ignore: known?.ignore }); }}>
+        if (match === "none") { setKept(args); const { args: _dropped, ...rest } = call; onChange(rest); } else setArgs({ match, value: known ? known.value : {}, ignore: known?.ignore }); }}>
         <option value="exact">All arguments</option><option value="partial">These arguments</option><option value="none">The name only</option></Select></label>
+    <label className="check-toggle"><input type="checkbox" checked={call.succeeded === true} aria-label={`Call ${number} must work`} onChange={event => { const { succeeded: _dropped, ...rest } = call; onChange(event.target.checked ? { ...rest, succeeded: true } : rest); }} />Must work. A call that ends in an error or returns one does not count.</label>
     {args && <>
       {fields.length + gone.length > 0 && <ul className="check-chips" aria-label={`Compared arguments of call ${number}`}>{[...fields, ...gone.map(path => ({ path, value: undefined }))].map(({ path, value }) => <li key={path}>
         <button type="button" className="check-chip check-argument" aria-pressed={!ignored.includes(path)} title={ignored.includes(path) ? "Ignored. Select to compare it." : "Compared. Select to ignore it."} onClick={() => toggle(path)}>

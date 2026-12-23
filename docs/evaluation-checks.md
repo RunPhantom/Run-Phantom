@@ -28,6 +28,7 @@ the meantime, you choose which version to keep.
 | Shape | Fields and types of a response, tool input or tool result. Learn it from a run, then edit it. |
 | Tool is called, never called, or the only one allowed | Tool names. Calls that ended in an error count too. |
 | Tool path | The calls in order or in any order, with all, some or none of their arguments. Extra calls can be refused. |
+| Tool is called and works | At least one call that ended without an error and returned none. |
 | Number of calls | At most a number of calls, for the whole run or for each value of one argument, such as one refund for each order. |
 | Tool input or result | One field, for every call, at least one call or the last call. |
 | Limits | Tokens, time, reported cost, model calls, tool calls, or the time that tools take. |
@@ -44,6 +45,11 @@ Some rules apply to all of them:
 - Unreadable, redacted, masked or cut-off values cannot be checked. They are never treated as empty.
 - A mask is a marker in brackets such as `[REDACTED]`, `<masked>` or `<EMAIL_ADDRESS>`, four or more stars, or a crossed-out
   group such as `XXX-XX-1234`. A mask in another form is read as ordinary text. Text beside a mask still counts.
+- **A call that must work.** "Tool is called" also counts a call that failed. Choose **Must work** for a call in a tool
+  path, or add **A tool is called and works**. A step marked as failed does not count, and neither does a result that
+  reports an error, such as `{"success": false}`. A retry that works is enough. If the result was not captured, was
+  masked or is longer than 4 KB, the check is **Could not check**. A pass means that no failure was recorded. It does not
+  prove that the work was done.
 - If two steps carry the same call ID at the same time, a check that counts calls decides only when one call and two calls give the same answer.
 - The reasons in JSON and JUnit reports contain no captured text. The app shows the recorded value next to a failed check.
 

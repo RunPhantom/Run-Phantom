@@ -165,7 +165,7 @@ function plain(value: EvidenceValue): unknown {
 }
 
 type FrozenCase = Pick<CaseResult, "case" | "snapshot">;
-const readsResults = (rule: Rule) => rule.kind === "rubric" ? rule.evidence?.toolResults === true : (rule.kind === "value" || rule.kind === "shape") && rule.from.in === "toolResult";
+const readsResults = (rule: Rule) => rule.kind === "rubric" ? rule.evidence?.toolResults === true : rule.kind === "calls" ? rule.calls.some(call => call.succeeded) : (rule.kind === "value" || rule.kind === "shape") && rule.from.in === "toolResult";
 /**
  * Makes an experiment fit its limit by giving up evidence that no older check reads. Cases whose checks do not read
  * tool results lose them first. A dataset that fitted before these fields existed always fits.

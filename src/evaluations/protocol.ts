@@ -20,6 +20,8 @@ export type BudgetMetric = "inputTokens" | "outputTokens" | "totalTokens" | "dur
 export interface CallExpectation {
   name: string;
   args?: { match: "exact" | "partial"; value: unknown; ignore?: string[] };
+  /** Only a call that did not fail counts. It needs a readable result, because many tools return an error as an ordinary one. */
+  succeeded?: true;
 }
 /** `same` compares order. `any` finds a one-to-one pairing. `extra: "allow"` tolerates calls that are not listed. */
 export interface CallsRule { kind: "calls"; order: "same" | "any"; extra: "forbid" | "allow"; calls: CallExpectation[] }
