@@ -1,0 +1,118 @@
+import type { Comparison, Experiment, ExperimentSummary, RuleResult, StandingCheck, StandingTrend } from "../../../../src/evaluations/protocol";
+import { evaluationsApi } from "../../api/evaluations";
+import { apiJsonOrNull } from "../../api/request";
+import { plural } from "../../utils/helpers";
+import { previousComparable } from "../evaluations/overview-model";
+
+export interface FailureCandidate { runId: string; outputSpanId?: string; title: string; reason: string }
+export interface FailureSource { id: string; label: string; load: (signal: AbortSignal) => Promise<FailureCandidate[]> }
+
+const MAX_COMPARISONS = 20, MAX_LIVE_CHECKS = 10, LIVE_DAYS = 7;
+
+export interface Pair { baseline: ExperimentSummary; candidate: ExperimentSummary; /** A newer experiment exists that has nothing to be compared with. */ older: boolean }
+
+/**
+ * For each dataset, the newest finished experiment that has an earlier one to be compared with. An experiment that lacks results for some
+ * cases cannot be the earlier one. `without` counts datasets with several finished experiments and no such pair.
+ */
+export function latestPairs(experiments: readonly ExperimentSummary[]): { pairs: Pair[]; without: number } {
+  const byDataset = new Map<string, ExperimentSummary[]>();
+  for (const item of experiments) if (item.status === "completed") byDataset.set(item.datasetId, [...byDataset.get(item.datasetId) ?? [], item]);
+  let without = 0;
+  const pairs = [...byDataset.values()].flatMap((own): Pair[] => {
+    own.sort((left, right) => right.createdAt - left.createdAt);
+    const whole = own.filter(item => !item.partial);
+    for (const [index, candidate] of own.entries()) {
+      const baseline = previousComparable(candidate, whole);
+      if (baseline) return [{ baseline, candidate, older: index > 0 }];
+    }
+    if (own.length > 1) without++;
+    return [];
+  });
+  return { pairs: pairs.sort((left, right) => right.candidate.createdAt - left.candidate.createdAt), without };
+}
+
+const shown = (value: unknown) => typeof value === "string" ? `"${value}"` : typeof value === "number" || typeof value === "boolean" || value === null ? String(value) : null;
+
+/** Some checks only say how they compared. Then the two values tell more, when they are short enough to read. */
+function failureReason(checks: readonly Pick<RuleResult, "status" | "reason" | "expected" | "actual">[]): string {
+  const failed = checks.find(check => check.status === "fail");
+  if (failed && !failed.reason.startsWith("Compared ")) return failed.reason;
+  const expected = failed && shown(failed.expected), actual = failed && shown(failed.actual);
+  return expected && actual && expected.length + actual.length <= 200 ? `Expected ${expected}, got ${actual}.` : "Passed before, fails now.";
+}
+
+/** The candidate's run of every case that got worse. A case that could not be compared is not a regression. */
+export function regressedRuns(comparison: Comparison, candidate: Pick<Experiment, "results">): FailureCandidate[] {
+  const worse = new Set(comparison.cases.filter(item => item.change === "regression").map(item => item.caseId)), seen = new Set<string>();
+  return candidate.results.flatMap(({ caseId, caseName, runId, checks, snapshot }): FailureCandidate[] => {
+    const outputSpanId = snapshot.output.source === "selected" && snapshot.output.spanId ? snapshot.output.spanId : undefined, key = JSON.stringify([runId, outputSpanId]);
+    if (!worse.has(caseId) || seen.has(key)) return [];
+    seen.add(key);
+    return [{ runId, ...(outputSpanId ? { outputSpanId } : {}), title: caseName, reason: failureReason(checks) }];
+  });
+}
+
+interface Found { sources: FailureSource[]; /** What was not looked at or not found out. */ gaps: string[]; /** Set only when everything was read and nothing failed. */ clean: string | null }
+
+/** `summaries` has one entry per pair, null when the pair was refused. */
+export function readComparisons(pairs: readonly Pair[], without: number, summaries: ReadonlyArray<Comparison["summary"] | null>): Pick<Found, "gaps" | "clean"> & { regressed: Array<{ pair: Pair; count: number }> } {
+  const regressed = pairs.flatMap((pair, index) => { const count = summaries[index]?.regressions ?? 0; return count ? [{ pair, count }] : []; });
+  const refused = without + pairs.filter((_, index) => !summaries[index]).length, older = pairs.filter((pair, index) => pair.older && summaries[index]).length;
+  const cases = summaries.reduce((sum, summary) => sum + (summary?.inconclusive ?? 0), 0);
+  const gaps = [
+    ...refused ? [`The experiments of ${plural(refused, "dataset")} could not be compared.`] : [],
+    ...older ? [`The newest experiment of ${plural(older, "dataset")} has nothing to be compared with, so an earlier one was used.`] : [],
+    ...cases ? [`${plural(cases, "case")} could not be compared.`] : [],
+  ];
+  return { regressed, gaps, clean: regressed.length || gaps.length ? null : pairs.length ? "No case got worse between the two latest experiments of a dataset." : "No dataset has two finished experiments to compare." };
+}
+
+async function regressionSources(signal: AbortSignal): Promise<Found> {
+  const { pairs: all, without } = latestPairs(await evaluationsApi.experiments()), pairs = all.slice(0, MAX_COMPARISONS);
+  const summaries = pairs.length ? await evaluationsApi.compareSummaries(pairs.map(({ baseline, candidate }) => ({ baseline: baseline.id, candidate: candidate.id })), signal) : [];
+  const { regressed, gaps, clean } = readComparisons(pairs, without, summaries), skipped = all.length - pairs.length;
+  return {
+    gaps: [...gaps, ...skipped ? [`${plural(skipped, "older dataset")} ${skipped === 1 ? "was" : "were"} not looked at.`] : []], clean: skipped ? null : clean,
+    sources: regressed.map(({ pair: { baseline, candidate }, count }) => ({
+      id: `experiment:${candidate.id}`, label: `${candidate.datasetName}: ${plural(count, "regression")} in ${candidate.name} since ${baseline.name}`,
+      load: async () => { const [comparison, experiment] = await Promise.all([evaluationsApi.compare(baseline.id, candidate.id), evaluationsApi.experiment(candidate.id)]); return regressedRuns(comparison, experiment); },
+    })),
+  };
+}
+
+/** `trends` holds null for a check that could not be read. `skipped` counts the checks that were not asked for. */
+export function readTrends(trends: ReadonlyArray<{ check: Pick<StandingCheck, "id" | "name">; trend: StandingTrend | null }>, skipped = 0): Found {
+  const gaps: string[] = [], unread = trends.filter(({ trend }) => !trend).length;
+  const sources = trends.flatMap(({ check, trend }): FailureSource[] => {
+    if (!trend) return [];
+    const failed = trend.recent.filter(run => run.status === "fail"), gone = trend.days.reduce((sum, day) => sum + day.fail, 0) - failed.length;
+    if (gone > 0) gaps.push(`${check.name}: ${plural(gone, failed.length ? "more failed run" : "failed run")} in the last ${LIVE_DAYS} days ${gone === 1 ? "is" : "are"} not listed here.`);
+    return failed.length ? [{
+      id: `check:${check.id}`, label: `${check.name}: ${plural(failed.length, "recent run")} failed this live check`,
+      load: async () => failed.map(run => ({ runId: run.runId, title: run.runName, reason: run.checks.find(item => item.status === "fail")?.reason ?? "Failed this live check." })),
+    }] : [];
+  });
+  if (unread) gaps.push(`${plural(unread, "live check")} could not be read.`);
+  if (skipped) gaps.push(`${plural(skipped, "more live check")} ${skipped === 1 ? "was" : "were"} not looked at.`);
+  return { sources, gaps, clean: trends.length && !sources.length && !gaps.length ? `No live check failed in the last ${LIVE_DAYS} days.` : null };
+}
+
+const isTrend = (value: StandingTrend | null): value is StandingTrend => !!value && Array.isArray(value.recent) && Array.isArray(value.days);
+
+/** A daemon without live checks answers with nothing. Then nothing is said about them. */
+async function liveCheckSources(signal: AbortSignal): Promise<Found> {
+  const root = "/api/evaluations/standing-checks", options = { signal, cache: "no-store" } as const;
+  const checks = await apiJsonOrNull<StandingCheck[]>(root, options);
+  if (!Array.isArray(checks)) return { sources: [], gaps: [], clean: null };
+  const enabled = checks.filter(check => check.enabled), asked = enabled.slice(0, MAX_LIVE_CHECKS);
+  return readTrends(await Promise.all(asked.map(async check => {
+    const trend = await apiJsonOrNull<StandingTrend>(`${root}/${encodeURIComponent(check.id)}/trend?days=${LIVE_DAYS}`, options);
+    return { check, trend: isTrend(trend) ? trend : null };
+  })), enabled.length - asked.length);
+}
+
+export async function failureSources(signal: AbortSignal): Promise<{ sources: FailureSource[]; gaps: string[]; clean: string[] }> {
+  const found = await Promise.all([regressionSources(signal), liveCheckSources(signal)]);
+  return { sources: found.flatMap(item => item.sources), gaps: found.flatMap(item => item.gaps), clean: found.flatMap(item => item.clean ?? []) };
+}
