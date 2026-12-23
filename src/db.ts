@@ -406,6 +406,20 @@ function assertReadOnlyTraceQuery(sql: string): string {
   return withoutTrailingSemicolon;
 }
 
+/** Keeps the most leading rows whose serialized result fits. Each row is serialized at most once. */
+function rowsWithinBytes(columns: string[], rows: Record<string, unknown>[], truncated: boolean, maxBytes: number): Record<string, unknown>[] {
+  const resultBytes = (count: number, rowBytes: number): number =>
+    envelopeBytes + String(count).length + String(truncated || count < rows.length).length + rowBytes + Math.max(0, count - 1);
+  const envelopeBytes = JSON.stringify({ columns, rows: [], row_count: "", truncated: "", elapsed_ms: 0 }).length - 4;
+  let kept = 0;
+  for (let count = 1, rowBytes = 0; count <= rows.length; count++) {
+    rowBytes += JSON.stringify(rows[count - 1]).length;
+    if (rowBytes > maxBytes) break;
+    if (resultBytes(count, rowBytes) <= maxBytes) kept = count;
+  }
+  return rows.slice(0, kept);
+}
+
 export function queryTraces(sql: string, opts: QueryTracesOpts = {}): QueryTracesResult {
   const started = Date.now();
   const safeSql = assertReadOnlyTraceQuery(sql);
@@ -423,13 +437,8 @@ export function queryTraces(sql: string, opts: QueryTracesOpts = {}): QueryTrace
   const rows = rawRows.slice(0, limit);
   const columns = rows[0] ? Object.keys(rows[0]) : [];
 
-  let keptRows = rows;
-  while (keptRows.length > 0) {
-    const body = { columns, rows: keptRows, row_count: keptRows.length, truncated, elapsed_ms: 0 };
-    if (JSON.stringify(body).length <= maxBytes) break;
-    keptRows = keptRows.slice(0, -1);
-    truncated = true;
-  }
+  const keptRows = rowsWithinBytes(columns, rows, truncated, maxBytes);
+  truncated ||= keptRows.length < rows.length;
 
   return {
     columns,
@@ -484,13 +493,8 @@ export async function queryTracesBounded(
     let truncated = rawRows.length > limit;
     const rows = rawRows.slice(0, limit);
     const columns = rows[0] ? Object.keys(rows[0]) : [];
-    let keptRows = rows;
-    while (keptRows.length > 0) {
-      const body = { columns, rows: keptRows, row_count: keptRows.length, truncated, elapsed_ms: 0 };
-      if (JSON.stringify(body).length <= maxBytes) break;
-      keptRows = keptRows.slice(0, -1);
-      truncated = true;
-    }
+    const keptRows = rowsWithinBytes(columns, rows, truncated, maxBytes);
+    truncated ||= keptRows.length < rows.length;
     return { columns, rows: keptRows, row_count: keptRows.length, truncated, elapsed_ms: Date.now() - started };
   } finally {
     if (timer) clearTimeout(timer);
