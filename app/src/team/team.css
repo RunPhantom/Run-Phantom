@@ -140,6 +140,7 @@ a.team-text-link[href]:not(.team-row-link){display:inline-flex;align-items:cente
 .team-span-button:hover{background:var(--rp-row-hover)}
 .team-span-button[aria-pressed=true]{background:var(--rp-wash);color:var(--rp-blue);box-shadow:inset 2px 0 0 var(--rp-blue)}
 .team-span-button span{overflow-wrap:anywhere}
+.team-span-button .team-span-outcome{display:inline-flex;flex-shrink:0;align-items:center;gap:8px;overflow-wrap:normal}
 .team-note{padding:16px 0;border-bottom:1px solid var(--rp-line-muted)}
 .team-note>p{white-space:pre-wrap;overflow-wrap:anywhere;margin:10px 0}
 .team-check-rule{padding:20px 0;border-top:1px solid var(--rp-line-muted);display:grid;gap:14px}
