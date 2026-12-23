@@ -35,7 +35,7 @@ export function CheckList({ checks, onChange, onUnfinished, judge = true, limit 
   /** Told whether a field holds text that is not part of its check yet. */
   onUnfinished?: (unfinished: boolean) => void;
 }) {
-  const [editing, setEditing] = useState<string | null>(null), [picking, setPicking] = useState(false), [asked, setAsked] = useState(false);
+  const [editing, setEditing] = useState<string | null>(() => checks.find(check => !readCheck(check.rule, check.saved).ok)?.id ?? null), [picking, setPicking] = useState(false), [asked, setAsked] = useState(false);
   const root = useRef<HTMLDivElement>(null), picked = useRef(false), focus = useReturnFocus(), open = useRef(new Set<string>()), full = checks.length >= limit;
   const reportUnfinished = useCallback((id: string, on: boolean) => { if (on) open.current.add(id); else open.current.delete(id); onUnfinished?.(open.current.size > 0); }, [onUnfinished]);
   useImperativeHandle(ref, () => ({

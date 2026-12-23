@@ -11,6 +11,8 @@ import type { WaitForTraces } from "../trace-wait";
 export interface ExtensionContext {
   database: Database; evaluations: EvaluationService; authority: GenerationAuthority; executions: ExecutionRuntime; spend: SpendLedger; waitForTraces: WaitForTraces;
   prompts: PromptRunHost & { comparison(id: string): ComparisonReceipt };
+  /** Tells every open page. Use it for "spans" when a run was added or changed. */
+  broadcast: (event: string, data: unknown) => void;
 }
 /** `path` is below /api/evaluations. The guard needs the path and the body limit, so a lane cannot mount a router without them. */
 export type MountGuarded = (path: `/${string}`, bodyLimit: number, register: (routes: GuardedRoutes) => void) => void;

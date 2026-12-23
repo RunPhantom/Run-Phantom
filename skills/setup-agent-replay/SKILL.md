@@ -130,6 +130,8 @@ Do not pass `replayRunId` through an environment variable.
 
 Pass `request.context`, `request.messages`, `request.systemPrompt`, `request.userMessage`, and `request.model` into the agent in the way that matches the local codebase.
 
+When `systemPrompt` or `model` is absent, use the one that the code uses now. A fix check leaves them out so that a changed prompt or model is tested.
+
 For trace stitching, pass `request.replayRunId` through the SDK metadata surface.
 
 ### 5. Standard Message Format

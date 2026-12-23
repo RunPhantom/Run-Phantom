@@ -667,6 +667,7 @@ TOOLS
                                     Inspect configuration without claiming capture.
     runphantom sync                  Refresh tracked agent integrations.
     runphantom replay register       Register replay configuration for this project.
+    runphantom eval prove            Run a failed case again and grade the new runs.
     runphantom uninstall             Remove Run Phantom from this machine.
 
 ENVIRONMENT

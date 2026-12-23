@@ -859,6 +859,7 @@ export async function createServer(port: number, options: { comparisons?: Compar
   const providerCeilings = comparisonBudgets(options.comparisons);
   const extensions = createEvaluationExtensions({ database: evidenceDatabase, evaluations, authority: executions, executions,
     spend: createSpendLedger(evidenceDatabase, { providerCeilings }), waitForTraces: createTraceWait(() => evidenceDatabase),
+    broadcast: broadcastTrace,
     prompts: { client: promptClient, ceilings: providerCeilings, recordTrace, comparison(id) {
       if (!comparisonStore) throw new ComparisonError("unavailable");
       return comparisonStore.get(id, comparisonStore.capture("read"));

@@ -57,6 +57,7 @@ import { useIsPhone } from "../hooks/use-mobile";
 import { StatsLine, runStatsFor, type RunStats } from "./run-detail/RunStats";
 import { AttachedReportsLink, HEADER_ACTION, MoreMenu } from "./run-detail/RunActionsMenu";
 import { CreateCaseButton } from "./evaluations/CreateCaseButton";
+import { FixCheckButton } from "./fix-loop/FixCheckButton";
 import { countedToolSpans, failureSentence, type FailureSentence } from "./run-detail/trace-model";
 import "./run-detail/run-detail.css";
 
@@ -589,7 +590,8 @@ function ViewHeader({
                   <MessageCircle aria-hidden="true" />
                   <span data-action-label>Debug</span>
                 </button>
-                <CreateCaseButton runId={run.id} />
+                <CreateCaseButton runId={run.id} className={HEADER_ACTION} compact={status.status === "failed"} />
+                <FixCheckButton runId={run.id} runFailed={status.status === "failed"} className={HEADER_ACTION} />
                 {onFork && (() => {
                   return <>
                   <div className="rp-clipped-ring flex h-8 items-stretch overflow-hidden rounded-control md:h-7 [@media(pointer:coarse)]:h-11">
@@ -721,7 +723,6 @@ function ViewHeader({
                   )}
                 </>;
                 })()}
-                {run && <CreateCaseButton compact runId={run.id} className={HEADER_ACTION} />}
                 <MoreMenu
                   runId={run?.id}
                   triggerRef={moreBtnRef}
