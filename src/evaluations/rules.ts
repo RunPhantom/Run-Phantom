@@ -7,6 +7,7 @@ import { boundJudgeUsage } from "./judge-usage";
 import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 
 import { doubtReason, CONTENT_MISSING, noModelCall, mayHaveMoreRuns, recordedTools, stepsConfirmed, toolEvidence } from "./tool-evidence";
+import { withholdPass } from "./run-ending";
 import { checkToolPath, countAttempts, explainTools } from "./tool-policy";
 import { explainBudget, explainErrors, explainMismatch } from "./reasons";
 import { shown } from "./checks/parsing";
@@ -92,6 +93,9 @@ export function boundRuleResult(result: RuleResult): RuleResult {
 export const UNPROVEN_TOOLS = "The saved run does not show whether a tool step is missing. A run graded on this revision can decide this check.";
 /** Evaluate only declarative local rules. Model rubrics are dispatched by the explicitly opted-in service. */
 export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEvidence?: true } = {}): RuleResult {
+  return withholdPass(counted(rule, snapshot, options), snapshot, options.frozenEvidence);
+}
+function counted(rule: Rule, snapshot: Snapshot, options: { frozenEvidence?: true }): RuleResult {
   // The newer checks count this way themselves.
   if (rule.kind !== "tools" && rule.kind !== "toolCount" && rule.kind !== "errors" && !(rule.kind === "budget" && rule.metric === "toolCalls")) return decide(rule, snapshot, options);
   const { status, reason, actual = null, expected = rule, spanIds = [], ...rest } = countedOnce((asked: Rule, evidence) => decide(asked, evidence, options))(rule, snapshot);

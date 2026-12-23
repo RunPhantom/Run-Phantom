@@ -194,6 +194,18 @@ await play({
     assert.equal((await experiment(saved[0].id)).verdict, "inconclusive");
   },
 
+  async broken() {
+    const never: Rule = { kind: "output", operation: "notContains", value: "refunded" };
+    save({ ...file(1), cases: file(1).cases.map(item => ({ ...item, rules: [noTool, never] })) });
+    for (const [modelEnds, why] of [["failed", /The last model call failed/], ["length", /The reply was cut off/]] as const) {
+      plan({ "*": { output: "Sorry, please try again later.", modelEnds } });
+      const { all } = await expectCode(1, GO, why);
+      assert.doesNotMatch(all, /Passed/);
+      assert.equal((await latest()).verdict, "inconclusive");
+    }
+    plan({});
+    await expectCode(0, GO, /Passed/);
+  },
   async failing() {
     // The trace of case 2 looks perfect, but the command itself failed.
     save(file(3)); plan({ "Order 2": { exit: 7 } });

@@ -11,6 +11,7 @@ import { loadSnapshot } from "./loader";
 import type { MonitorPreview, MonitorRequest, MonitorRow } from "./monitor-protocol";
 import { PROMPT_ONLY_SQL } from "./prompt-run-evidence";
 import { EVALUATION_LIMITS as L, type DatasetCase, type Snapshot } from "./protocol";
+import { endingGap } from "./run-ending";
 import { evaluateRule } from "./rules";
 import { sanitizeInput } from "./snapshot";
 import { canonicalCaseDefinitions, EvaluationError, fields, object, parseId, parseRule, parseVersion } from "./validation";
@@ -178,7 +179,7 @@ function checkRun(runId: string, cases: DatasetCase[], eligible: boolean, reques
     }
     return { ...row, status: "fail", reason: "Check " + (failure.index + 1) + " failed." };
   }
-  if (unresolved) return { ...row, reason: "Check " + (unresolved.index + 1) + " lacks enough recorded evidence." };
+  if (unresolved) return { ...row, reason: endingGap(snapshot) ?? "Check " + (unresolved.index + 1) + " lacks enough recorded evidence." };
   if (row.checked < row.total) return { ...row, reason: "Model checks were skipped. Run an experiment to grade them." };
   if (!canPass(snapshot)) return { ...row, reason: "No check failed, but a pass needs the complete response and trace." };
   return { ...row, status: "pass", reason: "Every check passed." };

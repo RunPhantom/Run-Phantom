@@ -57,6 +57,13 @@ describe("a fixed script", () => {
     const run = await setup(() => ({ modelCall: false })).play(talk([{ user: "Hi", rules: [noTools] }]));
     expect(run.verdict).toBe("inconclusive"); expect(run.turns[0].reason).toContain("No model call was recorded for the agent");
   });
+  test("a turn whose model call failed is no pass, with or without checks of its own", async () => {
+    for (const rules of [[noTools], []]) {
+      const run = await setup(({ index }) => index ? { reply: "Done." } : { reply: "Sorry, please try again.", modelFails: true }).play(talk([{ user: "Hi", rules }, { user: "And now?", rules: [noTools] }]));
+      expect(run).toMatchObject({ verdict: "inconclusive", stopReason: "agentFailed" }); expect(statuses(run)).toEqual(["inconclusive", "notPlayed"]);
+      expect(run.turns[0].reason).toContain("The last model call failed");
+    }
+  });
   test("stops when the agent refunds before the user confirms, and sends nothing after that", async () => {
     const { play, calls } = setup(turn => turn.index === 1 ? { reply: "$129.", tools: ["issue_refund"] } : good(turn, new AbortController().signal));
     const run = await play(refund);

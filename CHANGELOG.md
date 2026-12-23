@@ -183,6 +183,10 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Fixed
 
+- A run that broke off no longer passes a check. If the run crashed, its last
+  model call failed or its reply was cut off, a check for something that must
+  not happen used to pass, also in "Check my fix" and `eval exec`. These runs
+  can now only fail or stay "Could not check", and the reason says why.
 - One tool call that two tracing libraries recorded no longer counts as two.
   "At most one refund" failed and the review reported a repeated refund,
   although there was one call, and a check that expects two calls passed. Every
