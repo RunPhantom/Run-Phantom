@@ -176,16 +176,13 @@ function assemble(snapshot: Snapshot, run: { last_updated_at: number; finished: 
   const copies = groupBy(snapshot.tools.filter(tool => tool.sameCallAs !== undefined), tool => tool.sameCallAs!);
   for (const [first, others] of copies) {
     const group = [first, ...others.map(tool => tool.spanId)].flatMap(id => bySpan.get(id) ?? []).filter(call => !call.copy);
-    if (group.length < 2) continue;
-    const said = (call: ReviewCall) => [call.failure !== null, call.partial !== null, call.doubtful !== null, call.argsKnown, call.resultKnown].reduce((sum, known, index) => sum + (known ? 2 ** (4 - index) : 0), 0);
-    const kept = group.reduce((best, call) => said(call) > said(best) ? call : best);
-    kept.twice = true;
-    for (const call of group) if (call !== kept) {
-      if (!kept.argsKnown && call.argsKnown) { kept.args = call.args; kept.argsKnown = true; }
-      if (!kept.resultKnown && call.resultKnown) { kept.result = call.result; kept.resultKnown = true; }
-      kept.failure ??= call.failure; kept.partial ??= call.partial; kept.doubtful ??= call.doubtful; kept.hard ||= call.hard;
-      call.copy = true;
+    // Steps with different inputs are calls of their own, whatever their ID says. A step without its input can belong to any of them.
+    const same: ReviewCall[][] = [];
+    for (const call of [...group.filter(item => item.argsKnown), ...group.filter(item => !item.argsKnown)]) {
+      const known = same.find(([one]) => !one.argsKnown || !call.argsKnown || sameInput(one.args, call.args));
+      if (known) known.push(call); else same.push([call]);
     }
+    for (const steps of same) if (steps.length > 1) mergeSteps(steps);
   }
   const written = snapshot.output.spanId, author = modelCalls.find(call => call.spanId === written) ?? modelCalls.at(-1) ?? null;
   const spans = runErrorEvidenceFromSpans(rows);
@@ -201,6 +198,19 @@ function assemble(snapshot: Snapshot, run: { last_updated_at: number; finished: 
 export const canonical = (value: unknown): string => JSON.stringify(value, (_key, item: unknown) => item && typeof item === "object" && !Array.isArray(item)
   ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : 1)) : item) ?? "";
 const sameInput = (a: unknown, b: unknown) => canonical(a) === canonical(b);
+
+/** Everything that any of the steps states about one call ends up on the step that states the most. */
+function mergeSteps(steps: readonly ReviewCall[]): void {
+  const said = (call: ReviewCall) => [call.failure !== null, call.partial !== null, call.doubtful !== null, call.argsKnown, call.resultKnown].reduce((sum, known, index) => sum + (known ? 2 ** (4 - index) : 0), 0);
+  const kept = steps.reduce((best, call) => said(call) > said(best) ? call : best);
+  kept.twice = true;
+  for (const call of steps) if (call !== kept) {
+    if (!kept.argsKnown && call.argsKnown) { kept.args = call.args; kept.argsKnown = true; }
+    if (!kept.resultKnown && call.resultKnown) { kept.result = call.result; kept.resultKnown = true; }
+    kept.failure ??= call.failure; kept.partial ??= call.partial; kept.doubtful ??= call.doubtful; kept.hard ||= call.hard;
+    call.copy = true;
+  }
+}
 
 /** Pairs what the model asked for with the steps that ran. A tool without a step of its own may still have its answer in the next model call. */
 function joinRequests(modelCalls: readonly ModelCall[], calls: readonly ReviewCall[], ids: ReadonlyMap<ReviewCall, string>) {

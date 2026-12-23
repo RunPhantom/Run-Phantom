@@ -43,7 +43,7 @@ export function groupBy<T>(items: readonly T[], key: (item: T) => string): Map<s
 }
 type Repeat = ToolCall & { sameCallAs: string };
 const MAX_READINGS = 256;
-/** Which steps to leave out in each reading. Every choice if there are few, and otherwise every number for each tool, or for all of them together. */
+/** Which steps to leave out in each reading. Every choice if there are few, and otherwise every number for each tool, or for all of them together. With many, a check of the order can miss a reading that would pass and fail instead, never the other way round. */
 function readings(repeats: readonly Repeat[]): Repeat[][] {
   if (2 ** repeats.length <= MAX_READINGS) return Array.from({ length: 2 ** repeats.length }, (_, choice) => repeats.filter((_, index) => choice >> index & 1));
   const byName = [...groupBy(repeats, ({ name }) => name).values()];
