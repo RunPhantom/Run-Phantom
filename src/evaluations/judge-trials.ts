@@ -97,6 +97,7 @@ export function createJudgeTrials({ database: db, spend, calls, judge }: { datab
           if (!kept) throw new EvaluationError("This trial has ended");
         };
         const result = await ask(trial.rule, snapshot, item.input, { signal: abort.signal, onSend, ...(item.expectedAnswer ? { expectedAnswer: item.expectedAnswer } : {}) });
+        if (!result.sent && !result.usage) delete trial.cases[index].sent;
         if (result.usage) {
           if (result.usage.costUsd === null) trial.costUnknownCalls++; else trial.costUsd = (trial.costUsd ?? 0) + result.usage.costUsd;
         }

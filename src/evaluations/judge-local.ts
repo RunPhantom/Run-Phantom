@@ -44,6 +44,7 @@ export function readLocalJudge(file = localJudgeFile()): LocalJudge {
   } catch (cause) { return off(cause instanceof EvaluationError ? cause.message : refused().message); }
 }
 
+export const NOTHING_ANSWERS = "Nothing answers at the local judge address";
 /** No key is sent and no redirect is followed. */
 export function callLocalJudge(config: LocalJudgeConfig, body: Record<string, unknown>, signal: AbortSignal): Promise<unknown> {
   return postLoopbackJson(config.url, JSON.stringify(body), signal, async response => {
@@ -57,6 +58,6 @@ export function callLocalJudge(config: LocalJudgeConfig, body: Record<string, un
     }
     return strictEvidenceJson(new TextDecoder("utf-8", { fatal: true }).decode(Buffer.concat(chunks, size)), limits);
   }).catch((cause: unknown) => {
-    throw (cause as { code?: unknown } | null)?.code === "ECONNREFUSED" ? new EvaluationError("Nothing answers at the local judge address") : cause;
+    throw (cause as { code?: unknown } | null)?.code === "ECONNREFUSED" ? new EvaluationError(NOTHING_ANSWERS) : cause;
   });
 }

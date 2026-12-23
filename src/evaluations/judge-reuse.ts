@@ -36,7 +36,7 @@ export function createJudgeReuse(db: Database, now: () => number = Date.now) {
     for (const { experimentId, caseId, position, judgedAt } of rows) {
       const original = source(experimentId)?.results.find(item => item.caseId === caseId), check = original?.checks[position];
       if (!original || !check || check.judgeKey !== asked.key || check.reusedFrom || check.status === "inconclusive") continue;
-      const { usage: _usage, ...answer } = check, reusedFrom = { experimentId, judgedAt };
+      const { usage: _usage, sent: _sent, ...answer } = check, reusedFrom = { experimentId, judgedAt };
       if (!asked.evidence) {
         if (check.score === null) continue;
         // The threshold is not part of the question, so the same score can pass one check and fail another.

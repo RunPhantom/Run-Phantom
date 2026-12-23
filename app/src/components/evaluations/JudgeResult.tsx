@@ -9,7 +9,8 @@ type Met = NonNullable<RuleResult["requirements"]>[number]["met"];
 const WORDS = { yes: { label: "Met", Icon: Check }, no: { label: "Not met", Icon: X }, unknown: { label: "Cannot tell", Icon: CircleHelp } } as const satisfies Record<Met, unknown>;
 const ORDER: Record<Met, number> = { no: 0, unknown: 1, yes: 2 };
 
-function Provenance({ check, rule }: { check: RuleResult; rule: RubricRule | undefined }) {
+function Provenance({ check, rule, running }: { check: RuleResult; rule: RubricRule | undefined; running: boolean }) {
+  if (running && check.reason === "Pending evaluation") return <p className="text-rp-ink-muted">{check.sent ? "Waiting for the judge to answer." : "Not judged yet."}</p>;
   if (check.reusedFrom) return <p className="text-rp-ink-muted">Reused from <Link to={experimentPath(check.reusedFrom.experimentId)}>an earlier experiment</Link>, judged {new Date(check.reusedFrom.judgedAt).toLocaleString()}. No call was made.</p>;
   if (check.usage) return <>
     <JudgeUsageLine usage={check.usage} />
@@ -22,7 +23,7 @@ function Provenance({ check, rule }: { check: RuleResult; rule: RubricRule | und
 }
 
 /** The answer to each requirement, broken ones first, with the step that the judge cited. */
-export function JudgeResult({ check, rule, runId }: { check: RuleResult; rule: RubricRule | undefined; runId: string }) {
+export function JudgeResult({ check, rule, runId, running }: { check: RuleResult; rule: RubricRule | undefined; runId: string; running: boolean }) {
   const texts = new Map(rule?.requirements?.map(item => [item.id, item.text]));
   const rows = check.requirements && [...check.requirements].sort((a, b) => ORDER[a.met] - ORDER[b.met]);
   return <>
@@ -36,6 +37,6 @@ export function JudgeResult({ check, rule, runId }: { check: RuleResult; rule: R
         </div>
       </li>;
     })}</ul>}
-    <Provenance check={check} rule={rule} />
+    <Provenance check={check} rule={rule} running={running} />
   </>;
 }

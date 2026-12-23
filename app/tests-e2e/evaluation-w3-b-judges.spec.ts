@@ -230,8 +230,10 @@ test("a cancelled check that reached the judge says that it was sent", async ({ 
   try {
     await ingest(request, url, TRACES.good); const revision = await dataset(request, url, [{ name: "Renew", sourceRunId: runId(TRACES.good), rules: [localRule(["Polite."])] }]);
     const { id } = await (await request.post(`${url}/api/evaluations/experiments`, { data: { datasetId: revision.datasetId, version: revision.version, name: "Stopped", judgeConsent: { maxCalls: 1, maxCostUsd: 0 }, assignments: [{ caseId: revision.cases[0].id, runId: runId(TRACES.good) }] } })).json() as Experiment;
-    await expect.poll(() => judge.requests.length).toBe(1); expect((await request.post(`${url}/api/evaluations/experiments/${id}/cancel`)).ok()).toBe(true);
+    await expect.poll(() => judge.requests.length).toBe(1);
     await page.goto(`${url}/evaluations/experiments/${id}`); const article = page.getByRole("article", { name: "Renew: inconclusive" });
+    await expect(article).toContainText("Waiting for the judge to answer."); await expect(article).not.toContainText("no usable answer");
+    expect((await request.post(`${url}/api/evaluations/experiments/${id}/cancel`)).ok()).toBe(true); await page.getByRole("button", { name: "Refresh" }).click();
     await expect(article).toContainText("Sent to desk-judge on this machine, and no usable answer was recorded."); await expect(article).not.toContainText("Nothing was sent"); await look(page, info, "cancelled");
   } finally { release(); await judge.close(); }
 });

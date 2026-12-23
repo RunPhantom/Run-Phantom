@@ -154,6 +154,7 @@ describe("reusing an answer", () => {
     expect(sent).toHaveLength(1);
     const [check] = second.results[0].checks;
     expect(check).toMatchObject({ status: "pass", reusedFrom: { experimentId: first.id, judgedAt: first.completedAt! } });
+    expect(first.results[0].checks[0].sent).toBe(true); expect(check.sent).toBeUndefined();
     expect(check.usage).toBeUndefined(); expect(second.summary.judgeSpend).toBeUndefined();
     // Steps are those of this run, not of the run that was judged.
     expect(check.requirements!.map(item => item.spanId)).toEqual(["another-lookup", "another-refund"]);

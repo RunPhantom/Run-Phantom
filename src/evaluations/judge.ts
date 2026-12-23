@@ -3,7 +3,7 @@ import { getProviderBaseURL, getProviderHeaders } from "../provider-options";
 import { redactText, sanitizeWithReport } from "../verification/serialization";
 import { judgedRequirements, judgeEvidence, NO_SYSTEM_PROMPT, requirementsRequest, scoreRequest, wireId, type JudgeRequest } from "./judge-request";
 import { EVIDENCE_RUBRIC_EVALUATOR_VERSION, evaluatorVersion } from "./evaluator-versions";
-import { callLocalJudge, readLocalJudge } from "./judge-local";
+import { callLocalJudge, NOTHING_ANSWERS, readLocalJudge } from "./judge-local";
 import { createHash } from "node:crypto";
 import { EvaluationError } from "./validation-primitives";
 import { normalizeEvaluationInput, EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type RubricRule, type RuleResult, type Snapshot } from "./protocol";
@@ -324,6 +324,7 @@ async function evaluateRequirements(rule: RubricRule, snapshot: Snapshot, input:
     const answers = await Promise.race([judge(), stopped]);
     return finish(requirementsVerdict(answers, evidence.systemPrompt), answers);
   } catch (error) {
+    if (error instanceof EvaluationError && error.message === NOTHING_ANSWERS) sent = false;
     return unknown(error instanceof JudgeFailure || error instanceof EvaluationError ? error.message : sent ? "Model judge request or response was invalid" : "Model judge could not access valid configuration or evidence");
   } finally {
     clearTimeout(timer);

@@ -58,6 +58,11 @@ ownerTest("a redirect is not followed, and a broken answer decides nothing", asy
   } finally { await new Promise(resolve => other.close(resolve)); }
   for (const text of ["not json", content("yes"), "x".repeat(70_000)]) { handle = (_body, response) => { response.end(text); }; expect(await ask()).toMatchObject({ status: "inconclusive", sent: true }); }
 });
+ownerTest("a request that found nothing at the address was not sent", async () => {
+  const closed = http.createServer(); closed.listen(0, "127.0.0.1"); await once(closed, "listening"); const { port } = closed.address() as { port: number }; await new Promise(resolve => closed.close(resolve));
+  write({ url: `http://127.0.0.1:${port}/v1` }); const result = await ask();
+  expect(result).toMatchObject({ status: "inconclusive", reason: "Nothing answers at the local judge address" }); expect(result.sent).toBeUndefined();
+});
 ownerTest("another model in the file is said, not used", async () => {
   write({ model: "other" }); const result = await ask(); expect(result.status).toBe("inconclusive"); expect(result.reason).toContain("different model"); expect(result.sent).toBeUndefined(); expect(requests).toHaveLength(0);
 });
