@@ -4,6 +4,8 @@ import { useLocation } from "react-router-dom";
 import { CheckCircle2, CircleAlert, Download, Loader2, Plug, Plus, Trash2 } from "lucide-react";
 import { LocalAgentSetupCTA } from "../components/LocalAgentSetupCTA";
 import { SecretInput } from "../components/SecretInput";
+import { LocalAgentSection } from "../components/settings/LocalAgentSection";
+import { ModelJudgeSection } from "../components/settings/ModelJudgeSection";
 import {
   getAgents,
   getAgentsHealth,
@@ -111,8 +113,8 @@ export function SettingsPage() {
   }, [location.hash]);
 
   const sectionMap: Record<Tab, () => ReactNode> = {
-    agents: () => <AgentEndpointsSection />,
-    keys: () => <KeysSection />,
+    agents: () => <><AgentEndpointsSection /><LocalAgentSection /></>,
+    keys: () => <><KeysSection /><ModelJudgeSection /></>,
     debug: () => <DataAndDebugSection />,
   };
   const tabIndex = TABS.findIndex(({ id }) => id === tab);

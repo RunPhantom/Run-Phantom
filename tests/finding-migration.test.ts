@@ -1,3 +1,4 @@
+import { savedRows } from "./helpers/saved-rows";
 import { expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { drizzle } from "drizzle-orm/bun-sqlite";
@@ -29,7 +30,7 @@ function seed(db: Database, legacy: boolean) {
   db.exec("INSERT INTO runs(id,started_at,last_updated_at) VALUES('retained',1,2)");
   db.query("INSERT INTO spans(run_id,id,name,output_payload) VALUES(?,?,?,?)").run("retained", "span", "preserved", '{"exact":"α\\n"}');
   if (!db.query("SELECT 1 FROM sqlite_master WHERE name='evaluation_datasets'").get()) return;
-  db.exec("INSERT INTO evaluation_datasets VALUES('dataset','retained',1,1,1)");
+  db.exec("INSERT INTO evaluation_datasets(id,name,latest_version,case_count,created_at) VALUES('dataset','retained',1,1,1)");
   db.query("INSERT INTO evaluation_revisions VALUES(?,?,?,?,?)").run("dataset", 1, "f".repeat(64), '[{"name":"frozen"}]', 1);
   db.query("INSERT INTO evaluation_experiments VALUES(?,?,?,?,?,?,?,?)").run("experiment", "completed", "token", 1, '{"machine":"unchanged"}', '{"verdict":"PASS"}', 1, 2);
   db.query("INSERT INTO evaluation_reviews VALUES(?,?,?,?,?,?)").run("review", "experiment", "case", "good", "retained note", 2);
@@ -42,7 +43,7 @@ function seed(db: Database, legacy: boolean) {
 }
 function retained(db: Database, legacy: boolean) {
   return ["runs", "evaluation_datasets", "evaluation_revisions", "evaluation_experiments", "evaluation_reviews", ...(legacy ? ["evaluation_evidence_sets", "evaluation_finding_mappings", "evaluation_finding_comparisons"] : [])]
-    .map(table => db.query("SELECT 1 FROM sqlite_master WHERE name=?").get(table) ? db.query(`SELECT * FROM ${table}`).all() : []).concat([db.query("SELECT run_id,id,name,output_payload FROM spans").all()]);
+    .map(table => db.query("SELECT 1 FROM sqlite_master WHERE name=?").get(table) ? savedRows(db, table) : []).concat([db.query("SELECT run_id,id,name,output_payload FROM spans").all()]);
 }
 function fixture(run: (root: string, filename: string) => void) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "finding-migration-"));

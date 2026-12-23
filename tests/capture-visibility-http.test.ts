@@ -10,6 +10,7 @@ import path from "node:path";
 import { captureTrace, captureAttributes, captureInput, captureOutput, filterSecret } from "./fixtures/capture-visibility";
 import { encodeFidelityRequest } from "./fixtures/otlp-evidence";
 import { classificationCases } from "./fixtures/capture-classification-cases";
+import { childWaitMs } from "./helpers/state-wait";
 
 const directory = mkdtempSync(path.join(realpathSync(tmpdir()), "rp-capture-http-"));
 const owned: ChildProcess[] = [], closed = new Map<ChildProcess, Promise<unknown>>();
@@ -30,7 +31,7 @@ async function start() {
       RUNPHANTOM_PORT: String(port), RUNPHANTOM_BIND_HOST: "127.0.0.1", RUNPHANTOM_CLAUDE_CLI_CHAT: "0", OPENAI_API_KEY: "", ANTHROPIC_API_KEY: "" } });
   daemon.stdout?.on("data", data => logs.push(String(data))); daemon.stderr?.on("data", data => logs.push(String(data)));
   owned.push(daemon); closed.set(daemon, once(daemon, "close")); base = `http://127.0.0.1:${port}`;
-  for (let attempt = 0; attempt < 200; attempt++) {
+  for (let attempt = 0; attempt < childWaitMs(5_000) / 25; attempt++) {
     if (daemon.exitCode !== null || daemon.signalCode !== null) throw new Error("Owned capture daemon exited before health");
     try { const health = await fetch(base + "/health"); if (health.ok && (await health.json()).pid === daemon.pid) return; } catch { /* Await owned health. */ }
     await Bun.sleep(25);
@@ -42,7 +43,7 @@ async function stop(proc: ChildProcess) {
   const timer = setTimeout(() => proc.kill("SIGKILL"), 2500);
   try { await closed.get(proc); } finally { clearTimeout(timer); }
 }
-beforeAll(start, 15000);
+beforeAll(start, childWaitMs(15_000));
 afterAll(async () => {
   await Promise.all(owned.map(stop)); rmSync(directory, { recursive: true, force: true });
   proof("http-cleanup.json", { pids: owned.map(p => ({ pid: p.pid, reaped: p.exitCode !== null || p.signalCode !== null, exit: p.exitCode, signal: p.signalCode })), profileRemoved: !existsSync(directory), secretInLogs: logs.join("").includes(filterSecret) });

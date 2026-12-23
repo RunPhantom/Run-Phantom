@@ -2,6 +2,7 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { TeamApiError, TeamClient, type SessionResponse } from "../app/src/api/team";
 import { parseEvidenceExpectedSources } from "../src/evaluations/evidence-validation";
 import { startTeamFixture } from "./helpers/team-server";
+import { childWaitMs } from "./helpers/state-wait";
 
 const session = (id = "principal-a"): SessionResponse => ({ authenticated: true, setupRequired: false,
   user: { id: "user", email: "member@example.test", isOwner: false, createdAt: 1 },
@@ -76,7 +77,7 @@ describe("bounded authenticated Team evidence bodies", () => {
       expect(await client.request<{ items: unknown[] }>("/projects")).toMatchObject({ items: [] });
     } finally { await team.close(); }
     // The fixture alone may wait 10 s for readiness; Bun's 5 s default killed the server before it could report why.
-  }, 30_000);
+  }, childWaitMs(30_000));
   test("URL normalization cannot move evidence requests outside their admitted path", async () => {
     let fetched = 0; const client = new TeamClient(() => {}); responses(() => { fetched++; return Response.json({}); });
     for (const tail of ["../runs", "%2e%2e/runs", ".%2e/runs", "sets\\..\\runs", "sets#private"]) {

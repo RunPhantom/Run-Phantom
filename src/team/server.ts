@@ -111,7 +111,7 @@ async function expandedBody(body: Buffer, encoding: string): Promise<Buffer> {
   }));
 }
 
-export async function createTeamServer(input: TeamConfig = loadTeamConfig(), options: { uiDir?: string; comparisons?: ComparisonRuntimeOptions } = {}) {
+export async function createTeamServer(input: TeamConfig = loadTeamConfig(), options: { uiDir?: string; comparisons?: ComparisonRuntimeOptions; refusedUploadMs?: number } = {}) {
   const config = validateTeamConfig(input);
   config.dataDir = prepareTeamDirectory(config.dataDir);
   const bootstrap = loadBootstrapHash(config);
@@ -509,7 +509,18 @@ export async function createTeamServer(input: TeamConfig = loadTeamConfig(), opt
         if (secret && !store.getSession(tokenHash(secret))) setSessionCookie(res, config, null);
       } catch { /* An ambiguous credential is rejected without changing another session. */ }
     }
-    if (!req.complete) { res.setHeader("Connection", "close"); res.once("finish", () => req.destroy()); }
+    if (!req.complete) {
+      res.setHeader("Connection", "close");
+      const socket = req.socket;
+      // Closing at once with upload bytes still unread resets the connection, and the client loses this answer. Discard the
+      // rest instead, for at most REQUEST_TIMEOUT_MS from the answer. "close" on req can fire while bytes still arrive, so
+      // only the socket ends the limit.
+      res.once("finish", () => {
+        req.resume();
+        const limit = setTimeout(() => socket.destroy(), options.refusedUploadMs ?? L.REQUEST_TIMEOUT_MS);
+        limit.unref(); socket.once("close", () => clearTimeout(limit));
+      });
+    }
     send(res, { error: { code: safe.code, message: Buffer.byteLength(safe.message) <= 512 ? safe.message : "Request failed", requestId: states.get(req)?.requestId ?? randomUUID(), ...(safe.field && ERROR_FIELDS.has(safe.field) ? { field: safe.field } : {}) } }, safe.status);
   });
   let closeTask: Promise<void> | undefined;

@@ -36,6 +36,7 @@ test("protected evaluations: user sees missing graph/modality evidence and downl
   expect(loaded?.status(), "The completed production build must serve the evaluation document").toBe(200);
   expect(loaded?.headers()["content-type"]).toContain("text/html");
   await expect(page.getByRole("heading", { name: "Evaluations", exact: true })).toBeVisible();
+  await page.goto(`${runPhantom.url}/evaluations/experiments/${complete.id}`);
   const results = page.getByRole("region", { name: "Experiment results", exact: true });
   const before = new Map<string, string>();
   for (const experiment of [complete, incomplete, image]) {
@@ -73,7 +74,8 @@ test("protected evaluations: user sees missing graph/modality evidence and downl
   const reopened = await page.reload();
   expect(reopened?.status(), "Reload requires the production assets to remain available throughout acceptance").toBe(200);
   expect(reopened?.headers()["content-type"]).toContain("text/html");
-  await expect(page.getByRole("heading", { name: "Evaluations", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Experiment results", exact: true })).toBeVisible();
+  await page.goto(`${runPhantom.url}/evaluations/cases/new`);
   const datasets = page.getByRole("combobox", { name: "Dataset", exact: true });
   await datasets.selectOption(reference.datasetId);
   await expect(datasets).toHaveValue(reference.datasetId);
@@ -84,6 +86,7 @@ test("protected evaluations: user sees missing graph/modality evidence and downl
   const cases = page.getByRole("region", { name: "Dataset cases", exact: true });
   await expect(cases.getByText("This is an immutable historical revision. Select the latest revision to make changes.", { exact: true })).toBeVisible();
   await expect(cases.getByRole("heading", { name: "Checkout result", exact: true })).toBeVisible();
+  await page.goto(`${runPhantom.url}/evaluations/experiments/${image.id}`);
   const savedExperiments = page.getByRole("combobox", { name: "View experiment", exact: true });
   await expect(savedExperiments.locator("option")).toHaveCount(4);
   for (const frozen of [complete, incomplete, image]) {
@@ -103,6 +106,8 @@ test("protected evaluations: user sees missing graph/modality evidence and downl
   await page.getByRole("combobox", { name: "View experiment", exact: true }).selectOption(complete.id);
   await page.setViewportSize({ width: 390, height: 844 });
   const passedArticle = results.getByRole("article", { name: "Checkout result: pass", exact: true });
+  // A newly opened experiment starts at the top of the page, so scroll only once it is shown.
+  await expect(passedArticle).toBeVisible();
   await results.evaluate(element => {
     element.scrollIntoView({ block: "start", behavior: "instant" });
     let scroller = element.parentElement;
@@ -126,7 +131,7 @@ test("protected evaluations: two user tabs reject a stale save and reload the ac
   const other = await page.context().newPage();
   try {
     for (const tab of [page, other]) {
-      await tab.goto(`${runPhantom.url}/evaluations`);
+      await tab.goto(`${runPhantom.url}/evaluations/cases/new`);
       await tab.getByRole("combobox", { name: "Dataset", exact: true }).selectOption(revision.datasetId);
       await expect(tab.getByRole("combobox", { name: "Revision", exact: true })).toHaveValue(String(revision.version));
       await tab.getByRole("button", { name: "Edit case Checkout result", exact: true }).click();

@@ -191,7 +191,10 @@ export const verification_snapshots = sqliteTable("verification_snapshots", {
 export const evaluation_datasets = sqliteTable("evaluation_datasets", {
   id: text("id").primaryKey(), name: text("name").notNull(), latest_version: integer("latest_version").notNull(),
   case_count: integer("case_count").notNull(), created_at: integer("created_at").notNull(),
-});
+  /** Set once a dataset is kept in a repository file. Every case of a later revision then has a stable key too. */
+  dataset_key: text("dataset_key"),
+  gate: text("gate"),
+}, (table) => [uniqueIndex("evaluation_datasets_key").on(table.dataset_key)]);
 export const evaluation_revisions = sqliteTable("evaluation_revisions", {
   dataset_id: text("dataset_id").notNull().references(() => evaluation_datasets.id, { onDelete: "cascade" }),
   version: integer("version").notNull(), hash: text("hash").notNull(), cases: text("cases").notNull(), created_at: integer("created_at").notNull(),
@@ -711,4 +714,196 @@ export const dataset_execution_content = sqliteTable("dataset_execution_content"
   check("dataset_execution_hashes", sql`length(${t.dataset_hash})=64 AND length(${t.digest})=64`),
   check("dataset_execution_size", sql`json_valid(${t.data}) AND length(cast(${t.data} AS BLOB))<=4194304`),
   check("dataset_execution_completed", sql`${t.completed_at} IS NULL OR (typeof(${t.completed_at})='integer' AND ${t.completed_at} BETWEEN 0 AND 9007199254740991)`),
+]);
+
+/** One row per case of a finished experiment, so that history never has to read whole experiments. */
+export const evaluation_case_index = sqliteTable("evaluation_case_index", {
+  experiment_id: text("experiment_id").notNull().references(() => evaluation_experiments.id, { onDelete: "cascade" }),
+  case_id: text("case_id").notNull(),
+  dataset_id: text("dataset_id").notNull(),
+  version: integer("version").notNull(),
+  /** Null when the experiment has no result for the case. `missing_reason` then says why. */
+  status: text("status"),
+  missing_reason: text("missing_reason"),
+  definition_digest: text("definition_digest"),
+  input_digest: text("input_digest"),
+  run_id: text("run_id"),
+  origin: text("origin").notNull(),
+  batch_id: text("batch_id"),
+  pass: integer("pass"),
+  duration_ms: real("duration_ms"),
+  total_tokens: integer("total_tokens"),
+  first_failure: text("first_failure"),
+  evaluator_versions: text("evaluator_versions").notNull(),
+  created_at: integer("created_at").notNull(),
+}, t => [
+  primaryKey({ columns: [t.experiment_id, t.case_id] }),
+  index("evaluation_case_history").on(t.dataset_id, t.case_id, desc(t.created_at)),
+  index("evaluation_case_input").on(t.input_digest),
+  index("evaluation_case_batch").on(t.batch_id),
+  check("evaluation_case_status", sql`(${t.status} IS NULL)=(${t.missing_reason} IS NOT NULL) AND (${t.status} IS NULL OR ${t.status} IN ('pass','fail','inconclusive'))`),
+  check("evaluation_case_origin", sql`${t.origin} IN ('agentRun','promptRun')`),
+]);
+
+export const evaluation_baselines = sqliteTable("evaluation_baselines", {
+  id: text("id").primaryKey(),
+  dataset_id: text("dataset_id").notNull().references(() => evaluation_datasets.id, { onDelete: "cascade" }),
+  version: integer("version").notNull(),
+  hash: text("hash").notNull(),
+  experiment_id: text("experiment_id").notNull(),
+  note: text("note").notNull(),
+  known_failures: integer("known_failures").notNull(),
+  approved_at: integer("approved_at").notNull(),
+  ended_at: integer("ended_at"),
+}, t => [
+  uniqueIndex("evaluation_baselines_current").on(t.dataset_id).where(sql`${t.ended_at} IS NULL`),
+  index("evaluation_baselines_history").on(t.dataset_id, desc(t.approved_at)),
+]);
+
+export const evaluation_judge_index = sqliteTable("evaluation_judge_index", {
+  judge_key: text("judge_key").notNull(),
+  experiment_id: text("experiment_id").notNull().references(() => evaluation_experiments.id, { onDelete: "cascade" }),
+  case_id: text("case_id").notNull(),
+  check_index: integer("check_index").notNull(),
+  judged_at: integer("judged_at").notNull(),
+}, t => [
+  primaryKey({ columns: [t.judge_key, t.experiment_id, t.case_id, t.check_index] }),
+  index("evaluation_judge_experiment").on(t.experiment_id),
+]);
+
+export const evaluation_rubric_trials = sqliteTable("evaluation_rubric_trials", {
+  id: text("id").primaryKey(),
+  operation_key: text("operation_key").notNull(),
+  status: text("status").notNull(),
+  record: text("record").notNull(),
+  created_at: integer("created_at").notNull(),
+}, t => [
+  uniqueIndex("evaluation_rubric_trials_operation").on(t.operation_key),
+  check("evaluation_rubric_trials_status", sql`${t.status} IN ('running','completed','cancelled','interrupted')`),
+]);
+
+/** The row outlives its content, so that a repeated request is refused instead of being sent again. */
+export const dataset_execution_batches = sqliteTable("dataset_execution_batches", {
+  id: text("id").primaryKey(),
+  operation_key: text("operation_key").notNull(),
+  request_digest: text("request_digest").notNull(),
+  status: text("status").notNull(),
+  execution_ids: text("execution_ids").notNull(),
+  experiment_ids: text("experiment_ids").notNull(),
+  record: text("record"),
+  created_at: integer("created_at").notNull(),
+}, t => [
+  uniqueIndex("dataset_execution_batches_operation").on(t.operation_key),
+  index("dataset_execution_batches_status").on(t.status),
+  check("dataset_execution_batches_digest", sql`length(${t.request_digest})=64`),
+  check("dataset_execution_batches_state", sql`${t.status} IN ('running','completed','cancelled','interrupted')`),
+  check("dataset_execution_batches_ids", sql`json_valid(${t.execution_ids}) AND json_valid(${t.experiment_ids})`),
+]);
+
+export const evaluation_scenarios = sqliteTable("evaluation_scenarios", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  latest_version: integer("latest_version").notNull(),
+  created_at: integer("created_at").notNull(),
+});
+export const evaluation_scenario_revisions = sqliteTable("evaluation_scenario_revisions", {
+  scenario_id: text("scenario_id").notNull().references(() => evaluation_scenarios.id, { onDelete: "cascade" }),
+  version: integer("version").notNull(),
+  hash: text("hash").notNull(),
+  definition: text("definition").notNull(),
+  created_at: integer("created_at").notNull(),
+}, t => [primaryKey({ columns: [t.scenario_id, t.version] })]);
+
+export const conversation_receipts = sqliteTable("conversation_receipts", {
+  id: text("id").primaryKey(),
+  operation_key: text("operation_key").notNull(),
+  request_digest: text("request_digest").notNull(),
+  policy_digest: text("policy_digest").notNull(),
+  kind: text("kind").notNull(),
+  job_token: text("job_token").notNull(),
+  status: text("status").notNull(),
+  created_at: integer("created_at").notNull(),
+}, t => [
+  uniqueIndex("conversation_receipts_operation").on(t.operation_key),
+  index("conversation_receipts_status").on(t.status),
+  check("conversation_receipts_digests", sql`length(${t.request_digest})=64 AND length(${t.policy_digest})=64`),
+  check("conversation_receipts_kind", sql`${t.kind} IN ('scripted','played')`),
+  check("conversation_receipts_state", sql`${t.status} IN ('queued','running','completed','cancelled','interrupted','deleted')`),
+]);
+export const conversation_content = sqliteTable("conversation_content", {
+  conversation_id: text("conversation_id").primaryKey().notNull().references(() => conversation_receipts.id, { onDelete: "restrict" }),
+  scenario_id: text("scenario_id"),
+  record: text("record").notNull(),
+  digest: text("digest").notNull(),
+  completed_at: integer("completed_at"),
+}, t => [
+  index("conversation_content_scenario").on(t.scenario_id),
+  check("conversation_content_size", sql`json_valid(${t.record}) AND length(cast(${t.record} AS BLOB))<=4194304`),
+]);
+
+export const standing_checks = sqliteTable("standing_checks", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  agent: text("agent"),
+  rules: text("rules").notNull(),
+  enabled: integer("enabled").notNull(),
+  revision: integer("revision").notNull(),
+  created_at: integer("created_at").notNull(),
+  updated_at: integer("updated_at").notNull(),
+});
+export const standing_results = sqliteTable("standing_results", {
+  check_id: text("check_id").notNull().references(() => standing_checks.id, { onDelete: "cascade" }),
+  revision: integer("revision").notNull(),
+  run_id: text("run_id").notNull().references(() => runs.id, { onDelete: "cascade" }),
+  run_updated_at: integer("run_updated_at").notNull(),
+  status: text("status").notNull(),
+  record: text("record").notNull(),
+  checked_at: integer("checked_at").notNull(),
+}, t => [
+  primaryKey({ columns: [t.check_id, t.revision, t.run_id] }),
+  index("standing_results_window").on(t.check_id, t.revision, desc(t.checked_at)),
+  index("standing_results_run").on(t.run_id),
+  check("standing_results_status", sql`${t.status} IN ('pass','fail','inconclusive')`),
+]);
+
+export const failure_marks = sqliteTable("failure_marks", {
+  signature_key: text("signature_key").primaryKey(),
+  resolved_at: integer("resolved_at").notNull(),
+});
+
+export const prompt_runs = sqliteTable("prompt_runs", {
+  id: text("id").primaryKey(),
+  operation_key: text("operation_key").notNull(),
+  request_digest: text("request_digest").notNull(),
+  status: text("status").notNull(),
+  record: text("record"),
+  experiment_id: text("experiment_id"),
+  created_at: integer("created_at").notNull(),
+}, t => [
+  uniqueIndex("prompt_runs_operation").on(t.operation_key),
+  check("prompt_runs_digest", sql`length(${t.request_digest})=64`),
+  check("prompt_runs_status", sql`${t.status} IN ('queued','running','completed','cancelled','interrupted')`),
+]);
+
+/** Money that was or may have been spent. It holds no content and is never deleted, because clearing must not restart a limit. */
+export const provider_spend = sqliteTable("provider_spend", {
+  id: text("id").primaryKey(),
+  purpose: text("purpose").notNull(),
+  operation_id: text("operation_id").notNull(),
+  provider: text("provider").notNull(),
+  model: text("model").notNull(),
+  status: text("status").notNull(),
+  reserved_microusd: integer("reserved_microusd").notNull(),
+  held_microusd: integer("held_microusd").notNull(),
+  charged_microusd: integer("charged_microusd").notNull(),
+  cost_known: integer("cost_known").notNull(),
+  created_at: integer("created_at").notNull(),
+}, t => [
+  index("provider_spend_operation").on(t.operation_id),
+  index("provider_spend_provider").on(t.provider, t.purpose),
+  check("provider_spend_purpose", sql`${t.purpose} IN ('judge','rubricTrial','playedUser','promptRun')`),
+  check("provider_spend_provider_name", sql`${t.provider} IN ('openai','anthropic')`),
+  check("provider_spend_status", sql`${t.status} IN ('held','settled')`),
+  check("provider_spend_amounts", sql`typeof(${t.reserved_microusd})='integer' AND ${t.reserved_microusd}>=0 AND typeof(${t.held_microusd})='integer' AND typeof(${t.charged_microusd})='integer' AND ${t.charged_microusd}>=0
+    AND ((${t.status}='held' AND ${t.held_microusd}=${t.reserved_microusd} AND ${t.charged_microusd}=0) OR (${t.status}='settled' AND ${t.held_microusd}=0))`),
 ]);

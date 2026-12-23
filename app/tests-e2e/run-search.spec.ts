@@ -233,6 +233,9 @@ test("mobile search returns a deep link outside the results to the result list",
   await expect(page.getByText("No captured runs yet", { exact: true })).toBeVisible();
   await expect(page).toHaveURL(new RegExp(`/search$`));
   await expect(page.getByText("Trace not found", { exact: true })).toHaveCount(0);
+  await page.getByRole("main").getByRole("link", { name: "Connect an agent", exact: true }).click();
+  await expect(page).toHaveURL(/\/connect$/);
+  await expect(page.getByRole("heading", { name: "Connect an agent", level: 1 })).toBeVisible();
 });
 
 test("search preserves filters through invalid span routes and external span navigation", async ({ page, request, runPhantom }) => {

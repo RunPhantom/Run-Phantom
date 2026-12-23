@@ -6,7 +6,7 @@ import { startEvaluation } from "./evaluation-fixture";
 const runId = "refund-declined";
 const toolSpanId = "refund-attempt";
 const sourcePath = `/runs/${runId}/span/${toolSpanId}`;
-const draftPath = `/evaluations?runId=${runId}&toolSpanId=${toolSpanId}`;
+const draftPath = `/evaluations/cases/new?runId=${runId}&toolSpanId=${toolSpanId}`;
 
 async function seed(request: APIRequestContext, url: string, ids = [runId, "refund-repaired"], toolName = "issue_refund") {
   const at = 1_795_000_000_000;
@@ -145,7 +145,7 @@ test("loading a linked tool in an existing dataset preserves checks already in p
   await expect(rule).toHaveValue("json");
   await page.getByRole("button", { name: "Add case", exact: true }).click();
   await expect(page).toHaveURL(current => !current.searchParams.has("toolSpanId") && !current.searchParams.has("runId")
-    && current.searchParams.get("datasetId") === dataset.datasetId && current.searchParams.get("version") === "1");
+    && current.searchParams.get("datasetId") === dataset.datasetId && current.pathname === "/evaluations/cases/new" && current.searchParams.get("version") === "1");
   await page.getByRole("button", { name: "Save new revision", exact: true }).click();
   await expect(page.getByRole("combobox", { name: "Revision", exact: true })).toHaveValue("2");
   const saved: DatasetRevision = await (await request.get(`${url}/api/evaluations/datasets/${dataset.datasetId}`)).json();

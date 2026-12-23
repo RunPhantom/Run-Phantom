@@ -44,7 +44,7 @@ test("actual local workspace saves immutable history, exports literal text and c
   await page.getByRole("button", { name: "Clear all prompts", exact: true }).click(); await expect(page.getByRole("alertdialog")).toContainText("Other captured work is retained"); await expect(page.getByRole("button", { name: "Keep working", exact: true })).toBeFocused(); await page.keyboard.press("Escape"); await expect(page.getByRole("button", { name: "Clear all prompts", exact: true })).toBeFocused();
   await page.getByRole("button", { name: "Clear all prompts", exact: true }).click(); await page.getByRole("button", { name: "Permanently remove", exact: true }).click(); await expect(page.getByText("No prompts yet. Save your first template to start its history.", { exact: true })).toBeVisible();
   expect((await (await request.get(runPhantom.url + "/api/prompts/capabilities")).json()).generation).toBe(generation + 1); expect((await (await request.get(discovery)).json())).toEqual(before); expect((await (await request.get(detail)).json())).toEqual(originalReport);
-  await page.goto(`${runPhantom.url}/evaluations`); await page.getByRole("button", { name: "External reports", exact: true }).click();
+  await page.goto(`${runPhantom.url}/evaluations`); await page.getByRole("link", { name: "Reports", exact: true }).click();
   await page.getByRole("combobox", { name: "Evidence attachment", exact: true }).selectOption(runId);
   await page.getByRole("combobox", { name: "Saved external report", exact: true }).selectOption(job.setId);
   await page.getByRole("article", { name: "Source visible-report", exact: true }).locator("summary").click(); await expect(page.getByTestId("evidence-workspace").getByText("Retained visible report", { exact: true })).toBeVisible();
