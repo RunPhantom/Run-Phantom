@@ -71,7 +71,7 @@ test("evaluation workspace: find saved experiments without changing original out
   // Nothing hides behind sideways scrolling on a phone, so every column of a row is in view.
   expect(await list.evaluate(element => element.scrollWidth - element.clientWidth)).toBe(0);
   for (const label of ["Dataset", "Result", "Pass rate", "Changes"]) {
-    const box = await list.getByText(label, { exact: true }).filter({ visible: true }).first().boundingBox();
+    const box = await list.locator(".evaluation-compact-label", { hasText: label }).first().boundingBox();
     expect(box!.x).toBeGreaterThanOrEqual(0); expect(box!.x + box!.width).toBeLessThanOrEqual(390);
   }
   await page.emulateMedia({ reducedMotion: "reduce" });
