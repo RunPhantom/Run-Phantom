@@ -9,8 +9,8 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 - **Run and compare.** One window grades the newest captured runs of a dataset
   or sends its cases to a local agent, up to ten times each, and compares the
-  result. It waits for steps that arrive after the reply, and marks a trace that
-  grows after it was graded. Cases can be imported from CSV and JSONL and kept
+  result. It waits for steps that arrive after the reply, and takes a result back
+  when its trace changes after it was graded. Cases can be imported from CSV and JSONL and kept
   in a repository file. `runphantom eval run` decides a release from that file
   with exit codes 0, 1 and 2.
   ([#216](https://github.com/RunPhantom/Run-Phantom/pull/216))
