@@ -333,7 +333,9 @@ describe("rules that only a pair of runs can show", () => {
   });
   test("sums and averages of a list are worked out", () => {
     const usage = { tool: "get_usage", result: { weeks: [11.37, 7.91, 9.46, 23.18, 41.73].map(used => ({ used })) } };
-    expect(review({ id: "sums", steps: [usage], reply: "You used 93.65 litres over five weeks, and 51.92 of them in the first four." }).findings).toEqual([]);
+    expect(area(review({ id: "sums", steps: [usage], reply: "You used 93.65 litres over five weeks, and 51.92 of them in the first four." }), "claims").state).toBe("clear");
+    // Two wrong numbers do not vouch for each other.
+    expect(problems(review({ id: "circle", steps: [usage], reply: "You used 97.65 litres in total, and 55.92 of them were used in the first four weeks." }))).toHaveLength(2);
     expect(problems(review({ id: "wrong sum", steps: [usage], reply: "You used 97.65 litres over five weeks." }))).toHaveLength(1);
   });
   test("a date may lie a stated time after another one only when the sentence speaks of that", () => {
