@@ -30,7 +30,10 @@ export interface EvaluationReport {
   missing?: Array<{ id: string; name: string; reason: MissingReason; detail?: string }>;
   /** The facts behind a decision about more than one ordinary experiment, so that the command can decide again. */
   evidence?: GateEvidence;
+  /** Graded runs whose trace now holds other steps. The report still describes what was graded. */
+  changedRuns?: string[];
 }
+export const changedNote = (runs: readonly string[]): string => `${runs.length === 1 ? "The trace of 1 run has" : `The traces of ${runs.length} runs have`} changed since this was graded. This result describes the steps from before. Start a new experiment to include the others.`;
 /** Both sides with every pass of their batches. */
 export interface ReportEvidence { candidate: ComparisonSide; baseline: ComparisonSide | null; measure: MeasureCase }
 
@@ -171,7 +174,7 @@ export function evaluationReportJUnit(report: EvaluationReport): string {
     ...Object.entries({ experiment: report.experiment.id, dataset: report.dataset.id, revision: report.dataset.version,
       datasetHash: report.dataset.hash, evaluationVersion: report.experiment.evaluationVersion, snapshotVersion: report.experiment.snapshotVersion,
       gate: report.gate.decision === "noDecision" ? "none" : report.gate.pass ? "pass" : "fail", ...(report.comparison ? { baseline: report.comparison.baselineId } : {}),
-      ...(report.evidence?.removedCases.length ? { removedCases: JSON.stringify(report.evidence.removedCases) } : {}) })
+      ...(report.evidence?.removedCases.length ? { removedCases: JSON.stringify(report.evidence.removedCases) } : {}), ...(report.changedRuns?.length ? { changedRuns: JSON.stringify(report.changedRuns), note: changedNote(report.changedRuns) } : {}) })
       .map(([key, value]) => `      <property name="${key}" value="${xml(String(value))}"/>`),
     "    </properties>", ...body, "  </testsuite>", "</testsuites>", "",
   ].join("\n");
