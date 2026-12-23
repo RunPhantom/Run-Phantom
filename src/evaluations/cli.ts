@@ -32,7 +32,8 @@ RUN
     --runs N               Run each case 1 to ${MAX_PASSES} times. More than one also allows repeated side effects.
     --needs N              How many of those runs must pass. All of them by default. A must-pass case always needs all.
     --call-timeout S       Time for one agent call, 0.1 to 120 seconds. 60 by default.
-    --trace-wait S         Wait for late steps after the last reply, 0 or 3 to 30 seconds. 10 by default.
+    --trace-wait S         Always wait this long for late steps after the last reply, 0 or 3 to 30 seconds.
+                           Without it the wait ends when the steps stop for 2 seconds, after 10 seconds at most.
     --baseline             An approved baseline is kept on one machine. A fresh CI machine has none, so use --baseline-agent there.
     --baseline-agent NAME  Run the old version of your agent on the same cases first, once per case.
     --min-pass-rate R      From 0 to 1. If the file has a gate, flags can only make it stricter.
@@ -75,7 +76,7 @@ function number(flags: Flags, name: string, min: number, max: number, whole = fa
   return value >= min && value <= max && (!whole || Number.isInteger(value)) ? value : stop(`${name} must be a ${whole ? "whole " : ""}number from ${min} to ${max}.`);
 }
 
-interface Plan { agent: string; baselineAgent?: string; baseline?: string; runs: number; needs: number; callTimeoutMs: number; traceWaitMs: number; judges?: JudgeConsent; gate: Partial<GatePolicy>; format: "text" | "json" | "junit" | "markdown"; output?: string }
+interface Plan { agent: string; baselineAgent?: string; baseline?: string; runs: number; needs: number; callTimeoutMs: number; traceWaitMs: number; traceWaitFull: boolean; judges?: JudgeConsent; gate: Partial<GatePolicy>; format: "text" | "json" | "junit" | "markdown"; output?: string }
 function parsePlan(flags: Flags): Plan {
   const { text, on, lists } = flags, agent = text.get("--agent") ?? stop("Name the agent to run with --agent NAME.");
   const runs = number(flags, "--runs", 1, MAX_PASSES, true) ?? 1, traceWait = number(flags, "--trace-wait", 0, L.MAX_TRACE_WAIT_MS / 1000) ?? L.DEFAULT_TRACE_WAIT_MS / 1000;
@@ -88,7 +89,7 @@ function parsePlan(flags: Flags): Plan {
   if (baseline && baselineAgent) stop("Use --baseline or --baseline-agent, not both.");
   if (baselineAgent === agent) stop("--baseline-agent must name another agent, or it would be compared with itself.");
   const minPassRate = number(flags, "--min-pass-rate", 0, 1), mustPassTags = lists.get("--must-pass");
-  return { agent, baseline, baselineAgent, runs, needs: number(flags, "--needs", 1, runs, true) ?? runs, callTimeoutMs: Math.round((number(flags, "--call-timeout", 0.1, 120) ?? 60) * 1000), traceWaitMs: Math.round(traceWait * 1000),
+  return { agent, baseline, baselineAgent, runs, needs: number(flags, "--needs", 1, runs, true) ?? runs, callTimeoutMs: Math.round((number(flags, "--call-timeout", 0.1, 120) ?? 60) * 1000), traceWaitMs: Math.round(traceWait * 1000), traceWaitFull: traceWait > 0 && text.has("--trace-wait"),
     ...(maxCalls !== undefined && maxCostUsd !== undefined ? { judges: { maxCalls, maxCostUsd } } : {}), gate: { ...(minPassRate === undefined ? {} : { minPassRate }), ...(mustPassTags ? { mustPassTags } : {}) },
     format: format as Plan["format"], output: text.get("--output") };
 }
@@ -132,14 +133,16 @@ class Daemon {
 
 const EVALUATIONS = "/api/evaluations", BATCHES = `${EVALUATIONS}/executions/batches`;
 const say = (line = "") => { console.error(line); };
-const differs = ({ datasetId, added, changed, removed, gateChanged }: SyncResult) => datasetId === null || added.length + changed.length + removed.length > 0 || gateChanged;
+const differs = ({ datasetId, added, changed, removed, gateChanged, name }: SyncResult) => datasetId === null || added.length + changed.length + removed.length > 0 || gateChanged || !!name;
+const gateText = (gate: GatePolicy | null | undefined) => gate ? `${gate.minPassRate * 100}% must pass, must-pass tags: ${gate.mustPassTags.join(", ") || "none"}` : "none";
 /** Removed cases come first, because a case that quietly leaves takes its failure with it. */
 function printDifference(result: SyncResult): void {
   if (result.datasetId === null) { say(`New dataset with ${plural(result.added.length, "case")}.`); return; }
   if (!differs(result)) { say(`In sync with revision ${result.fromVersion}. ${plural(result.unchanged, "case")}.`); return; }
   say(`Compared with revision ${result.fromVersion}:`);
   for (const [label, keys] of [["removed", result.removed], ["changed", result.changed], ["added", result.added]] as const) for (const key of keys) say(`  ${label.padEnd(8)} ${key}`);
-  if (result.gateChanged) say("  changed  release gate");
+  if (result.gateChanged) say(`  changed  release gate, from ${gateText(result.gate?.from)} to ${gateText(result.gate?.to)}`);
+  if (result.name) say(`  changed  dataset name, from ${result.name.from} to ${result.name.to}`);
   if (result.unchanged) say(`  ${plural(result.unchanged, "case")} unchanged`);
 }
 
@@ -175,9 +178,9 @@ async function runBatch(daemon: Daemon, request: BatchRequest, label: string, si
   return batch;
 }
 /** Read once more at the very end, because a step can arrive while the last report is written. */
-async function assertNoLateSteps(daemon: Daemon, id: string): Promise<void> {
+async function assertNoLateSteps(daemon: Daemon, id: string, { traceWaitMs, traceWaitFull }: Plan): Promise<void> {
   const late = (await daemon.read<ExecutionBatch>(`${BATCHES}/${id}`)).cases.filter(item => item.lateSteps);
-  if (late.length) stop(`The trace of ${plural(late.length, "case")} changed after grading: ${late.map(item => item.caseName).join(", ")}. Run again with a longer --trace-wait.`);
+  if (late.length) stop(`The trace of ${plural(late.length, "case")} changed after grading: ${late.map(item => item.caseName).join(", ")}. ${traceWaitFull && traceWaitMs === L.MAX_TRACE_WAIT_MS ? "The agent still sends steps after the longest wait. Let it send all of them before it answers." : `Run again with ${traceWaitFull ? "a longer --trace-wait" : `--trace-wait ${L.MAX_TRACE_WAIT_MS / 1000}, which always waits that long`}.`}`);
 }
 
 async function findBaseline(daemon: Daemon, wanted: string, revision: DatasetRevision): Promise<string> {
@@ -203,6 +206,11 @@ function caseVerdicts({ cases, passes, minPassing, policy }: GateEvidence): Map<
     return [caseId, { status: runsVerdict({ ...counts, needed: runsNeeded(tags, policy.mustPassTags, { passes, minPassing }) }), pass: counts.pass, ran: runs.length > 0 }];
   }));
 }
+/** Why runs of this case could not be used, each reason once. */
+function detailOf(reports: readonly EvaluationReport[], caseId: string): { detail?: string } {
+  const details = new Set(reports.flatMap(({ missing }) => missing?.find(item => item.id === caseId)?.detail ?? []));
+  return details.size ? { detail: [...details].join(" ") } : {};
+}
 /** Each pass has its own report. The result shows every case once, with the checks of a run that explains its verdict. */
 export function foldReports(reports: readonly EvaluationReport[], evidence: GateEvidence, result: GateResult): EvaluationReport {
   const verdicts = caseVerdicts(evidence), { missing: _missing, ...first } = reports[0];
@@ -210,7 +218,7 @@ export function foldReports(reports: readonly EvaluationReport[], evidence: Gate
     const rows = reports.flatMap(report => report.cases.filter(item => item.id === caseId)), { status } = verdicts.get(caseId)!;
     return rows.length ? [{ ...(rows.find(item => item.status === status) ?? rows[0]), status }] : [];
   });
-  const missing = evidence.cases.filter(item => !verdicts.get(item.caseId)!.ran).map(({ caseId, caseName, state }) => ({ id: caseId, name: caseName, reason: state === "notSelected" ? "notSelected" as const : "noRun" as const }));
+  const missing = evidence.cases.filter(item => !verdicts.get(item.caseId)!.ran).map(({ caseId, caseName, state }) => ({ id: caseId, name: caseName, reason: state === "notSelected" ? "notSelected" as const : "noRun" as const, ...detailOf(reports, caseId) }));
   const count = (wanted: Status) => cases.filter(item => item.status === wanted).length;
   const summary = { total: cases.length + missing.length, pass: count("pass"), fail: count("fail"), inconclusive: count("inconclusive") + missing.length, passRate: 0 };
   summary.passRate = summary.total ? summary.pass / summary.total : 0;
@@ -218,11 +226,14 @@ export function foldReports(reports: readonly EvaluationReport[], evidence: Gate
 }
 
 const WORDS: Record<Status, string> = { pass: "passed", fail: "FAILED", inconclusive: "unknown" };
-function summary(evidence: GateEvidence): string[] {
+/** Names the first check that explains a verdict, because "failed" alone sends the reader somewhere else. */
+function summary(evidence: GateEvidence, { cases }: EvaluationReport, reports: readonly EvaluationReport[]): string[] {
   const verdicts = caseVerdicts(evidence);
   return evidence.cases.map(({ caseId, caseName }) => {
     const { status, pass, ran } = verdicts.get(caseId)!;
-    return `  ${WORDS[status]}  ${caseName}${!ran ? " (no usable run)" : evidence.passes > 1 ? ` (${pass} of ${evidence.passes} runs passed)` : ""}`;
+    const { detail } = detailOf(reports, caseId), check = status === "pass" ? undefined : cases.find(item => item.id === caseId)?.checks.find(item => item.status === status);
+    const why = [...(check ? [check.reason] : []), ...(detail && status !== "pass" ? [ran ? `A run could not be used: ${detail}` : detail] : [])];
+    return `  ${WORDS[status]}  ${caseName}${!ran ? " (no usable run)" : evidence.passes > 1 ? ` (${pass} of ${evidence.passes} runs passed)` : ""}${why.map(text => `\n          ${text}`).join("")}`;
   });
 }
 
@@ -262,7 +273,7 @@ async function run(flags: Flags, daemon: Daemon, signal: AbortSignal): Promise<n
     return { judgeConsent: maxCalls ? { maxCalls, maxCostUsd: plan.judges.maxCostUsd * part } : stop("--max-judge-calls is too low for both agents.") };
   };
   const request = (endpointName: string, runs: number, needs: number): BatchRequest => ({ datasetId, version: revision.version, datasetHash: revision.hash, endpointName, policyDigest: digests.get(endpointName)!, operationKey: randomUUID(),
-    runsPerCase: runs, minPassing: needs, concurrency: 1, callTimeoutMs: plan.callTimeoutMs, traceWaitMs: plan.traceWaitMs, allowSideEffects: true, ...(runs > 1 ? { allowRepeatSideEffects: true } : {}), ...share(runs) });
+    runsPerCase: runs, minPassing: needs, concurrency: 1, callTimeoutMs: plan.callTimeoutMs, traceWaitMs: plan.traceWaitMs, ...(plan.traceWaitFull ? { traceWaitFull: true as const } : {}), allowSideEffects: true, ...(runs > 1 ? { allowRepeatSideEffects: true } : {}), ...share(runs) });
   say();
   let earlier: ExecutionBatch | null = null;
   if (plan.baselineAgent) {
@@ -280,14 +291,14 @@ async function run(flags: Flags, daemon: Daemon, signal: AbortSignal): Promise<n
     reports.push(report);
   }
   if (!reports[0]?.evidence) stop(reports[0]?.gate.reasons.join(" ") || "The daemon sent no evidence for a decision.");
-  if (earlier) await assertNoLateSteps(daemon, earlier.id);
-  await assertNoLateSteps(daemon, batch.id);
+  if (earlier) await assertNoLateSteps(daemon, earlier.id, plan);
+  await assertNoLateSteps(daemon, batch.id, plan);
   // A saved baseline can be taken back as well, or replaced by another approval.
   if (baseline && !Bun.deepEquals((await readReport(0)).evidence, reports[0].evidence)) stop("The baseline changed while this command decided. Run it again.");
   // The daemon also sees what a report must hide. When that leaves no decision, nothing that is decided here may replace it.
   const evidence = { ...reports[0].evidence, policy }, result = reports[0].gate.decision === "noDecision" ? noDecision(reports[0].gate.reasons.join(" ")) : decideGate(evidence), report = foldReports(reports, evidence, result);
 
-  if (plan.format === "text") console.log(summary(evidence).join("\n"));
+  if (plan.format === "text") console.log(summary(evidence, report, reports).join("\n"));
   else {
     const output = plan.format === "markdown" ? releaseReport(report).markdown : plan.format === "json" ? `${JSON.stringify(report, null, 2)}\n` : evaluationReportJUnit(report);
     if (plan.output) await writeFile(plan.output, output, { flag: "wx" }).catch(() => stop("Could not create the report file. Choose a new path that can be written."));

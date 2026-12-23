@@ -61,7 +61,7 @@ function decidedReport(report: EvaluationReport, limits: ReleaseLimits) {
   if (evidence && evidence.passes > 1) lines.push("", `Each case ran ${evidence.passes} times. The requirements below count every run.`);
   if (evidence && result?.requirements.length) {
     const position = new Map(evidence.cases.map((item, index) => [item.caseId, index + 1]));
-    lines.push("", "| Requirement | State | Cases by position |", "| --- | --- | --- |",
+    lines.push("", "| Requirement | State | Cases by position in the dataset |", "| --- | --- | --- |",
       ...result.requirements.map(({ label, state, caseIds }) => `| ${label} | ${STATES[state]} | ${caseIds.map(id => position.get(id)).join(", ") || "—"} |`));
   }
   if (decision !== "passes") lines.push("", decision === "blocked" ? "This release is blocked. Inspect the frozen results locally." : "There is no decision, because the evidence cannot answer the question. Inspect the frozen results locally.");

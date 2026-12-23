@@ -22,16 +22,30 @@ function savedSource(): Source { try { return localStorage.getItem(SOURCE_KEY) =
 function saveSource(source: Source) { try { localStorage.setItem(SOURCE_KEY, source); } catch { /* The choice lasts for this window only. */ } }
 
 const stamp = () => new Date().toLocaleString(undefined, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
-const BASELINE_OPTIONS = 20;
-/** Partial, regraded and prompt-run results never stand in for a baseline by themselves. Of a batch, one entry stands for all passes, and only when all of them finished. */
-function comparable(experiments: readonly ExperimentSummary[], { datasetId, version, hash }: DatasetRevision): ExperimentSummary[] {
+const BASELINE_OPTIONS = 20, AUTOMATIC_WAIT_MS = 10_000;
+function finishedPasses(experiments: readonly ExperimentSummary[]): ReadonlyMap<string, number> {
   const finished = new Map<string, number>();
   for (const { batch, status, error } of experiments) if (batch && status === "completed" && !error) finished.set(batch.id, (finished.get(batch.id) ?? 0) + 1);
+  return finished;
+}
+/** Partial, regraded and prompt-run results never stand in for a baseline by themselves. Of a batch, one entry stands for all passes, and only when all of them finished. */
+function comparable(experiments: readonly ExperimentSummary[], { datasetId, version, hash }: DatasetRevision): ExperimentSummary[] {
+  // A later pass without a run for some case leaves the whole batch without a full answer.
+  const finished = finishedPasses(experiments.filter(item => !item.partial));
   return experiments.filter(item => item.datasetId === datasetId && item.datasetVersion === version && item.datasetHash === hash && item.status === "completed" && !item.error
     && !item.partial && !item.derivedFrom && !item.origin && (!item.batch || item.batch.pass === 1 && finished.get(item.batch.id) === item.batch.passes)).sort((a, b) => b.createdAt - a.createdAt).slice(0, BASELINE_OPTIONS);
 }
 /** The first pass stands for the whole batch, so its own number would mislead. */
 const titleOf = ({ name, batch }: ExperimentSummary) => batch && batch.passes > 1 ? name.replace(` · pass ${batch.pass} of ${batch.passes}`, "") : name;
+/** The newest result that asked about every case. A case without a usable run did not pass either, so it must stay on offer. */
+const rerunnable = (experiments: readonly ExperimentSummary[], { datasetId, version, hash }: DatasetRevision) => experiments.filter(item => item.datasetId === datasetId && item.datasetVersion === version && item.datasetHash === hash
+  && item.status === "completed" && !item.error && !item.derivedFrom && !item.origin && !item.partial?.missing.some(({ reason }) => reason === "notSelected")
+  && (!item.batch || item.batch.pass === 1 && finishedPasses(experiments).get(item.batch.id) === item.batch.passes)).sort((a, b) => b.createdAt - a.createdAt)[0] as ExperimentSummary | undefined;
+/** The pass that explains the verdict of its batch. The page of a clean pass would look like a result that the batch does not have. */
+function explainingPass({ cases, experimentIds }: ExecutionBatch, experiments: readonly ExperimentSummary[]): string | undefined {
+  const verdict = cases.some(item => item.status === "fail") ? "fail" : cases.some(item => item.status === "inconclusive") ? "inconclusive" : "pass";
+  return experimentIds.find(id => experiments.find(item => item.id === id)?.verdict === verdict) ?? experimentIds[0];
+}
 /** Looks at every pass, because a case can fail in the second run of an experiment whose first run was clean. */
 const hasUnfinished = (experiment: ExperimentSummary, experiments: readonly ExperimentSummary[]) =>
   experiments.some(item => (item.id === experiment.id || !!experiment.batch && item.batch?.id === experiment.batch.id) && item.summary.fail + item.summary.inconclusive > 0);
@@ -60,8 +74,8 @@ export function RunAndCompare({ revision, candidates, onOpen }: RunAndComparePro
   const approved = baselines.data?.find(item => item.endedAt === null), approvedName = approved && listed.find(item => item.id === approved.experimentId)?.name;
   const automatic = approved ? "approved" : options[0]?.id ?? "";
   const baseline = candidates && chosenBaseline === null ? "" : chosenBaseline ?? automatic, baselineId = baseline === "approved" ? approved?.experimentId : baseline || undefined;
-  const latest = options[0], effective: Source = source === "agent" && ready ? "agent" : "captured";
-  const failed = useQuery({ queryKey: ["evaluations", "unfinished-cases", latest?.id], enabled: caseChoice === "failed" && !!latest, queryFn: () => unfinishedCases(latest) });
+  const latest = rerunnable(listed, revision), effective: Source = source === "agent" && ready ? "agent" : "captured";
+  const failed = useQuery({ queryKey: ["evaluations", "unfinished-cases", latest?.id], enabled: caseChoice === "failed" && !!latest, queryFn: () => unfinishedCases(latest!) });
   const chosen = useMemo(() => caseChoice === "all" ? new Set(revision.cases.map(item => item.id)) : caseChoice === "some" ? picked : failed.data ?? new Set<string>(), [caseChoice, picked, revision, failed.data]);
   // The result joins the list of finished ones, so what it is compared with is fixed when it starts and never looked up again.
   const against: Against = { id: baseline, name: baseline === "approved" ? "the approved baseline" : options.find(item => item.id === baseline)?.name ?? "the baseline" };
@@ -71,7 +85,10 @@ export function RunAndCompare({ revision, candidates, onOpen }: RunAndComparePro
     found.current = { value: reopened, against: approved ? { id: "approved", name: "the approved baseline" } : { id: earlier?.id ?? "", name: earlier?.name ?? "" } };
   }
   const active = batch ?? (reopened && found.current?.value.id === reopened.id ? found.current : null);
-  const pathFor = (experimentIds: readonly string[], against: string) => !experimentIds.length ? null : against && !experimentIds.includes(against) ? comparePath(against, experimentIds[0]) : experimentPath(experimentIds[0]);
+  const pathFor = (value: ExecutionBatch, against: string) => {
+    const id = explainingPass(value, listed);
+    return !id ? null : against && !value.experimentIds.includes(against) ? comparePath(against, id) : experimentPath(id);
+  };
 
   function started(experiment: Experiment) {
     if (!baseline) onOpen(experimentPath(experiment.id), `Experiment ${experiment.name} started. Results fill in as each check finishes.`);
@@ -79,7 +96,7 @@ export function RunAndCompare({ revision, candidates, onOpen }: RunAndComparePro
   }
   if (waitingFor) return <GradingProgress experiment={waitingFor.experiment} onFinished={() => onOpen(comparePath(waitingFor.against.id, waitingFor.experiment.id), `${waitingFor.experiment.name} is compared with ${waitingFor.against.name}.`)}
     onOpen={() => onOpen(experimentPath(waitingFor.experiment.id), `Experiment ${waitingFor.experiment.name} is still being graded.`)} />;
-  if (active) return <BatchProgress key={active.value.id} initial={active.value} resultPath={value => pathFor(value.experimentIds, value.status === "completed" && !value.omittedCases ? active.against.id : "")}
+  if (active) return <BatchProgress key={active.value.id} initial={active.value} resultPath={value => pathFor(value, value.status === "completed" && !value.omittedCases ? active.against.id : "")}
     onAgain={() => { setBatch(null); found.current = null; void batches.refetch(); }} />;
   if (batches.isLoading || reopened) return <p role="status" className="evaluation-meta">Checking for calls that are still running…</p>;
 
@@ -104,7 +121,7 @@ export function RunAndCompare({ revision, candidates, onOpen }: RunAndComparePro
         <option value="">Nothing</option>
       </Select></Field>
     </div>
-    {!approved && !options.length && !experiments.isLoading && <p className="evaluation-meta">There is nothing to compare with yet. This result can be the first.</p>}
+    {!approved && !options.length && !experiments.isLoading && <p className="evaluation-meta">{latest ? "No finished result has a run for every case, so there is nothing to compare with yet." : "There is nothing to compare with yet. This result can be the first."}</p>}
     {approved && baseline === "approved" && approved.version !== revision.version && <p className="evaluation-meta">The approved baseline used revision {approved.version}. The comparison can grade it again from its saved evidence.</p>}
     {caseChoice === "some" && <CasePicker cases={revision.cases} picked={picked} onChange={setPicked} />}
     {caseChoice === "failed" && failed.isLoading && <p role="status" className="evaluation-meta">Reading which cases did not pass…</p>}
@@ -153,7 +170,7 @@ function AgentRun({ revision, name, chosen, capabilities, rerunOf, onStarted }: 
 }) {
   const available = capabilities.endpoints.filter(item => item.available), reasonId = useId();
   const [endpointName, setEndpoint] = useState(available[0]?.name ?? ""), [runs, setRuns] = useState(1), [needs, setNeeds] = useState(1);
-  const [concurrency, setConcurrency] = useState(1), [callTimeoutMs, setCallTimeout] = useState(60_000), [traceWaitMs, setTraceWait] = useState(10_000);
+  const [concurrency, setConcurrency] = useState(1), [callTimeoutMs, setCallTimeout] = useState(60_000), [traceWait, setTraceWait] = useState("auto");
   const [accepted, setAccepted] = useState(""), [judgeAccepted, setJudgeAccepted] = useState(""), [maxCost, setMaxCost] = useState("0.25");
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
   const identity = useRef<{ signature: string; key: string } | null>(null);
@@ -169,7 +186,7 @@ function AgentRun({ revision, name, chosen, capabilities, rerunOf, onStarted }: 
   async function start() {
     if (busy || blocker || !endpoint) return;
     const request: Omit<BatchRequest, "operationKey"> = { datasetId: revision.datasetId, version: revision.version, datasetHash: revision.hash, endpointName, policyDigest: endpoint.policyDigest, name: name.trim(),
-      runsPerCase: runs, minPassing: needs, concurrency, callTimeoutMs, traceWaitMs, allowSideEffects: true, ...(runs > 1 ? { allowRepeatSideEffects: true } : {}),
+      runsPerCase: runs, minPassing: needs, concurrency, callTimeoutMs, traceWaitMs: traceWait === "auto" ? AUTOMATIC_WAIT_MS : Number(traceWait), ...(traceWait === "auto" || traceWait === "0" ? {} : { traceWaitFull: true }), allowSideEffects: true, ...(runs > 1 ? { allowRepeatSideEffects: true } : {}),
       ...(judgeCalls ? { judgeConsent: { maxCalls: judgeCalls, maxCostUsd: cost } } : {}), ...(rerunOf ? { rerunFailedFrom: rerunOf } : cases.length < revision.cases.length ? { caseIds: cases.map(item => item.id) } : {}) };
     // A lost answer can be asked for again with the same key, and the agent is still called only once.
     const signature = JSON.stringify(request);
@@ -189,7 +206,7 @@ function AgentRun({ revision, name, chosen, capabilities, rerunOf, onStarted }: 
     <details><summary>More options</summary><div className="evaluation-run-options">
       <Field label="Calls at the same time"><Select value={concurrency} onChange={event => setConcurrency(Number(event.target.value))}><option value={1}>1</option><option value={2}>2</option></Select></Field>
       <Field label="Time for one call"><Select value={callTimeoutMs} onChange={event => setCallTimeout(Number(event.target.value))}>{[10, 30, 60, 120].map(value => <option key={value} value={value * 1000}>{value} seconds</option>)}</Select></Field>
-      <Field label="Wait for late steps" hint="After the last reply. Nothing is sent again."><Select value={traceWaitMs} onChange={event => setTraceWait(Number(event.target.value))}><option value={0}>Do not wait</option>{[5, 10, 20, 30].map(value => <option key={value} value={value * 1000}>Up to {value} seconds</option>)}</Select></Field>
+      <Field label="Wait for late steps" hint="After the last reply. Nothing is sent again."><Select value={traceWait} onChange={event => setTraceWait(event.target.value)}><option value="auto">Until steps stop, up to 10 seconds</option><option value="0">Do not wait</option>{[5, 10, 20, 30].map(value => <option key={value} value={value * 1000}>Always {value} seconds</option>)}</Select></Field>
     </div></details>
     <div className="evaluation-run-summary">
       <p className="font-medium">This makes {plural(calls - withheld * runs, "agent call")}. {judgeCalls ? `Then ${plural(judgeCalls, "judge call")}.` : "No model judge is used."}</p>

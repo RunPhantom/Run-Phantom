@@ -40,14 +40,19 @@ sent again. Actions that your agent has already taken stay.
 Many exporters send steps after the agent has answered. After the last reply
 Run Phantom waits, up to 10 seconds by default, until each trace has had no new
 step for 2 seconds. A trace whose root step or whose requested tool calls have
-not arrived gets the whole wait. The wait never sends anything.
+not arrived gets the whole wait, and so does a trace whose exporter records no
+response content. The wait never sends anything.
+
+A step that comes after those 2 seconds is noticed only after grading. If your
+agent still works after it has answered, choose a fixed wait, such as **Always
+30 seconds** or `--trace-wait 30`. It is always used in full.
 
 A trace that still grows when the wait ends is not graded. If a trace changes
 after grading, or a second trace carries the same event ID, that result becomes
 unknown everywhere: in the experiment, its report, comparisons and the gate.
 **Captured runs** are different. You choose a run as it is at that moment, and
 its result stays what it was, also when that run gets more steps later.
-Run again with a longer wait. The wait is 0 or 3 to 30 seconds. An agent that exports from several processes can stay
+Run again with a fixed wait, which is 0 or 3 to 30 seconds. An agent that exports from several processes can stay
 quiet for longer than 2 seconds between two parts, so give it a
 `runphantom.event.id` on every step and prefer one flush at the end.
 
@@ -118,7 +123,8 @@ you add `--apply`.
 - Checks that use a model need `--allow-judges`, `--max-judge-calls` and
   `--max-judge-cost-usd`.
 - `--format json`, `junit` or `markdown` writes a report, and `--output` puts it
-  in a new file. Reports contain names, reasons and verdicts, but no inputs or
+  in a new file. JSON and JUnit contain names, reasons and verdicts. Markdown
+  names a case only by its position in the dataset. None contains inputs or
   responses.
 
 `runphantom eval --help` lists every option.

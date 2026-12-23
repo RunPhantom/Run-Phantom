@@ -59,9 +59,11 @@ await play({
     assert.equal(calls.length, 3);
     agent.reply = answer(body => body.userMessage === "Order 2" ? "no" : "ok");
     await expectCode(1, GO, /Blocked\. 1 case failed/);
+    // The output says what failed, so nobody has to open the app to find out.
+    assert.match((await expectCode(1, GO, /FAILED {2}Case 2/)).out, /FAILED {2}Case 2\n {10}\S/);
     // A case that never answers blocks as well.
     agent.reply = body => body.userMessage === "Order 2" ? undefined : answer("ok")(body, 0);
-    await expectCode(1, GO, /no usable run/);
+    await expectCode(1, GO, /no usable run\)\n {10}The agent replied, but no trace with the ID of this call arrived/);
     // A changed policy ends the run without a decision.
     agent.reply = async (body, count) => { await answer("ok")(body, count); policy(["local", "old"], true, "r2"); };
     await expectCode(2, [...GO, "--runs", "2"], /policy changed/);
@@ -124,12 +126,15 @@ await play({
     other.cases[1].key = "renamed"; other.cases[2].tags = ["money"]; other.gate = { minPassRate: 1, mustPassTags: ["money"] }; save(other);
     // The failing case could leave by a renamed key. It is named, and nothing runs until someone accepts that.
     const refused = await expectCode(2, GO, /removed {2}case-2/);
-    assert.match(refused.err, /added {4}renamed/); assert.match(refused.err, /changed {2}case-3/); assert.match(refused.err, /release gate/);
+    assert.match(refused.err, /added {4}renamed/); assert.match(refused.err, /changed {2}case-3/); assert.match(refused.err, /release gate, from none to 100% must pass, must-pass tags: money/);
     assert.equal(calls.length, 0); assert.deepEqual(await revisions(), [1]);
     const applied = await expectCode(0, [...GO, "--apply"], /Passed/);
     assert.ok(applied.err.indexOf("removed  case-2") < applied.err.indexOf("calls ended"));
     assert.deepEqual(await revisions(), [2]);
-    // Only the gate differs, which needs no new revision.
+    // Only the gate or the name differs, which needs no new revision.
+    other.name = "Renamed"; save(other);
+    await expectCode(0, ["sync", target], /dataset name, from Controlled to Renamed/); await expectCode(0, ["sync", target, "--apply"], /revision 2/);
+    assert.equal((await api<Array<{ name: string }>>("/api/evaluations/datasets"))[0].name, "Renamed");
     delete other.gate; save(other);
     await expectCode(0, ["sync", target, "--apply"], /revision 2/); await expectCode(0, ["sync", target], /In sync/);
   },

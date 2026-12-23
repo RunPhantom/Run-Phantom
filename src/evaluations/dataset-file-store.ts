@@ -31,6 +31,7 @@ export function syncFile(service: EvaluationService, body: unknown): SyncResult 
     if (!current) return syncResult(plan, service.createFromFile(file));
     const { version } = plan.needsRevision ? service.updateDataset(current.datasetId, { expectedVersion: current.version, cases: plan.cases }) : current;
     if (plan.gateChanged) getDrizzleDb().update(datasets).set({ gate: file.gate ? JSON.stringify(file.gate) : null }).where(eq(datasets.id, current.datasetId)).run();
+    if (plan.nameChanged) getDrizzleDb().update(datasets).set({ name: file.name }).where(eq(datasets.id, current.datasetId)).run();
     return syncResult(plan, { datasetId: current.datasetId, version });
   });
 }

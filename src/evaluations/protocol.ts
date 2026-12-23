@@ -196,6 +196,8 @@ export interface CaseResult {
 }
 /** A case whose input changed is never missing. It stays in the result as inconclusive, so it cannot disappear from a comparison. */
 export type MissingReason = "newCase" | "noRun" | "notSelected";
+/** `detail` says why a run that was asked for could not be used. */
+export interface MissingCase { caseId: string; caseName: string; reason: MissingReason; detail?: string }
 export interface JudgeConsent { maxCalls: number; maxCostUsd: number }
 export interface GatePolicy { minPassRate: number; mustPassTags: string[] }
 export interface Experiment {
@@ -207,7 +209,7 @@ export interface Experiment {
   /** `removedCases` holds the names of cases the source had and this revision does not. */
   derivedFrom?: { experimentId: string; mode: "rules" | "unfinished"; removedCases: string[] };
   /** Cases of the revision that this experiment has no result for. */
-  partial?: { missing: Array<{ caseId: string; caseName: string; reason: MissingReason }> };
+  partial?: { missing: MissingCase[] };
   /** Set when this experiment is one pass of a batch. */
   batch?: { id: string; pass: number; passes: number; minPassing: number };
   gate?: GatePolicy;
@@ -260,6 +262,8 @@ export interface SyncRequest { dataset: DatasetFileV2; apply?: true; expectedVer
 export interface SyncResult {
   datasetId: string | null; fromVersion: number | null; toVersion: number | null; applied: boolean;
   added: string[]; changed: string[]; removed: string[]; unchanged: number; gateChanged: boolean;
+  /** Both sides of a changed gate and a changed name. Absent when they are equal. */
+  gate?: { from: GatePolicy | null; to: GatePolicy | null }; name?: { from: string; to: string };
 }
 export interface AdoptKeysRequest { key: string; expectedVersion: number }
 
@@ -308,6 +312,8 @@ export interface BatchRequest {
   runsPerCase: number; minPassing?: number; concurrency: number;
   /** Per agent call. A single execution's `timeoutMs` covers all its cases together, which 50 slow cases cannot meet. */
   callTimeoutMs: number; traceWaitMs?: number;
+  /** Always use the whole wait. Without it the wait ends once every trace looks finished. */
+  traceWaitFull?: true;
   allowSideEffects: true; allowRepeatSideEffects?: true;
   /** Covers every pass. Required when any chosen case has a judge check. */
   judgeConsent?: JudgeConsent;
@@ -323,7 +329,9 @@ export interface ExecutionBatch {
   executionIds: string[]; experimentIds: string[]; omittedCases: number; rerunOf: string | null;
   cases: Array<{ caseId: string; caseName: string; pass: number; fail: number; inconclusive: number; status: Status; needed: number;
     /** New steps arrived in a trace after it was graded, so that run counts as unknown. */
-    lateSteps?: true }>;
+    lateSteps?: true;
+    /** Why runs of this case could not be used, each reason once. */
+    problems?: string[] }>;
   name: string;
   /** Why the batch stopped before its last pass, or null. */
   problem: string | null;

@@ -4,7 +4,7 @@ import type { CodingHookOwnerLease } from "../coding-hooks/owner";
 import { getDrizzleDb } from "../db";
 import { strictEvidenceJson } from "./evidence-reader/json";
 import { readerLimits } from "./evidence-reader/limits";
-import { coordinateExecution, type CapturedCase } from "./execution-coordinator";
+import { coordinateExecution, type CoordinatorOptions } from "./execution-coordinator";
 import { executionCapabilities, registeredExecutionDispatcher } from "./execution-endpoint";
 import { EXECUTION_LIMITS, type DatasetExecution, type DispatchResult, type ExecutionCapabilities, type ExecutionRequest } from "./execution-protocol";
 import { changedSince } from "./late-steps";
@@ -35,7 +35,7 @@ function loadFrozenRevision(db: Database, request: RevisionRef): DatasetRevision
 }
 
 type Job = { controller: AbortController; done: Promise<void> };
-export interface PassOptions { callTimeoutMs: number; captured: (cases: CapturedCase[]) => void }
+export interface PassOptions { callTimeoutMs: number; fullWait: boolean; captured: NonNullable<CoordinatorOptions["captured"]> }
 /** `launch` sends the first request and settles once nothing more will be written. It never rejects. */
 export interface AdmittedPass { id: string; launch: () => Promise<void> }
 
@@ -131,7 +131,7 @@ export class ExecutionRuntime {
       try { return await pending; } finally { this.#dispatches.delete(pending); }
     };
     const done = coordinateExecution(id, receipt.token, this.#store, authority, { signal: controller.signal, dispatch, refusal: endpoint.refusal,
-      wait: { waitMs, waitForTraces: this.#waitForTraces }, ...pass })
+      wait: { waitMs, waitForTraces: this.#waitForTraces, full: pass?.fullWait }, callTimeoutMs: pass?.callTimeoutMs, captured: pass?.captured })
       .then(() => {}, () => {
         controller.abort();
         // Recovery under a future lease handles authority loss. Never replay a failed job.

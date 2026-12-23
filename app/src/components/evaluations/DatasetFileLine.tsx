@@ -4,7 +4,7 @@ import { useNavigate } from "react-router-dom";
 import { decodeCaseFile } from "../../../../src/evaluations/case-import";
 import { caseReaders } from "../../../../src/evaluations/case-readers";
 import { canonicalCase, formatDatasetFile, newStableKey, readDatasetFile, type FileCase } from "../../../../src/evaluations/dataset-file";
-import type { DatasetFileV2, DatasetRevision, SyncResult } from "../../../../src/evaluations/protocol";
+import type { DatasetFileV2, DatasetRevision, GatePolicy, SyncResult } from "../../../../src/evaluations/protocol";
 import { evaluationsApi } from "../../api/evaluations";
 import { executionApi } from "../../api/evaluations-d";
 import { ApiError } from "../../api/request";
@@ -13,6 +13,7 @@ import { Button } from "../ui/button";
 
 const FIELD_NAMES = { name: "name", input: "input", expectedAnswer: "expected answer", tags: "tags", rules: "checks" } as const;
 const MAX_SAME_NAME = 100;
+const gateText = (gate: GatePolicy | null | undefined) => gate ? `${gate.minPassRate * 100}% must pass, must-pass tags: ${gate.mustPassTags.join(", ") || "none"}` : "none";
 interface Compared { fileName: string; file: DatasetFileV2; result: SyncResult }
 
 /** What is different in a case, by the same comparison that the sync makes. */
@@ -62,9 +63,9 @@ export function DatasetFileLine({ datasetId }: { datasetId: string }) {
   });
   const apply = ({ file, result }: Compared) => perform(async () => {
     const written = await executionApi.sync({ dataset: file, apply: true, ...(result.fromVersion === null ? {} : { expectedVersion: result.fromVersion }) });
-    await openLatest(written.toVersion === result.fromVersion ? "Saved the release gate from the file." : `Saved the file as revision ${written.toVersion}.`);
+    await openLatest(written.toVersion === result.fromVersion ? "Saved the file. Its cases had not changed." : `Saved the file as revision ${written.toVersion}.`);
   });
-  const changes = compared ? compared.result.added.length + compared.result.changed.length + compared.result.removed.length + Number(compared.result.gateChanged) : 0;
+  const changes = compared ? compared.result.added.length + compared.result.changed.length + compared.result.removed.length + Number(compared.result.gateChanged) + Number(!!compared.result.name) : 0;
   const nameOf = (key: string) => compared?.file.cases.find(item => item.key === key)?.name ?? saved.data?.cases.find(item => item.key === key)?.name ?? key;
 
   return <section aria-label="Repository file" className="evaluation-file-line">
@@ -88,7 +89,8 @@ export function DatasetFileLine({ datasetId }: { datasetId: string }) {
         {compared.result.removed.map(key => <li key={`removed ${key}`}><span data-change="removed">Removed</span><span>{nameOf(key)}</span></li>)}
         {compared.result.changed.map(key => <li key={`changed ${key}`}><span>Changed</span><span>{nameOf(key)} <span className="evaluation-meta">{changedFields(saved.data?.cases.find(item => item.key === key), compared.file.cases.find(item => item.key === key))}</span></span></li>)}
         {compared.result.added.map(key => <li key={`added ${key}`}><span>Added</span><span>{nameOf(key)}</span></li>)}
-        {compared.result.gateChanged && <li><span>Changed</span><span>Release gate</span></li>}
+        {compared.result.gateChanged && <li><span>Changed</span><span>Release gate <span className="evaluation-meta">from {gateText(compared.result.gate?.from)} to {gateText(compared.result.gate?.to)}</span></span></li>}
+        {compared.result.name && <li><span>Changed</span><span>Dataset name <span className="evaluation-meta">from {compared.result.name.from} to {compared.result.name.to}</span></span></li>}
       </ul>
       {compared.result.removed.length > 0 && <p className="evaluation-caution">Applying this removes {plural(compared.result.removed.length, "case")} from the next revision. A removed case no longer guards against its failure.</p>}
       <div className="flex flex-wrap gap-2"><Button size="sm" disabled={busy} onClick={() => void apply(compared)}>Apply {plural(changes, "change")}</Button><Button size="sm" variant="ghost" disabled={busy} onClick={() => setCompared(null)}>Close</Button></div>

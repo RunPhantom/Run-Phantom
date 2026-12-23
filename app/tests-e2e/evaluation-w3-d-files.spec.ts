@@ -71,7 +71,7 @@ test("a dataset is prepared once, compared with a repository file and changed on
   await choose({ ...file, key: "other" }); await expect(line.getByRole("alert")).toContainText("belongs to the dataset “other”");
   await choose({ ...file, gate: { minPassRate: 1, mustPassTags: ["money"] }, cases: [{ ...file.cases[0], tags: ["money"], input: "Refund it again" }, file.cases[2], { key: "new", name: "A new case", rules }] });
   await expect(line.getByRole("status")).toHaveText("support.json · 4 differences");
-  await expect(line.getByRole("listitem")).toHaveText(["RemovedCancel an order", "ChangedRefund twice input, tags", "AddedA new case", "ChangedRelease gate"]);
+  await expect(line.getByRole("listitem")).toHaveText(["RemovedCancel an order", "ChangedRefund twice input, tags", "AddedA new case", "ChangedRelease gate from none to 100% must pass, must-pass tags: money"]);
   await expect(line).toContainText("Applying this removes 1 case from the next revision.");
   await line.scrollIntoViewIfNeeded();
   await capture(page, name => info.outputPath(name), "file-differences", ".evaluation-file-line");

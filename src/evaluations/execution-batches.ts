@@ -1,12 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import { countRuns, foldPasses, MAX_PASSES, runsNeeded, runsVerdict } from "./batch-fold";
-import type { CapturedCase } from "./execution-coordinator";
+import type { CapturedCase, CoordinatorOptions } from "./execution-coordinator";
 import { EXECUTION_LIMITS as L, type ExecutionRequest } from "./execution-protocol";
 import type { AdmittedPass, ExecutionRuntime } from "./execution-runtime";
 import { parseExecutionRequest, parseTraceWait } from "./executor";
 import { LateStepWatch, type GradedCase } from "./late-watch";
-import type { BatchRequest, DatasetCase, DatasetRevision, ExecutionBatch, Experiment, GatePolicy, JudgeConsent, MissingReason, Status } from "./protocol";
+import type { BatchRequest, DatasetCase, DatasetRevision, ExecutionBatch, Experiment, GatePolicy, JudgeConsent, MissingCase, Status } from "./protocol";
 import { pendingCase, type EvaluationService } from "./service";
 import { sanitizeSnapshotText } from "./snapshot";
 import type { SpendLedger } from "./spend";
@@ -24,7 +24,7 @@ interface BatchRecord {
 }
 export interface BatchContext { database: Database; evaluations: EvaluationService; executions: ExecutionRuntime; spend: SpendLedger }
 
-const FIELDS = ["datasetId", "version", "datasetHash", "endpointName", "policyDigest", "operationKey", "runsPerCase", "minPassing", "concurrency", "callTimeoutMs", "traceWaitMs",
+const FIELDS = ["datasetId", "version", "datasetHash", "endpointName", "policyDigest", "operationKey", "runsPerCase", "minPassing", "concurrency", "callTimeoutMs", "traceWaitMs", "traceWaitFull",
   "allowSideEffects", "allowRepeatSideEffects", "judgeConsent", "caseIds", "rerunFailedFrom", "name"];
 const SLOT_POLL_MS = 500, RECENT = 10;
 export const BATCH_LIMITS = { MIN_CALL_MS: 100, MAX_CALL_MS: 120_000, BODY_BYTES: 16 * 1024 } as const;
@@ -37,10 +37,11 @@ export function parseBatchRequest(body: unknown): BatchRequest {
   const value = object(body, "Batch request");
   fields(value, FIELDS, "Batch request");
   if (Object.values(value).some(item => item === null)) throw new EvaluationError("Batch settings cannot be null");
-  const { runsPerCase: runs, minPassing, callTimeoutMs, traceWaitMs, allowRepeatSideEffects, judgeConsent, caseIds, rerunFailedFrom, name, ...rest } = value;
+  const { runsPerCase: runs, minPassing, callTimeoutMs, traceWaitMs, traceWaitFull, allowRepeatSideEffects, judgeConsent, caseIds, rerunFailedFrom, name, ...rest } = value;
   // The shared parser checks the identity, the policy and the consent exactly as it does for a single execution.
   const { datasetId, version, datasetHash, endpointName, policyDigest, operationKey, concurrency } = parseExecutionRequest({ ...rest });
   const runsPerCase = whole(runs, "Runs per case", 1, MAX_PASSES), wait = parseTraceWait(traceWaitMs);
+  if (traceWaitFull !== undefined && (traceWaitFull !== true || !wait)) throw new EvaluationError("traceWaitFull must be true and needs a wait for late steps");
   if (runsPerCase > 1 ? allowRepeatSideEffects !== true : allowRepeatSideEffects !== undefined) {
     throw new EvaluationError("Separate permission to repeat side effects is required to run a case more than once");
   }
@@ -50,7 +51,7 @@ export function parseBatchRequest(body: unknown): BatchRequest {
   if (chosen && new Set(chosen).size !== chosen.length) throw new EvaluationError("Each case can be chosen once");
   return { datasetId, version, datasetHash, endpointName, policyDigest, operationKey, concurrency, runsPerCase,
     ...(minPassing === undefined ? {} : { minPassing: whole(minPassing, "Runs that must pass", 1, runsPerCase) }),
-    callTimeoutMs: whole(callTimeoutMs, "Time for one call in milliseconds", BATCH_LIMITS.MIN_CALL_MS, BATCH_LIMITS.MAX_CALL_MS), ...(wait === undefined ? {} : { traceWaitMs: wait }),
+    callTimeoutMs: whole(callTimeoutMs, "Time for one call in milliseconds", BATCH_LIMITS.MIN_CALL_MS, BATCH_LIMITS.MAX_CALL_MS), ...(wait === undefined ? {} : { traceWaitMs: wait }), ...(traceWaitFull ? { traceWaitFull: true as const } : {}),
     allowSideEffects: true, ...(allowRepeatSideEffects === true ? { allowRepeatSideEffects } : {}),
     ...(judgeConsent === undefined ? {} : { judgeConsent: parseJudgeConsent(judgeConsent) }),
     ...(chosen ? { caseIds: chosen } : {}), ...(rerunFailedFrom === undefined ? {} : { rerunFailedFrom: parseId(rerunFailedFrom) }),
@@ -75,8 +76,10 @@ const hasRubric = (cases: readonly DatasetCase[]) => cases.some(item => item.rul
 const when = () => new Date().toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" }).replace(",", "");
 const digest = (value: unknown) => createHash("sha256").update(JSON.stringify(value)).digest("hex");
 
+type Captured = NonNullable<CoordinatorOptions["captured"]>;
+interface CapturedPass { cases: CapturedCase[]; problems: ReadonlyMap<string, string> }
 interface Job { row: string; generation: symbol; abort: AbortController; done: Promise<void>; execution: string | null; experiment: string | null; pass: number }
-interface Plan { id: string; request: BatchRequest; revision: DatasetRevision; chosen: DatasetCase[]; missing: Array<{ caseId: string; caseName: string; reason: MissingReason }>; gate: GatePolicy | null; name: string; minPassing: number }
+interface Plan { id: string; request: BatchRequest; revision: DatasetRevision; chosen: DatasetCase[]; missing: MissingCase[]; gate: GatePolicy | null; name: string; minPassing: number }
 
 /**
  * Runs every chosen case several times. Each pass over the cases is its own execution and becomes its own experiment,
@@ -146,11 +149,11 @@ export class BatchRunner {
     const record: BatchRecord = { datasetId: revision.datasetId, version: revision.version, datasetHash: revision.hash, endpointName: request.endpointName, runsPerCase: request.runsPerCase, minPassing,
       mustPassTags: gate?.mustPassTags ?? [], name: plan.name, omittedCases: plan.missing.length, rerunOf: request.rerunFailedFrom ?? null, completedAt: null, problem: null,
       cases: chosen.map(({ id, name, tags }) => ({ id, name, tags })), graded: [] };
-    let captured: CapturedCase[] | null = null;
+    let captured: CapturedPass | null = null;
     // The first pass is admitted here, so a full profile or a changed policy is an answer to this request.
     const first = this.#db.transaction(() => {
       this.#db.query("INSERT INTO dataset_execution_batches VALUES(?,?,?,'running','[]','[]',?,?)").run(id, request.operationKey, requestDigest, JSON.stringify(record), Date.now());
-      return this.#admit(plan, generation, cases => { captured = cases; });
+      return this.#admit(plan, generation, (cases, problems) => { captured = { cases, problems }; });
     }).immediate();
     const job: Job = { row: id, generation, abort: new AbortController(), done: Promise.resolve(), execution: first.id, experiment: null, pass: 1 };
     this.#job = job;
@@ -159,17 +162,17 @@ export class BatchRunner {
   }
 
   /** Runs inside a transaction together with the row of the batch, which keeps the results of this pass from being removed. */
-  #admit({ id, request, revision, chosen }: Plan, generation: symbol, captured: (cases: CapturedCase[]) => void): AdmittedPass {
+  #admit({ id, request, revision, chosen }: Plan, generation: symbol, captured: Captured): AdmittedPass {
     const { datasetId, version, datasetHash, endpointName, policyDigest, concurrency, callTimeoutMs, traceWaitMs = L.DEFAULT_TRACE_WAIT_MS } = request;
     const timeoutMs = Math.min(L.MAX_BATCH_TIMEOUT_MS, Math.ceil(chosen.length / concurrency) * callTimeoutMs + 30_000);
     const execution: ExecutionRequest = { datasetId, version, datasetHash, endpointName, policyDigest, operationKey: randomUUID(), concurrency, timeoutMs, maxAttempts: 1, maxTotalCostUsd: 0,
       maxCostPerAttemptUsd: 0, allowSideEffects: true, traceWaitMs };
-    const pass = this.#executions.admitPass({ ...revision, cases: chosen }, execution, generation, { callTimeoutMs, captured });
+    const pass = this.#executions.admitPass({ ...revision, cases: chosen }, execution, generation, { callTimeoutMs, fullWait: request.traceWaitFull === true, captured });
     this.#update(id, () => ({ executionId: pass.id }));
     return pass;
   }
   /** A person may use both places for single executions between two passes. The batch then waits its turn. */
-  async #admitWhenFree(plan: Plan, job: Job, captured: (cases: CapturedCase[]) => void): Promise<AdmittedPass> {
+  async #admitWhenFree(plan: Plan, job: Job, captured: Captured): Promise<AdmittedPass> {
     for (;;) {
       job.abort.signal.throwIfAborted();
       this.#executions.assertCurrent(job.generation);
@@ -179,19 +182,19 @@ export class BatchRunner {
     }
   }
 
-  async #run(plan: Plan, job: Job, first: AdmittedPass, firstCases: () => CapturedCase[] | null): Promise<void> {
+  async #run(plan: Plan, job: Job, first: AdmittedPass, firstCases: () => CapturedPass | null): Promise<void> {
     const { signal } = job.abort, { id, request } = plan;
     // The caller gets its answer before the first request goes out.
     await Promise.resolve();
     try {
       let left = request.judgeConsent;
       for (let pass = 1; pass <= request.runsPerCase; pass++) {
-        let cases: CapturedCase[] | null = null;
-        const admitted = pass === 1 ? first : await this.#admitWhenFree(plan, job, value => { cases = value; });
+        let next: CapturedPass | null = null;
+        const admitted = pass === 1 ? first : await this.#admitWhenFree(plan, job, (cases, problems) => { next = { cases, problems }; });
         job.pass = pass; job.execution = admitted.id;
         if (signal.aborted) this.#stopExecution(job);
         await admitted.launch();
-        const captured = pass === 1 ? firstCases() : cases;
+        const captured = pass === 1 ? firstCases() : next as CapturedPass | null;
         signal.throwIfAborted();
         this.#executions.assertCurrent(job.generation);
         job.execution = null;
@@ -210,13 +213,13 @@ export class BatchRunner {
   }
 
   /** Saves one pass as an experiment and waits for its checks. Returns what the judge may still use. */
-  async #grade({ id, request, revision, chosen, missing, gate, name, minPassing }: Plan, job: Job, pass: number, captured: CapturedCase[], consent: JudgeConsent | undefined): Promise<JudgeConsent | undefined> {
+  async #grade({ id, request, revision, chosen, missing, gate, name, minPassing }: Plan, job: Job, pass: number, { cases: captured, problems }: CapturedPass, consent: JudgeConsent | undefined): Promise<JudgeConsent | undefined> {
     const graded = captured.map(({ caseId, graded }): GradedCase => ({ pass, caseId, ...graded }));
     const byCase = new Map(captured.map(item => [item.caseId, item])), judged = hasRubric(chosen);
     const { experiment, finished } = this.#db.transaction(() => {
       const queued = this.#evaluations.enqueue({ name: request.runsPerCase > 1 ? `${name} · pass ${pass} of ${request.runsPerCase}` : name, revision, gate,
         results: chosen.flatMap(item => { const run = byCase.get(item.id); return run ? [pendingCase(item, run.graded.runId, run.snapshot)] : []; }),
-        missing: revision.cases.flatMap(item => missing.find(left => left.caseId === item.id) ?? (byCase.has(item.id) ? [] : [{ caseId: item.id, caseName: item.name, reason: "noRun" as const }])),
+        missing: revision.cases.flatMap(item => missing.find(left => left.caseId === item.id) ?? (byCase.has(item.id) ? [] : [{ caseId: item.id, caseName: item.name, reason: "noRun" as const, ...(problems.has(item.id) ? { detail: problems.get(item.id)! } : {}) }])),
         origin: { batch: { id, pass, passes: request.runsPerCase, minPassing } }, ...(judged && consent ? { judgeConsent: consent } : {}) });
       this.#update(id, record => {
         record.graded.push(...graded);
@@ -271,10 +274,12 @@ export class BatchRunner {
     const passes = batchPasses(row.id).filter(experiment => experiment.status !== "queued" && experiment.status !== "running").map((experiment): Experiment => ({ ...experiment,
       results: experiment.results.map(result => late.has(`${experiment.batch!.pass}:${result.caseId}`) ? { ...result, status: "inconclusive", checks: [] } : result) }));
     const folded = new Map(passes.length ? foldPasses(passes).cases.map(item => [item.caseId, item]) : []);
+    const problemsOf = (id: string) => [...new Set(passes.flatMap(({ partial }) => partial?.missing.find(item => item.caseId === id)?.detail ?? []))];
     const cases = record.cases.map(({ id, name, tags }) => {
+      const problems = problemsOf(id);
       const runs = folded.get(id)?.runs ?? [], needed = runsNeeded(tags, record.mustPassTags, { passes: runsPerCase, minPassing });
       const status: Status = runsVerdict({ ...countRuns(runs, runsPerCase), needed });
-      return { caseId: id, caseName: name, ...countRuns(runs, running ? passes.length : runsPerCase), needed, status, ...(lateCases.has(id) ? { lateSteps: true as const } : {}) };
+      return { caseId: id, caseName: name, ...countRuns(runs, running ? passes.length : runsPerCase), needed, status, ...(lateCases.has(id) ? { lateSteps: true as const } : {}), ...(problems.length ? { problems } : {}) };
     });
     return { id: row.id, datasetId: record.datasetId, version: record.version, datasetHash: record.datasetHash, endpointName: record.endpointName, runsPerCase, minPassing,
       status: row.status, createdAt: row.created_at, completedAt: record.completedAt, executionIds: JSON.parse(row.execution_ids) as string[], experimentIds: JSON.parse(row.experiment_ids) as string[],

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { summarizeJudgeSpend } from "./judge-usage";
 import { decimalSum } from "./decimal";
-import { normalizeEvaluationInput, EVALUATION_VERSION, SNAPSHOT_VERSION, EVALUATION_LIMITS as L, type CaseResult, type Rule, type RuleResult, type RubricRule, type Status, type DatasetCase, type DatasetCaseDraft, type DatasetExport, type DatasetFileV2, type DatasetRevision, type Experiment, type Comparison, type GatePolicy, type JudgeConsent, type MissingReason, type Snapshot } from "./protocol";
+import { normalizeEvaluationInput, EVALUATION_VERSION, SNAPSHOT_VERSION, EVALUATION_LIMITS as L, type CaseResult, type Rule, type RuleResult, type RubricRule, type Status, type DatasetCase, type DatasetCaseDraft, type DatasetExport, type DatasetFileV2, type DatasetRevision, type Experiment, type Comparison, type GatePolicy, type JudgeConsent, type MissingCase, type Snapshot } from "./protocol";
 import { parseDatasetCreate, parseDatasetUpdate, parseDatasetExport, parseExperimentDraft, parseReviewDraft, parseComparisonPairs, parseId, EvaluationError } from "./validation";
 import { sanitizeInput, sanitizeSnapshotText } from "./snapshot";
 import { evaluateRule, boundRuleResult, evaluatorVersion } from "./rules";
@@ -84,7 +84,7 @@ interface JudgeChoice { judgeConsent?: JudgeConsent; reuseJudgeResults?: true; a
 /** An experiment that the daemon starts itself. `origin` lists what kind it is, and one of the three is always set. */
 export interface PreparedExperiment extends JudgeChoice {
   name: string; revision: DatasetRevision; results: CaseResult[];
-  missing?: Array<{ caseId: string; caseName: string; reason: MissingReason }>;
+  missing?: MissingCase[];
   /** Cases whose evidence comes from an earlier experiment. Tool checks on them need evidence that was searched for missing tool steps. */
   frozenCaseIds?: Iterable<string>;
   origin: Pick<Experiment, "batch" | "derivedFrom" | "origin">;
@@ -334,7 +334,18 @@ export class EvaluationService {
   private side(experiment: Experiment): ComparisonSide {
     return { id: experiment.id, passes: experiment.batch ? store.batchPasses(experiment.batch.id) : [experiment] };
   }
+  /** Cases without a run are collected last, but a reader counts positions in the dataset. */
   report(id: string, baselineId?: string, detailed = false): EvaluationReport {
+    const report = this.createReport(id, baselineId, detailed);
+    if (!report.evidence) return report;
+    const { datasetId, datasetVersion } = store.getExperiment(id);
+    let order: Map<string, number>;
+    try { order = new Map(store.getRevision(datasetId, datasetVersion).cases.map((item, index) => [item.id, index])); }
+    catch (cause) { if (cause instanceof EvaluationError) return report; throw cause; }
+    const at = (caseId: string) => order.get(caseId) ?? order.size;
+    return { ...report, evidence: { ...report.evidence, cases: [...report.evidence.cases].sort((a, b) => at(a.caseId) - at(b.caseId)) } };
+  }
+  private createReport(id: string, baselineId: string | undefined, detailed: boolean): EvaluationReport {
     const experiment = store.getExperiment(parseId(id));
     if (baselineId === undefined) return createEvaluationReport(experiment, undefined, undefined, { candidate: this.side(experiment), baseline: null, measure: measureCase });
     if (baselineId === id) throw new EvaluationError("Choose two different experiments to compare", 409);

@@ -1,6 +1,7 @@
 import { getDrizzleDb } from "../db";
 import { claimsOf, traceState, type GradedTrace } from "./late-steps";
 import { loadSnapshot } from "./loader";
+import { runProblem } from "./run-problems";
 import { boundRuleResult, evaluateRule, evaluatorVersion } from "./rules";
 import { executeFrozen, type EndpointDispatch } from "./executor";
 import { registeredExecutionDispatcher } from "./execution-endpoint";
@@ -24,18 +25,21 @@ export interface CapturedCase { caseId: string; snapshot: Snapshot; graded: Grad
 export interface CoordinatorOptions {
   signal?: AbortSignal; dispatch?: EndpointDispatch; refusal?: () => string | null; callTimeoutMs?: number;
   /** Without it, only what had arrived when the agent replied is graded. */
-  wait?: { waitMs: number; waitForTraces: WaitForTraces };
+  wait?: { waitMs: number; waitForTraces: WaitForTraces;
+    /** Wait to the end, also when every trace already looks finished. */
+    full?: boolean };
   /** Called in the same turn as the grading, so nothing can arrive in between. */
-  captured?: (cases: CapturedCase[]) => void;
+  captured?: (cases: CapturedCase[], problems: ReadonlyMap<string, string>) => void;
 }
 
 /** Whether the trace is whole, as far as its own steps can tell. An exporter that sends in batches may still hold the rest. */
 function whole(runId: string): boolean {
   try { const { complete, toolsComplete } = loadSnapshot(runId); return complete && toolsComplete; } catch { return true; }
 }
+const FULL_WAIT_POLL_MS = 200;
 interface Settled { claims: Map<string, Set<string>>; conflicting: Set<string>; growing: Set<string> }
 /** Starts after the last reply and never sends anything. Every run that ever claimed an attempt stays on record. */
-async function settleTraces(ids: string[], { waitMs, waitForTraces }: NonNullable<CoordinatorOptions["wait"]>, signal: AbortSignal, assertCurrent: () => void): Promise<Settled> {
+async function settleTraces(ids: string[], { waitMs, waitForTraces, full }: NonNullable<CoordinatorOptions["wait"]>, signal: AbortSignal, assertCurrent: () => void): Promise<Settled> {
   const deadline = performance.now() + waitMs, claims = new Map(ids.map(id => [id, new Set<string>()])), conflicting = new Set<string>();
   let quiet = new Map<string, TraceWait>(), latest: ReadonlyMap<string, TraceWait> = new Map();
   const same = (left: TraceWait | undefined, right: TraceWait) => !!left && left.runId === right.runId && left.updatedAt === right.updatedAt && left.spanCount === right.spanCount;
@@ -49,7 +53,11 @@ async function settleTraces(ids: string[], { waitMs, waitForTraces }: NonNullabl
       if (item.status === "settled" || same(quiet.get(id), item)) settled.set(id, item);
     }
     quiet = settled;
-    if (deadline - performance.now() <= 0 || [...settled.values()].every(item => whole(item.runId!))) break;
+    const left = deadline - performance.now();
+    if (left <= 0 || !full && [...settled.values()].every(item => whole(item.runId!))) break;
+    // A conflict is an answer at once, so without this pause a full wait would ask again without end.
+    if (full) await Bun.sleep(Math.min(FULL_WAIT_POLL_MS, left));
+    signal.throwIfAborted();
   }
   return { claims, conflicting, growing: new Set([...latest].filter(([id, item]) => item.status === "unsettled" && !quiet.has(id)).map(([id]) => id)) };
 }
@@ -159,7 +167,10 @@ export async function coordinateExecution(id: string, token: string, store: Exec
       successful!.runId = capture.runId;
     }
     current();
-    if (store.publish(result, token) && result.status === "completed") options.captured?.(frozenCases);
+    if (store.publish(result, token) && result.status === "completed") {
+      const usable = new Set(frozenCases.map(item => item.caseId));
+      options.captured?.(frozenCases, new Map(result.cases.filter(item => !usable.has(item.case.id)).map(item => [item.case.id, runProblem(item)])));
+    }
     return store.get(id);
   } finally { options.signal?.removeEventListener("abort", abort); }
 }

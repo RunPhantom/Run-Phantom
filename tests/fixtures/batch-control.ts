@@ -9,7 +9,7 @@ import { getExperiment, listExperiments } from "../../src/evaluations/store";
 import type { DatasetRevision, ExecutionBatch, Experiment, Rule } from "../../src/evaluations/protocol";
 import type { EvaluationReport } from "../../src/evaluations/report";
 import { getReplayTraces, setReplayTrace } from "../../src/replay-map";
-import { agent, answer, api, batch, BATCHES, calls, db, experiment, file, importDataset, isOk, newTrace, play, policy, request, restart, run, send, sendRoot, sendTool, until, type Dispatch, type Trace } from "./batch-daemon";
+import { agent, answer, api, batch, BATCHES, calls, db, experiment, file, importDataset, isOk, newTrace, origin, play, policy, request, restart, run, send, sendRoot, sendTool, until, type Dispatch, type Trace } from "./batch-daemon";
 
 const oneRefund: Rule = { kind: "toolCount", name: "refund", groupBy: "", max: 1 };
 const statuses = (value: ExecutionBatch) => value.cases.map(item => item.status);
@@ -40,6 +40,40 @@ await play({
     // A single execution waits the same way when it is asked to.
     assert.equal((await single(revision, { traceWaitMs: 10_000 })).cases[0].grading.status, "fail");
     await Promise.all(after);
+  },
+
+  /** Someone who asks for a fixed wait knows that the agent still works after its answer. */
+  async fixed() {
+    agent.reply = async body => {
+      const trace = newTrace(body);
+      await sendTool(trace, "refund"); await sendRoot(trace, body.userMessage);
+      later(4000, () => body.userMessage === "Order 1" ? sendTool(trace, "refund") : sendRoot(newTrace(body), body.userMessage));
+    };
+    const revision = await importDataset(file(2, { rules: [oneRefund] })), graded = await run(revision, { traceWaitMs: 7000, traceWaitFull: true });
+    assert.deepEqual(statuses(graded), ["fail", "inconclusive"]);
+    assert.deepEqual(graded.cases[1].problems, ["More than one trace claims this call."]);
+    const good = await request(revision);
+    for (const change of [{ traceWaitFull: true }, { traceWaitMs: 5000, traceWaitFull: false }]) await api(BATCHES, 400, { ...good, ...change });
+    await Promise.all(after);
+  },
+
+  /** Every case without a usable run says why, wherever it is shown, and keeps its place in the dataset. */
+  async problems() {
+    agent.reply = async body => {
+      if (body.userMessage === "Order 1") throw new Error("the agent is broken");
+      if (body.userMessage === "Order 3") await Bun.sleep(1500);
+      if (body.userMessage !== "Order 2") await answer(body.userMessage === "Order 5" ? "no" : "ok")(body, 0);
+    };
+    const revision = await importDataset(file(5)), graded = await run(revision, { callTimeoutMs: 600, concurrency: 1 }), [id] = graded.experimentIds;
+    const wanted = [["The agent did not complete the call."], ["The agent replied, but no trace with the ID of this call arrived."], ["The agent did not reply within the time for one call."], undefined, undefined];
+    assert.deepEqual(graded.cases.map(item => item.problems), wanted);
+    assert.deepEqual((await experiment(id)).partial?.missing.map(item => [item.detail]), wanted.slice(0, 3));
+    const { evidence } = await report(id);
+    assert.deepEqual(evidence!.cases.map(item => item.caseName), revision.cases.map(item => item.name));
+    const text = async (format: string) => (await fetch(`${origin()}/api/evaluations/experiments/${id}/report?format=${format}`)).text();
+    assert.match(await text("markdown"), /\| Not met \| 5 \|[\s\S]*\| 1, 2, 3 \|/);
+    const junit = await text("junit");
+    assert.match(junit, /The agent did not complete the call/); assert.doesNotMatch(junit, /Quality gate incomplete|No run was given/);
   },
 
   /** An exporter that sends every few seconds: the first part is quiet for longer than the quiet time. */
