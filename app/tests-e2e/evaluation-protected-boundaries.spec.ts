@@ -108,6 +108,8 @@ test("protected evaluations: user sees missing graph/modality evidence and downl
   await page.getByRole("combobox", { name: "View experiment", exact: true }).selectOption(complete.id);
   await page.setViewportSize({ width: 390, height: 844 });
   const passedArticle = results.getByRole("article", { name: "Checkout result: pass", exact: true });
+  await expect(results.getByRole("heading", { name: "Complete text control", exact: true })).toBeVisible();
+  await expect(passedArticle).toBeVisible();
   await results.evaluate(element => {
     element.scrollIntoView({ block: "start", behavior: "instant" });
     let scroller = element.parentElement;
