@@ -5,7 +5,7 @@ import { evaluationsApi, type Status } from "../../api/evaluations";
 import { judgesApi, type JudgeAgreement, type JudgeTrial, type RubricRule } from "../../api/evaluations-b";
 import { ApiError } from "../../api/request";
 import { DisabledReason } from "../../components/evaluations/field";
-import { ConsentFields, type JudgeAllowance } from "../../components/evaluations/JudgeConsentPanel";
+import { ConsentFields, MissingPrompts, type JudgeAllowance } from "../../components/evaluations/JudgeConsentPanel";
 import { ceilUsd, sentText, usd } from "../../components/evaluations/judge-text";
 import { buildRubric, newRubricDraft, RubricForm, rubricLabel, type RubricDraft } from "../../components/evaluations/rule-forms/rubric";
 import { judgeInputs } from "../../../../src/evaluations/judge-request";
@@ -59,7 +59,7 @@ function NewTrial() {
   const consentKey = data ? JSON.stringify([key, data]) : "";
   const allowed = data && allowance?.key === consentKey ? allowance.value : null;
   const blocker = !chosen.length ? "Choose at least one experiment." : !rule ? problem : !data ? preview.isError ? "The cases could not be checked." : "Checking the reviewed cases…"
-    : !data.eligible ? "None of these cases can be used." : data.eligible > MAX_CASES ? `A trial holds ${MAX_CASES} reviewed cases. Choose fewer experiments.` : !allowed ? "Allow the judge calls before starting." : null;
+    : !data.eligible ? "None of these cases can be used." : data.eligible > MAX_CASES ? `A trial holds ${MAX_CASES} reviewed cases. Choose fewer experiments.` : data.blocked ? `${data.blocked}. Add a key in Settings.` : !allowed ? "Allow the judge calls before starting." : null;
 
   function choose(id: string, on: boolean) {
     const next = new URLSearchParams(params), ids = on ? [...chosen, id] : chosen.filter(item => item !== id);
@@ -112,9 +112,10 @@ function NewTrial() {
               <div role="status" className="space-y-1 text-13">{data ? <><p className="font-medium">{plural(data.eligible, "reviewed case")} can be used</p>
                 {data.skipped.map(({ reason, count }) => <p key={reason} className="text-rp-ink-muted">{plural(count, "case")} left out {SKIPPED[reason]}.</p>)}</> : <p className="text-rp-ink-muted">{chosen.length && rule && !preview.isError ? "Checking the reviewed cases…" : ""}</p>}</div>
               {preview.isError && current && <p role="alert" className="text-13 text-rp-danger">{preview.error.message}</p>}
-              {data && rule && data.eligible > 0 && data.eligible <= MAX_CASES && <div className="judge-consent">
+              {data && rule && !data.blocked && data.eligible > 0 && data.eligible <= MAX_CASES && <div className="judge-consent">
                 <p className="font-medium">{plural(data.calls, "judge call")}{rule.provider === "local" ? ", not priced" : data.estimatedCostUsd === null ? "" : `, at most ${usd(ceilUsd(data.estimatedCostUsd))}`}</p>
                 <p className="text-xs text-rp-ink-muted">{rule.provider === "local" ? "Stays on this machine: " : "Sends "}{sentText(judgeInputs(rule, evaluatorVersion(rule)))}.</p>
+                <MissingPrompts names={data.withoutSystemPrompt} />
                 <ConsentFields key={consentKey} calls={data.calls} maximumCostUsd={data.estimatedCostUsd} targets={[{ provider: rule.provider, model: rule.model, sends: [] }]} onChange={value => { setFailure(null); setAllowance(value && { key: consentKey, value }); }} />
               </div>}
               {failure?.key === consentKey && <p role="alert" className="text-13 text-rp-danger">{failure.message}</p>}

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { summarizeJudgeSpend } from "./judge-usage";
+import { NO_ANSWER_RECORDED, summarizeJudgeSpend, unavailableJudgeUsage } from "./judge-usage";
 import { decimalSum } from "./decimal";
-import { normalizeEvaluationInput, EVALUATION_VERSION, SNAPSHOT_VERSION, EVALUATION_LIMITS as L, type CaseResult, type Rule, type RuleResult, type RubricRule, type Status, type DatasetCase, type DatasetCaseDraft, type DatasetExport, type DatasetRevision, type Experiment, type Comparison, type JudgeConsent, type MissingReason, type Snapshot } from "./protocol";
+import { normalizeEvaluationInput, EVALUATION_VERSION, SNAPSHOT_VERSION, EVALUATION_LIMITS as L, type CaseResult, type Rule, type RuleResult, type RubricRule, type Status, type DatasetCase, type DatasetCaseDraft, type DatasetExport, type DatasetRevision, type Experiment, type Comparison, type JudgeConsent, type JudgeUsage, type MissingReason, type Snapshot } from "./protocol";
 import { parseDatasetCreate, parseDatasetUpdate, parseDatasetExport, parseExperimentDraft, parseReviewDraft, parseComparisonPairs, parseId, EvaluationError } from "./validation";
 import { sanitizeInput, sanitizeSnapshotText } from "./snapshot";
 import { evaluateRule, boundRuleResult, evaluatorVersion } from "./rules";
@@ -64,10 +64,13 @@ const measureCase: MeasureCase = (left, right) => {
   };
   return { totalTokens: delta("totalTokens"), durationMs: delta("durationMs"), costUsd: delta("costUsd") };
 };
+/** A request that already left was paid for, whatever stopped the check. */
+const stopped = (rule: Rule, reason: string, { sent, usage }: RuleResult): RuleResult => boundRuleResult({ ...pending(rule, reason),
+  ...(sent ? { sent } : {}), ...(sent && usage ? { usage: unavailableJudgeUsage(usage.provider, usage.model, NO_ANSWER_RECORDED) } : {}) });
 function finishUnstarted(experiment: Experiment, completedChecks: number, reason: string, cancelled: boolean): void {
   let index = 0;
   for (const result of experiment.results) result.checks = result.checks.map((check, position) =>
-    index++ < completedChecks ? check : pending(result.case.rules[position], reason));
+    index++ < completedChecks ? check : stopped(result.case.rules[position], reason, check));
   experiment.status = cancelled ? "cancelled" : "completed";
   experiment.completedAt = Date.now(); experiment.error = reason; aggregate(experiment);
 }
@@ -223,8 +226,8 @@ export class EvaluationService {
       if (!this.hooks.consent) throw new EvaluationError("Judge limits are not available yet", 400);
       return this.hooks.consent(judgeConsent, operationId, rubrics);
     }
-    if (rubrics.length && allowModelJudges !== true) throw new EvaluationError("Model judge rules require explicit allowModelJudges=true", 400);
     if (rubrics.some(rule => evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION)) throw new EvaluationError("This judge check needs judgeConsent with a call and a cost limit", 400);
+    if (rubrics.length && allowModelJudges !== true) throw new EvaluationError("Model judge rules require explicit allowModelJudges=true", 400);
     return this.judge;
   }
   private insert(id: string, { name, revision, results, missing = [], origin, reuseJudgeResults, judgeConsent }: PreparedExperiment, judge: Judge): { experiment: Experiment; job: Job } {
@@ -259,11 +262,19 @@ export class EvaluationService {
         let check: RuleResult;
         if (result.inputMatch !== "match") check = pending(rule, result.inputMatch === "mismatch" ? "Candidate input does not match the frozen case input" : "Case or candidate input is unavailable");
         else if (rule.kind === "rubric") {
+          const onSend = (usage?: JudgeUsage) => {
+            const before = result.checks[i];
+            result.checks[i] = { ...before, sent: true, ...(usage ? { usage } : {}) };
+            let stored = false;
+            try { stored = this.valid(id, job) && store.updateExperiment(experiment, job.token, completedChecks); }
+            finally { if (!stored) result.checks[i] = before; }
+            if (!stored) throw new EvaluationError("This experiment has ended");
+          };
           try {
             check = (job.reuse ? this.hooks.reuse?.(rule, result) : null)
-              ?? await job.judge(rule, result.snapshot, result.case.input, { signal: job.abort.signal, ...(result.case.expectedAnswer ? { expectedAnswer: result.case.expectedAnswer } : {}) });
+              ?? await job.judge(rule, result.snapshot, result.case.input, { signal: job.abort.signal, onSend, ...(result.case.expectedAnswer ? { expectedAnswer: result.case.expectedAnswer } : {}) });
           }
-          catch { check = pending(rule, "Model judge could not produce a usable result"); }
+          catch { check = stopped(rule, "Model judge could not produce a usable result", result.checks[i]); }
         } else check = evaluateRule(rule, result.snapshot, job.frozenCaseIds?.has(result.caseId) ? { frozenEvidence: true } : {});
         if (!this.valid(id, job)) return;
         result.checks[i] = boundRuleResult(check); completedChecks++; aggregate(experiment);

@@ -55,6 +55,11 @@ export function JudgePlan({ estimate }: { estimate: Pick<JudgeEstimate, "calls" 
   </>;
 }
 
+export function MissingPrompts({ names }: { names: readonly string[] }) {
+  if (!names.length) return null;
+  return <p role="status" className="judge-warning">{plural(names.length, "case")} without a captured system prompt: {names.join(", ")}. The judge will not see your agent&apos;s own rules there.</p>;
+}
+
 /** Shows what the chosen runs would send before anything leaves this machine, and asks for permission. */
 export function JudgeConsentPanel({ selection, onChange }: { selection: { datasetId: string; version: number; assignments: Assignment[] }; onChange: (value: JudgeAllowance | null) => void }) {
   const estimate = useQuery({ queryKey: ["evaluations", "judge-estimate", selection], queryFn: ({ signal }) => judgesApi.estimate(selection, signal), retry: false, gcTime: 0, staleTime: Infinity });
@@ -68,7 +73,7 @@ export function JudgeConsentPanel({ selection, onChange }: { selection: { datase
           {nothing ? <p className="font-medium">No judge call will be made</p> : <JudgePlan estimate={data} />}
           {data.notSent.length > 0 && <details open={nothing}><summary>{plural(data.notSent.length, "check")} will be inconclusive and {data.notSent.length === 1 ? "sends" : "send"} nothing</summary>
             <ul className="mt-2 space-y-1 text-xs">{data.notSent.map(item => <li key={`${item.caseId}:${item.check}`}><span className="font-medium">{item.caseName}</span>: {item.reason}</li>)}</ul></details>}
-          {data.withoutSystemPrompt.length > 0 && <p role="status" className="judge-warning">{plural(data.withoutSystemPrompt.length, "case")} without a captured system prompt: {data.withoutSystemPrompt.join(", ")}. The judge will not see your agent&apos;s own rules there.</p>}
+          <MissingPrompts names={data.withoutSystemPrompt} />
           {!nothing && <ConsentFields calls={data.calls} maximumCostUsd={data.maximumCostUsd} targets={data.targets} onChange={onChange} allowReuse />}
         </>}
   </section>;

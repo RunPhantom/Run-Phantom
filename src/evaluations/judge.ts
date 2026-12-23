@@ -21,7 +21,10 @@ export interface JudgeOptions {
   expectedAnswer?: string;
   /** Called just before a request leaves. Throws to stop it, or returns what to call with its outcome. */
   admit?: (call: JudgeCall) => SettleCall;
+  /** Called after that, still before the request leaves, so that a stopped daemon knows about it. Throws to stop the request. */
+  onSend?: (usage?: JudgeUsage) => void;
 }
+export const NO_KEY = "Model judge provider key is not configured";
 /** A reasoning model reads the whole tool path before it answers. */
 const REQUIREMENTS_TIMEOUT_MS = 90_000, LOCAL_TIMEOUT_MS = 180_000;
 
@@ -161,7 +164,7 @@ export async function evaluateRubric(
     if (gap !== null || frozenCaseInput === null || snapshot.output.value === null) return finish("inconclusive", gap ?? "Model judge requires complete, readable input and output evidence");
     if (snapshot.output.spanId) spanIds.push(snapshot.output.spanId);
     key = getEffectiveSecret(rule.provider);
-    if (!key) return finish("inconclusive", "Model judge provider key is not configured");
+    if (!key) return finish("inconclusive", NO_KEY);
     const candidateOutput = snapshot.output.value;
     if ([rule.model, rule.rubric, frozenCaseInput, candidateOutput].some((text) => text.includes(key!))) {
       expected = { provider: rule.provider, model: rule.model, rubric: "[REDACTED]", threshold: rule.threshold };
@@ -184,7 +187,9 @@ export async function evaluateRubric(
         // Results made without limits stay exactly as they were saved before keys existed.
         if (options.admit) judgeKey = judgeKeyOf(rule, request);
         settle = options.admit?.({ provider: rule.provider, model: rule.model, promptBytes: request.promptBytes, maxOutputTokens: request.maxOutputTokens });
-        usage = unavailableJudgeUsage(rule.provider, rule.model, "Provider response was not received");
+        const waiting = unavailableJudgeUsage(rule.provider, rule.model, "Provider response was not received");
+        options.onSend?.(waiting);
+        usage = waiting;
         const response = await (options.fetch ?? globalThis.fetch)(getProviderBaseURL(rule.provider), {
           method: "POST", headers: getProviderHeaders(rule.provider, key!), body: JSON.stringify(request.body),
           redirect: "error", signal: controller.signal,
@@ -253,7 +258,7 @@ export function judgeKeyOf(rule: RubricRule & { provider: Provider }, request: J
 
 /** Judges written requirements against the tool path. The model answers each one, and the verdict is decided here. */
 async function evaluateRequirements(rule: RubricRule, snapshot: Snapshot, input: string | null, options: JudgeOptions): Promise<RuleResult> {
-  let key: string | null = null, usage: JudgeUsage | undefined, judgeKey: string | undefined;
+  let key: string | null = null, usage: JudgeUsage | undefined, judgeKey: string | undefined, sent = false;
   const scrub = (text: string) => key ? text.split(key).join("[REDACTED]") : text;
   const finish = (verdict: Pick<RuleResult, "status" | "score" | "reason">, requirements?: Answer[]): RuleResult => {
     if (usage?.responseModel && (!readable(usage.responseModel) || scrub(usage.responseModel) !== usage.responseModel)) {
@@ -266,13 +271,13 @@ async function evaluateRequirements(rule: RubricRule, snapshot: Snapshot, input:
       const noted = requirements?.map(({ note, ...answer }) => note === undefined ? answer : { ...answer, note: shorten(scrub(note), length) });
       result = boundRuleResult({ ...verdict, reason, source: "llm", evaluatorVersion: EVIDENCE_RUBRIC_EVALUATOR_VERSION,
         actual: verdict.score === null ? null : { score: verdict.score }, expected: { provider: rule.provider, model: rule.model }, spanIds: spans,
-        redacted: reason !== verdict.reason, truncated: false, ...(usage ? { usage } : {}), ...(noted ? { requirements: noted } : {}), ...(judgeKey ? { judgeKey } : {}) });
+        redacted: reason !== verdict.reason, truncated: false, ...(usage ? { usage } : {}), ...(sent ? { sent } : {}), ...(noted ? { requirements: noted } : {}), ...(judgeKey ? { judgeKey } : {}) });
       if (!result.truncated) break;
     }
     return result!;
   };
   const unknown = (reason: string) => finish({ status: "inconclusive", score: null, reason });
-  let settle: SettleCall | undefined, timer: ReturnType<typeof setTimeout> | undefined, timedOut = false, sent = false;
+  let settle: SettleCall | undefined, timer: ReturnType<typeof setTimeout> | undefined, timedOut = false;
   const controller = new AbortController(), cancel = () => controller.abort();
   try {
     if (options.signal?.aborted) return unknown("Model judge was cancelled");
@@ -284,7 +289,7 @@ async function evaluateRequirements(rule: RubricRule, snapshot: Snapshot, input:
     const request = requirementsRequest(rule, evidence, local?.config?.maximumOutputTokens);
     if (rule.provider !== "local") {
       key = getEffectiveSecret(rule.provider);
-      if (!key) return unknown("Model judge provider key is not configured");
+      if (!key) return unknown(NO_KEY);
       if ((request.system + request.userData).includes(key)) return unknown("Model judge input contains a provider credential");
       judgeKey = judgeKeyOf({ ...rule, provider: rule.provider }, request);
     }
@@ -298,10 +303,11 @@ async function evaluateRequirements(rule: RubricRule, snapshot: Snapshot, input:
     timer = setTimeout(() => { timedOut = true; controller.abort(); }, limit);
     const judge = async (): Promise<Answer[]> => {
       settle = options.admit?.({ provider: rule.provider, model: rule.model, promptBytes: request.promptBytes, maxOutputTokens: request.maxOutputTokens });
-      sent = true;
+      const waiting = rule.provider === "local" ? undefined : unavailableJudgeUsage(rule.provider, rule.model, "Provider response was not received");
+      options.onSend?.(waiting);
+      sent = true; usage = waiting;
       if (local?.config) return parseAnswers(rule, await callLocalJudge(local.config, request.body, controller.signal), evidence.spans);
       const provider = rule.provider as Provider;
-      usage = unavailableJudgeUsage(provider, rule.model, "Provider response was not received");
       const response = await (options.fetch ?? globalThis.fetch)(getProviderBaseURL(provider), {
         method: "POST", headers: getProviderHeaders(provider, key!), body: JSON.stringify(request.body), redirect: "error", signal: controller.signal,
       });

@@ -1,7 +1,8 @@
 import type { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
 import { assertPriced, consentedJudge, type CallCounter, type Judge } from "./judge-consent";
-import { estimateJudges, planCheck, type JudgedCase } from "./judge-estimate";
+import { estimateJudges, missingKey, planCheck, type JudgedCase } from "./judge-estimate";
+import { NO_ANSWER_RECORDED } from "./judge-usage";
 import type { JudgeAgreement, JudgeConsent, JudgeTrial, JudgeTrialPreview, RubricRule, Status } from "./protocol";
 import type { SpendLedger } from "./spend";
 import * as store from "./store";
@@ -9,7 +10,7 @@ import { fields, object, parseId, parseJudgeConsent, parseRule } from "./validat
 import { array, EvaluationError } from "./validation-primitives";
 
 export const MAX_TRIAL_CASES = 50, MAX_TRIALS = 50, MAX_TRIAL_EXPERIMENTS = 20;
-const PARALLEL = 3;
+const PARALLEL = 3, NOT_JUDGED = "Not judged yet";
 type Skip = JudgeTrialPreview["skipped"][number]["reason"];
 interface TrialCase extends JudgedCase { experimentId: string; human: "pass" | "fail"; before: Status }
 interface Selection { rule: RubricRule; experimentIds: string[] }
@@ -69,7 +70,15 @@ export function createJudgeTrials({ database: db, spend, calls, judge }: { datab
   const read = (id: string) => parse(db.query("SELECT record FROM evaluation_rubric_trials WHERE id=?").get(id) as { record: string } | null);
   /** Never brings back a trial that ended or was cleared. */
   const write = (stored: StoredTrial): boolean => db.query("UPDATE evaluation_rubric_trials SET status=?,record=? WHERE id=? AND status='running'").run(stored.trial.status, JSON.stringify(stored), stored.trial.id).changes === 1;
-  const end = (stored: StoredTrial, status: "completed" | "cancelled" | "interrupted") => { stored.trial.status = status; total(stored.trial); return write(stored); };
+  const end = (stored: StoredTrial, status: "completed" | "cancelled" | "interrupted") => {
+    const { trial } = stored;
+    trial.status = status;
+    for (const item of trial.cases) if (item.reason === NOT_JUDGED) {
+      item.reason = item.sent ? NO_ANSWER_RECORDED : "Stopped before this case";
+      if (item.sent && trial.rule.provider !== "local") trial.costUnknownCalls++;
+    }
+    total(trial); return write(stored);
+  };
   for (const row of db.query("SELECT record FROM evaluation_rubric_trials WHERE status='running'").all() as Array<{ record: string }>) end(parse(row), "interrupted");
 
   let open = true;
@@ -81,7 +90,13 @@ export function createJudgeTrials({ database: db, spend, calls, judge }: { datab
     const worker = async () => {
       for (let index = next++; index < cases.length && !abort.signal.aborted; index = next++) {
         const { snapshot, case: item } = cases[index];
-        const result = await ask(trial.rule, snapshot, item.input, { signal: abort.signal, ...(item.expectedAnswer ? { expectedAnswer: item.expectedAnswer } : {}) });
+        const onSend = () => {
+          trial.cases[index].sent = true;
+          let kept = false;
+          try { kept = write(stored); } finally { if (!kept) delete trial.cases[index].sent; }
+          if (!kept) throw new EvaluationError("This trial has ended");
+        };
+        const result = await ask(trial.rule, snapshot, item.input, { signal: abort.signal, onSend, ...(item.expectedAnswer ? { expectedAnswer: item.expectedAnswer } : {}) });
         if (result.usage) {
           if (result.usage.costUsd === null) trial.costUnknownCalls++; else trial.costUsd = (trial.costUsd ?? 0) + result.usage.costUsd;
         }
@@ -92,7 +107,6 @@ export function createJudgeTrials({ database: db, spend, calls, judge }: { datab
     };
     try {
       await Promise.all(Array.from({ length: PARALLEL }, worker));
-      if (abort.signal.aborted) for (const item of trial.cases) if (item.reason === "Not judged yet") item.reason = "Stopped before this case";
       end(stored, abort.signal.aborted ? stopAs() : "completed");
     } catch (error) {
       console.error("[runphantom] A rubric trial stopped.", error instanceof Error ? error.message : "");
@@ -109,8 +123,9 @@ export function createJudgeTrials({ database: db, spend, calls, judge }: { datab
   return {
     preview(body) {
       const obj = object(body); fields(obj, ["rule", "experimentIds"]);
-      const { cases, skipped } = selectCases(parseSelection(obj)), estimate = estimateJudges(cases);
-      return { eligible: cases.length, skipped: [...skipped].map(([reason, count]) => ({ reason, count })), calls: estimate.calls, estimatedCostUsd: estimate.maximumCostUsd, selectionTag: tagOf(cases) };
+      const selection = parseSelection(obj);
+      const { cases, skipped } = selectCases(selection), estimate = estimateJudges(cases);
+      return { eligible: cases.length, skipped: [...skipped].map(([reason, count]) => ({ reason, count })), calls: estimate.calls, estimatedCostUsd: estimate.maximumCostUsd, selectionTag: tagOf(cases), blocked: missingKey(selection.rule), withoutSystemPrompt: estimate.withoutSystemPrompt };
     },
     start(body) {
       if (!open) throw new EvaluationError("The workspace is being cleared", 409);
@@ -124,12 +139,14 @@ export function createJudgeTrials({ database: db, spend, calls, judge }: { datab
       }
       if (active) throw new EvaluationError("Another trial is running. Wait for it or stop it first.", 409);
       assertPriced([selection.rule]);
+      const blocked = missingKey(selection.rule);
+      if (blocked) throw new EvaluationError(blocked);
       const { cases } = selectCases(selection);
       if (obj.selectionTag !== undefined && obj.selectionTag !== tagOf(cases)) throw new EvaluationError("The reviewed cases changed. Check them again before starting.", 409);
       if (!cases.length) throw new EvaluationError("None of these cases can be used. Review cases whose only check is a judge first.");
       if (cases.length > MAX_TRIAL_CASES) throw new EvaluationError(`A trial holds ${MAX_TRIAL_CASES} reviewed cases, and these experiments have ${cases.length}. Choose fewer experiments.`);
       const trial: JudgeTrial = { id: randomUUID(), createdAt: Date.now(), status: "running", rule: selection.rule, before: agreement([]), after: agreement([]), costUsd: null, costUnknownCalls: 0,
-        cases: cases.map(({ experimentId, caseId, caseName, human, before }) => ({ experimentId, caseId, caseName, human, before, after: "inconclusive", reason: "Not judged yet" })) };
+        cases: cases.map(({ experimentId, caseId, caseName, human, before }) => ({ experimentId, caseId, caseName, human, before, after: "inconclusive", reason: NOT_JUDGED })) };
       total(trial);
       const stored: StoredTrial = { trial, experimentIds: selection.experimentIds, consent };
       db.transaction(() => {

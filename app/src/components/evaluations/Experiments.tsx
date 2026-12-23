@@ -98,7 +98,7 @@ export function ExperimentResults({ experimentId, linkedCaseId: requested }: { e
   return <section aria-label="Experiment results" className="rp-fade-rise space-y-4 border-t border-rp-line-muted pt-6">
     <div className="flex flex-wrap items-center justify-between gap-3"><h2 className="min-w-0 text-base font-semibold [overflow-wrap:anywhere]">{data.name}</h2><div className="flex items-center gap-3"><span role="status" className="rp-meta capitalize">{statusWords[data.status]}</span><Verdict status={data.verdict} /></div></div>
     <p className="text-13 text-rp-ink-muted">{data.datasetName} · revision {data.datasetVersion} · {data.summary.pass} / {plural(data.summary.total, "case")} passed ({percent(data.summary.passRate)}) · {data.summary.fail} failed · {data.summary.inconclusive} could not be graded.</p>
-    {data.results.some(result => result.checks.some(check => check.source === "llm")) && <JudgeSpendSummary spend={data.summary.judgeSpend} />}
+    {data.results.some(result => result.checks.some(check => check.source === "llm")) && <JudgeSpendSummary spend={data.summary.judgeSpend} localCalls={data.results.flatMap(result => result.checks).filter(check => check.sent && !check.usage).length} />}
     {experiment.error && <p role="alert" className="text-13 text-rp-danger">These results could not be refreshed. {experiment.error.message}</p>}
     {(error || data.error) && <p role="alert" className="text-13 text-rp-danger">{error || data.error}</p>}
     {notice && <p role="status" className="text-13">{notice}</p>}

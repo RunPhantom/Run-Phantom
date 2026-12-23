@@ -40,7 +40,7 @@ export function ModelJudgeSection() {
     <h3 id="settings-judge-heading" className="rp-subsection-title">Model judge</h3>
     <p className="settings-description mt-1">A judge check asks a model whether a run met your requirements. Opening this page sends nothing.</p>
     <dl className="mt-3 divide-y divide-rp-line-muted rounded-lg border border-rp-line bg-rp-surface px-5">
-      {hosted.map(({ id, name, ready }) => <Row key={id} name={name} ready={ready} detail={ready === null ? keys.isError ? "The key status could not be loaded." : "Checking…" : ready ? "Uses the key above. Every experiment asks for a cost limit first." : "Add a key above to use it."} />)}
+      {hosted.map(({ id, name, ready }) => <Row key={id} name={name} ready={ready} detail={ready === null ? keys.isError ? "The key status could not be loaded." : "Checking…" : ready ? "Uses the key above. Requirements and general rubrics ask for a cost limit first. A score from 0 to 1 shows an estimate instead." : "Add a key above to use it."} />)}
       <Row name="Local model" ready={local.data ? local.data.available : null} detail={local.isLoading ? "Checking…" : local.isError ? "The local judge could not be checked." : local.data?.available ? `${local.data.model}. Runs on this machine. Not priced.` : `${local.data?.reason}.`} />
     </dl>
     <div className="mt-3 flex flex-wrap items-center gap-2">

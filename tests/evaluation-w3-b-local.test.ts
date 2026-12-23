@@ -56,10 +56,10 @@ ownerTest("a redirect is not followed, and a broken answer decides nothing", asy
     handle = (_body, response) => { response.writeHead(307, { Location: `http://127.0.0.1:${(other.address() as { port: number }).port}/` }); response.end(); };
     expect(await ask()).toMatchObject({ status: "inconclusive", reason: "The local judge answered with HTTP 307" }); expect(elsewhere).toBe(0);
   } finally { await new Promise(resolve => other.close(resolve)); }
-  for (const text of ["not json", content("yes"), "x".repeat(70_000)]) { handle = (_body, response) => { response.end(text); }; expect((await ask()).status).toBe("inconclusive"); }
+  for (const text of ["not json", content("yes"), "x".repeat(70_000)]) { handle = (_body, response) => { response.end(text); }; expect(await ask()).toMatchObject({ status: "inconclusive", sent: true }); }
 });
 ownerTest("another model in the file is said, not used", async () => {
-  write({ model: "other" }); const result = await ask(); expect(result.status).toBe("inconclusive"); expect(result.reason).toContain("different model"); expect(requests).toHaveLength(0);
+  write({ model: "other" }); const result = await ask(); expect(result.status).toBe("inconclusive"); expect(result.reason).toContain("different model"); expect(result.sent).toBeUndefined(); expect(requests).toHaveLength(0);
 });
 ownerTest("the examples show a judge that always says yes as wrong twice", async () => {
   expect(await probeLocalJudge(new AbortController().signal).then(() => "", (error: Error) => error.message)).toBe("No local judge is set up"); write();

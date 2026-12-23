@@ -2,7 +2,7 @@ import type { JudgeInput, RubricRule } from "../../api/evaluations-b";
 
 export const PROVIDER_NAMES: Readonly<Record<RubricRule["provider"], string>> = { openai: "OpenAI", anthropic: "Anthropic", local: "the local model" };
 const INPUTS: Readonly<Record<JudgeInput, string>> = {
-  systemPrompt: "your agent's system prompt", messages: "the messages", response: "the response", toolPath: "tool names and arguments", toolResults: "tool results", expectedAnswer: "the expected answer", requirements: "your requirements",
+  request: "the case input", systemPrompt: "your agent's system prompt", messages: "the messages", response: "the response", toolPath: "tool names, arguments and failures", toolResults: "tool results", expectedAnswer: "the expected answer", requirements: "your requirements",
 };
 export function listed(items: readonly string[]): string {
   return items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;

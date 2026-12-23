@@ -8,6 +8,8 @@ import express from "express";
 import { clearAll, closeDb, getDrizzleDb } from "../src/db";
 import { createEvaluationExtensions, type EvaluationExtensions } from "../src/evaluations/extensions";
 import { createBExtension } from "../src/evaluations/extensions/b";
+import { estimateJudges } from "../src/evaluations/judge-estimate";
+import { judgeInputs } from "../src/evaluations/judge-request";
 import { judgeKeyFor } from "../src/evaluations/judge-reuse";
 import type { DatasetRevision, Experiment, JudgeEstimate, JudgeTrial, JudgeTrialPreview, RubricRule, Snapshot } from "../src/evaluations/protocol";
 import { createEvaluationRouter } from "../src/evaluations/router";
@@ -272,6 +274,80 @@ describe("trying a rubric on reviewed cases", () => {
     expect((await api(`/judge-trials/${third}`)).status).toBe(404);
     expect(sql().query("SELECT count(*) n FROM evaluation_rubric_trials").get()).toEqual({ n: 0 });
     expect(rows().every(row => row.status === "settled")).toBe(true);
+  });
+});
+
+describe("a request that left without a recorded answer", () => {
+  const restart = async () => { await extensions.close(); service.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await boot(); };
+  const score: RubricRule = { kind: "rubric", provider: "openai", model: "gpt-4.1", rubric: "Polite?", threshold: .5 };
+  test.each([["requirements", rule()], ["a score", score]] as Array<[string, RubricRule]>)("cancelling says that it was sent and counts it: %s", async (_name, asked) => {
+    const gate = Promise.withResolvers<Response>(); reply = () => gate.promise;
+    const finished = graded(dataset([[asked], [asked]])); await until(() => sent.length === 1);
+    const [{ id }] = store.listExperiments(), saved = store.getExperiment(id).results[0].checks[0];
+    // It is stored before the request leaves, because a killed daemon stores nothing afterwards.
+    expect(saved).toMatchObject({ sent: true, usage: { costUsd: null } });
+    const cancelled = service.cancel(id); await finished;
+    expect(cancelled.summary.judgeSpend).toMatchObject({ calls: 1, costUnavailableCalls: 1, costUsd: null });
+    expect(cancelled.results[0].checks[0]).toMatchObject({ status: "inconclusive", sent: true, usage: { costUnavailableReason: "The request was sent, and no answer was recorded" } });
+    expect(cancelled.results[1].checks[0].sent).toBeUndefined(); expect(cancelled.results[1].checks[0].usage).toBeUndefined();
+    expect(service.getExperiment(id)).toEqual(cancelled);
+  });
+  test("a restart says the same", async () => {
+    reply = () => new Promise<Response>(() => {}); void graded(dataset([[rule()]])); await until(() => sent.length === 1);
+    const [{ id }] = store.listExperiments(), { data } = sql().query("SELECT data FROM evaluation_experiments WHERE id=?").get(id) as { data: string };
+    await extensions.close(); service.close();
+    // A killed daemon leaves the row as it was.
+    sql().query("UPDATE evaluation_experiments SET data=?,status='running',completed_checks=0,completed_at=NULL WHERE id=?").run(data, id);
+    server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await boot();
+    const after = service.getExperiment(id);
+    expect(after).toMatchObject({ status: "completed", verdict: "inconclusive", summary: { judgeSpend: { calls: 1, costUnavailableCalls: 1 } } });
+    expect(after.results[0].checks[0]).toMatchObject({ sent: true, reason: "Interrupted by daemon restart" });
+  });
+  test("a request that cannot be recorded is not sent", async () => {
+    const revision = dataset([[rule()]]), { experiment, finished } = service.enqueue({ name: "Gone", revision, origin: { derivedFrom: { experimentId: "source", mode: "rules", removedCases: [] } }, judgeConsent: LIMIT, results: [pendingCase(revision.cases[0], "run", snapshot())] });
+    sql().query("CREATE TRIGGER refuse_open BEFORE UPDATE ON evaluation_experiments WHEN NEW.data LIKE '%\"sent\":true%' BEGIN SELECT RAISE(ABORT,'disk'); END").run();
+    try { await finished; } finally { sql().query("DROP TRIGGER refuse_open").run(); }
+    expect(sent).toHaveLength(0); expect(rows()).toMatchObject([{ charged: 0, known: 1 }]);
+    expect(service.getExperiment(experiment.id).results[0].checks[0].sent).toBeUndefined();
+  });
+  test("a trial that is killed counts the calls that were open", async () => {
+    reply = () => openai(answers("yes", "yes")); const experiment = await graded(dataset(Array.from({ length: 5 }, () => [rule()])));
+    for (const { caseId } of experiment.results) service.addReview(experiment.id, { caseId, rating: "pass" });
+    sent.length = 0; reply = () => sent.length === 1 ? openai(answers("yes", "yes")) : new Promise<Response>(() => {});
+    const { id } = (await api<JudgeTrial>("/judge-trials", { rule: rule(), experimentIds: [experiment.id], judgeConsent: LIMIT, operationKey: "killed" })).body; await until(() => sent.length === 4);
+    const { record } = sql().query("SELECT record FROM evaluation_rubric_trials WHERE id=?").get(id) as { record: string };
+    await extensions.close(); sql().query("UPDATE evaluation_rubric_trials SET status='running',record=? WHERE id=?").run(record, id); await restart();
+    const trial = (await api<JudgeTrial>(`/judge-trials/${id}`)).body;
+    expect(trial).toMatchObject({ status: "interrupted", costUnknownCalls: 3, after: { agree: 1, inconclusive: 4 } });
+    expect(trial.cases.map(item => item.reason).filter(reason => reason === "The request was sent, and no answer was recorded")).toHaveLength(3);
+    expect(trial.cases.map(item => item.reason).filter(reason => reason === "Stopped before this case")).toHaveLength(1);
+  });
+});
+
+describe("before permission", () => {
+  test("a trial names every case without a system prompt, also when two share a name", async () => {
+    const revision = dataset([[rule()]]), bare = () => snapshot("bare", { context: context([]) }), ids: string[] = [];
+    for (const run of [() => snapshot(), bare, bare]) { const experiment = await graded(revision, {}, run); service.addReview(experiment.id, { caseId: experiment.results[0].caseId, rating: "pass" }); ids.push(experiment.id); }
+    expect((await api<JudgeTrialPreview>("/judge-trials/preview", { rule: rule(), experimentIds: ids })).body).toMatchObject({ eligible: 3, withoutSystemPrompt: ["Case 1", "Case 1"] });
+  });
+  test("without a saved key the estimate says that nothing is sent, and a trial is refused", async () => {
+    const experiment = await graded(dataset([[rule()]])); service.addReview(experiment.id, { caseId: experiment.results[0].caseId, rating: "pass" }); sent.length = 0;
+    delete process.env.OPENAI_API_KEY;
+    try {
+      const [{ snapshot: run, case: item }] = experiment.results;
+      expect(estimateJudges([{ ...experiment.results[0], snapshot: run, case: item }])).toMatchObject({ calls: 0, maximumCostUsd: 0, targets: [], notSent: [{ check: 0, reason: "Model judge provider key is not configured" }] });
+      const selection = { rule: rule(), experimentIds: [experiment.id] };
+      expect(await api("/judge-trials/preview", selection)).toMatchObject({ status: 200, body: { eligible: 1, calls: 0, blocked: "Model judge provider key is not configured" } });
+      expect(await api("/judge-trials", { ...selection, judgeConsent: LIMIT, operationKey: "no-key" })).toMatchObject({ status: 400, body: { error: "Model judge provider key is not configured" } });
+    } finally { process.env.OPENAI_API_KEY = "synthetic-lane-b-key"; }
+    expect(sent).toHaveLength(0); expect(await api("/judge-trials")).toMatchObject({ body: [] });
+  });
+  test("a score check lists what it really sends", () => {
+    expect(judgeInputs({ kind: "rubric", provider: "openai", model: "gpt-4.1", rubric: "Polite?", threshold: .5 }, "rubric:2")).toEqual(["request", "response", "requirements"]);
+  });
+  test("a start without permission names the limit that the check needs", () => {
+    const revision = dataset([[rule()]]);
+    expect(() => service.enqueue({ name: "Run", revision, results: [pendingCase(revision.cases[0], "run", snapshot())], origin: { derivedFrom: { experimentId: "e", mode: "rules", removedCases: [] } } })).toThrow("needs judgeConsent");
   });
 });
 

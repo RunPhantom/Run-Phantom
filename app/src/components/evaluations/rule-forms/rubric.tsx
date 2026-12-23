@@ -83,7 +83,8 @@ export function RubricForm({ draft, onChange, source, expectedAnswer = "" }: { d
     if (name === "toolPath") { if (on) next.toolResults = true; else delete next.toolResults; }
     change({ evidence: next });
   };
-  const setText = (index: number, text: string) => change({ requirements: requirements.map((item, at) => at === index ? { ...item, text } : item) });
+  // An ID is made from the words, and results name requirements by it, so it goes when they change.
+  const setText = (index: number, text: string) => change({ requirements: requirements.map((item, at) => at === index && item.text !== text ? { id: "", text } : item) });
   function addRequirement() {
     change({ requirements: [...requirements, { id: "", text: "" }] });
     requestAnimationFrame(() => list.current?.querySelector<HTMLTextAreaElement>("li:last-child textarea")?.focus());

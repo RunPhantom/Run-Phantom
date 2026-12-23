@@ -100,6 +100,7 @@ export type JudgeEvidence =
   | { gap: string }
   | { gap: null; record: Record<string, unknown>; /** Span of step 1, 2 and so on. A message has none. */ spans: Array<string | null>; systemPrompt: boolean; side: boolean };
 
+const UNCONFIRMED_STEPS = "Run Phantom could not confirm that it recorded every tool step of this run, so the judge cannot use them. To judge the rest, turn off tool steps in this check";
 const readable = (text: string | null | undefined): text is string => typeof text === "string" && !UNAVAILABLE_EVIDENCE.test(text);
 const lost = (part: string, status: "unreadable" | "shed") => status === "shed" ? `${part} was dropped to fit a storage limit` : `${part} was captured but is redacted, too long or unreadable`;
 
@@ -119,6 +120,7 @@ export function judgeEvidence(rule: RubricRule, snapshot: Snapshot, input: strin
 
   let calls: TimedCall[] = [];
   if (rule.evidence?.toolPath) {
+    if (snapshot.origin !== "promptRun" && snapshot.toolsComplete && snapshot.toolInventory !== "reconciled") return gap(UNCONFIRMED_STEPS);
     const inventory = toolInventory(snapshot);
     if (inventory.gap !== null) return gap(inventory.gap);
     calls = inventory.calls;
@@ -179,7 +181,7 @@ export function requirementsRequest(rule: RubricRule, evidence: Extract<JudgeEvi
 
 /** What leaves this machine for one check, in the order a person reads it. */
 export function judgeInputs(rule: RubricRule, version: string): JudgeInput[] {
-  if (version !== "rubric:3") return ["messages", "response", "requirements"];
+  if (version !== "rubric:3") return ["request", "response", "requirements"];
   return ["systemPrompt", "messages", "response", ...(rule.evidence?.toolPath ? ["toolPath" as const] : []), ...(rule.evidence?.toolResults ? ["toolResults" as const] : []),
     ...(rule.evidence?.expectedAnswer ? ["expectedAnswer" as const] : []), "requirements"];
 }

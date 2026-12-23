@@ -19,6 +19,8 @@ With the first two, the judge always receives the agent's own system prompt, the
 - **Capture your agent's system prompt.** Without it, the judge cannot know your agent's rules. The form warns you before you save. A general rubric is then not judged at all, and written requirements say in the result that the prompt was missing.
 - Messages from earlier turns and messages sent during the run are included. An image, or a conversation that is too long or whose order is not clear, makes the check inconclusive. Text of other model calls, such as one that sorts requests, is sent under its own name and does not count as a message from the user.
 - The judge does not decide on part of the evidence. If a tool result was redacted, shortened or not captured, nothing is sent and the check is inconclusive. Only a long or sensitive text of a helper call is replaced by a note with its length.
+- If a check says that not every tool step could be confirmed, turn off the tool steps in it. The judge can then still answer the requirements that do not depend on them.
+- With the tool steps, the judge also sees which calls failed, even when you leave the tool results out.
 - If you leave the tool steps out, the judge is told so, and answers "cannot tell" when a requirement depends on them.
 - Reasoning is medium for OpenAI reasoning models. You can choose low.
 
@@ -38,7 +40,7 @@ If the system prompt changes during the run, the judge receives every version, u
 
 Before an experiment starts, you see each model, what it receives, how many calls there are and the most they can cost. Nothing is sent until you allow it.
 
-The highest possible price of a call is held before the call is sent. When the limit is reached, the remaining checks are inconclusive. If the daemon stops during a call, the full held price counts as spent. A model without a known price is refused, because a limit could not be enforced.
+The highest possible price of a call is held before the call is sent. When the limit is reached, the remaining checks are inconclusive. If you cancel or the daemon stops during a call, the full held price counts as spent, and the result says that the request was sent. A model without a known price is refused, because a limit could not be enforced.
 
 A dataset whose judge checks are all scores from 0 to 1 is different. It starts without a limit and without reuse, and you see an estimate instead.
 

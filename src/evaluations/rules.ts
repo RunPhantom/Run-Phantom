@@ -52,6 +52,7 @@ export function boundRuleResult(result: RuleResult): RuleResult {
     actual, expected, spanIds, redacted, truncated };
   const usage = result.source === "llm" ? boundJudgeUsage(result.usage) : undefined;
   if (usage) out.usage = usage;
+  if (result.source === "llm" && result.sent === true) out.sent = true;
   if (result.source === "llm") {
     const unknown = (reason: string) => { out.status = "inconclusive"; out.score = null; out.reason = reason; out.truncated = true; };
     if (result.requirements !== undefined) {

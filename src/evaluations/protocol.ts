@@ -93,6 +93,8 @@ export interface RuleResult {
   status: Status; source: "code" | "llm"; evaluatorVersion: string; score: number | null;
   reason: string; actual: unknown; expected: unknown; spanIds: string[]; redacted: boolean; truncated: boolean;
   usage?: JudgeUsage;
+  /** A request left for a judge, also when no usable answer came back. Older scores have only `usage`. */
+  sent?: true;
   /** `spanId` is the step the judge cited, mapped and checked by the daemon. */
   requirements?: Array<{ id: string; met: "yes" | "no" | "unknown"; note?: string; spanId?: string }>;
   judgeKey?: string;
@@ -344,12 +346,16 @@ export interface JudgeTrialPreview {
   calls: number; estimatedCostUsd: number | null;
   /** Names exactly these cases and reviews. A start that sends it is refused when they have changed. */
   selectionTag: string;
+  /** Why nothing can be sent now, or null. */
+  blocked: string | null;
+  /** One name for each case whose judge would not see the agent's instructions. */
+  withoutSystemPrompt: string[];
 }
 export interface JudgeAgreement { compared: number; agree: number; falsePass: number; falseFail: number; inconclusive: number }
 export interface JudgeTrial {
   id: string; createdAt: number; status: "running" | "completed" | "cancelled" | "interrupted"; rule: RubricRule;
   before: JudgeAgreement; after: JudgeAgreement;
-  cases: Array<{ experimentId: string; caseId: string; caseName: string; human: "pass" | "fail"; before: Status; after: Status; reason: string }>;
+  cases: Array<{ experimentId: string; caseId: string; caseName: string; human: "pass" | "fail"; before: Status; after: Status; reason: string; sent?: true }>;
   costUsd: number | null; costUnknownCalls: number;
 }
 /** What a judge would receive for these runs, before anything is sent. */
@@ -364,7 +370,7 @@ export interface JudgeEstimate {
   /** Cases whose judge would not see the agent's instructions. */
   withoutSystemPrompt: string[];
 }
-export type JudgeInput = "systemPrompt" | "messages" | "response" | "toolPath" | "toolResults" | "expectedAnswer" | "requirements";
+export type JudgeInput = "request" | "systemPrompt" | "messages" | "response" | "toolPath" | "toolResults" | "expectedAnswer" | "requirements";
 export interface LocalJudgeStatus { available: boolean; reason: string; model: string | null }
 export interface LocalJudgeProbe { correct: number; total: 3; results: Array<{ example: string; expected: "pass" | "fail"; actual: Status }> }
 
