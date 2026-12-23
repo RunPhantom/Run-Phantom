@@ -3,8 +3,9 @@ import type { Snapshot } from "./protocol";
 export const PROMPT_RUN_ATTRIBUTE = "runphantom.prompt_run.id";
 const MARKS = [PROMPT_RUN_ATTRIBUTE, "runphantom.playground"];
 /** True for a row of `runs` that Run Phantom made by sending a prompt itself. It has no size limit, because a long answer would otherwise hide the mark. */
-export const PROMPT_ONLY_SQL = `EXISTS(SELECT 1 FROM spans WHERE run_id=runs.id AND parent_span_id IS NULL
+export const promptOnlySql = (runs: string) => `EXISTS(SELECT 1 FROM spans WHERE run_id=${runs}.id AND parent_span_id IS NULL
   AND (${MARKS.map(mark => `CASE WHEN instr(attributes,'"${mark}"') AND json_valid(attributes) THEN json_type(attributes,'$."${mark}"') IS NOT NULL ELSE 0 END`).join(" OR ")}))`;
+export const PROMPT_ONLY_SQL = promptOnlySql("runs");
 /** Every other reason means that the text may stop in the middle. */
 const FINISHED = new Set(["stop", "end_turn", "stop_sequence", "tool_calls", "tool_use", "function_call"]);
 

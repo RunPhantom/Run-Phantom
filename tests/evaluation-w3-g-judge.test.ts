@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
 import { getDrizzleDb } from "../src/db";
-import type { Rule } from "../src/evaluations/protocol";
+import type { RegradePlan, Rule } from "../src/evaluations/protocol";
 import type { PromptRunPreviewView } from "../src/evaluations/prompt-runs-protocol";
 import { answers, openai } from "./helpers/evaluation-w3-b";
 import { startPromptDaemon, type PromptDaemon } from "./helpers/evaluation-w3-g";
@@ -54,6 +54,19 @@ test("beside such a judge, another one still needs its own permission", async ()
   expect((await daemon.ok<PromptRunPreviewView>("/api/evaluations/prompt-runs/preview", body)).judgeCalls).toBe(1); expect((await daemon.start(body)).status).toBe(400);
   const { experiment } = await daemon.run(body, { judgeConsent: consent });
   expect(experiment!.results[0].checks.map(check => check.status)).toEqual(["inconclusive", "pass"]); expect(asked).toHaveLength(1);
+});
+test("a regrade asks for no permission for such a judge either", async () => {
+  const rules: Rule[] = [withSteps, { kind: "output", operation: "contains", value: "Order" }], lost = { name: "No answer", input: "broken", rules: [general, rules[1]] };
+  daemon.answer(prompt => prompt === "broken" ? { status: 500 } : { text: "Order received." });
+  const first = await daemon.run(daemon.request(await daemon.prompt("{{question}}"), await daemon.dataset([{ name: "Judged", input: "Where is my order?", rules }, lost])), { judgeConsent: consent });
+  const path = `/api/evaluations/experiments/${first.experiment!.id}`;
+  expect((await daemon.ok<RegradePlan>(`${path}/regrade-plan?version=1&mode=rules`)).judge).toEqual({ calls: 0, estimatedCostUsd: 0, targets: [] });
+  const { id } = await daemon.ok<{ id: string }>(`${path}/regrade`, { name: "Again", version: 1, mode: "rules", allowMissing: true }), again = await daemon.experiment(id);
+  expect(again.origin).toBe("promptRun"); expect(again.results[0].checks.map(check => check.status)).toEqual(["inconclusive", "pass"]); expect(asked).toEqual([]);
+});
+test("a judge never reads instructions that hide a part of themselves", async () => {
+  const body = daemon.request(await daemon.prompt("Always be [REDACTED]. {{question}}"), await daemon.dataset([{ name: "Judged", input: "Where is my order?", rules: [general] }]));
+  const { experiment } = await daemon.run(body, { judgeConsent: consent }); expect(experiment!.results[0].checks[0].status).toBe("inconclusive"); expect(asked).toEqual([]);
 });
 test("a cut answer is never sent to a judge", async () => {
   daemon.answer(() => ({ text: "Order rec", finish: "length" }));

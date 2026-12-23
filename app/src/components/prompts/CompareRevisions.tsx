@@ -2,13 +2,12 @@ import { useEffect, useId, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import type { PromptRunView } from "../../api/evaluations-g";
-import { ApiError } from "../../api/request";
 import { wordDiff } from "../playground/word-diff";
 import { Button } from "../ui/button";
 import { Field, Select } from "../ui/input";
 import type { PromptClient, PromptHistoryEntry, PromptRevision } from "./client";
 import { costText, isRunning } from "./prompt-run-form";
-import { isGrading, useExperiment, usePromptRuns } from "./PromptRunResult";
+import { isGrading, isRemoved, useExperiment, usePromptRuns } from "./PromptRunResult";
 import "./prompt-runs.css";
 
 const sameTest = (a: PromptRunView, b: PromptRunView) => a.request.datasetId === b.request.datasetId && a.request.version === b.request.version && a.request.datasetHash === b.request.datasetHash
@@ -57,7 +56,7 @@ function Changes({ client, promptId, before, after, onRunDataset }: { client: Pr
 }
 function Results({ before, after }: { before: PromptRunView; after: PromptRunView }) {
   const rows = [{ run: before, experiment: useExperiment(before.experimentId) }, { run: after, experiment: useExperiment(after.experimentId) }];
-  const removed = ({ experiment }: typeof rows[number]) => experiment.error instanceof ApiError && experiment.error.status === 404, failed = rows.filter(row => !row.experiment.data && row.experiment.isError && !removed(row));
+  const removed = ({ experiment }: typeof rows[number]) => isRemoved(experiment.error), failed = rows.filter(row => !row.experiment.data && row.experiment.isError && !removed(row));
   const cells = (row: typeof rows[number]) => { const { data } = row.experiment;
     if (!data) return <td colSpan={3}>{removed(row) ? "The experiment was removed" : row.experiment.isError ? "Could not be loaded" : "Loading…"}</td>;
     if (isGrading(data)) return <td colSpan={3}>Not graded yet</td>;

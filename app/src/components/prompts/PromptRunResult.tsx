@@ -5,6 +5,7 @@ import { Square } from "lucide-react";
 import { evaluationsApi, type Experiment } from "../../api/evaluations";
 import { promptRunsApi, type PromptRunView } from "../../api/evaluations-g";
 import { ago } from "../../utils/helpers";
+import { ApiError } from "../../api/request";
 import { StatusPill, type Status as Tone } from "../ui/badge";
 import { Button } from "../ui/button";
 import { costText, isRunning } from "./prompt-run-form";
@@ -15,6 +16,7 @@ export function usePromptRuns(promptId: string) {
   return useQuery({ queryKey: promptRunsKey(promptId), queryFn: ({ signal }) => promptRunsApi.list(promptId, signal), refetchInterval: ({ state }) => state.data?.some(isRunning) ? 2000 : 10_000, refetchOnWindowFocus: "always" });
 }
 export const isGrading = (experiment: Experiment | undefined) => experiment?.status === "queued" || experiment?.status === "running";
+export const isRemoved = (cause: unknown) => cause instanceof ApiError && cause.status === 404;
 /** A prompt run ends when its last answer is there. A model judge can still be reading them then. */
 export function useExperiment(experimentId: string | null) {
   return useQuery({ queryKey: ["evaluations", "experiment", experimentId], queryFn: ({ signal }) => evaluationsApi.experiment(experimentId!, signal), enabled: experimentId !== null, refetchInterval: ({ state }) => isGrading(state.data) ? 700 : false });
@@ -44,6 +46,7 @@ export function PromptRunResult({ runId, promptId, focus }: { runId: string; pro
     : <p role="status" className="prompt-muted">Loading the prompt run…</p>;
   const count = (...statuses: string[]) => run.cases.filter(item => statuses.includes(item.status)).length;
   const answered = count("completed"), done = run.cases.length - count("notStarted", "running"), missing = count("failed", "notSent"), summary = experiment.data?.summary, grading = isGrading(experiment.data);
+  const removed = isRemoved(experiment.error), unread = !experiment.data && experiment.isError && !removed;
   return <section className="prompt-run-result" aria-label="Prompt run">
     <header><div><h3 ref={heading} tabIndex={-1}>{run.name}</h3><p>{run.datasetName} · {run.request.target.model} · {ago(run.createdAt)}</p></div>
       <div className="prompt-actions"><PromptRunStatus run={run} />{isRunning(run) && <Button size="lg" variant="outline" loading={stop.isPending} onClick={() => stop.mutate()}><Square aria-hidden="true" />Stop</Button>}
@@ -52,9 +55,10 @@ export function PromptRunResult({ runId, promptId, focus }: { runId: string; pro
     {isRunning(run) && <progress aria-label="Finished cases" max={run.cases.length} value={done} />}
     <dl className="prompt-facts">
       <div><dt>Answered</dt><dd>{answered} of {run.cases.length}</dd></div>
-      <div><dt>Checks</dt><dd>{summary && !grading ? `${experiment.data!.status === "cancelled" ? "Grading was stopped. " : ""}${summary.pass} passed, ${summary.fail} failed, ${summary.inconclusive} could not be checked` : experimentId || isRunning(run) ? "Not graded yet" : "Not graded"}</dd></div>
+      <div><dt>Checks</dt><dd>{summary && !grading ? `${experiment.data!.status === "cancelled" ? "Grading was stopped. " : ""}${summary.pass} passed, ${summary.fail} failed, ${summary.inconclusive} could not be checked` : removed ? "The experiment was removed" : unread ? "Could not be loaded" : experimentId || isRunning(run) ? "Not graded yet" : "Not graded"}</dd></div>
       <div><dt>Cost</dt><dd>{costText(run)}</dd></div>
     </dl>
+    {unread && <p role="alert" className="prompt-notice" data-tone="danger">Could not load the results. {experiment.error!.message}<Button size="lg" variant="outline" loading={experiment.isFetching} onClick={() => { void experiment.refetch(); }}>Try again</Button></p>}
     {stop.isError && <p role="alert" className="prompt-notice" data-tone="danger">The run could not be stopped. {stop.error.message}</p>}
     {run.note && <p className="prompt-notice" data-tone="warning">{run.note}</p>}
     {run.status === "cancelled" && <p className="prompt-notice">You stopped this run. Answers that had arrived are saved as runs, and nothing was graded.</p>}

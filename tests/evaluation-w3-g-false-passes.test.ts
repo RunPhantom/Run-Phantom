@@ -109,6 +109,15 @@ test("prompt runs do not push runs of the agent out of the search for matches", 
   expect(matches.map(match => match.runId)).toEqual([agentRunId]); expect(inspected).toBe(1);
 });
 
+test("prompt runs do not push runs of the agent out of the monitor", async () => {
+  const dataset = await daemon.dataset(Array.from({ length: 50 }, (_, index) => ({ name: `Case ${index}`, input: `${input} ${index}`, rules: [says("refunded")] }))), prompt = await daemon.prompt("{{question}}"), agentRunId = await agentRun("Order received.", `${input} 7`);
+  let promptRunId = ""; for (let i = 0; i < 2; i++) promptRunId = (await daemon.run(daemon.request(prompt, dataset), { maxCostUsd: 0.9 })).run.cases[0].runId!;
+  const { rows } = await daemon.ok<{ rows: Array<{ status: string; reason: string }> }>("/api/evaluations/monitor", { datasetId: dataset.datasetId, version: 1, samplePercent: 100, runIds: [agentRunId, promptRunId] });
+  expect(rows).toMatchObject([{ status: "fail" }, { status: "inconclusive", reason: "A prompt run never ran your agent." }]);
+  const listed = async (query: string) => (await daemon.ok<{ runs: Array<{ id: string }>; total: number }>(`/api/runs?envelope=1&limit=8${query}`));
+  expect((await listed("&agentsOnly=1")).runs.map(run => run.id)).toEqual([agentRunId]); expect((await listed("")).total).toBe(101); expect((await daemon.call("/api/runs?agentsOnly=yes")).status).toBe(400);
+}, 20_000);
+
 test.each(["stop", "MAX_TOKENS"])("a Playground answer too long to read back is still known as a prompt (%s)", async finish => {
   const dataset = await daemon.dataset([{ name: "Refund", input, rules: [{ kind: "tools", operation: "forbidden", names: ["issue_refund"] }, { kind: "budget", metric: "toolCalls", max: 0 }, { kind: "budget", metric: "durationMs", max: 100000 }] }]);
   const traceId = randomUUID().replaceAll("-", ""), now = Date.now(), request: PlaygroundRunRequest = { targets: [{ provider: "openai", model: "gpt-5-nano" }], system: "", messages: [{ role: "user", content: input }], params: { maxOutputTokens: 8192 }, tools: [], stream: true, source: null };
