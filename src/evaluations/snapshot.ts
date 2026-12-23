@@ -139,15 +139,14 @@ function isStructural(receipt: string | null, stored: Record<string, unknown>): 
   } catch { return false; }
 }
 
-/** The output of the outermost step that holds a reply, such as a graph below a web request. Null when several say something at the same height, or when the work began outside of it. Then it may only have made a title. */
-function replyAround(views: readonly SpanView[], ancestry: ReadonlyMap<string, readonly SpanView[]>): string | null {
+/** The output of the outermost step that holds a reply, such as a graph below a web request. Null when several say something at the same height, or when a model call was made outside of it. Then it may only have made a title, or put the question in other words. */
+function replyAround(views: readonly SpanView[], ancestry: ReadonlyMap<string, readonly SpanView[]>): { value: string | null; holder: string | null } {
   const holding = new Set(views.flatMap((view) => view.row.span_type === "LLM_GENERATION" ? ancestry.get(view.row.id)!.map((ancestor) => ancestor.row.id) : []));
   const outputOf = (view: SpanView) => view.output ?? (typeof view.attrs["output.value"] === "string" ? view.attrs["output.value"] : null);
   const saying = views.filter((view) => holding.has(view.row.id) && view.row.span_type !== "LLM_GENERATION" && view.row.span_type !== "TOOL_CALL" && !!outputOf(view)?.trim() && !ancestry.get(view.row.id)!.some((ancestor) => ancestor.row.span_type === "TOOL_CALL"));
   const height = Math.min(...saying.map((view) => ancestry.get(view.row.id)!.length)), highest = saying.filter((view) => ancestry.get(view.row.id)!.length === height);
   const own = views.filter((view) => view.row.span_type === "LLM_GENERATION" && !ancestry.get(view.row.id)!.some((ancestor) => ancestor.row.span_type === "TOOL_CALL"));
-  const first = own.reduce<SpanView | undefined>((earliest, view) => !earliest || (view.started ?? Infinity) < (earliest.started ?? Infinity) ? view : earliest, undefined);
-  return highest.length === 1 && !!first && ancestry.get(first.row.id)!.includes(highest[0]) ? outputOf(highest[0]) : null;
+  return highest.length === 1 && own.every((view) => ancestry.get(view.row.id)!.includes(highest[0])) ? { value: outputOf(highest[0]), holder: highest[0].row.id } : { value: null, holder: null };
 }
 
 /** Build one immutable evaluation view from bounded SQL rows; never fetches data or contacts a provider. */
@@ -414,7 +413,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
   if (groups.size > models.length) { truncated = true; warn("Provider/model evidence list was bounded."); }
   const requested = new Map(requests.map((request) => [request.id, request]));
   const ending = runEnding({ agents: new Set((innerAgent ? [innerAgent] : agentRoots).map((view) => view.row.id)), // The last own model call only stands in for a reply that nobody recorded.
-    reply: source === "agentRoot" || source === "selected" ? { value: selected!.output, spanId: selected!.row.id } : { value: replyAround(views, ancestry), spanId: null },
+    reply: source === "agentRoot" || source === "selected" ? { value: selected!.output, spanId: selected!.row.id, holder: selected!.row.id } : { ...replyAround(views, ancestry), spanId: null },
     steps: views.map((view) => ({ id: view.row.id, type: view.row.span_type, failed: view.error, started: view.started, ended: view.ended, above: ancestry.get(view.row.id)!.map((ancestor) => ancestor.row.id),
       attributes: view.attrsAvailable ? view.attrs : wholeAttributes(view.row), input: view.input, output: view.output,
       events: requested.get(view.row.id)?.events?.events ?? [], lossy: requested.get(view.row.id)?.events?.lostAttributes ?? false })) });

@@ -24,7 +24,8 @@ export interface EndingEvidence {
   steps: readonly EndingStep[];
   /** The outermost agents, wherever they stand in the trace. */
   agents: ReadonlySet<string>;
-  reply: { value: string | null; spanId: string | null };
+  /** `holder` is the step whose output is the reply. */
+  reply: { value: string | null; spanId: string | null; holder: string | null };
 }
 
 const endOf = ({ ended }: EndingStep) => ended ?? Infinity, startOf = ({ started }: EndingStep) => started ?? Infinity;
@@ -120,16 +121,16 @@ function cutWithoutAuthor<T extends EndingStep & { finish: string[] }>(calls: re
   const ordered = [...calls].sort((a, b) => startOf(a) - startOf(b)), known = new Map<T, string>();
   if (!ordered.some(call => stopped(call.finish))) return null;
   const shown = (call: T) => { const text = known.get(call) ?? (call.attributes ? readShown(call.attributes, call.input) : ""); known.set(call, text); return text; };
-  const again = new Map<string, number>();
+  const again = new Map<string, number>(), latest = ordered.reduce((last, call) => stopped(call.finish) ? last : Math.max(last, startOf(call)), -Infinity);
   for (const call of ordered) if (!stopped(call.finish) && shown(call).length > 2) again.set(shown(call), startOf(call));
   for (const [index, call] of ordered.entries()) {
     const cut = PAUSED.test(call.finish.at(-1) ?? "") ? null : stopped(call.finish), { text, asks } = written(call), own = text.trim();
-    if (!cut || asks || (again.get(shown(call)) ?? -Infinity) >= endOf(call)) continue;
+    if (!cut || asks || isSmall(call) && latest >= endOf(call) || (again.get(shown(call)) ?? -Infinity) >= endOf(call)) continue;
     const quoted = JSON.stringify(own).slice(1, -1), later = ordered.slice(index + 1, index + 1 + NEXT_CALLS).filter(other => startOf(other) >= endOf(call) && !stopped(other.finish));
     const madeUp = later.some(other => {
-      if (own && ASKED_ON.test(shown(other)) && shown(other).includes(quoted)) return true;
+      if (cut === "cutOff" && own && ASKED_ON.test(shown(other)) && shown(other).includes(quoted)) return true;
       const next = written(other).text.trim();
-      return isSmall(call) || !!own && !!next && (next.length > own.length && (own.length < MIN_PART || shown(other).includes(quoted)) || !!reply?.endsWith(own + (/\s$/.test(text) ? " " : "") + next));
+      return cut === "cutOff" && !!own && !!next && (next.length > own.length && (own.length < MIN_PART || shown(other).includes(quoted)) || !!reply?.endsWith(own + (/\s$/.test(text) ? " " : "") + next));
     });
     if (!madeUp) return cut;
   }
@@ -168,8 +169,8 @@ export function runEnding(evidence: EndingEvidence): RunEnding {
   // The call that wrote most of the reply stands for it, and not one beside it that made a title or checked a rule.
   const shares = texts.length || reply.spanId ? worked.map(call => ({ call, share: share(call) })).filter(item => item.share) : [], most = Math.max(0, ...shares.map(item => item.share));
   const author = lastOf(shares.filter(item => item.share === most).map(item => item.call));
-  // A helper beside the reply may fail, such as one whose answer could not be parsed. Without a known author, nobody can say that it was one.
-  if (failedChains(steps).some(step => !author || author.above.includes(step.id))) return "failed";
+  // A helper beside the reply may fail, such as one whose answer could not be parsed. It is only known to be one if the step that holds the reply went on around it.
+  if (failedChains(steps).some(step => !author || author.above.includes(step.id) || !reply.holder || !step.above.includes(reply.holder))) return "failed";
   const recovered = (call: Call) => worked.some(other => isAfter(other, call) && (!other.inTool || call.inTool)) || !!author && !stopped(author.finish) && startOf(call) < endOf(author) && !author.above.includes(call.id);
   if (calls.some(call => call.broken && !recovered(call))) return "modelFailed";
 
