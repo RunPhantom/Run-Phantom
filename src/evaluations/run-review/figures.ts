@@ -68,12 +68,12 @@ export function readFigures(text: string): Figure[] {
     // "3,4 and 5" is a list, and "12,50" is an amount.
     if (rest[0] === "," && places !== 2 && places !== 1) return null;
     readings.add(Number(`${joined}${rest ? `.${rest.slice(1)}` : ""}`));
-    if (rest[0] === "," && !separators.length) { readings.add(Number(joined)); readings.add(Number(rest.slice(1))); }
     let tolerance = .5 * 10 ** -places;
     if (separators.length === 1 && !rest && whole.split(separators[0]).length === 2) {
       const parts = whole.split(separators[0]).map(Number);
-      if (separators[0] === "." || separators[0] === ",") readings.add(Number(`${parts[0]}.${whole.split(separators[0])[1]}`));
-      if (separators[0] !== ".") parts.forEach(part => readings.add(part));
+      if (separators[0] === ".") readings.add(Number(`${parts[0]}.${whole.split(separators[0])[1]}`));
+      // "5 100 ml bottles" is two numbers.
+      if (separators[0] !== "." && separators[0] !== ",") parts.forEach(part => readings.add(part));
       if (separators[0] === ".") tolerance = .0005;
     }
     const numbers = [...readings].filter(Number.isFinite).map(value => value * factor);
@@ -244,7 +244,7 @@ function durations({ text, leaves }: Known): { days: ReadonlySet<number>; minute
   return { days, minutes };
 }
 
-export interface Mismatch { kind: FigureKind | "state"; said: string; figure: string; found: string; foundValue: Leaf["value"]; spanId: string; tool: string; path: string }
+export interface Mismatch { kind: FigureKind | "state"; said: string; figure: string; found: string; foundValue: Leaf["value"]; spanId: string; tool: string; path: string; /** The sentence is about this one field and nothing else. */ exact: boolean }
 export interface Comparison { mismatches: Mismatch[]; /** Figures that the run does not contain, where nothing shows what the right one would be. */ unknown: string[] }
 /** A reply with more figures than this is a table, and the first ones show whether it can be trusted. */
 const MAX_FIGURES = 300;
@@ -287,7 +287,7 @@ export function compareFigures(reply: string, known: Known): Comparison {
     /** The sentence names this one field and nothing else, so its value should simply be repeated. */
     const direct = (leaf: Leaf | undefined): boolean => !!leaf && keyCounts.get(leaf.key) === 1 && overlap(leaf) === leaf.labels.size;
     const report = (leaf: Leaf | undefined, kind: Mismatch["kind"] = item.kind) => {
-      if (leaf) mismatches.push({ kind, said: sentence, figure: item.text, found: `${leaf.path || leaf.tool}: ${String(leaf.value)}`, foundValue: leaf.value, spanId: leaf.spanId, tool: leaf.tool, path: leaf.path });
+      if (leaf) mismatches.push({ kind, said: sentence, figure: item.text, found: `${leaf.path || leaf.tool}: ${String(leaf.value)}`, foundValue: leaf.value, spanId: leaf.spanId, tool: leaf.tool, path: leaf.path, exact: direct(leaf) });
       else if (!unknown.includes(item.text)) unknown.push(item.text);
     };
     if (item.kind === "id") {
@@ -352,7 +352,7 @@ export function compareStates(reply: string, leaves: readonly Leaf[]): Mismatch[
     const wrong = found.find(item => item.denies === value && (item.denies || !isNegative(item.sentence)));
     if (!wrong || found.some(item => item.denies !== value) || !value && OPPOSITES.test(reply)) continue;
     const leaf = list.at(-1)!;
-    out.push({ kind: "state", said: wrong.sentence, figure: wrong.match[0], found: `${leaf.path}: ${value}`, foundValue: value, spanId: leaf.spanId, tool: leaf.tool, path: leaf.path });
+    out.push({ kind: "state", said: wrong.sentence, figure: wrong.match[0], found: `${leaf.path}: ${value}`, foundValue: value, spanId: leaf.spanId, tool: leaf.tool, path: leaf.path, exact: true });
   }
   return out;
 }

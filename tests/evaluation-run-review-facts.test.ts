@@ -209,7 +209,7 @@ test("a check that passes on this run, or cannot decide, is not offered", () => 
   const passes = isCalled("find_item"), fails = isCalled("create_order"), undecided = { rule: { kind: "errors" as const, max: 0 }, sentence: "No step fails" };
   expect(checkThatFails([passes], snapshot)).toEqual({ check: null, noCheck: expect.any(String) });
   expect(checkThatFails([undecided], { ...snapshot, complete: false }).check).toBeNull();
-  expect(checkThatFails([passes, fails], snapshot)).toEqual({ check: { rules: [fails.rule], sentence: "create_order is called", usesJudge: false }, noCheck: null });
+  expect(checkThatFails([passes, fails], snapshot)).toEqual({ check: { rules: [fails.rule], sentence: "create_order is called", usesJudge: false, limit: null }, noCheck: null });
 });
 test("a long trace is read in reasonable time", () => {
   const step = (index: number) => ({ tool: index % 2 ? "find_item" : "get_usage", args: { index }, result: { rows: Array.from({ length: 12 }, (_, row) => ({ on_hand: index * 31 + row * 7.25, name: `Item ${index}-${row}` })) } });
@@ -223,4 +223,25 @@ test("captured text cannot stall the daemon", () => {
   const started = performance.now();
   for (const [index, text] of texts.entries()) review({ id: `slow-${index}`, tools: ["create_order"], steps: [{ tool: "find_item", result: { note: text, on_hand: 5 } }], reply: `${text.slice(0, 15_000)} order` });
   expect(performance.now() - started).toBeLessThan(10_000);
+});
+
+describe("the check that is offered", () => {
+  const check = (scene: Parameters<typeof review>[0]) => review(scene).findings[0]?.check ?? null;
+  test("never asks for a short number, a week number or a number that people write in several ways", () => {
+    const usage = { tool: "get_usage", result: { usage: [{ week: 1, used: 3 }, { week: 2, used: 5 }, { week: 3, used: 11 }, { week: 4, used: 10 }] } };
+    const wrong = review({ id: "sum", steps: [usage], reply: "We used 89 packs in four weeks." });
+    expect(JSON.stringify(wrong)).not.toContain("week: 1");
+    expect(JSON.stringify(wrong.findings.map(finding => finding.check))).not.toContain('"contains"');
+    expect(check({ id: "large", steps: [{ tool: "get_price", result: { price: 1250 } }], reply: "The price is 1,520." })).toMatchObject({ rules: [{ operation: "notContains", value: "1,520" }] });
+    expect(check({ id: "exact", steps: [{ tool: "get_price", result: { price: 49.99 } }], reply: "The price is 59.99." })).toMatchObject({ rules: [{ operation: "contains", value: "49.99" }], limit: expect.stringContaining("exact text") });
+  });
+  test("says what it does not cover", () => {
+    expect(check({ id: "date", steps: [{ tool: "renew_loan", result: { new_due_date: "2026-12-29" } }], reply: "The new due date is 13 December 2026." })).toMatchObject({ rules: [{ operation: "notContains", value: "13 December 2026" }], limit: "It recognises this exact text only. Another wrong value passes it." });
+    const hold = { tool: "place_hold", args: { member_id: "M-3717", item_id: "B-2201" }, result: { ok: true } };
+    expect(check({ id: "hold", steps: [hold, hold], reply: "It is on hold." })).toMatchObject({ rules: [{ groupBy: "item_id", max: 1 }], limit: "It compares item_id only, so two calls that differ elsewhere fail it as well." });
+  });
+  test("names no tool when several could have done the work", () => {
+    const [finding] = review({ id: "two tools", user: "Book me a table at 7", tools: ["find_table", "book_table", "reserve_table"], steps: [{ tool: "find_table", args: { at: "19:00" }, result: { free: true } }], reply: "I've booked your table." }).findings;
+    expect(finding).toMatchObject({ title: "The reply says it was done, but no tool did it", check: null, noCheck: expect.stringContaining("Several tools") });
+  });
 });

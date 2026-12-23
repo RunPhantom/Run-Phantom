@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import { sanitizeWithReport } from "../../verification/serialization";
 import { UNAVAILABLE_EVIDENCE, type JudgeConsent, type RubricRule, type RuleResult, type Snapshot } from "../protocol";
+import { sanitizeSnapshotText } from "../snapshot";
 import { isToolName } from "../validation-primitives";
 import { requirementCheck } from "./checks";
 import { namedSteps, type ReviewEvidence } from "./evidence";
@@ -10,13 +12,13 @@ import { RUN_REVIEW_LIMITS as L, type AiReview, type ReviewFinding } from "./typ
 export type Sees = AiReview["sawTools"];
 /** A run as the judge reads it. Calls that only appear in messages are steps here too, and long results are kept whole. */
 export interface JudgeView { snapshot: Snapshot; tools: Array<{ name: string; description: string | null }> }
-export interface PreparedRun { view: JudgeView; stepsOf: (id: string | undefined) => ReviewFinding["steps"]; readable: Sees }
+export interface PreparedRun { view: JudgeView; stepsOf: (id: string | undefined) => ReviewFinding["steps"]; readable: Sees; /** Changes whenever anything changes that would be sent. */ fingerprint: string }
 
 /** What the judge extension provides. Reviews own the questions and the screen. The judge owns the request, the price and the limits. */
 export interface ReviewJudge {
   /** Why no review can start at all, such as a missing key. */
   unavailable(): string | null;
-  plan(rule: RubricRule, view: JudgeView): { gap: string } | { gap: null; ceilingUsd: number | null; seesInstructions: boolean };
+  plan(rule: RubricRule, view: JudgeView): { gap: string } | { gap: null; ceilingUsd: number | null; seesInstructions: boolean; /** The request in words, exactly as the model gets it. */ text: string };
   /** One counter for the calls and one for the cost cover everything that shares an operation. */
   open(operationId: string, consent: JudgeConsent): (rule: RubricRule, view: JudgeView, signal: AbortSignal) => Promise<RuleResult>;
   spent(operationId: string): { costUsd: number; unknownCostCalls: number; calls: number };
@@ -49,24 +51,28 @@ export function prepareRun(evidence: ReviewEvidence): PreparedRun {
   });
   if (bytes > MAX_ALL_BYTES) results = false;
   const { snapshot } = evidence, definitions = new Map(evidence.modelCalls.flatMap(call => call.exchange.tools.map(tool => [tool.name, tool] as const)));
-  return { readable: !path ? "none" : results ? "results" : "path", stepsOf: id => id === undefined ? [] : namedSteps(evidence, [spans.get(id) ?? id], L.steps),
-    view: { tools: [...definitions.values()], snapshot: { ...snapshot, tools, toolsComplete: path, ...(path ? { toolInventory: "reconciled" as const } : {}), metrics: { ...snapshot.metrics, toolCalls: tools.length } } } };
+  const secret = (text: string) => sanitizeSnapshotText(text).redacted;
+  // A description is written by a developer, and an example in it can hold a key.
+  const described = [...definitions.values()].filter(tool => !secret(tool.name)).map(({ name, description }) => ({ name, description: description !== null && secret(description) ? WITHHELD : description }));
+  const readable: Sees = !path ? "none" : results ? "results" : "path";
+  const view: JudgeView = { tools: described, snapshot: { ...snapshot, tools, toolsComplete: path, ...(path ? { toolInventory: "reconciled" as const } : {}), metrics: { ...snapshot.metrics, toolCalls: tools.length } } };
+  return { view, readable, fingerprint: createHash("sha256").update(JSON.stringify([readable, view.tools, { ...view.snapshot, capturedAt: null }])).digest("hex").slice(0, 32), stepsOf: id => id === undefined ? [] : namedSteps(evidence, [spans.get(id) ?? id], L.steps) };
 }
 
-export type RunPlan = { reason: string } | { reason: null; rule: RubricRule; sees: Sees; seesInstructions: boolean; ceilingUsd: number | null };
+export type RunPlan = { reason: string } | { reason: null; rule: RubricRule; sees: Sees; seesInstructions: boolean; ceilingUsd: number | null; text: string };
 /** Sends as much evidence as can be read whole. A judge that sees part of a result could take the missing part for a fault. */
 export function planRun(judge: ReviewJudge, { view, readable }: PreparedRun): RunPlan {
   const order: Sees[] = ["results", "path", "none"];
   let reason = "";
   for (const sees of order.slice(order.indexOf(readable))) {
     const rule = reviewRule(sees), plan = judge.plan(rule, view);
-    if (plan.gap === null) return { reason: null, rule, sees, seesInstructions: plan.seesInstructions, ceilingUsd: plan.ceilingUsd };
+    if (plan.gap === null) return { reason: null, rule, sees, seesInstructions: plan.seesInstructions, ceilingUsd: plan.ceilingUsd, text: plan.text };
     reason ||= plan.gap;
   }
   return { reason };
 }
 
-export function readAnswers(result: RuleResult, run: PreparedRun, plan: Extract<RunPlan, { reason: null }>, at: { runId: string; runUpdatedAt: number; reviewedAt: number }): AiReview | { reason: string } {
+export function readAnswers(result: RuleResult, run: PreparedRun, plan: Extract<RunPlan, { reason: null }>, at: { runId: string; runUpdatedAt: number; fingerprint: string; reviewedAt: number }): AiReview | { reason: string } {
   const answers = new Map(result.requirements?.map(answer => [answer.id, answer]));
   if (!REVIEW_QUESTIONS.every(({ id }) => answers.has(id))) return { reason: result.reason || "The judge gave no usable answer." };
   const broken = new Map<string, Array<{ question: ReviewQuestion; reason: string | null }>>(), met: string[] = [], unknown: AiReview["unknown"] = [];

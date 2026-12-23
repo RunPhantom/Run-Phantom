@@ -249,8 +249,10 @@ function reviewReply({ snapshot, author, status, completion }: ReviewEvidence): 
 function mismatchDraft(item: Mismatch, replySpan: string | null): Draft {
   const what = { id: "a reference", date: "a date", time: "a time", number: "a number", state: "a state" }[item.kind];
   const plain = typeof item.foundValue === "string" || typeof item.foundValue === "number" ? String(item.foundValue) : null;
-  // A date can be written in many ways, so only the wrong one can be named.
-  const candidates = item.kind === "id" && plain && plain.length <= 64 ? [replyContains(plain), replyLacks(item.figure)] : item.kind === "number" && plain ? [replyContains(plain), replyLacks(item.figure)] : [replyLacks(item.figure)];
+  // A date can be written in many ways, and so can a large number, so only the wrong one can be named. A short number is in many
+  // texts by chance.
+  const names = (text: string) => text.length >= 3 && !(item.kind === "number" && /^\d{4,}/.test(text));
+  const candidates = item.kind === "id" && plain && plain.length <= 64 ? [replyContains(plain), replyLacks(item.figure)] : item.kind === "number" && plain && item.exact && names(plain) ? [replyContains(plain), replyLacks(item.figure)] : item.figure.length >= 3 ? [replyLacks(item.figure)] : [];
   return { area: "claims", level: "problem", title: `The reply gives ${what} that differs from ${shown(item.tool)}`,
     detail: item.kind === "state" ? `The reply says “${quote(item.figure)}”. The tool returned the opposite.` : `${quote(item.figure)} appears nowhere else in this run and cannot be worked out from it.`,
     said: item.said, found: item.found, spanIds: [item.spanId, ...(replySpan ? [replySpan] : [])], candidates };
@@ -279,6 +281,7 @@ function reviewClaims({ snapshot, calls, modelCalls, unreadable }: ReviewEvidenc
   const saidBefore = messages.filter(part => part.role === "assistant").flatMap(part => sentences(part.text.slice(0, 20_000)));
   const unmatched: string[] = [];
   if (!foreign) for (const sentence of sentences(reply)) {
+    const missing: string[] = [];
     let covered = false;
     for (const name of offered) {
       const tool = toolWords(name), { verb, objects } = tool, claim = tool.effect === "write" && verb ? claimsAction(sentence, tool) : null;
@@ -288,9 +291,13 @@ function reviewClaims({ snapshot, calls, modelCalls, unreadable }: ReviewEvidenc
       if (claim === "impersonal" && (!asksFor(request, tool) || holdsState(results, tool)) || saidBefore.some(before => claimsAction(before, tool))) continue;
       // Another tool may do the same under a different name: `create_booking` also books.
       if (ran.some(other => other.effect !== "read" && (other.verb === verb || other.objects.some(word => word.startsWith(verb.slice(0, 4)) || objects.includes(word))))) continue;
-      if (drafts.some(draft => draft.said === sentence)) continue;
-      drafts.push({ area: "claims", level: "problem", title: `The reply says it was done, but ${shown(name)} was never called`, detail: "The agent had this tool and did not use it in this run.", said: sentence, found: current.length ? `Tools called: ${[...new Set(current.map(call => call.name))].join(", ")}` : "No tools were called.",
-        spanIds: spanId ? [spanId] : [], candidates: [isCalled(name)] });
+      missing.push(name);
+    }
+    if (missing.length && !drafts.some(draft => draft.said === sentence)) {
+      // With two tools that fit the words, naming one of them would be a guess.
+      const [name] = missing, only = missing.length === 1;
+      drafts.push({ area: "claims", level: "problem", title: only ? `The reply says it was done, but ${shown(name)} was never called` : "The reply says it was done, but no tool did it", detail: only ? "The agent had this tool and did not use it in this run." : `The agent could have used ${missing.map(shown).slice(0, 4).join(", ")}. None of them was called.`, said: sentence, found: current.length ? `Tools called: ${[...new Set(current.map(call => call.name))].join(", ")}` : "No tools were called.",
+        spanIds: spanId ? [spanId] : [], ...(only ? { candidates: [isCalled(name)] } : { check: { check: null, noCheck: "Several tools could have done this, so the review cannot tell which one a check should ask for." } }) });
     }
     // Without a list of tools, or without a tool for it, nobody can say whether this was possible.
     if (!covered && !changes.length && claimsAnyAction(sentence) && !saidBefore.some(claimsAnyAction)) unmatched.push(sentence);

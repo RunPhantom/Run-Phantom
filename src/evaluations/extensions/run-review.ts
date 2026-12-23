@@ -2,13 +2,13 @@ import type { NextFunction, Request, Response } from "express";
 import { loadReviewEvidence } from "../run-review/evidence";
 import { reviewFacts } from "../run-review/facts";
 import { parsePlanRequest, parseReviewRequest, ReviewJobs } from "../run-review/jobs";
-import type { ReviewJudge } from "../run-review/judge";
+import { prepareRun, type ReviewJudge } from "../run-review/judge";
 import { readAiReview } from "../run-review/store";
 import type { RunReview } from "../run-review/types";
 import { EvaluationError, fields, parseId } from "../validation-primitives";
 import type { CreateExtension } from "./types";
 
-const MAX_BODY = 16 * 1024;
+const MAX_BODY = 64 * 1024;
 
 /** `judge` is absent until a judge can be reached. The facts of a review never need one. */
 export const createRunReviewExtension = (connect?: (context: Parameters<CreateExtension>[0]) => ReviewJudge): CreateExtension => context => {
@@ -19,7 +19,8 @@ export const createRunReviewExtension = (connect?: (context: Parameters<CreateEx
       router.get("/run-reviews/:runId", (req: Request, res: Response, next: NextFunction) => {
         try {
           fields(req.query, [], "run review query");
-          const runId = parseId(req.params.runId), review: RunReview = { ...reviewFacts(loadReviewEvidence(runId)), ai: readAiReview(context.database, runId), aiAvailable: jobs !== null };
+          const runId = parseId(req.params.runId), evidence = loadReviewEvidence(runId), ai = readAiReview(context.database, runId);
+          const review: RunReview = { ...reviewFacts(evidence), ai, aiStale: ai !== null && prepareRun(evidence).fingerprint !== ai.fingerprint, aiAvailable: jobs !== null, aiBlocked: jobs?.blocked() ?? null, aiJob: jobs?.activeFor(runId) ?? null };
           res.setHeader("Cache-Control", "no-store");
           res.json(review);
         } catch (error) { next(error); }

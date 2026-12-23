@@ -23,7 +23,11 @@ export interface ReviewFinding {
   /** Why there is no check. Set when `check` is null. */
   noCheck: string | null;
 }
-export interface ReviewCheck { rules: Rule[]; sentence: string; usesJudge: boolean }
+export interface ReviewCheck {
+  rules: Rule[]; sentence: string; usesJudge: boolean;
+  /** What the check does not cover or also refuses, or null when it says exactly what the finding says. */
+  limit: string | null;
+}
 
 export interface ReviewedArea {
   area: ReviewArea;
@@ -44,8 +48,9 @@ export interface FactReview {
 
 export interface AiReview {
   runId: string;
-  /** `last_updated_at` of the run when it was judged. A later value means that steps arrived afterwards. */
   runUpdatedAt: number;
+  /** Stands for everything that was sent. Another value now means that the run changed afterwards. */
+  fingerprint: string;
   reviewedAt: number;
   model: string;
   sawInstructions: boolean;
@@ -57,16 +62,21 @@ export interface AiReview {
 }
 export interface RunReview extends FactReview {
   ai: AiReview | null;
+  /** The run is no longer the one that the model read. */
+  aiStale: boolean;
   aiAvailable: boolean;
+  /** What is missing before a model can be asked, such as a key. */
+  aiBlocked: string | null;
+  /** The review that is reading this run now. */
+  aiJob: string | null;
 }
 
 export interface AiReviewPlan {
   /** Why no review can start at the moment, such as a missing key. */
   unavailable: string | null;
   model: string;
-  calls: number;
-  /** The most the calls can cost. Null when the model has no known price. */
-  maximumCostUsd: number | null;
+  /** The text that would be sent, word for word. Given when one run is planned. */
+  preview: string | null;
   runs: Array<{
     runId: string; runName: string;
     /** Why this run cannot be sent, or null. */
@@ -76,10 +86,14 @@ export interface AiReviewPlan {
     seesTools: "results" | "path" | "none";
     /** An answer exists and the run has not changed since. */
     reviewed: boolean;
+    /** The most this run can cost. Null when the model has no known price or the run cannot be sent. */
+    ceilingUsd: number | null;
+    /** Goes back with the request, so that nothing is sent that was not planned. */
+    fingerprint: string | null;
   }>;
 }
 export interface AiReviewRequest {
-  runIds: string[]; operationKey: string;
+  runs: Array<{ runId: string; fingerprint: string }>; operationKey: string;
   consent: { maxCalls: number; maxCostUsd: number };
 }
 export interface AiReviewJob {
