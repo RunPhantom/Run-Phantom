@@ -31,6 +31,13 @@ describe("the status of a step that states an error type", () => {
   test.each([[{ code: 1 }], [{ code: "1" }], [{ code: "STATUS_CODE_OK" }]])("stays OK when the exporter says so: %j", status => {
     expect(toolStatus(status, "timeout")).toBe("OK");
   });
+  test("keeps the reason that an event of the step gives", () => {
+    const body = trace(undefined, "timeout"), step = body.resourceSpans[0].scopeSpans[0].spans[2] as { events?: object[] };
+    step.events = [{ name: "log", timeUnixNano: "1798000000500000000", attributes: attributes({ message: "The payment service refused" }) }];
+    const read = parseOtlpRequest(body).find(span => span.name === "refund")!;
+    expect(read.status).toBe("ERROR");
+    expect(read.attributes["otel.status.message"]).toBe("The payment service refused");
+  });
   test("stays OK without an error type, or with an empty one", () => {
     expect(toolStatus(undefined)).toBe("OK");
     expect(toolStatus({ code: 0 }, " ")).toBe("OK");

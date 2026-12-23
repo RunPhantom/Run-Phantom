@@ -446,7 +446,7 @@ export class FixCheckRunner {
     const roots = this.#db.query("SELECT span_type type,status FROM spans WHERE run_id=? AND coalesce(parent_span_id,'')='' ORDER BY end_time_ms DESC,start_time_ms DESC,id").all(runId) as Array<{ type: string | null; status: string | null }>;
     // Without a step for the whole run, each model call stands alone, and an early one may have failed and been tried again.
     const agents = roots.filter(root => root.type === "AGENT_ROOT");
-    if ((agents.length ? agents : roots.slice(0, 1)).some(root => root.status === "ERROR")) return "The run ended in an error, so passing its checks proves nothing.";
+    if (snapshot.innerAgentFailed || (agents.length ? agents : roots.slice(0, 1)).some(root => root.status === "ERROR")) return "The run ended in an error, so passing its checks proves nothing.";
     return snapshot.output.value !== null && !snapshot.output.value.trim() ? "The run ended without a reply, so passing its checks proves nothing." : null;
   }
 

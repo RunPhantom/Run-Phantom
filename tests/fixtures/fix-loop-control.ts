@@ -178,6 +178,15 @@ await run({
       assert.deepEqual(summary(view), ["couldNotCheck", "Could not check 1 of 1"], JSON.stringify(act));
       assert.match(view.repeats[0].problem!, act.error ? /ended in an error/ : /without a reply/);
     }
+    // The workflow around the agent ends well although the agent inside it failed.
+    const never: Rule = { kind: "tools", operation: "forbidden", names: ["issue_refund"] }, wrapped = { steps: [{ name: "lookup_order" }], wrapped: true as const };
+    const inner = rules(await captured({ ...failing, wrapped: true }), [never]);
+    behave({ ...wrapped, error: "Max turns (1) exceeded" });
+    const broken = await check(inner, 1);
+    assert.deepEqual(summary(broken), ["couldNotCheck", "Could not check 1 of 1"]);
+    assert.match(broken.repeats[0].problem!, /ended in an error/);
+    behave({ ...wrapped, reply: "Your refund is being looked at." });
+    assert.deepEqual(summary(await check(inner, 1)), ["fixed", "Fixed 1 of 1"]);
   },
   async proven() {
     const NOT: Rule = { kind: "output", operation: "notContains", value: "I refunded it" }, source = rules(await captured(), [NOT]);
