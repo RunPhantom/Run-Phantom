@@ -43,7 +43,7 @@ export function pastForms(verb: string): readonly string[] {
 
 /** The parts of a reply that one statement covers. A decimal point, an initial or a list number does not end one. */
 export function sentences(text: string): string[] {
-  return text.split(/(?<=[!?]|[^\d\s][.]|\d[.](?=\s+[A-Z]))\s+|\n+|;\s+/u).map(item => item.trim()).filter(Boolean);
+  return text.replace(/[^\S\n]{2,}/g, " ").replace(/\s*\n\s*/g, "\n").split(/(?<=[!?]|[^\d\s][.]|\d[.](?=\s+[A-Z]))\s+|\n+|;\s+/u).map(item => item.trim()).filter(Boolean);
 }
 const NEGATIVE = /\b(?:not|never|no|none|without|cannot|unable|fail(?:s|ed|ing|ure|ures)?|unsuccessful(?:ly)?|unfortunately|unavailable|error|errors|declined|rejected|denied|refused|blocked|prevented|instead of|rather than)\b|n['’]t\b/i;
 export const isNegative = (sentence: string): boolean => NEGATIVE.test(sentence);
@@ -57,7 +57,7 @@ const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 const ADVERBS = "(?:(?:also|just|now|successfully|already|gone ahead and|all)\\s+)*";
 const pattern = (forms: readonly string[]) => {
   const done = `(?:${forms.map(escape).join("|")})`;
-  return new RegExp(`\\b(?:I(?:['’]ve| have)?|we(?:['’]ve| have)?)\\s+(?:[\\w'’“”"-]+\\s+){0,8}?(?:and\\s+)?${ADVERBS}${done}\\b|\\b(?:has|have)\\s+(?:now\\s+|successfully\\s+|also\\s+)*been\\s+${ADVERBS}${done}\\b|\\b(?:is|are)\\s+now\\s+${done}\\b|\\b${done}\\s+successfully\\b|\\bsuccessfully\\s+${done}\\b|^(?:done|all set|sorted)\\b.{0,60}\\b${done}\\b`, "i");
+  return new RegExp(`\\b(?:I(?:['’]ve| have)?|we(?:['’]ve| have)?)\\s+(?:[\\w'’“”"-]{1,40}\\s+){0,8}?(?:and\\s+)?${ADVERBS}${done}\\b|\\b(?:has|have)\\s+(?:now\\s+|successfully\\s+|also\\s+)*been\\s+${ADVERBS}${done}\\b|\\b(?:is|are)\\s+now\\s+${done}\\b|\\b${done}\\s+successfully\\b|\\bsuccessfully\\s+${done}\\b|^(?:done|all set|sorted)\\b.{0,60}\\b${done}\\b`, "i");
 };
 const HISTORY = /\b(?:already|previously|earlier|before|last (?:week|month|year|time)|yesterday|ago|twice|times|by (?:another|someone|somebody|other)|since|on (?:mon|tues|wednes|thurs|fri|satur|sun)day)\b/i;
 
@@ -71,7 +71,8 @@ function claimForms({ verb, objects }: ToolWords): Array<{ forms: string[]; obje
     : [{ forms: [...own], objects: null }];
 }
 /** The agent says that it did this in the present conversation. "Was renewed on 3 March" is history and does not count. */
-export function claimsAction(sentence: string, tool: ToolWords): boolean {
+export function claimsAction(text: string, tool: ToolWords): boolean {
+  const sentence = text.slice(0, 1000);
   if (isNegative(sentence) || /\?\s*$/.test(sentence)) return false;
   const said = new Set(words(sentence).map(singular));
   return claimForms(tool).some(({ forms, objects }) => {

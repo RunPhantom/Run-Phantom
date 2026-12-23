@@ -3,7 +3,7 @@ import { plural, shown } from "../checks/parsing";
 import { sanitizeSnapshotText } from "../snapshot";
 import { calledOnce, checkThatFails, isCalled, noFailedStep, replyContains, replyLacks, requirementCheck, resultIs, type Candidate } from "./checks";
 import { namedSteps, type ReviewCall, type ReviewEvidence } from "./evidence";
-import { compareFigures, compareStates, gatherKnown, type Mismatch } from "./figures";
+import { compareFigures, compareStates, gatherKnown, MAX_READ_CHARACTERS, type Mismatch } from "./figures";
 import { admitsTrouble, claimsAction, sentences, toolWords } from "./wording";
 import { RUN_REVIEW_LIMITS as L, type FactReview, type FindingLevel, type ReviewArea, type ReviewedArea, type ReviewFinding } from "./types";
 
@@ -197,9 +197,9 @@ function reviewClaims({ snapshot, calls, modelCalls, unreadable }: ReviewEvidenc
   const texts = modelCalls.flatMap(({ exchange }) => (exchange.input ?? []).flatMap(part => part.type === "text" ? [part] : [])), isRule = (role: string) => role === "system" || role === "developer";
   const steps = calls.filter(call => call.resultKnown).map(call => ({ spanId: call.spanId, name: call.name, args: call.args, result: call.result }));
   const known = gatherKnown(steps, [...new Set([...texts.filter(part => !isRule(part.role)).map(part => part.text), snapshot.input ?? "", ...calls.map(call => canonical(call.args))])], [...new Set(texts.filter(part => isRule(part.role)).map(part => part.text))]);
-  const lost = calls.filter(call => !call.resultKnown).length + unreadable.calls;
+  const lost = calls.filter(call => !call.resultKnown).length + unreadable.calls, tooLarge = known.text.length > MAX_READ_CHARACTERS;
   // With part of the evidence missing, a figure that looks invented may come from the missing part.
-  if (steps.length && !lost && !unreadable.modelCalls) for (const item of [...compareFigures(reply, known), ...compareStates(reply, known.leaves)]) drafts.push(mismatchDraft(item, spanId));
+  if (steps.length && !lost && !unreadable.modelCalls && !tooLarge) for (const item of [...compareFigures(reply, known), ...compareStates(reply, known.leaves)]) drafts.push(mismatchDraft(item, spanId));
 
   // An action that the reply claims and no tool carried out.
   const offered = new Set([...modelCalls.flatMap(call => call.exchange.tools.map(tool => tool.name)), ...calls.map(call => call.name)]);
@@ -215,7 +215,7 @@ function reviewClaims({ snapshot, calls, modelCalls, unreadable }: ReviewEvidenc
       spanIds: spanId ? [spanId] : [], candidates: [isCalled(name)] });
   }
   const compared = steps.length ? `Compared the IDs, dates, times and numbers in the reply with ${plural(steps.length, "tool result")}.` : "The reply claims no action that the agent has a tool for.";
-  const gap = lost ? `${plural(lost, "tool result")} ${lost === 1 ? "was" : "were"} not recorded in full, so the reply could not be compared.` : unreadable.modelCalls ? "Some model calls are too large to read, so the reply could not be compared with everything the agent saw."
+  const gap = tooLarge ? "The tool results are too large to compare with the reply." : lost ? `${plural(lost, "tool result")} ${lost === 1 ? "was" : "were"} not recorded in full, so the reply could not be compared.` : unreadable.modelCalls ? "Some model calls are too large to read, so the reply could not be compared with everything the agent saw."
     : !steps.length && !offered.size ? "The run called no tools, so there is nothing to compare the reply with." : null;
   return { drafts, clear: compared, gap };
 }

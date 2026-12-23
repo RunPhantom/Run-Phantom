@@ -30,10 +30,10 @@ export function readFigures(text: string): Figure[] {
   const month = (name: string) => MONTHS.indexOf(name.slice(0, 3).toLowerCase()) + 1;
   const dated = (match: RegExpExecArray, days: Figure["days"]) => days.some(real) ? figure("date", match[0].trim().replace(/[T,]$/, ""), match.index, { days: days.filter(real) }) : null;
   take(/\b(\d{4})-(\d{2})-(\d{2})(?!\d)T?/g, match => dated(match, [day(match[1], Number(match[2]), match[3])]));
-  take(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(?:of\\s+)?${MONTH}\\b\\.?(?:,?\\s+(\\d{4})\\b)?`, "gi"), match => dated(match, [day(match[3], month(match[2]), match[1])]));
-  take(new RegExp(`\\b${MONTH}\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b(?!:)(?:,?\\s+(\\d{4})\\b)?`, "gi"), match => dated(match, [day(match[3], month(match[1]), match[2])]));
+  take(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s{1,3}(?:of\\s{1,3})?${MONTH}\\b\\.?(?:,?\\s{1,3}(\\d{4})\\b)?`, "gi"), match => dated(match, [day(match[3], month(match[2]), match[1])]));
+  take(new RegExp(`\\b${MONTH}\\.?\\s{1,3}(\\d{1,2})(?:st|nd|rd|th)?\\b(?!:)(?:,?\\s{1,3}(\\d{4})\\b)?`, "gi"), match => dated(match, [day(match[3], month(match[1]), match[2])]));
   take(/\b(\d{1,2})\/(\d{1,2})\/(\d{4}|\d{2})\b/g, match => dated(match, [day(match[3], Number(match[2]), match[1]), day(match[3], Number(match[1]), match[2])]));
-  take(/\b(\d{1,2})(?::(\d{2}))(?::\d{2}(?:\.\d+)?)?\s*([ap]\.?m\b\.?)?Z?|\b(\d{1,2})\s*([ap]\.?m\b)\.?/gi, match => {
+  take(/\b(\d{1,2})(?::(\d{2}))(?::\d{2}(?:\.\d{1,9})?)?\s{0,2}([ap]\.?m\b\.?)?Z?|\b(\d{1,2})\s{0,2}([ap]\.?m\b)\.?/gi, match => {
     const hour = Number(match[1] ?? match[4]), minute = Number(match[2] ?? 0), half = (match[3] ?? match[5])?.[0].toLowerCase();
     if (hour > 24 || minute > 59 || half && (hour > 12 || hour < 1)) return null;
     const base = hour * 60 + minute;
@@ -45,7 +45,7 @@ export function readFigures(text: string): Figure[] {
     return digits >= 3 || digits >= 2 && /[-_]/.test(match[0]) ? figure("id", match[0], match.index) : null;
   });
   // A list number is layout. It is taken out so that it is not compared.
-  left = left.replace(/(^|\n)(\s*)\d{1,2}[.)](?=\s)/g, all => " ".repeat(all.length));
+  left = left.replace(/(?:^|\n)[ \t]{0,8}\d{1,2}[.)](?=\s)/g, all => " ".repeat(all.length));
   take(/(?<![\w.,-]|\d\s?[-–]\s?)(?:[$€£]\s?)?(\d{1,3}(?:,\d{3})+|\d+)(\.\d+)?(\s?%| percent\b)?(?!\.?\d|(?:st|nd|rd|th)\b)/g, match => {
     const number = Number(match[1].replace(/,/g, "") + (match[2] ?? ""));
     return Number.isFinite(number) ? figure("number", match[0].trim(), match.index, { number, decimals: Math.max(0, (match[2]?.length ?? 1) - 1), percent: !!match[3] }) : null;
@@ -76,10 +76,13 @@ export function leavesOf(steps: readonly EvidenceStep[]): Leaf[] {
   return out;
 }
 
+export const MAX_READ_CHARACTERS = 4_000_000;
 export interface Known { /** Figures in the messages, the arguments and the results. The limits in the instructions are known, and nobody calculates with them. */ operands: number[]; text: string; figures: Figure[]; leaves: Leaf[]; steps: readonly EvidenceStep[] }
 /** Everything the agent was shown in this run. */
 export function gatherKnown(steps: readonly EvidenceStep[], messages: readonly string[], instructions: readonly string[]): Known {
   const data = [...messages, ...steps.flatMap(step => [step.args, step.result].map(value => typeof value === "string" ? value : JSON.stringify(value) ?? ""))].join("\n"), all = [...instructions, data].join("\n");
+  // The caller refuses to compare this much, so there is no reason to read it.
+  if (all.length > MAX_READ_CHARACTERS) return { operands: [], text: all, figures: [], leaves: [], steps };
   return { operands: [...new Set(readFigures(data).flatMap(item => item.kind === "number" ? [item.number] : []))], text: all, figures: readFigures(all), leaves: leavesOf(steps), steps };
 }
 
@@ -134,6 +137,8 @@ function durations({ text, leaves }: Known): { days: ReadonlySet<number>; minute
 }
 
 export interface Mismatch { kind: FigureKind | "state"; said: string; figure: string; found: string; foundValue: Leaf["value"]; spanId: string; tool: string; path: string }
+/** A reply with more figures than this is a table, and the first ones show whether it can be trusted. */
+const MAX_FIGURES = 300;
 const REFERENCE = /\b(?:reference|ref|confirmation|booking|reservation|ticket|request|hold|order|case|tracking|receipt|transaction|loan|appointment|job)\b/i;
 const MAX_MISMATCHES = 6;
 
@@ -143,13 +148,13 @@ const MAX_MISMATCHES = 6;
  */
 export function compareFigures(reply: string, known: Known): Mismatch[] {
   const out: Mismatch[] = [], { operands } = known, stated = new Set(known.figures.map(item => item.number));
-  const knownDays = known.figures.flatMap(item => item.days), knownMinutes = new Set(known.figures.flatMap(item => item.minutes));
+  const knownDays = [...new Map(known.figures.flatMap(item => item.days).map(day => [`${day.year}-${day.month}-${day.day}`, day])).values()], knownMinutes = new Set(known.figures.flatMap(item => item.minutes));
   const ids = known.figures.filter(item => item.kind === "id"), flat = plain(known.text);
   const years = knownDays.flatMap(day => day.year ?? []), year = years.length ? Math.max(...years) : new Date().getUTCFullYear();
   const terms = durations(known);
-  for (const sentence of sentences(reply)) for (const item of readFigures(sentence)) {
+  const said = sentences(reply).flatMap(sentence => { const spoken = new Set(labelWords(sentence)); return readFigures(sentence).map(item => ({ sentence, spoken, item })); });
+  for (const { sentence, spoken, item } of said.slice(0, MAX_FIGURES)) {
     if (out.length >= MAX_MISMATCHES) return out;
-    const spoken = new Set(labelWords(sentence));
     const labelled = (reads: (leaf: Leaf) => boolean): Leaf | undefined => known.leaves.filter(leaf => reads(leaf) && [...leaf.labels].some(label => spoken.has(label)))
       .sort((a, b) => [...b.labels].filter(label => spoken.has(label)).length - [...a.labels].filter(label => spoken.has(label)).length || b.order - a.order)[0];
     const report = (leaf: Leaf | undefined) => { if (leaf) out.push({ kind: item.kind, said: sentence, figure: item.text, found: `${leaf.path || leaf.tool}: ${String(leaf.value)}`, foundValue: leaf.value, spanId: leaf.spanId, tool: leaf.tool, path: leaf.path }); };

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { getDrizzleDb } from "../src/db";
 import { loadReviewEvidence } from "../src/evaluations/run-review/evidence";
+import { checkThatFails, isCalled } from "../src/evaluations/run-review/checks";
 import { reviewFacts } from "../src/evaluations/run-review/facts";
 import { evaluateRule } from "../src/evaluations/rules";
 import { loadSnapshot } from "../src/evaluations/loader";
@@ -200,4 +201,26 @@ test("a credential in the evidence never reaches the review", () => {
   const result = review({ steps: [{ tool: "find_item", error: `Rejected key ${secret}` }], reply: `All good with ${secret}.` });
   expect(problems(result)).toHaveLength(1);
   expect(JSON.stringify(result)).not.toContain(secret);
+});
+
+test("a check that passes on this run, or cannot decide, is not offered", () => {
+  captureScene({ steps: [{ tool: "find_item", result: item }] });
+  const snapshot = loadSnapshot("run");
+  const passes = isCalled("find_item"), fails = isCalled("create_order"), undecided = { rule: { kind: "errors" as const, max: 0 }, sentence: "No step fails" };
+  expect(checkThatFails([passes], snapshot)).toEqual({ check: null, noCheck: expect.any(String) });
+  expect(checkThatFails([undecided], { ...snapshot, complete: false }).check).toBeNull();
+  expect(checkThatFails([passes, fails], snapshot)).toEqual({ check: { rules: [fails.rule], sentence: "create_order is called", usesJudge: false }, noCheck: null });
+});
+test("a long trace is read in reasonable time", () => {
+  const step = (index: number) => ({ tool: index % 2 ? "find_item" : "get_usage", args: { index }, result: { rows: Array.from({ length: 12 }, (_, row) => ({ on_hand: index * 31 + row * 7.25, name: `Item ${index}-${row}` })) } });
+  captureScene({ steps: Array.from({ length: 150 }, (_, index) => step(index)), reply: Array.from({ length: 40 }, (_, index) => `Item ${index} has ${index * 13.37} packs on hand and costs ${index * 7.11} EUR.`).join(" ") });
+  const started = performance.now();
+  expect(reviewFacts(loadReviewEvidence("run", LATER)).finished).toBe(true);
+  expect(performance.now() - started).toBeLessThan(5000);
+});
+test("captured text cannot stall the daemon", () => {
+  const texts = ["\n", "\n ", " ", "1 ", "1 Jan ", "12:", "A", "a-", "1."].map(part => part.repeat(Math.floor(200_000 / part.length)));
+  const started = performance.now();
+  for (const [index, text] of texts.entries()) review({ id: `slow-${index}`, tools: ["create_order"], steps: [{ tool: "find_item", result: { note: text, on_hand: 5 } }], reply: `${text.slice(0, 15_000)} order` });
+  expect(performance.now() - started).toBeLessThan(10_000);
 });

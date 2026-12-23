@@ -103,7 +103,7 @@ test("the same check is not added twice, and another case keeps everything", asy
   expect(cases[0]).toEqual(before);
 });
 
-test("a deleted run and a failed read say what happened", async ({ page, request, runPhantom: { url } }) => {
+test("a failed read says what happened and can be tried again", async ({ page, request, runPhantom: { url } }) => {
   await send(request, url, [GOOD]);
   let fail = true;
   await page.route("**/api/evaluations/run-reviews/*", route => fail ? route.fulfill({ status: 413, json: { error: "Trace exceeds the evaluation span limit" } }) : route.fallback());
