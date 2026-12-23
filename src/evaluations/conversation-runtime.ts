@@ -52,12 +52,14 @@ export class ConversationRuntime {
     const { chargedMicrousd, heldMicrousd, unknownCostCalls } = this.options.spend.operation(run.id);
     return { ...run, playerCostUsd: unknownCostCalls || heldMicrousd && run.status !== "running" ? null : chargedMicrousd / 1_000_000 };
   }
-  get(id: string): ConversationRecord { return this.#priced(this.#store.get(id)); }
+  get(id: string): ConversationRecord { this.#passes.catchUp(); return this.#priced(this.#store.get(id)); }
   /** Null for a result that can no longer be read. */
   lastRun(id: string): ScenarioSummary["lastRun"] {
+    this.#passes.catchUp();
     try { const { status, verdict, createdAt, scenario } = this.#store.get(id); return { id, status, verdict, createdAt, version: scenario!.version }; } catch { return null; }
   }
   history(filter: HistoryFilter = {}): ConversationHistory {
+    this.#passes.catchUp();
     const { items, ...rest } = this.#store.history(filter);
     return { items: items.map(item => this.#priced(item)), ...rest };
   }
@@ -112,7 +114,7 @@ export class ConversationRuntime {
     if (reused) return this.#priced(run);
 
     const controller = new AbortController(), assertCurrent = () => authority.assertCurrent(generation);
-    const done = playConversation(structuredClone(run), { db, agent, script, signal: controller.signal, waitForTraces, assertCurrent, publish: (next, evidence) => {
+    const done = playConversation(structuredClone(run), { db, agent, script, signal: controller.signal, waitForTraces, assertCurrent, carriers: () => this.#passes.carriersOf(id), publish: (next, evidence) => {
         this.#passes.playing(id, next.conversationId, next.turns.map(turn => turn.turnId));
         const saved = this.#store.publish(next, token, evidence);
         if (saved && next.verdict === "pass") this.#passes.passed(id, next.conversationId, evidence);

@@ -2,7 +2,7 @@ import { useEffect, useRef } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { conversationsApi } from "../../../api/evaluations-e";
 import { Button } from "../../ui/button";
-import { isPlaying } from "./outcome";
+import { ended, isPlaying } from "./outcome";
 
 /** A result can start in another tab, and a pass is withdrawn when its trace changes. */
 export const HISTORY_REFRESH_MS = 5000;
@@ -27,5 +27,5 @@ export function usePlay(id: string) {
 export function RunProblem({ play }: { play: ReturnType<typeof usePlay> }) {
   if (play.loading) return <p role="status" className="evaluation-meta">Loading the conversation…</p>;
   if (!play.error) return null;
-  return <div role="alert" className="evaluation-alert"><span>{play.error.message}{play.run ? " The last known state is shown." : ""}</span><Button size="sm" variant="destructive-outline" onClick={play.refetch}>Try again</Button></div>;
+  return <div role="alert" className="evaluation-alert"><span>{ended(play.error.message)}{play.run ? " The last known state is shown." : ""}</span><Button size="sm" variant="destructive-outline" onClick={play.refetch}>Try again</Button></div>;
 }

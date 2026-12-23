@@ -67,7 +67,7 @@ export function ConversationList() {
         {plays.map(run => <tr key={run.id}>
           <th scope="row"><Link to={`${PLAYED_PATH}/${encodeURIComponent(run.id)}`}>{run.name}</Link><span className="evaluation-meta">{plural(run.playedTurns, "turn")} with {run.endpointName}</span></th>
           <td><Mark name={playMark(run)} /><span className="evaluation-meta">{ago(run.createdAt)}</span></td>
-          <td>{run.playerCostUsd === null ? "Not reported" : `$${run.playerCostUsd.toFixed(4)}`}</td>
+          <td className="conversation-cost"><span>Player: </span>{run.playerCostUsd === null ? "Not reported" : `$${run.playerCostUsd.toFixed(4)}`}</td>
         </tr>)}
       </tbody></table></div>
       {played.data?.hasMore && <p className="evaluation-meta">The latest {plays.length} are shown.</p>}

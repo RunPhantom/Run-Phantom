@@ -285,6 +285,7 @@ test("a played conversation says that results vary, what it cost and why it stop
   const section = page.getByRole("region", { name: "Played by a model" });
   await expect(section).toContainText("Results vary between runs"); await expect(section.getByRole("row").nth(1)).toContainText("Could not check"); await expect(section.getByRole("row").nth(2)).toContainText("Not reported");
   await page.screenshot({ path: testInfo.outputPath("played-list.png"), animations: "disabled" });
+  await page.setViewportSize({ width: 390, height: 844 }); await expect(section.getByText("Player: $0.0012")).toBeVisible(); await page.screenshot({ path: testInfo.outputPath("played-list-390.png"), animations: "disabled" }); await page.setViewportSize({ width: 1440, height: 900 });
   await section.getByRole("link", { name: "Impatient refund" }).first().click();
   await expect(page.locator(".conversation-outcome")).toContainText("Stopped at the cost limit after 1 turn."); await expect(page.getByText("The player cost $0.0012.")).toBeVisible();
   await expect(page.getByText("so they never decide a release")).toBeVisible();
@@ -540,4 +541,21 @@ test("a withdrawn played pass says why, and a refused copy keeps the focus", asy
   let run = ""; for (let index = 0; index < 14; index++) { run = await exportTurn(runPhantom.url, { replayRunId: `turn-${index}`, conversationId: "long", userMessage: `Message ${index}`, messages: [], conversationTurn: { index } }, { reply: "ok" }); }
   await page.goto(`${runPhantom.url}/evaluations/conversations/new?from=run`); const dialog = page.getByRole("dialog");
   await dialog.getByLabel("Run in conversation").selectOption(run); await dialog.getByRole("button", { name: "Start from messages" }).click(); await expect(dialog.getByRole("alert")).toBeFocused();
+});
+
+test("a slow look before Play never offers old text, and a result says which revision it belongs to", async ({ page, request, runPhantom }, testInfo) => {
+  await withAgent(runPhantom.runtime.profile, runPhantom.url, () => correct[0], async () => {
+    const { scenarioId } = await saveConversation(request, runPhantom.url, { ...refund, turns: refund.turns.slice(0, 1) }), one = `**/api/evaluations/scenarios/${scenarioId}`;
+    await page.goto(`${runPhantom.url}/evaluations/conversations/${scenarioId}`); await expect(page.getByLabel("User says, turn 1")).toBeVisible();
+    const hold = async () => { let release = () => {}, reading = () => {}; const held = new Promise<void>(resolve => { release = resolve; }), began = new Promise<void>(resolve => { reading = resolve; });
+      await page.route(one, async route => { if (route.request().method() !== "GET") return route.continue(); const response = await route.fetch(); reading(); await held; await route.fulfill({ response }).catch(() => {}); });
+      await page.getByRole("button", { name: "Play conversation" }).click(); await began; return async () => { release(); await page.unroute(one); }; };
+    let release = await hold(); await page.getByLabel("User says, turn 1").fill("Saved meanwhile"); await page.keyboard.press("ControlOrMeta+s"); await expect(page.getByText("Saved as revision 2.")).toBeVisible(); await release();
+    await expect(page.getByRole("dialog")).toContainText("from revision 2"); await page.keyboard.press("Escape");
+    release = await hold(); await page.getByLabel("User says, turn 1").fill("Not saved"); await release();
+    await expect(page.getByText("You changed the script. Save it before you play it.")).toBeVisible(); await expect(page.getByRole("dialog")).toHaveCount(0); await expect(page.getByLabel("User says, turn 1")).toHaveValue("Not saved");
+    await page.getByLabel("User says, turn 1").fill("Saved meanwhile"); await play(page); await expect(verdict(page)).toContainText("The turn passed.", { timeout: 20_000 });
+    await page.setViewportSize({ width: 390, height: 844 }); await expect(page.getByRole("button", { name: "Passed See the result" })).toBeVisible(); await page.getByLabel("User says, turn 1").fill("Later");
+    await expect(page.getByRole("button", { name: "Passed Revision 2, before your changes" })).toBeVisible(); await page.keyboard.press("ControlOrMeta+s"); await expect(page.getByRole("button", { name: "Passed Revision 2, not the latest" })).toBeVisible(); await page.screenshot({ path: testInfo.outputPath("jump-390.png"), animations: "disabled" });
+  });
 });
