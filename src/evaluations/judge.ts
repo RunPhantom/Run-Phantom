@@ -4,6 +4,7 @@ import { redactText, sanitizeWithReport } from "../verification/serialization";
 import { judgedRequirements, judgeEvidence, NO_SYSTEM_PROMPT, requirementsRequest, scoreRequest, wireId, type JudgeRequest, type OfferedTool } from "./judge-request";
 import { EVIDENCE_RUBRIC_EVALUATOR_VERSION, evaluatorVersion } from "./evaluator-versions";
 import { callLocalJudge, NOTHING_ANSWERS, readLocalJudge } from "./judge-local";
+import { emptyReplyGap } from "./empty-reply";
 import { createHash } from "node:crypto";
 import { EvaluationError } from "./validation-primitives";
 import { normalizeEvaluationInput, EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type RubricRule, type RuleResult, type Snapshot } from "./protocol";
@@ -127,6 +128,8 @@ function parseScore(provider: Provider, body: unknown): { score: number; reason:
 
 /** Why a score cannot be asked for, or null. A reused score and an estimate must answer this as a real call does. */
 export function scoreGap(snapshot: Snapshot, input: string | null): string | null {
+  const unproven = snapshot?.complete && snapshot.output ? emptyReplyGap(snapshot.output) : null;
+  if (unproven !== null) return unproven;
   if (!snapshot || snapshot.version !== 1 || !snapshot.complete || !snapshot.output?.complete
     || !readable(input) || !readable(snapshot.input) || !readable(snapshot.output.value)) return "Model judge requires complete, readable input and output evidence";
   return normalizeEvaluationInput(snapshot.input) === normalizeEvaluationInput(input) ? null : "Candidate input does not match the frozen case input";

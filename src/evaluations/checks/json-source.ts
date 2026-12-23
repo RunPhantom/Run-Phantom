@@ -1,3 +1,4 @@
+import { emptyReplyGap } from "../empty-reply";
 import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "../json-evidence";
 import { UNAVAILABLE_EVIDENCE, type CheckOutcome, type JsonSource, type Snapshot, type Status, type ValueSource } from "../protocol";
 import { fields, object } from "../validation-primitives";
@@ -44,6 +45,8 @@ function readPath(root: unknown, path: string, where: string, spanIds: string[],
 function readResponse(from: { in: "response" } | { in: "responseJson"; path: string }, snapshot: Snapshot, judge: (value: unknown) => Judgement): Reading {
   const { value, complete, spanId } = snapshot.output, spanIds = spanId === null ? [] : [spanId];
   if (!snapshot.complete) return unknown("The trace has no finished end, so its response cannot be checked.", spanIds);
+  const unproven = emptyReplyGap(snapshot.output);
+  if (unproven !== null) return unknown(unproven, spanIds);
   if (!complete || value === null) return unknown("No complete response was captured.", spanIds);
   if (UNAVAILABLE_EVIDENCE.test(value)) return unknown("The response is redacted or shortened.", spanIds);
   if (from.in === "response") return readPath(value, "", "Response", spanIds, judge);

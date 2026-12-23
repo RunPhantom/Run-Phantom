@@ -202,7 +202,9 @@ describe("declarative evaluation rules", () => {
     ];
     for (const [rule, status] of rules) expect(evaluateRule(rule, snapshot)).toMatchObject({ status, source: "code", evaluatorVersion: rule.kind === "jsonPath" ? "jsonpath:1" : "code:2", spanIds: ["root"] });
     expect(evaluateRule({ kind: "json" }, complete()).status).toBe("fail");
-    expect(evaluateRule({ kind: "output", operation: "equals", value: "" }, snapshotRun(run, [root({ output_payload: "" })])).status).toBe("pass");
+    expect(evaluateRule({ kind: "output", operation: "equals", value: "" }, snapshotRun(run, [root({ output_payload: "" })])).status).toBe("inconclusive");
+    const recorded = span("generation", { attributes: JSON.stringify({ "gen_ai.completion": "Nothing to say." }) });
+    expect(evaluateRule({ kind: "output", operation: "equals", value: "" }, snapshotRun(run, [root({ output_payload: "" }), recorded])).status).toBe("pass");
   });
   test("every budget supports pass/fail and missing measurements remain inconclusive", () => {
     const snapshot = complete();

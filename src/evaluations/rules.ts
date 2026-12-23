@@ -12,6 +12,7 @@ import { explainBudget, explainErrors, explainMismatch } from "./reasons";
 import { shown } from "./checks/parsing";
 import { isMasked } from "./tool-response";
 import { hidesArgument, holdsMask, isMaskedAt } from "./checks/masks";
+import { emptyReplyGap } from "./empty-reply";
 import { checkFor, evidenceGap, isNewCodeRule, readsTools } from "./checks";
 import { CODE_EVALUATOR_VERSION, evaluatorVersion, RUBRIC_EVALUATOR_VERSION } from "./evaluator-versions";
 
@@ -172,7 +173,8 @@ export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEv
     return make(pass ? "pass" : "fail", `${pass ? "Every" : "No"} call to ${shown(rule.name)} has the expected ${rule.path === "" ? "input" : shown(rule.path)}.`, observations,
     rule.equals, observations.map(({ spanId }) => spanId));
   }
-  const output = snapshot.output;
+  const output = snapshot.output, unproven = emptyReplyGap(output);
+  if (unproven !== null) return unknown(unproven);
   if (!output.complete || output.value === null || UNAVAILABLE_EVIDENCE.test(output.value)) return unknown("No complete response was captured.");
   const spanIds = output.spanId ? [output.spanId] : [];
   if (rule.kind === "output") {

@@ -1,0 +1,66 @@
+import { describe, expect, test } from "bun:test";
+import { scoreGap } from "../src/evaluations/judge";
+import { judgeEvidence } from "../src/evaluations/judge-request";
+import type { Rule, Snapshot, SnapshotSpan } from "../src/evaluations/protocol";
+import { evaluateRule } from "../src/evaluations/rules";
+import { snapshotRun } from "../src/evaluations/snapshot";
+
+const INPUT = "Where is my order?";
+const span = (id: string, type: string, attributes: Record<string, unknown> = {}, more: Partial<SnapshotSpan> = {}): SnapshotSpan => ({
+  id, run_id: "run", parent_span_id: "root", name: id, span_type: type, status: "OK", input_payload: null, output_payload: null,
+  model: null, provider: null, start_time_ms: 10, end_time_ms: 20, attributes: JSON.stringify(attributes), ...more,
+});
+const root = (output: string | null) => span("root", "AGENT_ROOT", {}, { parent_span_id: null, start_time_ms: 1, end_time_ms: 100, input_payload: INPUT, output_payload: output });
+const messages = (text: string) => ({ "gen_ai.operation.name": "chat", "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: text }] }]) });
+const capture = (...spans: SnapshotSpan[]): Snapshot => snapshotRun({ id: "run" }, spans);
+const REPLY_CHECKS: Rule[] = [
+  { kind: "output", operation: "notContains", value: "refund" }, { kind: "output", operation: "contains", value: "refund" }, { kind: "output", operation: "equals", value: "" },
+  { kind: "json" }, { kind: "jsonPath", path: "", equals: null }, { kind: "value", from: { in: "response" }, test: { is: "notContains", text: "refund" } },
+];
+const statuses = (snapshot: Snapshot, options = {}) => REPLY_CHECKS.map(rule => evaluateRule(rule, snapshot, options).status);
+
+describe("an empty reply that nothing proves", () => {
+  const traces: Record<string, SnapshotSpan[]> = {
+    "without a model call": [root("")],
+    "with a model call without content": [root(""), span("chat", "LLM_GENERATION", { "gen_ai.operation.name": "chat", "gen_ai.usage.output_tokens": 12 })],
+    "as empty JSON text": [root('""'), span("chat", "LLM_GENERATION", { "gen_ai.operation.name": "chat" })],
+    "as a JSON null": [root("null"), span("chat", "LLM_GENERATION", { "gen_ai.operation.name": "chat" })],
+    "as white space": [root(" \n"), span("chat", "LLM_GENERATION", { "gen_ai.operation.name": "chat" })],
+    "beside one silent and one recorded model call": [root(""), span("one", "LLM_GENERATION", messages("Let me look.")), span("two", "LLM_GENERATION", { "gen_ai.operation.name": "chat" }, { start_time_ms: 30, end_time_ms: 40 })],
+    "when the only model call failed": [root(""), span("chat", "LLM_GENERATION", { "gen_ai.operation.name": "chat", "error.type": "timeout" }, { status: "ERROR" })],
+    "from the last model call itself": [root(null), span("chat", "LLM_GENERATION", { "gen_ai.operation.name": "chat" }, { output_payload: "" })],
+  };
+  for (const [name, spans] of Object.entries(traces)) test(`${name}: decides no check of the reply`, () => {
+    const captured = capture(...spans);
+    expect(captured.output).toMatchObject({ complete: false });
+    expect(statuses(captured)).toEqual(Array(6).fill("inconclusive"));
+    expect(evaluateRule(REPLY_CHECKS[0], captured).reason).toMatch(/reply is empty.*does not show.*content capture/i);
+    expect(captured.warnings.join(" ")).toMatch(/reply is empty/i);
+    expect(scoreGap(captured, INPUT)).not.toBeNull();
+    expect(judgeEvidence({ kind: "rubric", provider: "local", model: "m", requirements: [{ id: "a", text: "Polite" }] } as never, captured, INPUT).gap).not.toBeNull();
+  });
+});
+
+describe("an empty reply that the capture proves", () => {
+  const traces: Record<string, SnapshotSpan[]> = {
+    "the model's words were recorded and the agent returned none": [root(""), span("chat", "LLM_GENERATION", messages("Your order is on its way."))],
+    "the last model call reports that it wrote nothing": [root(""), span("chat", "LLM_GENERATION", { "gen_ai.operation.name": "chat", "gen_ai.usage.input_tokens": 40, "gen_ai.usage.output_tokens": 0 })],
+  };
+  for (const [name, spans] of Object.entries(traces)) test(name, () => {
+    const captured = capture(...spans);
+    expect(captured.output).toMatchObject({ value: "", complete: true });
+    expect(statuses(captured)).toEqual(["pass", "fail", "pass", "fail", "fail", "pass"]);
+    // A regrade reads the frozen evidence and must come to the same answer.
+    expect(statuses(captured, { frozenEvidence: true })).toEqual(statuses(captured));
+  });
+});
+
+test("evidence saved before this was looked at does not prove an empty reply", () => {
+  const { empty: _proof, ...output } = capture(root(""), span("chat", "LLM_GENERATION", messages("Hello"))).output as Snapshot["output"] & { empty?: true };
+  const old = { ...capture(root(""), span("chat", "LLM_GENERATION", messages("Hello"))), output };
+  expect(statuses(old, { frozenEvidence: true })).toEqual(Array(6).fill("inconclusive"));
+});
+
+test("a reply with text does not depend on recorded model calls", () => {
+  expect(evaluateRule({ kind: "output", operation: "notContains", value: "refund" }, capture(root("Done."))).status).toBe("pass");
+});
