@@ -636,3 +636,27 @@ test("the words and the count of a choice work like its checkbox, by mouse and b
   await expect(page.locator("[data-run-short-id]").first()).toBeVisible();
   await expect(page.locator("[data-run-short-id]").last()).toBeVisible();
 });
+
+test("closing a toolbar menu does not open the run under the pointer", async ({ browser, page, runPhantom }) => {
+  await seedThree(runPhantom.url);
+  await page.goto(`${runPhantom.url}/runs`);
+  for (const name of ["Status", "Display"]) {
+    await page.getByRole("button", { name, exact: true }).click();
+    await rows(page).nth(1).click({ position: { x: 60, y: 12 } });
+    await expect(page.getByRole("button", { name, exact: true })).toHaveAttribute("aria-expanded", "false");
+    await expect(page).toHaveURL(/\/runs$/);
+  }
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const small = await phone.newPage();
+  await small.goto(`${runPhantom.url}/runs`);
+  await small.getByRole("button", { name: "Filters" }).tap();
+  await small.getByRole("button", { name: "Status", exact: true }).tap();
+  const card = small.locator("[data-run-cards] li").last(), box = (await card.boundingBox())!;
+  await small.touchscreen.tap(box.x + box.width - 12, box.y + box.height / 2);
+  await expect(small.getByRole("button", { name: "Status", exact: true })).toHaveAttribute("aria-expanded", "false");
+  await small.waitForTimeout(500);
+  await expect(small).toHaveURL(/\/runs$/);
+  await small.touchscreen.tap(box.x + box.width - 12, box.y + box.height / 2);
+  await expect(small).toHaveURL(/\/runs\/[0-9a-f]{32}/);
+  await phone.close();
+});

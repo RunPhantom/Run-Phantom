@@ -5,7 +5,7 @@ import { plural } from "../../utils/helpers";
 import type { Span } from "../../utils/types";
 import { ChartFrame, StackedBars, compact, type StackSeries } from "../charts";
 import { Chevron } from "../Icons";
-import { isShortened, modelRequests, promptCalls } from "./prompt-calls";
+import { isShortened, modelRequests, promptCalls, promptSources } from "./prompt-calls";
 
 const KINDS: readonly (keyof PromptSizes)[] = ["instructions", "conversation", "toolResults", "newText"];
 const SERIES: readonly StackSeries[] = [
@@ -52,7 +52,7 @@ type Whole = ReadonlyMap<string, { shortened: string | null; attributes: string 
  */
 function useWholeSpans(spans: readonly Span[]): readonly Span[] | null {
   const [whole, setWhole] = useState<Whole>(() => new Map());
-  const missing = useMemo(() => modelRequests(spans).filter(span => isShortened(span) && whole.get(span.id)?.shortened !== span.attributes), [spans, whole]);
+  const missing = useMemo(() => promptSources(spans).map(({ source }) => source).filter(span => isShortened(span) && whole.get(span.id)?.shortened !== span.attributes), [spans, whole]);
   // A live run brings new spans all the time. What is being read goes on, and each prompt is kept as soon as it is there.
   const reader = useRef({ asked: new Map<string, string | null>(), queue: [] as Span[], reading: 0, closed: false });
   useEffect(() => { const own = reader.current; own.closed = false; return () => { own.closed = true; own.queue = []; own.asked.clear(); }; }, []);
@@ -100,8 +100,11 @@ function PromptFillChart({ spans, onOpenStep }: { spans: readonly Span[]; onOpen
       {fill.calls.length === 1 ? "The prompt of the model call was" : `The prompts of all ${fill.calls.length} model calls were`} not captured, so there is nothing to measure. Many tracing libraries record prompts only when you turn on message content.
     </p>;
   }
+  const cutBlocks = new Set(fill.blocks.filter(block => block.cut).map(block => block.id));
+  const isPartial = fill.calls.map((call, index) => !!call.sizes && (!calls[index]!.messagesComplete || call.blocks.some(({ id }) => cutBlocks.has(id)))), partial = isPartial.filter(Boolean).length;
+  const gaps = [...missing ? [`${missing === 1 ? "1 prompt was" : `${missing} prompts were`} not captured.`] : [], ...partial ? [partial === 1 ? "1 prompt was only partly captured, so its size is too small." : `${partial} prompts were only partly captured, so their sizes are too small.`] : []].join(" ");
   const largest = fill.calls.reduce((best, call, index) => (call.sizes ? total(call.sizes) : -1) > (fill.calls[best]!.sizes ? total(fill.calls[best]!.sizes!) : -1) ? index : best, 0);
-  const summary = `Estimated tokens in each of ${plural(calls.length, "model call")}. The largest is call ${largest + 1} with ${tokens(total(fill.calls[largest]!.sizes!))}.${missing ? ` ${missing} not captured.` : ""}`;
+  const summary = `Estimated tokens in each of ${plural(calls.length, "model call")}. The largest is call ${largest + 1} with ${tokens(total(fill.calls[largest]!.sizes!))}.${gaps && ` ${gaps}`}`;
   const width = calls.length >= SCROLL_FROM ? calls.length * SLOT_PX + AXIS_PX : undefined;
   return (
     <div ref={root} className="space-y-4 border-t border-rp-line-muted px-3 py-3 sm:px-4">
@@ -113,7 +116,7 @@ function PromptFillChart({ spans, onOpenStep }: { spans: readonly Span[]; onOpen
         table={{
           caption: "Estimated tokens per model call", columns: ["Call", ...SERIES.map(series => series.label), "Total", "Reported input", "Cached"],
           rows: fill.calls.map((call, index) => [
-            `Call ${index + 1}`, ...KINDS.map(kind => call.sizes ? call.sizes[kind].toLocaleString("en-US") : "Not captured"), call.sizes ? total(call.sizes).toLocaleString("en-US") : "Not captured",
+            `Call ${index + 1}`, ...KINDS.map(kind => call.sizes ? call.sizes[kind].toLocaleString("en-US") : "Not captured"), call.sizes ? `${total(call.sizes).toLocaleString("en-US")}${isPartial[index] ? " or more" : ""}` : "Not captured",
             call.reportedInputTokens?.toLocaleString("en-US") ?? "Unknown", call.cachedTokens?.toLocaleString("en-US") ?? "Unknown",
           ]),
         }}
@@ -126,7 +129,7 @@ function PromptFillChart({ spans, onOpenStep }: { spans: readonly Span[]; onOpen
             series={SERIES}
             buckets={fill.calls.map((call, index) => ({
               key: call.spanId, title: `Model call ${index + 1}`, values: KINDS.map(kind => call.sizes?.[kind] ?? 0), unknown: !call.sizes,
-              notes: call.sizes ? [`${tokens(total(call.sizes))} in total (estimate)`, ...call.cachedLabel ? [call.cachedLabel] : []] : ["The prompt of this call was not captured."],
+              notes: call.sizes ? [`${tokens(total(call.sizes))} in total (estimate)`, ...isPartial[index] ? ["Part of this prompt is missing, so the sizes are too small."] : [], ...call.cachedLabel ? [call.cachedLabel] : []] : ["The prompt of this call was not captured."],
             }))}
             axisLabels={index => `call ${index + 1}`}
             onActivate={index => setSelected(index)}
@@ -139,7 +142,7 @@ function PromptFillChart({ spans, onOpenStep }: { spans: readonly Span[]; onOpen
       {selected === null
         ? <MostResent fill={fill} calls={calls} onOpenStep={onOpenStep} />
         : <OneCall index={selected} fill={fill} calls={calls} onOpenStep={onOpenStep} onSelect={setSelected} />}
-      <p className="text-12 leading-5 text-rp-ink-subtle">{fill.note}{missing ? ` ${missing === 1 ? "1 prompt was" : `${missing} prompts were`} not captured.` : ""}</p>
+      <p className="text-12 leading-5 text-rp-ink-subtle">{fill.note}{gaps && <span className="text-rp-warning"> {gaps}</span>}</p>
     </div>
   );
 }

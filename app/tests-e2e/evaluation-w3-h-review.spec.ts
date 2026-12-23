@@ -135,6 +135,14 @@ test("quick steps are not lost, drafts on other pages are counted, and adding bl
   await page.keyboard.press("j");
   await expect(items).toHaveCount(3);
   await expect(items.first()).toHaveAttribute("aria-current", "true");
+  // Back from the run returns to the same page of the list.
+  await expect(page.getByRole("region", { name: "Captured run" })).toContainText("Question 51");
+  await page.keyboard.press("o");
+  await expect(page).toHaveURL(/\/runs\//);
+  await page.goBack();
+  await expect(items).toHaveCount(3);
+  await expect(items.first()).toHaveAttribute("aria-current", "true");
+  await expect(page.getByRole("region", { name: "Captured run" })).toContainText("Question 51");
   await page.keyboard.press("k");
   await expect(items).toHaveCount(50);
   await expect(items.nth(49)).toHaveAttribute("aria-current", "true");
