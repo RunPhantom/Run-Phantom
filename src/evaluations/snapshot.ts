@@ -340,7 +340,8 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     requests: group.length, errorSpans: group.every((view) => view.statusKnown) ? group.filter((view) => view.error).length : null,
     inputTokens: metric(group, "inputTokens"), outputTokens: metric(group, "outputTokens"), costUsd: metric(group, "cost") }));
   if (groups.size > models.length) { truncated = true; warn("Provider/model evidence list was bounded."); }
-  const ending = runEnding({ agents: new Set(agentRoots.map((view) => view.row.id)), own: new Set(mainGenerations.map((view) => view.row.id)), reply: { value: safeOutput.value, spanId: selected?.row.id ?? null },
+  const ending = runEnding({ agents: new Set(agentRoots.map((view) => view.row.id)), // The last own model call only stands in for a reply that nobody recorded.
+    reply: source === "agentRoot" || source === "selected" ? { value: safeOutput.value, spanId: selected!.row.id } : { value: null, spanId: null },
     steps: views.map((view) => ({ id: view.row.id, type: view.row.span_type, failed: view.error, started: view.started, ended: view.ended, above: ancestry.get(view.row.id)!.map((ancestor) => ancestor.row.id),
       attributes: view.attrsAvailable ? view.attrs : wholeAttributes(view.row), output: view.output })) });
   if (complete && ending !== "finished") warn(endingGap({ ending })!);

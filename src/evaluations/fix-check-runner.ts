@@ -122,7 +122,7 @@ const STILL_WORKING: ReadonlySet<number | undefined> = new Set([408, 502, 503, 5
 function silentJudge({ case: { rules, input, expectedAnswer }, checks, snapshot }: CaseResult): RuleResult | undefined {
   return checks.find((check, index) => {
     const rule = rules[index];
-    if (rule.kind !== "rubric" || check.status !== "inconclusive" || check.requirements) return false;
+    if (rule.kind !== "rubric" || check.status !== "inconclusive" || check.requirements || check.score !== null) return false;
     return !checks.some(item => item.status === "fail") || (evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION ? judgeEvidence(rule, snapshot, input, expectedAnswer).gap : scoreGap(snapshot, input)) === null;
   });
 }

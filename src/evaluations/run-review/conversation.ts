@@ -143,9 +143,9 @@ export class CallKeys {
 const INPUT_KEYS = ["gen_ai.input.messages", "ai.prompt.messages", "ai.prompt", "lk.chat_ctx", "traceloop.entity.input", "input.value", "runphantom.input"];
 const OUTPUT_KEYS = ["gen_ai.output.messages", "ai.response.toolCalls", "lk.response.function_calls", "traceloop.entity.output", "output.value", "runphantom.output"];
 const TOOL_KEYS = ["gen_ai.tool.definitions", "gen_ai.request.tools", "ai.prompt.tools", "lk.function_tools", "llm.request.tools"];
-const FINISH_KEY = /(?:^|[._])(?:finish_?reasons?|stop_?reason)$/i;
-/** Python writes an enum with its class, as in `FinishReason.MAX_TOKENS`. */
-const bare = (reason: string) => reason.trim().toLowerCase().replace(/^.*\bfinish_?reason[.:]/, "");
+const FINISH_KEY = /(?:^|[._])(?:finish_?reasons?|(?:stop|done)_?reason)$/i;
+/** Python writes an enum with its class, as in `FinishReason.MAX_TOKENS`, and Vertex AI repeats it in the value: `FINISH_REASON_MAX_TOKENS`. */
+const bare = (reason: string) => reason.trim().toLowerCase().replace(/^.*\bfinish_?reason[._:](?!unspecified)/, "");
 
 export interface ToolDefinition { name: string; description: string | null }
 export interface Exchange {
@@ -166,13 +166,26 @@ function collectReasons(value: unknown, found: string[], depth = 0): void {
   else if (Array.isArray(parsed)) for (const item of parsed) collectReasons(item, found, depth + 1);
   else if (isObject(parsed) && typeof parsed.unified === "string") collectReasons(parsed.unified, found, depth + 1);
 }
-/** Finds the reasons inside a whole response, such as `choices[0].finish_reason`. */
-function nestedFinish(value: unknown, found: string[], depth = 0): void {
+/** Where a provider or a framework keeps the parts of a response. What the model wrote stands in none of them, so its own JSON is never read as a reason. */
+const PARTS = ["choices", "candidates", "generations", "messages", "message", "output", "response", "kwargs", "response_metadata", "generation_info", "additional_kwargs", "llm_output"];
+const isResponse = (value: Fields) => value.object === "response" || Array.isArray(value.output) && value.output.some(item => isObject(item) && typeof item.type === "string");
+/** Finds the reasons inside a whole response, such as `choices[0].finish_reason`. `part` is false for text that may be the answer itself. */
+function nestedFinish(value: unknown, found: string[], part = false, depth = 0): void {
   const parsed = depth === 0 && typeof value === "string" ? parseJsonOrRaw(value) : value;
-  if (depth > 5 || !parsed || typeof parsed !== "object") return;
-  if (isObject(parsed) && isObject(parsed.incomplete_details)) collectReasons(parsed.incomplete_details.reason, found);
-  if (isObject(parsed) && parsed.status === "incomplete" && !isObject(parsed.incomplete_details)) found.push("incomplete");
-  for (const [key, item] of Object.entries(parsed)) if (FINISH_KEY.test(key)) collectReasons(item, found); else nestedFinish(item, found, depth + 1);
+  if (depth > 12 || !parsed || typeof parsed !== "object") return;
+  if (Array.isArray(parsed)) {
+    // The conversation before the last message was finished by later calls.
+    const turns = parsed.length > 1 && parsed.every(item => isObject(item) && (typeof item.role === "string" || ["human", "ai", "tool", "system"].includes(String(item.type)))) && parsed.some(item => (item as Fields).role !== "assistant" && (item as Fields).type !== "ai");
+    for (const item of turns ? parsed.slice(-1) : parsed) nestedFinish(item, found, part, depth + 1);
+    return;
+  }
+  const fields = parsed as Fields, response = isResponse(fields);
+  if (response && isObject(fields.incomplete_details)) collectReasons(fields.incomplete_details.reason, found);
+  if (response && (fields.status === "incomplete" && !isObject(fields.incomplete_details) || fields.status === "failed")) found.push(fields.status as string);
+  // Anthropic, Ollama and OpenTelemetry put the reason beside the message.
+  const holds = part || typeof fields.role === "string" || isObject(fields.message) || fields.done === true;
+  if (holds) for (const [key, item] of Object.entries(fields)) if (FINISH_KEY.test(key)) collectReasons(item, found);
+  for (const key of PARTS) if (fields[key] && typeof fields[key] === "object") nestedFinish(fields[key], found, true, depth + 1);
 }
 /** The reasons that the attributes of a step state directly. */
 export function finishReasons(attributes: Fields): string[] {
@@ -180,11 +193,12 @@ export function finishReasons(attributes: Fields): string[] {
   for (const [key, value] of Object.entries(attributes)) if (FINISH_KEY.test(key)) collectReasons(value, found);
   return [...new Set(found)];
 }
-/** Every reason that a model call gives for its end, also inside the recorded response. */
+/** Every reason that a model call gives for its end. What its attributes state directly comes before anything found inside the recorded response. */
 export function readFinish(attributes: Fields, output: string | null, indexed = expandIndexed(attributes)): string[] {
   const found = finishReasons(attributes);
+  if (found.length) return found;
   for (const source of [...["gen_ai.output.messages", "output.value", "traceloop.entity.output"].map(key => attributes[key]), output]) nestedFinish(source, found);
-  for (const list of [indexed.get("gen_ai.completion"), indexed.get("llm.output_messages")]) if (list) nestedFinish(list, found);
+  for (const list of [indexed.get("gen_ai.completion"), indexed.get("llm.output_messages")]) if (list) nestedFinish(list, found, true);
   return [...new Set(found)];
 }
 /** The text that a model call wrote, whichever attribute holds it. */

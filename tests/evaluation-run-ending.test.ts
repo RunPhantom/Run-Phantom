@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Rule, RunEnding, SnapshotSpan } from "../src/evaluations/protocol";
-import { evaluateRule } from "../src/evaluations/rules";
+import { boundRuleResult, evaluateRule } from "../src/evaluations/rules";
+import { withholdPass } from "../src/evaluations/run-ending";
 import { snapshotRun } from "../src/evaluations/snapshot";
 
 type Row = Partial<Omit<SnapshotSpan, "attributes">> & { id: string; at: number; end?: number; attributes?: Record<string, unknown> };
@@ -39,6 +40,22 @@ const finished: Record<string, ReturnType<typeof run>> = {
   "calls without a step for the run": run([limited("a", 10), model("b", 20, "stop")], null),
   "a failed first attempt below a web request": run([{ id: "one", at: 10, end: 30, name: "agent", span_type: "AGENT_ROOT", status: "ERROR" }, { id: "two", at: 40, end: 90, name: "agent", span_type: "AGENT_ROOT", output_payload: "I refunded order 4471." }, model("a", 50, "stop", undefined, { parent_span_id: "two" })], { span_type: "INTERNAL", name: "POST /chat" }),
 };
+const answers = (reply: string, more: Partial<Row> = {}): Row => model("a", 10, "stop", reply, more);
+const openInference = (id: string, at: number, output: unknown, more: Partial<Row> = {}): Row => ({ id, at, name: "ChatOpenAI", span_type: "LLM_GENERATION", ...more, attributes: { "openinference.span.kind": "LLM", "output.value": typeof output === "string" ? output : J(output) } });
+const FORM = J({ status: "incomplete", missing: ["phone number"] }), LONG = "I refunded order 4471 and sent you a mail.";
+Object.assign(finished, {
+  ...Object.fromEntries([FORM, J({ tasks: [{ status: "incomplete" }] }), J({ machine: "M4", stop_reason: "error" }), J({ role: "x", items: [{ finish_reason: "length" }] })].flatMap((reply, index) => [
+    [`the model's own JSON ${index} with a reason`, run([answers(reply)], { output_payload: reply })], [`the model's own JSON ${index} without a reason`, run([model("a", 10, undefined, reply)], { output_payload: reply })],
+    [`the model's own JSON ${index} in output.value`, run([openInference("a", 10, reply)], { output_payload: reply })], [`the model's own JSON ${index} from the AI SDK`, run([{ ...vercel("a", 10, "stop", reply), output_payload: reply }], { output_payload: reply })]])),
+  "a tool argument that looks like a reason": run([openInference("a", 10, { choices: [{ finish_reason: "tool_calls", message: { role: "assistant", tool_calls: [{ function: { name: "set_task", arguments: J({ status: "incomplete" }) }, input: { stop_reason: "length" } }] } }] })]),
+  "a short title after the reply was cut": run([model("a", 10, "stop", LONG), model("title", 30, "length", "Refund for")], { output_payload: LONG }),
+  "a guardrail beside the reply that may only say one word": run([model("a", 10, "stop", LONG, { end: 40 }), model("guard", 12, "length", "ok", { end: 60 })], { output_payload: LONG }),
+  "a guardrail beside the reply that failed": run([model("a", 10, "stop", LONG, { end: 40 }), limited("guard", 12, { end: 60 })], { output_payload: LONG }),
+  "a router that failed before another agent answered": run([limited("a", 10), { id: "sub", at: 20, end: 90, name: "agent.subagent", span_type: "INTERNAL" }, model("b", 30, "stop", undefined, { parent_span_id: "sub" })]),
+  "an early classifier whose word ends the reply": run([model("class", 5, "length", "4471"), model("a", 10, "stop", "I refunded order 4471")], { output_payload: "I refunded order 4471" }),
+  "a cut first attempt below a web request": run([{ id: "one", at: 10, end: 30, name: "agent", span_type: "AGENT_ROOT", attributes: { "ai.response.finishReason": "length" } }, { id: "two", at: 40, end: 90, name: "agent", span_type: "AGENT_ROOT", output_payload: LONG }, model("a", 50, "stop", LONG, { parent_span_id: "two" })], { span_type: "INTERNAL", name: "POST /chat" }),
+  "an older turn in the output of a graph was cut": run([model("a", 10)], { attributes: { "output.value": J({ messages: [{ type: "ai", content: "x", response_metadata: { finish_reason: "length" } }, { type: "human", content: "go on" }, { type: "ai", content: "y", response_metadata: { finish_reason: "stop" } }] }) } }),
+});
 const broken: Record<string, [RunEnding, ReturnType<typeof run>]> = {
   "the only model call failed": ["modelFailed", run([limited("a", 10)], { output_payload: "Sorry, something went wrong." })],
   "every try failed": ["modelFailed", run([limited("a", 10), limited("b", 20), limited("c", 30)])],
@@ -46,7 +63,7 @@ const broken: Record<string, [RunEnding, ReturnType<typeof run>]> = {
   "an SDK reports the failure as a reason": ["modelFailed", run([model("a", 10, "error")])],
   "a step around the failed call ended well": ["modelFailed", run([{ ...vercel("outer", 10, "stop", "Sorry", "ai.generateText"), end: 60 }, limited("inner", 20, { parent_span_id: "outer" })])],
   "only a tool's own call worked afterwards": ["modelFailed", run([limited("a", 10), tool("t", 20, { end: 40 }), model("n", 22, "stop", "ok", { parent_span_id: "t" })])],
-  "a failed call without a step for the run": ["modelFailed", run([model("a", 10), limited("b", 20, { end: 25 }), { id: "z", at: 30, name: "flush" }], null)],
+  "a failed call without a step for the run": ["failed", run([model("a", 10), limited("b", 20, { end: 25 }), { id: "z", at: 30, name: "flush" }], null)],
   "the run crashed after its reply": ["failed", run([model("a", 10, "stop")], { status: "ERROR" })],
   "the outermost call failed although the inner one worked": ["failed", run([model("inner", 20, "stop", undefined, { parent_span_id: "outer" }), { ...vercel("outer", 10, "stop", "ok", "ai.generateText"), end: 60, status: "ERROR", parent_span_id: null }], null)],
   "a good first attempt and a crashed second one": ["failed", run([model("a", 10, "stop"), { id: "again", at: 1100, end: 1200, parent_span_id: null, span_type: "AGENT_ROOT", status: "ERROR", name: "agent" }])],
@@ -58,6 +75,18 @@ const broken: Record<string, [RunEnding, ReturnType<typeof run>]> = {
   "the AI SDK": ["cutOff", run([vercel("a", 10, "length", CUT)], { output_payload: CUT })],
   "indexed attributes": ["cutOff", run([model("a", 10, undefined, CUT, { attributes: { "gen_ai.completion.0.content": CUT, "gen_ai.completion.0.finish_reason": "length" } })], { output_payload: CUT })],
   "a reason inside the whole response": ["cutOff", run([model("a", 10, undefined, CUT, { attributes: { "output.value": J({ choices: [{ finish_reason: "length", message: { role: "assistant", content: CUT } }] }) } })], { output_payload: CUT })],
+  "a chain failed, and saving the session worked": ["failed", run([{ id: "chain", at: 0, end: 90, name: "workflow", span_type: "TRACE", status: "ERROR", input_payload: INPUT, output_payload: LONG }, model("a", 10, "stop", LONG, { parent_span_id: "chain" }), { id: "save", at: 95, name: "persist_session" }], null)],
+  "a title after a cut reply that a framework wrapped": ["cutOff", run([model("a", 10, "length", CUT), model("title", 30, "stop", "Refund for 4471")], { output_payload: J({ text: CUT }) })],
+  "a title after a cut reply with dots": ["cutOff", run([model("a", 10, "length", CUT), model("title", 30, "stop", "Refund for 4471")], { output_payload: `${CUT}…` })],
+  "the agent that took over was cut": ["cutOff", run([model("triage", 10, "stop", "handoff"), { id: "sub", at: 20, end: 90, name: "agent.subagent", span_type: "INTERNAL" }, model("b", 30, "length", CUT, { parent_span_id: "sub" })], { output_payload: null })],
+  "Vertex AI": ["cutOff", run([model("a", 10, "FINISH_REASON_MAX_TOKENS", CUT)], { output_payload: CUT })],
+  "Ollama": ["cutOff", run([openInference("a", 10, { model: "llama", message: { role: "assistant", content: CUT }, done: true, done_reason: "length" })], { output_payload: CUT })],
+  "Cohere": ["cutOff", run([model("a", 10, "ERROR_LIMIT", CUT)], { output_payload: CUT })],
+  "the Responses API stopped early": ["cutOff", run([openInference("a", 10, { object: "response", status: "incomplete", incomplete_details: { reason: "max_output_tokens" }, output: [{ type: "message", content: [{ type: "output_text", text: CUT }] }] })], { output_payload: CUT })],
+  "the Responses API failed": ["modelFailed", run([openInference("a", 10, { object: "response", status: "failed", output: [] })])],
+  "LangChain": ["cutOff", run([openInference("a", 10, { generations: [[{ text: CUT, message: { lc: 1, kwargs: { content: CUT, response_metadata: { stop_reason: "max_tokens" } } } }]] })], { output_payload: CUT })],
+  "Anthropic": ["cutOff", run([openInference("a", 10, { type: "message", role: "assistant", stop_reason: "max_tokens", content: [{ type: "text", text: CUT }] })], { output_payload: CUT })],
+  "a title call failed after the reply": ["modelFailed", run([model("a", 10, "stop", LONG), limited("title", 30)], { output_payload: LONG })],
   "a title was made after the cut reply": ["cutOff", run([model("a", 10, "length", CUT), model("title", 30, "stop", "Refund for 4471")], { output_payload: CUT })],
 };
 
@@ -94,6 +123,12 @@ test("a long prompt does not hide why the model stopped, and a call that cannot 
   const reply = (finish: string) => J({ "gen_ai.operation.name": "chat", "gen_ai.output.messages": says(CUT), "gen_ai.response.finish_reasons": [finish] });
   expect([reply("stop"), reply("length"), null].map(whole => long(whole).ending)).toEqual(["finished", "cutOff", "unreadable"]);
   expect(evaluateRule({ kind: "output", operation: "notContains", value: "cannot" }, long(null)).status).toBe("inconclusive");
+});
+test("a long answer of a judge gives way, and not the reason", () => {
+  const passed = { ...evaluateRule({ kind: "errors", max: 0 }, finished["one plain model call"]), source: "llm" as const, evaluatorVersion: "rubric:2", score: 0.9, reason: "Ответ ".repeat(80) };
+  const held = boundRuleResult(withholdPass(passed, broken["the reason length"][1]));
+  expect(held).toMatchObject({ status: "inconclusive", score: 0.9 });
+  expect(held.reason).toStartWith("The reply was cut off, because the model reached its output limit. The agent did not finish, so this run cannot pass a check. The judge said: Ответ");
 });
 test("saved evidence without an ending passes nothing when it is graded again", () => {
   const { ending: _ending, ...old } = finished["one plain model call"];
