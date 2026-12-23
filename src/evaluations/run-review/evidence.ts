@@ -9,6 +9,7 @@ import { loadSnapshot } from "../loader";
 import type { Snapshot } from "../protocol";
 import { parseId } from "../validation-primitives";
 import { readExchange, unwrapResult, type Exchange } from "./conversation";
+import { canonical } from "./canonical";
 import { partialFailure, reportedFailure, type Failure, type PartialFailure } from "./outcome";
 
 const MB = 1024 * 1024;
@@ -198,9 +199,6 @@ function assemble(snapshot: Snapshot, run: { last_updated_at: number; finished: 
   };
 }
 
-/** Input that differs only in the order of its keys is the same input. */
-export const canonical = (value: unknown): string => JSON.stringify(value, (_key, item: unknown) => item && typeof item === "object" && !Array.isArray(item)
-  ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : 1)) : item) ?? "";
 const sameInput = (a: unknown, b: unknown) => canonical(a) === canonical(b);
 
 /** Everything that any of the steps states about one call ends up on the step that states the most. */
