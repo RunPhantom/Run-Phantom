@@ -9,6 +9,7 @@ import {createServer} from "../src/server";
 import {closeDb,getDrizzleDb} from "../src/db";
 import {closeLocalDaemon,type LocalDaemon} from "./helpers/local-daemon";
 import {startTeamFixture} from "./helpers/team-server";
+import { childWaitMs } from "./helpers/state-wait";
 const secret="sk-proj-"+"Q7".repeat(35);
 const ast=(op:string,value:string)=>JSON.stringify({version:1,all:[{field:"tag",op,value}]});
 async function local(use:(url:string)=>Promise<void>){
@@ -55,7 +56,7 @@ test("actual authenticated Team identity and gzip retain escaped source ambiguit
   for(const path of [`/api/team/projects/${project.id}/runs`,`/api/team/projects/${project.id}/search-hits`]){expect(await matches(team.url,path,{Cookie:cookie},"eq","source-only")).toEqual([]);expect(await matches(team.url,path,{Cookie:cookie},"ne","missing")).toEqual(["8".repeat(32)]);expect(await matches(team.url,path,{Cookie:cookie},"eq","safe-valid")).toEqual(["8".repeat(32)]);}
   const suggestions=await fetch(`${team.url}/api/team/projects/${project.id}/search-suggestions?field=tag`,{headers:{Cookie:cookie}});expect(suggestions.status).toBe(200);expect((await suggestions.json()).values).toEqual(["safe-valid"]);
  }finally{await team.close();}
-},30000);
+},childWaitMs(30_000));
 test("actual portable import and search resources do not derive membership or absence from unavailable populations",async()=>{
  const observations:any[]=[];
  await local(async url=>{
@@ -103,7 +104,7 @@ test("actual Team original JSON and gzip preserve safe siblings and refuse raw d
    const suggestions=await fetch(`${team.url}/api/team/projects/${project.id}/search-suggestions?field=tag`,{headers:{Cookie:cookie}});expect(suggestions.status).toBe(200);expect((await suggestions.json()).values).toEqual(["safe-valid"]);
   }
  }finally{await team.close();}
-},30000);
+},childWaitMs(30_000));
 const proto=protobuf.parse(`syntax="proto3";message AnyValue {oneof value{string string_value=1;ArrayValue array_value=5;}}message ArrayValue{repeated AnyValue values=1;}message KeyValue{string key=1;AnyValue value=2;}message Status{int32 code=3;}message Span{bytes trace_id=1;bytes span_id=2;string name=5;fixed64 start_time_unix_nano=7;fixed64 end_time_unix_nano=8;repeated KeyValue attributes=9;Status status=15;}message ScopeSpans{repeated Span spans=2;}message ResourceSpans{repeated ScopeSpans scope_spans=2;}message Export{repeated ResourceSpans resource_spans=1;}`).root.lookupType("Export");
 function body(format:string,duplicate:boolean){const tags=(values:string[])=>({arrayValue:{values:values.map(stringValue=>({stringValue}))}});const span={traceId:(duplicate?"7":"8").repeat(32),spanId:"1".repeat(16),name:"Duplicate population",startTimeUnixNano:"1800000000000000000",endTimeUnixNano:"1800000000000000000",status:{code:1},attributes:duplicate?[{key:"tags",value:tags([secret])},{key:"tags",value:tags(["duplicate-safe"])}]:[{key:"tags",value:tags(["safe-valid"])}]};const payload={resourceSpans:[{scopeSpans:[{spans:[format==="json"?span:{...span,traceId:Buffer.from(span.traceId,"hex"),spanId:Buffer.from(span.spanId,"hex")}]}]}]};return format==="json"?Buffer.from(JSON.stringify(payload)):Buffer.from(proto.encode(proto.fromObject(payload)).finish());}
 test("actual JSON and protobuf local and Team OTLP duplicate tag attributes remain unknown across summary and hit routes",async()=>{
@@ -120,7 +121,7 @@ test("actual JSON and protobuf local and Team OTLP duplicate tag attributes rema
   }
  });}finally{await team.close();}
 console.log(JSON.stringify({probe:"actual-json-protobuf-local-Team-duplicates",observations}));expect(observations.every(o=>JSON.stringify(o.actual)===JSON.stringify(o.expected))).toBe(true);
-},30000);
+},childWaitMs(30_000));
 
 test("actual raw JSON duplicate carrier keys cannot create membership or absence",async()=>{
  await local(async url=>{

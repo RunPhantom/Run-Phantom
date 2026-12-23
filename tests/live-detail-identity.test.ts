@@ -8,7 +8,7 @@ import WebSocket from "ws";
 import { closeDb, getLiveEvents, upsertLiveEvent } from "../src/db";
 import { createServer } from "../src/server";
 import { closeLocalDaemon, type LocalDaemon } from "./helpers/local-daemon";
-import { stateWaitMs } from "./helpers/state-wait";
+import { CHILD_TEST_MS, childWaitMs, stateWaitMs } from "./helpers/state-wait";
 
 const runId = "00000000000000000000000000000001";
 const coverage = "x-runphantom-live-events";
@@ -113,7 +113,7 @@ test("an actual scheduled demo live frame carries its native database row ID", a
   proc.stdout?.on("data", data => { output += data.toString(); });
   proc.stderr?.on("data", data => { errors += data.toString(); });
   const exited = once(proc, "exit");
-  const deadline = setTimeout(() => proc.kill("SIGTERM"), 4000);
+  const deadline = setTimeout(() => proc.kill("SIGTERM"), childWaitMs(4_000));
   try {
     const [code] = await exited;
     expect(code, errors).toBe(0);
@@ -126,7 +126,7 @@ test("an actual scheduled demo live frame carries its native database row ID", a
     if (proc.exitCode === null && proc.signalCode === null) { proc.kill("SIGKILL"); await exited; }
     rmSync(directory, { recursive: true, force: true });
   }
-});
+}, CHILD_TEST_MS);
 
 test("a live-only cached fallback covers real pre-request events and leaves stored history unchanged", () => withStore(async (url, frames) => {
   expect((await post(url, "/api/import-run", trace([{ type: "reasoning", content: "historical", timestamp: 1 }]))).ok).toBe(true);

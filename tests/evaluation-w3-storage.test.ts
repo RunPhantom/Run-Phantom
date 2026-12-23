@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { clearAll, closeDb, getDrizzleDb } from "../src/db";
+import { clearAll, closeDb, eraseDeletedContent, getDrizzleDb } from "../src/db";
 import { ExecutionStore } from "../src/evaluations/execution-store";
 import { EXECUTION_LIMITS } from "../src/evaluations/execution-protocol";
 import { freezeExecution, parseExecutionDraft } from "../src/evaluations/executor";
@@ -71,7 +71,7 @@ test("a clear removes the content of every new table and keeps only identities a
   }
   for (const name of NEW_TABLES) expect((db.query(`SELECT count(*) n FROM ${name}`).get() as { n: number }).n, name).toBeGreaterThan(0);
   expect(readdirSync(directory).some(file => readFileSync(path.join(directory, file)).includes(secret))).toBe(true);
-  clearAll();
+  clearAll(); eraseDeletedContent({ rebuild: true });
   const kept = NEW_TABLES.filter(name => (db.query(`SELECT count(*) n FROM ${name}`).get() as { n: number }).n > 0);
   expect(kept).toEqual(["conversation_receipts", "dataset_execution_batches", "prompt_runs", "provider_spend"]);
   expect(db.query("SELECT status,record FROM dataset_execution_batches ORDER BY id").all()).toEqual([{ status: "completed", record: null }, { status: "cancelled", record: null }]);

@@ -391,7 +391,7 @@ exporter endpoint, setup codes, roles, deployment, backups, and storage limits.
 | `RUNPHANTOM_PORT` | Local daemon port; setting it requires that exact port | `5947` when available |
 | `RUNPHANTOM_BIND_HOST` | Local daemon bind address | `127.0.0.1` |
 | `RUNPHANTOM_UI_PORT` | Development UI port | `5948` |
-| `RUNPHANTOM_DB_PATH` | Local SQLite file | `~/.runphantom/runphantom.db` |
+| `RUNPHANTOM_DB_PATH` | Local SQLite file; on macOS and Linux each start removes access for other users | `~/.runphantom/runphantom.db` |
 | `RUNPHANTOM_URL` | Daemon URL for MCP and supporting scripts | `http://127.0.0.1:5947` |
 
 Use exported shell variables for daemon overrides. The

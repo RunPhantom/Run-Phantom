@@ -186,7 +186,8 @@ export function focusInPage(target: FocusTarget) {
 /** A save replaces the control that started it, so focus that is still on the page is where someone moved while they waited. */
 function movedDuringSave(): boolean {
   const active = document.activeElement;
-  return !!active && active !== document.body && !active.closest('[role="dialog"],[role="alertdialog"]');
+  // A dialog that is closing still holds focus. In an open one, someone may already be typing.
+  return !!active && active !== document.body && !active.closest(':is([role="dialog"],[role="alertdialog"]):not([data-state="open"])');
 }
 
 /** Moves focus once per navigation, as soon as the part that a link asked for has loaded. */
