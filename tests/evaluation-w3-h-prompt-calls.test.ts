@@ -199,3 +199,15 @@ test("thinking blocks that were stored as text are unpacked", () => {
   const content = JSON.stringify([{ type: "thinking", thinking: "abc", signature: "S".repeat(2000) }, { type: "tool_use", id: "t1", name: "search", input: { q: 1 } }]);
   expect(only({ "gen_ai.prompt.0.role": "assistant", "gen_ai.prompt.0.content": content }).messages).toEqual([{ role: "assistant", content: 'abc\n{"name":"search","arguments":{"q":1}}' }]);
 });
+
+test("missing positions in an indexed prompt mean that messages were lost", () => {
+  const rows = (positions: number[], key = (at: number) => [`gen_ai.prompt.${at}.role`, `gen_ai.prompt.${at}.content`]) =>
+    Object.fromEntries(positions.flatMap(at => { const [role, content] = key(at); return [[role, "user"], [content, `Message ${at}`]]; }));
+  const inference = (at: number) => [`llm.input_messages.${at}.message.role`, `llm.input_messages.${at}.message.content`];
+  for (const key of [undefined, inference]) {
+    expect(only(rows([0, 1, 2], key)).messagesComplete).toBe(true);
+    for (const positions of [[30, 31], [0, 1, 5], [1]]) expect(only(rows(positions, key)).messagesComplete).toBe(false);
+  }
+  expect(only({ ...rows([0]), "gen_ai.prompt.1.content": "no role" }).messagesComplete).toBe(false);
+  expect(only({ "gen_ai.prompt.0.role": "assistant", "gen_ai.prompt.0.tool_calls.1.name": "search" }).messagesComplete).toBe(false);
+});

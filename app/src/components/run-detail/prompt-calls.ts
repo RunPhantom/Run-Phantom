@@ -24,6 +24,16 @@ function indexed(attributes: Row, prefix: string): Row[] {
   return [...rows].sort(([a], [b]) => a - b).map(([, row]) => row);
 }
 
+/** Some libraries drop attributes past a limit. Positions that are missing, here or inside a message, show that text was lost. */
+function hasGaps(attributes: Row, prefix: string): boolean {
+  const lists = new Map<string, Set<number>>();
+  for (const key of Object.keys(attributes)) if (key.startsWith(prefix)) {
+    const parts = key.split(".");
+    parts.forEach((part, at) => { if (/^\d+$/.test(part)) { const list = parts.slice(0, at).join("."); lists.set(list, (lists.get(list) ?? new Set()).add(Number(part))); } });
+  }
+  return [...lists.values()].some(positions => Math.max(...positions) !== positions.size - 1);
+}
+
 /** No rows mean that nothing was recorded, which is not the same as an empty message. */
 const someOf = <T,>(rows: T[]): T[] | undefined => rows.length ? rows : undefined;
 
@@ -76,13 +86,13 @@ function captured(source: Row, span: Span, repair = false): Captured | null {
   const genAi = listOf(attributes["gen_ai.input.messages"]);
   if (genAi) return { messages: genAi, instructions, tools, shortened: false };
   const inference = indexed(attributes, "llm.input_messages.");
-  if (inference.length) return { instructions, tools, shortened: isCut("llm.input_messages."), messages: inference.map(row => ({
+  if (inference.length) return { instructions, tools, shortened: isCut("llm.input_messages.") || hasGaps(attributes, "llm.input_messages.") || inference.some(row => row["message.role"] === undefined), messages: inference.map(row => ({
     role: row["message.role"], tool_call_id: row["message.tool_call_id"], name: row["message.name"],
     content: row["message.content"] ?? someOf(indexed(row, "message.contents.").map(part => ({ type: part["message_content.type"], text: part["message_content.text"] }))),
     tool_calls: someOf(indexed(row, "message.tool_calls.").map(call => ({ id: call["tool_call.id"], name: call["tool_call.function.name"], arguments: call["tool_call.function.arguments"] }))),
   })) };
   const legacy = indexed(attributes, "gen_ai.prompt.");
-  if (legacy.length) return { instructions, tools, shortened: isCut("gen_ai.prompt."), messages: legacy.map(row => ({ ...row, content: typedBlocks(row.content, row.role === "tool") ?? row.content, tool_calls: someOf(indexed(row, "tool_calls.")) })) };
+  if (legacy.length) return { instructions, tools, shortened: isCut("gen_ai.prompt.") || hasGaps(attributes, "gen_ai.prompt.") || legacy.some(row => row.role === undefined), messages: legacy.map(row => ({ ...row, content: typedBlocks(row.content, row.role === "tool") ?? row.content, tool_calls: someOf(indexed(row, "tool_calls.")) })) };
   const aiSdk = listOf(attributes["ai.prompt.messages"]);
   if (aiSdk) return { messages: aiSdk, instructions, tools, shortened: false };
   for (const candidate of [attributes["ai.prompt"], attributes["lk.chat_ctx"], span.input_payload, attributes["traceloop.entity.input"], attributes["input.value"]]) {
