@@ -72,10 +72,19 @@ function decodeAnyValue(v: any): any {
   return undefined;
 }
 
+const ID_KEYS = new Set(["runphantom.event.id", "ai.telemetry.metadata.runphantom.eventId", "traceloop.association.properties.event_id",
+  "runphantom.conversation.id", "ai.telemetry.metadata.runphantom.convoId", "traceloop.association.properties.convo_id", "gen_ai.conversation.id", "session.id",
+  "runphantom.replay.run_id", "ai.telemetry.metadata.runphantom.replayRunId", "ai.telemetry.metadata.runphantom.properties.replayRunId", "traceloop.association.properties.replayRunId"]);
+/** An ID is only compared, so an int64 that a number cannot hold keeps its digits instead of becoming unavailable. */
+function attributeValue(key: string, value: any): string | number | boolean | undefined {
+  const digits: unknown = ID_KEYS.has(key) ? value?.intValue : undefined;
+  return typeof digits === "string" && /^-?\d{1,19}$/.test(digits) && !Number.isSafeInteger(Number(digits)) ? digits : anyValue(value);
+}
+
 function getAttr(attrs: any[], key: string): string | number | boolean | undefined {
   const a = attrs?.find((x: any) => x.key === key);
   if (!a?.value) return undefined;
-  return anyValue(a.value);
+  return attributeValue(key, a.value);
 }
 
 function collectAttrs(
@@ -86,7 +95,7 @@ function collectAttrs(
   for (const a of attrs ?? []) {
     if (typeof a?.key !== "string") continue;
     if (unavailableTags && a.key === "tags") { into.tags = "[UNAVAILABLE]"; continue; }
-    const v = anyValue(a.value);
+    const v = attributeValue(a.key, a.value);
     if (v !== undefined) into[a.key] = v;
   }
 }
@@ -208,17 +217,25 @@ function stripNul<T extends string | undefined>(value: T): T {
 
 /** Replay exporters echo this stitch key so the received trace replaces the placeholder created when replay began. */
 export function replayRunIdOf(read: (key: string) => unknown): string | undefined {
+  return replayRunIdsOf(read).next().value ?? undefined;
+}
+/** Some agents use row numbers as IDs. Stored and compared as text, they stay the same ID. */
+export const idText = (value: unknown): string | undefined =>
+  typeof value === "string" && value ? value : typeof value === "number" && Number.isFinite(value) ? String(value) : undefined;
+/** Every spelling that a step uses, the one that counts for stitching first. */
+export function* replayRunIdsOf(read: (key: string) => unknown): Generator<string, undefined> {
   for (const key of ["ai.telemetry.metadata.runphantom.replayRunId",
     // Exporters that flatten nested metadata emit this spelling instead of the JSON blob read below.
     "ai.telemetry.metadata.runphantom.properties.replayRunId", "runphantom.replay.run_id", "traceloop.association.properties.replayRunId"]) {
-    const value = read(key);
-    if (value !== undefined && value !== null && value !== "") return value as string;
+    const value = idText(read(key));
+    if (value !== undefined) yield value;
   }
   const properties = read("ai.telemetry.metadata.runphantom.properties");
   if (typeof properties !== "string" || !properties) return undefined;
   try {
     const { replayRunId } = JSON.parse(properties) as { replayRunId?: unknown };
-    return typeof replayRunId === "string" && replayRunId ? replayRunId : undefined;
+    const value = idText(replayRunId);
+    if (value !== undefined) yield value;
   } catch { return undefined; /* properties wasn't JSON; nothing to do */ }
 }
 
@@ -307,10 +324,10 @@ export function parseOtlpRequest(body: any, ambiguousTags?: WeakSet<object>): Pa
         const inputTokens = first(attrs, "ai.usage.inputTokens", "ai.usage.promptTokens", "ai.usage.prompt_tokens", "gen_ai.usage.input_tokens", "gen_ai.usage.prompt_tokens", "llm.token_count.prompt") as number | undefined;
         const outputTokens = first(attrs, "ai.usage.outputTokens", "ai.usage.completionTokens", "ai.usage.completion_tokens", "gen_ai.usage.output_tokens", "gen_ai.usage.completion_tokens", "llm.token_count.completion") as number | undefined;
 
-        const eventId = first(attrs, "ai.telemetry.metadata.runphantom.eventId", "runphantom.event.id", "traceloop.association.properties.event_id") as string | undefined;
+        const eventId = idText(first(attrs, "ai.telemetry.metadata.runphantom.eventId", "runphantom.event.id", "traceloop.association.properties.event_id"));
         const eventName = first(attrs, "ai.telemetry.metadata.runphantom.eventName", "runphantom.event.name", "traceloop.association.properties.event_name") as string | undefined;
         const userId = first(attrs, "ai.telemetry.metadata.runphantom.userId", "runphantom.user.id", "traceloop.association.properties.user_id", "user.id") as string | undefined;
-        const convoId = first(attrs, "ai.telemetry.metadata.runphantom.convoId", "runphantom.conversation.id", "traceloop.association.properties.convo_id", "gen_ai.conversation.id", "session.id") as string | undefined;
+        const convoId = idText(first(attrs, "ai.telemetry.metadata.runphantom.convoId", "runphantom.conversation.id", "traceloop.association.properties.convo_id", "gen_ai.conversation.id", "session.id"));
         const replayRunId = replayRunIdOf(key => getAttr(attrs, key));
 
         const processRunId = resourceRunId(rs.resource?.attributes);
