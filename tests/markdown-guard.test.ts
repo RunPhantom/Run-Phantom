@@ -47,6 +47,11 @@ test.each([
   ["emphasis between form feeds", ("_a __b\n".repeat(400) + "\f\n").repeat(11)],
   ["a wide table with a row of no-break space", table(500, "\u00a0\n" + "a\n".repeat(14_000))],
   ["list markers in a footnote", "[^a]: " + "- ".repeat(8_000) + "end\n\n[^a]"],
+  ["list markers in a footnote with an escaped bracket", "[^a\\]b]: " + "- ".repeat(8_000) + "end\n\n[^a\\]b]"],
+  ["list markers after a byte order mark", "a\n\n\ufeff" + "- ".repeat(8_000) + "x"],
+  ["emphasis after a fence that is a link address", "[a]:\n```\n" + emphasis],
+  ["emphasis after a fence in a link title", "[a]: b\n\"x\n```\n" + emphasis],
+  ["a wide table after a fence that is a link address", "[a]:\n```\n\n" + table(500, "a\n".repeat(13_000))],
   ["unclosed formatting tags", "<b>".repeat(100) + "\n\n" + "x\n\n".repeat(2_850)],
   ["formatting tags closed only inside attributes", '<b a="</b>">'.repeat(1_000)],
 ])("holds back without offering formatting: %s", (_name, text) => {

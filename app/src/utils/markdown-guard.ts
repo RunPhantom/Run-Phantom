@@ -44,7 +44,9 @@ export function markdownHold(text: string): MarkdownHold | null {
       delimiters = columns = 0;
       continue;
     }
-    if (count(/^(?:\[\^[^\]]*\]:|[ \t>*+\-\d.)])*/.exec(line)![0], />|(?:[*+-]|\d[.)])(?=[ \t]|$)/g) > MAX_CONTAINERS) return "unsafe";
+    if (count(/^(?:\[\^(?:\\.|[^\]\\])*\]:|[ \t>*+\-\d.)\ufeff])*/.exec(line)![0], />|(?:[*+-]|\d[.)])(?=[ \t]|$)/g) > MAX_CONTAINERS) return "unsafe";
+    // The block splitter can take a fence after a link label as part of a link definition.
+    if (/^ {0,3}\[/.test(line)) skipCode = false;
     // A comment or instruction that never closes is searched for to the end of the paragraph, hence its weight.
     delimiters += count(line, /[*_~$]{1,2}/g) + count(line, /[[\]]/g) / 2 + count(line, /<[!?]/g) * 4;
     cells += columns;
