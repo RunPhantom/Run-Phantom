@@ -18,13 +18,13 @@ With the first two, the judge always receives the agent's own system prompt, the
 - **Say what must be true.** "The user confirmed the refund before it was made" is clear. "After asking for the refund, the user confirmed it" can be read as a condition, and a requirement about something that never happened counts as met.
 - **Capture your agent's system prompt.** Without it, the judge cannot know your agent's rules. The form warns you before you save. A general rubric is then not judged at all, and written requirements say in the result that the prompt was missing.
 - Messages from earlier turns and messages sent during the run are included. An image, or a conversation that is too long or whose order is not clear, makes the check inconclusive. Text of other model calls, such as one that sorts requests, is sent under its own name and does not count as a message from the user.
-- The judge never decides on part of the evidence. If a tool result was redacted, shortened or not captured, nothing is sent and the check is inconclusive.
+- The judge does not decide on part of the evidence. If a tool result was redacted, shortened or not captured, nothing is sent and the check is inconclusive. Only a long or sensitive text of a helper call is replaced by a note with its length.
 - If you leave the tool steps out, the judge is told so, and answers "cannot tell" when a requirement depends on them.
 - Reasoning is medium for OpenAI reasoning models. You can choose low.
 
 ### When an agent makes several model calls
 
-Run Phantom puts the conversation together from all model calls of the agent. These cases are rare, and it can get them wrong:
+Run Phantom puts the conversation together from all model calls of the agent. These cases are uncommon, and it can get them wrong:
 
 - A helper call, such as one that writes a title or grades the answer, has almost the same long instructions as the agent, or runs last. Its text can then appear as a message from the user.
 - A helper starts with the same messages as the agent, and the user speaks again later. The new message can then appear as text of unknown origin.
@@ -32,11 +32,15 @@ Run Phantom puts the conversation together from all model calls of the agent. Th
 
 Give helpers their own short instructions, and open the cited step when an answer looks odd.
 
+If the system prompt changes during the run, the judge receives every version, up to 32 KB together. Above that, versions that differ only in a date or a time count as one, and any other change makes the check inconclusive.
+
 ## Limits and cost
 
 Before an experiment starts, you see each model, what it receives, how many calls there are and the most they can cost. Nothing is sent until you allow it.
 
 The highest possible price of a call is held before the call is sent. When the limit is reached, the remaining checks are inconclusive. If the daemon stops during a call, the full held price counts as spent. A model without a known price is refused, because a limit could not be enforced.
+
+A dataset whose judge checks are all scores from 0 to 1 is different. It starts without a limit and without reuse, and you see an estimate instead.
 
 **Reuse results for identical evidence** takes an earlier answer when the model, its settings, the full prompt and the evidence are exactly the same. Answers older than 30 days are not reused. The result links to the experiment it came from.
 
