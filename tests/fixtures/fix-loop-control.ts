@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -565,19 +566,26 @@ await run({
       assert.notEqual(own.pid, registered.pid);
       assert.throws(() => process.kill(registered.pid, 0), "the first process is gone");
 
-      // Somebody else starts it. What that process loaded is unknown, also when it would pass.
+      // Somebody else starts it, and the second time it is too busy to say who it is. What it loaded is unknown, also when it would pass.
       assert.deepEqual((await stopStartedAgents(path.join(os.homedir(), ".runphantom"))).stopped.map(item => item.eventName), ["desk"]);
       assert.equal(await agentProcess(), null);
       behave(passing);
-      const other = spawn(process.execPath, ["agent.ts"], { cwd: folder, stdio: "ignore", env: { ...process.env, RUNPHANTOM_LOCAL_DEBUGGER: `http://127.0.0.1:${daemon.port}/v1/` } });
-      try {
-        while (!await agentProcess()) await Bun.sleep(50);
-        behave(failing);
-        const unknown = await check(rules(run), 1);
-        assert.deepEqual([unknown.result.verdict, unknown.repeats.length], ["couldNotCheck", 0]);
-        assert.match(unknown.problem!, /was not started by Run Phantom.*Stop the process at 127\.0\.0\.1:610\d\d/);
-        assert.equal(other.exitCode, null, "a process of somebody else is never stopped");
-      } finally { other.kill(); }
+      for (const slowHealth of ["0", "8000"]) {
+        const other = spawn(process.execPath, ["agent.ts"], { cwd: folder, stdio: "ignore", env: { ...process.env, RUNPHANTOM_LOCAL_DEBUGGER: `http://127.0.0.1:${daemon.port}/v1/`, SLOW_HEALTH_MS: slowHealth } });
+        try {
+          while (!await agentProcess()) await Bun.sleep(50);
+          behave(failing);
+          const unknown = await check(rules(run), 1);
+          assert.deepEqual([unknown.result.verdict, unknown.repeats.length], ["couldNotCheck", 0], `${slowHealth} ${unknown.result.headline}`);
+          assert.match(unknown.problem!, /Run Phantom cannot restart it.*Stop the process at 127\.0\.0\.1:610\d\d/);
+          assert.equal(other.exitCode, null, "a process of somebody else is never stopped");
+        } finally { other.kill(); await once(other, "close"); }
+        behave(passing);
+      }
+
+      // A slow start is not a failure while the process is still running.
+      behave({ ...passing, startMs: 11_000 });
+      assert.equal((await check(rules(run), 1)).result.headline, "Fixed 1 of 1");
     } finally { await stopStartedAgents(path.join(os.homedir(), ".runphantom")); }
   },
   async traced() {

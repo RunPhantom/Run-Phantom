@@ -19,7 +19,7 @@ import { createServer } from "../../src/server";
 /** A daemon, a registered agent and the Git folder that the agent runs from. What the agent does depends on `agent.json` in that folder. */
 export interface Call { replayRunId: string; systemPrompt?: string; providerOptions?: unknown; messages: Array<{ role: string; content: string }> }
 export interface Step { name: string; args?: unknown; result?: unknown; error?: string }
-export interface Behaviour { reply?: string; steps?: Step[]; lateSteps?: Step[]; lateMs?: number; trace?: boolean; status?: number; error?: string; input?: string; delayMs?: number; hangMs?: number; hangUp?: true; holdRootMs?: number;
+export interface Behaviour { reply?: string; /** Only for `registerCommand`. */ startMs?: number; steps?: Step[]; lateSteps?: Step[]; lateMs?: number; trace?: boolean; status?: number; error?: string; input?: string; delayMs?: number; hangMs?: number; hangUp?: true; holdRootMs?: number;
   /** Arguments as the model wrote them, which may be broken. */
   rawArgs?: string;
   /** The agent ends well and says something, but its only model call failed with this message. */
@@ -128,6 +128,8 @@ await once(agent, "listening");
 export const register = () => fs.writeFileSync(path.join(state, "agents.json"), JSON.stringify({ shop: { url: `http://127.0.0.1:${(agent.address() as { port: number }).port}/replay` } }), { mode: 0o600 });
 register();
 
+/** Other fixtures use the first ports of the range. */
+const DESK_PORT = 61041;
 const DESK = { "ai.telemetry.metadata.runphantom.eventName": "desk" };
 /** A failed run of the agent below. Its name is its own, because every daemon on this computer looks for agents on the same ports. */
 export async function deskRun(): Promise<string> { const trace = newTrace(); await send(trace, INPUT, failing, DESK); return trace; }
@@ -135,8 +137,9 @@ export async function deskRun(): Promise<string> { const trace = newTrace(); awa
 export function registerCommand(): void {
   fs.writeFileSync(path.join(state, "agents.json"), "{}");
   fs.writeFileSync(path.join(folder, "agent.ts"), `import { readFileSync } from "node:fs";
-const act = JSON.parse(readFileSync("agent.json", "utf8")) as { reply: string }, hex = (size: number) => Buffer.from(crypto.getRandomValues(new Uint8Array(size))).toString("hex");
+const act = JSON.parse(readFileSync("agent.json", "utf8")) as { reply: string; startMs?: number }, slowUntil = Date.now() + Number(process.env.SLOW_HEALTH_MS ?? 0), hex = (size: number) => Buffer.from(crypto.getRandomValues(new Uint8Array(size))).toString("hex");
 const fetch_ = async (request: Request): Promise<Response> => {
+  if (new URL(request.url).pathname === "/health" && Date.now() < slowUntil) await Bun.sleep(900);
   if (new URL(request.url).pathname === "/health") return Response.json({ ok: true, eventName: "desk", cwd: process.cwd(), command: "bun agent.ts", pid: process.pid });
   const { replayRunId, messages } = await request.json() as { replayRunId: string; messages: unknown[] }, now = Date.now(), nano = (ms: number) => String(BigInt(ms) * 1000000n);
   const attributes = { "ai.operationId": "ai.generateText.doGenerate", "ai.model.id": "fixture-model", "ai.response.text": act.reply, "ai.prompt.messages": JSON.stringify(messages), "ai.telemetry.metadata.runphantom.eventName": "desk", "runphantom.event.id": replayRunId, "runphantom.replay.run_id": replayRunId };
@@ -144,8 +147,9 @@ const fetch_ = async (request: Request): Promise<Response> => {
     status: { code: 1 }, startTimeUnixNano: nano(now), endTimeUnixNano: nano(now + 5), attributes: Object.entries(attributes).map(([key, stringValue]) => ({ key, value: { stringValue } })) }] }] }] }) });
   return Response.json({ status: "done" });
 };
+await Bun.sleep(act.startMs ?? 0);
 setTimeout(() => process.exit(), 110_000); // Outlives a killed test for no longer than this.
-for (let port = 61020; port <= 61044; port++) try { Bun.serve({ port, hostname: "127.0.0.1", fetch: fetch_ }); break; } catch { /* In use. */ }
+Bun.serve({ port: ${DESK_PORT}, hostname: "127.0.0.1", fetch: fetch_ });
 `);
   fs.mkdirSync(path.join(folder, ".runphantom"), { recursive: true });
   fs.writeFileSync(path.join(folder, ".runphantom", "agents.yaml"), "desk:\n  command: bun agent.ts\n");
@@ -153,11 +157,8 @@ for (let port = 61020; port <= 61044; port++) try { Bun.serve({ port, hostname: 
 }
 /** The process that answers for the agent of this folder now. */
 export async function agentProcess(): Promise<{ pid: number; port: number } | null> {
-  for (let port = 61020; port <= 61044; port++) {
-    const health = await fetch(`http://127.0.0.1:${port}/health`).then(response => response.json() as Promise<{ cwd: string; pid: number }>, () => null);
-    if (health?.cwd === fs.realpathSync(folder)) return { pid: health.pid, port };
-  }
-  return null;
+  const health = await fetch(`http://127.0.0.1:${DESK_PORT}/health`).then(response => response.json() as Promise<{ cwd: string; pid: number }>, () => null);
+  return health?.cwd === fs.realpathSync(folder) ? { pid: health.pid, port: DESK_PORT } : null;
 }
 
 export const base = "/api/evaluations/fix-checks";
