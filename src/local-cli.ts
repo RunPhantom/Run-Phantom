@@ -45,7 +45,7 @@ const LAUNCHED_ENV = "RUNPHANTOM_LAUNCHED";
 const DATABASE_IN_USE = 81;
 const DATABASE_FOLDER = 82;
 const START_FAILURES: Record<number, () => string> = {
-  [DATABASE_IN_USE]: () => `Another Run Phantom daemon is already using ${getDbPath()}; stop it with \`${STOP_COMMAND}\`, or press Ctrl+C in its terminal, then try again.`,
+  [DATABASE_IN_USE]: () => `Another Run Phantom daemon is already using ${getDbPath()}; stop it with \`${STOP_COMMAND}\`, or press Ctrl+C in its terminal, then try again. To run both, set RUNPHANTOM_DB_PATH to a different file.`,
   [DATABASE_FOLDER]: () => new DatabaseFolderError(path.dirname(getDbPath())).message,
 };
 

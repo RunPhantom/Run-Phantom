@@ -15,12 +15,15 @@ import {
   removeFolder,
   savedSummarySource,
   mapLimited,
+  moveSavedEvents,
   removeSavedEvent,
   removeSavedEvents,
+  retrySavedRunsLoad,
   SAVED_RUNS_REFRESH_EVENT,
   type SavedAnnotationPreview,
   type SavedEvent,
   updateSavedEvent,
+  useSavedRunsLoad,
 } from "../api/saved-runs";
 import { Badge } from "@/components/ui/badge";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -83,7 +86,8 @@ function useFilters() {
   }, []);
   const reset = useCallback(() => setFilters(DEFAULT_FILTERS), []);
   const resetSecondary = useCallback(() => setFilters(prev => ({ ...prev, agent: "", status: "all" })), []);
-  return { filters, update, reset, resetSecondary };
+  const leaveFolder = useCallback((name: string) => setFilters(prev => prev.folder === name ? { ...prev, folder: null } : prev), []);
+  return { filters, update, reset, resetSecondary, leaveFolder };
 }
 
 function FolderPills({ folders, selected, onSelect, onCreate, onDelete }: {
@@ -497,10 +501,8 @@ function SavedBulkBar({ events, onClear, onRemoved, announce }: {
           anchorRef={moveRef as React.RefObject<HTMLElement | null>}
           onClose={() => { setMoveOpen(false); moveRef.current?.focus(); }}
           currentFolder={currentFolder}
-          onSave={folder => {
-            for (const event of events) updateSavedEvent(event.id, { folder });
-            if (folder) addFolder(folder);
-            announce(`Moved ${plural(count, "saved run")} to ${folder ?? "Unfiled"}`);
+          onSave={async folder => {
+            if (await moveSavedEvents(events.map(event => event.id), folder)) announce(`Moved ${plural(count, "saved run")} to ${folder ?? "Unfiled"}`);
           }}
         />
       )}
@@ -600,6 +602,25 @@ function SavedTable({ events, lookup, selected, onToggle, onToggleAll, onOpen }:
   );
 }
 
+function SavedLoadState({ error, retrying }: { error: string | null; retrying: boolean }) {
+  if (error === null) {
+    return <div role="status" className="flex items-center justify-center gap-2 py-6 text-[13px] text-rp-ink-muted">
+      <Loader2 aria-hidden="true" className="size-4 animate-spin text-rp-blue motion-reduce:animate-none" /> Loading saved runs…
+    </div>;
+  }
+  const retry = async () => {
+    // Success removes the focused button; leave focus alone if it moved on.
+    if (await retrySavedRunsLoad()) window.requestAnimationFrame(() => { if (document.activeElement === document.body) focusSavedLandmark(); });
+  };
+  return (
+    <div role="alert" className="w-full max-w-lg rounded-lg border border-rp-danger-border bg-rp-danger-soft p-5">
+      <p className="text-14 font-semibold text-rp-danger">Saved runs did not load.</p>
+      <p className="mb-3 mt-1 break-words text-13 text-rp-ink-muted">The list could not be read: {error}. Nothing was removed.</p>
+      <Button type="button" variant="secondary" size="sm" aria-busy={retrying} aria-disabled={retrying} onClick={retrying ? undefined : () => void retry()}>{retrying ? "Retrying…" : "Retry"}</Button>
+    </div>
+  );
+}
+
 function SavedEmptyState({ hasRuns }: { hasRuns: boolean }) {
   const steps = [
     { title: "Open a run", body: "Pick any run in Runs, including the sample runs." },
@@ -634,9 +655,12 @@ export function SavedPage() {
   const savedListRef = useRef<HTMLDivElement>(null);
   useScrollRestoration(savedListRef, "savedpage-list");
   const isMobile = useIsMobile();
-  const [events, setEvents] = useState<SavedEvent[]>([]);
-  const [folders, setFolders] = useState<string[]>([]);
-  const { filters, update, resetSecondary } = useFilters();
+  const [savedEvents, setEvents] = useState<SavedEvent[]>(getSavedEvents);
+  const [folders, setFolders] = useState<string[]>(getFolders);
+  const load = useSavedRunsLoad();
+  // Until the list loads, a run saved in this session is not the whole list.
+  const events = useMemo(() => load.loaded ? savedEvents : [], [load.loaded, savedEvents]);
+  const { filters, update, resetSecondary, leaveFolder } = useFilters();
   const runRows = useRunRows();
   const statusReady = runRows.state === "complete" || runRows.state === "capped";
   const [checked, setChecked] = useState<ReadonlySet<string>>(new Set());
@@ -686,20 +710,20 @@ export function SavedPage() {
   const selectedEvent = useMemo(() => events.find(e => e.id === selectedId) ?? null, [events, selectedId]);
 
   const handleRemove = (id: string) => {
-    removeSavedEvent(id);
+    void removeSavedEvent(id);
     if (selectedId === id) navigate("/saved", { replace: true });
     reload();
   };
 
   const handleCreateFolder = (name: string) => {
-    addFolder(name);
+    void addFolder(name).then(created => { if (!created) leaveFolder(name); });
     update({ folder: name });
     reload();
   };
 
   const handleDeleteFolder = (name: string) => {
-    removeFolder(name);
-    if (filters.folder === name) update({ folder: null });
+    void removeFolder(name);
+    leaveFolder(name);
     reload();
   };
 
@@ -718,7 +742,7 @@ export function SavedPage() {
     </>
   );
 
-  const emptyPanel = isMobile ? (
+  const emptyPanel = !load.loaded ? <SavedLoadState error={load.loadError} retrying={load.loading} /> : isMobile ? (
     <EmptyPanel
       compact
       className="w-full max-w-lg animate-fade-rise"
@@ -807,7 +831,7 @@ export function SavedPage() {
               <Eyebrow marker tone="accent">Saved / Bookmarked runs</Eyebrow>
               <h1 className="rp-subsection-title mt-2">Saved runs</h1>
             </div>
-            {countBadge}
+            {load.loaded && countBadge}
           </div>
           {!isMobile && <Link to="/saved" className="inline-flex items-center gap-1 text-12 font-medium text-rp-blue hover:underline"><ArrowLeft aria-hidden="true" className="size-3" />All saved runs</Link>}
           {controls}
@@ -822,7 +846,7 @@ export function SavedPage() {
               selected={selectedId === evt.id}
               onClick={() => navigate(tracePath("/saved", evt.id))}
               onRemove={() => handleRemove(evt.id)}
-              onMove={(folder) => { updateSavedEvent(evt.id, { folder }); if (folder) addFolder(folder); reload(); }}
+              onMove={(folder) => { void updateSavedEvent(evt.id, { folder }); reload(); }}
             />
           ))}
           {filtered.length === 0 && !isEmpty && (
@@ -852,9 +876,9 @@ export function SavedPage() {
         )}
         {/* A saved run that has since been removed leaves a route id that
             resolves to nothing; saying so beats the generic empty prompt. */}
-        {!selectedEvent && selectedId && (
-          <TraceNotFound runId={selectedId} backPath="/saved" />
-        )}
+        {!selectedEvent && selectedId && (load.loaded
+          ? <TraceNotFound runId={selectedId} backPath="/saved" />
+          : <div className="flex h-full items-start justify-center px-6 py-10">{emptyPanel}</div>)}
       </div>
     </div>
   );

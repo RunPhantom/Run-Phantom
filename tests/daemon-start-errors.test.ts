@@ -95,7 +95,7 @@ test("a second daemon on the same database is refused in one plain sentence", as
   const second = await run(["serve"], { RUNPHANTOM_PORT: String(await freePort()) });
   expect(second.status).toBe(1);
   expect(second.stderr.trim().split("\n")).toEqual([
-    `Another Run Phantom daemon is already using ${database()}; stop it with \`bun x runphantom-dev stop\`, or press Ctrl+C in its terminal, then try again.`,
+    `Another Run Phantom daemon is already using ${database()}; stop it with \`bun x runphantom-dev stop\`, or press Ctrl+C in its terminal, then try again. To run both, set RUNPHANTOM_DB_PATH to a different file.`,
   ]);
   expect(await healthyPid(port)).not.toBeNull();
 }, TEST_TIMEOUT_MS);
