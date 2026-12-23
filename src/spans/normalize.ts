@@ -32,6 +32,7 @@ import { traceloopLlmAdapter, traceloopToolAdapter } from "./adapters/traceloop"
 import { openInferenceLlmAdapter, openInferenceToolAdapter } from "./adapters/openinference";
 import { genAiMetadataAdapter, genAiToolAdapter } from "./adapters/gen-ai";
 
+import { libraryLlmAdapter } from "./adapters/library-spans";
 import { captureKindAdapter, captureVisibility, readCaptureReceipt } from "./adapters/capture-visibility";
 
 import { parseBoundedHookJson } from "../coding-hooks/shared";
@@ -54,6 +55,7 @@ const ADAPTERS: SpanAdapter[] = [
   openInferenceLlmAdapter,
   openInferenceToolAdapter,
   genAiToolAdapter,
+  libraryLlmAdapter,
   genAiMetadataAdapter,
 ];
 

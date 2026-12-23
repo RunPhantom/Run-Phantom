@@ -1,3 +1,5 @@
+import { libraryRequests } from "../../../src/spans/adapters/library-messages";
+
 // Generation evidence that instrumentations report only as span attributes.
 // output_payload deliberately holds final text alone (evaluations score it), so
 // a tool-call-only turn, a token-limit stop or reasoning usage would otherwise
@@ -121,10 +123,49 @@ function aiSdkToolCalls(attrs: Attributes): RequestedToolCall[] {
   });
 }
 
-/** Tool calls the model asked for in this generation, as reported by the instrumentation. */
-export function requestedToolCalls(attrs: Attributes | null): RequestedToolCall[] {
+/** The attributes that instrumentation numbered before the GenAI message lists existed. */
+function indexedToolCalls(attrs: Attributes): RequestedToolCall[] {
+  const calls = new Map<string, { order: number[]; id: string | null; name: string | null; arguments: unknown }>();
+  for (const [key, value] of Object.entries(attrs)) {
+    const match = /^gen_ai\.completion\.(\d+)\.tool_calls\.(\d+)\.(id|name|arguments)$/.exec(key);
+    if (!match) continue;
+    const entry = calls.get(`${match[1]}.${match[2]}`) ?? { order: [Number(match[1]), Number(match[2])], id: null, name: null, arguments: null };
+    if (match[3] === "arguments") entry.arguments = argumentsValue(value);
+    else if (typeof value === "string") entry[match[3] as "id" | "name"] = value;
+    calls.set(`${match[1]}.${match[2]}`, entry);
+  }
+  return [...calls.values()].sort((a, b) => a.order[0] - b.order[0] || a.order[1] - b.order[1])
+    .flatMap(({ id, name, arguments: given }) => name ? [{ id, name, arguments: given }] : []);
+}
+
+/** The value of one attribute in the stored OTLP receipt. */
+function receiptValue(value: unknown): unknown {
+  const item = record(value);
+  if (!item) return undefined;
+  const values = (key: string) => { const found = record(item[key])?.values; return Array.isArray(found) ? found : null; };
+  const array = values("arrayValue"), map = values("kvlistValue");
+  if (array) return array.map(receiptValue);
+  if (map) return receiptAttributes(map);
+  if (item.intValue !== undefined) return Number(item.intValue);
+  return item.stringValue ?? item.boolValue ?? item.doubleValue ?? item.bytesValue;
+}
+const receiptAttributes = (entries: unknown): Record<string, unknown> => Object.fromEntries((Array.isArray(entries) ? entries : []).flatMap(entry => {
+  const item = record(entry);
+  return typeof item?.key === "string" ? [[item.key, receiptValue(item.value)]] : [];
+}));
+
+function libraryToolCalls(attrs: Attributes, receipt: unknown): RequestedToolCall[] {
+  const events = record(decoded(receipt))?.events;
+  return libraryRequests(attrs, (Array.isArray(events) ? events : []).flatMap(event => {
+    const item = record(event);
+    return typeof item?.name === "string" ? [{ name: item.name, attributes: receiptAttributes(item.attributes) }] : [];
+  })).flatMap(call => typeof call.name === "string" ? [{ id: typeof call.id === "string" ? call.id : null, name: call.name, arguments: argumentsValue(call.arguments) }] : []);
+}
+
+/** Tool calls the model asked for in this generation, as reported by the instrumentation. `receipt` holds the span events. */
+export function requestedToolCalls(attrs: Attributes | null, receipt?: unknown): RequestedToolCall[] {
   if (!attrs) return [];
-  for (const read of [openInferenceToolCalls, genAiToolCalls, aiSdkToolCalls]) {
+  for (const read of [openInferenceToolCalls, genAiToolCalls, aiSdkToolCalls, indexedToolCalls, (from: Attributes) => libraryToolCalls(from, receipt)]) {
     const calls = read(attrs);
     if (calls.length) return calls.slice(0, MAX_TOOL_CALLS);
   }

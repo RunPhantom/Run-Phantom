@@ -164,6 +164,7 @@ export function SpanDrawer({ span, spans, agentRootIds, traceStart, mode, onClos
   const readable = isErr ? readableError(span, 400) : "";
   const attrs = useMemo(() => parseSpanAttributes(span.attributes), [span.attributes]);
   const isLlm = !!span.span_type?.includes("LLM");
+  const receipt = (span as { otlp_evidence?: unknown }).otlp_evidence;
   const evidence = useMemo(() => {
     const llmAttrs = isLlm ? attrs : null;
     const finishReasons = spanFinishReasons(llmAttrs);
@@ -171,10 +172,10 @@ export function SpanDrawer({ span, spans, agentRootIds, traceStart, mode, onClos
       finishReasons,
       stoppedEarly: stoppedEarlyReason(finishReasons),
       reasoningTokens: spanReasoningTokens(llmAttrs),
-      requested: requestedToolCalls(llmAttrs),
+      requested: requestedToolCalls(llmAttrs, receipt),
       available: isLlm ? availableTools(attrs) : [],
     };
-  }, [attrs, isLlm]);
+  }, [attrs, isLlm, receipt]);
   const cost = useMemo(() => (isLlm ? spanCost(span) : null), [isLlm, span]);
   const options = useMemo(() => providerOptions(attrs), [attrs]);
   const messages = span.normalized?.kind === "llm" && span.normalized.messages.length ? span.normalized.messages : undefined;

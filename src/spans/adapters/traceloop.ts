@@ -138,10 +138,13 @@ function normalizeCurrentGenAiMessages(attrs: Record<string, string | number | b
   const systemRaw = typeof attrs["gen_ai.system_instructions"] === "string" ? attrs["gen_ai.system_instructions"] : undefined;
   if (!inputRaw && !outputRaw && !systemRaw) return null;
 
-  const input = parseJsonOrRaw(inputRaw);
-  const output = parseJsonOrRaw(outputRaw);
-  const system = parseJsonOrRaw(systemRaw);
+  const { messages, systemPrompt, output } = readGenAiConversation(parseJsonOrRaw(inputRaw), parseJsonOrRaw(outputRaw), parseJsonOrRaw(systemRaw), outputRaw);
+  if (messages.length === 0 && output === undefined && !systemPrompt) return null;
+  return { messages, systemPrompt, inputPayload: inputRaw, outputPayload: output };
+}
 
+/** Reads message lists in the GenAI shape. `output` is the text of the reply, undefined if it has none. */
+export function readGenAiConversation(input: unknown, output: unknown, system: unknown, outputRaw?: string): { messages: NormalizedMessage[]; userMessage: string; systemPrompt: string; output?: string } {
   const allMessages = Array.isArray(input)
     ? input.map(messageFromGenAiObject).filter((m): m is NormalizedMessage => !!m)
     : [];
@@ -155,14 +158,7 @@ function normalizeCurrentGenAiMessages(attrs: Record<string, string | number | b
       ? genAiHasTextContent(output) ? genAiTextContent(output) : outputRaw
       : undefined;
   const systemPrompt = [normalizeSystemInstructions(system), ...allMessages.filter((message) => message.role === "system").map((message) => message.content)].filter(Boolean).join("\n\n");
-
-  if (messages.length === 0 && outputText === undefined && !systemPrompt) return null;
-  return {
-    messages,
-    systemPrompt,
-    inputPayload: inputRaw,
-    outputPayload: outputText,
-  };
+  return { messages, userMessage: lastUserText(messages), systemPrompt, output: outputText };
 }
 
 function normalizeLegacyIndexedGenAiMessages(attrs: Record<string, string | number | boolean>) {
@@ -249,7 +245,8 @@ function indexedAttrNumbers(attrs: Record<string, string | number | boolean>, pr
 function messageFromGenAiObject(value: unknown): NormalizedMessage | null {
   if (!value || typeof value !== "object") return null;
   const obj = value as Record<string, unknown>;
-  const role = typeof obj.role === "string" ? roleOrUnknown(obj.role) : "user";
+  // Gemini calls the assistant "model".
+  const role = obj.role === "model" ? "assistant" : typeof obj.role === "string" ? roleOrUnknown(obj.role) : "user";
   const content = genAiMessageContent(obj);
   const parts = Array.isArray(obj.parts) ? obj.parts : Array.isArray(obj.content) ? obj.content : undefined;
   if (!content && role !== "tool" && !parts?.length) return null;
@@ -306,7 +303,7 @@ function genAiHasTextContent(value: unknown): boolean {
     if (typeof part === "string") return true;
     if (!part || typeof part !== "object") return false;
     const item = part as Record<string, unknown>;
-    return item.type === "text" && (typeof item.content === "string" || typeof item.text === "string");
+    return (item.type === "text" || item.type === undefined) && (typeof item.content === "string" || typeof item.text === "string");
   });
 }
 
@@ -318,7 +315,9 @@ function genAiTextPartContent(part: unknown): string {
     obj.type === "tool_call" ||
     obj.type === "tool_use" ||
     obj.type === "tool_call_response" ||
-    obj.type === "tool_result"
+    obj.type === "tool_result" ||
+    obj.type === "reasoning" ||
+    obj.type === "thinking"
   ) {
     return "";
   }
