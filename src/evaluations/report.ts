@@ -137,7 +137,7 @@ export function createEvaluationReport(experiment: Experiment, comparison?: Comp
   return report;
 }
 
-function xml(value: string): string {
+export function xml(value: string): string {
   // XML 1.0 excludes most C0 controls, lone surrogates, U+FFFE and U+FFFF.
   return Array.from(value, char => {
     const point = char.codePointAt(0)!;

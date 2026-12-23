@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Play, Save } from "lucide-react";
+import { Download, Play, Save } from "lucide-react";
 import { CONVERSATION_LIMITS } from "../../../../../src/evaluations/conversation-protocol";
 import { evaluationsApi } from "../../../api/evaluations";
 import { conversationsApi, type ConversationRecord, type ScenarioRevision, type ScenarioV2 } from "../../../api/evaluations-e";
@@ -199,6 +199,7 @@ function Editor({ saved, latest, onCreated }: { saved: ScenarioRevision | null; 
     <PageHeader className="evaluation-header" eyebrow={<Link to={CONVERSATIONS_PATH}>Conversations</Link>} title={base?.scenario.name ?? "New conversation"}
       actions={<>
         {!base && <Button variant="outline" onClick={() => setCopying(true)}>Start from a captured run</Button>}
+        {base && <Button variant="outline" onClick={() => { downloadConversation(readOnly ? saved.scenario : base.scenario); notify(dirty ? `The file has revision ${base.version}, without your unsaved changes.` : ""); }}><Download aria-hidden="true" />Download file</Button>}
         {/* Never disabled, because a disabled button drops the focus of someone who just pressed it. */}
         {!readOnly && <Button ref={saveButton} variant="outline" className="conversation-save" aria-disabled={saving || !!base && !dirty} onClick={() => { if (!saving && (!base || dirty)) void saveOnly(); }}><Save aria-hidden="true" />{saving ? "Saving…" : base && !dirty ? "Saved" : "Save"}</Button>}
         <Button ref={playButton} disabled={saving || !!play.run && isPlaying(play.run)} onClick={() => readOnly ? setPlaying(saved) : void openPlay()}><Play aria-hidden="true" />{dirty || !base ? "Save and play" : "Play conversation"}</Button>
@@ -238,6 +239,14 @@ function Editor({ saved, latest, onCreated }: { saved: ScenarioRevision | null; 
     {playing && <PlayDialog revision={playing} onClose={() => setPlaying(null)} onStarted={show} returnFocus={() => playButton.current} resultFocus={() => result.current} unanswered={unanswered} find={find} />}
     {copying && <CopyDialog dirty={dirty} onClose={() => setCopying(false)} onCopied={next => { change({ ...next, name: draft.name }); setCopying(false); }} returnFocus={() => root.current?.querySelector<HTMLElement>("section input")} />}
   </div></UnfinishedText.Provider>;
+}
+
+/** The saved revision, never the unsaved draft, so that the file is what a play of this revision checks. */
+function downloadConversation(scenario: ScenarioV2): void {
+  const name = scenario.name.normalize("NFKD").replace(/[^A-Za-z0-9]+/g, "-").replace(/^-+|-+$/g, "").toLowerCase() || "conversation";
+  const url = URL.createObjectURL(new Blob([`${JSON.stringify(scenario, null, 2)}\n`], { type: "application/json" })), anchor = document.createElement("a");
+  anchor.href = url; anchor.download = `${name}.json`; anchor.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function CopyDialog({ dirty, onClose, onCopied, returnFocus }: { returnFocus: () => HTMLElement | null | undefined; dirty: boolean; onClose: () => void; onCopied: (draft: ConversationDraft) => void }) {
