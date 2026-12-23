@@ -44,7 +44,11 @@ export function ToolbarPanel({ label, name, active, align = "left", className, o
         className={cn(chip, open || active ? chipOn : chipIdle)}>{label}</button>
       {open && (
         <fieldset id={panelId} className={cn("absolute top-full z-30 mt-1 w-60 rounded-md border border-rp-line bg-rp-surface p-2 shadow-e3", align === "right" ? "right-0" : "left-0", className)}
-          onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null) && event.relatedTarget !== trigger.current && event.relatedTarget) change(false); }}>
+          onBlur={event => {
+            const next = event.relatedTarget as Node | null;
+            // Pressing the words of a choice moves focus to whatever holds this panel, before the click arrives.
+            if (next && next !== trigger.current && !event.currentTarget.contains(next) && !next.contains(event.currentTarget)) change(false);
+          }}>
           <legend className="sr-only">{name}</legend>
           {children}
         </fieldset>

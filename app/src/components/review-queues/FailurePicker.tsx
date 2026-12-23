@@ -85,6 +85,6 @@ function Picker({ busy, onAdd }: PickerProps) {
         <Button ref={addButton} className="min-h-10 w-full sm:w-auto" disabled={busy || !selected.size} onClick={add}>Add {plural(selected.size, "run")}</Button>
       </>}
     {gapList}
-    {error && <p role="alert" className="text-rp-danger">{error}</p>}
+    {error && <p role="alert" className="text-rp-danger">{error} <Button type="button" variant="link" size="sm" disabled={busy} onClick={() => setAttempt(attempt + 1)}>Try again</Button></p>}
   </section>;
 }

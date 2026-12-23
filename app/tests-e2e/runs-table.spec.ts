@@ -611,3 +611,28 @@ test.describe("touch", () => {
     }
   });
 });
+
+test("the words and the count of a choice work like its checkbox, by mouse and by touch", async ({ browser, page, runPhantom }) => {
+  await seedThree(runPhantom.url);
+  await page.goto(`${runPhantom.url}/runs`);
+  await page.getByRole("button", { name: "Status", exact: true }).click();
+  await page.locator("label", { hasText: "Failed" }).click({ position: { x: 48, y: 16 } });
+  await expect(page).toHaveURL(/status=failed$/);
+  await page.locator("label", { hasText: "Completed" }).locator("span").last().click();
+  await expect(page.getByRole("button", { name: "Status: 2 chosen" })).toBeVisible();
+  await page.getByRole("button", { name: "Display" }).click();
+  await page.locator("label", { hasText: "Steps" }).click({ position: { x: 48, y: 16 } });
+  await expect(page.getByRole("group", { name: "Table display" }).getByRole("checkbox", { name: "Steps" })).toBeChecked();
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const small = await phone.newPage();
+  await small.goto(`${runPhantom.url}/runs`);
+  await small.getByRole("button", { name: "Filters" }).tap();
+  await small.getByRole("button", { name: "Status", exact: true }).tap();
+  await small.locator("label", { hasText: "Failed" }).tap({ position: { x: 48, y: 16 } });
+  await expect(small).toHaveURL(/status=failed$/);
+  await phone.close();
+  // Search has no input column, so its rows always show the ID.
+  await page.goto(`${runPhantom.url}/search?q=billing`);
+  await expect(page.locator("[data-run-short-id]").first()).toBeVisible();
+  await expect(page.locator("[data-run-short-id]").last()).toBeVisible();
+});
