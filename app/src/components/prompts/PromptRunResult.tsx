@@ -10,6 +10,10 @@ import { Button } from "../ui/button";
 import { costText, isRunning } from "./prompt-run-form";
 
 export const promptRunsKey = (promptId: string) => ["evaluations", "prompt-runs", promptId];
+/** The list of one prompt. A run can also finish while nothing on the page follows it. */
+export function usePromptRuns(promptId: string) {
+  return useQuery({ queryKey: promptRunsKey(promptId), queryFn: ({ signal }) => promptRunsApi.list(promptId, signal), refetchInterval: ({ state }) => state.data?.some(isRunning) ? 2000 : false });
+}
 const runKey = (runId: string) => ["evaluations", "prompt-run", runId];
 const RUN_STATUS: Record<PromptRunView["status"], [string, Tone]> = { queued: ["Waiting", "neutral"], running: ["Running", "accent"], completed: ["Finished", "success"], cancelled: ["Stopped", "neutral"], interrupted: ["Interrupted", "warning"] };
 const CASE_STATUS: Record<PromptRunView["cases"][number]["status"], [string, Tone]> = { notStarted: ["Waiting", "neutral"], running: ["Running", "accent"], completed: ["Answered", "success"], failed: ["No answer", "danger"], notSent: ["Not sent", "warning"] };
@@ -31,7 +35,7 @@ export function PromptRunResult({ runId, promptId, focus }: { runId: string; pro
     refetchInterval: ({ state }) => state.data && ["queued", "running"].includes(state.data.status) ? 700 : false });
   const stop = useMutation({ mutationFn: () => promptRunsApi.cancel(runId), onSuccess: value => { client.setQueryData(runKey(runId), value); void client.invalidateQueries({ queryKey: promptRunsKey(value.request.promptId) }); heading.current?.focus(); } });
   const loaded = !!run;
-  useEffect(() => { if (loaded && focus) heading.current?.focus(); }, [loaded, focus]);
+  useEffect(() => { if (loaded && focus) { heading.current?.focus({ preventScroll: true }); heading.current?.scrollIntoView({ block: "center" }); } }, [loaded, focus]);
   if (!run) return query.isError ? <p role="alert" className="prompt-notice" data-tone="danger">This prompt run could not be loaded. It may have been removed. {query.error.message}</p>
     : <p role="status" className="prompt-muted">Loading the prompt run…</p>;
   const count = (...statuses: string[]) => run.cases.filter(item => statuses.includes(item.status)).length;

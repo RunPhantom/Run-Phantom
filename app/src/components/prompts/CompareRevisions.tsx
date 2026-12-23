@@ -2,13 +2,13 @@ import { useEffect, useId, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { evaluationsApi } from "../../api/evaluations";
-import { promptRunsApi, type PromptRunView } from "../../api/evaluations-g";
+import type { PromptRunView } from "../../api/evaluations-g";
 import { wordDiff } from "../playground/word-diff";
 import { Button } from "../ui/button";
 import { Field, Select } from "../ui/input";
 import type { PromptClient, PromptHistoryEntry, PromptRevision } from "./client";
-import { costText } from "./prompt-run-form";
-import { promptRunsKey } from "./PromptRunResult";
+import { costText, isRunning } from "./prompt-run-form";
+import { usePromptRuns } from "./PromptRunResult";
 import "./prompt-runs.css";
 
 const sameTest = (a: PromptRunView, b: PromptRunView) => a.request.datasetId === b.request.datasetId && a.request.version === b.request.version && a.request.datasetHash === b.request.datasetHash
@@ -40,7 +40,7 @@ export function CompareRevisions({ client, source, history, onRunDataset }: { cl
   </section>;
 }
 function Changes({ client, promptId, before, after, onRunDataset }: { client: PromptClient; promptId: string; before: number; after: number; onRunDataset: () => void }) {
-  const left = useRevision(client, promptId, before), right = useRevision(client, promptId, after), runs = useQuery({ queryKey: promptRunsKey(promptId), queryFn: ({ signal }) => promptRunsApi.list(promptId, signal) });
+  const left = useRevision(client, promptId, before), right = useRevision(client, promptId, after), runs = usePromptRuns(promptId);
   const pair = runs.data ? pairedRuns(runs.data, promptId, before, after) : null, failed = left.error ?? right.error;
   return <>
     <h3>Text</h3>
@@ -50,6 +50,7 @@ function Changes({ client, promptId, before, after, onRunDataset }: { client: Pr
         : part.kind === "added" ? <ins key={index}><span className="sr-only">Added: </span>{part.text}</ins> : <del key={index}><span className="sr-only">Removed: </span>{part.text}</del>)}</p>}
     <h3>Answers</h3>
     {runs.isPending ? <p role="status" className="prompt-muted">Loading prompt runs…</p> : runs.isError ? <p role="alert" className="prompt-notice" data-tone="danger">Could not load the prompt runs. {runs.error.message}</p>
+      : !pair && runs.data.some(run => isRunning(run) && [before, after].includes(run.request.revision)) ? <p role="status" className="prompt-muted">A run of one of these revisions is still going. Its results appear here when it ends.</p>
       : !pair ? <div className="prompt-panel-empty"><h4>No answers to compare yet</h4><p>Run both revisions on the same dataset, with the same model, settings and variables. The results then appear here side by side.</p><Button size="lg" variant="outline" onClick={onRunDataset}>Run on a dataset</Button></div>
       : <Results {...pair} />}
   </>;

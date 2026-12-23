@@ -1,9 +1,11 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { getDrizzleDb } from "../src/db";
 import type { DatasetCaseDraft, Rule } from "../src/evaluations/protocol";
 import type { PromptRunPreviewView, PromptRunView } from "../src/evaluations/prompt-runs-protocol";
+import { EvaluationService } from "../src/evaluations/service";
+import { EvaluationError } from "../src/evaluations/validation-primitives";
 import { startPromptDaemon, type PromptDaemon, type PromptDaemonOptions } from "./helpers/evaluation-w3-g";
 
 let daemon: PromptDaemon;
@@ -87,6 +89,16 @@ describe("before anything is sent", () => {
     await open(); const input = JSON.stringify({ q: "hello", pad: "\\".repeat(8000) });
     const body = daemon.request(await daemon.prompt("{{question}}"), await daemon.dataset(Array.from({ length: 50 }, (_, index) => ({ name: `Case ${index}`, input, rules }))), { variables: { question: { from: "inputJson", path: "q" } } });
     expect((await preview(body)).blocked).toContain("too large"); expect((await daemon.start(body)).status).toBe(409); expect(daemon.prompts).toEqual([]);
+  });
+  test("fixed text that a judge reads counts towards that size", async () => {
+    await open(); const fixed = { from: "text", text: "x".repeat(4030) }, input = JSON.stringify({ q: "hello", pad: '"'.repeat(6900) });
+    const dataset = await daemon.dataset(Array.from({ length: 50 }, (_, index) => ({ name: `Case ${index}`, input, rules: [{ kind: "rubric", provider: "openai", model: "gpt-4.1", rubric: "Kind", threshold: 1, evidence: {} }] })));
+    const body = daemon.request(await daemon.prompt("{{a}}{{b}}{{c}}{{question}}"), dataset, { variables: { a: fixed, b: fixed, c: fixed, question: { from: "inputJson", path: "q" } } });
+    expect((await preview(body)).blocked).toContain("too large");
+  });
+  test("a judge without a known price is reported by the preview", async () => {
+    await open(); const dataset = await daemon.dataset([{ name: "Judged", input: "x", rules: [{ kind: "rubric", provider: "openai", model: "gpt-without-price", rubric: "Kind", threshold: 1, evidence: {} }] }]);
+    expect((await preview(daemon.request(await daemon.prompt("{{question}}"), dataset))).blocked).toContain("No price is known");
   });
   test("the preview warns about checks that a prompt cannot answer", async () => {
     await open(); const dataset = await daemon.dataset([{ name: "Tools", input: "x", rules: [{ kind: "tools", operation: "forbidden", names: ["refund"] }] }]);
@@ -201,6 +213,38 @@ describe("while it runs", () => {
     expect(spend()).toHaveLength(sent); expect(spend().every(row => row.status === "settled" && row.charged > 0)).toBe(true);
     daemon.answer(() => ({ text: "Order" })); expect((await daemon.run(body)).run.status).toBe("completed");
   }, 20_000);
+  test("one failing worker stops the others", async () => {
+    await open(); const { $client: db } = getDrizzleDb(), body = daemon.request(await daemon.prompt("{{question}}"), await daemon.dataset(cases(12)));
+    db.exec("CREATE TEMP TRIGGER fail_once BEFORE INSERT ON provider_spend WHEN (SELECT count(*) FROM provider_spend)=3 BEGIN SELECT RAISE(ABORT,'disk'); END");
+    // Only the worker that is free first meets the error. The other two would go on with nine cases.
+    daemon.answer(() => ({ text: "Order", hold: Bun.sleep(daemon.prompts.length === 1 ? 5 : 100) }));
+    const started = await daemon.start(body); await daemon.poll(async () => daemon.prompts.length, sent => sent === 3); await Bun.sleep(50); db.exec("DROP TRIGGER fail_once");
+    const run = await daemon.finished((started.data as PromptRunView).id); expect(run.status).toBe("interrupted"); expect(daemon.prompts).toHaveLength(3); expect(run.cases.filter(item => item.status === "notSent")).not.toHaveLength(0);
+  });
+  test("a stop that meets a locked database still ends the run", async () => {
+    await open(); const lock = new Database(getDrizzleDb().$client.filename); daemon.answer(() => ({ hold: new Promise(() => {}) }));
+    const started = await daemon.start(daemon.request(await daemon.prompt("{{question}}"), await daemon.dataset(cases(6)))), id = (started.data as PromptRunView).id;
+    await daemon.poll(async () => daemon.prompts.length, sent => sent === 3); lock.exec("BEGIN IMMEDIATE");
+    // The lock outlives the wait of the first write. Everything runs in one process, so a timer has to release it.
+    setTimeout(() => lock.exec("ROLLBACK"), 900); await daemon.call(`/api/evaluations/prompt-runs/${id}/cancel`, {});
+    const run = await daemon.finished(id); lock.close();
+    expect(run.status).toBe("cancelled"); expect(run.cases.every(item => item.status === "failed" || item.status === "notSent")).toBe(true); expect(daemon.prompts).toHaveLength(3);
+  }, 20_000);
+  test("an answer that is saved but cannot be graded says so", async () => {
+    await open(); const { run } = await daemon.run(daemon.request(await daemon.prompt("Say {{question}}"), await daemon.dataset([{ name: "Odd", input: "\u001b".repeat(11500), rules }]), { variables: { question: { from: "text", text: "hi" } } }));
+    expect(run).toMatchObject({ experimentId: null, note: expect.stringContaining("could not be graded") }); expect(run.cases[0]).toMatchObject({ status: "completed", reason: expect.stringContaining("storage limit") });
+  });
+  test("nothing starts while the workspace is being cleared", async () => {
+    const held = Promise.withResolvers<void>(); let calls = 0;
+    await open({ client: { available: () => true, async execute() { calls++; await held.promise; throw new Error("late"); } } });
+    const body = daemon.request(await daemon.prompt("{{question}}"), await daemon.dataset(cases(1))); await daemon.start(body); await daemon.poll(async () => calls, value => value === 1);
+    const clear = daemon.ok("/api/clear", {}); await Bun.sleep(30); expect(await daemon.start(body)).toMatchObject({ status: 409, data: { error: expect.stringContaining("cleared") } }); held.resolve(); await clear;
+  });
+  test("a full queue of experiments is waited for, so paid answers are graded", async () => {
+    await open(); const full = () => { throw new EvaluationError("Too many experiments are waiting. Wait for one to finish.", 409); };
+    const spy = spyOn(EvaluationService.prototype, "enqueue").mockImplementationOnce(full).mockImplementationOnce(full);
+    try { const { experiment } = await daemon.run(daemon.request(await daemon.prompt("{{question}}"), await daemon.dataset(cases(1)))); expect(experiment!.summary.pass).toBe(1); expect(spy).toHaveBeenCalledTimes(3); } finally { spy.mockRestore(); }
+  });
   test("stopping reports what the open calls may have cost", async () => {
     await open(); daemon.answer(() => ({ hold: new Promise(() => {}) }));
     const started = await daemon.start(daemon.request(await daemon.prompt("{{question}}"), await daemon.dataset(cases(3)))), id = (started.data as PromptRunView).id;
