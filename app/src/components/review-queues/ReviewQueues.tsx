@@ -127,7 +127,7 @@ function QueueTable({ queues, selected, disabled, onOpen }: { queues: Array<Revi
   </div>;
 }
 
-export interface PendingWork { retained: number; inFlight: number; adding: boolean; /** Runs that the last addition could not store. */ notAdded: number }
+export interface PendingWork { retained: number; inFlight: number; adding: boolean; /** Runs that the last addition could not store, while the page still says which. */ notAdded: number }
 const FAILURES_SHOWN = 4;
 const NO_ITEMS: ReviewPage["items"] = [];
 
@@ -189,7 +189,7 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, on
   // The page is known before an item's neighbours have loaded, so quick steps are not lost.
   const pageItems = page?.items ?? NO_ITEMS;
   const item = windowItems.find(value => value.id === centerId), pending = item ? state.entries.get(item.id) : undefined, draft = pending?.draft ?? item?.draft;
-  const perform = useCallback(async (action: () => Promise<void>) => { setBusy(true); setError(""); setNotice(""); try { await action(); } catch (failure) { setError(errorText(failure)); } finally { setBusy(false); } }, []);
+  const perform = useCallback(async (action: () => Promise<void>) => { notAdded.current = 0; setBusy(true); setError(""); setNotice(""); try { await action(); } catch (failure) { setError(errorText(failure)); } finally { setBusy(false); } }, []);
   const approve = useCallback(async () => { if (!item) return; await perform(async () => { const result = await state.approve(item); setWindow(prior => prior.map(value => value.id === result.id ? result : value)); setSelection(prior => new Map(prior).set(result.id, result.revision)); setRefreshTick(tick => tick + 1); await onChanged(); setNotice("Approved. Select approved items below to add them to a dataset."); }); }, [item, state, perform, onChanged]);
   const turnPage = useCallback((direction: -1 | 1) => {
     if (direction < 0 && history.length) { setCursor(history[history.length - 1]!); setHistory(prior => prior.slice(0, -1)); }
@@ -208,9 +208,9 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, on
     const focused = document.activeElement;
     if (centerId && focused?.matches("[data-review-item]") && !focused.matches('[aria-current="true"]')) document.querySelector<HTMLElement>('[data-review-item][aria-current="true"]')?.focus({ preventScroll: true });
   }, [centerId]);
-  const edit = (next: ReviewDraft) => { if (!item) return; try { state.edit(item, next); setError(""); setNotice(""); } catch (failure) { setError(errorText(failure)); } };
+  const edit = (next: ReviewDraft) => { if (!item) return; notAdded.current = 0; try { state.edit(item, next); setError(""); setNotice(""); } catch (failure) { setError(errorText(failure)); } };
   const updateSelection = (id: string, revision: number, checked: boolean) => { if (pendingPromotion.current) { setError("Retry adding the selected items to the dataset before changing the selection."); return; } if (checked && !selection.has(id) && selection.size >= 50) { setError("Select up to 50 approved items."); return; } setSelection(prior => { const next = new Map(prior); if (checked) next.set(id, revision); else next.delete(id); return next; }); };
-  const choose = async (id: string) => { if (busy) return; setError(""); try { await loadWindow(id); } catch (failure) { setError(errorText(failure)); } };
+  const choose = async (id: string) => { if (busy) return; notAdded.current = 0; setError(""); try { await loadWindow(id); } catch (failure) { setError(errorText(failure)); } };
   const disabled = busy || !!pending?.approving || item?.state !== "draft";
   const stored = async (firstId?: string) => {
     setRefreshTick(tick => tick + 1);

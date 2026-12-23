@@ -220,4 +220,9 @@ test("leaving after a failed addition says so, and Back returns to the open item
   await expect(failed).toContainText("Stay on this page to see which ones and why.");
   await failed.getByRole("button", { name: "Stay on this page" }).click();
   await expect(page.getByRole("alert")).toContainText("2 runs could not be added.");
+  // Once the message is gone, a later dialog must not refer to it.
+  await page.getByRole("textbox", { name: "Review note" }).fill("Checked");
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.getByRole("link", { name: /Home/ }).first().click();
+  await expect(page.getByRole("dialog", { name: "Everything is saved" })).toBeVisible();
 });
