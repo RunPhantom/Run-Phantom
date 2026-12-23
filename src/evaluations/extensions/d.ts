@@ -25,7 +25,7 @@ export const createDExtension: CreateExtension = context => {
       });
       mountCommandRuns(mount, commands);
     },
-    runsUpdated: runIds => { commands.runsUpdated(); batches.runsUpdated(runIds); },
+    runsUpdated: runIds => { commands.runsUpdated(runIds); batches.runsUpdated(runIds); },
     beginClear: async () => { await Promise.all([commands.drain(), batches.beginClear()]); },
     finishClear: () => batches.finishClear(),
     close: async () => { await commands.drain(); await batches.close(); },

@@ -155,7 +155,12 @@ export function say(line = ""): void { write(2, `${line}\n`); }
 function write(descriptor: 1 | 2, text: string): void {
   for (let rest = Buffer.from(text); rest.length;) {
     try { rest = rest.subarray(writeSync(descriptor, rest)); }
-    catch (cause) { if ((cause as NodeJS.ErrnoException).code !== "EAGAIN") return; Bun.sleepSync(1); }
+    catch (cause) {
+      const { code } = cause as NodeJS.ErrnoException;
+      // A reader that has gone away wanted no more. Anything else would leave a report that looks complete.
+      if (code !== "EAGAIN") { if (descriptor === 1 && code !== "EPIPE") stop(`The report could not be written to standard output (${code ?? "unknown error"}).`); return; }
+      Bun.sleepSync(1);
+    }
   }
 }
 export const differs = ({ datasetId, added, changed, removed, gateChanged, name }: SyncResult) => datasetId === null || added.length + changed.length + removed.length > 0 || gateChanged || !!name;
@@ -205,7 +210,10 @@ async function runBatch(daemon: Daemon, request: BatchRequest, label: string, si
 /** Read once more at the very end, because a step can arrive while the last report is written. */
 async function assertNoLateSteps(daemon: Daemon, id: string, { traceWaitMs, traceWaitFull }: Plan): Promise<void> {
   const late = (await daemon.read<ExecutionBatch>(`${BATCHES}/${id}`)).cases.filter(item => item.lateSteps);
-  if (late.length) stop(`The trace of ${plural(late.length, "case")} changed after grading: ${late.map(item => item.caseName).join(", ")}. ${traceWaitFull && traceWaitMs === L.MAX_TRACE_WAIT_MS ? "The agent still sends steps after the longest wait. Let it send all of them before it answers." : `Run again with ${traceWaitFull ? "a longer --trace-wait" : `--trace-wait ${L.MAX_TRACE_WAIT_MS / 1000}, which always waits that long`}.`}`);
+  if (late.length) stopLate(late.map(item => item.caseName), { traceWaitMs, traceWaitFull });
+}
+export function stopLate(names: readonly string[], { traceWaitMs, traceWaitFull }: Pick<Plan, "traceWaitMs" | "traceWaitFull">): never {
+  return stop(`The trace of ${plural(names.length, "case")} changed after grading: ${names.join(", ")}. ${traceWaitFull && traceWaitMs === L.MAX_TRACE_WAIT_MS ? "The agent still sends steps after the longest wait. Let it send all of them before it answers." : `Run again with ${traceWaitFull ? "a longer --trace-wait" : `--trace-wait ${L.MAX_TRACE_WAIT_MS / 1000}, which always waits that long`}.`}`);
 }
 
 export async function findBaseline(daemon: Daemon, wanted: string, revision: Pick<DatasetRevision, "datasetId" | "version" | "hash">, alternative = "use --baseline-agent to run both versions here"): Promise<string> {

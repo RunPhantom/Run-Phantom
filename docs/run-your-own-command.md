@@ -49,13 +49,16 @@ that would switch tracing off, sample or shorten it, or join it to another trace
 on as your shell set them.
 
 Send the trace before your program ends, for example with `provider.shutdown()`.
-A trace that arrives a little later is still found. `--trace-wait` sets how long
-to wait, 10 seconds by default.
+A trace that arrives within the next 10 seconds is still found. Checking starts once
+every trace looks finished. If something else sends more steps later, such as a
+tool server or a collector, add `--trace-wait 20`: each pass over the cases then
+always waits that long before it is checked.
 
 What your command prints appears in the terminal on standard error. The report
 goes to standard output. Processes that a run leaves in the background are
-stopped before the next run. On macOS, a process that starts a session of its own
-cannot be found and keeps running.
+stopped before the next run. On Linux and Windows this includes services that detach
+themselves. On macOS, a process that starts a session of its own cannot be found and
+keeps running. So does anything that another service starts for you, such as Docker.
 
 ## What counts as a pass
 
