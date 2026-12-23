@@ -86,6 +86,15 @@ describe("what only one of the steps states reaches the review", () => {
     capture(name, refunds);
     expect(problems(review(name))).toEqual(["issue_refund failed for 12 of 492 items"]);
   });
+  test("steps with different inputs are two calls, and each keeps its failure", () => {
+    const other = { orderId: "9902" };
+    capture("two-partial", [{ at: 100, result: partial }, { at: 101, library: "two", args: other, result: { failed: 10, total: 100 } }]);
+    expect(problems(review("two-partial"))).toEqual(["issue_refund failed for 12 of 492 items", "issue_refund failed for 10 of 100 items"]);
+    capture("two-failed", [{ at: 100, failed: true, result: { error: "card expired" } }, { at: 101, args: other, failed: true, result: { error: "order not found" } }]);
+    expect(problems(review("two-failed")).join()).toContain("2 times");
+    capture("three-inputs", [{ at: 100, args: null }, { at: 101, library: "two", result: partial }, { at: 102, library: "three", args: other, result: { failed: 10, total: 100 } }]);
+    expect(problems(review("three-inputs"))).toHaveLength(2);
+  });
   test("one failure that two of three steps state is one failure", () => {
     capture("two-of-three", [{ at: 100 }, { at: 101, library: "two", failed: true }, { at: 102, library: "three", failed: true }]);
     expect([0, 1, 2].map(max => status("two-of-three", errors(max)).status)).toEqual(["fail", "inconclusive", "pass"]);
