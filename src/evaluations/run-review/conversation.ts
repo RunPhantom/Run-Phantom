@@ -167,7 +167,7 @@ function collectReasons(value: unknown, found: string[], depth = 0): void {
   else if (isObject(parsed) && typeof parsed.unified === "string") collectReasons(parsed.unified, found, depth + 1);
 }
 /** Where a provider or a framework keeps the parts of a response. What the model wrote stands in none of them, so its own JSON is never read as a reason. */
-const PARTS = ["choices", "candidates", "generations", "messages", "message", "output", "response", "kwargs", "response_metadata", "generation_info", "additional_kwargs", "llm_output", "raw", "results"], USAGE = ["usage", "usage_metadata", "usageMetadata"];
+const PARTS = ["choices", "candidates", "generations", "messages", "message", "output", "response", "kwargs", "response_metadata", "generation_info", "additional_kwargs", "llm_output", "raw"], USAGE = ["usage", "usage_metadata", "usageMetadata"];
 const isResponse = (value: Fields) => value.object === "response" || isObject(value.incomplete_details) || Array.isArray(value.output) && value.output.some(item => isObject(item) && typeof item.type === "string");
 /** Finds the reasons inside a whole response, such as `choices[0].finish_reason`. `part` is false for text that may be the answer itself. */
 function nestedFinish(value: unknown, found: string[], part = false, depth = 0): void {
@@ -187,8 +187,10 @@ function nestedFinish(value: unknown, found: string[], part = false, depth = 0):
   if (isObject(feedback) && text(feedback.block_reason, feedback.blockReason)) found.push("safety");
   // Anthropic, Ollama and OpenTelemetry put the reason beside the message, Gemini beside its content, Bedrock beside its output and most SDKs beside the usage.
   const { content, output, message } = fields, holds = part || typeof fields.role === "string" || isObject(message) || fields.done === true || isObject(content) && (Array.isArray(content.parts) || typeof content.role === "string")
-    || isObject(output) && isObject(output.message) || typeof fields.generation === "string" || Array.isArray(fields.results) || USAGE.some(key => isObject(fields[key]));
+    || isObject(output) && isObject(output.message) || typeof fields.generation === "string" && Object.hasOwn(fields, "prompt_token_count") || USAGE.some(key => isObject(fields[key]));
   if (holds) for (const [key, item] of Object.entries(fields)) if (FINISH_KEY.test(key)) collectReasons(item, found);
+  // Titan on Bedrock.
+  if (Array.isArray(fields.results)) for (const item of fields.results) if (isObject(item) && typeof item.outputText === "string") collectReasons(item.completionReason, found);
   for (const key of PARTS) if (fields[key] && typeof fields[key] === "object") nestedFinish(fields[key], found, true, depth + 1);
 }
 /** The reasons that the attributes of a step state directly. */
@@ -215,7 +217,7 @@ export function readFinish(attributes: Fields, output: string | null, events: Re
   if (isObject(response)) {
     nestedFinish(response, found, true);
     const code = text(response.error_code, response.errorCode);
-    if (code) found.push(/safety|block|prohibited|recitation|spii|filter/i.test(code) ? "safety" : /^max_?tokens$/i.test(code) ? "max_tokens" : "error");
+    if (code) found.push(/^stop$/i.test(code) ? "stop" : /safety|block|prohibited|recitation|spii|filter/i.test(code) ? "safety" : /^max_?tokens$/i.test(code) ? "max_tokens" : "error");
   }
   if (found.length) return [...new Set(found)];
   for (const source of [...["gen_ai.output.messages", "output.value", "traceloop.entity.output", "events"].map(key => attributes[key]), output]) nestedFinish(source, found);

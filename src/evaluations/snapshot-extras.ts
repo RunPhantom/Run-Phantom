@@ -80,6 +80,9 @@ function markRepeats(snapshot: Snapshot, spans: readonly CapturedSpan[], limit: 
   for (const tool of snapshot.tools) if (tool.sameCallAs) claimed.set(tool.sameCallAs, (claimed.get(tool.sameCallAs) ?? new Set()).add(scopeOf(tool)));
   for (const [index, tool] of firsts.entries()) {
     const scope = scopeOf(tool), id = ids.get(tool.spanId), input = inputOf(tool);
+    // An MCP server can record the call once more inside the request of its client.
+    const around = snapshot.tools.find(other => other.sameCallAs !== undefined && other.name === tool.name && inside(tool, other));
+    if (around) { tool.sameCallAs = around.sameCallAs; continue; }
     if (typeof scope !== "string") continue;
     const same = firsts.slice(0, index).find(other => {
       const from = scopeOf(other);

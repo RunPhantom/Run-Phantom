@@ -69,6 +69,11 @@ describe("two libraries without a shared call ID", () => {
       expect(problems(review(name))).toEqual([]);
     }
   });
+  test("a tool, the MCP client and the MCP server record one call", () => {
+    record("three-deep", [{ id: "a", at: 100, end: 200, library: "ai", callId: "c1" }, { id: "b", at: 110, end: 190, library: "mcp", parent: "a", args: null }, { id: "c", at: 120, end: 180, library: "mcp", parent: "b", args: null }]);
+    const min = (count: number): Rule => ({ kind: "limit", measure: "toolCalls", min: count });
+    expect([1, 2, 3, 4].map(count => status("three-deep", min(count)).status)).toEqual(["pass", "inconclusive", "inconclusive", "fail"]);
+  });
   test("two parallel calls that both libraries recorded are two pairs", () => {
     record("parallel", [{ id: "a", at: 100, end: 200, library: "one", callId: "c1" }, { id: "b", at: 101, end: 200, library: "one", callId: "c2" }, { id: "c", at: 102, end: 199, library: "two" }, { id: "d", at: 103, end: 199, library: "two" }]);
     expect(pairs("parallel")).toBe(2);

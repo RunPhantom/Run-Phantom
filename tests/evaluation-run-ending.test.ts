@@ -47,6 +47,7 @@ type Record2 = { id: string; at?: number; end: number; finish?: string };
 /** Two model steps in a trace whose outermost step holds no reply. */
 const twice = (...records: Record2[]) => run(records.map(({ id, at = 10, end, finish }, index) => model(`m${index}`, at + index, finish, CUT, { end, attributes: { "gen_ai.response.id": id, "otel.scope.name": `library-${index}` } })), { output_payload: null });
 const PLAN = "First look up the order, then check the payment, then refund it, and at the end write a short answer to the customer.";
+const system = (text: string) => ({ "gen_ai.system_instructions": J([{ type: "text", content: text }]) }), shows = (text: string) => ({ "gen_ai.input.messages": J([{ role: "user", parts: [{ type: "text", content: text }] }]) });
 const FORM = J({ status: "incomplete", missing: ["phone number"] }), LONG = "I refunded order 4471 and sent you a mail.";
 Object.assign(finished, {
   ...Object.fromEntries([FORM, J({ tasks: [{ status: "incomplete" }] }), J({ machine: "M4", stop_reason: "error" }), J({ role: "x", items: [{ finish_reason: "length" }] })].flatMap((reply, index) => [
@@ -63,6 +64,13 @@ Object.assign(finished, {
   "a later call that repeats the ID of a cut one": twice({ id: "chatcmpl-1", end: 40, finish: "length" }, { id: "chatcmpl-1", at: 40, end: 60, finish: "stop" }),
   "a cut answer that was asked for again, below a web request": run([model("a", 10, "length", CUT), model("b", 30, "stop", LONG)], { span_type: "INTERNAL", name: "POST /chat", output_payload: null }),
   "a node of a graph failed, and the model dealt with it": run([{ id: "graph", at: 5, end: 95, name: "LangGraph", span_type: "TRACE" }, { id: "node", at: 10, end: 30, name: "try", parent_span_id: "graph", status: "ERROR" }, limited("x", 12, { parent_span_id: "node" }), model("a", 40, "stop", LONG, { parent_span_id: "graph" })], { span_type: "INTERNAL", name: "POST /chat", output_payload: null }),
+  ...Object.fromEntries(([["a word", "billing", {}], ["nothing, with a limit of one token", "", { "gen_ai.request.max_tokens": 1 }]] as const).map(([name, text, more]) => [`a classifier that said ${name} at its limit, below a web request`,
+    run([model("class", 5, "length", text, { attributes: { ...system("Classify"), ...more } }), model("a", 10, "stop", LONG)], { span_type: "INTERNAL", name: "POST /chat", output_payload: null })])),
+  "a cut text that a short second one finished": run([model("a", 10, "length", CUT), model("b", 30, "stop", "money takes 3 days.", { attributes: { "gen_ai.input.messages": J([{ role: "user", parts: [{ type: "text", content: INPUT }] }, { role: "assistant", parts: [{ type: "text", content: CUT }] }, { role: "user", parts: [{ type: "text", content: "Continue." }] }]) } })], { output_payload: null }),
+  "a cut part that the final summary used": run([model("part", 5, "length", "The order was paid on the 3rd and", { attributes: system("Summarize this part") }), model("a", 20, "stop", `${LONG} It was paid on the 3rd of May.`, { attributes: shows("Parts: The order was paid on the 3rd and") })], { output_payload: null }),
+  "a helper whose answer could not be parsed after the reply": run([{ id: "graph", at: 2, end: 95, name: "LangGraph", span_type: "TRACE", output_payload: J({ messages: [{ type: "human", content: INPUT }, { type: "ai", content: LONG }] }) }, model("a", 10, "stop", LONG, { parent_span_id: "graph" }),
+    { id: "helper", at: 30, end: 60, name: "RunnableSequence", span_type: "TRACE", status: "ERROR", parent_span_id: "graph" }, model("b", 32, "stop", "not json", { parent_span_id: "helper" })], { span_type: "INTERNAL", name: "POST /chat", output_payload: null }),
+  "the model's own JSON with results": run([model("a", 10, undefined, J({ results: [{ stop_reason: "length" }], generation: "x", stop_reason: "error" }))], { output_payload: J({ results: [{ stop_reason: "length" }], generation: "x", stop_reason: "error" }) }),
   "a paused turn that went on": run([model("a", 10, "pause_turn", "Searching"), model("b", 30, "stop", LONG)], { output_payload: LONG }),
   "a finished call with dropped attributes that states its reason": run([{ ...model("a", 10, "stop", LONG), otlp_evidence: J({ attributes: [], droppedAttributesCount: 3, events: [], droppedEventsCount: 0, capture: {} }) }], { output_payload: LONG }),
   "a title that was cut below a chain": run([model("a", 10, "stop", LONG, { parent_span_id: "chain" }), model("title", 30, "length", "Refund for", { parent_span_id: "chain" }), { id: "chain", at: 0, end: 90, name: "LangGraph", span_type: "TRACE", output_payload: J({ messages: [{ role: "user", content: INPUT }, { role: "assistant", content: LONG }] }) }], null),
@@ -114,6 +122,9 @@ const broken: Record<string, [RunEnding, ReturnType<typeof run>]> = {
   "a title after a cut reply below a web request": ["cutOff", run([model("a", 10, "length", CUT), model("title", 30, "stop", "Refund for 4471", { input_payload: "Write a title" })], { span_type: "INTERNAL", name: "POST /chat", output_payload: null })],
   "a title call with instructions of its own and the same question": ["cutOff", run([model("a", 10, "length", CUT), model("title", 30, "stop", "Refund for 4471", { attributes: { "gen_ai.system_instructions": J([{ type: "text", content: "Write a title" }]) } })], { span_type: "INTERNAL", name: "POST /chat", output_payload: null })],
   "a short cut reply at the end of a conversation, then a title": ["cutOff", run([{ id: "graph", at: 5, end: 60, name: "LangGraph", span_type: "TRACE", output_payload: J({ messages: [{ content: INPUT, type: "human" }, { content: "Order 4471 was", type: "ai" }] }) }, model("a", 10, "length", "Order 4471 was", { parent_span_id: "graph" }), model("title", 30, "stop", "Refund title", { parent_span_id: "graph" })], { span_type: "INTERNAL", name: "POST /chat", output_payload: null })],
+  "a title was made in a chain of its own that has an output": ["cutOff", run([model("a", 10, "length", CUT), { id: "chain", at: 29, end: 60, name: "title_chain", span_type: "TRACE", output_payload: "Refund for order 4471, asked for today" }, model("title", 30, "stop", "Refund for order 4471, asked for today", { parent_span_id: "chain", attributes: system("Write a title") })], { span_type: "INTERNAL", name: "POST /chat", output_payload: null })],
+  "a title call that was shown the cut reply": ["cutOff", run([model("a", 10, "length", CUT), model("title", 30, "stop", "Refund for 4471", { attributes: shows(`Name this conversation: ${CUT}`) })], { span_type: "INTERNAL", name: "POST /chat", output_payload: null })],
+  "a helper chain failed, and nobody recorded the reply": ["failed", run([model("a", 10, "stop", LONG), { id: "helper", at: 30, end: 60, name: "RunnableSequence", span_type: "TRACE", status: "ERROR" }, model("b", 32, "stop", "not json", { parent_span_id: "helper" })], { output_payload: null })],
   "a graph below a web request holds the cut reply": ["cutOff", run([{ id: "graph", at: 5, end: 50, name: "LangGraph", span_type: "TRACE", output_payload: J({ answer: CUT }) }, model("a", 10, "length", CUT, { parent_span_id: "graph" }), model("title", 60, "stop", "Refund for 4471")], { span_type: "INTERNAL", name: "POST /chat", output_payload: null })],
   "a cut reply that the app marked up": ["cutOff", run([model("a", 10, "length", CUT), model("title", 30, "stop", "Refund for 4471", { input_payload: "Write a title" })], { output_payload: `<p>${CUT}</p><p>Was this helpful?</p>` })],
   ...Object.fromEntries(([["a choice event", { events: [["gen_ai.choice", { finish_reason: "max_tokens", message: "x" }]] }], ["a content event", { events: [["gen_ai.content.completion", { "gen_ai.event.content": J([{ role: "assistant", content: CUT, finish_reason: "length" }]) }]] }]] as const).map(([name, { events }]) => [name, ["cutOff",
@@ -181,6 +192,13 @@ describe("a run that broke off passes no check", () => {
     expect(evaluateRule({ kind: "toolCount", name: "lookup_order", max: 1 }, twice).status).toBe("fail");
     expect(evaluateRule({ kind: "output", operation: "notContains", value: "refunded" }, broken["the reason length"][1]).status).toBe("fail");
   });
+});
+test("many cut calls that were all asked again later take no time", () => {
+  const count = 900, input = (index: number) => ({ "gen_ai.input.messages": J([{ role: "user", parts: [{ type: "text", content: `${index} ${"x".repeat(3000)}` }] }]) });
+  const spans = [...Array.from({ length: count }, (_, index) => model(`a${index}`, 10 + index * 2, "length", CUT, { end: 11 + index * 2, attributes: input(index) })), ...Array.from({ length: count }, (_, index) => model(`b${index}`, 5000 + index * 2, "stop", LONG, { end: 5001 + index * 2, attributes: input(index) }))];
+  const started = performance.now();
+  expect(run(spans, { output_payload: null, end: 9000 }).ending).toBe("finished");
+  expect(performance.now() - started).toBeLessThan(5000);
 });
 test("a long prompt does not hide why the model stopped, and a call that cannot be read is no proof", () => {
   const long = (whole: string | null) => snapshotRun({ id: "run", name: "agent", started_at: 0, last_updated_at: 9 } as Parameters<typeof snapshotRun>[0], [

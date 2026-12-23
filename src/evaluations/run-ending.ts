@@ -54,6 +54,14 @@ function sharedReasons(models: readonly EndingStep[]): Map<string, string[]> {
   return shared;
 }
 
+/** Chains and graphs do the work of an agent under another name. The failed ones that held a model call and that no later model call or agent made up for. */
+function failedChains(steps: readonly EndingStep[]): EndingStep[] {
+  const tools = new Set(steps.filter(step => step.type === "TOOL_CALL").map(step => step.id)), outside = steps.filter(step => !step.above.some(id => tools.has(id)));
+  const holding = new Set(outside.flatMap(step => step.type === "LLM_GENERATION" ? step.above : []));
+  const latest = outside.filter(step => !step.failed && (step.type === "AGENT_ROOT" || step.type === "LLM_GENERATION")).reduce((last, step) => Math.max(last, startOf(step)), -Infinity);
+  return outside.filter(step => step.failed && holding.has(step.id) && !["AGENT_ROOT", "LLM_GENERATION", "TOOL_CALL"].includes(step.type ?? "") && latest < endOf(step));
+}
+
 /** Whether the outermost steps say that the run failed. */
 function crashed({ steps }: EndingEvidence): boolean {
   const roots = steps.filter(step => !step.above.length), outer = roots.filter(step => step.type === "AGENT_ROOT");
@@ -68,9 +76,7 @@ function crashed({ steps }: EndingEvidence): boolean {
   // An agent can stand below a web request, or below a workflow agent that ends well whatever happened inside. One that failed is made up for only by an agent or a model call that worked after it.
   const tools = new Set(steps.filter(step => step.type === "TOOL_CALL").map(step => step.id)), outside = steps.filter(step => !step.above.some(id => tools.has(id)));
   const working = outside.filter(step => !step.failed && (step.type === "AGENT_ROOT" || step.type === "LLM_GENERATION"));
-  // A chain or a graph does the work of an agent under another name.
-  const holding = new Set(outside.flatMap(step => step.type === "LLM_GENERATION" ? step.above : []));
-  return outside.some(step => step.failed && (step.type === "AGENT_ROOT" || step.type !== "LLM_GENERATION" && step.type !== "TOOL_CALL" && holding.has(step.id)) && !working.some(other => !step.above.includes(other.id) && startOf(other) >= endOf(step)));
+  return outside.some(step => step.failed && step.type === "AGENT_ROOT" && !working.some(other => !step.above.includes(other.id) && startOf(other) >= endOf(step)));
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
@@ -94,17 +100,40 @@ function textsOf(reply: string | null): string[] {
   // The last message of a conversation, or a quoted text, is the whole reply, however short it is.
   return conversation && texts.length ? texts : [whole, ...texts];
 }
-/** Whether both calls were shown the same. A title call has instructions of its own, and a continuation holds the first answer. */
-function isRetry(first: EndingStep, second: EndingStep): boolean {
-  if (!first.attributes || !second.attributes) return false;
-  const [one, other] = [first, second].map(step => readShown(step.attributes!, step.input));
-  return one.length > 2 && one === other;
-}
 /** A shorter text can stand in a reply by chance. */
 const MIN_PART = 20;
 function isWrittenBy([whole, ...parts]: readonly string[], written: string): boolean {
   const own = written.trim(), ends = (text: string) => text.endsWith(own) || text.replace(/\s*(?:…|\.{3})$/, "").endsWith(own);
   return !!own && whole !== undefined && (whole === own || own.length >= MIN_PART && [whole, ...parts].some(ends));
+}
+
+const LIMITS = ["gen_ai.request.max_tokens", "ai.settings.maxTokens", "ai.settings.maxOutputTokens", "llm.request.max_tokens"], SMALL_LIMIT = 32, NEXT_CALLS = 20;
+/** A call that may only say a few words is a label or a yes or no, and never the answer. */
+const isSmall = ({ attributes }: EndingStep): boolean => LIMITS.some(key => { const limit = Number(attributes?.[key] ?? NaN); return limit > 0 && limit <= SMALL_LIMIT; });
+/** The last thing that the model was shown is a request to go on. */
+const ASKED_ON = /"text":"\s*(?:please\s+)?(?:continue|go on|keep going|carry on)\b[^"]{0,80}"\}\]$/i;
+/**
+ * The first cut text that no later call made up for. Asked again with the same messages, the later answer counts. So does
+ * a longer one that goes on from the cut text, or that follows a mere word. A title is shorter than the reply it names.
+ */
+function cutWithoutAuthor<T extends EndingStep & { finish: string[] }>(calls: readonly T[], stopped: (reasons: readonly string[]) => RunEnding | null, written: (call: T) => { text: string; asks: boolean }, reply: string | undefined): RunEnding | null {
+  const ordered = [...calls].sort((a, b) => startOf(a) - startOf(b)), known = new Map<T, string>();
+  if (!ordered.some(call => stopped(call.finish))) return null;
+  const shown = (call: T) => { const text = known.get(call) ?? (call.attributes ? readShown(call.attributes, call.input) : ""); known.set(call, text); return text; };
+  const again = new Map<string, number>();
+  for (const call of ordered) if (!stopped(call.finish) && shown(call).length > 2) again.set(shown(call), startOf(call));
+  for (const [index, call] of ordered.entries()) {
+    const cut = PAUSED.test(call.finish.at(-1) ?? "") ? null : stopped(call.finish), { text, asks } = written(call), own = text.trim();
+    if (!cut || asks || (again.get(shown(call)) ?? -Infinity) >= endOf(call)) continue;
+    const quoted = JSON.stringify(own).slice(1, -1), later = ordered.slice(index + 1, index + 1 + NEXT_CALLS).filter(other => startOf(other) >= endOf(call) && !stopped(other.finish));
+    const madeUp = later.some(other => {
+      if (own && ASKED_ON.test(shown(other)) && shown(other).includes(quoted)) return true;
+      const next = written(other).text.trim();
+      return isSmall(call) || !!own && !!next && (next.length > own.length && (own.length < MIN_PART || shown(other).includes(quoted)) || !!reply?.endsWith(own + (/\s$/.test(text) ? " " : "") + next));
+    });
+    if (!madeUp) return cut;
+  }
+  return null;
 }
 
 /**
@@ -139,6 +168,8 @@ export function runEnding(evidence: EndingEvidence): RunEnding {
   // The call that wrote most of the reply stands for it, and not one beside it that made a title or checked a rule.
   const shares = texts.length || reply.spanId ? worked.map(call => ({ call, share: share(call) })).filter(item => item.share) : [], most = Math.max(0, ...shares.map(item => item.share));
   const author = lastOf(shares.filter(item => item.share === most).map(item => item.call));
+  // A helper beside the reply may fail, such as one whose answer could not be parsed. Without a known author, nobody can say that it was one.
+  if (failedChains(steps).some(step => !author || author.above.includes(step.id))) return "failed";
   const recovered = (call: Call) => worked.some(other => isAfter(other, call) && (!other.inTool || call.inTool)) || !!author && !stopped(author.finish) && startOf(call) < endOf(author) && !author.above.includes(call.id);
   if (calls.some(call => call.broken && !recovered(call))) return "modelFailed";
 
@@ -147,11 +178,8 @@ export function runEnding(evidence: EndingEvidence): RunEnding {
   const outside = worked.filter(call => !call.inTool), last = author ?? lastOf(outside.length ? outside : worked);
   const ending = stopped(last?.finish ?? []);
   if (ending) return ending;
-  // Nobody can say which call wrote the reply. So a text that was cut counts, unless the same question was asked again or the next text went on with it.
-  if (!author) for (const call of outside) {
-    const cut = PAUSED.test(call.finish.at(-1) ?? "") ? null : stopped(call.finish), { text, asks } = written(call);
-    if (cut && !asks && !outside.some(other => startOf(other) >= endOf(call) && !stopped(other.finish) && (isRetry(call, other) || !!text.trim() && !!written(other).text.trim() && texts[0]?.endsWith(text.trim() + (/\s$/.test(text) ? " " : "") + written(other).text.trim())))) return cut;
-  }
+  // Nobody can say which call wrote the reply. So a text that was cut counts, unless a later call made up for it.
+  if (!author) { const cut = cutWithoutAuthor(outside, stopped, written, texts[0]); if (cut) return cut; }
   // A title or a guardrail call says something. One that was stopped before its first word after the reply was meant to go on with the work.
   if (author) for (const call of outside) {
     const silent = call !== author && startOf(call) >= endOf(author) ? stopped(call.finish) : null;
