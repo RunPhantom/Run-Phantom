@@ -146,6 +146,22 @@ await run({
   },
 
   /** A trace that ends before the mistake passes every check for something that must not happen. */
+  async unfinished() {
+    const twice = await captured({ steps: [{ name: "issue_refund" }, { name: "issue_refund" }] });
+    const NEVER: Rule = { kind: "output", operation: "notContains", value: "cannot" };
+    for (const [act, why] of [[{ reply: "Sorry, please try again later.", modelError: "429 You exceeded your current quota" }, /The last model call failed/],
+      [{ reply: "Let me look at the order first. The order 4471 was paid on the 3rd and I will now", finish: "length" }, /reply was cut off.*output limit/], [{ reply: "The order", finish: "content-filter" }, /provider stopped the reply/]] as const) for (const list of [[REFUND_ONCE], [REFUND_ONCE, NEVER]]) {
+      behave(act);
+      const view = await check(rules(twice, list), 2);
+      assert.deepEqual(summary(view), ["couldNotCheck", "Could not check 2 of 2"], JSON.stringify(act));
+      for (const repeat of view.repeats) { assert.match(repeat.problem!, why); assert.match(repeat.checks[0].reason, why); }
+    }
+    // The same mistake is still found, and a run that ends well is still a fix.
+    behave({ steps: [{ name: "issue_refund" }, { name: "issue_refund" }], modelError: "429 You exceeded your current quota" });
+    assert.deepEqual(summary(await check(rules(twice, [REFUND_ONCE]), 1)), ["stillFailing", "Still failing 1 of 1"]);
+    behave({ steps: [{ name: "issue_refund" }], finish: "stop" });
+    assert.deepEqual(summary(await check(rules(twice, [REFUND_ONCE]), 1)), ["fixed", "Fixed 1 of 1"]);
+  },
   async broken() {
     const twice = await captured({ steps: [{ name: "issue_refund" }, { name: "issue_refund" }] }), source = rules(twice, [REFUND_ONCE]);
     behave({ steps: [], status: 500, error: "Cannot read properties of undefined" });
@@ -176,7 +192,7 @@ await run({
       behave(act);
       const view = await check(source, 1);
       assert.deepEqual(summary(view), ["couldNotCheck", "Could not check 1 of 1"], JSON.stringify(act));
-      assert.match(view.repeats[0].problem!, act.error ? /ended in an error/ : /without a reply/);
+      assert.match(view.repeats[0].problem!, act.error ? /ended with an error/ : /without a reply/);
     }
     // The workflow around the agent ends well although the agent inside it failed.
     const never: Rule = { kind: "tools", operation: "forbidden", names: ["issue_refund"] }, wrapped = { steps: [{ name: "lookup_order" }], wrapped: true as const };
@@ -184,7 +200,7 @@ await run({
     behave({ ...wrapped, error: "Max turns (1) exceeded" });
     const broken = await check(inner, 1);
     assert.deepEqual(summary(broken), ["couldNotCheck", "Could not check 1 of 1"]);
-    assert.match(broken.repeats[0].problem!, /ended in an error/);
+    assert.match(broken.repeats[0].problem!, /ended with an error/);
     behave({ ...wrapped, reply: "Your refund is being looked at." });
     assert.deepEqual(summary(await check(inner, 1)), ["fixed", "Fixed 1 of 1"]);
   },

@@ -4,6 +4,7 @@ import { outputCompletionEvidence, type OutputCompletion } from "../../spans/com
 import { parseJsonOrRaw } from "../../spans/adapters/helpers";
 import { normalizeStoredSpan } from "../../spans/normalize";
 import { captureCompletion } from "../../spans/normalized";
+import { groupBy } from "../checks/tool-evidence";
 import { loadSnapshot } from "../loader";
 import type { Snapshot } from "../protocol";
 import { parseId } from "../validation-primitives";
@@ -34,6 +35,8 @@ export interface ReviewCall {
   absorbed: boolean;
   /** The same call was recorded twice: a framework step around a client step. */
   copy: boolean;
+  /** Another step carries the same call ID at the same time, so this may be one call or two. */
+  twice?: true;
   /** Made in an earlier turn. It explains the reply and is no part of this run. */
   prior: boolean;
 }
@@ -169,6 +172,18 @@ function assemble(snapshot: Snapshot, run: { last_updated_at: number; finished: 
     call.absorbed ||= outer.failure === null;
     call.copy ||= outer.name === call.name && sameInput(outer.args, call.args);
   }
+  // Two tracing libraries can write a step each for one call. One step is kept, and it gets everything that only the others hold.
+  const copies = groupBy(snapshot.tools.filter(tool => tool.sameCallAs !== undefined), tool => tool.sameCallAs!);
+  for (const [first, others] of copies) {
+    const group = [first, ...others.map(tool => tool.spanId)].flatMap(id => bySpan.get(id) ?? []).filter(call => !call.copy);
+    // Steps with different inputs are calls of their own, whatever their ID says. A step without its input can belong to any of them.
+    const same: ReviewCall[][] = [];
+    for (const call of [...group.filter(item => item.argsKnown), ...group.filter(item => !item.argsKnown)]) {
+      const known = same.find(([one]) => !one.argsKnown || !call.argsKnown || sameInput(one.args, call.args));
+      if (known) known.push(call); else same.push([call]);
+    }
+    for (const steps of same) if (steps.length > 1) mergeSteps(steps);
+  }
   const written = snapshot.output.spanId, author = modelCalls.find(call => call.spanId === written) ?? modelCalls.at(-1) ?? null;
   const spans = runErrorEvidenceFromSpans(rows);
   return {
@@ -183,6 +198,19 @@ function assemble(snapshot: Snapshot, run: { last_updated_at: number; finished: 
 export const canonical = (value: unknown): string => JSON.stringify(value, (_key, item: unknown) => item && typeof item === "object" && !Array.isArray(item)
   ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : 1)) : item) ?? "";
 const sameInput = (a: unknown, b: unknown) => canonical(a) === canonical(b);
+
+/** Everything that any of the steps states about one call ends up on the step that states the most. */
+function mergeSteps(steps: readonly ReviewCall[]): void {
+  const said = (call: ReviewCall) => [call.failure !== null, call.partial !== null, call.doubtful !== null, call.argsKnown, call.resultKnown].reduce((sum, known, index) => sum + (known ? 2 ** (4 - index) : 0), 0);
+  const kept = steps.reduce((best, call) => said(call) > said(best) ? call : best);
+  kept.twice = true;
+  for (const call of steps) if (call !== kept) {
+    if (!kept.argsKnown && call.argsKnown) { kept.args = call.args; kept.argsKnown = true; }
+    if (!kept.resultKnown && call.resultKnown) { kept.result = call.result; kept.resultKnown = true; }
+    kept.failure ??= call.failure; kept.partial ??= call.partial; kept.doubtful ??= call.doubtful; kept.hard ||= call.hard;
+    call.copy = true;
+  }
+}
 
 /** Pairs what the model asked for with the steps that ran. A tool without a step of its own may still have its answer in the next model call. */
 function joinRequests(modelCalls: readonly ModelCall[], calls: readonly ReviewCall[], ids: ReadonlyMap<ReviewCall, string>) {

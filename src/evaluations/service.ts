@@ -5,6 +5,7 @@ import { normalizeEvaluationInput, EVALUATION_VERSION, SNAPSHOT_VERSION, EVALUAT
 import { parseDatasetCreate, parseDatasetUpdate, parseDatasetExport, parseExperimentDraft, parseReviewDraft, parseComparisonPairs, parseId, EvaluationError } from "./validation";
 import { sanitizeInput, sanitizeSnapshotText } from "./snapshot";
 import { evaluateRule, boundRuleResult, evaluatorVersion } from "./rules";
+import { endingUnknown, UNKNOWN_ENDING, withholdPass } from "./run-ending";
 import { EVIDENCE_RUBRIC_EVALUATOR_VERSION } from "./evaluator-versions";
 import { shedUnreadContext } from "./agent-context";
 import { evaluateRubric, isNeverAsked } from "./judge";
@@ -291,6 +292,8 @@ export class EvaluationService {
         const kept = job.finishedChecks?.get(result.caseId)?.[i];
         if (result.inputMatch !== "match") check = pending(rule, result.inputMatch === "mismatch" ? "Candidate input does not match the frozen case input" : "Case or candidate input is unavailable");
         else if (kept) check = kept;
+        // No answer about this run could count as a pass, so nobody pays for one.
+        else if (rule.kind === "rubric" && job.frozenCaseIds?.has(result.caseId) && endingUnknown(result.snapshot)) check = pending(rule, UNKNOWN_ENDING);
         else if (rule.kind === "rubric") {
           const onSend = (usage?: JudgeUsage) => {
             const before = result.checks[i];
@@ -307,7 +310,7 @@ export class EvaluationService {
           catch { check = stopped(rule, "Model judge could not produce a usable result", result.checks[i]); }
         } else check = evaluateRule(rule, result.snapshot, job.frozenCaseIds?.has(result.caseId) ? { frozenEvidence: true } : {});
         if (!this.valid(id, job)) return;
-        result.checks[i] = boundRuleResult(check); completedChecks++; aggregate(experiment);
+        result.checks[i] = boundRuleResult(withholdPass(check, result.snapshot, job.frozenCaseIds?.has(result.caseId))); completedChecks++; aggregate(experiment);
         // A regrade can finish within a second, and writing megabytes after every check would take most of it. A paid answer is saved at once.
         if ((!job.frozenCaseIds || rule.kind === "rubric") && !store.updateExperiment(experiment, job.token, completedChecks)) return;
         // Yield between persisted checks so cancellation and other daemon requests remain responsive.

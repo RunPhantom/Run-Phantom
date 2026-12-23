@@ -20,6 +20,7 @@ import { summarizeJudgeSpend } from "./judge-usage";
 import { loadSnapshot } from "./loader";
 import { EVALUATION_LIMITS, type CaseResult, type DatasetCase, type DatasetCaseDraft, type RubricRule, type RuleResult, type Snapshot, type Status } from "./protocol";
 import { boundRuleResult, evaluateRule, evaluatorVersion } from "./rules";
+import { endingGap, withholdPass } from "./run-ending";
 import { readRunFailure } from "./run-error";
 import { pendingCase, type Judge } from "./service";
 import { sanitizeSnapshotText } from "./snapshot";
@@ -123,7 +124,7 @@ function silentJudge({ case: { rules, input, expectedAnswer }, checks, snapshot,
   if (inputMatch !== "match") return undefined;
   return checks.find((check, index) => {
     const rule = rules[index];
-    if (rule.kind !== "rubric" || check.status !== "inconclusive" || check.requirements || check.reason === PENDING) return false;
+    if (rule.kind !== "rubric" || check.status !== "inconclusive" || check.requirements || check.score !== null || check.reason === PENDING) return false;
     return !checks.some(item => item.status === "fail") || (evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION ? judgeEvidence(rule, snapshot, input, expectedAnswer).gap : scoreGap(snapshot, input)) === null;
   });
 }
@@ -295,7 +296,7 @@ export class FixCheckRunner {
     const current = () => { signal.throwIfAborted(); this.#context.authority.assertCurrent(generation); };
     const save = (change: (record: CheckRecord) => void) => { current(); this.#write(job.id, "running", change); };
     const end = (change: (record: CheckRecord) => void) => { current(); this.#write(job.id, "completed", change); };
-    const ask: Ask = async (index, snapshot) => { const answer = boundRuleResult(await judge!(caseItem.rules[index] as RubricRule, snapshot, caseItem.input, { signal, ...(caseItem.expectedAnswer ? { expectedAnswer: caseItem.expectedAnswer } : {}) })); answers.push(answer); return answer; };
+    const ask: Ask = async (index, snapshot) => { const answer = boundRuleResult(withholdPass(await judge!(caseItem.rules[index] as RubricRule, snapshot, caseItem.input, { signal, ...(caseItem.expectedAnswer ? { expectedAnswer: caseItem.expectedAnswer } : {}) }), snapshot)); answers.push(answer); return answer; };
 
     /** Every answer that was paid for, also one that a later grade replaced. */
     const answers: RuleResult[] = [], spent = () => { const spend = summarizeJudgeSpend([{ ...result, checks: answers }]); return spend ? { calls: spend.calls, costUsd: spend.costUnavailableCalls ? null : spend.costUsd } : null; };
@@ -435,19 +436,15 @@ export class FixCheckRunner {
       current();
     }
     result.status = fold(result.checks);
-    unproven ??= this.#brokenOff(runId, snapshot);
+    unproven ??= this.#brokenOff(snapshot);
     const { durationMs, totalTokens, costUsd } = snapshot.metrics;
     return { repeat: { result, signature: readRunFailure(this.#db, runId, original.agent), code, unproven }, state,
       detail: { ...NOTHING, runId, status: result.status, durationMs, totalTokens, costUsd, checks: result.checks.map(({ status, reason, actual, expected, requirements }) => ({ status, reason, actual, expected, ...(requirements ? { requirements } : {}) })) } };
   }
 
   /** Why the trace itself shows that the agent did not get to its end, or null. An agent may catch its own error and still answer "done". */
-  #brokenOff(runId: string, snapshot: Snapshot): string | null {
-    const roots = this.#db.query("SELECT span_type type,status FROM spans WHERE run_id=? AND coalesce(parent_span_id,'')='' ORDER BY end_time_ms DESC,start_time_ms DESC,id").all(runId) as Array<{ type: string | null; status: string | null }>;
-    // Without a step for the whole run, each model call stands alone, and an early one may have failed and been tried again.
-    const agents = roots.filter(root => root.type === "AGENT_ROOT");
-    if (snapshot.innerAgentFailed || (agents.length ? agents : roots.slice(0, 1)).some(root => root.status === "ERROR")) return "The run ended in an error, so passing its checks proves nothing.";
-    return snapshot.output.value !== null && !snapshot.output.value.trim() ? "The run ended without a reply, so passing its checks proves nothing." : null;
+  #brokenOff(snapshot: Snapshot): string | null {
+    return endingGap(snapshot) ?? (snapshot.output.value !== null && !snapshot.output.value.trim() ? "The run ended without a reply, so passing its checks proves nothing." : null);
   }
 
   /** Known only when an earlier check already repeated this input on the code that the original run used. */
