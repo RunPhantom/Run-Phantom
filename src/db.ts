@@ -126,16 +126,12 @@ function databaseFile(dbPath: string): string {
   return path.join(fs.realpathSync(path.dirname(dbPath)), path.basename(dbPath));
 }
 
-/** The real path of the database, which exists afterwards. A daemon takes its lock on it before it opens the database. */
+/** The path of the database, which exists afterwards. A daemon takes its lock on it before it opens the database. */
 export function ensureDatabaseFile(): string {
   const file = databaseFile(resolveDbPath());
   createPrivateDatabase(file);
-  try {
-    if (!fs.existsSync(file)) fs.closeSync(fs.openSync(file, "a"));
-    return fs.realpathSync(file);
-  } catch {
-    return file; // SQLite reports an unusable path with a clearer error.
-  }
+  try { if (!fs.existsSync(file)) fs.closeSync(fs.openSync(file, "a")); } catch { /* SQLite reports an unusable path with a clearer error. */ }
+  return file;
 }
 
 /** A daemon can update a large database on a slow disk for this long. Another writer is not known to end, so it is reported early. */
