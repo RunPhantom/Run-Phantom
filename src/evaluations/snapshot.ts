@@ -1,6 +1,7 @@
 import { deriveCapturedAgentDefinitions } from "../agent-definitions";
 import { AGENT_DEFINITION_LIMITS } from "../agent-definitions-protocol";
 import { normalizeStoredSpan } from "../spans/normalize";
+import { leavesRequestOpen } from "../spans/adapters/library-messages";
 import { lastGenAiReply } from "../spans/adapters/traceloop";
 import type { NormalizedSpan } from "../spans/normalized";
 import type { OtlpEvidence } from "../spans/otlp-evidence";
@@ -11,6 +12,7 @@ import { isReplyless } from "./own-model-calls";
 import { receiptOf, wholeAttributes } from "./long-attributes";
 import { EMPTY_REPLY_CONTRADICTED, EMPTY_REPLY_UNPROVEN, emptyReplyGap, isCutStructure, isEmptyReply, isEmptyWrapper, isHash, isStartOf, statesEmptyReply } from "./empty-reply";
 import { endingGap, runEnding } from "./run-ending";
+import { finishReasons } from "./run-review/conversation";
 import { noModelCall } from "./tool-evidence";
 import { isResponseKey, modelEvents, type ModelEvents } from "./tool-requests";
 import { isMasked, isWithheld } from "./tool-response";
@@ -446,8 +448,12 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     inputTokens: metric(group, "inputTokens"), outputTokens: metric(group, "outputTokens"), costUsd: metric(group, "cost") }));
   if (groups.size > models.length) { truncated = true; warn("Provider/model evidence list was bounded."); }
   const requested = new Map(requests.map((request) => [request.id, request]));
+  // An agent step can state the words that the model said before a tool as if they were its reply.
+  const stated = source === "agentRoot" && selected && onlyInMessages(selected, "output") && selected.attrs.final_result === undefined ? selected : undefined;
+  const beforeTool = !!stated && (/^(?:tool|function)/i.test(finishReasons(stated.attrs).at(-1) ?? "")
+    || generations.some((view) => view.output?.trim() === stated.output?.trim() && leavesRequestOpen(view.attrs, requested.get(view.row.id)?.events?.events ?? [])));
   const ending = runEnding({ agents: new Set((innerAgent ? [innerAgent] : agentRoots).map((view) => view.row.id)), // The last own model call only stands in for a reply that nobody recorded.
-    reply: source === "agentRoot" || source === "selected" ? { value: selected!.output, spanId: selected!.row.id, holder: selected!.row.id, unrecorded: emptyReply && !provenEmpty || doubt === "empty" } : { ...replyAround(views, ancestry), spanId: null, unrecorded: true },
+    reply: source === "agentRoot" || source === "selected" ? { value: selected!.output, spanId: selected!.row.id, holder: selected!.row.id, unrecorded: emptyReply && !provenEmpty || doubt === "empty" || beforeTool } : { ...replyAround(views, ancestry), spanId: null, unrecorded: true },
     answersWithTool: (id) => { const request = requested.get(id); return !!request && asksOnlyForOutput(request); },
     steps: views.map((view) => ({ id: view.row.id, type: view.row.span_type, failed: view.error, started: view.started, ended: view.ended, above: ancestry.get(view.row.id)!.map((ancestor) => ancestor.row.id),
       attributes: view.attrsAvailable ? view.attrs : wholeAttributes(view.row), input: view.input, output: view.output,

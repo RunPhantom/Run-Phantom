@@ -150,6 +150,24 @@ describe("an agent that stopped on a request for a tool has no reply of its own"
   });
 });
 
+describe("words before a tool that an agent step repeats are not its reply", () => {
+  const words = "Let me look up that order for you.";
+  const steps = (reason: string | null, ...later: Step[]): Step[] => {
+    const why = reason === null ? {} : { finish_reason: reason };
+    return [agent({ events: [["gen_ai.user.message", { content: "Where?" }], ["gen_ai.choice", { message: words, ...why }]] }), model({ events: [["gen_ai.user.message", { content: "Where?" }], ["gen_ai.choice", { message: { role: "assistant", content: words, tool_calls: [{ id: "c1", type: "function", function: { name: "lookup_order", arguments: "{}" } }] } }]] }),
+      { id: 3, parent: 1, at: 10, end: 19, values: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "lookup_order", "gen_ai.tool.call.id": "c1", "gen_ai.tool.call.result": "ok" } }, ...later];
+  };
+  test.each(["tool_use", "interrupt", "end_turn", null])("with the reason %s", reason => {
+    expect(snapshot(...steps(reason)).ending).not.toBe("finished");
+    for (const rule of [tools("forbidden"), text("notContains", "refunded"), text("contains", "look up")]) expect(judge(rule, ...steps(reason))).toBe("inconclusive");
+  });
+  test("a reply of the agent in words of its own, or of a later call, is one", () => {
+    const [first, ...rest] = steps("end_turn"), own = { ...first, events: [["gen_ai.choice", { message: "On its way", finish_reason: "end_turn" }]] as Step["events"] };
+    expect(judge(tools("forbidden"), own, ...rest)).toBe("pass");
+    expect(judge(tools("forbidden"), own, ...rest, model({ id: 4, at: 20, end: 29, events: [["gen_ai.choice", { message: "On its way", finish_reason: "end_turn" }]] }))).toBe("pass");
+  });
+});
+
 test("a tool that the provider ran inside the reply leaves nothing open, and one without a result does", () => {
   const parts = (...middle: object[]) => ({ role: "assistant", parts: [{ type: "text", content: "Let me look." }, { type: "tool_call", id: "s1", name: "web_search", arguments: {} }, ...middle, { type: "text", content: "fine" }] });
   const both = (message: object) => [[agent({ events: [["gen_ai.choice", { message }]] }), model({ events: [["gen_ai.choice", { message }]] })], [agent({ values: { "gen_ai.output.messages": [message] } }), model({ values: { ...CHAT, "gen_ai.output.messages": [message] }, events: [] })]];
