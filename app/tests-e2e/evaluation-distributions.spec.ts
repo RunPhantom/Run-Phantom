@@ -3,9 +3,12 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Page } from "@playwright/test";
 import { test, expect, REPO_ROOT_PATH } from "./fixtures";
 import { seedEvaluationRuns, createEvaluationDataset, startEvaluation, EVALUATION_INPUT, EVALUATION_RUNS } from "./evaluation-fixture";
 import type { ScoreDistributionAnalysis } from "../../src/evaluations/aggregation-protocol";
+
+const openPanel=(page:Page)=>page.locator("summary").filter({hasText:/^Score distribution$/}).click();
 
 test("precise check distributions reconcile real frozen outcomes and the displayed download", async ({ page, request, runPhantom }, testInfo) => {
   await seedEvaluationRuns(request, runPhantom.url);
@@ -13,7 +16,7 @@ test("precise check distributions reconcile real frozen outcomes and the display
   const experiments=[];
   for(const [name,run] of [["Passing capture",EVALUATION_RUNS.baseline],["Failing capture",EVALUATION_RUNS.rejected],["Unknown capture",EVALUATION_RUNS.mismatch]] as const) experiments.push(await startEvaluation(request,runPhantom.url,revision,run,name));
   const storedBefore=await Promise.all(experiments.map(async item=>(await request.get(`${runPhantom.url}/api/evaluations/experiments/${item.id}`)).json()));
-  await page.goto(runPhantom.url+"/evaluations/experiments");
+  await page.goto(runPhantom.url+"/evaluations/experiments");await openPanel(page);
   const panel=page.getByRole("region",{name:"Score distribution analysis"});
   for(const item of experiments){const checkbox=panel.getByRole("checkbox",{name:new RegExp(`^${item.name} ·`)});await expect(checkbox).toBeVisible();await checkbox.check();}
   await panel.getByRole("combobox",{name:"Exact check",exact:true}).selectOption({label:"Checkout result · Check 1 · Code"});
@@ -42,7 +45,7 @@ test("precise check distributions reconcile real frozen outcomes and the display
   await panel.getByRole("combobox",{name:"Distribution source"}).selectOption("snapshot_metric");
   await panel.getByRole("combobox",{name:"Captured metric"}).selectOption("totalTokens");await panel.getByRole("button",{name:"Analyze distribution",exact:true}).click();
   await expect(result).toContainText("3 known / 3 observations · 0 excluded · 0 zero · tokens");await expect(result.locator("dl > div").filter({has:page.getByText("Mean",{exact:true})}).locator("dd")).toHaveText("100");
-  await page.reload();await expect(panel.getByRole("button",{name:"Analyze distribution",exact:true})).toBeDisabled();await expect(result).toHaveCount(0);
+  await page.reload();await openPanel(page);await expect(panel.getByRole("button",{name:"Analyze distribution",exact:true})).toBeDisabled();await expect(result).toHaveCount(0);
 });
 
 test("whole frozen metric populations survive actual daemon restart with zero and unavailable evidence",async({page,request},testInfo)=>{
@@ -71,7 +74,7 @@ test("whole frozen metric populations survive actual daemon restart with zero an
     expect(expected.overall).toMatchObject({population:{total:3,finite:2,excluded:1,zero:1},mean:50,sum:100});
     expect((await request.delete(`${url}/api/evaluations/datasets/${revision.datasetId}`)).status()).toBe(204);
     await stop();await start();const after=await request.post(url+"/api/evaluations/analyses/score-distributions",{data:selection});expect(after.status()).toBe(200);const actual=await after.json() as ScoreDistributionAnalysis;expect(actual).toEqual(expected);
-    await page.goto(url+"/evaluations/experiments");const panel=page.getByRole("region",{name:"Score distribution analysis"});
+    await page.goto(url+"/evaluations/experiments");await openPanel(page);const panel=page.getByRole("region",{name:"Score distribution analysis"});
     for(const item of experiments)await panel.getByRole("checkbox",{name:new RegExp(`^${item.name} ·`)}).check();
     await panel.getByRole("combobox",{name:"Distribution source"}).selectOption("snapshot_metric");await panel.getByRole("spinbutton",{name:"Histogram bins"}).fill("2");await panel.getByRole("button",{name:"Analyze distribution",exact:true}).click();
     await expect(panel.getByLabel("Distribution results")).toContainText("2 known / 3 observations · 1 excluded · 1 zero · tokens");await page.screenshot({path:testInfo.outputPath("distribution-restarted.png"),fullPage:true});
@@ -81,7 +84,7 @@ test("whole frozen metric populations survive actual daemon restart with zero an
 
 test("a late real analysis cannot restore results after the selected preference changes",async({page,request,runPhantom})=>{
   await seedEvaluationRuns(request,runPhantom.url);const revision=await createEvaluationDataset(request,runPhantom.url,[{kind:"json"}]);await startEvaluation(request,runPhantom.url,revision,EVALUATION_RUNS.baseline,"Late result");
-  await page.goto(runPhantom.url+"/evaluations/experiments");const panel=page.getByRole("region",{name:"Score distribution analysis"});await panel.getByRole("checkbox",{name:/^Late result ·/}).check();await panel.getByRole("combobox",{name:"Distribution source"}).selectOption("snapshot_metric");
+  await page.goto(runPhantom.url+"/evaluations/experiments");await openPanel(page);const panel=page.getByRole("region",{name:"Score distribution analysis"});await panel.getByRole("checkbox",{name:/^Late result ·/}).check();await panel.getByRole("combobox",{name:"Distribution source"}).selectOption("snapshot_metric");
   let release!:()=>void;const gate=new Promise<void>(resolve=>release=resolve);let acquired!:()=>void;const fetched=new Promise<void>(resolve=>acquired=resolve);let finished!:()=>void;const delivered=new Promise<void>(resolve=>finished=resolve);
   await page.route("**/analyses/score-distributions",async route=>{const response=await route.fetch();expect(response.status()).toBe(200);acquired();await gate;try{await route.fulfill({response});}catch{/* Selection change can abort this real response. */}finally{finished();}});
   try{await panel.getByRole("button",{name:"Analyze distribution",exact:true}).click();await fetched;await panel.getByRole("combobox",{name:"Better direction"}).selectOption("higher");release();await delivered;await expect(panel.getByLabel("Distribution results")).toHaveCount(0);await expect(panel.getByRole("button",{name:"Download distribution JSON"})).toHaveCount(0);await expect(panel.getByRole("button",{name:"Analyze distribution",exact:true})).toBeEnabled();}
@@ -90,12 +93,12 @@ test("a late real analysis cannot restore results after the selected preference 
 
 test("empty, keyboard, retained-ID and real compatibility errors leave no downloadable stale result",async({page,request,runPhantom},testInfo)=>{
   await page.goto(runPhantom.url+"/evaluations/experiments");const panel=page.getByRole("region",{name:"Score distribution analysis"});
-  await expect(page.getByText(/^No experiments yet\./)).toBeVisible();await expect(panel).toHaveCount(0);
+  await expect(page.getByText(/^No experiments yet\./)).toBeVisible();await expect(panel).toHaveCount(0);await expect(page.locator("summary").filter({hasText:/^Score distribution$/})).toHaveCount(0);
   await page.screenshot({path:testInfo.outputPath("distribution-empty.png")});
   await seedEvaluationRuns(request,runPhantom.url);
   const first=await createEvaluationDataset(request,runPhantom.url,[{kind:"json"}],"First definition"),second=await createEvaluationDataset(request,runPhantom.url,[{kind:"json"}],"Second definition");
   const a=await startEvaluation(request,runPhantom.url,first,EVALUATION_RUNS.baseline,"Compatible one"),b=await startEvaluation(request,runPhantom.url,second,EVALUATION_RUNS.rejected,"Different definition");
-  await page.reload();const checkbox=panel.getByRole("checkbox",{name:/^Compatible one ·/});await checkbox.focus();await page.keyboard.press("Space");await expect(checkbox).toBeChecked();
+  await page.reload();await openPanel(page);const checkbox=panel.getByRole("checkbox",{name:/^Compatible one ·/});await checkbox.focus();await page.keyboard.press("Space");await expect(checkbox).toBeChecked();
   await panel.getByRole("combobox",{name:"Distribution source"}).selectOption("snapshot_metric");await panel.getByRole("button",{name:"Analyze distribution",exact:true}).focus();await page.keyboard.press("Enter");await expect(panel.getByLabel("Distribution results")).toContainText("1 selected experiments");
   if(!await panel.getByRole("textbox",{name:"Experiment ID"}).isVisible())await panel.getByText(/Choose experiments ·/).click();
   await panel.getByRole("textbox",{name:"Experiment ID"}).fill(b.id);await panel.getByRole("button",{name:"Add experiment ID"}).click();

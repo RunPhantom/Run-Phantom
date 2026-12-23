@@ -9,6 +9,7 @@ import { EvaluationsLayout } from "./EvaluationsLayout";
 import { ExperimentPage } from "./ExperimentPage";
 import { ExperimentsPage } from "./ExperimentsPage";
 import { ImportPage } from "./ImportPage";
+import { JudgeTrialPage } from "./JudgeTrialPage";
 import { LivePage } from "./LivePage";
 import { OverviewPage } from "./OverviewPage";
 import { RepeatsPage } from "./RepeatsPage";
@@ -16,7 +17,7 @@ import { FindingsPage, ReportsPage } from "./ReportsPage";
 // Last, so the shared evaluation rules still follow the style sheets that single components import.
 import "../../components/evaluations/styles";
 
-/** ErrorPatternsPage and JudgeTrialPage have no route until they show something. */
+/** ErrorPatternsPage has no route until it shows something. */
 export const evaluationRoute: RouteObject = {
   path: "evaluations", element: <EvaluationsLayout />, errorElement: <RouteError />,
   children: [
@@ -29,6 +30,8 @@ export const evaluationRoute: RouteObject = {
     { path: "experiments", element: <ExperimentsPage /> },
     { path: "experiments/repeats", element: <RepeatsPage /> },
     { path: "experiments/:experimentId", element: <ExperimentPage /> },
+    { path: "judge-trials", element: <JudgeTrialPage /> },
+    { path: "judge-trials/:trialId", element: <JudgeTrialPage /> },
     { path: "compare", element: <ComparePage /> },
     { path: "conversations", element: <ConversationsPage /> },
     { path: "live", element: <LivePage /> },

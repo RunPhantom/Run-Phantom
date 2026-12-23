@@ -7,6 +7,9 @@ import { caseReaders } from "./case-readers";
 import { readDatasetFile } from "./dataset-file";
 import { EXECUTION_LIMITS as L, type ExecutionCapabilities } from "./execution-protocol";
 import { decideGate, noDecision, tightenGate, type GateEvidence, type GateResult } from "./gate";
+import { evaluatorVersion } from "./evaluator-versions";
+import { judgeInputs } from "./judge-request";
+import { listed, PROVIDER_NAMES, sentText } from "./judge-text";
 import { EVALUATION_LIMITS, type Baseline, type BatchRequest, type DatasetFileV2, type DatasetRevision, type ExecutionBatch, type Experiment, type ExperimentSummary, type GatePolicy, type JudgeConsent, type Status, type SyncResult } from "./protocol";
 import { evaluationReportJUnit, REPORT_FORMAT, type EvaluationReport } from "./report";
 import { releaseReport } from "./release-report";
@@ -169,7 +172,7 @@ async function runBatch(daemon: Daemon, request: BatchRequest, label: string, si
       await daemon.read<ExecutionBatch>(`${BATCHES}/${batch.id}/cancel`, {});
       stop("Stopped. Calls that were already sent may still have changed something.");
     }
-    const { progress } = batch, line = !progress ? "" : `${label}: ${batch.runsPerCase > 1 ? `pass ${progress.pass} of ${batch.runsPerCase}, ` : ""}${progress.waiting ? "waiting for late steps" : `${progress.answered} of ${progress.total} calls ended`}`;
+    const { progress } = batch, line = !progress ? "" : `${label}: ${batch.runsPerCase > 1 ? `run ${progress.pass} of ${batch.runsPerCase}, ` : ""}${progress.waiting ? "waiting for late steps" : `${progress.answered} of ${progress.total} calls ended`}`;
     if (line && line !== shown) say(line);
     shown = line;
     await new Promise<void>(resolve => { const timer = setTimeout(resolve, 400); signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true }); });
@@ -195,8 +198,9 @@ async function findBaseline(daemon: Daemon, wanted: string, revision: DatasetRev
   const current = (await daemon.find<Baseline[]>(`${EVALUATIONS}/datasets/${encodeURIComponent(datasetId)}/baselines`))?.find(item => item.endedAt === null) ?? stop(none);
   if (current.version === version && current.hash === hash) return wanted;
   const experiments = await daemon.read<ExperimentSummary[]>(`${EVALUATIONS}/experiments`);
-  const regraded = experiments.some(item => item.derivedFrom?.experimentId === current.experimentId && item.status === "completed" && item.datasetVersion === version && item.datasetHash === hash);
-  return regraded ? wanted : stop(`The approved baseline used revision ${current.version}, and this run uses revision ${version}. Regrade it in the app first.`);
+  // Newest first. The daemon uses only that one, so an older one must not let the agent calls start.
+  const newest = experiments.find(item => item.derivedFrom?.experimentId === current.experimentId && item.derivedFrom.mode === "rules" && item.datasetVersion === version && item.datasetHash === hash);
+  return newest?.status === "completed" && newest.error === null ? wanted : stop(`The approved baseline used revision ${current.version}, and this run uses revision ${version}. Regrade it in the app first.`);
 }
 
 /** One verdict per case from every pass. `evidence.policy` already holds what the flags added. */
@@ -263,7 +267,11 @@ async function run(flags: Flags, daemon: Daemon, signal: AbortSignal): Promise<n
   say(); say(`${dataset.name}: ${plural(dataset.cases.length, "case")}, ${plural(calls + before, "agent call")}`);
   for (const [name, digest] of digests) say(`  ${name === plan.agent ? "agent" : "baseline agent"} ${name}, ${plural(name === plan.agent ? calls : before, "call")}, policy ${digest}`);
   if (plan.runs > 1) say(`  Each case runs ${plan.runs} times, so its side effects can happen ${plan.runs} times. ${plan.needs} of ${plan.runs} must pass.`);
-  if (rubrics && plan.judges) say(`  Up to ${plan.judges.maxCalls} judge calls and ${plan.judges.maxCostUsd} USD. Responses are sent to the judge's provider.`);
+  if (rubrics && plan.judges) {
+    const checks = dataset.cases.flatMap(item => item.rules.flatMap(rule => rule.kind === "rubric" ? [rule] : []));
+    const judges = [...new Set(checks.map(rule => `${PROVIDER_NAMES[rule.provider]} (${rule.model})`))], sends = [...new Set(checks.flatMap(rule => judgeInputs(rule, evaluatorVersion(rule))))];
+    say(`  Up to ${plan.judges.maxCalls} judge calls${checks.some(rule => rule.provider !== "local") ? ` and ${plan.judges.maxCostUsd} USD` : ", not priced"}. For each run, ${listed(judges)} ${judges.length === 1 ? "receives" : "receive"} ${sentText(sends)}.`);
+  }
   if (!flags.on.has("--allow-side-effects")) stop("Your agent may change real data during these calls. Nothing was sent. Add --allow-side-effects to accept that.");
 
   const saved = differs(preview) ? await apply(daemon, dataset, preview) : preview, datasetId = saved.datasetId!;

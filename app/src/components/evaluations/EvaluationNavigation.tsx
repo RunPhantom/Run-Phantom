@@ -4,7 +4,7 @@ import { Link, NavLink, useLocation } from "react-router-dom";
 const tabs = [
   { path: "/evaluations", label: "Overview", also: [] },
   { path: "/evaluations/datasets", label: "Datasets", also: ["/evaluations/cases"] },
-  { path: "/evaluations/experiments", label: "Experiments", also: ["/evaluations/compare"] },
+  { path: "/evaluations/experiments", label: "Experiments", also: ["/evaluations/compare", "/evaluations/judge-trials"] },
   { path: "/evaluations/conversations", label: "Conversations", also: [] },
   { path: "/evaluations/live", label: "Live checks", also: [] },
   { path: "/evaluations/reports", label: "Reports", also: [] },
