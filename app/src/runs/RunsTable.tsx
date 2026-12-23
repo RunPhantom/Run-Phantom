@@ -134,13 +134,14 @@ export function RunsTable(props: RunsTableProps) {
   // Only when another run is highlighted. Runs that arrive above it must not move the list under the reader.
   const activeId = rows[activeIndex]?.id, place = useRef(activeIndex);
   place.current = activeIndex;
-  useEffect(() => {
+  const showActive = useCallback(() => {
     const element = scrollRef.current, activeIndex = place.current;
-    if (!element || activeId === undefined) return;
+    if (!element || activeIndex < 0) return;
     const top = headerHeight + activeIndex * rowHeight;
     if (top < element.scrollTop + headerHeight) element.scrollTop = top - headerHeight;
     else if (top + rowHeight > element.scrollTop + element.clientHeight) element.scrollTop = top + rowHeight - element.clientHeight;
-  }, [activeId, rowHeight, scrollRef]);
+  }, [rowHeight, scrollRef]);
+  useEffect(() => { if (activeId !== undefined) showActive(); }, [activeId, showActive]);
 
   const onGridKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget || event.altKey || event.ctrlKey || event.metaKey) return;
@@ -148,7 +149,9 @@ export function RunsTable(props: RunsTableProps) {
       const row = rows[activeIndex];
       if (!row) return;
       event.preventDefault();
-      onRowMenu(row);
+      // The menu belongs to a row on screen, which may have been scrolled away. It is drawn again after the next frame.
+      showActive();
+      window.requestAnimationFrame(() => window.requestAnimationFrame(() => onRowMenu(row)));
       return;
     }
     const move = (index: number) => { event.preventDefault(); props.onActiveIndexChange(Math.max(0, Math.min(rows.length - 1, index))); };

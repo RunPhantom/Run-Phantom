@@ -225,13 +225,15 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, on
     notAdded.current = 0;
     // One at a time: a run that was deleted or cannot be stored must not stop the others.
     const added: string[] = [], failed: string[] = [];
-    for (const run of runs) {
+    for (const [index, run] of runs.entries()) {
+      setNotice(`Adding runs… ${index + 1} of ${runs.length}`);
       try { added.push((await api.insert(queue.id, run.runId, run.outputSpanId)).id); } catch (failure) { failed.push(`${run.title}: ${errorText(failure).replace(/\.$/, "")}.`); }
     }
     const count = new Set(added).size;
     notAdded.current = failed.length;
+    setNotice("");
     if (count) { await stored(added[0]); setNotice(`${plural(count, "run")} ${count === 1 ? "is" : "are"} now in this queue.`); }
-    if (failed.length) throw new Error(`${plural(failed.length, "run")} could not be added. ${failed.slice(0, 3).join(" ")}${failed.length > 3 ? ` And ${failed.length - 3} more.` : ""}`);
+    if (failed.length) throw new Error(`${plural(failed.length, "run")} could not be added.\n${failed.join("\n")}`);
   }).finally(() => { adding.current = false; });
   const navigate = useNavigate(), verdict = passFailField(queue.schema);
   const nextDraft = () => {
@@ -274,7 +276,7 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, on
     <ReviewIntake queueId={queue.id} busy={busy} onStored={stored} />
     <FailurePicker busy={busy} onAdd={runs => void addFailures(runs)} />
     </section>
-    {error && <p role="alert" className={alertBox}>{error}</p>}
+    {error && <p role="alert" className={`${alertBox} max-h-60 overflow-auto whitespace-pre-line`}>{error}</p>}
     <p role="status" aria-live="polite" className="text-sm text-rp-ink-muted">{state.dirtyCount ? `${state.dirtyCount} unsaved ${state.dirtyCount === 1 ? "draft" : "drafts"} on this page${pending?.busy ? " · saving…" : ""}${notice ? ` · ${notice}` : ""}` : notice || "All changes saved"}</p>
     {!!state.entries.size && <section aria-label="Unsaved drafts" className={`${panel} space-y-3`}>
     <h2 className="text-sm font-semibold">Unsaved drafts</h2>{[...state.entries].map(([id, value]) => <div key={id} className="flex flex-wrap items-center gap-2 text-xs">

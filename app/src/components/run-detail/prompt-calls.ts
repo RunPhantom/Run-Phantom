@@ -37,11 +37,19 @@ function hasGaps(attributes: Row, prefix: string): boolean {
 /** No rows mean that nothing was recorded, which is not the same as an empty message. */
 const someOf = <T,>(rows: T[]): T[] | undefined => rows.length ? rows : undefined;
 
+/** The start of a list or object in JSON. "[Image] describe this" is text. */
+const BROKEN_JSON = /^\s*(?:\[\s*[[{"]|\{\s*")/;
+/** The exporter counts the attributes that it left out, for example past the limit for one span. */
+function hasDropped(span: Span): boolean {
+  const evidence = (span as { otlp_evidence?: unknown }).otlp_evidence, count = record(parsed(evidence))?.droppedAttributesCount;
+  return typeof count === "number" && count > 0;
+}
+
 /** How the run detail ends an attribute that it shortened. The whole text is at GET /api/spans/:id. */
 const SHORTENED = /\u2026 \[[^\]]* chars; read with get_span_payload\]$/;
 export const isShortened = (span: Pick<Span, "attributes">) => !!span.attributes?.includes("chars; read with get_span_payload]");
 
-interface Captured { messages: unknown[]; instructions?: unknown; tools?: unknown; shortened: boolean }
+interface Captured { messages: unknown[]; instructions?: unknown; tools?: unknown; shortened: boolean; /** One attribute per message, so attributes that were dropped can be messages. */ indexed?: true }
 
 /**
  * What is left of JSON that was cut short, with the open text and lists closed. A piece that cannot be closed is left out.
@@ -86,13 +94,13 @@ function captured(source: Row, span: Span, repair = false): Captured | null {
   const genAi = listOf(attributes["gen_ai.input.messages"]);
   if (genAi) return { messages: genAi, instructions, tools, shortened: false };
   const inference = indexed(attributes, "llm.input_messages.");
-  if (inference.length) return { instructions, tools, shortened: isCut("llm.input_messages.") || hasGaps(attributes, "llm.input_messages.") || inference.some(row => row["message.role"] === undefined), messages: inference.map(row => ({
+  if (inference.length) return { indexed: true, instructions, tools, shortened: isCut("llm.input_messages.") || hasGaps(attributes, "llm.input_messages.") || inference.some(row => row["message.role"] === undefined), messages: inference.map(row => ({
     role: row["message.role"], tool_call_id: row["message.tool_call_id"], name: row["message.name"],
     content: row["message.content"] ?? someOf(indexed(row, "message.contents.").map(part => ({ type: part["message_content.type"], text: part["message_content.text"] }))),
     tool_calls: someOf(indexed(row, "message.tool_calls.").map(call => ({ id: call["tool_call.id"], name: call["tool_call.function.name"], arguments: call["tool_call.function.arguments"] }))),
   })) };
   const legacy = indexed(attributes, "gen_ai.prompt.");
-  if (legacy.length) return { instructions, tools, shortened: isCut("gen_ai.prompt.") || hasGaps(attributes, "gen_ai.prompt.") || legacy.some(row => row.role === undefined), messages: legacy.map(row => ({ ...row, content: typedBlocks(row.content, row.role === "tool") ?? row.content, tool_calls: someOf(indexed(row, "tool_calls.")) })) };
+  if (legacy.length) return { indexed: true, instructions, tools, shortened: isCut("gen_ai.prompt.") || hasGaps(attributes, "gen_ai.prompt.") || legacy.some(row => row.role === undefined), messages: legacy.map(row => ({ ...row, content: typedBlocks(row.content, row.role === "tool") ?? row.content, tool_calls: someOf(indexed(row, "tool_calls.")) })) };
   const aiSdk = listOf(attributes["ai.prompt.messages"]);
   if (aiSdk) return { messages: aiSdk, instructions, tools, shortened: false };
   for (const candidate of [attributes["ai.prompt"], attributes["lk.chat_ctx"], span.input_payload, attributes["traceloop.entity.input"], attributes["input.value"]]) {
@@ -113,7 +121,7 @@ function captured(source: Row, span: Span, repair = false): Captured | null {
     .find((candidate): candidate is string => { const found = parsed(candidate); return typeof candidate === "string" && candidate.trim() !== "" && !(found && typeof found === "object"); });
   if (text === undefined) return null;
   const value = parsed(text);
-  return { messages: [{ role: "user", content: typeof value === "string" ? value : text }], instructions, tools, shortened: text.endsWith("[TRUNCATED]") || /^\s*[[{]/.test(text) };
+  return { messages: [{ role: "user", content: typeof value === "string" ? value : text }], instructions, tools, shortened: text.endsWith("[TRUNCATED]") || BROKEN_JSON.test(text) };
 }
 
 const ROLES: Record<string, PromptMessage["role"]> = { system: "system", developer: "developer", assistant: "assistant", model: "assistant", ai: "assistant", tool: "tool", function: "tool", ipython: "tool" };
@@ -166,8 +174,8 @@ class Reader {
   }
   #call(row: Row): string {
     const inner = record(row.function) ?? record(row.functionCall) ?? row, name = named(inner.name, row.toolName) ?? "";
-    const id = named(row.id, row.toolCallId, row.call_id, inner.id), sent = inner.arguments ?? inner.input ?? inner.args ?? row.input ?? {};
-    if (id && name) this.#tools.set(id, name);
+    const ids = [row.call_id, row.id, row.toolCallId, inner.id].filter((id): id is string => typeof id === "string" && id !== ""), sent = inner.arguments ?? inner.input ?? inner.args ?? row.input ?? {};
+    if (name) for (const id of ids) this.#tools.set(id, name);
     return JSON.stringify({ name, arguments: parsed(sent) ?? sent });
   }
   #toolResult(id: string | undefined, name: string | undefined, { content, otherParts }: { content: string; otherParts: number }): void {
@@ -275,7 +283,7 @@ export function promptCalls(spans: readonly Span[]): ModelCall[] {
       reader.instructions(span.normalized.systemPrompt);
       for (const { role, content, toolCallId } of span.normalized.messages) if (role !== "system") reader.add({ role, content, tool_call_id: toolCallId });
     }
-    return { spanId: request.id, messages: prompt || reader.messages.length ? reader.messages : null, messagesComplete: reader.complete && !prompt?.shortened && !span.normalized?.capture,
+    return { spanId: request.id, messages: prompt || reader.messages.length ? reader.messages : null, messagesComplete: reader.complete && !prompt?.shortened && !(prompt?.indexed && hasDropped(span)) && !span.normalized?.capture,
       toolDefinitions: toolDefinitions(prompt?.tools), inputTokens: usage.input.count, cachedTokens: usage.cache_read.state === "missing" ? cachedByOtherNames(attributes) : usage.cache_read.count };
   });
 }
