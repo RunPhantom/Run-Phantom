@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { CaseResult, Rule, RuleResult, Snapshot, Status } from "../src/evaluations/protocol";
 import type { CodeVersion } from "../src/evaluations/code-change";
+import { KNOWN_EVALUATOR_VERSIONS } from "../src/evaluations/evaluator-versions";
 import { FIX_BRIEF_LIMITS, fixBrief, PROVE_COMMAND, type FixBriefInput } from "../src/evaluations/fix-brief";
 import { caseResult } from "./helpers/evaluation-w3-c";
 
@@ -28,6 +29,9 @@ const version = (letter: string, files: string[], changes: Partial<CodeVersion> 
 describe("what it says", () => {
   test("holds its parts in order", () => {
     expect([...brief().matchAll(/^## (.*)$/gm)].map(match => match[1])).toEqual(["Failed check", WRONG, MATCH, "Changed files", "What could not be checked", "Prove the fix"]);
+  });
+  test("shows the version of every checker that exists", () => {
+    for (const known of [...KNOWN_EVALUATOR_VERSIONS.code, ...KNOWN_EVALUATOR_VERSIONS.llm]) expect(brief({ failed: failed({ check: { evaluatorVersion: known } }) })).toContain(`version ${known}, decided by`);
   });
   test("names the failed check by position, kind and version", () => {
     const text = section(brief(), "Failed check");

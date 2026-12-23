@@ -20,6 +20,7 @@ import type { CaseResult, Rule, Snapshot } from "./protocol";
 import { EvaluationError } from "./validation-primitives";
 import { caseVerdict } from "./batch-fold";
 import { toolInventory } from "./checks/tool-evidence";
+import { KNOWN_EVALUATOR_VERSIONS } from "./evaluator-versions";
 import { compareCode, NOT_RECORDED, type CodeVersion } from "./code-change";
 import { blamedStep, sameExpectedAnswer, stable } from "./fix-check";
 
@@ -45,7 +46,9 @@ type Tool = Snapshot["tools"][number];
 
 const ID = /^(?:[0-9a-f]{16}|[0-9a-f]{32}|[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/;
 const COMMIT = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
-const VERSION = /^(?:code|toolargs|toolcount|trajectory|jsonpath|rubric|calls|value|shape|limit|reported):\d{1,3}$/;
+/** The name of every checker that exists. A new one is shown without a change here. */
+const CHECKERS = [...new Set(Object.values(KNOWN_EVALUATOR_VERSIONS).flatMap(versions => [...versions].map(version => version.split(":")[0])))];
+const VERSION = new RegExp(`^(?:${CHECKERS.join("|")}):\\d{1,3}$`);
 /** Letters with a few digits before or after them, or a few digits. Keys that mix the two do not fit. The header lists what still does. */
 const WORD = "(?:\\d{0,4}[A-Za-z]{1,32}\\d{0,4}|\\d{1,4})", WORDS = `${WORD}(?:(?:[._-]|__)${WORD})*`;
 const TOOL_NAME = new RegExp(`^(?=[A-Za-z])${WORDS}$`), FILE_PATH = new RegExp(`^[._]?${WORDS}(?:/[._]?${WORDS})*$`);
