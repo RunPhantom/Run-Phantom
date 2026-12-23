@@ -221,19 +221,22 @@ test.describe("with a local agent", () => {
       const third = await follow(second);
       const claim = (call: AgentCall) => sendTrace(url, { input: call.userMessage, output: "I refunded it.", eventId: call.replayRunId });
       await claim(calls.find((call, position) => position >= sent && call.userMessage === question(ORDERS[1]))!);
-      await expect(page.getByRole("region", { name: "Experiment comparison" }).getByRole("status").first()).toContainText("Regressions: 0", { timeout: 10_000 });
+      await expect(page.getByRole("button", { name: "Regressions 0", exact: true })).toBeVisible({ timeout: 10_000 });
+      await expect(page.getByRole("region", { name: "Release gate" })).toContainText("Blocked");
+      await page.getByRole("button", { name: "All 4", exact: true }).click();
       await page.getByRole("list", { name: "Compared cases" }).getByRole("button", { name: ORDERS[2] }).click();
       const evidence = page.getByRole("region", { name: "Candidate evidence" });
-      await expect(evidence.getByText("Pass", { exact: true })).toBeVisible();
+      await expect(evidence.getByText("Passed", { exact: true })).toBeVisible();
       await claim(calls.find((call, position) => position >= sent && call.userMessage === question(ORDERS[2]))!);
-      await expect(evidence.getByText("Inconclusive", { exact: true })).toBeVisible({ timeout: 10_000 });
+      await expect(evidence.getByText("Could not check", { exact: true })).toBeVisible({ timeout: 10_000 });
       await expect(page.getByRole("region", { name: "Experiment comparison" }).getByText("The trace changed after it was graded, so this result is unknown.").first()).toBeVisible({ timeout: 10_000 });
       await capture(page, name => info.outputPath(name), "comparison-late", "main");
       await page.goto(`${url}/evaluations/experiments/${third}`);
       await expect(page.getByText(/1 \/ 4 cases passed/)).toBeVisible();
       await claim(calls.find((call, position) => position >= sent && call.userMessage === question(ORDERS[0]))!);
       await expect(page.getByText(/0 \/ 4 cases passed/)).toBeVisible({ timeout: 10_000 });
-      await expect(page.getByText("The trace changed after it was graded, so this result is unknown.").first()).toBeVisible();
+      await page.getByRole("button", { name: `Could not check ${ORDERS[0]}`, exact: true }).click();
+      await expect(page.getByRole("complementary").getByText("The trace changed after it was graded, so this result is unknown.").first()).toBeVisible();
       await capture(page, name => info.outputPath(name), "experiment-late", "main");
 
       // One of three runs failed, and two were enough. There is nothing to run again, and the window says so.
@@ -271,6 +274,10 @@ test.describe("with a local agent", () => {
       await expect(dialog(page)).toContainText("No finished result has a run for every case, so there is nothing to compare with yet.");
       const list = await experiments(request, url), failing = list.find(item => item.verdict === "fail")!;
       expect(failing.batch?.pass).toBe(2);
+      await page.goto(`${url}/evaluations/experiments/${failing.id}`);
+      await page.getByRole("button", { name: `Could not check ${ORDERS[1]}`, exact: true }).click();
+      await expect(page.getByText("The agent replied, but no trace with the ID of this call arrived.").first()).toBeVisible();
+      await open(page, url, (await (await request.get(`${url}/api/evaluations/datasets/${failing.datasetId}`)).json()) as DatasetRevision);
       await page.keyboard.press("Escape");
       await page.reload();
     });
@@ -313,7 +320,7 @@ test.describe("with a local agent", () => {
       await expect(dialog(page).getByRole("status").first()).toContainText("2 of 3 cases passed · 1 failed", { timeout: 20_000 });
       await dialog(page).getByRole("link", { name: "See the comparison" }).click();
       await expect(page.getByRole("list", { name: "Compared cases" }).getByRole("button", { name: names[1] })).toHaveAttribute("aria-pressed", "true");
-      await expect(page.getByRole("region", { name: "Candidate evidence" }).getByText("Fail", { exact: true })).toBeVisible();
+      await expect(page.getByRole("region", { name: "Candidate evidence" }).getByText("Failed", { exact: true })).toBeVisible();
     });
   });
 

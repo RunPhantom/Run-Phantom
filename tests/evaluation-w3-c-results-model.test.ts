@@ -24,6 +24,7 @@ describe("the results table", () => {
   test("a case without a run stays in the table as unknown", () => {
     const one = { ...lettered("e", "p"), partial: { missing: [missing("c2", "noRun")] } };
     expect(caseRows(one.results, one.partial.missing, undefined).map(row => [row.caseId, row.status, row.missing])).toEqual([["c1", "pass", null], ["c2", "inconclusive", "noRun"]]);
+    expect(caseRows(one.results, [{ ...one.partial.missing[0], detail: "The agent did not reply." }], undefined)[1].detail).toBe("The agent did not reply.");
   });
   test("failures come first, and an unknown number is last both ways", () => {
     const rows = caseRows(lettered("e", "pfip", {}, { 1: { tokens: 5 }, 2: { tokens: null }, 3: { tokens: 9 } }).results, [], undefined), ids = (list: typeof rows) => list.map(row => row.caseId).join();

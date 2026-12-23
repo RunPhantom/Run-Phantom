@@ -200,7 +200,7 @@ test.describe("registered agents on a private local profile", () => {
       await expect(candidate).toHaveValue(freshId);
       await dialog.getByRole("textbox", { name: "Experiment name" }).fill("Fresh capture");
       await dialog.getByRole("button", { name: /^(?:Grade|Compare) \d+ runs?$/ }).click();
-      await page.getByRole("region", { name: "Experiment results", exact: true }).getByRole("button", { name: `Passed ${revision.cases[0].name}`, exact: true }).click();
+      await page.getByRole("region", { name: "Experiment results", exact: true }).getByRole("button", { name: `Passed ${revision.cases[0].name}`, exact: true }).click({ timeout: 15_000 });
       await expect(page.getByRole("article", { name: `${revision.cases[0].name}: pass` })).toBeVisible();
       const [saved] = await (await request.get(experiments)).json();
       const experiment = await (await request.get(`${experiments}/${saved.id}`)).json();

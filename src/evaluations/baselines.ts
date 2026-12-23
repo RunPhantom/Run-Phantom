@@ -107,18 +107,20 @@ export function approvedFor(candidateId: string): string {
   if (candidate.datasetVersion < approved.datasetVersion) {
     throw new EvaluationRefusal("candidateOutdated", `The baseline uses revision ${approved.datasetVersion} and this experiment uses revision ${candidate.datasetVersion}. Regrade this experiment on revision ${approved.datasetVersion}.`);
   }
+  // Only the newest regrade speaks for the baseline. An older one may hold a run that was taken back since, so it never
+  // stands in for one that stopped or does not fit.
   let upToDate = false, newer = false;
   for (const { id, derivedFrom, datasetVersion, status, error } of store.listExperiments()) {
     if (derivedFrom?.experimentId !== approved.id || derivedFrom.mode !== "rules" || datasetVersion !== candidate.datasetVersion || id === candidateId) continue;
-    newer ||= status === "queued" || status === "running";
-    if (status !== "completed" || error !== null) continue;
+    if (status === "queued" || status === "running") { newer = true; continue; }
+    if (status !== "completed" || error !== null) break;
     const regrade = store.getExperiment(id);
     if (comparisonProblem(sideOf(regrade), right) === null) {
-      // The newer one may take back a run that this one still has.
       if (newer) throw new EvaluationRefusal("regrading", "The approved baseline is being graded again. Wait until that is finished.");
       return id;
     }
-    upToDate ||= currentChecks(regrade);
+    upToDate = currentChecks(regrade);
+    break;
   }
   // The baseline is already graded by this build, so the candidate is the side with old check versions.
   if (upToDate) throw new EvaluationRefusal("candidateOutdated", "This experiment used older check versions than the baseline. Regrade this experiment to compare them.");

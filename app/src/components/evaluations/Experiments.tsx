@@ -78,7 +78,7 @@ export function ExperimentResults({ experimentId, experiments, query, onQuery, o
     wasConnected.current = connected;
   }, [connected, experimentId, queryClient]);
   const data = experiment.data, active = !!data && isActive(data.status);
-  const release = useRelease(experimentId, undefined, !!data && !active);
+  const release = useRelease(experimentId, undefined, !!data && !active, false, !!data?.batch);
   const history = useQuery({ queryKey: ["evaluations", "dataset-history", data?.datasetId], queryFn: ({ signal }) => experimentsApi.datasetHistory(data!.datasetId, 8, signal), enabled: !!data && query.view === "history", retry: 1 });
   const approvedBaseline = useBaselines(data?.datasetId ?? "").data?.some(item => item.endedAt === null);
   const ratingField = useRef<HTMLSelectElement>(null);
