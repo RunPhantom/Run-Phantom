@@ -41,11 +41,15 @@ Some rules apply to all of them:
   example), or the reply was cut off at the output limit or by a content filter, the agent may have stopped before it could
   make the mistake. Such a run can fail a check but never pass one, and the reason says what happened. A model call that failed and then worked is
   no problem, and neither is a failed tool that the agent dealt with.
-- A reply that an agent puts together from several model calls is complete only if every part is. If one part was cut off,
-  or its call failed and nobody asked again, the run cannot pass.
-- If a tool fails and no model call follows, the agent did not deal with it. A fixed apology of the application is no answer.
-- If a model call states no reason for its end and its text stops inside a sentence, the run cannot pass.
-- An exception that is recorded on a step without a status counts as an error if nothing went on after it.
+- An agent can put its reply together from what several model calls wrote. The run cannot pass if the text of a cut call
+  stands in the reply, or if one of these calls failed or wrote nothing and nobody asked again. Run Phantom cannot notice a
+  missing part when all parts were asked the same, or when a tool wrote it.
+- If a tool fails and no model call follows, the run cannot pass, also when the agent returns the text of the tool.
+- If a model call states no reason for its end, only clear signs of a break are noticed, such as a comma, "and", "the" or an
+  open code block at the end of its text.
+- An exception that is recorded without a status counts as an error if the model call has no reply, or if it is on the agent
+  and nothing went on after it. The SDK for Python marks every exception that is recorded by hand as caught, so set the status
+  of the agent as well.
 - Record the reply on the step of the agent. Without it, Run Phantom has to find the reply among the model calls. If the
   agent asked for a tool and a later call shows no clear trace of that request or its result, that call may only have
   written a title, so the run cannot pass. The same goes for a failed model call when the later calls were asked something else.

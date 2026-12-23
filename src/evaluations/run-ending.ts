@@ -292,9 +292,15 @@ export function runEnding(recorded: EndingEvidence): RunEnding {
         && (next.includes(own) || shown(other).includes(quoted) || texts.some(whole => whole.includes(text + written(other).text))));
       if (!madeUp) return cut;
     }
+    // A failed guard beside a report has instructions of its own.
+    const askedLike = (call: Call) => parts.some(({ call: other }) => question(other).instructions === question(call).instructions);
     const wrote = new Set(parts.map(({ own }) => own).filter(own => own.length >= MIN_PART)), several = [...wrote].filter(own => ![...wrote].some(other => other !== own && other.includes(own))).length > 1;
-    const missing = several && calls.some(call => call.broken && !call.inTool && !call.wrapper && !worked.some(other => isAfter(other, call) && (ranTool(other) || asksTheSame(question(call), question(other)))));
-    return missing ? "modelFailed" : null;
+    if (several) for (const call of calls) {
+      const silent = !call.broken && !written(call).asks && !written(call).text.trim() && !call.output?.trim() && !PAUSED.test(call.finish.at(-1) ?? "") ? stopped(call.finish) : null;
+      if (!call.broken && !silent || call.inTool || call.wrapper || isSmall(call) || !askedLike(call)) continue;
+      if (!worked.some(other => isAfter(other, call) && !stopped(other.finish) && (ranTool(other) || asksTheSame(question(call), question(other))))) return silent ?? "modelFailed";
+    }
+    return null;
   }
 
   // A plan or a draft can be longer than the answer beside it, so no whole text makes up for one that was cut.
@@ -314,10 +320,14 @@ export function runEnding(recorded: EndingEvidence): RunEnding {
   const agent = lastOf(steps.filter(step => evidence.agents.has(step.id))), around = steps.filter(step => step === agent || step.id === reply.spanId || outer.has(step.id) && last?.above.includes(step.id));
   // With several calls below it, a step may add up all their reasons, and only the last one is about the end.
   for (const step of around) if (step.attributes) {
-    const reasons = [...finishReasons(step.attributes), ...lastMessageReasons(step.attributes)], final = reasons.length > 1 && calls.filter(call => call.above.includes(step.id)).length > 1 ? reasons.slice(-1) : reasons;
+    const stated = lastMessageReasons(step.attributes), reasons = finishReasons(step.attributes), final = reasons.length > 1 && calls.filter(call => call.above.includes(step.id)).length > 1 ? reasons.slice(-1) : reasons;
     const found = stopped(final);
     if (found) return found;
     if (final.some(reason => BROKEN_OFF.test(reason))) return "modelFailed";
+    // The last message can only add a problem, because it may be older than the end that the step states.
+    const said = stopped(stated);
+    if (said) return said;
+    if (stated.some(reason => BROKEN_OFF.test(reason))) return "modelFailed";
   }
   // Where nobody recorded the reply, a title after an open request for a tool would stand for it. A call that goes on was shown the request, what the tool returned, or exactly the same once more.
   if (reply.unrecorded && !author) {
@@ -340,8 +350,10 @@ export function runEnding(recorded: EndingEvidence): RunEnding {
   const said = last ? written(last).text : "";
   if (last?.finish.every(reason => NO_REASON.test(reason)) && !/^\s*[[{]|[[({]\s*$/.test(said) && stopsInside(said)) return "unreadable";
   // The model waited for a tool that crashed, and never got to answer. What the agent returned is its own fixed text.
-  if (last && !author && texts.length && isOpenRequest(last, written(last).asks) && !evidence.answersWithTool?.(last.id)
-    && lastOf(steps.filter(step => step.type === "TOOL_CALL" && !step.above.some(id => tools.has(id)) && startOf(step) >= startOf(last)))?.failed) return "failed";
+  if (last && !author && texts.length && isOpenRequest(last, written(last).asks) && !evidence.answersWithTool?.(last.id)) {
+    const ran = steps.filter(step => step.type === "TOOL_CALL" && !step.above.some(id => tools.has(id)) && startOf(step) >= startOf(last)), nameOf = (step: EndingStep) => firstOf(step, TOOL_NAMES);
+    if (ran.some(step => step.failed && !ran.some(other => !other.failed && isAfter(other, step) && nameOf(other) === nameOf(step)))) return "failed";
+  }
   // Nobody recorded a reply of the agent, and the last thing that the model did was to ask for a tool. A loop that reached its limit ends like this.
   return last && reply.unrecorded && isOpenRequest(last, written(last).asks) && !evidence.answersWithTool?.(last.id) ? "unanswered" : "finished";
 }

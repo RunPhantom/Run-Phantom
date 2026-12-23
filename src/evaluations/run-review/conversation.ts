@@ -160,12 +160,14 @@ export interface Exchange {
   outputRecorded: boolean;
 }
 
-/** Some exporters write the number that Gemini uses for a reason. */
-const GEMINI_REASONS = ["unspecified", "stop", "max_tokens", "safety", "recitation", "other", "blocklist", "prohibited_content", "spii", "malformed_function_call"];
+/** Some exporters write the number that Gemini uses for a reason. A number that says nothing is wrong, or that is not known, must not stand before a reason in the response. */
+const GEMINI_REASONS: Readonly<Record<number, string>> = { 2: "max_tokens", 3: "safety", 4: "recitation", 6: "blocklist", 7: "prohibited_content", 8: "spii", 9: "malformed_function_call" };
+/** Some servers give the number of the token that ended the text. */
+const isTokenNumber = (key: string, value: unknown) => /stop_?reason/i.test(key) && /^\s*\d+\s*$/.test(String(value));
 function collectReasons(value: unknown, found: string[], depth = 0): void {
   if (depth > 6) return;
   const parsed = typeof value === "string" && /^\s*[[{]/.test(value) ? parseJsonOrRaw(value) : value;
-  if (typeof parsed === "number" || typeof parsed === "string" && /^\d{1,2}$/.test(parsed.trim())) found.push(GEMINI_REASONS[Number(parsed)] ?? "other");
+  if (typeof parsed === "number" || typeof parsed === "string" && /^\s*\d+\s*$/.test(parsed)) { const known = GEMINI_REASONS[Number(parsed)]; if (known) found.push(known); }
   else if (typeof parsed === "string") { if (bare(parsed)) found.push(bare(parsed)); }
   else if (Array.isArray(parsed)) for (const item of parsed) collectReasons(item, found, depth + 1);
   else if (isObject(parsed) && typeof parsed.unified === "string") collectReasons(parsed.unified, found, depth + 1);
@@ -192,7 +194,7 @@ function nestedFinish(value: unknown, found: string[], part = false, depth = 0):
   // Anthropic, Ollama and OpenTelemetry put the reason beside the message, Gemini beside its content, Bedrock beside its output and most SDKs beside the usage.
   const { content, output, message } = fields, holds = part || typeof fields.role === "string" || isObject(message) || fields.done === true || isObject(content) && (Array.isArray(content.parts) || typeof content.role === "string")
     || isObject(output) && isObject(output.message) || typeof fields.generation === "string" && Object.hasOwn(fields, "prompt_token_count") || USAGE.some(key => isObject(fields[key]));
-  if (holds) for (const [key, item] of Object.entries(fields)) if (FINISH_KEY.test(key)) collectReasons(item, found);
+  if (holds) for (const [key, item] of Object.entries(fields)) if (FINISH_KEY.test(key) && !isTokenNumber(key, item)) collectReasons(item, found);
   // Titan on Bedrock.
   if (Array.isArray(fields.results)) for (const item of fields.results) if (isObject(item) && typeof item.outputText === "string") collectReasons(item.completionReason, found);
   for (const key of PARTS) if (fields[key] && typeof fields[key] === "object") nestedFinish(fields[key], found, true, depth + 1);
@@ -200,7 +202,7 @@ function nestedFinish(value: unknown, found: string[], part = false, depth = 0):
 /** The reasons that the attributes of a step state directly. */
 export function finishReasons(attributes: Fields): string[] {
   const found: string[] = [];
-  for (const [key, value] of Object.entries(attributes)) if (FINISH_KEY.test(key)) collectReasons(value, found);
+  for (const [key, value] of Object.entries(attributes)) if (FINISH_KEY.test(key) && !isTokenNumber(key, value)) collectReasons(value, found);
   return lastPlaces(found);
 }
 const ADK_RESPONSE = "gcp.vertex.agent.llm_response";
