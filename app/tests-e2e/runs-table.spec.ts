@@ -58,12 +58,14 @@ test.beforeEach(async ({ page }) => {
 
 test("runs table sorts on the server and keeps the sort in the URL", async ({ page, runPhantom }) => {
   await seedThree(runPhantom.url);
+  await page.setViewportSize({ width: 1680, height: 900 });
   await page.goto(`${runPhantom.url}/runs`);
   await expect(rows(page)).toHaveCount(3);
   await expect.poll(() => rowIds(page)).toEqual([BROKEN, PRICEY, CHEAP]);
   await expect(page.getByRole("columnheader", { name: "Agent", exact: true })).toBeVisible();
   const cheapCells = page.locator(`[data-run-id="${CHEAP}"]`).getByRole("gridcell");
-  await expect(cheapCells.nth(3)).toHaveText("billing_agent");
+  await expect(cheapCells.nth(1)).toHaveText("Summarise invoice 17");
+  await expect(cheapCells.nth(4)).toHaveText("billing_agent");
   await expect(cheapCells.nth(9)).toContainText("—");
   await expect(page.locator(`[data-run-id="${BROKEN}"]`).getByRole("gridcell").nth(9)).toHaveText("1");
 
@@ -87,10 +89,14 @@ test("runs filters live in the URL, survive a reload and clear in one step", asy
   await seedThree(runPhantom.url);
   await page.goto(`${runPhantom.url}/runs?status=failed`);
   await expect.poll(() => rowIds(page)).toEqual([BROKEN]);
-  await expect(page.getByRole("button", { name: "Failed", exact: true })).toHaveAttribute("aria-pressed", "true");
+  const status = page.getByRole("button", { name: "Status: Failed", exact: true });
+  await status.click();
+  await expect(page.getByRole("checkbox", { name: "Failed", exact: true })).toBeChecked();
   await expect(page.locator(`[data-run-id="${BROKEN}"] [data-run-list-status]`)).toHaveAttribute("data-run-list-status", "failed");
 
-  await page.getByRole("button", { name: "Failed", exact: true }).click();
+  await page.getByRole("checkbox", { name: "Failed", exact: true }).uncheck();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Status", exact: true })).toBeFocused();
   await page.getByRole("combobox", { name: "Agent" }).selectOption("billing_agent");
   await expect(page).toHaveURL(/agent=billing_agent/);
   await expect.poll(() => rowIds(page)).toEqual([BROKEN, CHEAP]);
@@ -116,7 +122,7 @@ test("saved views keep filters and columns, list in the sidebar with a live coun
   await page.goto(`${runPhantom.url}/runs?agent=billing_agent`);
   await expect(rows(page)).toHaveCount(2);
 
-  await page.getByRole("button", { name: "Columns" }).click();
+  await page.getByRole("button", { name: "Display" }).click();
   await page.getByRole("checkbox", { name: "Input" }).uncheck();
   await page.keyboard.press("Escape");
   await expect(page.getByRole("columnheader", { name: "Input" })).toHaveCount(0);
@@ -136,7 +142,7 @@ test("saved views keep filters and columns, list in the sidebar with a live coun
   await expect(link).toHaveAccessibleDescription("3 matching runs", { timeout: 15_000 });
 
   await page.goto(`${runPhantom.url}/runs`);
-  await page.getByRole("button", { name: "Columns" }).click();
+  await page.getByRole("button", { name: "Display" }).click();
   await page.getByRole("checkbox", { name: "Input" }).check();
   await page.keyboard.press("Escape");
   await link.click();
@@ -199,18 +205,11 @@ test("bulk delete asks in an accessible dialog and removes only the chosen runs"
   expect(stored.map(run => run.id).sort()).toEqual([CHEAP, BROKEN].sort());
 });
 
-test("clear all states the count, says filters do not apply and gives focus back", async ({ page, runPhantom }) => {
+test("clearing the selection gives focus back, and deleting everything is left to Settings", async ({ page, runPhantom }) => {
   await seedThree(runPhantom.url);
   await page.goto(`${runPhantom.url}/runs?status=failed`);
   await expect(rows(page)).toHaveCount(1);
-  const trigger = page.getByRole("button", { name: "Clear all runs", exact: true });
-  await trigger.click();
-  const confirm = page.getByRole("alertdialog", { name: "Clear all runs?" });
-  await expect(confirm).toContainText("All 3 captured runs on this machine are deleted");
-  await expect(confirm).toContainText("The filters do not apply: this is not limited to the 1 matching run shown.");
-  await page.keyboard.press("Escape");
-  await expect(confirm).toHaveCount(0);
-  await expect(trigger).toBeFocused();
+  await expect(page.getByRole("button", { name: /clear all runs/i })).toHaveCount(0);
 
   await page.getByRole("checkbox", { name: "Select billing_agent" }).check();
   const bar = page.getByRole("region", { name: "Selected runs" });
@@ -325,4 +324,118 @@ test("mobile shows run cards instead of the table", async ({ page, runPhantom })
   await cards.first().getByRole("button").click();
   await expect(page).toHaveURL(new RegExp(`/runs/${BROKEN}$`));
   await expect(page.getByRole("button", { name: "Back to runs" })).toBeVisible();
+});
+
+test("the first run is in view without scrolling, and its input comes first", async ({ page, runPhantom }) => {
+  await seedThree(runPhantom.url);
+  for (const { width, height, top } of [{ width: 1440, height: 900, top: 190 }, { width: 390, height: 844, top: 200 }]) {
+    await page.setViewportSize({ width, height });
+    await page.goto(`${runPhantom.url}/runs`);
+    const first = page.locator("#runphantom-main [data-run-id]").first();
+    await expect(first).toBeInViewport({ ratio: 1 });
+    expect((await first.boundingBox())!.y, `first run at ${width}px`).toBeLessThanOrEqual(top);
+    await expect(first).toContainText("Refund order A1005");
+    await expect(first.locator("[data-run-list-status]")).toHaveText(/Run failed$/);
+  }
+});
+
+test("the status menu counts runs under the other filters", async ({ page, runPhantom }) => {
+  await seedThree(runPhantom.url);
+  await page.goto(`${runPhantom.url}/runs?agent=billing_agent`);
+  await page.getByRole("button", { name: "Status", exact: true }).click();
+  const menu = page.getByRole("group", { name: "Status" });
+  await expect(menu.getByText(/^Completed\s*1$/)).toBeVisible();
+  await expect(menu.getByText(/^Failed\s*1$/)).toBeVisible();
+  await expect(menu.getByText(/^Unknown\s*0$/)).toBeVisible();
+  await menu.getByRole("checkbox", { name: "Failed", exact: true }).check();
+  await menu.getByRole("checkbox", { name: "Unknown", exact: true }).check();
+  await expect(page).toHaveURL(/status=failed(?:%2C|,)unknown/);
+  await expect.poll(() => rowIds(page)).toEqual([BROKEN]);
+  await expect(page.getByRole("button", { name: "Status: 2 chosen", exact: true })).toBeVisible();
+});
+
+test("a row's actions open by mouse and by keyboard, and give focus back", async ({ page, runPhantom }) => {
+  await seedThree(runPhantom.url);
+  await page.goto(`${runPhantom.url}/runs`);
+  await expect(rows(page)).toHaveCount(3);
+  await page.getByRole("grid", { name: "Runs" }).focus();
+  await page.keyboard.press("Shift+F10");
+  const menu = page.getByRole("menu", { name: /^Actions for billing_agent/ });
+  await expect(menu.getByRole("menuitem", { name: "Open run" })).toBeFocused();
+  await expect(menu.getByRole("menuitem")).toHaveText([/^Open run$/, /^Create regression case$/, /^Send to review$/, /^Copy run ID/]);
+  await page.keyboard.press("Escape");
+  await expect(menu).toHaveCount(0);
+  await expect(page.getByRole("grid", { name: "Runs" })).toBeFocused();
+
+  const pricey = page.locator(`[data-run-id="${PRICEY}"]`);
+  await pricey.hover();
+  await expect(pricey.locator("[data-run-short-id]")).toBeVisible();
+  await pricey.getByRole("button", { name: /^Actions for research_agent/ }).click();
+  await page.getByRole("menuitem", { name: "Send to review" }).click();
+  await expect(page).toHaveURL(new RegExp(`/review-queues\\?runId=${PRICEY}$`));
+});
+
+test("a row's menu stays with its run while the list scrolls or new runs arrive", async ({ page, runPhantom }) => {
+  for (let index = 0; index < 40; index++) await postRun(runPhantom.url, { id: `b${String(index).padStart(31, "0")}`, agent: "shop_agent", input: `Order ${index}`, inputTokens: 10, outputTokens: 5, durationMs: 500, startedAgoMs: HOUR + index * 60_000 });
+  await page.goto(`${runPhantom.url}/runs`);
+  await expect(rows(page).first()).toBeVisible();
+  // A row that is only partly in view scrolls when it becomes the active one.
+  const scroller = page.locator("div:has(> [role=grid])");
+  const cut = await scroller.evaluate(element => { const bottom = element.getBoundingClientRect().bottom; return [...element.querySelectorAll("[data-run-id]")].find(row => { const box = row.getBoundingClientRect(); return box.top < bottom - 8 && box.bottom > bottom + 1; })?.getAttribute("data-run-id") ?? null; });
+  const row = cut ? page.locator(`[role=row][data-run-id="${cut}"]`) : rows(page).nth(5);
+  await row.hover({ position: { x: 300, y: 5 } });
+  await row.getByRole("button", { name: /^Actions for/ }).click({ position: { x: 14, y: 4 } });
+  const menu = page.getByRole("menu");
+  await expect(menu.getByRole("menuitem", { name: "Open run" })).toBeFocused();
+  const gap = async () => { const [m, b] = [await menu.boundingBox(), await row.getByRole("button", { name: /^Actions for/ }).boundingBox()]; return Math.min(Math.abs(m!.y - b!.y - b!.height), Math.abs(b!.y - m!.y - m!.height)); };
+  expect(await gap()).toBeLessThan(6);
+  await page.keyboard.press("x");
+  await expect(page.locator("[role=row][aria-selected=true]")).toHaveCount(0);
+  await postRun(runPhantom.url, { id: PRICEY, agent: "shop_agent", input: "Newest order", inputTokens: 10, outputTokens: 5, durationMs: 500, startedAgoMs: 1000 });
+  await expect(page.getByRole("button", { name: "1 new run" })).toBeVisible();
+  expect(await gap()).toBeLessThan(6);
+  await row.getByRole("button", { name: /^Actions for/ }).click({ position: { x: 14, y: 4 } });
+  await expect(menu).toHaveCount(0);
+});
+
+test("a saved view with a long name keeps its actions on screen and its filters readable", async ({ page, runPhantom }) => {
+  await seedThree(runPhantom.url);
+  const name = "Refund runs of the billing agent that need a second look";
+  const { view } = await (await page.request.post(`${runPhantom.url}/api/saved-views`, { data: { name, filters: { agent: "billing_agent" }, columns: null } })).json() as { view: { id: string } };
+  for (const width of [1440, 1200, 1024, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`${runPhantom.url}/runs?view=${view.id}&agent=billing_agent&window=24h`);
+    await expect(page.getByText("unsaved changes")).toBeInViewport({ ratio: 1 });
+    await expect(page.getByText("Live", { exact: true }).first()).toBeInViewport({ ratio: 1 });
+    await expect(page.getByRole("heading", { name }).getByTitle(name)).toBeVisible();
+    for (const action of ["Save changes", "Rename", "Delete view"]) await expect(page.getByRole("button", { name: action, exact: true })).toBeInViewport({ ratio: 1 });
+    if (width > 390) expect((await page.getByRole("combobox", { name: "Agent" }).boundingBox())!.width).toBeGreaterThanOrEqual(96);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0);
+  }
+});
+
+test("the open status menu follows new runs", async ({ page, runPhantom }) => {
+  await seedThree(runPhantom.url);
+  await page.goto(`${runPhantom.url}/runs`);
+  await page.getByRole("button", { name: "Status", exact: true }).click();
+  const failed = page.locator("label", { hasText: "Failed" });
+  await expect(failed).toContainText("1");
+  await postRun(runPhantom.url, { id: "a1000000000000000000000000000004", agent: "billing_agent", input: "Again", inputTokens: 10, outputTokens: 5, durationMs: 500, failed: true, startedAgoMs: 1000 });
+  await expect(failed).toContainText("2", { timeout: 8000 });
+});
+
+test("Save from the More menu on a phone takes focus and gives it back, and a tablet has one Save", async ({ page, runPhantom }) => {
+  await seedThree(runPhantom.url);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${runPhantom.url}/runs/${CHEAP}`);
+  const more = page.getByRole("button", { name: "More actions" });
+  await more.click();
+  await page.getByRole("menuitem", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("dialog", { name: /folder$/ }).getByRole("button", { name: "Unfiled" })).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(more).toBeFocused();
+  await page.setViewportSize({ width: 900, height: 844 });
+  await expect(page.getByRole("button", { name: "Saved", exact: true })).toBeVisible();
+  await more.click();
+  await expect(page.getByRole("menuitem", { name: /^Saved?$/ })).toHaveCount(0);
 });

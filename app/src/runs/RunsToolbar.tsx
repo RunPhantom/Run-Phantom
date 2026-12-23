@@ -1,18 +1,23 @@
-import { useEffect, useId, useRef, useState } from "react";
-import { Columns3, Search, SlidersHorizontal, X } from "lucide-react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useQueries } from "@tanstack/react-query";
+import { ChevronDown, Columns3, Search, SlidersHorizontal, X } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { fieldClassName } from "@/components/ui/input";
 import {
   RUNS_TABLE_COLUMNS,
   RUNS_TABLE_REQUIRED_COLUMNS,
   RUNS_VIEW_STATUSES,
+  filtersToSearchParams,
   hasActiveFilters,
+  runsListQuery,
   type RunsTableColumn,
   type RunsViewFilters,
   type RunsViewStatus,
   type RunsViewWindow,
 } from "../../../src/saved-views-protocol";
+import { listRunsPage } from "../api/runs";
 import { COLUMN_META, type RunsDensity } from "./table-model";
+import { ToolbarPanel, chip, chipIdle, chipOn, panelRow } from "./ToolbarPanel";
 
 export const STATUS_FILTER_LABELS: Record<RunsViewStatus, { label: string; title: string }> = {
   running: { label: "Running", title: "Not finished yet: spans arrived in the last 10 minutes" },
@@ -26,21 +31,22 @@ export const STATUS_FILTER_LABELS: Record<RunsViewStatus, { label: string; title
 
 export const WINDOW_LABELS: Record<RunsViewWindow | "all", string> = { "1h": "Last hour", "24h": "Last 24 hours", "7d": "Last 7 days", "30d": "Last 30 days", all: "All time" };
 
-const SEARCH_DEBOUNCE_MS = 250;
-const chip = "inline-flex h-8 items-center gap-1.5 rounded-control border px-2 text-[12px] font-medium transition-[background-color,border-color,color] duration-fast ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-rp-blue";
-const chipIdle = "border-rp-line bg-rp-surface text-rp-ink-soft hover:border-rp-wash-border hover:bg-rp-wash hover:text-rp-ink";
-const chipOn = "border-rp-wash-border bg-rp-wash text-rp-blue";
-const selectClass = cn(fieldClassName, "rp-select h-8 w-auto max-w-[156px] cursor-pointer py-0 pl-2.5 pr-8 text-[12px]");
+const SEARCH_DEBOUNCE_MS = 250, COUNT_REFRESH_MS = 5_000;
+const selectClass = cn(fieldClassName, "rp-select h-8 w-auto min-w-[96px] max-w-[140px] cursor-pointer text-ellipsis py-0 pl-2.5 pr-8 text-[12px]");
 
 export interface RunsToolbarProps {
   filters: RunsViewFilters;
   agents: readonly string[];
   models: readonly string[];
   compact: boolean;
+  /** The filters get a line of their own, below a saved view's name and actions. */
+  ownRow?: boolean;
   searchRef: React.RefObject<HTMLInputElement | null>;
   /** Applies a change on top of the latest filters, so quick successive edits do not undo each other. */
   onChange: (patch: Partial<RunsViewFilters>) => void;
   onClear: () => void;
+  /** Actions that share the search row on a small screen. */
+  trailing?: ReactNode;
 }
 
 export function RunsToolbar(props: RunsToolbarProps) {
@@ -61,13 +67,6 @@ export function RunsToolbar(props: RunsToolbarProps) {
     return () => window.clearTimeout(timer);
   }, [search]);
 
-  const statuses = new Set(filters.status ?? []);
-  const toggleStatus = (status: RunsViewStatus) => {
-    const next = new Set(statuses);
-    if (next.has(status)) next.delete(status); else next.add(status);
-    const list = RUNS_VIEW_STATUSES.filter(item => next.has(item));
-    props.onChange({ status: list.length && list.length < RUNS_VIEW_STATUSES.length ? list : undefined });
-  };
   const windowValue: RunsViewWindow | "all" | "custom" = filters.window ?? (filters.since !== undefined || filters.until !== undefined ? "custom" : "all");
   const agentOptions = filters.agent && !agents.includes(filters.agent) ? [filters.agent, ...agents] : agents;
   const modelOptions = filters.model && !models.includes(filters.model) ? [filters.model, ...models] : models;
@@ -77,8 +76,8 @@ export function RunsToolbar(props: RunsToolbarProps) {
   const panelId = useId();
 
   return (
-    <div className="flex flex-wrap items-center gap-2" role="search" aria-label="Filter runs">
-      <div className={cn("relative", compact ? "min-w-0 flex-1" : "w-[220px]")}>
+    <div className={cn("flex min-w-0 flex-1 flex-wrap items-center gap-2", (compact || props.ownRow) && "basis-full", props.ownRow && !compact && "order-last")} role="search" aria-label="Filter runs">
+      <div className={cn("relative", compact ? "min-w-[140px] flex-1" : "min-w-[132px] max-w-[260px] flex-1")}>
         <Search aria-hidden="true" className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-rp-ink-faint" />
         <input
           ref={props.searchRef}
@@ -109,16 +108,9 @@ export function RunsToolbar(props: RunsToolbarProps) {
           <SlidersHorizontal aria-hidden="true" className="size-3.5" />Filters{activeCount > 0 && <span className="font-mono">{activeCount}</span>}
         </button>
       )}
-      <div id={panelId} className={cn("flex-wrap items-center gap-2", compact && "w-full", compact && !filtersOpen ? "hidden" : "flex")}>
-      <div role="group" aria-label="Status" className="flex flex-wrap items-center gap-1">
-        {RUNS_VIEW_STATUSES.map(status => (
-          <button key={status} type="button" aria-pressed={statuses.has(status)} title={STATUS_FILTER_LABELS[status].title}
-            onClick={() => toggleStatus(status)} className={cn(chip, statuses.has(status) ? chipOn : chipIdle)}>
-            {STATUS_FILTER_LABELS[status].label}
-          </button>
-        ))}
-      </div>
-
+      {compact && <div className="flex items-center gap-2">{props.trailing}</div>}
+      <div id={panelId} className={cn("items-center gap-2", compact ? "w-full flex-wrap" : "contents", compact && (filtersOpen ? "flex" : "hidden"))}>
+      <StatusMenu filters={filters} onChange={props.onChange} />
       <select aria-label="Agent" className={cn(selectClass, !filters.agent && "text-rp-ink-muted")} value={filters.agent ?? ""}
         onChange={event => props.onChange({ agent: event.target.value || undefined })}>
         <option value="">All agents</option>
@@ -138,72 +130,91 @@ export function RunsToolbar(props: RunsToolbarProps) {
         {(Object.keys(WINDOW_LABELS) as (RunsViewWindow | "all")[]).map(value => <option key={value} value={value}>{WINDOW_LABELS[value]}</option>)}
         {windowValue === "custom" && <option value="custom">Custom range</option>}
       </select>
-
-      </div>
       {active && (
         <button type="button" onClick={props.onClear} className="h-8 rounded-control px-2 text-[12px] font-medium text-rp-blue hover:bg-rp-row-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-rp-blue">
           Clear filters
         </button>
       )}
-
+      </div>
     </div>
   );
 }
 
-export function DensityToggle({ density, onChange }: { density: RunsDensity; onChange: (density: RunsDensity) => void }) {
+/** What the table shows: how tall its rows are and which columns it has. */
+export function DisplayOptions({ columns, narrowHidden = [], onToggle, density, onDensity }: {
+  columns: readonly RunsTableColumn[];
+  narrowHidden?: readonly RunsTableColumn[];
+  onToggle: (column: RunsTableColumn) => void;
+  density: RunsDensity;
+  onDensity: (density: RunsDensity) => void;
+}) {
+  const heading = "rp-type-eyebrow px-2 pb-1 pt-1 text-rp-ink-subtle";
+  const densityId = useId();
   return (
-    <div role="group" aria-label="Row density" className="flex h-8 items-center rounded-control border border-rp-line bg-rp-surface p-0.5">
-      {(["comfortable", "compact"] as const).map(value => (
-        <button key={value} type="button" aria-pressed={density === value} onClick={() => onChange(value)}
-          className={cn("h-6 rounded-[2px] px-2 text-[12px] font-medium transition-colors duration-fast ease-out focus-visible:outline focus-visible:outline-2 focus-visible:outline-rp-blue",
-            density === value ? "bg-rp-wash text-rp-blue" : "text-rp-ink-muted hover:text-rp-ink")}>
-          {value === "comfortable" ? "Comfortable" : "Compact"}
-        </button>
-      ))}
-    </div>
+    <ToolbarPanel name="Table display" align="right" label={<><Columns3 aria-hidden="true" className="size-3.5" /><span data-toolbar-label>Display</span></>}>
+      <div role="radiogroup" aria-labelledby={densityId}>
+        <p id={densityId} className={heading}>Row height</p>
+        {(["comfortable", "compact"] as const).map(value => (
+          <label key={value} className={cn(panelRow, "cursor-pointer text-rp-ink hover:bg-rp-row-hover")}>
+            <input type="radio" name="runs-density" className="rp-checkbox" checked={density === value} onChange={() => onDensity(value)} />
+            {value === "comfortable" ? "Comfortable" : "Compact"}
+          </label>
+        ))}
+      </div>
+      <p aria-hidden="true" className={cn(heading, "mt-1 border-t border-rp-line-muted pt-2")}>Columns</p>
+      {RUNS_TABLE_COLUMNS.map(column => {
+        const required = RUNS_TABLE_REQUIRED_COLUMNS.includes(column);
+        return (
+          <label key={column} className={cn(panelRow, required ? "text-rp-ink-subtle" : "cursor-pointer text-rp-ink hover:bg-rp-row-hover")}>
+            <input type="checkbox" className="rp-checkbox" checked={columns.includes(column)} disabled={required} onChange={() => onToggle(column)} />
+            {COLUMN_META[column].label}
+            {required && <span className="ml-auto text-[11px]">Always shown</span>}
+            {narrowHidden.includes(column) && <span className="ml-auto text-[11px] text-rp-ink-subtle">Needs a wider window</span>}
+          </label>
+        );
+      })}
+    </ToolbarPanel>
   );
 }
 
-export function ColumnChooser({ columns, narrowHidden = [], onToggle }: { columns: readonly RunsTableColumn[]; narrowHidden?: readonly RunsTableColumn[]; onToggle: (column: RunsTableColumn) => void }) {
-  const [open, setOpen] = useState(false);
-  const panelId = useId();
-  const root = useRef<HTMLDivElement>(null);
-  const trigger = useRef<HTMLButtonElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const onPointer = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) setOpen(false); };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); setOpen(false); trigger.current?.focus(); }
+/** Runs per status under the other filters. Read only while the menu is open. */
+function useStatusCounts(filters: RunsViewFilters, open: boolean) {
+  return useQueries({ queries: RUNS_VIEW_STATUSES.map(status => {
+    const query = { ...filters, status: [status] };
+    return {
+      queryKey: ["runs", "status-count", filtersToSearchParams(query).toString()],
+      queryFn: ({ signal }: { signal: AbortSignal }) => listRunsPage({ ...runsListQuery(query, Date.now()), limit: "1" }, signal).then(page => page.total),
+      enabled: open, staleTime: 0, refetchInterval: COUNT_REFRESH_MS,
     };
-    document.addEventListener("pointerdown", onPointer);
-    document.addEventListener("keydown", onKey, true);
-    root.current?.querySelector<HTMLInputElement>("input:not(:disabled)")?.focus();
-    return () => { document.removeEventListener("pointerdown", onPointer); document.removeEventListener("keydown", onKey, true); };
-  }, [open]);
+  }) });
+}
+
+function StatusMenu({ filters, onChange }: { filters: RunsViewFilters; onChange: RunsToolbarProps["onChange"] }) {
+  const [open, setOpen] = useState(false);
+  const counts = useStatusCounts(filters, open);
+  // The URL follows a moment later. Until then the ticks are kept here, so a quick second one builds on the first.
+  const applied = (filters.status ?? []).join(",");
+  const [chosen, setChosen] = useState<readonly RunsViewStatus[]>(filters.status ?? []);
+  useEffect(() => { setChosen(applied ? applied.split(",") as RunsViewStatus[] : []); }, [applied]);
+  const onToggle = (status: RunsViewStatus) => {
+    const next = RUNS_VIEW_STATUSES.filter(item => chosen.includes(item) !== (item === status));
+    setChosen(next);
+    onChange({ status: next.length && next.length < RUNS_VIEW_STATUSES.length ? next : undefined });
+  };
+  const label = chosen.length === 0 ? "Status" : chosen.length === 1 ? `Status: ${STATUS_FILTER_LABELS[chosen[0]!].label}` : `Status: ${chosen.length} chosen`;
   return (
-    <div ref={root} className="relative">
-      <button ref={trigger} type="button" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen(value => !value)}
-        className={cn(chip, open ? chipOn : chipIdle)}>
-        <Columns3 aria-hidden="true" className="size-3.5" />Columns
-      </button>
-      {open && (
-        <fieldset id={panelId} className="absolute right-0 top-9 z-30 w-56 rounded-md border border-rp-line bg-rp-surface p-2 shadow-e3"
-          onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null) && event.relatedTarget !== trigger.current) setOpen(false); }}>
-          <legend className="sr-only">Visible columns</legend>
-          <p aria-hidden="true" className="rp-type-eyebrow px-2 pb-1 pt-1 text-rp-ink-subtle">Columns</p>
-          {RUNS_TABLE_COLUMNS.map(column => {
-            const required = RUNS_TABLE_REQUIRED_COLUMNS.includes(column);
-            return (
-              <label key={column} className={cn("flex h-8 items-center gap-2 rounded-control px-2 text-[13px]", required ? "text-rp-ink-subtle" : "cursor-pointer text-rp-ink hover:bg-rp-row-hover")}>
-                <input type="checkbox" className="rp-checkbox" checked={columns.includes(column)} disabled={required} onChange={() => onToggle(column)} />
-                {COLUMN_META[column].label}
-                {required && <span className="ml-auto text-[11px]">Always shown</span>}
-                {narrowHidden.includes(column) && <span className="ml-auto text-[11px] text-rp-ink-subtle">Needs a wider window</span>}
-              </label>
-            );
-          })}
-        </fieldset>
-      )}
-    </div>
+    <ToolbarPanel name="Status" active={chosen.length > 0} onOpenChange={setOpen}
+      label={<>{label}<ChevronDown aria-hidden="true" className="size-3.5 text-rp-ink-subtle" /></>}>
+      {RUNS_VIEW_STATUSES.map((status, index) => {
+        const { label: name, title } = STATUS_FILTER_LABELS[status], count = counts[index]!;
+        return (
+          <label key={status} title={title} className={cn(panelRow, "cursor-pointer text-rp-ink hover:bg-rp-row-hover")}>
+            <input type="checkbox" aria-label={name} className="rp-checkbox" checked={chosen.includes(status)} onChange={() => onToggle(status)} />
+            {name}
+            <span className="ml-auto font-mono text-[12px] tabular-nums text-rp-ink-subtle">{count.data !== undefined ? count.data.toLocaleString("en-US") : count.isError ? <span title="This count could not be loaded">?</span> : "…"}</span>
+          </label>
+        );
+      })}
+    </ToolbarPanel>
   );
 }
