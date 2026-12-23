@@ -3,6 +3,7 @@ import { createRequire } from "node:module";
 import { Markdown } from "../app/src/components/Markdown";
 import { looksLikeMarkdown } from "../app/src/components/run-detail/span-details";
 import { assertTreeWithinLimits, markdownHold, type TreeNode } from "../app/src/utils/markdown-guard";
+import { escapeEmptyOrderedListMarkers, escapeXmlTags } from "../app/src/utils/markdown-normalize";
 const appRequire = createRequire(new URL("../app/package.json", import.meta.url));
 const { renderToStaticMarkup } = appRequire("react-dom/server");
 const { createElement } = appRequire("react");
@@ -193,4 +194,62 @@ test("many tiny blocks share one parser run, so a link finds its definition", ()
   const html = render("[docs]\n\n" + "a\n=\n".repeat(7_900) + "\n[docs]: https://docs.example/page\n");
   expect(html.match(/<h1/g)).toHaveLength(7_900);
   expect(html).not.toContain("[docs]");
+});
+
+const textOf = (html: string) => html.replace(/<[^>]*>/g, "");
+const buttons = "```vue\n" + Array.from({ length: 45 }, (_, i) => `  <button class="btn" @click="go(${i})">Item ${i}</button>`).join("\n") + "\n```\n";
+const paragraphs = Array.from({ length: 300 }, (_, i) => `Paragraph ${i} here.\n\n`).join("");
+test.each([
+  ["markup in a code block", `Wrap it in a <template> tag, like this:\n\n${buttons}\n## Why it works\n\nThe end.`],
+  ["many paragraphs", `Wrap it in a <template> tag.\n\n${paragraphs}The end.`],
+  ["many paragraphs and maths", `Wrap it in a <select> tag.\n\n$$\n${"a+".repeat(900)}b\n$$\n\n${paragraphs}The end.`],
+])("a tag that never closes hides nothing after its own paragraph: %s", (_name, text) => {
+  const html = render(text);
+  expect(html).not.toContain("data-markdown-plain");
+  expect(textOf(html)).toContain("The end.");
+  if (text.includes("## Why")) { expect(textOf(html)).toContain("Item 44"); expect(html).toContain("<h2"); }
+});
+
+test("a message with too many parts of raw HTML is shown in full as plain text", () => {
+  const text = "<div>b</div>\n\n".repeat(1_200) + "The end.";
+  // The server renderer has no error boundary, so the refusal itself is visible here.
+  expect(() => render(text)).toThrow("too many parts");
+});
+
+test("much raw HTML without maths keeps its formatting", () => {
+  const card = (i: number) => `<div class="card"><h3>Card ${i}</h3><p>${"Some words. ".repeat(24)}</p></div>\n\n`;
+  expect(render(Array.from({ length: 55 }, (_, i) => card(i)).join(""))).toContain("Card 54");
+  expect(render("One paragraph<br>on two lines.\n\n".repeat(560) + "The end.")).toContain("The end.");
+});
+
+test("a self-closing tag of any length is shown", () => {
+  const tag = `<User text="${"word ".repeat(500)}"/>`;
+  expect(escapeXmlTags(`Before ${tag} after`)).toBe(`Before \`${tag}\` after`);
+  expect(textOf(render(`Before\n\n${tag}\n\nAfter`))).toContain("word word word");
+  expect(escapeXmlTags('<A b="1"/> <B> <C /> <D x> <E y/>')).toBe('`<A b="1"/>` <B> `<C />` <D x> `<E y/>`');
+  expect(escapeXmlTags("<A <B c/> <a b/> <A b>c</A>")).toBe("`<A <B c/>` <a b/> <A b>c</A>");
+});
+
+test.each([
+  ["a quote", "> " + "a\n".repeat(16_000)], ["a list item", "- " + "\\\n".repeat(16_000)], ["a footnote", "[^1]: " + "a\n".repeat(16_000)],
+  ["a bracket in a quote", "> [" + "a\n".repeat(16_000)], ["a bracket", "[" + "a\n".repeat(16_000)], ["lines that only look like markers", "> [" + ("a\n".repeat(9) + "[^\n").repeat(1_500)], ["entities after a bracket", "[" + "&a".repeat(16_000)],
+])("many short lines that continue %s are held", (_name, text) => { expect(markdownHold(text)).not.toBeNull(); });
+
+test("long lists and quotes with a marker on each line are not held", () => {
+  for (const marker of ["- ", "> ", "1. "]) expect(markdownHold(`${marker}one line\n`.repeat(2_600))).toBeNull();
+  expect(markdownHold("- one item\n  that goes on\n".repeat(1_100))).toBeNull();
+});
+
+test("a held message shows the captured text, not the text prepared for formatting", () => {
+  const source = "1.\n" + "> ".repeat(300) + "a";
+  const html = renderToStaticMarkup(createElement(Markdown, { source }, escapeEmptyOrderedListMarkers(source))) as string;
+  expect(html).toContain("data-markdown-plain");
+  expect(textOf(html).replaceAll("&gt;", ">")).toEndWith(source);
+});
+
+test("empty list markers are escaped in linear time", () => {
+  expect(escapeEmptyOrderedListMarkers("1.\n2. two\n  3.  \n\nend")).toBe("1\\.\n2. two\n  3\\.\n\nend");
+  const lines = "\n".repeat(400_000), started = performance.now();
+  expect(escapeEmptyOrderedListMarkers(lines)).toBe(lines);
+  expect(performance.now() - started).toBeLessThan(1_000);
 });
