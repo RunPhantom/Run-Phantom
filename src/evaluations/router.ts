@@ -58,6 +58,7 @@ export function createEvaluationRouter(service: EvaluationService, evidence?: { 
   }));
   router.get("/datasets/:id", route((req, res) => res.json(store.getRevision(parseId(req.params.id), version(req.query.version)))));
   router.put("/datasets/:id", route((req, res) => res.status(201).json(service.updateDataset(parseId(req.params.id), req.body))));
+  router.post("/datasets/:id/restore", route((req, res) => res.status(201).json(service.restoreRevision(parseId(req.params.id), req.body))));
   router.delete("/datasets/:id", route((req, res) => { store.deleteDataset(parseId(req.params.id)); res.status(204).end(); }));
   router.get("/runs/:id/snapshot", route((req, res) => {
     res.setHeader("Cache-Control", "no-store");

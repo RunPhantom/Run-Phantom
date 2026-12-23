@@ -1,5 +1,5 @@
 import { apiJson, jsonInit } from "./request";
-import type { CandidatePreview } from "../../../src/evaluations/protocol";
+import type { CandidatePreview, RestoreRequest } from "../../../src/evaluations/protocol";
 import type { Dataset, DatasetRevision, DatasetCaseDraft, DatasetExport, Snapshot, Experiment, ExperimentSummary, ExperimentDraft, Comparison, Review, JudgeSpend } from "../../../src/evaluations/protocol";
 export interface JudgeSpendTotals { experiments: number; experimentsWithJudgeCalls: number; experimentsWithoutUsageRecord: number; spend: JudgeSpend | null }
 export type { Rule, RuleResult, Snapshot, Dataset, DatasetRevision, DatasetCase, DatasetCaseDraft, DatasetExport, Assignment, Experiment, ExperimentSummary, ExperimentDraft, Review, Comparison, Status } from "../../../src/evaluations/protocol";
@@ -21,6 +21,7 @@ export const evaluationsApi = {
     apiJson<CandidatePreview>(datasetPath(revision.datasetId) + "/candidates" + versionQuery(revision.version),
       jsonInit("POST", { datasetHash: revision.hash, runIds }, { signal, cache: "no-store" })),
   revision: (id: string, version?: number) => apiJson<DatasetRevision>(datasetPath(id) + versionQuery(version)),
+  restoreRevision: (id: string, request: RestoreRequest) => apiJson<DatasetRevision>(`${datasetPath(id)}/restore`, jsonInit("POST", request)),
   saveRevision: (id: string, expectedVersion: number, cases: DatasetCaseDraft[]) => apiJson<DatasetRevision>(datasetPath(id), jsonInit("PUT", { expectedVersion, cases })),
   deleteDataset: async (id: string) => {
     const response = await fetch(datasetPath(id), { method: "DELETE" });

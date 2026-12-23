@@ -55,6 +55,7 @@ All paths start with `/api/evaluations`.
 | `GET`, `PUT`, `DELETE /datasets/:id/gate` | Read, set or remove `{ minPassRate, mustPassTags }` |
 | `GET /datasets/:id/history?limit=10` | One verdict per case for the last full results |
 | `GET /datasets/:id/cases/:caseId/history` | Every saved result of a case, with changes marked |
+| `POST /datasets/:id/restore` | Bring back an older revision, or only some of its cases: `{ version, expectedVersion, caseIds? }` |
 | `GET /overview` | The latest result, baseline and gate of each dataset |
 
 `GET /compare` and `GET /experiments/:id/report` accept `baseline=approved`. They never start work. If the baseline is not ready they answer 409 with a `code`: `noBaseline`, `needsRegrade`, `regrading`, `needsConsent` or `candidateOutdated`.

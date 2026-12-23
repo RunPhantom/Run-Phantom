@@ -215,6 +215,8 @@ export interface DatasetCase {
 export interface Dataset { id: string; name: string; latestVersion: number; caseCount: number; createdAt: number }
 export type DatasetSummary = Dataset;
 export interface DatasetRevision { datasetId: string; datasetName: string; version: number; hash: string; cases: DatasetCase[]; createdAt: number }
+/** Without `caseIds`, the older revision becomes the latest as a whole. With them, only those cases come back. */
+export interface RestoreRequest { version: number; expectedVersion: number; caseIds?: string[] }
 export interface DatasetExport { format: "runphantom-evaluations/v1"; name: string; cases: DatasetCaseDraft[] }
 export interface Assignment {
   caseId: string; runId: string; outputSpanId?: string;

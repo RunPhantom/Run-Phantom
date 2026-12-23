@@ -234,3 +234,28 @@
 .evaluation-workspace.check-list-editor { display: grid; gap: 12px; max-width: none; padding: 0; }
 .check-list-editor > * { min-width: 0; }
 .check-list-editor > [data-add-check] { justify-self: start; }
+.revision-changes { display: grid; gap: 10px; justify-items: start; padding: 14px 16px; border: 1px solid var(--rp-line); border-radius: var(--rp-radius-md); font-size: 13px; line-height: 20px; overflow-wrap: anywhere; }
+.revision-changes > *, .revision-changes > details > div { min-width: 0; max-width: 100%; }
+.revision-changes h2 { font-size: 13px; line-height: 20px; font-weight: 600; }
+.revision-changes > details, .revision-change-list { width: 100%; }
+.revision-changes summary { cursor: pointer; padding-right: 6px; font-weight: 500; }
+.revision-change-list dl li { white-space: pre-wrap; }
+.revision-changes > details > div { padding-top: 10px; }
+.revision-change-list { border-top: 1px solid var(--rp-line-muted); }
+.revision-change-list > li { display: grid; gap: 6px; padding: 8px 0; border-bottom: 1px solid var(--rp-line-muted); }
+.revision-change-head { display: grid; grid-template-columns: 104px minmax(0, 1fr) auto; align-items: center; gap: 4px 12px; min-height: 32px; }
+.revision-change-kind { color: var(--rp-ink-muted); font-size: 12px; }
+.revision-change-list > li > details { margin-left: 116px; font-size: 12px; }
+.revision-change-list dl { display: grid; gap: 8px; padding-top: 6px; }
+.revision-change-list dt { color: var(--rp-ink-muted); }
+.revision-change-list :is(ins, del) { text-underline-offset: 3px; }
+.revision-change-list ins { background: var(--rp-success-soft); color: var(--rp-success); }
+.revision-change-list del { background: var(--rp-danger-soft); color: var(--rp-danger); }
+.revision-diff { max-height: 200px; overflow: auto; white-space: pre-wrap; }
+.revision-diff:focus-visible { outline: 2px solid var(--rp-focus); outline-offset: 2px; }
+@media (max-width: 600px) {
+  .revision-change-head { grid-template-columns: minmax(0, 1fr) auto; }
+  .revision-change-kind { grid-column: 1 / -1; }
+  .revision-change-list > li > details { margin-left: 0; }
+  .revision-changes :is(summary, .revision-change-head > a) { display: inline-flex; align-items: center; min-height: 44px; }
+}
