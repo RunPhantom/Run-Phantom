@@ -19,7 +19,7 @@ import { openInBrowser } from "./open-browser";
 import { SOURCE_ENTRY } from "./source-paths";
 import { cmdCodingHooks } from "./coding-hooks/commands";
 import { CodingHookOwnerRefusal } from "./coding-hooks/owner";
-import { databaseInUse, findRecordedDaemon, getRunPhantomHealth, pidFile, portFile, processAlive, readPid, readPort, signDaemon } from "./daemon-process";
+import { databaseInUse, databaseReleased, findRecordedDaemon, getRunPhantomHealth, pidFile, portFile, processAlive, readPid, readPort, removeReleased, signDaemon } from "./daemon-process";
 
 const STATE_DIR = path.join(os.homedir(), ".runphantom");
 const PID_PATH = pidFile(STATE_DIR);
@@ -352,7 +352,7 @@ This deletes local traces and saved data after confirmation.
     console.error("Run Phantom is running, stopping it first…");
     await cmdStop(!found.pid && selection.alreadyRunning ? selection.port : undefined);
   }
-  if (databaseInUse(dbPath) || (await findRecordedDaemon(STATE_DIR)).pid) {
+  if (!await databaseReleased(dbPath) || (await findRecordedDaemon(STATE_DIR)).pid) {
     console.error(`A Run Phantom daemon is still using ${dbPath}; aborting reset. Stop it, then try again.`);
     return 1;
   }
@@ -378,7 +378,7 @@ This deletes local traces and saved data after confirmation.
     return 1;
   }
   for (const target of existing) {
-    fs.rmSync(target, { force: true });
+    await removeReleased(target);
   }
   if (existing.length === 0) {
     console.log("Reset successfully.");
