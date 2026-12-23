@@ -62,7 +62,7 @@ EXIT CODES
 
 const KINDS: Record<string, Kind> = { "--url": "text", "--apply": "switch", "--allow-side-effects": "switch", "--stop-after-usd": "text", "--case": "list", "--runs": "text", "--needs": "text", "--call-timeout": "text", "--trace-wait": "text", "--keep-going": "switch",
   "--allow-judges": "switch", "--max-judge-calls": "text", "--max-judge-cost-usd": "text", "--baseline": "text", "--min-pass-rate": "text", "--must-pass": "list", "--format": "text", "--output": "text" };
-interface Plan {
+export interface Plan {
   runs: number; needs: number; timeoutMs: number; traceWaitMs: number; traceWaitFull: boolean; stopAfterUsd: number | undefined; keys: string[] | undefined; keepGoing: boolean;
   judges: JudgeConsent | undefined; baseline: string | undefined; gate: Partial<GatePolicy>; format: ReportFormat; output: string | undefined;
 }
@@ -98,7 +98,7 @@ export function showUsd(value: number): string {
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 
 /** What Ctrl+C has to end, from the first keypress to the last. */
-class Interrupt {
+export class Interrupt {
   readonly #abort = new AbortController();
   #command: CommandProcess | null = null;
   get signal(): AbortSignal { return this.#abort.signal; }
@@ -140,7 +140,7 @@ class Interrupt {
   }
 }
 
-async function consent(allowed: boolean, runs: number, interrupt: Interrupt): Promise<void> {
+export async function consent(allowed: boolean, runs: number, interrupt: Interrupt): Promise<void> {
   if (allowed) return;
   if (!isatty(0) || !isatty(2)) stop("Nothing was started. Add --allow-side-effects to accept this.");
   const answer = await askInTerminal(`\nStart ${plural(runs, "run")}? [y/N] `, { signal: interrupt.signal, onInterrupt: () => interrupt.interrupt() });
@@ -166,7 +166,7 @@ function isOwnOutput(folder: string, name: string): boolean {
 }
 
 /** Drives one session: every pass over the cases, one run after another, and the grading of each pass. */
-class Runner {
+export class Runner {
   #done = 0;
   readonly #costs: number[] = [];
   /** Null outside a repository. */

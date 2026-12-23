@@ -149,6 +149,12 @@ describe("what could not be checked", () => {
 });
 
 describe("no claim of success", () => {
+  test("a run that a person started with their own command is proved the same way", () => {
+    const proof = section(brief({ ownCommand: true }), "Prove the fix");
+    expect(proof).toContain(`${PROVE_COMMAND} --experiment ${EXPERIMENT} --case ${CASE} -- YOUR COMMAND\n`);
+    expect(proof).toContain("It needs no replay setup."); expect(proof).toContain("asks a person first");
+    expect(section(brief(), "Prove the fix")).toContain("If none is registered, add ` -- ` and the command that starts the agent");
+  });
   test("it says who decides, and that the command must come from Run Phantom", () => {
     const text = brief(), proof = section(text, "Prove the fix");
     expect(text).toContain("This brief does not prove a fix.");

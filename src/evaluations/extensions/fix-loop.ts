@@ -27,7 +27,8 @@ export const createFixLoop = (timing?: Partial<RunnerTiming>): CreateExtension =
           return checks.overview(parseId(query[0][1]));
         }));
         router.post("/", route((req, generation) => checks.start(body(req), generation), 202));
-        router.post("/plan", route(req => { const value = object(body(req), "Fix check"); fields(value, ["source"], "Fix check"); return checks.plan(parseFixCheckSource(value.source)); }));
+        router.post("/plan", route(req => { const value = object(body(req), "Fix check"); fields(value, ["source"], "Fix check"); return checks.plan(parseFixCheckSource(value.source), req.socket.localPort); }));
+        router.post("/command", route((req, generation) => checks.fromCommand(body(req), generation), 201));
         router.get("/:id", route(req => checks.get(parseId(req.params.id))));
         router.post("/:id/cancel", route(req => { fields(object(body(req)), []); return checks.cancel(parseId(req.params.id)); }));
         router.post("/:id/case", route(req => checks.saveCase(parseId(req.params.id), body(req)), 201));

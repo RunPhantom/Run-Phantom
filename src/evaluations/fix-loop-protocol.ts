@@ -4,6 +4,9 @@ import type { JudgeConsent, JudgeInput, RubricRule, Rule, RuleResult, Status } f
 
 export const FIX_CHECK_LIMITS = { DEFAULT_RUNS: 5, MAX_RUNS: 10, BODY_BYTES: 64 * 1024, CALL_MS: 10 * 60_000, RECORDS: 100 } as const;
 
+/** The saved name of a command leaves out its arguments, because they can hold secrets. */
+export const TERMINAL_HINT = { own: "Only the program and its script are saved. After --, write the whole command as you used it, and run it in the same folder.", other: "Replace bun agent.ts with the command that starts your agent, and run it in its own folder." } as const;
+
 export type SameFailure = "same" | "different" | "unclear";
 export interface FixCheck {
   verdict: "fixed" | "stillFailing" | "failsDifferently" | "couldNotCheck";
@@ -56,9 +59,15 @@ export interface FixCheckPlan {
   judge: { perRun: number; original: number; limit?: JudgeLimit };
   /** Why the check cannot start, or null. */
   problem: string | null;
+  /** For a person who starts the agent from a terminal. Null when that cannot answer this source either. */
+  terminal: { command: string; /** The failed run was started that way. */ own: boolean } | null;
+  /** Why not even a command from a terminal can answer it, or null. */
+  terminalProblem: string | null;
   /** The one check that is running now, on this run or on another. */
   busy: { id: string; runId: string; runName: string } | null;
 }
+/** The runs that a person's own command made for one case. The daemon reads them from its own record of that command. */
+export interface CommandFixCheckRequest { source: FixCheckSource; commandId: string }
 export interface FixCheckRepeat {
   runId: string | null; status: Status; failure: FixCheck["repeats"][number]["failure"]; problem: string | null;
   checks: Array<Pick<RuleResult, "status" | "reason" | "actual" | "expected" | "requirements">>;
