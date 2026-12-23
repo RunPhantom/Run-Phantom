@@ -1,5 +1,5 @@
 import { isReplyless } from "./own-model-calls";
-import { finishReasons, holdsAdkResponse, readFinish, readQuestion, readReply } from "./run-review/conversation";
+import { finishReasons, holdsAdkResponse, readFinish, readShown, readReply } from "./run-review/conversation";
 import type { RuleResult, RunEnding, Snapshot } from "./protocol";
 
 export const CUT_OFF = /^(?:length|max_?tokens|max_?output_?tokens|model_length|max_?length|token_limit|max_?new_?tokens|error_limit|incomplete|(?:model_)?context_window(?:_exceeded)?|context_length_exceeded)$/;
@@ -74,24 +74,31 @@ function crashed({ steps }: EndingEvidence): boolean {
 }
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
+const isMessage = (value: unknown) => isObject(value) && (Object.hasOwn(value, "role") || Object.hasOwn(value, "content"));
 /** The texts in a reply. A framework may wrap what the model wrote in JSON, or return the whole conversation. */
 function textsOf(reply: string | null): string[] {
   const whole = reply?.trim();
   if (!whole) return [];
-  const texts = [whole], collect = (value: unknown): void => {
+  const texts: string[] = [], collect = (value: unknown): void => {
     if (typeof value === "string") { if (value.trim()) texts.push(value.trim()); }
     // Only the last message of a conversation is the reply.
-    else if (Array.isArray(value) && value.length && value.every(item => isObject(item) && (Object.hasOwn(item, "role") || Object.hasOwn(item, "content")))) collect(value.at(-1));
+    else if (Array.isArray(value) && value.length && value.every(isMessage)) { const message = value.at(-1) as Record<string, unknown>; collect(message.content ?? message.parts ?? message); }
     else if (value && typeof value === "object") Object.values(value).forEach(collect);
   };
-  if (/^[[{"]/.test(whole)) try { collect(JSON.parse(whole)); } catch { /* It is the text itself. */ }
-  return texts;
+  let conversation = false;
+  if (/^[[{"]/.test(whole)) try {
+    const parsed: unknown = JSON.parse(whole), list = isObject(parsed) && Object.keys(parsed).length === 1 ? parsed.messages : parsed;
+    conversation = typeof parsed === "string" || Array.isArray(list) && list.length > 0 && list.every(isMessage);
+    collect(parsed);
+  } catch { /* It is the text itself. */ }
+  // The last message of a conversation, or a quoted text, is the whole reply, however short it is.
+  return conversation && texts.length ? texts : [whole, ...texts];
 }
-/** Whether both calls answer the same question, and the later one was not shown the first answer. */
+/** Whether both calls were shown the same. A title call has instructions of its own, and a continuation holds the first answer. */
 function isRetry(first: EndingStep, second: EndingStep): boolean {
   if (!first.attributes || !second.attributes) return false;
-  const [one, other] = [first, second].map(step => readQuestion(step.attributes!, step.input));
-  return !!one.asked && one.asked === other.asked && one.answered.length === other.answered.length;
+  const [one, other] = [first, second].map(step => readShown(step.attributes!, step.input));
+  return one.length > 2 && one === other;
 }
 /** A shorter text can stand in a reply by chance. */
 const MIN_PART = 20;

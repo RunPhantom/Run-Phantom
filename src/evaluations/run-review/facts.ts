@@ -35,8 +35,10 @@ export function reviewFacts(evidence: ReviewEvidence): FactReview {
   };
 
   // How the run ended.
-  const ending = reviewEnding(evidence);
+  const ending = reviewEnding(evidence), whole = reviewReply(evidence), broke = endingGap(snapshot), last = evidence.modelCalls.at(-1)?.spanId;
   drafts.push(...ending.drafts);
+  // The checks know more places where a trace says that the agent broke off.
+  if (broke && ![...ending.drafts, ...whole.drafts].some(draft => draft.level === "problem")) drafts.push({ area: "ending", level: "problem", title: "The agent did not finish", detail: broke, spanIds: last ? [last] : [], check: { check: null, noCheck: NEEDS_NO_CHECK } });
   area("ending", "The run finished.", ending.gap);
 
   // Tools that failed or were never answered.
@@ -62,7 +64,6 @@ export function reviewFacts(evidence: ReviewEvidence): FactReview {
     repeated.gap ?? (unknownArgs > 1 ? `The input of ${plural(unknownArgs, "tool call")} was not recorded.` : !distinct.length && unread ? "It is not clear whether tools were used." : null));
 
   // Whether the reply is whole.
-  const whole = reviewReply(evidence);
   drafts.push(...whole.drafts);
   // The text is whole, and nobody can say whether the agent was done with it.
   const stopped = { failed: "failed", cancelled: "was cancelled", interrupted: "never finished" }[status.status as string];
@@ -103,9 +104,6 @@ function reviewEnding({ status, rootError, modelCalls, snapshot }: ReviewEvidenc
     detail: recovered ? "The run carried on." : "The run ended without another try.", found: failed.at(-1)!.failed, spanIds: failed.map(call => call.spanId), candidates: [noFailedStep()] });
   else if (around.length && status.status !== "failed") drafts.push({ area: "ending", level: around.every(after) ? "note" : "problem", title: "The step around a model call failed", detail: "The model answered, and the step that called it ended with an error.",
     found: around.at(-1)!.failed, spanIds: around.map(call => call.spanId), candidates: [noFailedStep()] });
-  // The checks know more places where a trace says that the agent broke off. The reply has an area of its own for a text that was cut.
-  const broke = endingGap(snapshot);
-  if (broke && !drafts.some(draft => draft.level === "problem") && status.status !== "unknown") drafts.push({ area: "ending", level: "problem", title: "The agent did not finish", detail: broke, spanIds: lastStep ? [lastStep] : [], check: { check: null, noCheck: NEEDS_NO_CHECK } });
   return { drafts, gap: status.status === "unknown" || status.status === "interrupted" && answered ? "This trace does not record whether the run finished." : null };
 }
 

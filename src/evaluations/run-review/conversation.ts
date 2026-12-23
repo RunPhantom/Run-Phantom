@@ -222,11 +222,8 @@ export function readFinish(attributes: Fields, output: string | null, events: Re
   for (const list of [indexed.get("gen_ai.completion"), indexed.get("llm.output_messages")]) if (list) nestedFinish(list, found, true);
   return [...new Set(found)];
 }
-/** What the user said last in the messages of a call, and everything the model had said before. */
-export function readQuestion(attributes: Fields, input: string | null): { asked: string; answered: string[] } {
-  const parts = (readExchange(attributes, { input, output: null }).input ?? []).flatMap(part => part.type === "text" ? [part] : []);
-  return { asked: parts.filter(part => part.role === "user").at(-1)?.text.trim() ?? "", answered: parts.filter(part => part.role === "assistant").map(part => part.text) };
-}
+/** Everything a model call was shown, in one text. Empty when it was not recorded. */
+export const readShown = (attributes: Fields, input: string | null): string => JSON.stringify(readExchange(attributes, { input, output: null }).input ?? "");
 /** The text that a model call wrote, whichever attribute holds it, and whether it asked for a tool. */
 export function readReply(attributes: Fields, output: string | null): { text: string; asks: boolean } {
   // The input repeats the whole conversation in every call, and it is not needed here.

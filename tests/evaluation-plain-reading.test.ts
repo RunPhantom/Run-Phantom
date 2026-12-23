@@ -67,7 +67,7 @@ describe("the review", () => {
     expect(nested("outer-failed", { status: "ERROR", parent: null }, ["OK"])).toEqual(["The run failed"]);
     expect(nested("retried", { status: "OK", parent: "root" }, ["ERROR", "OK"])).toEqual(["1 model call failed and a later one worked"]);
     expect(nested("all-failed", { status: "ERROR", parent: "root" }, ["ERROR", "ERROR"])).toEqual(["The last model call failed"]);
-    expect(nested("retried-inside", { status: "ERROR", parent: "root" }, ["ERROR", "OK"])).toEqual(["1 model call failed and a later one worked"]);
+    expect(nested("retried-inside", { status: "ERROR", parent: "root" }, ["ERROR", "OK"])).toEqual(["The agent did not finish", "1 model call failed and a later one worked"]);
     expect(nested("around", { status: "ERROR", parent: "root" }, ["OK"])).toEqual(["The step around a model call failed"]);
     expect(nested("hidden", { status: "OK", parent: "root" }, ["ERROR"])).toEqual(["The last model call failed"]);
   });
