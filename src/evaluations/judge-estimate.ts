@@ -12,14 +12,21 @@ import { EvaluationError, parseExperimentDraft, object } from "./validation";
 
 export type JudgedCase = Pick<CaseResult, "caseId" | "caseName" | "snapshot" | "case" | "inputMatch">;
 export const missingKey = ({ provider }: RubricRule): string | null => provider === "local" || getEffectiveSecret(provider) ? null : NO_KEY;
+function localProblem({ provider, model }: RubricRule): string | null {
+  if (provider !== "local") return null;
+  const { config, status } = readLocalJudge();
+  return !config ? status.reason : config.model !== model ? "The local judge file names a different model than this check" : null;
+}
+/** Why this check could judge no run at all at the moment. */
+export const judgeProblem = (rule: RubricRule): string | null => missingKey(rule) ?? localProblem(rule);
 /** Why this check would send nothing, or the most it can cost. Builds the same request that a run sends. */
 export function planCheck(rule: RubricRule, { snapshot, case: item, inputMatch }: JudgedCase): { gap: string } | { gap: null; ceiling: number | null; systemPrompt: boolean; evidence: boolean } {
   if (inputMatch !== "match" || item.input === null) return { gap: inputMatch === "mismatch" ? "The input of this run differs from the case" : "The input of the case or the run is not available" };
   if (evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION) {
     const evidence = judgeEvidence(rule, snapshot, item.input, item.expectedAnswer);
     if (evidence.gap !== null) return evidence;
-    const local = rule.provider === "local" ? readLocalJudge() : null;
-    if (local && local.config?.model !== rule.model) return { gap: local.config ? "The local judge file names a different model than this check" : local.status.reason };
+    const problem = localProblem(rule);
+    if (problem) return { gap: problem };
     const { promptBytes, maxOutputTokens } = requirementsRequest(rule, evidence);
     return { gap: null, ceiling: callCeiling(rule, promptBytes, maxOutputTokens), systemPrompt: evidence.systemPrompt, evidence: true };
   }

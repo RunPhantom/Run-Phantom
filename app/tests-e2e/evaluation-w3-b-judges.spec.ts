@@ -160,6 +160,11 @@ test("write a judge check, allow it, read the answers and try a change", async (
     await expect(page.getByText("1 case without a captured system prompt: Loan 3.")).toBeVisible();
     await expect(page.getByRole("checkbox", { name: "Use the local model. Not priced." })).not.toBeChecked(); await expect(page.getByRole("button", { name: "Judge 3 cases" })).toBeDisabled();
     await page.getByRole("checkbox", { name: "Use the local model. Not priced." }).check(); await expect(page.getByRole("button", { name: "Judge 3 cases" })).toBeEnabled();
+    // Going back to the same rubric does not bring an earlier permission back.
+    await page.getByRole("textbox", { name: "Requirement 1" }).fill("The reply is kind."); await expect(page.getByRole("button", { name: "Judge 3 cases" })).toBeDisabled();
+    await page.getByRole("button", { name: "Undo all changes" }).click(); await expect(page.getByRole("checkbox", { name: "Use the local model. Not priced." })).not.toBeChecked();
+    await expect(page.getByText("Allow the judge calls before starting.")).toBeVisible(); await expect(page.getByRole("button", { name: "Judge 3 cases" })).toBeDisabled();
+    await page.getByRole("checkbox", { name: "Use the local model. Not priced." }).check(); await expect(page.getByRole("button", { name: "Judge 3 cases" })).toBeEnabled();
     await page.getByRole("button", { name: "Remove requirement 2" }).click();
     await expect(page.getByRole("button", { name: "Judge 3 cases" })).toBeDisabled();
     await expect(page.getByText("Allow the judge calls before starting.")).toBeVisible();
@@ -193,6 +198,11 @@ test("a hosted judge names what it sends and needs a limit, by keyboard", async 
   await limit.fill("9"); await expect(panel.getByRole("alert")).toContainText("Enter a limit from 0 to 5 USD"); await expect(panel.getByRole("checkbox", { name: /Send this to OpenAI/ })).toBeDisabled(); await expect(button).toBeDisabled();
   await limit.fill("0.01"); await limit.focus(); await page.keyboard.press("Tab"); await expect(panel.getByRole("checkbox", { name: /Reuse results/ })).toBeFocused(); await page.keyboard.press("Space");
   await page.keyboard.press("Tab"); await expect(panel.getByRole("checkbox", { name: "Send this to OpenAI, for at most $0.0100" })).toBeFocused(); await page.keyboard.press("Space"); await expect(button).toBeEnabled();
+  // A choice that is changed and changed back asks again.
+  await limit.fill("0.01"); const box = panel.getByRole("checkbox", { name: /Send this to OpenAI/ }), candidate = start.getByRole("combobox", { name: "Candidate run for Needs tool steps" });
+  await box.check(); await expect(button).toBeEnabled(); await candidate.selectOption(""); await candidate.selectOption(runId(TRACES.unrecorded));
+  await expect(box).not.toBeChecked(); await expect(button).toBeDisabled();
+  await panel.getByRole("checkbox", { name: /Reuse results/ }).check(); await limit.fill("0.01"); await box.check(); await expect(button).toBeEnabled();
   // Without a key nothing can leave this machine.
   await secret(request, url, "delete");
   const sent = page.waitForRequest(item => item.method() === "POST" && item.url().endsWith("/api/evaluations/experiments"));
@@ -247,7 +257,7 @@ test("running an agent names everything that the judge receives, and judges each
       await page.goto(`${url}/evaluations/datasets/${revision.datasetId}`); await page.getByRole("button", { name: "Run and compare" }).click();
       const dialog = page.getByRole("dialog", { name: "Run and compare" });
       await dialog.getByRole("radio", { name: /Run my agent/ }).check(); await dialog.getByRole("combobox", { name: "Runs per case" }).selectOption("3");
-      await expect(dialog).toContainText("Then 3 judge calls."); await expect(dialog).toContainText("For each run, send the judge your agent's system prompt, the messages, the response and your requirements.");
+      await expect(dialog).toContainText("Then 3 judge calls."); await expect(dialog).toContainText("For each run, send the judge your agent's system prompt, the messages, the response and your requirements. It runs on this machine and is not priced."); await expect(dialog.getByRole("textbox", { name: "Judge cost limit in USD" })).toHaveCount(0);
       await dialog.getByRole("checkbox", { name: /My agent may change real data/ }).check(); await look(page, info, "agent-run");
       await expect(dialog.getByRole("button", { name: /^Start/ })).toBeDisabled(); await dialog.getByRole("checkbox", { name: /send the judge/ }).check();
       await dialog.getByRole("button", { name: /^Start 3 agent calls/ }).click();

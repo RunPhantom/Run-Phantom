@@ -9,6 +9,7 @@ import { clearAll, closeDb, getDrizzleDb } from "../src/db";
 import { createEvaluationExtensions, type EvaluationExtensions } from "../src/evaluations/extensions";
 import { createBExtension } from "../src/evaluations/extensions/b";
 import { estimateJudges } from "../src/evaluations/judge-estimate";
+import { takeBack } from "../src/evaluations/late-steps";
 import { judgeInputs } from "../src/evaluations/judge-request";
 import { judgeKeyFor } from "../src/evaluations/judge-reuse";
 import type { DatasetRevision, Experiment, JudgeEstimate, JudgeTrial, JudgeTrialPreview, RubricRule, Snapshot } from "../src/evaluations/protocol";
@@ -323,6 +324,13 @@ describe("a request that left without a recorded answer", () => {
     expect(trial.cases.map(item => item.reason).filter(reason => reason === "The request was sent, and no answer was recorded")).toHaveLength(3);
     expect(trial.cases.map(item => item.reason).filter(reason => reason === "Stopped before this case")).toHaveLength(1);
   });
+});
+
+test("a result that is taken back keeps its cost and drops its answers", async () => {
+  const experiment = await graded(dataset([[rule()]]));
+  expect(experiment.results[0].checks[0].requirements).toHaveLength(2);
+  expect(takeBack(experiment, () => true)).toBe(true);
+  expect(experiment.results[0].checks[0]).toMatchObject({ status: "inconclusive", sent: true, usage: { model: "gpt-6-luna" } }); expect(experiment.results[0].checks[0].requirements).toBeUndefined();
 });
 
 describe("before permission", () => {

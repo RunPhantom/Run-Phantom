@@ -7,6 +7,9 @@ import { caseReaders } from "./case-readers";
 import { readDatasetFile } from "./dataset-file";
 import { EXECUTION_LIMITS as L, type ExecutionCapabilities } from "./execution-protocol";
 import { decideGate, noDecision, tightenGate, type GateEvidence, type GateResult } from "./gate";
+import { evaluatorVersion } from "./evaluator-versions";
+import { judgeInputs } from "./judge-request";
+import { listed, PROVIDER_NAMES, sentText } from "./judge-text";
 import { EVALUATION_LIMITS, type Baseline, type BatchRequest, type DatasetFileV2, type DatasetRevision, type ExecutionBatch, type Experiment, type ExperimentSummary, type GatePolicy, type JudgeConsent, type Status, type SyncResult } from "./protocol";
 import { evaluationReportJUnit, REPORT_FORMAT, type EvaluationReport } from "./report";
 import { releaseReport } from "./release-report";
@@ -263,7 +266,11 @@ async function run(flags: Flags, daemon: Daemon, signal: AbortSignal): Promise<n
   say(); say(`${dataset.name}: ${plural(dataset.cases.length, "case")}, ${plural(calls + before, "agent call")}`);
   for (const [name, digest] of digests) say(`  ${name === plan.agent ? "agent" : "baseline agent"} ${name}, ${plural(name === plan.agent ? calls : before, "call")}, policy ${digest}`);
   if (plan.runs > 1) say(`  Each case runs ${plan.runs} times, so its side effects can happen ${plan.runs} times. ${plan.needs} of ${plan.runs} must pass.`);
-  if (rubrics && plan.judges) say(`  Up to ${plan.judges.maxCalls} judge calls and ${plan.judges.maxCostUsd} USD. The judge receives each response and what its check asks for, such as the system prompt and the tool steps.`);
+  if (rubrics && plan.judges) {
+    const checks = dataset.cases.flatMap(item => item.rules.flatMap(rule => rule.kind === "rubric" ? [rule] : []));
+    const judges = [...new Set(checks.map(rule => `${PROVIDER_NAMES[rule.provider]} (${rule.model})`))], sends = [...new Set(checks.flatMap(rule => judgeInputs(rule, evaluatorVersion(rule))))];
+    say(`  Up to ${plan.judges.maxCalls} judge calls and ${plan.judges.maxCostUsd} USD. For each run, ${listed(judges)} ${judges.length === 1 ? "receives" : "receive"} ${sentText(sends)}.`);
+  }
   if (!flags.on.has("--allow-side-effects")) stop("Your agent may change real data during these calls. Nothing was sent. Add --allow-side-effects to accept that.");
 
   const saved = differs(preview) ? await apply(daemon, dataset, preview) : preview, datasetId = saved.datasetId!;
