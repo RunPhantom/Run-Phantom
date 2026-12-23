@@ -459,3 +459,44 @@ test("Save from the More menu on a phone takes focus and gives it back, and a ta
   await more.click();
   await expect(page.getByRole("menuitem", { name: /^Saved?$/ })).toHaveCount(0);
 });
+
+test("on a phone the note form is whole, and a new folder does not reopen the menu", async ({ page, runPhantom }) => {
+  await seedThree(runPhantom.url);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${runPhantom.url}/runs/${CHEAP}`);
+  const more = page.getByRole("button", { name: "More actions" });
+  await more.click();
+  await page.getByRole("menuitem", { name: "Annotate" }).click();
+  const note = page.getByRole("dialog", { name: "Annotate run" });
+  for (const name of [/issue$/, /good$/, /^Cancel$/]) await expect(note.getByRole("button", { name })).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Escape");
+  for (const width of [390, 900]) {
+    await page.setViewportSize({ width, height: 844 });
+    if (width === 390) { await more.click(); await page.getByRole("menuitem", { name: /^Saved?$/ }).click(); } else await page.getByRole("button", { name: "Saved", exact: true }).click();
+    const folders = page.getByRole("dialog", { name: /folder$/ });
+    await folders.getByRole("button", { name: /New folder/ }).click();
+    await page.keyboard.type(`Folder ${width}`);
+    await page.keyboard.press("Enter");
+    await expect(folders).toHaveCount(0);
+    await expect(width === 390 ? more : page.getByRole("button", { name: "Saved", exact: true })).toBeFocused();
+    await expect(page.getByRole("menu")).toHaveCount(0);
+  }
+});
+
+test("the sorted column stays in a narrow window, and closing a row menu does not open a run", async ({ page, runPhantom }) => {
+  await seedThree(runPhantom.url);
+  await page.setViewportSize({ width: 1024, height: 768 });
+  for (const [sort, name] of [["cost", "Cost"], ["errors", "Errors"], ["tokens", "Tokens"]]) {
+    await page.goto(`${runPhantom.url}/runs?sort=${sort}`);
+    await expect(page.getByRole("columnheader", { name: new RegExp(name!, "i") })).toHaveAttribute("aria-sort", "descending");
+    expect(await page.locator("div:has(> [role=grid])").evaluate(element => element.scrollWidth - element.clientWidth)).toBe(0);
+  }
+  await rows(page).first().hover();
+  await rows(page).first().getByRole("button", { name: /^Actions for/ }).click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await rows(page).nth(2).click({ position: { x: 120, y: 12 } });
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(page).toHaveURL(/\/runs\?sort=tokens$/);
+  await rows(page).nth(2).click({ position: { x: 120, y: 12 } });
+  await expect(page).toHaveURL(/\/runs\/[0-9a-f]{32}/);
+});

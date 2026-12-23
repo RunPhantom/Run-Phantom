@@ -6,7 +6,7 @@ import type { RunListRow } from "../api/runs";
 import { ago, runDisplayName, runStatus, runStatusTone } from "../utils/helpers";
 import { runPath } from "../utils/navigation";
 import type { RunsTableColumn, RunsViewFilters, RunsViewSort } from "../../../src/saved-views-protocol";
-import { CHECKBOX_TRACK_PX, COLUMN_META, ROW_HEIGHT, contentTracksFor, contentWidths, fitColumns, widerContent, type ContentWidths, minTableWidth, absoluteTime, agentCell, costCell, durationCell, errorsCell, isSampleRun, modelCell, statusCellText, tokensCell, type CellText, type RunsDensity } from "./table-model";
+import { CHECKBOX_TRACK_PX, COLUMN_META, ROW_HEIGHT, contentTracksFor, contentWidths, fitColumns, widerContent, type ContentWidths, minTableWidth, absoluteTime, agentCell, costCell, durationCell, errorsCell, isSampleRun, modelCell, rowStatusText, tokensCell, type CellText, type RunsDensity } from "./table-model";
 
 const OVERSCAN = 12;
 const LOAD_MORE_AHEAD = 30;
@@ -87,15 +87,15 @@ export function RunsTable(props: RunsTableProps) {
   const grown = useRef<{ key: string; widths: ContentWidths | null }>({ key: filtersKey, widths: null });
   const measured = useMemo(() => {
     const previous = grown.current.key === filtersKey ? grown.current.widths : null;
-    const widths = widerContent(previous, contentWidths(rows, row => statusCellText(runStatus(row))));
+    const widths = widerContent(previous, contentWidths(rows, row => rowStatusText(row, runStatus(row))));
     grown.current = { key: filtersKey, widths };
     return widths;
   }, [filtersKey, rows]);
   const tracks = useMemo(() => ({ ...contentTracksFor(measured), ...tableTracks }), [measured, tableTracks]);
   const checkboxWidth = selectable ? 0 : CHECKBOX_TRACK_PX, menuWidth = onRowMenu ? MENU_TRACK_PX : 0;
   const columns = useMemo(
-    () => viewport.width > 0 ? fitColumns(chosenColumns, viewport.width + checkboxWidth - menuWidth, tracks) : [...chosenColumns],
-    [checkboxWidth, chosenColumns, menuWidth, tracks, viewport.width],
+    () => viewport.width > 0 ? fitColumns(chosenColumns, viewport.width + checkboxWidth - menuWidth, tracks, sortable ? filters.sort : undefined) : [...chosenColumns],
+    [checkboxWidth, chosenColumns, filters.sort, menuWidth, sortable, tracks, viewport.width],
   );
   const hiddenKey = chosenColumns.filter(column => !columns.includes(column)).join(",");
   useEffect(() => { onNarrowHiddenChange?.(hiddenKey ? hiddenKey.split(",") as RunsTableColumn[] : []); }, [hiddenKey, onNarrowHiddenChange]);
@@ -337,7 +337,7 @@ function RunsTableRow({ row, index, columns, rowHeight, lineHeight, selectable, 
             return (
               <div key={column} role="gridcell" className="flex min-w-0 items-center gap-2 px-2" data-run-list-status={status.status} title={status.detail}>
                 <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", status.status === "live" ? "pulse-dot bg-rp-mark-success" : STATUS_DOT[tone])} />
-                {statusCellText(status) ? <span className={cn("truncate text-[12px]", STATUS_TEXT[tone])}>{statusCellText(status)}</span> : <span className="sr-only">{status.label}</span>}
+                {rowStatusText(row, status) ? <span className={cn("truncate text-[12px]", STATUS_TEXT[tone])} title={rowStatusText(row, status)}>{rowStatusText(row, status)}</span> : <span className="sr-only">{status.label}</span>}
               </div>
             );
           case "run":

@@ -10,6 +10,16 @@ const GAP_PX = 4;
 
 const rowMenuButton = (id: string) => document.querySelector<HTMLElement>(`[role="row"][data-run-id="${CSS.escape(id)}"] .rp-row-menu`);
 
+/** The click that closes the menu must not also open the run under the pointer. Another row's menu button still works. */
+function keepList(target: Node): void {
+  if (!(target instanceof Element) || !target.closest("[role=grid]") || target.closest(".rp-row-menu")) return;
+  const swallow = (event: Event) => { event.preventDefault(); event.stopPropagation(); };
+  document.addEventListener("click", swallow, { capture: true, once: true });
+  const release = () => window.setTimeout(() => document.removeEventListener("click", swallow, true));
+  document.addEventListener("pointerup", release, { once: true });
+  document.addEventListener("pointercancel", release, { once: true });
+}
+
 /** The actions of one row in the Runs table. It is fixed to the viewport, because the table clips what overflows it. */
 export function RunRowMenu({ row, shortId, onClose, announce }: {
   row: RunListRow;
@@ -43,7 +53,7 @@ export function RunRowMenu({ row, shortId, onClose, announce }: {
   }, [placed]);
   useEffect(() => {
     // The button that opened the menu closes it itself.
-    const away = (event: Event) => { if (event.target instanceof Node && !ref.current?.contains(event.target) && !rowMenuButton(row.id)?.contains(event.target)) close.current(false); };
+    const away = (event: Event) => { if (event.target instanceof Node && !ref.current?.contains(event.target) && !rowMenuButton(row.id)?.contains(event.target)) { close.current(false); keepList(event.target); } };
     const follow = () => place.current();
     document.addEventListener("pointerdown", away);
     document.addEventListener("scroll", follow, true);
