@@ -36,9 +36,15 @@ export function object(value: unknown): Entry { return value && typeof value ===
 export function firstText(...values: unknown[]): string | null {
   return values.find((value): value is string => typeof value === "string" && value.length > 0) ?? null;
 }
-/** Whether a marker replaced the whole value. */
+const REPLACED = new RegExp(["[*#•●█■]{3,}|[xX]{4,}", "redacted|masked",
+  // An ordinary word such as "Removed" can be the reply, so only brackets make it a marker.
+  "[\\[<({]{1,3}(?:content |value |text |data )?(?:redacted|masked|filtered|removed|hidden|omitted|elided|scrubbed|withheld)\\b[^\\[\\]<>(){}]{0,80}[\\])}>]{1,3}",
+  "\\[object Object\\]", "(?:(?:md5|sha\\d{1,3})[:=-])?[0-9a-f]{32,128}"].map(form => `^(?:${form})$`).join("|"), "i");
+/** Whether a marker, a mask or a hash replaced the whole value. */
 export function isWithheld(value: unknown): boolean {
-  return typeof value === "string" && UNAVAILABLE_EVIDENCE.exec(value)?.[0] === value.trim();
+  if (typeof value !== "string") return false;
+  const text = value.trim();
+  return UNAVAILABLE_EVIDENCE.exec(value)?.[0] === text || text.length <= 160 && REPLACED.test(text);
 }
 /** A mask hides at least part of a name, so the text does not say which tool it was. */
 export function isMasked(name: string): boolean {

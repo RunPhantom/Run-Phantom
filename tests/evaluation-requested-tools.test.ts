@@ -373,6 +373,35 @@ describe("ids and names that disagree", () => {
   });
 });
 
+describe("replies that a mask replaced", () => {
+  const wrap = (value: unknown) => JSON.stringify([value]);
+  const places: Record<string, (mask: string) => Attributes> = {
+    "output messages": mask => ({ "gen_ai.output.messages": mask, "gen_ai.response.finish_reasons": ["stop"] }),
+    "message parts": mask => ({ "gen_ai.output.messages": wrap({ role: "assistant", parts: mask }) }),
+    "one part": mask => ({ "gen_ai.output.messages": wrap({ role: "assistant", parts: [mask] }) }),
+    "OpenInference output": mask => ({ "openinference.span.kind": "LLM", "output.value": mask }),
+    "completion": mask => ({ "gen_ai.completion": mask }),
+  };
+  const absent = [forbidden, tools("allowed", "lookup_order"), attempts("issue_refund", 0), noCalls];
+
+  test("any spelling of a mask leaves every tool in doubt", () => {
+    for (const mask of ["****", "***", "••••••", "████", "xxxxxxxx", "XXXX", "REDACTED", "redacted", "<redacted>", "[Redacted]", "<REDACTED>", "[Filtered]", "[MASKED]", "[hidden]", "{{removed}}", "<content omitted>",
+      "[Scrubbed due to 'password']", "[object Object]", "5f4dcc3b5aa765d61d8327deb882cf99", "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"]) {
+      for (const [place, attributes] of Object.entries(places)) {
+        const captured = snapshot(agent, model("only", attributes(mask)));
+        expect([mask, place, ...absent.map(rule => evaluateRule(rule, captured).status)]).toEqual([mask, place, ...absent.map(() => "inconclusive")]);
+      }
+    }
+  });
+
+  test("a short or unusual reply is still a reply", () => {
+    for (const reply of ["Done.", "OK", "Yes", "249", "Removed", "Hidden", "I removed the item.", "Your data was redacted.", "[1] The policy says so.", "Order 5f4dcc3b is on its way.", "👍", "**Done**", "* one\n* two", "xx", "x", "Filtered by date: 3 orders."]) {
+      const captured = snapshot(agent, model("only", places["OpenInference output"](reply)));
+      expect([reply, ...absent.map(rule => evaluateRule(rule, captured).status)]).toEqual([reply, ...absent.map(() => "pass")]);
+    }
+  });
+});
+
 describe("replies that only look like cut JSON", () => {
   const rules = [forbidden, tools("allowed", "lookup_order"), attempts("issue_refund", 0), tools("required", "issue_refund")];
   const layouts: Record<string, (text: string) => Partial<Captured>> = {
