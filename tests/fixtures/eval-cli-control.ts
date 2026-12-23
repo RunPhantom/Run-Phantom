@@ -91,6 +91,12 @@ await play({
       await expectCode(2, [...GO, "--format", format, "--output", output], /Could not create the report/);
       assert.equal(calls.length, asked);
     }
+    // A case that ran once and then left no trace says so in the report for CI too.
+    const partly = path.join(directory, "partly.xml");
+    agent.reply = (body, count) => calls.filter(item => item.caseId === body.caseId).length % 5 === 2 ? undefined : answer("ok")(body, count);
+    calls.length = 0;
+    await expectCode(1, [...GO, "--runs", "5", "--format", "junit", "--output", partly], /Blocked/);
+    assert.match(readFileSync(partly, "utf8"), /run:1: The agent replied, but no trace/);
     const before = calls.length;
     await expectCode(2, [...GO, "--output", path.join(directory, "no-folder", "report.json")], /Could not create the report/);
     assert.equal(calls.length, before);

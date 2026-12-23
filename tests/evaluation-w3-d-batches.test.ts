@@ -4,6 +4,7 @@ playScenarios("batch-control", {
   late: "a second refund that arrives a second after the reply is graded with the first",
   fixed: "a fixed wait is used in full and sees steps and claims that come long after a finished trace",
   problems: "a case without a usable run says why and keeps its position in every report",
+  explained: "the batch names the pass and the case that explain its verdict",
   exporter: "an exporter that sends in batches is given time to finish an incomplete trace",
   grown: "a trace that grows after it was graded is marked, counts as unknown and cannot be saved as an experiment",
   unsettled: "a trace that changes after it was graded leaves no pass in the experiment, its report, a comparison or the history",

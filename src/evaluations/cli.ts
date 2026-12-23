@@ -134,7 +134,7 @@ class Daemon {
 const EVALUATIONS = "/api/evaluations", BATCHES = `${EVALUATIONS}/executions/batches`;
 const say = (line = "") => { console.error(line); };
 const differs = ({ datasetId, added, changed, removed, gateChanged, name }: SyncResult) => datasetId === null || added.length + changed.length + removed.length > 0 || gateChanged || !!name;
-const gateText = (gate: GatePolicy | null | undefined) => gate ? `${gate.minPassRate * 100}% must pass, must-pass tags: ${gate.mustPassTags.join(", ") || "none"}` : "none";
+const gateText = (gate: GatePolicy | null | undefined) => gate ? `${Number((gate.minPassRate * 100).toFixed(4))}% must pass, must-pass tags: ${gate.mustPassTags.join(", ") || "none"}` : "none";
 /** Removed cases come first, because a case that quietly leaves takes its failure with it. */
 function printDifference(result: SyncResult): void {
   if (result.datasetId === null) { say(`New dataset with ${plural(result.added.length, "case")}.`); return; }
@@ -206,6 +206,7 @@ function caseVerdicts({ cases, passes, minPassing, policy }: GateEvidence): Map<
     return [caseId, { status: runsVerdict({ ...counts, needed: runsNeeded(tags, policy.mustPassTags, { passes, minPassing }) }), pass: counts.pass, ran: runs.length > 0 }];
   }));
 }
+const UNUSED_RUN = "run:1";
 /** Why runs of this case could not be used, each reason once. */
 function detailOf(reports: readonly EvaluationReport[], caseId: string): { detail?: string } {
   const details = new Set(reports.flatMap(({ missing }) => missing?.find(item => item.id === caseId)?.detail ?? []));
@@ -216,7 +217,10 @@ export function foldReports(reports: readonly EvaluationReport[], evidence: Gate
   const verdicts = caseVerdicts(evidence), { missing: _missing, ...first } = reports[0];
   const cases = evidence.cases.flatMap(({ caseId }) => {
     const rows = reports.flatMap(report => report.cases.filter(item => item.id === caseId)), { status } = verdicts.get(caseId)!;
-    return rows.length ? [{ ...(rows.find(item => item.status === status) ?? rows[0]), status }] : [];
+    const { detail } = detailOf(reports, caseId), row = rows.find(item => item.status === status) ?? rows[0];
+    // The runs that were graded can all be clean. What decided then is the run that could not be used.
+    const unused = detail && status !== "pass" ? [{ status: "inconclusive" as const, source: "code" as const, evaluatorVersion: UNUSED_RUN, reason: detail }] : [];
+    return rows.length ? [{ ...row, status, checks: [...row.checks, ...unused] }] : [];
   });
   const missing = evidence.cases.filter(item => !verdicts.get(item.caseId)!.ran).map(({ caseId, caseName, state }) => ({ id: caseId, name: caseName, reason: state === "notSelected" ? "notSelected" as const : "noRun" as const, ...detailOf(reports, caseId) }));
   const count = (wanted: Status) => cases.filter(item => item.status === wanted).length;
@@ -231,7 +235,7 @@ function summary(evidence: GateEvidence, { cases }: EvaluationReport, reports: r
   const verdicts = caseVerdicts(evidence);
   return evidence.cases.map(({ caseId, caseName }) => {
     const { status, pass, ran } = verdicts.get(caseId)!;
-    const { detail } = detailOf(reports, caseId), check = status === "pass" ? undefined : cases.find(item => item.id === caseId)?.checks.find(item => item.status === status);
+    const { detail } = detailOf(reports, caseId), check = status === "pass" ? undefined : cases.find(item => item.id === caseId)?.checks.find(item => item.status === status && item.evaluatorVersion !== UNUSED_RUN);
     const why = [...(check ? [check.reason] : []), ...(detail && status !== "pass" ? [ran ? `A run could not be used: ${detail}` : detail] : [])];
     return `  ${WORDS[status]}  ${caseName}${!ran ? " (no usable run)" : evidence.passes > 1 ? ` (${pass} of ${evidence.passes} runs passed)` : ""}${why.map(text => `\n          ${text}`).join("")}`;
   });

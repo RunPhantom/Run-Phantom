@@ -13,7 +13,7 @@ import { Button } from "../ui/button";
 
 const FIELD_NAMES = { name: "name", input: "input", expectedAnswer: "expected answer", tags: "tags", rules: "checks" } as const;
 const MAX_SAME_NAME = 100;
-const gateText = (gate: GatePolicy | null | undefined) => gate ? `${gate.minPassRate * 100}% must pass, must-pass tags: ${gate.mustPassTags.join(", ") || "none"}` : "none";
+const gateText = (gate: GatePolicy | null | undefined) => gate ? `${Number((gate.minPassRate * 100).toFixed(4))}% must pass, must-pass tags: ${gate.mustPassTags.join(", ") || "none"}` : "none";
 interface Compared { fileName: string; file: DatasetFileV2; result: SyncResult }
 
 /** What is different in a case, by the same comparison that the sync makes. */
