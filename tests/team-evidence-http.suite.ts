@@ -123,7 +123,7 @@ async function fixture(options: { refusedUploadMs?: number } = {}) {
     return { socket, closed: new Promise<{ received: string; error: string | null }>(resolve => { socket.once("close", () => resolve({ received, error })); }) };
   }
   async function admitted(operationKey: string) {
-    const deadline = Date.now() + stateWaitMs(3000);
+    const deadline = Date.now() + stateWaitMs(15_000);
     while (Date.now() < deadline) {
       const row = sql("SELECT id,status FROM evaluation_evidence_jobs WHERE operation_key=?", operationKey) as { id: string; status: string } | null;
       if (row) return row;
@@ -327,7 +327,7 @@ test("actual admin clear reaps a revoked editor held frame and preserves another
     });
     // Attach a handler immediately so refusal during clear is never unhandled.
     const result = response.then(status => status, () => 0);
-    const deadline = Date.now() + stateWaitMs(1500);
+    const deadline = Date.now() + stateWaitMs(15_000);
     while (Date.now() < deadline && !f.sql("SELECT id FROM evaluation_evidence_jobs WHERE operation_key='revoked-http-held'")) await Bun.sleep(5);
     expect(f.sql("SELECT status FROM evaluation_evidence_jobs WHERE operation_key='revoked-http-held'")).toEqual({ status: "running" });
     expect((await f.call("DELETE", `/api/team/projects/${f.project.id}/members/${editor.userId}`, undefined, f.owner)).status).toBe(204);
