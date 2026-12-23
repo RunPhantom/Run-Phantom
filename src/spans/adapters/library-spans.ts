@@ -1,4 +1,5 @@
-import { ADK_REQUEST, eventConversation, libraryConversation, list, present, type Row, type SpanEventInput } from "./library-messages";
+import { ADK_REQUEST, ADK_RESPONSE, eventConversation, libraryConversation, list, present, type Row, type SpanEventInput } from "./library-messages";
+import { parseJsonOrRaw } from "./helpers";
 import { readGenAiConversation } from "./traceloop";
 import type { AdapterInput, SpanAdapter } from "./types";
 
@@ -7,21 +8,29 @@ export const libraryLlmAdapter: SpanAdapter = {
   name: "library-llm",
   apply(input) {
     if (input.spanType !== "LLM_GENERATION") return null;
-    const found = libraryConversation(input.attrs, input.events);
+    const { attrs } = input, system = attrs["gen_ai.system_instructions"];
+    const found = libraryConversation(attrs, input.events);
     const stored = !found.input.length && !found.output.length && input.inputPayload ? storedMessages(input.inputPayload) : [];
     const messages = stored.length ? stored : found.input;
-    if (!messages.length && !found.output.length) return null;
-    const read = readGenAiConversation(messages, found.output, null);
-    const model = input.attrs["gen_ai.response.model"] ?? input.attrs["gen_ai.request.model"];
+    if (!messages.length && !found.output.length && !present(system)) return null;
+    const read = readGenAiConversation(messages, found.output, messages.some(item => item.role === "system") ? null : parseJsonOrRaw(typeof system === "string" ? system : undefined));
+    const model = attrs["gen_ai.response.model"] ?? attrs["gen_ai.request.model"];
     return {
-      inputPayload: messages.length ? JSON.stringify(messages) : undefined,
-      outputPayload: read.output ?? input.outputPayload,
-      // A reply that only asks for tools has no text. The raw payload is not the text either.
+      inputPayload: messages.length ? JSON.stringify(messages) : generic(attrs, INPUTS) ?? input.inputPayload,
+      // A reply that only asks for tools has no text, and a raw payload would not be the text either.
+      outputPayload: found.output.length ? read.output : generic(attrs, OUTPUTS) ?? input.outputPayload,
       ...(found.output.length && read.output === undefined ? { outputUnavailable: true } : {}),
       normalized: { kind: "llm", messages: read.messages, userMessage: read.userMessage, systemPrompt: read.systemPrompt, model: typeof model === "string" ? model : undefined },
     };
   },
 };
+
+/** The attributes any library may use for the raw payload. One side can be there while the other is recorded elsewhere. */
+const INPUTS = ["runphantom.input", "traceloop.entity.input", "tool.input", "input.value"], OUTPUTS = ["runphantom.output", "traceloop.entity.output", "tool.output", "output.value"];
+function generic(attrs: AdapterInput["attrs"], keys: readonly string[]): string | undefined {
+  const value = keys.map(key => attrs[key]).find(item => item !== undefined);
+  return value === undefined ? undefined : String(value);
+}
 
 function storedMessages(payload: string): Row[] {
   if (!payload.startsWith("[")) return [];
@@ -34,7 +43,8 @@ const TOOL_ARGUMENTS = ["tool_arguments", "gcp.vertex.agent.tool_call_args"], TO
 /** The arguments and result of a tool step that keeps them outside the GenAI attributes. */
 export function libraryToolPayload(input: AdapterInput): { arguments?: unknown; result?: unknown } {
   const { attrs } = input;
-  const given = TOOL_ARGUMENTS.map(key => attrs[key]).find(present), returned = TOOL_RESULTS.map(key => attrs[key]).find(present);
+  const stated = (value: unknown) => present(value) && value !== "N/A"; // Google ADK writes N/A where another span has the value.
+  const given = TOOL_ARGUMENTS.map(key => attrs[key]).find(stated), returned = TOOL_RESULTS.map(key => attrs[key]).find(stated);
   const events = eventConversation(input.events ?? []);
   const one = (items: Row[]) => {
     const all = items.flatMap(item => list(item.parts)), only = all.length === 1 ? all[0] : null;
@@ -43,38 +53,39 @@ export function libraryToolPayload(input: AdapterInput): { arguments?: unknown; 
   // Gemini CLI records both sides under the message attributes of a model call.
   const gemini = isGeminiCli(attrs);
   return {
-    arguments: given ?? one(events.input) ?? (gemini ? attrs["gen_ai.input.messages"] : undefined),
-    result: returned ?? one(events.output) ?? (gemini ? attrs["gen_ai.output.messages"] : undefined),
+    arguments: given ?? one(events.input) ?? (gemini ? attrs["gen_ai.input.messages"] : undefined) ?? generic(attrs, INPUTS),
+    result: returned ?? one(events.output) ?? (gemini ? attrs["gen_ai.output.messages"] : undefined) ?? generic(attrs, OUTPUTS),
   };
 }
 
 const isGeminiCli = (attrs: AdapterInput["attrs"]) => attrs["gen_ai.agent.name"] === "gemini-cli";
 
-/** What an agent was asked and what it answered, as text and message list. */
-export function agentPayload(attrs: AdapterInput["attrs"], events: readonly SpanEventInput[]): { input?: string; output?: string } {
+/**
+ * What a step around model calls was asked and answered, as text. Evaluations compare this input word for word with the
+ * input of a case, so it is the last user message and not the message list.
+ */
+export function surroundingPayload(spanType: AdapterInput["spanType"], attrs: AdapterInput["attrs"], events: readonly SpanEventInput[]): { input?: string; output?: string } {
+  // Google ADK wraps each model call in a span that repeats the usage. The call inside is counted, this one only shows the text.
+  if (spanType === "INTERNAL" && (attrs[ADK_REQUEST] !== undefined || attrs[ADK_RESPONSE] !== undefined)) {
+    const found = libraryConversation(attrs);
+    return { input: found.input.length ? JSON.stringify(found.input) : undefined, output: readGenAiConversation([], found.output, null).output };
+  }
+  if (spanType !== "AGENT_ROOT") return {};
   const found = eventConversation(events);
-  const input = found.input.length ? found.input : list(attrs["gen_ai.input.messages"]);
-  const output = found.output.length ? found.output : list(attrs["gen_ai.output.messages"]);
+  const read = readGenAiConversation(found.input.length ? found.input : list(attrs["gen_ai.input.messages"]), found.output.length ? found.output : list(attrs["gen_ai.output.messages"]), null);
   const final = attrs.final_result;
-  return {
-    input: input.length ? JSON.stringify(input) : undefined,
-    output: readGenAiConversation([], output, null).output ?? (present(final) && attrs["gen_ai.agent.name"] !== undefined ? String(final) : undefined),
-  };
+  return { input: read.userMessage || undefined, output: read.output ?? (present(final) && attrs["gen_ai.agent.name"] !== undefined ? String(final) : undefined) };
 }
 
 /** The kind of a step whose library does not use the GenAI operation names. */
-export function librarySpanType(attrs: AdapterInput["attrs"]): "LLM_GENERATION" | "TOOL_CALL" | "AGENT_ROOT" | "TRACE" | null {
+export function librarySpanType(attrs: AdapterInput["attrs"]): "LLM_GENERATION" | "TOOL_CALL" | "AGENT_ROOT" | null {
   if (isGeminiCli(attrs)) {
     const kind = { llm_call: "LLM_GENERATION", tool_call: "TOOL_CALL", agent_call: "AGENT_ROOT" } as const;
     const operation = attrs["gen_ai.operation.name"];
     if (operation === "llm_call" || operation === "tool_call" || operation === "agent_call") return kind[operation];
   }
-  // ADK repeats the usage on this span and on the call inside it. Without usage here, the inner call has to be counted.
-  if (attrs[ADK_REQUEST] !== undefined && attrs["gen_ai.usage.input_tokens"] !== undefined) return "LLM_GENERATION";
   const names = attrs["gen_ai.tool.name"];
   if (typeof names === "string" && names && (attrs["gen_ai.tool.call.id"] !== undefined || TOOL_ARGUMENTS.some(key => attrs[key] !== undefined))) return "TOOL_CALL";
   if (attrs["gen_ai.agent.name"] !== undefined && ["final_result", "pydantic_ai.all_messages", "all_messages_events"].some(key => attrs[key] !== undefined)) return "AGENT_ROOT";
-  if (attrs["traceloop.span.kind"] === "agent") return "AGENT_ROOT";
-  if (attrs["traceloop.span.kind"] === "workflow") return "TRACE";
   return null;
 }

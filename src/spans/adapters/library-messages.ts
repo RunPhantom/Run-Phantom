@@ -16,35 +16,49 @@ export const present = (value: unknown) => value !== undefined && value !== null
 
 const ROLES: Record<string, string> = { model: "assistant", human: "user", ai: "assistant", developer: "system", function: "tool" };
 
-/** One part of a message in the GenAI shape. The keys tell the source apart: Gemini, Bedrock and Anthropic use different ones. */
-function part(value: unknown): Row {
-  if (typeof value === "string") return { type: "text", content: value };
+const TEXT_BLOCK = new Set(["text", "input_text", "output_text"]);
+const BLOCK_TYPE = new Set([...TEXT_BLOCK, "tool_call", "tool_use", "function_call", "tool_call_response", "tool_result", "function_call_output", "reasoning", "thinking", "redacted_thinking",
+  "image", "image_url", "input_image", "audio", "input_audio", "file", "input_file", "document", "video", "uri", "blob"]);
+const CARRIERS = ["functionCall", "function_call", "functionResponse", "function_response", "toolUse", "toolResult"];
+
+/** Whether an object is one block of a message, as Gemini, Bedrock, Anthropic, OpenAI or the GenAI conventions write it. */
+function isBlock(value: unknown): value is Row {
   const item = row(value);
-  if (!item) return { type: "text", content: JSON.stringify(value) ?? "" };
-  const geminiCall = row(item.functionCall ?? item.function_call), geminiResult = row(item.functionResponse ?? item.function_response);
-  if (geminiCall) return { type: "tool_call", id: geminiCall.id, name: geminiCall.name, arguments: geminiCall.args };
-  if (geminiResult) return { type: "tool_call_response", id: geminiResult.id, response: geminiResult.response };
-  const bedrockCall = row(item.toolUse), bedrockResult = row(item.toolResult);
-  if (bedrockCall) return { type: "tool_call", id: bedrockCall.toolUseId, name: bedrockCall.name, arguments: bedrockCall.input };
-  if (bedrockResult) return { type: "tool_call_response", id: bedrockResult.toolUseId, response: textOf(bedrockResult.content) };
-  if (item.type === undefined && typeof item.text === "string") return { type: item.thought === true ? "reasoning" : "text", content: item.text };
+  if (!item) return false;
+  if (typeof item.type === "string") return BLOCK_TYPE.has(item.type);
+  if (CARRIERS.some(key => row(item[key]))) return true;
+  return typeof item.text === "string" && Object.keys(item).every(key => ["text", "thought", "thoughtSignature", "thought_signature"].includes(key));
+}
+
+function block(item: Row): Row {
+  const call = row(item.functionCall ?? item.function_call), result = row(item.functionResponse ?? item.function_response);
+  if (call) return { type: "tool_call", id: call.id, name: call.name, arguments: call.args };
+  if (result) return { type: "tool_call_response", id: result.id, response: result.response };
+  const use = row(item.toolUse), used = row(item.toolResult);
+  if (use) return { type: "tool_call", id: use.toolUseId, name: use.name, arguments: use.input };
+  if (used) return { type: "tool_call_response", id: used.toolUseId, response: textOf(used.content) };
+  if (typeof item.type === "string" && TEXT_BLOCK.has(item.type)) return text(item.content ?? item.text);
+  if (item.type === undefined) return { type: item.thought === true ? "reasoning" : "text", content: item.text };
   return item;
 }
 
+const text = (value: unknown): Row => ({ type: "text", content: typeof value === "string" ? value : JSON.stringify(value) ?? "" });
+
 /** Bedrock wraps the result of a tool in a list of blocks. A list of texts is their text, anything else stays as it is. */
 function textOf(blocks: unknown): unknown {
-  const texts = Array.isArray(blocks) ? blocks.map(block => row(block)?.text) : [];
-  return texts.length && texts.every(text => typeof text === "string") ? texts.join("\n") : blocks;
+  const texts = Array.isArray(blocks) ? blocks.map(item => row(item)?.text) : [];
+  return texts.length && texts.every(item => typeof item === "string") ? texts.join("\n") : blocks;
 }
 
+/** The blocks of a message. Any other JSON, such as a reply in JSON, is what was said and stays word for word. */
 function parts(content: unknown): Row[] {
+  if (!present(content)) return [];
   const value = decode(content);
-  if (!present(value)) return [];
-  if (Array.isArray(value)) return value.map(part);
-  // Text that happens to be JSON, such as "42" or an object the user typed, is still what was said.
-  const item = row(value);
-  return [item && ["text", "type", "functionCall", "function_call", "toolUse", "toolResult"].some(key => key in item) ? part(item)
-    : { type: "text", content: typeof content === "string" ? content : JSON.stringify(content) }];
+  if (value === null) return [];
+  if (Array.isArray(value) && (typeof content === "string" ? value.length > 0 && value.every(isBlock) : true)) {
+    return value.filter(present).map(item => isBlock(item) ? block(item) : text(item));
+  }
+  return [isBlock(value) ? block(value) : text(content)];
 }
 
 function toolCalls(value: unknown): Row[] {
@@ -55,10 +69,19 @@ function toolCalls(value: unknown): Row[] {
   }) : [];
 }
 
+const SPEAKERS = new Set(["system", "developer", "user", "assistant", "model", "tool", "human", "ai", "function"]);
+
+/** A whole message inside an event. As text, it has to name a speaker or a tool, because a reply can be JSON too. */
+function wrappedMessage(value: unknown): Row | null {
+  const body = row(decode(value));
+  if (!body) return null;
+  const holds = body.content !== undefined || body.parts !== undefined, speaker = typeof body.role === "string" && SPEAKERS.has(body.role);
+  if (toolCalls(body.tool_calls).length) return body;
+  return typeof value === "string" ? speaker && holds ? body : null : holds || speaker ? body : null;
+}
+
 function message(role: string, source: Row): Row | null {
-  const body = row(decode(source.message)) ?? null;
-  const wrapped = body && ["content", "parts", "tool_calls", "role"].some(key => key in body) ? body : null;
-  const from = wrapped ?? source;
+  const wrapped = wrappedMessage(source.message), from = wrapped ?? source;
   const content = wrapped ? from.parts ?? from.content : source.parts ?? source.content ?? source.message;
   const all = [...parts(content), ...toolCalls(from.tool_calls ?? source.tool_calls)];
   if (!all.length) return null;
@@ -83,8 +106,8 @@ export function eventConversation(events: readonly SpanEventInput[]): Conversati
     else if (name === "gen_ai.content.completion") for (const item of plain(attributes["gen_ai.completion"], "assistant")) found.output.push(item);
     else if (name === "gen_ai.client.inference.operation.details") {
       add("input", "system", { content: attributes["gen_ai.system_instructions"] });
-      found.input.push(...list(attributes["gen_ai.input.messages"]));
-      found.output.push(...list(attributes["gen_ai.output.messages"]));
+      found.input.push(...spoken(attributes["gen_ai.input.messages"], "user"));
+      found.output.push(...spoken(attributes["gen_ai.output.messages"], "assistant"));
     }
   }
   return found;
@@ -93,16 +116,18 @@ export function eventConversation(events: readonly SpanEventInput[]): Conversati
 const rows = (items: readonly unknown[]): Row[] => items.map(row).filter((item): item is Row => item !== null);
 export const list = (value: unknown): Row[] => { const items = decode(value); return Array.isArray(items) ? rows(items) : []; };
 
+const spoken = (value: unknown, role: string): Row[] => rows(list(value).map(item => message(roleOf(item.role ?? role), item)));
+
 /** A message list, or the text alone. */
 function plain(value: unknown, role: string): Row[] {
-  const items = list(value).filter(item => typeof item.role === "string");
+  const items = list(value).filter(item => typeof item.role === "string" && SPEAKERS.has(item.role.toLowerCase()));
   return rows(items.length ? items.map(item => message(roleOf(item.role), item)) : [message(role, { content: value })]);
 }
 
 const roleOf = (value: unknown) => { const role = String(value).toLowerCase(); return ROLES[role] ?? role; };
 
 export const ADK_REQUEST = "gcp.vertex.agent.llm_request";
-const ADK_RESPONSE = "gcp.vertex.agent.llm_response";
+export const ADK_RESPONSE = "gcp.vertex.agent.llm_response";
 
 /** Google ADK stores the Gemini request and response. It writes "{}" for both when it is told not to record content. */
 function adkConversation(attrs: Row): Conversation {

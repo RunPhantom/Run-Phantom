@@ -1,7 +1,7 @@
 import { normalizeOtelId } from "./ids";
 import { inferSpanType, type CaptureVisibilityV1 } from "./spans/adapters/capture-visibility";
 import type { SpanEventInput } from "./spans/adapters/library-messages";
-import { agentPayload } from "./spans/adapters/library-spans";
+import { surroundingPayload } from "./spans/adapters/library-spans";
 import { normalizeSpan } from "./spans/normalize";
 import type { NormalizedSpan } from "./spans/normalized";
 import { isCapturedCategoricalTag } from "./captured-tags";
@@ -187,7 +187,8 @@ function spanErrorMessage(spanStatus: any, events: readonly SpanEventInput[]): s
   const outcome = spanOutcome(spanStatus?.code);
   if (outcome !== "OK") {
     const exceptions = events.filter(({ name, attributes }) => name === "exception" || attributes["exception.message"] !== undefined || attributes["exception.type"] !== undefined);
-    for (const key of ["exception.message", "message", "exception.type"]) {
+    // A type alone says too little to call a step failed that did not report an error.
+    for (const key of ["exception.message", "message", ...(outcome === "ERROR" ? ["exception.type"] : [])]) {
       for (const { attributes } of exceptions) { const message = text(attributes[key]); if (message) return message; }
     }
   }
@@ -205,16 +206,20 @@ function parentId(value: string | undefined): string | undefined {
   return id && !/^0{16}$/.test(id) ? id : undefined;
 }
 
+/** Events are extra evidence, so one that cannot be read must not reject the span. */
 function spanEvents(events: unknown): SpanEventInput[] {
   if (!Array.isArray(events)) return [];
   return events.flatMap(event => {
-    if (typeof event?.name !== "string") return [];
+    if (!event || typeof event !== "object") return [];
     const attributes: Record<string, unknown> = Object.create(null);
     for (const entry of Array.isArray(event.attributes) ? event.attributes : []) {
-      const value = typeof entry?.key === "string" ? decodeAnyValue(entry.value) : undefined;
-      if (value !== undefined) attributes[entry.key] = value;
+      if (typeof entry?.key !== "string") continue;
+      try {
+        const value = decodeAnyValue(entry.value);
+        if (value !== undefined) attributes[entry.key] = value;
+      } catch { /* The attribute is malformed. The stored receipt counts it as invalid. */ }
     }
-    return [{ name: event.name, attributes }];
+    return [{ name: typeof event.name === "string" ? event.name : "", attributes }];
   });
 }
 
@@ -338,7 +343,7 @@ export function parseOtlpRequest(body: any, ambiguousTags?: WeakSet<object>): Pa
           if (!match.outputUnavailable) {
             outputPayload = first(attrs, "runphantom.output", "traceloop.entity.output", "tool.output", "output.value") as string | undefined;
           }
-          if (spanType === "AGENT_ROOT" && inputPayload === undefined && outputPayload === undefined) ({ input: inputPayload, output: outputPayload } = agentPayload(allAttrs, events));
+          if (inputPayload === undefined && outputPayload === undefined) ({ input: inputPayload, output: outputPayload } = surroundingPayload(spanType, allAttrs, events));
         }
 
         const model = first(attrs, "gen_ai.response.model", "ai.response.model", "llm.response.model_name", "gen_ai.request.model", "ai.model.id", "llm.request.model", "llm.model_name", "llm.request.model_name") as string | undefined;

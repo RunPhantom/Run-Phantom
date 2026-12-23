@@ -50,6 +50,10 @@ describe("only a failure gives a step an error message", () => {
   test("a failed step still reads the message of a plain event", () => {
     expect(one({ status: { code: 2 }, events: [{ name: "error", attributes: { message: "disk full" } }] }).attributes["otel.status.message"]).toBe("disk full");
   });
+  test("an exception type alone does not fail a step that reported no error", () => {
+    const parsed = one({ attributes: { "ai.toolCall.name": "lookup", "ai.toolCall.result": "ok" }, events: [{ name: "exception", attributes: { "exception.type": "Retry" } }] });
+    expect(parsed.normalized).toMatchObject({ kind: "tool", resultIsError: false });
+  });
   test("an exception without a message leaves its type", () => {
     expect(one({ status: { code: 2 }, events: [{ name: "exception", attributes: { "exception.type": "TimeoutError" } }] }).attributes["otel.status.message"]).toBe("TimeoutError");
   });

@@ -136,7 +136,8 @@ function normalizeCurrentGenAiMessages(attrs: Record<string, string | number | b
   const inputRaw = typeof attrs["gen_ai.input.messages"] === "string" ? attrs["gen_ai.input.messages"] : undefined;
   const outputRaw = typeof attrs["gen_ai.output.messages"] === "string" ? attrs["gen_ai.output.messages"] : undefined;
   const systemRaw = typeof attrs["gen_ai.system_instructions"] === "string" ? attrs["gen_ai.system_instructions"] : undefined;
-  if (!inputRaw && !outputRaw && !systemRaw) return null;
+  // With instructions alone, the messages may be in the events of the span.
+  if (!inputRaw && !outputRaw) return null;
 
   const { messages, systemPrompt, output } = readGenAiConversation(parseJsonOrRaw(inputRaw), parseJsonOrRaw(outputRaw), parseJsonOrRaw(systemRaw), outputRaw);
   if (messages.length === 0 && output === undefined && !systemPrompt) return null;
