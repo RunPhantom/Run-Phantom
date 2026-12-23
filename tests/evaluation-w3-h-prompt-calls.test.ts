@@ -155,6 +155,7 @@ test("a prompt recorded as plain text is one user message", () => {
   const normalized = { kind: "llm", messages: [{ role: "user", content: "Fix the test" }], userMessage: "Fix the test", systemPrompt: "" } as unknown as Span["normalized"];
   expect(only({ "ai.prompt": "Fix the test" }, { normalized })).toMatchObject({ messagesComplete: true, messages: [{ role: "user", content: "Fix the test" }] });
   expect(only({ "input.value": '{"messages":[{"role":"us' }).messagesComplete).toBe(false);
+  for (const name of ["ai.prompt.messages", "lk.chat_ctx", "gen_ai.input.messages"]) expect(only({ [name]: '[{"role":"user","content":"cut of' })).toMatchObject({ messagesComplete: false, messages: [{ role: "user" }] });
   expect(only({ "input.value": '{"question":"q"}' }).messages).toBeNull();
 });
 

@@ -66,8 +66,12 @@ function captured(source: Row, span: Span): Captured | null {
   // Some instrumentations record the text alone. A piece of JSON that does not parse was cut short.
   const raw = named(attributes["ai.prompt"]);
   if (raw === undefined && span.normalized?.kind === "llm" && span.normalized.messages.length) return null;
-  const text = named(raw, attributes["traceloop.entity.input"], attributes["input.value"], span.input_payload), value = parsed(text);
-  if (text === undefined || !text.trim() || value && typeof value === "object") return null;
+  // These hold a list of messages. Text that is no JSON at all is no prompt.
+  const lists = [attributes["gen_ai.input.messages"], attributes["ai.prompt.messages"], attributes["lk.chat_ctx"]].filter(value => typeof value === "string" && /^\s*[[{]/.test(value));
+  const text = [raw, ...lists, attributes["traceloop.entity.input"], attributes["input.value"], span.input_payload]
+    .find((candidate): candidate is string => { const found = parsed(candidate); return typeof candidate === "string" && candidate.trim() !== "" && !(found && typeof found === "object"); });
+  if (text === undefined) return null;
+  const value = parsed(text);
   return { messages: [{ role: "user", content: typeof value === "string" ? value : text }], instructions, tools, shortened: text.endsWith("[TRUNCATED]") || /^\s*[[{]/.test(text) };
 }
 
