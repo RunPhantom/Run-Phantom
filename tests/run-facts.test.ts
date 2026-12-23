@@ -72,6 +72,18 @@ describe("run cost and tokens agree with the Cost page aggregation", () => {
     span("edge-azure", "llm", { parent: "root", model: "gpt-5-nano", provider: null, input: 1_000, output: 1_000, attributes: JSON.stringify({ "gen_ai.system": "azure.ai.openai" }) });
   }
 
+  test("a prompt longer than the attribute limit keeps the call's tokens and cost", () => {
+    const attributes = (prompt: string) => JSON.stringify({ "ai.prompt": prompt, "gen_ai.response.model": "gpt-4o-mini-2024-07-18", "gen_ai.usage.input_tokens": 41_000, "gen_ai.usage.output_tokens": 900,
+      "gen_ai.usage.cache_read.input_tokens": 40_000, "runphantom.usage.input_includes_cache": true });
+    for (const [id, length] of [["prompt-short", 10], ["prompt-long", 70_000], ["prompt-huge", 900_000]] as const) {
+      run(id); span(id, "llm", { model: "gpt-4o-mini-2024-07-18", input: 41_000, output: 900, attributes: attributes("p".repeat(length)) });
+    }
+    const short = facts("prompt-short");
+    expect(short).toMatchObject({ inputTokens: 41_000, outputTokens: 900, costSource: "estimated", tokenUnknownCalls: 0, costUnknownCalls: 0 });
+    expect(facts("prompt-long").generations).toEqual(short.generations);
+    expect(facts("prompt-huge").generations).toEqual(short.generations);
+  });
+
   test("per-run totals match aggregateCostAnalytics with the bundled list prices", () => {
     const now = Date.UTC(2026, 10, 20);
     seedMetricsRuns(db(), { runs: 300, now, seed: 11 });

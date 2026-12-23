@@ -1,6 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { parseJsonEvidence } from "../evaluations/json-evidence";
 import { hasDuplicateJsonKeys } from "../json-keys";
+import { shortAttributesSql } from "../pricing/attribute-projection";
 import { generationCost, requestModel } from "../pricing/span-cost";
 import { normalizeUsage } from "../pricing/usage";
 import { normalizeStoredSpan } from "../spans/normalize";
@@ -109,7 +110,7 @@ export const RUN_FACT_LIMITS = Object.freeze({
   windowMetadataChars: 4_000_000,
   idsPerQuery: 400,
   ancestryDepth: 256,
-  /** pricing/analytics.ts treats attributes longer than this many UTF-16 units as unavailable. */
+  /** Longer attributes are read through their short values (pricing/attribute-projection.ts). */
   attributeChars: 64 * 1024,
   previewSourceBytes: 64 * 1024,
 });
@@ -125,7 +126,7 @@ interface Aggregate {
 interface SpanRow {
   run_id: string; id: string; parent_span_id: string | null; name: string; span_type: string | null; status: string | null;
   start_time_ms: number | null; end_time_ms: number | null; duration_ms: number | null; model: string | null; provider: string | null;
-  input_tokens: number | null; output_tokens: number | null; attributes: string | null; attributes_bytes: number | null;
+  input_tokens: number | null; output_tokens: number | null; attributes: string | null; attributes_bytes: number | null; short_attributes: string | null;
   input_payload: string | null; output_payload: string | null;
 }
 
@@ -291,6 +292,7 @@ function selectSpans(db: Database, runIds: readonly string[]): Map<string, SpanR
   const rows = db.query(`SELECT run_id, id, parent_span_id, name, span_type, status, start_time_ms, end_time_ms, duration_ms, model, provider, input_tokens, output_tokens,
       octet_length(attributes) AS attributes_bytes,
       CASE WHEN (span_type = 'LLM_GENERATION' OR status = 'ERROR' OR (parent_span_id IS NULL AND span_type = 'AGENT_ROOT')) AND octet_length(attributes) <= ${3 * RUN_FACT_LIMITS.attributeChars} THEN attributes END AS attributes,
+      CASE WHEN span_type = 'LLM_GENERATION' AND octet_length(attributes) > ${RUN_FACT_LIMITS.attributeChars} THEN ${shortAttributesSql("attributes")} END AS short_attributes,
       CASE WHEN (span_type = 'LLM_GENERATION' OR parent_span_id IS NULL) AND octet_length(input_payload) <= ${RUN_FACT_LIMITS.previewSourceBytes} THEN input_payload END AS input_payload,
       CASE WHEN status = 'ERROR' THEN substr(output_payload, 1, 4000) END AS output_payload
     FROM spans WHERE run_id IN (${runIds.map(() => "?").join(",")})
@@ -371,10 +373,11 @@ const hasOwn = (value: object, key: string) => Object.prototype.hasOwnProperty.c
 
 function parsedAttributes(span: SpanRow): { values: Record<string, unknown>; unavailable: boolean } {
   if (span.attributes_bytes === null) return { values: {}, unavailable: false };
-  if (span.attributes === null || span.attributes.length > RUN_FACT_LIMITS.attributeChars) return { values: {}, unavailable: true };
+  const text = span.short_attributes ?? span.attributes;
+  if (text === null || text.length > RUN_FACT_LIMITS.attributeChars) return { values: {}, unavailable: true };
   try {
-    if (hasDuplicateJsonKeys(span.attributes)) return { values: {}, unavailable: true };
-    const value = parseJsonEvidence(span.attributes);
+    if (hasDuplicateJsonKeys(text)) return { values: {}, unavailable: true };
+    const value = parseJsonEvidence(text);
     if (!value || typeof value !== "object" || Array.isArray(value)) return { values: {}, unavailable: true };
     return { values: { ...(value as Record<string, unknown>) }, unavailable: false };
   } catch { return { values: {}, unavailable: true }; }
