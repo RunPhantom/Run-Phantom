@@ -19,7 +19,7 @@ export interface Figure {
   word: boolean;
 }
 const figure = (kind: FigureKind, text: string, at: number, rest: Partial<Figure> = {}): Figure => ({ kind, text, at, days: [], minutes: [], numbers: [], tolerance: 0, percent: false, money: false, length: false, word: false, ...rest });
-const SCALES: Readonly<Record<string, number>> = { k: 1e3, thousand: 1e3, m: 1e6, mn: 1e6, million: 1e6, bn: 1e9, b: 1e9, billion: 1e9, trillion: 1e12 };
+const SCALES: Readonly<Record<string, number>> = { k: 1e3, thousand: 1e3, m: 1e6, mn: 1e6, million: 1e6, bn: 1e9, b: 1e9, billion: 1e9, t: 1e12, tn: 1e12, trn: 1e12, trillion: 1e12 };
 
 /** Finds IDs, dates, times and numbers. Each character belongs to one figure, so a date is not also three numbers. */
 export function readFigures(text: string): Figure[] {
@@ -61,10 +61,12 @@ export function readFigures(text: string): Figure[] {
   });
   // A list number is layout. It is taken out so that it is not compared.
   left = left.replace(/(?:^|\n)[ \t]{0,8}\d{1,2}[.)](?=\s)/g, all => " ".repeat(all.length));
-  const NUMBER = /(?<![\w.,-]|\d\s?[-–]\s?)(?:(?<=[\s:([]|^)[-−](?=[$€£¥\d]))?([$€£¥]\s?)?(\d{1,3}(?:[.,\u00a0\u202f ]\d{3})+(?!\d)|\d+)([.,]\d+)?(?:(\s?%| percent\b)|([kKMB]|m(?=\b)|\s?(?:mn|bn|thousand|million|billion|trillion))\b)?(\s?(?:[€£$¥]|(?:EUR|USD|GBP|euros?|dollars?|pounds?|cents?|pence)\b))?(?![.,]?\d|(?:st|nd|rd|th)\b)/gi;
+  const NUMBER = /(?<![\w.,-]|\d\s?[-–]\s?)(?:(?<=[\s:([]|^)[-−](?=[$€£¥\d]))?([$€£¥]\s?)?(\d{1,3}(?:[.,\u00a0\u202f ]\d{3})+(?!\d)|\d+)([.,]\d+)?(?:(\s?%| percent\b)|([kKMBT]|m(?=\b)|\s?(?:mn|bn|tn|trn|thousand|million|billion|trillion))\b)?(\s?(?:[€£$¥]|(?:EUR|USD|GBP|euros?|dollars?|pounds?|cents?|pence)\b))?(?![.,]?\d|(?:st|nd|rd|th)\b)/gi;
   // The sign is dropped on both sides: 79.4 below zero, -79.4, and a change of -2 told as "2 fewer".
   take(NUMBER, match => {
     const [, sign, whole, rest = "", percent, scale, unit] = match, factor = scale === "m" && !sign ? 1 : SCALES[scale?.trim().toLowerCase() ?? ""] ?? 1, readings = new Set<number>(), places = Math.max(0, rest.length - 1);
+    // "5T" may be tonnes, teslas or terabytes. Only money leaves no doubt.
+    if (scale?.toLowerCase() === "t" && !sign && !unit) return null;
     const separators = [...new Set(whole.replace(/\d/g, ""))];
     if (separators.length > 1 || rest && separators[0] === rest[0]) return null;
     const joined = whole.replace(/\D/g, "");

@@ -19,7 +19,7 @@ for (const width of [1440, 390]) {
     await fix.getByRole("button", { name: "Check my fix" }).click();
     const panel = page.getByRole("dialog", { name: "Check my fix" });
     await expect(panel.getByRole("radio", { name: /Checkout result Failed in Version 1\.3/ })).toBeChecked();
-    await expect(panel).toContainText(/Found\s*"?declined/);
+    await expect(panel.getByRole("region", { name: "On the original run" })).toContainText("It was “declined”, not “paid”.");
     await page.keyboard.press("Escape");
     await expect(fix.getByRole("button", { name: "Check my fix" })).toBeFocused();
 

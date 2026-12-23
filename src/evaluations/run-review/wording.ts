@@ -23,6 +23,7 @@ export function words(name: string): string[] {
 export interface ToolWords { effect: "write" | "read" | "unknown"; verb: string | null; objects: string[] }
 export function toolWords(name: string): ToolWords {
   const all = words(name), last = all.at(-1);
+  if (isRunner(name)) return { effect: "unknown", verb: null, objects: all.map(singular) };
   if (all.length > 1 && READ_ENDINGS.has(last!) && (THINGS.has(all[0]) || !WRITES.has(all[0]) && !READS.has(all[0]) && all.slice(0, -1).every(word => !WRITES.has(word) || THINGS.has(word)))) return { effect: "read", verb: last!, objects: all.slice(0, -1).map(singular) };
   for (const [index, word] of all.entries()) {
     const pair = PAIRS[`${word} ${all[index + 1] ?? ""}`], verb = pair ?? word;
@@ -32,8 +33,24 @@ export function toolWords(name: string): ToolWords {
   }
   return { effect: "unknown", verb: null, objects: all.map(singular) };
 }
-/** A tool that sends any web request says in its input whether it changes something. */
+const RUNS = new Set(["execute", "run", "exec", "eval", "evaluate", "launch", "send"]), RUN_THINGS = new Set("command cmd code sql query shell bash script python javascript typescript js node cell notebook program terminal statement snippet cypher tool".split(" ")), SHELLS = new Set("bash shell terminal exec python powershell zsh sh cmd".split(" "));
+/** `execute_command` and `Bash` do whatever their input says, so the name tells nothing about the effect. */
+export function isRunner(name: string): boolean {
+  const all = words(name);
+  return all.length === 1 && SHELLS.has(all[0]) || all.some(word => RUNS.has(word)) && all.some(word => RUN_THINGS.has(singular(word)));
+}
+const READ_COMMAND = /^\s*(?:\w+=\S* )*(?:cat|ls|head|tail|grep|egrep|rg|find|wc|pwd|cd|test|which|tree|stat|file|du|df|ps|date|whoami|git (?:status|diff|log|show|branch|blame|ls-files|rev-parse)|Get-Content|Get-ChildItem)\b/, CHANGES_FILES = />(?!&)|\s-(?:delete|exec)\b/;
+/** Only a single insert surely does more when it runs twice. Anything unclear stays unknown. */
+function effectOfText(args: unknown): ToolWords["effect"] {
+  const text = typeof args === "string" ? args : args && typeof args === "object" ? Object.entries(args).find(([key, value]) => typeof value === "string" && /^(?:command|cmd|code|sql|query|script|statement|input)$/i.test(key))?.[1] as string | undefined : undefined;
+  if (!text || text.length > 20_000) return "unknown";
+  if (/^\s*insert\s+into\b/i.test(text) && !/\bon conflict\b|\bnot exists\b|\bignore\b/i.test(text)) return "write";
+  if (/^\s*(?:select|show|describe|explain)\s/i.test(text)) return "read";
+  return !CHANGES_FILES.test(text) && text.split(/&&|\|\||[;|\n]/).filter(part => part.trim()).every(part => READ_COMMAND.test(part)) ? "read" : "unknown";
+}
+/** A tool that sends any web request says in its input whether it changes something, and so does one that runs a command. */
 export function effectOf(name: string, args: unknown): ToolWords["effect"] {
+  if (isRunner(name)) return effectOfText(args);
   const method = args && typeof args === "object" ? (args as Record<string, unknown>).method ?? (args as Record<string, unknown>).verb : undefined;
   return typeof method === "string" && /^(?:get|head|options)$/i.test(method) ? "read" : toolWords(name).effect;
 }

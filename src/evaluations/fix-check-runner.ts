@@ -84,6 +84,10 @@ const sleep = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => 
   signal.addEventListener("abort", done, { once: true });
   if (signal.aborted) done();
 });
+/** The same words as in the trigger of migration 0019, which does this for a check that has ended. */
+export const RUN_DELETED = "This run was deleted, and what its checks read was deleted with it.";
+/** Leaves the verdict and the numbers, and removes every text that came from the run. */
+function forget(repeat: FixCheckRepeat): void { repeat.checks = []; repeat.problem = RUN_DELETED; }
 /** For work that cannot be stopped itself. What it still does after that is finding an agent, never running one. */
 const untilStopped = <T>(work: Promise<T>, signal: AbortSignal) => new Promise<T>((resolve, reject) => {
   const stop = () => reject(signal.reason as Error);
@@ -149,14 +153,19 @@ export class FixCheckRunner {
       if (row.status !== "running" || row.record === null) return;
       const record = this.#record(row);
       change(record);
+      // The job still holds what it read, so a run that was deleted in the meantime would come back with the next write.
+      for (const repeat of record.repeats) if (repeat.runId !== null && !this.#exists(repeat.runId)) { forget(repeat); for (const item of record.result.repeats) if (item.runId === repeat.runId && item.problem !== null) item.problem = RUN_DELETED; }
       if (status !== "running") {
         // The agent had the input, so leaving this run out would hide that it may have acted.
         if (status !== "completed" && record.progress?.step === "repeat" && record.repeats.length < record.progress.repeat) record.repeats.push({ ...NOTHING, problem: "Stopped before it finished. It may have changed data." });
         record.progress = null; record.completedAt = Date.now();
       }
+      if (status !== "running" && !this.#exists(record.runId)) { this.#db.query("UPDATE evaluation_fix_checks SET status=?,record=NULL,run_id=NULL WHERE id=?").run(status, id); return; }
       this.#db.query("UPDATE evaluation_fix_checks SET status=?,record=? WHERE id=?").run(status, JSON.stringify(record), id);
     }).immediate();
   }
+
+  #exists(runId: string): boolean { return !!this.#db.query("SELECT 1 FROM runs WHERE id=?").get(runId); }
 
   #load(source: FixCheckSource): Original {
     if (source.kind === "experiment") {
@@ -401,9 +410,19 @@ export class FixCheckRunner {
       current();
     }
     result.status = fold(result.checks);
+    unproven ??= this.#brokenOff(runId, snapshot);
     const { durationMs, totalTokens, costUsd } = snapshot.metrics;
     return { repeat: { result, signature: readRunFailure(this.#db, runId, original.agent), code, unproven }, state,
       detail: { ...NOTHING, runId, status: result.status, durationMs, totalTokens, costUsd, checks: result.checks.map(({ status, reason, actual, expected, requirements }) => ({ status, reason, actual, expected, ...(requirements ? { requirements } : {}) })) } };
+  }
+
+  /** Why the trace itself shows that the agent did not get to its end, or null. An agent may catch its own error and still answer "done". */
+  #brokenOff(runId: string, snapshot: Snapshot): string | null {
+    const roots = this.#db.query("SELECT span_type type,status FROM spans WHERE run_id=? AND coalesce(parent_span_id,'')='' ORDER BY end_time_ms DESC,start_time_ms DESC,id").all(runId) as Array<{ type: string | null; status: string | null }>;
+    // Without a step for the whole run, each model call stands alone, and an early one may have failed and been tried again.
+    const agents = roots.filter(root => root.type === "AGENT_ROOT");
+    if ((agents.length ? agents : roots.slice(0, 1)).some(root => root.status === "ERROR")) return "The run ended in an error, so passing its checks proves nothing.";
+    return snapshot.output.value !== null && !snapshot.output.value.trim() ? "The run ended without a reply, so passing its checks proves nothing." : null;
   }
 
   /** Known only when an earlier check already repeated this input on the code that the original run used. */
