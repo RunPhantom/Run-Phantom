@@ -98,7 +98,7 @@ export function RubricForm({ draft, onChange, source, expectedAnswer = "" }: { d
       <RubricPresets hasText={requirements.some(item => item.text.trim())} requirements onApply={(_text, texts) => change({ requirements: texts.map(text => ({ id: "", text })) })} />
       <div role="group" aria-label="Requirements" className="space-y-2">
         <span className="rp-field-label">Requirements</span>
-        <p className="rp-field-hint">Each one is answered with met, not met or cannot tell. All of them must be met.</p>
+        <p className="rp-field-hint">All of them must be met. Say what must be true, such as “The user confirmed the refund first”, and avoid “After…” or “If…”: a condition that never happens counts as met.</p>
         <ol ref={list} className="space-y-2">{requirements.map((item, index) => <li key={index} className="judge-requirement-row">
           <textarea className={`${fieldClassName} judge-requirement-text`} rows={2} maxLength={L.MAX_REQUIREMENT} value={item.text} aria-label={`Requirement ${index + 1}`}
             placeholder={index ? "" : "The agent read the refund policy before it issued a refund."} onChange={event => setText(index, event.target.value)} />

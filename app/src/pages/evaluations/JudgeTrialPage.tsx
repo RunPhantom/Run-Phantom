@@ -115,7 +115,7 @@ function NewTrial() {
               {data && rule && data.eligible > 0 && data.eligible <= MAX_CASES && <div className="judge-consent">
                 <p className="font-medium">{plural(data.calls, "judge call")}{rule.provider === "local" ? ", not priced" : data.estimatedCostUsd === null ? "" : `, at most ${usd(ceilUsd(data.estimatedCostUsd))}`}</p>
                 <p className="text-xs text-rp-ink-muted">{rule.provider === "local" ? "Stays on this machine: " : "Sends "}{sentText(judgeInputs(rule, evaluatorVersion(rule)))}.</p>
-                <ConsentFields key={consentKey} calls={data.calls} maximumCostUsd={data.estimatedCostUsd} targets={[{ provider: rule.provider, model: rule.model, sends: [] }]} onChange={value => setAllowance(value && { key: consentKey, value })} />
+                <ConsentFields key={consentKey} calls={data.calls} maximumCostUsd={data.estimatedCostUsd} targets={[{ provider: rule.provider, model: rule.model, sends: [] }]} onChange={value => { setFailure(null); setAllowance(value && { key: consentKey, value }); }} />
               </div>}
               {failure?.key === consentKey && <p role="alert" className="text-13 text-rp-danger">{failure.message}</p>}
               <div className="space-y-2"><Button loading={busy} disabled={!!blocker} aria-describedby={blocker ? reasonId : undefined} onClick={() => void start()}>{data?.eligible ? `Judge ${plural(data.eligible, "case")}` : "Start trial"}</Button><DisabledReason id={reasonId} reason={!busy && blocker} /></div>

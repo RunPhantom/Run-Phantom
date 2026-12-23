@@ -113,10 +113,13 @@ export function readTranscript({ normalized, input, attributes, readable }: Gene
   const llm = normalized.kind === "llm" ? normalized : null, numbered = indexedMessages(attributes);
   const named = MESSAGE_KEYS.flatMap(key => string(attributes[key])?.trim() ? [parse(string(attributes[key])!)] : []), bodies = [...input?.trim() ? [parse(input)] : [], ...BODY_KEYS.flatMap(key => string(attributes[key])?.trim() ? [parse(string(attributes[key])!)] : [])];
   const sources = [...named, ...bodies], values = sources.flatMap(source => source.state === "json" ? [source.value] : []);
+  const plainText = [...MESSAGE_KEYS.map(key => attributes[key]), input, ...BODY_KEYS.map(key => attributes[key])].find(value => typeof value === "string" && value.trim() && parse(value).state === "plain");
   const list = numbered?.items ?? values.map(listIn).find(item => item !== null) ?? null;
   if (numbered && !numbered.complete) out.messagesLost = true;
   if (list) for (const item of list) readItem(item, out);
   else if (llm?.messages.length) for (const { role, content } of llm.messages) readItem({ role, content }, out);
+  // A plain text is all that the model received.
+  else if (sources.some(source => source.state === "plain")) readItem({ role: "user", content: plainText }, out);
   // A list that is broken, or that has a form nobody knows here, was recorded and is not simply absent.
   else if (sources.some(source => source.state === "broken") || named.some(source => source.state === "json")) out.messagesLost = true;
 

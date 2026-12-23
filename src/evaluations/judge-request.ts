@@ -92,9 +92,9 @@ const NO_TOOL_STEPS = "Tool calls were left out of this record on purpose. The r
 const NO_TOOL_RESULTS = "Tool results were left out of this record on purpose. Answer \"unknown\" for every requirement that depends on what a tool returned.";
 export const NO_SYSTEM_PROMPT = "No system prompt was captured, so the judge did not see the agent's own rules.";
 
-/** The input of a helper, such as one that sorts requests, must not read as something the user said. */
+/** The input of a helper, such as one that sorts requests, must not read as something the user said. Nor may a judge be told that they did not. */
 const SIDE_STEP = "text inside another model call";
-const SIDE_NOTE = `A step of type "${SIDE_STEP}" passed between parts of the agent. The user did not say it and did not see it.`;
+const SIDE_NOTE = `A step of type "${SIDE_STEP}" was sent to a model by some part of the agent. It can repeat or reword what the user said, or be the agent's own text. The record does not show which, so do not count it as a message from the user. Answer "unknown" when a requirement depends on who wrote it.`;
 
 export type JudgeEvidence =
   | { gap: string }

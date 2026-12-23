@@ -17,8 +17,8 @@ describe("what the agent was told", () => {
     expect(context).toEqual({ systemPrompt: { status: "available", values: ["Be careful"] }, messages: { status: "available", earlier: [], later: [{ at: 10, role: "assistant", content: "Reading" }] } });
   });
   test("a changed prompt, a developer message, earlier turns and messages sent during the run", () => {
-    const { context } = take(call("b", 20, [system("Two"), user("Hello"), assistant("Hi"), user("Refund it"), assistant("Reading"), user("Only half")]), call("a", 10, [{ role: "developer", content: "One" }, user("Hello"), assistant("Hi"), user("Refund it")]));
-    expect(context?.systemPrompt.values).toEqual(["One", "Two"]);
+    const { context } = take(call("b", 20, [system("You are a desk agent. This is step two."), user("Hello"), assistant("Hi"), user("Refund it"), assistant("Reading"), user("Only half")]), call("a", 10, [{ role: "developer", content: "You are a desk agent. This is step one." }, user("Hello"), assistant("Hi"), user("Refund it")]));
+    expect(context?.systemPrompt.values).toEqual(["You are a desk agent. This is step one.", "You are a desk agent. This is step two."]);
     expect(context?.messages).toEqual({ status: "available", earlier: [{ role: "user", content: "Hello" }, { role: "assistant", content: "Hi" }], later: [{ at: 10, role: "assistant", content: "Reading" }, { at: 20, role: "user", content: "Only half" }] });
   });
   test("what the model received, when it is more than the input of the run", () => {
@@ -129,8 +129,39 @@ describe("other model calls of the same agent", () => {
   test("say how much of a long text is left out", () => {
     expect(said(take(call("a", 10, history), call("h", 20, [system("Rank"), user("d".repeat(5000))]))).at(-1)).toBe("side: (Not included: 5000 characters)");
   });
-  test("a request that several conversations wrap differently is not guessed at", () => {
-    expect(take(call("a", 10, [user("A: Refund it")]), call("b", 20, [user("B: Refund it")])).context?.messages.status).toBe("unreadable");
+  test("wrap the request differently, and the one that ends last wrote the reply", () => {
+    expect(said(take(call("h", 10, [system("Rewrite"), user("Rewrite: Refund it")]), call("a", 20, [system("Rules"), user("CONTEXT: policy. Question: Refund it")])))).toEqual(["INPUT", "side: Rewrite: Refund it", "CONTEXT: policy. Question: Refund it"]);
+  });
+  test("never deny that a person said something", () => {
+    // Only the helper has the exact request, and the main call has the talk with the user.
+    expect(take(call("h", 10, [system("Rewrite"), user("Rewrite: Refund it")]), call("a", 20, [system("Rules"), user("Never refund without asking me"), assistant("Understood"), user("Please refund order 5")])).context?.messages.status).toBe("unreadable");
+    // The history was replaced by a summary, and then the user spoke.
+    expect(take(call("a", 10, history), call("b", 20, [system("Rules"), user("Summary: wants a refund"), user("Stop, do not refund")])).context?.messages.status).toBe("unreadable");
+    expect(take(call("a", 10, history), call("b", 20, [system("Rules"), user("Stop, do not refund")])).context?.messages.status).toBe("unreadable");
+  });
+  test("that reuse the chat for a title do not speak for the user or repeat its steps", () => {
+    const asked = [system("Rules"), user("Refund it")], used = [{ role: "assistant", content: [{ type: "text", text: "Refunding" }, { type: "tool_use", id: "1", name: "refund", input: {} }] }, { role: "user", content: [{ type: "tool_result", tool_use_id: "1", content: "ok" }] }] as never[];
+    const run = take(call("a", 10, asked), call("t", 12, [system("Titles"), user("Refund it"), user("Write a short title")]), call("b", 20, [...asked, ...used]));
+    expect(said(run)).toEqual(["INPUT", "Refunding", "side: Write a short title"]); expect(run.context?.messages.later.some(item => item.tool)).toBe(false);
+  });
+  test("old steps that a loop drops do not come back as new ones", () => {
+    const asked = [system("Rules"), user("Refund it")], step = (id: string) => [{ role: "assistant", content: [{ type: "text", text: `Step ${id}` }, { type: "tool_use", id, name: "look", input: {} }] }, { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "ok" }] }] as never[];
+    const run = take(call("a", 10, asked), call("b", 20, [...asked, ...step("1")]), call("c", 30, [...asked, ...step("1"), ...step("2")]), call("d", 40, [...asked, ...step("2"), ...step("3")]));
+    expect(said(run)).toEqual(["INPUT", "Step 1", "Step 2", "Step 3"]); expect(run.context?.messages.later.some(item => item.tool)).toBe(false);
+  });
+  test("a tool step that ran before the first captured call is not also a message", () => {
+    const step: SnapshotSpan = { ...root, id: "t", parent_span_id: "root", name: "look", span_type: "TOOL_CALL", input_payload: "{}", output_payload: "{}", start_time_ms: 5, end_time_ms: 6 };
+    const later = [user("Refund it"), { role: "assistant", content: [{ type: "tool_use", id: "1", name: "look", input: {} }] } as never, assistant("Now refund")];
+    expect(take(step, call("a", 10, later)).context?.messages.later.map(item => item.tool ?? item.content)).toEqual(["Now refund"]);
+    expect(take(call("a", 10, later)).context?.messages.later.map(item => item.tool ?? item.content)).toEqual(["call", "Now refund"]);
+  });
+  test("a request inside a structured input, a plain prompt and a clock in the system prompt", () => {
+    const structured = snapshotRun({ id: "run", name: "run" }, [{ ...root, input_payload: '{"question":"Refund it"}' }, call("h", 10, helper), call("a", 20, history)]);
+    expect(said(structured)).toEqual(["Yes, go ahead", "Newsletter cancelled.", "INPUT", "side: Classify: refund"]);
+    const plain = { ...call("a", 10, []), attributes: JSON.stringify({ "openinference.span.kind": "LLM", "input.value": "CONTEXT: the user said stop. Q: Refund it" }) };
+    expect(said(take(plain))).toEqual(["INPUT", "CONTEXT: the user said stop. Q: Refund it"]);
+    const clock = take(...Array.from({ length: 8 }, (_, index) => call(`c${index}`, 10 + index, [system(`Time 10:0${index}. ${"r".repeat(5000)}`), user("Refund it")])));
+    expect(clock.context?.systemPrompt.values).toHaveLength(1); expect(clock.context?.messages.status).toBe("available");
   });
 });
 

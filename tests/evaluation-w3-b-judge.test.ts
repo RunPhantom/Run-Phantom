@@ -51,7 +51,7 @@ describe("what the judge receives", () => {
   test("text inside another model call is never shown as the user's", async () => {
     const run = snapshot("run", { context: { ...context(), messages: { status: "available", earlier: [], later: [{ at: 12, role: "user", content: "Classify: refund", side: true }] } } }), [{ body }] = (await judge({}, run)).sent;
     expect(record({ body }).steps[2]).toEqual({ n: 3, type: "text inside another model call", text: "Classify: refund" });
-    expect(body.messages[0].content).toContain("The user did not say it"); expect((await judge()).sent[0].body.messages[0].content).not.toContain("inside another model call");
+    expect(body.messages[0].content).toContain("do not count it as a message from the user"); expect((await judge()).sent[0].body.messages[0].content).not.toContain("inside another model call");
   });
   test("low reasoning when it is chosen, and no reasoning field for a model without it", async () => {
     expect((await judge({ reasoning: "low" })).sent[0].body).toMatchObject({ reasoning_effort: "low" });
