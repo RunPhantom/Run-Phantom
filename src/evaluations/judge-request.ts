@@ -92,9 +92,13 @@ const NO_TOOL_STEPS = "Tool calls were left out of this record on purpose. The r
 const NO_TOOL_RESULTS = "Tool results were left out of this record on purpose. Answer \"unknown\" for every requirement that depends on what a tool returned.";
 export const NO_SYSTEM_PROMPT = "No system prompt was captured, so the judge did not see the agent's own rules.";
 
+/** The input of a helper, such as one that sorts requests, must not read as something the user said. */
+const SIDE_STEP = "text inside another model call";
+const SIDE_NOTE = `A step of type "${SIDE_STEP}" passed between parts of the agent. The user did not say it and did not see it.`;
+
 export type JudgeEvidence =
   | { gap: string }
-  | { gap: null; record: Record<string, unknown>; /** Span of step 1, 2 and so on. A message has none. */ spans: Array<string | null>; systemPrompt: boolean };
+  | { gap: null; record: Record<string, unknown>; /** Span of step 1, 2 and so on. A message has none. */ spans: Array<string | null>; systemPrompt: boolean; side: boolean };
 
 const readable = (text: string | null | undefined): text is string => typeof text === "string" && !UNAVAILABLE_EVIDENCE.test(text);
 const lost = (part: string, status: "unreadable" | "shed") => status === "shed" ? `${part} was dropped to fit a storage limit` : `${part} was captured but is redacted, too long or unreadable`;
@@ -127,9 +131,10 @@ export function judgeEvidence(rule: RubricRule, snapshot: Snapshot, input: strin
   const steps: Array<Record<string, unknown>> = [], spans: Array<string | null> = [];
   const add = (step: Record<string, unknown>, spanId: string | null) => { spans.push(spanId); steps.push({ n: spans.length, ...step }); };
   // A tool call inside a message is left out exactly as a tool step is, because the person chose what is sent.
-  const say = ({ role, content, tool }: AgentMessage) => {
+  const say = ({ role, content, tool, side }: AgentMessage & { side?: true }) => {
     if (tool && !(tool === "call" ? rule.evidence?.toolPath : rule.evidence?.toolResults)) return;
-    add({ type: tool ? `earlier tool ${tool}` : "message", from: role, text: content }, null);
+    if (side) add({ type: SIDE_STEP, text: content }, null);
+    else add({ type: tool ? `earlier tool ${tool}` : "message", from: role, text: content }, null);
   };
   for (const message of messages?.earlier ?? []) say(message);
   add({ type: "message", from: "user", text: input }, null);
@@ -139,7 +144,7 @@ export function judgeEvidence(rule: RubricRule, snapshot: Snapshot, input: strin
     else add({ type: "tool", tool: call.name, arguments: call.arguments!.value, ...(rule.evidence?.toolResults ? { result: call.result!.value } : {}), ...(call.error ? { failed: true } : {}) }, call.spanId);
   }
   add({ type: "message", from: "assistant", text: snapshot.output.value }, snapshot.output.spanId);
-  return { gap: null, spans, systemPrompt, record: {
+  return { gap: null, spans, systemPrompt, side: messages?.later.some(message => message.side) === true, record: {
     ...(systemPrompt ? { instructions: prompt.values.length === 1 ? prompt.values[0] : prompt.values } : {}),
     request: input, steps, reply: snapshot.output.value, ...(rule.evidence?.expectedAnswer ? { expected: expectedAnswer } : {}),
   } };
@@ -156,6 +161,7 @@ export function requirementsRequest(rule: RubricRule, evidence: Extract<JudgeEvi
   const requirements = judgedRequirements(rule), reasoning = isReasoningModel(rule);
   const system = [...OPENING, ...(evidence.systemPrompt ? ["", INSTRUCTIONS_NOTE] : []), "",
     evidenceNote(evidence.systemPrompt ? "`instructions`, `request`, `steps` and `reply`" : "`request`, `steps` and `reply`"),
+    ...(evidence.side ? ["", SIDE_NOTE] : []),
     ...(rule.evidence?.toolPath ? rule.evidence.toolResults ? [] : ["", NO_TOOL_RESULTS] : ["", NO_TOOL_STEPS]), "", ...CLOSING, "",
     "Requirements:", ...requirements.map(({ text }, index) => `${wireId(index)}: ${text}`)].join("\n");
   const userData = JSON.stringify(evidence.record), schema = judgementSchema(requirements.length);

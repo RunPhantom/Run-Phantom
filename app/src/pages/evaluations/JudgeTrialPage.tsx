@@ -41,7 +41,7 @@ function NewTrial() {
   const completed = useMemo(() => (experiments.data ?? []).filter(item => item.status === "completed"), [experiments.data]);
   const chosen = useMemo(() => [...new Set((params.get("experiments") ?? "").split(",").filter(isExperimentId))].slice(0, MAX_EXPERIMENTS), [params]);
   const [edited, setEdited] = useState<RubricDraft | null>(null), [allowance, setAllowance] = useState<{ key: string; value: JudgeAllowance } | null>(null);
-  const [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const [busy, setBusy] = useState(false), [failure, setFailure] = useState<{ message: string; key: string } | null>(null);
   const operation = useRef<{ key: string; id: string } | null>(null);
   const first = useQuery({ queryKey: ["evaluations", "experiment", chosen[0]], queryFn: ({ signal }) => evaluationsApi.experiment(chosen[0], signal), enabled: !!chosen[0], retry: false });
   const judged = first.data?.results.find(result => result.case.rules.length === 1 && result.case.rules[0].kind === "rubric");
@@ -68,7 +68,7 @@ function NewTrial() {
   }
   async function start() {
     if (blocker || busy || !settled || !allowed || !data) return;
-    setBusy(true); setError("");
+    setBusy(true); setFailure(null);
     const { maxCalls, maxCostUsd } = allowed, request = { ...settled, selectionTag: data.selectionTag, judgeConsent: { maxCalls, maxCostUsd } }, requestKey = JSON.stringify(request);
     // A lost reply must not start the same paid work twice.
     if (operation.current?.key !== requestKey) operation.current = { key: requestKey, id: crypto.randomUUID() };
@@ -78,7 +78,13 @@ function NewTrial() {
       queryClient.setQueryData(["evaluations", "judge-trial", trial.id], trial);
       void queryClient.invalidateQueries({ queryKey: ["evaluations", "judge-trials"] });
       void navigate(`${JUDGE_TRIALS_PATH}/${encodeURIComponent(trial.id)}`);
-    } catch (cause) { if (workspace.isCurrent()) { setError(cause instanceof Error ? cause.message : "The trial could not start."); setBusy(false); if (cause instanceof ApiError && cause.status === 409) void preview.refetch(); } }
+    } catch (cause) {
+      // Show the cases as they are now, and the message until they change again.
+      const next = cause instanceof ApiError && cause.status === 409 ? (await preview.refetch()).data ?? data : data;
+      if (!workspace.isCurrent()) return;
+      setFailure({ message: cause instanceof Error ? cause.message : "The trial could not start.", key: JSON.stringify([key, next]) });
+      setBusy(false);
+    }
   }
 
   return <div className="evaluation-workspace">
@@ -111,7 +117,7 @@ function NewTrial() {
                 <p className="text-xs text-rp-ink-muted">{rule.provider === "local" ? "Stays on this machine: " : "Sends "}{sentText(judgeInputs(rule, evaluatorVersion(rule)))}.</p>
                 <ConsentFields key={consentKey} calls={data.calls} maximumCostUsd={data.estimatedCostUsd} targets={[{ provider: rule.provider, model: rule.model, sends: [] }]} onChange={value => setAllowance(value && { key: consentKey, value })} />
               </div>}
-              {error && <p role="alert" className="text-13 text-rp-danger">{error}</p>}
+              {failure?.key === consentKey && <p role="alert" className="text-13 text-rp-danger">{failure.message}</p>}
               <div className="space-y-2"><Button loading={busy} disabled={!!blocker} aria-describedby={blocker ? reasonId : undefined} onClick={() => void start()}>{data?.eligible ? `Judge ${plural(data.eligible, "case")}` : "Start trial"}</Button><DisabledReason id={reasonId} reason={!busy && blocker} /></div>
             </section>
           </div>

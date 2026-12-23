@@ -155,7 +155,7 @@ export interface AgentContext {
   /** More than one value when the instructions changed during the run. */
   systemPrompt: { status: "available" | "missing" | "unreadable" | "shed"; values: string[] };
   /** `earlier` came before the graded input. `later` was said from then on, before the final reply. */
-  messages: { status: "available" | "unreadable" | "shed"; earlier: AgentMessage[]; later: Array<AgentMessage & { at: number }> };
+  messages: { status: "available" | "unreadable" | "shed"; earlier: AgentMessage[]; later: Array<AgentMessage & { at: number; /** Said inside another model call of the agent, and not by the user. */ side?: true }> };
 }
 export interface Snapshot {
   version: typeof SNAPSHOT_VERSION; runId: string; runName: string; capturedAt: number;
