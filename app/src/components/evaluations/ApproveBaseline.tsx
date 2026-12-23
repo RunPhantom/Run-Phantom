@@ -14,8 +14,8 @@ type Subject = Pick<Experiment, "id" | "name" | "datasetId" | "datasetVersion" |
 export function ApproveBaseline({ experiment, problem, onApproved }: { experiment: Subject; problem: string | null | undefined; onApproved: (notice: string) => void }) {
   const [open, setOpen] = useState(false), [note, setNote] = useState(""), refresh = useRefreshExperiments();
   const baselines = useBaselines(experiment.datasetId), current = baselines.data?.find(item => item.endedAt === null), { failing } = experiment;
-  if (current?.experimentId === experiment.id) return <span className="evaluation-meta">This is the approved baseline.</span>;
-  if (experiment.status !== "completed" || problem === undefined || !baselines.data) return null;
+  if (!baselines.error && current?.experimentId === experiment.id) return <span className="evaluation-meta">This is the approved baseline.</span>;
+  if (experiment.status !== "completed" || problem === undefined || !baselines.data || baselines.error) return null;
   if (problem) return <span className="evaluation-meta">Cannot be the baseline. {problem}</span>;
   return <>
     <Button size="sm" variant="outline" onClick={() => setOpen(true)}>Approve as baseline</Button>

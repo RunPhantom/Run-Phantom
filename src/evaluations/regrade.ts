@@ -3,10 +3,10 @@ import { readsTools } from "./checks";
 import { evaluatorVersion } from "./evaluator-versions";
 import { snapshotTag } from "./candidates";
 import { loadSnapshot } from "./loader";
-import { normalizeEvaluationInput, type Assignment, type CaseResult, type DatasetCase, type DatasetRevision, type Experiment, type MissingReason, type RegradePlan, type RegradeRequest, type Rule, type RuleResult } from "./protocol";
+import { normalizeEvaluationInput, type Assignment, type CaseResult, type DatasetCase, type DatasetRevision, type Experiment, type MissingReason, type RegradePlan, type RegradeRequest, type Rule, type RuleResult, type Snapshot } from "./protocol";
 import { evaluateRule } from "./rules";
 import { EvaluationRefusal, listNames } from "./refusal";
-import { pendingCase, type EvaluationService } from "./service";
+import { pendingCase, type EvaluationService, type PreparedExperiment } from "./service";
 import * as store from "./store";
 import { boundedText, EvaluationError, fields, object, parseAssignments, parseId, parseJudgeConsent, parseVersion } from "./validation";
 
@@ -20,13 +20,13 @@ const UNFINISHED_JUDGE = new Set(["Pending evaluation", "Model judge timed out",
 
 export function parseRegradeRequest(value: unknown): RegradeRequest {
   const body = object(value, "regrade");
-  fields(body, ["name", "version", "mode", "assignments", "judgeConsent", "reuseJudgeResults", "allowMissing"], "regrade");
+  fields(body, ["name", "version", "mode", "assignments", "judgeConsent", "reuseJudgeResults", "allowMissing", "acceptFailures"], "regrade");
   if (body.mode !== "rules" && body.mode !== "unfinished") throw new EvaluationError("mode must be rules or unfinished");
-  for (const name of ["reuseJudgeResults", "allowMissing"]) if (Object.hasOwn(body, name) && body[name] !== true) throw new EvaluationError(`${name} must be true or left out`);
+  for (const name of ["reuseJudgeResults", "allowMissing", "acceptFailures"]) if (Object.hasOwn(body, name) && body[name] !== true) throw new EvaluationError(`${name} must be true or left out`);
   return { name: boundedText(body.name, "experiment name"), version: parseVersion(body.version), mode: body.mode,
     ...(Object.hasOwn(body, "assignments") ? { assignments: parseAssignments(body.assignments) } : {}),
     ...(Object.hasOwn(body, "judgeConsent") ? { judgeConsent: parseJudgeConsent(body.judgeConsent) } : {}),
-    ...(body.reuseJudgeResults ? { reuseJudgeResults: true } : {}), ...(body.allowMissing ? { allowMissing: true } : {}) };
+    ...(body.reuseJudgeResults ? { reuseJudgeResults: true } : {}), ...(body.allowMissing ? { allowMissing: true } : {}), ...(body.acceptFailures ? { acceptFailures: true } : {}) };
 }
 
 const sameInput = (a: string | null, b: string | null) => a !== null && b !== null && normalizeEvaluationInput(a) === normalizeEvaluationInput(b);
@@ -49,7 +49,18 @@ function savedEvidence(item: DatasetCase, saved: CaseResult): Pick<PlannedCase, 
   return { evidence: "needsRun", reason: old ? OLD_TOOL_EVIDENCE : unknown[0].check.reason };
 }
 
-interface Source { requested: Experiment; passes: Experiment[]; revision: DatasetRevision; plan: RegradePlan }
+/** Everything a chain of regrades started from. A case that one of them had is not new, even if a later revision left it out for a while. */
+function ancestors(experiment: Experiment): Experiment[] {
+  const chain: Experiment[] = [], seen = new Set([experiment.id]);
+  for (let next = experiment.derivedFrom?.experimentId; next && !seen.has(next); next = chain.at(-1)?.derivedFrom?.experimentId) {
+    seen.add(next);
+    try { chain.push(store.getExperiment(next)); } catch (cause) { if (cause instanceof EvaluationError && cause.status === 404) break; throw cause; }
+  }
+  return chain;
+}
+const knows = ({ results, partial }: Experiment, caseId: string) => results.some(item => item.caseId === caseId) || !!partial?.missing.some(item => item.caseId === caseId && item.reason !== "newCase");
+
+interface Source { requested: Experiment; passes: Experiment[]; revision: DatasetRevision; plan: RegradePlan; returned: ReadonlySet<string> }
 
 function finishedJudge(rule: Rule, check: RuleResult | undefined): check is RuleResult {
   return !!check && isJudge(rule) && check.source === "llm" && check.evaluatorVersion === evaluatorVersion(rule) && !(check.status === "inconclusive" && UNFINISHED_JUDGE.has(check.reason));
@@ -71,13 +82,14 @@ function readSource(id: string, version: number, mode: Mode): Source {
   }
   if (mode === "unfinished" && !passes.some(hasUnfinishedChecks)) throw new EvaluationError("Every check of this experiment finished.", 409);
 
+  const earlier = ancestors(requested), returned = new Set(revision.cases.filter(item => !requested.results.some(result => result.caseId === item.id) && earlier.some(source => knows(source, item.id))).map(item => item.id));
   const rank = { frozen: 0, needsRun: 1, inputChanged: 2, newCase: 3 } as const;
   let calls = 0, cost: number | null = 0;
   const cases = revision.cases.map((item): PlannedCase => {
     let worst: Pick<PlannedCase, "evidence" | "reason"> = { evidence: "frozen", reason: null }, rulesChanged = false;
     for (const pass of passes) {
       const saved = pass.results.find(result => result.caseId === item.id), left = pass.partial?.missing.find(missing => missing.caseId === item.id);
-      const found = saved ? savedEvidence(item, saved) : left && left.reason !== "newCase" ? { evidence: "needsRun" as const, reason: "This case had no run." } : { evidence: "newCase" as const, reason: null };
+      const found = saved ? savedEvidence(item, saved) : left && left.reason !== "newCase" || returned.has(item.id) ? { evidence: "needsRun" as const, reason: "This case had no run." } : { evidence: "newCase" as const, reason: null };
       if (rank[found.evidence] > rank[worst.evidence]) worst = found;
       if (!saved) continue;
       rulesChanged ||= JSON.stringify(saved.case.rules) !== JSON.stringify(item.rules);
@@ -94,32 +106,50 @@ function readSource(id: string, version: number, mode: Mode): Source {
     return { caseId: item.id, caseName: item.name, ...worst, rulesChanged };
   });
   const present = new Set(revision.cases.map(item => item.id));
-  // A list of names already removed by an earlier regrade stays, or a second regrade would hide them.
-  const removedCases = [...requested.derivedFrom?.removedCases ?? [],
-    ...[...requested.results, ...requested.partial?.missing ?? []].filter(item => !present.has(item.caseId)).map(item => item.caseName)];
+  // Names that an earlier regrade already removed stay, or a second one would hide them. A case that came back is no longer removed.
+  const back = revision.cases.filter(item => returned.has(item.id)).map(item => item.name), before = [...requested.derivedFrom?.removedCases ?? []];
+  for (const source of earlier) for (const item of source.results) if (returned.has(item.caseId)) back.push(item.caseName);
+  for (const name of new Set(back)) { const at = before.indexOf(name); if (at >= 0) before.splice(at, 1); }
+  const removedCases = [...before, ...[...requested.results, ...requested.partial?.missing ?? []].filter(item => !present.has(item.caseId)).map(item => item.caseName)];
   return { requested, passes, revision, plan: { experimentId: requested.id, datasetId: requested.datasetId, fromVersion: requested.datasetVersion, toVersion: version, toHash: revision.hash, cases, removedCases,
-    judge: { calls, estimatedCostUsd: calls ? cost : 0 } } };
+    judge: { calls, estimatedCostUsd: calls ? cost : 0 } }, returned };
 }
 
 export function planRegrade(id: string, version?: number, mode: Mode = "rules"): RegradePlan {
   return readSource(id, version ?? store.getRevision(store.getExperiment(parseId(id)).datasetId).version, mode).plan;
 }
 
-function assignedCase(item: DatasetCase, assignment: Assignment, saved: CaseResult | undefined): CaseResult {
+/** `history` holds the result of this case in the source and in everything the source was graded from. */
+function assignedCase(item: DatasetCase, assignment: Assignment, history: readonly CaseResult[]): CaseResult {
   const snapshot = loadSnapshot(assignment.runId, assignment.outputSpanId, undefined, assignment.expectedUpdatedAt);
   if (assignment.expectedSnapshotTag !== undefined && snapshotTag(snapshot) !== assignment.expectedSnapshotTag) {
     throw new EvaluationError("Selected evidence changed. Preview the run again before starting.", 409);
   }
   if (snapshot.origin !== undefined) throw new EvaluationError("A prompt run cannot stand in for a run of your agent", 409);
-  const result = pendingCase(item, assignment.runId, snapshot);
-  // A new run may only fill a gap. If it lost a check that the saved run provably passed, it would hide a regression.
-  if (saved && sameInput(item.input, saved.snapshot.input) && item.rules.some(rule => !isJudge(rule)
-    && evaluateRule(rule, saved.snapshot, { frozenEvidence: true }).status === "pass" && evaluateRule(rule, snapshot).status !== "pass")) {
-    throw new EvaluationError(`The chosen run for ${listNames([item.name])} does not pass a check that the saved run passed. Choose another run.`, 409);
+  // A new run may only fill a gap. What the saved run already proved stays proven, also where its evidence is too old to grade again.
+  const asked = history.filter(saved => sameInput(item.input, saved.snapshot.input));
+  if (asked.length) {
+    const proven = item.rules.flatMap(rule => asked.map(saved => {
+      const at = saved.case.rules.findIndex(old => JSON.stringify(old) === JSON.stringify(rule)), recorded = at < 0 ? "inconclusive" : saved.checks[at]?.status ?? "inconclusive";
+      return { rule, status: recorded !== "inconclusive" || isJudge(rule) ? recorded : evaluateRule(rule, saved.snapshot, { frozenEvidence: true }).status };
+    }));
+    const name = listNames([item.name]);
+    if (proven.some(({ status }) => status === "fail")) throw new EvaluationError(`The saved run for ${name} already failed a check. Another run cannot replace it.`, 409);
+    if (proven.some(({ rule, status }) => isJudge(rule) && status === "pass")) throw new EvaluationError(`A model judge passed the saved run for ${name}, and another run could be judged differently. Start a new experiment instead.`, 409);
+    if (proven.some(({ rule, status }) => status === "pass" && evaluateRule(rule, snapshot).status !== "pass")) {
+      throw new EvaluationError(`The chosen run for ${name} does not pass a check that the saved run passed. Choose another run.`, 409);
+    }
   }
-  return result;
+  return pendingCase(item, assignment.runId, snapshot);
 }
+/** False also when a judge has not answered yet. */
+const surelyPasses = ({ inputMatch, snapshot, case: { rules } }: CaseResult) => inputMatch === "match" && rules.every(rule => !isJudge(rule) && evaluateRule(rule, snapshot).status === "pass");
 
+/** Whether a new load of the assigned run would freeze the same evidence. A deleted run can no longer give another answer. */
+function isUnchanged({ runId, outputSpanId }: Assignment, saved: Snapshot): boolean {
+  try { return snapshotTag(loadSnapshot(runId, outputSpanId)) === snapshotTag(saved); }
+  catch (cause) { if (cause instanceof EvaluationError && cause.status === 404) return true; throw cause; }
+}
 /** The same request again must not start a second regrade. Anything that could change the result makes it another request. */
 function findSame({ requested, revision }: Source, request: RegradeRequest): string | null {
   const gate = JSON.stringify(store.datasetSettings(requested.datasetId).gate), assigned = new Map(request.assignments?.map(item => [item.caseId, item]));
@@ -127,10 +157,15 @@ function findSame({ requested, revision }: Source, request: RegradeRequest): str
     if (summary.derivedFrom?.experimentId !== requested.id || summary.derivedFrom.mode !== request.mode || summary.datasetVersion !== request.version || summary.datasetHash !== revision.hash
       || summary.name !== request.name || summary.status === "cancelled" || summary.error !== null || JSON.stringify(summary.gate ?? null) !== gate
       || JSON.stringify(summary.judgeConsent ?? null) !== JSON.stringify(request.judgeConsent ?? null)) continue;
+    const { batch } = summary;
+    if (batch) {
+      const all = store.batchPasses(batch.id);
+      if (all.length !== batch.passes || all.some(pass => pass.status === "cancelled" || pass.error !== null)) continue;
+    }
     const { results } = store.getExperiment(summary.id), before = new Map(requested.results.map(result => [result.caseId, result.runId]));
     if (results.every(({ caseId, runId, snapshot, checks, case: { rules } }) => {
       const choice = assigned.get(caseId);
-      const same = choice ? runId === choice.runId && (choice.outputSpanId === undefined ? snapshot.output.source !== "selected" : snapshot.output.source === "selected" && snapshot.output.spanId === choice.outputSpanId) : runId === before.get(caseId);
+      const same = choice ? runId === choice.runId && (choice.outputSpanId === undefined ? snapshot.output.source !== "selected" : snapshot.output.source === "selected" && snapshot.output.spanId === choice.outputSpanId) && isUnchanged(choice, snapshot) : runId === before.get(caseId);
       return same && checks.every((check, index) => check.evaluatorVersion === evaluatorVersion(rules[index]) && (request.mode === "unfinished" || request.reuseJudgeResults || !check.reusedFrom));
     }) && [...assigned.keys()].every(caseId => results.some(result => result.caseId === caseId))) return summary.id;
   }
@@ -138,7 +173,7 @@ function findSame({ requested, revision }: Source, request: RegradeRequest): str
 }
 
 export function startRegrade(service: EvaluationService, id: string, body: unknown): Experiment {
-  const request = parseRegradeRequest(body), source = readSource(id, request.version, request.mode), { requested, passes, revision, plan } = source;
+  const request = parseRegradeRequest(body), source = readSource(id, request.version, request.mode), { requested, passes, revision, plan, returned } = source;
   const assigned = new Map(request.assignments?.map(item => [item.caseId, item])), planned = new Map(plan.cases.map(item => [item.caseId, item]));
   if (assigned.size && (request.mode === "unfinished" || passes.length > 1)) throw new EvaluationError("Runs can be added only when regrading one experiment on changed checks");
   for (const caseId of assigned.keys()) {
@@ -153,21 +188,18 @@ export function startRegrade(service: EvaluationService, id: string, body: unkno
   if (without.length && !request.allowMissing) {
     throw new EvaluationRefusal("missingRuns", `${without.length === 1 ? "1 case has" : `${without.length} cases have`} no run in this experiment: ${listNames(without.map(item => item.name))}.`, without.map(item => item.name));
   }
-  if (plan.judge.calls && !request.judgeConsent) {
-    throw new EvaluationRefusal("needsConsent", `This regrade needs ${plan.judge.calls} model judge ${plan.judge.calls === 1 ? "call" : "calls"}. Allow them with a limit first.`);
-  }
   // A new batch: the passes of the old one were judged by other checks, and their verdicts must never be counted together.
   const batch = requested.batch && { ...requested.batch, id: randomUUID() };
-  let answer: Experiment | undefined;
+  const chain = assigned.size ? ancestors(requested) : [], prepared: Array<{ source: string; experiment: PreparedExperiment }> = [];
   for (const pass of passes) {
     const saved = new Map(pass.results.map(result => [result.caseId, result])), finishedChecks = new Map<string, Array<RuleResult | null>>();
     const results: CaseResult[] = [], missing: Array<{ caseId: string; caseName: string; reason: MissingReason }> = [];
     for (const item of revision.cases) {
       const before = saved.get(item.id), choice = assigned.get(item.id);
-      if (choice) { results.push(assignedCase(item, choice, before)); continue; }
+      if (choice) { results.push(assignedCase(item, choice, [pass, ...chain].flatMap(source => source.results.filter(result => result.caseId === item.id)))); continue; }
       if (!before) {
         // Only a case the source never knew is new. One that was left out or lost its run must stay visible as that.
-        missing.push({ caseId: item.id, caseName: item.name, reason: pass.partial?.missing.find(left => left.caseId === item.id)?.reason ?? "newCase" });
+        missing.push({ caseId: item.id, caseName: item.name, reason: pass.partial?.missing.find(left => left.caseId === item.id && !returned.has(item.id))?.reason ?? (returned.has(item.id) ? "noRun" : "newCase") });
         continue;
       }
       results.push(pendingCase(item, before.runId, before.snapshot));
@@ -178,10 +210,23 @@ export function startRegrade(service: EvaluationService, id: string, body: unkno
         return { ...kept, reusedFrom: check.reusedFrom ?? { experimentId: pass.id, judgedAt: pass.completedAt ?? pass.createdAt } };
       }));
     }
-    const { experiment } = service.enqueue({ name: request.name, revision, results, missing, finishedChecks, frozenCaseIds: results.filter(result => !assigned.has(result.caseId)).map(result => result.caseId),
+    prepared.push({ source: pass.id, experiment: { name: request.name, revision, results, missing, finishedChecks, frozenCaseIds: results.filter(result => !assigned.has(result.caseId)).map(result => result.caseId),
       ...(request.judgeConsent ? { judgeConsent: request.judgeConsent } : {}), ...(request.reuseJudgeResults ? { reuseJudgeResults: true } : {}),
-      origin: { derivedFrom: { experimentId: pass.id, mode: request.mode, removedCases: plan.removedCases }, ...(batch ? { batch: { ...batch, pass: pass.batch!.pass } } : {}), ...(pass.origin ? { origin: pass.origin } : {}) } });
-    if (pass.id === requested.id) answer = experiment;
+      origin: { derivedFrom: { experimentId: pass.id, mode: request.mode, removedCases: plan.removedCases }, ...(batch ? { batch: { ...batch, pass: pass.batch!.pass } } : {}), ...(pass.origin ? { origin: pass.origin } : {}) } } });
   }
-  return answer!;
+  const added = prepared.flatMap(({ experiment }) => experiment.results.filter(result => assigned.has(result.caseId))), failing = added.filter(result => !surelyPasses(result)).map(result => result.caseName);
+  if (failing.length && !request.acceptFailures) {
+    throw new EvaluationRefusal("knownFailures", `${failing.length === 1 ? "The added run of 1 case fails or still needs a judge" : `The added runs of ${failing.length} cases fail or still need a judge`}: ${listNames(failing)}. Accept ${failing.length === 1 ? "it" : "them"} to use ${failing.length === 1 ? "it" : "them"} anyway.`, failing);
+  }
+  // Counted from what will really run: no judge is asked about a run of another input, and an added run needs its own answers.
+  const calls = prepared.reduce((sum, { experiment: { results, finishedChecks } }) => sum + results.reduce((own, { caseId, inputMatch, case: { rules } }) =>
+    own + (inputMatch === "match" ? rules.filter((rule, index) => isJudge(rule) && !finishedChecks?.get(caseId)?.[index]).length : 0), 0), 0);
+  if (calls && !request.judgeConsent) throw new EvaluationRefusal("needsConsent", `This regrade needs ${calls} model judge ${calls === 1 ? "call" : "calls"}. Allow them with a limit first.`, [], calls);
+
+  // One pass more or less would leave a batch that can never decide anything.
+  service.assertRoom(prepared.length);
+  const started: Experiment[] = [];
+  try { for (const { experiment } of prepared) started.push(service.enqueue(experiment).experiment); }
+  catch (cause) { for (const { id } of started) service.cancel(id); throw cause; }
+  return started[prepared.findIndex(item => item.source === requested.id)];
 }

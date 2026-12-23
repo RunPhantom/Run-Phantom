@@ -52,7 +52,7 @@ export function ExperimentComparison({ experiments, selection, onSelect }: { exp
   const { candidate: candidateId, dataset } = selection, candidate = experiments.find(item => item.id === candidateId), refresh = useRefreshExperiments();
   const single = useQuery({ queryKey: ["evaluations", "experiment", candidateId], queryFn: ({ signal }) => evaluationsApi.experiment(candidateId, signal), enabled: !!candidateId && !candidate, retry: false });
   const [adding, setAdding] = useState(false), [regrading, setRegrading] = useState(false), full = useQuery({ queryKey: ["evaluations", "experiment", candidateId], queryFn: ({ signal }) => evaluationsApi.experiment(candidateId, signal), enabled: adding });
-  const subject = candidate ?? single.data, baselines = useBaselines(subject?.datasetId ?? dataset), approved = baselines.data?.find(item => item.endedAt === null) ?? null;
+  const subject = candidate ?? single.data, baselines = useBaselines(subject?.datasetId ?? dataset), approved = (!baselines.error && baselines.data?.find(item => item.endedAt === null)) || null;
   const name = (id: string) => experiments.find(item => item.id === id)?.name ?? "the baseline";
   const previous = subject && previousComparable(subject, experiments), known = !subject || !!baselines.data || !!baselines.error;
   // Without a choice in the address: the approved baseline, else the last full result before this one.

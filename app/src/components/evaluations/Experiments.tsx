@@ -137,7 +137,7 @@ export function ExperimentResults({ experimentId, experiments, query, onQuery, o
   return <section aria-label="Experiment results" className="experiment-results space-y-3">
     <div className="flex flex-wrap items-start justify-between gap-3">
       <div className="min-w-0 space-y-1"><h2 className="[overflow-wrap:anywhere]">{data.name}</h2>
-        <p className="text-13 text-rp-ink-muted">{data.datasetName} · revision {data.datasetVersion} · {passed} / {plural(rows.length, "case")} passed ({percent(rows.length ? passed / rows.length : 0)}) · {count("fail")} failed · {unknown} could not be checked{passes > 1 && `, counting all ${passes} runs`}.</p>
+        <p className="text-13 text-rp-ink-muted [overflow-wrap:anywhere]">{data.datasetName} · revision {data.datasetVersion} · {passed} / {plural(rows.length, "case")} passed ({percent(rows.length ? passed / rows.length : 0)}) · {count("fail")} failed · {unknown} could not be checked{passes > 1 && `, counting all ${passes} runs`}.</p>
         {!!labels.length && <p className="flex flex-wrap items-center gap-2">{labels.map(label => <span key={label} className="results-label">{label}</span>)}
           {data.derivedFrom && <Link className="text-13" to={experimentPath(data.derivedFrom.experimentId)}>From {source?.name ?? "its source experiment"}</Link>}</p>}</div>
       <div className="flex items-center gap-3"><span role="status" className="rp-meta capitalize">{statusWords[data.status]}</span><Outcome status={active ? null : passes > 1 ? count("fail") ? "fail" : unknown ? "inconclusive" : "pass" : data.verdict} text={active ? "Running" : undefined} /></div>

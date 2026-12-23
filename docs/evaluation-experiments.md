@@ -28,7 +28,7 @@ After you change a check, **Regrade** applies the new checks to the saved eviden
 - A case added later has no result until you give it a run. In a comparison it is a **new case**: it must pass, and it is neither a regression nor an improvement.
 - A case without a run in the source stays marked as that.
 - Tool checks need evidence that was searched for missing tool steps. Experiments saved by an older version need one new run.
-- A run can be added only for a case without usable evidence, and only if it passes the checks that the saved run passed.
+- A run can be added only for a case without usable evidence. It cannot replace a run that already failed a check, and it must pass every check that the saved run passed. A run that fails, or that a model still has to judge, needs `acceptFailures`, like a failure in an approval.
 - Checks by a model are asked again only after you set a limit.
 
 A comparison regrades the approved baseline by itself when no model is involved. **Retry unfinished checks** asks a model again only where no answer ever came back.
@@ -46,7 +46,7 @@ All paths start with `/api/evaluations`.
 | Request | Result |
 | --- | --- |
 | `GET /experiments/:id/regrade-plan?version=N` | What a regrade would change. `mode=unfinished` plans a retry |
-| `POST /experiments/:id/regrade` | `{ name, version, mode, assignments?, judgeConsent?, allowMissing? }`. Repeating a request returns the same experiment |
+| `POST /experiments/:id/regrade` | `{ name, version, mode, assignments?, judgeConsent?, allowMissing?, acceptFailures? }`. Repeating a request returns the same experiment |
 | `GET /experiments/:id/release?baseline=ID` | The comparison and the evidence behind the gate. `approved` is accepted |
 | `GET`, `POST /datasets/:id/baselines` | List approvals, or approve `{ version, experimentId, note?, acceptFailures? }` |
 | `DELETE /datasets/:id/baselines/current` | End the approval |

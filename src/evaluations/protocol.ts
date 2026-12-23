@@ -263,6 +263,8 @@ export interface RegradePlan {
 export interface RegradeRequest {
   name: string; version: number; mode: "rules" | "unfinished"; assignments?: Assignment[];
   judgeConsent?: JudgeConsent; reuseJudgeResults?: true; allowMissing?: true;
+  /** Needed when an added run fails a check or a model judge still has to answer, as for an approval. */
+  acceptFailures?: true;
 }
 export interface Baseline {
   id: string; datasetId: string; version: number; hash: string; experimentId: string;

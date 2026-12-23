@@ -111,7 +111,7 @@ export function createEvaluationRouter(service: EvaluationService, evidence?: { 
   router.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
     const expected = error instanceof EvaluationError;
     res.status(expected ? error.status : 500).json({ error: expected ? redactText(error.message) : "Evaluation request failed",
-      ...(error instanceof EvaluationRefusal ? { code: error.code, ...(error.cases.length ? { cases: error.cases.map(name => redactText(name)) } : {}) } : {}) });
+      ...(error instanceof EvaluationRefusal ? { code: error.code, ...(error.cases.length ? { cases: error.cases.map(name => redactText(name)) } : {}), ...(error.calls === undefined ? {} : { calls: error.calls }) } : {}) });
   });
   return router;
 }

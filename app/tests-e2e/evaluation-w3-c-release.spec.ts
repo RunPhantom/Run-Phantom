@@ -81,6 +81,12 @@ test("after a check changed, the baseline is graded again without an agent call"
   const dialog = page.getByRole("dialog", { name: "Add baseline runs" });
   await expect(dialog.getByRole("combobox")).toHaveCount(1);
   await expect(dialog.getByRole("option", { name: new RegExp(fresh.slice(-8)) })).toHaveCount(0);
+  const bad = await captureRun(request, url, { input: "Is my card safe?", reply: "No idea.", tools: [] });
+  await dialog.getByRole("button", { name: "Cancel" }).click(); await pane.getByRole("button", { name: "Add a baseline run" }).click();
+  await dialog.getByRole("combobox").selectOption(bad);
+  await dialog.getByRole("button", { name: "Use 1 run" }).click();
+  await expect(dialog.getByRole("alert")).toContainText("These runs fail, or a judge still has to answer: Newly found case.");
+  await expect(dialog.getByRole("button", { name: "Use 1 run" })).toBeDisabled();
   await dialog.getByRole("combobox").selectOption(old);
   await dialog.getByRole("button", { name: "Use 1 run" }).click();
   await expect(dialog).toHaveCount(0);

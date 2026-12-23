@@ -198,14 +198,19 @@ export class EvaluationService {
     if (this.closed) throw new EvaluationError("Evaluation service is closed", 409);
     const { batch, derivedFrom, origin } = prepared.origin;
     if (!batch && !derivedFrom && !origin) throw new EvaluationError("A queued experiment needs its origin");
-    if (this.queue.length >= MAX_QUEUED) throw new EvaluationError("Too many experiments are waiting. Wait for one to finish.", 409);
+    this.assertRoom(1);
     const id = randomUUID(), kept = prepared.finishedChecks;
-    const judge = this.chooseJudge(id, prepared.results.map(({ caseId, case: item }) => ({ ...item, rules: item.rules.filter((_, index) => !kept?.get(caseId)?.[index]) })), prepared);
+    const judge = this.chooseJudge(id, prepared.results.map(({ caseId, inputMatch, case: item }) => ({ ...item, rules: inputMatch === "match" ? item.rules.filter((_, index) => !kept?.get(caseId)?.[index]) : [] })), prepared);
     const { experiment, job } = this.insert(id, prepared, judge);
     job.frozenCaseIds = new Set(prepared.frozenCaseIds); job.finishedChecks = kept;
     const finished = new Promise<void>(resolve => { this.queue.push({ id: experiment.id, finished: resolve }); });
     void this.drain();
     return { experiment: structuredClone(experiment), finished };
+  }
+  /** For work that needs several places or none. */
+  assertRoom(count: number): void {
+    if (this.closed) throw new EvaluationError("Evaluation service is closed", 409);
+    if (this.queue.length + count > MAX_QUEUED) throw new EvaluationError("Too many experiments are waiting. Wait for one to finish.", 409);
   }
   private async drain(): Promise<void> {
     if (this.draining) return;

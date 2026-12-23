@@ -20,7 +20,7 @@ export function useOverview() {
   useEffect(() => { if (seen.current !== state) { seen.current = state; void refetch(); } }, [state, refetch]);
   return overview;
 }
-export const useBaselines = (datasetId: string) => useQuery({ queryKey: ["evaluations", "baselines", datasetId], queryFn: ({ signal }) => experimentsApi.baselines(datasetId, signal), enabled: !!datasetId, retry: 1 });
+export const useBaselines = (datasetId: string) => useQuery({ queryKey: ["evaluations", "baselines", datasetId], queryFn: ({ signal }) => experimentsApi.baselines(datasetId, signal), enabled: !!datasetId, retry: 1, refetchInterval: 10_000, refetchOnWindowFocus: true });
 
 export function useRefreshExperiments() {
   const client = useQueryClient();

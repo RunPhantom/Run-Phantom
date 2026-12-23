@@ -12,6 +12,7 @@ import { Outcome } from "./outcome";
 import { CHANGE_LABEL, signed, type ChangedCase } from "./results-model";
 import { useExperimentReview } from "./drafts";
 import { Button } from "../ui/button";
+import { Select } from "./field";
 import { useRegisterShortcuts } from "../../shell/commands";
 import { useNavigate } from "react-router-dom";
 import { plural } from "../../utils/helpers";
@@ -190,7 +191,7 @@ export function CaseReview({ cases, baseline, candidate, candidatePasses, select
     <div key={selected.caseId} className="evaluation-review-focus rp-fade-rise" role="group" aria-label="Case evidence">
       <div className="flex flex-wrap items-baseline justify-between gap-2"><h3 className="min-w-0 [overflow-wrap:anywhere]">{selected.caseName}</h3><span data-change={selected.change}>{CHANGE_LABEL[selected.change]}</span></div>
       {counts && counts.total > 1 ? <div className="flex flex-wrap items-center gap-3"><p>{counts.pass} of {counts.total} runs passed, needs {counts.needed}.</p>
-        <label className="flex items-center gap-2">Shown run <select className="rp-select" value={pass} onChange={event => setPass(Number(event.target.value))}>{candidatePasses.map((id, index) => <option key={id} value={index}>Run {index + 1}</option>)}</select></label></div>
+        <label className="flex items-center gap-2">Shown run <Select className="w-auto" value={pass} onChange={event => setPass(Number(event.target.value))}>{candidatePasses.map((id, index) => <option key={id} value={index}>Run {index + 1}</option>)}</Select></label></div>
         : left && <div className="evaluation-deltas">
           <span>Tokens <b>{signed(totalTokens) ?? "Not reported"}</b></span>
           <span>Time <b>{signed(durationMs, " ms") ?? "Not reported"}</b></span>

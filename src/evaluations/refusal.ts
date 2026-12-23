@@ -3,7 +3,7 @@ import { EvaluationError } from "./validation-primitives";
 
 /** A 409 that a page can act on without reading the sentence. */
 export class EvaluationRefusal extends EvaluationError {
-  constructor(readonly code: RefusalCode, message: string, readonly cases: string[] = []) { super(message, 409); this.name = "EvaluationRefusal"; }
+  constructor(readonly code: RefusalCode, message: string, readonly cases: string[] = [], readonly calls?: number) { super(message, 409); this.name = "EvaluationRefusal"; }
 }
 
 /** Names at most three, because a refusal is one sentence. */
