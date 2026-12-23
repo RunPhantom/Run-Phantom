@@ -5,11 +5,11 @@ import { plural } from "../../utils/helpers";
 const NAMES: Readonly<Record<MeasuredMetric, string>> = { durationMs: "Time", totalTokens: "Tokens", costUsd: "Reported cost" };
 const digits = (value: number, options: Intl.NumberFormatOptions) => value.toLocaleString("en-US", options);
 function amount(metric: MeasuredMetric, value: number): string {
-  if (metric === "costUsd") return `$${digits(value, value !== 0 && value < 1 ? { minimumFractionDigits: 2, maximumFractionDigits: 6 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  if (metric === "costUsd") return `$${digits(value, value !== 0 && value < 0.01 ? { maximumSignificantDigits: 3 } : { minimumFractionDigits: 2, maximumFractionDigits: value < 1 ? 4 : 2 })}`;
   const plain = (number: number) => digits(number, { maximumFractionDigits: number < 10 ? 1 : 0 });
   if (metric === "totalTokens") return plain(value);
   if (value < 999.5) return `${plain(value)} ms`;
-  if (value < 60_000) return `${digits(value / 1000, { maximumFractionDigits: 2 })} s`;
+  if (value < 600_000) return `${digits(value / 1000, { maximumFractionDigits: value < 60_000 ? 2 : 1 })} s`;
   return `${digits(value / 60_000, { maximumFractionDigits: 1 })} min`;
 }
 /** A percentage of nothing has no meaning, and a change that rounds to 0% still happened. */
@@ -24,21 +24,21 @@ function directions({ higher, lower, same, measured }: MeasuredChange): string {
   if (only) return `${only[1]} in ${all(measured)}.`;
   return `${groups.filter(([count]) => count).map(([count, word], index) => `${index ? word.toLowerCase() : word} in ${count}`).join(", ")} of ${measured} measured cases.`;
 }
-/** The test looks at how many cases moved each way, so it names that direction. The average can point the other way. */
+/** The test only knows the cases that changed and which way each one went. The average can point the other way. */
 function chance({ verdict, probability, higher, lower, before, after }: MeasuredChange): string {
   if (verdict === "tooFew") return " With so few changes this could be chance.";
   if (verdict === "couldBeChance") return " That split could still be chance.";
   if (verdict !== "unlikelyChance") return "";
   const up = higher > lower, against = after !== null && before !== null && !sameNumber(before, after) && up !== after > before;
-  return ` That most cases got ${up ? "higher" : "lower"} is unlikely to be chance (${percent(probability!)}).${against ? ` The average went ${up ? "down" : "up"} because of a few large changes.` : ""}`;
+  return ` For the ${higher + lower} cases that changed, a split this uneven is unlikely to be chance (${percent(probability!)}).${against ? ` The average still went ${up ? "down, because the falls are larger than the rises" : "up, because the rises are larger than the falls"}.` : ""}`;
 }
 
 export interface MeasuredText { name: string; value: string | null; detail: string }
 export function measuredText(change: MeasuredChange): MeasuredText {
   const { metric, unmeasured, before, after } = change, name = NAMES[metric];
-  if (before === null || after === null) return { name, value: null, detail: unmeasured ? "No case has a number for every run on both sides." : "No case has different runs to compare." };
-  return { name, value: `${amount(metric, before)} → ${amount(metric, after)}${share(before, after)}`,
-    detail: directions(change) + chance(change) + (unmeasured ? ` Without a number on both sides: ${plural(unmeasured, "case")}.` : "") };
+  const gap = unmeasured ? `${plural(unmeasured, "case")} ${unmeasured === 1 ? "lacks" : "lack"} a number on one side or for one of the runs.` : "";
+  if (before === null || after === null) return { name, value: null, detail: gap || "No case has different runs to compare." };
+  return { name, value: `${amount(metric, before)} → ${amount(metric, after)}${share(before, after)}`, detail: directions(change) + chance(change) + (gap && ` ${gap}`) };
 }
 export const largestText = ({ metric, largest }: MeasuredChange): string | null => largest && `+${amount(metric, largest.increase)}`;
 
