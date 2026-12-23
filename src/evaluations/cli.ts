@@ -49,6 +49,9 @@ RUN
     --must-pass TAG        Cases with this tag must pass in every run. Can be repeated.
     --format, --output     Write a report for CI. Without --output it goes to stdout, and everything else to stderr.
 
+PROVE
+    Runs one failed case again and grades the new runs. Its own exit codes are in runphantom eval prove --help.
+
 EXIT CODES
     0  The gate passed.
     1  Blocked: a case failed, got worse, could not be checked or never answered.

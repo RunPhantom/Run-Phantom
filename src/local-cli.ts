@@ -659,6 +659,7 @@ TEAM
 EVALUATIONS
     runphantom eval run FILE         Run a dataset file against a local agent and decide the release gate.
     runphantom eval exec FILE -- CMD Run its cases with your own command, such as bun agent.ts.
+    runphantom eval prove            Run a failed case again and grade the new runs.
     runphantom eval --help           Show dataset sync, baselines, reports and exit codes.
 
 TOOLS
@@ -668,7 +669,6 @@ TOOLS
                                     Inspect configuration without claiming capture.
     runphantom sync                  Refresh tracked agent integrations.
     runphantom replay register       Register replay configuration for this project.
-    runphantom eval prove            Run a failed case again and grade the new runs.
     runphantom uninstall             Remove Run Phantom from this machine.
 
 ENVIRONMENT
