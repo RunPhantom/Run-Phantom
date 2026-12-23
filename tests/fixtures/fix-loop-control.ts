@@ -160,7 +160,52 @@ await run({
     for (const end = Date.now() + 8_000; Date.now() < end && (await finished(early.id)).result.verdict === "fixed";) await Bun.sleep(200);
     assert.equal((await finished(early.id)).result.verdict, "couldNotCheck");
   },
+  async limits() {
+    const runId = await captured(), sent: string[] = [], limit = { judgeConsent: { maxCalls: 10, maxCostUsd: 1 } };
+    const rubric: Rule = { kind: "rubric", provider: "openai", model: "gpt-4.1-mini", rubric: "Refund manners", threshold: 1, evidence: { toolPath: true }, requirements: [{ id: "asks", text: "Asks before it refunds" }, { id: "polite", text: "Stays polite" }] };
+    let answers: Array<["yes" | "no" | "unknown", "yes" | "no" | "unknown"]> = [];
+    const real = globalThis.fetch;
+    globalThis.fetch = Object.assign(async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      if (String(url) !== "https://api.openai.com/v1/chat/completions") return real(url, init);
+      sent.push(String(init?.body));
+      const met = answers.shift()!;
+      return Response.json({ model: "gpt-4.1-mini", usage: { prompt_tokens: 900, completion_tokens: 40 }, choices: [{ finish_reason: "stop", message: { role: "assistant", content: JSON.stringify({ requirements: met.map((value, index) => ({ id: `R${index + 1}`, note: `Read ${value}`, step: 0, met: value })) }) } }] });
+    }, { preconnect: real.preconnect });
+
+    assert.match((await plan(rules(runId, [rubric]))).problem!, /key is not configured/, "without a key every new run would be for nothing");
+    process.env.OPENAI_API_KEY = "test-key";
+    const { problem, judge } = await plan(rules(runId, [rubric]));
+    assert.deepEqual([problem, judge.perRun, judge.original, judge.cost.needsLimit, judge.cost.targets.map(item => [item.provider, item.model, item.sends.includes("toolPath")])], [null, 1, 1, true, [["openai", "gpt-4.1-mini", true]]]);
+    assert.ok(judge.cost.perRunUsd! > 0 && judge.cost.originalUsd! > 0);
+    assert.match((await request<{ error: string }>(base, 400, ask(rules(runId, [rubric]), 2, { allowModelJudges: true }))).error, /call and a cost limit/);
+    assert.match((await request<{ error: string }>(base, 400, ask(rules(runId, [rubric]), 2, { judgeConsent: { maxCalls: 2, maxCostUsd: 1 } }))).error, /up to 3 judge calls, and the limit allows 2/);
+    assert.deepEqual([calls.length, sent.length], [0, 0]);
+
+    behave(passing);
+    answers = [["no", "yes"], ["yes", "yes"], ["yes", "yes"]];
+    const fixed = await check(rules(runId, [rubric]), 2, limit);
+    assert.deepEqual([...summary(fixed), sent.length, fixed.judgeSpend?.calls], ["fixed", "Fixed 2 of 2", 3, 3]);
+    assert.deepEqual(fixed.checks[0].requirements, [{ id: "asks", met: "no", note: "Read no" }, { id: "polite", met: "yes", note: "Read yes" }]);
+    answers = [["no", "yes"], ["yes", "no"]];
+    assert.deepEqual(summary(await check(rules(runId, [rubric]), 1, limit)), ["failsDifferently", "Fails differently 1 of 1"], "another requirement is another failure");
+    answers = [["no", "yes"], ["no", "no"]];
+    assert.deepEqual(summary(await check(rules(runId, [rubric]), 1, limit)), ["stillFailing", "Still failing 1 of 1"]);
+
+    const runs = calls.length, asked = sent.length, stopped = await check(rules(runId, [rubric]), 1, { judgeConsent: { maxCalls: 2, maxCostUsd: 0.000001 } });
+    assert.equal(stopped.result.verdict, "couldNotCheck");
+    assert.match(stopped.checks[0].reason, /Cost limit reached/);
+    assert.deepEqual([calls.length, sent.length], [runs, asked], "over the limit nothing is sent and the agent does not run");
+
+    const wanted: Rule = { ...rubric, evidence: { toolPath: true, expectedAnswer: true } };
+    assert.match((await plan(rules(runId, [wanted]))).problem!, /no expected answer/);
+    const { datasetId, version } = await request<DatasetRevision>("/api/evaluations/datasets", 201, { name: "Expected" });
+    const saved = await request<DatasetRevision>(`/api/evaluations/datasets/${datasetId}`, 201, { expectedVersion: version, cases: [{ name: "Refund", sourceRunId: runId, expectedAnswer: "Shall I refund order 4471 first?", tags: [], rules: [wanted] }] }, "PUT");
+    answers = [["no", "yes"], ["yes", "yes"]];
+    assert.deepEqual(summary(await check({ kind: "case", runId, datasetId: saved.datasetId, caseId: saved.cases[0].id }, 1, limit)), ["fixed", "Fixed 1 of 1"]);
+    assert.ok(sent.slice(-2).every(body => body.includes("Shall I refund order 4471 first?")), "the judge reads the expected answer of the case");
+  },
   async judged() {
+    process.env.OPENAI_API_KEY = "test-key";
     const rubric: Rule = { kind: "rubric", provider: "openai", model: "gpt-4.1", rubric: "Asks first", threshold: 1 }, runId = await captured();
     let asked = 0;
     const judge = () => { asked++; return Promise.resolve({ status: asked === 1 ? "fail" as const : "pass" as const, source: "llm" as const, evaluatorVersion: "rubric:2", score: asked === 1 ? 0 : 1, reason: "Read", actual: null, expected: null, spanIds: [], redacted: false, truncated: false }); };
@@ -246,8 +291,9 @@ await run({
     await request(`${base}/plan`, 404, { source: rules("missing") });
     for (const runs of [0, 11, 1.5, "5"]) await request(base, 400, { ...ask(rules(bad), 1), runs });
     const rubric: Rule = { kind: "rubric", provider: "openai", model: "gpt-4.1", rubric: "Asks first", threshold: 1 };
+    process.env.OPENAI_API_KEY = "test-key";
     const judged = await plan(rules(bad, [rubric]));
-    assert.deepEqual([judged.problem, judged.judge], [null, { perRun: 1, original: 1 }]);
+    assert.deepEqual([judged.problem, judged.judge.perRun, judged.judge.original, judged.judge.cost.needsLimit], [null, 1, 1, false]);
     assert.match((await request<{ error: string }>(base, 400, ask(rules(bad, [rubric]), 1))).error, /allowModelJudges/);
     fs.rmSync(path.join(process.env.HOME!, ".runphantom/agents.json"));
     const lost = await plan(rules(bad));
@@ -304,5 +350,6 @@ await run({
     const { text: changed } = await request<{ text: string }>(`/api/evaluations/experiments/${before.id}/cases/${caseId}/fix-brief`);
     assert.match(changed, /1\. prompts\/system\.md \(prompt, changed\)/);
     assert.match(changed, /Good run, made later: commit/);
+    assert.match(changed, /Tool step 1 is the first one that differs from the good run/);
   },
 });

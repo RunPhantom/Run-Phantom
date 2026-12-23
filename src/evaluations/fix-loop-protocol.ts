@@ -1,6 +1,6 @@
 /** What the daemon, the page and the command exchange about fixing one failed run. The browser loads this file. */
 import type { ChangedFile, CodeChange } from "./code-change";
-import type { JudgeConsent, Rule, RuleResult, Status } from "./protocol";
+import type { JudgeConsent, JudgeInput, RubricRule, Rule, RuleResult, Status } from "./protocol";
 
 export const FIX_CHECK_LIMITS = { DEFAULT_RUNS: 5, MAX_RUNS: 10, BODY_BYTES: 64 * 1024, CALL_MS: 10 * 60_000, RECORDS: 100 } as const;
 
@@ -33,17 +33,26 @@ export interface CodeChangeView {
   files: ChangedFile[]; count: number; unclear: number; complete: boolean;
   before: { commit: string; dirty: boolean } | null; after: { commit: string; dirty: boolean } | null;
 }
-export interface GradedCheck extends Pick<RuleResult, "status" | "reason" | "actual" | "expected" | "spanIds"> { rule: Rule; judge: boolean }
+export interface GradedCheck extends Pick<RuleResult, "status" | "reason" | "actual" | "expected" | "spanIds" | "requirements"> { rule: Rule; judge: boolean }
 /** Where checks for a run already exist. */
 export type CheckSource =
   | { kind: "experiment"; experimentId: string; experimentName: string; caseId: string; caseName: string; datasetName: string; createdAt: number }
   | { kind: "case"; datasetId: string; datasetName: string; caseId: string; caseName: string };
+export interface JudgeCostEstimate {
+  /** From the original run. A new run may be longer. Null when a model has no known price. */
+  perRunUsd: number | null; originalUsd: number | null;
+  /** True when these checks may only be asked with a limit. */
+  needsLimit: boolean;
+  targets: Array<{ provider: RubricRule["provider"]; model: string; sends: JudgeInput[] }>;
+  /** True when a judge would not see the agent's own instructions. */
+  withoutSystemPrompt: boolean;
+}
 export interface FixCheckPlan {
   runId: string; runName: string; agent: string; agentReady: boolean;
   /** The checks as they read on the original run. A judge check that has no answer yet is inconclusive. */
   checks: GradedCheck[];
   /** Model calls for one repeat, and for grading the original run first when it has no answer. */
-  judge: { perRun: number; original: number };
+  judge: { perRun: number; original: number; cost: JudgeCostEstimate };
   /** Why the check cannot start, or null. */
   problem: string | null;
   /** The one check that is running now, on this run or on another. */
@@ -51,7 +60,7 @@ export interface FixCheckPlan {
 }
 export interface FixCheckRepeat {
   runId: string | null; status: Status; failure: FixCheck["repeats"][number]["failure"]; problem: string | null;
-  checks: Array<Pick<RuleResult, "status" | "reason" | "actual" | "expected">>;
+  checks: Array<Pick<RuleResult, "status" | "reason" | "actual" | "expected" | "requirements">>;
   durationMs: number | null; totalTokens: number | null; costUsd: number | null;
 }
 export interface FixCheckView {

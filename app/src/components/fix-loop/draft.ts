@@ -10,7 +10,5 @@ export interface SetupDraft {
   chosen?: string;
   /** Undefined until the checks that describe the failure were filled in. */
   written?: Written[]; runs: number;
-  /** The exact question about the model judge that was agreed to. Another provider or more calls is another question. */
-  agreedTo?: string;
 }
 export const EMPTY_DRAFT: SetupDraft = { runs: FIX_CHECK_LIMITS.DEFAULT_RUNS };

@@ -10,10 +10,11 @@ import { Button } from "../ui/button";
 import { Select } from "../ui/input";
 import { Skeleton } from "../ui/skeleton";
 import { CopyFixBrief } from "./CopyFixBrief";
+import { JudgeAgreement, judgeCalls, judgeQuestion, type Agreement } from "./JudgeAgreement";
 import { write, type SetupDraft, type Written } from "./draft";
 import { OwnChecks } from "./OwnChecks";
 import { CheckRow, Section } from "./parts";
-import { operationKey, plural, providerName, times, when } from "./words";
+import { operationKey, times, when } from "./words";
 
 const NONE: Written[] = [];
 export function draftFrom({ source, checks, planned }: Pick<FixCheckView, "source" | "checks" | "planned">): SetupDraft {
@@ -29,7 +30,7 @@ export function FixCheckSetup({ runId, sources, draft, onDraft, onStarted, onSho
   const change = (values: Partial<SetupDraft>) => onDraft(current => ({ ...current, ...values })), setWritten = (next: (list: Written[]) => Written[]) => onDraft(current => ({ ...current, written: next(current.written ?? NONE) }));
   const suggest = useCallback((rules: Rule[]) => onDraft(current => current.written ? current : { ...current, written: rules.map(write) }), [onDraft]);
   const chosen = draft.chosen !== undefined && (draft.chosen === OWN || sources.some(item => keyOf(item) === draft.chosen)) ? draft.chosen : sources[0] ? keyOf(sources[0]) : OWN;
-  const ids = { runs: useId(), judge: useId(), why: useId(), group: useId() };
+  const ids = { runs: useId(), why: useId(), group: useId() };
 
   const reads = useMemo(() => written.map(item => readCheck(expandRule(item.rule))), [written]);
   const built = useMemo(() => {
@@ -43,13 +44,12 @@ export function FixCheckSetup({ runId, sources, draft, onDraft, onStarted, onSho
   const plan = useQuery({ queryKey: ["fix-loop", "plan", settled], queryFn: ({ signal }) => fixLoopApi.plan(settled!, signal), enabled: !!settled, retry: false, gcTime: 0, staleTime: 0, placeholderData: previous => previous,
     refetchInterval: query => query.state.data?.busy ? 2000 : false });
   const current = !!plan.data && !plan.isPlaceholderData && settled === source;
-  const calls = plan.data ? plan.data.judge.perRun * runs + plan.data.judge.original : 0;
-  const judgesUsed = plan.data ? [...new Set(plan.data.checks.flatMap(({ rule }) => rule.kind === "rubric" ? [`${providerName(rule.provider)} (${rule.model})`] : []))] : [];
-  const question = calls ? `${judgesUsed.join(" and ")}. Up to ${plural(calls, "model call")}.` : "", judges = draft.agreedTo === question, busy = plan.data?.busy ?? null;
+  const calls = plan.data ? judgeCalls(plan.data.judge, runs) : 0, question = calls ? judgeQuestion(plan.data!, runs) : "";
+  const [answer, setAnswer] = useState<{ question: string; value: Agreement | null }>({ question: "", value: null }), agreed = answer.question === question ? answer.value : null, busy = plan.data?.busy ?? null;
   // One key per question that the person agreed to, so a repeated press or a lost answer cannot run the agent twice.
-  const request = useMemo<FixCheckRequest | null>(() => source ? { source, runs, operationKey: operationKey(), allowSideEffects: true, ...(calls ? { allowModelJudges: true as const } : {}) } : null, [source, runs, calls]);
+  const request = useMemo<FixCheckRequest | null>(() => source ? { source, runs, operationKey: operationKey(), allowSideEffects: true, ...(agreed === "unlimited" ? { allowModelJudges: true as const } : agreed ? { judgeConsent: agreed } : {}) } : null, [source, runs, agreed]);
   const start = useMutation({ mutationFn: (value: FixCheckRequest) => fixLoopApi.start(value), retry: (count, error) => count < 1 && !(error instanceof ApiError), onSuccess: onStarted });
-  const reason = own && built.problem ? built.problem : plan.isError ? errorText(plan.error) : !current ? "Reading the original run." : plan.data!.problem ?? (busy ? `A fix check of ${busy.runName} is running. Only one can run at a time.` : calls && !judges ? "Agree to the model judge first." : null);
+  const reason = own && built.problem ? built.problem : plan.isError ? errorText(plan.error) : !current ? "Reading the original run." : plan.data!.problem ?? (busy ? `A fix check of ${busy.runName} is running. Only one can run at a time.` : calls && !agreed ? "Agree to the model judge first." : null);
 
   const blocked = plan.isError || current && (!!plan.data?.problem || !!busy);
   return <>
@@ -71,8 +71,7 @@ export function FixCheckSetup({ runId, sources, draft, onDraft, onStarted, onSho
         <Select id={ids.runs} value={runs} onChange={event => change({ runs: Number(event.target.value) })} className="w-20 [@media(pointer:coarse)]:h-11">{Array.from({ length: FIX_CHECK_LIMITS.MAX_RUNS }, (_, index) => <option key={index} value={index + 1}>{index + 1}</option>)}</Select>
         <span className="text-xs text-rp-ink-muted">{runs === 1 ? "One good run does not prove a fix." : "Every run must pass."}</span></div>
       <p className="mt-3 text-[13px] leading-5 text-rp-ink-soft">It sends the same input to {plan.data?.agent ? <strong className="font-medium text-rp-ink">{plan.data.agent}</strong> : "your agent"}, with the code that is on disk now. If your agent is already running and does not reload changes by itself, restart it first.</p>
-      {calls > 0 && <label className="mt-3 flex min-h-11 items-start gap-2.5 text-[13px] leading-5 text-rp-ink"><input id={ids.judge} type="checkbox" checked={judges} onChange={event => change({ agreedTo: event.target.checked ? question : undefined })} className="mt-0.5 size-4 shrink-0 accent-[color:var(--rp-blue)]" />
-        <span>Send the input and answer of these runs to {question}</span></label>}
+      {calls > 0 && !plan.data!.problem && <JudgeAgreement key={question} judge={plan.data!.judge} runs={runs} agreed={!!agreed} onChange={value => setAnswer({ question, value })} />}
     </Section>
     <div className="sticky bottom-0 mt-auto border-t border-rp-line bg-rp-surface px-5 py-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:px-6">
       <p className="text-[13px] leading-5 text-rp-ink"><strong className="font-medium">This runs your agent {times(runs)}.</strong> It may call paid models and change real data.</p>

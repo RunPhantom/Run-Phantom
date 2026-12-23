@@ -1,7 +1,7 @@
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 import type { FixCheckView } from "../../src/evaluations/fix-loop-protocol";
 import { startFixLoopHost } from "./fix-loop-host";
-import { answer, ASKS, code, judged, listed, ONCE, overview, plan, snapshot, states, view, type Answers, type Sent } from "./fix-loop-states";
+import { answer, ASKS, code, judged, listed, ONCE, overview, plan, snapshot, states, unpriced, view, type Answers, type Sent } from "./fix-loop-states";
 
 let host: Awaited<ReturnType<typeof startFixLoopHost>>;
 test.beforeAll(async () => { host = await startFixLoopHost(); });
@@ -36,9 +36,34 @@ test("a model judge needs its own agreement, for the number of calls shown", asy
   const run = panel(page).getByRole("button", { name: /^Run my agent/ });
   await expect(run).toBeDisabled();
   await expect(run).toHaveAccessibleDescription("Agree to the model judge first.");
-  await panel(page).getByLabel(/to OpenAI \(gpt-4\.1\)\. Up to 6 model calls\./).check();
+  await expect(panel(page).getByText("Up to 6 judge calls")).toBeVisible();
+  await expect(panel(page).getByText("Receives the case input, the response and your requirements.")).toBeVisible();
+  await expect(panel(page).getByLabel("Cost limit (USD)")).toHaveValue("0.044");
+  await panel(page).getByRole("checkbox", { name: "Send this to OpenAI, for at most $0.0440" }).check();
   await run.click();
+  await expect.poll(() => starts(sent)[0]?.body).toMatchObject({ judgeConsent: { maxCalls: 6, maxCostUsd: 0.044 } });
+});
+
+test("a judge with requirements shows the ones that were not met, with its reasons", async ({ page }) => {
+  await open(page, { overview: overview({ checks: [listed(states.requirements)] }), check: states.requirements });
+  await page.getByRole("button", { name: "Fails differently 1 of 2" }).click();
+  const runs = panel(page).getByRole("region", { name: "Runs" });
+  await expect(runs).toContainText("Another failure than the original");
+  await expect(runs).toContainText("Not met: Stays polite");
+  await expect(runs).toContainText("It blames the customer for the wrong size.");
+  await expect(runs).not.toContainText("requirements met");
+});
+
+test("a judge without a known price says so, and one that needs a limit cannot start", async ({ page }) => {
+  const sent = await open(page, { plan: unpriced });
+  await page.getByRole("button", { name: "Check my fix" }).click();
+  await panel(page).getByRole("checkbox", { name: "Send this without a cost limit. No price is known for this model." }).check();
+  await panel(page).getByRole("button", { name: /^Run my agent/ }).click();
   await expect.poll(() => starts(sent)[0]?.body).toMatchObject({ allowModelJudges: true });
+  await open(page, { plan: { ...unpriced, judge: { ...unpriced.judge, cost: { ...unpriced.judge.cost, needsLimit: true } } } });
+  await page.getByRole("button", { name: "Check my fix" }).click();
+  await expect(panel(page).getByText("No price is known for this model, so a limit cannot be enforced. Choose another model.")).toBeVisible();
+  await expect(panel(page).getByRole("button", { name: /^Run my agent/ })).toBeDisabled();
 });
 
 test("a run without checks starts with what went wrong in it", async ({ page }) => {
@@ -124,7 +149,8 @@ test("agreement to the judge holds only for the question that was asked", async 
   await panel(page).getByRole("checkbox").check();
   await expect(run).toBeEnabled();
   await panel(page).getByLabel("How many times").selectOption("9");
-  await expect(panel(page).getByRole("checkbox", { name: /Up to 10 model calls/ })).not.toBeChecked();
+  await expect(panel(page).getByText("Up to 10 judge calls")).toBeVisible();
+  await expect(panel(page).getByRole("checkbox")).not.toBeChecked();
   await expect(run).toBeDisabled();
   expect(starts(sent)).toEqual([]);
 });

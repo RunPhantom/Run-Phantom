@@ -13,6 +13,7 @@ const scenarios = {
   broken: "an agent that broke off or never answered cannot pass a check for something that must not happen",
   claims: "an older run, or a second trace for the same run, is never taken for a new one",
   judged: "a model judge is asked no more often than was agreed",
+  limits: "a judge with requirements needs a limit, stays inside it and tells one failure from another",
   moving: "code that changes during the repeats gives no answer",
   stopping: "stopping, clearing and restarting never pass and never send anything again",
   refusals: "what cannot be checked is refused before the agent runs",

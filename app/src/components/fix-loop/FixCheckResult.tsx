@@ -10,7 +10,7 @@ import { Button } from "../ui/button";
 import { Input, Select } from "../ui/input";
 import { CodeChange } from "./CodeChange";
 import { CopyFixBrief } from "./CopyFixBrief";
-import { CheckReason, CheckRow, checkTitle, Section } from "./parts";
+import { CheckReason, CheckRow, checkTitle, OpenRequirements, Section } from "./parts";
 import { StatusMark } from "./StatusMark";
 import { dollars, duration, plural, reportedCost, VERDICT_STATUS } from "./words";
 
@@ -74,7 +74,7 @@ function RepeatRow({ number, repeat, view, sameAs, onLeave }: { number: number; 
     {sameAs !== null ? <p className="mt-1 text-xs leading-5 text-rp-ink-muted sm:pl-[52px]">Same as run {sameAs}</p> : (repeat.problem || wrong.length > 0 || failure && FAILURE[failure]) && <div className="mt-1 space-y-2 sm:pl-[52px]">
       {repeat.problem && <p className="break-words text-xs leading-5 text-rp-ink-soft">{repeat.problem}</p>}
       {failure && FAILURE[failure] && <p className="text-xs leading-5 text-rp-ink-soft">{FAILURE[failure]}</p>}
-      {status !== "pass" && wrong.map(({ check, rule }, index) => <div key={index}>{rule && <><p className="line-clamp-4 break-words text-xs font-medium leading-5 text-rp-ink">{checkTitle(rule)}</p><CheckReason check={check} rule={rule} /></>}</div>)}</div>}</li>;
+      {status !== "pass" && wrong.map(({ check, rule }, index) => <div key={index}>{rule && <><p className="line-clamp-4 break-words text-xs font-medium leading-5 text-rp-ink">{checkTitle(rule)}</p><CheckReason check={check} rule={rule} /><OpenRequirements check={check} rule={rule} /></>}</div>)}</div>}</li>;
 }
 
 /** Goes on from what the daemon said last, because the clock of this page may differ from its clock. */

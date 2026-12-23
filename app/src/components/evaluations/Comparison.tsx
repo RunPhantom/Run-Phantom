@@ -6,6 +6,7 @@ import type { GateEvidence } from "../../../../src/evaluations/gate";
 import type { Assignment, Experiment, RegradePlan } from "../../../../src/evaluations/protocol";
 import { useRegisterShortcuts } from "../../shell/commands";
 import { plural } from "../../utils/helpers";
+import { ExperimentCodeChange } from "../fix-loop/CodeChange";
 import { Button } from "../ui/button";
 import { ApproveBaseline } from "./ApproveBaseline";
 import { BaselinePicker } from "./BaselinePicker";
@@ -109,6 +110,7 @@ export function ExperimentComparison({ experiments, selection, onSelect }: { exp
       {!!gaps.length && <p className="results-warning">{plural(gaps.length, "baseline case")} cannot be compared from saved evidence. <Button variant="link" size="sm" onClick={() => setAdding(true)}>Add baseline runs</Button></p>}
       {!!settled.length && <p className="results-warning">{plural(settled.length, "baseline case")} cannot be completed with another run, because the saved run already failed a check or was judged: {settled.map(item => item.caseName).join(", ")}. Start a new experiment with the baseline version and approve that one instead.</p>}
       {comparison && <div role="group" aria-label="Comparison results" className="space-y-3">
+        <ExperimentCodeChange baselineId={comparison.baselineId} candidateId={comparison.candidateId} />
         <div role="group" aria-label="Show cases" className="evaluation-filter-chips">{(["all", ...CHANGES] as const).map(value => { const count = value === "all" ? cases.length : cases.filter(item => item.change === value).length;
           return (value !== "newCase" || !!count) && <button key={value} type="button" aria-pressed={change === value} onClick={() => onSelect({ change: value, caseId: "" }, true)}>{value === "all" ? "All" : CHANGE_LABELS[value]} {count}</button>; })}</div>
         {source?.derivedFrom && <p className="evaluation-meta">The baseline is {name(source.derivedFrom.experimentId)}, graded with revision {source.datasetVersion} from its saved runs.{changeable && <> <Button variant="link" size="sm" onClick={() => setAdding(true)}>Change added runs</Button></>}</p>}
