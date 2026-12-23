@@ -67,7 +67,8 @@ datasets.
 - **Numbers and true or false** in JSONL become text, with the digits as the
   file wrote them.
 - **An object** can be opened one level deep: choose one of its fields, such as
-  `input.question`, as the column. A file can have 64 columns with those fields.
+  `input.question`, as the column. A file can have 64 columns with those fields, and
+  the page says how many did not fit.
 - **An expected answer with fields** in JSONL is compared as JSON. The whole
   reply must be JSON, in any order and spacing. A list is rejected, because it
   can mean one answer or several.

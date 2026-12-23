@@ -61,7 +61,7 @@ function ImportFile() {
           if (file) void perform(() => choose(file));
           event.target.value = "";
         }} /></Field>
-        <p className="evaluation-meta">CSV, JSONL or JSON, up to 2 MiB.{target && " A CSV or JSONL file can join the dataset you came from. A JSON file always makes a new one."}</p>
+        <p className="evaluation-meta">CSV, JSONL or JSON, up to 2 MiB.{target && " A CSV or JSONL file can be added to a dataset you already have. A JSON file always makes a new one."}</p>
         <Field label="Dataset JSON"><textarea className={`${textareaClass} min-h-36`} maxLength={MAX_IMPORT_BYTES} value={json} onChange={event => setJson(event.target.value)} /></Field>
         <div className="space-y-2">
           <Button disabled={busy || !!blocker} aria-describedby={blocker ? reasonId : undefined} onClick={() => void perform(importJson)}>Import JSON</Button>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { addToDataset, cellText, importDatasets, isShortAnswer, planImport, suggestColumns, type ColumnMatch, type ImportPlan, type ImportTable } from "../../../../src/evaluations/case-import";
+import { addToDataset, cellText, IMPORT_LIMITS, importDatasets, isShortAnswer, planImport, suggestColumns, type ColumnMatch, type ImportPlan, type ImportTable } from "../../../../src/evaluations/case-import";
 import { caseReaders } from "../../../../src/evaluations/case-readers";
 import { EVALUATION_LIMITS, type DatasetFileV2, type Rule } from "../../../../src/evaluations/protocol";
 import { evaluationsApi, type DatasetRevision } from "../../api/evaluations";
@@ -76,12 +76,16 @@ export function ImportCases({ fileName, table, target, onTarget, onCancel, onImp
       if (!target) return name.trim() ? { plan, datasets: importDatasets(name.trim(), cases, caseReaders), joining: null, problem: "" } : stop("Name the dataset.");
       if (!targetRevision.data) return stop(targetRevision.isError ? "The chosen dataset could not be loaded. It may be deleted. Choose where to save the cases." : "Loading the chosen dataset…");
       const joining = addToDataset(targetRevision.data.cases, cases, match.key !== undefined);
-      if (joining.added.length && new TextEncoder().encode(JSON.stringify([...targetRevision.data.cases.map(savedDraft), ...joining.added])).byteLength > EVALUATION_LIMITS.MAX_REQUEST - SAVE_FRAME_BYTES) return stop("With these cases the dataset is larger than 2 MiB, which is the most one save can hold. Import fewer cases or make a new dataset.");
+      if (joining.added.length && new TextEncoder().encode(JSON.stringify({ cases: [...targetRevision.data.cases.map(savedDraft), ...joining.added] }, null, 2)).byteLength > EVALUATION_LIMITS.MAX_REQUEST - SAVE_FRAME_BYTES) return stop("With these cases the dataset is larger than 2 MiB, which is the most one save can hold. Import fewer cases or make a new dataset.");
       return joining.added.length ? { plan, datasets: [], joining, problem: "" } : { plan, datasets: [], joining, problem: joining.taken.length ? "No case of this file can be added." : "Every case of this file is already in the dataset." };
     } catch (cause) { return stop(message(cause)); }
   }, [plan, problem, name, target, targetRevision.data, targetRevision.isError, match.key]);
   const { datasets, joining } = outcome, ready = plan?.ready.length ?? 0, rejected = plan?.rejected ?? table.rejected, locked = saved.length > 0;
 
+  const unanswered = useRef("");
+  function hasAll(cases: DatasetRevision["cases"]): boolean {
+    try { return !addToDataset(cases, plan!.ready.map(item => item.case), match.key !== undefined).added.length; } catch { return false; }
+  }
   async function run() {
     if (busy || outcome.problem) return;
     setBusy(true); setError("");
@@ -90,11 +94,15 @@ export function ImportCases({ fileName, table, target, onTarget, onCancel, onImp
       const { datasetId, version, cases } = targetRevision.data, result = { count: joining.added.length, already: joining.already + joining.taken.length };
       try { onImported([await evaluationsApi.saveRevision(datasetId, version, [...cases.map(savedDraft), ...joining.added])], result); }
       catch (cause) {
-        const now = await targetRevision.refetch();
-        if (cause instanceof ApiError) setError(/^Dataset changed/.test(cause.message) && !now.isError ? "The dataset was saved elsewhere, so nothing was added. It was read again. Check the count and add the cases again." : cause.message);
-        else if (now.isError || !now.data) setError("Run Phantom did not answer, so the cases may or may not be saved. Try again. Cases that are already there are not added twice.");
-        else if (now.data.version > version && !addToDataset(now.data.cases, plan!.ready.map(item => item.case), match.key !== undefined).added.length) onImported([now.data], result);
-        else setError("Run Phantom did not answer, and nothing was added. Try again.");
+        const now = await targetRevision.refetch(), changed = cause instanceof ApiError && /^Dataset changed/.test(cause.message);
+        if (!(cause instanceof ApiError)) unanswered.current = target;
+        const complete = !now.isError && !!now.data && now.data.version > version && hasAll(now.data.cases);
+        // An earlier try that got no answer may be the save that is there now.
+        if (complete && unanswered.current === target) onImported([now.data!], result);
+        else if (cause instanceof ApiError && !(changed && !now.isError)) setError(cause.message);
+        else if (now.isError) setError("Run Phantom did not answer, so the cases may or may not be saved. Try again. Cases that are already there are not added twice.");
+        else if (complete) setError("The dataset was saved elsewhere and now has every case of this file.");
+        else setError(changed ? "The dataset was saved elsewhere, so nothing was added. It was read again. Check the count and add the cases again." : "Run Phantom did not answer, and nothing was added. Try again.");
       } finally { setBusy(false); }
       return;
     }
@@ -118,6 +126,7 @@ export function ImportCases({ fileName, table, target, onTarget, onCancel, onImp
             const next = { ...match }; if (event.target.value) next[field] = table.columns[Number(event.target.value)]; else delete next[field]; setMatch(next);
           }}><option value="">{none}</option>{table.columns.map((column, index) => <option key={index} value={index}>{column}</option>)}</Select>
         </Field>)}</div>
+        {!!table.leftOut && <p className="evaluation-meta">{plural(table.leftOut, "field")} inside objects {table.leftOut === 1 ? "is" : "are"} not offered, because a file can have at most {IMPORT_LIMITS.MAX_COLUMNS} columns.</p>}
         {used.length > 0 && <div className="evaluation-import-rows" role="region" aria-label="First lines of the file" tabIndex={0}><table>
           <thead><tr>{used.map(({ field, label }) => <th key={field} scope="col">{label}</th>)}</tr></thead>
           <tbody>{rows.map(row => <tr key={row.line}>{used.map(({ field }) => <td key={field}><span>{cellText(row, match[field]!) || "—"}</span></td>)}</tr>)}</tbody>

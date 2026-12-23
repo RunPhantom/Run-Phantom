@@ -65,4 +65,14 @@ test("a dataset that cannot be read, a refused save and a lost answer never chan
   await page.route(save, async route => { if (route.request().method() !== "PUT") return route.continue(); await route.fetch(); await route.abort(); });
   await add.click(); await expect(page.getByText("Added 1 case to Support agent, revision 3.")).toBeVisible();
   expect([await latest(), await count(), other.cases.length]).toEqual([2, 2, 0]);
+  // This time the check after the lost answer fails as well, so only the next try can find out.
+  await page.unroute(save);
+  await page.goto(`${url}/evaluations/datasets/import?datasetId=${other.datasetId}`); await choose();
+  await expect(add).toHaveText("Add 1 case"); await expect(add).toBeEnabled();
+  const second = `**/api/evaluations/datasets/${other.datasetId}`;
+  await page.route(second, async route => { if (route.request().method() === "PUT") await route.fetch(); await route.abort(); });
+  await add.click(); await expect(alert).toContainText("may or may not be saved");
+  await page.unroute(second); await add.click();
+  await expect(page.getByText("Added 1 case to Other, revision 3.")).toBeVisible();
+  expect((await call<DatasetRevision>(request, url, `/datasets/${other.datasetId}`)).cases).toHaveLength(1);
 });
