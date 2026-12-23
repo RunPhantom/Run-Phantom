@@ -76,7 +76,8 @@ export function SavePopover({ onSave, onClose, anchorRef, currentFolder, onUnsav
         if (!el || !anchorRef.current) return;
         const btn = anchorRef.current.getBoundingClientRect();
         el.style.top = `${btn.bottom + 4}px`;
-        el.style.right = `${window.innerWidth - btn.right}px`;
+        // The button can be near the left edge when the actions wrap. The whole popover must stay on screen.
+        el.style.right = `${Math.min(window.innerWidth - btn.right, window.innerWidth - el.offsetWidth - 16)}px`;
       }}
       className="rp-pop fixed z-[9999] space-y-0.5 rounded-md border border-rp-line bg-rp-surface p-1.5 shadow-e3"
       role="dialog"

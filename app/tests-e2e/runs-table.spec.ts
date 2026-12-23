@@ -590,3 +590,24 @@ test("a normal run name is whole at every width", async ({ page, runPhantom }) =
     expect(await title.evaluate(element => element.scrollWidth - element.clientWidth), `at ${width}px`).toBeLessThanOrEqual(0);
   }
 });
+
+test.describe("touch", () => {
+  test.use({ hasTouch: true });
+  test("Save opens whole on a tablet, and the actions of a small phone share one row", async ({ page, runPhantom }) => {
+    await seedThree(runPhantom.url);
+    for (const width of [768, 834]) {
+      await page.setViewportSize({ width, height: 1024 });
+      await page.goto(`${runPhantom.url}/runs/${width === 768 ? BROKEN : PRICEY}`);
+      await page.getByRole("button", { name: "Save", exact: true }).tap();
+      await expect(page.getByRole("dialog", { name: /folder$/ })).toBeInViewport({ ratio: 1 });
+      await page.keyboard.press("Escape");
+    }
+    for (const width of [390, 375, 360]) {
+      await page.setViewportSize({ width, height: 667 });
+      await page.goto(`${runPhantom.url}/runs/${CHEAP}`);
+      const [create, more] = [page.getByRole("button", { name: "Create regression case" }), page.getByRole("button", { name: "More actions" })];
+      await expect(create).toBeInViewport({ ratio: 1 });
+      expect(Math.abs((await create.boundingBox())!.y - (await more.boundingBox())!.y), `at ${width}px`).toBeLessThan(8);
+    }
+  });
+});
