@@ -1,0 +1,95 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { removeConfiguredCodexHooks } from "../src/coding-hooks/codex-install";
+import { runUninstall, type RunUninstallOptions } from "../src/uninstall";
+
+const TEST_TIMEOUT_MS = 60_000;
+const priorDatabase = process.env.RUNPHANTOM_DB_PATH;
+let home: string;
+let child: Bun.Subprocess;
+
+const file = (name: string) => path.join(home, ".runphantom", name);
+const binary = () => file(path.join("bin", "runphantom"));
+
+beforeEach(() => {
+  home = realpathSync(mkdtempSync(path.join(tmpdir(), "runphantom-uninstall-")));
+  mkdirSync(path.dirname(binary()), { recursive: true, mode: 0o700 });
+  process.env.RUNPHANTOM_DB_PATH = path.join(home, "absent.db");
+  for (const name of ["runphantom.db", "runphantom.log", "runphantom.port", path.join("bin", "runphantom")]) writeFileSync(file(name), "");
+});
+afterEach(async () => {
+  child.kill("SIGKILL");
+  await child.exited;
+  if (priorDatabase === undefined) delete process.env.RUNPHANTOM_DB_PATH; else process.env.RUNPHANTOM_DB_PATH = priorDatabase;
+  rmSync(home, { recursive: true, force: true });
+}, TEST_TIMEOUT_MS);
+
+async function record(...args: string[]): Promise<void> {
+  const running = Bun.spawn([process.execPath, "-e", "console.log(1); setInterval(() => {}, 1000)", ...args], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+  child = running;
+  // Linux can report an empty command line until the new program has started.
+  await running.stdout.getReader().read();
+  writeFileSync(file("runphantom.pid"), String(child.pid));
+}
+const uninstall = (dryRun = false, runCommand: RunUninstallOptions["runCommand"] = () => ({ status: 1 })) => runUninstall({
+  homeDir: home, cwd: home, wipe: true, dryRun, execPath: binary(), platform: "linux", runCommand,
+});
+
+test("uninstall leaves a pid it cannot confirm, and all state, alone", async () => {
+  // It looks like a daemon, but it started after the record was written.
+  await record("serve");
+  utimesSync(file("runphantom.pid"), new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
+  for (const dryRun of [false, true]) {
+    const result = await uninstall(dryRun);
+    expect(child.exitCode ?? child.signalCode).toBeNull();
+    expect(result.ok).toBe(false);
+    expect(result.failures.join("\n")).toContain(`pid ${child.pid} could not be confirmed`);
+    for (const name of ["runphantom.pid", "runphantom.port", "runphantom.db", "runphantom.log"]) expect(existsSync(file(name))).toBe(true);
+    expect(existsSync(binary())).toBe(true);
+  }
+}, TEST_TIMEOUT_MS);
+
+test("uninstall completes beside a program that took over the recorded pid, and leaves it alone", async () => {
+  await record();
+  const result = await uninstall();
+  expect(child.exitCode ?? child.signalCode).toBeNull();
+  expect(result.failures).toEqual([]);
+  for (const name of ["runphantom.pid", "runphantom.port", "runphantom.db"]) expect(existsSync(file(name))).toBe(false);
+}, TEST_TIMEOUT_MS);
+
+test("uninstall still stops the recorded daemon and wipes its state", async () => {
+  await record("serve");
+  const result = await uninstall();
+  expect(result.removed).toContain(`stopped Run Phantom daemon pid ${child.pid}`);
+  for (const name of ["runphantom.pid", "runphantom.port", "runphantom.db", "runphantom.log"]) expect(existsSync(file(name))).toBe(false);
+  expect(existsSync(binary())).toBe(false);
+}, TEST_TIMEOUT_MS);
+
+test("uninstall stops a login service beside a dead pid before it judges the port", async () => {
+  await record();
+  child.kill("SIGKILL");
+  await child.exited;
+  const service = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({ service: "runphantom", pid: process.pid }) });
+  writeFileSync(file("runphantom.port"), String(service.port));
+  const result = await uninstall(false, (_command, args) => {
+    if (args.includes("stop")) void service.stop(true);
+    return { status: 0 };
+  });
+  await service.stop(true);
+  expect(result.failures).toEqual([]);
+  expect(existsSync(file("runphantom.db"))).toBe(false);
+}, TEST_TIMEOUT_MS);
+
+test("on Windows an absent Codex hook folder means nothing to remove, and an existing one is refused", async () => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+  const removal = () => removeConfiguredCodexHooks(home).catch((error: Error) => error.message);
+  await record();
+  Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+  try {
+    expect(await removal()).toBe(0);
+    mkdirSync(file("codex-hooks"), { mode: 0o700 });
+    expect(await removal()).toContain("private_filesystem_profile_unavailable");
+  } finally { Object.defineProperty(process, "platform", platform); }
+}, TEST_TIMEOUT_MS);

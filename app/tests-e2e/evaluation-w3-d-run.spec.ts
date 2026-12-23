@@ -341,6 +341,12 @@ test.describe("with a local agent", () => {
     const section = page.getByRole("region", { name: "Local agent for dataset cases" }), again = section.getByRole("button", { name: "Check again" });
     await expect(section).toContainText("Not set up"); await expect(section).toContainText("~/.runphantom/dataset-execution-policy.json"); await expect(section).toContainText("0600");
     await capture(page, name => info.outputPath(name), "settings-missing", "#settings-local-agent");
+    await expect(section.getByRole("button", { name: "Copy policy command" })).toHaveCount(0);
+    expect((await page.request.put(`${url}/api/agents`, { data: { "support-agent": { url: "http://127.0.0.1:61020/replay" }, "by-name": { url: "http://localhost:61021/replay" } } })).ok()).toBe(true);
+    await expect(section).toContainText('"endpointName": "support-agent"');
+    await expect(section).toContainText("calls no paid model");
+    await expect(section.getByRole("combobox", { name: "Agent to allow" })).toHaveCount(0);
+    await capture(page, name => info.outputPath(name), "settings-command", "#settings-local-agent");
     await withAgent(runtime.profile, url, () => "Done.", async calls => {
       const { chmod } = await import("node:fs/promises");
       await again.click(); await expect(section.locator("[data-agent-status]")).toHaveText("Ready");

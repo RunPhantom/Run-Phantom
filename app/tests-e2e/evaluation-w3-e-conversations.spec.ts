@@ -284,11 +284,11 @@ test("a played conversation says that results vary, what it cost and why it stop
     { ...base, id: "gave-up-failed", verdict: "fail", stopReason: "playerGaveUp", playerCostUsd: 0.0012, turns: [turn(0, "Where is my money?", "On its way.", "fail")] },
     { ...base, id: "older", verdict: "pass", stopReason: "playerFinished", playerCostUsd: 0.0012, turns: [turn(0, "Where is my money?", "It was refunded.", "pass")] },
     { ...base, id: "reached", verdict: "pass", stopReason: "playerFinished", detail: "The player says the goal is reached, because the agent wrote: “It was refunded.” That is the player's opinion, not a check.", playerCostUsd: 0.0012, turns: [turn(0, "Where is my money?", "It was refunded.", "pass")] }] satisfies unknown[] as ConversationRecord[];
-  await page.route("**/api/evaluations/conversations?kind=played", route => route.fulfill({ json: { items: runs.slice(0, 2).map(({ turns, ...run }) => ({ ...run, turnCount: turns.length, playedTurns: turns.length })), hasMore: false } }));
+  await page.route("**/api/evaluations/conversations?kind=played", route => route.fulfill({ json: { items: runs.slice(0, 2).map(({ turns, ...run }) => ({ ...run, turnCount: turns.length, playedTurns: turns.length })), hasMore: false, unreadable: 1 } }));
   for (const run of runs) await page.route(`**/api/evaluations/conversations/${run.id}`, route => route.fulfill({ json: run }));
   await page.goto(`${runPhantom.url}/evaluations/conversations`);
   const section = page.getByRole("region", { name: "Played by a model" });
-  await expect(section).toContainText("Results vary between runs"); await expect(section.getByRole("row").nth(1)).toContainText("Could not check"); await expect(section.getByRole("row").nth(2)).toContainText("Not reported");
+  await expect(section).toContainText("Results vary between runs"); await expect(section.getByRole("row").nth(1)).toContainText("Could not check"); await expect(section.getByRole("row").nth(2)).toContainText("Not reported"); await expect(section.getByText("1 saved result could not be read.")).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("played-list.png"), animations: "disabled" });
   await page.setViewportSize({ width: 390, height: 844 }); await expect(section.getByText("Player: $0.0012")).toBeVisible(); await page.screenshot({ path: testInfo.outputPath("played-list-390.png"), animations: "disabled" }); await page.setViewportSize({ width: 1440, height: 900 });
   await section.getByRole("link", { name: "Impatient refund" }).first().click();
@@ -675,4 +675,6 @@ test("focus reaches a heading after an empty form is chosen and after a clear fr
   await expect(page.getByLabel("Goal", { exact: true })).toBeVisible(); await expect(page.getByRole("heading", { name: "Let a model play the user" })).toBeFocused();
   const { scenarioId } = await saveConversation(request, runPhantom.url); await page.goto(`${runPhantom.url}/evaluations/conversations/${scenarioId}`); await page.getByLabel("User says, turn 1").fill("Typing");
   expect((await request.post(`${runPhantom.url}/api/clear`)).ok()).toBe(true); await expect(page).toHaveURL(/\/evaluations\/conversations$/); await expect(page.getByRole("heading", { name: "Conversations", exact: true })).toBeFocused();
+  await page.goto(`${runPhantom.url}/evaluations/datasets`); await page.goto(`${runPhantom.url}/evaluations/conversations`); await expect(page.getByRole("link", { name: "Write a conversation" })).toBeVisible();
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
 });

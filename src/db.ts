@@ -107,11 +107,21 @@ function restrictDatabaseFiles(dbPath: string): void {
   }
 }
 
+export class DatabaseFolderError extends Error {
+  constructor(folder: string, options?: ErrorOptions) {
+    super(`The database folder ${folder} cannot be opened or created; check the path and its permissions, or set RUNPHANTOM_DB_PATH.`, options);
+  }
+}
+
 export function getDrizzleDb(): RunPhantomDb {
   if (_drizzleDb) return _drizzleDb;
   const dbPath = resolveDbPath();
   // Traces, keys and hook capabilities live here; Codex hook install refuses a group- or world-readable state folder.
-  fs.mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 });
+  try {
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 });
+  } catch (cause) {
+    throw new DatabaseFolderError(path.dirname(dbPath), { cause });
+  }
   // Trusted startup resolves the real parent once so OS aliases such as /var
   // cannot create a second lifetime-lease identity for the same owner file.
   const actualDbPath = path.join(fs.realpathSync(path.dirname(dbPath)), path.basename(dbPath));

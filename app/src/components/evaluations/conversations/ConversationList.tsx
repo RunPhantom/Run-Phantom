@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, NavigationType, useLocation, useNavigate, useNavigationType } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Bot, FileJson, Plus, Trash2 } from "lucide-react";
 import { conversationsApi, type ScenarioSummary } from "../../../api/evaluations-e";
@@ -29,8 +29,9 @@ export function ConversationList() {
   const saved = useQuery({ queryKey: ["evaluations", "conversations"], queryFn: ({ signal }) => conversationsApi.list(signal), retry: false, refetchInterval: query => query.state.data?.some(item => item.lastRun && isPlaying(item.lastRun)) ? 2000 : HISTORY_REFRESH_MS });
   const played = useQuery({ queryKey: ["evaluations", "conversations-played"], queryFn: ({ signal }) => conversationsApi.playedHistory(signal), retry: false, refetchInterval: query => query.state.data?.items.some(isPlaying) ? 2000 : HISTORY_REFRESH_MS });
   const [removing, setRemoving] = useState<ScenarioSummary | null>(null), [slow, setSlow] = useState(false);
-  // A clear opens this list while something else had the cursor.
-  useEffect(focusHeading, []);
+  // A clear opens this list while something else had the cursor. Opening it from a link or a bookmark needs no help.
+  const { state } = useLocation(), arrival = useNavigationType(), replaced = useRef(arrival === NavigationType.Replace && !!(state as { keepControlFocus?: boolean } | null)?.keepControlFocus);
+  useEffect(() => { if (replaced.current) focusHeading(); }, []);
   useEffect(() => { const timer = setTimeout(() => setSlow(true), 150); return () => clearTimeout(timer); }, []);
   useRunPhantomEvent("clear", () => { setRemoving(null); void saved.refetch(); void played.refetch(); });
   const items = saved.data, plays = played.data?.items ?? [], error = saved.error ?? played.error;
@@ -72,6 +73,7 @@ export function ConversationList() {
           <td className="conversation-cost"><span>Player: </span>{run.playerCostUsd === null ? "Not reported" : `$${run.playerCostUsd.toFixed(4)}`}</td>
         </tr>)}
       </tbody></table></div>
+      {!!played.data?.unreadable && <p className="evaluation-meta">{plural(played.data.unreadable, "saved result")} could not be read.</p>}
       {played.data?.hasMore && <p className="evaluation-meta">The latest {plays.length} are shown.</p>}
     </section>}
     <ConfirmDialog open={!!removing} title={`Delete “${removing?.name ?? ""}”?`} confirmLabel="Delete conversation" returnFocus={afterDelete}
