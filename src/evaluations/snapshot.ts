@@ -86,7 +86,12 @@ function hasNonTextPrompt(value: unknown): boolean {
   const messages: unknown = Array.isArray(parsed) ? parsed : parsed && typeof parsed === "object"
     ? (parsed as Record<string, unknown>).messages ?? (parsed as Record<string, unknown>).items : undefined;
   if (!Array.isArray(messages)) return false;
-  return messages.some((message) => {
+  // LangChain sends prompts in batches. With one prompt in it, the batch is that prompt.
+  return (messages.length === 1 && Array.isArray(messages[0]) ? messages[0] : messages).some((message) => {
+    if (message?.type === "constructor" && Array.isArray(message.id)) {
+      const kind = message.id.at(-1);
+      return !["SystemMessage", "AIMessage", "ToolMessage", "FunctionMessage"].includes(kind) && (kind !== "HumanMessage" || !textContentOnly(message.kwargs?.content));
+    }
     if (!message || typeof message !== "object" || ["system", "developer", "assistant", "tool"].includes(message.role)
       || ["function_call", "function_call_output"].includes(message.type)) return false;
     return !textContentOnly(message.parts ?? message.content);
