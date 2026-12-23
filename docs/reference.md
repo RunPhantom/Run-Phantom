@@ -49,6 +49,7 @@ runphantom status       # Is it running?
 runphantom stop         # Stop it
 runphantom setup        # Set up supported coding agents
 runphantom connect --file=/path/to/agent/.env   # Write the trace address to a file
+runphantom runs         # List, read and compare captured runs
 runphantom eval --help  # Datasets, fixes and the release gate
 runphantom mcp          # MCP server over standard input and output
 ```
