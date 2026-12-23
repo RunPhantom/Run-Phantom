@@ -12,7 +12,7 @@ import { stopRunPhantomStartup } from "./runphantom-startup";
 import { registerReplayProject } from "./agents-config";
 import { openInBrowser } from "./open-browser";
 import { SOURCE_ENTRY } from "./source-paths";
-import { databaseInUse, databaseReleased, findRecordedDaemon, getRunPhantomHealth, holdDatabase, pidFile, portFile, processAlive, readPid, readPort, removeReleased, signDaemon } from "./daemon-process";
+import { databaseBeingUpdated, databaseInUse, databaseReleased, findRecordedDaemon, getRunPhantomHealth, holdDatabase, pidFile, portFile, processAlive, readPid, readPort, removeReleased, signDaemon } from "./daemon-process";
 
 const STATE_DIR = path.join(os.homedir(), ".runphantom");
 const PID_PATH = pidFile(STATE_DIR);
@@ -207,7 +207,7 @@ async function ensureDaemonRunning(): Promise<EnsureDaemonResult> {
     stdio: ["ignore", logFd, logFd],
     env: { ...process.env, [PORT_ENV]: String(port), [LAUNCHED_ENV]: "1" },
   });
-  let failure: string | undefined, exitCode = 0;
+  let failure: string | undefined, exitCode = 0, idle = 0;
   // Unhandled, the async 'error' event would abort the launcher with a bare stack.
   child.on("error", (err) => { failure = `Run Phantom could not be started: ${err.message}`; });
   child.on("exit", (code, signal) => {
@@ -234,8 +234,8 @@ async function ensureDaemonRunning(): Promise<EnsureDaemonResult> {
       if (!keepRecord) fs.writeFileSync(PORT_PATH, String(port));
       return { alreadyRunning: true, pid: null, requestedPort, port };
     }
-    // Two launchers can race for one database; the loser waits briefly for the winner to answer.
-    if (failure) left = Math.min(left, 20);
+    // Two launchers can race for one database; the loser waits for the winner to answer, briefly unless that one is still updating the database.
+    if (failure && (idle = exitCode === DATABASE_IN_USE && databaseBeingUpdated((await import("./db")).getDbPath()) ? 0 : idle + 1) >= 20) break;
   }
   if (failure) {
     forgetDaemon(child.pid);
@@ -368,7 +368,7 @@ This deletes local traces and saved data after confirmation.
   }
 
   closeDb();
-  const held = await holdDatabase(dbPath);
+  const held = holdDatabase(dbPath);
   if (!held) {
     console.error(`A Run Phantom daemon has started to use ${dbPath}; aborting reset.`);
     return 1;

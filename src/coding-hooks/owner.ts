@@ -65,10 +65,7 @@ export async function acquireCodingHookOwner(databasePath: string, signal?: Abor
   } catch (error) { await release(); throw error; }
 }
 
-/**
- * The migrated owner connection is supplied by trusted startup, never selected by callback input. A daemon takes the lease
- * itself before it opens and upgrades the database, and hands it over as `held`.
- */
+/** The migrated owner connection is supplied by trusted startup, never selected by callback input. */
 export async function startCodingHookOwner(db: Database, signal?: AbortSignal, options: { contextTransport: boolean } = { contextTransport: false }, held?: CodingHookOwnerLease): Promise<{ store: CodingHookStore; lease: CodingHookOwnerLease; revoke(): void; close(): Promise<void> }> {
   const lease = held ?? await acquireCodingHookOwner(db.filename, signal);
   try {

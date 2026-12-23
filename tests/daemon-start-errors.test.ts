@@ -108,7 +108,7 @@ test("a second daemon on the same database is refused in one plain sentence", as
 test("a daemon is refused before it opens or upgrades a database that is in use", async () => {
   // What is held here can be another daemon in the middle of an upgrade, or an uninstall that deletes the files.
   writeFileSync(database(), "");
-  const held = (await holdDatabase(database()))!;
+  const held = holdDatabase(database())!;
   const second = await run(["serve"], { RUNPHANTOM_PORT: String(await freePort()) });
   expect(second.status).toBe(1);
   expect(second.stderr).toStartWith("Another Run Phantom daemon is already using");
@@ -123,16 +123,27 @@ test("a daemon is refused before it opens or upgrades a database that is in use"
 }, TEST_TIMEOUT_MS);
 
 test("the files of a database are only free to delete once no daemon holds it", async () => {
-  expect(await holdDatabase(path.join(profile, "absent", "runs.db"))).not.toBeNull();
+  expect(holdDatabase(path.join(profile, "absent", "runs.db"))).not.toBeNull();
   writeFileSync(database(), "");
   const daemon = await acquireCodingHookOwner(database());
-  expect(await holdDatabase(database(), 200)).toBeNull();
+  expect(holdDatabase(database())).toBeNull();
   await daemon.release();
-  const held = (await holdDatabase(database()))!;
+  const held = holdDatabase(database())!;
   expect(await acquireCodingHookOwner(database()).catch((error: Error) => error.message)).toStartWith("occupied");
   held.release();
   await (await acquireCodingHookOwner(database())).release();
 });
+
+test("two starts at once both succeed while the database takes long to update", async () => {
+  const holder = Bun.spawn([process.execPath, "-e", `const { Database } = require("bun:sqlite"); const db = new Database(${JSON.stringify(database())}); db.exec("PRAGMA journal_mode=WAL"); db.exec("BEGIN IMMEDIATE"); console.log(1); setTimeout(() => process.exit(), 7000)`], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
+  children.push(holder); await holder.stdout.getReader().read();
+  const port = await freePort(), env = { RUNPHANTOM_PORT: String(port) };
+  // The first one is recorded as soon as its daemon runs. Before that both would try out the port at the same moment.
+  const first = run(["start"], env); await until(() => existsSync(state("pid")));
+  const starts = await Promise.all([first, run(["start"], env)]);
+  const pid = await healthyPid(port); if (pid) detached.push(pid);
+  expect(starts.map(start => [start.status, start.stderr])).toEqual([[0, ""], [0, ""]]);
+}, TEST_TIMEOUT_MS);
 
 test("a port that another program uses is refused in one plain sentence", async () => {
   const other = net.createServer();

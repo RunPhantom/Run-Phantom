@@ -244,8 +244,8 @@ export function runEnding(evidence: EndingEvidence): RunEnding {
   const read = new Map<Call, string>(), questions = new Map<Call, Question>();
   const shown = (call: Call) => { const text = read.get(call) ?? (call.attributes ? readShown(call.attributes, call.input) : ""); read.set(call, text); return text; };
   const question = (call: Call) => { const asked = questions.get(call) ?? questionOf(shown(call)); questions.set(call, asked); return asked; };
-  /** An agent can add to what the model wrote, such as its sources. */
-  const isInReply = (other: Call) => [written(other).text, other.output ?? ""].some(text => text.trim().length >= MIN_PART && texts.some(part => part.includes(text.trim())));
+  /** An agent can add to what the model wrote, such as its sources. An apology that only quotes a title is not what the model wrote. */
+  const isInReply = (other: Call) => [written(other).text, other.output ?? ""].some(text => text.trim().length >= MIN_PART && texts.some(part => part.includes(text.trim()) && text.trim().length * 2 >= part.length));
   const ranTool = (other: Call) => written(other).asks && steps.some(step => {
     if (step.type !== "TOOL_CALL" || startOf(step) < startOf(other)) return false;
     const name = TOOL_NAMES.map(key => step.attributes?.[key]).find(value => typeof value === "string"), { tools: asked } = written(other);

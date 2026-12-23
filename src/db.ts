@@ -21,6 +21,7 @@ import { clearEvaluationExtras } from "./evaluations/clear-extras";
 import { EvidenceError } from "./evaluations/evidence-protocol";
 import { bridgeLegacyFindingMigration } from "./db/legacy-finding-migration";
 import { migrateDatabase } from "./db/migrate";
+import { databaseInUse } from "./daemon-process";
 
 const RUNPHANTOM_DB_PATH_ENV_VAR = "RUNPHANTOM_DB_PATH";
 
@@ -84,7 +85,7 @@ export function getDbPath(): string {
 // SQLite gives new -wal and -shm files the mode of the database, so a new database starts private.
 function createPrivateDatabase(dbPath: string): void {
   // Closing a descriptor drops this process's SQLite locks on the file, so an existing one is not opened.
-  if (fs.existsSync(dbPath)) return;
+  if (process.platform === "win32" || fs.existsSync(dbPath)) return;
   try {
     fs.closeSync(fs.openSync(dbPath, "a", 0o600));
   } catch {
@@ -113,9 +114,7 @@ export class DatabaseFolderError extends Error {
   }
 }
 
-/** The path of the database, which exists afterwards, so that a daemon can lock it before anything opens it. */
-export function prepareDatabaseFile(): string {
-  const dbPath = resolveDbPath();
+function databaseFile(dbPath: string): string {
   // Traces, keys and hook capabilities live here; Codex hook install refuses a group- or world-readable state folder.
   try {
     fs.mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 });
@@ -124,20 +123,55 @@ export function prepareDatabaseFile(): string {
   }
   // Trusted startup resolves the real parent once so OS aliases such as /var
   // cannot create a second lifetime-lease identity for the same owner file.
-  const actualDbPath = path.join(fs.realpathSync(path.dirname(dbPath)), path.basename(dbPath));
-  _dbPath = actualDbPath;
-  createPrivateDatabase(actualDbPath);
-  return actualDbPath;
+  return path.join(fs.realpathSync(path.dirname(dbPath)), path.basename(dbPath));
+}
+
+/** The real path of the database, which exists afterwards. A daemon takes its lock on it before it opens the database. */
+export function ensureDatabaseFile(): string {
+  const file = databaseFile(resolveDbPath());
+  createPrivateDatabase(file);
+  try {
+    if (!fs.existsSync(file)) fs.closeSync(fs.openSync(file, "a"));
+    return fs.realpathSync(file);
+  } catch {
+    return file; // SQLite reports an unusable path with a clearer error.
+  }
+}
+
+/** A daemon can update a large database on a slow disk for this long. Another writer is not known to end, so it is reported early. */
+const UPDATE_WAIT_MS = 60_000, REQUEST_WAIT_MS = 1_000;
+
+const isLocked = (error: unknown) => /^SQLITE_(?:BUSY|LOCKED)/.test(String((error as { code?: unknown } | null)?.code));
+
+/** SQLite refuses to change the journal of a locked database at once, whatever its busy timeout. */
+function useWriteAheadLog(database: Database, waitMs: number): void {
+  for (const deadline = Date.now() + waitMs; ;) {
+    try { database.exec("PRAGMA journal_mode = WAL"); return; }
+    catch (error) { if (!isLocked(error) || Date.now() >= deadline) throw error; }
+    Bun.sleepSync(50);
+  }
+}
+
+export function openingError(error: unknown, dbPath: string): Error {
+  if (isLocked(error)) return new Error(
+    `The Run Phantom database at ${dbPath} is locked by another process, for example a copy that is updating it. Nothing was changed. Wait for it to finish or stop it, then try again.`);
+  return new Error(
+    `Failed to migrate Run Phantom DB at ${dbPath}: ${(error as Error).message}\n` +
+      `If you do not need the local trace history, run: runphantom reset`,
+  );
 }
 
 export function getDrizzleDb(): RunPhantomDb {
   if (_drizzleDb) return _drizzleDb;
-  const dbPath = resolveDbPath(), actualDbPath = prepareDatabaseFile();
+  const dbPath = resolveDbPath(), actualDbPath = databaseFile(dbPath);
+  _dbPath = actualDbPath;
+  createPrivateDatabase(actualDbPath);
   _sqliteDb = new Database(actualDbPath, { create: true });
   _drizzleDb = drizzle(_sqliteDb, { schema });
   try {
-    _sqliteDb.exec("PRAGMA busy_timeout = 1000");
-    _sqliteDb.exec("PRAGMA journal_mode = WAL");
+    const waitMs = databaseInUse(actualDbPath) ? UPDATE_WAIT_MS : REQUEST_WAIT_MS;
+    _sqliteDb.exec(`PRAGMA busy_timeout = ${waitMs}`);
+    useWriteAheadLog(_sqliteDb, waitMs);
     restrictDatabaseFiles(actualDbPath);
     // Apple's SQLite overwrites deleted rows by default; the one bundled with Bun elsewhere leaves them readable in the file.
     _sqliteDb.exec("PRAGMA secure_delete = ON");
@@ -168,12 +202,10 @@ export function getDrizzleDb(): RunPhantomDb {
     _sqliteDb.exec("PRAGMA foreign_keys = ON");
     _sqliteDb.exec("PRAGMA legacy_alter_table = OFF");
     validateLegacyUpgrade?.();
+    _sqliteDb.exec(`PRAGMA busy_timeout = ${REQUEST_WAIT_MS}`);
   } catch (err) {
     closeDb();
-    throw new Error(
-      `Failed to migrate Run Phantom DB at ${dbPath}: ${(err as Error).message}\n` +
-        `If you do not need the local trace history, run: runphantom reset`,
-    );
+    throw openingError(err, dbPath);
   }
   return _drizzleDb;
 }
