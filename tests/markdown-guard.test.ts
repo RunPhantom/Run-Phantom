@@ -42,6 +42,11 @@ test.each([
   ["emphasis after a fence with a doubtful end", "```\na\n``` x\n```\n" + emphasis],
   ["emphasis after a mixed fence end", "```\na\n```~~~\n" + emphasis],
   ["emphasis after a line that only looks like a fence", "``` a`b\n" + emphasis],
+  ["emphasis after a fence that a line separator hides", "```\u2028`\n" + emphasis],
+  ["emphasis between lines of no-break space", (emphasis.slice(0, 2_100) + "\u00a0\n").repeat(14)],
+  ["emphasis between form feeds", ("_a __b\n".repeat(400) + "\f\n").repeat(11)],
+  ["a wide table with a row of no-break space", table(500, "\u00a0\n" + "a\n".repeat(14_000))],
+  ["list markers in a footnote", "[^a]: " + "- ".repeat(8_000) + "end\n\n[^a]"],
   ["unclosed formatting tags", "<b>".repeat(100) + "\n\n" + "x\n\n".repeat(2_850)],
   ["formatting tags closed only inside attributes", '<b a="</b>">'.repeat(1_000)],
 ])("holds back without offering formatting: %s", (_name, text) => {
@@ -104,6 +109,13 @@ test("held text keeps every character and line, with a request button only when 
   expect(render("_a __b ".repeat(2_000))).toContain("may freeze the page");
 });
 
+test("text far over the limit is held without being scanned", () => {
+  const started = performance.now();
+  expect(markdownHold("`".repeat(100_000) + "a".repeat(100_000) + "`")).toBe("unsafe");
+  render("<A ".repeat(1_000_000));
+  expect(performance.now() - started).toBeLessThan(2_000);
+});
+
 test("a self-closing tag that never ends does not stall the page", () => {
   const started = performance.now();
   render("a\n" + "<User ".repeat(40_000));
@@ -132,6 +144,7 @@ test.each([
   ["many formulas", Array.from({ length: 12 }, () => formula("\\,".repeat(900))).join("\n\n")],
   ["many dense formulas", Array.from({ length: 6 }, () => formula("a+".repeat(990))).join("\n\n")],
   ["maths from an HTML class", `<code class="language-math">${"a+".repeat(2_000)}</code>`],
+  ["maths from an HTML classname", Array.from({ length: 12 }, () => `<code classname="language-math">${"a ".repeat(900)}</code>`).join("\n\n")],
 ])("refuses long maths: %s", (_name, text) => {
   expect(markdownHold(text)).toBeNull();
   expect(() => render(text)).toThrow(/too much maths|too large/);
@@ -161,6 +174,8 @@ test.each([
   ["\\gdef", formula(`\\gdef\\a{${fractions}}` + "\\a".repeat(100))],
   ["\\global\\def", formula(`\\global\\def\\a{${fractions}}` + "\\a".repeat(100))],
   ["\\def after a line break", formula(`\\\\\\def\\a{${fractions}}` + "\\a".repeat(100))],
+  ["\\def after \\verb", formula(`\\verb\\x\\\\def\\a{${fractions}}` + "\\a".repeat(100))],
+  ["\\def after \\verb*", formula(`\\verb*\\x\\\\def\\a{${fractions}}` + "\\a".repeat(100))],
   ["\\newcommand", formula(`\\newcommand{\\a}{${fractions}}` + "\\a".repeat(100))],
   ["\\providecommand", formula(`\\providecommand\\a{${fractions}}` + "\\a".repeat(100))],
   ["HTML entities", `<code class="language-math">&#92;def&#92;a{${fractions}}${"\\a".repeat(100)}</code>`],

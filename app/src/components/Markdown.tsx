@@ -4,7 +4,7 @@ import { code } from "@streamdown/code";
 import { math } from "@streamdown/math";
 import { defaultRehypePlugins, parseMarkdownIntoBlocks, Streamdown } from "streamdown";
 import { Copy, Check } from "lucide-react";
-import { assertTreeWithinLimits, limitMaths, markdownHold, MAX_FORMULA_LENGTH, type TreeNode } from "../utils/markdown-guard";
+import { assertTreeWithinLimits, limitMaths, markdownHold, MAX_FORMULA_LENGTH, MAX_REQUESTED_LENGTH, type TreeNode } from "../utils/markdown-guard";
 import { normalizeMarkdownBullets } from "../utils/markdown-normalize";
 import { Button } from "./ui/button";
 
@@ -18,7 +18,7 @@ const MAX_REPAIR_LENGTH = 8_000;
 const MAX_BLOCKS = 500;
 function splitBlocks(text: string): string[] {
   const blocks = parseMarkdownIntoBlocks(text);
-  const maths = blocks.reduce((length, block) => length + (/\$\$|[`~]{3}\s*[m&]|class\s*=/i.test(block) ? block.length : 0), 0);
+  const maths = blocks.reduce((length, block) => length + (/\$\$|[`~]{3}\s*[m&]|class(?:name)?\s*=/i.test(block) ? block.length : 0), 0);
   return blocks.length > MAX_BLOCKS || maths > MAX_FORMULA_LENGTH ? [text] : blocks;
 }
 
@@ -127,7 +127,9 @@ class FormattingBoundary extends Component<{ text: string; children: ReactNode }
 export function Markdown({ children }: { children: string }) {
   const [requested, setRequested] = useState<string | null>(null);
   const container = useRef<HTMLDivElement>(null);
-  const cleaned = useMemo(() => normalizeMarkdownBullets(escapeXmlTags(children)), [children]);
+  const cleaned = useMemo(
+    () => children.length > MAX_REQUESTED_LENGTH ? children : normalizeMarkdownBullets(escapeXmlTags(children)), [children],
+  );
   const hold = useMemo(() => markdownHold(cleaned), [cleaned]);
   // A streamed message only grows, so the request still applies to its longer text.
   const plain = hold === "unsafe" || (hold === "slow" && (requested === null || !children.startsWith(requested)));

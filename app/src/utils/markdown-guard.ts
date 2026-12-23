@@ -7,6 +7,7 @@ const MAX_TABLE_CELLS = 8_000;
 const MAX_REPEATED_TAGS = 100_000;
 /** Past this multiple of a limit formatting would hang the tab, so it is not offered. */
 const REQUEST_FACTOR = 4;
+export const MAX_REQUESTED_LENGTH = MAX_LENGTH * REQUEST_FACTOR;
 
 export const MAX_FORMULA_LENGTH = 2_000;
 const MAX_MATHS_LENGTH = 16_000;
@@ -20,6 +21,7 @@ const count = (text: string, pattern: RegExp) => text.match(pattern)?.length ?? 
  * second parser; `assertTreeWithinLimits` measures what parsing really produced.
  */
 export function markdownHold(text: string): MarkdownHold | null {
+  if (text.length > MAX_REQUESTED_LENGTH) return "unsafe";
   let work = 0;
   let cells = 0;
   let columns = 0;
@@ -35,13 +37,14 @@ export function markdownHold(text: string): MarkdownHold | null {
       fence = "";
       continue;
     }
-    if (skipCode) fence = /^(?:`{3,}(?!.*`)|~{3,})/.exec(line)?.[0] ?? "";
-    if (!line.trim()) {
+    if (skipCode) fence = /^(?:`{3,}(?![^]*`)|~{3,})/.exec(line)?.[0] ?? "";
+    // Markdown counts only spaces and tabs as blank, so other white space does not end a paragraph.
+    if (!/[^ \t]/.test(line)) {
       work += delimiters ** 2;
       delimiters = columns = 0;
       continue;
     }
-    if (count(/^[ \t>*+\-\d.)]*/.exec(line)![0], />|(?:[*+-]|\d[.)])(?=[ \t]|$)/g) > MAX_CONTAINERS) return "unsafe";
+    if (count(/^(?:\[\^[^\]]*\]:|[ \t>*+\-\d.)])*/.exec(line)![0], />|(?:[*+-]|\d[.)])(?=[ \t]|$)/g) > MAX_CONTAINERS) return "unsafe";
     // A comment or instruction that never closes is searched for to the end of the paragraph, hence its weight.
     delimiters += count(line, /[*_~$]{1,2}/g) + count(line, /[[\]]/g) / 2 + count(line, /<[!?]/g) * 4;
     cells += columns;
@@ -61,8 +64,9 @@ export type TreeNode = { type?: string; value?: string; properties?: { className
 
 const textOf = (node: TreeNode): string => node.value ?? node.children?.map(textOf).join("") ?? "";
 
-// Commands with "@" are KaTeX internals, some of which hold text the message can set.
-const DEFINITION = /\\(?:((?:[gex]?def|let|futurelet|global|long|(?:re)?newcommand|providecommand)(?![A-Za-z@])|[A-Za-z]*@[A-Za-z@]*)|[^])/g;
+// Commands with "@" are KaTeX internals, some of which hold text the message can set. \verb takes any delimiter, even a
+// backslash, so what follows it cannot be paired up here.
+const DEFINITION = /\\(?:((?:[gex]?def|let|futurelet|global|long|verb|(?:re)?newcommand|providecommand)(?![A-Za-z@])|[A-Za-z]*@[A-Za-z@]*)|[^])/g;
 
 /**
  * Refuses maths too long to render quickly, and shows macro definitions as text because a macro can multiply a short
