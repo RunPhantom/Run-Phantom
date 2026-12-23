@@ -4,7 +4,7 @@ import { chmod, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node
 import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { closeWindowsHost, fileSha256, launchOwnedProcess, ownedProcessMatches, startManagedDaemon, startFixtureDaemon, startFixtureSupervisor, stopOwnedProcess, windowsNativeEnvironment, windowsHostQuery, windowsOwnershipQuery, windowsProcessBirth } from "../app/tests-e2e/daemon-runtime";
+import { closeWindowsHost, fileSha256, launchOwnedProcess, ownedProcessMatches, processIdentity, startManagedDaemon, startFixtureDaemon, startFixtureSupervisor, stopOwnedProcess, windowsNativeEnvironment, windowsHostQuery, windowsOwnershipQuery, windowsProcessBirth } from "../app/tests-e2e/daemon-runtime";
 import * as runtime from "../app/tests-e2e/daemon-runtime";
 
 const root = path.resolve(import.meta.dir, "..");
@@ -64,12 +64,11 @@ test("test-only diagnostic spawn errors expose a closed category rather than arb
 });
 
 const probeBirth = async (pid: number) => {
-  // A synchronous PowerShell query starves the supervisor's concurrent birth and pipe events.
-  const windows = process.platform === "win32";
-  const args = windows ? ["-NoProfile", "-NonInteractive", "-Command", `$p=Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}";if($p){$p.CreationDate.ToUniversalTime().ToString("o")}`] :
-    ["-p", String(pid), "-o", "lstart=,command="];
+  // A new PowerShell that loads its CIM module took more than 3 s in Windows runs 51233130022, 51236195449 and
+  // 51238614670. The query host is already open here and answers the same question.
+  if (process.platform === "win32") return await processIdentity(pid) ?? "";
   return new Promise<string>((resolve, reject) => {
-    execFile(windows ? "powershell.exe" : "ps", args, { encoding: "utf8", timeout: 3000, windowsHide: true },
+    execFile("ps", ["-p", String(pid), "-o", "lstart=,command="], { encoding: "utf8", timeout: 3000, windowsHide: true },
       (error, stdout) => error ? reject(new Error("probe_birth_unavailable")) : resolve(stdout.trim()));
   });
 };
@@ -165,7 +164,7 @@ test("a live registered process acquires an exact native birth before cleanup au
     expect(alive(owned.child.pid!)).toBe(false);
   } finally {
     if (independentBirth && alive(owned.child.pid!)) {
-      await terminateRecorded(owned.child.pid!, independentBirth);
+      await terminateRecorded(owned.child.pid!, `${owned.child.pid}:${independentBirth}`);
       await Promise.race([owned.closed, Bun.sleep(3000).then(() => { throw new Error("probe_pipe_not_closed"); })]);
     } else await stopOwnedProcess(owned);
   }

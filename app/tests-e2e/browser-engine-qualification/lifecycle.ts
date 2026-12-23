@@ -1,6 +1,16 @@
 import type { ChildProcess } from "node:child_process";
+import { readFileSync } from "node:fs";
 export interface CleanupResult { stage: string; completed: boolean; error?: string }
-export function processGone(pid: number): boolean { try { process.kill(pid, 0); return false; } catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; } }
+export function processGone(pid: number): boolean {
+  try { process.kill(pid, 0); } catch (error) { return (error as NodeJS.ErrnoException).code === "ESRCH"; }
+  if (process.platform !== "linux") return false;
+  // An orphan whose container has no process reaper stays in the table as a zombie. It has ended and holds no resources,
+  // and only its new parent could remove the entry. While other threads still run, only the first thread is a zombie.
+  try {
+    const fields = readFileSync(`/proc/${pid}/stat`, "utf8").split(")").at(-1)!.trim().split(/\s+/);
+    return fields[0] === "Z" && fields[17] === "1";
+  } catch { return false; }
+}
 export async function waitForOwned(check: () => boolean, milliseconds: number): Promise<void> {
   const deadline = Date.now() + milliseconds;
   while (!check()) { if (Date.now() >= deadline) throw new Error("Owned resource condition exceeded deadline"); await new Promise(resolve => setTimeout(resolve, 20)); }

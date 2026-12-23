@@ -184,20 +184,23 @@ export class BrowserAutomation {
   #begin(session: BrowserSession, value: unknown, check: boolean): { body: Record<string, unknown>; turn: Turn } {
     this.#available();
     const body = browserObject(value, check ? ["generation", "action", "predicate", "name"] : ["generation", "action"]);
+    if (body.action !== undefined) { const action = parseBrowserAction(body.action); this.#withhold(session, action); body.action = action; }
     const generation = this.#current(session, body.generation);
     if (session.busy || session.summary.state !== "ready") throw new BrowserInputError(409, "Browser connection is busy or unavailable");
     const turn: Turn = { ticket: ++session.ticket, generation, since: this.#tick(session), started: Date.now(), name: body.name === undefined ? "Browser outcome" : browserText(body.name, 128),
       ...(check ? { predicate: parsePredicate(body.predicate) } : {}), ...(body.action === undefined ? {} : { actionId: opaque() }) };
     if (!check && body.action === undefined) throw new BrowserInputError(400, "Browser action required");
-    if (body.action !== undefined) body.action = parseBrowserAction(body.action);
     session.busy = true; session.turn = turn; return { body, turn };
+  }
+  /** Reports withhold entered text even when the browser never received it, so this runs before any refusal. */
+  #withhold(session: BrowserSession, command: ReturnType<typeof parseBrowserAction>): void {
+    if (command.type !== "fill" || !command.value || session.secrets.includes(command.value)) return;
+    if (session.secrets.length >= B.SECRET_COUNT || session.secrets.reduce((n, s) => n + Buffer.byteLength(s), 0) + Buffer.byteLength(command.value) > B.SECRET_BYTES) throw new BrowserInputError(409, "Input redaction capacity reached; open a new connection");
+    session.secrets.push(command.value);
   }
   async #dispatch(session: BrowserSession, turn: Turn, raw: unknown): Promise<BrowserActionResult> {
     const command = parseBrowserAction(raw);
-    if (command.type === "fill" && command.value && !session.secrets.includes(command.value)) {
-      if (session.secrets.length >= B.SECRET_COUNT || session.secrets.reduce((n, s) => n + Buffer.byteLength(s), 0) + Buffer.byteLength(command.value) > B.SECRET_BYTES) throw new BrowserInputError(409, "Input redaction capacity reached; open a new connection");
-      session.secrets.push(command.value);
-    }
+    this.#withhold(session, command);
     try {
       const reply = await session.worker.request("action", turn.generation, { action: command, actionId: turn.actionId });
       if (!reply.ok) return { actionId: turn.actionId!, generationBefore: turn.generation, generationAfter: session.summary.generation, dispatch: "not-dispatched", inputMode: "none", reason: reply.reason };
@@ -269,18 +272,19 @@ export class BrowserAutomation {
   }
   async audit(id: unknown, value: unknown): Promise<AccessibilityEvidence> {
     this.#available();
-    const session = this.#get(id), request = parseAccessibilityRequest(value, session.secrets), generation = this.#current(session, request.generation);
+    // A fill that is refused during the audit adds its text to the session, which must not invalidate this request.
+    const session = this.#get(id), secrets = [...session.secrets], request = parseAccessibilityRequest(value, secrets), generation = this.#current(session, request.generation);
     if (session.busy || session.summary.state !== "ready") throw new BrowserInputError(409, "Browser connection is busy or unavailable");
     const identity = { sessionId: session.summary.id, generation, capturedAt: Date.now() };
     if (session.summary.ownership !== "owned" || session.summary.engine !== "chromium") {
-      const unavailable = normalizeAccessibility(request, identity, undefined, session.secrets); unavailable.loss.push("unsupported-browser"); return unavailable;
+      const unavailable = normalizeAccessibility(request, identity, undefined, secrets); unavailable.loss.push("unsupported-browser"); return unavailable;
     }
     session.busy = true; const ticket = ++session.ticket;
     try {
       const reply = await session.worker.request("audit", generation, { request, identity }, ACCESSIBILITY_LIMITS.engineMs + B.CLOSE_MS + 1000);
       if (!reply.ok || reply.generation !== generation || session.ticket !== ticket || session.summary.generation !== generation || session.summary.state !== "ready")
         throw new BrowserInputError(409, "Browser audit authority changed; no current result was accepted");
-      return parseAccessibilityEvidence(reply.result, request, identity, session.secrets);
+      return parseAccessibilityEvidence(reply.result, request, identity, secrets);
     } catch (error) {
       if (session.closing) await session.closing;
       else await this.closeSession(session.summary.id, session.summary.generation);

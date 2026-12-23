@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { copyFileSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { clearAll, closeDb, eraseDeletedContent, getDrizzleDb } from "../src/db";
+import { clearAll, closeDb, eraseDeletedContent, getDrizzleDb, runInTransaction } from "../src/db";
 import { ExecutionStore } from "../src/evaluations/execution-store";
 import { EXECUTION_LIMITS } from "../src/evaluations/execution-protocol";
 import { freezeExecution, parseExecutionDraft } from "../src/evaluations/executor";
@@ -97,10 +97,10 @@ describe("room for a batch", () => {
   const policy = { costAccount: "free", policyDigest: "b".repeat(64), maximumAttemptMicrousd: 0, maximumTotalMicrousd: 0 };
   function full() {
     const db = getDrizzleDb().$client, store = new ExecutionStore(db, { assertCurrent() {} }), ids: string[] = [];
-    for (let index = 0; index < EXECUTION_LIMITS.MAX_OPERATIONS; index++) {
+    runInTransaction(() => { for (let index = 0; index < EXECUTION_LIMITS.MAX_OPERATIONS; index++) {
       const execution = frozen(`operation-${index}`); store.admit(execution, policy); store.cancel(execution.id); ids.push(execution.id);
       db.query("UPDATE dataset_execution_content SET completed_at=? WHERE execution_id=?").run(index, execution.id);
-    }
+    } });
     return { db, store, ids };
   }
   test("only a batch removes the oldest finished execution, and never one that a running batch still needs", () => {
