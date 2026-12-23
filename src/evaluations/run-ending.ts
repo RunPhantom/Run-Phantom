@@ -77,18 +77,25 @@ export function runEnding(evidence: EndingEvidence): RunEnding {
   const stopped = (reasons: readonly string[]): RunEnding | null => reasons.some(reason => CUT_OFF.test(reason)) ? "cutOff" : reasons.some(reason => FILTERED.test(reason)) ? "filtered" : null;
   // A step around a model call ends after it, so its end does not show that another call worked.
   const worked = calls.filter(call => !call.broken && !call.wrapper), texts = textsOf(reply.value);
-  const written = (call: Call) => call.attributes ? readReply(call.attributes, call.output) : { text: call.output ?? "", asks: false };
+  const known = new Map<Call, ReturnType<typeof readReply>>();
+  const written = (call: Call) => {
+    const said = known.get(call) ?? (call.attributes ? readReply(call.attributes, call.output) : { text: call.output ?? "", asks: false });
+    known.set(call, said);
+    return said;
+  };
   /** What this call wrote of the reply. A call that asked for a tool was not the last word, even if its text was kept. */
   const share = (call: Call): number => {
     const { text, asks } = written(call), found = [text, call.output ?? ""].filter(item => isWrittenBy(texts, item));
     return !found.length && call.id !== reply.spanId || asks || call.finish.some(reason => /^(?:tool|function)/.test(reason)) ? 0 : Math.max(1, ...found.map(item => item.trim().length));
   };
-  // The call that wrote most of the reply decides, and not one beside it that made a title or checked a rule.
+  // The call that wrote most of the reply stands for it, and not one beside it that made a title or checked a rule.
   const shares = texts.length || reply.spanId ? worked.map(call => ({ call, share: share(call) })).filter(item => item.share) : [], most = Math.max(0, ...shares.map(item => item.share));
   const author = lastOf(shares.filter(item => item.share === most).map(item => item.call));
   const recovered = (call: Call) => worked.some(other => isAfter(other, call) && (!other.inTool || call.inTool)) || !!author && !stopped(author.finish) && startOf(call) < endOf(author) && !author.above.includes(call.id);
   if (calls.some(call => call.broken && !recovered(call))) return "modelFailed";
 
+  // A plan or a draft can be longer than the answer beside it, so no whole text makes up for one that was cut.
+  for (const { call } of shares) { const cut = stopped(call.finish); if (cut) return cut; }
   const outside = worked.filter(call => !call.inTool), last = author ?? lastOf(outside.length ? outside : worked);
   const ending = stopped(last?.finish ?? []);
   if (ending) return ending;
