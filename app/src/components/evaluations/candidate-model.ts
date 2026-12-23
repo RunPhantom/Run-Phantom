@@ -28,9 +28,14 @@ export function candidateChoices(revision: DatasetRevision, preview: CandidatePr
     const unreadAt = compatible ? preview.uncheckedAt[index] ?? null : null;
     const unchecked = unreadAt !== null && (single ? unreadAt >= single.updatedAt : !newer.length);
     const suggestion = single && !unchecked && single.responseBytes !== null && updated.get(single.runId) === single.updatedAt ? single : undefined;
+    // Several people or versions may answer one question. The one that started last is the version under test.
+    const latest = newer.reduce<Match | undefined>((best, match) => !best || match.startedAt > best.startedAt || match.startedAt === best.startedAt && match.updatedAt > best.updatedAt ? match : best, undefined);
+    const newest = latest && updated.get(latest.runId) === latest.updatedAt ? latest : undefined;
     // Without its source run, a case cannot tell an older match from a newer one.
     const rest = alternatives.filter(match => !newer.includes(match)), sourceDeleted = deleted.has(index);
-    return { matches: matches[index], alternatives, newer, earlier: sourceDeleted ? [] : rest, undated: sourceDeleted ? rest : [], sourceDeleted, single, unread: unreadAt !== null, unchecked, suggestion };
+    return { matches: matches[index], alternatives, newer, earlier: sourceDeleted ? [] : rest, undated: sourceDeleted ? rest : [], sourceDeleted, single, unread: unreadAt !== null, unchecked, suggestion, newest,
+      /** A run that could not be read may be newer still, so `newest` must not be called that. */
+      newestInDoubt: !!newest && unreadAt !== null && unreadAt >= newest.updatedAt };
   });
 }
 

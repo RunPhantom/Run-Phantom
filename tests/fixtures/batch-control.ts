@@ -1,0 +1,231 @@
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { executionCandidates } from "../../app/src/components/evaluations/execution-candidates";
+import type { DatasetExecution, ExecutionCapabilities } from "../../src/evaluations/execution-protocol";
+import { ExecutionStore } from "../../src/evaluations/execution-store";
+import { freezeExecution, parseExecutionRequest } from "../../src/evaluations/executor";
+import type { DatasetRevision, ExecutionBatch, Rule } from "../../src/evaluations/protocol";
+import type { EvaluationReport } from "../../src/evaluations/report";
+import { agent, answer, api, batch, BATCHES, calls, db, experiment, file, importDataset, isOk, newTrace, play, policy, request, restart, run, sendRoot, sendTool, until, type Trace } from "./batch-daemon";
+
+const oneRefund: Rule = { kind: "toolCount", name: "refund", groupBy: "", max: 1 };
+const statuses = (value: ExecutionBatch) => value.cases.map(item => item.status);
+const report = (id: string, baseline?: string) => api<EvaluationReport>(`/api/evaluations/experiments/${id}/report${baseline ? `?baseline=${baseline}` : ""}`);
+const single = async (revision: DatasetRevision, changes = {}) => {
+  const { runsPerCase: _runs, callTimeoutMs: _call, ...body } = await request(revision, changes);
+  const { id } = await api<DatasetExecution>("/api/evaluations/executions", 202, { ...body, timeoutMs: 60_000, maxAttempts: 1, maxTotalCostUsd: 0, maxCostPerAttemptUsd: 0 });
+  return until(() => api<DatasetExecution>(`/api/evaluations/executions/${id}`), value => !["queued", "running"].includes(value.status));
+};
+/** Work an exporter does after the agent has answered. A failure there must fail the test. */
+const after: Promise<unknown>[] = [];
+const later = (ms: number, work: () => Promise<unknown>) => { after.push(Bun.sleep(ms).then(work)); };
+
+await play({
+  /** The second refund arrives a second after the reply, which is exactly the one that matters. */
+  async late() {
+    agent.reply = async body => {
+      const trace = newTrace(body);
+      await sendTool(trace, "refund"); await sendRoot(trace, body.userMessage);
+      later(1000, () => sendTool(trace, "refund"));
+    };
+    const revision = await importDataset(file(1, { rules: [oneRefund] }));
+    const graded = await run(revision, { traceWaitMs: 10_000 });
+    assert.deepEqual(statuses(graded), ["fail"]);
+    const saved = await experiment(graded.experimentIds[0]);
+    assert.equal(saved.results[0].snapshot.tools.length, 2);
+    assert.equal(graded.cases[0].lateSteps, undefined);
+    // A single execution waits the same way when it is asked to.
+    assert.equal((await single(revision, { traceWaitMs: 10_000 })).cases[0].grading.status, "fail");
+    await Promise.all(after);
+  },
+
+  /** An exporter that sends every few seconds: the first part is quiet for longer than the quiet time. */
+  async exporter() {
+    agent.reply = async body => {
+      const trace = newTrace(body);
+      await sendTool(trace, "refund");
+      later(4000, async () => { await sendTool(trace, "refund"); await sendRoot(trace, body.userMessage); });
+    };
+    const graded = await run(await importDataset(file(1, { rules: [oneRefund] })), { traceWaitMs: 10_000 });
+    assert.deepEqual(statuses(graded), ["fail"]);
+    await Promise.all(after);
+  },
+
+  /** A trace that grows after it was graded was graded on part of the evidence. */
+  async grown() {
+    const traces: Trace[] = [];
+    agent.reply = async body => { const trace = newTrace(body); traces.push(trace); await sendTool(trace, "refund"); await sendRoot(trace, body.userMessage); };
+    const revision = await importDataset(file(1, { rules: [oneRefund] }));
+    const graded = await run(revision), record = await single(revision);
+    assert.deepEqual(statuses(graded), ["pass"]);
+    assert.ok(executionCandidates(record, revision), "an unchanged capture can be saved");
+    for (const trace of traces) await sendTool(trace, "refund");
+    const grown = await batch(graded.id);
+    assert.deepEqual([grown.cases[0].status, grown.cases[0].lateSteps, grown.cases[0].pass], ["inconclusive", true, 0]);
+    const marked = await api<DatasetExecution>(`/api/evaluations/executions/${record.id}`);
+    assert.equal(marked.cases[0].grading.lateSteps, true);
+    assert.equal(executionCandidates(marked, revision), null);
+  },
+
+  /** Two runs claim one call while the daemon waits. One of them is gone again before the wait ends. */
+  async claims() {
+    agent.reply = async body => {
+      await sendRoot(newTrace(body), body.userMessage);
+      const other = newTrace(body);
+      later(600, () => sendRoot(other, body.userMessage));
+      later(1500, () => api(`/api/runs/${other.id}`, 200, undefined, "DELETE"));
+    };
+    const revision = await importDataset(file(1)), graded = await run(revision, { traceWaitMs: 10_000 });
+    await Promise.all(after);
+    assert.deepEqual(statuses(graded), ["inconclusive"]);
+    assert.deepEqual((await experiment(graded.experimentIds[0])).partial?.missing.map(item => item.reason), ["noRun"]);
+    const execution = await api<DatasetExecution>(`/api/evaluations/executions/${graded.executionIds[0]}`);
+    assert.match(execution.cases[0].grading.reason, /more than one/);
+  },
+
+  async rerun() {
+    const broken = new Set(["Order 2", "Order 5", "Order 9"]);
+    agent.reply = answer(body => broken.has(body.userMessage) ? "no" : "ok");
+    const revision = await importDataset(file(11)), whole = await run(revision);
+    assert.equal((await report(whole.experimentIds[0])).gate.decision, "blocked");
+    agent.reply = answer("ok");
+    const before = calls.length, again = await run(revision, { rerunFailedFrom: whole.experimentIds[0] });
+    assert.deepEqual(calls.slice(before).map(item => item.userMessage).sort(), [...broken].sort());
+    assert.deepEqual([again.omittedCases, again.rerunOf, statuses(again)], [8, whole.experimentIds[0], ["pass", "pass", "pass"]]);
+    const { gate } = await report(again.experimentIds[0]);
+    assert.deepEqual([gate.decision, gate.pass], ["noDecision", false]);
+    assert.match(gate.reasons.join(), /Only 3 of 11 cases were run/);
+    // Nothing failed in the rerun, and the cases it left out were never asked about.
+    await api(BATCHES, 409, await request(revision, { rerunFailedFrom: again.experimentIds[0] }));
+    // One failed pass of three is enough to run a case again.
+    agent.reply = answer((_body, count) => count === before + 3 + 3 ? "no" : "ok");
+    const passes = await run(revision, { runsPerCase: 3, minPassing: 3, allowRepeatSideEffects: true, caseIds: [revision.cases[0].id, revision.cases[1].id], concurrency: 1 });
+    agent.reply = answer("ok");
+    assert.equal((await run(revision, { rerunFailedFrom: passes.experimentIds[2] })).cases.length, 1);
+  },
+
+  async mustPass() {
+    agent.reply = answer(body => calls.filter(item => item.caseId === body.caseId).length === 3 ? "no" : "ok");
+    const value = file(2, {}, { gate: { minPassRate: 1, mustPassTags: ["money"] } });
+    value.cases[0].tags = ["money"];
+    const revision = await importDataset(value), graded = await run(revision, { runsPerCase: 5, minPassing: 4, allowRepeatSideEffects: true });
+    assert.equal(calls.length, 10);
+    assert.deepEqual(graded.cases.map(({ pass, fail, needed, status }) => [pass, fail, needed, status]), [[4, 1, 5, "fail"], [4, 1, 4, "pass"]]);
+    assert.deepEqual([graded.executionIds.length, graded.experimentIds.length], [5, 5]);
+    // Whichever pass is asked about, all five decide.
+    for (const id of graded.experimentIds) assert.equal((await report(id)).gate.decision, "blocked");
+    assert.equal(new Set(calls.map(item => item.replayRunId)).size, 10);
+  },
+
+  /** Nothing is ever sent again, whether the daemon was closed or lost its power. */
+  async restart() {
+    let release!: () => void;
+    const held = new Promise<void>(resolve => { release = resolve; });
+    agent.reply = async (body, count) => { if (count > 2) await held; await answer("ok")(body, count); };
+    const revision = await importDataset(file(2)), body = await request(revision, { runsPerCase: 3, allowRepeatSideEffects: true });
+    const { id } = await api<ExecutionBatch>(BATCHES, 202, body);
+    await until(async () => calls.length, count => count === 4);
+    const closing = restart(); release(); await closing;
+    const stopped = await batch(id);
+    assert.equal(stopped.status, "interrupted"); assert.match(stopped.problem!, /Nothing was sent again/);
+    assert.equal(stopped.experimentIds.length, 1);
+    assert.deepEqual(stopped.cases.map(({ pass, inconclusive, status }) => [pass, inconclusive, status]), [[1, 2, "inconclusive"], [1, 2, "inconclusive"]]);
+    // The missing passes leave no decision, although every saved one is clean.
+    assert.equal((await report(stopped.experimentIds[0])).gate.decision, "noDecision");
+    // The same request is answered with the stopped batch.
+    assert.equal((await api<ExecutionBatch>(BATCHES, 202, body)).status, "interrupted");
+    await api(BATCHES, 409, { ...body, concurrency: 1 });
+
+    const record = db().query("SELECT record FROM dataset_execution_batches WHERE id=?").get(id) as { record: string }, lost = randomUUID();
+    db().query("INSERT INTO dataset_execution_batches VALUES(?,?,?,'running','[]','[]',?,1)").run(lost, lost, "0".repeat(64), record.record);
+    await restart();
+    assert.equal((await batch(lost)).status, "interrupted");
+    await Bun.sleep(300);
+    assert.equal(calls.length, 4);
+    assert.equal((await run(revision)).status, "completed");
+  },
+
+  async stop() {
+    let release!: () => void, held = new Promise<void>(resolve => { release = resolve; });
+    agent.reply = async (body, count) => { if (count > 2) await held; await answer("ok")(body, count).catch(() => {}); };
+    const revision = await importDataset(file(2)), body = await request(revision, { runsPerCase: 2, allowRepeatSideEffects: true });
+    const { id } = await api<ExecutionBatch>(BATCHES, 202, body);
+    await api(BATCHES, 409, await request(revision));
+    await until(async () => calls.length, count => count === 4);
+    const running = await batch(id);
+    assert.deepEqual([running.status, running.progress], ["running", { pass: 2, answered: 0, total: 2, waiting: false }]);
+    assert.deepEqual((await api<{ items: ExecutionBatch[] }>(`${BATCHES}?datasetId=${revision.datasetId}`)).items.map(item => item.id), [id]);
+    await api(`/api/evaluations/datasets/${revision.datasetId}`, 409, undefined, "DELETE");
+    const cancelled = await api<ExecutionBatch>(`${BATCHES}/${id}/cancel`, 200, {});
+    assert.deepEqual([cancelled.status, cancelled.experimentIds.length, statuses(cancelled)], ["cancelled", 1, ["inconclusive", "inconclusive"]]);
+    release();
+    await Bun.sleep(200);
+    assert.equal(calls.length, 4);
+    assert.equal((await batch(id)).status, "cancelled");
+
+    // A clear in the middle leaves the identity and nothing else, and what finishes afterwards writes nothing.
+    held = new Promise<void>(resolve => { release = resolve; });
+    const next = await request(revision, { runsPerCase: 2, allowRepeatSideEffects: true, name: "PRIVATE-MARKER" }), sent = calls.length;
+    agent.reply = async (value, count) => { if (count > sent + 2) await held; await answer("ok")(value, count).catch(() => {}); };
+    const cleared = await api<ExecutionBatch>(BATCHES, 202, next);
+    await until(async () => calls.length, count => count === sent + 4);
+    const clearing = api("/api/clear", 200, {}); await Bun.sleep(50); release(); await clearing;
+    await Bun.sleep(300);
+    await api(`${BATCHES}/${cleared.id}`, 410);
+    assert.deepEqual(db().query("SELECT status,record FROM dataset_execution_batches WHERE id=?").get(cleared.id), { status: "interrupted", record: null });
+    assert.equal((db().query("SELECT count(*) n FROM evaluation_experiments").get() as { n: number }).n, 0);
+    const fresh = await importDataset(file(1));
+    assert.equal((await run(fresh)).status, "completed");
+  },
+
+  /** One slow call loses its own case and nothing else, and every refusal comes before the agent acts. */
+  async limits() {
+    agent.reply = async (body, count) => { if (body.userMessage === "Order 2") await Bun.sleep(1500); await answer("ok")(body, count); };
+    const revision = await importDataset(file(3)), graded = await run(revision, { callTimeoutMs: 400, concurrency: 1 });
+    assert.deepEqual(statuses(graded), ["pass", "inconclusive", "pass"]);
+    assert.equal((await api<DatasetExecution>(`/api/evaluations/executions/${graded.executionIds[0]}`)).cases[1].attempts[0].status, "timed_out");
+    assert.equal((await report(graded.experimentIds[0])).gate.decision, "blocked");
+    const large = await importDataset(file(50)), sent = calls.length;
+    agent.reply = answer("ok");
+    const slow = await run(large, { callTimeoutMs: 20_000 });
+    const { deadline } = db().query("SELECT max(a.deadline_at-r.created_at) deadline FROM dataset_execution_attempts a JOIN dataset_execution_receipts r USING(execution_id) WHERE execution_id=?").get(slow.executionIds[0]) as { deadline: number };
+    assert.ok(deadline >= 25 * 20_000, `${deadline}`);
+    assert.equal(calls.length, sent + 50);
+
+    const rubric = await importDataset(file(1, { rules: [isOk, { kind: "rubric", provider: "openai", model: "gpt-4.1-mini", rubric: "Polite?", threshold: 1 }] }));
+    await api(BATCHES, 400, await request(rubric));
+    await api(BATCHES, 400, await request(rubric, { judgeConsent: { maxCalls: 1, maxCostUsd: 1 } }));
+    const good = await request(revision);
+    for (const change of [{ runsPerCase: 0 }, { runsPerCase: 11, allowRepeatSideEffects: true }, { runsPerCase: 2 }, { minPassing: 2 }, { callTimeoutMs: 120_001 }, { traceWaitMs: 1000 }, { traceWaitMs: 30_001 }, { concurrency: 3 }, { allowSideEffects: false },
+      { caseIds: [] }, { caseIds: ["unknown"] }, { caseIds: [revision.cases[0].id], rerunFailedFrom: "x" }, { extra: 1 }, { operationKey: "x" }, { name: null }]) await api(BATCHES, 400, { ...good, ...change });
+    await api(BATCHES, 409, { ...good, datasetHash: "0".repeat(64) });
+    await api(BATCHES, 409, { ...good, policyDigest: "0".repeat(64) });
+    assert.equal(calls.length, sent + 50);
+    // A policy that changes between two passes ends the batch with the reason.
+    agent.reply = async (body, count) => { await answer("ok")(body, count); if (count === sent + 53) policy(["local"], true, "r2"); };
+    const changed = await run(revision, { runsPerCase: 2, allowRepeatSideEffects: true, concurrency: 1 });
+    assert.equal(changed.status, "interrupted"); assert.match(changed.problem!, /policy changed/); assert.equal(calls.length, sent + 53);
+  },
+
+  /** A profile that already holds everything it may keep. Limits that counted a lifetime would end dataset execution here for good. */
+  async full() {
+    agent.reply = answer("ok");
+    const revision = await importDataset(file(50)), first = await run(revision), store = new ExecutionStore(db(), { assertCurrent() {} });
+    const { callTimeoutMs: _call, runsPerCase: _runs, ...draft } = await request(revision);
+    for (let index = 0; index < 99; index++) {
+      const execution = freezeExecution(revision, parseExecutionRequest({ ...draft, operationKey: randomUUID(), timeoutMs: 1000 }));
+      store.admit(execution, { costAccount: "a", policyDigest: draft.policyDigest, maximumAttemptMicrousd: 0, maximumTotalMicrousd: 0 }); store.cancel(execution.id);
+    }
+    db().query(`WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<199) INSERT INTO evaluation_experiments
+      SELECT 'filler-'||i,status,job_token,completed_checks,json_remove(data,'$.batch'),json_remove(summary,'$.batch'),1,1 FROM evaluation_experiments,n WHERE id=?`).run(first.experimentIds[0]);
+    const kept = async () => (await api<ExecutionCapabilities>("/api/evaluations/executions/capabilities")).retained;
+    assert.deepEqual((await kept()).attempts, { used: 5000, limit: 5000 });
+    // A single execution is refused, so that a person chooses what to delete. A batch would otherwise stop halfway.
+    const done = await run(revision, { runsPerCase: 5, allowRepeatSideEffects: true });
+    assert.deepEqual([done.status, done.problem], ["completed", null]);
+    assert.equal(done.cases.every(item => item.pass === 5), true);
+    assert.equal((await kept()).attempts.used <= 5000, true);
+    assert.deepEqual(db().query("SELECT count(*) n FROM evaluation_experiments").get(), { n: 200 });
+    assert.equal((await report(done.experimentIds[4])).gate.decision, "passes");
+  },
+});

@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { summarizeJudgeSpend } from "./judge-usage";
 import { decimalSum } from "./decimal";
-import { normalizeEvaluationInput, EVALUATION_VERSION, SNAPSHOT_VERSION, EVALUATION_LIMITS as L, type CaseResult, type Rule, type RuleResult, type RubricRule, type Status, type DatasetCase, type DatasetCaseDraft, type DatasetExport, type DatasetRevision, type Experiment, type Comparison, type JudgeConsent, type MissingReason, type Snapshot } from "./protocol";
+import { normalizeEvaluationInput, EVALUATION_VERSION, SNAPSHOT_VERSION, EVALUATION_LIMITS as L, type CaseResult, type Rule, type RuleResult, type RubricRule, type Status, type DatasetCase, type DatasetCaseDraft, type DatasetExport, type DatasetFileV2, type DatasetRevision, type Experiment, type Comparison, type GatePolicy, type JudgeConsent, type MissingReason, type Snapshot } from "./protocol";
 import { parseDatasetCreate, parseDatasetUpdate, parseDatasetExport, parseExperimentDraft, parseReviewDraft, parseComparisonPairs, parseId, EvaluationError } from "./validation";
 import { sanitizeInput, sanitizeSnapshotText } from "./snapshot";
 import { evaluateRule, boundRuleResult, evaluatorVersion } from "./rules";
@@ -88,6 +88,8 @@ export interface PreparedExperiment extends JudgeChoice {
   /** Cases whose evidence comes from an earlier experiment. Tool checks on them need evidence that was searched for missing tool steps. */
   frozenCaseIds?: Iterable<string>;
   origin: Pick<Experiment, "batch" | "derivedFrom" | "origin">;
+  /** The gate that several experiments share, so a change between them cannot split them. Without it the dataset's own gate is used. */
+  gate?: GatePolicy | null;
 }
 const MAX_QUEUED = 20;
 
@@ -153,6 +155,12 @@ export class EvaluationService {
     assertPortable(name, cases);
     return store.createDataset(name, cases);
   }
+  /** For a v2 file, whose cases bring their own keys. */
+  createFromFile({ name, key, gate, cases }: DatasetFileV2): DatasetRevision {
+    const frozen = this.freezeCases(cases);
+    assertPortable(name, frozen);
+    return store.createDataset(safeText(name), frozen, { key, gate });
+  }
   exportDataset(id: string, version?: number): DatasetExport {
     const revision = store.getRevision(parseId(id), version);
     assertV1CanCarry(revision.cases);
@@ -211,7 +219,8 @@ export class EvaluationService {
       for (let next = this.queue.shift(); next; next = this.queue.shift()) { await this.run(next.id); next.finished(); }
     } finally { this.draining = false; }
   }
-  private chooseJudge(experimentId: string, cases: DatasetCase[], { judgeConsent, reuseJudgeResults, allowModelJudges }: JudgeChoice): Judge {
+  /** Throws when the judge checks of these cases may not run, so a caller can find out before it does anything else. */
+  chooseJudge(experimentId: string, cases: DatasetCase[], { judgeConsent, reuseJudgeResults, allowModelJudges }: JudgeChoice): Judge {
     if (reuseJudgeResults && !this.hooks.reuse) throw new EvaluationError("Reusing judge results is not available yet", 400);
     if (judgeConsent) {
       if (!this.hooks.consent) throw new EvaluationError("Judge limits are not available yet", 400);
@@ -222,11 +231,11 @@ export class EvaluationService {
     if (rubrics.some(rule => evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION)) throw new EvaluationError(NOT_AVAILABLE, 400);
     return this.judge;
   }
-  private insert(id: string, { name, revision, results, missing = [], origin, reuseJudgeResults, judgeConsent }: PreparedExperiment, judge: Judge): { experiment: Experiment; job: Job } {
+  private insert(id: string, { name, revision, results, missing = [], origin, reuseJudgeResults, judgeConsent, ...prepared }: PreparedExperiment, judge: Judge): { experiment: Experiment; job: Job } {
     if (Buffer.byteLength(JSON.stringify(results.map((result) => ({ case: result.case, snapshot: result.snapshot })))) > L.MAX_FROZEN_EXPERIMENT) {
       throw new EvaluationError("Frozen dataset and candidate snapshots exceed the experiment limit", 413);
     }
-    const gate = store.datasetSettings(revision.datasetId).gate;
+    const gate = prepared.gate === undefined ? store.datasetSettings(revision.datasetId).gate : prepared.gate;
     const experiment: Experiment = { evaluationVersion: EVALUATION_VERSION, snapshotVersion: SNAPSHOT_VERSION, id,
       name: safeText(name), datasetId: revision.datasetId, datasetName: revision.datasetName,
       datasetVersion: revision.version, datasetHash: revision.hash, status: "queued", verdict: null, createdAt: Date.now(), completedAt: null,

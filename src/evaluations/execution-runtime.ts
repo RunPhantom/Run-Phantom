@@ -4,15 +4,17 @@ import type { CodingHookOwnerLease } from "../coding-hooks/owner";
 import { getDrizzleDb } from "../db";
 import { strictEvidenceJson } from "./evidence-reader/json";
 import { readerLimits } from "./evidence-reader/limits";
-import { coordinateExecution } from "./execution-coordinator";
+import { coordinateExecution, type CapturedCase } from "./execution-coordinator";
 import { executionCapabilities, registeredExecutionDispatcher } from "./execution-endpoint";
-import { EXECUTION_LIMITS, type DatasetExecution, type DispatchResult, type ExecutionCapabilities, type ExecutionRequest } from "./execution-protocol";
+import { EXECUTION_LIMITS, type DatasetExecution, type DispatchResult, type ExecutionCapabilities, type ExecutionRequest, type TraceState } from "./execution-protocol";
 import { ExecutionStore } from "./execution-store";
 import { freezeExecution, parseExecutionRequest, type EndpointDispatch } from "./executor";
 import type { DatasetCase, DatasetRevision } from "./protocol";
+import { createTraceWait, type WaitForTraces } from "./trace-wait";
 import { canonicalCaseDefinitions, EvaluationError } from "./validation";
 
-function loadFrozenRevision(db: Database, request: ExecutionRequest): DatasetRevision {
+type RevisionRef = Pick<ExecutionRequest, "datasetId" | "version" | "datasetHash">;
+function loadFrozenRevision(db: Database, request: RevisionRef): DatasetRevision {
   // Bound the SQLite read before parsing and verify the stored definition, even for an older revision.
   const row = db.query(`SELECT d.name, r.hash, r.created_at,
       CASE WHEN length(cast(r.cases AS BLOB))<=? THEN r.cases END AS cases
@@ -32,6 +34,9 @@ function loadFrozenRevision(db: Database, request: ExecutionRequest): DatasetRev
 }
 
 type Job = { controller: AbortController; done: Promise<void> };
+export interface PassOptions { callTimeoutMs: number; captured: (cases: CapturedCase[]) => void }
+/** `launch` sends the first request and settles once nothing more will be written. It never rejects. */
+export interface AdmittedPass { id: string; launch: () => Promise<void> }
 
 /** One daemon lease, database and generation for all registered executions. */
 export class ExecutionRuntime {
@@ -41,7 +46,10 @@ export class ExecutionRuntime {
   #generation: symbol | null = Symbol();
   #closed = false;
 
+  readonly #waitForTraces: WaitForTraces;
+
   constructor(private readonly db: Database, private readonly lease: CodingHookOwnerLease) {
+    this.#waitForTraces = createTraceWait(() => db);
     this.#store = new ExecutionStore(db, { assertCurrent: () => this.#assertOwner() });
     try { this.#store.recover(); } catch (error) {
       // Saved traces must stay reachable when an old execution cannot record that it stopped.
@@ -56,6 +64,9 @@ export class ExecutionRuntime {
     }
   }
 
+  /** For recording that work has stopped. It also holds while the workspace is cleared or closed. */
+  assertOwner(): void { this.#assertOwner(); }
+
   capture(): symbol {
     if (this.#closed || !this.#generation) throw new EvaluationError("Execution is unavailable during a workspace transition", 409);
     this.#assertOwner();
@@ -68,23 +79,50 @@ export class ExecutionRuntime {
 
   capabilities(): ExecutionCapabilities { this.capture(); return { ...executionCapabilities(), retained: this.#store.retained() }; }
   history(datasetId: string, version: number, hash: string) { this.capture(); return this.#store.history(datasetId, version, hash); }
-  get(id: string) { this.capture(); return this.#store.get(id); }
+  /** A graded trace can still grow. The record keeps what was graded and says when that is no longer everything. */
+  get(id: string): DatasetExecution {
+    this.capture();
+    const execution = this.#store.get(id);
+    for (const { grading } of execution.cases) if (grading.runId !== null && grading.evidence && this.changed(grading.runId, grading.evidence)) grading.lateSteps = true;
+    return execution;
+  }
+  /** False for a deleted run, which leaves nothing newer to look at. */
+  changed(runId: string, graded: TraceState): boolean {
+    const row = this.db.query("SELECT last_updated_at updatedAt,(SELECT count(*) FROM spans WHERE run_id=runs.id) spanCount FROM runs WHERE id=?").get(runId) as TraceState | null;
+    return row !== null && (row.updatedAt !== graded.updatedAt || row.spanCount !== graded.spanCount);
+  }
+  revision(ref: RevisionRef): DatasetRevision { this.capture(); return loadFrozenRevision(this.db, ref); }
 
   start(body: unknown, generation: symbol): DatasetExecution {
     this.assertCurrent(generation);
     const request = parseExecutionRequest(body);
-    const { receipt, endpoint } = this.db.transaction(() => {
-      const frozen = freezeExecution(loadFrozenRevision(this.db, request), request);
-      let endpoint: ReturnType<typeof registeredExecutionDispatcher>;
-      try { endpoint = registeredExecutionDispatcher(request.endpointName, frozen.id); }
-      catch { throw new EvaluationError("The selected free local endpoint is unavailable. Review the local policy.", 409); }
-      if (endpoint.policyDigest !== request.policyDigest) throw new EvaluationError("The endpoint policy changed. Review it before executing.", 409);
-      const { costAccount, maximumAttemptMicrousd, maximumTotalMicrousd } = endpoint.policy;
-      const receipt = this.#store.admit(frozen, { policyDigest: endpoint.policyDigest, costAccount, maximumAttemptMicrousd, maximumTotalMicrousd });
-      return { receipt, endpoint };
-    }).immediate();
-    if (receipt.reused) return receipt.execution;
+    const { receipt, launch } = this.db.transaction(() => this.#admit(loadFrozenRevision(this.db, request), request, generation)).immediate();
+    if (!receipt.reused) void launch();
+    return receipt.execution;
+  }
 
+  /**
+   * One pass of a batch. Call it inside the transaction that records its ID, because that record protects its results
+   * from being removed. Each call has its own time limit, so the whole pass may take longer than a single execution.
+   */
+  admitPass(revision: DatasetRevision, request: ExecutionRequest, generation: symbol, options: PassOptions): AdmittedPass {
+    this.assertCurrent(generation);
+    const { receipt, launch } = this.#admit(revision, request, generation, options);
+    return { id: receipt.execution.id, launch };
+  }
+
+  #admit(revision: DatasetRevision, request: ExecutionRequest, generation: symbol, pass?: PassOptions) {
+    const frozen = freezeExecution(revision, request);
+    let endpoint: ReturnType<typeof registeredExecutionDispatcher>;
+    try { endpoint = registeredExecutionDispatcher(request.endpointName, frozen.id); }
+    catch { throw new EvaluationError("The selected free local endpoint is unavailable. Review the local policy.", 409); }
+    if (endpoint.policyDigest !== request.policyDigest) throw new EvaluationError("The endpoint policy changed. Review it before executing.", 409);
+    const { costAccount, maximumAttemptMicrousd, maximumTotalMicrousd } = endpoint.policy;
+    const receipt = this.#store.admit(frozen, { policyDigest: endpoint.policyDigest, costAccount, maximumAttemptMicrousd, maximumTotalMicrousd }, { makeRoom: !!pass });
+    return { receipt, launch: () => this.#launch(receipt, endpoint, generation, request.traceWaitMs, pass) };
+  }
+
+  #launch(receipt: ReturnType<ExecutionStore["admit"]>, endpoint: ReturnType<typeof registeredExecutionDispatcher>, generation: symbol, waitMs = 0, pass?: PassOptions): Promise<void> {
     const id = receipt.execution.id, controller = new AbortController();
     const authority = { assertCurrent: () => this.assertCurrent(generation) };
     const dispatch: EndpointDispatch = async (...args) => {
@@ -93,7 +131,8 @@ export class ExecutionRuntime {
       this.#dispatches.add(pending);
       try { return await pending; } finally { this.#dispatches.delete(pending); }
     };
-    const done = coordinateExecution(id, receipt.token, this.#store, authority, { signal: controller.signal, dispatch, refusal: endpoint.refusal })
+    const done = coordinateExecution(id, receipt.token, this.#store, authority, { signal: controller.signal, dispatch, refusal: endpoint.refusal,
+      wait: { waitMs, waitForTraces: this.#waitForTraces }, ...pass })
       .then(() => {}, () => {
         controller.abort();
         // Recovery under a future lease handles authority loss. Never replay a failed job.
@@ -102,7 +141,7 @@ export class ExecutionRuntime {
         }
       }).finally(() => { this.#jobs.delete(id); });
     this.#jobs.set(id, { controller, done });
-    return receipt.execution;
+    return done;
   }
 
   cancel(id: string, generation: symbol): DatasetExecution {

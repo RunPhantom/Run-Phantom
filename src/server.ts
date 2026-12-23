@@ -848,7 +848,7 @@ export async function createServer(port: number, options: { comparisons?: Compar
   const evaluations = createEvaluationService();
   const evidenceDatabase = getDrizzleDb().$client;
   const executions = new ExecutionRuntime(evidenceDatabase, hookOwner.lease);
-  const extensions = createEvaluationExtensions({ database: evidenceDatabase, evaluations, authority: executions,
+  const extensions = createEvaluationExtensions({ database: evidenceDatabase, evaluations, authority: executions, executions,
     spend: createSpendLedger(evidenceDatabase, { providerCeilings: comparisonBudgets(options.comparisons) }), waitForTraces: createTraceWait(() => evidenceDatabase) });
   evidenceDatabase.transaction(() => {
     evidenceDatabase.query("INSERT OR IGNORE INTO evaluation_evidence_scopes(scope_key,generation,active) VALUES('local:local',1,1)").run();

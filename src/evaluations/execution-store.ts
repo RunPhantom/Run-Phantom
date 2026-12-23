@@ -47,7 +47,7 @@ export class ExecutionStore {
     let checks = 0;
     for (const item of final.cases) {
       checks += item.case.rules.length * (MAX_RESULT_BYTES + 16);
-      item.grading = { status: "inconclusive", checks: [], runId: text, reason: text };
+      item.grading = { status: "inconclusive", checks: [], runId: text, reason: text, evidence: { updatedAt: time, spanCount: time } };
       for (const attempt of item.attempts) {
         attempt.runId = text;
         if (["not_started","running"].includes(attempt.status)) Object.assign(attempt, { status: "transport_success", startedAt: time, completedAt: time, sideEffects: "may_have_occurred", reason: text });
@@ -253,6 +253,9 @@ export function removeDatasetExecutions(db: Database, datasetId: string): void {
   const active = db.query(`SELECT dataset_version AS version FROM dataset_execution_receipts JOIN dataset_execution_content USING(execution_id)
     WHERE dataset_id=? AND status IN ('queued','running') ORDER BY dataset_version LIMIT 1`).get(datasetId) as { version: number } | null;
   if (active) throw new EvaluationError(`Open Execution history for revision ${active.version} and cancel or finish the active job before deleting this dataset. Tool side effects may already have occurred.`, 409);
+  // Between two passes a batch has no active execution, but it is about to start one.
+  const batch = db.query("SELECT 1 FROM dataset_execution_batches WHERE status='running' AND json_extract(record,'$.datasetId')=?").get(datasetId);
+  if (batch) throw new EvaluationError("Cases of this dataset are being run. Open Run and compare to stop them, or wait, before deleting the dataset. Tool side effects may already have occurred.", 409);
   db.query(`UPDATE dataset_execution_receipts SET status='deleted'
     WHERE execution_id IN (SELECT execution_id FROM dataset_execution_content WHERE dataset_id=?)`).run(datasetId);
   db.query("DELETE FROM dataset_execution_content WHERE dataset_id=?").run(datasetId);

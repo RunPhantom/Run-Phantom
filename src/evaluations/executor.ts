@@ -26,10 +26,18 @@ export function parseExecutionDraft(body: unknown): ExecutionDraft {
     maxCostPerAttemptUsd: budget(value.maxCostPerAttemptUsd ?? 0, "Maximum attempt cost"), allowSideEffects: true };
 }
 
+/** A trace counts as finished after a quiet time, so a shorter wait could never end with one. */
+export function parseTraceWait(value: unknown): number | undefined {
+  if (value === undefined || value === 0) return value;
+  if (typeof value !== "number" || !Number.isSafeInteger(value) || value < L.TRACE_QUIET_MS || value > L.MAX_TRACE_WAIT_MS) {
+    throw new EvaluationError("The wait for late steps must be 0, or 2 to 30 seconds");
+  }
+  return value;
+}
 /** The HTTP contract additionally binds consent to one operation and the reviewed policy. */
 export function parseExecutionRequest(body: unknown): ExecutionRequest {
-  const { policyDigest, allowRetrySideEffects, ...raw } = object(body);
-  if (Object.values(raw).some(value => value === null)) throw new EvaluationError("Execution settings cannot be null");
+  const { policyDigest, allowRetrySideEffects, traceWaitMs: wait, ...raw } = object(body);
+  if (wait === null || Object.values(raw).some(value => value === null)) throw new EvaluationError("Execution settings cannot be null");
   const draft = parseExecutionDraft(raw);
   if (typeof policyDigest !== "string" || !/^[a-f0-9]{64}$/.test(policyDigest)) throw new EvaluationError("Review the current endpoint policy before executing");
   if (!/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(draft.operationKey)) throw new EvaluationError("A random UUID operation key is required");
@@ -38,7 +46,8 @@ export function parseExecutionRequest(body: unknown): ExecutionRequest {
   if (draft.maxAttempts > 1 ? allowRetrySideEffects !== true : allowRetrySideEffects !== undefined) {
     throw new EvaluationError("Separate permission to repeat endpoint and tool side effects is required for retries");
   }
-  return { ...draft, policyDigest, ...(allowRetrySideEffects === true ? { allowRetrySideEffects } : {}) };
+  const traceWaitMs = parseTraceWait(wait);
+  return { ...draft, policyDigest, ...(allowRetrySideEffects === true ? { allowRetrySideEffects } : {}), ...(traceWaitMs === undefined ? {} : { traceWaitMs }) };
 }
 
 export function freezeExecution(revision: DatasetRevision, request: ExecutionDraft): DatasetExecution {
@@ -99,6 +108,8 @@ const processSlots = new DispatchSlots();
 export type EndpointDispatch = (request: ExecutionDraft, item: ExecutionCase, attempt: ExecutionAttempt, signal: AbortSignal) => Promise<DispatchResult>;
 export async function executeFrozen(frozen: DatasetExecution, dispatch: EndpointDispatch, options: {
   signal?: AbortSignal; slots?: DispatchSlots; publish?: (result: DatasetExecution) => void;
+  /** For one agent call, counted from its dispatch. The deadline of the request covers all of them together. */
+  callTimeoutMs?: number;
 } = {}): Promise<DatasetExecution> {
   const result = structuredClone(frozen), controller = new AbortController(), slots = options.slots ?? processSlots;
   const abort = () => controller.abort(); options.signal?.addEventListener("abort", abort, { once: true });
@@ -131,7 +142,8 @@ export async function executeFrozen(frozen: DatasetExecution, dispatch: Endpoint
           }
           const release = await slots.acquire(controller.signal);
           if (!release || controller.signal.aborted) { release?.(); finish(attempt, options.signal?.aborted ? "cancelled" : "timed_out", "Dispatch admission unavailable before deadline"); continue; }
-          let handedOff = false, stopped: (() => void) | undefined;
+          let handedOff = false, late = false, stopped: (() => void) | undefined, callTimer: ReturnType<typeof setTimeout> | undefined;
+          const call = new AbortController();
           try {
             attempt.status = "running"; attempt.startedAt = Date.now(); attempt.sideEffects = "may_have_occurred"; publish();
             if (controller.signal.aborted) { finishUnsent(attempt, options.signal?.aborted ? "cancelled" : "timed_out", "Stopped before endpoint callback"); continue; }
@@ -139,16 +151,18 @@ export async function executeFrozen(frozen: DatasetExecution, dispatch: Endpoint
             const capturedItem = structuredClone(item), capturedAttempt = structuredClone(attempt);
             let settle!: (value: DispatchResult | null) => void;
             const observed = new Promise<DispatchResult | null>(resolve => { settle = resolve; });
-            stopped = () => settle(null); controller.signal.addEventListener("abort", stopped, { once: true });
+            stopped = () => { settle(null); call.abort(); }; controller.signal.addEventListener("abort", stopped, { once: true });
             let callback: Promise<DispatchResult>;
             handedOff = true;
-            try { callback = Promise.resolve(dispatch(result.request, capturedItem, capturedAttempt, controller.signal)); }
+            try { callback = Promise.resolve(dispatch(result.request, capturedItem, capturedAttempt, call.signal)); }
             catch { callback = Promise.resolve({ status: "failed", runId: null, actualCostUsd: null }); }
             // Queue this worker's synchronous ledger update before waking the next slot holder.
             // Only callback settlement releases the permit, even when an abort wins observation.
             callback.then(value => { settle(value); release(); }, () => { settle({ status: "failed", runId: null, actualCostUsd: null }); release(); });
+            if (options.callTimeoutMs !== undefined) callTimer = setTimeout(() => { late = true; stopped!(); }, options.callTimeoutMs);
             const value = await observed;
-            if (!value || controller.signal.aborted) { finish(attempt, options.signal?.aborted ? "cancelled" : "timed_out", "Dispatch stopped; external side effects may have occurred"); }
+            if (late && !controller.signal.aborted) finish(attempt, "timed_out", "No reply within the time allowed for one call; external side effects may have occurred");
+            else if (!value || controller.signal.aborted) { finish(attempt, options.signal?.aborted ? "cancelled" : "timed_out", "Dispatch stopped; external side effects may have occurred"); }
             else if (value.notSent !== undefined) {
               // Requests already in flight may finish, but the rest of the roster has lost its permission.
               withheld = value.notSent; finishUnsent(attempt, "unavailable", withheld);
@@ -164,6 +178,7 @@ export async function executeFrozen(frozen: DatasetExecution, dispatch: Endpoint
             publish();
             if ((attempt as ExecutionAttempt).status === "transport_success") break;
           } finally {
+            clearTimeout(callTimer);
             if (stopped) controller.signal.removeEventListener("abort", stopped);
             if (!handedOff) release();
           }

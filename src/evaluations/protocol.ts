@@ -113,7 +113,7 @@ export interface CandidatePreview {
   /** Cases whose source run no longer exists. Only a run that started after the case was saved is known to be newer. */
   deletedSourceCaseIndexes: number[];
   /** newerCaseIndexes is the subset of caseIndexes with no source run, or whose source is known to have finished before this run started. */
-  matches: Array<{ runId: string; updatedAt: number; caseIndexes: number[]; newerCaseIndexes: number[]; responseBytes: number | null; snapshotTag: string }>;
+  matches: Array<{ runId: string; updatedAt: number; caseIndexes: number[]; newerCaseIndexes: number[]; responseBytes: number | null; snapshotTag: string; startedAt: number }>;
 }
 export const normalizeEvaluationInput = (input: string) => input.replace(/\r\n/g, "\n");
 
@@ -304,13 +304,22 @@ export interface BatchRequest {
   judgeConsent?: JudgeConsent;
   /** Send one of these or neither. `rerunFailedFrom` is an experiment of the same revision and hash; the daemon derives the cases. */
   caseIds?: string[]; rerunFailedFrom?: string;
+  /** For the saved experiments. Without it they are named after the agent and the time. */
+  name?: string;
 }
 export interface ExecutionBatch {
   id: string; datasetId: string; version: number; datasetHash: string; endpointName: string; runsPerCase: number; minPassing: number;
   status: "running" | "completed" | "cancelled" | "interrupted"; createdAt: number; completedAt: number | null;
   /** One experiment per pass, made by the daemon when that pass ends. The case verdicts below come from these. */
   executionIds: string[]; experimentIds: string[]; omittedCases: number; rerunOf: string | null;
-  cases: Array<{ caseId: string; caseName: string; pass: number; fail: number; inconclusive: number; status: Status }>;
+  cases: Array<{ caseId: string; caseName: string; pass: number; fail: number; inconclusive: number; status: Status; needed: number;
+    /** New steps arrived in a trace after it was graded, so that run counts as unknown. */
+    lateSteps?: true }>;
+  name: string;
+  /** Why the batch stopped before its last pass, or null. */
+  problem: string | null;
+  /** The pass that is running. `waiting` is set once every call has ended and late steps may still arrive. */
+  progress?: { pass: number; answered: number; total: number; waiting: boolean };
 }
 
 export interface CheckPreviewRequest { runId: string; outputSpanId?: string; rules: Rule[] }

@@ -3,7 +3,7 @@ import type { DatasetCase, Status, RuleResult } from "./protocol";
 export const EXECUTION_FORMAT = "runphantom-dataset-execution/v1" as const;
 export const EXECUTION_LIMITS = { MAX_CASES: 50, MAX_ATTEMPTS: 3, MAX_CONCURRENCY: 2, MAX_ACTIVE: 2, MAX_QUEUE: 100,
   MIN_TIMEOUT_MS: 100, MAX_TIMEOUT_MS: 120_000, MAX_RESPONSE_BYTES: 64 * 1024, MAX_RECORD_BYTES: 4 * 1024 * 1024,
-  MAX_OPERATIONS: 200, MAX_RETAINED_ATTEMPTS: 5000, MAX_PROVIDER_USD: 30 } as const;
+  MAX_OPERATIONS: 200, MAX_BATCH_TIMEOUT_MS: 2 * 60 * 60 * 1000, TRACE_QUIET_MS: 2000, MAX_TRACE_WAIT_MS: 30_000, DEFAULT_TRACE_WAIT_MS: 10_000, MAX_RETAINED_ATTEMPTS: 5000, MAX_PROVIDER_USD: 30 } as const;
 export interface ExecutionDraft {
   datasetId: string; version: number; datasetHash: string; endpointName: string; operationKey: string;
   concurrency: number; timeoutMs: number; maxAttempts: number; maxTotalCostUsd: number; maxCostPerAttemptUsd: number; allowSideEffects: true;
@@ -11,6 +11,8 @@ export interface ExecutionDraft {
 export interface ExecutionRequest extends ExecutionDraft {
   policyDigest: string;
   allowRetrySideEffects?: true;
+  /** How long to wait after the last reply for steps that arrive late. Absent grades only what had arrived with the reply. */
+  traceWaitMs?: number;
 }
 export interface ExecutionCapabilities {
   enabled: boolean;
@@ -33,9 +35,14 @@ export interface ExecutionAttempt {
   id: string; index: number; status: AttemptStatus; startedAt: number | null; completedAt: number | null;
   runId: string | null; actualCostUsd: number | null; reason: string; sideEffects: "not_dispatched" | "may_have_occurred";
 }
+export interface TraceState { updatedAt: number; spanCount: number }
 export interface ExecutionCase {
   case: DatasetCase; attempts: ExecutionAttempt[];
-  grading: { status: Status; checks: RuleResult[]; runId: string | null; reason: string };
+  grading: { status: Status; checks: RuleResult[]; runId: string | null; reason: string;
+    /** The state of the trace that was graded, so that later steps can be noticed. */
+    evidence?: TraceState;
+    /** Set when the record is read, never stored: the trace has changed since it was graded. */
+    lateSteps?: true };
 }
 export interface DatasetExecution {
   format: typeof EXECUTION_FORMAT; kind: "registered_endpoint_execution"; id: string; requestDigest: string;
