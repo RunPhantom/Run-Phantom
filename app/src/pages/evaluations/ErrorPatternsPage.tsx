@@ -63,7 +63,7 @@ export function ErrorPatternsPage() {
       {shown.length ? <section aria-label="Error patterns" className="evaluation-panel"><PatternList patterns={shown} range={range.value} label="Error patterns" /></section>
         : groups.length ? <EmptyPanel compact title="No errors match these filters" action={<Button variant="outline" size="sm" onClick={() => { setParams(range.value === "7" ? {} : { range: range.value }, { replace: true }); }}>Clear filters</Button>} />
           : failures.data.failedRuns ? <EmptyPanel compact title="No failed runs could be grouped" description="The reasons are below." />
-            : <EmptyPanel compact title={`No failed runs in the last ${range.label}`} description="When a step or a live check fails, it appears here. Failures that look the same are counted together." />}
+            : <EmptyPanel compact title={failures.data.datedEarlier ? `No failed runs dated in the last ${range.label}` : `No failed runs in the last ${range.label}`} description="When a step or a live check fails, it appears here. Failures that look the same are counted together." />}
       <Coverage report={failures.data} />
     </>}
   </div></>;
@@ -74,7 +74,7 @@ function Coverage({ report }: { report: FailurePatterns }) {
   if (!report.failedRuns && !report.datedEarlier) return null;
   return <section aria-labelledby="live-coverage" className="live-coverage">
     <h2 id="live-coverage" className="sr-only">What is not in this list</h2>
-    {report.datedEarlier > 0 && <p><strong>{plural(report.datedEarlier, "failed run")} arrived in this period but {report.datedEarlier === 1 ? "is" : "are"} dated before it.</strong> {report.datedEarlier === 1 ? "It is" : "They are"} not in this list. The clock of the agent may be wrong. Try a longer period.</p>}
+    {report.datedEarlier > 0 && <p><strong>{plural(report.datedEarlier, "failed run")} arrived in this period but {report.datedEarlier === 1 ? "is" : "are"} dated before it.</strong> {report.datedEarlier === 1 ? "It is" : "They are"} not in this list. The clock of the agent may be wrong.{report.days < 30 && " Try a longer period."}</p>}
     {report.failedRuns > 0 && <p>{report.ungrouped ? <strong>{runs(report.ungrouped)} {report.ungrouped === 1 ? "was" : "were"} not grouped.</strong> : "Every failed run is in a group."}{report.ungrouped > 0 && " Errors that cannot be compared safely are left apart instead of guessed at."}</p>}
     {report.failedRuns > report.scannedRuns && <p>Only the latest {report.scannedRuns.toLocaleString("en-US")} of {report.failedRuns.toLocaleString("en-US")} failed runs were read.</p>}
     {report.hasMore && report.groups.length >= 100 && <p>Only the 100 most frequent patterns are shown.</p>}
