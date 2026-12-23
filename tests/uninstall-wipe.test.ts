@@ -1,3 +1,4 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -13,7 +14,9 @@ const uninstall = (wipe: boolean, dryRun = false) => runUninstall({ homeDir: hom
 beforeEach(() => {
   home = realpathSync(mkdtempSync(path.join(tmpdir(), "rp-uninstall-wipe-")));
   delete process.env[STORE];
-  for (const name of ["secrets.json", "agent-provider.json", "local-judge.json", "dataset-execution-policy.json", "active-workspace.json", "runphantom.db", "runphantom.db.hook-owner.lock", "runphantom.db.comparison-owner.lock", "replay-shop.log", ".secrets.json.123.abc.tmp"]) write(name);
+  for (const name of ["secrets.json", "agent-provider.json", "local-judge.json", "dataset-execution-policy.json", "active-workspace.json", "replay-shop.log", ".secrets.json.123.abc.tmp"]) write(name);
+  const database = new Database(file("runphantom.db")); database.exec("CREATE TABLE runs (id TEXT)"); database.close();
+  for (const name of ["hook-owner", "comparison-owner"]) writeFileSync(file(`runphantom.db.${name}.lock`), ""); // As a daemon leaves them.
   write("ui-cache", "1.0.0", "index.html"); write("browser-artifacts", "page.png"); write("bin", "runphantom");
 });
 afterEach(() => { if (prior === undefined) delete process.env[STORE]; else process.env[STORE] = prior; rmSync(home, { recursive: true, force: true }); });
