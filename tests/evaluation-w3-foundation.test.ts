@@ -64,8 +64,8 @@ async function command(id: string) {
 describe("checks that are not available yet", () => {
   test("saving any of them is refused, by update and by import", async () => {
     const { datasetId } = service.createDataset({ name: "Regression" });
-    const waiting = everyRule.filter(rule => ["calls", "value", "shape", "limit", "reported"].includes(rule.kind) || rule.kind === "rubric" && rule.evidence);
-    expect(waiting).toHaveLength(6);
+    const waiting = everyRule.filter(rule => ["calls", "value", "shape", "limit", "reported"].includes(rule.kind));
+    expect(waiting).toHaveLength(5);
     for (const rule of waiting) {
       const cases = [{ name: "Case", input: "Question", rules: [rule] }];
       for (const reply of [await api(`/datasets/${datasetId}`, { expectedVersion: 1, cases }, "PUT"), await api("/datasets/import", { format: "runphantom-evaluations/v1", name: "File", cases })]) {

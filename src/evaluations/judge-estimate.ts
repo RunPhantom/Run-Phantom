@@ -1,0 +1,58 @@
+import { callCeiling } from "./judge-consent";
+import { readLocalJudge } from "./judge-local";
+import { judgeEvidence, judgeInputs, requirementsRequest, scoreRequest } from "./judge-request";
+import { EVIDENCE_RUBRIC_EVALUATOR_VERSION, evaluatorVersion } from "./evaluator-versions";
+import { loadSnapshot } from "./loader";
+import type { CaseResult, JudgeEstimate, JudgeInput, RubricRule } from "./protocol";
+import { pendingCase } from "./service";
+import * as store from "./store";
+import { EvaluationError, parseExperimentDraft, object } from "./validation";
+
+export type JudgedCase = Pick<CaseResult, "caseId" | "caseName" | "snapshot" | "case" | "inputMatch">;
+/** Why this check would send nothing, or the most it can cost. Builds the same request that a run sends. */
+export function planCheck(rule: RubricRule, { snapshot, case: item, inputMatch }: JudgedCase): { gap: string } | { gap: null; ceiling: number | null; systemPrompt: boolean; evidence: boolean } {
+  if (inputMatch !== "match" || item.input === null) return { gap: inputMatch === "mismatch" ? "The input of this run differs from the case" : "The input of the case or the run is not available" };
+  if (evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION) {
+    const evidence = judgeEvidence(rule, snapshot, item.input, item.expectedAnswer);
+    if (evidence.gap !== null) return evidence;
+    const local = rule.provider === "local" ? readLocalJudge() : null;
+    if (local && local.config?.model !== rule.model) return { gap: local.config ? "The local judge file names a different model than this check" : local.status.reason };
+    const { promptBytes, maxOutputTokens } = requirementsRequest(rule, evidence);
+    return { gap: null, ceiling: callCeiling(rule, promptBytes, maxOutputTokens), systemPrompt: evidence.systemPrompt, evidence: true };
+  }
+  if (rule.provider === "local" || !snapshot.complete || !snapshot.output.complete || snapshot.output.value === null) return { gap: "The response of this run is not complete" };
+  const { promptBytes, maxOutputTokens } = scoreRequest({ ...rule, provider: rule.provider }, item.input, snapshot.output.value);
+  return { gap: null, ceiling: callCeiling(rule, promptBytes, maxOutputTokens), systemPrompt: true, evidence: false };
+}
+const usd = (microusd: number | null): number | null => microusd === null ? null : microusd / 1_000_000;
+
+export function estimateJudges(cases: readonly JudgedCase[]): JudgeEstimate {
+  interface Target { provider: RubricRule["provider"]; model: string; calls: number; ceiling: number | null; sends: Set<JudgeInput> }
+  const targets = new Map<string, Target>(), notSent: JudgeEstimate["notSent"] = [], withoutSystemPrompt = new Set<string>();
+  for (const result of cases) result.case.rules.forEach((rule, check) => {
+    if (rule.kind !== "rubric") return;
+    const plan = planCheck(rule, result);
+    if (plan.gap !== null) { notSent.push({ caseId: result.caseId, caseName: result.caseName, check, reason: plan.gap }); return; }
+    if (plan.evidence && !plan.systemPrompt) withoutSystemPrompt.add(result.caseName);
+    const key = JSON.stringify([rule.provider, rule.model]), target = targets.get(key) ?? { provider: rule.provider, model: rule.model, calls: 0, ceiling: 0, sends: new Set<JudgeInput>() };
+    target.calls++;
+    target.ceiling = target.ceiling === null || plan.ceiling === null ? null : target.ceiling + plan.ceiling;
+    for (const input of judgeInputs(rule, evaluatorVersion(rule))) target.sends.add(input);
+    targets.set(key, target);
+  });
+  const rows = [...targets.values()];
+  const total = rows.some(row => row.ceiling === null) ? null : rows.reduce((sum, row) => sum + row.ceiling!, 0);
+  return { calls: rows.reduce((sum, row) => sum + row.calls, 0), maximumCostUsd: usd(total), notSent, withoutSystemPrompt: [...withoutSystemPrompt],
+    targets: rows.map(({ provider, model, calls, ceiling, sends }) => ({ provider, model, calls, maximumCostUsd: usd(ceiling), sends: [...sends] })) };
+}
+
+/** Reads the chosen runs as a start would, and sends and stores nothing. */
+export function estimateExperiment(body: unknown): JudgeEstimate {
+  const draft = parseExperimentDraft({ ...object(body), name: "Estimate", allowMissing: true }), revision = store.getRevision(draft.datasetId, draft.version);
+  const cases = new Map(revision.cases.map(item => [item.id, item]));
+  return estimateJudges(draft.assignments.flatMap(({ caseId, runId, outputSpanId, expectedUpdatedAt }) => {
+    const item = cases.get(caseId);
+    if (!item) throw new EvaluationError("A chosen case is not in this dataset revision");
+    return item.rules.some(rule => rule.kind === "rubric") ? pendingCase(item, runId, loadSnapshot(runId, outputSpanId, undefined, expectedUpdatedAt)) : [];
+  }));
+}

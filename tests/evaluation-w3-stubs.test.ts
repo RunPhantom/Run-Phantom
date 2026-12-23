@@ -22,7 +22,7 @@ const KNOWN_UNFINISHED = [
   ...["calls", "limit", "reported", "shape", "value"].map(kind => `check ${kind}`),
   ...["calls", "limit", "reported", "shape", "value"].map(kind => `form ${kind}`),
   "snapshot extras",
-  ...[..."abcdefg"].map(lane => `src/evaluations/extensions/${lane}.ts`),
+  ...[..."acdefg"].map(lane => `src/evaluations/extensions/${lane}.ts`),
   ...[..."abcdefg"].map(lane => `app/src/api/evaluations-${lane}.ts`),
   ...["ErrorPatternsPage", "JudgeTrialPage"].map(name => `app/src/pages/evaluations/${name}.tsx`),
   ...["BaselineLine", "CaseHistory", "CreateCaseButton", "DatasetFileLine"].map(name => `app/src/components/evaluations/${name}.tsx`),

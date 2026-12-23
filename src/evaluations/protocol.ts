@@ -59,7 +59,10 @@ export interface ReportedRule { kind: "reported"; name: string; minScore?: numbe
 export interface RubricRule {
   kind: "rubric"; provider: "openai" | "anthropic" | "local"; model: string; rubric: string; threshold: number;
   evidence?: { toolPath?: true; toolResults?: true; expectedAnswer?: true };
+  /** When present, only these are judged, and `rubric` is just a name for the check. */
   requirements?: Array<{ id: string; text: string }>;
+  /** Left out, a reasoning model uses medium. */
+  reasoning?: "low";
 }
 export type NewCodeRule = CallsRule | ValueRule | ShapeRule | LimitRule | ReportedRule;
 export type Rule =
@@ -145,6 +148,13 @@ export interface ReportedCheck {
   /** Text from the user's own code. Shown in the app and copied to `actual`, never to `reason`. */
   reason: string | null; version: string | null; spanId: string;
 }
+/** What the agent was told, for a judge. `shed` means it was readable but dropped to fit a storage limit. */
+export interface AgentContext {
+  /** More than one value when the instructions changed during the run. */
+  systemPrompt: { status: "available" | "missing" | "unreadable" | "shed"; values: string[] };
+  /** `earlier` came before the graded input. `later` came from the user while the agent was working. */
+  messages: { status: "available" | "unreadable" | "shed"; earlier: Array<{ role: "user" | "assistant" | "tool"; content: string }>; later: Array<{ at: number; content: string }> };
+}
 export interface Snapshot {
   version: typeof SNAPSHOT_VERSION; runId: string; runName: string; capturedAt: number;
   complete: boolean; warnings: string[]; input: string | null;
@@ -159,6 +169,8 @@ export interface Snapshot {
   modelCalls?: number | null;
   reportedChecks?: { complete: boolean; items: ReportedCheck[] };
   origin?: "promptRun";
+  /** Absent when the trace has no system prompt and no other messages, or when it was saved before they were recorded. */
+  context?: AgentContext;
 }
 export interface DatasetCaseDraft {
   id?: string; name: string; input?: string; sourceRunId?: string; sourceSpanId?: string; tags?: string[]; rules: Rule[];
@@ -326,9 +338,22 @@ export interface JudgeAgreement { compared: number; agree: number; falsePass: nu
 export interface JudgeTrial {
   id: string; createdAt: number; status: "running" | "completed" | "cancelled" | "interrupted"; rule: RubricRule;
   before: JudgeAgreement; after: JudgeAgreement;
-  cases: Array<{ experimentId: string; caseId: string; human: "pass" | "fail"; before: Status; after: Status; reason: string }>;
+  cases: Array<{ experimentId: string; caseId: string; caseName: string; human: "pass" | "fail"; before: Status; after: Status; reason: string }>;
   costUsd: number | null; costUnknownCalls: number;
 }
+/** What a judge would receive for these runs, before anything is sent. */
+export interface JudgeEstimate {
+  /** Checks that would reach a model. */
+  calls: number;
+  /** The most these calls can cost, or null when a model has no known price. Local calls are not priced and not counted. */
+  maximumCostUsd: number | null;
+  targets: Array<{ provider: RubricRule["provider"]; model: string; calls: number; maximumCostUsd: number | null; sends: JudgeInput[] }>;
+  /** Checks that would send nothing, and why. */
+  notSent: Array<{ caseId: string; caseName: string; check: number; reason: string }>;
+  /** Cases whose judge would not see the agent's instructions. */
+  withoutSystemPrompt: string[];
+}
+export type JudgeInput = "systemPrompt" | "messages" | "response" | "toolPath" | "toolResults" | "expectedAnswer" | "requirements";
 export interface LocalJudgeStatus { available: boolean; reason: string; model: string | null }
 export interface LocalJudgeProbe { correct: number; total: 3; results: Array<{ example: string; expected: "pass" | "fail"; actual: Status }> }
 

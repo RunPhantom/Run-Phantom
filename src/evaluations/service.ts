@@ -6,12 +6,12 @@ import { parseDatasetCreate, parseDatasetUpdate, parseDatasetExport, parseExperi
 import { sanitizeInput, sanitizeSnapshotText } from "./snapshot";
 import { evaluateRule, boundRuleResult, evaluatorVersion } from "./rules";
 import { EVIDENCE_RUBRIC_EVALUATOR_VERSION } from "./evaluator-versions";
+import { shedUnreadContext } from "./agent-context";
 import { evaluateRubric } from "./judge";
 import { snapshotTag } from "./candidates";
 import { loadSnapshot } from "./loader";
 import { copyCaseExtras } from "./case-extras";
 import { assertV1CanCarry } from "./dataset-file";
-import { NOT_AVAILABLE } from "./checks/pending";
 import { hasAdditions } from "./batch-fold";
 import { comparePasses, type ComparisonSide, type MeasureCase } from "./compare-new-cases";
 import { createEvaluationReport, type EvaluationReport } from "./report";
@@ -74,8 +74,8 @@ function finishUnstarted(experiment: Experiment, completedChecks: number, reason
 type Judge = typeof evaluateRubric;
 interface Job { token: string; generation: number; abort: AbortController; judge: Judge; reuse: boolean; timer?: ReturnType<typeof setTimeout>; frozenCaseIds?: ReadonlySet<string> }
 export interface EvaluationHooks {
-  /** Called before anything is stored. Throws to refuse, or returns a judge that keeps to the limits. While it is absent, every request with a judge limit is refused. */
-  consent?(consent: JudgeConsent, experimentId: string): Judge;
+  /** Called before anything is stored. The passes of one batch share an operation, because the limits cover all of them. Throws to refuse, or returns a judge that keeps to the limits. While it is absent, every request with a judge limit is refused. */
+  consent?(consent: JudgeConsent, operationId: string, rules: readonly RubricRule[]): Judge;
   /** A saved answer to exactly the same question, or null. While it is absent, a request to reuse results is refused. */
   reuse?(rule: RubricRule, result: CaseResult): RuleResult | null;
 }
@@ -109,6 +109,8 @@ export class EvaluationService {
       store.updateExperiment(record.experiment, record.token, record.completedChecks);
     }
   }
+  /** The judge extension needs this service to exist first, so it connects its hooks here. */
+  useJudgeHooks(hooks: EvaluationHooks): void { this.hooks = { ...this.hooks, ...hooks }; }
   createDataset(body: unknown) { return store.createDataset(safeText(parseDatasetCreate(body).name)); }
   private freezeCases(drafts: DatasetCaseDraft[], prior: DatasetCase[] = []): DatasetCase[] {
     const cases = drafts.map((draft) => {
@@ -136,6 +138,9 @@ export class EvaluationService {
       return { id: draft.id ?? randomUUID(), name: safeText(draft.name), input, sourceRunId, sourceSpanId, ...frozen,
         tags: (draft.tags ?? []).map(safeText), rules: draft.rules, ...copyCaseExtras(draft, existing) };
     });
+    for (const { name, rules, expectedAnswer } of cases) if (!expectedAnswer && rules.some(rule => rule.kind === "rubric" && rule.evidence?.expectedAnswer)) {
+      throw new EvaluationError(`A judge check of "${name}" compares with an expected answer, and this case has none`);
+    }
     const keys = cases.flatMap(item => item.key ?? []);
     if (new Set(keys).size !== keys.length) throw new EvaluationError("duplicate case key");
     return cases;
@@ -196,7 +201,7 @@ export class EvaluationService {
     const { batch, derivedFrom, origin } = prepared.origin;
     if (!batch && !derivedFrom && !origin) throw new EvaluationError("A queued experiment needs its origin");
     if (this.queue.length >= MAX_QUEUED) throw new EvaluationError("Too many experiments are waiting. Wait for one to finish.", 409);
-    const id = randomUUID(), judge = this.chooseJudge(id, prepared.results.map(result => result.case), prepared);
+    const id = randomUUID(), judge = this.chooseJudge(batch?.id ?? id, prepared.results.map(result => result.case), prepared);
     const { experiment, job } = this.insert(id, prepared, judge);
     job.frozenCaseIds = new Set(prepared.frozenCaseIds);
     const finished = new Promise<void>(resolve => { this.queue.push({ id: experiment.id, finished: resolve }); });
@@ -211,19 +216,21 @@ export class EvaluationService {
       for (let next = this.queue.shift(); next; next = this.queue.shift()) { await this.run(next.id); next.finished(); }
     } finally { this.draining = false; }
   }
-  private chooseJudge(experimentId: string, cases: DatasetCase[], { judgeConsent, reuseJudgeResults, allowModelJudges }: JudgeChoice): Judge {
+  private chooseJudge(operationId: string, cases: DatasetCase[], { judgeConsent, reuseJudgeResults, allowModelJudges }: JudgeChoice): Judge {
+    const rubrics = cases.flatMap(item => item.rules.filter(rule => rule.kind === "rubric"));
     if (reuseJudgeResults && !this.hooks.reuse) throw new EvaluationError("Reusing judge results is not available yet", 400);
     if (judgeConsent) {
       if (!this.hooks.consent) throw new EvaluationError("Judge limits are not available yet", 400);
-      return this.hooks.consent(judgeConsent, experimentId);
+      return this.hooks.consent(judgeConsent, operationId, rubrics);
     }
-    const rubrics = cases.flatMap(item => item.rules.filter(rule => rule.kind === "rubric"));
     if (rubrics.length && allowModelJudges !== true) throw new EvaluationError("Model judge rules require explicit allowModelJudges=true", 400);
-    if (rubrics.some(rule => evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION)) throw new EvaluationError(NOT_AVAILABLE, 400);
+    if (rubrics.some(rule => evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION)) throw new EvaluationError("This judge check needs judgeConsent with a call and a cost limit", 400);
     return this.judge;
   }
   private insert(id: string, { name, revision, results, missing = [], origin, reuseJudgeResults, judgeConsent }: PreparedExperiment, judge: Judge): { experiment: Experiment; job: Job } {
-    if (Buffer.byteLength(JSON.stringify(results.map((result) => ({ case: result.case, snapshot: result.snapshot })))) > L.MAX_FROZEN_EXPERIMENT) {
+    const tooLarge = () => Buffer.byteLength(JSON.stringify(results.map((result) => ({ case: result.case, snapshot: result.snapshot })))) > L.MAX_FROZEN_EXPERIMENT;
+    if (tooLarge()) shedUnreadContext(results, result => result.case.rules.some(rule => evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION));
+    if (tooLarge()) {
       throw new EvaluationError("Frozen dataset and candidate snapshots exceed the experiment limit", 413);
     }
     const gate = store.datasetSettings(revision.datasetId).gate;
@@ -254,7 +261,7 @@ export class EvaluationService {
         else if (rule.kind === "rubric") {
           try {
             check = (job.reuse ? this.hooks.reuse?.(rule, result) : null)
-              ?? await job.judge(rule, result.snapshot, result.case.input, { signal: job.abort.signal });
+              ?? await job.judge(rule, result.snapshot, result.case.input, { signal: job.abort.signal, ...(result.case.expectedAnswer ? { expectedAnswer: result.case.expectedAnswer } : {}) });
           }
           catch { check = pending(rule, "Model judge could not produce a usable result"); }
         } else check = evaluateRule(rule, result.snapshot, job.frozenCaseIds?.has(result.caseId) ? { frozenEvidence: true } : {});
