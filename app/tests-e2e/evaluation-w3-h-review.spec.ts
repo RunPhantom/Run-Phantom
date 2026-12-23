@@ -236,3 +236,19 @@ test("leaving after a failed addition says so, and Back returns to the open item
   await page.getByRole("link", { name: /Home/ }).first().click();
   await expect(page.getByRole("dialog", { name: "Everything is saved" })).toBeVisible();
 });
+
+test("a case that fails twice in a row is still offered, and a broken list does not hide the result", async ({ page, request, runPhantom }) => {
+  const { url } = runPhantom, queueId = await queueFrom(url, "Still failing");
+  await seedEvaluationRuns(request, url);
+  const dataset = await createEvaluationDataset(request, url, [{ kind: "jsonPath", path: "status", equals: "paid" }]);
+  await startEvaluation(request, url, dataset, EVALUATION_RUNS.baseline, "Version 1");
+  await startEvaluation(request, url, dataset, EVALUATION_RUNS.rejected, "Version 2");
+  await startEvaluation(request, url, dataset, EVALUATION_RUNS.rejected, "Version 3");
+  await page.goto(`${url}/review-queues?queueId=${queueId}`);
+  await page.getByRole("button", { name: "Add regressions and live check failures" }).click();
+  await expect(page.getByRole("combobox", { name: "Failures from" })).toContainText("1 case that fails in Version 3 and did not pass in Version 2");
+  await page.route("**/api/review-queues", route => route.fulfill({ status: 500, json: { error: "Queue list is broken." } }));
+  await page.getByRole("button", { name: "Add 1 run" }).click();
+  await expect(page.getByText("1 run is now in this queue.", { exact: false })).toBeVisible();
+  await expect(page.getByRole("alert")).toContainText("The list could not be read again.");
+});

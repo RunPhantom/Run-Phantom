@@ -232,8 +232,13 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, on
     const count = new Set(added).size;
     notAdded.current = failed.length;
     setNotice("");
-    if (count) { await stored(added[0]); setNotice(`${plural(count, "run")} ${count === 1 ? "is" : "are"} now in this queue.`); }
-    if (failed.length) throw new Error(`${plural(failed.length, "run")} could not be added.\n${failed.join("\n")}`);
+    const problems = failed.length ? [`${plural(failed.length, "run")} could not be added.`, ...failed] : [];
+    if (count) {
+      // The result of the addition must be said even when the lists cannot be read again.
+      await stored(added[0]).catch(failure => { problems.push(`The list could not be read again. ${errorText(failure)}`); });
+      setNotice(`${plural(count, "run")} ${count === 1 ? "is" : "are"} now in this queue.`);
+    }
+    if (problems.length) throw new Error(problems.join("\n"));
   }).finally(() => { adding.current = false; });
   const navigate = useNavigate(), verdict = passFailField(queue.schema);
   const nextDraft = () => {
