@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { TriangleAlert } from "lucide-react";
 import type { Rule } from "../../../../src/evaluations/protocol";
@@ -18,17 +18,19 @@ import { CheckRow, Section } from "./parts";
 import { operationKey, times, when } from "./words";
 
 const NONE: Written[] = [];
-export function draftFrom({ source, checks, planned }: Pick<FixCheckView, "source" | "checks" | "planned">): SetupDraft {
-  return { runs: planned, ...(source.kind === "rules" ? { chosen: OWN, written: checks.map(check => write(check.rule)) } : { chosen: keyOf(source) }) };
+/** Asks the question of a result again. What the person wrote meanwhile is kept, and never mixed with it. */
+export function again(draft: SetupDraft, { source, checks, planned }: Pick<FixCheckView, "source" | "checks" | "planned">): SetupDraft {
+  if (source.kind !== "rules") return { ...draft, runs: planned, chosen: keyOf(source) };
+  return { runs: planned, chosen: OWN, written: checks.map(check => write(check.rule)), ...(draft.edited && draft.written?.length ? { aside: draft.written } : draft.aside ? { aside: draft.aside } : {}) };
 }
 const OWN = "own";
 const keyOf = (source: CheckSource | Exclude<FixCheckSource, { kind: "rules" }>) => source.kind === "experiment" ? `experiment:${source.experimentId}:${source.caseId}` : `case:${source.datasetId}:${source.caseId}`;
 const toSource = (source: CheckSource, runId: string): FixCheckSource => source.kind === "experiment" ? { kind: "experiment", experimentId: source.experimentId, caseId: source.caseId } : { kind: "case", runId, datasetId: source.datasetId, caseId: source.caseId };
 const errorText = (error: unknown) => error instanceof Error ? error.message : "Run Phantom did not answer.";
 
-export function FixCheckSetup({ runId, sources, draft, onDraft, onStarted, onShow, first }: { /** The failed result to start with. */ first?: FailedCase; runId: string; sources: CheckSource[]; draft: SetupDraft; onDraft: (change: (draft: SetupDraft) => SetupDraft) => void; onStarted: (view: FixCheckView) => void; onShow: (id: string) => void }) {
+export function FixCheckSetup({ runId, sources, draft, onDraft, onStarted, onShow, onIdle, first }: { /** Called when a check that was running elsewhere has ended. */ onIdle: () => void; /** The failed result to start with. */ first?: FailedCase; runId: string; sources: CheckSource[]; draft: SetupDraft; onDraft: (change: (draft: SetupDraft) => SetupDraft) => void; onStarted: (view: FixCheckView) => void; onShow: (id: string) => void }) {
   const written = draft.written ?? NONE, { runs } = draft, [loose, setLoose] = useState(false);
-  const change = (values: Partial<SetupDraft>) => onDraft(current => ({ ...current, ...values })), setWritten = (next: (list: Written[]) => Written[]) => onDraft(current => ({ ...current, written: next(current.written ?? NONE) }));
+  const change = (values: Partial<SetupDraft>) => onDraft(current => ({ ...current, ...values })), setWritten = (next: (list: Written[]) => Written[]) => onDraft(current => ({ ...current, edited: true, written: next(current.written ?? NONE) }));
   const suggest = useCallback((rules: Rule[]) => onDraft(current => current.written ? current : { ...current, written: rules.map(write) }), [onDraft]);
   const wanted = first && sources.map(keyOf).find(key => key === keyOf({ kind: "experiment", ...first }));
   const chosen = draft.chosen !== undefined && (draft.chosen === OWN || sources.some(item => keyOf(item) === draft.chosen)) ? draft.chosen : wanted ?? (sources[0] ? keyOf(sources[0]) : OWN);
@@ -48,10 +50,12 @@ export function FixCheckSetup({ runId, sources, draft, onDraft, onStarted, onSho
   const current = !!plan.data && !plan.isPlaceholderData && settled === source;
   const calls = plan.data ? judgeCalls(plan.data.judge, runs) : 0, question = calls ? judgeQuestion(plan.data!, runs) : "";
   const [answer, setAnswer] = useState<{ question: string; value: Agreement | null }>({ question: "", value: null }), agreed = answer.question === question ? answer.value : null, busy = plan.data?.busy ?? null;
+  const wasBusy = useRef(false);
+  useEffect(() => { if (!current) return; if (wasBusy.current && !busy) onIdle(); wasBusy.current = !!busy; });
   // One key per question that the person agreed to, so a repeated press or a lost answer cannot run the agent twice.
   const request = useMemo<FixCheckRequest | null>(() => source ? { source, runs, operationKey: operationKey(), allowSideEffects: true, ...(agreed === "unlimited" ? { allowModelJudges: true as const } : agreed ? { judgeConsent: agreed } : {}) } : null, [source, runs, agreed]);
   const start = useMutation({ mutationFn: (value: FixCheckRequest) => fixLoopApi.start(value), retry: (count, error) => count < 1 && !(error instanceof ApiError), onSuccess: onStarted });
-  const reason = own && built.problem ? built.problem : plan.isError ? errorText(plan.error) : !current ? "Reading the original run." : plan.data!.problem ?? (busy ? `A fix check of ${busy.runName} is running. Only one can run at a time.` : calls && !agreed ? "Agree to the model judge first." : null);
+  const reason = own && built.problem ? built.problem : plan.isError ? errorText(plan.error) : !current ? "Reading the original run." : plan.data!.problem ?? (busy ? `A fix check of “${busy.runName}” is running. Only one can run at a time.` : calls && !agreed ? "Agree to the model judge first." : null);
 
   const blocked = plan.isError || current && (!!plan.data?.problem || !!busy);
   return <>
@@ -61,6 +65,7 @@ export function FixCheckSetup({ runId, sources, draft, onDraft, onStarted, onSho
           detail={item.kind === "experiment" ? `Failed in ${item.experimentName}, ${when(item.createdAt)}` : `Case in ${item.datasetName}`} />)}
         <Choice name={ids.group} checked={own} onChoose={() => change({ chosen: OWN })} title="Other checks" detail="Write them here for this run" />
       </div> : <p className="text-[13px] leading-5 text-rp-ink-soft">This run has no checks yet.</p>}
+      {own && draft.aside && <p className="mt-3 text-xs leading-5 text-rp-ink-soft">The checks that you wrote before were put aside. <button type="button" onClick={() => onDraft(({ aside, written: shown, ...rest }) => ({ ...rest, edited: true, written: aside, aside: shown }))} className="font-medium text-rp-blue hover:underline [@media(pointer:coarse)]:block [@media(pointer:coarse)]:min-h-11">Swap them back</button></p>}
       {own && <OwnChecks runId={runId} checks={written} reads={reads} graded={current ? plan.data!.checks : null} onChange={setWritten} onSuggested={suggest} suggested={draft.written !== undefined} onUnfinished={setLoose} />}
     </Section>
     {!own && <Section title="On the original run" aside={saved?.kind === "experiment" && <CopyFixBrief experimentId={saved.experimentId} caseId={saved.caseId} />}>

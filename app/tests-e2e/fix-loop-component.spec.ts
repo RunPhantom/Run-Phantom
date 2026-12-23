@@ -191,7 +191,7 @@ test("says which other check is running and leads to it", async ({ page }) => {
   await open(page, { plan: plan({ busy: { id: "check-1", runId: "run-1", runName: "Cancel order 18" } }), check: states.running });
   await page.getByRole("button", { name: "Check my fix" }).click();
   await expect(panel(page).getByRole("button", { name: /^Run my agent/ })).toBeDisabled();
-  await expect(panel(page)).toContainText("A fix check of Cancel order 18 is running.");
+  await expect(panel(page)).toContainText("A fix check of “Cancel order 18” is running.");
   await panel(page).getByRole("button", { name: "Open that check" }).click();
   await expect(panel(page).getByRole("heading", { name: "Run 3 of 5" })).toBeFocused();
   await expect(panel(page).getByRole("button", { name: "Stop" })).toBeEnabled();
@@ -365,4 +365,21 @@ test("a check that starts elsewhere does not take the form away", async ({ page 
   await page.evaluate(() => { window.dispatchEvent(new Event("visibilitychange")); });
   await expect(page.getByRole("button", { name: "Checking the fix", includeHidden: true })).toHaveCount(1);
   await expect(panel(page).locator("textarea:focus")).toHaveValue("paid");
+});
+
+test("check again asks the question on screen, and what was written is put aside", async ({ page }) => {
+  const own = { ...states.own, id: "check-own", planned: 3 }, answers: Answers = { overview: overview({ sources: [source], checks: [listed(own)] }), check: own };
+  await open(page, answers);
+  await page.getByRole("button", { name: "1 case left to check" }).click();
+  await panel(page).getByRole("radio", { name: /Other checks/ }).check();
+  await panel(page).getByRole("button", { name: "Add check" }).click();
+  await page.getByRole("dialog", { name: "Add a check" }).getByRole("button", { name: /^A tool is never called/ }).click();
+  await panel(page).getByRole("button", { name: "Open it" }).click();
+  await panel(page).getByRole("button", { name: "Check again" }).click();
+  await expect(panel(page).getByRole("radio", { name: /Other checks/ })).toBeChecked();
+  await expect(panel(page).getByLabel("How many times")).toHaveValue("3");
+  await expect(panel(page).getByText("Response contains “Shall I”", { exact: true })).toBeVisible();
+  await expect(panel(page).getByRole("button", { name: /^Remove check/ })).toHaveCount(2);
+  await panel(page).getByRole("button", { name: "Swap them back" }).click();
+  await expect(panel(page).getByText("Response contains “Shall I”", { exact: true })).toHaveCount(0);
 });
