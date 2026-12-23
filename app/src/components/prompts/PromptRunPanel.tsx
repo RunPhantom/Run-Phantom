@@ -11,9 +11,10 @@ import { ago } from "../../utils/helpers";
 import { Button } from "../ui/button";
 import { Field, Input, Select } from "../ui/input";
 import type { PromptRevision } from "./client";
-import { costText, formProblem, initialForm, modelKey, paysJudges, startProblem, suggestedLimit, targetOf, usd, usesTemperature, type RunForm } from "./prompt-run-form";
-import { promptRunsKey, PromptRunResult, PromptRunStatus } from "./PromptRunResult";
-import { PROVIDER_NAMES, sentText } from "../evaluations/judge-text";
+import { costText, formProblem, shortName, initialForm, judgeText, modelKey, paysJudges, startProblem, suggestedLimit, targetOf, usd, usesTemperature, type RunForm } from "./prompt-run-form";
+import { beginStart, endStart, forgetRefusal, giveUpStart, usePromptStart } from "./prompt-starts";
+import { promptRunsKey, usePromptRuns, PromptRunResult, PromptRunStatus } from "./PromptRunResult";
+import { PROVIDER_NAMES } from "../evaluations/judge-text";
 import "./prompt-runs.css";
 
 const SOURCES: Array<[PromptVariable["from"], string]> = [["input", "The case input"], ["inputJson", "One field of the input"], ["text", "The same text for every case"]];
@@ -27,28 +28,29 @@ function VariableField({ name, value, onChange }: { name: string; value: PromptV
   </div>;
 }
 
-export function PromptRunPanel({ source, unsaved, runId, onRun }: { source: PromptRevision; unsaved: boolean; runId: string | null; onRun: (id: string | null) => void }) {
-  const runs = useQuery({ queryKey: promptRunsKey(source.id), queryFn: ({ signal }) => promptRunsApi.list(source.id, signal) });
+export function PromptRunPanel({ source, unsaved, runId, onRun }: { source: PromptRevision; unsaved: boolean; runId: string | null; onRun: (id: string | null, replace?: boolean) => void }) {
+  const runs = usePromptRuns(source.id);
   const datasets = useQuery({ queryKey: ["evaluations", "datasets"], queryFn: evaluationsApi.datasets });
   const [started, setStarted] = useState<string | null>(null);
-  useRunPhantomEvent("clear", () => onRun(null));
+  useRunPhantomEvent("clear", () => { if (runId) onRun(null, true); });
+  const open = (id: string) => { setStarted(id); onRun(id); };
   const usable = datasets.data?.filter(item => item.caseCount > 0) ?? [], earlier = runs.data ?? [];
   return <section className="prompt-panel" aria-labelledby="prompt-run-title">
     <header><h2 id="prompt-run-title">Run on a dataset</h2><p>Send revision {source.revision} to a model once for every case, then check the answers. This tests the prompt and model only, not your agent&apos;s tools.</p>
       {unsaved && <p className="prompt-notice" data-tone="warning">You have unsaved changes. They are not part of revision {source.revision}.</p>}</header>
     {runId && <PromptRunResult key={runId} runId={runId} promptId={source.id} focus={started === runId} />}
     {datasets.isPending || runs.isPending ? <p role="status" className="prompt-muted">Loading your datasets…</p>
-      : datasets.isError || runs.isError ? <p role="alert" className="prompt-notice" data-tone="danger">Could not load your datasets. {(datasets.error ?? runs.error)?.message}<Button size="lg" variant="outline" onClick={() => { void datasets.refetch(); void runs.refetch(); }}>Try again</Button></p>
+      : !datasets.data || !runs.data ? <p role="alert" className="prompt-notice" data-tone="danger">Could not load your datasets. {(datasets.error ?? runs.error)?.message}<Button size="lg" variant="outline" onClick={() => { void datasets.refetch(); void runs.refetch(); }}>Try again</Button></p>
       : !usable.length ? <div className="prompt-panel-empty"><h3>No cases to run yet</h3><p>A dataset holds the questions you care about and the checks for each answer.</p><Button size="lg" variant="outline" asChild><Link to="/evaluations/datasets">Create a dataset</Link></Button></div>
-      : <RunSetup key={`${source.id}:${source.revision}`} source={source} datasets={usable} initial={initialForm(source.variableNames, earlier[0])} onStarted={id => { setStarted(id); onRun(id); }} />}
-    {!!earlier.length && <section className="prompt-run-history" aria-label="Earlier prompt runs"><h3>Runs of this prompt</h3><ul>{earlier.map(run => <li key={run.id}><button type="button" aria-pressed={run.id === runId} onClick={() => onRun(run.id === runId ? null : run.id)}>
+      : <RunSetup key={`${source.id}:${source.revision}`} source={source} datasets={usable} initial={initialForm(source.variableNames, earlier[0])} onStarted={open} />}
+    {!!earlier.length && <section className="prompt-run-history" aria-label="Earlier prompt runs"><h3>Runs of this prompt</h3><ul>{earlier.map(run => <li key={run.id}><button type="button" aria-pressed={run.id === runId} onClick={() => { if (run.id === runId) onRun(null); else open(run.id); }}>
       <span><strong>{run.name}</strong><small>Revision {run.request.revision} · {run.datasetName} · {run.request.target.model} · {ago(run.createdAt)}</small></span><span><PromptRunStatus run={run} /><small>{costText(run)}</small></span></button></li>)}</ul></section>}
   </section>;
 }
 
 function RunSetup({ source, datasets, initial, onStarted }: { source: PromptRevision; datasets: Array<{ id: string; name: string; latestVersion: number; caseCount: number }>; initial: RunForm; onStarted: (id: string) => void }) {
-  const id = useId(), client = useQueryClient(), [form, setForm] = useState(initial), [limit, setLimit] = useState("0"), [judge, setJudge] = useState({ given: false, limit: "0.25" });
-  const change = (next: Partial<RunForm>) => { setForm(current => ({ ...current, ...next })); setJudge(current => ({ ...current, given: false })); };
+  const id = useId(), client = useQueryClient(), [form, setForm] = useState(initial), [limit, setLimit] = useState("0"), [judge, setJudge] = useState({ given: "", limit: "0.25" });
+  const change = (next: Partial<RunForm>) => { setForm(current => ({ ...current, ...next })); };
   const dataset = datasets.find(item => item.id === form.datasetId) ?? datasets[0];
   const revision = useQuery({ queryKey: ["evaluations", "revision", dataset.id, dataset.latestVersion], queryFn: () => evaluationsApi.revision(dataset.id, dataset.latestVersion) });
   const problem = formProblem(form), hash = revision.data?.hash;
@@ -59,21 +61,27 @@ function RunSetup({ source, datasets, initial, onStarted }: { source: PromptRevi
   // An answer to an earlier form must never be what the person agrees to.
   const current = wanted === settled && wanted !== "null" && !preview.isPlaceholderData && !preview.isError ? preview.data : undefined, shown = wanted === "null" ? undefined : preview.data;
   // After a lost reply the run may have started. Sending the same request again finds it instead of paying twice.
-  const [unresolved, setUnresolved] = useState<PromptRunRequest | null>(null), limitField = useRef<HTMLInputElement>(null);
+  const pending = usePromptStart(source.id), lost = !!pending?.lost, limitField = useRef<HTMLInputElement>(null), findButton = useRef<HTMLButtonElement>(null), mounted = useRef(false);
+  const [stranded, setStranded] = useState<{ to: "find" | "limit" } | null>(null);
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; forgetRefusal(source.id); }; }, [source.id]);
+  // The button that was pressed may be gone or disabled now. Someone who has moved on is left alone.
+  useEffect(() => { if (stranded && (!document.activeElement || document.activeElement === document.body || document.activeElement.matches(":disabled"))) (stranded.to === "find" ? findButton : limitField).current?.focus(); }, [stranded]);
   const start = useMutation({
-    mutationFn: (body: PromptRunRequest) => promptRunsApi.start(body),
-    onSuccess: run => { setUnresolved(null); setLimit("0"); setJudge(value => ({ ...value, given: false })); void client.invalidateQueries({ queryKey: promptRunsKey(source.id) }); onStarted(run.id); },
+    mutationFn: (body: PromptRunRequest) => { beginStart(body); return promptRunsApi.start(body); },
+    onSuccess: (run, body) => { endStart(body, "started"); setLimit("0"); setJudge(value => ({ ...value, given: "" })); void client.invalidateQueries({ queryKey: promptRunsKey(source.id) }); if (mounted.current) onStarted(run.id); },
     onError: (cause, body) => {
-      const refused = cause instanceof ApiError && cause.status < 500; setUnresolved(refused ? null : body);
+      const refused = cause instanceof ApiError && cause.status < 500; endStart(body, refused ? { refused: cause.message } : "lost"); setStranded({ to: refused ? "limit" : "find" });
       void client.invalidateQueries({ queryKey: refused ? ["evaluations", "datasets"] : promptRunsKey(source.id) });
     },
   });
-  const send = () => start.mutate({ ...request!, name: `${source.name.slice(0, 90)} · revision ${source.revision}`, operationKey: crypto.randomUUID(), maxCostUsd: Number(limit),
+  const send = () => start.mutate({ ...request!, name: `${shortName(source.name)} · revision ${source.revision}`, operationKey: crypto.randomUUID(), maxCostUsd: Number(limit),
     ...(current!.judgeCalls ? { judgeConsent: { maxCalls: current!.judgeCalls, maxCostUsd: paysJudges(current!) ? Number(judge.limit) : 0 } } : {}) });
-  const blocked = problem ?? (revision.isError ? "The dataset could not be loaded." : preview.isError ? "Fix the problem above first." : startProblem(current, limit, judge));
+  // The box stands for exactly this sentence and this dataset revision. When either changes, it is open again.
+  const terms = current?.judgeCalls ? `${judgeText(revision.data?.cases.filter(item => !current.refused.some(other => other.caseId === item.id)).flatMap(item => item.rules) ?? [])} Up to ${current.judgeCalls} ${current.judgeCalls === 1 ? "call" : "calls"}${paysJudges(current) ? ` and $${judge.limit}` : ""}.` : "", agreement = `${wanted} ${terms}`, agreed = !!terms && judge.given === agreement;
+  const blocked = problem ?? (revision.isError ? "The dataset could not be loaded." : preview.isError ? "Fix the problem above first." : startProblem(current, limit, { given: agreed, limit: judge.limit }));
   const suggestion = current && !current.blocked ? suggestedLimit(current.reservedCostUsd) : null, names = new Map(revision.data?.cases.map(item => [item.id, item.name]));
   return <>
-  <fieldset className="prompt-run-setup" disabled={!!unresolved} aria-label="Prompt run settings">
+  <fieldset className="prompt-run-setup" disabled={lost} aria-label="Prompt run settings">
     <div className="prompt-run-form">
       <Field label="Dataset" htmlFor={`${id}-dataset`} hint={`${dataset.caseCount === 1 ? "1 case" : `${dataset.caseCount} cases`}, revision ${dataset.latestVersion}`}><Select id={`${id}-dataset`} value={dataset.id} onChange={event => change({ datasetId: event.target.value })}>{datasets.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}</Select></Field>
       {source.variableNames.map(name => <VariableField key={name} name={name} value={form.variables[name] ?? null} onChange={value => change({ variables: { ...form.variables, [name]: value } })} />)}
@@ -98,19 +106,19 @@ function RunSetup({ source, datasets, initial, onStarted }: { source: PromptRevi
     <div className="prompt-run-start">
       <Field label="Cost limit (USD)" htmlFor={`${id}-limit`} hint="Calls stop before this amount could be passed."><div className="prompt-limit"><Input ref={limitField} id={`${id}-limit`} inputMode="decimal" value={limit} onChange={event => setLimit(event.target.value)} />{suggestion !== null && Number(limit) !== suggestion && <Button size="lg" variant="outline" onClick={() => { setLimit(String(suggestion)); limitField.current?.focus(); }}>Allow up to ${suggestion.toFixed(2)}</Button>}</div></Field>
       {!!current?.judgeCalls && <fieldset className="prompt-consent"><legend>Model judge</legend>
-        <p>{current.judgeCalls === 1 ? "1 check is" : `${current.judgeCalls} checks are`} decided by another model.</p>
-        <ul>{current.judges.map(({ provider, model, calls, sends }) => <li key={`${provider}/${model}`}><strong>{provider === "local" ? "Local model" : PROVIDER_NAMES[provider]}, {model}</strong> {calls === 1 ? "gets 1 call" : `gets ${calls} calls`} with {sentText(sends)}.{provider === "local" && " This stays on your machine."}</li>)}</ul>
-        {paysJudges(current) && <Field label="Judge limit (USD)" htmlFor={`${id}-judge`}><Input id={`${id}-judge`} inputMode="decimal" value={judge.limit} onChange={event => setJudge({ given: false, limit: event.target.value })} /></Field>}
-        <label><input type="checkbox" checked={judge.given} onChange={event => setJudge(value => ({ ...value, given: event.target.checked }))} />Send these answers to the judge, up to {current.judgeCalls} {current.judgeCalls === 1 ? "call" : "calls"}{paysJudges(current) && <> and ${judge.limit}</>}.</label>
+        <p>{current.judgeCalls === 1 ? "1 check is" : `${current.judgeCalls} checks are`} decided by another model after the answers arrive.</p>
+        <ul>{current.judges.map(({ provider, model, calls }) => <li key={`${provider}/${model}`}><strong>{provider === "local" ? "Local model" : PROVIDER_NAMES[provider]}, {model}</strong> {calls === 1 ? "1 call" : `${calls} calls`}</li>)}</ul>
+        {paysJudges(current) && <Field label="Judge limit (USD)" htmlFor={`${id}-judge`}><Input id={`${id}-judge`} inputMode="decimal" value={judge.limit} onChange={event => setJudge({ given: "", limit: event.target.value })} /></Field>}
+        <label><input type="checkbox" checked={agreed} onChange={event => setJudge(value => ({ ...value, given: event.target.checked ? agreement : "" }))} /><span>{terms}</span></label>
       </fieldset>}
-      <div className="prompt-start-action"><Button size="lg" loading={start.isPending} disabled={!!blocked} aria-describedby={blocked ? `${id}-blocked` : undefined} onClick={send}><ArrowRight aria-hidden="true" />{current ? `Send ${current.calls === 1 ? "1 prompt" : `${current.calls} prompts`}` : "Send prompts"}</Button>
+      <div className="prompt-start-action"><Button size="lg" loading={!!pending?.sending && !lost} disabled={!!blocked} aria-describedby={blocked ? `${id}-blocked` : undefined} onClick={send}><ArrowRight aria-hidden="true" />{current ? `Send ${current.calls === 1 ? "1 prompt" : `${current.calls} prompts`}` : "Send prompts"}</Button>
         {blocked && <p id={`${id}-blocked`} className="prompt-save-reason">{blocked}{current?.blocked?.includes("key is saved") && <> <Link to="/settings">Open Settings</Link></>}</p>}</div>
       {!blocked && current && Number(limit) < current.reservedCostUsd && <p role="status" className="prompt-notice" data-tone="warning">This limit may not cover every case. Calls stop when it is reached, and the other cases are not sent.</p>}
-      {start.isError && !unresolved && <p role="alert" className="prompt-notice" data-tone="danger">{start.error.message}</p>}
+      {pending?.refused && <p role="alert" className="prompt-notice" data-tone="danger">{pending.refused}</p>}
     </div>
   </fieldset>
-  {unresolved && <div role="alert" className="prompt-notice" data-tone="danger">No reply arrived, so this run may have started and may be charged. Find it before you send another one.
-    <div className="prompt-actions"><Button size="lg" loading={start.isPending} onClick={() => start.mutate(unresolved)}>Find the run</Button><Button size="lg" variant="outline" disabled={start.isPending} onClick={() => { setUnresolved(null); start.reset(); }}>Start over and risk paying twice</Button></div></div>}
+  {lost && <div role="alert" className="prompt-notice" data-tone="danger">No reply arrived, so this run may have started and may be charged. Find it before you send another one.
+    <div className="prompt-actions"><Button ref={findButton} size="lg" loading={pending.sending} onClick={() => start.mutate(pending.request)}>Find the run</Button><Button size="lg" variant="outline" disabled={pending.sending} onClick={() => { giveUpStart(source.id); setStranded({ to: "limit" }); }}>Start over and risk paying twice</Button></div></div>}
   </>;
 }
 /** Waits until typing pauses. */

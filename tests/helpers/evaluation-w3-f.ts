@@ -20,6 +20,8 @@ const attribute = ([key, value]: [string, Value]) => ({ key, value: typeof value
 const hex = (text: string, length: number) => Buffer.from(text).toString("hex").padStart(length, "0").slice(-length);
 export const runId = (name: string) => hex(name, 32);
 export const tool = (name: string): Record<string, Value> => ({ "ai.operationId": "ai.toolCall", "ai.toolCall.name": name });
+/** Without a recorded model call, nothing proves that a tool was not called. */
+export const modelCall: Step = { id: "model", parent: "root", at: 1, attributes: { "ai.operationId": "ai.generateText", "ai.response.text": "Done." } };
 export const agentRoot = (agent: string, output: string | null = "Done."): Record<string, Value> =>
   ({ "runphantom.span.kind": "agent_root", "gen_ai.agent.name": agent, "runphantom.input": "Refund my order.", ...(output === null ? {} : { "runphantom.output": output }) });
 
@@ -40,6 +42,8 @@ export class LiveDaemon {
   now = Date.now();
   base = "";
   database!: Database;
+  /** Every check takes one millisecond, however slow the machine is. */
+  #elapsed = 0;
   #arrived = new Set<string>();
   #timers = new Set<{ at: number; work: () => void }>();
   #lane: EvaluationExtension | undefined;
@@ -51,7 +55,7 @@ export class LiveDaemon {
     process.env.RUNPHANTOM_DB_PATH = path.join(this.#directory, "workspace.db");
     const spy = spyOn(extensions, "createEvaluationExtensions").mockImplementation(context => {
       this.database = context.database;
-      return createEvaluationExtensions(context, [() => this.#lane = createFExtension(context, { now: () => this.now, after: (ms, work) => {
+      return createEvaluationExtensions(context, [() => this.#lane = createFExtension(context, { now: () => this.now, elapsed: () => this.#elapsed++, after: (ms, work) => {
         const timer = { at: this.now + ms, work };
         this.#timers.add(timer);
         return () => { this.#timers.delete(timer); };

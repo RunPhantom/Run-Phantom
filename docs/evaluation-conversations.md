@@ -42,9 +42,16 @@ The agent must export one finished trace per turn with these attributes:
 | `runphantom.event.id` or `runphantom.replay.run_id` | The `replayRunId` of the turn |
 | `runphantom.conversation.id` | The `conversationId` it received |
 
-Trace the model calls of the agent as well. A check that a tool did not run, such
-as **No tool runs**, cannot be decided for a turn without a recorded model call,
-and the conversation then stops with **Could not check**.
+Record the model calls of the agent as well. Without one, a trace cannot show that
+a tool did not run, so a check such as "No tool is called" becomes **Could not
+check**.
+
+Every step that names a turn must name this one. An agent that uses event IDs of its
+own reports the received ID as `runphantom.replay.run_id`, and gives all steps of the
+turn the same event ID.
+
+A turn has only one trace. If another trace names the same turn or conversation in
+any of its steps, the result becomes **Could not check**.
 
 It then answers with HTTP 2xx and a JSON object, for example
 `{"status":"completed"}`. The reply in later `messages` is taken from the
@@ -76,7 +83,8 @@ checks, so an old result still shows what was played.
 - The next turn is sent only after the last one was captured and passed.
 - A turn without checks shows **Not checked**. At least one turn needs a check.
 - If new steps arrive in a trace after it was checked, a saved pass becomes
-  **Could not check**.
+  **Could not check**. It stays that way, also when the captured run is deleted
+  later.
 - Model judges are not available on turns.
 
 ## Use a scenario file
@@ -105,6 +113,9 @@ the provider does not report counts in full and is shown as not reported. The
 goal, the description of the person and the whole conversation are sent to the
 provider. What your own agent spends is not included.
 
+The result shows the goal, the person and the limits. **Play again** opens the
+form with the same values, and asks for both permissions again.
+
 Results vary between runs, so they never decide a release. The player can end
 the conversation but cannot make it pass: only the checks do. A conversation
 that reaches the turn limit or the cost limit can fail, but it cannot pass.
@@ -116,6 +127,7 @@ that reaches the turn limit or the cost limit can fail, but it cannot pass.
 | Saved conversations | 50, each with its latest 50 revisions |
 | Turns and checks | 12 turns, 8 checks per turn |
 | Message and script | 4,096 characters, 128 KiB |
+| Evidence of one turn | A reply of 16 KiB, and tool inputs of 16 KiB together, 8 KiB for one call and 4,096 characters for one text in it. A turn with more shows **Could not check** |
 | Time per turn | 0.1 to 120 seconds |
 | Wait for a trace | 3 to 30 seconds, and 2 seconds without new steps |
 | Saved results | 200 or 32 MiB. The oldest finished one is removed first |

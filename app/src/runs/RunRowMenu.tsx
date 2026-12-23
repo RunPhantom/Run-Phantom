@@ -3,6 +3,7 @@ import { Link } from "react-router-dom";
 import { ArrowUpRight, Copy, FlaskConical, ListChecks } from "lucide-react";
 import type { RunListRow } from "../api/runs";
 import { runDisplayName } from "../utils/helpers";
+import { keepClickFromRuns } from "./dismiss-click";
 import { runPath } from "../utils/navigation";
 
 const item = "flex min-h-8 w-full items-center gap-2 rounded-sm px-3 py-1.5 text-left text-13 text-rp-ink transition-colors duration-fast hover:bg-rp-row-hover focus-visible:bg-rp-row-hover focus-visible:outline-none [@media(pointer:coarse)]:min-h-11 [&_svg]:size-3.5 [&_svg]:shrink-0 [&_svg]:text-rp-ink-subtle";
@@ -28,7 +29,9 @@ export function RunRowMenu({ row, shortId, onClose, announce }: {
     // Looked up each time, because the list can move or drop the row while the menu is open.
     const anchor = rowMenuButton(row.id);
     if (!anchor) { close.current(true); return; }
-    const menu = ref.current!.getBoundingClientRect(), from = anchor.getBoundingClientRect();
+    const menu = ref.current!.getBoundingClientRect(), from = anchor.getBoundingClientRect(), list = anchor.closest("[role=grid]")?.parentElement?.getBoundingClientRect();
+    // A menu whose row was scrolled out of sight belongs to nothing on screen.
+    if (list && (from.bottom < list.top || from.top > list.bottom)) { close.current(true); return; }
     const below = from.bottom + GAP_PX;
     const next = {
       top: below + menu.height <= window.innerHeight ? below : Math.max(GAP_PX, from.top - GAP_PX - menu.height),
@@ -43,7 +46,8 @@ export function RunRowMenu({ row, shortId, onClose, announce }: {
   }, [placed]);
   useEffect(() => {
     // The button that opened the menu closes it itself.
-    const away = (event: Event) => { if (event.target instanceof Node && !ref.current?.contains(event.target) && !rowMenuButton(row.id)?.contains(event.target)) close.current(false); };
+    // Another row's button switches the menu with its click. Closing now would let the waiting runs in and move that button away.
+    const away = (event: Event) => { if (event.target instanceof Element && event.target.closest(".rp-row-menu")) return; if (event.target instanceof Node && !ref.current?.contains(event.target) && !rowMenuButton(row.id)?.contains(event.target)) { close.current(false); keepClickFromRuns(event.target); } };
     const follow = () => place.current();
     document.addEventListener("pointerdown", away);
     document.addEventListener("scroll", follow, true);
@@ -74,7 +78,7 @@ export function RunRowMenu({ row, shortId, onClose, announce }: {
   const id = encodeURIComponent(row.id);
 
   return (
-    <div ref={ref} role="menu" aria-label={`Actions for ${runDisplayName(row)} ${shortId}`} onKeyDown={onKeyDown}
+    <div ref={ref} role="menu" tabIndex={-1} aria-label={`Actions for ${runDisplayName(row)} ${shortId}`} onKeyDown={onKeyDown}
       className="rp-pop fixed z-50 w-[232px] rounded-md border border-rp-line bg-rp-surface p-1 shadow-e3"
       style={position ?? { top: 0, left: 0, visibility: "hidden" }}>
       <p aria-hidden="true" className="flex items-baseline gap-2 px-3 pb-1 pt-1.5 text-[12px] text-rp-ink-muted"><span className="truncate">{runDisplayName(row)}</span><span className="ml-auto max-w-[9ch] shrink-0 truncate font-mono text-[11px]">{shortId}</span></p>

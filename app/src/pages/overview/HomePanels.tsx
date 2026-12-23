@@ -188,7 +188,7 @@ function FailureGroups({ report, window }: { report: FailureReport; window: Over
       <p className="mt-auto flex flex-wrap items-center gap-x-3 pt-3 text-12 text-rp-ink-subtle">
         <span>Each row is one error pattern.</span>
         {(hidden > 0 || report.hasMore) && <Link to="/evaluations/live/patterns" className={TEXT_LINK}>{hidden > 0 && !report.hasMore ? plural(hidden, "more pattern") : "More patterns"}</Link>}
-        {report.ungrouped > 0 && <Link to={runsLink({ status: ["failed", "completed_with_errors"], window })} className={TEXT_LINK}>{plural(report.ungrouped, "failed run")} not grouped</Link>}
+        {report.ungrouped > 0 && <span>{plural(report.ungrouped, "failed run")} not grouped. <Link to={runsLink({ status: ["failed", "completed_with_errors"], window })} className={TEXT_LINK}>All failed runs</Link></span>}
       </p>
     </>
   );
@@ -196,7 +196,9 @@ function FailureGroups({ report, window }: { report: FailureReport; window: Over
 
 export function NeedsALookPanel({ overview, report }: { overview: Overview; report?: FailureReport | null }) {
   const grouped = !!report && openGroups(report).length > 0;
-  const tools = grouped ? [] : overview.topFailingTools.slice(0, 2);
+  // Listing the runs again would bring back what someone has already resolved.
+  const resolved = nothingOpen(report) && !!report?.groups.length;
+  const tools = grouped || resolved ? [] : overview.topFailingTools.slice(0, 2);
   const failures = overview.recentFailures.slice(0, tools.length ? 2 : 4);
   const labels = duplicateLabels(failures.map(({ runId, name }) => ({ id: runId, name })));
   const failed = overview.kpis.failed.value ?? 0;
@@ -208,7 +210,9 @@ export function NeedsALookPanel({ overview, report }: { overview: Overview; repo
       title="Needs a look"
       meta={failed || withErrors ? <Link to={runsLink({ status: ["failed", "completed_with_errors"], window })} className="rp-touch-target rounded-control underline-offset-4 hover:text-rp-blue hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[color:var(--rp-focus)]">{failed} failed · {withErrors} with errors</Link> : null}
     >
-      {grouped && report ? <FailureGroups report={report} window={window} /> : failures.length === 0 ? (
+      {grouped && report ? <FailureGroups report={report} window={window} /> : resolved ? (
+        <p className="flex items-start gap-2 py-2 text-13 text-rp-ink-muted"><Dot tone="success" />Nothing needs a look. Every error pattern {WINDOW_COPY[window].phrase} is marked resolved.</p>
+      ) : failures.length === 0 ? (
         <p className="flex items-start gap-2 py-2 text-13 text-rp-ink-muted"><Dot tone={nothingOpen(report) ? "success" : "neutral"} />{nothingOpen(report) && "Nothing needs a look. "}No run failed or hit an error {WINDOW_COPY[window].phrase}.</p>
       ) : (
         <ul className="-mx-2 flex flex-col gap-2">

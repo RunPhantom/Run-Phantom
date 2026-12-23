@@ -9,12 +9,14 @@ import { compareCode, type CodeVersion } from "./code-change";
 import { recordCodeVersion, rewrittenFiles, type RecordedCode } from "./code-version";
 import { codeChangeView, readRunCode, saveRunCode } from "./code-version-store";
 import type { ExtensionContext } from "./extensions/types";
-import { comparisonProblem, fixCheck, stable, withLateRuns, withoutProof, type Repeat } from "./fix-check";
+import { comparisonProblem, fixCheck, NOT_FAILED, PENDING, stable, withLateRuns, withoutProof, type Repeat } from "./fix-check";
 import { FIX_CHECK_LIMITS as L, type CheckSource, type FixCheck, type FixCheckPlan, type FixCheckRepeat, type FixCheckRequest, type FixCheckSource, type FixCheckView, type FixLoopOverview, type GradedCheck, type JudgeLimit, type SaveCaseRequest } from "./fix-loop-protocol";
-import { planCheck } from "./judge-estimate";
-import { judgeInputs } from "./judge-request";
-import { summarizeJudgeSpend } from "./judge-usage";
+import { callCeiling } from "./judge-consent";
+import { missingKey, planCheck } from "./judge-estimate";
+import { scoreGap } from "./judge";
+import { judgeEvidence, judgeInputs } from "./judge-request";
 import { EVIDENCE_RUBRIC_EVALUATOR_VERSION } from "./evaluator-versions";
+import { summarizeJudgeSpend } from "./judge-usage";
 import { loadSnapshot } from "./loader";
 import { EVALUATION_LIMITS, type CaseResult, type DatasetCase, type DatasetCaseDraft, type RubricRule, type RuleResult, type Snapshot, type Status } from "./protocol";
 import { boundRuleResult, evaluateRule, evaluatorVersion } from "./rules";
@@ -27,6 +29,8 @@ import { boundedText, EvaluationError, fields, object, parseId, parseJudgeConsen
 interface Row { id: string; operation_key: string; request_digest: string; status: FixCheckView["status"]; run_id: string | null; record: string | null; created_at: number }
 /** Everything that a clear must remove. */
 interface CheckRecord extends Omit<FixCheckView, "id" | "status" | "createdAt" | "result" | "progress"> {
+  /** So that a failure rate is not taken over from another question. */
+  expected: string | null;
   result: FixCheck;
   progress: { step: NonNullable<FixCheckView["progress"]>["step"]; repeat: number; startedAt: number } | null;
   /** What each graded run looked like and the ID it was given, so that later steps and a second trace are noticed. */
@@ -38,7 +42,7 @@ interface CheckRecord extends Omit<FixCheckView, "id" | "status" | "createdAt" |
 export interface RunnerTiming { waitMs: number; quietMs: number; lateMs: number; callMs: number; errorWaitMs: number }
 /** A trace exporter may hold steps back for five seconds, so the last repeat is looked at once more after that. A model judge waits as long, because its answer is paid for once. */
 const TIMING: RunnerTiming = { waitMs: 30_000, quietMs: 2_000, lateMs: 6_000, callMs: L.CALL_MS, errorWaitMs: 5_000 };
-const SETUP_HELP = "Run /setup-agent-replay in the agent's repository, then try again.";
+const SETUP_HELP = "In your coding agent, open the repository of this agent and run /setup-agent-replay. Then try again.";
 
 function runCount(value: unknown): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 || value > L.MAX_RUNS) throw new EvaluationError(`Choose 1 to ${L.MAX_RUNS} runs`);
@@ -83,6 +87,10 @@ const sleep = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => 
   signal.addEventListener("abort", done, { once: true });
   if (signal.aborted) done();
 });
+/** The same words as in the trigger of migration 0019, which does this for a check that has ended. */
+export const RUN_DELETED = "This run was deleted, and what its checks read was deleted with it.";
+/** Leaves the verdict and the numbers, and removes every text that came from the run. */
+function forget(repeat: FixCheckRepeat): void { repeat.checks = []; repeat.problem = RUN_DELETED; }
 /** For work that cannot be stopped itself. What it still does after that is finding an agent, never running one. */
 const untilStopped = <T>(work: Promise<T>, signal: AbortSignal) => new Promise<T>((resolve, reject) => {
   const stop = () => reject(signal.reason as Error);
@@ -91,32 +99,35 @@ const untilStopped = <T>(work: Promise<T>, signal: AbortSignal) => new Promise<T
   work.then(resolve, reject).finally(() => signal.removeEventListener("abort", stop));
 });
 const shown = (text: unknown) => (sanitizeSnapshotText(text).value ?? "The agent gave a reason that cannot be shown.").slice(0, EVALUATION_LIMITS.MAX_REASON);
-
-/** A new answer or tool path can be longer than the original one, and a limit that is reached leaves the whole check undecided. */
-const ROOM_FOR_LONGER_RUNS = 2;
-function judgeLimit(result: CaseResult): { limit?: JudgeLimit } {
-  const rules = result.case.rules.filter(isRubric) as RubricRule[];
-  if (!rules.some(rule => evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION)) return {};
-  let perRun: number | null = 0;
-  const targets: JudgeLimit["targets"] = [];
-  for (const rule of rules) {
-    const plan = planCheck(rule, result), known = targets.find(item => item.provider === rule.provider && item.model === rule.model), sends = judgeInputs(rule, evaluatorVersion(rule));
-    if (known) known.sends = [...new Set([...known.sends, ...sends])]; else targets.push({ provider: rule.provider, model: rule.model, sends });
-    if (plan.gap === null) perRun = perRun === null || plan.ceiling === null ? null : perRun + plan.ceiling;
-  }
-  return { limit: { perRunUsd: perRun === null ? null : perRun * ROOM_FOR_LONGER_RUNS / 1_000_000, targets } };
-}
+/** The runs list names a run by what was asked. Its recorded name is often that of a library call. */
+const requestLine = (input: string | null): string | null => {
+  const line = input?.trim().split("\n", 1)[0].trim() ?? "", letters = [...line.slice(0, 400)];
+  return line ? letters.length > 100 ? `${letters.slice(0, 99).join("").trimEnd()}…` : line : null;
+};
 
 const NOTHING: FixCheckRepeat = { runId: null, status: "inconclusive", failure: null, problem: null, checks: [], durationMs: null, totalTokens: null, costUsd: null };
-interface Original { result: CaseResult; runName: string; agent: string; outputSpanId: string | null; /** Judge checks that have no answer yet. */ unanswered: number[]; problem: string | null }
-interface Job { id: string; abort: AbortController; stopAs: "cancelled" | "interrupted"; done: Promise<void> }
+interface Original { result: CaseResult; runName: string; agent: string; outputSpanId: string | null; /** Judge checks that have no answer yet. */ unanswered: number[]; judge: FixCheckPlan["judge"]; /** The price of the dearest single question to a judge. */ minimumUsd: number; problem: string | null }
+interface Job { id: string; abort: AbortController; stopAs: "cancelled" | "interrupted"; done: Promise<void>; spent: () => FixCheckView["judgeSpend"] }
 type Ask = (index: number, snapshot: Snapshot) => Promise<RuleResult>;
 /** `placeholder` is the ID that the agent was given. `error` stays also when a trace was found. `mark` separates the runs that existed before the call. */
-interface ReplayOutcome { placeholder: string | null; runId: string | null; error: { code: string; message: string } | null; mark: number }
+interface ReplayOutcome { placeholder: string | null; runId: string | null; error: { code: string; message: string; status?: number } | null; mark: number }
 /** `open` means that a step had not ended when the wait was over. */
 interface Graded { repeat: Repeat; detail: FixCheckRepeat; state: string | null; open?: boolean }
 /** The agent gave no complete answer in these cases, so it may still be at work. */
 const UNANSWERED: ReadonlySet<string | undefined> = new Set(["agent_timeout", "agent_unreachable", "agent_bad_response"]);
+/** What a gateway says when it gives up on an agent that goes on. */
+const STILL_WORKING: ReadonlySet<number | undefined> = new Set([408, 502, 503, 504]);
+/** A judge check without an answer. When a run lacks the evidence for it but failed another check, that failure still counts and the repeats go on. */
+function silentJudge({ case: { rules, input, expectedAnswer }, checks, snapshot }: CaseResult): RuleResult | undefined {
+  return checks.find((check, index) => {
+    const rule = rules[index];
+    if (rule.kind !== "rubric" || check.status !== "inconclusive" || check.requirements) return false;
+    return !checks.some(item => item.status === "fail") || (evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION ? judgeEvidence(rule, snapshot, input, expectedAnswer).gap : scoreGap(snapshot, input)) === null;
+  });
+}
+const sentence = (text: string) => /[.!?]$/.test(text) ? text : `${text}.`;
+/** Before a judge has read the original run, nobody can say that it did not fail. */
+const unread = (result: FixCheck, waiting: boolean): FixCheck => waiting ? { ...result, notes: result.notes.filter(note => note !== NOT_FAILED) } : result;
 
 const TWO_TRACES = "Two traces claim this run, so neither can be trusted.";
 const none = (problem: string, code: CodeVersion | null): Graded => ({ repeat: { result: null, signature: null, code }, detail: { ...NOTHING, problem }, state: null });
@@ -151,14 +162,19 @@ export class FixCheckRunner {
       if (row.status !== "running" || row.record === null) return;
       const record = this.#record(row);
       change(record);
+      // The job still holds what it read, so a run that was deleted in the meantime would come back with the next write.
+      for (const repeat of record.repeats) if (repeat.runId !== null && !this.#exists(repeat.runId)) { forget(repeat); for (const item of record.result.repeats) if (item.runId === repeat.runId && item.problem !== null) item.problem = RUN_DELETED; }
       if (status !== "running") {
         // The agent had the input, so leaving this run out would hide that it may have acted.
         if (status !== "completed" && record.progress?.step === "repeat" && record.repeats.length < record.progress.repeat) record.repeats.push({ ...NOTHING, problem: "Stopped before it finished. It may have changed data." });
         record.progress = null; record.completedAt = Date.now();
       }
+      if (status !== "running" && !this.#exists(record.runId)) { this.#db.query("UPDATE evaluation_fix_checks SET status=?,record=NULL,run_id=NULL WHERE id=?").run(status, id); return; }
       this.#db.query("UPDATE evaluation_fix_checks SET status=?,record=? WHERE id=?").run(status, JSON.stringify(record), id);
     }).immediate();
   }
+
+  #exists(runId: string): boolean { return !!this.#db.query("SELECT 1 FROM runs WHERE id=?").get(runId); }
 
   #load(source: FixCheckSource): Original {
     if (source.kind === "experiment") {
@@ -186,11 +202,11 @@ export class FixCheckRunner {
   }
   #describe(base: CaseResult, checks: Array<RuleResult | null>, outputSpanId: string | null): Original {
     const unanswered = base.inputMatch === "match" ? checks.flatMap((check, index) => check ? [] : [index]) : [];
-    const graded = checks.map((check, index) => check ?? base.checks[index]);
+    const graded = checks.map((check, index) => check ?? (base.inputMatch === "match" || base.checks[index].reason !== PENDING ? base.checks[index] : { ...base.checks[index], reason: "Not checked, because the input of this run cannot be compared." })), judge = judgePlan(base, unanswered);
     const result: CaseResult = { ...base, checks: graded, status: fold(graded) };
     const run = this.#db.query("SELECT name,display_name,event_name FROM runs WHERE id=?").get(base.runId) as { name: string | null; display_name: string | null; event_name: string | null } | null;
     const agent = (run?.event_name ?? "").replace(/^replay:/, "");
-    return { result, outputSpanId, unanswered, agent, runName: shown(run?.display_name ?? run?.name ?? base.snapshot.runName), problem: this.#problem(result, !!run, unanswered, outputSpanId) };
+    return { result, outputSpanId, unanswered, agent, judge: judge.plan, minimumUsd: judge.minimumUsd, runName: shown(run?.display_name ?? requestLine(base.snapshot.input) ?? run?.name ?? base.snapshot.runName), problem: this.#problem(result, !!run, unanswered, outputSpanId) ?? judge.problem };
   }
   #problem(result: CaseResult, exists: boolean, unanswered: number[], outputSpanId: string | null): string | null {
     // A judge check without an answer may still turn out to be the one that failed.
@@ -212,7 +228,7 @@ export class FixCheckRunner {
     const original = this.#load(source), known = getAgentEndpoint(original.agent);
     const ready = !!(known?.url || known?.command) || !!original.agent && !!(await discoverReplayAgents())[original.agent];
     return { runId: original.result.runId, runName: original.runName, agent: shown(original.agent), agentReady: ready, checks: gradedChecks(original.result),
-      judge: { perRun: original.result.case.rules.filter(isRubric).length, original: original.unanswered.length, ...judgeLimit(original.result) },
+      judge: original.judge,
       busy: this.#busy(), problem: original.problem ?? (original.agent ? ready ? null : `Run Phantom does not know how to run ${shown(original.agent)}. ${SETUP_HELP}` : "This run does not name its agent, so Run Phantom cannot run it again.") };
   }
 
@@ -235,29 +251,41 @@ export class FixCheckRunner {
     if (!original.agent) throw new EvaluationError("This run does not name its agent, so Run Phantom cannot run it again.", 409);
     const id = randomUUID();
     // A refusal must come before the agent has done anything.
+    const calls = original.judge.perRun * request.runs + original.judge.original;
+    if (request.judgeConsent && request.judgeConsent.maxCalls < calls) throw new EvaluationError(`This check needs up to ${calls} judge calls, and the limit allows ${request.judgeConsent.maxCalls}.`);
+    const minimum = original.minimumUsd;
+    if (request.judgeConsent && request.judgeConsent.maxCostUsd < minimum) throw new EvaluationError(`One answer of the model judge can cost up to $${(Math.ceil(minimum * 10_000) / 10_000).toFixed(4)}. A lower limit cannot pay for it.`);
     const judge = original.result.case.rules.some(isRubric) ? this.#context.evaluations.chooseJudge(id, [original.result.case], request) : null;
     const { result } = original, before = this.#failedBefore(result);
-    const record: CheckRecord = { completedAt: null, runId: result.runId, runName: original.runName, agent: shown(original.agent), source: request.source, planned: request.runs, checks: gradedChecks(result),
-      progress: { step: original.unanswered.length ? "original" : "agent", repeat: 0, startedAt: Date.now() }, repeats: [], result: fixCheck({ original: { result, signature: null, code: null }, planned: request.runs, repeats: [], before }),
-      code: null, codeProblem: null, changedDuring: [], judgeSpend: null, problem: null, savedCase: null, evidence: {}, outputSpanId: original.outputSpanId, oneVersion: false };
+    const record: CheckRecord = { completedAt: null, runId: result.runId, runName: original.runName, agent: shown(original.agent), source: request.source, planned: request.runs, caseName: request.source.kind === "rules" ? null : result.caseName, checks: gradedChecks(result),
+      progress: { step: original.unanswered.length ? "original" : "agent", repeat: 0, startedAt: Date.now() }, repeats: [], result: unread(fixCheck({ original: { result, signature: null, code: null }, planned: request.runs, repeats: [], before }), original.unanswered.length > 0),
+      code: null, codeProblem: null, changedDuring: [], judgeSpend: null, problem: null, savedCase: null, evidence: {}, outputSpanId: original.outputSpanId, oneVersion: false, expected: expectedOf(result) };
     this.#db.transaction(() => {
       this.#db.query(`UPDATE evaluation_fix_checks SET record=NULL,run_id=NULL WHERE id IN (SELECT id FROM evaluation_fix_checks WHERE record IS NOT NULL AND status<>'running' ORDER BY created_at DESC,id LIMIT -1 OFFSET ?)`).run(L.RECORDS - 1);
       this.#db.query("INSERT INTO evaluation_fix_checks(id,operation_key,request_digest,status,run_id,record,created_at) VALUES(?,?,?,'running',?,?,?)")
         .run(id, request.operationKey, requestDigest, result.runId, JSON.stringify(record), Date.now());
     }).immediate();
-    const job: Job = { id, abort: new AbortController(), stopAs: "cancelled", done: Promise.resolve() };
+    const job: Job = { id, abort: new AbortController(), stopAs: "cancelled", done: Promise.resolve(), spent: () => null };
     this.#job = job;
-    job.done = this.#run(job, original, request.runs, before, judge, generation).catch(error => {
+    job.done = this.#run(job, original, request, before, judge, generation).catch(error => {
       if (!job.abort.signal.aborted) console.error("[runphantom] A fix check stopped.", error);
       this.#write(id, job.abort.signal.aborted ? job.stopAs : "interrupted", record => {
+        // The call that was cut off was sent, so it counts too.
+        record.judgeSpend = job.spent() ?? record.judgeSpend;
         record.problem ??= !job.abort.signal.aborted ? "Run Phantom could not finish this check." : job.stopAs === "cancelled" ? "Stopped by you. A run that had started may still have changed data." : "Run Phantom closed during this check. Nothing was sent again.";
       });
     }).finally(() => { if (this.#job === job) this.#job = null; });
     return this.#view(this.#row(id));
   }
 
-  async #run(job: Job, original: Original, planned: number, before: { runs: number; failed: number } | null, judge: Judge | null, generation: symbol): Promise<void> {
+  async #run(job: Job, original: Original, { runs: planned, judgeConsent }: FixCheckRequest, before: { runs: number; failed: number } | null, judge: Judge | null, generation: symbol): Promise<void> {
     const { signal } = job.abort, { result } = original, caseItem = result.case;
+    /** Why the next run could not be graded any more, so that the agent does not act for nothing. */
+    const spentUp = (): string | null => {
+      if (!judgeConsent || !original.minimumUsd) return null;
+      const { chargedMicrousd, heldMicrousd } = this.#context.spend.operation(job.id), left = judgeConsent.maxCostUsd - (chargedMicrousd + heldMicrousd) / 1_000_000;
+      return left < original.minimumUsd ? `The cost limit has $${Math.max(0, left).toFixed(4)} left, and one answer of the model judge can cost up to $${(Math.ceil(original.minimumUsd * 10_000) / 10_000).toFixed(4)}.` : null;
+    };
     const current = () => { signal.throwIfAborted(); this.#context.authority.assertCurrent(generation); };
     const save = (change: (record: CheckRecord) => void) => { current(); this.#write(job.id, "running", change); };
     const end = (change: (record: CheckRecord) => void) => { current(); this.#write(job.id, "completed", change); };
@@ -265,13 +293,16 @@ export class FixCheckRunner {
 
     /** Every answer that was paid for, also one that a later grade replaced. */
     const answers: RuleResult[] = [], spent = () => { const spend = summarizeJudgeSpend([{ ...result, checks: answers }]); return spend ? { calls: spend.calls, costUsd: spend.costUnavailableCalls ? null : spend.costUsd } : null; };
+    job.spent = spent;
     for (const index of original.unanswered) { result.checks[index] = await ask(index, result.snapshot); current(); }
     result.status = fold(result.checks);
     const code = readRunCode(this.#db, result.runId), first: Repeat = { result, signature: readRunFailure(this.#db, result.runId, original.agent), code };
-    const problem = comparisonProblem(result);
-    if (problem) { end(record => { record.checks = gradedChecks(result); record.judgeSpend = spent(); record.problem = problem; record.result = fixCheck({ original: first, planned, repeats: [], before }); }); return; }
+    const problem = comparisonProblem(result), silent = original.unanswered.length ? silentJudge(result) ?? (problem ? original.unanswered.map(index => result.checks[index]).find(check => check.status === "inconclusive") : undefined) : undefined;
+    if (problem || silent) { end(record => { record.checks = gradedChecks(result); record.judgeSpend = spent(); record.problem = silent ? `The model judge could not decide about the original run. ${sentence(silent.reason)}` : problem; record.result = unread(fixCheck({ original: first, planned, repeats: [], before }), !!silent); }); return; }
     save(record => { record.checks = gradedChecks(result); record.progress = { step: "agent", repeat: 0, startedAt: Date.now() }; });
 
+    const empty = spentUp();
+    if (empty) { end(record => { record.judgeSpend = spent(); record.problem = empty; }); return; }
     // The folder of the agent is known only once it answers. This may start it, which the person has agreed to.
     const endpoint = await untilStopped(ensureAgentEndpointDetailed(original.agent), signal);
     current();
@@ -312,9 +343,13 @@ export class FixCheckRunner {
       // The same version again keeps its object, so that it is not compared with itself for every pair of runs.
       recorded = change.status === "same" ? { ...next, version: used.version } as RecordedCode : next;
       // Once a repeat left no trace, another would only act on real data again without telling us more. One that has not ended may still be at work.
-      if (!last && (graded.open || outcome.error?.code === "agent_timeout" || graded.repeat.result && UNANSWERED.has(outcome.error?.code))) stopped = `Stopped after ${index + 1} of ${planned}, because the agent may still be working on that run.`;
+      // Without this answer the fix cannot be proven any more, so another run would act on real data for nothing.
+      const refused = graded.repeat.result && silentJudge(graded.repeat.result);
+      if (!last && (graded.open || STILL_WORKING.has(outcome.error?.status) || outcome.error?.code === "agent_timeout" || graded.repeat.result && UNANSWERED.has(outcome.error?.code))) stopped = `Stopped after ${index + 1} of ${planned}, because the agent may still be working on that run.`;
       else if (!graded.repeat.result && !last) stopped = `Stopped after ${index + 1} of ${planned}, because a run without a trace proves nothing.`;
+      else if (refused && !last) stopped = `Stopped after ${index + 1} of ${planned}, because the model judge gave no answer. ${sentence(refused.reason)}`;
       else if (changedDuring.length && !last) stopped = `Stopped after ${index + 1} of ${planned}.`;
+      if (!last && !stopped) { const empty = spentUp(); if (empty) stopped = `Stopped after ${index + 1} of ${planned}. ${empty}`; }
       save(fill);
     }
 
@@ -346,10 +381,10 @@ export class FixCheckRunner {
     const sink: ReplaySink = {
       writableEnded: false, destroyed: false, end() {},
       write(chunk) {
-        const event = JSON.parse(chunk.replace(/^data: /, "")) as { type: string; replayRunId?: string; code?: string; message?: string };
+        const event = JSON.parse(chunk.replace(/^data: /, "")) as { type: string; replayRunId?: string; code?: string; message?: string; status?: number };
         if (event.type === "replay_started") outcome.placeholder = event.replayRunId ?? null;
         else if (event.type === "replay_complete") outcome.runId = event.replayRunId ?? null;
-        else if (event.type === "error") outcome.error = { code: event.code ?? "unknown", message: shown(event.message) };
+        else if (event.type === "error") outcome.error = { code: event.code ?? "unknown", message: shown(event.message), ...(event.status ? { status: event.status } : {}) };
       },
     };
     const late = AbortSignal.timeout(this.#timing.callMs);
@@ -394,9 +429,19 @@ export class FixCheckRunner {
       current();
     }
     result.status = fold(result.checks);
+    unproven ??= this.#brokenOff(runId, snapshot);
     const { durationMs, totalTokens, costUsd } = snapshot.metrics;
     return { repeat: { result, signature: readRunFailure(this.#db, runId, original.agent), code, unproven }, state,
-      detail: { ...NOTHING, runId, status: result.status, durationMs, totalTokens, costUsd, checks: result.checks.map(({ status, reason, actual, expected }) => ({ status, reason, actual, expected })) } };
+      detail: { ...NOTHING, runId, status: result.status, durationMs, totalTokens, costUsd, checks: result.checks.map(({ status, reason, actual, expected, requirements }) => ({ status, reason, actual, expected, ...(requirements ? { requirements } : {}) })) } };
+  }
+
+  /** Why the trace itself shows that the agent did not get to its end, or null. An agent may catch its own error and still answer "done". */
+  #brokenOff(runId: string, snapshot: Snapshot): string | null {
+    const roots = this.#db.query("SELECT span_type type,status FROM spans WHERE run_id=? AND coalesce(parent_span_id,'')='' ORDER BY end_time_ms DESC,start_time_ms DESC,id").all(runId) as Array<{ type: string | null; status: string | null }>;
+    // Without a step for the whole run, each model call stands alone, and an early one may have failed and been tried again.
+    const agents = roots.filter(root => root.type === "AGENT_ROOT");
+    if ((agents.length ? agents : roots.slice(0, 1)).some(root => root.status === "ERROR")) return "The run ended in an error, so passing its checks proves nothing.";
+    return snapshot.output.value !== null && !snapshot.output.value.trim() ? "The run ended without a reply, so passing its checks proves nothing." : null;
   }
 
   /** Known only when an earlier check already repeated this input on the code that the original run used. */
@@ -405,7 +450,7 @@ export class FixCheckRunner {
     if (!parent) return null;
     const record = this.#record(parent), { counts, headline } = withLateRuns(record.result, this.#lateRuns(parent, record));
     const sameChecks = stable(record.checks.map(check => check.rule)) === stable(original.case.rules);
-    return parent.status === "completed" && sameChecks && record.oneVersion && headline !== "Could not check" && counts.fail ? { runs: counts.pass + counts.fail, failed: counts.fail } : null;
+    return parent.status === "completed" && sameChecks && record.expected === expectedOf(original) && record.oneVersion && headline !== "Could not check" && counts.fail ? { runs: counts.pass + counts.fail, failed: counts.fail } : null;
   }
   #parent(runId: string): Row | null {
     return this.#db.query("SELECT f.* FROM evaluation_fix_checks f,json_each(f.record,'$.repeats') r WHERE f.record IS NOT NULL AND json_extract(r.value,'$.runId')=? ORDER BY f.created_at DESC LIMIT 1").get(runId) as Row | null;
@@ -430,7 +475,7 @@ export class FixCheckRunner {
   }
   runsUpdated(runIds: readonly string[]): void { for (const id of runIds) this.#states.delete(id); }
   #view(row: Row): FixCheckView {
-    const record = this.#record(row), { evidence: _evidence, outputSpanId: _outputSpanId, oneVersion: _oneVersion, result: saved, progress, ...rest } = record;
+    const record = this.#record(row), { evidence: _evidence, outputSpanId: _outputSpanId, oneVersion: _oneVersion, expected: _expected, result: saved, progress, ...rest } = record;
     const settled = withLateRuns(saved, this.#lateRuns(row, record)), result = row.status === "completed" ? settled : withoutProof(settled), { verdict, headline, counts, before, notes } = result;
     return { id: row.id, status: row.status, createdAt: row.created_at, ...rest, progress: progress && { step: progress.step, repeat: progress.repeat, elapsedMs: Math.max(0, Date.now() - progress.startedAt) }, result: { verdict, headline, counts, before, notes },
       repeats: rest.repeats.map((item, index) => ({ ...item, ...(result.repeats[index] !== saved.repeats[index] ? { status: result.repeats[index].status, failure: null, problem: result.repeats[index].problem } : {}) })) };
@@ -438,15 +483,15 @@ export class FixCheckRunner {
   get(id: string): FixCheckView { return this.#view(this.#row(id)); }
 
   overview(runId: string): FixLoopOverview {
-    const rows = this.#db.query("SELECT * FROM evaluation_fix_checks WHERE run_id=? AND record IS NOT NULL ORDER BY created_at DESC,id LIMIT 5").all(runId) as Row[], parent = this.#parent(runId);
+    const rows = this.#db.query("SELECT * FROM evaluation_fix_checks WHERE run_id=? AND record IS NOT NULL ORDER BY created_at DESC,id LIMIT 20").all(runId) as Row[], parent = this.#parent(runId);
     return { runId, sources: this.#sources(runId), repeatOf: parent && parent.run_id ? { id: parent.id, runId: parent.run_id } : null,
-      checks: rows.map(row => { const { id, status, createdAt, result, planned } = this.#view(row); return { id, status, createdAt, result, planned }; }) };
+      checks: rows.map(row => { const { id, status, createdAt, result, planned, source, caseName } = this.#view(row); return { id, status, createdAt, result, planned, source, caseName }; }) };
   }
   /** Failed results of this run first, then cases that were made from it. */
   #sources(runId: string): CheckSource[] {
     const results = this.#db.query(`SELECT i.experiment_id experimentId,i.case_id caseId,json_extract(e.summary,'$.name') experimentName,json_extract(e.summary,'$.datasetName') datasetName,e.created_at createdAt,
       (SELECT json_extract(r.value,'$.caseName') FROM json_each(e.data,'$.results') r WHERE json_extract(r.value,'$.caseId')=i.case_id) caseName
-      FROM evaluation_case_index i JOIN evaluation_experiments e ON e.id=i.experiment_id WHERE i.run_id=? AND i.status='fail' AND i.origin='agentRun' ORDER BY e.created_at DESC LIMIT 5`)
+      FROM evaluation_case_index i JOIN evaluation_experiments e ON e.id=i.experiment_id WHERE i.run_id=? AND i.status='fail' AND i.origin='agentRun' ORDER BY e.created_at DESC LIMIT 50`)
       .all(runId) as Array<Omit<Extract<CheckSource, { kind: "experiment" }>, "kind">>;
     const cases = this.#db.query(`SELECT d.id datasetId,d.name datasetName,json_extract(c.value,'$.id') caseId,json_extract(c.value,'$.name') caseName FROM evaluation_datasets d
       JOIN evaluation_revisions v ON v.dataset_id=d.id AND v.version=d.latest_version,json_each(v.cases) c WHERE json_extract(c.value,'$.sourceRunId')=? ORDER BY d.created_at DESC LIMIT 5`)
@@ -494,6 +539,34 @@ export class FixCheckRunner {
   }
 }
 
+/** Identifies the expected answer that a judge compared with. Null when no check reads one. */
+const expectedOf = ({ case: { rules, expectedAnswer } }: CaseResult): string | null => expectedAnswer && rules.some(rule => rule.kind === "rubric" && rule.evidence?.expectedAnswer) ? digest(expectedAnswer) : null;
 function gradedChecks({ case: { rules }, checks }: CaseResult): GradedCheck[] {
-  return rules.map((rule, index) => { const { status, reason, actual, expected } = checks[index]; return { rule, status, reason, actual, expected, judge: isRubric(rule) }; });
+  return rules.map((rule, index) => { const { status, reason, actual, expected, spanIds, requirements } = checks[index]; return { rule, status, reason, actual, expected, spanIds, ...(requirements ? { requirements } : {}), judge: isRubric(rule) }; });
+}
+
+/** A run that broke off has nothing to measure. A new one is then expected to be about this long. */
+const USUAL_PROMPT_BYTES = 32 * 1024, USUAL_OUTPUT_TOKENS = 8192;
+/** A new answer or tool path can be longer than the original one, and a limit that is reached leaves the whole check undecided. */
+const ROOM_FOR_LONGER_RUNS = 2;
+/** What the judge checks would send and cost, and why asking them would be pointless. */
+function judgePlan(base: CaseResult, unanswered: readonly number[]): { plan: FixCheckPlan["judge"]; minimumUsd: number; problem: string | null } {
+  const targets: JudgeLimit["targets"] = [];
+  const finished = base.snapshot.complete && base.snapshot.output.complete;
+  let perRun: number | null = 0, minimum = 0, count = 0, limited = false, withoutSystemPrompt = false, problem: string | null = null;
+  for (const [index, rule] of base.case.rules.entries()) {
+    if (rule.kind !== "rubric") continue;
+    const version = evaluatorVersion(rule), planned = planCheck(rule, base), cost = planned.gap === null ? planned.ceiling : callCeiling(rule, USUAL_PROMPT_BYTES, USUAL_OUTPUT_TOKENS);
+    count++; limited ||= version === EVIDENCE_RUBRIC_EVALUATOR_VERSION; withoutSystemPrompt ||= planned.gap === null && planned.evidence && !planned.systemPrompt;
+    perRun = perRun === null || cost === null ? null : perRun + cost;
+    minimum = Math.max(minimum, (planned.gap === null ? planned.ceiling : callCeiling(rule, 1, 512)) ?? 0);
+    // What a finished run lacks, such as a system prompt, the next one will lack too. Without a key or a local model, every new run would act on real data and still end without an answer.
+    problem ??= (missingKey(rule) && `Add your ${rule.provider === "anthropic" ? "Anthropic" : "OpenAI"} key in Settings first. The model judge needs it.`) ?? (planned.gap !== null && (rule.provider === "local" || unanswered.includes(index) || finished) ? `A model judge cannot read the original run. ${planned.gap}.` : null);
+    const known = targets.find(item => item.provider === rule.provider && item.model === rule.model), sends = judgeInputs(rule, version);
+    if (known) known.sends = [...new Set([...known.sends, ...sends])]; else targets.push({ provider: rule.provider, model: rule.model, sends });
+  }
+  const minimumUsd = minimum / 1_000_000;
+  if (limited && minimumUsd > EVALUATION_LIMITS.MAX_JUDGE_COST_USD) problem ??= `One answer of this model judge can cost more than $${EVALUATION_LIMITS.MAX_JUDGE_COST_USD}, the highest limit. Choose a cheaper model in the check.`;
+  return { problem, minimumUsd, plan: { perRun: count, original: unanswered.length,
+    ...(limited ? { limit: { perRunUsd: perRun === null ? null : perRun * ROOM_FOR_LONGER_RUNS / 1_000_000, minimumUsd, targets, ...(withoutSystemPrompt ? { withoutSystemPrompt: true as const } : {}) } } : {}) } };
 }

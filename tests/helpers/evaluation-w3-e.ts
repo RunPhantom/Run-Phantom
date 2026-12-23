@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { Database } from "bun:sqlite";
-import { insertSpan, upsertRun } from "../../src/db";
+import { getDrizzleDb, insertSpan, upsertRun } from "../../src/db";
 import type { ConversationAgent, TurnRequest } from "../../src/evaluations/conversation-agent";
 import type { ConversationRequest, ConversationRun, Rule, ScenarioRevision, ScenarioV2 } from "../../src/evaluations/protocol";
 import type { ConversationRuntime } from "../../src/evaluations/conversation-runtime";
@@ -17,16 +17,17 @@ export interface Reply {
   reply?: string | null; tools?: Array<string | { name: string; error?: boolean; args?: string }>;
   /** What the trace says it was asked, and in which conversation, when that is not the truth. */
   input?: string; conversationId?: string | null; eventId?: string; traceId?: string; startedAt?: number;
+  /** False for an exporter that records only the agent. Nothing then shows that a tool did not run. */
+  modelCall?: boolean;
 }
 /** Records a finished trace of one turn, as an instrumented agent would. */
-export function capture(turn: TurnRequest, { reply = "Done.", tools = [], input = turn.messages.at(-1)!.content, conversationId = turn.conversationId, eventId = turn.turnId, traceId = randomBytes(16).toString("hex"), startedAt = Date.now() }: Reply = {}): string {
+export function capture(turn: TurnRequest, { reply = "Done.", tools = [], input = turn.messages.at(-1)!.content, conversationId = turn.conversationId, eventId = turn.turnId, traceId = randomBytes(16).toString("hex"), startedAt = Date.now(), modelCall = reply !== null }: Reply = {}): string {
   upsertRun({ id: traceId, event_id: eventId, name: "Agent", ...(conversationId === null ? {} : { convo_id: conversationId }), started_at: startedAt, last_updated_at: startedAt });
   const span = (fields: Partial<Parameters<typeof insertSpan>[0]>) => insertSpan({ id: randomBytes(8).toString("hex"), run_id: traceId, name: "step", status: "OK",
     start_time_ms: startedAt, end_time_ms: startedAt, duration_ms: 0, attributes: "{}", ...fields } as Parameters<typeof insertSpan>[0]);
   const root = randomBytes(8).toString("hex");
   span({ id: root, name: "Agent", span_type: "AGENT_ROOT", input_payload: input, ...(reply === null ? {} : { output_payload: reply }) });
-  // What the model answered. Without it nobody can know that no tool was asked for.
-  if (reply !== null) span({ parent_span_id: root, name: "chat", span_type: "LLM_GENERATION", attributes: JSON.stringify({ "gen_ai.operation.name": "chat", "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: reply }] }]) }) });
+  if (modelCall) span({ name: "chat", span_type: "LLM_GENERATION", parent_span_id: root, attributes: JSON.stringify({ "gen_ai.operation.name": "chat", "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: "Let me check." }] }]) }) });
   tools.forEach(tool => addTool(traceId, root, tool, startedAt));
   return traceId;
 }
@@ -34,6 +35,8 @@ export function addTool(traceId: string, root: string | undefined, tool: string 
   const { name, error = false, args = "{}" } = typeof tool === "string" ? { name: tool } : tool;
   insertSpan({ id: randomBytes(8).toString("hex"), run_id: traceId, parent_span_id: root, name, span_type: "TOOL_CALL", status: error ? "ERROR" : "OK", input_payload: args, output_payload: "{}",
     start_time_ms: at, end_time_ms: at, duration_ms: 0, attributes: JSON.stringify({ "ai.operationId": "ai.toolCall", "ai.toolCall.name": name }) } as Parameters<typeof insertSpan>[0]);
+  // Every way of capturing steps also writes their run.
+  getDrizzleDb().$client.query("UPDATE runs SET last_updated_at=last_updated_at WHERE id=?").run(traceId);
 }
 
 export type Behavior = (turn: TurnRequest, signal: AbortSignal) => Reply | null | Promise<Reply | null>;

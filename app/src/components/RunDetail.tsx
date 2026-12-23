@@ -25,7 +25,7 @@ import { Button as UiButton, buttonVariants } from "@/components/ui/button";
 import { Badge as UiBadge, badgeVariants } from "@/components/ui/badge";
 import { fieldClassName } from "@/components/ui/input";
 import { plural, runDisplayName, runStatusTone, isoTimestamp, safeDecodeParam } from "../utils/helpers";
-import { deriveRunStatus, runErrorEvidenceFromSpans, runInProgress, RUN_QUIET_AFTER_MS, type RunStatusEvidence, type RunStatusSummary } from "../../../src/run-status";
+import { countedErrorSpans, deriveRunStatus, runErrorEvidenceFromSpans, runInProgress, RUN_QUIET_AFTER_MS, type RunStatusEvidence, type RunStatusSummary } from "../../../src/run-status";
 import { useRunStatus } from "../hooks/use-run-status";
 import { localRunSummary } from "../utils/run-summary";
 import { buildReplayModelOptions } from "../utils/replay-models";
@@ -471,9 +471,13 @@ function ViewHeader({
   useEffect(() => {
     if (savePopoverOpen && savingFromMenu) document.querySelector<HTMLElement>('[role=dialog][aria-label$="folder"] button')?.focus();
   }, [savePopoverOpen, savingFromMenu]);
+  /** On the next frame: the Enter press that closed a popover would also press a button focused now. */
+  const returnFocus = (button: React.RefObject<HTMLButtonElement | null>) => {
+    window.requestAnimationFrame(() => { if (!document.activeElement || document.activeElement === document.body) button.current?.focus(); });
+  };
   const closeSave = () => {
     setSavePopoverOpen(false);
-    if (savingFromMenu) moreBtnRef.current?.focus();
+    returnFocus(isPhone ? moreBtnRef : saveBtnRef);
   };
   const openSave = (fromMenu = false) => {
     setSavingFromMenu(fromMenu);
@@ -538,7 +542,7 @@ function ViewHeader({
       ) : (
         <>
           <div data-run-header className="rp-run-header flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
-            <div data-run-header-title className="flex min-w-[12rem] flex-1 items-center gap-2">
+            <div data-run-header-title className="flex min-w-[12rem] flex-auto items-center gap-2">
               {status.status === "live" && <span aria-hidden="true" className="pulse-dot size-2 flex-shrink-0 rounded-full bg-rp-mark-success" />}
               <span data-run-heading tabIndex={-1} className="flex min-w-[3rem]">
                 {onFork && !active ? (
@@ -560,7 +564,7 @@ function ViewHeader({
               </span>
             </div>
             {run && (
-              <div ref={optionsRef} data-run-actions className="relative flex min-w-0 flex-wrap items-center gap-1.5 max-md:w-full max-md:[&>div:last-of-type]:ml-auto">
+              <div ref={optionsRef} data-run-actions className="relative flex min-w-0 flex-wrap items-center gap-1.5 max-md:w-full max-md:gap-1">
                 {/* On a phone Save and Debug are in the More menu, so the actions people came for fit on one row. */}
                 <button
                   ref={saveBtnRef}
@@ -592,15 +596,15 @@ function ViewHeader({
                   <span data-action-label>Debug</span>
                 </button>
                 <ReviewRunButton runId={run.id} className={HEADER_ACTION} labelClassName="max-md:sr-only" />
-                <CreateCaseButton runId={run.id} className={HEADER_ACTION} compact={status.status === "failed"} />
-                <FixCheckButton runId={run.id} runFailed={status.status === "failed"} className={HEADER_ACTION} />
+                <CreateCaseButton runId={run.id} className={cn(HEADER_ACTION, "max-md:min-w-0 max-md:max-w-max max-md:flex-[1_1_8rem] [&>span]:truncate")} />
+                <FixCheckButton runId={run.id} runFailed={status.status === "failed"} className={HEADER_ACTION} labelClassName="max-md:sr-only" />
                 {onFork && (() => {
                   return <>
                   <div className="rp-clipped-ring flex h-8 items-stretch overflow-hidden rounded-control md:h-7 [@media(pointer:coarse)]:h-11">
                     <button
                       disabled={active || replayUnavailable || agentRegistryStatus !== "success"}
                       title={active ? "Replay is available once the run finishes" : undefined}
-                      className="rp-primary-control flex items-center gap-1.5 border border-rp-blue bg-rp-blue px-3 text-[12px] font-medium text-white transition-[background-color,border-color] duration-250 ease-standard hover:border-rp-blue-hover hover:bg-rp-blue-hover disabled:cursor-not-allowed disabled:border-rp-line disabled:bg-[color:var(--rp-n4)] disabled:text-rp-ink-muted"
+                      className="rp-primary-control flex items-center justify-center gap-1.5 border border-rp-blue bg-rp-blue px-3 [@media(pointer:coarse)]:min-w-11 text-[12px] font-medium text-white transition-[background-color,border-color] duration-250 ease-standard hover:border-rp-blue-hover hover:bg-rp-blue-hover disabled:cursor-not-allowed disabled:border-rp-line disabled:bg-[color:var(--rp-n4)] disabled:text-rp-ink-muted"
                       onClick={() => {
                         if (active || replayUnavailable || agentRegistryStatus !== "success") return;
                         if (agentConfigured) {
@@ -611,7 +615,7 @@ function ViewHeader({
                       }}
                     >
                       <RotateCcw aria-hidden="true" className="size-3.5" />
-                      Replay
+                      <span className="max-md:sr-only">Replay</span>
                     </button>
                     <button
                       ref={replayOptionsButtonRef}
@@ -725,18 +729,18 @@ function ViewHeader({
                   )}
                 </>;
                 })()}
-                <MoreMenu
+                <div className="max-md:ml-auto"><MoreMenu
                   runId={run?.id}
                   triggerRef={moreBtnRef}
                   onAnnotate={onAnnotateRun ? () => { setSavePopoverOpen(false); setOptionsOpen(false); setAnnotationPopoverOpen(true); } : undefined}
                   onDownload={onDownload}
                   compact={isPhone ? { saved: isSaved, onSave: () => openSave(true), onDebug: openDebug } : undefined}
                   ids={run}
-                />
+                /></div>
                 {annotationPopoverOpen && onAnnotateRun && (
                   <AnnotationCreatePopover
                     anchorRef={moreBtnRef}
-                    onClose={() => setAnnotationPopoverOpen(false)}
+                    onClose={() => { setAnnotationPopoverOpen(false); returnFocus(moreBtnRef); }}
                     onSubmit={onAnnotateRun}
                     error={annotationError}
                   />
@@ -1455,7 +1459,7 @@ export function RunDetail({ runId, routeBase, initialData, isReplay, onForkStart
       spans: headerSpans.length,
       tools: countedToolSpans(headerSpans, agentRootIds).length,
       llms: headerSpans.filter(s => s.span_type?.includes("LLM")).length,
-      errors: headerSpans.filter(s => s.status === "ERROR").length,
+      errors: countedErrorSpans(headerSpans).length,
       dur: headerRun.last_updated_at - headerRun.started_at,
       agents: subAgentCount,
       inTokens: tokens.reduce((sum, value) => sum + value.inTok, 0),

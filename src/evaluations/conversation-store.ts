@@ -11,6 +11,7 @@ export interface Admission { operationKey: string; requestDigest: string; policy
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 const isActive = (status: string) => status === "queued" || status === "running";
+const BUSY_MS = 900;
 const REMOVED = "The transcript of this conversation was removed";
 
 /** Ends a run that will not continue. It never has a verdict, whatever its earlier turns said. */
@@ -21,6 +22,8 @@ export function stopRun(run: ConversationRecord, status: "cancelled" | "interrup
 }
 
 export class ConversationStore {
+  readonly #unwritten = new Map<string, ConversationRecord>();
+  #busyUntil = 0;
   constructor(private readonly db: Database) {}
 
   #receipt(id: string): Receipt {
@@ -41,9 +44,9 @@ export class ConversationStore {
   }
 
   /** A pass must not outlive the evidence it was made from. A deleted run leaves nothing newer to look at. */
-  #current({ run, evidence }: Saved): ConversationRecord {
+  #corrected({ run, evidence }: Saved, carriers: readonly string[] = []): ConversationRecord {
     if (run.status !== "completed") return run;
-    const broken = brokenEvidence(this.db, run.conversationId, evidence), changed = run.turns.some(turn => broken.get(turn.turnId));
+    const broken = brokenEvidence(this.db, run.conversationId, evidence, carriers, run.verdict === "pass"), changed = run.turns.some(turn => broken.get(turn.turnId) && turn.status !== "inconclusive" && turn.reason !== broken.get(turn.turnId));
     if (!changed) return run;
     const turns = run.turns.map(turn => {
       const reason = broken.get(turn.turnId);
@@ -51,6 +54,44 @@ export class ConversationStore {
     });
     return { ...run, turns, verdict: run.verdict === "pass" ? "inconclusive" : run.verdict };
   }
+  /** Written down at once, because the evidence against it can be deleted later. Until that works, it is kept here. */
+  #withdraw(saved: Saved, carriers: readonly string[] = []): ConversationRecord {
+    const { id } = saved.run, run = this.#corrected({ ...saved, run: this.#unwritten.get(id) ?? saved.run }, carriers);
+    if (run === saved.run) return run;
+    this.#unwritten.set(id, run);
+    // Each try can wait a second for a locked database, and nothing else is answered meanwhile. One try stands for all.
+    if (performance.now() < this.#busyUntil) throw new Error("The database is busy");
+    try { this.#write({ ...saved, run }); } catch (error) { this.#busyUntil = performance.now() + BUSY_MS; throw error; }
+    this.#unwritten.delete(id);
+    return run;
+  }
+  #current(saved: Saved): ConversationRecord {
+    try { return this.#withdraw(saved); } catch (error) {
+      const waiting = this.#unwritten.get(saved.run.id);
+      if (waiting) return waiting;
+      throw error;
+    }
+  }
+  /**
+   * Withdraws a pass for good when its evidence no longer stands. Throws when that could not be written down. Without
+   * `write` it is only remembered, because every try on a busy database takes a while.
+   */
+  stillPasses(id: string, carriers: readonly string[], write = true): boolean {
+    if (!write) {
+      const saved = this.#read(id), run = this.#corrected({ ...saved, run: this.#unwritten.get(id) ?? saved.run }, carriers);
+      if (run !== saved.run) this.#unwritten.set(id, run);
+      return true;
+    }
+    return this.#withdraw(this.#read(id), carriers).verdict === "pass";
+  }
+  /** What to watch for each saved pass. */
+  passes(): Array<{ run: ConversationRecord; evidence: TurnEvidence[] }> {
+    return (this.db.query("SELECT conversation_id id FROM conversation_content WHERE completed_at IS NOT NULL").all() as Array<{ id: string }>).flatMap(({ id }) => {
+      try { const saved = this.#read(id); return saved.run.verdict === "pass" ? [saved] : []; } catch { return []; }
+    });
+  }
+  /** Conversations whose transcript is still there. */
+  ids(): Set<string> { return new Set((this.db.query("SELECT conversation_id id FROM conversation_content").all() as Array<{ id: string }>).map(row => row.id)); }
   get(id: string): ConversationRecord { this.#receipt(id); return this.#current(this.#read(id)); }
 
   history({ scenarioId, kind }: HistoryFilter = {}): ConversationHistory {
@@ -60,7 +101,7 @@ export class ConversationStore {
     let unreadable = 0;
     for (const { id } of rows.slice(0, C.HISTORY)) {
       try {
-        const { turns, ...run } = this.#current(this.#read(id));
+        const { turns, setup: _setup, ...run } = this.#current(this.#read(id));
         items.push({ ...run, turnCount: turns.length, playedTurns: turns.filter(turn => turn.sideEffects === "may_have_occurred").length });
       } catch { unreadable++; }
     }

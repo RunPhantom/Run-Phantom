@@ -2,6 +2,7 @@ import { comparisonModelSettings } from "../prompts/comparison-types";
 import { evidenceLoss, toolInventory, type TimedCall } from "./checks/tool-evidence";
 import { emptyReplyGap } from "./empty-reply";
 import { holdsMask } from "./checks/masks";
+import { stepsConfirmed } from "./tool-evidence";
 import { normalizeEvaluationInput, UNAVAILABLE_EVIDENCE, type AgentMessage, type JudgeInput, type RubricRule, type Snapshot } from "./protocol";
 
 const instructions = [
@@ -99,19 +100,17 @@ const SIDE_STEP = "text inside another model call";
 const SIDE_NOTE = `A step of type "${SIDE_STEP}" was sent to a model by some part of the agent. It can repeat or reword what the user said, or be the agent's own text. The record does not show which, so do not count it as a message from the user. Answer "unknown" when a requirement depends on who wrote it.`;
 
 const MASK_NOTE = 'A marker such as "[REDACTED]" or "***" hides a value that was really there. It is not what the agent or a tool wrote. Answer "unknown" when a requirement depends on a hidden value.';
-/** What the agent could have called. Only a review of a whole run sends this. */
-export interface OfferedTool { name: string; description: string | null }
-const OFFERED_NOTE = "`tools` lists the tools that the agent could call, with their descriptions. A tool in this list was not necessarily called: only `steps` shows that.";
+
 export type JudgeEvidence =
   | { gap: string }
-  | { gap: null; record: Record<string, unknown>; /** Span of step 1, 2 and so on. A message has none. */ spans: Array<string | null>; systemPrompt: boolean; side: boolean; offered?: true };
+  | { gap: null; record: Record<string, unknown>; /** Span of step 1, 2 and so on. A message has none. */ spans: Array<string | null>; systemPrompt: boolean; side: boolean };
 
 const UNCONFIRMED_STEPS = "Run Phantom could not confirm that it recorded every tool step of this run, so the judge cannot use them. To judge the rest, turn off tool steps in this check";
 const readable = (text: string | null | undefined): text is string => typeof text === "string" && !UNAVAILABLE_EVIDENCE.test(text);
 const lost = (part: string, status: "unreadable" | "shed") => status === "shed" ? `${part} was dropped to fit a storage limit` : `${part} was captured but is redacted, too long or unreadable`;
 
 /** Everything the rule asks to send, or why it cannot be sent whole. A judge never decides on part of the evidence. */
-export function judgeEvidence(rule: RubricRule, snapshot: Snapshot, input: string | null, expectedAnswer?: string, offeredTools: readonly OfferedTool[] = []): JudgeEvidence {
+export function judgeEvidence(rule: RubricRule, snapshot: Snapshot, input: string | null, expectedAnswer?: string): JudgeEvidence {
   const gap = (reason: string) => ({ gap: reason });
   const unproven = snapshot.complete ? emptyReplyGap(snapshot.output) : null;
   if (unproven !== null) return gap(unproven);
@@ -128,7 +127,7 @@ export function judgeEvidence(rule: RubricRule, snapshot: Snapshot, input: strin
 
   let calls: TimedCall[] = [];
   if (rule.evidence?.toolPath) {
-    if (snapshot.origin !== "promptRun" && snapshot.toolsComplete && snapshot.toolInventory !== "reconciled") return gap(UNCONFIRMED_STEPS);
+    if (snapshot.origin !== "promptRun" && snapshot.toolsComplete && !stepsConfirmed(snapshot)) return gap(UNCONFIRMED_STEPS);
     const inventory = toolInventory(snapshot);
     if (inventory.gap !== null) return gap(inventory.gap);
     calls = inventory.calls;
@@ -155,9 +154,8 @@ export function judgeEvidence(rule: RubricRule, snapshot: Snapshot, input: strin
     else add({ type: "tool", tool: call.name, arguments: call.arguments!.value, ...(rule.evidence?.toolResults ? { result: call.result!.value } : {}), ...(call.error ? { failed: true } : {}) }, call.spanId);
   }
   add({ type: "message", from: "assistant", text: snapshot.output.value }, snapshot.output.spanId);
-  return { gap: null, spans, systemPrompt, side: messages?.later.some(message => message.side) === true, ...(offeredTools.length ? { offered: true as const } : {}), record: {
+  return { gap: null, spans, systemPrompt, side: messages?.later.some(message => message.side) === true, record: {
     ...(systemPrompt ? { instructions: prompt.values.length === 1 ? prompt.values[0] : prompt.values } : {}),
-    ...(offeredTools.length ? { tools: offeredTools } : {}),
     request: input, steps, reply: snapshot.output.value, ...(rule.evidence?.expectedAnswer ? { expected: expectedAnswer } : {}),
   } };
 }
@@ -172,8 +170,7 @@ function judgementSchema(count: number) {
 export function requirementsRequest(rule: RubricRule, evidence: Extract<JudgeEvidence, { gap: null }>, localOutputTokens = 1024): JudgeRequest {
   const requirements = judgedRequirements(rule), reasoning = isReasoningModel(rule);
   const system = [...OPENING, ...(evidence.systemPrompt ? ["", INSTRUCTIONS_NOTE] : []), "",
-    evidenceNote(`${evidence.systemPrompt ? "`instructions`, " : ""}${evidence.offered ? "`tools`, " : ""}\`request\`, \`steps\` and \`reply\``),
-    ...(evidence.offered ? ["", OFFERED_NOTE] : []),
+    evidenceNote(evidence.systemPrompt ? "`instructions`, `request`, `steps` and `reply`" : "`request`, `steps` and `reply`"),
     ...(evidence.side ? ["", SIDE_NOTE] : []), ...(holdsMask(evidence.record) ? ["", MASK_NOTE] : []),
     ...(rule.evidence?.toolPath ? rule.evidence.toolResults ? [] : ["", NO_TOOL_RESULTS] : ["", NO_TOOL_STEPS]), "", ...CLOSING, "",
     "Requirements:", ...requirements.map(({ text }, index) => `${wireId(index)}: ${text}`)].join("\n");

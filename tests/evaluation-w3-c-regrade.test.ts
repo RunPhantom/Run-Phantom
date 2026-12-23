@@ -50,6 +50,15 @@ describe("regrading", () => {
     expect((await api(`/experiments/${before.id}/regrade-plan?version=2`)).body.cases[0]).toMatchObject({ evidence: "needsRun", reason: expect.stringContaining("whether a tool step is missing") });
     expect(await regrade(before.id, 2)).toMatchObject({ verdict: "inconclusive", results: [{ status: "inconclusive" }] });
   });
+  test("a run saved before anyone looked for a model call proves only what it recorded", async () => {
+    run("a", "Answer", { tools: ["send_refund"] });
+    const rules: Array<[Rule, string]> = [[never("lookup"), "inconclusive"], [{ kind: "tools", operation: "required", names: ["lookup"] }, "inconclusive"], [{ kind: "budget", metric: "toolCalls", max: 1 }, "inconclusive"],
+      [{ kind: "limit", measure: "toolCalls", max: 1 }, "inconclusive"], [{ kind: "limit", measure: "modelCalls", max: 9 }, "inconclusive"], [{ kind: "calls", order: "any", extra: "forbid", calls: [{ name: "send_refund" }] }, "inconclusive"],
+      [never("send_refund"), "fail"], [{ kind: "tools", operation: "required", names: ["send_refund"] }, "pass"], [says("Answer"), "pass"]];
+    const first = dataset(rules.map(([rule]) => ({ rules: [rule] }))), before = await grade(first, rules.map(() => "a"));
+    markUnreconciled(before.id, "agentCalls");
+    expect((await regrade(before.id, first.version)).results.map(result => result.status)).toEqual(rules.map(([, status]) => status as never));
+  });
   test("a recorded call stays a fact, and only what needs the missing evidence becomes unknown", async () => {
     const limit = (max: number): Rule => ({ kind: "toolCount", name: "send_refund", groupBy: "", max }), tools = (operation: "forbidden" | "required" | "allowed" | "exact", ...names: string[]): Rule => ({ kind: "tools", operation, names }), calls = (max: number): Rule => ({ kind: "budget", metric: "toolCalls", max });
     run("a", "Answer", { tools: ["send_refund", "send_refund"] });

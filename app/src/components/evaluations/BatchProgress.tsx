@@ -12,7 +12,7 @@ const HEADINGS: Record<ExecutionBatch["status"], string> = { running: "Running",
 
 function progressText({ progress, runsPerCase }: ExecutionBatch): string {
   if (!progress) return "";
-  const pass = runsPerCase > 1 ? `Pass ${progress.pass} of ${runsPerCase}. ` : "";
+  const pass = runsPerCase > 1 ? `Run ${progress.pass} of ${runsPerCase}. ` : "";
   return pass + (progress.waiting ? "All calls have ended. Waiting for late steps." : `${progress.answered} of ${plural(progress.total, "call")} ended.`);
 }
 /** Says what the finished runs mean, and never calls a partial or stopped result a pass. */

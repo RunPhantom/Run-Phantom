@@ -7,7 +7,20 @@ CREATE TABLE `run_arrivals` (
 	FOREIGN KEY (`run_id`) REFERENCES `runs`(`id`) ON UPDATE no action ON DELETE cascade
 );
 --> statement-breakpoint
-CREATE INDEX `run_arrivals_unchecked` ON `run_arrivals` (`last_at`) WHERE "run_arrivals"."writes"<>"run_arrivals"."checked_writes";
+CREATE INDEX `run_arrivals_unchecked` ON `run_arrivals` (`last_at`) WHERE "run_arrivals"."writes"<>"run_arrivals"."checked_writes";--> statement-breakpoint
+CREATE TABLE `standing_unchecked` (
+	`check_id` text NOT NULL,
+	`revision` integer NOT NULL,
+	`run_id` text NOT NULL,
+	`reason` text NOT NULL,
+	PRIMARY KEY(`check_id`, `run_id`),
+	FOREIGN KEY (`check_id`) REFERENCES `standing_checks`(`id`) ON UPDATE no action ON DELETE cascade,
+	FOREIGN KEY (`run_id`) REFERENCES `runs`(`id`) ON UPDATE no action ON DELETE cascade,
+	CONSTRAINT "standing_unchecked_reason" CHECK("standing_unchecked"."reason" IN ('missed','unknownAgent'))
+);
+--> statement-breakpoint
+CREATE INDEX `standing_unchecked_run` ON `standing_unchecked` (`run_id`);--> statement-breakpoint
+CREATE INDEX `idx_runs_convo_id` ON `runs` (`convo_id`) WHERE "runs"."convo_id" IS NOT NULL;
 --> statement-breakpoint
 INSERT INTO run_arrivals(run_id,first_at,last_at,writes,checked_writes) SELECT id,last_updated_at,last_updated_at,1,1 FROM runs;
 --> statement-breakpoint

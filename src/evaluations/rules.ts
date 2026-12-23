@@ -6,7 +6,7 @@ import { isToolName, parseId } from "./validation";
 import { boundJudgeUsage } from "./judge-usage";
 import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 
-import { CONTENT_MISSING, doubtReason, noModelCall, mayHaveMoreRuns, recordedTools, toolEvidence } from "./tool-evidence";
+import { doubtReason, CONTENT_MISSING, noModelCall, mayHaveMoreRuns, recordedTools, stepsConfirmed, toolEvidence } from "./tool-evidence";
 import { checkToolPath, countAttempts, explainTools } from "./tool-policy";
 import { explainBudget, explainErrors, explainMismatch } from "./reasons";
 import { shown } from "./checks/parsing";
@@ -101,7 +101,7 @@ export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEv
   const gap = evidenceGap(rule, snapshot);
   if (gap !== null) return unknown(gap);
   // Evidence saved before missing tool steps were looked for could certify that a tool was never called.
-  if (options.frozenEvidence && readsTools(rule) && snapshot.toolInventory !== "reconciled") {
+  if (options.frozenEvidence && readsTools(rule) && !stepsConfirmed(snapshot)) {
     if (isNewCodeRule(rule)) return unknown(UNPROVEN_TOOLS);
     // A recorded call stays a fact. Read as if any other tool could be missing, only what the recorded calls prove is left.
     // A masked name can be any tool, an allowed one as well, so it proves nothing.

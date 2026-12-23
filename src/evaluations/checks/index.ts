@@ -32,6 +32,10 @@ export function readsTools(rule: Rule): boolean {
   if (rule.kind === "limit") return rule.measure !== "modelCalls";
   return (rule.kind === "value" || rule.kind === "shape") && (rule.from.in === "toolArgument" || rule.from.in === "toolResult");
 }
+/** A judge that reads tool steps can never decide a prompt run, so it is not asked. */
+export const isStepJudge = (rule: Rule): boolean => rule.kind === "rubric" && rule.evidence?.toolPath === true;
+/** True for a judge that will not be asked about this evidence, so nobody has to pay for it or allow it. */
+export const isNeverAsked = (rule: Rule, { origin }: Pick<Snapshot, "origin">): boolean => origin === "promptRun" && isStepJudge(rule);
 /** Why this snapshot can never answer the rule, or null. */
 export function evidenceGap(rule: Rule, snapshot: Snapshot): string | null {
   if (snapshot.origin !== "promptRun") return null;

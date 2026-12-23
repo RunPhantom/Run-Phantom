@@ -41,6 +41,8 @@ export const createEExtension: CreateExtension = ({ database, authority, spend, 
         }));
       });
     },
+    runsUpdated(runIds) { runtime.runsUpdated(runIds); },
+    runsDeleting(runIds) { runtime.runsDeleting(runIds); },
     beginClear: () => runtime.beginClear(),
     finishClear() { runtime.finishClear(); },
     close: () => runtime.close(),

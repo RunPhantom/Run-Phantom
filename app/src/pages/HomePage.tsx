@@ -195,7 +195,7 @@ export function HomePage() {
                 <KpiStrip overview={data} />
                 <div className="grid grid-cols-[minmax(0,1fr)] gap-4 lg:grid-cols-12">
                   <div className="min-w-0 lg:col-span-7 2xl:col-span-8"><RunsOverTimePanel overview={data} /></div>
-                  <div className="min-w-0 lg:col-span-5 2xl:col-span-4"><NeedsALookPanel overview={data} report={stale ? null : failures.data} /></div>
+                  <div className="min-w-0 lg:col-span-5 2xl:col-span-4"><NeedsALookPanel overview={data} report={stale || failures.isError ? null : failures.data} /></div>
                 </div>
               </>
             )}

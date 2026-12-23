@@ -3,8 +3,9 @@
  * It exits with 0 only when Run Phantom graded all of them as passed. The caller cannot declare success.
  */
 import { randomUUID } from "node:crypto";
-import { createInterface } from "node:readline/promises";
-import { EVALUATION_LIMITS } from "./protocol";
+import { isatty } from "node:tty";
+import { askInTerminal } from "./ask";
+import { EVALUATION_LIMITS, type JudgeInput } from "./protocol";
 import { FIX_CHECK_LIMITS as L, type FixCheckPlan, type FixCheckSource, type FixCheckView } from "./fix-loop-protocol";
 
 export const PROVE_HELP = `Usage: runphantom eval prove --experiment ID --case ID [--runs N] [--allow-side-effects] [--allow-judges [--max-judge-cost-usd X]] [--url URL]
@@ -33,6 +34,7 @@ export interface ProveIo {
 class Refused extends Error {}
 /** What came from a run may hold terminal control characters. */
 const plain = (text: string) => text.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ").slice(0, 600);
+const SENT: Readonly<Record<JudgeInput, string>> = { request: "the input", systemPrompt: "your agent's system prompt", messages: "the messages", response: "the response", toolPath: "tool names, arguments and failures", toolResults: "tool results", expectedAnswer: "the expected answer", requirements: "your requirements" };
 const times = (count: number, noun = "time") => count === 1 ? noun === "time" ? "once" : `1 ${noun}` : `${count} ${noun}s`;
 
 interface Options { source: FixCheckSource; runs: number; sideEffects: boolean; judges: boolean; judgeCostUsd: number | null; url: string }
@@ -79,12 +81,15 @@ async function prove({ source, runs, sideEffects, judges, judgeCostUsd, url }: O
   if (plan.problem) throw new Refused(plain(plan.problem));
   const calls = plan.judge.perRun * runs + plan.judge.original;
   io.err(`This runs ${plain(plan.agent)} ${times(runs)}. It may call paid models and change real data.`);
-  if (calls) io.err(`It also makes up to ${times(calls, "call")} to a model judge, which sends it the answers of these runs.`);
+  if (calls) io.err(`It also makes up to ${times(calls, "call")} to a model judge.`);
+  if (calls) for (const { provider, model, sends } of plan.judge.limit?.targets ?? []) io.err(`${provider === "local" ? "Stays on this computer" : "Sent"}: ${sends.map(item => SENT[item]).join(", ")} ${provider === "local" ? "is read by" : "to"} ${provider === "openai" ? "OpenAI" : provider === "anthropic" ? "Anthropic" : "the local model"}, ${plain(model)}.`);
+  if (calls && !plan.judge.limit) io.err(`Sent to it: ${["request", "response", "requirements"].map(item => SENT[item as JudgeInput]).join(", ")}.`);
   if (calls && !judges) throw new Refused("A check uses a model judge. Add --allow-judges to allow its calls.");
   const { limit } = plan.judge;
   if (calls && limit && judgeCostUsd === null) {
     if (limit.perRunUsd === null) throw new Refused("No price is known for the model of this judge, so a limit cannot be enforced. Choose another model in the check.");
-    throw new Refused(`This judge reads more than the answer, so it needs a cost limit. These calls can cost up to $${(Math.ceil(limit.perRunUsd * (runs + (plan.judge.original ? 1 : 0)) * 10_000) / 10_000).toFixed(4)}. Add --max-judge-cost-usd X.`);
+    const most = limit.perRunUsd * (runs + (plan.judge.original ? 1 : 0)), highest = EVALUATION_LIMITS.MAX_JUDGE_COST_USD;
+    throw new Refused(`This judge reads more than the answer, so it needs a cost limit. These calls can cost up to $${(Math.ceil(most * 10_000) / 10_000).toFixed(4)}. ${most > highest ? `The highest limit is $${highest}, so use fewer runs or a cheaper judge, or add --max-judge-cost-usd ${highest} and accept that some runs may stay undecided.` : "Add --max-judge-cost-usd X."}`);
   }
   if (!sideEffects) {
     if (!io.ask) throw new Refused("Nothing was run. A person must agree first. When they have, add --allow-side-effects.");
@@ -115,10 +120,7 @@ export async function proveFromTerminal(args: readonly string[], defaultUrl: str
   const stop = new AbortController(), interrupt = () => stop.abort();
   const signals: NodeJS.EventEmitter = process;
   signals.once("SIGINT", interrupt).once("SIGTERM", interrupt);
-  const ask = process.stdin.isTTY && process.stderr.isTTY ? async (question: string) => {
-    const reader = createInterface({ input: process.stdin, output: process.stderr });
-    try { return await reader.question(question, { signal: stop.signal }); } catch { return ""; } finally { reader.close(); }
-  } : null;
+  const ask = isatty(0) && isatty(2) ? (question: string) => askInTerminal(question, { signal: stop.signal }) : null;
   try { return await runProve(args, { out: line => console.log(line), err: line => console.error(line), ask, fetch, signal: stop.signal }, defaultUrl); }
   finally { signals.off("SIGINT", interrupt).off("SIGTERM", interrupt); }
 }

@@ -10,6 +10,22 @@ const REFUND_ONCE: Rule = { kind: "toolCount", name: "issue_refund", groupBy: ""
 const NO_ERRORS: Rule = { kind: "errors", max: 0 };
 const summary = ({ result: { verdict, headline } }: FixCheckView) => [verdict, headline];
 
+/** A judge at the address of the provider, which answers as `scripted` says. */
+function scriptJudge() {
+  type Met = "yes" | "no" | "unknown";
+  const sent: string[] = [], judge: { answers: Array<[Met, Met] | Response | "hang">; tokens: number } = { answers: [], tokens: 900 }, real = globalThis.fetch;
+  globalThis.fetch = Object.assign(async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    if (String(url) !== "https://api.openai.com/v1/chat/completions") return real(url, init);
+    sent.push(String(init?.body));
+    const met = judge.answers.shift()!;
+    if (met instanceof Response) return met;
+    if (met === "hang") return new Promise<Response>((_resolve, reject) => { init!.signal!.addEventListener("abort", () => reject(new Error("aborted"))); });
+    return Response.json({ model: "gpt-4.1-mini", usage: { prompt_tokens: judge.tokens, completion_tokens: 40 }, choices: [{ finish_reason: "stop", message: { role: "assistant", content: JSON.stringify({ requirements: met.map((value, index) => ({ id: `R${index + 1}`, note: `Read ${value}`, step: 0, met: value })) }) } }] });
+  }, { preconnect: real.preconnect });
+  const rubric: Rule = { kind: "rubric", provider: "openai", model: "gpt-4.1-mini", rubric: "Refund manners", threshold: 1, evidence: { toolPath: true }, requirements: [{ id: "asks", text: "Asks before it refunds" }, { id: "polite", text: "Stays polite" }] };
+  return { sent, judge, rubric, limit: { judgeConsent: { maxCalls: 10, maxCostUsd: 1 } } };
+}
+
 await run({
   async fixed() {
     const runId = await captured();
@@ -142,6 +158,40 @@ await run({
       assert.equal(calls.length - before, 1);
     }
   },
+  /** The agent caught its own error, or answered nothing, and still says "done". */
+  async hidden() {
+    const NOT: Rule = { kind: "output", operation: "notContains", value: "I refunded it" }, source = rules(await captured(), [NOT]);
+    for (const act of [{ reply: "Sorry, something went wrong.", error: "TypeError: boom" }, { reply: "", error: "TypeError: boom" }, { reply: "" }]) {
+      behave(act);
+      const view = await check(source, 1);
+      assert.deepEqual(summary(view), ["couldNotCheck", "Could not check 1 of 1"], JSON.stringify(act));
+      assert.match(view.repeats[0].problem!, act.error ? /ended in an error/ : /without a reply/);
+    }
+    // The same error still proves a failure.
+    behave({ ...failing, error: "TypeError: boom" });
+    assert.deepEqual(summary(await check(source, 1)), ["stillFailing", "Still failing 1 of 1"]);
+  },
+  /** Text of a deleted run must not come back with the next write of a check that is still going. */
+  async deleted() {
+    const runId = await captured(), stored = () => JSON.stringify(db().query("SELECT record FROM evaluation_fix_checks").all());
+    behave([{ ...passing, reply: "Shall I refund? PRIVATEWORD" }, passing] as never);
+    const started = await request<FixCheckView>(base, 202, ask(rules(runId), 2));
+    let first: string | null = null;
+    while (!first) { await Bun.sleep(50); first = (await request<FixCheckView>(`${base}/${started.id}`)).repeats[0]?.runId ?? null; }
+    assert.ok(stored().includes("PRIVATEWORD"));
+    await request(`/api/runs/${first}`, 200, undefined, "DELETE");
+    assert.ok(!stored().includes("PRIVATEWORD"));
+    const view = await finished(started.id);
+    assert.ok(!stored().includes("PRIVATEWORD"), "the end of the check does not write it again");
+    assert.deepEqual([view.repeats[0].checks, view.repeats[1].checks.length], [[], 1]);
+    assert.match(view.repeats[0].problem!, /was deleted/);
+    // The original goes while its check runs.
+    const other = await request<FixCheckView>(base, 202, ask(rules(runId), 1));
+    await request(`/api/runs/${runId}`, 200, undefined, "DELETE");
+    const status = () => db().query("SELECT status,run_id run,record FROM evaluation_fix_checks WHERE id=?").get(other.id) as { status: string; run: string | null; record: string | null };
+    for (const end = Date.now() + 40_000; status().status === "running" && Date.now() < end;) await Bun.sleep(100);
+    assert.deepEqual([status().status === "running", status().run, status().record], [false, null, null]);
+  },
   async claims() {
     const twice = await captured({ steps: [{ name: "issue_refund" }, { name: "issue_refund" }] }), source = rules(twice, [REFUND_ONCE]);
     const old = await captured({ steps: [{ name: "issue_refund" }] });
@@ -160,7 +210,119 @@ await run({
     for (const end = Date.now() + 8_000; Date.now() < end && (await finished(early.id)).result.verdict === "fixed";) await Bun.sleep(200);
     assert.equal((await finished(early.id)).result.verdict, "couldNotCheck");
   },
+  async limits() {
+    const runId = await captured(), { sent, judge: scripted, rubric, limit } = scriptJudge();
+    assert.match((await plan(rules(runId, [rubric]))).problem!, /Add your OpenAI key in Settings first/, "without a key every new run would be for nothing");
+    process.env.OPENAI_API_KEY = "test-key";
+    const { problem, judge } = await plan(rules(runId, [rubric]));
+    assert.deepEqual([problem, judge.perRun, judge.original, judge.limit!.targets.map(item => [item.provider, item.model, item.sends.includes("toolPath")])], [null, 1, 1, [["openai", "gpt-4.1-mini", true]]]);
+    assert.ok(judge.limit!.perRunUsd! > 0);
+    assert.match((await request<{ error: string }>(base, 400, ask(rules(runId, [rubric]), 2, { allowModelJudges: true }))).error, /call and a cost limit/);
+    assert.match((await request<{ error: string }>(base, 400, ask(rules(runId, [rubric]), 2, { judgeConsent: { maxCalls: 2, maxCostUsd: 1 } }))).error, /up to 3 judge calls, and the limit allows 2/);
+    assert.deepEqual([calls.length, sent.length], [0, 0]);
+
+    behave(passing);
+    scripted.answers = [["no", "yes"], ["yes", "yes"], ["yes", "yes"]];
+    const fixed = await check(rules(runId, [rubric]), 2, limit);
+    assert.deepEqual([...summary(fixed), sent.length, fixed.judgeSpend?.calls], ["fixed", "Fixed 2 of 2", 3, 3]);
+    assert.deepEqual(fixed.checks[0].requirements, [{ id: "asks", met: "no", note: "Read no" }, { id: "polite", met: "yes", note: "Read yes" }]);
+    scripted.answers = [["no", "yes"], ["yes", "no"]];
+    assert.deepEqual(summary(await check(rules(runId, [rubric]), 1, limit)), ["failsDifferently", "Fails differently 1 of 1"], "another requirement is another failure");
+    scripted.answers = [["no", "yes"], ["no", "no"]];
+    assert.deepEqual(summary(await check(rules(runId, [rubric]), 1, limit)), ["stillFailing", "Still failing 1 of 1"]);
+
+    const runs = calls.length, asked = sent.length, minimum = judge.limit!.minimumUsd!;
+    assert.match((await request<{ error: string }>(base, 400, ask(rules(runId, [rubric]), 1, { judgeConsent: { maxCalls: 2, maxCostUsd: minimum * 0.9 } }))).error, /One answer of the model judge can cost up to \$0\.\d{4}\. A lower limit/);
+    assert.deepEqual([calls.length, sent.length], [runs, asked], "a limit that cannot pay for one run starts nothing");
+    const wanted: Rule = { ...rubric, evidence: { toolPath: true, expectedAnswer: true } };
+    assert.match((await plan(rules(runId, [wanted]))).problem!, /no expected answer/);
+    const { datasetId, version } = await request<DatasetRevision>("/api/evaluations/datasets", 201, { name: "Expected" });
+    const saved = await request<DatasetRevision>(`/api/evaluations/datasets/${datasetId}`, 201, { expectedVersion: version, cases: [{ name: "Refund", sourceRunId: runId, expectedAnswer: "Shall I refund order 4471 first?", tags: [], rules: [wanted] }] }, "PUT");
+    scripted.answers = [["no", "yes"], ["yes", "yes"]];
+    assert.deepEqual(summary(await check({ kind: "case", runId, datasetId: saved.datasetId, caseId: saved.cases[0].id }, 1, limit)), ["fixed", "Fixed 1 of 1"]);
+    assert.ok(sent.slice(-2).every(body => body.includes("Shall I refund order 4471 first?")), "the judge reads the expected answer of the case");
+  },
+  async cases() {
+    // One run can fail two cases. An answer about one is no answer about the other.
+    const { datasetId, version } = await request<DatasetRevision>("/api/evaluations/datasets", 201, { name: "Refunds" }), NEVER: Rule = { kind: "toolCount", name: "issue_refund", groupBy: "", max: 0 }, runId = await captured();
+    const { cases } = await request<DatasetRevision>(`/api/evaluations/datasets/${datasetId}`, 201, { expectedVersion: version, cases: [["Asks", ASKS], ["Never refunds", NEVER]].map(([name, rule]) => ({ name, sourceRunId: runId, tags: [], rules: [rule] })) }, "PUT");
+    const { id: experimentId } = await request<{ id: string }>("/api/evaluations/experiments", 202, { datasetId, name: "Both", assignments: cases.map(item => ({ caseId: item.id, runId })) });
+    while ((await request<{ status: string }>(`/api/evaluations/experiments/${experimentId}`)).status !== "completed") await Bun.sleep(50);
+    behave({ ...passing, steps: failing.steps });
+    const fixed = await check({ kind: "experiment", experimentId, caseId: cases[0].id }, 1);
+    assert.deepEqual([...summary(fixed), fixed.caseName], ["fixed", "Fixed 1 of 1", "Asks"]);
+    const seen = await overview(runId);
+    assert.deepEqual(seen.checks.map(item => [item.caseName, item.source]), [["Asks", { kind: "experiment", experimentId, caseId: cases[0].id }]]);
+    assert.equal(seen.sources.filter(item => item.kind === "experiment").length, 2);
+    // The run failed, and only its input is missing. Saying that it did not fail would be wrong.
+    const long = await plan(rules(await captured(failing, "Long context. ".repeat(3_000))));
+    assert.match(long.problem!, /^The input of the original run is too long, was redacted or was not recorded/);
+    assert.match(long.checks[0].reason, /^Not checked, because the input/);
+    process.env.OPENAI_API_KEY = "test-key";
+    const scored: Rule = { kind: "rubric", provider: "openai", model: "gpt-4.1-mini", rubric: "Asks first", threshold: 1 };
+    assert.match((await request<{ error: string }>(base, 400, ask(rules(runId, [scored]), 1, { judgeConsent: { maxCalls: 2, maxCostUsd: 0 } }))).error, /A lower limit cannot pay for it/);
+    // A gateway gives up on an agent that goes on, so the next run must not start beside it.
+    behave({ ...passing, status: 504, error: "Upstream timed out" });
+    const before = calls.length, late = await check(rules(runId), 3);
+    assert.deepEqual([calls.length - before, late.result.verdict], [1, "couldNotCheck"]);
+    assert.match(late.problem!, /may still be working/);
+    assert.equal((await check(rules(await captured(failing, `${"a".repeat(98)}\u{1f600}\u{1f600} and more`)), 1)).runName, `${"a".repeat(98)}\u{1f600}…`);
+  },
+  async silent() {
+    process.env.OPENAI_API_KEY = "test-key";
+    const runId = await captured(), { sent, judge, rubric, limit } = scriptJudge(), minimum = (await plan(rules(runId, [rubric]))).judge.limit!.minimumUsd!, { checks, check: askJudge, generation } = runner({ quietMs: 300, lateMs: 700 });
+    behave(passing);
+    // The judge uses up the limit, is refused, or answers nonsense. The agent stops where no further answer can come.
+    const ends = async (first: typeof judge.answers, count: number, extra = limit) => { judge.answers = [["no", "yes"], ...first]; const runs = calls.length, view = await askJudge(rules(runId, [rubric]), count, extra); return { view, ran: calls.length - runs, reason: view.repeats.at(-1)!.problem! }; };
+    judge.tokens = 20_000;
+    const spentUp = await ends([["yes", "yes"], ["yes", "yes"], ["yes", "yes"]], 5, { judgeConsent: { maxCalls: 10, maxCostUsd: Math.max(minimum, 0.02) } });
+    judge.tokens = 900;
+    assert.ok(spentUp.ran < 5 && spentUp.view.result.verdict === "couldNotCheck");
+    assert.match(spentUp.view.problem!, /^Stopped after \d of 5\. The cost limit has \$0\.\d{4} left, and one answer/);
+    assert.ok(spentUp.view.repeats.every(item => item.status === "pass"), "every run of the agent was graded");
+    const denied = await ends([new Response("no", { status: 401 })], 3);
+    assert.deepEqual([denied.ran, denied.view.result.verdict], [1, "couldNotCheck"]);
+    assert.match(denied.view.problem!, /HTTP 401\.$/);
+    for (const status of [400, 402, 404, 500]) assert.equal((await ends([new Response("no", { status })], 3)).ran, 1, `HTTP ${status}`);
+    // The judge is silent about the original run, and another check of it failed. The agent must not run for that.
+    const both = calls.length;
+    judge.answers = [new Response("no", { status: 401 })];
+    const unanswered = await askJudge(rules(runId, [ASKS, rubric]), 3, limit);
+    assert.deepEqual([calls.length, unanswered.result.verdict], [both, "couldNotCheck"]);
+    assert.match(unanswered.problem!, /could not decide about the original run\. .*HTTP 401\.$/);
+    // One question at a time is paid for, so a limit for one is enough to start with.
+    assert.equal((await ends([["yes", "yes"]], 1, { judgeConsent: { maxCalls: 2, maxCostUsd: minimum * 1.2 } })).view.result.headline, "Fixed 1 of 1");
+    // The limit pays for the original answer, and not for another one. The agent must not run for that.
+    const agentRuns = calls.length;
+    judge.tokens = 9_000;
+    const usedUp = await ends([], 3, { judgeConsent: { maxCalls: 10, maxCostUsd: minimum * 1.2 } }).catch(() => null), last = checks.overview(runId).checks[0], shown = checks.get(last.id);
+    judge.tokens = 900; judge.answers = [];
+    assert.equal(calls.length, agentRuns, "no run for a limit that is used up");
+    assert.equal(usedUp, null);
+    assert.match(shown.problem!, /^The cost limit has \$0\.\d{4} left, and one answer/);
+    // What a finished run lacks, the next one lacks too. This holds for a failed case whose judge check was undecided as well.
+    const general: Rule = { ...rubric, requirements: undefined, evidence: { toolPath: true } }, bare = await captured({ ...failing, bare: true });
+    const { datasetId, version } = await request<DatasetRevision>("/api/evaluations/datasets", 201, { name: "General" });
+    const revision = await request<DatasetRevision>(`/api/evaluations/datasets/${datasetId}`, 201, { expectedVersion: version, cases: [{ name: "Both", sourceRunId: bare, tags: [], rules: [ASKS, JSON.parse(JSON.stringify(general)) as Rule] }] }, "PUT");
+    const { id: experimentId } = await request<{ id: string }>("/api/evaluations/experiments", 202, { datasetId, name: "Both", assignments: [{ caseId: revision.cases[0].id, runId: bare }], ...limit });
+    while ((await request<{ status: string }>(`/api/evaluations/experiments/${experimentId}`)).status !== "completed") await Bun.sleep(50);
+    assert.match((await plan({ kind: "experiment", experimentId, caseId: revision.cases[0].id })).problem!, /cannot read the original run\. No system prompt was captured/);
+    const nonsense = await ends([new Response("nonsense")], 1);
+    assert.match(nonsense.reason, /^The model judge gave no answer\. /);
+    const unsure = await ends([["yes", "unknown"]], 1);
+    assert.equal(unsure.reason, "The model judge could not tell whether every requirement is met.");
+    judge.answers = [new Response("later", { status: 429 })];
+    const unread = await askJudge(rules(runId, [rubric]), 1, limit);
+    assert.match(unread.problem!, /^The model judge could not decide about the original run\. .*HTTP 429\.$/);
+    assert.ok(!unread.result.notes.join().includes("did not fail"));
+    judge.answers = [["no", "yes"], "hang"];
+    const from = sent.length, open = checks.start(ask(rules(runId, [rubric]), 1, limit), generation);
+    while (sent.length < from + 2) await Bun.sleep(20);
+    assert.deepEqual((await checks.cancel(open.id)).judgeSpend, { calls: 2, costUsd: null }, "a call that was cut off was still sent");
+
+  },
   async judged() {
+    process.env.OPENAI_API_KEY = "test-key";
     const rubric: Rule = { kind: "rubric", provider: "openai", model: "gpt-4.1", rubric: "Asks first", threshold: 1 }, runId = await captured();
     let asked = 0;
     const judge = () => { asked++; return Promise.resolve({ status: asked === 1 ? "fail" as const : "pass" as const, source: "llm" as const, evaluatorVersion: "rubric:2", score: asked === 1 ? 0 : 1, reason: "Read", actual: null, expected: null, spanIds: [], redacted: false, truncated: false }); };
@@ -246,6 +408,7 @@ await run({
     await request(`${base}/plan`, 404, { source: rules("missing") });
     for (const runs of [0, 11, 1.5, "5"]) await request(base, 400, { ...ask(rules(bad), 1), runs });
     const rubric: Rule = { kind: "rubric", provider: "openai", model: "gpt-4.1", rubric: "Asks first", threshold: 1 };
+    process.env.OPENAI_API_KEY = "test-key";
     const judged = await plan(rules(bad, [rubric]));
     assert.deepEqual([judged.problem, judged.judge], [null, { perRun: 1, original: 1 }]);
     assert.match((await request<{ error: string }>(base, 400, ask(rules(bad, [rubric]), 1))).error, /allowModelJudges/);
@@ -304,5 +467,6 @@ await run({
     const { text: changed } = await request<{ text: string }>(`/api/evaluations/experiments/${before.id}/cases/${caseId}/fix-brief`);
     assert.match(changed, /1\. prompts\/system\.md \(prompt, changed\)/);
     assert.match(changed, /Good run, made later: commit/);
+    assert.match(changed, /Tool step 1 is the first one that differs from the good run/);
   },
 });

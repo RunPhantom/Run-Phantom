@@ -1,13 +1,14 @@
 import { existsSync, fstatSync, statSync } from "node:fs";
 import path from "node:path";
-import { createInterface } from "node:readline/promises";
+import { isatty } from "node:tty";
+import { askInTerminal } from "./ask";
 import { MAX_PASSES } from "./batch-fold";
 import { compareCode } from "./code-change";
 import { recordCodeVersion, rewrittenFiles, type RecordedCode } from "./code-version";
 import { commandEnvironment, shellEnvironment } from "./command-environment";
 import { CommandProcess, findProgram, type Exit } from "./command-process";
 import { COMMAND_LIMITS as C, type CommandEnd, type CommandSession, type CommandSessionRequest } from "./command-run-protocol";
-import { apply, assertNewReport, Daemon, decide, differs, EVALUATIONS, findBaseline, number, parseFlags, plural, printDifference, readFileCases, say, Stop, stop, type Flags, type Kind, type ReportFormat } from "./cli";
+import { apply, assertNewReport, Daemon, decide, differs, EVALUATIONS, findBaseline, number, parseFlags, plural, printDifference, readFileCases, say, sayJudges, Stop, stop, stopLate, type Flags, type Kind, type ReportFormat } from "./cli";
 import { decimalSum } from "./decimal";
 import { EXECUTION_LIMITS as L } from "./execution-protocol";
 import { tightenGate } from "./gate";
@@ -41,7 +42,8 @@ OPTIONS
     --runs N               Run each case 1 to ${MAX_PASSES} times.
     --needs N              How many of those runs must pass. All of them by default. A must-pass case always needs all.
     --call-timeout S       Time for one run, ${C.MIN_RUN_SECONDS} to ${C.MAX_RUN_SECONDS} seconds. ${C.DEFAULT_RUN_SECONDS} by default.
-    --trace-wait S         Wait for a trace that arrives after your command has ended, 0 to 30 seconds. 10 by default.
+    --trace-wait S         Always wait this long for late steps before grading, 0 to 30 seconds. Without it, up to 10
+                           seconds for a missing trace, and no longer once every trace looks finished.
     --keep-going           Go on when the first run cannot be checked. Otherwise the rest is not started.
     --apply                Save the file as a new revision when the saved dataset differs from it.
     --allow-judges, --max-judge-calls N, --max-judge-cost-usd X
@@ -61,7 +63,7 @@ EXIT CODES
 const KINDS: Record<string, Kind> = { "--url": "text", "--apply": "switch", "--allow-side-effects": "switch", "--stop-after-usd": "text", "--case": "list", "--runs": "text", "--needs": "text", "--call-timeout": "text", "--trace-wait": "text", "--keep-going": "switch",
   "--allow-judges": "switch", "--max-judge-calls": "text", "--max-judge-cost-usd": "text", "--baseline": "text", "--min-pass-rate": "text", "--must-pass": "list", "--format": "text", "--output": "text" };
 interface Plan {
-  runs: number; needs: number; timeoutMs: number; traceWaitMs: number; stopAfterUsd: number | undefined; keys: string[] | undefined; keepGoing: boolean;
+  runs: number; needs: number; timeoutMs: number; traceWaitMs: number; traceWaitFull: boolean; stopAfterUsd: number | undefined; keys: string[] | undefined; keepGoing: boolean;
   judges: JudgeConsent | undefined; baseline: string | undefined; gate: Partial<GatePolicy>; format: ReportFormat; output: string | undefined;
 }
 function parsePlan(flags: Flags): Plan {
@@ -74,7 +76,7 @@ function parsePlan(flags: Flags): Plan {
   const format = text.get("--format") ?? (text.has("--output") ? "json" : "text");
   if (format !== "json" && format !== "junit" && format !== "markdown" && (format !== "text" || text.has("--format"))) return stop("--format must be json, junit or markdown.");
   const minPassRate = number(flags, "--min-pass-rate", 0, 1), mustPassTags = lists.get("--must-pass");
-  return { runs, needs: number(flags, "--needs", 1, runs, true) ?? runs, timeoutMs: Math.round((number(flags, "--call-timeout", C.MIN_RUN_SECONDS, C.MAX_RUN_SECONDS) ?? C.DEFAULT_RUN_SECONDS) * 1000), traceWaitMs: Math.round(traceWait * 1000),
+  return { runs, needs: number(flags, "--needs", 1, runs, true) ?? runs, timeoutMs: Math.round((number(flags, "--call-timeout", C.MIN_RUN_SECONDS, C.MAX_RUN_SECONDS) ?? C.DEFAULT_RUN_SECONDS) * 1000), traceWaitMs: Math.round(traceWait * 1000), traceWaitFull: traceWait > 0 && text.has("--trace-wait"),
     stopAfterUsd, keys: lists.get("--case"), keepGoing: on.has("--keep-going"), judges: maxCalls !== undefined && maxCostUsd !== undefined ? { maxCalls, maxCostUsd } : undefined, baseline: text.get("--baseline"),
     gate: { ...(minPassRate === undefined ? {} : { minPassRate }), ...(mustPassTags ? { mustPassTags } : {}) }, format, output: text.get("--output") };
 }
@@ -140,10 +142,8 @@ class Interrupt {
 
 async function consent(allowed: boolean, runs: number, interrupt: Interrupt): Promise<void> {
   if (allowed) return;
-  if (!process.stdin.isTTY || !process.stderr.isTTY) stop("Nothing was started. Add --allow-side-effects to accept this.");
-  const prompt = createInterface({ input: process.stdin, output: process.stderr });
-  prompt.once("SIGINT", () => interrupt.interrupt());
-  const answer = await prompt.question(`\nStart ${plural(runs, "run")}? [y/N] `, { signal: interrupt.signal }).catch(() => "").finally(() => { prompt.close(); });
+  if (!isatty(0) || !isatty(2)) stop("Nothing was started. Add --allow-side-effects to accept this.");
+  const answer = await askInTerminal(`\nStart ${plural(runs, "run")}? [y/N] `, { signal: interrupt.signal, onInterrupt: () => interrupt.interrupt() });
   if (!/^y(?:es)?$/i.test(answer.trim())) stop("Nothing was started.");
 }
 
@@ -152,8 +152,13 @@ interface Outcome { session: CommandSession; early: string | null }
 const SHOWN_FILES = 5;
 const listed = (files: readonly string[]) => `${files.slice(0, SHOWN_FILES).join(", ")}${files.length > SHOWN_FILES ? ` and ${files.length - SHOWN_FILES} more` : ""}`;
 
-/** The person may send what is printed here to a file in the same folder. It grows with every line and is not part of the code. */
-function isOwnOutput(file: string): boolean {
+/**
+ * The person may send what is printed here to a file in the repository. It grows with every line and is not part of the
+ * code. The names start at the top of the repository, which is this folder or one above it.
+ */
+function isOwnOutput(folder: string, name: string): boolean {
+  const above = path.dirname(folder), file = path.join(folder, name);
+  if (above !== folder && isOwnOutput(above, name)) return true;
   try {
     const { dev, ino } = statSync(file);
     return [1, 2].some(descriptor => { const own = fstatSync(descriptor); return own.isFile() && own.dev === dev && own.ino === ino; });
@@ -172,8 +177,8 @@ class Runner {
   /** Settles once the session has what is asked for, and reports that this command is still here. */
   async #until(session: CommandSession, ready: (session: CommandSession) => boolean): Promise<CommandSession> {
     for (let current = session; ; current = await this.daemon.read<CommandSession>(`${SESSIONS}/${session.id}`)) {
+      if (current.status === "cancelled") stop(current.problem ?? "Run Phantom stopped this command run.");
       if (ready(current)) return current;
-      if (current.status !== "running") stop(current.problem ?? "Run Phantom stopped this command run.");
       await this.interrupt.pause(POLL_MS);
     }
   }
@@ -191,7 +196,7 @@ class Runner {
           early = await this.#one(base, item, pass);
           if (early !== null) break;
         }
-        say(`Waiting for traces and checking ${this.plan.runs > 1 ? `pass ${pass} of ${this.plan.runs}` : "the results"}.`);
+        say(`Waiting for traces and checking ${this.plan.runs > 1 ? `run ${pass} of ${this.plan.runs} of each case` : "the results"}.`);
         session = await this.#until(await this.daemon.read<CommandSession>(`${base}/grade`, early === null ? {} : { stop: true }), current => current.experimentIds.length === pass);
         this.#explain(session, pass);
       }
@@ -201,7 +206,7 @@ class Runner {
       const last = await this.daemon.find<CommandSession>(`${base}/cancel`, {}, AbortSignal.timeout(CANCEL_MS)).catch(() => null);
       if (cause instanceof Stop && this.interrupt.signal.aborted) {
         const saved = last?.experimentIds.length ?? 0, kept = !last ? "Run Phantom did not answer, so it is not known whether a result was saved." : !saved ? "No result was saved."
-          : saved === this.plan.runs ? "The result had already been saved, and you can open it in the app." : `${plural(saved, "finished pass", "finished passes")} of ${this.plan.runs} stayed saved, which is not enough for a decision.`;
+          : saved === this.plan.runs ? "The result had already been saved, and you can open it in the app." : `${saved} of ${this.plan.runs} runs of each case stayed saved, which is not enough for a decision.`;
         stop(`Stopped after ${this.#done} of ${plural(this.#total, "run")}. ${kept} What your command already did cannot be undone.`);
       }
       throw cause;
@@ -245,7 +250,7 @@ class Runner {
       if (first && !trace.usable) early = `The first run left nothing to check. ${trace.reason} Fix this first, or add --keep-going.`;
       else if (first && !trace.inputMatches) early = `The first run could not be checked. ${WRONG_INPUT} Fix this first, or add --keep-going.`;
     }
-    say(`${String(this.#done).padStart(String(this.#total).length)} of ${this.#total}  ${item.name}${plan.runs > 1 ? `, pass ${pass}` : ""}: ${how(exit, timedOut, plan.timeoutMs)} after ${took}${cost}`);
+    say(`${String(this.#done).padStart(String(this.#total).length)} of ${this.#total}  ${item.name}${plan.runs > 1 ? `, run ${pass}` : ""}: ${how(exit, timedOut, plan.timeoutMs)} after ${took}${cost}`);
     if (exit.leftovers) say("        Stopped processes that this run had left in the background.");
     // Without other runs to stop, the result of this one already says that it could not be checked.
     if (changed !== null) { if (left) early = changed; else say(changed); }
@@ -258,7 +263,7 @@ class Runner {
     const now = await recordCodeVersion(this.start.cwd, { signal: this.interrupt.signal }).catch(() => null);
     if (!now?.version) return `Your code could not be read again after this run, so nobody can say that it stayed the same. ${now?.problem ?? ""}`.trim();
     const { files, unclear } = compareCode(before.version, now.version);
-    const changed = [...new Set([...files.map(file => file.path), ...unclear, ...rewrittenFiles(before, now)])].filter(file => !isOwnOutput(path.join(this.start.cwd, file)));
+    const changed = [...new Set([...files.map(file => file.path), ...unclear, ...rewrittenFiles(before, now)])].filter(file => !isOwnOutput(this.start.cwd, file));
     return changed.length ? `Files changed while your command ran: ${listed(changed)}. The runs did not all use the same code. A file that your agent or a log writes belongs in .gitignore.` : null;
   }
 
@@ -323,7 +328,7 @@ async function exec(flags: Flags, words: string[], defaultUrl: string, interrupt
   if (plan.runs > 1) say(`  Each case runs ${plan.runs} times, so its side effects can happen ${plan.runs} times. ${plan.needs} of ${plan.runs} must pass.`);
   say(plan.stopAfterUsd === undefined ? "  There is no cost limit. --stop-after-usd N stops before the next run once the captured cost reaches N."
     : `  Stops before the next run once the captured cost reaches ${plan.stopAfterUsd} USD, or when a cost is unknown. The run in progress can go over.`);
-  if (rubrics && plan.judges) say(`  Up to ${plan.judges.maxCalls} judge calls and ${plan.judges.maxCostUsd} USD on top. Responses are sent to the judge's provider.`);
+  if (rubrics && plan.judges) sayJudges(chosen, plan.judges);
   if (silent.length) say(`  ${plural(silent.length, "case has", "cases have")} no input and cannot be run: ${silent.map(item => item.name).join(", ")}.`);
   if (wantedKeys && chosen.length < dataset.cases.length) say("  Only some cases run, so the result cannot decide a release.");
   await consent(flags.on.has("--allow-side-effects"), runs, interrupt);
@@ -335,12 +340,12 @@ async function exec(flags: Flags, words: string[], defaultUrl: string, interrupt
   const baseline = plan.baseline && await findBaseline(daemon, plan.baseline, revision, OTHER_BASELINE), cases = wantedKeys ? revision.cases.filter(item => item.key !== undefined && wantedKeys.has(item.key)) : revision.cases;
   say();
   const runner = new Runner(daemon, plan, { program: found.path, args: words.slice(1), cwd, env }, cases.filter(item => item.input !== null), interrupt);
-  const { session, early } = await runner.run({ datasetId, version: revision.version, datasetHash: revision.hash, label: commandLabel(words), runsPerCase: plan.runs, minPassing: plan.needs, traceWaitMs: plan.traceWaitMs,
+  const { session, early } = await runner.run({ datasetId, version: revision.version, datasetHash: revision.hash, label: commandLabel(words), runsPerCase: plan.runs, minPassing: plan.needs, traceWaitMs: plan.traceWaitMs, ...(plan.traceWaitFull ? { traceWaitFull: true as const } : {}),
     ...(wantedKeys ? { caseIds: cases.map(item => item.id) } : {}), ...(rubrics && plan.judges ? { judgeConsent: plan.judges } : {}) });
   say();
   const code = await decide(daemon, { experimentIds: session.experimentIds, baseline, policy, format: plan.format, output: plan.output, confirm: async () => {
     const { lateCases } = await daemon.read<CommandSession>(`${SESSIONS}/${session.id}`);
-    if (lateCases.length) stop(`The trace of ${plural(lateCases.length, "case")} changed after grading: ${lateCases.join(", ")}. Run again with a longer --trace-wait.`);
+    if (lateCases.length) stopLate(lateCases, plan);
   } });
   if (baseline) await printCodeChange(daemon, baseline === "approved" ? (await approvedBaseline(daemon, datasetId))?.experimentId : baseline, session.experimentIds[0]);
   if (early !== null) say(`Stopped early. ${early}`);

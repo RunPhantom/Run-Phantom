@@ -459,3 +459,272 @@ test("Save from the More menu on a phone takes focus and gives it back, and a ta
   await more.click();
   await expect(page.getByRole("menuitem", { name: /^Saved?$/ })).toHaveCount(0);
 });
+
+test("on a phone the note form is whole, and a new folder does not reopen the menu", async ({ page, runPhantom }) => {
+  await seedThree(runPhantom.url);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${runPhantom.url}/runs/${CHEAP}`);
+  const more = page.getByRole("button", { name: "More actions" });
+  await more.click();
+  await page.getByRole("menuitem", { name: "Annotate" }).click();
+  const note = page.getByRole("dialog", { name: "Annotate run" });
+  for (const name of [/issue$/, /good$/, /^Cancel$/]) await expect(note.getByRole("button", { name })).toBeInViewport({ ratio: 1 });
+  await page.keyboard.press("Escape");
+  await expect(more).toBeFocused();
+  for (const width of [390, 900]) {
+    await page.setViewportSize({ width, height: 844 });
+    if (width === 390) { await more.click(); await page.getByRole("menuitem", { name: /^Saved?$/ }).click(); } else await page.getByRole("button", { name: "Saved", exact: true }).click();
+    const folders = page.getByRole("dialog", { name: /folder$/ });
+    await folders.getByRole("button", { name: /New folder/ }).click();
+    await page.keyboard.type(`Folder ${width}`);
+    await page.keyboard.press("Enter");
+    await expect(folders).toHaveCount(0);
+    await expect(width === 390 ? more : page.getByRole("button", { name: "Saved", exact: true })).toBeFocused();
+    await expect(page.getByRole("menu")).toHaveCount(0);
+  }
+});
+
+test("the sorted column stays in a narrow window, and closing a row menu does not open a run", async ({ page, runPhantom }) => {
+  await seedThree(runPhantom.url);
+  await page.setViewportSize({ width: 1024, height: 768 });
+  for (const [sort, name] of [["cost", "Cost"], ["errors", "Errors"], ["tokens", "Tokens"]]) {
+    await page.goto(`${runPhantom.url}/runs?sort=${sort}`);
+    await expect(page.getByRole("columnheader", { name: new RegExp(name!, "i") })).toHaveAttribute("aria-sort", "descending");
+    expect(await page.locator("div:has(> [role=grid])").evaluate(element => element.scrollWidth - element.clientWidth)).toBe(0);
+  }
+  await rows(page).first().hover();
+  await rows(page).first().getByRole("button", { name: /^Actions for/ }).click();
+  await expect(page.getByRole("menu")).toBeVisible();
+  await rows(page).nth(2).click({ position: { x: 120, y: 12 } });
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  await expect(page).toHaveURL(/\/runs\?sort=tokens$/);
+  await rows(page).nth(2).click({ position: { x: 120, y: 12 } });
+  await expect(page).toHaveURL(/\/runs\/[0-9a-f]{32}/);
+});
+
+test("Create regression case is readable in the run header and opens beside the run", async ({ page, runPhantom }) => {
+  await seedThree(runPhantom.url);
+  for (const [width, height] of [[1440, 900], [390, 844]] as const) {
+    await page.setViewportSize({ width, height });
+    await page.goto(`${runPhantom.url}/runs/${BROKEN}`);
+    const create = page.getByRole("button", { name: "Create regression case" });
+    await expect(create.getByText("Create regression case")).toBeInViewport({ ratio: 1 });
+    const [first, last] = [await create.boundingBox(), await page.getByRole("button", { name: "More actions" }).boundingBox()];
+    expect(Math.abs(first!.y - last!.y)).toBeLessThan(8);
+    await create.click();
+    await expect(page.getByRole("dialog", { name: "Create regression case" })).toBeVisible();
+    await expect(page).toHaveURL(new RegExp(`/runs/${BROKEN}$`));
+  }
+});
+
+test("on a phone only the list scrolls, never the page around it", async ({ page, runPhantom }) => {
+  for (let index = 0; index < 40; index++) await postRun(runPhantom.url, { id: `c${String(index).padStart(31, "0")}`, agent: "shop_agent", input: `Order ${index}`, inputTokens: 10, outputTokens: 5, durationMs: 500, startedAgoMs: HOUR + index * 60_000 });
+  for (const width of [390, 820]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`${runPhantom.url}/runs`);
+    const list = page.locator("[data-run-cards]");
+    await expect(list.locator("li").first()).toBeVisible();
+    expect(await list.evaluate(element => { for (let above = element.parentElement; above; above = above.parentElement) if (above.scrollHeight > above.clientHeight + 1 && above !== document.documentElement) return above.className; return null; })).toBeNull();
+  }
+});
+
+test("the highlight stays with its run, a menu closes with its row, and a failed list says so", async ({ page, runPhantom }) => {
+  for (let index = 0; index < 40; index++) await postRun(runPhantom.url, { id: `d${String(index).padStart(31, "0")}`, agent: "shop_agent", input: `Order ${index}`, inputTokens: 10, outputTokens: 5, durationMs: 500, startedAgoMs: HOUR + index * 60_000 });
+  await page.goto(`${runPhantom.url}/runs`);
+  await page.getByRole("grid").focus();
+  const id = await rows(page).first().getAttribute("data-run-id");
+  await page.keyboard.press("Shift+F10");
+  await postRun(runPhantom.url, { id: PRICEY, agent: "shop_agent", input: "Newest", inputTokens: 10, outputTokens: 5, durationMs: 500, startedAgoMs: 1000 });
+  await expect(page.getByRole("button", { name: "1 new run" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(rows(page).first()).toHaveAttribute("data-run-id", PRICEY);
+  await expect(page.locator("[role=row][data-active]")).toHaveAttribute("data-run-id", id!);
+  await page.keyboard.press("Shift+F10");
+  await expect(page.getByRole("menu")).toBeVisible();
+  await page.locator("div:has(> [role=grid])").evaluate(element => { element.scrollTop = 160; });
+  await expect(page.getByRole("menu")).toHaveCount(0);
+  // From the keyboard the highlighted run comes back into view with its menu.
+  await page.locator("div:has(> [role=grid])").evaluate(element => { element.scrollTop = element.scrollHeight; });
+  await page.keyboard.press("Shift+F10");
+  await expect(page.getByRole("menuitem", { name: "Open run" })).toBeFocused();
+  await expect(page.locator(`[role=row][data-run-id="${id}"]`)).toBeInViewport();
+  await page.keyboard.press("Escape");
+
+  await page.goto(`${runPhantom.url}/runs?status=failed`);
+  await page.getByRole("button", { name: "Clear filters" }).first().click();
+  await expect(page.getByRole("textbox", { name: "Search runs" })).toBeFocused();
+  await page.route(/\/api\/runs\?/, route => route.fulfill({ status: 500, json: { error: "Disk error" } }));
+  await page.goto(`${runPhantom.url}/runs`);
+  await expect(page.getByText("Runs not loaded")).toBeVisible();
+  await expect(page.getByText("Live", { exact: true })).toHaveCount(0);
+});
+
+test("new runs come into view although a run further down is highlighted, and a deleted highlight moves once", async ({ page, runPhantom }) => {
+  for (let index = 0; index < 45; index++) await postRun(runPhantom.url, { id: `e${String(index).padStart(31, "0")}`, agent: "shop_agent", input: `Order ${index}`, inputTokens: 10, outputTokens: 5, durationMs: 500, startedAgoMs: HOUR + index * 60_000 });
+  const fresh = (id: string) => postRun(runPhantom.url, { id, agent: "shop_agent", input: "Newest", inputTokens: 10, outputTokens: 5, durationMs: 500, startedAgoMs: 1000 });
+  await page.goto(`${runPhantom.url}/runs`);
+  await expect(rows(page).first()).toBeVisible();
+  for (let step = 0; step < 36; step++) await page.keyboard.press("j");
+  await expect(page.getByText("Paused", { exact: true })).toBeVisible();
+  const highlighted = await page.locator("[role=row][data-active]").getAttribute("data-run-id");
+  await fresh(PRICEY);
+  await page.getByRole("button", { name: "1 new run" }).click();
+  await expect(page.locator(`[role=row][data-run-id="${PRICEY}"]`)).toBeInViewport();
+  await expect(page.getByText("Live", { exact: true })).toBeVisible();
+  await page.keyboard.press("k");
+  await page.keyboard.press("j");
+  await expect(page.locator("[role=row][data-active]")).toHaveAttribute("data-run-id", highlighted!);
+  await expect(page.locator("[role=row][data-active]")).toBeInViewport();
+
+  expect((await page.request.delete(`${runPhantom.url}/api/runs/${highlighted}`)).ok()).toBe(true);
+  await expect(page.locator(`[role=row][data-run-id="${highlighted}"]`)).toHaveCount(0);
+  const next = await page.locator("[role=row][data-active]").getAttribute("data-run-id");
+  await page.locator("div:has(> [role=grid])").evaluate(element => { element.scrollTop = 0; });
+  await fresh(CHEAP);
+  await expect(page.locator(`[role=row][data-run-id="${CHEAP}"]`)).toBeInViewport();
+  await page.keyboard.press("k");
+  await page.keyboard.press("j");
+  await expect(page.locator("[role=row][data-active]")).toHaveAttribute("data-run-id", next!);
+});
+
+test("a normal run name is whole at every width", async ({ page, runPhantom }) => {
+  await seedThree(runPhantom.url);
+  for (const width of [1440, 1280, 1024, 768, 390]) {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(`${runPhantom.url}/runs/${PRICEY}`);
+    const title = page.locator("[data-run-header-title]").getByText("research_agent");
+    await expect(title).toBeVisible();
+    expect(await title.evaluate(element => element.scrollWidth - element.clientWidth), `at ${width}px`).toBeLessThanOrEqual(0);
+  }
+});
+
+test.describe("touch", () => {
+  test.use({ hasTouch: true });
+  test("Save opens whole on a tablet, and the actions of a small phone share one row", async ({ page, runPhantom }) => {
+    await seedThree(runPhantom.url);
+    for (const width of [768, 834]) {
+      await page.setViewportSize({ width, height: 1024 });
+      await page.goto(`${runPhantom.url}/runs/${width === 768 ? BROKEN : PRICEY}`);
+      await page.getByRole("button", { name: "Save", exact: true }).tap();
+      await expect(page.getByRole("dialog", { name: /folder$/ })).toBeInViewport({ ratio: 1 });
+      await page.keyboard.press("Escape");
+    }
+    for (const width of [390, 375, 360]) {
+      await page.setViewportSize({ width, height: 667 });
+      await page.goto(`${runPhantom.url}/runs/${CHEAP}`);
+      const [create, more] = [page.getByRole("button", { name: "Create regression case" }), page.getByRole("button", { name: "More actions" })];
+      await expect(create).toBeInViewport({ ratio: 1 });
+      expect(Math.abs((await create.boundingBox())!.y - (await more.boundingBox())!.y), `at ${width}px`).toBeLessThan(8);
+    }
+  });
+});
+
+test("the words and the count of a choice work like its checkbox, by mouse and by touch", async ({ browser, page, runPhantom }) => {
+  await seedThree(runPhantom.url);
+  await page.goto(`${runPhantom.url}/runs`);
+  await page.getByRole("button", { name: "Status", exact: true }).click();
+  await page.locator("label", { hasText: "Failed" }).click({ position: { x: 48, y: 16 } });
+  await expect(page).toHaveURL(/status=failed$/);
+  await page.locator("label", { hasText: "Completed" }).locator("span").last().click();
+  await expect(page.getByRole("button", { name: "Status: 2 chosen" })).toBeVisible();
+  await page.getByRole("button", { name: "Display" }).click();
+  await page.locator("label", { hasText: "Steps" }).click({ position: { x: 48, y: 16 } });
+  await expect(page.getByRole("group", { name: "Table display" }).getByRole("checkbox", { name: "Steps" })).toBeChecked();
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const small = await phone.newPage();
+  await small.goto(`${runPhantom.url}/runs`);
+  await small.getByRole("button", { name: "Filters" }).tap();
+  await small.getByRole("button", { name: "Status", exact: true }).tap();
+  await small.locator("label", { hasText: "Failed" }).tap({ position: { x: 48, y: 16 } });
+  await expect(small).toHaveURL(/status=failed$/);
+  await phone.close();
+  // Search has no input column, so its rows always show the ID.
+  await page.goto(`${runPhantom.url}/search?q=billing`);
+  await expect(page.locator("[data-run-short-id]").first()).toBeVisible();
+  await expect(page.locator("[data-run-short-id]").last()).toBeVisible();
+});
+
+test("closing a toolbar menu does not open the run under the pointer", async ({ browser, page, runPhantom }) => {
+  await seedThree(runPhantom.url);
+  await page.goto(`${runPhantom.url}/runs`);
+  for (const name of ["Status", "Display"]) {
+    await page.getByRole("button", { name, exact: true }).click();
+    await rows(page).nth(1).click({ position: { x: 60, y: 12 } });
+    await expect(page.getByRole("button", { name, exact: true })).toHaveAttribute("aria-expanded", "false");
+    await expect(page).toHaveURL(/\/runs$/);
+  }
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  const small = await phone.newPage();
+  await small.goto(`${runPhantom.url}/runs`);
+  await small.getByRole("button", { name: "Filters" }).tap();
+  await small.getByRole("button", { name: "Status", exact: true }).tap();
+  const card = small.locator("[data-run-cards] li").last(), box = (await card.boundingBox())!;
+  await small.touchscreen.tap(box.x + box.width - 12, box.y + box.height / 2);
+  await expect(small.getByRole("button", { name: "Status", exact: true })).toHaveAttribute("aria-expanded", "false");
+  await small.waitForTimeout(500);
+  await expect(small).toHaveURL(/\/runs$/);
+  await small.touchscreen.tap(box.x + box.width - 12, box.y + box.height / 2);
+  await expect(small).toHaveURL(/\/runs\/[0-9a-f]{32}/);
+  await phone.close();
+});
+
+test("every action of the More menu can be reached on a short phone", async ({ browser, runPhantom }) => {
+  await seedThree(runPhantom.url);
+  const phone = await browser.newContext({ viewport: { width: 375, height: 560 }, hasTouch: true, isMobile: true });
+  const page = await phone.newPage();
+  await page.goto(`${runPhantom.url}/runs/${CHEAP}`);
+  await page.getByRole("button", { name: "More actions" }).tap();
+  const menu = page.getByRole("menu", { name: "Run actions" });
+  const box = (await menu.boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(560);
+  await menu.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  await expect(menu.getByRole("menuitem", { name: "Delete run" })).toBeInViewport({ ratio: 1 });
+  await phone.close();
+});
+
+test("a slow press on another row's menu button opens that row's menu although runs are waiting", async ({ page, runPhantom }) => {
+  for (let index = 0; index < 12; index++) await postRun(runPhantom.url, { id: `f${String(index).padStart(31, "0")}`, agent: "shop_agent", input: `Order ${index}`, inputTokens: 10, outputTokens: 5, durationMs: 500, startedAgoMs: HOUR + index * 60_000 });
+  await page.goto(`${runPhantom.url}/runs`);
+  await rows(page).nth(1).hover();
+  await rows(page).nth(1).getByRole("button", { name: /^Actions for/ }).click();
+  await postRun(runPhantom.url, { id: PRICEY, agent: "shop_agent", input: "Newest", inputTokens: 10, outputTokens: 5, durationMs: 500, startedAgoMs: 1000 });
+  await expect(page.getByRole("button", { name: "1 new run" })).toBeVisible();
+  const target = rows(page).nth(9), id = await target.getAttribute("data-run-id");
+  await target.hover();
+  await target.getByRole("button", { name: /^Actions for/ }).click({ delay: 400 });
+  await expect(page.getByRole("menuitem", { name: "Open run" })).toHaveAttribute("href", new RegExp(`${id}$`));
+  // Pressing the heading keeps the keyboard in the menu.
+  await page.getByRole("menu").locator("p").click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("menu")).toHaveCount(0);
+});
+
+test("row text stays in the middle of its row on a touch tablet", async ({ browser, runPhantom }) => {
+  await seedThree(runPhantom.url);
+  const tablet = await browser.newContext({ viewport: { width: 1180, height: 820 }, hasTouch: true, isMobile: true });
+  const page = await tablet.newPage();
+  await page.goto(`${runPhantom.url}/runs`);
+  const row = (await rows(page).first().boundingBox())!, name = (await rows(page).first().locator("[data-run-name]").boundingBox())!;
+  expect(Math.abs(row.y + row.height / 2 - (name.y + name.height / 2))).toBeLessThan(2);
+  await tablet.close();
+});
+
+test("many folders can be scrolled on a phone, and a run without input shows its ID", async ({ page, runPhantom }) => {
+  await seedThree(runPhantom.url);
+  for (let index = 0; index < 14; index++) expect((await page.request.post(`${runPhantom.url}/api/saved-runs/folders`, { data: { name: `Folder ${index}` } })).ok()).toBe(true);
+  await page.setViewportSize({ width: 390, height: 664 });
+  await page.goto(`${runPhantom.url}/runs/${CHEAP}`);
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Save", exact: true }).click();
+  const folders = page.getByRole("dialog", { name: /folder$/ }), box = (await folders.boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(664);
+  await folders.getByRole("button", { name: "Remove from saved" }).scrollIntoViewIfNeeded();
+  await expect(folders.getByRole("button", { name: "Remove from saved" })).toBeInViewport({ ratio: 1 });
+
+  const bare = "a1000000000000000000000000000009", at = String(BigInt(Date.now()) * 1_000_000n);
+  await fetch(`${runPhantom.url}/v1/traces`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans: [{ traceId: bare, spanId: spanHex(1), name: "bare", startTimeUnixNano: at, endTimeUnixNano: at, status: { code: 1 }, attributes: [{ key: "gen_ai.operation.name", value: { stringValue: "invoke_agent" } }] }] }] }] }) });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${runPhantom.url}/runs`);
+  await expect(page.locator(`[role=row][data-run-id="${bare}"] [data-run-short-id]`)).toBeVisible();
+  await expect(page.locator(`[role=row][data-run-id="${CHEAP}"] [data-run-short-id]`)).toBeHidden();
+});

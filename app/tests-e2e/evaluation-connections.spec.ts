@@ -19,7 +19,7 @@ for (const width of [1440, 390]) {
     await fix.getByRole("button", { name: "Check my fix" }).click();
     const panel = page.getByRole("dialog", { name: "Check my fix" });
     await expect(panel.getByRole("radio", { name: /Checkout result Failed in Version 1\.3/ })).toBeChecked();
-    await expect(panel).toContainText("It was “declined”");
+    await expect(panel.getByRole("region", { name: "On the original run" })).toContainText("It was “declined”, not “paid”.");
     await page.keyboard.press("Escape");
     await expect(fix.getByRole("button", { name: "Check my fix" })).toBeFocused();
 
@@ -51,5 +51,5 @@ test("chosen runs can be reviewed together, and without a key nothing can be sen
   await page.getByRole("region", { name: "Selected runs" }).getByRole("button", { name: "Review" }).click();
   await expect(page.getByRole("dialog", { name: "Review of 2 runs" })).toBeVisible();
   await page.goto(`${url}/runs/${EVALUATION_RUNS.rejected}?review=open`);
-  await expect(page.getByRole("dialog", { name: "Review of this run" })).toContainText("No OpenAI key is saved. Add one before you ask a model.");
+  await expect(page.getByRole("dialog", { name: "Review of this run" })).toContainText("Add an OpenAI key in Settings to use the AI review.");
 });

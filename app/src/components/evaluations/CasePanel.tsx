@@ -46,7 +46,7 @@ export function ToolPath({ result, changedStep, limit = 200 }: { result: CaseRes
 
 const NO_RUN = { newCase: "This case was added after the experiment ran, so it has no result here.", noRun: "No run was given for this case. It counts as could not check.", notSelected: "This case was left out on purpose, so this experiment cannot decide a release." };
 
-function Details({ row, datasetId, version, children }: { row: CaseRow; datasetId: string; version: number; children?: ReactNode }) {
+function Details({ row, datasetId, version, actions, children }: { row: CaseRow; datasetId: string; version: number; actions?: ReactNode; children?: ReactNode }) {
   const { result } = row, edit = <Link to={`${datasetPath(datasetId)}/cases/${encodeURIComponent(row.caseId)}`}>Edit checks</Link>;
   if (!result) return <><p>{row.detail ?? NO_RUN[row.missing ?? "noRun"]}</p><p>{edit}</p></>;
   const checks = result.checks.map((check, index) => ({ check, index })), open = checks.filter(({ check }) => check.status !== "pass").sort((a, b) => Number(b.check.status === "fail") - Number(a.check.status === "fail")), passed = checks.filter(({ check }) => check.status === "pass");
@@ -57,6 +57,7 @@ function Details({ row, datasetId, version, children }: { row: CaseRow; datasetI
       <p className="flex flex-wrap gap-3">{row.runs.map((status, index) => <span key={index} className="inline-flex gap-1"><span className="evaluation-meta">Run {index + 1}</span><Outcome status={status ?? "inconclusive"} text={status ? undefined : "No run"} /></span>)}</p></section>}
     {result.inputMatch !== "match" && <section className="space-y-2"><p className="text-rp-warning">{result.inputMatch === "mismatch" ? "Input mismatch: candidate and reference inputs differ. No model judge was called for this case." : "Input unavailable: exact comparison is impossible. No model judge was called for this case."}</p>
       <details><summary>Compare the case input with the run input</summary><dl className="space-y-2"><div><dt className="font-medium">Case input</dt><dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">{result.case.input ?? "Unavailable"}</dd></div><div><dt className="font-medium">Run input</dt><dd className="whitespace-pre-wrap [overflow-wrap:anywhere]">{result.snapshot.input ?? "Unavailable"}</dd></div></dl></details></section>}
+    {actions}
     {!!open.length && list(open)}
     {!!passed.length && (open.length ? <details><summary>{passed.length === 1 ? "1 check passed" : `${passed.length} checks passed`}</summary>{list(passed)}</details> : list(passed))}
     <section aria-label="Response" className="space-y-2"><h4>Response</h4><pre className="max-h-64 overflow-auto whitespace-pre-wrap [overflow-wrap:anywhere]">{output.value === null ? "Response unavailable" : output.value || "(Empty response)"}</pre>
@@ -100,9 +101,9 @@ function useCaseHost(compact: boolean, onClose: () => void) {
 }
 
 /** Beside the table on a wide screen. On a narrower one it covers the page, holds focus and closes with Escape. */
-export function CasePanel({ row, group, position, datasetId, version, onClose, onMove, children }: {
+export function CasePanel({ row, group, position, datasetId, version, onClose, onMove, actions, children }: {
   row: CaseRow; group: CheckGroup | ""; position: { index: number; total: number }; datasetId: string; version: number;
-  onClose: () => void; onMove: (step: 1 | -1) => void; children?: ReactNode;
+  onClose: () => void; onMove: (step: 1 | -1) => void; /** What to do about a failed case, above its checks. */ actions?: ReactNode; children?: ReactNode;
 }) {
   const compact = useIsCompactWorkspace(), body = useRef<HTMLElement>(null), { slot, host } = useCaseHost(compact, onClose);
   const { key } = useLocation(), arrival = useNavigationType(), place = `${key} ${row.caseId}`, first = useRef(true);
@@ -149,6 +150,6 @@ export function CasePanel({ row, group, position, datasetId, version, onClose, o
         <Button variant="ghost" size="icon-sm" aria-label="Close case" onClick={onClose}><X aria-hidden="true" /></Button>
       </div>
     </header>
-    <Details row={row} datasetId={datasetId} version={version}>{children}</Details>
+    <Details row={row} datasetId={datasetId} version={version} actions={actions}>{children}</Details>
   </article>, host)}</>;
 }

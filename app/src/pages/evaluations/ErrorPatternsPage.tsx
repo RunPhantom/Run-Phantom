@@ -7,12 +7,13 @@ import { Select } from "../../components/evaluations/field";
 import { LiveNavigation, RunActions, When } from "../../components/evaluations/LiveParts";
 import { MarkPattern, PatternList, PatternState, samePattern } from "../../components/evaluations/PatternList";
 import { failuresKey, LIVE_KEY, PATTERN_STATES, PATTERNS_PATH, patternFacts, patternMarks, patternTitle, runs, useLiveRefresh } from "../../components/evaluations/live-model";
-import { ruleLabel } from "../../components/evaluations/RuleEditor";
+import { checkSentence } from "../../components/evaluations/check-text";
 import { Button } from "../../components/ui/button";
 import { EmptyPanel } from "../../components/ui/empty-panel";
 import { Skeleton } from "../../components/ui/skeleton";
 import { SegmentedControl } from "../../components/ui/tabs";
 import { PageHeader } from "../../components/ui/typography";
+import { plural } from "../../utils/helpers";
 import { runPath } from "../../utils/navigation";
 import { EvaluationAlert, useRefreshEvaluations } from "./data";
 import { withQuery } from "./legacy-path";
@@ -62,7 +63,7 @@ export function ErrorPatternsPage() {
       {shown.length ? <section aria-label="Error patterns" className="evaluation-panel"><PatternList patterns={shown} range={range.value} label="Error patterns" /></section>
         : groups.length ? <EmptyPanel compact title="No errors match these filters" action={<Button variant="outline" size="sm" onClick={() => { setParams(range.value === "7" ? {} : { range: range.value }, { replace: true }); }}>Clear filters</Button>} />
           : failures.data.failedRuns ? <EmptyPanel compact title="No failed runs could be grouped" description="The reasons are below." />
-            : <EmptyPanel compact title={`No failed runs in the last ${range.label}`} description="When a step or a live check fails, it appears here. Failures that look the same are counted together." />}
+            : <EmptyPanel compact title={failures.data.datedEarlier ? `No failed runs dated in the last ${range.label}` : `No failed runs in the last ${range.label}`} description="When a step or a live check fails, it appears here. Failures that look the same are counted together." />}
       <Coverage report={failures.data} />
     </>}
   </div></>;
@@ -70,10 +71,11 @@ export function ErrorPatternsPage() {
 
 /** What the list does not show. Always visible, so that a short list never reads as few failures. */
 function Coverage({ report }: { report: FailurePatterns }) {
-  if (!report.failedRuns) return null;
+  if (!report.failedRuns && !report.datedEarlier) return null;
   return <section aria-labelledby="live-coverage" className="live-coverage">
     <h2 id="live-coverage" className="sr-only">What is not in this list</h2>
-    <p>{report.ungrouped ? <strong>{runs(report.ungrouped)} {report.ungrouped === 1 ? "was" : "were"} not grouped.</strong> : "Every failed run is in a group."}{report.ungrouped > 0 && " Errors that cannot be compared safely are left apart instead of guessed at."}</p>
+    {report.datedEarlier > 0 && <p><strong>{plural(report.datedEarlier, "failed run")} arrived in this period but {report.datedEarlier === 1 ? "is" : "are"} dated before it.</strong> {report.datedEarlier === 1 ? "It is" : "They are"} not in this list. The clock of the agent may be wrong.{report.days < 30 && " Try a longer period."}</p>}
+    {report.failedRuns > 0 && <p>{report.ungrouped ? <strong>{runs(report.ungrouped)} {report.ungrouped === 1 ? "was" : "were"} not grouped.</strong> : "Every failed run is in a group."}{report.ungrouped > 0 && " Errors that cannot be compared safely are left apart instead of guessed at."}</p>}
     {report.failedRuns > report.scannedRuns && <p>Only the latest {report.scannedRuns.toLocaleString("en-US")} of {report.failedRuns.toLocaleString("en-US")} failed runs were read.</p>}
     {report.hasMore && report.groups.length >= 100 && <p>Only the 100 most frequent patterns are shown.</p>}
     {!!report.ungroupedExamples.length && <details><summary>See {report.ungrouped === 1 ? "it" : report.ungrouped > report.ungroupedExamples.length ? `the newest ${report.ungroupedExamples.length}` : "them"}</summary>
@@ -89,7 +91,7 @@ function PatternDetail({ pattern, range, alert }: { pattern: FailurePattern; ran
     {alert}
     <section aria-label="What these runs share" className="evaluation-panel">
       <dl className="live-facts">
-        {pattern.check && <div><dt>Rule</dt><dd>{ruleLabel(pattern.check.rule)}</dd></div>}
+        {pattern.check && <div><dt>Check</dt><dd>{checkSentence(pattern.check.rule)}</dd></div>}
         {patternFacts(pattern).map(fact => <div key={fact.label}><dt>{fact.label}</dt><dd>{fact.value}</dd></div>)}
         <div><dt>First seen</dt><dd><When at={pattern.firstSeen} /></dd></div><div><dt>Last seen</dt><dd><When at={pattern.lastSeen} /></dd></div>
       </dl>

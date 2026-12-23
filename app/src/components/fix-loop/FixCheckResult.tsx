@@ -5,14 +5,14 @@ import { ArrowUpRight, RotateCcw, Square, TriangleAlert } from "lucide-react";
 import type { FixCheckRepeat, FixCheckView } from "../../../../src/evaluations/fix-loop-protocol";
 import { evaluationsApi } from "../../api/evaluations";
 import { fixLoopApi } from "../../api/fix-loop";
-import { checkSentence } from "../evaluations/check-text";
 import { Field } from "../evaluations/field";
 import { Button } from "../ui/button";
 import { Input, Select } from "../ui/input";
 import { CodeChange } from "./CodeChange";
 import { CopyFixBrief } from "./CopyFixBrief";
-import { CheckReason, CheckRow, Section, StatusMark } from "./parts";
-import { dollars, duration, plural, reportedCost, VERDICT_STATUS } from "./words";
+import { CheckReason, CheckRow, checkTitle, OpenRequirements, Section } from "./parts";
+import { StatusMark } from "./StatusMark";
+import { dollars, duration, plural, reportedCost, VERDICT_STATUS, when } from "./words";
 
 const FAILURE = { same: null, different: "Another failure than the original", unclear: "It may be another failure than the original" } as const;
 const STEP = { original: "Reading the original run", agent: "Waiting for your agent to answer", late: "Waiting for late steps" } as const;
@@ -33,6 +33,7 @@ export function FixCheckResult({ view, silent, onChange, onAgain, onLeave }: { v
   return <>
     <div className="px-5 pb-4 pt-1 sm:px-6">
       <h3 tabIndex={-1} data-fix-check-headline className="flex items-center gap-2 text-xl font-semibold leading-7 outline-none"><StatusMark status={running ? "running" : status} word="none" className="[&_svg]:size-5" /><span className="text-rp-ink">{headline(view)}</span></h3>
+      <p className="mt-1 break-words text-xs leading-5 text-rp-ink-muted">{view.caseName ? `For the case “${view.caseName}”` : "For checks written for this run"}, {when(view.createdAt)}</p>
       <p role="status" className="sr-only">{running ? repeats.length ? `${plural(repeats.length, "run")} of ${view.planned} finished` : "Fix check started" : result.headline}</p>
       {silent && <p role="status" className="mt-2 flex items-start gap-1.5 text-[13px] leading-5 text-rp-ink"><TriangleAlert aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-rp-warning" />Run Phantom does not answer. This is what it said last.</p>}
       {view.problem && <p className="mt-2 break-words text-[13px] leading-5 text-rp-ink">{view.problem}</p>}
@@ -67,14 +68,14 @@ function sameFailure(repeats: readonly FixCheckRepeat[], index: number): number 
   return first < index ? first + 1 : null;
 }
 function RepeatRow({ number, repeat, view, sameAs, onLeave }: { number: number; repeat: FixCheckRepeat; view: FixCheckView; sameAs: number | null; onLeave: () => void }) {
-  const wrong = repeat.checks.flatMap((check, index) => check.status === "pass" || repeat.problem && check.status !== "fail" ? [] : [{ check, rule: view.checks[index]?.rule }]), { status, failure } = repeat;
+  const wrong = repeat.checks.flatMap((check, index) => check.status === "pass" || repeat.problem && check.status !== "fail" && !check.requirements ? [] : [{ check, rule: view.checks[index]?.rule }]), { status, failure } = repeat;
   const numbers = [repeat.durationMs === null ? null : duration(repeat.durationMs), repeat.totalTokens === null ? null : `${repeat.totalTokens.toLocaleString("en-US")} tokens`].filter(Boolean).join(" · ");
   return <li className="py-2.5 text-[13px] leading-5"><div className="flex flex-wrap items-center gap-x-3 gap-y-1"><span className="w-10 shrink-0 text-rp-ink-muted">Run {number}</span><StatusMark status={status} />
     <span className="ml-auto flex items-center gap-3 text-xs text-rp-ink-muted">{numbers}{repeat.runId && <Link to={`/runs/${encodeURIComponent(repeat.runId)}`} onClick={onLeave} aria-label={`Open run ${number}`} className="-my-2 inline-flex min-h-9 items-center gap-0.5 font-medium text-rp-blue hover:underline [@media(pointer:coarse)]:min-h-11">Open<ArrowUpRight aria-hidden="true" className="size-3.5" /></Link>}</span></div>
     {sameAs !== null ? <p className="mt-1 text-xs leading-5 text-rp-ink-muted sm:pl-[52px]">Same as run {sameAs}</p> : (repeat.problem || wrong.length > 0 || failure && FAILURE[failure]) && <div className="mt-1 space-y-2 sm:pl-[52px]">
       {repeat.problem && <p className="break-words text-xs leading-5 text-rp-ink-soft">{repeat.problem}</p>}
       {failure && FAILURE[failure] && <p className="text-xs leading-5 text-rp-ink-soft">{FAILURE[failure]}</p>}
-      {status !== "pass" && wrong.map(({ check, rule }, index) => <div key={index}>{rule && <p className="break-words text-xs font-medium leading-5 text-rp-ink">{rule.kind === "rubric" ? rule.rubric : checkSentence(rule)}</p>}<CheckReason check={check} rule={rule} /></div>)}</div>}</li>;
+      {status !== "pass" && wrong.map(({ check, rule }, index) => <div key={index}>{rule && <><p className="line-clamp-4 break-words text-xs font-medium leading-5 text-rp-ink">{checkTitle(rule)}</p><CheckReason check={check} rule={rule} /><OpenRequirements check={check} rule={rule} /></>}</div>)}</div>}</li>;
 }
 
 /** Goes on from what the daemon said last, because the clock of this page may differ from its clock. */
@@ -91,7 +92,7 @@ function SaveCase({ view, onChange }: { view: FixCheckView; onChange: (view: Fix
   const save = useMutation({ mutationFn: () => fixLoopApi.saveCase(view.id, { name: name.trim(), ...(target === "new" ? { newDataset: fresh.trim() } : { datasetId: target }) }), onSuccess: next => { saved.current = true; onChange(next); } });
   useEffect(() => { if (open) first.current?.focus(); else if (closed.current) { closed.current = false; opener.current?.focus(); } }, [open]);
   useEffect(() => { if (saved.current && view.savedCase) { saved.current = false; link.current?.focus(); } }, [view.savedCase]);
-  if (view.savedCase) return <Section title="Keep this input"><p className="text-[13px] leading-5 text-rp-ink-soft">Saved as <Link ref={link} to={`/evaluations/datasets/${encodeURIComponent(view.savedCase.datasetId)}`} className="font-medium text-rp-blue hover:underline">{view.savedCase.caseName}</Link> in {view.savedCase.datasetName}.</p></Section>;
+  if (view.savedCase) return <Section title="Keep this input"><p className="text-[13px] leading-5 text-rp-ink-soft [overflow-wrap:anywhere]">Saved as <Link ref={link} to={`/evaluations/datasets/${encodeURIComponent(view.savedCase.datasetId)}`} className="font-medium text-rp-blue hover:underline">{view.savedCase.caseName}</Link> in {view.savedCase.datasetName}.</p></Section>;
   return <Section title="Keep this input">
     {!open ? <div className="flex flex-wrap items-center justify-between gap-3"><p className="min-w-0 flex-1 basis-52 text-[13px] leading-5 text-rp-ink-soft">Save it with these checks, so the same mistake is caught next time.</p><Button ref={opener} variant="secondary" size="sm" onClick={() => setOpen(true)} className="[@media(pointer:coarse)]:min-h-11">Save as case</Button></div>
       : <form className="space-y-3" onSubmit={event => { event.preventDefault(); if (!save.isPending) save.mutate(); }}>

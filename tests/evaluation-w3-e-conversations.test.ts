@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import type { Database } from "bun:sqlite";
+import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
-import { clearAll, closeDb, getDrizzleDb } from "../src/db";
+import { clearAll, closeDb, getDrizzleDb, upsertLiveEvent, upsertRun } from "../src/db";
 import { conversationFromScenario, parseConversationRequest, parseScenarioV2 } from "../src/evaluations/conversation-protocol";
 import type { TurnRequest } from "../src/evaluations/conversation-agent";
 import { ConversationRuntime } from "../src/evaluations/conversation-runtime";
@@ -12,9 +12,9 @@ import { ConversationStore } from "../src/evaluations/conversation-store";
 import type { ConversationRun, ScenarioV2 } from "../src/evaluations/protocol";
 import { parseScenario, runScenario } from "../src/evaluations/scenario";
 import { ScenarioStore } from "../src/evaluations/scenario-store";
-import { setReplayTrace } from "../src/replay-map";
+import { _clearReplayTraces, setReplayTrace } from "../src/replay-map";
 import { createSpendLedger } from "../src/evaluations/spend";
-import { addTool, authority, capture, contains, fakeAgent, finished, noErrors, noTools, onlyTools, quickTraceWait, requestFor, talk, type Behavior } from "./helpers/evaluation-w3-e";
+import { addTool, authority, capture, contains, fakeAgent, finished, noErrors, noTools, onlyTools, quickTraceWait, requestFor, rows, talk, type Behavior } from "./helpers/evaluation-w3-e";
 import { skipDiskFlushes } from "./helpers/skip-disk-flushes";
 
 let directory: string, previous: string | undefined, db: Database, scenarios: ScenarioStore, gate: ReturnType<typeof authority>;
@@ -52,6 +52,10 @@ describe("a fixed script", () => {
       { role: "user", content: "Can I return order 4471?" }, { role: "assistant", content: "Yes." },
       { role: "user", content: "How much would I get?" }, { role: "assistant", content: "$129. Shall I?" }, { role: "user", content: "Yes, refund it." }]);
     expect(new Set(calls.map(call => call.turnId)).size).toBe(3);
+  });
+  test("a trace without a model call cannot show that no tool ran, so the turn is not a pass", async () => {
+    const run = await setup(() => ({ modelCall: false })).play(talk([{ user: "Hi", rules: [noTools] }]));
+    expect(run.verdict).toBe("inconclusive"); expect(run.turns[0].reason).toContain("No model call was recorded for the agent");
   });
   test("stops when the agent refunds before the user confirms, and sends nothing after that", async () => {
     const { play, calls } = setup(turn => turn.index === 1 ? { reply: "$129.", tools: ["issue_refund"] } : good(turn, new AbortController().signal));
@@ -99,6 +103,7 @@ describe("missing evidence stops the run and is never a pass", () => {
     ["a trace that belongs to another turn", () => ({ eventId: randomUUID() })],
     ["two traces that claim the same turn", turn => { capture(turn); return {}; }],
     ["a redacted reply", () => ({ reply: `Done. Key ${secret}` })],
+    ["a reply that the agent's own library masked", () => ({ reply: "Done. Your card is [MASKED]." })],
     ["a tool argument that was hidden", () => ({ tools: [{ name: "lookup_order", args: JSON.stringify({ api_key: secret }) }] })],
   ];
   for (const [name, behavior] of cases) test(name, async () => {
@@ -157,7 +162,7 @@ describe("evidence that changes after the last check", () => {
     ["a new step", runId => { addTool(runId, undefined, "issue_refund"); }],
     ["a second trace for the same turn", (_runId, turn) => { capture(turn, { reply: "Refund failed." }); }],
     ["a second trace that is known only by the turn it replayed", (_runId, turn) => { setReplayTrace(turn.turnId, capture(turn, { eventId: "other", conversationId: null })); }],
-    ["the same step sent again with another outcome", runId => { db.query("UPDATE spans SET status='ERROR',output_payload='Fail.' WHERE run_id=?").run(runId); }],
+    ["the same step sent again with another outcome", runId => { db.query("UPDATE spans SET status='ERROR',output_payload='Fail.' WHERE run_id=?").run(runId); db.query("UPDATE runs SET last_updated_at=last_updated_at WHERE id=?").run(runId); }],
     ["the trace moves to another conversation", runId => { db.query("UPDATE runs SET convo_id='elsewhere' WHERE id=?").run(runId); }],
     ["a trace in the same conversation that belongs to no turn", (_runId, turn) => { capture(turn, { eventId: "worker", tools: ["issue_refund"] }); }],
   ];
@@ -173,6 +178,230 @@ describe("evidence that changes after the last check", () => {
     const { play, calls } = setup(turn => { if (turn.index === 1) change((db.query("SELECT id FROM runs WHERE event_id=?").get(calls[0].turnId) as { id: string }).id, calls[0]); return {}; });
     const run = await play(talk([{ user: "Hi", rules: [contains("Done"), noTools] }, { user: "Go on", rules: [contains("Done")] }, { user: "Bye", rules: [contains("Done")] }]));
     expect(run).toMatchObject({ verdict: "inconclusive", stopReason: "evidenceMissing" }); expect(calls).toHaveLength(2);
+  });
+  for (const [name, change] of changes) test(`${name}, then deleting the evidence, never brings the pass back`, async () => {
+    const { play, runtime, calls } = setup(() => ({})), run = await play(one), first = run.turns[0].runId!;
+    change(first, calls[0]);
+    // The daemon hears about new steps when they arrive. Nobody has opened the result yet.
+    runtime.runsUpdated(rows(db, "SELECT id FROM runs").map(row => (row as { id: string }).id)); await Bun.sleep(5);
+    db.exec("DELETE FROM spans; DELETE FROM runs"); _clearReplayTraces();
+    expect(runtime.get(run.id)).toMatchObject({ verdict: "inconclusive", turns: [{ status: "inconclusive" }] });
+    expect(setup(() => ({})).runtime.get(run.id).verdict).toBe("inconclusive");
+  });
+  test("a pass withdrawn while reading stays withdrawn", async () => {
+    const { play, runtime } = setup(() => ({})), run = await play(one);
+    addTool(run.turns[0].runId!, undefined, "issue_refund"); expect(runtime.get(run.id).verdict).toBe("inconclusive");
+    db.exec("DELETE FROM spans; DELETE FROM runs"); expect(runtime.get(run.id).verdict).toBe("inconclusive");
+  });
+  test("a change that arrived just before the daemon stopped is found at the next start", async () => {
+    const { play } = setup(() => ({})), run = await play(one);
+    addTool(run.turns[0].runId!, undefined, "issue_refund");
+    const next = setup(() => ({})).runtime; await Bun.sleep(20);
+    db.exec("DELETE FROM spans; DELETE FROM runs"); expect(next.get(run.id).verdict).toBe("inconclusive");
+  });
+  test("a framework's own session ID on another step does not hide the conversation ID the agent reported", async () => {
+    const { play, runtime } = setup(turn => {
+      const id = capture(turn, { conversationId: "framework-thread" });
+      db.query("UPDATE spans SET attributes=json_set(attributes,'$.\"runphantom.conversation.id\"',?) WHERE run_id=? AND parent_span_id IS NULL").run(turn.conversationId, id);
+      return null;
+    }), run = await play(one);
+    expect(run.verdict).toBe("pass");
+    db.query("UPDATE runs SET convo_id=? WHERE id=?").run(run.conversationId, run.turns[0].runId); expect(runtime.get(run.id).verdict).toBe("pass");
+  });
+  test("a second trace is found when a framework's session ID hides the conversation ID it reported", async () => {
+    const { play, runtime } = setup(() => ({})), run = await play(one);
+    const stray = capture({ ...run.turns[0], turnId: "none", messages: [{ role: "user", content: "x" }], conversationId: run.conversationId, index: 0 } as never, { conversationId: "framework-thread", eventId: "background" });
+    db.query("UPDATE spans SET attributes=json_set(attributes,'$.\"runphantom.conversation.id\"',?) WHERE run_id=?").run(run.conversationId, stray);
+    runtime.runsUpdated([stray]); await Bun.sleep(10);
+    expect(runtime.get(run.id)).toMatchObject({ verdict: "inconclusive", turns: [{ status: "inconclusive" }] });
+  });
+  for (const key of ["runphantom.conversation.id", "runphantom.event.id", "runphantom.replay.run_id"]) test(`a second trace that reports this ${key} after another one is found`, async () => {
+    const { play, runtime } = setup(() => ({})), run = await play(one), id = key === "runphantom.conversation.id" ? run.conversationId : run.turns[0].turnId;
+    const stray = capture({ ...run.turns[0], messages: [{ role: "user", content: "x" }], conversationId: "other" } as never, { conversationId: "other", eventId: "other" });
+    addTool(stray, undefined, "issue_refund"); db.query("UPDATE spans SET attributes=json_set(attributes,?,'other') WHERE run_id=? AND span_type='AGENT_ROOT'").run(`$."${key}"`, stray);
+    db.query("UPDATE spans SET attributes=json_set(attributes,?,?) WHERE run_id=? AND span_type='TOOL_CALL'").run(`$."${key}"`, id, stray);
+    runtime.runsUpdated([stray]); await Bun.sleep(20);
+    expect(runtime.get(run.id).verdict).toBe("inconclusive");
+  });
+  /** A trace that names another conversation first and this one only in a later step. */
+  function hiddenClaim(run: ConversationRun): string {
+    const stray = capture({ turnId: "other", conversationId: "other", index: 0, messages: [{ role: "user", content: "x" }] });
+    addTool(stray, undefined, "issue_refund"); db.query("UPDATE spans SET attributes=json_set(attributes,'$.\"runphantom.conversation.id\"',?) WHERE run_id=? AND span_type='TOOL_CALL'").run(run.conversationId, stray);
+    return stray;
+  }
+  test("a hidden second trace that arrived just before a crash is found at the next start", async () => {
+    const { play } = setup(() => ({})), run = await play(one); hiddenClaim(run);
+    const next = setup(() => ({})).runtime; await Bun.sleep(50); expect(next.get(run.id).verdict).toBe("inconclusive");
+  });
+  test("a hidden second trace is found at the next start when the checked run is gone", async () => {
+    const { play } = setup(() => ({})), run = await play(one); hiddenClaim(run); for (const [table, key] of [["spans", "run_id"], ["runs", "id"]]) db.query(`DELETE FROM ${table} WHERE ${key}=?`).run(run.turns[0].runId);
+    const next = setup(() => ({})).runtime; await Bun.sleep(50); expect(next.get(run.id).verdict).toBe("inconclusive");
+  });
+  for (const turns of [1, 2]) test(`a hidden trace that arrives before the trace of turn ${turns} is known when the result is made`, async () => {
+    let published = "";
+    const { runtime, start, calls } = setup(turn => {
+      if (turn.index === turns - 1) {
+        const stray = capture({ ...turn, turnId: "other", conversationId: "other" });
+        addTool(stray, undefined, "issue_refund"); db.query("UPDATE spans SET attributes=json_set(attributes,'$.\"runphantom.conversation.id\"',?) WHERE run_id=? AND span_type='TOOL_CALL'").run(turn.conversationId, stray);
+        runtime.runsUpdated([stray]);
+      }
+      return {};
+    });
+    const run = await finished(runtime, start(talk(Array.from({ length: turns }, () => ({ user: "Hi", rules: [noTools] })))).id);
+    published = (rows(db, "SELECT json_extract(record,'$.run.verdict') verdict FROM conversation_content")[0] as { verdict: string }).verdict;
+    expect([run.verdict, published]).toEqual(["inconclusive", "inconclusive"]); expect(run.turns.at(-1)!.reason).toContain("not part of any turn"); expect(calls).toHaveLength(turns);
+  });
+  /** Reading a large trace makes the watch rest for a while. */
+  async function rest(runtime: ReturnType<typeof setup>["runtime"]): Promise<void> {
+    const large = capture({ turnId: "large", conversationId: "large", index: 0, messages: [{ role: "user", content: "x" }] });
+    db.transaction(() => { for (let index = 0; index < 3000; index++) addTool(large, undefined, "step"); })(); db.query("UPDATE spans SET attributes=? WHERE run_id=?").run(JSON.stringify({ "session.id": "large", text: "x".repeat(2000) }), large);
+    runtime.runsUpdated([large]); await Bun.sleep(80);
+  }
+  for (const key of ["runphantom.event.id", "runphantom.replay.run_id"]) test(`a step in the trace of turn 2 that names turn 1 by ${key} takes both turns away`, async () => {
+    const seen: string[] = [], { play } = setup(turn => {
+      seen.push(turn.turnId);
+      if (turn.index === 0) return {};
+      const id = capture(turn, {}); addTool(id, undefined, "issue_refund");
+      db.query("UPDATE spans SET attributes=json_set(attributes,?,?) WHERE run_id=? AND span_type='TOOL_CALL'").run(`$."${key}"`, seen[0], id);
+      return null;
+    }), run = await play(talk([{ user: "Hi", rules: [noTools] }, { user: "More", rules: [contains("Done")] }]));
+    expect(run).toMatchObject({ verdict: "inconclusive", stopReason: "evidenceMissing", turns: [{ status: "inconclusive" }, { status: "inconclusive" }] }); expect(run.turns[1].reason).toContain("steps of turn 1");
+  });
+  for (const key of ["runphantom.event.id", "runphantom.replay.run_id"]) test(`a step that names a turn of another conversation by ${key} never satisfies a check`, async () => {
+    const first = await setup(() => ({})).play(one); scenarios.delete(first.scenario!.id);
+    const { play } = setup(turn => {
+      const id = capture(turn, {}); addTool(id, undefined, "issue_refund");
+      db.query("UPDATE spans SET attributes=json_set(attributes,?,?) WHERE run_id=? AND span_type='TOOL_CALL'").run(`$."${key}"`, first.turns[0].turnId, id);
+      return null;
+    }), run = await play(talk([{ user: "Refund it", rules: [onlyTools("issue_refund")] }]));
+    expect(run.verdict).toBe("inconclusive"); expect(run.turns[0].reason).toContain("name another turn");
+  });
+  test("an agent may keep IDs of its own beside the ones it received", async () => {
+    const { play } = setup(turn => {
+      const own = crypto.randomUUID(), id = capture(turn, { eventId: own }); setReplayTrace(turn.turnId, id);
+      db.query("UPDATE spans SET attributes=json_set(attributes,'$.\"runphantom.event.id\"',?,'$.\"session.id\"','mine') WHERE run_id=?").run(own, id);
+      db.query("UPDATE spans SET attributes=json_set(attributes,'$.\"runphantom.replay.run_id\"',?) WHERE run_id=? AND parent_span_id IS NULL").run(turn.turnId, id); return null;
+    });
+    expect((await play(one)).verdict).toBe("pass");
+  });
+  test("a step with another event ID counts as foreign, also when the turn is named only by its replay ID", async () => {
+    const { play } = setup(turn => {
+      const id = capture(turn, { eventId: "own" }); addTool(id, undefined, "issue_refund"); setReplayTrace(turn.turnId, id);
+      db.query("UPDATE spans SET attributes=json_set(attributes,'$.\"runphantom.replay.run_id\"',?) WHERE run_id=? AND parent_span_id IS NULL AND span_type='AGENT_ROOT'").run(turn.turnId, id);
+      db.query("UPDATE spans SET attributes=json_set(attributes,'$.\"runphantom.event.id\"','earlier') WHERE run_id=? AND span_type='TOOL_CALL'").run(id); return null;
+    }), run = await play(talk([{ user: "Refund it", rules: [onlyTools("issue_refund")] }]));
+    expect(run.verdict).toBe("inconclusive"); expect(run.turns[0].reason).toContain("name another turn");
+  });
+  test("a trace of live messages only is found after a crash, also when it was renamed since", async () => {
+    const { play } = setup(() => ({})), run = await play(one);
+    upsertRun({ id: "live", convo_id: run.conversationId, started_at: 1, last_updated_at: 1 }); upsertLiveEvent({ traceId: "live", type: "text", timestamp: 1, metadata: { convoId: run.conversationId } }); upsertRun({ id: "live", convo_id: "other", started_at: 1, last_updated_at: 1 });
+    const next = setup(() => ({})).runtime; await Bun.sleep(80); expect(next.get(run.id).verdict).toBe("inconclusive");
+  });
+  test("a trace that arrives while the watch rests is still known when the result is made", async () => {
+    const { runtime, start } = setup(async turn => {
+      await rest(runtime); const stray = capture({ ...turn, turnId: "other", conversationId: "other" }); addTool(stray, undefined, "issue_refund");
+      db.query("UPDATE spans SET attributes=json_set(attributes,'$.\"runphantom.conversation.id\"',?) WHERE run_id=? AND span_type='TOOL_CALL'").run(turn.conversationId, stray); runtime.runsUpdated([stray]);
+      return {};
+    }), { id } = start(one);
+    // Reading the result through the runtime would look at the trace itself.
+    while ((rows(db, "SELECT status FROM conversation_receipts") as Array<{ status: string }>).some(row => row.status === "running")) await Bun.sleep(1);
+    void id; expect((rows(db, "SELECT json_extract(record,'$.run.verdict') verdict FROM conversation_content")[0] as { verdict: string }).verdict).toBe("inconclusive");
+  });
+  test("the first read after a crash already finds the newest hidden trace", async () => {
+    const { play } = setup(() => ({})), run = await play(one); hiddenClaim(run); expect(setup(() => ({})).runtime.get(run.id).verdict).toBe("inconclusive");
+  });
+  test("a live message that named the turn counts, also when its run was renamed since", async () => {
+    const { play, runtime } = setup(() => ({})), run = await play(one); await rest(runtime);
+    upsertRun({ id: "live", event_id: run.turns[0].turnId, started_at: 1, last_updated_at: 1 }); upsertLiveEvent({ traceId: "live", type: "text", timestamp: 1, metadata: { eventId: run.turns[0].turnId } }); runtime.runsUpdated(["live"]);
+    upsertRun({ id: "live", event_id: "other", started_at: 1, last_updated_at: 1 }); expect(runtime.get(run.id).verdict).toBe("inconclusive");
+  });
+  test("a locked database is waited for once, not once for every result", async () => {
+    const { play, runtime } = setup(() => ({})), runs = []; for (let index = 0; index < 5; index++) runs.push(await play(talk([{ user: "Hi", rules: [noTools] }], `Talk ${index}`)));
+    await Bun.sleep(20); for (const run of runs) addTool(run.turns[0].runId!, undefined, "issue_refund");
+    const other = new Database(process.env.RUNPHANTOM_DB_PATH!); other.exec("BEGIN IMMEDIATE"); const started = performance.now();
+    expect(runtime.history().items.map(item => item.verdict)).toEqual(Array(5).fill("inconclusive")); expect(performance.now() - started).toBeLessThan(2500); other.exec("ROLLBACK"); other.close();
+    await Bun.sleep(1100); expect(runtime.history().items.map(item => item.verdict)).toEqual(Array(5).fill("inconclusive")); db.exec("DELETE FROM spans; DELETE FROM runs");
+    expect(setup(() => ({})).runtime.history().items.map(item => item.verdict)).toEqual(Array(5).fill("inconclusive"));
+  });
+  test("a read never answers with a pass that a stored trace already contradicts", async () => {
+    const { play, runtime } = setup(() => ({})), run = await play(one), large = capture({ turnId: "large", conversationId: "large", index: 0, messages: [{ role: "user", content: "x" }] });
+    db.transaction(() => { for (let index = 0; index < 3000; index++) addTool(large, undefined, "step"); })(); db.query("UPDATE spans SET attributes=? WHERE run_id=?").run(JSON.stringify({ "session.id": "large", text: "x".repeat(2000) }), large);
+    // Reading the large trace makes the watch rest.
+    runtime.runsUpdated([large]); await Bun.sleep(60); runtime.runsUpdated([hiddenClaim(run)]); await Bun.sleep(1);
+    expect([runtime.history().items[0].verdict, runtime.lastRun(run.id)!.verdict, runtime.get(run.id).verdict]).toEqual(["inconclusive", "inconclusive", "inconclusive"]);
+  });
+  test("a hidden trace is found at the next start when only the older of two checked runs is gone", async () => {
+    const { play } = setup(() => ({})), run = await play(one); hiddenClaim(run); await play(talk([{ user: "Hi", rules: [noTools] }], "Second"));
+    for (const [table, key] of [["spans", "run_id"], ["runs", "id"]]) db.query(`DELETE FROM ${table} WHERE ${key}=?`).run(run.turns[0].runId);
+    const next = setup(() => ({})).runtime; await Bun.sleep(80); expect(next.get(run.id).verdict).toBe("inconclusive");
+  });
+  test("a deletion waits until every result that the run concerns was looked at", async () => {
+    const { play, runtime } = setup(() => ({})), first = await play(one), second = await play(talk([{ user: "Hi", rules: [noTools] }], "Second")), stray = hiddenClaim(second);
+    addTool(first.turns[0].runId!, undefined, "issue_refund");
+    // Nothing had a chance to run between the new steps and the deletion.
+    runtime.runsDeleting([first.turns[0].runId!, stray]); db.exec("DELETE FROM spans; DELETE FROM runs");
+    expect([first, second].map(run => runtime.get(run.id).verdict)).toEqual(["inconclusive", "inconclusive"]);
+  });
+  test("a run is not deleted while the result it takes away cannot be written", async () => {
+    const { play, runtime } = setup(() => ({})), run = await play(one); addTool(run.turns[0].runId!, undefined, "issue_refund");
+    db.exec("CREATE TRIGGER locked BEFORE UPDATE ON conversation_content BEGIN SELECT RAISE(ABORT,'busy'); END");
+    expect(() => runtime.runsDeleting([run.turns[0].runId!])).toThrow("busy");
+  });
+  test("on a busy database every changed result is remembered, not only the first", async () => {
+    const { play, runtime } = setup(() => ({})), runs = [await play(one), await play(talk([{ user: "Hi", rules: [noTools] }], "Second"))]; await Bun.sleep(20);
+    db.exec("CREATE TRIGGER locked BEFORE UPDATE ON conversation_content BEGIN SELECT RAISE(ABORT,'busy'); END");
+    for (const run of runs) addTool(run.turns[0].runId!, undefined, "issue_refund"); runtime.runsUpdated(runs.map(run => run.turns[0].runId!)); await Bun.sleep(30);
+    db.exec("DROP TRIGGER locked; DELETE FROM spans; DELETE FROM runs"); await Bun.sleep(1200);
+    expect(runs.map(run => setup(() => ({})).runtime.get(run.id).verdict)).toEqual(["inconclusive", "inconclusive"]);
+  });
+  test("a short reply with a hidden part is not called too long", async () => {
+    const run = await setup(() => ({ reply: "Hello [REDACTED] there" })).play(one); expect(run.turns[0].reason).toBe("Part of the trace was hidden, so this turn cannot be checked.");
+  });
+  test("closing first writes down what is already known", async () => {
+    const { play, runtime } = setup(() => ({})), run = await play(one); runtime.runsUpdated([hiddenClaim(run)]); await runtime.close();
+    db.exec("DELETE FROM spans; DELETE FROM runs"); expect(setup(() => ({})).runtime.get(run.id).verdict).toBe("inconclusive");
+  });
+  test("a withdrawal that waits to be written survives the deletion of its evidence", async () => {
+    const { play, runtime } = setup(() => ({})), run = await play(one);
+    db.exec("CREATE TRIGGER locked BEFORE UPDATE ON conversation_content BEGIN SELECT RAISE(ABORT,'busy'); END");
+    addTool(run.turns[0].runId!, undefined, "issue_refund"); runtime.runsUpdated([run.turns[0].runId!]); await Bun.sleep(20);
+    db.exec("DROP TRIGGER locked; DELETE FROM spans; DELETE FROM runs"); await Bun.sleep(1200);
+    expect(setup(() => ({})).runtime.get(run.id).verdict).toBe("inconclusive");
+  });
+  test("a later turn that cannot be checked does not discredit the turn before it", async () => {
+    const { play, runtime } = setup(({ index }) => index ? { reply: "x".repeat(20_000) } : {}), run = await play(talk([{ user: "Hi", rules: [noTools] }, { user: "More", rules: [noTools] }]));
+    expect(run.turns.map(turn => turn.status)).toEqual(["pass", "inconclusive"]); expect(run.turns[1].runId).toMatch(/^[0-9a-f]{32}$/);
+    expect(runtime.get(run.id).turns[0]).toMatchObject({ status: "pass", reason: "" });
+  });
+  test("one large trace is not read again for every batch of steps", async () => {
+    const { play, runtime } = setup(() => ({})); await play(one);
+    const large = capture({ turnId: "large", conversationId: "large", index: 0, messages: [{ role: "user", content: "x" }] }), filler = JSON.stringify({ "session.id": "large", text: "x".repeat(2000) });
+    db.transaction(() => { for (let index = 0; index < 4000; index++) addTool(large, undefined, "step"); })(); db.query("UPDATE spans SET attributes=? WHERE run_id=?").run(filler, large);
+    const before = process.cpuUsage(), until = performance.now() + 1000; while (performance.now() < until) { runtime.runsUpdated([large]); await Bun.sleep(2); }
+    const { user, system } = process.cpuUsage(before); expect((user + system) / 1000).toBeLessThan(300);
+  });
+  test("a conversation that could not be ended on a busy database is ended afterwards", async () => {
+    const { start, runtime, play } = setup(() => { for (const table of ["content", "receipts"]) db.exec(`CREATE TRIGGER locked_${table} BEFORE UPDATE ON conversation_${table} BEGIN SELECT RAISE(ABORT,'busy'); END`); return {}; }), { id } = start(one);
+    await Bun.sleep(300); expect(runtime.get(id).status).toBe("running"); db.exec("DROP TRIGGER locked_content; DROP TRIGGER locked_receipts");
+    expect(await finished(runtime, id)).toMatchObject({ status: "interrupted", verdict: null }); expect(runtime.history().items).toHaveLength(1); void play;
+  });
+  test("a withdrawal that could not be written is tried again", async () => {
+    const { play, runtime } = setup(() => ({})), run = await play(one);
+    db.exec("CREATE TRIGGER locked BEFORE UPDATE ON conversation_content BEGIN SELECT RAISE(ABORT,'busy'); END");
+    addTool(run.turns[0].runId!, undefined, "issue_refund"); runtime.runsUpdated([run.turns[0].runId!]); await Bun.sleep(10);
+    db.exec("DROP TRIGGER locked"); await Bun.sleep(1100);
+    db.exec("DELETE FROM spans; DELETE FROM runs"); expect(runtime.get(run.id).verdict).toBe("inconclusive");
+  });
+  test("a clear that was given up keeps watching", async () => {
+    const { play, runtime } = setup(() => ({})), run = await play(one);
+    // The daemon says that a clear finished only when it worked.
+    await runtime.beginClear();
+    addTool(run.turns[0].runId!, undefined, "issue_refund"); runtime.runsUpdated([run.turns[0].runId!]); await Bun.sleep(10);
+    db.exec("DELETE FROM spans; DELETE FROM runs"); expect(runtime.get(run.id).verdict).toBe("inconclusive");
+  });
+  test("a reply that is too long to keep names the limit", async () => {
+    const run = await setup(() => ({ reply: "x".repeat(20_000) })).play(talk([{ user: "Hi", rules: [contains("x")] }]));
+    expect(run.verdict).toBe("inconclusive"); expect(run.turns[0].reason).toContain("16 KB");
   });
   test("a trace from a worker beside the turn's own trace hides steps, so the turn is not a pass", async () => {
     const run = await setup(turn => { capture(turn, { eventId: "worker", tools: ["issue_refund"] }); return {}; }).play(one);
@@ -305,6 +534,16 @@ describe("a run that does not finish never has a verdict", () => {
     expect(() => runtime.start(requestFor(revision, { hash: "c".repeat(64) }), gate.capture())).toThrow("changed");
     expect(calls).toHaveLength(0); expect(db.query("SELECT count(*) n FROM conversation_receipts").get()).toEqual({ n: 0 });
   });
+});
+
+test("a tool that the model asked for but that left no step is not proof that no tool ran", async () => {
+  const { play } = setup(turn => {
+    const id = capture(turn);
+    db.query("INSERT INTO spans(id,run_id,parent_span_id,name,span_type,status,start_time_ms,end_time_ms,attributes) SELECT 'model',run_id,id,'model','LLM_GENERATION','OK',start_time_ms,end_time_ms,? FROM spans WHERE run_id=? AND parent_span_id IS NULL")
+      .run(JSON.stringify({ "gen_ai.operation.name": "chat", "ai.response.toolCalls": JSON.stringify([{ toolCallId: "1", toolName: "issue_refund", args: "{}" }]) }), id);
+    return null;
+  });
+  expect(await play(talk([{ user: "Hi", rules: [noTools] }]))).toMatchObject({ verdict: "inconclusive" });
 });
 
 describe("converting a v1 scenario", () => {

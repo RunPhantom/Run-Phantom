@@ -1,7 +1,7 @@
 .conversation-page { overflow-wrap: anywhere; }
 .conversation-columns { display: grid; gap: 16px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
 .conversation-columns > * { min-width: 0; }
-.conversation-save[aria-disabled="true"] { opacity: .5; cursor: default; }
+.conversation-save[aria-disabled="true"], .conversation-quick > button[aria-disabled="true"] { opacity: .5; cursor: default; }
 .conversation-page .evaluation-panel h2 { margin: 0; }
 .conversation-page .conversation-revision { width: auto; max-width: 260px; min-height: 36px; font-size: 13px; }
 .conversation-script, .conversation-form { display: grid; gap: 20px; grid-template-columns: minmax(0, 1fr); }
@@ -17,12 +17,6 @@
 .conversation-turn-actions { display: flex; margin-left: auto; margin-block: -6px; }
 .conversation-page .conversation-insert { justify-self: start; min-height: 28px; margin-top: -10px; }
 .conversation-check-editor { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
-.conversation-check-editor > ul { border: 1px solid var(--rp-line); border-radius: var(--rp-radius-sm); }
-.conversation-check-editor > ul > li { display: flex; align-items: center; gap: 4px; padding-right: 4px; }
-.conversation-check-editor > ul > li + li { border-top: 1px solid var(--rp-line-muted); }
-.conversation-page .conversation-sentence { flex: 1; min-width: 0; padding: 8px 12px; text-align: left; font-size: 13px; line-height: 20px; color: var(--rp-ink); }
-.conversation-sentence:hover { color: var(--rp-blue); }
-.conversation-check-form { display: grid; gap: 12px; padding: 14px; border: 1px solid var(--rp-wash-border); border-radius: var(--rp-radius-sm); background: var(--rp-canvas-blue); }
 .conversation-quick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .conversation-problem { color: var(--rp-danger); font-size: 13px; line-height: 20px; }
 .conversation-check-list { display: grid; gap: 4px; margin-left: 60px; padding-left: 16px; list-style: disc; font-size: 13px; line-height: 20px; color: var(--rp-ink-soft); }
@@ -89,6 +83,7 @@
 .conversation-file-bar > p:first-child { flex: 1 1 360px; min-width: 0; }
 .conversation-file-bar a { margin-right: 8px; font-weight: 500; color: var(--rp-blue); }
 .conversation-file-bar > .evaluation-notice { flex: 1 1 100%; }
+.conversation-file-bar > .evaluation-notice > a { flex: none; margin-left: auto; white-space: nowrap; }
 
 @media (prefers-reduced-motion: no-preference) {
   .conversation-mark[data-mark="running"] svg { animation: spin 1s linear infinite; }
@@ -98,7 +93,10 @@
   .conversation-page .conversation-jump { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 8px 16px; border: 1px solid var(--rp-line); border-radius: var(--rp-radius-md); background: var(--rp-surface); font-size: 13px; line-height: 20px; }
   .conversation-jump > span:last-child { color: var(--rp-blue); font-weight: 500; }
 }
+.conversation-cost > span { display: none; }
 @container evaluations (max-width: 560px) {
+  .conversation-table tbody td.conversation-cost:not(:has(button)):last-of-type { grid-column: 1 / -1; text-align: left; font-weight: 400; color: var(--rp-ink-muted); }
+  .conversation-cost > span { display: inline; }
   .conversation-message { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   .conversation-reason, .conversation-checks, .conversation-check-list { margin-left: 0; }
   .conversation-table table, .conversation-table tbody { display: block; }
@@ -109,8 +107,14 @@
   .conversation-table tbody td:not(:has(button)):last-of-type, .conversation-table tbody td:nth-of-type(2) { text-align: right; }
 }
 @media (pointer: coarse), (max-width: 600px) {
-  .conversation-page .conversation-turn-actions button, .conversation-page .conversation-check-editor li button[aria-label^="Remove"] { min-width: 44px; min-height: 44px; }
+  .conversation-page .conversation-turn-actions button, .conversation-page .conversation-check-editor .check-row-remove { min-width: 44px; min-height: 44px; }
   .conversation-page .conversation-turn-head > a, .conversation-page .conversation-table tbody th a { display: inline-flex; align-items: center; min-height: 44px; }
   .conversation-page .conversation-revision { min-height: 44px; }
   .conversation-page .conversation-turn-actions { margin-block: 0; }
 }
+.conversation-check-editor .check-row-form .flex > button { flex: none; white-space: nowrap; }
+
+.conversation-setup { display: grid; gap: 8px; font-size: 13px; line-height: 20px; }
+.conversation-setup > div { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 2px 12px; }
+.conversation-setup dt { color: var(--rp-ink-muted); }
+.conversation-setup dd { margin: 0; white-space: pre-wrap; color: var(--rp-ink); }

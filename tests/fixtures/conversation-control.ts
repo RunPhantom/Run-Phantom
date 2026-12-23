@@ -64,6 +64,24 @@ async function exercise() {
   assert.equal(passed.verdict, "pass", JSON.stringify(passed.turns)); assert.equal(calls.length, 2);
   assert.equal(calls[0].conversationTurn.maximumCostMicrousd, 0);
 
+  // Another agent claims a turn on the live route and its run is deleted, while nobody has the result open.
+  const claim = randomBytes(16).toString("hex");
+  await request("/v1/live", 200, post({ traceId: claim, type: "text", content: "x", metadata: { eventId: passed.turns[0].turnId } }));
+  await request(`/api/runs/${claim}`, 200, { method: "DELETE" });
+  assert.equal((await request<ConversationRecord>(`${root}/${started.id}`)).verdict, "inconclusive");
+
+  // The same claim on a run that is renamed and stays, and an import that would bring back the steps that were checked.
+  const playOnce = async () => until((await request<ConversationRecord>(root, 202, post(draft()))).id, run => run.status === "completed");
+  const second = await playOnce(), live = randomBytes(16).toString("hex"); assert.equal(second.verdict, "pass");
+  for (const eventId of [second.turns[0].turnId, "other"]) { await request("/v1/live", 200, post({ traceId: live, type: "text", content: "x", metadata: { eventId } })); await Bun.sleep(20); }
+  await request(`/api/runs/${second.turns[0].runId}`, 200, { method: "DELETE" });
+  assert.equal((await request<ConversationRecord>(`${root}/${second.id}`)).verdict, "inconclusive");
+  const third = await playOnce(), checked = third.turns[0].runId, exported = await (await fetch(`http://127.0.0.1:${daemon.port}/api/runs/${checked}/export`)).json() as unknown; assert.equal(third.verdict, "pass");
+  await request("/v1/traces", 200, post({ resourceSpans: [{ scopeSpans: [{ spans: [{ traceId: checked, spanId: "ef".repeat(8), name: "late", startTimeUnixNano: "1", endTimeUnixNano: "2", status: { code: 1 }, attributes: [] }] }] }] }));
+  await request("/api/import-run", 200, post(exported));
+  assert.equal((await request<ConversationRecord>(`${root}/${third.id}`)).verdict, "inconclusive");
+  calls.length = 2;
+
   // A daemon that dies during a turn never sends that turn again and never reports a result.
   holdTurn = 1;
   const held = await request<ConversationRecord>(root, 202, post(draft()));

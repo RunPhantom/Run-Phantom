@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import { getDbPath } from "../db";
-import { getReplayTraces } from "../replay-map";
+import { getReplayTraces, setReplayTrace } from "../replay-map";
 import { readRunWindow } from "../stats/run-facts";
 import { MAX_PASSES } from "./batch-fold";
 import { COMMAND_LIMITS as C, RESOURCE_RUN_ID, type CommandEnd, type CommandSession, type CommandSessionRequest, type CommandTrace } from "./command-run-protocol";
@@ -14,16 +14,16 @@ import type { ExecutionRuntime } from "./execution-runtime";
 import type { MountGuarded } from "./extensions/types";
 import { changedSince, claimsOf, traceState, type GradedTrace } from "./late-steps";
 import type { GradedCase, LateStepWatch } from "./late-watch";
+import { COST_LIMIT_REACHED } from "./judge-consent";
 import { loadSnapshot } from "./loader";
 import type { DatasetCase, DatasetRevision, GatePolicy, MissingCase, Snapshot } from "./protocol";
 import { evaluateRule } from "./rules";
 import { pendingCase, type EvaluationService } from "./service";
-import type { SpendLedger } from "./spend";
-import { datasetSettings } from "./store";
+import { datasetSettings, getExperiment } from "./store";
 import type { WaitForTraces } from "./trace-wait";
 import { boundedText, EvaluationError, fields, object, parseId, parseJudgeConsent, parseVersion } from "./validation";
 
-export interface CommandRunsContext { database: Database; evaluations: EvaluationService; executions: ExecutionRuntime; spend: SpendLedger; waitForTraces: WaitForTraces }
+export interface CommandRunsContext { database: Database; evaluations: EvaluationService; executions: ExecutionRuntime; waitForTraces: WaitForTraces }
 type Capture = { snapshot: Snapshot; graded: GradedTrace; runId: string } | { reason: string; runId: string | null };
 interface Run {
   id: string; case: DatasetCase; pass: number; startedAt: number;
@@ -38,10 +38,12 @@ interface Run {
 interface Session {
   id: string; generation: symbol; request: CommandSessionRequest; revision: DatasetRevision; gate: GatePolicy | null; chosen: DatasetCase[]; name: string;
   status: CommandSession["status"]; problem: string | null; seenAt: number; abort: AbortController;
-  runs: Map<string, Run>; experimentIds: string[]; grading: string | true | null;
+  runs: Map<string, Run>; experimentIds: string[]; grading: string | true | null; judgeCalls: number;
 }
 
-const FIELDS = ["datasetId", "version", "datasetHash", "label", "runsPerCase", "minPassing", "traceWaitMs", "caseIds", "judgeConsent", "codeVersion"];
+/** Every attribute of a step that Run Phantom reads the name of a run from. */
+const SPAN_RUN_IDS = [RESOURCE_RUN_ID, "ai.telemetry.metadata.runphantom.eventId", "traceloop.association.properties.event_id"];
+const FIELDS = ["datasetId", "version", "datasetHash", "label", "runsPerCase", "minPassing", "traceWaitMs", "traceWaitFull", "caseIds", "judgeConsent", "codeVersion"];
 function whole(value: unknown, label: string, min: number, max: number): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > max) throw new EvaluationError(`${label} must be a whole number from ${min} to ${max}`);
   return value;
@@ -49,11 +51,12 @@ function whole(value: unknown, label: string, min: number, max: number): number 
 function parseSessionRequest(body: unknown): CommandSessionRequest {
   const value = object(body, "Command run");
   fields(value, FIELDS, "Command run");
-  const { datasetHash, caseIds, judgeConsent, codeVersion } = value, runsPerCase = whole(value.runsPerCase, "Runs per case", 1, MAX_PASSES);
+  const { datasetHash, traceWaitFull, caseIds, judgeConsent, codeVersion } = value, runsPerCase = whole(value.runsPerCase, "Runs per case", 1, MAX_PASSES);
   if (typeof datasetHash !== "string" || !/^[a-f0-9]{64}$/.test(datasetHash)) throw new EvaluationError("Dataset hash is invalid");
   if (caseIds !== undefined && (!Array.isArray(caseIds) || !caseIds.length || caseIds.length > L.MAX_CASES || new Set(caseIds).size !== caseIds.length)) throw new EvaluationError(`Choose 1 to ${L.MAX_CASES} different cases`);
+  if (traceWaitFull !== undefined && traceWaitFull !== true) throw new EvaluationError("traceWaitFull must be true");
   return { datasetId: parseId(value.datasetId), version: parseVersion(value.version), datasetHash, label: boundedText(value.label, "Command", C.MAX_LABEL), runsPerCase,
-    minPassing: whole(value.minPassing, "Runs that must pass", 1, runsPerCase), traceWaitMs: whole(value.traceWaitMs, "Time to wait for traces in milliseconds", 0, L.MAX_TRACE_WAIT_MS),
+    minPassing: whole(value.minPassing, "Runs that must pass", 1, runsPerCase), traceWaitMs: whole(value.traceWaitMs, "Time to wait for traces in milliseconds", 0, L.MAX_TRACE_WAIT_MS), ...(traceWaitFull ? { traceWaitFull } : {}),
     ...(caseIds === undefined ? {} : { caseIds: (caseIds as unknown[]).map(parseId) }), ...(judgeConsent === undefined ? {} : { judgeConsent: parseJudgeConsent(judgeConsent) }), ...(codeVersion === undefined ? {} : { codeVersion: parseCodeVersion(codeVersion) }) };
 }
 function parseEnd(body: unknown): CommandEnd {
@@ -91,9 +94,16 @@ export class CommandRuns {
   #sweep(): void {
     for (const session of this.#sessions.values()) if (Date.now() - session.seenAt > C.ABANDONED_MS) { this.#end(session, "cancelled"); this.#sessions.delete(session.id); }
   }
-  /** Called after ingest. */
-  runsUpdated(): void {
-    for (const session of this.#sessions.values()) if (session.status === "running") for (const run of session.runs.values()) for (const id of getReplayTraces(run.id)) run.claims.add(id);
+  /**
+   * Called after ingest. A run keeps only one name of its trace, and the last one wins. Here every step counts that
+   * names a run of a command, or a second trace could hide behind another name.
+   */
+  runsUpdated(traceIds: readonly string[]): void {
+    const issued = new Map([...this.#sessions.values()].flatMap(session => [...session.runs]));
+    if (!issued.size) return;
+    const names = this.context.database.query(`SELECT event_id id FROM runs WHERE id=?1 UNION ${SPAN_RUN_IDS.map(key => `SELECT json_extract(attributes,'$."${key}"') FROM spans WHERE run_id=?1 AND json_valid(attributes)`).join(" UNION ")}`);
+    for (const traceId of traceIds) for (const { id } of names.all(traceId) as Array<{ id: unknown }>) if (typeof id === "string" && issued.has(id)) setReplayTrace(id, traceId);
+    for (const run of issued.values()) for (const id of getReplayTraces(run.id)) run.claims.add(id);
   }
 
   #find(id: string): Session {
@@ -105,7 +115,7 @@ export class CommandRuns {
   }
   #running(id: string): Session {
     const session = this.#find(id);
-    if (session.status !== "running") throw new EvaluationError("This command run has ended", 409);
+    if (session.status !== "running") throw new EvaluationError(session.problem ?? "This command run has ended", 409);
     return session;
   }
 
@@ -124,7 +134,7 @@ export class CommandRuns {
       evaluations.chooseJudge(id, chosen, { judgeConsent: request.judgeConsent });
     }
     const session: Session = { id, generation, request, revision, chosen, gate: datasetSettings(revision.datasetId).gate, name: `${request.label} · ${when()}`, status: "running", problem: null, seenAt: Date.now(),
-      abort: new AbortController(), runs: new Map(), experimentIds: [], grading: null };
+      abort: new AbortController(), runs: new Map(), experimentIds: [], grading: null, judgeCalls: 0 };
     this.#insert(session);
     this.#sessions.set(id, session);
     return this.get(id);
@@ -197,11 +207,11 @@ export class CommandRuns {
   }
 
   /** From the end of the wait to the return nothing else runs, so no step can arrive between looking and deciding. */
-  async #captureAll(session: Session, runs: readonly Run[]): Promise<Map<string, Capture>> {
+  async #captureAll(session: Session, runs: readonly Run[], full = false): Promise<Map<string, Capture>> {
     const { database, executions, waitForTraces } = this.context, { signal } = session.abort, current = () => { signal.throwIfAborted(); executions.assertCurrent(session.generation); };
     // A trace that was quiet before and has not changed since need not be waited for again.
-    const open = runs.filter(run => !run.settled || changedSince(database, run.settled));
-    const settled = open.length ? await settleTraces(open.map(run => run.id), { waitMs: session.request.traceWaitMs + SETTLE_MS, waitForTraces }, signal, current) : null;
+    const open = runs.filter(run => full || !run.settled || changedSince(database, run.settled));
+    const settled = open.length ? await settleTraces(open.map(run => run.id), { waitMs: session.request.traceWaitMs + SETTLE_MS, waitForTraces, full }, signal, current) : null;
     current();
     const captures = new Map<string, Capture>();
     for (const run of runs) {
@@ -239,11 +249,7 @@ export class CommandRuns {
     return { snapshot: loadSnapshot(runId), graded: { runId, attemptId: run.id, ...state }, runId };
   }
   #shared(id: string, traceId: string): boolean {
-    const { database: db } = this.context, issued = new Set([...this.#sessions.values()].flatMap(session => [...session.runs.keys()]));
-    issued.delete(id);
-    const named = db.query(`SELECT DISTINCT json_extract(attributes,'$."${RESOURCE_RUN_ID}"') id FROM spans WHERE run_id=? AND json_valid(attributes)`).all(traceId) as Array<{ id: string | null }>;
-    const { event } = db.query("SELECT event_id event FROM runs WHERE id=?").get(traceId) as { event: string | null };
-    return [event, ...named.map(item => item.id)].some(item => item !== null && issued.has(item)) || [...issued].some(other => getReplayTraces(other).includes(traceId));
+    return [...this.#sessions.values()].some(session => [...session.runs.values()].some(run => run.id !== id && run.claims.has(traceId)));
   }
   #whyMissing(session: Session, run: Run): string {
     const { database: db } = this.context;
@@ -258,8 +264,8 @@ export class CommandRuns {
 
   /** Saves one pass as an experiment and waits for its checks. The judge counts the calls and the cost of all passes together. */
   async #save(session: Session, pass: number, runs: readonly Run[], stop: boolean): Promise<void> {
-    const { database, evaluations } = this.context, { request, revision, chosen, gate } = session;
-    const captures = await this.#captureAll(session, runs), byCase = new Map(runs.map(run => [run.case.id, run])), selected = new Set(chosen.map(item => item.id));
+    const { database, evaluations } = this.context, { request, revision, chosen, gate } = session, consent = request.judgeConsent;
+    const captures = await this.#captureAll(session, runs, request.traceWaitFull), judged = hasRubric(chosen), byCase = new Map(runs.map(run => [run.case.id, run])), selected = new Set(chosen.map(item => item.id));
     const used: GradedCase[] = [];
     const { experiment, finished } = database.transaction(() => {
       const results = chosen.flatMap(item => {
@@ -269,14 +275,15 @@ export class CommandRuns {
         return [pendingCase(item, capture.runId, capture.snapshot)];
       });
       const graded = new Set(results.map(result => result.caseId));
-      const queued = evaluations.enqueue({ name: request.runsPerCase > 1 ? `${session.name} · pass ${pass} of ${request.runsPerCase}` : session.name, revision, gate, results,
+      const queued = evaluations.enqueue({ name: request.runsPerCase > 1 ? `${session.name} · run ${pass} of ${request.runsPerCase}` : session.name, revision, gate, results,
         // A case that never started because the whole command was stopped was left out. In a later pass it is a lost run
         // instead, because all passes of one batch must be about the same cases.
         missing: revision.cases.filter(item => !graded.has(item.id)).map((item): MissingCase => {
           const left = !selected.has(item.id) || stop && pass === 1 && !byCase.has(item.id);
           return { caseId: item.id, caseName: item.name, ...(left ? { reason: "notSelected" } : { reason: "noRun", detail: byCase.get(item.id)?.trace?.reason ?? (item.input === null ? "This case has no input to give to the command." : "The command was stopped before this run.") }) };
         }),
-        origin: { batch: { id: session.id, pass, passes: request.runsPerCase, minPassing: request.minPassing } }, ...(hasRubric(chosen) && request.judgeConsent ? { judgeConsent: request.judgeConsent } : {}) });
+        // One limit covers every pass, because the judge counts all of them under the ID of the batch.
+        origin: { batch: { id: session.id, pass, passes: request.runsPerCase, minPassing: request.minPassing } }, ...(judged && consent ? { judgeConsent: consent } : {}) });
       this.#record(session, queued.experiment.id, used);
       return queued;
     }).immediate();
@@ -286,6 +293,11 @@ export class CommandRuns {
     void finished.then(() => { if (!session.abort.signal.aborted) this.watch.settle(session.id); });
     await stopOr(session.abort.signal, finished);
     session.experimentIds.push(experiment.id);
+    if (!judged || !consent) return;
+    const checks = getExperiment(experiment.id).results.flatMap(result => result.checks), last = stop || pass === request.runsPerCase;
+    session.judgeCalls += checks.filter(check => check.sent || check.usage).length;
+    if (!last && checks.some(check => check.reason === COST_LIMIT_REACHED)) throw new EvaluationError("The cost limit for the judge was reached before the last run", 409);
+    if (!last && session.judgeCalls >= consent.maxCalls) throw new EvaluationError("The limit for judge calls was reached before the last run", 409);
   }
 
   /**

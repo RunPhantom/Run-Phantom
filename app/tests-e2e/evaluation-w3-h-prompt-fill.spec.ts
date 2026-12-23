@@ -50,6 +50,7 @@ test("works by keyboard and as a table, and tells a missing prompt from an empty
   await page.keyboard.press("Home");
   await page.keyboard.press("ArrowRight");
   await page.keyboard.press("Enter");
+  await expect(panel.locator("[data-chart-readout]")).toHaveText(/^Model call 2\. The prompt of this call was not captured\. /);
   await expect(panel.getByRole("heading", { name: "Model call 2 of 3" })).toBeVisible();
   await expect(panel.locator("p", { hasText: "The prompt of this call was not captured." }).last()).toBeVisible();
   await panel.getByRole("button", { name: "All calls" }).click();
@@ -109,5 +110,45 @@ test("arrow keys bring the bars of a long run into view", async ({ page, runPhan
   const chart = panel.getByRole("group", { name: /^Estimated tokens/ });
   await chart.focus();
   await page.keyboard.press("End");
-  await expect(chart.getByText("Model call 80", { exact: true })).toBeInViewport();
+  const tooltip = page.locator("[data-chart-tooltip]");
+  await expect(tooltip).toContainText("Model call 80");
+  await expect(tooltip).toBeInViewport({ ratio: 1 });
+  await expect(chart.locator(".sticky text").last()).toBeInViewport();
+});
+
+test("long prompts of a busy live run are shown while it goes on, and a table keeps the focus", async ({ page, runPhantom }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const long = "The refund policy has many clauses. ".repeat(200);
+  await sendRun(runPhantom.url, RUN, 3000, Array.from({ length: 30 }, (_, index) => call(`l${index}`, 10 + index * 5, [textMessage("system", long), textMessage("user", `Hello ${index}`)])));
+  await page.route("**/api/spans/**", async route => { await new Promise(resolve => setTimeout(resolve, 400)); await route.continue().catch(() => undefined); });
+  await page.goto(`${runPhantom.url}/runs/${RUN}`);
+  const panel = page.getByRole("region", { name: "What filled the prompt" });
+  let busy = true;
+  const stream = (async () => { for (let index = 0; busy; index++) { await sendRun(runPhantom.url, RUN, 1000, [{ id: `t${index}`, name: "tick", kind: "tool", at: index }]); await new Promise(resolve => setTimeout(resolve, 150)); } })();
+  await panel.getByRole("button", { name: /^What filled the prompt/ }).click();
+  await expect(panel.getByRole("group", { name: /^Estimated tokens in each of 30 model calls/ })).toBeVisible({ timeout: 8000 });
+  busy = false;
+  await stream;
+  await panel.getByRole("group", { name: /^Estimated tokens/ }).focus();
+  await page.keyboard.press("Home");
+  await page.keyboard.press("Enter");
+  await panel.getByRole("button", { name: "View as table" }).click();
+  await panel.getByRole("button", { name: "All calls" }).click();
+  await expect(panel.getByRole("button", { name: "View as chart" })).toBeFocused();
+});
+
+test("the overview says when prompts were cut short, and reads what is left of them", async ({ page, runPhantom }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const cut = (index: number) => JSON.stringify([textMessage("system", "Rule. ".repeat(100)), ...Array.from({ length: 40 }, (_, at) => textMessage("user", `Question ${index} ${at} ${"x".repeat(60)}`))]).slice(0, 1900);
+  await sendRun(runPhantom.url, RUN, MINUTE, [root, ...[1, 2, 3].map(index => call(`c${index}`, index * 10, cut(index)))]);
+  await page.goto(`${runPhantom.url}/runs/${RUN}`);
+  const panel = page.getByRole("region", { name: "What filled the prompt" });
+  await panel.getByRole("button", { name: /^What filled the prompt/ }).click();
+  await expect(panel.locator("p", { hasText: "3 prompts were only partly captured, so their sizes are too small." }).last()).toBeVisible();
+  await expect(panel.getByText("This instruction text was sent at least 3 times", { exact: false })).toBeVisible();
+  await panel.getByRole("group", { name: /^Estimated tokens/ }).focus();
+  await page.keyboard.press("Home");
+  await expect(panel.getByText("Part of this prompt is missing, so the sizes are too small.").first()).toBeVisible();
+  await panel.getByRole("button", { name: "View as table" }).click();
+  await expect(panel.getByRole("row", { name: /^Call 1/ })).toContainText("or more");
 });

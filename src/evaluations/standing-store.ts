@@ -4,26 +4,22 @@ import { bucketEdges, bucketIndex, zoneOffsetMs } from "../stats/time-buckets";
 import { sanitizeSnapshotText } from "./snapshot";
 import { EVALUATION_LIMITS as L, type Rule, type RuleResult, type StandingCheck, type StandingCheckDraft, type Status } from "./protocol";
 import { STANDING_LIMITS as S, type StandingCheckView, type StandingDay, type StandingRun, type StandingTrendDetail } from "./standing-protocol";
-import { refusedOutcome, type StandingOutcome } from "./standing-evaluate";
+import type { StandingOutcome } from "./standing-evaluate";
 import { OwnRuns, type RunHead } from "./standing-runs";
 import { parseRule } from "./validation";
 import { array, boundedText, EvaluationError, fields, object, parseId, parseVersion } from "./validation-primitives";
 
 interface CheckRow { id: string; name: string; agent: string | null; rules: string; enabled: number; revision: number; created_at: number; updated_at: number }
-/**
- * `aside` marks a run that is counted but was not checked. The check was turned off before it got to the run, or the run never
- * ended and never said whose it is, so a check on one agent cannot claim it.
- */
-interface StoredResult { writes: number; notFinished?: true; aside?: Aside; checks: RuleResult[] }
-type Aside = "missed" | "unknownAgent";
-export type SavedOutcome = StandingOutcome & { aside?: Aside };
+interface StoredResult { writes: number; notFinished?: true; checks: RuleResult[] }
+/** Why a run has no result: the check never got to it, or it never ended and never said which agent it belongs to. */
+type Unchecked = "missed" | "unknownAgent";
 
 function parseDraft(value: Record<string, unknown>): StandingCheckDraft {
   const name = sanitizeSnapshotText(boundedText(value.name, "name").trim());
   if (name.value === null || name.redacted) throw new EvaluationError("The name looks like it holds a secret or masked text. Choose another name.");
   if (typeof value.enabled !== "boolean") throw new EvaluationError("enabled must be true or false");
   const rules = array(value.rules, "rules", L.MAX_RULES, 1).map(parseRule);
-  if (rules.some(rule => rule.kind === "rubric")) throw new EvaluationError("Live checks run on every run, so they cannot use a model. Remove the model check.");
+  if (rules.some(rule => rule.kind === "rubric")) throw new EvaluationError("Live checks run on every run, so they cannot ask a model. Remove the check that does.");
   return { name: name.value, agent: value.agent === null ? null : boundedText(value.agent, "agent", S.MAX_AGENT).trim(), rules, enabled: value.enabled };
 }
 const DRAFT = ["name", "agent", "rules", "enabled"];
@@ -77,7 +73,7 @@ export class StandingStore {
     const draft = parseDraft(value), expected = parseVersion(value.expectedRevision);
     this.db.transaction(() => {
       const before = this.get(id);
-      if (before.revision !== expected || value.expectedTag !== undefined && value.expectedTag !== before.tag) throw new EvaluationError("This live check changed in another window. Reload it before saving.", 409);
+      if (before.revision !== expected || value.expectedTag !== undefined && value.expectedTag !== before.tag) throw new EvaluationError("This live check changed in another window. Close this and open it again to see the change.", 409);
       const restarts = before.agent !== draft.agent || JSON.stringify(before.rules) !== JSON.stringify(draft.rules) || draft.enabled && !before.enabled;
       if (before.enabled && !draft.enabled) this.#settle(before);
       const touched = restarts || draft.enabled !== before.enabled;
@@ -92,26 +88,31 @@ export class StandingStore {
     this.forget();
   }
 
-  /** Turning a check off would lose the runs it was still waiting for, so they are written down as missed. */
+  /** Turning a check off would lose the runs it did not get to, so they are written down. No page looks back further than this does. */
   #settle(check: StandingCheck): void {
-    for (const run of this.#unchecked(check.updatedAt, [])) {
-      if (run.arrivedAt < check.updatedAt || !covers(check, run)) continue;
-      this.#write(run, check, { ...refusedOutcome(check.rules, "The check was turned off before it got to this run."), aside: "missed" });
-    }
+    const runs = this.#unchecked(Math.max(check.updatedAt, this.now() - (S.MAX_DAYS + 1) * 86_400_000), []);
+    // A run with an older result keeps that. It is counted as outdated.
+    const write = this.db.query(`INSERT OR REPLACE INTO standing_unchecked(check_id,revision,run_id,reason) SELECT ?1,?2,value,?3 FROM json_each(?4)
+      WHERE NOT EXISTS(SELECT 1 FROM standing_results WHERE check_id=?1 AND revision=?2 AND run_id=value)`);
+    for (const reason of ["missed", "unknownAgent"] as const) write.run(check.id, check.revision, reason, JSON.stringify(runs.filter(run => whyUnchecked(check, run) === reason).map(run => run.id)));
   }
   /** Writes what every enabled check says about this run. One that no longer covers the run loses its result. A check that is off keeps its own. */
-  save(run: RunHead, outcomes: ReadonlyMap<string, SavedOutcome>): void {
+  save(run: RunHead, outcomes: ReadonlyMap<string, StandingOutcome>): void {
     const write = this.db.transaction(() => {
-      for (const check of this.enabled()) this.#write(run, check, outcomes.get(check.id) ?? null);
+      for (const check of this.enabled()) {
+        this.#write(run, check, outcomes.get(check.id) ?? null);
+        this.db.query("DELETE FROM standing_unchecked WHERE check_id=? AND run_id=?").run(check.id, run.id);
+        if (whyUnchecked(check, run) === "unknownAgent") this.db.query("INSERT INTO standing_unchecked(check_id,revision,run_id,reason) VALUES(?,?,?,'unknownAgent')").run(check.id, check.revision, run.id);
+      }
       this.db.query("UPDATE run_arrivals SET checked_writes=? WHERE run_id=?").run(run.writes, run.id);
     });
     try { write.immediate(); } catch (error) { this.#counts.clear(); throw error; }
   }
-  #write(run: RunHead, check: StandingCheck, outcome: SavedOutcome | null): void {
+  #write(run: RunHead, check: StandingCheck, outcome: StandingOutcome | null): void {
     let count = this.#counts.get(check.id) ?? this.#count(check.id);
     count -= this.db.query("DELETE FROM standing_results WHERE check_id=? AND run_id=?").run(check.id, run.id).changes;
     if (outcome) {
-      const record: StoredResult = { writes: run.writes, ...(outcome.notFinished ? { notFinished: true as const } : {}), ...(outcome.aside ? { aside: outcome.aside } : {}), checks: outcome.checks };
+      const record: StoredResult = { writes: run.writes, ...(outcome.notFinished ? { notFinished: true as const } : {}), checks: outcome.checks };
       this.db.query("INSERT INTO standing_results(check_id,revision,run_id,run_updated_at,status,record,checked_at) VALUES(?,?,?,?,?,?,?)")
         .run(check.id, check.revision, run.id, run.updatedAt, outcome.status, JSON.stringify(record), this.now());
       count++;
@@ -143,27 +144,35 @@ export class StandingStore {
       // A clock that runs ahead must not hide a run. One that is dated before the period is counted apart.
       const bucket = (startedAt: number) => startedAt < from ? null : buckets[startedAt >= edges[edges.length - 1] ? buckets.length - 1 : bucketIndex(edges, startedAt)];
       const kept = this.db.query("SELECT count(*) retained,min(checked_at) oldest FROM standing_results WHERE check_id=?").get(id) as { retained: number; oldest: number | null };
-      const rows = this.db.query(`SELECT s.run_id runId,s.status,s.revision,r.started_at startedAt,json_extract(s.record,'$.notFinished') notFinished,json_extract(s.record,'$.aside') aside,${CURRENT_SQL} current
+      const rows = this.db.query(`SELECT s.run_id runId,s.status,s.revision,r.started_at startedAt,json_extract(s.record,'$.notFinished') notFinished,${CURRENT_SQL} current
         FROM standing_results s JOIN runs r ON r.id=s.run_id JOIN run_arrivals a ON a.run_id=s.run_id WHERE s.check_id=? AND (r.started_at>=? OR s.checked_at>=?)`)
-        .all(id, from, from) as Array<{ runId: string; status: Status; revision: number; startedAt: number; notFinished: number | null; aside: Aside | null; current: number }>;
+        .all(id, from, from) as Array<{ runId: string; status: Status; revision: number; startedAt: number; notFinished: number | null; current: number }>;
       let earlier = 0, notFinished = 0, missed = 0, waiting = 0, unknownAgent = 0, outdated = 0, datedEarlier = 0;
       const miss = (startedAt: number) => { const day = bucket(startedAt); if (day) { day.missed++; missed++; } else datedEarlier++; };
       for (const row of rows) {
         if (row.revision !== check.revision) { earlier++; continue; }
         // While the check is on, the same run is found again below, as waiting or missed.
         if (!row.current) { if (!check.enabled) outdated++; continue; }
-        if (row.aside === "missed") { miss(row.startedAt); continue; }
-        if (row.aside === "unknownAgent") { unknownAgent++; continue; }
         const day = bucket(row.startedAt);
         if (!day) { datedEarlier++; continue; }
         day[row.status]++;
         if (row.notFinished) notFinished++;
       }
+      // While the check is on, a run with new steps is found again below. Without it, the run may have named its agent since.
+      const noted = this.db.query(`SELECT u.run_id runId,u.reason,r.started_at startedAt FROM standing_unchecked u JOIN runs r ON r.id=u.run_id JOIN run_arrivals a ON a.run_id=u.run_id
+        WHERE u.check_id=? AND u.revision=? AND (r.started_at>=? OR a.last_at>=?) AND NOT (? AND a.writes<>a.checked_writes)`).all(id, check.revision, from, from, Number(check.enabled)) as Array<{ runId: string; reason: Unchecked; startedAt: number }>;
+      for (const { reason, startedAt } of noted) if (reason === "missed") miss(startedAt);
+      const unclaimed = noted.filter(({ reason }) => reason === "unknownAgent").map(({ runId }) => runId);
+      if (unclaimed.length) for (const run of this.runs.select("r.id IN (SELECT value FROM json_each(?))", [JSON.stringify(unclaimed)])) {
+        const reason = whyUnchecked(check, run);
+        if (reason === "unknownAgent") unknownAgent++; else if (reason === "missed") miss(run.startedAt);
+      }
       if (check.enabled) for (const run of this.#uncheckedNow(queued)) {
-        const queuedRun = waitingIds.has(run.id);
-        if (!queuedRun && run.arrivedAt < check.updatedAt) continue;
-        if (!covers(check, run)) continue;
-        if (queuedRun) waiting++; else miss(run.startedAt);
+        const isQueued = waitingIds.has(run.id), reason = whyUnchecked(check, run);
+        if (!reason || !isQueued && run.arrivedAt < check.updatedAt || run.arrivedAt < from) continue;
+        if (reason === "unknownAgent") unknownAgent++;
+        else if (isQueued) waiting++;
+        else miss(run.startedAt);
       }
       return { checkId: id, revision: check.revision, from, to: now, retained: kept.retained, oldestRetainedAt: kept.oldest, waiting, missed, days: buckets,
         recent: this.#recent(check, from, false), recentFailures: this.#recent(check, from, true), notFinished, unknownAgent, outdated, datedEarlier,
@@ -182,13 +191,14 @@ export class StandingStore {
   #recent(check: StandingCheck, from: number, failuresOnly: boolean): StandingRun[] {
     const rows = this.db.query(`SELECT s.run_id runId,s.status,s.checked_at checkedAt,s.record,r.started_at startedAt,substr(coalesce(nullif(trim(r.display_name),''),nullif(trim(r.event_name),''),nullif(trim(r.name),''),substr(r.id,1,12)),1,200) runName
       FROM standing_results s JOIN runs r ON r.id=s.run_id JOIN run_arrivals a ON a.run_id=s.run_id WHERE s.check_id=? AND s.revision=? AND r.started_at>=? AND (s.status='fail' OR NOT ?)
-      AND ${CURRENT_SQL} AND json_extract(s.record,'$.aside') IS NULL ORDER BY r.started_at DESC,s.run_id LIMIT 20`).all(check.id, check.revision, from, Number(failuresOnly)) as Array<Omit<StandingRun, "checks" | "notFinished"> & { record: string }>;
+      AND ${CURRENT_SQL} ORDER BY r.started_at DESC,s.run_id LIMIT 20`).all(check.id, check.revision, from, Number(failuresOnly)) as Array<Omit<StandingRun, "checks" | "notFinished"> & { record: string }>;
     return rows.map(({ record, ...row }) => { const saved = JSON.parse(record) as StoredResult; return { ...row, notFinished: !!saved.notFinished, checks: saved.checks }; });
   }
 }
 
 /** Whether a run is one of those that a check is about. */
 export const covers = (check: Pick<StandingCheck, "agent">, run: Pick<RunHead, "agent">): boolean => check.agent === null || check.agent === run.agent;
+const whyUnchecked = (check: Pick<StandingCheck, "agent">, run: RunHead): Unchecked | null => covers(check, run) ? "missed" : run.agent === null && !run.finished ? "unknownAgent" : null;
 function dayStart(now: number, days: number, timeZone: string): number {
   // Midday, so that neither a 23-hour nor a 25-hour day moves the date.
   const [today] = bucketEdges(now, now + 1, 86_400_000, { timeZone });

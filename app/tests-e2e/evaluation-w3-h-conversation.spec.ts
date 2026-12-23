@@ -81,6 +81,7 @@ test("a failure that only the tool's result reports is counted, shown and reache
   await sendRun(runPhantom.url, RUN, MINUTE, [...conversation([0, 1]), search(2, flagged), search(3), search(4)]);
   await page.goto(`${runPhantom.url}/runs/${RUN}`);
   await expect(page.getByRole("button", { name: "search_docs, 5 calls, 1 failed. Show all 5 calls" })).toBeVisible();
+  await expect(pill(page, "s2").getByText("failed in its result")).toBeVisible();
   await expect(page.locator("[data-tool-span-id]")).toHaveCount(1);
   await page.keyboard.press("e");
   await expect(pill(page, "s2").getByRole("button")).toBeFocused();
@@ -102,4 +103,89 @@ test("a running call the reader opened stays when it ends well, and focus surviv
   await fold.getByRole("button", { name: /Show all 4 calls$/ }).click();
   await fold.getByRole("button", { name: /Fold$/ }).click();
   await expect(page.locator("[data-tool-span-id]")).toHaveCount(0);
+});
+
+test("E focuses the failed step itself, also a failed first answer and a failed retrieval", async ({ page, runPhantom }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await sendRun(runPhantom.url, RUN, MINUTE, [
+    { id: "root", name: "research-agent", kind: "agent", at: 0, ms: 4000 },
+    { id: "ask", parent: "root", name: "chat", kind: "model", at: 10, ms: 40, messages: [textMessage("user", "Read it")], output: "Partial", error: "Rate limited" },
+    { id: "find", parent: "root", name: "retrieve docs", kind: "tool", at: 100, error: "Vector store offline", attributes: { "gen_ai.operation.name": "retrieval", "openinference.span.kind": "RETRIEVER" } },
+  ]);
+  await page.goto(`${runPhantom.url}/runs/${RUN}`);
+  await expect(page.locator("[data-failed-step]").first()).toBeVisible();
+  await page.keyboard.press("e");
+  await expect(page.locator(`[data-failed-step="${spanId("ask")}"]`)).toBeFocused();
+  await page.keyboard.press("e");
+  await expect(page.locator(`[data-failed-step="${spanId("find")}"], [data-tool-span-id="${spanId("find")}"] > button`)).toBeFocused();
+});
+
+test("E moves on from a failed streamed answer, and an open fold stays open when a slow call arrives late", async ({ page, runPhantom }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await sendRun(runPhantom.url, RUN, MINUTE, [
+    { id: "root", name: "research-agent", kind: "agent", at: 0, ms: 4000 },
+    { id: "ask", parent: "root", name: "chat", kind: "model", at: 10, ms: 40, messages: [textMessage("user", "Read it")], output: "Partial", error: "Rate limited", attributes: { "gen_ai.request.stream": "true" } },
+    ...[1, 2, 3, 4].map(index => search(index, index === 4 ? { error: "Offline" } : {})),
+  ]);
+  await page.goto(`${runPhantom.url}/runs/${RUN}`);
+  const fold = page.locator('[data-folded-calls="search_docs"]');
+  await expect(fold).toBeVisible();
+  await page.keyboard.press("e");
+  await page.keyboard.press("e");
+  await expect(pill(page, "s4").getByRole("button")).toBeFocused();
+  await fold.getByRole("button", { name: /Show all 4 calls$/ }).click();
+  await sendRun(runPhantom.url, RUN, MINUTE, [search(0, { at: 60, ms: 3000 })]);
+  await expect(page.locator("[data-tool-span-id]")).toHaveCount(5);
+  await expect(fold.getByRole("button", { name: /Fold$/ })).toBeFocused();
+});
+
+test("E goes on from a retry that worked, and after a header button was used", async ({ page, runPhantom }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await sendRun(runPhantom.url, RUN, MINUTE, [...conversation([0, 1, 2], [0]), { id: "ok", parent: "root", name: "read_file", kind: "tool", at: 300 }, { id: "bad1", parent: "root", name: "write_file", kind: "tool", at: 350, error: "Denied" },
+    { id: "ok2", parent: "root", name: "read_file", kind: "tool", at: 400 }, { id: "bad2", parent: "root", name: "send_mail", kind: "tool", at: 450, error: "Offline" }]);
+  await page.goto(`${runPhantom.url}/runs/${RUN}`);
+  await pill(page, "ok2").getByRole("button").click();
+  await page.keyboard.press("e");
+  await expect(pill(page, "bad2").getByRole("button")).toBeFocused();
+  await pill(page, "ok").getByRole("button").click();
+  await page.keyboard.press("e");
+  await expect(pill(page, "bad1").getByRole("button")).toBeFocused();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("button", { name: "Saved", exact: true })).toBeFocused();
+  await page.keyboard.press("e");
+  await expect(pill(page, "bad2").getByRole("button")).toBeFocused();
+});
+
+test("E goes into the sub-agent card that has focus, open or closed", async ({ page, runPhantom }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await sendRun(runPhantom.url, RUN, MINUTE, [
+    ...conversation([0], [0]),
+    { id: "helper", parent: "root", name: "policy-helper", kind: "agent", at: 500, ms: 400 },
+    { id: "hmodel", parent: "helper", name: "chat", kind: "model", at: 510, messages: [textMessage("user", "Check the clause")], output: "Checking." },
+    { id: "hfail", parent: "helper", name: "read_clause", kind: "tool", at: 560, error: "Clause not found" },
+    { id: "mail", parent: "root", name: "send_mail", kind: "tool", at: 1000, error: "Offline" },
+  ]);
+  await page.goto(`${runPhantom.url}/runs/${RUN}`);
+  const card = page.locator(`[data-sub-agent="${spanId("helper")}"]`).getByRole("button").first();
+  await card.focus();
+  await page.keyboard.press("e");
+  await expect(pill(page, "hfail").getByRole("button")).toBeFocused();
+  await card.focus();
+  await page.keyboard.press("e");
+  await expect(pill(page, "hfail").getByRole("button")).toBeFocused();
+  await page.keyboard.press("e");
+  await expect(pill(page, "mail").getByRole("button")).toBeFocused();
+});
+
+test("an open fold stays open and focused when the items above it change", async ({ page, runPhantom }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await sendRun(runPhantom.url, RUN, 3000, [1, 2, 3, 4].map(index => search(index)));
+  await page.goto(`${runPhantom.url}/runs/${RUN}`);
+  const fold = page.locator('[data-folded-calls="search_docs"]');
+  await fold.getByRole("button", { name: /Show all 4 calls$/ }).click();
+  await sendRun(runPhantom.url, RUN, 3000, conversation([]));
+  await expect(page.getByText("I will search the policy.")).toBeVisible();
+  await expect(page.locator("[data-tool-span-id]")).toHaveCount(4);
+  await expect(fold.getByRole("button", { name: /Fold$/ })).toBeFocused();
 });

@@ -7,10 +7,13 @@ import type { CodeChangeView } from "../../src/evaluations/fix-loop-protocol";
 import type { DatasetFileV2, Experiment, ExperimentSummary, Rule } from "../../src/evaluations/protocol";
 import type { EvaluationReport } from "../../src/evaluations/report";
 import { api, db, experiment, file, isOk, origin, play, until } from "./batch-daemon";
+import { answers, rule } from "../helpers/evaluation-w3-b";
+import { holdLifeline, openLifelines } from "../helpers/lifeline";
 import type { Step } from "./command-agent";
 
 const root = path.resolve(import.meta.dir, "../.."), directory = mkdtempSync(path.join(realpathSync(os.tmpdir()), "rp-exec-")), target = path.join(directory, "cases.json");
 process.on("exit", () => { rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); });
+const lifelines = await openLifelines();
 // A compiled binary can be tested with the same scenarios.
 const command = process.env.RUNPHANTOM_TEST_BINARY ? [process.env.RUNPHANTOM_TEST_BINARY] : [process.execPath, "--no-env-file", path.join(root, "src/index.ts")];
 const AGENT = [process.execPath, "--no-env-file", path.join(root, "tests/fixtures/command-agent.ts")];
@@ -21,7 +24,7 @@ const lines = (name: string) => existsSync(path.join(directory, name)) ? readFil
 const forget = () => { rmSync(path.join(directory, "calls.log"), { force: true }); };
 const calls = () => lines("calls.log").map(line => JSON.parse(line) as string);
 const start = (args: string[], words = AGENT, env: Record<string, string> = {}) => Bun.spawn([...command, "eval", "exec", target, "--url", origin(), ...args, ...(words.length ? ["--", ...words] : [])],
-  { cwd: directory, stdin: "ignore", stdout: "pipe", stderr: "pipe", env: { HOME: os.homedir(), USERPROFILE: os.homedir(), PATH: process.env.PATH!, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}), ...env } });
+  { cwd: directory, stdin: "ignore", stdout: "pipe", stderr: "pipe", env: { HOME: os.homedir(), USERPROFILE: os.homedir(), PATH: process.env.PATH!, LIFELINE: String(lifelines.port), ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}), ...env } });
 async function result(child: ReturnType<typeof start>) {
   const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   return { code, out, err, all: out + err };
@@ -35,12 +38,8 @@ async function expectCode(code: number, args: string[], text: RegExp, words = AG
 }
 const experiments = () => api<ExperimentSummary[]>("/api/evaluations/experiments");
 const latest = async (): Promise<Experiment> => experiment((await experiments())[0].id);
-const alive = (pid: number) => {
-  try { process.kill(pid, 0); } catch { return false; }
-  return process.platform !== "linux" || !/^\d+ \(.*\) Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8"));
-};
 const children = () => lines("children.log").map(Number);
-const allEnd = () => until(async () => children().filter(alive), left => !left.length, 10_000);
+const allEnd = () => { assert.equal(lifelines.seen, children().length); return lifelines.allEnded(); };
 const noTool: Rule = { kind: "toolCount", name: "refund", groupBy: "", max: 0 };
 
 /** A call without a price, or a run nobody can price, stops everything. */
@@ -124,6 +123,8 @@ await play({
     const both = await expectCode(1, [...GO, "--keep-going"], /Blocked/);
     assert.match(both.err, /Case 2: The trace also belongs to another run/);
     assert.equal(/passed {2}Case/.test(both.out), false, both.out);
+    // One step of an earlier run is enough, whatever the others say.
+    plan({ "Order 2": { borrows: true } }); assert.match((await expectCode(1, [...GO, "--keep-going"], /Blocked/)).err, /Case 2: The trace also belongs to another run/);
     // The same trace again in a later command: an earlier run can never answer for this one.
     save(file(1, { rules: [isOk] })); plan({ "*": { traceId: shared } });
     await expectCode(1, GO, /Case 1: The trace also belongs to another run/);
@@ -140,6 +141,8 @@ await play({
     plan({ "*": { trace: "twice" } }); await expectCode(1, GO, /More than one trace arrived/);
     // Also when the second one has a name of its own.
     plan({ "*": { trace: "renamed" } }); await expectCode(1, GO, /More than one trace arrived/);
+    // Also when only its spans name this run, and not all of them.
+    save(file(1, { rules: [isOk, noTool] })); plan({ "*": { trace: "disguised" } }); await expectCode(1, GO, /More than one trace arrived/); save(file(1));
     // The answer to another question is no answer to this one.
     plan({ "*": { input: "Order 9" } }); await expectCode(1, GO, /Case 1: Its trace must record exactly the text from standard input/); assert.equal((await latest()).results[0].inputMatch, "mismatch");
     // A shell that already belongs to a trace would join every case to it.
@@ -168,13 +171,25 @@ await play({
     plan({}); await expectCode(0, ["--allow-side-effects", "--trace-wait", "0"], /Passed/);
   },
 
+  async patient() {
+    // Another part of the trace comes after a pause that looks like the end. A wait that somebody asked for is used in full.
+    save(file(1, { rules: [isOk, noTool] })); plan({});
+    const known = new Set((db().query("SELECT id FROM runs").all() as Array<{ id: string }>).map(row => row.id));
+    const patient = start(["--allow-side-effects", "--trace-wait", "5"]);
+    const [traceId] = await until(async () => (db().query("SELECT id FROM runs").all() as Array<{ id: string }>).map(row => row.id).filter(id => !known.has(id)), ids => ids.length === 1);
+    await Bun.sleep(3_500);
+    const later = String(BigInt(Date.now()) * 1_000_000n);
+    await api("/v1/traces", 200, { resourceSpans: [{ scopeSpans: [{ spans: [{ traceId, spanId: "cdcdcdcdcdcdcdcd", name: "refund", startTimeUnixNano: later, endTimeUnixNano: later, attributes: Object.entries({ "ai.operationId": "ai.toolCall", "ai.toolCall.name": "refund", "ai.toolCall.args": "{}", "ai.toolCall.result": "{}" }).map(([key, stringValue]) => ({ key, value: { stringValue } })) }] }] }] });
+    const whole = await result(patient); assert.equal(whole.code, 1, whole.all); assert.match(whole.out, /Blocked\. 1 case failed/);
+  },
+
   async after() {
     // A step that comes after the grading leaves no decision.
     save(file(1)); plan({ "*": [{}, { hang: true }] });
     const child = start([...GO, "--runs", "2", "--call-timeout", "4"]), saved = await until(experiments, items => items[0]?.batch?.passes === 2 && items[0].status === "completed", 20_000);
     const { runId } = (await experiment(saved[0].id)).results[0], now = String(BigInt(Date.now()) * 1_000_000n);
     await api("/v1/traces", 200, { resourceSpans: [{ scopeSpans: [{ spans: [{ traceId: runId, spanId: "eeeeeeeeeeeeeeee", name: "refund", startTimeUnixNano: now, endTimeUnixNano: now }] }] }] });
-    const ended = await result(child); assert.equal(ended.code, 2, ended.all); assert.match(ended.err, /The trace of 1 case changed after grading: Case 1/);
+    const ended = await result(child); assert.equal(ended.code, 2, ended.all); assert.match(ended.err, /The trace of 1 case changed after grading: Case 1\. Run again with a longer --trace-wait/);
     // The saved result says so as well, for everyone who opens it later.
     assert.equal((await experiment(saved[0].id)).verdict, "inconclusive");
   },
@@ -250,7 +265,7 @@ await play({
     // Longer than the daemon would have waited. It must have given up as well.
     await Bun.sleep(4_000); assert.equal((await experiments()).length, count);
     // An agent that ignores the request ends with the second keypress.
-    writeFileSync(path.join(directory, "stubborn.ts"), `process.on("SIGTERM", () => {}); (await import("node:fs")).appendFileSync("children.log", process.pid + "\\n"); setInterval(() => {}, 1000);`);
+    writeFileSync(path.join(directory, "stubborn.ts"), `process.on("SIGTERM", () => {}); ${holdLifeline(lifelines.port, "stubborn")} (await import("node:fs")).appendFileSync("children.log", process.pid + "\\n"); setInterval(() => {}, 1000);`);
     const known = children().length, stubborn = start(GO, [process.execPath, "--no-env-file", "stubborn.ts"]);
     await until(async () => children().length, value => value === known + 1);
     stubborn.kill("SIGINT"); await Bun.sleep(150); stubborn.kill("SIGINT");
@@ -292,6 +307,8 @@ await play({
   async background() {
     // It is over before the next run starts, and its time does not count as the command's.
     save(file(1)); plan({ "*": { background: true } }); assert.match((await expectCode(0, [...GO, "--call-timeout", "3"], /Passed/)).err, /left in the background/); await allEnd();
+    // A service leaves the session of its parent, and may hide where it came from.
+    if (process.platform === "linux") { plan({ "*": { background: "service" } }); assert.match((await expectCode(0, GO, /Passed/)).err, /left in the background/); await allEnd(); }
   },
 
   async code() {
@@ -320,10 +337,18 @@ await play({
     const report = path.join(directory, "report.log"); plan({ "Order 2": { edits: "tools.ts" } });
     await expectCode(1, [...GO, "--output", report], /Files changed while your command ran: tools\.ts[^]*Case 2: Your code was not the same before and after this run/);
     assert.equal((JSON.parse(readFileSync(report, "utf8")) as EvaluationReport).gate.pass, false); assert.equal((await latest()).verdict, "inconclusive");
+  },
+
+  async logged() {
     // What this command prints may go to a file in the same folder.
-    plan({}); const log = openSync(path.join(directory, "run.txt"), "w");
-    const logged = Bun.spawn([...command, "eval", "exec", target, "--url", origin(), ...GO, "--", ...AGENT], { cwd: directory, stdin: "ignore", stdout: log, stderr: log, env: { HOME: os.homedir(), USERPROFILE: os.homedir(), PATH: process.env.PATH!, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) } });
-    assert.equal(await logged.exited, 0, readFileSync(path.join(directory, "run.txt"), "utf8")); closeSync(log);
+    save(file(2)); writeFileSync(path.join(directory, ".gitignore"), "*.log\nplan.json\ncases.json\n");
+    for (const args of [["init", "-q"], ["add", ".gitignore"], ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", "commit", "-qm", "first"]]) assert.equal(spawnSync("git", args, { cwd: directory }).status, 0);
+    const folder = path.join(directory, "agent"); mkdirSync(folder);
+    for (const cwd of [directory, folder]) {
+      const log = openSync(path.join(cwd, "run.txt"), "w");
+      const logged = Bun.spawn([...command, "eval", "exec", target, "--url", origin(), ...GO, "--", ...AGENT], { cwd, stdin: "ignore", stdout: log, stderr: log, env: { HOME: os.homedir(), USERPROFILE: os.homedir(), PATH: process.env.PATH!, LIFELINE: String(lifelines.port), ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) } });
+      assert.equal(await logged.exited, 0, readFileSync(path.join(cwd, "run.txt"), "utf8")); closeSync(log);
+    }
   },
 
   async unreadable() {
@@ -339,13 +364,31 @@ await play({
     assert.match((await expectCode(0, [...GO, "--baseline", (await experiments())[0].id], /Passed/)).err, /it is not known whether the code changed since the baseline/);
   },
 
+  async judged() {
+    // Windows cannot check who owns the file of a local judge.
+    if (process.platform === "win32") return;
+    let verdict: "yes" | "no" = "yes", asked = 0;
+    const judge = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => { asked++; return Response.json({ choices: [{ message: { role: "assistant", content: JSON.stringify({ requirements: answers(verdict, "yes") }) }, finish_reason: "stop" }] }); } });
+    writeFileSync(path.join(os.homedir(), ".runphantom", "local-judge.json"), JSON.stringify({ version: 1, enabled: true, url: `http://127.0.0.1:${judge.port}/v1/chat/completions`, model: "small", maximumOutputTokens: 512 }), { mode: 0o600 });
+    const allow = (count: number) => ["--allow-judges", "--max-judge-calls", String(count), "--max-judge-cost-usd", "0"];
+    save(file(2, { rules: [rule({ provider: "local", model: "small" })] })); plan({});
+    try {
+      await expectCode(2, GO, /use a model judge\. Add --allow-judges/); assert.equal(calls().length + asked, 0);
+      assert.match((await expectCode(0, [...GO, ...allow(2)], /Passed/)).err, /Up to 2 judge calls, not priced\./); assert.equal(asked, 2);
+      // One limit covers all runs. Without judge calls for the last one there is no decision.
+      await expectCode(2, [...GO, ...allow(2), "--runs", "2"], /The limit for judge calls was reached before the last run/); assert.equal(asked, 4);
+      await expectCode(0, [...GO, ...allow(4), "--runs", "2"], /Passed/); assert.equal(asked, 8);
+      verdict = "no"; await expectCode(1, [...GO, ...allow(2)], /Blocked\. 2 cases failed/);
+    } finally { await judge.stop(true); }
+  },
+
   async environment() {
     // What the shell gave, not what Bun read from a file in this folder and changed on the way.
     save(file(1)); plan({}); writeFileSync(path.join(directory, ".env"), "SHOP_PASS=pa$word9\nSHOP_SHELL=file\n"); writeFileSync(path.join(directory, ".env.development"), "SHOP_WHO=dev\n");
     writeFileSync(path.join(directory, "seen.ts"), `await Bun.write("env.json", JSON.stringify(Object.fromEntries(Object.entries(process.env).filter(([name]) => /^SHOP_|^http_proxy$|^HTTP_PROXY$/.test(name))))); await import(${JSON.stringify(AGENT[2])});`);
     // The proxy does not exist, so a request to this machine that took it would fail.
     const child = Bun.spawn([...command.filter(word => word !== "--no-env-file"), "eval", "exec", target, "--url", origin(), ...GO, "--", process.execPath, "--no-env-file", "seen.ts"], { cwd: directory, stdin: "ignore", stdout: "pipe", stderr: "pipe",
-      env: { HOME: os.homedir(), USERPROFILE: os.homedir(), PATH: process.env.PATH!, ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}), SHOP_SHELL: "shell", HTTP_PROXY: "http://127.0.0.1:9", http_proxy: "http://127.0.0.1:9" } });
+      env: { HOME: os.homedir(), USERPROFILE: os.homedir(), PATH: process.env.PATH!, LIFELINE: String(lifelines.port), ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}), SHOP_SHELL: "shell", HTTP_PROXY: "http://127.0.0.1:9", http_proxy: "http://127.0.0.1:9" } });
     const ended = await result(child); assert.equal(ended.code, 0, ended.all);
     const seen = JSON.parse(readFileSync(path.join(directory, "env.json"), "utf8")) as Record<string, string>;
     assert.equal(seen.SHOP_SHELL, "shell"); assert.equal("SHOP_PASS" in seen, false); assert.equal("SHOP_WHO" in seen, false); assert.equal(seen.HTTP_PROXY ?? seen.http_proxy, "http://127.0.0.1:9");
@@ -391,6 +434,12 @@ await play({
       let shown = ""; const decoder = new TextDecoder();
       for await (const part of child.stderr) { shown += decoder.decode(part, { stream: true }); if (shown.includes("Waiting for traces")) writeFileSync(path.join(directory, "done.log"), ""); if (shown.includes("Passed.")) break; }
       await child.exited;
+    }
+    if (process.platform === "linux") {
+      // A full disk must not leave a passed run without its report.
+      const full = openSync("/dev/full", "w"), child = Bun.spawn(words, { cwd: directory, stdin: "ignore", stdout: full, stderr: "pipe", env: { HOME: os.homedir(), PATH: process.env.PATH! } });
+      const [code, err] = await Promise.all([child.exited, new Response(child.stderr).text()]); closeSync(full);
+      assert.equal(code, 2, err); assert.match(err, /The report could not be written/);
     }
     const text = readFileSync(received, "utf8"); assert.ok(text.length > 70_000, String(text.length)); assert.equal((JSON.parse(text) as EvaluationReport).cases.length, 50);
   },

@@ -5,14 +5,15 @@ import { PromptRegistryError, promptId, type PromptRevision } from "../prompts/p
 import { ComparisonProviderError, type createComparisonProviderClient } from "../prompts/providers";
 import { createLocalPromptRegistry } from "../prompts/registry";
 import { estimateComparisonUsage } from "../prompts/spend-ledger";
-import { readsTools } from "./checks";
-import { evaluatorVersion } from "./evaluator-versions";
-import { judgeInputs } from "./judge-request";
+import { isStepJudge, readsTools } from "./checks";
+import { EVIDENCE_RUBRIC_EVALUATOR_VERSION, evaluatorVersion } from "./evaluator-versions";
+import { assertPriced } from "./judge-consent";
+import { judgeProblem } from "./judge-estimate";
 import { loadSnapshot } from "./loader";
-import { checkVariables, fillPrompt, parseVariables, type FilledCase } from "./prompt-run-fill";
+import { checkVariables, fillPrompt, parseVariables, sharedInstructions, type FilledCase } from "./prompt-run-fill";
 import { promptRunTrace } from "./prompt-run-trace";
 import { PROMPT_RUN_LIMITS as P, type PromptRunPreviewView, type PromptRunView } from "./prompt-runs-protocol";
-import { EVALUATION_LIMITS as L, type CaseResult, type DatasetCase, type DatasetRevision, type JudgeConsent, type PromptRun, type PromptRunPreviewRequest, type PromptRunRequest } from "./protocol";
+import { EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type AgentContext, type CaseResult, type DatasetCase, type DatasetRevision, type JudgeConsent, type PromptRun, type PromptRunPreviewRequest, type PromptRunRequest, type RubricRule } from "./protocol";
 import { pendingCase, type EvaluationService } from "./service";
 import { SHARED_SPEND_SQL, worstCaseMicrousd, type SpendLedger, type SpendReservation } from "./spend";
 import { getRevision } from "./store";
@@ -38,7 +39,7 @@ interface Job {
   id: string; abort: AbortController; plan: Plan; request: PromptRunPreviewRequest; name: string; capMicrousd: number;
   judgeConsent: JudgeConsent | undefined; record: PromptRunRecord; open: Set<Promise<void>>;
   /** Reservations without a known outcome. */
-  held: Set<string>;
+  held: Set<string>; stopped: boolean;
 }
 
 export const PROVIDER_NAMES: Readonly<Record<ComparisonProvider, string>> = { openai: "OpenAI", anthropic: "Anthropic" };
@@ -139,25 +140,35 @@ export class PromptRuns {
     return other.breach ? 0 : Math.max(0, this.context.host.ceilings[provider] - own.charge - own.hold - other.amount);
   }
   /** What the experiment will hold, with the longest possible answers. Found out afterwards, this would waste every call. */
-  static #frozenBytes({ options }: PromptRunPreviewRequest, { dataset: { cases } }: Plan): number {
-    return cases.reduce((sum, item) => sum + Buffer.byteLength(JSON.stringify({ case: item, input: item.input })) + options.maxOutputTokens * 6 + 2048, 0);
+  static #frozenBytes({ options }: PromptRunPreviewRequest, { prompt, dataset: { cases } }: Plan, variables: PromptRunPreviewRequest["variables"]): number {
+    const instructions = Buffer.byteLength(JSON.stringify(sharedInstructions(prompt, variables)));
+    // An experiment that is too large drops the instructions of every case that has no judge to read them.
+    const read = (item: DatasetCase) => item.rules.some(rule => evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION);
+    return cases.reduce((sum, item) => sum + Buffer.byteLength(JSON.stringify({ case: item, input: item.input })) + options.maxOutputTokens * 6 + (read(item) ? instructions : 0) + 2048, 0);
   }
   #blocked(request: PromptRunPreviewRequest, plan: Plan): string | null {
     const { target: { provider } } = request, { callMicrousd } = plan;
     const name = PROVIDER_NAMES[provider], { client, ceilings } = this.context.host, calls = callMicrousd.filter(amount => amount > 0), remaining = this.#remaining(provider);
     if (!calls.length) return "No case can be filled with this prompt, so there is nothing to send.";
-    if (PromptRuns.#frozenBytes(request, plan) > L.MAX_FROZEN_EXPERIMENT) return "The inputs of this dataset are too large to grade in one run. Use fewer or shorter cases.";
+    if (PromptRuns.#frozenBytes(request, plan, request.variables) > L.MAX_FROZEN_EXPERIMENT) return "The inputs of this dataset are too large to grade in one run. Use fewer or shorter cases.";
+    try { assertPriced(PromptRuns.#judged(plan).flatMap(item => item.rules)); }
+    catch (cause) { if (cause instanceof EvaluationError) return `A model judge in this dataset cannot be used. ${cause.message}`; throw cause; }
     if (!client.available(provider)) return `No ${name} key is saved. Add one in Settings, then come back.`;
     if (!ceilings[provider]) return `No spending limit is set for ${name}, so nothing is sent. Start Run Phantom with RUNPHANTOM_COMPARISON_${provider.toUpperCase()}_BUDGET_USD=1 to allow up to 1 USD.`;
     return remaining < Math.min(...calls) ? `The spending limit for ${name} has ${dollars(remaining)} left, which does not cover one call.` : null;
   }
-  static #judged({ dataset, filled }: Plan): DatasetCase[] { return dataset.cases.filter((item, index) => filled[index].text !== null && item.rules.some(rule => rule.kind === "rubric")); }
-  static #judges(plan: Plan): PromptRunPreviewView["judges"] {
+  /** The cases that a judge will be asked about, with only the checks that it decides. */
+  static #judged({ dataset, filled }: Plan): Array<Omit<DatasetCase, "rules"> & { rules: RubricRule[] }> {
+    return dataset.cases.flatMap((item, index) => {
+      const rules = filled[index].text === null ? [] : item.rules.filter((rule): rule is RubricRule => rule.kind === "rubric" && !isStepJudge(rule));
+      return rules.length ? [{ ...item, rules }] : [];
+    });
+  }
+  static #judges(judged: ReadonlyArray<{ rules: RubricRule[] }>): PromptRunPreviewView["judges"] {
     const judges: PromptRunPreviewView["judges"] = [];
-    for (const rule of PromptRuns.#judged(plan).flatMap(item => item.rules)) if (rule.kind === "rubric") {
-      let judge = judges.find(item => item.provider === rule.provider && item.model === rule.model);
-      if (!judge) judges.push(judge = { provider: rule.provider, model: rule.model, calls: 0, sends: [] });
-      judge.calls++; judge.sends = [...new Set([...judge.sends, ...judgeInputs(rule, evaluatorVersion(rule))])];
+    for (const { provider, model } of judged.flatMap(item => item.rules)) {
+      const known = judges.find(judge => judge.provider === provider && judge.model === model);
+      if (known) known.calls++; else judges.push({ provider, model, calls: 1 });
     }
     return judges;
   }
@@ -166,8 +177,12 @@ export class PromptRuns {
     const request = translated(() => parsePreview(body)), plan = this.#plan(request), { dataset: { cases }, filled, callMicrousd } = plan;
     const sent = cases.flatMap((item, index) => filled[index].text === null ? [] : [{ caseId: item.id, caseName: item.name, text: filled[index].text }]), warnings: string[] = [];
     if (sent.length > 1 && !Object.values(request.variables).some(variable => variable.from !== "text")) warnings.push("No variable uses the case input, so every case sends the same prompt.");
-    const judges = PromptRuns.#judges(plan), toolCases = cases.filter(item => item.rules.some(rule => readsTools(rule) || rule.kind === "reported")).length;
+    const toolCases = cases.filter(item => item.rules.some(rule => readsTools(rule) || rule.kind === "reported")).length;
     if (toolCases) warnings.push(`${toolCases === 1 ? "1 case has" : `${toolCases} cases have`} checks on tools or your own code. A prompt runs neither, so those checks show as Could not check.`);
+    const stepCases = cases.filter(item => item.rules.some(isStepJudge)).length;
+    if (stepCases) warnings.push(`${stepCases === 1 ? "1 case has" : `${stepCases} cases have`} a model judge that reads tool steps. A prompt has none, so that judge is not asked and shows as Could not check. To use it here, turn off "Tool steps and their arguments" in the check.`);
+    const judged = PromptRuns.#judged(plan), judges = PromptRuns.#judges(judged), problems = new Set(judged.flatMap(item => item.rules.flatMap(rule => judgeProblem(rule) ?? [])));
+    for (const problem of problems) warnings.push(`A model judge cannot run now, so its checks will show as Could not check. ${problem.replace(/\.?$/, ".")}`);
     return { cases: cases.length, calls: sent.length, samples: sent.slice(0, P.samples), refused: cases.flatMap((item, index) => filled[index].reason === null ? [] : [{ caseId: item.id, reason: filled[index].reason }]),
       judgeCalls: judges.reduce((sum, judge) => sum + judge.calls, 0), judges,
       lowestCallUsd: sent.length ? Math.min(...callMicrousd.filter(amount => amount > 0)) / 1_000_000 : 0,
@@ -189,7 +204,7 @@ export class PromptRuns {
     if (cheapest > capMicrousd) error(`The cost limit does not cover one call, which can cost up to ${dollars(cheapest)}`);
     // The judge comes after the calls, so a refusal must come before them.
     if (judged.length) this.context.evaluations.chooseJudge(id, judged, { judgeConsent });
-    if (this.#jobs.size >= P.waiting) throw new EvaluationError("Five prompt runs are already waiting. Wait for one to finish.", 409);
+    if ([...this.#jobs.values()].filter(job => !job.stopped).length >= P.waiting) throw new EvaluationError("Five prompt runs are already waiting. Wait for one to finish.", 409);
     const record: PromptRunRecord = { name, promptName: plan.prompt.name, datasetName: plan.dataset.datasetName, maxCostUsd, request, note: null, completedAt: null,
       cases: plan.dataset.cases.map((item, index) => ({ caseId: item.id, caseName: item.name, status: plan.filled[index].text === null ? "notSent" : "notStarted", runId: null, reason: plan.filled[index].reason })) };
     const { database } = this.context;
@@ -197,20 +212,21 @@ export class PromptRuns {
       database.query("INSERT INTO prompt_runs(id,operation_key,request_digest,status,record,created_at) VALUES(?,?,?,'queued',?,?)").run(id, operationKey, digest, JSON.stringify(record), Date.now());
       database.query("UPDATE prompt_runs SET record=NULL WHERE record IS NOT NULL AND status NOT IN ('queued','running') AND id NOT IN (SELECT id FROM prompt_runs ORDER BY created_at DESC,rowid DESC LIMIT ?)").run(P.kept);
     }).immediate();
-    const job: Job = { id, abort: new AbortController(), plan, request, name, capMicrousd, judgeConsent: judged.length ? judgeConsent : undefined, record, open: new Set(), held: new Set() };
+    const job: Job = { id, abort: new AbortController(), plan, request, name, capMicrousd, judgeConsent: judged.length ? judgeConsent : undefined, record, open: new Set(), held: new Set(), stopped: false };
     this.#jobs.set(id, job);
-    this.#tail = this.#tail.then(() => this.#run(job)).catch((cause: unknown) => {
+    // A stop may have failed to write its end, so it is written again here.
+    this.#tail = this.#tail.then(() => this.#run(job)).then(() => job.stopped ? this.#giveUp(job, "cancelled", "You stopped the run") : undefined).catch((cause: unknown) => {
       console.error("[runphantom] A prompt run stopped unexpectedly:", cause instanceof Error ? cause.message : "unknown error");
-      return this.#giveUp(job);
+      return this.#giveUp(job, "interrupted", "An internal error stopped the run");
     }).finally(() => { this.#jobs.delete(id); });
     return this.get(id);
   }
   /** Never throws, because the next run waits for it. The database may be what failed, so it is tried for a while. */
-  async #giveUp(job: Job): Promise<void> {
+  async #giveUp(job: Job, status: "cancelled" | "interrupted", what: string): Promise<void> {
     for (let attempt = 0; attempt < (this.#open ? 20 : 3); attempt++) {
       try {
         for (const id of job.held) { this.context.spend.settle(id, { sent: true, costUsd: null }); job.held.delete(id); }
-        if (this.#open) this.#settleCases(job.id, job.record, "interrupted", "An internal error stopped the run");
+        if (this.#open) this.#settleCases(job.id, job.record, status, what);
         return;
       } catch { await Bun.sleep(500); }
     }
@@ -219,7 +235,8 @@ export class PromptRuns {
   async cancel(idValue: unknown): Promise<PromptRunView> {
     const id = parseId(idValue), [row] = this.#rows("id=? AND record IS NOT NULL", id), job = this.#jobs.get(id);
     if (row && isActive(row.status)) {
-      job?.abort.abort(); this.#settleCases(id, job?.record ?? JSON.parse(row.record!) as PromptRunRecord, "cancelled", "You stopped the run");
+      if (job) { job.stopped = true; job.abort.abort(); }
+      try { this.#settleCases(id, job?.record ?? JSON.parse(row.record!) as PromptRunRecord, "cancelled", "You stopped the run"); } catch (cause) { if (!job) throw cause; }
       if (job) await Promise.race([Promise.allSettled(job.open), Bun.sleep(2000)]);
     }
     return this.get(id);
@@ -280,19 +297,23 @@ export class PromptRuns {
     this.#save(job.id, "running", record);
   }
   async #grade(job: Job): Promise<void> {
-    const { record, plan: { dataset } } = job, results: CaseResult[] = [], missing: Array<{ caseId: string; caseName: string; reason: "noRun" }> = [];
+    const { record, plan: { prompt, dataset } } = job, instructions = sharedInstructions(prompt, job.request.variables);
+    // A judge asks for the rules that the model was given. Here they are the prompt itself and not a system prompt.
+    const context: AgentContext = { systemPrompt: UNAVAILABLE_EVIDENCE.test(instructions) ? { status: "unreadable", values: [] } : { status: "available", values: [instructions] }, messages: { status: "available", earlier: [], later: [] } };
+    const results: CaseResult[] = [], missing: Array<{ caseId: string; caseName: string; reason: "noRun" }> = [];
     for (const [index, { runId, caseId, caseName }] of record.cases.entries()) {
       try {
         if (!runId) throw new EvaluationError("No run", 404);
         // This run was made from the case, so its input is known even where a snapshot cannot tell plain JSON from a chat.
-        results.push(pendingCase(dataset.cases[index], runId, { ...loadSnapshot(runId), input: dataset.cases[index].input }));
+        results.push(pendingCase(dataset.cases[index], runId, { ...loadSnapshot(runId), input: dataset.cases[index].input, context }));
       } catch (cause) {
         if (!(cause instanceof EvaluationError)) throw cause;
         missing.push({ caseId, caseName, reason: "noRun" });
+        if (runId) record.cases[index].reason = `This answer could not be graded. ${cause.message}`;
       }
     }
     let experimentId: string | null = null;
-    if (!results.length) record.note = "No case got an answer, so there is no experiment.";
+    if (!results.length) record.note = record.cases.some(item => item.runId) ? "The answers could not be graded, so there is no experiment." : "No case got an answer, so there is no experiment.";
     while (results.length && !experimentId && !record.note) {
       try { experimentId = this.context.evaluations.enqueue({ name: job.name, revision: dataset, results, missing, origin: { origin: "promptRun" }, ...(job.judgeConsent ? { judgeConsent: job.judgeConsent } : {}) }).experiment.id; }
       catch (cause) {

@@ -19,7 +19,7 @@ export function evaluatorVersion(rule: Rule): string {
 
 /** Every version that a saved result can carry. The app, the report and the command refuse any other. */
 export const KNOWN_EVALUATOR_VERSIONS: Readonly<Record<"code" | "llm", ReadonlySet<string>>> = {
-  code: new Set(["code:1", CODE_EVALUATOR_VERSION, "toolargs:1", "toolargs:2", TOOL_ARGUMENT_EVALUATOR_VERSION, "toolcount:1", "toolcount:2", "toolbudget:1", "trajectory:1", "trajectory:2", "jsonpath:1", ...Object.values(CHECKS).map(check => check.version)]),
+  code: new Set(["code:1", CODE_EVALUATOR_VERSION, "toolargs:1", "toolargs:2", TOOL_ARGUMENT_EVALUATOR_VERSION, "toolcount:1", "toolcount:2", "toolbudget:1", "trajectory:1", "trajectory:2", "jsonpath:1", "calls:1", "limit:1", "value:1", "shape:1", ...Object.values(CHECKS).map(check => check.version)]),
   llm: new Set(["rubric:1", RUBRIC_EVALUATOR_VERSION, EVIDENCE_RUBRIC_EVALUATOR_VERSION]),
 };
 /** For saved results, where an old record may name the wrong source. The version alone says how the verdict was made. */

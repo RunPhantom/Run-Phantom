@@ -66,10 +66,10 @@ import {
   queryTracesBounded,
 } from "./db";
 import { StatsRequestError } from "./stats/common";
-import { computeOverview } from "./stats/overview";
-import { countRuns, listRuns, runFacets } from "./stats/runs-list";
+import { computeOverview, prepareOverview } from "./stats/overview";
+import { countRuns, listRuns, prepareRunCounts, prepareRunFacets, prepareRunList, runFacets } from "./stats/runs-list";
 import { createSavedView, deleteSavedView, listSavedViews, savedViewsWithCounts, updateSavedView } from "./saved-views";
-import { RunsViewError, parseSavedViewCreate, parseSavedViewUpdate } from "./saved-views-protocol";
+import { RunsViewError, parseSavedViewCreate, parseSavedViewUpdate, runsListQuery } from "./saved-views-protocol";
 import { sliceSpanPayload } from "./payload-slice";
 import { startCodingHookOwner } from "./coding-hooks/owner";
 import { CodingHookController } from "./coding-hooks/service";
@@ -1376,8 +1376,8 @@ export async function createServer(port: number, options: { comparisons?: Compar
       }
 
       // The process keeps its claim on the trace, but gives it a name only when no span ever did.
-      const processRunId = traceSpans.find(s => s.processRunId)?.processRunId;
-      if (processRunId) setReplayTrace(processRunId, traceId);
+      const processRunIds = new Set(traceSpans.flatMap(s => s.processRunId ?? [])), [processRunId] = processRunIds;
+      for (const id of processRunIds) setReplayTrace(id, traceId);
       const eventId = traceSpans.find(s => s.eventId)?.eventId
         ?? (processRunId && !getRunById(traceId)?.event_id ? processRunId : undefined);
 
@@ -1564,8 +1564,15 @@ export async function createServer(port: number, options: { comparisons?: Compar
     }
   });
 
-  app.get("/api/runs", (req, res) => {
+  /** Reads a long history a few runs at a time, so that captures and other requests get their turn. False when no answer is needed after it. */
+  async function prepared(res: Response, prepare: (cancelled: () => boolean) => Promise<void>): Promise<boolean> {
+    await prepare(() => res.destroyed || shutdownTask !== undefined);
+    if (shutdownTask && !res.destroyed) res.status(503).json({ error: "Run Phantom is closing" });
+    return !res.destroyed && !res.headersSent;
+  }
+  app.get("/api/runs", async (req, res) => {
     try {
+      if (!await prepared(res, cancelled => prepareRunList(getDrizzleDb().$client, getDbPath(), req.query as Record<string, unknown>, cancelled))) return;
       const page = listRuns(getDrizzleDb().$client, getDbPath(), req.query as Record<string, unknown>);
       res.setHeader("Cache-Control", "no-store");
       res.setHeader("X-Total-Count", String(page.total));
@@ -1577,8 +1584,9 @@ export async function createServer(port: number, options: { comparisons?: Compar
       res.status(500).json({ error: "Run list unavailable" });
     }
   });
-  app.get("/api/overview", (req, res) => {
+  app.get("/api/overview", async (req, res) => {
     try {
+      if (!await prepared(res, cancelled => prepareOverview(getDrizzleDb().$client, getDbPath(), req.query as Record<string, unknown>, cancelled))) return;
       res.setHeader("Cache-Control", "no-store");
       res.json(computeOverview(getDrizzleDb().$client, getDbPath(), req.query as Record<string, unknown>));
     } catch (error) {
@@ -1595,8 +1603,9 @@ export async function createServer(port: number, options: { comparisons?: Compar
     catch (error) { if (!res.destroyed) { const status = error instanceof SearchResourceError ? error.status : 500; if (status === 503) res.setHeader("Retry-After", "1"); res.status(status).json({ error: error instanceof SearchResourceError ? error.message : "Search could not complete" }); } }
     finally { res.removeListener("close",close); }
   });
-  app.get("/api/runs/facets", (_req, res) => {
+  app.get("/api/runs/facets", async (_req, res) => {
     try {
+      if (!await prepared(res, cancelled => prepareRunFacets(getDrizzleDb().$client, getDbPath(), cancelled))) return;
       res.setHeader("Cache-Control", "no-store");
       res.json(runFacets(getDrizzleDb().$client, getDbPath()));
     } catch (error) {
@@ -2760,6 +2769,7 @@ export async function createServer(port: number, options: { comparisons?: Compar
   app.delete("/api/runs/:id", (req, res) => {
     const checks = evidenceDatabase.query("SELECT id FROM verification_reports WHERE run_id=?").all(req.params.id) as { id: string }[];
     void evidenceImports.invalidateAttachments(evidenceOwner, [{ kind: "run", id: req.params.id }, { kind: "inspection", id: req.params.id }, ...checks.map(check => ({ kind: "check" as const, id: check.id }))]).then(() => {
+      extensions.runsDeleting([req.params.id]);
       deleteRun(req.params.id);
       eraseDeletedContent();
       broadcast("spans", { runIds: [req.params.id] });
@@ -2820,10 +2830,17 @@ export async function createServer(port: number, options: { comparisons?: Compar
     console.error("[runphantom] Saved views failed:", error);
     res.status(500).json({ error: "Saved views unavailable" });
   };
-  app.get("/api/saved-views", (_req, res) => {
+  app.get("/api/saved-views", async (_req, res) => {
     try {
+      const now = Date.now();
+      const ready = await prepared(res, async cancelled => {
+        const saved = listSavedViews(getDbPath());
+        // Counting fails in the same way below, where the views are still listed.
+        try { await prepareRunCounts(getDrizzleDb().$client, getDbPath(), saved.map(view => runsListQuery(view.filters, now)), cancelled); } catch { /* Reported there. */ }
+      });
+      if (!ready) return;
       res.setHeader("Cache-Control", "no-store");
-      const views = savedViewsWithCounts(listSavedViews(getDbPath()), queries => countRuns(getDrizzleDb().$client, getDbPath(), queries));
+      const views = savedViewsWithCounts(listSavedViews(getDbPath()), queries => countRuns(getDrizzleDb().$client, getDbPath(), queries), now);
       res.json({ views });
     } catch (error) { savedViewError(res, error); }
   });
@@ -2969,6 +2986,8 @@ export async function createServer(port: number, options: { comparisons?: Compar
 
   app.post("/api/import-run", (req, res) => {
     try {
+      // It replaces the stored steps, like a deletion.
+      if (typeof req.body?.run?.id === "string") extensions.runsDeleting([req.body.run.id]);
       const imported = importTrace(req.body);
       broadcastTrace("spans", { runIds: [imported.runId] });
       res.json({ ok: true, ...imported });

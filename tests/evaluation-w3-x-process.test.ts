@@ -1,24 +1,19 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdtempSync, openSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { commandLabel, showCommand, showUsd } from "../src/evaluations/command-cli";
 import { commandEnvironment } from "../src/evaluations/command-environment";
+import { askInTerminal, readLine } from "../src/evaluations/ask";
 import { CommandProcess, findProgram } from "../src/evaluations/command-process";
+import { holdLifeline, openLifelines } from "./helpers/lifeline";
 
-let directory: string;
-beforeEach(() => { directory = mkdtempSync(path.join(realpathSync(tmpdir()), "rp-command-")); });
-afterEach(() => { rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); });
+let directory: string, lifelines: Awaited<ReturnType<typeof openLifelines>>;
+beforeEach(async () => { lifelines = await openLifelines(); directory = mkdtempSync(path.join(realpathSync(tmpdir()), "rp-command-")); });
+afterEach(() => { lifelines.close(); rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); });
 const env = () => Object.fromEntries(Object.entries(process.env).filter((item): item is [string, string] => item[1] !== undefined));
 const script = (name: string, source: string) => { const file = path.join(directory, name); writeFileSync(file, source); return file; };
 const start = (file: string, args: string[] = [], input = "", graceMs = 300) => new CommandProcess({ program: process.execPath, args: ["--no-env-file", file, ...args], cwd: directory, env: env(), input }, { graceMs, leftoverMs: 300 });
-async function appears(file: string): Promise<string> { for (let tries = 0; tries < 400; tries++) { if (existsSync(file) && readFileSync(file, "utf8")) return readFileSync(file, "utf8"); await Bun.sleep(25); } throw new Error(`${file} never appeared`); }
-/** A process that ended but was not collected yet still has a number, so the state decides. */
-const running = (pid: number) => {
-  try { process.kill(pid, 0); } catch { return false; }
-  return process.platform !== "linux" || !/^\d+ \(.*\) Z/.test(readFileSync(`/proc/${pid}/stat`, "utf8"));
-};
-const ends = async (pid: number) => { for (let tries = 0; tries < 200 && running(pid); tries++) await Bun.sleep(25); return !running(pid); };
 
 describe("starting a command", () => {
   test("passes arguments and input on exactly as they are, without a shell", async () => {
@@ -38,31 +33,35 @@ describe("starting a command", () => {
   });
 
   const tree = (stubborn: boolean, waits: boolean) => {
-    const child = script("child.ts", `${stubborn ? `process.on("SIGTERM", () => {});` : ""} await Bun.write("child.pid", String(process.pid)); setInterval(() => {}, 1000);`);
-    return script("parent.ts", `import { spawn } from "node:child_process"; const child = spawn(process.execPath, ["--no-env-file", ${JSON.stringify(child)}], { stdio: "ignore" }); await Bun.write("parent.pid", String(process.pid));
-      ${waits ? "setInterval(() => {}, 1000);" : `child.unref(); while (!(await Bun.file("child.pid").exists())) await Bun.sleep(10); process.exit(0);`}`);
+    const child = script("child.ts", `${stubborn ? `process.on("SIGTERM", () => {});` : ""} ${holdLifeline(lifelines.port, "child")} await Bun.write("child.ready", "yes"); setInterval(() => {}, 1000);`);
+    return script("parent.ts", `import { spawn } from "node:child_process"; ${holdLifeline(lifelines.port, "parent")} const child = spawn(process.execPath, ["--no-env-file", ${JSON.stringify(child)}], { stdio: "ignore" });
+      ${waits ? "setInterval(() => {}, 1000);" : `child.unref(); while (!(await Bun.file("child.ready").exists())) await Bun.sleep(10); process.exit(0);`}`);
   };
   for (const stubborn of [false, true]) test(`stops the processes it started${stubborn ? ", even one that ignores the request" : ""}`, async () => {
     const command = start(tree(stubborn, true));
-    const pids = [Number(await appears(path.join(directory, "parent.pid"))), Number(await appears(path.join(directory, "child.pid")))];
+    await lifelines.started(2);
+    expect(lifelines.running).toBe(2);
     await command.stop();
     expect(await command.exited).toMatchObject({ started: true });
-    for (const pid of pids) expect(await ends(pid)).toBe(true);
-  }, 20_000);
+    await lifelines.allEnded();
+  }, 40_000);
 
   test("a second stop does not wait", async () => {
-    const command = start(tree(true, true), [], "", 30_000), pid = Number(await appears(path.join(directory, "child.pid"))), before = performance.now();
+    const command = start(tree(true, true), [], "", 30_000);
+    await lifelines.started(2);
+    const before = performance.now();
     void command.stop(); await command.stop(); await command.exited;
     expect(performance.now() - before).toBeLessThan(10_000);
-    expect(await ends(pid)).toBe(true);
-  }, 20_000);
+    await lifelines.allEnded();
+  }, 40_000);
 
   test("ends what a finished command left running, so it cannot touch the next case", async () => {
     const command = start(tree(false, false));
     // On Windows, Bun ends its own children together with itself.
     expect(await command.exited).toEqual({ started: true, exitCode: 0, signal: null, leftovers: process.platform !== "win32" });
-    expect(await ends(Number(readFileSync(path.join(directory, "child.pid"), "utf8")))).toBe(true);
-  }, 20_000);
+    expect(lifelines.seen).toBe(2);
+    await lifelines.allEnded();
+  }, 40_000);
 
   test("the end of the command is known before its background work is over", async () => {
     const command = start(tree(false, false)), before = performance.now();
@@ -73,17 +72,18 @@ describe("starting a command", () => {
 
 describe("a command that is hard to stop or to start", () => {
   const posix = process.platform !== "win32";
-  test("a process in a session of its own is found by the name of the run", async () => {
+  test("a process in a session of its own is found, also one that hides its environment", async () => {
     if (process.platform !== "linux") return;
-    const child = script("child.ts", `await Bun.write("child.pid", String(process.pid)); setInterval(() => {}, 1000);`), runId = crypto.randomUUID();
-    const parent = script("parent.ts", `import { spawn } from "node:child_process"; spawn(process.execPath, ["--no-env-file", ${JSON.stringify(child)}], { stdio: "ignore", detached: true }).unref(); while (!(await Bun.file("child.pid").exists())) await Bun.sleep(10); if (process.argv[2]) setInterval(() => {}, 1000);`);
-    for (const args of [[], ["wait"]]) {
-      rmSync(path.join(directory, "child.pid"), { force: true });
-      const command = new CommandProcess({ program: process.execPath, args: ["--no-env-file", parent, ...args], cwd: directory, env: { ...env(), RUNPHANTOM_RUN_ID: runId }, input: "" }, { graceMs: 300, leftoverMs: 300 });
-      const pid = Number(await appears(path.join(directory, "child.pid")));
+    const child = script("child.ts", `${holdLifeline(lifelines.port, "child")} await Bun.write("child.ready", "yes"); setInterval(() => {}, 1000);`), runId = crypto.randomUUID();
+    const parent = (hides: boolean) => script("parent.ts", `import { spawn } from "node:child_process"; spawn(process.execPath, ["--no-env-file", ${JSON.stringify(child)}], { stdio: "ignore", detached: true${hides ? ", env: {}" : ""} }).unref(); while (!(await Bun.file("child.ready").exists())) await Bun.sleep(10); if (process.argv[2]) setInterval(() => {}, 1000);`);
+    for (const args of [[], ["wait"]]) for (const hides of [false, true]) {
+      rmSync(path.join(directory, "child.ready"), { force: true });
+      const before = lifelines.seen;
+      const command = new CommandProcess({ program: process.execPath, args: ["--no-env-file", parent(hides), ...args], cwd: directory, env: { ...env(), RUNPHANTOM_RUN_ID: runId }, input: "" }, { graceMs: 300, leftoverMs: 300 });
+      await lifelines.started(before + 1);
       if (args.length) await command.stop();
       expect(await command.exited).toMatchObject({ started: true });
-      expect(await ends(pid)).toBe(true);
+      await lifelines.allEnded();
     }
   });
   test("a script without a first line, or with a wrong one, says what is missing", async () => {
@@ -94,6 +94,17 @@ describe("a command that is hard to stop or to start", () => {
       expect(exit).toMatchObject({ started: false, reason: expect.stringContaining(reason) });
     }
   });
+});
+
+describe("asking a person", () => {
+  test("only the first line is the answer, and no line is no answer", () => {
+    for (const [typed, answer] of [["y\r\n", "y"], ["yes\nmore", "yes"], ["\n", ""], ["", ""], ["y", ""], [`${"y".repeat(9_000)}\n`, ""]]) {
+      const file = openSync(script("typed", typed), "r");
+      try { expect(readLine(file)).toBe(answer); } finally { closeSync(file); }
+    }
+    expect(readLine(987_654)).toBe("");
+  });
+  test("a question that was interrupted before is never a yes", async () => { expect(await askInTerminal("", { signal: AbortSignal.abort() })).toBe(""); });
 });
 
 describe("what is shown and saved about a command", () => {

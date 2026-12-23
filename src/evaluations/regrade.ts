@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { readsTools } from "./checks";
+import { isNeverAsked, readsTools } from "./checks";
 import { EVIDENCE_RUBRIC_EVALUATOR_VERSION, evaluatorVersion } from "./evaluator-versions";
 import { scoreGap } from "./judge";
 import { judgeEvidence, judgeInputs } from "./judge-request";
@@ -8,6 +8,7 @@ import { snapshotTag } from "./candidates";
 import { loadSnapshot } from "./loader";
 import { normalizeEvaluationInput, type Assignment, type CaseResult, type DatasetCase, type DatasetRevision, type Experiment, type MissingCase, type RegradePlan, type RegradeRequest, type Rule, type RuleResult, type Snapshot } from "./protocol";
 import { evaluateRule, UNPROVEN_TOOLS } from "./rules";
+import { stepsConfirmed } from "./tool-evidence";
 import { EvaluationRefusal, listNames } from "./refusal";
 import { pendingCase, type EvaluationService, type PreparedExperiment } from "./service";
 import * as store from "./store";
@@ -48,7 +49,7 @@ function savedEvidence(item: DatasetCase, saved: CaseResult): Pick<PlannedCase, 
   if (checks.some(({ check }) => check.status === "fail")) return { evidence: "frozen", reason: null };
   const unknown = checks.filter(({ check }) => check.status === "inconclusive");
   if (!unknown.length) return { evidence: "frozen", reason: null };
-  const old = snapshot.toolInventory !== "reconciled" && unknown.some(({ rule }) => readsTools(rule));
+  const old = !stepsConfirmed(snapshot) && unknown.some(({ rule }) => readsTools(rule));
   return { evidence: "needsRun", reason: old ? UNPROVEN_TOOLS : unknown[0].check.reason };
 }
 
@@ -103,14 +104,14 @@ function readSource(id: string, version: number, mode: Mode): Source {
       const saved = pass.results.find(result => result.caseId === item.id), left = pass.partial?.missing.find(missing => missing.caseId === item.id);
       const found = saved ? savedEvidence(item, saved) : left && left.reason !== "newCase" ? { evidence: "needsRun" as const, reason: "This case had no run." } : { evidence: "newCase" as const, reason: null };
       if (rank[found.evidence] > rank[worst.evidence]) worst = found;
-      // A run can still be added to this case, and its judge then receives that run.
-      if (!saved || !sameInput(item.input, saved.snapshot.input)) item.rules.forEach(receives);
+      // A run can still be added to this case, and its judge then receives that run. Prompt runs take no other runs.
+      if (requested.origin !== "promptRun" && (!saved || !sameInput(item.input, saved.snapshot.input))) item.rules.forEach(receives);
       if (!saved) continue;
       rulesChanged ||= JSON.stringify(saved.case.rules) !== JSON.stringify(item.rules);
       if (!sameInput(item.input, saved.snapshot.input)) continue;
       item.rules.forEach((rule, index) => {
         const before = saved.checks[index];
-        if (rule.kind !== "rubric" || mode === "unfinished" && finishedJudge(rule, before, saved)) return;
+        if (rule.kind !== "rubric" || isNeverAsked(rule, saved.snapshot) || mode === "unfinished" && finishedJudge(rule, before, saved)) return;
         calls++;
         receives(rule);
         // The same question cost this much before. Without that, no number is better than a guess.
@@ -256,8 +257,8 @@ export function startRegrade(service: EvaluationService, id: string, body: unkno
     throw new EvaluationRefusal("knownFailures", `${failing.length === 1 ? "The added run of 1 case fails or still needs a judge" : `The added runs of ${failing.length} cases fail or still need a judge`}: ${listNames(failing)}. Accept ${failing.length === 1 ? "it" : "them"} to use ${failing.length === 1 ? "it" : "them"} anyway.`, failing);
   }
   // Counted from what will really run: no judge is asked about a run of another input, and an added run needs its own answers.
-  const calls = prepared.reduce((sum, { experiment: { results, finishedChecks } }) => sum + results.reduce((own, { caseId, inputMatch, case: { rules } }) =>
-    own + (inputMatch === "match" ? rules.filter((rule, index) => isJudge(rule) && !finishedChecks?.get(caseId)?.[index]).length : 0), 0), 0);
+  const calls = prepared.reduce((sum, { experiment: { results, finishedChecks } }) => sum + results.reduce((own, { caseId, inputMatch, snapshot, case: { rules } }) =>
+    own + (inputMatch === "match" ? rules.filter((rule, index) => isJudge(rule) && !isNeverAsked(rule, snapshot) && !finishedChecks?.get(caseId)?.[index]).length : 0), 0), 0);
   if (calls && !request.judgeConsent) throw new EvaluationRefusal("needsConsent", `This regrade needs ${calls} model judge ${calls === 1 ? "call" : "calls"}. Allow them with a limit first.`, [], calls);
 
   // One pass more or less would leave a batch that can never decide anything.

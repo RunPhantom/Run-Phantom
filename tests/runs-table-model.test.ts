@@ -129,6 +129,15 @@ describe("runs table columns and sort", () => {
     }
   });
 
+  test("the column the list is sorted by is never left out", () => {
+    const tracks = contentTracks([row()], () => "2 tool errors");
+    for (const sort of ["cost", "tokens", "errors", "duration"] as const) {
+      const fitted = fitColumns(RUNS_TABLE_DEFAULT_COLUMNS, 1024 - 240 - 36, tracks, sort);
+      expect(fitted).toContain(sort);
+      expect(minTableWidth(fitted, tracks)).toBeLessThanOrEqual(1024 - 240 - 36);
+    }
+  });
+
   test("a window too narrow even without Agent and Model keeps every chosen column and scrolls sideways", () => {
     expect(fitColumns(RUNS_TABLE_DEFAULT_COLUMNS, 390, {})).toEqual([...RUNS_TABLE_DEFAULT_COLUMNS]);
   });

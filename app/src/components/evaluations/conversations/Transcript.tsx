@@ -2,8 +2,7 @@ import { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import { Button } from "../../ui/button";
 import type { ConversationRecord } from "../../../api/evaluations-e";
-import { checkSentence } from "./conversation-draft";
-import { plural } from "../../../utils/helpers";
+import { checkSentence, explainCheck } from "../check-text";
 import { isPlaying, Mark, outcomeSentence, playMark, type MarkName } from "./outcome";
 
 type Turn = ConversationRecord["turns"][number];
@@ -13,15 +12,6 @@ function turnMark(turn: Turn, current: boolean, playing: boolean): { name: MarkN
   if (turn.status === "notPlayed") return { name: playing ? "waiting" : "notSent" };
   return { name: turn.status };
 }
-/** Says what happened. The stored reason of these kinds names only the comparison that was made. */
-function explain({ status, reason, actual }: Turn["checks"][number], rule: Turn["rules"][number]): string {
-  if (status !== "fail") return reason;
-  if (rule.kind === "output") return rule.operation === "equals" ? "The reply is different." : rule.operation === "contains" ? "The reply does not contain this text." : "The reply contains this text.";
-  if (rule.kind === "errors" && typeof actual === "number") return `${plural(actual, "step")} failed.`;
-  if (rule.kind === "tools" && Array.isArray(actual)) return actual.length ? `It ran ${actual.join(", ")}.` : "It ran no tools.";
-  if (rule.kind === "budget" && rule.metric === "toolCalls" && typeof actual === "number") return `It ran ${plural(actual, "tool")}.`;
-  return reason;
-}
 function Checks({ turn }: { turn: Turn }) {
   if (!turn.checks.length) return null;
   const order = { fail: 0, inconclusive: 1, pass: 2 };
@@ -29,14 +19,14 @@ function Checks({ turn }: { turn: Turn }) {
   return <ul className="conversation-checks" aria-label={`Checks of turn ${turn.index + 1}`}>
     {items.map(({ check, rule }, index) => <li key={index}>
       <Mark name={check.status} /><div><p>{checkSentence(rule)}</p>
-        {check.status !== "pass" && <p className="evaluation-meta">{explain(check, rule)}</p>}
+        {check.status !== "pass" && <p className="evaluation-meta">{rule.kind === "output" ? check.reason : explainCheck(rule, check)}</p>}
       </div></li>)}
   </ul>;
 }
 
 /** What was really said, turn by turn. Nothing here comes from the script except messages that were not sent. */
 export function Transcript({ run, onStop, stopping }: { run: ConversationRecord; onStop: () => void; stopping: boolean }) {
-  const playing = isPlaying(run), current = playing ? Math.max(0, run.turns.findIndex(turn => turn.status === "notPlayed")) : -1;
+  const playing = isPlaying(run), current = playing ? run.turns.findIndex(turn => turn.status === "notPlayed") : -1;
   const heading = useRef<HTMLHeadingElement>(null), wasPlaying = useRef(playing);
   // The Stop button that had focus disappears when the conversation ends.
   useEffect(() => { if (wasPlaying.current && !playing && (document.activeElement === document.body || !document.activeElement)) heading.current?.focus({ preventScroll: true }); wasPlaying.current = playing; }, [playing]);

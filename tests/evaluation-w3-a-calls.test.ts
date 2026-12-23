@@ -227,5 +227,5 @@ test("labels and schema describe the path", () => {
   const label = (calls: CallExpectation[], options: Options = {}) => callsCheck.label({ kind: "calls", order: "any", extra: "forbid", calls, ...options });
   expect(label(named("lookup", "refund"), { order: "same" })).toBe("Tool path in the same order, no other calls: lookup, refund");
   expect(label([exact("refund", { a: 1 }), partial("email", {}, ["id"])], { extra: "allow" })).toBe("Tool path in any order, other calls allowed: refund (all arguments), email (some arguments, ignoring id)");
-  expect(callsCheck).toMatchObject({ kind: "calls", version: "calls:1", schema: { type: "object", additionalProperties: false, required: ["kind", "order", "extra", "calls"] } });
+  expect(callsCheck).toMatchObject({ kind: "calls", version: "calls:2", schema: { type: "object", additionalProperties: false, required: ["kind", "order", "extra", "calls"] } });
 });

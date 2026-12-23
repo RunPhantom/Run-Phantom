@@ -1,5 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { createHash } from "node:crypto";
+import { promptOnlySql } from "../evaluations/prompt-run-evidence";
 import { queryString, queryTime, roundUsd, runAgent, runUsesModel, StatsRequestError } from "./common";
 import { prepareRunWindow, readRunWindow, runRowStatus, type CostSource, type RunRow } from "./run-facts";
 import { AGENT_FILTER_CHARS } from "../run-agent";
@@ -75,6 +76,8 @@ export interface RunListQuery {
   ids?: string[];
   since?: number;
   until?: number;
+  /** Leaves out the runs that Run Phantom made by sending a prompt itself. */
+  agentsOnly: boolean;
   sort: RunListSort;
   order: "asc" | "desc";
   cursor?: { value: number | null; id: string };
@@ -104,9 +107,12 @@ export function parseRunListQuery(query: Record<string, unknown>): RunListQuery 
   const since = queryTime(query, "since");
   const until = queryTime(query, "until");
   if (since !== undefined && until !== undefined && until <= since) throw new StatsRequestError("until must be later than since");
+  const rawAgentsOnly = queryString(query, "agentsOnly", 8);
+  if (rawAgentsOnly !== undefined && rawAgentsOnly !== "0" && rawAgentsOnly !== "1") throw new StatsRequestError("agentsOnly must be 0 or 1");
+  const agentsOnly = rawAgentsOnly === "1";
   const rawEnvelope = queryString(query, "envelope", 8);
   if (rawEnvelope !== undefined && rawEnvelope !== "0" && rawEnvelope !== "1") throw new StatsRequestError("envelope must be 0 or 1");
-  const filterKey = createHash("sha256").update(JSON.stringify([statuses, agent ?? null, model ?? null, q ?? null, since ?? null, until ?? null, sort, order, ids ?? null])).digest("base64url").slice(0, 16);
+  const filterKey = createHash("sha256").update(JSON.stringify([statuses, agent ?? null, model ?? null, q ?? null, since ?? null, until ?? null, sort, order, ids ?? null, ...(agentsOnly ? ["agentsOnly"] : [])])).digest("base64url").slice(0, 16);
   const encoded = queryString(query, "cursor", 1024);
   let cursor: RunListQuery["cursor"];
   if (encoded) {
@@ -119,7 +125,7 @@ export function parseRunListQuery(query: Record<string, unknown>): RunListQuery 
       cursor = { value, id };
     } catch { throw new StatsRequestError("cursor is invalid for these filters; request the first page again"); }
   }
-  return { limit, statuses, agent, model, q, ids, since, until, sort, order, cursor, filterKey, envelope: rawEnvelope === "1" };
+  return { limit, statuses, agent, model, q, ids, since, until, agentsOnly, sort, order, cursor, filterKey, envelope: rawEnvelope === "1" };
 }
 
 /**
@@ -236,6 +242,7 @@ function listSelection(query: RunListQuery): RunSelection {
   }
   if (query.since !== undefined) { where.push("r.started_at >= ?"); params.push(query.since); }
   if (query.until !== undefined) { where.push("r.started_at < ?"); params.push(query.until); }
+  if (query.agentsOnly) where.push(`NOT ${promptOnlySql("r")}`);
   return { where: where.join(" AND "), params };
 }
 

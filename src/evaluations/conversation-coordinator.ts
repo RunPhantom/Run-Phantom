@@ -6,7 +6,7 @@ import { loadSnapshot } from "./loader";
 import { normalizeEvaluationInput, type ConversationRun, type Rule, type Snapshot } from "./protocol";
 import { evaluateRule } from "./rules";
 import type { WaitForTraces } from "./trace-wait";
-import { brokenEvidence, traceDigest, type TurnEvidence } from "./turn-evidence";
+import { brokenEvidence, conversationOf, idsNamedIn, namesOtherTurn, traceDigest, type TurnEvidence } from "./turn-evidence";
 
 export type StopReason = NonNullable<ConversationRun["stopReason"]>;
 export interface NextTurn { user: string; rules: readonly Rule[] }
@@ -17,27 +17,32 @@ export interface Script { next: (index: number, messages: readonly ChatMessage[]
 export interface PlayContext {
   db: Database; agent: ConversationAgent; script: Script; signal: AbortSignal; waitForTraces: WaitForTraces;
   assertCurrent: () => void; publish: (run: ConversationRecord, evidence: readonly TurnEvidence[]) => boolean;
+  /** Runs known until now that name this conversation or one of its turns in any step. */
+  carriers: () => readonly string[];
   turnTimeoutMs: number; traceWaitMs: number; quietMs: number;
 }
 export const newTurn = (index: number, user: string, rules: readonly Rule[]): ConversationTurn =>
   ({ index, turnId: randomUUID(), user, reply: null, runId: null, status: "notPlayed", reason: "", rules: [...rules], checks: [], sideEffects: "not_dispatched" });
 
 interface Observed { turn: ConversationTurn; snapshot: Snapshot; reply: string; evidence: TurnEvidence }
-type Finding = { ok: Observed } | { problem: string; mayStillArrive?: true };
+type Finding = { ok: Observed } | { problem: string; mayStillArrive?: true; runId?: string };
 
 /** Reads the trace once and says why it cannot stand for this turn. Nothing the agent answered over HTTP is used. */
 function inspect(db: Database, runId: string, turn: ConversationTurn, conversationId: string, sentAt: number): Finding {
-  const run = db.query("SELECT convo_id conversation,started_at startedAt FROM runs WHERE id=?").get(runId) as { conversation: string | null; startedAt: number } | null;
+  const run = db.query("SELECT started_at startedAt FROM runs WHERE id=?").get(runId) as { startedAt: number } | null;
   if (!run) return { problem: "The trace of this turn was deleted." };
   const spans = db.query("SELECT min(start_time_ms) first,max(end_time_ms) last FROM spans WHERE run_id=?").get(runId) as { first: number | null; last: number | null };
   let snapshot: Snapshot;
   try { snapshot = loadSnapshot(runId); } catch { return { problem: "The trace is too large to check." }; }
   if (!snapshot.complete) return { problem: "The trace has no finished end, so later steps may be missing.", mayStillArrive: true };
-  if (run.conversation !== conversationId) return { problem: "The trace is not part of this conversation. The agent must report the conversationId it received as runphantom.conversation.id." };
+  if (conversationOf(db, runId) !== conversationId) return { problem: "The trace is not part of this conversation. The agent must report the conversationId it received as runphantom.conversation.id." };
   if (![run.startedAt, spans.first, spans.last].every(Number.isSafeInteger) || run.startedAt < sentAt || spans.first! < sentAt || spans.last! > Date.now()) {
     return { problem: "The times in the trace do not match this turn, so it may be an older run." };
   }
-  if (snapshot.redacted || snapshot.truncated) return { problem: "Part of the trace was hidden or shortened, so this turn cannot be checked." };
+  const hidden: Finding = { problem: "Part of the trace was hidden, so this turn cannot be checked." };
+  if (snapshot.redacted) return hidden;
+  if (snapshot.truncated) return { problem: "Part of the trace is missing or too long to check. A reply can have 16 KB. Tool inputs can have 16 KB together, 8 KB for one call and 4,096 characters for one text." };
+  if (snapshot.output.masked) return hidden;
   if (snapshot.input === null) return { problem: "The user message was not captured in the trace.", mayStillArrive: true };
   if (normalizeEvaluationInput(snapshot.input) !== normalizeEvaluationInput(turn.user)) return { problem: "The trace shows a different user message than the one that was sent." };
   if (!snapshot.output.complete || snapshot.output.value === null) return { problem: "The agent's reply was not captured in the trace.", mayStillArrive: true };
@@ -54,7 +59,7 @@ async function observe(turn: ConversationTurn, conversationId: string, sentAt: n
     if (found.runId !== null) runs.add(found.runId);
     if (found.status === "conflicting" || runs.size > 1) return { problem: "Two traces claim this turn, so neither can be trusted." };
     if (found.status === "settled") {
-      latest = inspect(db, found.runId!, turn, conversationId, sentAt);
+      latest = { ...inspect(db, found.runId!, turn, conversationId, sentAt), runId: found.runId! };
       if ("ok" in latest || !latest.mayStillArrive) return latest;
     } else if (found.status === "unsettled" && !("problem" in latest && latest.mayStillArrive)) {
       latest = { problem: "New steps were still arriving when the wait ended. Allow a longer wait." };
@@ -64,8 +69,8 @@ async function observe(turn: ConversationTurn, conversationId: string, sentAt: n
 }
 
 /** A trace can grow while a later turn runs. Every earlier turn must still show exactly what was checked. */
-function recheck(run: ConversationRecord, observed: readonly Observed[], db: Database): boolean {
-  const broken = brokenEvidence(db, run.conversationId, observed.map(item => item.evidence));
+function recheck(run: ConversationRecord, observed: readonly Observed[], { db, carriers }: PlayContext): boolean {
+  const broken = brokenEvidence(db, run.conversationId, observed.map(item => item.evidence), carriers());
   for (const { turn } of observed) if (broken.has(turn.turnId)) {
     turn.status = "inconclusive"; turn.reason = broken.get(turn.turnId) ?? "The trace of this turn was deleted before the conversation ended.";
   }
@@ -102,12 +107,12 @@ export async function playConversation(run: ConversationRecord, context: PlayCon
   for (let index = 0; ; index++) {
     signal.throwIfAborted();
     context.assertCurrent();
-    if (!recheck(run, observed, context.db)) { end({ stopReason: "evidenceMissing", unfinished: true }); return; }
+    if (!recheck(run, observed, context)) { end({ stopReason: "evidenceMissing", unfinished: true }); return; }
     const step = await script.next(index, messages, signal);
     signal.throwIfAborted();
     if ("stopReason" in step) {
       // Deciding what to say can take a model call, and a trace may have grown meanwhile.
-      if (!recheck(run, observed, context.db)) { end({ stopReason: "evidenceMissing", unfinished: true }); return; }
+      if (!recheck(run, observed, context)) { end({ stopReason: "evidenceMissing", unfinished: true }); return; }
       const last = observed.at(-1);
       if (last && step.finalRules?.length) { last.turn.rules.push(...step.finalRules); grade(last.turn, step.finalRules, last.snapshot); };
       end(step);
@@ -134,7 +139,16 @@ export async function playConversation(run: ConversationRecord, context: PlayCon
     if (answer !== "answered") { stop("agentFailed", NOT_ANSWERED[answer]); return; }
 
     const finding = await observe(turn, run.conversationId, sentAt, context);
-    if ("problem" in finding) { stop("evidenceMissing", finding.problem); return; }
+    const foundId = "ok" in finding ? finding.ok.evidence.runId : finding.runId, names = foundId === undefined ? null : idsNamedIn(context.db, foundId), mixed = observed.filter(item => names?.has(item.evidence.turnId));
+    if (mixed.length) {
+      // A tool that was started in an earlier turn would otherwise count for neither.
+      for (const item of mixed) { item.turn.status = "inconclusive"; item.turn.reason = `Some of its steps are in the trace of turn ${index + 1}. Put all steps of a turn in one trace.`; }
+      turn.runId = foundId!;
+      stop("evidenceMissing", `This trace also holds steps of turn ${mixed.map(item => item.turn.index + 1).join(" and ")}. Put the steps of each turn in a trace of their own.`);
+      return;
+    }
+    if (foundId !== undefined && namesOtherTurn(context.db, foundId, turn.turnId)) { turn.runId = foundId; stop("evidenceMissing", "Some steps in this trace name another turn. Put only the steps of one turn in a trace, and give them the replayRunId that was received."); return; }
+    if ("problem" in finding) { turn.runId = finding.runId ?? null; stop("evidenceMissing", finding.problem); return; }
     const { ok } = finding;
     if (observed.some(item => item.evidence.runId === ok.evidence.runId)) { stop("evidenceMissing", "This trace already stands for an earlier turn."); return; }
     turn.runId = ok.evidence.runId; turn.reply = ok.reply;

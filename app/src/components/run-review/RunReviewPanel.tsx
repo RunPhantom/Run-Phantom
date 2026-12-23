@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { Check, CircleAlert, CircleHelp } from "lucide-react";
+import { Check, CircleAlert, CircleHelp, Info } from "lucide-react";
 import { ApiError } from "../../api/request";
 import type { ReviewedArea, RunReview } from "../../api/run-review";
 import { Button } from "../ui/button";
@@ -10,8 +10,8 @@ import { AREA_LABEL, headline, notesOf, outcomeOf, plural } from "./review-model
 import { useRunReview } from "./use-run-review";
 import "./run-review.css";
 
-const ICON = { clear: Check, problem: CircleAlert, notChecked: CircleHelp } as const;
-const STATE = { clear: "No problem found", problem: "Problem found", notChecked: "Not checked" } as const;
+const ICON = { clear: Check, problem: CircleAlert, noted: Info, notChecked: CircleHelp } as const;
+const STATE = { clear: "No problem found", problem: "Problem found", noted: "See the notes", notChecked: "Not checked" } as const;
 
 function Areas({ areas }: { areas: readonly ReviewedArea[] }) {
   return <ul className="run-review-areas">{areas.map(({ area, state, text }) => {

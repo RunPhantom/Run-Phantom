@@ -20,22 +20,38 @@ export function playMark({ status, verdict }: Play): MarkName {
   return status === "completed" ? verdict ?? "inconclusive" : status === "cancelled" || status === "interrupted" ? status : "running";
 }
 
+/** For a page that was replaced while something in it had the cursor. */
+export function focusHeading(): void {
+  const heading = document.querySelector<HTMLElement>("main h1");
+  if (heading && document.activeElement === document.body) { heading.tabIndex = -1; heading.focus({ preventScroll: true }); }
+}
+/** Messages of the daemon have no full stop, and another sentence often follows. */
+export const ended = (text: string) => /[.!?]$/.test(text) ? text : `${text}.`;
+
 export function outcomeSentence(run: ConversationRecord): string {
   const sent = run.turns.filter(turn => turn.sideEffects === "may_have_occurred").length, last = `turn ${Math.max(1, sent)}`;
   const rest = run.turns.length - sent, later = rest > 0 ? ` ${rest === 1 ? `Turn ${run.turns.length} was` : `The ${rest} turns after it were`} not sent.` : "";
   const unchecked = run.turns.filter(turn => turn.status === "notChecked").length;
+  // Every check could be made, so the turn lost its result only afterwards.
+  const withdrawn = run.verdict === "inconclusive" && run.turns.some(turn => turn.status === "inconclusive" && turn.checks.every(check => check.status !== "inconclusive"));
+  if (withdrawn && (run.stopReason === "allTurnsPlayed" || run.stopReason === "playerFinished")) return "A trace changed after it was checked, so this result no longer counts.";
+  // The limit did not decide this. A check did.
+  const failed = run.verdict === "fail" ? "A check on the last turn failed. " : "";
   switch (run.stopReason) {
-    case "allTurnsPlayed": return run.verdict === "pass" ? unchecked ? `${plural(sent - unchecked, "turn")} passed. ${plural(unchecked, "turn")} had no checks.` : sent === 1 ? "The turn passed." : `All ${sent} turns passed.`
-      : "A trace changed after it was checked, so this result no longer counts.";
+    case "allTurnsPlayed": return unchecked ? `${plural(sent - unchecked, "turn")} passed. ${plural(unchecked, "turn")} had no checks.` : sent === 1 ? "The turn passed." : `All ${sent} turns passed.`;
     case "checkFailed": return `A check failed at ${last}.${later}`;
-    case "evidenceMissing": return `Stopped at ${last}, because a trace could not be checked.${later}`;
+    case "evidenceMissing": {
+      const broken = run.turns.findIndex(turn => turn.status === "inconclusive") + 1;
+      if (broken > 0 && broken < sent && run.turns[sent - 1].status !== "inconclusive") return `Stopped after ${last}, because the trace of turn ${broken} changed or was deleted.${later}`;
+      return `Stopped at ${last}, because a trace could not be checked.${later}`;
+    }
     case "agentFailed": return run.turns[sent - 1]?.status !== "inconclusive" ? `Turn ${sent + 1} was not sent, because the agent is no longer allowed.` : `The agent did not finish ${last}.${later}`;
-    case "turnLimit": return `The limit of ${plural(sent, "turn")} was reached before the player was finished.`;
+    case "turnLimit": return `${failed}The limit of ${plural(sent, "turn")} was reached before the player was finished.`;
     case "costLimit": return `Stopped at the cost limit after ${plural(sent, "turn")}.`;
-    case "playerFinished": return `The player was finished after ${plural(sent, "turn")}.`;
+    case "playerFinished": return `${failed}The player was finished after ${plural(sent, "turn")}.`;
     case "playerFailed": return `The model that plays the user could not continue after ${last}.`;
     case "cancelled": return `Stopped by you at ${last}.${later} A stopped conversation has no result.`;
     case "interrupted": return `Run Phantom stopped at ${last}.${later} Nothing is sent again, and there is no result.`;
-    case null: return `Playing turn ${Math.max(1, sent)}${run.kind === "scripted" ? ` of ${run.turns.length}` : ""}.`;
+    case null: return run.kind === "played" && run.turns.every(turn => turn.status !== "notPlayed") ? `The player is writing message ${run.turns.length + 1}.` : `Playing turn ${Math.max(1, sent)}${run.kind === "scripted" ? ` of ${run.turns.length}` : ""}.`;
   }
 }

@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { getDrizzleDb } from "../src/db";
+import type { ExecutedCall } from "../src/playground/execute";
+import type { PlaygroundRunRequest } from "../src/playground/protocol";
+import { buildPlaygroundOtlp } from "../src/playground/trace";
 import type { Comparison, Rule, Snapshot } from "../src/evaluations/protocol";
+import { snapshotRun } from "../src/evaluations/snapshot";
 import { startPromptDaemon, type PromptDaemon } from "./helpers/evaluation-w3-g";
 
 let daemon: PromptDaemon;
@@ -90,6 +94,9 @@ test("a prompt run is known by its trace and cannot stand in for the agent", asy
     expect(await daemon.call(`/api/evaluations/compare?baseline=${baseline}&candidate=${candidate}`)).toMatchObject({ status: 409 });
   }
   expect((await daemon.call("/api/evaluations/analyses/repeated-trials", { experimentIds: [agentId, experiment!.id] })).status).toBe(409);
+  const scores = (ids: string[]) => daemon.call("/api/evaluations/analyses/score-distributions", { experimentIds: ids, selector: { kind: "check_score", caseId: dataset.cases[0].id, ruleIndex: 0 }, direction: "none", bins: 10 });
+  expect((await scores([agentId])).status).toBe(200); expect((await scores([agentId, experiment!.id])).status).toBe(409);
+  expect(await daemon.call(`/api/evaluations/datasets/${dataset.datasetId}/baselines`, { version: 1, experimentId: experiment!.id })).toMatchObject({ status: 409 });
   const report = await daemon.ok<{ gate: { status: string; decision?: string } }>(`/api/evaluations/experiments/${experiment!.id}/report`);
   expect(report.gate.decision).toBe("noDecision");
 });
@@ -100,6 +107,35 @@ test("prompt runs do not push runs of the agent out of the search for matches", 
   for (let i = 0; i < 2; i++) await daemon.run(daemon.request(prompt, dataset));
   const { matches, inspected } = await daemon.ok<{ matches: Array<{ runId: string }>; inspected: number }>(`/api/evaluations/datasets/${dataset.datasetId}/candidates?version=1`);
   expect(matches.map(match => match.runId)).toEqual([agentRunId]); expect(inspected).toBe(1);
+});
+
+test("prompt runs do not push runs of the agent out of the monitor", async () => {
+  const dataset = await daemon.dataset(Array.from({ length: 50 }, (_, index) => ({ name: `Case ${index}`, input: `${input} ${index}`, rules: [says("refunded")] }))), prompt = await daemon.prompt("{{question}}"), agentRunId = await agentRun("Order received.", `${input} 7`);
+  let promptRunId = ""; for (let i = 0; i < 2; i++) promptRunId = (await daemon.run(daemon.request(prompt, dataset), { maxCostUsd: 0.9 })).run.cases[0].runId!;
+  const { rows } = await daemon.ok<{ rows: Array<{ status: string; reason: string }> }>("/api/evaluations/monitor", { datasetId: dataset.datasetId, version: 1, samplePercent: 100, runIds: [agentRunId, promptRunId] });
+  expect(rows).toMatchObject([{ status: "fail" }, { status: "inconclusive", reason: "A prompt run never ran your agent." }]);
+  const listed = async (query: string) => (await daemon.ok<{ runs: Array<{ id: string }>; total: number }>(`/api/runs?envelope=1&limit=8${query}`));
+  expect((await listed("&agentsOnly=1")).runs.map(run => run.id)).toEqual([agentRunId]); expect((await listed("")).total).toBe(101); expect((await daemon.call("/api/runs?agentsOnly=yes")).status).toBe(400);
+}, 20_000);
+
+test.each(["stop", "MAX_TOKENS"])("a Playground answer too long to read back is still known as a prompt (%s)", async finish => {
+  const dataset = await daemon.dataset([{ name: "Refund", input, rules: [{ kind: "tools", operation: "forbidden", names: ["issue_refund"] }, { kind: "budget", metric: "toolCalls", max: 0 }, { kind: "budget", metric: "durationMs", max: 100000 }] }]);
+  const traceId = randomUUID().replaceAll("-", ""), now = Date.now(), request: PlaygroundRunRequest = { targets: [{ provider: "openai", model: "gpt-5-nano" }], system: "", messages: [{ role: "user", content: input }], params: { maxOutputTokens: 8192 }, tools: [], stream: true, source: null };
+  const result: ExecutedCall["result"] = { index: 0, provider: "openai", model: "gpt-5-nano", status: "ok", output: { text: "Order ".repeat(12_000), toolCalls: [] }, finishReason: "stop", providerFinishReason: finish, responseModel: "gpt-5-nano", responseId: null,
+    usage: { inputTokens: 5, outputTokens: 8000, cachedInputTokens: 0, cacheWriteInputTokens: null, reasoningTokens: 0, totalTokens: 8005 }, latencyMs: 5, timeToFirstTokenMs: 1, warnings: [], error: null };
+  await daemon.ok("/v1/traces", buildPlaygroundOtlp({ request, target: request.targets[0], comparisonId: "c", ids: { traceId, rootSpanId: "a".repeat(16), llmSpanId: "b".repeat(16) }, call: { result, startedAt: now, endedAt: now + 5, sent: { maxOutputTokens: 8192, temperature: null, reasoningEffort: null } } }));
+  expect((await daemon.ok<Snapshot>(`/api/evaluations/runs/${traceId}/snapshot`)).origin).toBe("promptRun");
+  expect((await daemon.ok<{ matches: unknown[] }>(`/api/evaluations/datasets/${dataset.datasetId}/candidates?version=1`)).matches).toEqual([]);
+  expect((await daemon.call("/api/evaluations/experiments", { datasetId: dataset.datasetId, version: 1, name: "Agent", assignments: [{ caseId: dataset.cases[0].id, runId: traceId }] })).status).toBe(409);
+});
+
+test("one failed call does not stop the other cases from being compared", async () => {
+  const dataset = await daemon.dataset([{ name: "Refund", input, rules: [says("Order")] }, { name: "Broken", input: "broken", rules: [says("Order")] }]), prompt = await daemon.prompt("{{question}}");
+  daemon.answer(question => question === "broken" ? { status: 500 } : { text: "Order received." });
+  const before = await daemon.run(daemon.request(prompt, dataset)); daemon.answer(() => ({ text: "Nothing" })); const after = await daemon.run(daemon.request(prompt, dataset));
+  for (const [left, right] of [[before, after], [after, before]]) {
+    expect(await daemon.ok<Comparison>(`/api/evaluations/compare?baseline=${left.experiment!.id}&candidate=${right.experiment!.id}`)).toMatchObject({ summary: { regressions: left === before ? 1 : 0, improvements: left === before ? 0 : 1, inconclusive: 1 } });
+  }
 });
 
 test("two revisions of a prompt are compared case by case", async () => {
@@ -120,4 +156,9 @@ test("a Playground answer is known as a prompt too", async () => {
     { ...span, spanId: "b".repeat(16), parentSpanId: "a".repeat(16), name: "chat", attributes: [flag, text("runphantom.span.kind", "llm_call"), { key: "gen_ai.response.finish_reasons", value: { arrayValue: { values: [{ stringValue: "MAX_TOKENS" }] } } }] },
   ] }] }] });
   expect(await daemon.ok<Snapshot>(`/api/evaluations/runs/${traceId}/snapshot`)).toMatchObject({ origin: "promptRun", output: { complete: false } });
+});
+
+test("the mark is also read from the steps, where the stored row was not asked", () => {
+  const span = { id: "root", run_id: "run", name: "chat", span_type: "LLM_GENERATION", status: "OK", input_payload: input, output_payload: "Order", start_time_ms: 1, end_time_ms: 2 };
+  expect(snapshotRun({ id: "run" }, [{ ...span, attributes: '{"runphantom.playground":true}' }]).origin).toBe("promptRun"); expect(snapshotRun({ id: "run" }, [{ ...span, attributes: "{}" }]).origin).toBeUndefined();
 });

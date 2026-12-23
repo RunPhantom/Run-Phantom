@@ -1,14 +1,13 @@
 import { useEffect, useId, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { evaluationsApi } from "../../api/evaluations";
-import { promptRunsApi, type PromptRunView } from "../../api/evaluations-g";
+import type { PromptRunView } from "../../api/evaluations-g";
 import { wordDiff } from "../playground/word-diff";
 import { Button } from "../ui/button";
 import { Field, Select } from "../ui/input";
 import type { PromptClient, PromptHistoryEntry, PromptRevision } from "./client";
-import { costText } from "./prompt-run-form";
-import { promptRunsKey } from "./PromptRunResult";
+import { costText, isRunning } from "./prompt-run-form";
+import { isGrading, isRemoved, useExperiment, usePromptRuns } from "./PromptRunResult";
 import "./prompt-runs.css";
 
 const sameTest = (a: PromptRunView, b: PromptRunView) => a.request.datasetId === b.request.datasetId && a.request.version === b.request.version && a.request.datasetHash === b.request.datasetHash
@@ -40,7 +39,7 @@ export function CompareRevisions({ client, source, history, onRunDataset }: { cl
   </section>;
 }
 function Changes({ client, promptId, before, after, onRunDataset }: { client: PromptClient; promptId: string; before: number; after: number; onRunDataset: () => void }) {
-  const left = useRevision(client, promptId, before), right = useRevision(client, promptId, after), runs = useQuery({ queryKey: promptRunsKey(promptId), queryFn: ({ signal }) => promptRunsApi.list(promptId, signal) });
+  const left = useRevision(client, promptId, before), right = useRevision(client, promptId, after), runs = usePromptRuns(promptId);
   const pair = runs.data ? pairedRuns(runs.data, promptId, before, after) : null, failed = left.error ?? right.error;
   return <>
     <h3>Text</h3>
@@ -50,19 +49,26 @@ function Changes({ client, promptId, before, after, onRunDataset }: { client: Pr
         : part.kind === "added" ? <ins key={index}><span className="sr-only">Added: </span>{part.text}</ins> : <del key={index}><span className="sr-only">Removed: </span>{part.text}</del>)}</p>}
     <h3>Answers</h3>
     {runs.isPending ? <p role="status" className="prompt-muted">Loading prompt runs…</p> : runs.isError ? <p role="alert" className="prompt-notice" data-tone="danger">Could not load the prompt runs. {runs.error.message}</p>
+      : !pair && runs.data.some(run => isRunning(run) && [before, after].includes(run.request.revision)) ? <p role="status" className="prompt-muted">A run of one of these revisions is still going. Its results appear here when it ends.</p>
       : !pair ? <div className="prompt-panel-empty"><h4>No answers to compare yet</h4><p>Run both revisions on the same dataset, with the same model, settings and variables. The results then appear here side by side.</p><Button size="lg" variant="outline" onClick={onRunDataset}>Run on a dataset</Button></div>
       : <Results {...pair} />}
   </>;
 }
 function Results({ before, after }: { before: PromptRunView; after: PromptRunView }) {
-  const experiments = useQuery({ queryKey: ["evaluations", "experiments"], queryFn: evaluationsApi.experiments });
-  const row = (run: PromptRunView) => { const summary = experiments.data?.find(item => item.id === run.experimentId); return { run, summary: summary?.summary, grading: summary?.status === "queued" || summary?.status === "running" }; };
+  const rows = [{ run: before, experiment: useExperiment(before.experimentId) }, { run: after, experiment: useExperiment(after.experimentId) }];
+  const removed = ({ experiment }: typeof rows[number]) => isRemoved(experiment.error), failed = rows.filter(row => !row.experiment.data && row.experiment.isError && !removed(row));
+  const cells = (row: typeof rows[number]) => { const { data } = row.experiment;
+    if (!data) return <td colSpan={3}>{removed(row) ? "The experiment was removed" : row.experiment.isError ? "Could not be loaded" : "Loading…"}</td>;
+    if (isGrading(data)) return <td colSpan={3}>Not graded yet</td>;
+    if (data.status === "cancelled") return <td colSpan={3}>Grading was stopped</td>;
+    return <><td>{data.summary.pass} of {data.summary.total}</td><td>{data.summary.fail}</td><td>{data.summary.inconclusive}</td></>; };
   const compare = `/evaluations/compare?${new URLSearchParams({ baseline: before.experimentId!, candidate: after.experimentId! })}`;
   return <>
     <div className="prompt-table-scroll" role="region" aria-label="Results by revision" tabIndex={0}><table className="prompt-table"><thead><tr><th scope="col">Revision</th><th scope="col">Passed</th><th scope="col">Failed</th><th scope="col">Could not check</th><th scope="col">Cost</th></tr></thead>
-      <tbody>{[before, after].map(row).map(({ run, summary, grading }) => <tr key={run.id}><th scope="row"><Link to={`/evaluations/experiments/${run.experimentId}`}>Revision {run.request.revision}</Link></th>
-        {grading ? <td colSpan={3}>Not graded yet</td> : summary ? <><td>{summary.pass} of {summary.total}</td><td>{summary.fail}</td><td>{summary.inconclusive}</td></> : <td colSpan={3}>{experiments.isPending ? "Loading…" : "The experiment was removed"}</td>}<td>{costText(run)}</td></tr>)}</tbody></table></div>
+      <tbody>{rows.map(row => <tr key={row.run.id}><th scope="row"><Link to={`/evaluations/experiments/${row.run.experimentId}`}>Revision {row.run.request.revision}</Link></th>{cells(row)}<td>{costText(row.run)}</td></tr>)}</tbody></table></div>
+    {!!failed.length && <p role="alert" className="prompt-notice" data-tone="danger">Could not load the results. {failed[0].experiment.error!.message}<Button size="lg" variant="outline" onClick={() => { for (const row of failed) void row.experiment.refetch(); }}>Try again</Button></p>}
     <p className="prompt-muted">{after.datasetName}, {after.request.target.model}. The newest run of each revision with the same settings and variables.</p>
-    <Button size="lg" asChild><Link to={compare}>Compare case by case</Link></Button>
+    {rows.some(row => isGrading(row.experiment.data)) ? <p role="status" className="prompt-muted">A model judge is still reading the answers. You can compare case by case when it is done.</p>
+      : rows.every(row => row.experiment.data?.status === "completed") && <Button size="lg" asChild><Link to={compare}>Compare case by case</Link></Button>}
   </>;
 }

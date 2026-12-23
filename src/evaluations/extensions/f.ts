@@ -54,7 +54,7 @@ export const createFExtension = ({ database }: Pick<ExtensionContext, "database"
       router.post("/failures/:key/resolve", mark(true));
       router.post("/failures/:key/reopen", mark(false));
     },
-    runsUpdated: ids => { runtime.runsUpdated(ids); },
+    runsUpdated(ids) { for (const id of ids) patterns.forgetRun(id); runtime.runsUpdated(ids); },
     beginClear: () => runtime.beginClear(),
     finishClear() { patterns.forget(); runtime.finishClear(); },
     close: () => runtime.close(),

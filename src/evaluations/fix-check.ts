@@ -11,7 +11,10 @@ import { compareCode, type CodeVersion } from "./code-change";
 import { HIDDEN, type FailureSignature } from "./failure-signature";
 import type { FixCheck, SameFailure } from "./fix-loop-protocol";
 
+export const NOT_FAILED = "The original run did not fail a check, so there is no failure to compare with.";
+export const INPUT_UNAVAILABLE = "The input of the original run is too long, was redacted or was not recorded, so a new run cannot be compared with it.";
 export const RATE_UNKNOWN = "We do not know how often this failed before.";
+export const PENDING = "Pending evaluation";
 /** A failure this likely to stay away by chance is worth a warning. The same 5% as in change-strength.ts. */
 const UNLIKELY = 0.05;
 
@@ -72,6 +75,12 @@ function compareFailures(original: Repeat & { result: CaseResult }, next: Repeat
     if (now === "pass") return ["different"];
     if (now !== "fail") return ["unclear"];
     if (original.result.case.rules[index].kind === "errors") return [compareSignatures(original.signature, next.signature)];
+    // One check can hold several requirements, so it can fail for another reason than before.
+    const wanted = original.result.checks[index].requirements, answered = next.result.checks[index].requirements;
+    if (wanted && answered) {
+      const met = new Map(answered.map(item => [item.id, item.met])), broken = wanted.filter(item => item.met === "no").map(item => met.get(item.id));
+      return [broken.includes("no") ? "same" : broken.every(item => item === "yes") ? "different" : "unclear"];
+    }
     const before = blamedStep(original.result, index), after = blamedStep(next.result, index);
     if (!before && !after) return ["same"];
     return [!before || !after ? "unclear" : before.name === after.name ? "same" : "different"];
@@ -100,7 +109,8 @@ function mismatch(original: CaseResult, { result }: Repeat, used: ReadonlySet<st
 /** Why nothing can be compared with this run, or null. Known before the agent runs, so ask before starting anything. */
 export function comparisonProblem(first: CaseResult | null): string | null {
   return !first?.checks.length ? "A fix check needs at least one check. A run without an error does not prove a fix."
-    : caseVerdict(first) !== "fail" || !first.checks.some(check => check.status === "fail") ? "The original run did not fail a check, so there is no failure to compare with."
+    : first.inputMatch === "unavailable" ? INPUT_UNAVAILABLE
+    : caseVerdict(first) !== "fail" || !first.checks.some(check => check.status === "fail") ? NOT_FAILED
     : first.snapshot.origin === "promptRun" ? "The original was a prompt run, which does not run your agent."
     : first.inputMatch !== "match" ? "The original run is not known to have used this input." : null;
 }
@@ -126,6 +136,12 @@ export function withLateRuns(result: FixCheck, late: ReadonlySet<string>): FixCh
   return { ...result, ...decide(repeats, result.counts.planned, wasBlocked ? result.headline : null), repeats, notes: [`${LATE_STEPS} Check again to include them.`, ...result.notes] };
 }
 
+/** The judge is named when it is the reason, so that nobody looks for missing traces. */
+function undecided({ case: { rules }, checks }: CaseResult): string {
+  const open = checks.flatMap((check, index) => check.status === "inconclusive" ? [{ check, rule: rules[index] }] : []), judged = open.find(item => item.rule?.kind === "rubric" && item.check.source === "llm" && item.check.reason !== PENDING);
+  if (!judged) return "The run lacks the evidence that a check needs.";
+  return judged.check.requirements ? "The model judge could not tell whether every requirement is met." : `The model judge gave no answer. ${judged.check.reason}${/[.!?]$/.test(judged.check.reason) ? "" : "."}`;
+}
 export function fixCheck({ original, planned, repeats, before, codeAfter, rewritten }: FixCheckInput): FixCheck {
   if (!Number.isInteger(planned) || planned < 1 || planned > MAX_PASSES || repeats.length > planned) throw new RangeError(`A fix check needs 1 to ${MAX_PASSES} repeats, and no more results than repeats.`);
   const first = original.result;
@@ -140,7 +156,7 @@ export function fixCheck({ original, planned, repeats, before, codeAfter, rewrit
     used.add(result.runId);
     const graded = caseVerdict(result), unproven = graded === "pass" ? repeat.unproven ?? null : null, status = unproven ? "inconclusive" : graded;
     return { runId, status, failure: status === "fail" ? compareFailures({ ...original, result: first }, { ...repeat, result }) : null,
-      problem: unproven ?? (status === "inconclusive" ? "The run lacks the evidence that a check needs." : null) };
+      problem: unproven ?? (status === "inconclusive" ? undecided(result) : null) };
   });
 
   const versions = [...new Set([...repeats.map(({ code }) => code), codeAfter])].flatMap(code => code ? [code] : []);

@@ -9,5 +9,6 @@ playScenarios("command-control", {
   interrupted: "stopping also works during the checks and for a command that ignores it",
   background: "background work ends before the next run and does not count as time of the command",
   environment: "the command gets the environment of the shell, and requests to this machine take no proxy",
+  logged: "the output of the command itself is no change of the code",
   unreadable: "code that cannot be read again proves nothing, and what is not covered is said",
 }, { windows: true });

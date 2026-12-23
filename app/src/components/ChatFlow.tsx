@@ -15,10 +15,16 @@ import { spanCost } from "../../../src/pricing/span-cost";
 import { fmtCost } from "../utils/costs";
 import { countedLlmSpans } from "./run-detail/trace-model";
 import { buildChatItems, subAgentsWithin, type ChatItem } from "./chat-items";
-import { failedSteps, foldTranscript, toolFailed } from "./conversation-steps";
+import { failedSteps, foldTranscript } from "./conversation-steps";
 import { FoldedCalls } from "./FoldedCalls";
 import { PromptFillPanel } from "./run-detail/PromptFillPanel";
 import { useRegisterShortcuts } from "../shell/commands";
+
+/** What "Next failed step" can find and focus. The step itself takes focus, because the first control in it may do something else. */
+const failedStep = (id: string | false) => id ? { "data-failed-step": id, role: "group", "aria-label": "Failed step", tabIndex: -1 } as const : {};
+
+/** The transcript the reader pointed at last. Clicking text moves no focus. */
+let lastPointed: Element | null = null;
 
 function PreviousMessages({ messages }: { messages: { role: string; content: string }[] }) {
   const [expanded, setExpanded] = useState(false);
@@ -426,10 +432,13 @@ function ChatItemList({ items, spans, subAgents, onDiveIn, md, onMdChange, onEdi
     const isFirstLLM = !!onMdChange && item.type === "llm_out" && !seenLLM;
     if (item.type === "llm_out") seenLLM = true;
     if (item.type === "tool_group") {
+      // By place and not by first call, because a slow call can arrive late and become the first one.
+      const places = new Map<string, number>();
+      const foldKey = (name: string) => { const place = places.get(name) ?? 0; places.set(name, place + 1); return `fold-${spans[0]?.run_id}-${name}-${place}`; };
       return (
         <div key={`tg${i}`} className="flex flex-wrap gap-1.5 px-4 py-0.5 items-center">
           {folded.get(i)?.map((line, j) => {
-            if (line.type === "fold") return <FoldedCalls key={`fold-${line.steps[0]!.id}`} fold={line} />;
+            if (line.type === "fold") return <FoldedCalls key={foldKey(line.name)} fold={line} />;
             const gi = line.step.item!;
             return gi.type === "tool"
               ? <ToolCallPill key={gi.span.id} span={gi.span} />
@@ -450,7 +459,13 @@ function ChatItemList({ items, spans, subAgents, onDiveIn, md, onMdChange, onEdi
       );
     }
 
-    if (item.type === "capture") return <div key={`cap-${item.span.id}`} className="px-4 py-1"><CaptureVisibilityDetails span={item.span} /></div>;
+    if (item.type === "capture") {
+      const failed = item.span.status === "ERROR";
+      return <div key={`cap-${item.span.id}`} {...failedStep(failed && item.span.id)} className="px-4 py-1">
+        {failed && <p className="text-12 font-medium text-rp-danger">{item.span.name} failed</p>}
+        <CaptureVisibilityDetails span={item.span} />
+      </div>;
+    }
 
     if (item.type === "system_msg") {
       return (
@@ -474,7 +489,7 @@ function ChatItemList({ items, spans, subAgents, onDiveIn, md, onMdChange, onEdi
       const capture = s.normalized?.capture;
       const content = capture?.entityKind === "assistant" ? capture.assistantText : s.output_payload;
       return (
-        <div key={`lo${i}`} data-failed-step={isErr ? s.id : undefined} className="px-4 py-2">
+        <div key={`lo${i}`} {...failedStep(isErr && s.id)} className="px-4 py-2">
           {isFirstLLM && onMdChange && (
             <div className="mb-2 flex justify-start" data-testid="llm-render-mode-toolbar">
               <RenderModeToggle md={md} onChange={onMdChange} />
@@ -493,7 +508,7 @@ function ChatItemList({ items, spans, subAgents, onDiveIn, md, onMdChange, onEdi
 
     if (item.type === "llm_stop") {
       return (
-        <div key={`ls${i}`} data-failed-step={item.error ? item.span.id : undefined} className="px-4 py-2" data-testid="llm-stop">
+        <div key={`ls${i}`} {...failedStep(!!item.error && item.span.id)} className="px-4 py-2" data-testid="llm-stop">
           {item.error
             ? <div className="max-w-[85%]"><LLMErrorBanner content={item.error} /></div>
             : <p role="status" className="max-w-[85%] text-[13px] leading-6 text-rp-ink-muted">
@@ -586,12 +601,19 @@ export function ChatFlow({ spans, liveEvents, subAgents = EMPTY_SUB_AGENTS, onDi
   // The next failure may be inside a closed sub-agent card. Its card opens first, and focus follows once it is on the page.
   const lastFailure = useRef<string | null>(null), awaited = useRef<string | null>(null);
   const [failureRequest, setFailureRequest] = useState(0);
+  const findStep = (id: string) => scrollRef.current?.querySelector(["tool-span-id", "failed-step", "sub-agent"].map(name => `[data-${name}="${CSS.escape(id)}"]`).join(", ")) ?? null;
   const goToNextFailure = () => {
     const failures = failedSteps(items, spans, subAgents);
     if (!failures.length) return;
     const focused = document.activeElement?.closest<HTMLElement>("[data-tool-span-id], [data-failed-step], [data-sub-agent]");
-    const at = focused && scrollRef.current?.contains(focused) ? focused.dataset.toolSpanId ?? focused.dataset.failedStep ?? focused.dataset.subAgent : lastFailure.current;
-    const next = failures[(failures.findIndex(failure => failure.id === at) + 1) % failures.length]!;
+    const own = focused && scrollRef.current?.contains(focused) ? focused : null;
+    const at = failures.findIndex(failure => failure.id === (own ? own.dataset.toolSpanId ?? own.dataset.failedStep ?? own.dataset.subAgent : lastFailure.current));
+    // From a step that did not fail, such as a retry, the next one is the first failure below it. A closed card stands for what it holds.
+    const isBelow = ({ id, within }: (typeof failures)[number]) => {
+      const step = [id, ...[...within].reverse()].map(findStep).find(Boolean);
+      return !!step && (step === own || (step.compareDocumentPosition(own!) & Node.DOCUMENT_POSITION_PRECEDING) !== 0);
+    };
+    const next = (own && at < 0 ? failures.find(isBelow) : undefined) ?? failures[(at + 1) % failures.length]!;
     lastFailure.current = awaited.current = next.id;
     if (next.within.some(id => !expanded.has(id))) setExpanded(previous => new Set([...previous, ...next.within]));
     setFailureRequest(request => request + 1);
@@ -601,18 +623,21 @@ export function ChatFlow({ spans, liveEvents, subAgents = EMPTY_SUB_AGENTS, onDi
     const step = id && scrollRef.current?.querySelector(`[data-tool-span-id="${id}"], [data-failed-step="${id}"], [data-sub-agent="${id}"]`);
     if (!step) return;
     awaited.current = null;
-    step.querySelector<HTMLElement>("button, [tabindex]")?.focus({ preventScroll: true });
+    (step instanceof HTMLElement && step.dataset.failedStep ? step : step.querySelector<HTMLElement>("button, [tabindex]"))?.focus({ preventScroll: true });
     step.scrollIntoView({ block: "center" });
   }, [failureRequest, expanded]);
-  // A replay comparison shows two transcripts. The key belongs to the one that holds focus, or else to the first.
+  // A replay comparison shows two transcripts. The key belongs to the one in use, or else to the first that has a failure.
+  const hasFailure = useMemo(() => failedSteps(items, spans, subAgents).length > 0, [items, spans, subAgents]);
   const shortcutId = useId();
   useRegisterShortcuts([
     { id: `conversation:next-error:${shortcutId}`, keys: "e", scope: "Run detail", description: "Next failed step", handler: goToNextFailure, when: () => {
       const active = document.activeElement, own = scrollRef.current;
-      if (!own || !spans.some(toolFailed)) return false;
+      if (!own || !hasFailure) return false;
       if (own.contains(active)) return true;
-      const free = !active || active === document.body || active.id === "runphantom-main" || !!active.closest('[role="tablist"], nav[aria-label="Run list"]');
-      return free && document.querySelector("[data-transcript]") === own;
+      // Text fields never get here. An open menu or dialog and another transcript keep the key to themselves.
+      const free = !active?.closest('[role="menu"], [role="dialog"], [data-transcript]');
+      const failing = [...document.querySelectorAll('[data-transcript="failed"]')];
+      return free && (lastPointed && failing.includes(lastPointed) ? lastPointed : failing[0]) === own;
     } },
   ], [shortcutId]);
 
@@ -662,7 +687,7 @@ export function ChatFlow({ spans, liveEvents, subAgents = EMPTY_SUB_AGENTS, onDi
 
   return (
     <AgentDisclosureContext.Provider value={disclosure}>
-      <div ref={scrollRef} data-transcript className="space-y-1.5 py-2 pb-24">
+      <div ref={scrollRef} data-transcript={hasFailure ? "failed" : ""} onPointerDown={event => { lastPointed = event.currentTarget; }} className="space-y-1.5 py-2 pb-24">
         {spans.some(span => span.normalized?.capture) && <div role="status" className="rp-meta px-4">Producer-reported observations · Partial capture · Runtime unverified</div>}
         <div className="min-w-0 px-3 pt-1 sm:px-4"><FlameTimeline spans={spans} subAgents={subAgents} onDiveIn={onDiveIn} knownRootSpanId={agentRootSpanId} /></div>
         <PromptFillPanel spans={spans} onOpenStep={onOpenStep} />

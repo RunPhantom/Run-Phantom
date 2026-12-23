@@ -14,7 +14,7 @@ const isGroup = (group: Partial<FailureGroup> | null): group is FailureGroup => 
 /** One group this page cannot read makes the whole report unusable: leaving it out would hide failures. */
 export function readFailureReport(value: unknown, days: FailureReport["days"]): FailureReport | null {
   const report = value as FailureReport | null;
-  return report && report.days === days && Array.isArray(report.groups) && report.groups.every(isGroup) ? report : null;
+  return report && report.days === days && typeof report.hasMore === "boolean" && Number.isFinite(report.ungrouped) && Array.isArray(report.groups) && report.groups.every(isGroup) ? report : null;
 }
 
 /** Null when this daemon does not group failures, or the answer is not one this page understands. Home then lists single runs. */
@@ -34,8 +34,8 @@ export function openGroups(report: FailureReport): FailureGroup[] {
     .sort((a, b) => Number(b.state === "returned") - Number(a.state === "returned") || b.runs - a.runs || b.lastSeen - a.lastSeen);
 }
 
-/** True only when a report was read and it lists nothing that is still open. Home may then say that nothing needs a look. */
-export const nothingOpen = (report: FailureReport | null | undefined): boolean => !!report && !report.hasMore && !report.ungrouped && openGroups(report).length === 0;
+/** True only when a whole report was read and everything in it is marked resolved. Home may then say that nothing needs a look. */
+export const nothingOpen = (report: FailureReport | null | undefined): boolean => !!report && !report.hasMore && !report.ungrouped && report.groups.every(group => group.state === "resolved");
 
 /** What the runs in a group share. Withheld or missing messages are said to be so, never replaced by a guess. */
 export function groupReason(group: Pick<FailureGroup, "source" | "pattern" | "messageUse" | "errorClass" | "errorCode" | "httpStatus">): string {

@@ -82,9 +82,9 @@ export function daemon(options: EvaluationServiceOptions = {}) {
     },
   });
 }
-/** Marks a saved experiment as one from before tool steps were reconciled on capture. */
-export function markUnreconciled(id: string): void {
+/** Marks a saved experiment as one from before tool steps were reconciled on capture, or from before anyone looked for a model call. */
+export function markUnreconciled(id: string, missing: "toolInventory" | "agentCalls" = "toolInventory"): void {
   const row = sql().query("SELECT data FROM evaluation_experiments WHERE id=?").get(id) as { data: string }, experiment = JSON.parse(row.data) as Experiment;
-  for (const { snapshot } of experiment.results) delete snapshot.toolInventory;
+  for (const { snapshot } of experiment.results) delete snapshot[missing];
   sql().query("UPDATE evaluation_experiments SET data=? WHERE id=?").run(JSON.stringify(experiment), id);
 }

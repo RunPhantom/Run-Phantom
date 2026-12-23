@@ -1,9 +1,11 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { getDrizzleDb } from "../src/db";
 import type { DatasetCaseDraft, Rule } from "../src/evaluations/protocol";
 import type { PromptRunPreviewView, PromptRunView } from "../src/evaluations/prompt-runs-protocol";
+import { EvaluationService } from "../src/evaluations/service";
+import { EvaluationError } from "../src/evaluations/validation-primitives";
 import { startPromptDaemon, type PromptDaemon, type PromptDaemonOptions } from "./helpers/evaluation-w3-g";
 
 let daemon: PromptDaemon;
@@ -83,10 +85,45 @@ describe("before anything is sent", () => {
     const body = daemon.request(await daemon.prompt("{{question}}"), await daemon.dataset(cases(1))), shown = await preview(body);
     expect(shown.blocked).toContain("does not cover one call"); expect((await daemon.start(body)).status).toBe(409); expect(await runs()).toEqual([]);
   });
+  test("what was spent before, by prompt runs and by model comparisons, is no longer offered", async () => {
+    await open(); const prompt = await daemon.prompt("Say {{question}}"), body = daemon.request(prompt, await daemon.dataset(cases(1))), left = async () => Math.round((await preview(body)).providerRemainingUsd * 1_000_000);
+    expect(await left()).toBe(1_000_000); await daemon.run(body); const own = spend()[0].charged; expect(own).toBeGreaterThan(0); expect(await left()).toBe(1_000_000 - own);
+    const compare = async () => {
+      const { generation } = await daemon.ok<{ generation: number }>("/api/prompts/comparisons/capabilities");
+      const { id } = await daemon.ok<{ id: string }>("/api/prompts/comparisons", { operationKey: randomUUID(), promptId: prompt.id, revision: 1, variables: { question: "hello" }, targets: [{ provider: "openai", model: "gpt-4.1" }], options: { maxOutputTokens: 100, temperature: 0 }, operationBudgetMicrousd: 500000, expectedGeneration: generation });
+      await daemon.poll(() => daemon.ok<{ attempts: Array<{ status: string }> }>(`/api/prompts/comparisons/${id}`), item => item.attempts.every(attempt => !["queued", "running"].includes(attempt.status)));
+      return getDrizzleDb().$client.query("SELECT sum(charge_microusd) charge,max(budget_breach) breach FROM prompt_comparison_attempts").get() as { charge: number; breach: number };
+    };
+    const { charge, breach } = await compare(); expect(charge).toBeGreaterThan(0); expect(breach).toBe(0); expect(await left()).toBe(1_000_000 - own - charge);
+    // A provider that bills more than was reserved can no longer be trusted with a limit.
+    daemon.answer(() => ({ text: "Order", usage: { prompt_tokens: 100_000, completion_tokens: 10, prompt_tokens_details: { cached_tokens: 0 } } }));
+    const after = await compare(); expect(after.breach).toBe(1); expect(after.charge).toBeLessThan(900_000); expect(await left()).toBe(0);
+  });
+  test("the longest possible answers count towards the size of an experiment", async () => {
+    await open(); const input = JSON.stringify({ q: "hello", pad: '"'.repeat(6900) }), dataset = await daemon.dataset(Array.from({ length: 50 }, (_, index) => ({ name: `Case ${index}`, input, rules }))), prompt = await daemon.prompt("{{question}}");
+    const blocked = async (maxOutputTokens: number) => (await preview(daemon.request(prompt, dataset, { options: { maxOutputTokens, temperature: 0 }, variables: { question: { from: "inputJson", path: "q" } } }))).blocked;
+    expect(await blocked(1)).toBeNull(); expect(await blocked(1024)).toContain("too large");
+  });
   test("a dataset too large to grade is blocked before it is paid for", async () => {
     await open(); const input = JSON.stringify({ q: "hello", pad: "\\".repeat(8000) });
     const body = daemon.request(await daemon.prompt("{{question}}"), await daemon.dataset(Array.from({ length: 50 }, (_, index) => ({ name: `Case ${index}`, input, rules }))), { variables: { question: { from: "inputJson", path: "q" } } });
     expect((await preview(body)).blocked).toContain("too large"); expect((await daemon.start(body)).status).toBe(409); expect(daemon.prompts).toEqual([]);
+  });
+  test("fixed text that a judge reads counts towards that size", async () => {
+    await open(); const fixed = { from: "text", text: "x".repeat(4030) }, input = JSON.stringify({ q: "hello", pad: '"'.repeat(6900) });
+    const dataset = await daemon.dataset(Array.from({ length: 50 }, (_, index) => ({ name: `Case ${index}`, input, rules: [{ kind: "rubric", provider: "openai", model: "gpt-4.1", rubric: "Kind", threshold: 1, evidence: {} }] })));
+    const body = daemon.request(await daemon.prompt("{{a}}{{b}}{{c}}{{question}}"), dataset, { variables: { a: fixed, b: fixed, c: fixed, question: { from: "inputJson", path: "q" } } });
+    expect((await preview(body)).blocked).toContain("too large");
+  });
+  test("long fixed text does not count where no judge reads it", async () => {
+    await open(); const fixed = { from: "text", text: "x".repeat(4030) }, input = JSON.stringify({ q: "hello", pad: '"'.repeat(6900) });
+    const dataset = await daemon.dataset(Array.from({ length: 50 }, (_, index) => ({ name: `Case ${index}`, input, rules })));
+    const { run, experiment } = await daemon.run(daemon.request(await daemon.prompt("{{a}}{{b}}{{c}}{{question}}"), dataset, { variables: { a: fixed, b: fixed, c: fixed, question: { from: "inputJson", path: "q" } } }), { maxCostUsd: 0.9 });
+    expect(run.note).toBeNull(); expect(experiment!.summary).toMatchObject({ total: 50, pass: 50 });
+  }, 20_000);
+  test("a judge without a known price is reported by the preview", async () => {
+    await open(); const dataset = await daemon.dataset([{ name: "Judged", input: "x", rules: [{ kind: "rubric", provider: "openai", model: "gpt-without-price", rubric: "Kind", threshold: 1, evidence: {} }] }]);
+    expect((await preview(daemon.request(await daemon.prompt("{{question}}"), dataset))).blocked).toContain("No price is known");
   });
   test("the preview warns about checks that a prompt cannot answer", async () => {
     await open(); const dataset = await daemon.dataset([{ name: "Tools", input: "x", rules: [{ kind: "tools", operation: "forbidden", names: ["refund"] }] }]);
@@ -96,6 +133,10 @@ describe("before anything is sent", () => {
     await open();
     const body = daemon.request(await daemon.prompt("{{question}}"), await daemon.dataset(cases(1)));
     for (const maxCostUsd of [0, -1, 5.01, "1", null]) expect((await daemon.start(body, { maxCostUsd })).status).toBeGreaterThanOrEqual(400);
+    expect(daemon.prompts).toEqual([]); expect(await runs()).toEqual([]);
+  });
+  test("a limit below the price of one call is refused", async () => {
+    await open(); expect(await daemon.start(daemon.request(await daemon.prompt("{{question}}"), await daemon.dataset(cases(1))), { maxCostUsd: 0.000001 })).toMatchObject({ status: 400, data: { error: expect.stringContaining("does not cover one call") } });
     expect(daemon.prompts).toEqual([]); expect(await runs()).toEqual([]);
   });
   test("a dataset with a model judge needs a judge limit before the prompt is sent", async () => {
@@ -201,6 +242,46 @@ describe("while it runs", () => {
     expect(spend()).toHaveLength(sent); expect(spend().every(row => row.status === "settled" && row.charged > 0)).toBe(true);
     daemon.answer(() => ({ text: "Order" })); expect((await daemon.run(body)).run.status).toBe("completed");
   }, 20_000);
+  test("one failing worker stops the others", async () => {
+    await open(); const { $client: db } = getDrizzleDb(), body = daemon.request(await daemon.prompt("{{question}}"), await daemon.dataset(cases(12)));
+    db.exec("CREATE TEMP TRIGGER fail_once BEFORE INSERT ON provider_spend WHEN (SELECT count(*) FROM provider_spend)=3 BEGIN SELECT RAISE(ABORT,'disk'); END");
+    // Only the worker that is free first meets the error. The other two would go on with nine cases.
+    daemon.answer(() => ({ text: "Order", hold: Bun.sleep(daemon.prompts.length === 1 ? 5 : 100) }));
+    const started = await daemon.start(body); await daemon.poll(async () => daemon.prompts.length, sent => sent === 3); await Bun.sleep(50); db.exec("DROP TRIGGER fail_once");
+    const run = await daemon.finished((started.data as PromptRunView).id); expect(run.status).toBe("interrupted"); expect(daemon.prompts).toHaveLength(3); expect(run.cases.filter(item => item.status === "notSent")).not.toHaveLength(0);
+  });
+  test("a stop that meets a locked database still ends the run", async () => {
+    await open(); const lock = new Database(getDrizzleDb().$client.filename); daemon.answer(() => ({ hold: new Promise(() => {}) }));
+    const started = await daemon.start(daemon.request(await daemon.prompt("{{question}}"), await daemon.dataset(cases(6)))), id = (started.data as PromptRunView).id;
+    await daemon.poll(async () => daemon.prompts.length, sent => sent === 3); lock.exec("BEGIN IMMEDIATE");
+    // The lock outlives the wait of the first write. Everything runs in one process, so a timer has to release it.
+    setTimeout(() => lock.exec("ROLLBACK"), 900); await daemon.call(`/api/evaluations/prompt-runs/${id}/cancel`, {});
+    const run = await daemon.finished(id); lock.close();
+    expect(run.status).toBe("cancelled"); expect(run.cases.every(item => item.status === "failed" || item.status === "notSent")).toBe(true); expect(daemon.prompts).toHaveLength(3);
+  }, 20_000);
+  test("an answer that is saved but cannot be graded says so", async () => {
+    await open(); const { run } = await daemon.run(daemon.request(await daemon.prompt("Say {{question}}"), await daemon.dataset([{ name: "Odd", input: "\u001b".repeat(11500), rules }]), { variables: { question: { from: "text", text: "hi" } } }));
+    expect(run).toMatchObject({ experimentId: null, note: expect.stringContaining("could not be graded") }); expect(run.cases[0]).toMatchObject({ status: "completed", reason: expect.stringContaining("storage limit") });
+  });
+  test("nothing starts while the workspace is being cleared", async () => {
+    const held = Promise.withResolvers<void>(); let calls = 0;
+    await open({ client: { available: () => true, async execute() { calls++; await held.promise; throw new Error("late"); } } });
+    const body = daemon.request(await daemon.prompt("{{question}}"), await daemon.dataset(cases(1))); await daemon.start(body); await daemon.poll(async () => calls, value => value === 1);
+    const clear = daemon.ok("/api/clear", {}); await Bun.sleep(30); expect(await daemon.start(body)).toMatchObject({ status: 409, data: { error: expect.stringContaining("cleared") } }); held.resolve(); await clear;
+  });
+  test("a full queue of experiments is waited for, so paid answers are graded", async () => {
+    await open(); const full = () => { throw new EvaluationError("Too many experiments are waiting. Wait for one to finish.", 409); };
+    const spy = spyOn(EvaluationService.prototype, "enqueue").mockImplementationOnce(full).mockImplementationOnce(full);
+    try { const { experiment } = await daemon.run(daemon.request(await daemon.prompt("{{question}}"), await daemon.dataset(cases(1)))); expect(experiment!.summary.pass).toBe(1); expect(spy).toHaveBeenCalledTimes(3); } finally { spy.mockRestore(); }
+  });
+  test.each(["cancel", "clear"])("a %s while the experiments are full leaves no experiment behind", async how => {
+    await open(); const spy = spyOn(EvaluationService.prototype, "enqueue").mockImplementationOnce(() => { throw new EvaluationError("Too many experiments are waiting. Wait for one to finish.", 409); });
+    try {
+      const started = await daemon.start(daemon.request(await daemon.prompt("{{question}}"), await daemon.dataset(cases(1)))), id = (started.data as PromptRunView).id;
+      await daemon.poll(async () => spy.mock.calls.length, calls => calls === 1); await daemon.ok(how === "cancel" ? `/api/evaluations/prompt-runs/${id}/cancel` : "/api/clear", {}); await Bun.sleep(700);
+      expect(spy).toHaveBeenCalledTimes(1); expect(getDrizzleDb().$client.query("SELECT count(*) n FROM evaluation_experiments").get()).toEqual({ n: 0 });
+    } finally { spy.mockRestore(); }
+  });
   test("stopping reports what the open calls may have cost", async () => {
     await open(); daemon.answer(() => ({ hold: new Promise(() => {}) }));
     const started = await daemon.start(daemon.request(await daemon.prompt("{{question}}"), await daemon.dataset(cases(3)))), id = (started.data as PromptRunView).id;
@@ -212,6 +293,29 @@ describe("while it runs", () => {
     await open(); daemon.answer(() => ({ hold: new Promise(() => {}) })); const body = daemon.request(await daemon.prompt("{{question}}"), await daemon.dataset(cases(1)));
     for (let i = 0; i < 5; i++) expect((await daemon.start(body)).status).toBe(202);
     expect(await daemon.start(body)).toMatchObject({ status: 409, data: { error: expect.stringContaining("already waiting") } });
+  });
+  test("a stopped run gives its place in the queue back", async () => {
+    await open(); daemon.answer(() => ({ hold: new Promise(() => {}) })); const body = daemon.request(await daemon.prompt("{{question}}"), await daemon.dataset(cases(1))), ids: string[] = [];
+    for (let i = 0; i < 5; i++) ids.push(((await daemon.start(body)).data as PromptRunView).id);
+    await daemon.ok(`/api/evaluations/prompt-runs/${ids[4]}/cancel`, {}); expect((await daemon.start(body)).status).toBe(202); expect((await daemon.start(body)).status).toBe(409);
+  });
+  test("an answer that arrives after a stop is charged, but not saved", async () => {
+    const late = Promise.withResolvers<void>(); let calls = 0;
+    await open({ client: { available: () => true, async execute() { calls++; await late.promise; return { output: "Order", finishReason: "stop", provenance: "controlled-http-fixture", usage: {} }; } } });
+    const started = await daemon.start(daemon.request(await daemon.prompt("{{question}}"), await daemon.dataset(cases(1)))), id = (started.data as PromptRunView).id;
+    await daemon.poll(async () => calls, value => value === 1); await daemon.ok(`/api/evaluations/prompt-runs/${id}/cancel`, {}); late.resolve();
+    await daemon.poll(async () => spend(), rows => rows.every(row => row.status === "settled")); await Bun.sleep(50);
+    expect(spend()[0].charged).toBeGreaterThan(0); expect((await daemon.finished(id)).cases[0]).toMatchObject({ status: "failed", runId: null }); expect(getDrizzleDb().$client.query("SELECT count(*) n FROM runs").get()).toEqual({ n: 0 });
+  });
+  test("only the newest hundred runs keep their record", async () => {
+    await open(); const body = daemon.request(await daemon.prompt("{{question}}"), await daemon.dataset(cases(1))), { run } = await daemon.run(body), db = getDrizzleDb().$client;
+    for (let i = 1; i <= 99; i++) db.query("INSERT INTO prompt_runs(id,operation_key,request_digest,status,record,created_at) SELECT ?,?,request_digest,'completed',record,created_at+1 FROM prompt_runs WHERE id=?").run(randomUUID(), randomUUID(), run.id);
+    expect((await daemon.call(`/api/evaluations/prompt-runs/${run.id}`)).status).toBe(200); await daemon.run(body);
+    expect((await daemon.call(`/api/evaluations/prompt-runs/${run.id}`)).status).toBe(404); expect(db.query("SELECT count(*) n FROM prompt_runs WHERE record IS NULL").get()).toEqual({ n: 1 });
+  });
+  test.each([["gpt-4.1", 0.7], ["gpt-6.1-terra", null]])("the trace of %s names only a temperature that was sent", async (model, expected) => {
+    await open(); const { run } = await daemon.run(daemon.request(await daemon.prompt("{{question}}"), await daemon.dataset(cases(1)), { target: { provider: "openai", model }, options: { maxOutputTokens: 100, temperature: 0.7 } }));
+    expect(getDrizzleDb().$client.query(`SELECT json_extract(attributes,'$."gen_ai.request.temperature"') value FROM spans WHERE run_id=? AND span_type='LLM_GENERATION'`).get(run.cases[0].runId)).toEqual({ value: expected });
   });
   test("runs of one prompt stay in its list however many others there are", async () => {
     await open(); const prompt = await daemon.prompt("{{question}}"), dataset = await daemon.dataset(cases(1)), { run } = await daemon.run(daemon.request(prompt, dataset)), { database } = { database: getDrizzleDb().$client };

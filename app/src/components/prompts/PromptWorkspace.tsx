@@ -13,20 +13,20 @@ import { Comparison } from "./Comparison";
 type Confirmation = { title: string; message: string; action: () => void; destructive?: boolean };
 /** What only the local workspace offers. A shared project has no datasets or prompt runs of its own. */
 export interface PromptTools {
-  dataset: (props: { source: PromptRevision; unsaved: boolean; runId: string | null; onRun: (id: string | null) => void }) => ReactNode;
+  dataset: (props: { source: PromptRevision; unsaved: boolean; runId: string | null; onRun: (id: string | null, replace?: boolean) => void }) => ReactNode;
   revisions: (props: { source: PromptRevision; history: PromptHistoryEntry[]; onRunDataset: () => void }) => ReactNode;
   checks: (comparisonId: string) => ReactNode;
 }
 type View = "models" | "dataset" | "revisions";
 type Place = { prompt?: string; revision?: number; new?: true; view?: View | null; run?: string | null };
 export function PromptWorkspace({ client, canEdit, canDelete, scopeLabel, tools }: { client: PromptClient; canEdit: boolean; canDelete: boolean; scopeLabel: string; tools?: PromptTools }) {
-  const [params, setParams] = useSearchParams(), selected = params.get("prompt"), pinned = Number(params.get("revision")) || null, creating = params.has("new"), openView = params.get("view");
+  const [params, setParams] = useSearchParams(), selected = params.get("prompt"), pinned = Number(params.get("revision")) || null, creating = !selected && params.has("new"), openView = params.get("view");
   const view = openView === "models" || tools && (openView === "dataset" || openView === "revisions") ? openView : null, place = `${selected ?? ""}:${pinned ?? ""}:${creating}`;
   const [capabilities, setCapabilities] = useState<PromptCapabilities | null>(null), [items, setItems] = useState<PromptSummary[]>([]), [cursor, setCursor] = useState<string | null>(null);
   const [source, setSource] = useState<PromptRevision | null>(null), [history, setHistory] = useState<PromptHistoryEntry[]>([]), [head, setHead] = useState(0);
   const [name, setName] = useState(""), [template, setTemplate] = useState(""), [variables, setVariables] = useState<Record<string, string>>({}), [compiled, setCompiled] = useState<PromptCompilation | null>(null);
   const [error, setError] = useState(""), [notice, setNotice] = useState(""), [busy, setBusy] = useState(false), [confirmation, setConfirmation] = useState<Confirmation | null>(null);
-  const lifetime = useRef(new AbortController()), working = useRef(false), operation = useRef(crypto.randomUUID()), selection = useRef(0), dialog = useRef<HTMLDivElement>(null), moving = useRef(false), shown = useRef("::false"), arriving = useRef(false);
+  const lifetime = useRef(new AbortController()), working = useRef(false), operation = useRef(crypto.randomUUID()), selection = useRef(0), dialog = useRef<HTMLDivElement>(null), moving = useRef(false), shown = useRef("::false"), arriving = useRef(false), landing = useRef<string | null>(null), here = useRef(place); here.current = place;
   const dirty = name !== (source?.name ?? "") || template !== (source?.template ?? "");
   const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && !moving.current && (currentLocation.pathname !== nextLocation.pathname
     || ["prompt", "revision", "new"].some(key => new URLSearchParams(currentLocation.search).get(key) !== new URLSearchParams(nextLocation.search).get(key))));
@@ -77,6 +77,8 @@ export function PromptWorkspace({ client, canEdit, canDelete, scopeLabel, tools 
   }
   // The address decides what is open, so a link, a reload and the Back button all lead to the same place.
   useEffect(() => {
+    // Saving opens the new place by itself, and the address follows a moment later.
+    if (landing.current !== null) { if (landing.current !== place) return; landing.current = null; shown.current = place; }
     if (!capabilities || busy || shown.current === place) return;
     shown.current = place;
     if (!selected) { reset(); return; }
@@ -85,7 +87,7 @@ export function PromptWorkspace({ client, canEdit, canDelete, scopeLabel, tools 
   });
   // The control that led here is gone, so the reader continues from the title.
   useEffect(() => {
-    if (!arriving.current || busy || shown.current !== place) return;
+    if (!arriving.current || busy || landing.current !== null || shown.current !== place) return;
     arriving.current = false; const title = document.querySelector<HTMLElement>(".prompt-heading h1");
     if (title) { title.tabIndex = -1; title.focus({ preventScroll: true }); }
   });
@@ -95,12 +97,18 @@ export function PromptWorkspace({ client, canEdit, canDelete, scopeLabel, tools 
   function discard() { if (source) { setName(source.name); setTemplate(source.template); } }
   function edit(value: string, field: "name" | "template") { operation.current = crypto.randomUUID(); if (field === "name") setName(value); else setTemplate(value); }
   async function save() {
+    const began = here.current;
     const saved = await request<PromptRevision>(source ? `/${source.id}/revisions` : "", { method: "POST", body: { operationKey: operation.current, name, template, ...(source ? { expectedRevision: head } : {}) } });
-    await refresh(); await load(saved.id, saved.revision); shown.current = `${saved.id}::false`; setNotice(`Revision ${saved.revision} saved.`);
-    if (source) go({ revision: undefined }); else go({ prompt: saved.id }, true);
+    await refresh();
+    // Someone who left while this was being saved stays where they are.
+    if (here.current === began) await load(saved.id, saved.revision);
+    if (here.current !== began) { setNotice(`Revision ${saved.revision} of ${saved.name} saved.`); return; }
+    landing.current = `${saved.id}::false`; setNotice(`Revision ${saved.revision} saved.`);
+    if (source) go({ revision: undefined }, pinned === null); else go({ prompt: saved.id }, true);
+    arriving.current = true;
   }
   function reset() { selection.current++; setSource(null); setName(""); setTemplate(""); setHistory([]); setHead(0); setVariables({}); setCompiled(null); operation.current = crypto.randomUUID(); }
-  async function reloadHead() { if (!source) return; await load(source.id, null); shown.current = `${source.id}::false`; go({ revision: undefined }); await refresh(); }
+  async function reloadHead() { if (!source) return; await load(source.id, null); landing.current = `${source.id}::false`; go({ revision: undefined }, pinned === null); arriving.current = true; await refresh(); }
   async function compile() {
     if (!source) return;
     const value = await request<PromptCompilation>(`/${source.id}/revisions/${source.revision}/compile`, { method: "POST", body: { variables: Object.fromEntries(source.variableNames.map(key => [key, variables[key] ?? ""])) } });
@@ -143,9 +151,9 @@ export function PromptWorkspace({ client, canEdit, canDelete, scopeLabel, tools 
     </section></div>}
     {editing && source && <>
       {view === "models" && <Comparison client={client} source={source} variables={variables} canEdit={canEdit} canDelete={canDelete} scopeLabel={scopeLabel} checks={tools?.checks} />}
-      {view === "dataset" && tools?.dataset({ source, unsaved: dirty, runId: params.get("run"), onRun: run => go({ run }) })}
+      {view === "dataset" && tools?.dataset({ source, unsaved: dirty, runId: params.get("run"), onRun: (run, replace) => { if (selected === source.id) go({ run }, replace); } })}
       {view === "revisions" && tools?.revisions({ source, history, onRunDataset: () => go({ view: "dataset" }) })}</>}
-    {capabilities && (editing || listed) && canDelete && (source || items.length > 0) && <footer className="prompt-management"><h2>Manage prompt content</h2><p>Removal permanently deletes template content. Other captured work remains available.</p><div className="prompt-actions">{source && <Button variant="destructive-outline" size="lg" disabled={disabled} onClick={() => setConfirmation({ title: "Remove this prompt?", message: "All of this prompt’s revision content will be permanently removed. Retrying an old save cannot recreate this prompt.", destructive: true, action: () => void perform(async () => { await request(`/${source.id}?expectedRevision=${head}`, { method: "DELETE" }); reset(); go({}, true); await refresh(); setNotice("Prompt removed."); }) })}><Trash2 />Remove prompt</Button>}{items.length > 0 && <Button variant="destructive-outline" size="lg" disabled={disabled} onClick={() => setConfirmation({ title: "Clear all prompt content?", message: "This permanently removes every prompt and every saved revision in this scope, and releases reserved prompt capacity. This cannot be undone. Other captured work is retained.", destructive: true, action: () => void perform(async () => { await request("/clear", { method: "POST", body: { expectedGeneration: capabilities.generation, operationKey: crypto.randomUUID() } }); reset(); go({}, true); await refresh(); setNotice("All prompt content removed."); }) })}>Clear all prompts</Button>}</div></footer>}
+    {capabilities && (editing || listed) && canDelete && (source || items.length > 0) && <footer className="prompt-management"><h2>Manage prompt content</h2><p>Removal permanently deletes template content. Other captured work remains available.</p><div className="prompt-actions">{source && <Button variant="destructive-outline" size="lg" disabled={disabled} onClick={() => setConfirmation({ title: "Remove this prompt?", message: "All of this prompt’s revision content will be permanently removed. Retrying an old save cannot recreate this prompt.", destructive: true, action: () => void perform(async () => { await request(`/${source.id}?expectedRevision=${head}`, { method: "DELETE" }); reset(); go({}, true); arriving.current = true; await refresh(); setNotice("Prompt removed."); }) })}><Trash2 />Remove prompt</Button>}{items.length > 0 && <Button variant="destructive-outline" size="lg" disabled={disabled} onClick={() => setConfirmation({ title: "Clear all prompt content?", message: "This permanently removes every prompt and every saved revision in this scope, and releases reserved prompt capacity. This cannot be undone. Other captured work is retained.", destructive: true, action: () => void perform(async () => { await request("/clear", { method: "POST", body: { expectedGeneration: capabilities.generation, operationKey: crypto.randomUUID() } }); reset(); go({}, true); await refresh(); setNotice("All prompt content removed."); }) })}>Clear all prompts</Button>}</div></footer>}
     {(confirmation || blocker.state === "blocked") && <div className="prompt-dialog-shade"><div ref={dialog} role="alertdialog" aria-modal="true" aria-labelledby="prompt-confirm-title" aria-describedby="prompt-confirm-description" className="prompt-dialog"><h2 id="prompt-confirm-title">{confirmation?.title ?? "Leave unsaved changes?"}</h2><p id="prompt-confirm-description">{confirmation?.message ?? "Your draft has not been saved. Leave this page and discard it?"}</p><div className="prompt-actions"><Button variant="outline" size="lg" onClick={() => { setConfirmation(null); if (blocker.state === "blocked") blocker.reset(); }}>Keep working</Button><Button size="lg" variant={confirmation?.destructive ? "destructive" : "default"} onClick={() => { const action = confirmation?.action; setConfirmation(null); if (action) action(); else if (blocker.state === "blocked") blocker.proceed(); }}>{confirmation?.destructive ? "Permanently remove" : "Discard changes"}</Button></div></div></div>}
   </div>;
 }

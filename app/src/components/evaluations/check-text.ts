@@ -28,7 +28,7 @@ export function checkSentence(rule: Rule): string {
     case "toolCount": return `${rule.name} is called at most ${rule.max === 1 ? "once" : `${rule.max} times`}${rule.groupBy ? ` with the same ${rule.groupBy}` : ""}`;
     case "toolArgument": return `${rule.match === "all" ? "Every" : "At least one"} ${rule.name} call has ${rule.path || "the input"} ${shownValue(rule.equals)}`;
     case "budget": return { inputTokens: `At most ${number(rule.max)} input tokens`, outputTokens: `At most ${number(rule.max)} output tokens`, totalTokens: `At most ${number(rule.max)} tokens`,
-      durationMs: `Takes at most ${number(rule.max)} ms`, costUsd: `Costs at most ${number(rule.max)} USD`, toolCalls: `At most ${number(rule.max)} tool ${rule.max === 1 ? "call" : "calls"}` }[rule.metric];
+      durationMs: `Takes at most ${number(rule.max)} ms`, costUsd: `Costs at most ${number(rule.max)} USD`, toolCalls: rule.max === 0 ? "No tool is called" : `At most ${number(rule.max)} tool ${rule.max === 1 ? "call" : "calls"}` }[rule.metric];
     case "errors": return rule.max === 0 ? "No step fails" : `At most ${number(rule.max)} ${rule.max === 1 ? "step fails" : "steps fail"}`;
     case "rubric": if (evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION) return rubricLabel(rule);
       return `${rule.provider === "local" ? "Local model" : rule.provider === "openai" ? "OpenAI" : "Anthropic"} judge ${rule.model} scores at least ${rule.threshold}`;
@@ -97,11 +97,12 @@ export function simplifyRule(rule: Rule): Rule {
 /** Fields that are still empty, in words. The parser answers everything else. */
 function missingPart(rule: Rule): string | null {
   const tool = (name: string | undefined) => name?.trim() ? null : "Choose a tool.";
-  if (rule.kind === "tools") return rule.names.some(name => name.trim()) ? null : "Choose at least one tool.";
   if (rule.kind === "output") return rule.operation === "equals" || rule.value.trim() ? null : "Enter the text to look for.";
+  if (rule.kind === "tools") return rule.names.some(name => name.trim()) ? null : "Choose at least one tool.";
   if (rule.kind === "toolCount") return tool(rule.name);
   if (rule.kind === "calls") return !rule.calls.length ? "Add at least one call." : rule.calls.some(call => !call.name.trim()) ? "Name the tool in every call." : rule.calls.some(call => call.args && call.args.value === undefined) ? "Correct the arguments of every call." : null;
   if (rule.kind === "reported") return rule.name.trim() ? null : "Enter the name your code reports.";
+  if (rule.kind === "budget" || rule.kind === "errors") return Number.isFinite(rule.max) ? null : "Enter a limit.";
   if (rule.kind === "limit") return rule.min === undefined && rule.max === undefined ? "Enter a limit." : null;
   if (rule.kind === "shape") return "tool" in rule.from ? tool(rule.from.tool) : null;
   if (rule.kind !== "value") return null;

@@ -65,11 +65,6 @@ async function runBackend(): Promise<void> {
     throw new CliError(`Another Run Phantom daemon is already using ${getDbPath()}; stop it with \`${STOP_COMMAND}\`, or press Ctrl+C in its terminal, then try again. To run both, set RUNPHANTOM_DB_PATH to a different file.`);
   });
 
-  server.listen(port, bindHost, () => {
-    printPortFallback(requestedPort, port);
-    printRunPhantomAccess(port);
-  });
-
   // The daemon is detached with stdio redirected to a log file, so anything that
   // escapes a handler kills it leaving nothing but a truncated log — observed in
   // testing as a daemon that simply vanished mid-session. A rejected promise is
@@ -96,6 +91,16 @@ async function runBackend(): Promise<void> {
   process.on("SIGINT", () => shutdown());
   process.on("SIGTERM", () => shutdown());
   process.on("SIGUSR2", () => shutdown()); // nodemon/tsx watch sends SIGUSR2
+
+  server.on("error", (error: NodeJS.ErrnoException) => {
+    if (error.code !== "EADDRINUSE") throw error;
+    console.error(`Port ${port} is already in use. Stop the program that uses it, or set ${PORT_ENV} to a free port, then try again.`);
+    shutdown(1);
+  });
+  server.listen(port, bindHost, () => {
+    printPortFallback(requestedPort, port);
+    printRunPhantomAccess(port);
+  });
 
   // Block forever. Caller (`process.exit(await dispatchRunPhantom(...))`) would
   // otherwise kill us the moment server.listen schedules its callback.
@@ -658,8 +663,8 @@ TEAM
 
 EVALUATIONS
     runphantom eval run FILE         Run a dataset file against a local agent and decide the release gate.
-    runphantom eval exec FILE -- CMD Run its cases with your own command, such as bun agent.ts.
     runphantom eval prove            Run a failed case again and grade the new runs.
+    runphantom eval exec FILE -- CMD Run its cases with your own command, such as bun agent.ts.
     runphantom eval --help           Show dataset sync, baselines, reports and exit codes.
 
 TOOLS

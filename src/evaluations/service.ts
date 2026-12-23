@@ -7,6 +7,7 @@ import { sanitizeInput, sanitizeSnapshotText } from "./snapshot";
 import { evaluateRule, boundRuleResult, evaluatorVersion } from "./rules";
 import { EVIDENCE_RUBRIC_EVALUATOR_VERSION } from "./evaluator-versions";
 import { shedUnreadContext } from "./agent-context";
+import { isNeverAsked } from "./checks";
 import { evaluateRubric } from "./judge";
 import { snapshotTag } from "./candidates";
 import { loadSnapshot } from "./loader";
@@ -224,7 +225,7 @@ export class EvaluationService {
     if (!batch && !derivedFrom && !origin) throw new EvaluationError("A queued experiment needs its origin");
     this.assertRoom(1);
     const id = randomUUID(), kept = prepared.finishedChecks;
-    const judge = this.chooseJudge(batch?.id ?? id, prepared.results.map(({ caseId, inputMatch, case: item }) => ({ ...item, rules: inputMatch === "match" ? item.rules.filter((_, index) => !kept?.get(caseId)?.[index]) : [] })), prepared);
+    const judge = this.chooseJudge(batch?.id ?? id, prepared.results.map(({ caseId, inputMatch, case: item, snapshot }) => ({ ...item, rules: inputMatch === "match" ? item.rules.filter((rule, index) => !kept?.get(caseId)?.[index] && !isNeverAsked(rule, snapshot)) : [] })), prepared);
     const { experiment, job } = this.insert(id, prepared, judge);
     job.frozenCaseIds = new Set(prepared.frozenCaseIds); job.finishedChecks = kept;
     const finished = new Promise<void>(resolve => { this.queue.push({ id: experiment.id, finished: resolve }); });

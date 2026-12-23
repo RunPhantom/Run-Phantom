@@ -7,6 +7,7 @@ import { CONVERSATION_LIMITS as C, parseConversationRequest, parsePlayedRequest,
 import { ConversationStore, type Admission, type HistoryFilter } from "./conversation-store";
 import type { GenerationAuthority } from "./guarded-router";
 import type { ConversationRequest, PlayedConversationRequest } from "./protocol";
+import { PassWatch } from "./pass-watch";
 import type { ScenarioStore } from "./scenario-store";
 import type { SpendLedger } from "./spend";
 import type { WaitForTraces } from "./trace-wait";
@@ -19,19 +20,31 @@ export interface ConversationRuntimeOptions {
   timing?: { quietMs: number; waitMs: number };
 }
 interface Job { controller: AbortController; done: Promise<void> }
-type Prepared = Pick<ConversationRecord, "name" | "scenario" | "turns"> & { script: Script };
+type Prepared = Pick<ConversationRecord, "name" | "scenario" | "turns" | "setup"> & { script: Script };
 
 /** Plays one conversation at a time. A turn is sent once, whatever happens to its answer. */
 export class ConversationRuntime {
   readonly #store: ConversationStore;
   readonly #jobs = new Map<string, Job>();
+  readonly #passes: PassWatch;
+  readonly #retries = new Set<ReturnType<typeof setTimeout>>();
   #stopping = false;
 
   constructor(private readonly options: ConversationRuntimeOptions) {
     this.#store = new ConversationStore(options.database);
     try { this.#store.recover(); }
     catch (error) { console.error("[runphantom] An unfinished conversation could not be marked as interrupted. It will not continue.", error); }
+    this.#passes = new PassWatch(options.database, (id, carriers, write) => this.#store.stillPasses(id, carriers, write));
+    this.#watchSaved();
   }
+
+  /** The last daemon may have ended before it looked at a change, so every saved pass is looked at once. */
+  #watchSaved(): void { for (const { run, evidence } of this.#store.passes()) this.#passes.passed(run.id, run.conversationId, evidence); this.#passes.recall(); }
+  /** Called after new steps were stored. */
+  runsUpdated(runIds: readonly string[]): void { this.#passes.runsUpdated(runIds); }
+
+  /** Called before runs are deleted, because afterwards nothing shows that they changed. */
+  runsDeleting(runIds: readonly string[]): void { this.#passes.settle(runIds); }
 
   /** The player's cost comes from the ledger, because a stopped run may have been charged after its last record. */
   #priced<T extends Pick<ConversationRecord, "id" | "kind" | "status" | "playerCostUsd">>(run: T): T {
@@ -39,12 +52,14 @@ export class ConversationRuntime {
     const { chargedMicrousd, heldMicrousd, unknownCostCalls } = this.options.spend.operation(run.id);
     return { ...run, playerCostUsd: unknownCostCalls || heldMicrousd && run.status !== "running" ? null : chargedMicrousd / 1_000_000 };
   }
-  get(id: string): ConversationRecord { return this.#priced(this.#store.get(id)); }
+  get(id: string): ConversationRecord { this.#passes.catchUp(); return this.#priced(this.#store.get(id)); }
   /** Null for a result that can no longer be read. */
   lastRun(id: string): ScenarioSummary["lastRun"] {
+    this.#passes.catchUp();
     try { const { status, verdict, createdAt, scenario } = this.#store.get(id); return { id, status, verdict, createdAt, version: scenario!.version }; } catch { return null; }
   }
   history(filter: HistoryFilter = {}): ConversationHistory {
+    this.#passes.catchUp();
     const { items, ...rest } = this.#store.history(filter);
     return { items: items.map(item => this.#priced(item)), ...rest };
   }
@@ -69,7 +84,8 @@ export class ConversationRuntime {
     return this.#start("played", request, generation, id => {
       const player = createPlayer(request, id, this.options.playerClient, this.options.spend);
       player.preflight();
-      return { name: request.name, scenario: null, turns: [newTurn(0, request.opening, everyTurnRules)],
+      const { player: person, opening, maxTurns, maxCostUsd, turnTimeoutMs, traceWaitMs } = request;
+      return { name: request.name, scenario: null, setup: { player: person, opening, maxTurns, maxCostUsd, turnTimeoutMs, traceWaitMs, everyTurnRules, finalRules }, turns: [newTurn(0, request.opening, everyTurnRules)],
         script: { async next(index, messages, signal) {
           if (index === 0) return { user: request.opening, rules: everyTurnRules };
           // The player is also asked after the last allowed turn, because only its answer tells whether it was finished.
@@ -97,17 +113,31 @@ export class ConversationRuntime {
       repeatable: kind === "scripted", stopReason: null, playerCostUsd: null, createdAt: Date.now(), completedAt: null }, admission);
     if (reused) return this.#priced(run);
 
+    this.#passes.retain(this.#store.ids());
     const controller = new AbortController(), assertCurrent = () => authority.assertCurrent(generation);
-    const done = playConversation(structuredClone(run), { db, agent, script, signal: controller.signal, waitForTraces, assertCurrent, publish: (next, evidence) => this.#store.publish(next, token, evidence),
+    const done = playConversation(structuredClone(run), { db, agent, script, signal: controller.signal, waitForTraces, assertCurrent, carriers: () => this.#passes.carriersOf(id), publish: (next, evidence) => {
+        this.#passes.playing(id, next.conversationId, next.turns.map(turn => turn.turnId));
+        const saved = this.#store.publish(next, token, evidence);
+        if (saved && next.verdict === "pass") this.#passes.passed(id, next.conversationId, evidence);
+        return saved;
+      },
       turnTimeoutMs: request.turnTimeoutMs ?? C.TURN_MS, traceWaitMs: timing?.waitMs ?? request.traceWaitMs ?? C.WAIT_MS, quietMs: timing?.quietMs ?? C.QUIET_MS })
-      .catch(() => {
-        // After a clear or a lost lease nothing may be written. The clear, or the next start, ends the record.
-        try { assertCurrent(); this.#store.stop(id, "interrupted"); } catch { /* The next owner recovers it. */ }
-      }).finally(() => { this.#jobs.delete(id); });
+      .catch(() => this.#interrupt(id, assertCurrent)).finally(() => { this.#jobs.delete(id); this.#passes.ended(id); });
     this.#jobs.set(id, { controller, done });
     return this.#priced(run);
   }
 
+  /** Without this, a conversation that nobody plays any more would keep every other one waiting. */
+  #interrupt(id: string, assertCurrent: () => void): void {
+    // After a clear or a lost lease nothing may be written. The clear, or the next start, ends the record.
+    try { assertCurrent(); } catch { return; }
+    try { this.#store.stop(id, "interrupted"); }
+    catch (error) {
+      if (error instanceof EvaluationError) return;
+      const timer = setTimeout(() => { this.#retries.delete(timer); this.#interrupt(id, assertCurrent); }, 1000);
+      this.#retries.add(timer);
+    }
+  }
   cancel(id: string, generation: symbol): ConversationRecord {
     this.options.authority.assertCurrent(generation);
     try { return this.#priced(this.#store.stop(id, "cancelled")); }
@@ -123,8 +153,12 @@ export class ConversationRuntime {
     return active.map(([id]) => id);
   }
   async beginClear(): Promise<void> { await this.#drain(); }
-  finishClear(): void { this.#stopping = false; }
+  /** Not called when the clear failed. Every saved pass is still there then, and still watched. */
+  finishClear(): void { this.#stopping = false; this.#passes.forget(); }
   async close(): Promise<void> {
     for (const id of await this.#drain()) try { this.#store.stop(id, "interrupted"); } catch { /* The next start recovers it. */ }
+    this.#passes.close();
+    for (const timer of this.#retries) clearTimeout(timer);
+    this.#retries.clear();
   }
 }

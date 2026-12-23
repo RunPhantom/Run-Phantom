@@ -56,7 +56,8 @@ export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<
   const [narrowHidden, setNarrowHidden] = useState<readonly RunsTableColumn[]>([]);
   const [density, setDensity] = useState<RunsDensity>(loadDensity);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
-  const [activeIndex, setActiveIndex] = useState(-1);
+  /** The highlighted run, with its last place for when the run itself is gone. */
+  const [active, setActive] = useState<{ id: string; index: number } | null>(null);
   const [scrolled, setScrolled] = useState(false);
   const [message, setMessage] = useState("");
   const [dialog, setDialog] = useState<null | "save" | "rename" | "delete-view">(null);
@@ -70,6 +71,19 @@ export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<
   const data = useRunsTable(filters, paused);
   const rows = data.rows;
   const shortIds = useShortRunIds(rows);
+  const found = active ? rows.findIndex(row => row.id === active.id) : -1;
+  const activeIndex = !active ? -1 : found >= 0 ? found : Math.min(active.index, rows.length - 1);
+  const latest = useRef({ rows, activeIndex });
+  latest.current = { rows, activeIndex };
+  const setActiveIndex = useCallback((index: number) => {
+    const row = latest.current.rows[index];
+    latest.current.activeIndex = row ? index : -1;
+    setActive(row ? { id: row.id, index } : null);
+  }, []);
+  const activeId = rows[activeIndex]?.id;
+  useEffect(() => {
+    if (active && activeId && (active.id !== activeId || active.index !== activeIndex)) setActive({ id: activeId, index: activeIndex });
+  }, [active, activeId, activeIndex]);
   const filtered = hasActiveFilters(filters);
 
   useEffect(() => { rememberRunsSearch(params.toString()); }, [params]);
@@ -110,14 +124,16 @@ export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<
     setActiveIndex(-1);
     scrollRef.current?.scrollTo({ top: 0 });
     setScrolled(false);
-  }, [setParams, viewId]);
+  }, [setActiveIndex, setParams, viewId]);
 
   const clearFilters = useCallback(() => {
     latestFilters.current = {};
     setParams(new URLSearchParams(), { replace: true });
     setSelected(new Set());
     setActiveIndex(-1);
-  }, [setParams]);
+    // The button that was pressed disappears with the filters.
+    searchRef.current?.focus({ preventScroll: true });
+  }, [setActiveIndex, setParams]);
 
   const openMenu = useCallback((row: RunListRow) => setMenu(previous => previous?.id === row.id ? null : row), []);
   const open = useCallback((id: string) => navigate(runPath(id)), [navigate]);
@@ -162,13 +178,12 @@ export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<
     const present = new Set(rows.map(row => row.id));
     if ([...selected].some(id => !present.has(id))) setSelected(new Set([...selected].filter(id => present.has(id))));
   }, [rows, selected]);
-  useEffect(() => { if (activeIndex >= rows.length) setActiveIndex(rows.length - 1); }, [activeIndex, rows.length]);
-
   const move = useCallback((delta: number) => {
     if (rows.length === 0) return;
-    setActiveIndex(index => Math.max(0, Math.min(rows.length - 1, index < 0 ? 0 : index + delta)));
+    const index = latest.current.activeIndex;
+    setActiveIndex(Math.max(0, Math.min(rows.length - 1, index < 0 ? 0 : index + delta)));
     if (document.activeElement === document.body || !document.activeElement) gridRef.current?.focus({ preventScroll: true });
-  }, [rows.length]);
+  }, [rows.length, setActiveIndex]);
 
   const activeRow = activeIndex >= 0 ? rows[activeIndex] : undefined;
   const focusIsNeutral = () => {
@@ -222,7 +237,7 @@ export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<
   const samplesOnly = data.status === "ready" && rows.length > 0 && !filtered && rows.every(isSampleRun);
   const empty = data.status === "ready" && data.total === 0;
   const windowLabel = filters.window ? WINDOW_LABELS[filters.window] : filters.since !== undefined || filters.until !== undefined ? "Custom range" : "All time";
-  const countLabel = data.total === null ? "Loading runs…"
+  const countLabel = data.status === "error" ? "Runs not loaded" : data.total === null ? "Loading runs…"
     : data.total === 0 ? (filtered ? "No matching runs" : "No runs")
     : filtered ? `${plural(data.total, "matching run")}` : plural(data.total, "run");
 
@@ -241,6 +256,7 @@ export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<
             await savedViewsApi.update(activeView.id, { filters, columns: activeView.columns ? columns : null });
             await refreshViews();
             setMessage(`Saved changes to ${activeView.name}`);
+            focusFallback()?.focus({ preventScroll: true });
           } catch (error) { setMessage(error instanceof Error ? error.message : "Could not save the view"); }
         }}>Save changes</Button>
       )}
@@ -262,7 +278,7 @@ export function RunsTableView({ onLoadSamples }: { onLoadSamples: () => Promise<
               {activeView && <span className="sr-only">Saved view, {windowLabel.toLowerCase()}. </span>}
               {countLabel}{viewModified && <span className="text-rp-warning"> · unsaved changes</span>}
             </p>
-            {liveState}
+            {data.status !== "error" && liveState}
           </div>
           <RunsToolbar
             filters={filters}
@@ -434,7 +450,7 @@ function RunCards({ rows, flashIds, hasMore, loadingMore, onLoadMore, onOpen, on
   scrollRef: React.RefObject<HTMLDivElement | null>;
 }) {
   return (
-    <div ref={scrollRef} className="sb min-h-0 flex-1 overflow-auto border-t border-rp-line" onScroll={event => onScroll(event.currentTarget.scrollTop)}>
+    <div ref={scrollRef} data-run-cards className="sb relative min-h-0 flex-1 overflow-auto border-t border-rp-line" onScroll={event => onScroll(event.currentTarget.scrollTop)}>
       <ul aria-label="Runs" className="divide-y divide-rp-line-muted">
         {rows.map(row => {
           const status = runStatus(row);

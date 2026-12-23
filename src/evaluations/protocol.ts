@@ -105,6 +105,8 @@ export interface PayloadUnavailable { input: boolean; output: boolean; attribute
 export interface SnapshotRun {
   id: string; name?: string | null; display_name?: string | null; event_name?: string | null;
   started_at?: number | null; last_updated_at?: number | null;
+  /** Read from the stored trace, also where its attributes are too large to load. */
+  prompt_only?: number;
 }
 /** Case indexes refer to the exact version and content hash in this preview. */
 export interface CandidatePreview {
@@ -181,6 +183,10 @@ export interface Snapshot {
   responseContentMissing?: true;
   /** The only reason why any tool may be missing is that no model call of the agent was recorded. */
   modelCallMissing?: true;
+  /** How many of `metrics.errorSpans` stand for the whole run. Set when a step inside failed as well, because run lists count such a failure once. */
+  failedRoots?: number;
+  /** Whether a model call of the agent itself was recorded. Absent means that nobody looked, so the snapshot cannot show that a tool did not run. */
+  agentCalls?: "recorded" | "missing";
   /** Names that a response states outside any request that could be read. They leave a tool with that name in doubt, and no other. */
   mentionedNames?: string[];
   metrics: SnapshotMetrics;

@@ -6,7 +6,7 @@ import type { RunListRow } from "../api/runs";
 import { ago, runDisplayName, runStatus, runStatusTone } from "../utils/helpers";
 import { runPath } from "../utils/navigation";
 import type { RunsTableColumn, RunsViewFilters, RunsViewSort } from "../../../src/saved-views-protocol";
-import { CHECKBOX_TRACK_PX, COLUMN_META, ROW_HEIGHT, contentTracksFor, contentWidths, fitColumns, widerContent, type ContentWidths, minTableWidth, absoluteTime, agentCell, costCell, durationCell, errorsCell, isSampleRun, modelCell, statusCellText, tokensCell, type CellText, type RunsDensity } from "./table-model";
+import { CHECKBOX_TRACK_PX, COLUMN_META, ROW_HEIGHT, contentTracksFor, contentWidths, fitColumns, widerContent, type ContentWidths, minTableWidth, absoluteTime, agentCell, costCell, durationCell, errorsCell, isSampleRun, modelCell, rowStatusText, tokensCell, type CellText, type RunsDensity } from "./table-model";
 
 const OVERSCAN = 12;
 const LOAD_MORE_AHEAD = 30;
@@ -87,15 +87,15 @@ export function RunsTable(props: RunsTableProps) {
   const grown = useRef<{ key: string; widths: ContentWidths | null }>({ key: filtersKey, widths: null });
   const measured = useMemo(() => {
     const previous = grown.current.key === filtersKey ? grown.current.widths : null;
-    const widths = widerContent(previous, contentWidths(rows, row => statusCellText(runStatus(row))));
+    const widths = widerContent(previous, contentWidths(rows, row => rowStatusText(row, runStatus(row))));
     grown.current = { key: filtersKey, widths };
     return widths;
   }, [filtersKey, rows]);
   const tracks = useMemo(() => ({ ...contentTracksFor(measured), ...tableTracks }), [measured, tableTracks]);
   const checkboxWidth = selectable ? 0 : CHECKBOX_TRACK_PX, menuWidth = onRowMenu ? MENU_TRACK_PX : 0;
   const columns = useMemo(
-    () => viewport.width > 0 ? fitColumns(chosenColumns, viewport.width + checkboxWidth - menuWidth, tracks) : [...chosenColumns],
-    [checkboxWidth, chosenColumns, menuWidth, tracks, viewport.width],
+    () => viewport.width > 0 ? fitColumns(chosenColumns, viewport.width + checkboxWidth - menuWidth, tracks, sortable ? filters.sort : undefined) : [...chosenColumns],
+    [checkboxWidth, chosenColumns, filters.sort, menuWidth, sortable, tracks, viewport.width],
   );
   const hiddenKey = chosenColumns.filter(column => !columns.includes(column)).join(",");
   useEffect(() => { onNarrowHiddenChange?.(hiddenKey ? hiddenKey.split(",") as RunsTableColumn[] : []); }, [hiddenKey, onNarrowHiddenChange]);
@@ -131,13 +131,17 @@ export function RunsTable(props: RunsTableProps) {
     if (hasMore && !loadingMore && !loadMoreError && last >= rows.length - LOAD_MORE_AHEAD) props.onLoadMore();
   }, [hasMore, last, loadMoreError, loadingMore, props, rows.length]);
 
-  useEffect(() => {
-    const element = scrollRef.current;
+  // Only when another run is highlighted. Runs that arrive above it must not move the list under the reader.
+  const activeId = rows[activeIndex]?.id, place = useRef(activeIndex);
+  place.current = activeIndex;
+  const showActive = useCallback(() => {
+    const element = scrollRef.current, activeIndex = place.current;
     if (!element || activeIndex < 0) return;
     const top = headerHeight + activeIndex * rowHeight;
     if (top < element.scrollTop + headerHeight) element.scrollTop = top - headerHeight;
     else if (top + rowHeight > element.scrollTop + element.clientHeight) element.scrollTop = top + rowHeight - element.clientHeight;
-  }, [activeIndex, rowHeight, scrollRef]);
+  }, [rowHeight, scrollRef]);
+  useEffect(() => { if (activeId !== undefined) showActive(); }, [activeId, showActive]);
 
   const onGridKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget || event.altKey || event.ctrlKey || event.metaKey) return;
@@ -145,7 +149,9 @@ export function RunsTable(props: RunsTableProps) {
       const row = rows[activeIndex];
       if (!row) return;
       event.preventDefault();
-      onRowMenu(row);
+      // The menu belongs to a row on screen, which may have been scrolled away. It is drawn again after the next frame.
+      showActive();
+      window.requestAnimationFrame(() => window.requestAnimationFrame(() => onRowMenu(row)));
       return;
     }
     const move = (index: number) => { event.preventDefault(); props.onActiveIndexChange(Math.max(0, Math.min(rows.length - 1, index))); };
@@ -311,8 +317,9 @@ function RunsTableRow({ row, index, columns, rowHeight, lineHeight, selectable, 
       aria-selected={selectable ? selected : undefined}
       data-run-id={row.id}
       data-active={active || undefined}
+      data-input-shown={!!row.input_preview && columns.includes("input") || undefined}
       onClick={onClick}
-      style={{ height: rowHeight, gridTemplateColumns: "var(--rp-runs-cols)", gridTemplateRows: detail ? `${lineHeight}px minmax(0, 1fr)` : undefined }}
+      style={{ height: rowHeight, gridTemplateColumns: "var(--rp-runs-cols)", gridTemplateRows: `${lineHeight}px${detail ? " minmax(0, 1fr)" : ""}` }}
       className={cn(
         "group/row grid cursor-pointer items-center border-b border-rp-line-muted transition-colors duration-fast ease-out",
         selected ? "bg-rp-wash" : "hover:bg-rp-row-hover",
@@ -337,7 +344,7 @@ function RunsTableRow({ row, index, columns, rowHeight, lineHeight, selectable, 
             return (
               <div key={column} role="gridcell" className="flex min-w-0 items-center gap-2 px-2" data-run-list-status={status.status} title={status.detail}>
                 <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", status.status === "live" ? "pulse-dot bg-rp-mark-success" : STATUS_DOT[tone])} />
-                {statusCellText(status) ? <span className={cn("truncate text-[12px]", STATUS_TEXT[tone])}>{statusCellText(status)}</span> : <span className="sr-only">{status.label}</span>}
+                {rowStatusText(row, status) ? <span className={cn("truncate text-[12px]", STATUS_TEXT[tone])} title={rowStatusText(row, status)}>{rowStatusText(row, status)}</span> : <span className="sr-only">{status.label}</span>}
               </div>
             );
           case "run":

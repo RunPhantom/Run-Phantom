@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { closeDb, getRuns, getRunWithSpans, insertSpan, upsertRun } from "../src/db";
 import { searchRuns } from "../src/run-search";
-import { countedErrors, deriveRunStatus, RUN_INTERRUPTED_AFTER_MS, RUN_QUIET_AFTER_MS, runErrorEvidenceFromSpans, runInProgress, runStatusTone } from "../src/run-status";
+import { countedErrors, countedErrorSpans, deriveRunStatus, RUN_INTERRUPTED_AFTER_MS, RUN_QUIET_AFTER_MS, runErrorEvidenceFromSpans, runInProgress, runStatusTone } from "../src/run-status";
 
 const NOW = Date.UTC(2026, 10, 25, 12);
 
@@ -109,4 +109,11 @@ describe("run status in API payloads", () => {
     expect(deriveRunStatus(searchedToolError).status).toBe("completed_with_errors");
     expect(deriveRunStatus(searched.runs.find(run => run.id === "root-error")!).status).toBe("failed");
   });
+});
+
+test("the list of errors is as long as the number that the Runs table shows", () => {
+  const span = (type: string, status: string, parent: string | null) => ({ span_type: type, status, parent_span_id: parent });
+  const root = span("AGENT_ROOT", "ERROR", null), tool = span("TOOL_CALL", "ERROR", "root"), model = span("LLM_GENERATION", "ERROR", null), fine = span("TOOL_CALL", "OK", "root");
+  for (const spans of [[root, tool, fine], [root, fine], [root, tool, model], [root, root], [fine], [model]]) expect(countedErrorSpans(spans)).toHaveLength(runErrorEvidenceFromSpans(spans).error_count);
+  expect(countedErrorSpans([root, tool])).toEqual([tool]);
 });

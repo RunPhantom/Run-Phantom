@@ -15,7 +15,7 @@ export interface MonitorReads {
   check: (request: MonitorRequest, signal: AbortSignal) => Promise<MonitorPreview>;
 }
 const local: MonitorReads = {
-  recent: async signal => (await listRunsPage({ limit: String(WINDOW) }, signal)).runs,
+  recent: async signal => (await listRunsPage({ limit: String(WINDOW), agentsOnly: "1" }, signal)).runs,
   changed: async (ids, signal) => [...(await lookupRunFacts(ids, signal)).values()],
   check: evaluationsApi.monitor,
 };

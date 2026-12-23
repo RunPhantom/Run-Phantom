@@ -1,7 +1,8 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { accessSync, constants, readdirSync, readFileSync, statSync } from "node:fs";
+import { accessSync, constants, statSync } from "node:fs";
 import path from "node:path";
 import { RUN_ID_VARIABLE } from "./command-environment";
+import { LinuxFamily } from "./command-linux-family";
 import { holdProcessTree, prepareProcessTree, type HeldTree } from "./command-windows-job";
 
 const POLL_MS = 50;
@@ -35,37 +36,7 @@ export function findProgram(name: string, cwd: string, env: Record<string, strin
     : { problem: `The program ${name} was not found.` };
 }
 
-/** In a container the first process may never collect ended ones, and a group of those would look alive for ever. */
-function onlyEnded(group: number): boolean {
-  if (process.platform !== "linux") return false;
-  try {
-    for (const entry of readdirSync("/proc")) {
-      if (!/^\d+$/.test(entry)) continue;
-      let stat: string;
-      try { stat = readFileSync(`/proc/${entry}/stat`, "utf8"); } catch { continue; }
-      // The name comes first and may itself hold spaces and brackets.
-      const [state, , pgrp] = stat.slice(stat.lastIndexOf(")") + 2).split(" ");
-      if (Number(pgrp) === group && state !== "Z" && state !== "X") return false;
-    }
-    return true;
-  } catch { return false; }
-}
-/**
- * A process can leave its group and then outlive it. On Linux every process shows the environment it was started with,
- * and the name of the run in there is used only once.
- */
-function namedAfter(runId: string | undefined): number[] {
-  if (process.platform !== "linux" || !runId) return [];
-  const wanted = `\0${RUN_ID_VARIABLE}=${runId}\0`;
-  let entries: string[];
-  try { entries = readdirSync("/proc"); } catch { return []; }
-  return entries.filter(entry => {
-    if (!/^\d+$/.test(entry)) return false;
-    // Gone again, or it belongs to somebody else.
-    try { return `\0${readFileSync(`/proc/${entry}/environ`, "latin1")}`.includes(wanted); } catch { return false; }
-  }).map(Number);
-}
-const groupExists = (pid: number) => { try { process.kill(-pid, 0); } catch { return false; } return !onlyEnded(pid); };
+const groupExists = (pid: number) => { try { process.kill(-pid, 0); return true; } catch { return false; } };
 const signalGroup = (pid: number, signal: NodeJS.Signals) => { try { process.kill(-pid, signal); } catch { /* It has ended. */ } };
 async function gone(exists: () => boolean, ms: number): Promise<boolean> {
   for (const deadline = performance.now() + ms; exists();) { if (performance.now() >= deadline) return false; await new Promise(resolve => setTimeout(resolve, POLL_MS)); }
@@ -89,7 +60,7 @@ export class CommandProcess {
   /** Settles once nothing of it is left. */
   readonly exited: Promise<Exit>;
   readonly #pid: number | undefined;
-  readonly #runId: string | undefined;
+  readonly #family: LinuxFamily | null;
   readonly #times: typeof TIMES;
   #tree: HeldTree | null = null;
   #forced = false;
@@ -97,7 +68,7 @@ export class CommandProcess {
   #stopping: Promise<void> | null = null;
   constructor({ program, args, cwd, env, input }: CommandStart, times: typeof TIMES = TIMES) {
     this.#times = times;
-    this.#runId = env[RUN_ID_VARIABLE];
+    this.#family = process.platform === "linux" ? new LinuxFamily(env[RUN_ID_VARIABLE]) : null;
     if (process.platform === "win32") prepareProcessTree();
     let child: ChildProcess | null = null, refused = "";
     // POSIX: its own process group, so that stopping it also stops what it started, and Ctrl+C reaches only this command.
@@ -105,6 +76,7 @@ export class CommandProcess {
     try { child = spawn(program, [...args], { cwd, env, stdio: ["pipe", 2, 2], shell: false, detached: process.platform !== "win32" }); }
     catch (cause) { refused = startProblem(program, cause); }
     this.#pid = child?.pid;
+    this.#family?.hold(this.#pid);
     if (process.platform === "win32" && this.#pid !== undefined) this.#tree = holdProcessTree(this.#pid);
     // An agent may answer without reading its input. That is its own business, and the captured input shows it.
     child?.stdin?.on("error", () => {});
@@ -116,19 +88,20 @@ export class CommandProcess {
     });
     this.ended = main.then(() => {});
     this.exited = main.then(async (end): Promise<Exit> => {
-      if ("reason" in end) return { started: false, reason: end.reason };
+      if ("reason" in end) { this.#family?.release(); return { started: false, reason: end.reason }; }
       const leftovers = !await gone(() => this.#exists(), this.#forced ? 0 : this.#times.leftoverMs);
       if (leftovers) await this.#end();
       this.#over = true;
       this.#tree?.close();
+      this.#family?.release();
       return { started: true, ...end, leftovers };
     });
   }
-  #exists(): boolean { return process.platform === "win32" ? this.#tree?.alive() ?? false : groupExists(this.#pid!) || namedAfter(this.#runId).length > 0; }
+  #exists(): boolean { return process.platform === "win32" ? this.#tree?.alive() ?? false : this.#family ? this.#family.members().length > 0 : groupExists(this.#pid!); }
   #signal(signal: NodeJS.Signals): void {
     if (process.platform === "win32") { this.#tree?.terminate(); return; }
     signalGroup(this.#pid!, signal);
-    for (const pid of namedAfter(this.#runId)) try { process.kill(pid, signal); } catch { /* It has ended. */ }
+    for (const pid of this.#family?.members() ?? []) try { process.kill(pid, signal); } catch { /* It has ended. */ }
   }
   async #end(): Promise<void> {
     this.#signal("SIGTERM");
