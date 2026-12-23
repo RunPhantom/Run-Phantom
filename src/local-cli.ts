@@ -8,7 +8,7 @@ import { createInterface } from "readline/promises";
 import { createServer } from "./server";
 import { RUNPHANTOM_BIND_HOST } from "./local-access";
 import { closeDb, getDbPath } from "./db";
-import { findFreePort, isPortFree } from "./port-check";
+import { findFreePort, isPortFree, parsePortSetting } from "./port-check";
 import { IS_PACKAGED_RUNTIME, VERSION } from "./version";
 import { cmdSetup } from "./init";
 import { cmdSync } from "./install/sync";
@@ -589,9 +589,11 @@ async function activateWorkspace(port: number, cwd: string): Promise<void> {
 }
 
 function getConfiguredPort(): number {
-  const port = parseInt(process.env[PORT_ENV] ?? String(DEFAULT_PORT), 10);
-  if (Number.isInteger(port) && port >= 1 && port <= MAX_PORT) return port;
-  return DEFAULT_PORT;
+  try {
+    return parsePortSetting(PORT_ENV, process.env[PORT_ENV]) ?? DEFAULT_PORT;
+  } catch (error) {
+    throw new CliError((error as Error).message);
+  }
 }
 
 function hasExplicitPort(): boolean {
@@ -634,7 +636,6 @@ function sleep(ms: number): Promise<void> {
 }
 
 function printRootHelp(): void {
-  const port = process.env[PORT_ENV] ?? String(DEFAULT_PORT);
   console.log(`runphantom ${VERSION} — See the run. Find the reason.
 
 USAGE
@@ -665,7 +666,7 @@ TOOLS
     runphantom uninstall             Remove Run Phantom from this machine.
 
 ENVIRONMENT
-    RUNPHANTOM_PORT                  Exact daemon port (default: ${port}).
+    RUNPHANTOM_PORT                  Exact daemon port (default: ${DEFAULT_PORT}).
     RUNPHANTOM_DB_PATH               SQLite path (default: ~/.runphantom/runphantom.db).
     RUNPHANTOM_BIND_HOST             Bind interface (default: 127.0.0.1).
     RUNPHANTOM_ALLOWED_HOSTS         Comma-separated extra Host header names.
