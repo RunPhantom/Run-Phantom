@@ -9,8 +9,8 @@ import type { DatasetOverview } from "../../api/evaluations-c";
 import { MAX_TRIALS } from "../../../../src/evaluations/trials-protocol";
 import { useRegisterShortcuts } from "../../shell/commands";
 import { judgeUsd } from "./JudgeCost";
-import { CopyText } from "./outcome";
-import { EXPERIMENT_LIST_LIMIT, experimentRows, previousComparable } from "./overview-model";
+import { CopyText, OUTCOME_WORDS } from "./outcome";
+import { batchName, batchText, EXPERIMENT_LIST_LIMIT, experimentRows, isWhole, previousComparable, rowState } from "./overview-model";
 import { experimentLabels, gateCommand } from "./results-model";
 
 const PAGE_SIZE = 8;
@@ -21,15 +21,16 @@ export interface ExperimentFilters {
   page: number;
 }
 
-const statusLabel = { queued: "Queued", running: "Running", completed: "Finished", cancelled: "Cancelled" } as const;
+const statusLabel = { queued: "Queued", running: "Running", completed: "Finished", cancelled: "Stopped" } as const;
 
+const named = (item: ExperimentSummary | null) => item && { id: item.id, name: batchName(item) };
 /** The approved baseline of its dataset when there is one, else the full result before it. */
 function reference(item: ExperimentSummary, experiments: readonly ExperimentSummary[], overview: readonly DatasetOverview[]): { id: string; name: string } | null {
   const row = overview.find(entry => entry.datasetId === item.datasetId);
-  if (item.status !== "completed" || row?.baselineId === item.id) return null;
+  if (item.status !== "completed" || !isWhole(item) || row?.baselineId === item.id) return null;
   // A regraded baseline is the reference itself, and a regrade of old runs has no result before it.
   if (item.derivedFrom?.experimentId === row?.baselineId && item.derivedFrom || item.derivedFrom && !row?.baselineId) return null;
-  return row?.baselineId ? { id: "approved", name: row.baselineName ?? "the approved baseline" } : previousComparable(item, experiments);
+  return row?.baselineId ? { id: "approved", name: row.baselineName ?? "the approved baseline" } : named(previousComparable(item, experiments));
 }
 
 export function ExperimentIndex({ experiments, overview, ready, filters, datasetName, onFilter, onOpen, onCompare, onRepeats }: {
@@ -45,10 +46,8 @@ export function ExperimentIndex({ experiments, overview, ready, filters, dataset
   const search = useRef<HTMLInputElement>(null);
   const needle = query.trim().toLocaleLowerCase();
   const [picked, setPicked] = useState<string[]>([]), chosen = picked.filter(id => experiments.some(item => item.id === id));
-  const filtered = experimentRows(experiments).filter(({ experiment: item }) => (!dataset || item.datasetId === dataset) && (!needle || `${item.name} ${item.datasetName}`.toLocaleLowerCase().includes(needle))
-    && (outcome === "all" || outcome === "active" && ["queued", "running"].includes(item.status)
-      || outcome === "cancelled" && item.status === "cancelled"
-      || outcome !== "active" && outcome !== "cancelled" && item.status === "completed" && item.verdict === outcome));
+  const rows = experimentRows(experiments), filtered = rows.filter(row => { const { experiment: item } = row, { state, verdict } = rowState(row); return (!dataset || item.datasetId === dataset) && (!needle || `${item.name} ${item.datasetName}`.toLocaleLowerCase().includes(needle))
+    && (outcome === "all" || outcome === state || outcome === "cancelled" && state === "stopped" || verdict !== null && verdict === outcome); });
   const currentPage = Math.min(page, Math.max(0, Math.ceil(filtered.length / PAGE_SIZE) - 1));
   const start = currentPage * PAGE_SIZE;
   const visible = filtered.slice(start, start + PAGE_SIZE);
@@ -81,14 +80,13 @@ export function ExperimentIndex({ experiments, overview, ready, filters, dataset
     {experiments.length >= EXPERIMENT_LIST_LIMIT && <p className="evaluation-meta">{EXPERIMENT_LIST_LIMIT} experiments are kept. The oldest unapproved one is removed when you add another.</p>}
     <div className="evaluation-index-filters">
       <Field label="Search experiments"><Input ref={search} type="search" placeholder="Experiment or dataset name" value={query} maxLength={256} onChange={event => { onFilter({ ...filters, q: event.target.value, page: 0 }); }} /></Field>
-      <Field label="Experiment outcome"><Select value={outcome} onChange={event => { onFilter({ ...filters, outcome: event.target.value, page: 0 }); }}><option value="all">All outcomes</option><option value="pass">Passed</option><option value="fail">Failed</option><option value="inconclusive">Inconclusive</option><option value="active">Queued or running</option><option value="cancelled">Cancelled</option></Select></Field>
+      <Field label="Experiment outcome"><Select value={outcome} onChange={event => { onFilter({ ...filters, outcome: event.target.value, page: 0 }); }}><option value="all">All outcomes</option><option value="pass">Passed</option><option value="fail">Failed</option><option value="inconclusive">Could not check</option><option value="active">Queued or running</option><option value="cancelled">Stopped</option></Select></Field>
       {(query || outcome !== "all" || dataset) && <Button variant="ghost" onClick={reset}>Clear filters</Button>}
     </div>
     {dataset && <p className="evaluation-meta">Only experiments on <strong>{datasetName}</strong>.</p>}
     <div className="evaluation-index-count evaluation-meta">
       <p role="status">{filtered.length > PAGE_SIZE ? `${start + 1}–${start + visible.length} of ` : ""}{filtered.length}
-        {filtered.length === experiments.length ? "" : " matching"} {filtered.length === 1 ? "experiment" : "experiments"}</p>
-      {!!visible.length && <span>Scroll across for changes →</span>}
+        {filtered.length === rows.length ? "" : " matching"} {filtered.length === 1 ? "experiment" : "experiments"}</p>
     </div>
     {!!chosen.length && <div role="group" aria-label="Selected experiments" className="results-selection"><span role="status">{chosen.length} selected</span>
       {chosen.length === 1 && <><CopyText label="Copy ID" text={first} /><CopyText label="Copy CI command" text={gateCommand(first, overview.some(item => item.baselineId && item.baselineId !== first && item.datasetId === experiments.find(row => row.id === first)?.datasetId) ? "approved" : null)} /></>}
@@ -96,26 +94,27 @@ export function ExperimentIndex({ experiments, overview, ready, filters, dataset
       {chosen.length > 1 && <Button size="sm" variant="outline" disabled={chosen.length > MAX_TRIALS} onClick={() => onRepeats(chosen)}>View as repeats</Button>}
       <Button size="sm" variant="ghost" onClick={() => setPicked([])}>Clear selection</Button></div>}
     {!filtered.length ? <div className="evaluation-empty"><p>No experiments match these filters.</p><Button variant="outline" onClick={reset}>Show all experiments</Button></div> : <>
-      <div className="evaluation-table-scroll" role="region" aria-label="Experiment list" tabIndex={0}>
-        <table className="evaluation-experiment-table"><caption className="sr-only">Experiments with their dataset, result, pass rate and changes against the approved baseline, or against the finished experiment before it.</caption>
+      <div className="evaluation-table-scroll evaluation-experiment-scroll" role="region" aria-label="Experiment list" tabIndex={0}>
+        <table className="evaluation-experiment-table evaluation-experiment-list"><caption className="sr-only">Experiments with their dataset, result, pass rate and changes against the approved baseline, or against the finished experiment before it.</caption>
           <thead><tr><th scope="col" className="results-pick"><span className="sr-only">Select</span></th><th scope="col">Experiment</th><th scope="col">Dataset</th><th scope="col">Result</th><th scope="col">Pass rate</th><th scope="col" >Changes</th></tr></thead>
           <tbody>{pairs.map(({ item, passes, previous }) => {
             const summary = comparisons.data?.[requests.findIndex(pair => pair.candidate === item.id)];
-            const labels = experimentLabels(passes.length > 1 ? { ...item, batch: undefined } : item), rates = passes.map(pass => pass.summary.pass), several = item.batch && item.batch.passes > 1;
+            const labels = experimentLabels(passes.length > 1 ? { ...item, batch: undefined } : item), several = item.batch && item.batch.passes > 1 ? batchText({ experiment: item, passes }) : null, { state, verdict } = rowState({ experiment: item, passes });
+            const unchecked = several ? state === "completed" ? item.batchResult?.inconclusive ?? 0 : 0 : item.summary.inconclusive;
             return <tr key={item.id} data-selected={chosen.includes(item.id)}>
-              <td className="results-pick"><label><input type="checkbox" checked={chosen.includes(item.id)} aria-label={`Select ${item.name}`} onChange={() => toggle(item.id)} /></label></td>
-              <th scope="row"><button id={`experiment-${item.id}`} type="button" className="evaluation-experiment-name" aria-label={`Open experiment ${item.name}`} onClick={() => onOpen(item.id)}>{item.name}</button><span className="evaluation-meta evaluation-execution-state">{statusLabel[item.status]}</span>{(!!labels.length || several) && <span className="results-labels">{several && <span className="results-label">{item.batch!.passes} runs per case</span>}{labels.map(label => <span key={label} className="results-label">{label}</span>)}</span>}</th>
-              <td><span className="evaluation-dataset-name">{item.datasetName}</span><span className="evaluation-meta">Revision {item.datasetVersion}</span></td>
-              <td>{several ? <span className="evaluation-meta">Open to see all runs</span> : <span className="evaluation-outcome" data-outcome={item.verdict ?? "pending"}>{item.status === "cancelled" ? "Cancelled" : item.verdict ?? "Not finished"}</span>}</td>
-              <td>{several ? <span className="evaluation-numeric">{Math.min(...rates) === Math.max(...rates) ? rates[0] : `${Math.min(...rates)} to ${Math.max(...rates)}`} of {item.summary.total} in each run</span> : item.status === "completed" || item.status === "cancelled" ? <PassRate experiment={item} /> : <span className="evaluation-meta">Not finished</span>}{item.summary.inconclusive > 0 && <span className="evaluation-meta">{item.summary.inconclusive} inconclusive</span>}{item.summary.judgeSpend && <span className="evaluation-meta">Judge {item.summary.judgeSpend.costUsd === null ? "cost not reported" : judgeUsd(item.summary.judgeSpend.costUsd)}</span>}</td>
-              <td>{!previous ? <span className="evaluation-meta" title="No earlier comparable result in this list.">—</span>
+              <td className="results-pick"><label><input type="checkbox" checked={chosen.includes(item.id)} aria-label={`Select ${batchName(item)}`} onChange={() => toggle(item.id)} /></label></td>
+              <th scope="row"><button id={`experiment-${item.id}`} type="button" className="evaluation-experiment-name" aria-label={`Open experiment ${batchName(item)}`} onClick={() => onOpen(item.id)}>{batchName(item)}</button><span className="evaluation-meta evaluation-execution-state">{several?.status ?? statusLabel[item.status]}</span>{(!!labels.length || several && state === "completed") && <span className="results-labels">{several && state === "completed" && <span className="results-label">{item.batch!.passes} runs per case</span>}{labels.map(label => <span key={label} className="results-label">{label}</span>)}</span>}</th>
+              <td><span className="evaluation-compact-label" aria-hidden="true">Dataset</span><span className="evaluation-dataset-name">{item.datasetName}</span><span className="evaluation-meta">Revision {item.datasetVersion}</span></td>
+              <td><span className="evaluation-compact-label" aria-hidden="true">Result</span><span className="evaluation-outcome" data-outcome={verdict ?? "pending"}>{verdict ? OUTCOME_WORDS[verdict] : several?.note ?? (state === "cancelled" ? "Stopped" : "Not finished")}</span></td>
+              <td><span className="evaluation-compact-label" aria-hidden="true">Pass rate</span>{several ? <span className="evaluation-numeric">{several.rate}</span> : item.status === "completed" || item.status === "cancelled" ? <PassRate experiment={item} /> : <span className="evaluation-meta">Not finished</span>}{unchecked > 0 && <span className="evaluation-meta">{unchecked} could not be checked</span>}{item.summary.judgeSpend && <span className="evaluation-meta">Judge {item.summary.judgeSpend.costUsd === null ? "cost not reported" : judgeUsd(item.summary.judgeSpend.costUsd)}</span>}</td>
+              <td><span className="evaluation-compact-label" aria-hidden="true">Changes</span>{!previous ? <span className="evaluation-meta" title="No earlier comparable result in this list.">—</span>
                 : comparisons.isError ? <button type="button" className="evaluation-meta" aria-label={`Retry comparison for ${item.name}`} onClick={() => void comparisons.refetch()}>Retry comparison</button>
                   : summary === null ? <button type="button" className="evaluation-change" aria-label={`See why ${item.name} is not compared`} onClick={() => onCompare(previous.id, item.id)}>Not compared yet</button>
                   : !summary ? <span className="evaluation-meta">Comparing…</span>
                     : <span className="evaluation-change-counts">
                       <ChangeButton count={summary.regressions} kind="regression" against={previous.name} onClick={() => onCompare(previous.id, item.id, "regression")} />
                       <ChangeButton count={summary.improvements} kind="improvement" against={previous.name} onClick={() => onCompare(previous.id, item.id, "improvement")} />
-                      {summary.inconclusive > 0 && <span className="results-unknown">{summary.inconclusive} could not compare</span>}
+                      {summary.inconclusive > 0 && <span className="results-unknown">{summary.inconclusive} could not be compared</span>}
                       <span className="evaluation-meta">against {previous.name}</span>
                     </span>}</td>
             </tr>;

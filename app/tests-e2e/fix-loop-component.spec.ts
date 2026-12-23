@@ -30,6 +30,25 @@ test("says what will happen before it runs anything, and sends exactly that", as
   expect(starts(sent)).toEqual([{ method: "POST", path: "/fix-checks", body: { source: { kind: "experiment", experimentId: "experiment-1", caseId: "case-1" }, runs: 3, operationKey: expect.any(String), allowSideEffects: true } }]);
 });
 
+for (const own of [true, false]) test(`an agent that Run Phantom cannot start gets a command for the terminal, ${own ? "for the person's own command" : "without a registered agent"}`, async ({ page, context }, info) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const command = "runphantom eval prove --experiment experiment-1 --case case-1 -- YOUR_COMMAND", problem = own ? "Your own command (bun agent.ts) made this run, so only you can start it again. Run it from your terminal." : "Run Phantom does not know how to run support-agent. In your coding agent, open the repository of this agent and run /setup-agent-replay. Then try again. Or run your agent from your terminal.";
+  const answers: Answers = { plan: plan({ agentReady: false, problem, terminal: { command, own } }) }, sent = await open(page, answers);
+  await page.getByRole("button", { name: "Check my fix" }).click();
+  const terminal = panel(page).getByRole("group", { name: "From your terminal" });
+  await expect(terminal).toContainText(problem); await expect(terminal).toContainText(own ? "with the whole command as you used it" : "with the command that starts your agent, such as bun agent.ts");
+  await expect(terminal).toContainText("It asks before it runs your agent 5 times.");
+  await expect(panel(page).getByRole("button", { name: /^Run my agent/ })).toHaveCount(0);
+  await panel(page).getByLabel("How many times").selectOption("3");
+  await terminal.getByRole("button", { name: "Copy command" }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("runphantom eval prove --experiment experiment-1 --case case-1 --runs 3 -- YOUR_COMMAND");
+  for (const width of [390, 1440]) { await page.setViewportSize({ width, height: 900 }); expect(await page.evaluate("document.scrollingElement.scrollWidth <= innerWidth + 1")).toBe(true); await page.screenshot({ path: info.outputPath(`terminal-${width}.png`) }); }
+  expect(starts(sent)).toEqual([]);
+  // The answer of the command appears here once the person comes back to the page.
+  Object.assign(answers, { overview: overview({ checks: [listed(states.fixed)] }), check: states.fixed }); await page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  await expect(panel(page)).toContainText("Latest check, for the case");
+});
+
 test("a model judge needs its own agreement, for the number of calls shown", async ({ page }) => {
   const sent = await open(page, { plan: judged });
   await page.getByRole("button", { name: "Check my fix" }).click();

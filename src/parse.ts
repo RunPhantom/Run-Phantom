@@ -1,5 +1,8 @@
 import { normalizeOtelId } from "./ids";
 import { inferSpanType, type CaptureVisibilityV1 } from "./spans/adapters/capture-visibility";
+import { eventFinishReasons, leavesRequestOpen, type SpanEventInput } from "./spans/adapters/library-messages";
+import { surroundingPayload } from "./spans/adapters/library-spans";
+import { outputCompletionEvidence } from "./spans/completion";
 import { normalizeSpan } from "./spans/normalize";
 import type { NormalizedSpan } from "./spans/normalized";
 import { isCapturedCategoricalTag } from "./captured-tags";
@@ -72,10 +75,19 @@ function decodeAnyValue(v: any): any {
   return undefined;
 }
 
+const ID_KEYS = new Set(["runphantom.event.id", "ai.telemetry.metadata.runphantom.eventId", "traceloop.association.properties.event_id",
+  "runphantom.conversation.id", "ai.telemetry.metadata.runphantom.convoId", "traceloop.association.properties.convo_id", "gen_ai.conversation.id", "session.id",
+  "runphantom.replay.run_id", "ai.telemetry.metadata.runphantom.replayRunId", "ai.telemetry.metadata.runphantom.properties.replayRunId", "traceloop.association.properties.replayRunId"]);
+/** An ID is only compared, so an int64 that a number cannot hold keeps its digits instead of becoming unavailable. */
+function attributeValue(key: string, value: any): string | number | boolean | undefined {
+  const digits: unknown = ID_KEYS.has(key) ? value?.intValue : undefined;
+  return typeof digits === "string" && /^-?\d{1,19}$/.test(digits) && !Number.isSafeInteger(Number(digits)) ? digits : anyValue(value);
+}
+
 function getAttr(attrs: any[], key: string): string | number | boolean | undefined {
   const a = attrs?.find((x: any) => x.key === key);
   if (!a?.value) return undefined;
-  return anyValue(a.value);
+  return attributeValue(key, a.value);
 }
 
 function collectAttrs(
@@ -86,7 +98,7 @@ function collectAttrs(
   for (const a of attrs ?? []) {
     if (typeof a?.key !== "string") continue;
     if (unavailableTags && a.key === "tags") { into.tags = "[UNAVAILABLE]"; continue; }
-    const v = anyValue(a.value);
+    const v = attributeValue(a.key, a.value);
     if (v !== undefined) into[a.key] = v;
   }
 }
@@ -131,6 +143,12 @@ function resourceRunId(attrs: any[] | undefined): string | undefined {
   return typeof id === "string" && id.trim() && id.length <= MAX_RESOURCE_RUN_ID ? id : undefined;
 }
 
+/** Unlike `status`, tells an explicit OK apart from the default, which says nothing about the outcome. */
+function spanOutcome(code: number | string | undefined): "OK" | "ERROR" | "UNSET" {
+  if (status(code) === "ERROR") return "ERROR";
+  return Number(code) === 1 || /^(STATUS_CODE_)?OK$/i.test(String(code)) ? "OK" : "UNSET";
+}
+
 function status(code: number | string | undefined): string {
   // OTLP JSON requires numeric enums. Also accept named enums from exporters
   // using generic protobuf JSON so their errors do not silently become OK.
@@ -156,6 +174,12 @@ function status(code: number | string | undefined): string {
   return "OK";
 }
 
+/** OpenTelemetry sets `error.type` only when an operation ended with an error, so it decides when the exporter left the status unset. */
+function endedOutcome(code: number | string | undefined, errorType: unknown): "OK" | "ERROR" | "UNSET" {
+  const stated = spanOutcome(code);
+  return stated === "UNSET" && typeof errorType === "string" && errorType.trim() ? "ERROR" : stated;
+}
+
 // The value was cast, not checked, so an exporter sending this attribute as a
 // string wrote that string straight into a REAL column — every later duration
 // sort, sum and format then operated on text.
@@ -168,18 +192,51 @@ function numericAttr(value: string | number | boolean | undefined): number | und
   return undefined;
 }
 
-function spanErrorMessage(span: any): string | undefined {
-  if (typeof span.status?.message === "string" && span.status.message) {
-    return span.status.message;
+/**
+ * Why a span failed, or undefined when it did not. Successful spans also carry events with a `message`, such as the
+ * reply in `gen_ai.choice` or a log line, and adapters treat any message found here as a failed call.
+ */
+function spanErrorMessage(spanStatus: any, events: readonly SpanEventInput[], errorType: unknown): string | undefined {
+  const text = (value: unknown) => typeof value === "string" && value ? value : undefined;
+  const described = text(spanStatus?.message);
+  if (described) return described;
+  const outcome = endedOutcome(spanStatus?.code, errorType);
+  if (outcome !== "OK") {
+    const exceptions = events.filter(({ name, attributes }) => name === "exception" || attributes["exception.message"] !== undefined || attributes["exception.type"] !== undefined);
+    // A type alone says too little to call a step failed that did not report an error.
+    for (const key of ["exception.message", "message", ...(outcome === "ERROR" ? ["exception.type"] : [])]) {
+      for (const { attributes } of exceptions) { const message = text(attributes[key]); if (message) return message; }
+    }
   }
-
-  for (const event of span.events ?? []) {
-    const attrs = event.attributes ?? [];
-    const message = first(attrs, "exception.message", "message");
-    if (typeof message === "string" && message) return message;
+  if (outcome !== "ERROR") return undefined;
+  for (const { name, attributes } of events) {
+    const message = name.startsWith("gen_ai.") ? undefined : text(attributes.message);
+    if (message) return message;
   }
-
   return undefined;
+}
+
+/** The parent of a root is left out, empty or all zeros depending on the exporter. */
+function parentId(value: string | undefined): string | undefined {
+  const id = normalizeOtelId(value, 8);
+  return id && !/^0{16}$/.test(id) ? id : undefined;
+}
+
+/** Events are extra evidence, so one that cannot be read must not reject the span. */
+function spanEvents(events: unknown): SpanEventInput[] {
+  if (!Array.isArray(events)) return [];
+  return events.flatMap(event => {
+    if (!event || typeof event !== "object") return [];
+    const attributes: Record<string, unknown> = Object.create(null);
+    for (const entry of Array.isArray(event.attributes) ? event.attributes : []) {
+      if (typeof entry?.key !== "string") continue;
+      try {
+        const value = decodeAnyValue(entry.value);
+        if (value !== undefined) attributes[entry.key] = value;
+      } catch { /* The attribute is malformed. The stored receipt counts it as invalid. */ }
+    }
+    return [{ name: typeof event.name === "string" ? event.name : "", attributes }];
+  });
 }
 
 function otlpNanosToMs(value: unknown): number {
@@ -208,17 +265,25 @@ function stripNul<T extends string | undefined>(value: T): T {
 
 /** Replay exporters echo this stitch key so the received trace replaces the placeholder created when replay began. */
 export function replayRunIdOf(read: (key: string) => unknown): string | undefined {
+  return replayRunIdsOf(read).next().value ?? undefined;
+}
+/** Some agents use row numbers as IDs. Stored and compared as text, they stay the same ID. */
+export const idText = (value: unknown): string | undefined =>
+  typeof value === "string" && value ? value : typeof value === "number" && Number.isFinite(value) ? String(value) : undefined;
+/** Every spelling that a step uses, the one that counts for stitching first. */
+export function* replayRunIdsOf(read: (key: string) => unknown): Generator<string, undefined> {
   for (const key of ["ai.telemetry.metadata.runphantom.replayRunId",
     // Exporters that flatten nested metadata emit this spelling instead of the JSON blob read below.
     "ai.telemetry.metadata.runphantom.properties.replayRunId", "runphantom.replay.run_id", "traceloop.association.properties.replayRunId"]) {
-    const value = read(key);
-    if (value !== undefined && value !== null && value !== "") return value as string;
+    const value = idText(read(key));
+    if (value !== undefined) yield value;
   }
   const properties = read("ai.telemetry.metadata.runphantom.properties");
   if (typeof properties !== "string" || !properties) return undefined;
   try {
     const { replayRunId } = JSON.parse(properties) as { replayRunId?: unknown };
-    return typeof replayRunId === "string" && replayRunId ? replayRunId : undefined;
+    const value = idText(replayRunId);
+    if (value !== undefined) yield value;
   } catch { return undefined; /* properties wasn't JSON; nothing to do */ }
 }
 
@@ -256,7 +321,8 @@ export function parseOtlpRequest(body: any, ambiguousTags?: WeakSet<object>): Pa
         if (typeof s.status?.code === "number" || typeof s.status?.code === "string") {
           allAttrs["otel.status.code"] = s.status.code;
         }
-        const errorMessage = spanErrorMessage(s);
+        const events = spanEvents(s.events);
+        const errorMessage = spanErrorMessage(s.status, events, getAttr(attrs, "error.type"));
         if (errorMessage) allAttrs["otel.status.message"] = errorMessage;
 
         const operationId = getAttr(attrs, "ai.operationId") as string | undefined;
@@ -264,6 +330,14 @@ export function parseOtlpRequest(body: any, ambiguousTags?: WeakSet<object>): Pa
         const runPhantomSpanKind = getAttr(attrs, "runphantom.span.kind") as string | undefined;
         const legacyToolName = first(attrs, "ai.toolCall.name", "tool.name", "lk.function_tool.name");
         const spanType = inferSpanType(operationId, traceloopKind, typeof legacyToolName === "string" && !!legacyToolName, runPhantomSpanKind, allAttrs);
+        // The reply is read from the events too. Without the reason beside it, a reply that was cut off looks finished.
+        const unstated = ["", "[]", "undefined"].includes(String(allAttrs["gen_ai.response.finish_reasons"]).trim());
+        const finish = spanType === "TOOL_CALL" || !unstated ? [] : eventFinishReasons(events);
+        // The stored copy of the events can lose the end of a long message, and with it a request for a tool. Here it is still whole.
+        // A reply in the attributes is kept in full, and only the provider can say that a stream has ended.
+        if (spanType === "LLM_GENERATION" && unstated && !finish.length && allAttrs["gen_ai.output.messages"] === undefined
+          && outputCompletionEvidence(allAttrs) === "not-streaming" && leavesRequestOpen({}, events)) finish.push("tool_calls");
+        if (finish.length) allAttrs["gen_ai.response.finish_reasons"] = JSON.stringify(finish);
         const toolName = legacyToolName ?? (spanType === "TOOL_CALL" ? getAttr(attrs, "gen_ai.tool.name") : undefined);
         const toolCallName = typeof toolName === "string" && toolName ? toolName : undefined;
 
@@ -284,6 +358,7 @@ export function parseOtlpRequest(body: any, ambiguousTags?: WeakSet<object>): Pa
           traceId: normalizeOtelId(s.traceId, 16) ?? s.traceId, spanId: normalizeOtelId(s.spanId, 8) ?? s.spanId, otlpEvidence,
           spanName: name,
           attrs: allAttrs,
+          events,
           spanType,
           operationId,
           traceloopKind,
@@ -300,6 +375,7 @@ export function parseOtlpRequest(body: any, ambiguousTags?: WeakSet<object>): Pa
           if (!match.outputUnavailable) {
             outputPayload = first(attrs, "runphantom.output", "traceloop.entity.output", "tool.output", "output.value") as string | undefined;
           }
+          if (inputPayload === undefined && outputPayload === undefined) ({ input: inputPayload, output: outputPayload } = surroundingPayload(spanType, allAttrs, events));
         }
 
         const model = first(attrs, "gen_ai.response.model", "ai.response.model", "llm.response.model_name", "gen_ai.request.model", "ai.model.id", "llm.request.model", "llm.model_name", "llm.request.model_name") as string | undefined;
@@ -307,10 +383,10 @@ export function parseOtlpRequest(body: any, ambiguousTags?: WeakSet<object>): Pa
         const inputTokens = first(attrs, "ai.usage.inputTokens", "ai.usage.promptTokens", "ai.usage.prompt_tokens", "gen_ai.usage.input_tokens", "gen_ai.usage.prompt_tokens", "llm.token_count.prompt") as number | undefined;
         const outputTokens = first(attrs, "ai.usage.outputTokens", "ai.usage.completionTokens", "ai.usage.completion_tokens", "gen_ai.usage.output_tokens", "gen_ai.usage.completion_tokens", "llm.token_count.completion") as number | undefined;
 
-        const eventId = first(attrs, "ai.telemetry.metadata.runphantom.eventId", "runphantom.event.id", "traceloop.association.properties.event_id") as string | undefined;
+        const eventId = idText(first(attrs, "ai.telemetry.metadata.runphantom.eventId", "runphantom.event.id", "traceloop.association.properties.event_id"));
         const eventName = first(attrs, "ai.telemetry.metadata.runphantom.eventName", "runphantom.event.name", "traceloop.association.properties.event_name") as string | undefined;
         const userId = first(attrs, "ai.telemetry.metadata.runphantom.userId", "runphantom.user.id", "traceloop.association.properties.user_id", "user.id") as string | undefined;
-        const convoId = first(attrs, "ai.telemetry.metadata.runphantom.convoId", "runphantom.conversation.id", "traceloop.association.properties.convo_id", "gen_ai.conversation.id", "session.id") as string | undefined;
+        const convoId = idText(first(attrs, "ai.telemetry.metadata.runphantom.convoId", "runphantom.conversation.id", "traceloop.association.properties.convo_id", "gen_ai.conversation.id", "session.id"));
         const replayRunId = replayRunIdOf(key => getAttr(attrs, key));
 
         const processRunId = resourceRunId(rs.resource?.attributes);
@@ -318,17 +394,14 @@ export function parseOtlpRequest(body: any, ambiguousTags?: WeakSet<object>): Pa
         spans.push({
           traceId: normalizeOtelId(s.traceId, 16) ?? s.traceId,
           spanId: normalizeOtelId(s.spanId, 8) ?? s.spanId,
-          parentSpanId:
-            normalizeOtelId(s.parentSpanId || undefined, 8) ??
-            s.parentSpanId ??
-            undefined,
+          parentSpanId: parentId(s.parentSpanId),
           name, spanType,
           // Imported observations do not acquire an ended-runtime guarantee from OTLP's UNSET default.
           status: match.normalized.capture?.contract === "runphantom.codex-hook.observation/v1"
             ? "UNSET"
             : typeof allAttrs.captureContract === "string" && allAttrs.captureContract.startsWith("runphantom.cursor-hook.observation/")
               ? status(s.status?.code) === "ERROR" ? "ERROR" : "UNSET"
-              : status(s.status?.code),
+              : endedOutcome(s.status?.code, getAttr(attrs, "error.type")) === "ERROR" ? "ERROR" : "OK",
           inputPayload: stripNul(inputPayload), outputPayload: stripNul(outputPayload),
           startTimeMs: startMs, endTimeMs: endMs,
           durationMs: match.normalized.capture?.contract === "runphantom.codex-hook.observation/v1" ? 0 : numericAttr(getAttr(attrs, "traceloop.entity.duration_ms")) ?? (endMs - startMs),

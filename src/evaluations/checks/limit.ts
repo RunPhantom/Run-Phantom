@@ -25,6 +25,13 @@ interface Measured { value: ExactNumber; sentence: string; spanIds: string[] }
 
 function evaluate(rule: LimitRule, snapshot: Snapshot): CheckOutcome {
   const { kind: _kind, measure: _measure, tool: _tool, ...expected } = rule;
+  const { repeatedModelCalls: repeats = 0, ...once } = snapshot;
+  if (rule.measure === "modelCalls" && repeats && snapshot.modelCalls) {
+    const [most, least] = [snapshot.modelCalls, snapshot.modelCalls - repeats].map(modelCalls => evaluate(rule, { ...once, modelCalls }));
+    // Too many with every record and too few without the repeated ones is no failure that both readings share.
+    const agreed = most.status === least.status && !(most.status === "fail" && rule.min !== undefined && rule.max !== undefined && snapshot.modelCalls > rule.max && snapshot.modelCalls - repeats < rule.min);
+    return agreed ? most : { status: "inconclusive", reason: "Two records of a model call carry the same response ID at the same time, so they may describe one call or two.", expected };
+  }
   const measured = rule.measure === "modelCalls" ? measureModelCalls(rule, snapshot) : measureTools(rule, snapshot);
   if (typeof measured === "string") return { status: "inconclusive", reason: measured, expected };
   const actual = toNumber(measured.value), outcome = { actual, expected, spanIds: measured.spanIds };
@@ -34,12 +41,14 @@ function evaluate(rule: LimitRule, snapshot: Snapshot): CheckOutcome {
   return { status: "pass", reason: measured.sentence, ...outcome };
 }
 
-function measureModelCalls({ max }: LimitRule, { complete, modelCalls, agentCalls }: Snapshot): Measured | string {
+function measureModelCalls({ max }: LimitRule, { complete, modelCalls, agentCalls, otherAgentAsked }: Snapshot): Measured | string {
   if (!complete) return "The trace has no finished end, so later model calls may be missing.";
-  if (modelCalls === undefined || agentCalls === undefined) return "Saved before Run Phantom counted model calls. Run this case once more.";
+  // Recorded calls stay a fact, so enough of them break a maximum even in a run that nobody checked for missing ones.
+  if (modelCalls === undefined || agentCalls === undefined && !(modelCalls !== null && max !== undefined && modelCalls > max)) return "Saved before Run Phantom counted model calls. Run this case once more.";
   if (modelCalls === null || !Number.isSafeInteger(modelCalls) || modelCalls < 0) return "The number of model calls is not available.";
   // A run without a recorded call may still have made some. Calls inside a tool are not those of the agent, but enough of them break a maximum.
-  if (modelCalls === 0 || agentCalls === "missing" && !(max !== undefined && modelCalls > max)) return "No model call was recorded for the agent, so the number of calls is not known. Turn on tracing of model calls in the exporter and capture the run again.";
+  if (modelCalls === 0 || agentCalls === "missing" && !(max !== undefined && modelCalls > max)) return otherAgentAsked ? "Model calls were recorded only for an agent with another name, so the number of calls of this agent is not known. Trace the model calls of the main agent as well, or give both agent steps one name if they are the same agent."
+    : "No model call was recorded for the agent, so the number of calls is not known. Turn on tracing of model calls in the exporter and capture the run again.";
   return { value: exactNumber(modelCalls), sentence: `The model was called ${plural(modelCalls, "time")}.`, spanIds: [] };
 }
 

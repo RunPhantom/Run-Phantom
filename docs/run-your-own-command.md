@@ -10,6 +10,9 @@ runphantom eval exec support.json -- bun agent.ts
 runphantom eval exec support.json --stop-after-usd 1 -- python agent.py
 ```
 
+`runphantom` is the installed command. The [README](../README.md#install) shows
+how to build it once. Run Phantom has to be running already.
+
 `support.json` is a dataset file. Open a dataset in **Evaluations → Datasets** and
 choose **Download file** under **Repository file** to get one. If you see
 **Prepare for a repository file** instead, choose that first.
@@ -109,6 +112,19 @@ for the pass in progress. A second Ctrl+C does not wait for your command to end 
 itself. What your command already did cannot be undone. The traces of finished
 runs stay in **Runs**. Ctrl+Z pauses only this command. Your agent goes on until its
 run ends.
+
+## Prove a fix
+
+A case that failed here can be proved with the same command:
+
+```bash
+runphantom eval prove --experiment EXPERIMENT_ID --case CASE_ID -- bun agent.ts
+```
+
+Open the failed case, choose **Check my fix** or **Copy fix brief**, and copy the command with both IDs. Only the
+program and its script are saved, because other arguments can hold secrets, so write your whole command in place of `YOUR_COMMAND`. It runs that one case five times
+with the checks that failed, asks first, stops as soon as one run cannot be checked, and accepts `--runs`, `--stop-after-usd`, `--call-timeout` and `--trace-wait`. Exit code 0 means that every run
+passed, 1 that it still fails, and 2 that nothing was decided. It never changes the release gate.
 
 ## Several runs and comparisons
 

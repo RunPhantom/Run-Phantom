@@ -17,13 +17,14 @@ import { evaluateRule } from "../src/evaluations/rules";
 import { createEvaluationService, type EvaluationService } from "../src/evaluations/service";
 import { EVALUATION_TOOLS } from "../src/mcp/evaluation-tools";
 import { parseOtlpRequest } from "../src/parse";
+import { skipDiskFlushes } from "./helpers/skip-disk-flushes";
 
 /** Everything here goes through the parser, the database and the loader, because that is where evidence gets lost. */
 let directory: string, previous: string | undefined, service: EvaluationService, server: Server, base: string;
 const sql = () => getDrizzleDb().$client;
 beforeAll(() => {
   directory = mkdtempSync(path.join(tmpdir(), "rp-w3-a-")); previous = process.env.RUNPHANTOM_DB_PATH;
-  closeDb(); process.env.RUNPHANTOM_DB_PATH = path.join(directory, "evaluations.db"); getDrizzleDb();
+  closeDb(); process.env.RUNPHANTOM_DB_PATH = path.join(directory, "evaluations.db"); skipDiskFlushes(getDrizzleDb().$client);
 });
 beforeEach(async () => {
   clearAll(); service = createEvaluationService();
@@ -89,6 +90,8 @@ describe("a tool that the model asked for and no step shows", () => {
     for (const rule of never) expect([rule, evaluateRule(rule, captured).status]).toEqual([rule, "inconclusive"]);
   });
   describe("one tool has a step and another only a trace of its request", () => {
+    /** Limits on every tool that one call already exceeds. */
+    const brokenByLookup = new Set(never.filter(rule => rule.kind === "budget" || rule.kind === "limit" && rule.tool === undefined));
     const asked = (text = "") => JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: text }, { type: "tool_call", id: "c1", name: "lookup", arguments: {} }, { type: "tool_call", id: "c2", name: "issue_refund", arguments: {} }] }]);
     const lookup: Step = { id: "lookup", start: 10, end: 20, attributes: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "lookup", "gen_ai.tool.call.arguments": "{}" } };
     const event = (name: string, attributes: Record<string, Value>): Event => ({ name, attributes: Object.entries(attributes) });
@@ -112,7 +115,7 @@ describe("a tool that the model asked for and no step shows", () => {
         if (payload) sql().query("UPDATE spans SET output_payload=? WHERE id='ask'").run(payload);
         const captured = loadSnapshot("run");
         // The step that is recorded may still break a rule by itself.
-        for (const rule of never) expect([rule, evaluateRule(rule, captured).status]).toEqual([rule, steps.length > 2 && rule.kind === "budget" ? "fail" : "inconclusive"]);
+        for (const rule of never) expect([rule, evaluateRule(rule, captured).status]).toEqual([rule, steps.length > 2 && brokenByLookup.has(rule) ? "fail" : "inconclusive"]);
       }
     });
     test("one request that is described in several places counts once", () => {

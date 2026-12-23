@@ -12,7 +12,7 @@ export const suites = {
   /** They compute, or start many processes. Nothing in them has to happen within a second or two. */
   busy: [
     "evaluation-tool-evidence", "evaluation-w3-x-exec-command", "team-evidence-http", "evaluation-w3-e-daemon", "evaluation-w3-x-exec-result",
-    "evaluation-w3-g-prompt-runs", "evaluation-w3-fix-loop-daemon", "evaluation-w3-d-batches", "prompt-comparison-store", "evaluation-w3-c-invariants", "verification-source-vite",
+    "evaluation-w3-g-prompt-runs", "evaluation-w3-fix-loop-daemon", "evaluation-w3-d-batches", "evaluation-w3-x-exec-prove", "prompt-comparison-store", "evaluation-w3-c-invariants", "verification-source-vite",
     "upgrade-path-smoke", "evaluation-run-review-facts", "team-review-queue-store", "evaluation-w3-d-cli", "evaluation-w3-f-standing-checks", "agent-definition-search",
     "evaluation-execution-store", "evaluation-w3-g-false-passes",
   ],
@@ -22,8 +22,8 @@ export const suites = {
     "verification-causal-backend", "review-queue-watch", "prompt-comparison-owner", "verification-electron",
   ],
 };
-/** Each of these starts up to 20 daemons at once, and each daemon has a time limit. Two such files together come too close to it. */
-const crowded = new Set(["evaluation-w3-x-exec-command", "evaluation-w3-x-exec-result", "evaluation-w3-fix-loop-daemon", "evaluation-w3-d-batches", "evaluation-w3-d-cli"]);
+/** Each of these starts many daemons at once, and each daemon has a time limit. All such files together come too close to it, and one after another they take a minute longer. */
+const crowded = new Set(["evaluation-w3-x-exec-command", "evaluation-w3-x-exec-result", "evaluation-w3-x-exec-prove", "evaluation-w3-fix-loop-daemon", "evaluation-w3-d-batches", "evaluation-w3-d-cli"]);
 
 const root = path.resolve(import.meta.dir, "../..");
 // Files that ran before this one in the same process may have left their own settings behind.
@@ -50,7 +50,7 @@ async function run(suite: string): Promise<void> {
 }
 /** One test for each suite, at most `lanes` of them at once. */
 export function runSideBySide(names: readonly string[], lanes: number): void {
-  const inLane = limit(lanes), inCrowd = limit(1);
+  const inLane = limit(lanes), inCrowd = limit(2);
   // The limit counts from the start of the file. This one also covers the wait for a lane. A crowded file waits without taking one.
   for (const suite of names) test.concurrent(suite, () => crowded.has(suite) ? inCrowd(() => inLane(() => run(suite), true)) : inLane(() => run(suite)), 4 * LIMIT_MS);
 }

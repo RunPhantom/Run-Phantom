@@ -1,3 +1,4 @@
+import { OUTCOME_WORDS } from "./outcome";
 import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useBlocker, useSearchParams } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
@@ -249,7 +250,7 @@ export function ScenarioWorkspace({ onSaveConversation }: {
     {error && <p className="evaluation-alert" role="alert" ref={alert}>{error}</p>}
     {notice && <p className="evaluation-notice" role="status">{notice}</p>}
     {result && <div className="scenario-summary" tabIndex={-1} role="status" ref={report}>
-      <span className="evaluation-outcome" data-outcome={result.status}>{result.status}</span>
+      <span className="evaluation-outcome" data-outcome={result.status}>{OUTCOME_WORDS[result.status]}</span>
       <strong>{result.mode === "simulation" ? "Simulation" : "Captured conversation"}</strong>
       <span>{result.turns.filter(item => item.status === "pass").length} of {turns.length} turns passed</span>
       <span className="evaluation-meta">No transaction was verified.</span>
@@ -267,7 +268,7 @@ export function ScenarioWorkspace({ onSaveConversation }: {
               <span className="scenario-number" aria-hidden="true">{String(i + 1).padStart(2, "0")}</span>
               <span className="scenario-snippet"><span className="sr-only">Turn {i + 1}. </span>
                 <span>{item.user || "New turn"}</span>
-                {status && <span className="evaluation-outcome" data-outcome={status}>{status}</span>}
+                {status && <span className="evaluation-outcome" data-outcome={status}>{OUTCOME_WORDS[status]}</span>}
               </span>
             </button></li>;
           })}
@@ -287,7 +288,7 @@ export function ScenarioWorkspace({ onSaveConversation }: {
         <div className="scenario-line">
           <div className="scenario-actions">
             <h2 id={id + "-turn"}>Turn {selected + 1}</h2>
-            {turnResult && <span className="evaluation-outcome" data-outcome={turnResult.status}>{turnResult.status}</span>}
+            {turnResult && <span className="evaluation-outcome" data-outcome={turnResult.status}>{OUTCOME_WORDS[turnResult.status]}</span>}
           </div>
           <div className="scenario-actions">
             {turnResult && <Button variant="outline" size="sm" onClick={() => { setEditing(!editing); revealTurn(!editing); }}>{editing ? "View result" : "Edit turn"}</Button>}

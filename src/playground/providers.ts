@@ -44,6 +44,15 @@ function adjustedParams(request: PlaygroundRunRequest, target: PlaygroundTarget)
     warnings.push(`${target.model} does not take a reasoning effort setting, so it was ignored.`);
     reasoningEffort = null;
   }
+  // GPT-5.4 answers HTTP 400 on Chat Completions when an effort comes with function tools or with a temperature.
+  if (reasoningEffort !== null && request.tools.length) {
+    warnings.push(`${target.model} does not take a reasoning effort together with tools, so it was sent without a reasoning effort.`);
+    reasoningEffort = null;
+  }
+  if (reasoningEffort !== null && temperature !== null) {
+    warnings.push(`${target.model} does not take a temperature together with a reasoning effort, so it was sent without a temperature.`);
+    temperature = null;
+  }
   return { temperature, reasoningEffort, maxOutputTokens: request.params.maxOutputTokens, warnings };
 }
 

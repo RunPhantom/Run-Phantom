@@ -63,12 +63,10 @@ export function explainCheck(rule: Rule, { status, reason, actual, expected }: P
   return `${reason} It was ${shownValue(actual)}${wanted}.`;
 }
 
-/** A name for the failure and not for the rule, because a list of cases reads as a list of things that went wrong. */
+/** What must be true, never what went wrong. The name stays when the case is fixed, and then "refund fails" with a tick reads as a failure. */
 export function caseNameFor(rule: Rule, failedTools: readonly string[] = []): string {
-  if (rule.kind === "toolCount") return `${rule.name} is called ${rule.max === 1 ? "more than once" : `more than ${rule.max} times`}`;
-  if (rule.kind === "errors") return failedTools.length ? `${list(failedTools)} ${failedTools.length === 1 ? "fails" : "fail"}` : "A step fails";
-  if (rule.kind === "tools" && rule.operation === "sequence") return `${rule.names[1]} comes before ${rule.names[0]}`;
-  if (rule.kind === "tools" && rule.operation === "required") return `${list(rule.names)} ${rule.names.length === 1 ? "is" : "are"} not called`;
+  if (rule.kind === "errors" && rule.max === 0 && failedTools.length) return `${list(failedTools)} ${failedTools.length === 1 ? "works" : "work"} without an error`;
+  if (rule.kind === "tools" && rule.operation === "sequence" && rule.names.length === 2) return `${rule.names[0]} comes before ${rule.names[1]}`;
   return checkSentence(rule);
 }
 export const stepName = (snapshot: Pick<Snapshot, "tools">, spanId: string): string | null => snapshot.tools.find(tool => tool.spanId === spanId)?.name ?? null;
@@ -88,10 +86,10 @@ export function simplifyRule(rule: Rule): Rule {
   const { from, test } = rule;
   if (from.in === "response") {
     if (test.is === "equals" && typeof test.value === "string") return { kind: "output", operation: "equals", value: test.value };
-    if ((test.is === "contains" || test.is === "notContains") && !test.ignoreCase) return { kind: "output", operation: test.is, value: test.text };
+    if ((test.is === "contains" || test.is === "notContains") && !test.ignoreCase && !test.wholeWords && !test.ignoreTypography) return { kind: "output", operation: test.is, value: test.text };
   }
   if (test.is !== "equals") return rule;
-  if (from.in === "responseJson") return { kind: "jsonPath", path: from.path, equals: test.value };
+  if (from.in === "responseJson" && !from.inText) return { kind: "jsonPath", path: from.path, equals: test.value };
   if (from.in === "toolArgument" && from.calls !== "last") return { kind: "toolArgument", name: from.tool, path: from.path, equals: test.value, match: from.calls === "every" ? "all" : "any" };
   return rule;
 }

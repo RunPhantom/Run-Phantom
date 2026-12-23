@@ -1,9 +1,11 @@
 import type { Database } from "bun:sqlite";
 import { readRunCode } from "./code-version-store";
 import { fixBrief, isGoodRun } from "./fix-brief";
+import { ownCommandOf } from "./own-command";
 import type { CaseResult } from "./protocol";
 import { getExperiment } from "./store";
 import { EvaluationError } from "./validation";
+import { IS_PACKAGED_RUNTIME } from "../version";
 
 const MAX_LOOKED_AT = 10;
 
@@ -22,7 +24,7 @@ export function readFixBrief(database: Database, experimentId: string, caseId: s
   if (experiment.origin === "promptRun") throw new EvaluationError("A prompt run does not run your agent, so there is no code to fix from it", 409);
   const failed = experiment.results.find(item => item.caseId === caseId);
   if (!failed) throw new EvaluationError("That case has no result in this experiment", 404);
-  const write = (good: CaseResult | null, goodIsNewer = false) => fixBrief({ failed, good, experimentId, port, code: { before: good && readRunCode(database, good.runId), after: readRunCode(database, failed.runId), goodIsNewer } });
+  const write = (good: CaseResult | null, goodIsNewer = false) => fixBrief({ failed, good, experimentId, port, fromSource: !IS_PACKAGED_RUNTIME, ownCommand: ownCommandOf(database, failed.runId) !== null, code: { before: good && readRunCode(database, good.runId), after: readRunCode(database, failed.runId), goodIsNewer } });
   for (const candidate of passes(database, failed, experimentId)) {
     const good = getExperiment(candidate.experimentId).results.find(item => item.caseId === candidate.caseId) ?? null;
     if (good && isGoodRun(good, failed)) return write(good, !!candidate.newer);

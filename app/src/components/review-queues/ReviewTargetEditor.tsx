@@ -8,7 +8,7 @@ export function ReviewTargetEditor({ schema, draft, disabled, onChange }: { sche
     onChange({ ...draft, target: next });
   };
   return <fieldset disabled={disabled} className="space-y-4" aria-label="Structured review target">
-    {schema.fields.map(field => <Field key={field.key} label={`${field.label}${field.required ? " (required)" : " (optional)"}`} hint={field.mapping.kind === "output" ? "Exact expected response text" : `Expected JSON value at ${field.mapping.path || "the root"}`}>
+    {schema.fields.map(field => <Field key={field.key} label={`${field.label}${field.required ? " (required)" : " (optional)"}`} hint={field.mapping.kind === "output" ? "As a test case this passes only when the reply is exactly this text, word for word." : `Expected JSON value at ${field.mapping.path || "the root"}`}>
       {field.type === "string" ? <textarea className={reviewTextarea} maxLength={4096} value={typeof draft.target[field.key] === "string" ? draft.target[field.key] as string : ""} onChange={event => target(field, event.target.value)} />
         : field.type === "number" ? <Input type="number" step="any" min={field.minimum} max={field.maximum} value={typeof draft.target[field.key] === "number" ? draft.target[field.key] as number : ""} onChange={event => target(field, Number.isFinite(event.target.valueAsNumber) ? event.target.valueAsNumber : undefined)} />
           : field.type === "boolean" ? <Select value={draft.target[field.key] === undefined ? "" : draft.target[field.key] ? "true" : "false"} onChange={event => target(field, event.target.value === "" ? undefined : event.target.value === "true")}><option value="">Choose a value</option><option value="true">True</option><option value="false">False</option></Select>

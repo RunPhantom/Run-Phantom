@@ -110,7 +110,8 @@ export function isFailureQuery(q: string): boolean { return FAILURE_TERMS.has(q.
 // Same keys and precedence as the run outline's error reason (db.ts getRunOutline).
 const ERROR_TEXT = `CASE WHEN s.status = 'ERROR' AND json_valid(s.attributes) THEN CAST(COALESCE(
   json_extract(s.attributes, '$."error.message"'), json_extract(s.attributes, '$."ai.response.error"'),
-  json_extract(s.attributes, '$."exception.message"'), json_extract(s.attributes, '$."otel.status.message"')) AS TEXT) END`;
+  json_extract(s.attributes, '$."exception.message"'), json_extract(s.attributes, '$."otel.status.message"'),
+  json_extract(s.attributes, '$."error.type"')) AS TEXT) END`;
 // SQL NULL would make the whole rank expression NULL; a missing column simply does not match.
 const has = (column: string) => `COALESCE(instr(lower(${column}), n.q), 0) > 0`;
 const RUN_TEXT = ["r.id", "r.name", "r.event_id", "r.event_name", "r.display_name", "r.user_id", "r.convo_id", "r.metadata"];

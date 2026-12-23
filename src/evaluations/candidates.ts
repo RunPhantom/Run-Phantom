@@ -12,7 +12,7 @@ const MAX_RECENT_RUNS = 64;
 
 // Trace timestamps can repeat. Bind approval to the actual evidence without publishing a guessable answer digest.
 const snapshotKey = randomBytes(32);
-export function snapshotTag(snapshot: Snapshot): string {
+export function snapshotTag({ spanCount: _notInOlderSnapshots, ...snapshot }: Snapshot): string {
   return createHmac("sha256", snapshotKey).update(JSON.stringify({ ...snapshot, capturedAt: 0 })).digest("hex");
 }
 

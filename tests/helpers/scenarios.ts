@@ -17,9 +17,9 @@ async function play(fixture: string, scenario: string) {
     expect(output).toContain("passed " + scenario);
   } finally { rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }); }
 }
-/** Each scenario starts a daemon. On Windows that takes several times as long, and twenty at once came close to the time limit of each. */
-const inTurn = limit(process.platform === "win32" ? 6 : 20);
+/** Each scenario starts a daemon and has a time limit that counts from there. With twenty at once each takes about twice as long, and some reached it. */
+const inTurn = limit(6);
 /** Each scenario has its own process, home and daemon. Windows cannot check the owner of the policy file, so it has no local agents. */
 export function playScenarios(fixture: string, scenarios: Record<string, string>, { windows = false } = {}): void {
-  for (const [scenario, title] of Object.entries(scenarios)) test.concurrent.skipIf(process.platform === "win32" && !windows)(title, () => inTurn(() => play(fixture, scenario)), process.platform === "win32" ? 600_000 : 60_000);
+  for (const [scenario, title] of Object.entries(scenarios)) test.concurrent.skipIf(process.platform === "win32" && !windows)(title, () => inTurn(() => play(fixture, scenario)), 600_000);
 }

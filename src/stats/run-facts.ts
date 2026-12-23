@@ -526,7 +526,7 @@ function inputPreview(generation: SpanRow | null, root: SpanRow | null): string 
   return prompt ? clip(prompt, RUN_FACT_LIMITS.previewChars) : null;
 }
 
-const ERROR_KEYS = ["error.message", "exception.message", "ai.response.error", "otel.status.message"] as const;
+export const ERROR_KEYS = ["error.message", "exception.message", "ai.response.error", "otel.status.message"] as const;
 
 export function firstSentence(text: string, max: number = RUN_FACT_LIMITS.errorMessageChars): string | null {
   const line = text.split(/\r?\n/).map(part => part.trim()).find(Boolean);
@@ -535,7 +535,7 @@ export function firstSentence(text: string, max: number = RUN_FACT_LIMITS.errorM
   return clip(end ? line.slice(0, end.index + 1) : line, max);
 }
 
-function errorMessage(span: SpanRow): string | null {
+export function errorMessage(span: Pick<SpanRow, "attributes" | "output_payload">): string | null {
   let attributes: Record<string, unknown> | null = null;
   if (span.attributes) { try { const parsed = JSON.parse(span.attributes); if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) attributes = parsed; } catch { attributes = null; } }
   for (const key of ERROR_KEYS) {
@@ -553,5 +553,7 @@ function errorMessage(span: SpanRow): string | null {
     if (typeof value === "string" && value.trim()) return firstSentence(value);
   }
   const result = attributes?.["ai.toolCall.result"];
-  return typeof result === "string" && result.trim() ? firstSentence(result) : null;
+  if (typeof result === "string" && result.trim()) return firstSentence(result);
+  const type = attributes?.["error.type"];
+  return typeof type === "string" && type.trim() ? firstSentence(type) : null;
 }

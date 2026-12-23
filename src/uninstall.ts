@@ -11,6 +11,7 @@ import {
   sanitizeName,
 } from "agent-install/skill";
 import { SKILLS } from "./init-skills";
+import { RUNPHANTOM_SECRET_STORE_PATH_ENV, secretStorePath } from "./secret-store";
 import { getSupportedInstallAgents } from "./install/detect";
 import {
   installRegistryId,
@@ -20,8 +21,11 @@ import {
 import { findOwnedMcpEntries, removeOwnedMcpEntries } from "./install/owned-mcp";
 import {
   disableRunPhantomStartup,
+  stopRunPhantomStartup,
   type RunPhantomStartupDisableOptions,
 } from "./runphantom-startup";
+import { databaseInUse, databaseReason, databaseReleased, findRecordedDaemon, holdDatabase, pidFile, portFile, processAlive, removeReleased, whenDatabaseReleased } from "./daemon-process";
+import { listStartedAgents, stopStartedAgents } from "./replay-processes";
 import { VERSION } from "./version";
 
 interface ParsedUninstallArgs {
@@ -90,10 +94,12 @@ USAGE
 
 WHAT IT DOES
     Removes Run Phantom skills, MCP entries, startup registration, PATH edits,
-    and the installed binary. Local traces are preserved by default.
+    and the installed binary. Stops the daemon and the replay agents that Run
+    Phantom started. Local traces are preserved by default.
 
 FLAGS
-    --wipe       Also delete the local Run Phantom DB, logs, bundles, and caches.
+    --wipe       Also delete the local Run Phantom DB, saved provider keys, settings,
+                 browser captures, logs, bundles, and caches.
     -y, --yes    Skip confirmation prompts.
     --dry-run    Print what would be removed without modifying files.
 `);
@@ -107,58 +113,42 @@ function defaultRegistryFile(homeDir: string): string {
   return path.join(stateDir(homeDir), "install-registry.json");
 }
 
-function pidPath(homeDir: string): string {
-  return path.join(stateDir(homeDir), "runphantom.pid");
-}
-
-function portPath(homeDir: string): string {
-  return path.join(stateDir(homeDir), "runphantom.port");
-}
-
-function processAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-function readPid(homeDir: string): number | null {
-  try {
-    const raw = fs.readFileSync(pidPath(homeDir), "utf8").trim();
-    const pid = Number(raw);
-    return Number.isInteger(pid) && pid > 0 ? pid : null;
-  } catch {
-    return null;
-  }
-}
-
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-async function stopRunPhantomDaemon(opts: {
+async function stopRunPhantomDaemon(opts: Pick<RunUninstallOptions, "platform" | "runCommand"> & {
   homeDir: string;
   dryRun: boolean;
   removed: string[];
   failures: string[];
   timeoutMs: number;
 }): Promise<void> {
-  const pid = readPid(opts.homeDir);
+  const root = stateDir(opts.homeDir), database = path.join(root, "runphantom.db");
+  let found = await findRecordedDaemon(root);
+  if (!found.pid && (found.doubt || databaseInUse(database)) && !opts.dryRun) {
+    // The login service runs a daemon that no file names, so look again once it has stopped.
+    stopRunPhantomStartup(opts);
+    found = await findRecordedDaemon(root);
+  }
+  const { pid, doubt, strayPid } = found;
+  if (strayPid) {
+    opts.failures.push(`nothing was signalled: ${doubt}. If it is Run Phantom, stop it yourself; otherwise delete ${pidFile(root)}. Then run uninstall again`);
+    return;
+  }
+  // Whatever else answers on the recorded port does not use this profile's data. A dry run cannot tell whether the login service does.
+  if (!pid && databaseInUse(database) && !opts.dryRun) {
+    opts.failures.push(`a Run Phantom daemon is still using ${database}. Stop it, for example with Ctrl+C in its terminal, then run uninstall again`);
+    return;
+  }
   if (!pid) {
-    removeFile(portPath(opts.homeDir), "stale Run Phantom port file", opts);
+    removeFile(pidFile(stateDir(opts.homeDir)), "stale Run Phantom pid file", opts);
+    removeFile(portFile(stateDir(opts.homeDir)), "stale Run Phantom port file", opts);
     return;
   }
 
   if (opts.dryRun) {
     opts.removed.push(`would stop Run Phantom daemon pid ${pid}`);
-    return;
-  }
-
-  if (!processAlive(pid)) {
-    removeFile(pidPath(opts.homeDir), "stale Run Phantom pid file", opts);
-    removeFile(portPath(opts.homeDir), "stale Run Phantom port file", opts);
     return;
   }
 
@@ -172,14 +162,27 @@ async function stopRunPhantomDaemon(opts: {
   const deadline = Date.now() + opts.timeoutMs;
   while (Date.now() < deadline) {
     if (!processAlive(pid)) {
-      removeFile(pidPath(opts.homeDir), "Run Phantom pid file", opts);
-      removeFile(portPath(opts.homeDir), "Run Phantom port file", opts);
+      removeFile(pidFile(stateDir(opts.homeDir)), "Run Phantom pid file", opts);
+      removeFile(portFile(stateDir(opts.homeDir)), "Run Phantom port file", opts);
       opts.removed.push(`stopped Run Phantom daemon pid ${pid}`);
+      // The login service may run a second daemon, on the default database.
+      if (databaseInUse(database)) stopRunPhantomStartup(opts);
+      if (!await databaseReleased(database)) opts.failures.push(`another Run Phantom daemon is still using ${database}. Stop it, for example with Ctrl+C in its terminal, then run uninstall again`);
       return;
     }
     await sleep(100);
   }
   opts.failures.push(`Run Phantom pid ${pid} did not exit within ${opts.timeoutMs}ms`);
+}
+
+async function stopReplayAgents(homeDir: string, opts: { dryRun: boolean; removed: string[]; failures: string[] }): Promise<void> {
+  if (opts.dryRun) {
+    for (const { eventName, pid } of await listStartedAgents(stateDir(homeDir))) opts.removed.push(`would stop replay agent ${eventName} pid ${pid}`);
+    return;
+  }
+  const { stopped, running } = await stopStartedAgents(stateDir(homeDir));
+  for (const { eventName, pid } of stopped) opts.removed.push(`stopped replay agent ${eventName} pid ${pid}`);
+  for (const { eventName, pid } of running) opts.failures.push(`replay agent ${eventName} pid ${pid} did not stop. Stop it yourself, then run uninstall again`);
 }
 
 function removeFile(
@@ -200,18 +203,18 @@ function removeFile(
   }
 }
 
-function removePath(
+async function removePath(
   target: string,
   label: string,
   opts: { dryRun: boolean; removed: string[]; failures: string[] },
-): void {
+): Promise<void> {
   if (opts.dryRun) {
     opts.removed.push(`would remove ${label}: ${target}`);
     return;
   }
   try {
     if (!fs.existsSync(target)) return;
-    fs.rmSync(target, { recursive: true, force: true });
+    await removeReleased(target);
     opts.removed.push(`removed ${label}: ${target}`);
   } catch (err) {
     opts.failures.push(`failed to remove ${label} ${target}: ${(err as Error).message}`);
@@ -290,22 +293,22 @@ function loadEntries(opts: {
   }
 }
 
-function removeSkillsForEntry(
+async function removeSkillsForEntry(
   entry: InstallRegistryEntry,
   opts: { dryRun: boolean; removed: string[]; failures: string[] },
-): void {
+): Promise<void> {
   if (!isSkillAgentType(entry.agent)) return;
 
   const isGlobal = entry.scope === "global";
   const cwd = entry.cwd ?? process.cwd();
   for (const skill of SKILLS) {
     const name = sanitizeName(skill);
-    removePath(
+    await removePath(
       path.join(getCanonicalSkillsDir(isGlobal, cwd), name),
       `${entry.scope} canonical skill ${name}`,
       opts,
     );
-    removePath(
+    await removePath(
       path.join(getSkillAgentDir(entry.agent, { global: isGlobal, cwd }), name),
       `${entry.agent} skill ${name}`,
       opts,
@@ -408,10 +411,10 @@ function escapeRegExp(input: string): string {
   return input.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function wipeState(
+async function wipeState(
   homeDir: string,
   opts: { dryRun: boolean; removed: string[]; failures: string[] },
-): void {
+): Promise<void> {
   const root = stateDir(homeDir);
   const db = path.join(root, "runphantom.db");
   const targets = [
@@ -420,28 +423,48 @@ function wipeState(
     `${db}-shm`,
     path.join(root, "runphantom.log"),
     path.join(root, "runphantom.startup.log"),
-    pidPath(homeDir),
-    portPath(homeDir),
+    pidFile(stateDir(homeDir)),
+    portFile(stateDir(homeDir)),
+    path.join(root, "daemons"),
     path.join(root, "bundles"),
     path.join(root, "migrations"),
     path.join(root, "updates"),
     path.join(root, "agents.json"),
     path.join(root, "replay-projects.json"),
     path.join(root, "active-workspace.json"),
+    path.join(root, "secrets.json"),
+    path.join(root, "agent-provider.json"),
+    path.join(root, "local-judge.json"),
+    path.join(root, "dataset-execution-policy.json"),
+    path.join(root, "browser-artifacts"),
+    path.join(root, "ui-cache"),
   ];
 
-  for (const target of targets) removePath(target, "Run Phantom state", opts);
+  for (const target of targets) await removePath(target, "Run Phantom state", opts);
 
-  // Replay command logs use the project basename in the filename, so glob.
+  // Replay command logs use the project basename in the filename, and each owner of the database has a lock file, so glob.
   try {
     for (const entry of fs.readdirSync(root)) {
-      if (/^replay-.*\.log$/.test(entry)) {
-        removePath(path.join(root, entry), "Run Phantom state", opts);
+      // This command holds the lock of the daemon, and removes that file when it lets go.
+      if (!opts.dryRun && entry === "runphantom.db.hook-owner.lock") continue;
+      // A crash while a key is saved can leave the temporary file with it.
+      if (/^replay-.*\.log$/.test(entry) || /^\.secrets\.json\..+\.tmp$/.test(entry) || /^runphantom\.db\.[\w.-]+\.lock$/.test(entry)) {
+        await removePath(path.join(root, entry), "Run Phantom state", opts);
       }
     }
   } catch {
     // State dir doesn't exist; nothing to scan.
   }
+}
+
+/** What this command leaves on the computer although a person may not expect it. */
+function keptData(homeDir: string, wiped: boolean): string[] {
+  const root = stateDir(homeDir), kept: string[] = [], own = path.join(root, "secrets.json");
+  const custom = process.env[RUNPHANTOM_SECRET_STORE_PATH_ENV]?.trim() ? secretStorePath() : null;
+  if (!wiped && fs.existsSync(own)) kept.push(`kept your saved provider keys in ${own}. Delete that file, or run uninstall with --wipe, to remove them`);
+  if (custom && custom !== own && fs.existsSync(custom)) kept.push(`kept your saved provider keys in ${custom}, which ${RUNPHANTOM_SECRET_STORE_PATH_ENV} names. Delete that file to remove them`);
+  if (wiped && fs.existsSync(path.join(root, "team"))) kept.push(`kept the data of the team service in ${path.join(root, "team")}. Delete that folder if nobody uses it any more`);
+  return kept;
 }
 
 function isSafeBinaryPath(execPath: string, homeDir: string): boolean {
@@ -481,19 +504,22 @@ export async function runUninstall(opts: RunUninstallOptions = {}): Promise<RunU
   const failures: string[] = [];
 
   await stopRunPhantomDaemon({
+    platform: opts.platform,
+    runCommand: opts.runCommand,
     homeDir,
     dryRun,
     removed,
     failures,
     timeoutMs: opts.stopTimeoutMs ?? 5_000,
   });
-  const daemonStopFailed = failures.length > 0;
+  let daemonStopFailed = failures.length > 0;
+  if (!daemonStopFailed) await stopReplayAgents(homeDir, { dryRun, removed, failures });
   let hookCleanupFailed = false;
   if (!dryRun && !daemonStopFailed) {
     try { const count = await removeConfiguredCodexHooks(homeDir); if (count) removed.push(`removed ${count} owned Codex hook installations`); }
     catch { hookCleanupFailed = true; failures.push("failed to remove owned Codex hooks; preserving installation state for retry"); }
-    try { const count = await removeConfiguredClaudeHooks(process.env.RUNPHANTOM_DB_PATH || path.join(homeDir, ".runphantom/runphantom.db")); if (count) removed.push(`revoked and removed ${count} owned Claude hook installations`); }
-    catch { hookCleanupFailed = true; failures.push("failed to revoke owned Claude hook installations; preserving installation state for retry"); }
+    try { const count = await whenDatabaseReleased(() => removeConfiguredClaudeHooks(process.env.RUNPHANTOM_DB_PATH || path.join(homeDir, ".runphantom/runphantom.db"))); if (count) removed.push(`revoked and removed ${count} owned Claude hook installations`); }
+    catch (error) { hookCleanupFailed = true; failures.push(`failed to revoke owned Claude hook installations${databaseReason(error)}; preserving installation state for retry`); }
   }
 
   removeStartup({ ...opts, homeDir, dryRun, removed, failures });
@@ -501,7 +527,7 @@ export async function runUninstall(opts: RunUninstallOptions = {}): Promise<RunU
   const { entries, registryLoaded } = loadEntries({ registryFile, homeDir, cwd, warnings });
   for (const entry of entries) {
     removeMcpForEntry(entry, homeDir, { dryRun, removed, failures });
-    removeSkillsForEntry(entry, { dryRun, removed, failures });
+    await removeSkillsForEntry(entry, { dryRun, removed, failures });
   }
 
   if (failures.length === 0 && registryLoaded) {
@@ -512,24 +538,36 @@ export async function runUninstall(opts: RunUninstallOptions = {}): Promise<RunU
 
   removeShellPathBlocks(homeDir, { dryRun, removed, failures });
 
+  // The steps above take a while, and what they waited for may have been a daemon that has started since.
+  const database = path.join(stateDir(homeDir), "runphantom.db");
+  let hold: ReturnType<typeof holdDatabase> = null, wiped = false;
+  if (wipe && !dryRun && !daemonStopFailed && !hookCleanupFailed) {
+    // Held until everything is deleted, so that no daemon starts to use what is about to go.
+    let reason = "";
+    if (await databaseReleased(database)) try { hold = holdDatabase(database); } catch (error) { reason = databaseReason(error) || " (unknown error)"; }
+    if (!hold) { daemonStopFailed = true; failures.push(reason ? `the lock beside ${database} could not be taken${reason}. Nothing in it was deleted; run uninstall again` : `a Run Phantom daemon has started and is still using ${database}. Stop it, then run uninstall again`); }
+  }
+  try {
   if (wipe && !daemonStopFailed && !hookCleanupFailed) {
-    wipeState(homeDir, { dryRun, removed, failures });
+    await wipeState(homeDir, { dryRun, removed, failures }); wiped = true;
   } else if (wipe) {
     warnings.push("skipped local state wipe because daemon or hook cleanup did not complete");
   }
 
-  if (!hookCleanupFailed) removeBinary(opts.execPath ?? process.execPath, homeDir, { dryRun, removed, warnings, failures });
-  else warnings.push("kept the Run Phantom binary for hook cleanup retry");
+  if (!daemonStopFailed && !hookCleanupFailed) removeBinary(opts.execPath ?? process.execPath, homeDir, { dryRun, removed, warnings, failures });
+  else warnings.push("kept the Run Phantom binary because daemon or hook cleanup must be retried");
+  } finally { hold?.release(wiped || undefined); }
 
   if (!dryRun) cleanupEmptyStateDirs(homeDir);
+  warnings.push(...keptData(homeDir, wipe && !daemonStopFailed && !hookCleanupFailed));
 
   return { ok: failures.length === 0, dryRun, removed, warnings, failures };
 }
 
 async function confirmUninstall(wipe: boolean): Promise<boolean> {
   const detail = wipe
-    ? "This will remove Run Phantom integrations, the binary, and all local trace data."
-    : "This will remove Run Phantom integrations and the binary. Local trace data will be preserved.";
+    ? "This will remove Run Phantom integrations, the binary, all local trace data, and your saved provider keys and settings."
+    : "This will remove Run Phantom integrations and the binary. Local trace data and saved provider keys will be preserved.";
   console.error(detail);
   const rl = createInterface({ input: process.stdin, output: process.stderr });
   try {

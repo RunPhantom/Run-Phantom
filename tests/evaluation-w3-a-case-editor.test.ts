@@ -49,7 +49,7 @@ describe("a check in the form", () => {
     const none = { ...runFacts(), snapshot: null };
     for (const option of CHECK_GROUPS.flatMap(group => group.options)) {
       const read = readCheck(option.create(none));
-      expect([option.id, read.ok]).toEqual([option.id, ["json", "errors", "shape"].includes(option.id)]);
+      expect([option.id, read.ok]).toEqual([option.id, ["json", "json-in-text", "errors", "shape"].includes(option.id)]);
       if (!read.ok) expect(read.problem).toMatch(/^[A-Z].*\.$/);
     }
     expect(readCheck({ kind: "calls", order: "same", extra: "forbid", calls: [{ name: "a", args: { match: "exact", value: undefined } }] })).toEqual({ ok: false, problem: "Correct the arguments of every call." });
@@ -95,14 +95,16 @@ describe("the words of a check", () => {
     expect(say({ kind: "errors", max: 0 })).toBe("No step fails");
     expect(say({ kind: "limit", measure: "toolCalls", tool: "a", min: 1, max: 1 })).toBe("a is called exactly once");
     expect(say({ kind: "limit", measure: "modelCalls", max: 1 })).toBe("Makes at most 1 model call");
-    expect(caseNameFor({ kind: "toolCount", name: "refund", groupBy: "", max: 1 })).toBe("refund is called more than once");
-    expect(caseNameFor({ kind: "errors", max: 0 }, ["refund"])).toBe("refund fails");
+    expect(caseNameFor({ kind: "toolCount", name: "refund", groupBy: "", max: 1 })).toBe("refund is called at most once");
+    expect(caseNameFor({ kind: "errors", max: 0 }, ["refund"])).toBe("refund works without an error");
+    expect(caseNameFor({ kind: "tools", operation: "sequence", names: ["check", "refund"] })).toBe("check comes before refund");
+    expect(caseNameFor({ kind: "tools", operation: "required", names: ["check"] })).toBe("check is called");
   });
   test("the picker finds checks by everyday words", () => {
     const ids = (query: string) => findChecks(query).flatMap(group => group.options.map(option => option.id));
     expect(ids("twice")).toEqual(["count"]);
     expect(ids("schema")).toEqual(["shape"]);
-    expect(ids("RESPONSE json")).toEqual(["json-field", "shape", "json"]);
+    expect(ids("RESPONSE json")).toEqual(["json-field", "shape", "json-in-text", "json"]);
     expect(ids("zzz")).toEqual([]);
   });
 });
@@ -130,6 +132,7 @@ describe("the cases of a dataset", () => {
     expect(filterCases(cases, "WHERE", "").map(item => item.id)).toEqual(["id-b"]);
     expect(filterCases(cases, "", "y").map(item => item.id)).toEqual(["id-b"]);
     expect([firstLine("\nWhere?\nHere"), firstLine(null), firstLine(" ")]).toEqual(["Where?", "No input", "Empty input"]);
-    expect(checksSummary(savable)).toBe("4 response, 5 tool, 3 limit, 1 from your code");
+    expect(checksSummary(savable)).toBe("13 checks: 4 response, 5 tool, 3 limit, 1 from your code");
+    expect(checksSummary([{ kind: "json" }])).toBe("1 check: response");
   });
 });

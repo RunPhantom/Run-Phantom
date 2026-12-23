@@ -1,13 +1,20 @@
 import { deriveCapturedAgentDefinitions } from "../agent-definitions";
 import { AGENT_DEFINITION_LIMITS } from "../agent-definitions-protocol";
 import { normalizeStoredSpan } from "../spans/normalize";
+import { libraryConversation } from "../spans/adapters/library-messages";
+import { genAiTextContent, lastGenAiReply } from "../spans/adapters/traceloop";
 import type { NormalizedSpan } from "../spans/normalized";
+import type { OtlpEvidence } from "../spans/otlp-evidence";
 import { outputCompletionEvidence, type OutputCompletion } from "../spans/completion";
 import { sanitizeWithReport } from "../verification/serialization";
-import { toolCoverageGap } from "./requested-tools";
+import { agentModelCalls, asksOnlyForOutput, toolCoverageGap, wroteWords } from "./requested-tools";
+import { isReplyless } from "./own-model-calls";
 import { receiptOf, wholeAttributes } from "./long-attributes";
+import { EMPTY_REPLY_CONTRADICTED, EMPTY_REPLY_UNPROVEN, emptyReplyGap, isCutStructure, isEmptyReply, isEmptyWrapper, isHash, isStartOf, statesEmptyReply } from "./empty-reply";
+import { endingGap, runEnding, type EndingEvidence } from "./run-ending";
+import { finishReasons } from "./run-review/conversation";
 import { noModelCall } from "./tool-evidence";
-import { modelEvents } from "./tool-requests";
+import { isResponseKey, modelEvents, type ModelEvents } from "./tool-requests";
 import { isMasked, isWithheld } from "./tool-response";
 import { EVALUATION_LIMITS as L, SNAPSHOT_VERSION, type Snapshot, type SnapshotRun, type SnapshotSpan, type ToolArgumentEvidence, type ToolResultEvidence } from "./protocol";
 import { EvaluationError, isToolName, parseId } from "./validation";
@@ -17,7 +24,7 @@ import { decimalSum } from "./decimal";
 import { addSnapshotExtras } from "./snapshot-extras";
 import { bytes, clipped, sanitizeSnapshotText } from "./snapshot-text";
 import { addAgentContext, agentContext, CONTEXT_MARK_BYTES } from "./agent-context";
-import { markPromptRun } from "./prompt-run-evidence";
+import { isPromptRun, markPromptRun } from "./prompt-run-evidence";
 
 export { sanitizeInput, sanitizeSnapshotText } from "./snapshot-text";
 
@@ -79,6 +86,12 @@ function textContentOnly(value: unknown, depth = 0): boolean {
   return obj.type === undefined && Object.keys(obj).every((key) => key === "text" || key === "content")
     && (typeof obj.text === "string" || typeof obj.content === "string");
 }
+/** A field that is not known, or one that holds more than text, could hold an image or a file. */
+function isPlainHumanMessage(kwargs: unknown): boolean {
+  if (!kwargs || typeof kwargs !== "object") return false;
+  const { content, additional_kwargs: more, response_metadata: metadata, type: _type, id: _id, name: _name, example: _example, ...unknown } = kwargs as Record<string, unknown>;
+  return textContentOnly(content) && [more ?? {}, metadata ?? {}, unknown].every((value) => typeof value === "object" && value !== null && !Object.keys(value).length);
+}
 function hasNonTextPrompt(value: unknown): boolean {
   if (typeof value !== "string") return false;
   let parsed: unknown;
@@ -86,7 +99,12 @@ function hasNonTextPrompt(value: unknown): boolean {
   const messages: unknown = Array.isArray(parsed) ? parsed : parsed && typeof parsed === "object"
     ? (parsed as Record<string, unknown>).messages ?? (parsed as Record<string, unknown>).items : undefined;
   if (!Array.isArray(messages)) return false;
-  return messages.some((message) => {
+  // LangChain sends prompts in batches. With one prompt in it, the batch is that prompt.
+  return (messages.length === 1 && Array.isArray(messages[0]) ? messages[0] : messages).some((message) => {
+    if (message?.type === "constructor" && Array.isArray(message.id)) {
+      const kind = message.id.at(-1);
+      return !["SystemMessage", "AIMessage", "ToolMessage", "FunctionMessage"].includes(kind) && (kind !== "HumanMessage" || !isPlainHumanMessage(message.kwargs));
+    }
     if (!message || typeof message !== "object" || ["system", "developer", "assistant", "tool"].includes(message.role)
       || ["function_call", "function_call_output"].includes(message.type)) return false;
     return !textContentOnly(message.parts ?? message.content);
@@ -107,6 +125,56 @@ function hasLossyUserInput(view: SpanView): boolean {
     }
   }
   return false;
+}
+
+/** What a step around an agent can state without holding any part of its work. A list of what is allowed, because the ways to record a reply cannot all be listed. */
+const STRUCTURAL = new Set(["openinference.span.kind", "graph.node.id", "graph.node.name", "graph.node.parent_id", "agent.name", "session.id", "user.id", "gen_ai.operation.name", "gen_ai.agent.name", "gen_ai.agent.id",
+  "gen_ai.conversation.id", "runphantom.event.id", "runphantom.event.name", "runphantom.user.id", "runphantom.conversation.id", "runphantom.replay.run_id"]);
+const ADDED_AT_CAPTURE = ["otel.scope.name", "otel.scope.version", "otel.status.code"];
+/** Whether the step says that it only groups others, was recorded in full, and states nothing but its place. */
+function isStructural(receipt: string | null, stored: Record<string, unknown>): boolean {
+  if (receipt === null || !["AGENT", "CHAIN"].includes(String(stored["openinference.span.kind"])) || !["undefined", "invoke_agent", "invoke_workflow"].includes(String(stored["gen_ai.operation.name"]))) return false;
+  try {
+    const { attributes, resource, scope, events, droppedAttributesCount, droppedEventsCount, capture } = JSON.parse(receipt) as OtlpEvidence;
+    const around = new Set([...resource?.attributes ?? [], ...scope?.attributes ?? []].map(({ key }) => key));
+    return attributes.every(({ key }) => STRUCTURAL.has(key)) && Object.keys(stored).every((key) => STRUCTURAL.has(key) || ADDED_AT_CAPTURE.includes(key) || around.has(key)) && !events.length && !droppedAttributesCount && !droppedEventsCount
+      && capture.droppedAttributes === 0 && capture.droppedEvents === 0 && capture.truncatedValues === 0 && capture.invalidValues === 0 && capture.redactedValues === 0;
+  } catch { return false; }
+}
+
+const OWN_TEXT = { input: ["runphantom.input", "traceloop.entity.input", "tool.input", "input.value"], output: ["runphantom.output", "traceloop.entity.output", "tool.output", "output.value"] };
+const IN_EVENTS = { input: /"name":\s?"gen_ai\.(?:user\.message|content\.prompt|client\.inference\.operation\.details)"/, output: /"name":\s?"gen_ai\.(?:choice|content\.completion|client\.inference\.operation\.details)"/ };
+/** Whether an agent step states its question or its reply only in messages, or as the result that every Pydantic AI agent states. Events that are too large to read can hold it as well. */
+const onlyInMessages = ({ row, attrs }: SpanView, side: "input" | "output"): boolean => !OWN_TEXT[side].some((key) => attrs[key] !== undefined) && (attrs[`gen_ai.${side}.messages`] !== undefined || side === "output" && attrs.final_result !== undefined || receiptOf(row) === null || IN_EVENTS[side].test(receiptOf(row)!));
+
+/** Whether a reply was read from span events of which some are missing. A response attribute can still hold all of it. */
+function hasCutEvents({ row, attrs, output }: SpanView, stored: ModelEvents | null): boolean {
+  if (output === null || stored && !stored.replyLost) return false;
+  const written = JSON.stringify(output).slice(1, -1);
+  if (Object.entries(attrs).some(([key, value]) => (isResponseKey(key) || key === "final_result") && value === output)) return false;
+  if (typeof attrs["gen_ai.output.messages"] === "string" && attrs["gen_ai.output.messages"].includes(`"${written}"`)) return false;
+  try { return normalizeStoredSpan({ ...row, output_payload: null }).outputPayload !== output; } catch { return true; }
+}
+
+/** The output of the outermost step that holds a reply, such as a graph below a web request. Null when several say something at the same height, or when a model call was made outside of it. Then it may only have made a title, or put the question in other words. */
+function replyAround(views: readonly SpanView[], ancestry: ReadonlyMap<string, readonly SpanView[]>): { value: string | null; holder: string | null } {
+  const holding = new Set(views.flatMap((view) => view.row.span_type === "LLM_GENERATION" ? ancestry.get(view.row.id)!.map((ancestor) => ancestor.row.id) : []));
+  const outputOf = (view: SpanView) => view.output ?? (typeof view.attrs["output.value"] === "string" ? view.attrs["output.value"] : null);
+  const saying = views.filter((view) => holding.has(view.row.id) && view.row.span_type !== "LLM_GENERATION" && view.row.span_type !== "TOOL_CALL" && !!outputOf(view)?.trim() && !ancestry.get(view.row.id)!.some((ancestor) => ancestor.row.span_type === "TOOL_CALL"));
+  const height = Math.min(...saying.map((view) => ancestry.get(view.row.id)!.length)), highest = saying.filter((view) => ancestry.get(view.row.id)!.length === height);
+  const own = views.filter((view) => view.row.span_type === "LLM_GENERATION" && !ancestry.get(view.row.id)!.some((ancestor) => ancestor.row.span_type === "TOOL_CALL"));
+  return highest.length === 1 && own.every((view) => ancestry.get(view.row.id)!.includes(highest[0])) ? { value: outputOf(highest[0]), holder: highest[0].row.id } : { value: null, holder: null };
+}
+
+/**
+ * An agent that began after `first` had ended and was given the same question, while its own step holds no reply. It can have taken over, or have
+ * named or judged the answer. Nothing recorded tells which, so neither reply is known to be the last word.
+ */
+function askedAgain(first: SpanView, agents: readonly SpanView[], calls: readonly SpanView[], ancestry: ReadonlyMap<string, readonly SpanView[]>): boolean {
+  const questions = (agent: SpanView) => calls.filter((call) => ancestry.get(call.row.id)!.includes(agent) && !isReplyless(call.attrs, call.output)).flatMap(({ normalized }) =>
+    normalized.kind === "llm" ? normalized.messages.flatMap(({ role, content }) => role === "user" && typeof content === "string" && content.trim() ? [content.trim()] : []) : []);
+  const own = new Set(questions(first));
+  return own.size > 0 && agents.some((agent) => agent !== first && agent.started !== null && agent.started >= first.ended! && questions(agent).some((question) => own.has(question)));
 }
 
 /** Build one immutable evaluation view from bounded SQL rows; never fetches data or contacts a provider. */
@@ -214,27 +282,57 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     && !ancestry.get(view.row.id)?.some((ancestor) => ancestor.row.span_type === "AGENT_ROOT" || ancestor.row.span_type === "TOOL_CALL"));
   // A subagent captured as a run of its own is the agent of that run.
   const isSubagent = (view: SpanView) => !!view.row.parent_span_id && (view.row.name === "agent.subagent" || view.attrs["runphantom.agent.role"] === "subagent" || !!view.attrs["runphantom.agent.parent_id"]);
-  const mainGenerations = generations.filter((view) => view.row.name !== "agent.subagent" && view.attrs["runphantom.agent.role"] !== "subagent"
+  const generationsOf = (agents: readonly SpanView[]) => generations.filter((view) => view.row.name !== "agent.subagent" && view.attrs["runphantom.agent.role"] !== "subagent"
     && !view.attrs["runphantom.agent.parent_id"] && !ancestry.get(view.row.id)?.some((ancestor) => ancestor.row.span_type === "TOOL_CALL"
       || ancestor.row.name === "agent.subagent" || ancestor.attrs["runphantom.agent.role"] === "subagent"
-      || ancestor.row.span_type === "AGENT_ROOT" && !agentRoots.includes(ancestor)));
+      || ancestor.row.span_type === "AGENT_ROOT" && !agents.includes(ancestor)));
+  let mainGenerations = generationsOf(agentRoots);
+  // Some SDKs put a silent workflow agent around the agent that does the work. Its question and reply stand for the run only if nothing
+  // outside of it could hold another: no text, no other agent, no model call and no tool.
+  let innerAgent: SpanView | undefined;
+  if (!mainGenerations.length && agentRoots.length === 1) {
+    const [outer] = agentRoots, inner = views.filter((view) => view.row.span_type === "AGENT_ROOT" && ancestry.get(view.row.id)!.find((ancestor) => ancestor.row.span_type === "AGENT_ROOT") === outer);
+    const silent = (view: SpanView) => view.attrsAvailable && view.input === null && view.output === null && !view.row.unavailable?.input && !view.row.unavailable?.output && view.row.name !== "agent.subagent"
+      && !["AGENT_ROOT", "LLM_GENERATION", "TOOL_CALL"].includes(view === outer ? "" : view.row.span_type ?? "") && isStructural(receiptOf(view.row), view.attrs);
+    if (inner.length === 1 && !isSubagent(inner[0]) && views.every((view) => view === inner[0] || ancestry.get(view.row.id)!.includes(inner[0]) || silent(view))) {
+      innerAgent = inner[0]; mainGenerations = generationsOf([outer, innerAgent]);
+    }
+  }
+  // With several agents, the model call that ended last shows which of them had the last word.
+  const speaker = innerAgent ?? (agentRoots.length === 1 ? agentRoots[0] : undefined);
+  if (speaker && (speaker.output === null || onlyInMessages(speaker, "output")) && !speaker.row.unavailable?.output) {
+    speaker.output ??= lastGenAiReply(speaker.attrs["gen_ai.output.messages"]) ?? null;
+    // Only the model call that streamed the text knows whether it is whole.
+    const written = speaker.output?.trim(), author = written && speaker.outputCompletion === "unconfirmed" ? mainGenerations.find((view) => view.output?.trim() === written) : undefined;
+    if (author) speaker.outputCompletion = author.outputCompletion;
+  }
+  const agentsWith = (text: "input" | "output") => {
+    // With several agents, the first and the last model call show who was asked and who had the last word. One of them may have stopped before its reply.
+    const own = agentRoots.filter((view) => view[text] !== null && (agentRoots.length === 1 || !onlyInMessages(view, text)));
+    return own.length || !innerAgent || innerAgent[text] === null ? own : [innerAgent];
+  };
   const generationProvenanceKnown = generations.every((view) => view.attrsAvailable
     && ancestry.get(view.row.id)!.every((ancestor) => ancestor.attrsAvailable));
 
   let selected: SpanView | undefined;
-  let source: Snapshot["output"]["source"] = "unavailable";
+  let source: Snapshot["output"]["source"] = "unavailable", overtaken: SpanView | undefined;
   if (outputSpanId !== undefined) {
     selected = byId.get(parseId(outputSpanId));
     if (!selected) throw new EvaluationError("Selected response span does not belong to this run");
     if (selected.output === null) throw new EvaluationError("Selected response span has no readable output payload");
     source = "selected";
   } else {
-    const rootOutputs = agentRoots.filter((view) => view.complete && view.output !== null);
-    if (rootOutputs.length === 1) { selected = rootOutputs[0]; source = "agentRoot"; }
+    const rootOutputs = agentsWith("output").filter((view) => view.complete);
+    if (rootOutputs.length === 1 && askedAgain(rootOutputs[0], agentRoots, mainGenerations, ancestry)) {
+      overtaken = rootOutputs[0];
+      warn("A second agent was asked the same question and its reply is not recorded; select the intended response span.");
+    } else if (rootOutputs.length === 1) { selected = rootOutputs[0]; source = "agentRoot"; }
     else if (rootOutputs.length > 1) warn("Multiple agent roots contain output; select the intended response span.");
     else if (generationProvenanceKnown) {
       const mainAncestors = new Set(mainGenerations.flatMap((view) => ancestry.get(view.row.id)!.map((ancestor) => ancestor.row.id)));
-      const leaves = mainGenerations.filter((view) => view.complete && !mainAncestors.has(view.row.id));
+      // A label or a picture that comes last is not what the agent answered.
+      const replying = mainGenerations.filter((view) => !isReplyless(view.attrs, view.output));
+      const leaves = (replying.length ? replying : mainGenerations).filter((view) => view.complete && !mainAncestors.has(view.row.id));
       const lastEnded = [...leaves].sort((a, b) => b.ended! - a.ended!).slice(0, 2);
       const terminal = leaves.filter((view) => {
         const latestOther = lastEnded[0] === view ? lastEnded[1] : lastEnded[0];
@@ -249,7 +347,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
   if (selected && (safeOutput.redacted || safeOutput.truncated || safeOutput.value === null)) warn("Selected response is redacted, truncated or unavailable.");
   if (selected?.outputCompletion === "unconfirmed") warn("The selected response lacks trustworthy completion evidence; its captured output remains inspectable but completion is unknown.");
   let input: string | null = null;
-  const rootInputs = agentRoots.filter((view) => view.input !== null);
+  const rootInputs = agentsWith("input");
   if (rootInputs.length === 1) {
     if (hasNonTextPrompt(rootInputs[0].input)) warn("Captured input contains unsupported non-text content; input matching is unavailable.");
     else input = text(rootInputs[0].input);
@@ -310,6 +408,8 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
       enclosing: (tool < 0 ? ancestors : ancestors.slice(0, tool)).map((ancestor) => ancestor.row.id), delegated: tool >= 0 || [view, ...ancestors].some(isSubagent) };
   });
   const gap = toolCoverageGap(requests);
+  const outputCut = !!selected && hasCutEvents(selected, requests[views.indexOf(selected)].events);
+  if (outputCut) warn("Part of the selected response may have been dropped by the exporter, so its text cannot be checked.");
   let unrecordedTools: string[] | undefined;
   const rootErrors = views.filter((view) => view.error && !view.row.parent_span_id && view.row.span_type === "AGENT_ROOT").length;
   const failedRoots = views.every((view) => view.statusKnown) && views.filter((view) => view.error).length > rootErrors ? rootErrors : 0;
@@ -326,10 +426,32 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     const absent = `The exporter recorded no response content for ${gap.silent} model call${gap.silent === 1 ? "" : "s"}, so checks that depend on an absent tool cannot be decided. Turn on content capture in the exporter to fix this.`;
     if (gap.silent) warn(absent);
     // An unfinished trace may still receive its model calls.
-    if (complete && gap.noModel) warn(`${noModelCall(tools.length > 0)}.`);
+    if (complete && gap.noModel) warn(`${noModelCall(tools.length > 0, !!gap.otherAgent)}.`);
     if (gap.unknown === "unnamed" || gap.unknown === "unreadable" || gap.names.length > 0) warn(gap.unknown === "unreadable" ? "Part of a model response may be redacted, cut, malformed, dropped or withheld, so it may hide a tool request. Checks that depend on an absent tool are inconclusive."
       : `The model requested a tool that has no recorded execution${unrecordedTools ? ` (${clipped(unrecordedTools.join(", "), L.MAX_NAME)})` : ""}. Checks that depend on it may be inconclusive.`);
   }
+  const emptyReply = isEmptyReply(safeOutput.value), modelCalls = emptyReply ? agentModelCalls(requests).flatMap(({ id, answered }) => { const view = byId.get(id); return view?.complete ? [{ view, answered }] : []; }) : [];
+  const last = modelCalls.reduce<typeof modelCalls[number] | undefined>((latest, call) => !latest || call.view.ended! >= latest.view.ended! ? call : latest, undefined);
+  // The last call recorded a whole empty response, or counts what it wrote. A count of 0 on both sides was not measured.
+  const wroteNothing = !!last && !last.answered && !last.view.error && (selected === last.view || selected?.row.span_type === "AGENT_ROOT")
+    && (statesEmptyReply(last.view.attrs["output.value"]) || last.view.outputTokens === 0 && (last.view.inputTokens ?? 0) > 0);
+  // A wrapper around a stream often records an empty reply, so an answer that a model call did write contradicts it.
+  // After a handoff another agent gives the reply.
+  const handedOver = emptyReply && generations.some((view) => view.complete && view.ended! > (last?.view.ended ?? 0) && !mainGenerations.includes(view) && requests.some((request) => request.id === view.row.id && wroteWords(request))
+    && !ancestry.get(view.row.id)!.some((ancestor) => ancestor.row.span_type === "TOOL_CALL") && !modelCalls.some((call) => call.view === view) && !isReplyless(view.attrs, view.output));
+  const contradicted = handedOver || !!last?.answered || !wroteNothing && !gap?.silent && modelCalls.some(({ answered }) => answered);
+  // Without such a statement, every call has to be known to have asked only for tools. Run Phantom writes the answer of its own prompt runs, so an empty one is what the model sent.
+  const provenEmpty = emptyReply && (!!run.prompt_only || isPromptRun(views.map((view) => view.attrs)) || !contradicted
+    && (wroteNothing || (gap?.unknown ?? null) === null && !gap?.silent && !gap?.noModel && modelCalls.some(({ view }) => !view.error)));
+  if (emptyReply && !provenEmpty) warn(contradicted ? EMPTY_REPLY_CONTRADICTED : EMPTY_REPLY_UNPROVEN);
+  const isCut = (view: SpanView) => isCutStructure(view.output) || Object.entries(view.attrs).some(([key, value]) => isResponseKey(key) && isCutStructure(value, key));
+  const writing = mainGenerations.filter((view) => view.complete && view.output !== null).sort((a, b) => b.ended! - a.ended!)[0] as SpanView | undefined;
+  // A tool can return a hash, and then the agent may answer with it.
+  const doubt = !selected || safeOutput.value === null || emptyReply ? undefined
+    : isCut(selected) || writing && writing !== selected && (isCut(writing) && writing.output === selected.output || typeof writing.output === "string" && typeof selected.output === "string" && isStartOf(selected.output, writing.output)) ? "cut" as const
+    : source === "agentRoot" && isEmptyWrapper(safeOutput.value) && !generations.some((view) => typeof view.output === "string" && view.output.trim() === safeOutput.value!.trim()) ? "empty" as const
+    : isHash(safeOutput.value) && !input?.includes(safeOutput.value.trim()) && !views.some((view) => view.row.span_type === "TOOL_CALL" && typeof view.output === "string" && view.output.includes(safeOutput.value!.trim())) ? "hashed" as const : undefined;
+  if (doubt) warn(emptyReplyGap({ value: safeOutput.value, spanId: null, source, complete: false, doubt })!);
   const groups = new Map<string, SpanView[]>();
   for (const view of generations) {
     const key = JSON.stringify([view.provider, view.model]);
@@ -339,11 +461,32 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     requests: group.length, errorSpans: group.every((view) => view.statusKnown) ? group.filter((view) => view.error).length : null,
     inputTokens: metric(group, "inputTokens"), outputTokens: metric(group, "outputTokens"), costUsd: metric(group, "cost") }));
   if (groups.size > models.length) { truncated = true; warn("Provider/model evidence list was bounded."); }
+  const requested = new Map(requests.map((request) => [request.id, request]));
+  // An agent step can state the words that the model said before a tool as if they were its reply. An event, a tool as the reason for
+  // the end, or a repeated text does not show that anything came after the tool, so the last model call decides.
+  // A long step does not show where its reply came from: its attributes are withheld, or events of it were left out.
+  const unknownOrigin = (view: SpanView) => !view.attrsAvailable || /"droppedEvents(?:Count)?":\s?[1-9]/.test(receiptOf(view.row) ?? "") && !OWN_TEXT.output.some((key) => view.attrs[key] !== undefined);
+  const stated = source === "agentRoot" && selected && (onlyInMessages(selected, "output") || unknownOrigin(selected)) && selected.attrs.final_result === undefined ? selected : undefined;
+  const onlyInEvent = !!stated && stated.output !== lastGenAiReply(stated.attrs["gen_ai.output.messages"]);
+  const beforeTool = !!stated && (onlyInEvent || /^(?:tool|function)/i.test(finishReasons(stated.attrs).at(-1) ?? "")
+    || generations.some((view) => [view.output, ...libraryConversation(view.attrs, requested.get(view.row.id)?.events?.events ?? []).output.map(genAiTextContent)].some((text) => text?.trim() === stated.output?.trim())));
+  // The stored copy of a long event is short, and a request for a tool may have stood in the rest. A reason for the end of the call tells.
+  const lastCall = mainGenerations.reduce<SpanView | undefined>((last, view) => !last || (view.ended ?? Infinity) >= (last.ended ?? Infinity) ? view : last, undefined);
+  const requestUnclear = onlyInEvent && onlyInMessages(stated!, "output") && gap?.unknown === "unreadable" && !!lastCall && !finishReasons(lastCall.attrs).length;
+  const evidence: EndingEvidence = { agents: new Set((innerAgent ? [innerAgent] : agentRoots).map((view) => view.row.id)), // The last own model call only stands in for a reply that nobody recorded.
+    reply: source === "agentRoot" || source === "selected" ? { value: selected!.output, spanId: selected!.row.id, holder: selected!.row.id, unrecorded: emptyReply && !provenEmpty || doubt === "empty" || beforeTool } : { ...replyAround(views, ancestry), spanId: null, unrecorded: true },
+    answersWithTool: (id) => { const request = requested.get(id); return !!request && asksOnlyForOutput(request); },
+    steps: views.map((view) => ({ id: view.row.id, type: view.row.span_type, failed: view.error, started: view.started, ended: view.ended, above: ancestry.get(view.row.id)!.map((ancestor) => ancestor.row.id),
+      attributes: view.attrsAvailable ? view.attrs : wholeAttributes(view.row), input: view.input, output: view.output,
+      events: requested.get(view.row.id)?.events?.events ?? [], lossy: requested.get(view.row.id)?.events?.lostAttributes ?? false })) };
+  // Either agent can have had the last word, so both have to have finished.
+  const firstEnding = overtaken ? runEnding({ ...evidence, reply: { value: overtaken.output, spanId: overtaken.row.id, holder: overtaken.row.id } }) : "finished", ending = firstEnding === "finished" ? runEnding(evidence) : firstEnding;
+  if (complete && ending !== "finished") warn(endingGap({ ending })!);
   const snapshot: Snapshot = {
     version: SNAPSHOT_VERSION, runId: run.id, runName: clipped(text(run.display_name ?? run.event_name ?? run.name ?? run.id) ?? "Unavailable", L.MAX_NAME), capturedAt: Date.now(),
-    complete, warnings, input, output: { value: safeOutput.value, spanId: selected?.row.id ?? null, source,
-      complete: complete && !!selected?.complete && selected.outputCompletion !== "unconfirmed" && safeOutput.value !== null && !safeOutput.redacted && !safeOutput.truncated },
-    tools, toolsComplete, ...(unrecordedTools ? { unrecordedTools } : {}), ...(gap?.unknown === "silent" ? { responseContentMissing: true as const } : {}), ...(modelCallMissing ? { modelCallMissing: true as const } : {}), ...(failedRoots ? { failedRoots } : {}), agentCalls: gap?.noModel ? "missing" : "recorded", ...(mentionedNames?.length && !crowded ? { mentionedNames } : {}), metrics: { inputTokens: metric(generations, "inputTokens"), outputTokens: metric(generations, "outputTokens"), totalTokens: metric(generations, "totalTokens"),
+    complete, spanCount: spans.length, warnings, input, output: { value: safeOutput.value, spanId: selected?.row.id ?? null, source,
+      complete: complete && !!selected?.complete && selected.outputCompletion !== "unconfirmed" && !outputCut && !requestUnclear && safeOutput.value !== null && !safeOutput.redacted && !safeOutput.truncated && !doubt && (!emptyReply || provenEmpty), ...(doubt ? { doubt } : {}), ...(provenEmpty ? { empty: true } : emptyReply && contradicted ? { empty: false } : {}) },
+    tools, toolsComplete, ...(unrecordedTools ? { unrecordedTools } : {}), ...(gap?.unknown === "silent" ? { responseContentMissing: true as const } : {}), ...(modelCallMissing ? { modelCallMissing: true as const, ...(gap?.otherAgent ? { otherAgentAsked: true as const } : {}) } : {}), ...(failedRoots ? { failedRoots } : {}), ending, agentCalls: gap?.noModel ? "missing" : "recorded", ...(mentionedNames?.length && !crowded ? { mentionedNames } : {}), metrics: { inputTokens: metric(generations, "inputTokens"), outputTokens: metric(generations, "outputTokens"), totalTokens: metric(generations, "totalTokens"),
       durationMs: complete ? Math.max(...views.map((view) => view.ended!)) - Math.min(...views.map((view) => view.started!)) : null,
       costUsd: metric(generations, "cost"), toolCalls: missing || crowded ? null : toolRows.length,
       errorSpans: views.every((view) => view.statusKnown) ? views.filter((view) => view.error).length : null },

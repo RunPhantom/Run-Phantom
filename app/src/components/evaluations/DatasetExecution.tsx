@@ -146,7 +146,7 @@ function DatasetExecutionForm({ revision, client = datasetExecutionApi, onUseCap
 
   return <section aria-label="Explicit dataset execution" className="min-w-0 space-y-3 border-y border-rp-line-muted py-4 text-13 leading-5 [overflow-wrap:anywhere]">
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <h2 className="text-sm font-semibold">Run the frozen dataset</h2>
+      <h2 className="text-sm font-semibold">Advanced: send each case once and inspect the calls</h2>
       <div className="flex flex-wrap gap-2">
         <Button ref={historyButton} variant="outline" size="sm" disabled={busy} loading={pending === "history"} onClick={() => open("history")}>
           <History aria-hidden="true" />Execution history
@@ -155,7 +155,7 @@ function DatasetExecutionForm({ revision, client = datasetExecutionApi, onUseCap
           onClick={() => { setExecution(null); setView(null); historyButton.current?.focus(); }}>Hide results</Button>}
       </div>
     </div>
-    <p className="max-w-3xl text-rp-ink-soft">Send the saved inputs from {revision.datasetName}, revision {revision.version}, to a local agent. The agent may use tools. Grading existing captured runs remains a separate action.</p>
+    <p className="max-w-3xl text-rp-ink-soft"><strong>Use Run and compare to test your agent.</strong> It saves a result and compares it. This part is for looking at single calls. It sends the saved inputs from {revision.datasetName}, revision {revision.version}, to a local agent. The agent may use tools. Grading existing captured runs remains a separate action.</p>
     <label className="flex min-h-10 items-center gap-2 font-medium">
       <input type="checkbox" checked={configuring} disabled={busy || running} onChange={event => event.target.checked ? open("setup") : setView(null)} />
       Enable explicit execution for this dataset
@@ -245,8 +245,8 @@ function ExecutionSetup({ revision, capabilities, busy, onStart, onRecheck }: {
     <div className="rounded-md border border-rp-wash-border bg-rp-wash px-4 py-3">
       <p className="font-medium">{plural(revision.cases.length, "saved case")} · Up to {plural((revision.cases.length - withheld) * attempts, "request")} · $0 authorized provider spend</p>
       <p className="mb-1 text-rp-ink-soft">The time limit includes queue time. Only a fresh matching trace can verify the result.</p>
-      {withheld > 0 && <p>{plural(withheld, "case")} with missing or withheld input will remain inconclusive.</p>}
-      {hasRubric && <p>Model rubrics stay inconclusive here. Run an experiment to use a model judge.</p>}
+      {withheld > 0 && <p>{plural(withheld, "case")} with missing or withheld input will show as could not check.</p>}
+      {hasRubric && <p>Model judges are not asked here. Use Run and compare for them.</p>}
       <label className="flex min-h-10 items-center gap-2 py-2"><input type="checkbox" checked={permission} disabled={busy || !selected?.available} onChange={event => setPermission(event.target.checked)} />
         I allow new endpoint and tool side effects for every case.
       </label>

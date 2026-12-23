@@ -7,7 +7,7 @@ import { Badge } from "../ui/badge";
 import { evaluationsApi, type Snapshot, type Status } from "../../api/evaluations";
 
 export const measurement = (value: number | null, suffix = "") => value === null ? "Unavailable" : `${value.toLocaleString(undefined, { maximumFractionDigits: 6 })}${suffix}`;
-export function Verdict({ status }: { status: Status | null }) { return <Badge tone={status === "pass" ? "success" : status === "fail" ? "danger" : status === "inconclusive" ? "warning" : "neutral"} className="text-xs font-semibold">{status === "pass" ? "Pass" : status === "fail" ? "Fail" : status === "inconclusive" ? "Inconclusive" : "Pending"}</Badge>; }
+export function Verdict({ status }: { status: Status | null }) { return <Badge tone={status === "pass" ? "success" : status === "fail" ? "danger" : status === "inconclusive" ? "warning" : "neutral"} className="text-xs font-semibold">{status === "pass" ? "Pass" : status === "fail" ? "Fail" : status === "inconclusive" ? "Could not check" : "Pending"}</Badge>; }
 export function ResponseSpanSelect({ runId, value, onChange, label = "Response span (optional)" }: { runId: string; value: string; onChange: (value: string) => void; label?: string }) {
   const spans = useQuery({
     queryKey: ["evaluations", "response-spans", runId],

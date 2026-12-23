@@ -6,6 +6,7 @@ import { isReasoningModel, judgeEvidence, judgeInputs } from "../../../../../src
 import { EVALUATION_LIMITS as L, type RubricRule, type Snapshot } from "../../../../../src/evaluations/protocol";
 import { COMPARISON_MODELS } from "../../../../../src/prompts/comparison-types";
 import { judgesApi } from "../../../api/evaluations-b";
+import { getSecretOverview } from "../../../api/secrets";
 import { Button } from "../../ui/button";
 import { fieldClassName, Input } from "../../ui/input";
 import { Field, Select } from "../field";
@@ -53,10 +54,10 @@ function SourceEvidence({ rule, source, expectedAnswer }: { rule: RubricRule; so
   if (!prompt || prompt.status === "missing") return <>
     <Warning>{rule.requirements ? "This run has no system prompt. The judge will not see your agent's own rules and can miss when they are broken. Write every rule that matters as a requirement, or capture the system prompt."
       : "This run has no system prompt, so a general rubric cannot be judged on it. Write separate requirements, or capture the system prompt."}</Warning>
-    {rule.requirements && evidence.gap !== null && <Warning>{`On this run the check would be inconclusive. ${evidence.gap}.`.replace(/\.\.$/, ".")}</Warning>}
+    {rule.requirements && evidence.gap !== null && <Warning>{`On this run the judge could not check this. ${evidence.gap}.`.replace(/\.\.$/, ".")}</Warning>}
   </>;
   return <>
-    {evidence.gap !== null && <Warning>{`On this run the check would be inconclusive. ${evidence.gap}.`.replace(/\.\.$/, ".")}</Warning>}
+    {evidence.gap !== null && <Warning>{`On this run the judge could not check this. ${evidence.gap}.`.replace(/\.\.$/, ".")}</Warning>}
     {prompt.status === "available" && <details className="judge-prompt"><summary>System prompt the judge will see</summary><pre tabIndex={0} aria-label="Captured system prompt">{prompt.values.join("\n\n")}</pre></details>}
   </>;
 }
@@ -64,7 +65,13 @@ function SourceEvidence({ rule, source, expectedAnswer }: { rule: RubricRule; so
 export function RubricForm({ draft, onChange, source, expectedAnswer = "" }: { draft: RubricDraft; onChange: (draft: RubricDraft) => void; source?: Snapshot | null; expectedAnswer?: string }) {
   const models = useId(), list = useRef<HTMLOListElement>(null), add = useRef<HTMLButtonElement>(null);
   const mode = modeOf(draft), rule = asRule(draft), { evidence = {}, requirements = [] } = draft, reasoning = isReasoningModel(rule);
-  const local = useQuery({ queryKey: ["evaluations", "judges", "local"], queryFn: ({ signal }) => judgesApi.local(signal), enabled: draft.provider === "local", staleTime: 0 });
+  const untouched = draft.provider === "openai" && draft.model === DEFAULT_JUDGE_MODEL && !draft.rubric && requirements.length === 1 && !requirements[0].text;
+  const local = useQuery({ queryKey: ["evaluations", "judges", "local"], queryFn: ({ signal }) => judgesApi.local(signal), enabled: draft.provider === "local" || untouched, staleTime: 0 });
+  const keys = useQuery({ queryKey: ["evaluations", "judges", "keys"], queryFn: getSecretOverview, retry: false });
+  const hostedKey = draft.provider === "local" || !keys.data ? null : keys.data.keys[draft.provider]?.configured === true;
+  const readyLocal = local.data?.available ? local.data.model : null, chosen = useRef(false);
+  // A new check starts with a judge that can answer. Whatever a person has chosen stays.
+  useEffect(() => { if (!chosen.current && untouched && hostedKey === false && readyLocal) { chosen.current = true; onChange({ ...draft, provider: "local", model: readyLocal }); } });
   const change = (patch: Partial<RubricDraft>) => {
     const next = { ...draft, ...patch };
     if (next.reasoning && !isReasoningModel(asRule(next))) delete next.reasoning;
@@ -76,6 +83,7 @@ export function RubricForm({ draft, onChange, source, expectedAnswer = "" }: { d
     else onChange({ ...rest, threshold: "1", model: draft.model || (draft.provider === "openai" ? DEFAULT_JUDGE_MODEL : ""), evidence: draft.evidence ?? { toolPath: true, toolResults: true }, ...(next === "requirements" ? { requirements: [{ id: "", text: "" }] } : {}), ...(draft.reasoning ? { reasoning: draft.reasoning } : {}) });
   }
   function chooseProvider(provider: RubricRule["provider"]) {
+    chosen.current = true;
     change({ provider, model: provider === "local" ? local.data?.model ?? "" : provider === "openai" && mode !== "score" ? DEFAULT_JUDGE_MODEL : "", ...(provider === "local" && !draft.evidence ? { evidence: {} } : {}) });
   }
   const setEvidence = (name: "toolPath" | "toolResults" | "expectedAnswer", on: boolean) => {
@@ -111,6 +119,7 @@ export function RubricForm({ draft, onChange, source, expectedAnswer = "" }: { d
     {mode === "general" && <Field label="Rubric" hint="Answered with one yes or no, using your agent's own system prompt."><textarea className={textarea} value={draft.rubric} maxLength={L.MAX_RUBRIC} placeholder="The agent followed its own rules, and its reply matches what the tools returned." onChange={event => change({ rubric: event.target.value })} /></Field>}
     {mode === "score" && <RubricPresets hasText={!!draft.rubric} onApply={text => change({ rubric: text })} />}
     <Field label="Judge provider"><Select value={draft.provider} onChange={event => chooseProvider(event.target.value as RubricRule["provider"])}><option value="openai">OpenAI</option><option value="anthropic">Anthropic</option>{mode !== "score" && <option value="local">Local model</option>}</Select></Field>
+    {hostedKey === false && <p role="status" className="rp-field-hint">No {PROVIDER_NAMES[draft.provider]} key is saved, so this judge cannot answer yet. Add one in Settings, or choose another provider.</p>}
     {draft.provider === "local" && <p role="status" className="rp-field-hint">{local.isLoading ? "Checking the local judge…" : local.isError ? "The local judge could not be checked." : local.data?.available ? "Runs on this machine. Not priced." : `${local.data?.reason}. Set it up in Settings, under Model judge.`}</p>}
     {draft.provider === "local" && localModel && localModel !== draft.model ? <Button type="button" size="sm" variant="outline" onClick={() => change({ model: localModel })}>Use {localModel}</Button> : null}
     <Field label="Judge model"><Input value={draft.model} onChange={event => change({ model: event.target.value })} placeholder="Exact model ID" maxLength={128} list={models} /></Field>

@@ -4,6 +4,7 @@ import { playScenarios } from "./helpers/scenarios";
 playScenarios("command-control", {
   consent: "nothing starts without consent, and no shell reads the arguments or the input",
   asked: "a person is asked first, and only a clear yes starts the command",
+  broken: "a command that ends well although its model call failed or was cut off does not pass",
   failing: "a command that fails for one case is named and blocks",
   hopeless: "a first run that fails without a proven reason stops the rest",
   hanging: "a command that hangs for one case is stopped with everything it started, and blocks",

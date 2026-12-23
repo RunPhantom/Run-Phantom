@@ -8,7 +8,7 @@
  * sprinkle of live events. Replays use the same tables and shapes real
  * ingestion produces, with no special UI path.
  */
-import { getDrizzleDb, upsertRun, insertSpan, upsertLiveEvent, deleteRun } from "./db";
+import { getDrizzleDb, runInTransaction, upsertRun, insertSpan, upsertLiveEvent, deleteRun } from "./db";
 
 type BroadcastFn = (event: string, data: unknown) => void;
 
@@ -643,23 +643,30 @@ function streamFixture(fixture: DemoFixture, startDelayMs: number, broadcast?: B
     const spanIdMap = buildSpanIdMap(runId, fixture);
     const root = fixture.spans.find((span) => !span.parentId);
 
-    upsertDemoRun(fixture, runId, startWall, startWall);
-    if (root) insertDemoSpan(root, runId, spanIdMap, startWall, false);
+    // One commit for each step. Every commit waits for the disk, and a replay has hundreds of steps.
+    runInTransaction(() => {
+      upsertDemoRun(fixture, runId, startWall, startWall);
+      if (root) insertDemoSpan(root, runId, spanIdMap, startWall, false);
+    });
     broadcast?.("spans", { runIds: [runId], count: root ? 1 : 0 });
 
     for (const span of fixture.spans) {
       if (span === root) continue;
       if (span.spanType === "LLM_GENERATION") {
         scheduleReplay(span.startOffsetMs, () => {
-          upsertDemoRun(fixture, runId, startWall, startWall + span.startOffsetMs);
-          insertDemoSpan(span, runId, spanIdMap, startWall, false);
+          runInTransaction(() => {
+            upsertDemoRun(fixture, runId, startWall, startWall + span.startOffsetMs);
+            insertDemoSpan(span, runId, spanIdMap, startWall, false);
+          });
           broadcast?.("spans", { runIds: [runId], count: 1 });
         });
       }
 
       scheduleReplay(span.endOffsetMs, () => {
-        upsertDemoRun(fixture, runId, startWall, startWall + span.endOffsetMs);
-        insertDemoSpan(span, runId, spanIdMap, startWall, true);
+        runInTransaction(() => {
+          upsertDemoRun(fixture, runId, startWall, startWall + span.endOffsetMs);
+          insertDemoSpan(span, runId, spanIdMap, startWall, true);
+        });
         broadcast?.("spans", { runIds: [runId], count: 1 });
       });
     }
@@ -675,8 +682,11 @@ function streamFixture(fixture: DemoFixture, startDelayMs: number, broadcast?: B
           timestamp: startWall + live.atOffsetMs,
           metadata: live.metadata,
         };
-        const persistedId = upsertLiveEvent(event);
-        upsertDemoRun(fixture, runId, startWall, startWall + live.atOffsetMs);
+        const persistedId = runInTransaction(() => {
+          const id = upsertLiveEvent(event);
+          upsertDemoRun(fixture, runId, startWall, startWall + live.atOffsetMs);
+          return id;
+        });
         broadcast?.("live", {
           persistedId,
           traceId: event.traceId,
@@ -691,8 +701,10 @@ function streamFixture(fixture: DemoFixture, startDelayMs: number, broadcast?: B
 
     if (root) {
       scheduleReplay(root.endOffsetMs, () => {
-        upsertDemoRun(fixture, runId, startWall, startWall + root.endOffsetMs);
-        insertDemoSpan(root, runId, spanIdMap, startWall, true);
+        runInTransaction(() => {
+          upsertDemoRun(fixture, runId, startWall, startWall + root.endOffsetMs);
+          insertDemoSpan(root, runId, spanIdMap, startWall, true);
+        });
         broadcast?.("spans", { runIds: [runId], count: fixture.spans.length });
       });
     }

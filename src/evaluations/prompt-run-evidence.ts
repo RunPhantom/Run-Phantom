@@ -15,9 +15,12 @@ function reasons(value: unknown): unknown[] {
   return Array.isArray(list) ? list : [list];
 }
 
+type Attributes = Readonly<Record<string, unknown>>;
+export const isPromptRun = (spans: readonly Attributes[]): boolean => spans.some(attributes => MARKS.some(mark => Object.hasOwn(attributes, mark)));
+
 /** A prompt that Run Phantom sent by itself never ran the agent, and an answer that was cut proves nothing about the rest. */
-export function markPromptRun(snapshot: Snapshot, spans: ReadonlyArray<Readonly<Record<string, unknown>>>, promptOnly: boolean): void {
-  if (!promptOnly && !spans.some(attributes => MARKS.some(mark => Object.hasOwn(attributes, mark)))) return;
+export function markPromptRun(snapshot: Snapshot, spans: readonly Attributes[], promptOnly: boolean): void {
+  if (!promptOnly && !isPromptRun(spans)) return;
   snapshot.origin = "promptRun";
   const given = spans.flatMap(attributes => Object.hasOwn(attributes, "gen_ai.response.finish_reasons") ? reasons(attributes["gen_ai.response.finish_reasons"]) : []);
   if (given.length && given.every(reason => typeof reason === "string" && FINISHED.has(reason.toLowerCase()))) return;

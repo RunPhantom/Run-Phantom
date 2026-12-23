@@ -42,3 +42,24 @@ export function normalizeMarkdownBullets(text: string): string {
     return next;
   }).join("\n");
 }
+
+/** Convert self-closing XML tags like <User text="abc" id="xyz"/> to inline code */
+export function escapeXmlTags(text: string): string {
+  const opening = /<[A-Z]\w*\s/g;
+  let escaped = "", from = 0, end = -1;
+  for (let tag = opening.exec(text); tag; tag = opening.exec(text)) {
+    const attributes = opening.lastIndex;
+    // Searched once for all tags before it, however many never close.
+    if (end < attributes) end = text.indexOf(">", attributes);
+    if (end < 0) break;
+    if (end === attributes || text[end - 1] !== "/") continue;
+    escaped += `${text.slice(from, tag.index)}\`${text.slice(tag.index, end + 1)}\``;
+    from = opening.lastIndex = end + 1;
+  }
+  return escaped + text.slice(from);
+}
+
+/** A number and a dot alone on a line would become an empty list item. */
+export function escapeEmptyOrderedListMarkers(text: string): string {
+  return text.replace(/^([ \t]*\d+)\.[ \t]*$/gm, "$1\\.");
+}

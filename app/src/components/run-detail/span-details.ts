@@ -40,7 +40,7 @@ export function availableTools(attrs: Attributes | null): string[] {
   return names;
 }
 
-const MARKDOWN_HINT = /(^|\n)\s{0,3}(#{1,6}\s|[-*+]\s|\d+\.\s|>\s|```)|\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^\]\n]+\]\([^)\s]+\)|\n\|[^\n]*\|/;
+const MARKDOWN_HINT = /(^|\n)\s{0,3}(#{1,6}\s|[-*+]\s|\d+\.\s|>\s|```)|\*\*[^*\n]+\*\*|`[^`\n]+`|\[[^[\]\n]+\]\([^()\s]+[()]|\n\|[^\n]*\|/;
 
 export function looksLikeMarkdown(text: string): boolean {
   return MARKDOWN_HINT.test(text);

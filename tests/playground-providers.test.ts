@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { readSse, ResponseLimitError } from "../src/playground/sse";
-import { classifyHttpError, playgroundError, sanitizeProviderMessage } from "../src/playground/providers";
+import { buildProviderRequest, classifyHttpError, playgroundError, sanitizeProviderMessage } from "../src/playground/providers";
 import { parsePlaygroundRunRequest } from "../src/playground/protocol";
 
 function body(chunks: string[]): ReadableStream<Uint8Array> {
@@ -29,7 +29,7 @@ describe("event-stream parser", () => {
 
 describe("provider error classification", () => {
   test("drops the provider's text for auth errors so a masked key fragment never reaches the UI", () => {
-    const target = { provider: "openai", model: "gpt-5-nano" } as const;
+    const target = { provider: "openai", model: "gpt-5.4-nano" } as const;
     const masked = "Incorrect API key provided: zzBOGUSK********************XYZW.";
     expect(playgroundError("auth", target, { providerMessage: masked, httpStatus: 401 })).toMatchObject({ kind: "auth", providerMessage: null, httpStatus: 401 });
     expect(playgroundError("quota", target, { providerMessage: "You exceeded your current quota.", httpStatus: 429 }).providerMessage).toBe("You exceeded your current quota.");
@@ -54,6 +54,32 @@ describe("provider error classification", () => {
   });
 });
 
+describe("OpenAI reasoning effort", () => {
+  const build = (model: string, params: Record<string, unknown>, tools: unknown[] = []) => {
+    const request = parsePlaygroundRunRequest({ provider: "openai", model, messages: [{ role: "user", content: "hi" }], params, tools });
+    const { body, sent, warnings } = buildProviderRequest(request, request.targets[0]!, "synthetic-key");
+    const { temperature, reasoning_effort } = body as Record<string, unknown>;
+    return { temperature, reasoning_effort, sent, warnings };
+  };
+  const ping = [{ name: "ping" }];
+
+  test("GPT-5.4 models get a temperature, with or without tools, when no effort is set", () => {
+    for (const model of ["gpt-5.4-nano", "gpt-5.4-mini"]) for (const tools of [[], ping]) {
+      expect(build(model, { temperature: 0.4 }, tools)).toEqual({ temperature: 0.4, reasoning_effort: undefined, sent: { temperature: 0.4, maxOutputTokens: 1024, reasoningEffort: null }, warnings: [] });
+    }
+  });
+
+  test("an effort is sent alone; tools win over it and it wins over a temperature", () => {
+    for (const model of ["gpt-5.4-nano", "gpt-5.4-mini"]) {
+      expect(build(model, { reasoningEffort: "high" })).toMatchObject({ temperature: undefined, reasoning_effort: "high", warnings: [] });
+      expect(build(model, { reasoningEffort: "low", temperature: 0.4 })).toMatchObject({ temperature: undefined, reasoning_effort: "low", sent: { temperature: null, reasoningEffort: "low" },
+        warnings: [`${model} does not take a temperature together with a reasoning effort, so it was sent without a temperature.`] });
+      expect(build(model, { reasoningEffort: "low", temperature: 0.4 }, ping)).toMatchObject({ temperature: 0.4, reasoning_effort: undefined, sent: { temperature: 0.4, reasoningEffort: null },
+        warnings: [`${model} does not take a reasoning effort together with tools, so it was sent without a reasoning effort.`] });
+    }
+  });
+});
+
 describe("request validation", () => {
   test("accepts the shorthand single target and fills defaults", () => {
     expect(parsePlaygroundRunRequest({ provider: "gemini", model: "gemini-2.5-flash-lite", messages: [{ role: "user", content: "hi" }] })).toEqual({
@@ -63,7 +89,7 @@ describe("request validation", () => {
   });
 
   test("rejects a tool answer that names a different tool than the call it answers", () => {
-    expect(() => parsePlaygroundRunRequest({ provider: "openai", model: "gpt-5-nano", messages: [
+    expect(() => parsePlaygroundRunRequest({ provider: "openai", model: "gpt-5.4-nano", messages: [
       { role: "user", content: "x" }, { role: "assistant", content: "", toolCalls: [{ id: "c1", name: "a" }] }, { role: "tool", toolCallId: "c1", name: "b", content: "r" },
     ] })).toThrow("names tool");
   });

@@ -112,7 +112,24 @@ test("the empty page offers real failures and no invented queues", async ({ page
   await page.reload();
   await page.getByRole("link", { name: "Review support-agent: Refund order 249" }).click();
   await expect(page).toHaveURL(new RegExp(`runId=${run}$`));
-  await expect(page.getByText("Choose or create a queue to review the linked run.", { exact: false })).toBeVisible();
+  const linked = page.getByRole("region", { name: "Review this run" });
+  await expect(linked).toContainText("Refund order 249");
+  await expect(page.getByRole("heading", { name: "Nothing to review yet" })).toHaveCount(0);
+  expect(await (await fetch(`${runPhantom.url}/api/review-queues`)).json()).toEqual([]);
+  await expect(linked.getByRole("link", { name: "create a regression case" })).toHaveAttribute("href", `/evaluations/cases/new?runId=${run}`);
+  await linked.getByRole("button", { name: "Start review" }).click();
+  await expect(page.getByRole("region", { name: "Captured run" })).toContainText("Refund order 249");
+  await expect(page.getByRole("textbox", { name: "Expected response (required)" })).toHaveAccessibleDescription(/passes only when the reply is exactly this text/);
+  await expect(page.getByText("Revision 1 · Draft")).toBeFocused();
+  await expect(page.getByRole("region", { name: "Captured run" })).toBeInViewport();
+  await page.getByRole("textbox", { name: "Expected response (required)" }).fill("The refund is waiting for the payment provider.");
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  const promotion = page.getByRole("region", { name: "Dataset promotion" });
+  await expect(promotion.getByRole("textbox", { name: "Dataset name" })).toHaveValue("support-agent cases");
+  await promotion.getByRole("button", { name: "Add approved items to dataset" }).click();
+  await expect(promotion).toContainText("1 case added");
+  await promotion.getByRole("link", { name: "Open saved dataset revision" }).click();
+  await expect(page.getByRole("heading", { name: "support-agent cases", level: 1 })).toBeVisible();
 });
 
 test("quick steps are not lost, drafts on other pages are counted, and adding blocks leaving", async ({ page, runPhantom }) => {
@@ -262,4 +279,34 @@ test("a case that fails twice in a row is still offered, and a broken list does 
   await page.getByRole("button", { name: "Add 1 run" }).click();
   await expect(page.getByText("1 run is now in this queue.", { exact: false })).toBeVisible();
   await expect(page.getByRole("alert")).toContainText("The list could not be read again.");
+});
+
+test("another queue opens without the started item, and a dataset is made once and offered after a failed load", async ({ page, runPhantom }) => {
+  const { url } = runPhantom, run = "e3000000000000000000000000000009", datasets = "**/api/evaluations/datasets";
+  await sendRun(url, run, MINUTE, answered("Refund order 250", "Done."));
+  await queueFrom(url, "Other");
+  await page.route(datasets, route => route.fulfill({ status: 500, json: { error: "Busy" } }));
+  await page.goto(`${url}/review-queues?runId=${run}`);
+  const linked = page.getByRole("region", { name: "Review this run" }), promotion = page.getByRole("region", { name: "Dataset promotion" });
+  await linked.getByRole("combobox", { name: "Review queue" }).selectOption({ label: "New queue: Runs to review" });
+  await linked.getByRole("button", { name: "Start review" }).click();
+  await expect(page.getByRole("region", { name: "Captured run" })).toContainText("Refund order 250");
+  await page.getByRole("button", { name: "Open queue Other" }).click();
+  await expect(page.getByRole("region", { name: "Queue items" })).toContainText("No items here yet.");
+  await expect(page.getByText("Review item not found")).toHaveCount(0);
+  await page.getByRole("button", { name: "Open queue Runs to review" }).click();
+  await page.getByRole("textbox", { name: "Expected response (required)" }).fill("Refunded.");
+  await page.getByRole("button", { name: "Approve", exact: true }).click();
+  await expect(page.getByText("Revision 2 · Approved").or(page.getByText("Revision 3 · Approved"))).toBeVisible();
+  await page.unroute(datasets);
+  await promotion.getByRole("button", { name: "Refresh datasets" }).click();
+  await promotion.getByRole("combobox", { name: "Destination dataset" }).selectOption("new");
+  await promotion.getByRole("textbox", { name: "Dataset name" }).fill("Once");
+  await page.route("**/promot*", route => route.fulfill({ status: 409, json: { error: { message: "Try again", code: "conflict" } } }), { times: 1 });
+  await promotion.getByRole("button", { name: "Add approved items to dataset" }).click();
+  await expect(page.getByRole("alert").filter({ hasText: "Try again" })).toBeVisible();
+  await promotion.getByRole("button", { name: "Add approved items to dataset" }).click();
+  await expect(promotion).toContainText("1 case added");
+  const saved = await (await fetch(`${url}/api/evaluations/datasets`)).json() as Array<{ name: string }>;
+  expect(saved.map(item => item.name)).toEqual(["Once"]);
 });

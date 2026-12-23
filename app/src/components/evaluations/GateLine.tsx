@@ -9,7 +9,7 @@ import { CopyText } from "./outcome";
 import { gateCommand } from "./results-model";
 
 const LABELS = { passes: "Passes", blocked: "Blocked", noDecision: "No decision" } as const, ICONS = { passes: ShieldCheck, blocked: Ban, noDecision: CircleHelp };
-const STATES = { met: "Met", notMet: "Not met", unknown: "Unknown" } as const;
+const STATES = { met: "Met", notMet: "Not met", unknown: "Could not check" } as const;
 const LIMITS = [{ key: "durationMs", label: "Most extra time per case (ms)" }, { key: "totalTokens", label: "Most extra tokens per case" }, { key: "costUsd", label: "Most extra cost per case (USD)" }] as const;
 type LimitText = Partial<Record<keyof GateLimits, string>>;
 
@@ -32,7 +32,7 @@ export function GateLine({ view, running, baseline, onOpenCase }: { view: Releas
   const Icon = ICONS[result.decision], names = new Map(evidence.cases.map(item => [item.caseId, item.caseName])), worse = result.requirements.find(item => item.id === "noRegressions")?.caseIds.length ?? 0;
   const strength = view.comparison && changeStrength(view.comparison.summary, worse - result.counts.regressions - result.counts.newFailures);
   return <section aria-label="Release gate" className="gate-line" data-decision={result.decision}>
-    <div className="gate-head"><p className="gate-verdict"><Icon aria-hidden="true" /><span>Release gate</span><strong>{running ? "Waiting" : LABELS[result.decision]}</strong></p>
+    <div className="gate-head"><p className="gate-verdict"><Icon aria-hidden="true" /><span>Release gate</span><strong>{running ? "Waiting" : evidence.problems.includes("outdated") ? "Out of date" : LABELS[result.decision]}</strong></p>
       <p role="status" className="gate-summary">{running ? "This experiment is still running." : result.summary}</p>
       <CopyText label="Copy CI command" text={gateCommand(view.candidateId, baseline, limits)} disabled={invalid.length > 0} /></div>
     {!!result.removedCases.length && <p className="[overflow-wrap:anywhere]">{removedSentence(result.removedCases.length)}: {result.removedCases.join(", ")}</p>}

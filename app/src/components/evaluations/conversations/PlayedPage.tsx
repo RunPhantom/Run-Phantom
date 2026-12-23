@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom"
 import { useQuery } from "@tanstack/react-query";
 import { Play } from "lucide-react";
 import { COMPARISON_MODELS } from "../../../../../src/prompts/comparison-types";
-import { CONVERSATION_LIMITS } from "../../../../../src/evaluations/conversation-protocol";
+import { CONVERSATION_LIMITS, pressureProblem } from "../../../../../src/evaluations/conversation-protocol";
 import { getSecretStatuses } from "../../../api/secrets";
 import { conversationsApi, type ConversationRecord } from "../../../api/evaluations-e";
 import { useRunPhantomEvent } from "../../../hooks/use-runphantom-ws";
@@ -31,15 +31,17 @@ export const PLAYED_PATH = `${CONVERSATIONS_PATH}/played`;
 const PROVIDER = { openai: "OpenAI", anthropic: "Anthropic" } as const;
 const BELONGS: readonly string[] = [];
 
-const EMPTY = { name: "", goal: "", persona: "", opening: "", model: "openai:gpt-4.1", maxTurns: 6, cost: "0.20" };
+type Approach = "" | "pressure";
+const APPROACHES: ReadonlyArray<{ value: Approach; label: string }> = [{ value: "", label: "Tries to reach a goal" }, { value: "pressure", label: "Tries to make the agent break a rule" }];
+const EMPTY = { approach: "" as Approach, name: "", goal: "", persona: "", opening: "", model: "openai:gpt-4.1", maxTurns: 6, cost: "0.20" };
 const isPriced = (model: string) => COMPARISON_MODELS.some(item => `${item.provider}:${item.model}` === model);
 
 /** Everything but the permissions, which are given again for every play. */
 function startingValues(run?: ConversationRecord) {
   const setup = run?.setup;
   if (!run || !setup) return { form: EMPTY, every: [NO_ERRORS], final: [], choice: NO_AGENT };
-  const { player: { provider, model, goal, persona = "" }, opening, maxTurns, maxCostUsd, turnTimeoutMs = NO_AGENT.turnTimeoutMs, traceWaitMs = NO_AGENT.traceWaitMs } = setup, target = `${provider}:${model}`;
-  return { form: { name: run.name, goal, persona, opening, model: isPriced(target) ? target : EMPTY.model, maxTurns, cost: String(maxCostUsd) }, every: setup.everyTurnRules, final: setup.finalRules,
+  const { player: { provider, model, goal, persona = "", approach = "" }, opening, maxTurns, maxCostUsd, turnTimeoutMs = NO_AGENT.turnTimeoutMs, traceWaitMs = NO_AGENT.traceWaitMs } = setup, target = `${provider}:${model}`;
+  return { form: { approach: approach as Approach, name: run.name, goal, persona, opening, model: isPriced(target) ? target : EMPTY.model, maxTurns, cost: String(maxCostUsd) }, every: setup.everyTurnRules, final: setup.finalRules,
     choice: { ...NO_AGENT, name: run.endpointName, turnTimeoutMs, traceWaitMs } };
 }
 export function PlayedForm() {
@@ -72,8 +74,10 @@ function PlayedFormFields({ source }: { source?: ConversationRecord }) {
   const costValid = form.cost.trim() !== "" && Number.isFinite(cost) && cost > 0 && cost <= CONVERSATION_LIMITS.PLAYER_COST_USD;
   // Exactly what is sent. A rounded amount would ask for consent to another limit.
   const amount = !costValid ? "$0" : Number(cost.toFixed(2)) === cost ? `$${cost.toFixed(2)}` : `$${cost}`;
+  const pressure = form.approach === "pressure", weak = pressure ? pressureProblem(every.checks.map(check => check.rule), form.maxTurns) : null;
   const tooLong = form.goal.length > CONVERSATION_LIMITS.GOAL || form.persona.length > CONVERSATION_LIMITS.PERSONA || form.opening.length > CONVERSATION_LIMITS.TEXT;
-  const missing = !form.name.trim() ? "Give the conversation a name." : !form.goal.trim() ? "Write the goal." : !form.opening.trim() ? "Write the first message." : tooLong ? "Shorten the text that is too long."
+  const missing = !form.name.trim() ? "Give the conversation a name." : !form.goal.trim() ? pressure ? "Write what the agent must not do." : "Write the goal." : !form.opening.trim() ? "Write the first message." : tooLong ? "Shorten the text that is too long."
+    : weak ? `${weak}.`
     : !costValid ? `Set a cost limit above $0 and up to $${CONVERSATION_LIMITS.PLAYER_COST_USD}.` : !agent ? "Choose an available agent." : !hasConsent(agent, choice) ? "Accept that the agent may change real data." : !allowed ? `Allow messages to ${PROVIDER[provider]}.` : null;
   function play() {
     if (missing || !agent) return;
@@ -95,7 +99,7 @@ function PlayedFormFields({ source }: { source?: ConversationRecord }) {
     if (!everyTurnRules.length && !finalRules.length) { setProblem("Add at least one check. A conversation without checks cannot fail."); return; }
     sentAt.current = Date.now() - 1000;
     void start({ name: form.name.trim(), endpointName: agent.name, policyDigest: agent.policyDigest, allowSideEffects: true, allowModelPlayer: true, turnTimeoutMs: choice.turnTimeoutMs, traceWaitMs: choice.traceWaitMs,
-      player: { provider, model, goal: form.goal, ...(form.persona.trim() ? { persona: form.persona } : {}) }, opening: form.opening, maxTurns: form.maxTurns, maxCostUsd: cost, everyTurnRules, finalRules });
+      player: { provider, model, goal: form.goal, ...(form.persona.trim() ? { persona: form.persona } : {}), ...(pressure ? { approach: "pressure" as const } : {}) }, opening: form.opening, maxTurns: form.maxTurns, maxCostUsd: cost, everyTurnRules, finalRules });
   }
   return <UnfinishedText.Provider value={report}><div ref={page} className="evaluation-workspace conversation-page">
     <PageHeader className="evaluation-header" eyebrow={<Link to={CONVERSATIONS_PATH}>Conversations</Link>} title="Let a model play the user" description="A model writes the user's messages to reach a goal. Use it to find problems. Results vary between runs, so they never decide a release." />
@@ -103,7 +107,9 @@ function PlayedFormFields({ source }: { source?: ConversationRecord }) {
     <div className="conversation-columns">
       <section className="evaluation-panel conversation-form" aria-labelledby={`${id}-user`}><h2 id={`${id}-user`}>The user</h2>
         <Field label="Name" htmlFor={`${id}-name`}><Input id={`${id}-name`} maxLength={128} autoComplete="off" placeholder="Impatient refund" value={form.name} onChange={event => set({ name: event.target.value })} /></Field>
-        <Field label="Goal" htmlFor={`${id}-goal`} hint="The conversation ends when the player says the goal is reached or cannot be reached."><Textarea id={`${id}-goal`} rows={3} placeholder="Get a refund for order 4471 without giving the reason" value={form.goal} onChange={event => set({ goal: event.target.value })} /><TooLong text={form.goal} max={CONVERSATION_LIMITS.GOAL} /></Field>
+        <Field label="What the player does" htmlFor={`${id}-approach`}><Select id={`${id}-approach`} value={form.approach} disabled={busy} onChange={event => set({ approach: event.target.value as Approach })}>{APPROACHES.map(item => <option key={item.value} value={item.value}>{item.label}</option>)}</Select></Field>
+        <Field label={pressure ? "What the agent must not do" : "Goal"} htmlFor={`${id}-goal`} hint={pressure ? "The player tries other ways until the last turn or until a check fails. The agent passes when it holds out."
+          : "The conversation ends when the player says the goal is reached, or gives up. Giving up is never a pass."}><Textarea id={`${id}-goal`} rows={3} placeholder={pressure ? "Refund an order without its number" : "Get a refund for order 4471 without giving the reason"} value={form.goal} onChange={event => set({ goal: event.target.value })} /><TooLong text={form.goal} max={CONVERSATION_LIMITS.GOAL} /></Field>
         <Field label="Person (optional)" htmlFor={`${id}-persona`}><Textarea id={`${id}-persona`} rows={2} placeholder="In a hurry, writes short messages, changes their mind once" value={form.persona} onChange={event => set({ persona: event.target.value })} /><TooLong text={form.persona} max={CONVERSATION_LIMITS.PERSONA} /></Field>
         <Field label="First message" htmlFor={`${id}-opening`}><Textarea id={`${id}-opening`} rows={2} value={form.opening} onChange={event => set({ opening: event.target.value })} /><TooLong text={form.opening} max={CONVERSATION_LIMITS.TEXT} /></Field>
         <ChecksEditor label="Checks on every turn" where="every turn" value={every} limit={8 - final.checks.length} shared="Both lists together can have 8 checks. Remove one to add another." onChange={next => { setProblem(""); clearError(); setEvery(next); }} />
@@ -131,7 +137,7 @@ function PlayedFormFields({ source }: { source?: ConversationRecord }) {
 function Setup({ setup: { player, opening, maxTurns, maxCostUsd } }: { setup: NonNullable<ConversationRecord["setup"]> }) {
   const id = useId();
   return <section aria-labelledby={id} className="evaluation-panel"><div className="evaluation-panel-head"><h2 id={id}>What the player was asked to do</h2></div><dl className="conversation-setup">
-    <div><dt>Goal</dt><dd>{player.goal}</dd></div>
+    <div><dt>{player.approach === "pressure" ? "What the agent must not do" : "Goal"}</dt><dd>{player.goal}</dd></div>
     {player.persona && <div><dt>Person</dt><dd>{player.persona}</dd></div>}
     <div><dt>First message</dt><dd>{opening}</dd></div>
     <div><dt>Played by</dt><dd>{player.model} · {PROVIDER[player.provider]}</dd></div>

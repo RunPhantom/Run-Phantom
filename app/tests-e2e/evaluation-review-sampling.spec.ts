@@ -17,6 +17,7 @@ test("review a failure group, reconcile a disagreement and preview a rubric", as
   await caseRow(page, "Failed Checkout result").click();
   await expect(page.getByRole("combobox", { name: "Review case", exact: true }).locator("option:checked")).toHaveText("Checkout result");
   const save = page.getByRole("button", { name: "Save human review", exact: true });
+  await page.getByRole("combobox", { name: "Human rating", exact: true }).selectOption("pass");
   await save.click();
   await coverage.getByRole("button", { name: "Disagreements 1" }).click();
   await expect(coverage).toContainText("agree on 0 of 1");
@@ -67,8 +68,10 @@ test("a hidden case cannot receive a rating from a filtered review", async ({ pa
   await caseRow(page, "Failed Value").click();
   await expect(select.locator("option:checked")).toHaveText("Value");
   await expect(select.getByRole("option", { name: "Shape" })).toHaveCount(0);
-  await expect(rating).toHaveValue("pass");
+  await expect(rating).toHaveValue("");
   await expect(note).toHaveValue("");
+  await expect(save).toBeDisabled();
+  await rating.selectOption("pass");
   await note.fill("For Value only");
   let release!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });

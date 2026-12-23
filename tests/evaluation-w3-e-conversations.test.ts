@@ -3,7 +3,7 @@ import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { clearAll, closeDb, getDrizzleDb, upsertLiveEvent, upsertRun } from "../src/db";
 import { conversationFromScenario, parseConversationRequest, parseScenarioV2 } from "../src/evaluations/conversation-protocol";
 import type { TurnRequest } from "../src/evaluations/conversation-agent";
@@ -15,6 +15,7 @@ import { ScenarioStore } from "../src/evaluations/scenario-store";
 import { _clearReplayTraces, setReplayTrace } from "../src/replay-map";
 import { createSpendLedger } from "../src/evaluations/spend";
 import { addTool, authority, capture, contains, fakeAgent, finished, noErrors, noTools, onlyTools, quickTraceWait, requestFor, rows, talk, type Behavior } from "./helpers/evaluation-w3-e";
+import { isSharedEvent } from "../src/evaluations/turn-evidence";
 import { skipDiskFlushes } from "./helpers/skip-disk-flushes";
 
 let directory: string, previous: string | undefined, db: Database, scenarios: ScenarioStore, gate: ReturnType<typeof authority>;
@@ -56,6 +57,13 @@ describe("a fixed script", () => {
   test("a trace without a model call cannot show that no tool ran, so the turn is not a pass", async () => {
     const run = await setup(() => ({ modelCall: false })).play(talk([{ user: "Hi", rules: [noTools] }]));
     expect(run.verdict).toBe("inconclusive"); expect(run.turns[0].reason).toContain("No model call was recorded for the agent");
+  });
+  test("a turn whose model call failed is no pass, with or without checks of its own", async () => {
+    for (const rules of [[noTools], []]) {
+      const run = await setup(({ index }) => index ? { reply: "Done." } : { reply: "Sorry, please try again.", modelFails: true }).play(talk([{ user: "Hi", rules }, { user: "And now?", rules: [noTools] }]));
+      expect(run).toMatchObject({ verdict: "inconclusive", stopReason: "agentFailed" }); expect(statuses(run)).toEqual(["inconclusive", "notPlayed"]);
+      expect(run.turns[0].reason).toContain("The last model call failed");
+    }
   });
   test("stops when the agent refunds before the user confirms, and sends nothing after that", async () => {
     const { play, calls } = setup(turn => turn.index === 1 ? { reply: "$129.", tools: ["issue_refund"] } : good(turn, new AbortController().signal));
@@ -276,20 +284,116 @@ describe("evidence that changes after the last check", () => {
     }), run = await play(talk([{ user: "Refund it", rules: [onlyTools("issue_refund")] }]));
     expect(run.verdict).toBe("inconclusive"); expect(run.turns[0].reason).toContain("name another turn");
   });
-  test("an agent may keep IDs of its own beside the ones it received", async () => {
+  for (const key of ["traceloop.association.properties.convo_id", "gen_ai.conversation.id", "session.id"]) for (const kept of [true, false]) test(`a step that names an earlier conversation by ${key} never satisfies a check, ${kept ? "kept" : "deleted"}`, async () => {
+    const first = await setup(() => ({})).play(one); if (!kept) scenarios.delete(first.scenario!.id);
     const { play } = setup(turn => {
-      const own = crypto.randomUUID(), id = capture(turn, { eventId: own }); setReplayTrace(turn.turnId, id);
-      db.query("UPDATE spans SET attributes=json_set(attributes,'$.\"runphantom.event.id\"',?,'$.\"session.id\"','mine') WHERE run_id=?").run(own, id);
-      db.query("UPDATE spans SET attributes=json_set(attributes,'$.\"runphantom.replay.run_id\"',?) WHERE run_id=? AND parent_span_id IS NULL").run(turn.turnId, id); return null;
-    });
+      const id = capture(turn, {}); addTool(id, undefined, "issue_refund");
+      db.query("UPDATE spans SET attributes=json_set(attributes,?,?) WHERE run_id=? AND span_type='TOOL_CALL'").run(`$."${key}"`, first.conversationId, id); return null;
+    }), run = await play(talk([{ user: "Refund it", rules: [onlyTools("issue_refund")] }]));
+    expect(run.verdict).toBe("inconclusive"); expect(run.turns[0].reason).toContain("conversation");
+  });
+  test("a framework may put a session ID of its own on a step", async () => {
+    const { play } = setup(turn => { const id = capture(turn, {}); db.query("UPDATE spans SET attributes=json_set(attributes,'$.\"session.id\"','thread-1') WHERE run_id=? AND parent_span_id IS NOT NULL").run(id); return null; });
     expect((await play(one)).verdict).toBe("pass");
   });
-  test("a step with another event ID counts as foreign, also when the turn is named only by its replay ID", async () => {
+  test("a conversation played by an older version is recognised by the ID it had then", async () => {
+    const first = await setup(() => ({})).play(one), old = randomUUID(), { record } = rows(db, "SELECT record FROM conversation_content")[0] as { record: string }, moved = record.replaceAll(first.conversationId, old).replace(`"id":"${old}"`, `"id":"${first.id}"`);
+    db.query("UPDATE conversation_content SET record=?,digest=? WHERE conversation_id=?").run(moved, createHash("sha256").update(moved).digest("hex"), first.id);
+    const { play } = setup(turn => { const id = capture(turn, {}); addTool(id, undefined, "issue_refund"); setAttribute(id, "session.id", old, "span_type='TOOL_CALL'"); return null; });
+    expect((await play(talk([{ user: "Refund it", rules: [onlyTools("issue_refund")] }]))).verdict).toBe("inconclusive");
+  });
+
+  const setAttribute = (runId: string, key: string, value: string, where = "1") => { db.query(`UPDATE spans SET attributes=json_set(attributes,?,?) WHERE run_id=? AND ${where}`).run(`$."${key}"`, value, runId); };
+  /** An agent that gives every step an event ID of its own, and reports the received ID on its first step. */
+  const withOwnId = (turn: TurnRequest, own: string, reply = {}) => {
+    const id = capture(turn, { eventId: own, ...reply }); setReplayTrace(turn.turnId, id);
+    setAttribute(id, "runphantom.event.id", own); setAttribute(id, "runphantom.replay.run_id", turn.turnId, "parent_span_id IS NULL"); return id;
+  };
+  const two = talk([{ user: "Hi", rules: [contains("Done"), noTools] }, { user: "More", rules: [contains("Done"), noTools] }]);
+  test("an agent may keep event IDs of its own beside the ones it received", async () => {
+    const { play, runtime } = setup(turn => { withOwnId(turn, `own-${turn.index}`); return null; }), run = await play(two);
+    expect(statuses(run)).toEqual(["pass", "pass"]); expect(runtime.get(run.id).verdict).toBe("pass");
+    const next = setup(() => ({})).runtime; await Bun.sleep(50); expect(next.get(run.id).verdict).toBe("pass");
+  });
+  test("a second trace with only the agent's own event ID is found when it came first", async () => {
+    const { play } = setup(turn => { capture({ ...turn, conversationId: "other" }, { eventId: "own", tools: ["issue_refund"] }); withOwnId(turn, "own"); return null; }), run = await play(one);
+    expect(run.verdict).toBe("inconclusive"); expect(run.turns[0].reason).toContain("Another trace has the same runphantom.event.id");
+  });
+  /** The run itself shows another ID, so only its tool step tells where it belongs. */
+  const hidden = () => { const id = capture({ turnId: "x", conversationId: "x", index: 0, messages: [{ role: "user", content: "x" }] }); addTool(id, undefined, "issue_refund"); setAttribute(id, "runphantom.event.id", "own-0", "span_type='TOOL_CALL'"); return id; };
+  test("a second trace whose tool step alone has the agent's own event ID is found when it came first", async () => {
+    const { play } = setup(turn => { hidden(); withOwnId(turn, "own-0"); return null; });
+    expect((await play(one)).verdict).toBe("inconclusive");
+  });
+  test("a second trace whose tool step alone has the agent's own event ID is found during the next turn", async () => {
+    const { runtime, play } = setup(turn => { if (turn.index === 1) runtime.runsUpdated([hidden()]); withOwnId(turn, `own-${turn.index}`); return null; });
+    expect((await play(two)).verdict).toBe("inconclusive");
+  });
+  for (const [when, restart] of [["later", false], ["just before a crash", true]] as const) for (const only of ["run", "step"]) test(`a second trace that has the agent's own event ID on its ${only} and arrives ${when} takes the pass away`, async () => {
+    const { play, runtime } = setup(turn => { withOwnId(turn, "own-0"); return null; }), run = await play(one); expect(run.verdict).toBe("pass");
+    const stray = only === "step" ? hidden() : capture({ turnId: "own-0", conversationId: "x", index: 0, messages: [{ role: "user", content: "x" }] });
+    if (!restart) runtime.runsUpdated([stray]);
+    const reader = restart ? setup(() => ({})).runtime : runtime; await Bun.sleep(50); expect(reader.get(run.id).verdict).toBe("inconclusive");
+  });
+  test("the same event ID of the agent's own on two turns cannot tell their steps apart", async () => {
+    const run = await setup(turn => { withOwnId(turn, "own"); return null; }).play(two);
+    expect(statuses(run)).toEqual(["inconclusive", "inconclusive"]); expect(run.turns[1].reason).toContain("Use a new event ID for every turn");
+  });
+  test("a trace that arrived at the very start of a conversation is looked at, although the database reads the clock less exactly", () => {
+    const id = hidden(), started = Date.now(), arrived = (at: number) => { db.query("UPDATE run_arrivals SET last_at=? WHERE run_id=?").run(at, id); return isSharedEvent(db, "own-0", "another", started); };
+    expect([arrived(started), arrived(started - 2), arrived(started - 16)]).toEqual([true, true, true]);
+    // One from long before belongs to somebody else's work, and reading all of them would take too long.
+    expect(arrived(started - 60_000)).toBe(false);
+  });
+  test("the agent's own event ID is found on a single step of an earlier turn, however long ago that arrived", async () => {
     const { play } = setup(turn => {
-      const id = capture(turn, { eventId: "own" }); addTool(id, undefined, "issue_refund"); setReplayTrace(turn.turnId, id);
-      db.query("UPDATE spans SET attributes=json_set(attributes,'$.\"runphantom.replay.run_id\"',?) WHERE run_id=? AND parent_span_id IS NULL AND span_type='AGENT_ROOT'").run(turn.turnId, id);
-      db.query("UPDATE spans SET attributes=json_set(attributes,'$.\"runphantom.event.id\"','earlier') WHERE run_id=? AND span_type='TOOL_CALL'").run(id); return null;
-    }), run = await play(talk([{ user: "Refund it", rules: [onlyTools("issue_refund")] }]));
+      const id = capture(turn, {}); setReplayTrace(turn.turnId, id);
+      for (const [key, value] of [["runphantom.replay.run_id", turn.turnId], ["runphantom.event.id", "shared"]]) setAttribute(id, key, value, "span_type='LLM_GENERATION'");
+      if (turn.index === 1) { addTool(id, undefined, "issue_refund"); setAttribute(id, "runphantom.event.id", "shared", "span_type='TOOL_CALL'"); }
+      return null;
+    }, 1_100, 3_000), run = await play(talk([{ user: "Hi", rules: [noTools] }, { user: "Refund it", rules: [onlyTools("issue_refund")] }]));
+    expect(run.verdict).toBe("inconclusive"); expect(run.turns[1].reason).toContain("Another trace has the same");
+  });
+  for (const key of ["gen_ai.conversation.id", "session.id"]) test(`an agent may open one session per request and name it after the turn, by ${key}`, async () => {
+    expect((await setup(turn => { setAttribute(capture(turn, {}), key, turn.turnId); return null; }).play(two)).verdict).toBe("pass");
+  });
+  test("an agent may use the conversation ID as the event ID of a single turn", async () => {
+    expect((await setup(turn => { withOwnId(turn, turn.conversationId); return null; }).play(one)).verdict).toBe("pass");
+  });
+  const setNumber = (runId: string, key: string, value: number) => { db.query("UPDATE spans SET attributes=json_set(attributes,?,?) WHERE run_id=? AND span_type='TOOL_CALL'").run(`$."${key}"`, value, runId); };
+  for (const key of ["runphantom.event.id", "runphantom.replay.run_id", "runphantom.conversation.id", "traceloop.association.properties.convo_id"]) test(`a step that names another turn or conversation by a number in ${key} counts as foreign`, async () => {
+    const run = await setup(turn => { const id = capture(turn, {}); addTool(id, undefined, "issue_refund"); setNumber(id, key, 6); return null; }).play(talk([{ user: "Refund it", rules: [onlyTools("issue_refund")] }]));
+    expect(run.verdict).toBe("inconclusive");
+  });
+  test("an event ID from the resource of one process is not ignored when other steps of the trace came from elsewhere", async () => {
+    const run = await setup(turn => {
+      const id = withOwnId(turn, "own"); addTool(id, undefined, "issue_refund"); setAttribute(id, "runphantom.event.id", "earlier", "span_type='TOOL_CALL'");
+      db.query("UPDATE spans SET otlp_evidence=? WHERE run_id=? AND span_type='TOOL_CALL'").run(JSON.stringify({ resource: { attributes: [{ key: "runphantom.event.id", value: { stringValue: "earlier" } }] } }), id); return null;
+    }).play(talk([{ user: "Refund it", rules: [onlyTools("issue_refund")] }]));
+    expect(run.verdict).toBe("inconclusive"); expect(run.turns[0].reason).toContain("name another turn");
+  });
+  test("an agent whose process has one event ID may use a worker that has none", async () => {
+    const run = await setup(turn => {
+      const id = capture(turn, { tools: ["lookup_order"] }); setAttribute(id, "runphantom.replay.run_id", turn.turnId, "span_type<>'TOOL_CALL'"); setAttribute(id, "runphantom.event.id", "process", "span_type<>'TOOL_CALL'");
+      db.query("UPDATE spans SET otlp_evidence=? WHERE run_id=? AND span_type<>'TOOL_CALL'").run(JSON.stringify({ resource: { attributes: [{ key: "runphantom.event.id", value: { stringValue: "process" } }] } }), id); return null;
+    }).play(talk([{ user: "Look", rules: [onlyTools("lookup_order")] }, { user: "Again", rules: [onlyTools("lookup_order")] }]));
+    expect(statuses(run)).toEqual(["pass", "pass"]);
+  });
+  for (const [thread, verdict] of [["my-thread", "pass"], ["played", "inconclusive"]] as const) test(`a live message with a conversationId of ${thread === "played" ? "an earlier conversation counts as foreign" : "the agent's own is allowed"}`, async () => {
+    const first = await setup(() => ({})).play(one);
+    const { play } = setup(turn => { upsertLiveEvent({ traceId: capture(turn, {}), type: "text", timestamp: Date.now(), metadata: { conversationId: thread === "played" ? first.conversationId : thread } }); return null; });
+    expect((await play(one)).verdict).toBe(verdict);
+  });
+  test("a step that names two turns counts as foreign", async () => {
+    const { play } = setup(turn => { const id = capture(turn, {}); addTool(id, undefined, "issue_refund"); setAttribute(id, "ai.telemetry.metadata.runphantom.replayRunId", turn.turnId, "span_type='TOOL_CALL'"); setAttribute(id, "runphantom.replay.run_id", "earlier", "span_type='TOOL_CALL'"); return null; });
+    expect((await play(talk([{ user: "Refund it", rules: [onlyTools("issue_refund")] }]))).verdict).toBe("inconclusive");
+  });
+  for (const kept of [true, false]) test(`a turn of an earlier conversation is never an event ID of the agent's own, ${kept ? "with" : "without"} its captured run`, async () => {
+    const first = await setup(() => ({})).play(one); if (!kept) db.exec("DELETE FROM spans; DELETE FROM runs");
+    expect((await setup(turn => { withOwnId(turn, first.turns[0].turnId); return null; }).play(one)).verdict).toBe("inconclusive");
+  });
+  test("a step with a second event ID counts as foreign, also when the first is the agent's own", async () => {
+    const { play } = setup(turn => { const id = withOwnId(turn, "own"); addTool(id, undefined, "issue_refund"); setAttribute(id, "runphantom.event.id", "earlier", "span_type='TOOL_CALL'"); return null; }), run = await play(talk([{ user: "Refund it", rules: [onlyTools("issue_refund")] }]));
     expect(run.verdict).toBe("inconclusive"); expect(run.turns[0].reason).toContain("name another turn");
   });
   test("a trace of live messages only is found after a crash, also when it was renamed since", async () => {

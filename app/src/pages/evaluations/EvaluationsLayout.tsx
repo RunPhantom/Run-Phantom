@@ -23,7 +23,7 @@ export function EvaluationsLayout() {
   const queryClient = useQueryClient();
   const [workspace, setWorkspace] = useState({ key: 0, clearedAt: "" });
   const generation = useRef(0), mounted = useRef(true), page = useRef<HTMLDivElement>(null);
-  const { notice, notify, clear: clearNotice } = useNotice();
+  const { notice, whileRunning: noticeWhileRunning, notify, clear: clearNotice } = useNotice();
   useLayoutEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; };
@@ -57,8 +57,8 @@ export function EvaluationsLayout() {
   }, [arrival, location.pathname, location.state]);
 
   const value = useMemo<EvaluationWorkspace>(() => ({
-    isCurrent: () => mounted.current && generation.current === workspace.key, notify, notice,
-  }), [workspace.key, notify, notice]);
+    isCurrent: () => mounted.current && generation.current === workspace.key, notify, notice, noticeWhileRunning,
+  }), [workspace.key, notify, notice, noticeWhileRunning]);
   // A scenario script is the user's own work, so a clear must not remount it. It drops its captured data itself.
   const keepsWork = location.pathname === `${CONVERSATIONS_PATH}/file` || location.pathname === CONVERSATIONS_PATH && new URLSearchParams(location.search).has("runId");
   return <EvaluationWorkspaceContext.Provider value={value}>

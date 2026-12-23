@@ -6,7 +6,7 @@ Run Phantom is a local debugger for captured agent runs, with evaluation and a s
 
 The audit covered **25 distinct external repositories** at full pinned commit IDs. It inspected **133 unique source files**: 91 implementation/schema files, 34 test files, and eight supporting configuration or call-chain files. Three inspected license files are excluded from that count. Every repository had at least two substantive implementation files and one relevant test inspected. Run Phantom itself is not included in the repository count.
 
-Reading depth ranged from complete files to selected function and test bodies. These are bounded source inspections, not reviews of every repository file. The file count does not represent papers, RFCs, articles or benchmark runs. Upstream test assertions were read; upstream applications, SDK test suites and performance benchmarks were not executed. No competitor code was copied into Run Phantom.
+Reading depth ranged from complete files to selected function and test bodies. These are bounded source inspections, not reviews of every repository file. The file count does not represent papers, RFCs, articles or benchmark runs. Upstream test assertions were read; upstream applications, SDK test suites and performance benchmarks were not executed.
 
 The repository names below identify the audited sources. `langtrace-ai/langtrace-python-sdk` was corrected to the official `Scale3-Labs` repository. The requested Braintrust and Ragas repository names resolve to the canonical repositories shown here. The repository link opens a representative implementation file; the revision link pins the full source tree.
 

@@ -4,6 +4,7 @@ import { hasDuplicateJsonKeys, mayEscapeKeyCharacter } from "../../json-keys";
 import { validateOtlpEvidence, OTLP_EVIDENCE_LIMITS, type OtlpEvidence, type EvidenceAttribute, type EvidenceValue } from "../otlp-evidence";
 import type { AdapterInput, SpanAdapter } from "./types";
 import { COUNT_ATTRIBUTES } from "../../pricing/usage";
+import { librarySpanType } from "./library-spans";
 
 export const CAPTURE_LIMITS = { bytes: 65536, text: 4096, chunks: 64, chunkText: 2048, streamText: 16384, filterBytes: 8192, filterDepth: 6, filterNodes: 256, filterEntries: 64 } as const;
 import type { CaptureReason, RetrievalCapture, EmbeddingCapture, StreamCapture, CaptureVisibilityV1 } from "./capture-visibility-types";
@@ -103,6 +104,8 @@ export function inferSpanType(
   if (explicitCapture) return explicitCapture;
   if (isGenAiInferenceSpan(attrs)) return "LLM_GENERATION";
   if (typeof attrs["lk.chat_ctx"] === "string") return "LLM_GENERATION";
+  const library = librarySpanType(attrs);
+  if (library) return library;
   if (typeof operationId === "string") {
     if (operationId === "ai.toolCall") return "TOOL_CALL";
     if (operationId === "chat" || operationId === "llm" || operationId === "generation" || operationId === "response") return "LLM_GENERATION";

@@ -28,7 +28,7 @@ test("the sidebar opens the connect guide with this service's real endpoint and 
   await expect(page.locator("[data-otlp-snippet]")).toHaveText(`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=${endpoint}`);
   await page.getByRole("button", { name: "Copy endpoint URL", exact: true }).click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(endpoint);
-  await expect(page.locator("[data-connect-example]")).toContainText("--provider openai --model gpt-5-nano");
+  await expect(page.locator("[data-connect-example]")).toContainText("--provider openai --model gpt-5.4-nano");
 
   const tabs = page.getByRole("tablist", { name: "Ways to connect" });
   await tabs.getByRole("tab", { name: "curl", exact: true }).click();

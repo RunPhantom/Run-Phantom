@@ -136,10 +136,10 @@ export function useNewExperiment({ visibleRevision, revision, historical }: Data
         : !visibleRevision.cases.length ? "Add a case first." : null;
   // Captures from a registered execution are only a proposal. The dialog verifies them again before grading.
   const launch = (candidates?: ExperimentCandidates) => { focus.remember(); setProposed(candidates); setOpen(true); };
-  function openResult(path: string, message: string) {
+  function openResult(path: string, message: string, whileRunning = false) {
     if (!isCurrent()) return;
     void queryClient.invalidateQueries({ queryKey: ["evaluations", "experiments"] });
-    notify(message, path);
+    notify(message, path, whileRunning);
     setOpen(false);
     void navigate(path);
   }

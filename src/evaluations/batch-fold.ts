@@ -174,7 +174,7 @@ export function foldPasses(experiments: readonly Experiment[]): FoldedPasses {
     promptRun: experiments.some(experiment => experiment.origin === "promptRun" || experiment.results.some(result => result.snapshot.origin === "promptRun")) };
 }
 
-export type SideProblem = PassProblem | "promptRun" | "countMismatch" | "interrupted" | "verdictMismatch";
+export type SideProblem = PassProblem | "promptRun" | "proof" | "countMismatch" | "interrupted" | "verdictMismatch";
 /**
  * Everything that makes one side unfit to decide a release. The gate asks this about the candidate and about the
  * baseline, so neither can be held to a weaker standard.
@@ -183,6 +183,7 @@ export function sideProblems(experiments: readonly Experiment[], fold: FoldedPas
   const problems = new Set<SideProblem>();
   if (fold.problem) problems.add(fold.problem);
   if (fold.promptRun) problems.add("promptRun");
+  if (experiments.some(({ batch }) => batch?.proof)) problems.add("proof");
   for (const experiment of experiments) {
     const { status, completedAt, error, verdict, results, summary } = experiment, missing = missingCases(experiment).length;
     if (status !== "completed" || !Number.isFinite(completedAt)) problems.add("unfinished");

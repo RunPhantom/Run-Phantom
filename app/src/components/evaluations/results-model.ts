@@ -26,8 +26,8 @@ export function groupCell({ checks, case: { rules } }: Pick<CaseResult, "checks"
   return { status: failed ? "fail" : unknown ? "inconclusive" : "pass", failed, unknown, total: own.length };
 }
 export function cellText({ status, failed, unknown, total }: GroupCell): string {
-  if (total === 1) return status === "pass" ? "Passed" : status === "fail" ? "Failed" : "Unknown";
-  return status === "fail" ? `${failed} of ${total} failed` : status === "inconclusive" ? `${unknown} of ${total} unknown` : `${total} passed`;
+  if (total === 1) return status === "pass" ? "Passed" : status === "fail" ? "Failed" : "Could not check";
+  return status === "fail" ? `${failed} of ${total} failed` : status === "inconclusive" ? `${unknown} of ${total} could not be checked` : `${total} passed`;
 }
 
 export interface CaseRow {

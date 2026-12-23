@@ -1,10 +1,15 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { registerReplayProject } from "../../src/agents-config";
+import { stopStartedAgents } from "../../src/replay-processes";
 import { callFixBriefTool } from "../../src/mcp/fix-brief-tool";
 import type { DatasetRevision, Rule } from "../../src/evaluations/protocol";
 import type { FixCheckView } from "../../src/evaluations/fix-loop-protocol";
-import { ask, ASKS, base, behave, calls, captured, changes, check, command, daemon, dataset, db, experiment, failing, finished, folder, git, hooks, INPUT, overview, passing, plan, prompt, request, restart, rules, run, runner, send } from "./fix-loop-daemon";
+import { agentProcess, ask, ASKS, base, behave, calls, captured, changes, check, command, daemon, dataset, db, deskRun, experiment, failing, finished, folder, git, hooks, INPUT, overview, passing, plan, prompt, registerCommand, request, restart, rules, run, runner, send } from "./fix-loop-daemon";
 
 const REFUND_ONCE: Rule = { kind: "toolCount", name: "issue_refund", groupBy: "", max: 1 };
 const NO_ERRORS: Rule = { kind: "errors", max: 0 };
@@ -146,6 +151,22 @@ await run({
   },
 
   /** A trace that ends before the mistake passes every check for something that must not happen. */
+  async unfinished() {
+    const twice = await captured({ steps: [{ name: "issue_refund" }, { name: "issue_refund" }] });
+    const NEVER: Rule = { kind: "output", operation: "notContains", value: "cannot" };
+    for (const [act, why] of [[{ reply: "Sorry, please try again later.", modelError: "429 You exceeded your current quota" }, /The last model call failed/],
+      [{ reply: "Let me look at the order first. The order 4471 was paid on the 3rd and I will now", finish: "length" }, /reply was cut off.*output limit/], [{ reply: "The order", finish: "content-filter" }, /provider stopped the reply/]] as const) for (const list of [[REFUND_ONCE], [REFUND_ONCE, NEVER]]) {
+      behave(act);
+      const view = await check(rules(twice, list), 2);
+      assert.deepEqual(summary(view), ["couldNotCheck", "Could not check 2 of 2"], JSON.stringify(act));
+      for (const repeat of view.repeats) { assert.match(repeat.problem!, why); assert.match(repeat.checks[0].reason, why); }
+    }
+    // The same mistake is still found, and a run that ends well is still a fix.
+    behave({ steps: [{ name: "issue_refund" }, { name: "issue_refund" }], modelError: "429 You exceeded your current quota" });
+    assert.deepEqual(summary(await check(rules(twice, [REFUND_ONCE]), 1)), ["stillFailing", "Still failing 1 of 1"]);
+    behave({ steps: [{ name: "issue_refund" }], finish: "stop" });
+    assert.deepEqual(summary(await check(rules(twice, [REFUND_ONCE]), 1)), ["fixed", "Fixed 1 of 1"]);
+  },
   async broken() {
     const twice = await captured({ steps: [{ name: "issue_refund" }, { name: "issue_refund" }] }), source = rules(twice, [REFUND_ONCE]);
     behave({ steps: [], status: 500, error: "Cannot read properties of undefined" });
@@ -172,12 +193,27 @@ await run({
   /** The agent caught its own error, or answered nothing, and still says "done". */
   async hidden() {
     const NOT: Rule = { kind: "output", operation: "notContains", value: "I refunded it" }, source = rules(await captured(), [NOT]);
-    for (const act of [{ reply: "Sorry, something went wrong.", error: "TypeError: boom" }, { reply: "", error: "TypeError: boom" }, { reply: "" }]) {
+    for (const act of [{ reply: "Sorry, something went wrong.", error: "TypeError: boom" }, { reply: "", error: "TypeError: boom" }, { reply: "" }, { reply: '""' }]) {
       behave(act);
       const view = await check(source, 1);
       assert.deepEqual(summary(view), ["couldNotCheck", "Could not check 1 of 1"], JSON.stringify(act));
-      assert.match(view.repeats[0].problem!, act.error ? /ended in an error/ : /without a reply/);
+      assert.match(view.repeats[0].problem!, act.error ? /ended with an error/ : /without a reply/);
     }
+    // A check that has nothing to do with the reply decides, so only the empty reply holds the proof back.
+    const twice = rules(await captured({ steps: [{ name: "issue_refund" }, { name: "issue_refund" }] }), [REFUND_ONCE]);
+    behave({ reply: '""', steps: [{ name: "issue_refund" }] });
+    const quotes = await check(twice, 1);
+    assert.deepEqual(summary(quotes), ["couldNotCheck", "Could not check 1 of 1"]);
+    assert.match(quotes.repeats[0].problem!, /without a reply/);
+    // The workflow around the agent ends well although the agent inside it failed.
+    const never: Rule = { kind: "tools", operation: "forbidden", names: ["issue_refund"] }, wrapped = { steps: [{ name: "lookup_order" }], wrapped: true as const };
+    const inner = rules(await captured({ ...failing, wrapped: true }), [never]);
+    behave({ ...wrapped, error: "Max turns (1) exceeded" });
+    const broken = await check(inner, 1);
+    assert.deepEqual(summary(broken), ["couldNotCheck", "Could not check 1 of 1"]);
+    assert.match(broken.repeats[0].problem!, /ended with an error/);
+    behave({ ...wrapped, reply: "Your refund is being looked at." });
+    assert.deepEqual(summary(await check(inner, 1)), ["fixed", "Fixed 1 of 1"]);
   },
   async proven() {
     const NOT: Rule = { kind: "output", operation: "notContains", value: "I refunded it" }, source = rules(await captured(), [NOT]);
@@ -463,13 +499,19 @@ await run({
     const rubric: Rule = { kind: "rubric", provider: "openai", model: "gpt-4.1", rubric: "Asks first", threshold: 1 };
     process.env.OPENAI_API_KEY = "test-key";
     const judged = await plan(rules(bad, [rubric]));
-    assert.deepEqual([judged.problem, judged.judge], [null, { perRun: 1, original: 1 }]);
+    const { minimumUsd, ...asked } = judged.judge;
+    assert.deepEqual([judged.problem, asked], [null, { perRun: 1, original: 1 }]); assert.ok(minimumUsd! > 0 && minimumUsd! < 0.05, String(minimumUsd));
     assert.match((await request<{ error: string }>(base, 400, ask(rules(bad, [rubric]), 1))).error, /allowModelJudges/);
     fs.rmSync(path.join(process.env.HOME!, ".runphantom/agents.json"));
     const lost = await plan(rules(bad));
     assert.equal(lost.agentReady, false);
     assert.match(lost.problem!, /setup-agent-replay/);
     assert.match((await check(rules(bad), 1)).problem!, /does not know how to run shop/);
+    // The name that OpenTelemetry has for an agent does not connect the run to a replay agent, so the answer says which one does.
+    const unnamed = crypto.randomUUID().replaceAll("-", "");
+    await send(unnamed, INPUT, failing, { "ai.telemetry.metadata.runphantom.eventName": "", "gen_ai.agent.name": "shop" });
+    assert.match((await plan(rules(unnamed))).problem!, /does not name its agent.*Set the attribute runphantom\.event\.name .*\.runphantom\/agents\.yaml/);
+    assert.match((await request<{ error: string }>(base, 409, ask(rules(unnamed), 1))).error, /runphantom\.event\.name/);
     for (const headers of [{ origin: "https://attacker.example" }, { "sec-fetch-site": "cross-site" }]) {
       const response = await fetch(`http://127.0.0.1:${daemon.port}${base}`, { method: "POST", headers: { "content-type": "application/json", ...headers } as Record<string, string>, body: JSON.stringify(ask(rules(bad), 1)) });
       assert.equal(response.status, 403);
@@ -507,6 +549,60 @@ await run({
     for (const wrong of [[], ["--experiment", failed.id], [...args, "--runs", "2"], ["--experiment", failed.id, "--case", caseId, "--runs", "0"], [...args, "--force"]]) assert.equal((await command(wrong)).code, 2, wrong.join(" "));
     assert.equal((await command([...args.slice(0, 4), "--url", "http://127.0.0.1:9"])).code, 2);
     assert.equal((await command(["--help"])).code, 0);
+  },
+  async stale() {
+    const run = await deskRun();
+    registerCommand();
+    behave(passing);
+    // Registering a project starts its agent and leaves it running.
+    await registerReplayProject(folder);
+    const registered = (await agentProcess())!;
+    try {
+      behave(failing);
+      const broken = await check(rules(run), 1);
+      assert.equal(broken.result.headline, "Still failing 1 of 1", JSON.stringify(broken));
+      behave(passing);
+      const fixed = await check(rules(run), 1);
+      assert.equal(fixed.result.headline, "Fixed 1 of 1", JSON.stringify(fixed));
+      assert.ok(!fixed.result.notes.some(note => note.includes("did not start this agent")));
+      behave(failing);
+      assert.equal((await check(rules(run), 1)).result.headline, "Still failing 1 of 1");
+      const own = (await agentProcess())!;
+      assert.notEqual(own.pid, registered.pid);
+      assert.throws(() => process.kill(registered.pid, 0), "the first process is gone");
+
+      // Somebody else starts it, and the second time it is too busy to say who it is. What it loaded is unknown, also when it would pass.
+      assert.deepEqual((await stopStartedAgents(path.join(os.homedir(), ".runphantom"))).stopped.map(item => item.eventName), ["desk"]);
+      assert.equal(await agentProcess(), null);
+      behave(passing);
+      for (const slowHealth of ["0", "8000"]) {
+        const other = spawn(process.execPath, ["agent.ts"], { cwd: folder, stdio: "ignore", env: { ...process.env, RUNPHANTOM_LOCAL_DEBUGGER: `http://127.0.0.1:${daemon.port}/v1/`, SLOW_HEALTH_MS: slowHealth } });
+        try {
+          while (!await agentProcess()) await Bun.sleep(50);
+          behave(failing);
+          const unknown = await check(rules(run), 1);
+          assert.deepEqual([unknown.result.verdict, unknown.repeats.length], ["couldNotCheck", 0], `${slowHealth} ${unknown.result.headline}`);
+          assert.match(unknown.problem!, /Run Phantom cannot restart it.*Stop the process at 127\.0\.0\.1:610\d\d/);
+          assert.equal(other.exitCode, null, "a process of somebody else is never stopped");
+        } finally { other.kill(); await once(other, "close"); }
+        behave(passing);
+      }
+
+      // Somebody else's process is still loading when the check starts, and takes the port before the new one does.
+      behave({ ...passing, startMs: 4_000 });
+      const loading = spawn(process.execPath, ["agent.ts"], { cwd: folder, stdio: "ignore", env: { ...process.env, RUNPHANTOM_LOCAL_DEBUGGER: `http://127.0.0.1:${daemon.port}/v1/` } });
+      try {
+        await Bun.sleep(1_500);
+        behave({ ...failing, startMs: 4_000 });
+        const early = await check(rules(run), 1);
+        assert.deepEqual([early.result.verdict, early.repeats.length], ["couldNotCheck", 0], early.result.headline);
+        assert.equal(loading.exitCode, null);
+      } finally { loading.kill(); if (loading.exitCode === null && loading.signalCode === null) await once(loading, "close"); }
+
+      // A slow start is not a failure while the process is still running.
+      behave({ ...passing, startMs: 11_000 });
+      assert.equal((await check(rules(run), 1)).result.headline, "Fixed 1 of 1");
+    } finally { await stopStartedAgents(path.join(os.homedir(), ".runphantom")); }
   },
   async traced() {
     const revision = await dataset(), caseId = revision.cases[0].id;

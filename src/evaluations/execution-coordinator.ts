@@ -10,6 +10,9 @@ import { EXECUTION_LIMITS as L, type DatasetExecution, type ExecutionAttempt, ty
 import type { TraceWait, WaitForTraces } from "./trace-wait";
 import type { Snapshot } from "./protocol";
 import { EvaluationError } from "./validation";
+import { emptyReplyGap } from "./empty-reply";
+
+const INCOMPLETE = "The recorded run is incomplete, partly hidden, or has another input than the case";
 
 function unavailable(item: ExecutionCase, reason: string): ExecutionCase["grading"] {
   return { status: "inconclusive", runId: null, reason, checks: item.case.rules.map(rule => boundRuleResult({
@@ -134,25 +137,25 @@ export async function coordinateExecution(id: string, token: string, store: Exec
         const row = db.query("SELECT id,started_at FROM runs WHERE id=?").get(runId) as { id: string; started_at: number | null } | null;
         if (!row || !settled && !observed.has(runId)) { capture.reason = "The captured trace attribution changed after the agent responded"; continue; }
         capture.runId = row.id;
-        if (originals.has(row.id)) { capture.reason = "Original dataset source cannot certify a new dispatch"; continue; }
+        if (originals.has(row.id)) { capture.reason = "The agent returned the run that the case was made from, not a new one"; continue; }
         const timing = db.query("SELECT count(*) n,min(start_time_ms) started,max(end_time_ms) ended FROM spans WHERE run_id=?").get(row.id) as { n: number; started: number | null; ended: number | null };
         if (attempt.startedAt === null || !Number.isSafeInteger(row.started_at) || row.started_at! < attempt.startedAt || !timing.n ||
           !Number.isSafeInteger(timing.started) || timing.started! < attempt.startedAt || !Number.isSafeInteger(timing.ended) || timing.ended! > Date.now()) {
-          capture.reason = "Captured run timing does not establish a fresh dispatch"; continue;
+          capture.reason = "The recorded times do not show that this run was made by this call"; continue;
         }
         const snapshot = loadSnapshot(row.id);
         capture.attributed = { snapshot, state: traceState(db, row.id)! };
         if (!snapshot.complete || !snapshot.output.complete || snapshot.redacted || snapshot.truncated || snapshot.input !== item.case.input) {
-          capture.reason = "Fresh capture is partial, withheld, or differs from the frozen literal input"; continue;
+          capture.reason = snapshot.complete ? emptyReplyGap(snapshot.output) ?? INCOMPLETE : INCOMPLETE; continue;
         }
         capture.snapshot = snapshot;
-      } catch { capture.reason = "Native capture is inaccessible or exceeds its acquisition boundary"; }
+      } catch { capture.reason = "The recorded run could not be read or is too large"; }
     }
     current();
     const frozenCases: CapturedCase[] = [];
     for (const item of result.cases) {
       const successful = item.attempts.find(attempt => attempt.status === "transport_success"), capture = successful ? captures.get(successful.id) : undefined;
-      item.grading = unavailable(item, capture?.reason ?? "No completed attributed dispatch is available");
+      item.grading = unavailable(item, capture?.reason ?? "No finished call with a recorded run");
       if (!capture || capture.runId === null) continue;
       const alone = counts.get(capture.runId) === 1;
       if (capture.attributed && alone) frozenCases.push({ caseId: item.case.id, snapshot: capture.attributed.snapshot, graded: { runId: capture.runId, attemptId: capture.attempt.id, ...capture.attributed.state } });

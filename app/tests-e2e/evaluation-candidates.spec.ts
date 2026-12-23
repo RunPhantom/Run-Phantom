@@ -63,7 +63,7 @@ test("candidate matching preserves a chosen response, leaves ambiguous cases ope
   expect(payload.assignments[1]).toMatchObject({ outputSpanId: responseId });
   expect(payload.assignments[2]).toMatchObject({ expectedSnapshotTag: expect.stringMatching(/^[a-f0-9]{64}$/) });
   const results = page.getByRole("region", { name: "Experiment results" });
-  await expect(results.getByRole("status").first()).toHaveText("completed");
+  await expect(results.getByRole("status").first()).toHaveText("finished");
   for (const [name, words, outcome] of [["Refund", "Passed", "pass"], ["Checkout", "Passed", "pass"], ["No capture", "Could not check", "inconclusive"]]) {
     await results.getByRole("button", { name: `${words} ${name}`, exact: true }).click();
     await expect(results.getByRole("article", { name: `${name}: ${outcome}`, exact: true })).toBeVisible();

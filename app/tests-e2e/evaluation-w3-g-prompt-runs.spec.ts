@@ -69,6 +69,8 @@ test("a saved prompt runs over a dataset, and two revisions are compared", async
   await panel.getByRole("button", { name: /^Allow up to \$/ }).click(); await panel.getByRole("button", { name: "Send 4 prompts", exact: true }).click(); await expect(result.getByText("Finished", { exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Compare revisions", exact: true }).click();
   await expect(compare.getByRole("row", { name: /Revision 1 1 of 4 1 2/ })).toBeVisible(); await expect(compare.getByRole("row", { name: /Revision 2 2 of 4 0 2/ })).toBeVisible(); await look(page, "revisions-compared");
+  await page.setViewportSize({ width: 390, height: 844 });
+  expect(await compare.getByRole("region", { name: "Results by revision" }).evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await compare.getByRole("link", { name: "Compare case by case" }).click(); await expect(page).toHaveURL(/\/evaluations\/compare\?baseline=.+&candidate=.+/); await expect(page.getByText("Asks for the policy").first()).toBeVisible();
   await page.goBack(); await expect(compare).toBeVisible(); expect(errors).toEqual([]);
 });

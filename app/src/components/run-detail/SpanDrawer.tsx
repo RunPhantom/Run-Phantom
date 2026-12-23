@@ -68,7 +68,7 @@ function MessageTranscript({ messages }: { messages: NormalizedMessage[] }) {
 /** `prose` sets model text in the reading face; tool payloads and raw views stay monospaced. */
 function PayloadText({ text, mode, prose = false }: { text: string; mode: RenderMode; prose?: boolean }) {
   const shown = displayPayload(text) ?? "";
-  if (mode === "pretty" && looksLikeMarkdown(text)) {
+  if (mode === "pretty" && looksLikeMarkdown(shown)) {
     return <div className="rp-drawer-markdown min-w-0 text-14 leading-6 text-rp-ink"><Markdown>{shown}</Markdown></div>;
   }
   if (mode === "pretty" && prose) return <p className="whitespace-pre-wrap break-words text-14 leading-6 text-rp-ink">{shown}</p>;
@@ -164,6 +164,7 @@ export function SpanDrawer({ span, spans, agentRootIds, traceStart, mode, onClos
   const readable = isErr ? readableError(span, 400) : "";
   const attrs = useMemo(() => parseSpanAttributes(span.attributes), [span.attributes]);
   const isLlm = !!span.span_type?.includes("LLM");
+  const receipt = (span as { otlp_evidence?: unknown }).otlp_evidence;
   const evidence = useMemo(() => {
     const llmAttrs = isLlm ? attrs : null;
     const finishReasons = spanFinishReasons(llmAttrs);
@@ -171,10 +172,10 @@ export function SpanDrawer({ span, spans, agentRootIds, traceStart, mode, onClos
       finishReasons,
       stoppedEarly: stoppedEarlyReason(finishReasons),
       reasoningTokens: spanReasoningTokens(llmAttrs),
-      requested: requestedToolCalls(llmAttrs),
+      requested: requestedToolCalls(llmAttrs, receipt),
       available: isLlm ? availableTools(attrs) : [],
     };
-  }, [attrs, isLlm]);
+  }, [attrs, isLlm, receipt]);
   const cost = useMemo(() => (isLlm ? spanCost(span) : null), [isLlm, span]);
   const options = useMemo(() => providerOptions(attrs), [attrs]);
   const messages = span.normalized?.kind === "llm" && span.normalized.messages.length ? span.normalized.messages : undefined;

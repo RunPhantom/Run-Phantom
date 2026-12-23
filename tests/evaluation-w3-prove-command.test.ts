@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
-import { runProve, type ProveIo } from "../src/evaluations/cli-prove";
+import { agreeToJudges, runProve, type ProveIo } from "../src/evaluations/cli-prove";
 import type { FixCheckPlan, FixCheckView } from "../src/evaluations/fix-loop-protocol";
 
-const plan = (changes: Partial<FixCheckPlan> = {}): FixCheckPlan => ({ runId: "run", runName: "Run", agent: "shop", agentReady: true, checks: [], judge: { perRun: 0, original: 0 }, problem: null, busy: null, ...changes });
+const plan = (changes: Partial<FixCheckPlan> = {}): FixCheckPlan => ({ runId: "run", runName: "Run", agent: "shop", agentReady: true, checks: [], judge: { perRun: 0, original: 0 }, problem: null, terminal: null, terminalProblem: null, busy: null, ...changes });
 const view = (changes: Partial<FixCheckView> = {}, counts: Partial<FixCheckView["result"]["counts"]> = {}, verdict: FixCheckView["result"]["verdict"] = "fixed"): FixCheckView => ({
   id: "check", status: "completed", createdAt: 1, completedAt: 2, runId: "run", runName: "Run", agent: "shop", source: { kind: "experiment", experimentId: "e", caseId: "c" }, planned: 2, checks: [], progress: null, repeats: [],
   result: { verdict, headline: "Headline", counts: { planned: 2, pass: 2, fail: 0, unknown: 0, sameFailure: 0, differentFailure: 0, unclearFailure: 0, ...counts }, before: null, notes: [] },
@@ -72,4 +72,24 @@ test("text from a run cannot control the terminal", async () => {
   const result = await prove(AGREE, { answers: [plan({ agent: "shop\u001b[2J\u202e" }), view({ problem: "bad\u001b]0;title\u0007\nFixed 2 of 2" }, {}, "couldNotCheck")] });
   expect(result.text).not.toMatch(/[\p{Cf}]|(?!\n)\p{Cc}/u);
   expect(result.text).toContain("bad ]0;title Fixed 2 of 2");
+});
+
+test("an agent that Run Phantom cannot start gets the command that works, and nothing starts", async () => {
+  const command = "runphantom eval prove --experiment e --case c -- YOUR_COMMAND";
+  for (const [own, hint] of [[true, "Replace YOUR_COMMAND with the whole command as you used it"], [false, "Replace YOUR_COMMAND with the command that starts your agent"]] as const) {
+    const told = await prove(AGREE, { answers: [plan({ agentReady: false, problem: "Only you can start it again.", terminal: { command, own } })] });
+    expect([told.code, started(told.sent)]).toEqual([2, 0]);
+    expect(told.text).toContain(`Only you can start it again.\n\n    ${command}\n\n`); expect(told.text).toContain(hint);
+  }
+  for (const option of ["--stop-after-usd", "--call-timeout", "--trace-wait"]) { const early = await prove([...AGREE, option, "1"]); expect([early.code, early.sent.length]).toEqual([2, 0]); expect(early.text).toContain(`${option} needs your command after --`); }
+});
+
+test("a judge for a person's own command always needs a cost limit that can pay for one answer", () => {
+  const io = { err() {} }, asked = (judge: FixCheckPlan["judge"], judgeCostUsd: number | null, judges = true) => () => agreeToJudges({ judge }, { runs: 2, judges, judgeCostUsd }, io, true);
+  expect(asked({ perRun: 0, original: 0 }, null)()).toBe(0);
+  expect(asked({ perRun: 1, original: 0 }, 1, false)).toThrow("--allow-judges");
+  expect(asked({ perRun: 1, original: 0 }, null)).toThrow("--max-judge-cost-usd");
+  expect(asked({ perRun: 1, original: 0, limit: { perRunUsd: 0.01, minimumUsd: 0.02, targets: [] } }, 0.01)).toThrow("$0.0200");
+  expect(asked({ perRun: 1, original: 0, limit: { perRunUsd: 0.01, minimumUsd: 0.02, targets: [] } }, 0.05)()).toBe(2);
+  expect(asked({ perRun: 1, original: 0, minimumUsd: 0.02 }, 0)).toThrow("$0.0200");
 });

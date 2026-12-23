@@ -5,6 +5,8 @@ import { receiptOf } from "./long-attributes";
 import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 import { EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type CaseResult, type ReportedCheck, type Rule, type Snapshot, type SnapshotSpan, type ToolResultEvidence } from "./protocol";
 import { holdsMask } from "./checks/masks";
+import { isCutJson } from "./empty-reply";
+import { responseIdOf } from "./run-ending";
 import { callId } from "./tool-response";
 import { isToolName } from "./validation-primitives";
 
@@ -27,7 +29,7 @@ export type CleanText = (value: unknown) => { value: string | null; redacted: bo
  */
 export function addSnapshotExtras(snapshot: Snapshot, spans: readonly CapturedSpan[], clean: CleanText, limit: number = L.MAX_SNAPSHOT): Snapshot {
   let room = limit - size(snapshot);
-  const add = <K extends "toolInventory" | "modelCalls" | "reportedChecks">(key: K, value: Snapshot[K]): boolean => {
+  const add = <K extends "toolInventory" | "modelCalls" | "repeatedModelCalls" | "reportedChecks">(key: K, value: Snapshot[K]): boolean => {
     const cost = size({ [key]: value });
     if (cost > room) return false;
     snapshot[key] = value; room -= cost;
@@ -41,7 +43,9 @@ export function addSnapshotExtras(snapshot: Snapshot, spans: readonly CapturedSp
   }
   markRepeats(snapshot, spans, limit);
   room = limit - size(snapshot);
-  add("modelCalls", snapshot.complete ? countModelCalls(spans) : null);
+  const counted = snapshot.complete ? countModelCalls(spans) : null;
+  // Without room for the doubt, the number must not stand alone.
+  add("modelCalls", counted?.repeats && !add("repeatedModelCalls", counted.repeats) ? null : counted?.calls ?? null);
   const reported = readReportedChecks(spans, clean);
   while (!add("reportedChecks", reported) && reported.items.length) { reported.items.pop(); reported.complete = false; }
 
@@ -69,14 +73,58 @@ function markRepeats(snapshot: Snapshot, spans: readonly CapturedSpan[], limit: 
     const others = first.get(id) ?? [], same = others.find(other => other.name === tool.name && startedAt <= other.endedAt! && other.startedAt! <= endedAt);
     if (same) tool.sameCallAs = same.spanId; else first.set(id, [...others, tool]);
   }
+  // Without a shared ID, two steps of different libraries can still be one call: a tool and the MCP request inside it, or two instrumentations side by side. Each library records a call once.
+  const byId = new Map(spans.map(span => [span.row.id, span])), scopeOf = (tool: Snapshot["tools"][number]) => byId.get(tool.spanId)?.attributes?.["otel.scope.name"], claimed = new Map<string, Set<unknown>>();
+  const inside = (tool: Snapshot["tools"][number], other: Snapshot["tools"][number]) => !!byId.get(tool.spanId)?.ancestors.includes(other.spanId);
+  const inputOf = ({ arguments: input }: Snapshot["tools"][number]) => input?.status === "available" ? stable(input.value) : null;
+  const firsts = snapshot.tools.filter(tool => tool.sameCallAs === undefined && tool.startedAt !== null && tool.endedAt !== null);
+  for (const tool of snapshot.tools) if (tool.sameCallAs) claimed.set(tool.sameCallAs, (claimed.get(tool.sameCallAs) ?? new Set()).add(scopeOf(tool)));
+  for (const [index, tool] of firsts.entries()) {
+    const scope = scopeOf(tool), id = ids.get(tool.spanId), input = inputOf(tool);
+    // An MCP server can record the call once more inside the request of its client.
+    const around = snapshot.tools.find(other => other.sameCallAs !== undefined && other.name === tool.name && inside(tool, other));
+    if (around) { tool.sameCallAs = around.sameCallAs; continue; }
+    if (typeof scope !== "string") continue;
+    const same = firsts.slice(0, index).find(other => {
+      const from = scopeOf(other);
+      if (other.sameCallAs !== undefined || other.name !== tool.name || typeof from !== "string" || from === scope || claimed.get(other.spanId)?.has(scope) || tool.startedAt! > other.endedAt! || other.startedAt! > tool.endedAt!) return false;
+      if (inside(tool, other) || inside(other, tool)) return true;
+      const otherId = ids.get(other.spanId), otherInput = inputOf(other);
+      return !(id && otherId && id !== otherId) && (input === null || otherInput === null || input === otherInput);
+    });
+    if (!same) continue;
+    // Steps that were read as copies of this one belong to the same call.
+    for (const copy of snapshot.tools) if (copy.sameCallAs === tool.spanId) copy.sameCallAs = same.spanId;
+    tool.sameCallAs = same.spanId;
+    claimed.set(same.spanId, (claimed.get(same.spanId) ?? new Set()).add(scope));
+  }
   // Without room for the marks, nobody may count these calls.
   if (size(snapshot) > limit) { for (const tool of snapshot.tools) delete tool.sameCallAs; if (snapshot.toolInventory) snapshot.toolInventory = "shed"; }
 }
+/** The same text for the same value, whatever the order of its keys. */
+const stable = (value: unknown): string => JSON.stringify(value, (_key, item: unknown) => item && typeof item === "object" && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => a < b ? -1 : 1)) : item) ?? "";
 const cost = (result: ToolResultEvidence) => size({ result });
 const shed = ({ source }: ToolResultEvidence): ToolResultEvidence => ({ status: "shed", source, format: null, value: null });
 
+/**
+ * How many model calls may be a second record of another one. Two tracing libraries give both the same response ID and
+ * overlapping times. A server that numbers its responses repeats an ID as well, but for one call after the other.
+ */
+function countRepeats(calls: readonly CapturedSpan[]): number {
+  const ends = new Map<string, number>();
+  let repeats = 0;
+  for (const { attributes, row } of [...calls].sort((a, b) => a.row.start_time_ms! - b.row.start_time_ms!)) {
+    const id = responseIdOf(attributes);
+    if (id === undefined) continue;
+    const before = ends.get(id), start = row.start_time_ms!, end = row.end_time_ms!;
+    if (before !== undefined && (start < before || start === end && start === before)) repeats++;
+    ends.set(id, Math.max(before ?? 0, end));
+  }
+  return repeats;
+}
+
 /** SDKs that wrap a model call in a span of their own name the inner one after it: ai.generateText and ai.generateText.doGenerate. */
-function countModelCalls(spans: readonly CapturedSpan[]): number | null {
+function countModelCalls(spans: readonly CapturedSpan[]): { calls: number; repeats: number } | null {
   const calls = new Map(spans.filter(span => span.row.span_type === "LLM_GENERATION").map(span => [span.row.id, span]));
   const wrappers = new Set<string>();
   const enclosing = ({ ancestors }: CapturedSpan) => ancestors.flatMap(id => calls.get(id) ?? []);
@@ -86,22 +134,9 @@ function countModelCalls(spans: readonly CapturedSpan[]): number | null {
   }
   const real = [...calls.values()].filter(call => !wrappers.has(call.row.id));
   // Any other nesting may describe one request twice, so the count is unknown.
-  return real.some(call => enclosing(call).some(outer => !wrappers.has(outer.row.id))) ? null : real.length;
+  return real.some(call => enclosing(call).some(outer => !wrappers.has(outer.row.id))) ? null : { calls: real.length, repeats: countRepeats(real) };
 }
 
-/** Half a JSON document is not the text a tool returned. A log line that starts with a bracket is, because it closes it. */
-function isCutJson(text: string): boolean {
-  if (!/^\s*[[{]/.test(text)) return false;
-  let depth = 0, quoted = false;
-  for (let index = 0; index < text.length; index++) {
-    const character = text[index];
-    if (quoted) { if (character === "\\") index++; else if (character === '"') quoted = false; }
-    else if (character === '"') quoted = depth > 0;
-    else if (character === "[" || character === "{") depth++;
-    else if ((character === "]" || character === "}") && depth) depth--;
-  }
-  return depth > 0;
-}
 function readResult({ row, complete, output, outputSource: source }: CapturedSpan, clean: CleanText): ToolResultEvidence {
   const unavailable = (status: Exclude<ToolResultEvidence["status"], "available">): ToolResultEvidence => ({ status, source, format: null, value: null });
   if (!complete) return unavailable("incomplete");
@@ -183,7 +218,7 @@ export function fitSnapshotExtras<T extends FrozenCase>(cases: readonly T[], lim
   };
   const shedResults = ({ tools }: Snapshot) => { for (const tool of tools) if (tool.result?.status === "available") tool.result = shed(tool.result); };
   const dropResults = ({ tools }: Snapshot) => { for (const tool of tools) delete tool.result; };
-  const dropRest = (snapshot: Snapshot) => { delete snapshot.reportedChecks; delete snapshot.modelCalls; if (snapshot.toolInventory) snapshot.toolInventory = "shed"; };
+  const dropRest = (snapshot: Snapshot) => { delete snapshot.reportedChecks; delete snapshot.modelCalls; delete snapshot.repeatedModelCalls; if (snapshot.toolInventory) snapshot.toolInventory = "shed"; };
   for (const change of [shedResults, dropResults]) { give(unread, change); give(read, change); }
   give(cases.filter(item => !item.case.rules.some(rule => rule.kind === "reported")), snapshot => { delete snapshot.reportedChecks; });
   give(cases, dropRest);

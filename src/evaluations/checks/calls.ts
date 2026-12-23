@@ -1,6 +1,7 @@
 import type { CallExpectation, CallsRule, CheckModule, CheckOutcome, Snapshot } from "../protocol";
 import { array, expectation, fields, object } from "../validation-primitives";
-import { firstDifference, ignoreTree, type Difference } from "./json-difference";
+import { inNamespace } from "../tool-matching";
+import { EVERY_ENTRY, firstDifference, ignoreTree, type Difference } from "./json-difference";
 import { holdsMask } from "./masks";
 import { maximumPairing } from "./pairing";
 import { oneOf, parsePath, parseToolName, plural, refuse, shown } from "./parsing";
@@ -29,6 +30,9 @@ function parse(value: Record<string, unknown>): CallsRule {
   return { kind: "calls", order: oneOf(value.order, ["same", "any"], "order"), extra: oneOf(value.extra, ["forbid", "allow"], "extra"), calls };
 }
 
+/** Before this version, `*` in an ignored path matched nothing in a list. */
+export const CALLS_WITH_ENTRIES_VERSION = "calls:3";
+
 type Fit = "yes" | "no" | "unknown";
 /** How one expected call and one real call compare. `difference` is set when only the arguments disagree. */
 interface Edge { fit: Fit; difference?: Difference }
@@ -50,20 +54,24 @@ function compareCalls(expected: readonly CallExpectation[], calls: readonly Time
 }
 
 /** A recorded call that no expected path has room for, whatever else ran. */
-function unexpectedCall(expected: readonly string[], calls: readonly TimedCall[]): Pick<CheckOutcome, "reason" | "actual" | "spanIds"> | null {
+function unexpectedCall(expected: readonly CallExpectation[], recorded: readonly TimedCall[]): Pick<CheckOutcome, "reason" | "spanIds"> & Partial<Pick<CheckOutcome, "actual" | "expected">> | null {
+  // A server can put its namespace before the declared name, and then nobody can say which tool that call was.
+  const calls = recorded.filter(call => !expected.some(({ name }) => name !== call.name && inNamespace(name, call.name)));
   for (const { name } of calls) {
-    const same = calls.filter(call => call.name === name), want = expected.filter(other => other === name).length;
+    const same = calls.filter(call => call.name === name), want = expected.filter(other => other.name === name).length;
     if (same.length > want) return { actual: calls.map(call => call.name), spanIds: cite(same),
       reason: want ? `${shown(name)} was called ${plural(same.length, "time")}. Expected ${want}.` : `${shown(name)} was called but is not in the expected path.` };
   }
-  return null;
+  const edges = compareCalls(expected, calls), pairs = maximumPairing(expected.length, calls.length, (left, right) => edges[left][right].fit !== "no");
+  const spare = calls.findIndex((_, index) => !pairs.includes(index)), difference = spare < 0 ? undefined : edges.find((row, index) => pairs[index] < 0 && row[spare].difference)?.[spare].difference;
+  return difference ? explainArguments(calls, calls[spare], difference) : null;
 }
 
 function evaluate(rule: CallsRule, snapshot: Snapshot): CheckOutcome {
   const expected = rule.calls.map(call => call.name), everyCall = toolInventory(snapshot);
   // Without extra calls every tool matters. Either way, no expected tool may have run unseen.
   const inventory = rule.extra === "forbid" && everyCall.gap !== null ? everyCall : toolInventory(snapshot, expected);
-  const unexpected = inventory.gap !== null && rule.extra === "forbid" ? unexpectedCall(expected, callsBeyondDoubt(snapshot)) : null;
+  const unexpected = inventory.gap !== null && rule.extra === "forbid" ? unexpectedCall(rule.calls, callsBeyondDoubt(snapshot)) : null;
   if (unexpected) return { status: "fail", expected, ...unexpected };
   if (inventory.gap !== null) return { status: "inconclusive", reason: inventory.gap, expected };
   const calls = inventory.calls, edges = compareCalls(rule.calls, calls);
@@ -179,7 +187,10 @@ function label({ order, extra, calls }: CallsRule): string {
 }
 
 export const callsCheck: CheckModule<CallsRule> = {
-  kind: "calls", version: "calls:2", parse, evaluate: countedOnce(evaluate), label,
+  kind: "calls", version: "calls:2", parse,
+  // A damaged saved rule still needs a version, so that its result can say what is wrong.
+  versionOf: ({ calls }) => Array.isArray(calls) && calls.some(call => call?.args?.ignore?.some(path => path.split(".").includes(EVERY_ENTRY))) ? CALLS_WITH_ENTRIES_VERSION : "calls:2",
+  evaluate: countedOnce(evaluate), label,
   schema: { type: "object", required: ["kind", "order", "extra", "calls"], additionalProperties: false, properties: {
     kind: { const: "calls" }, order: { enum: ["same", "any"], description: "same compares the order. any pairs each expected call with its own real call." },
     extra: { enum: ["forbid", "allow"], description: "allow tolerates calls that are not listed." },
@@ -187,7 +198,7 @@ export const callsCheck: CheckModule<CallsRule> = {
       name: { type: "string", minLength: 1, maxLength: 128 },
       args: { type: "object", required: ["match", "value"], additionalProperties: false, properties: {
         match: { enum: ["exact", "partial"], description: "partial allows extra object properties. Lists must match in full." }, value: {},
-        ignore: { type: "array", maxItems: CALLS_LIMITS.MAX_IGNORED, items: { type: "string", minLength: 1, maxLength: 1024 }, description: "Dot paths removed from both sides before comparing." },
+        ignore: { type: "array", maxItems: CALLS_LIMITS.MAX_IGNORED, items: { type: "string", minLength: 1, maxLength: 1024 }, description: "Dot paths removed from both sides before comparing. In a list, * means every entry, as in items.*.id." },
       } },
     } } },
   } },

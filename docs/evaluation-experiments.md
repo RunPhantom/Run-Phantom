@@ -1,6 +1,10 @@
 # Compare experiments and decide a release
 
-An experiment grades captured runs against one revision of a dataset. It keeps its own copy of the evidence, so its result never changes when a run, a dataset or a check changes later.
+An experiment grades captured runs against one revision of a dataset. It keeps its own copy of the evidence, so its result stays the same when a dataset or a check changes later.
+
+If a check, an input, a tag or an expected answer changes after the experiment, the release gate against the approved baseline says **Out of date** and gives no decision. Regrade the experiment, or run the dataset again.
+
+A result can still be taken back. When Run Phantom ran the agent itself and more steps of that run arrive after it was graded, the case changes to could not check, because the result was based on part of the run. Run it again with a longer [wait for late steps](dataset-runs.md#wait-for-late-steps). Runs that you chose with **Captured runs** keep their result, and the page says when their trace has other steps now.
 
 ## Read a result
 
@@ -41,6 +45,18 @@ The page, the report and the command share one decision. See [release gates](../
 
 The sentence about chance is an exact two-sided sign test on the cases that changed. Fewer than six changes can never rule out chance. It is information only and never changes the gate.
 
+## Time, tokens and cost
+
+The gate looks at results only. A candidate can pass every case and still be slower or more expensive, so the comparison also shows the average time, tokens and reported cost of a case on both sides.
+
+- A number needs every run of a case on both sides. The page says how many cases lack one, how many use the same captured run on both sides and how many are new.
+- A case that ran several times counts once, with the average of its runs.
+- The page counts in how many cases a number went up or down, so one slow outlier cannot look like a general change. The sentence about chance is the same sign test as for results, and it is about that count and not about the average.
+- **Largest rise** opens the case that grew most.
+- A run that fails can stop early, which makes it look fast and cheap. The page says how many measured cases did not pass.
+
+These numbers change the gate only through a limit that you set under **Details**. A limit needs one run of each case on each side.
+
 ## HTTP
 
 All paths start with `/api/evaluations`.
@@ -49,12 +65,13 @@ All paths start with `/api/evaluations`.
 | --- | --- |
 | `GET /experiments/:id/regrade-plan?version=N` | What a regrade would change. `mode=unfinished` plans a retry |
 | `POST /experiments/:id/regrade` | `{ name, version, mode, assignments?, judgeConsent?, allowMissing?, acceptFailures? }`. Repeating a request returns the same experiment |
-| `GET /experiments/:id/release?baseline=ID` | The comparison and the evidence behind the gate. `approved` is accepted |
+| `GET /experiments/:id/release?baseline=ID` | The comparison, the measured changes and the evidence behind the gate. `approved` is accepted |
 | `GET`, `POST /datasets/:id/baselines` | List approvals, or approve `{ version, experimentId, note?, acceptFailures? }` |
 | `DELETE /datasets/:id/baselines/current` | End the approval |
 | `GET`, `PUT`, `DELETE /datasets/:id/gate` | Read, set or remove `{ minPassRate, mustPassTags }` |
 | `GET /datasets/:id/history?limit=10` | One verdict per case for the last full results |
 | `GET /datasets/:id/cases/:caseId/history` | Every saved result of a case, with changes marked |
+| `POST /datasets/:id/restore` | Bring back an older revision, or only some of its cases: `{ version, expectedVersion, caseIds? }` |
 | `GET /overview` | The latest result, baseline and gate of each dataset |
 
 `GET /compare` and `GET /experiments/:id/report` accept `baseline=approved`. They never start work. If the baseline is not ready they answer 409 with a `code`: `noBaseline`, `needsRegrade`, `regrading`, `needsConsent` or `candidateOutdated`.

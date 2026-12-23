@@ -4,6 +4,7 @@ import { redactText, sanitizeWithReport } from "../verification/serialization";
 import { judgedRequirements, judgeEvidence, NO_SYSTEM_PROMPT, requirementsRequest, scoreRequest, wireId, type JudgeRequest } from "./judge-request";
 import { EVIDENCE_RUBRIC_EVALUATOR_VERSION, evaluatorVersion } from "./evaluator-versions";
 import { callLocalJudge, NOTHING_ANSWERS, readLocalJudge } from "./judge-local";
+import { emptyReplyGap } from "./empty-reply";
 import { createHash } from "node:crypto";
 import { EvaluationError } from "./validation-primitives";
 import { normalizeEvaluationInput, EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type DatasetCase, type RubricRule, type Rule, type RuleResult, type Snapshot } from "./protocol";
@@ -126,6 +127,8 @@ function parseScore(provider: Provider, body: unknown): { score: number; reason:
 
 /** Why a score cannot be asked for, or null. A reused score and an estimate must answer this as a real call does. */
 export function scoreGap(snapshot: Snapshot, input: string | null): string | null {
+  const unproven = snapshot?.complete && snapshot.output ? emptyReplyGap(snapshot.output) : null;
+  if (unproven !== null) return unproven;
   if (!snapshot || snapshot.version !== 1 || !snapshot.complete || !snapshot.output?.complete
     || !readable(input) || !readable(snapshot.input) || !readable(snapshot.output.value)) return "Model judge requires complete, readable input and output evidence";
   return normalizeEvaluationInput(snapshot.input) === normalizeEvaluationInput(input) ? null : "Candidate input does not match the frozen case input";
@@ -228,13 +231,21 @@ export async function evaluateRubric(
 }
 
 type Answer = NonNullable<RuleResult["requirements"]>[number];
+const MAX_NAMED = 2, MAX_NAMED_TEXT = 90, MAX_NAMED_BYTES = 480;
+/** The written requirements, as many as a saved reason can hold. */
+function named(label: string, texts: readonly string[]): string {
+  if (!texts.length) return "";
+  const shown = texts.slice(0, MAX_NAMED).map(text => text.replace(/\.$/, "")).map(text => `“${[...text].length > MAX_NAMED_TEXT ? `${[...text].slice(0, MAX_NAMED_TEXT - 1).join("")}…` : text}”`), more = texts.length - shown.length;
+  return ` ${label}: ${shown.join(", ")}${more ? ` and ${more} more` : ""}.`;
+}
 /** Names the requirements only. The judge's own words stay in the notes, which never reach a report. */
-export function requirementsVerdict(answers: readonly Answer[], systemPrompt: boolean): Pick<RuleResult, "status" | "score" | "reason"> {
-  const ids = (met: Answer["met"]) => answers.filter(answer => answer.met === met).map(answer => answer.id);
-  const broken = ids("no"), unknown = ids("unknown"), met = answers.length - broken.length - unknown.length;
+export function requirementsVerdict(answers: readonly Answer[], systemPrompt: boolean, requirements: ReadonlyArray<{ id: string; text: string }>): Pick<RuleResult, "status" | "score" | "reason"> {
+  const written = new Map(requirements.map(item => [item.id, item.text])), texts = (met: Answer["met"]) => answers.filter(answer => answer.met === met).map(answer => written.get(answer.id) ?? answer.id);
+  const broken = texts("no"), unknown = texts("unknown"), met = answers.length - broken.length - unknown.length;
   const status = broken.length ? "fail" : unknown.length ? "inconclusive" : "pass";
+  const list = named("Not met", broken) + named("Cannot tell", unknown);
   const parts = [answers.length === 1 ? status === "pass" ? "Met." : status === "fail" ? "Not met." : "The judge could not tell."
-    : `${met} of ${answers.length} requirements met.${broken.length ? ` Not met: ${broken.join(", ")}.` : ""}${unknown.length ? ` Cannot tell: ${unknown.join(", ")}.` : ""}`];
+    : `${met} of ${answers.length} requirements met.${Buffer.byteLength(list) <= MAX_NAMED_BYTES ? list : `${broken.length ? ` Not met: ${broken.length}.` : ""}${unknown.length ? ` Cannot tell: ${unknown.length}.` : ""}`}`];
   return { status, score: status === "inconclusive" ? null : met / answers.length, reason: [...parts, ...(systemPrompt ? [] : [NO_SYSTEM_PROMPT])].join(" ") };
 }
 /** The steps behind the verdict, or the graded response when no step was cited. */
@@ -329,7 +340,7 @@ async function evaluateRequirements(rule: RubricRule, snapshot: Snapshot, input:
       return parseAnswers(rule, envelope, evidence.spans);
     };
     const answers = await Promise.race([judge(), stopped]);
-    return finish(requirementsVerdict(answers, evidence.systemPrompt), answers);
+    return finish(requirementsVerdict(answers, evidence.systemPrompt, judgedRequirements(rule)), answers);
   } catch (error) {
     if (error instanceof EvaluationError && error.message === NOTHING_ANSWERS) sent = false;
     return unknown(error instanceof JudgeFailure || error instanceof EvaluationError ? error.message : sent ? "Model judge request or response was invalid" : "Model judge could not access valid configuration or evidence");

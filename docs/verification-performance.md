@@ -1,6 +1,6 @@
 # Native performance lab
 
-Run Phantom can retain bounded native browser timing alongside an application verification report. Capture is disabled by default. In the verification page, select **Include native performance capture in setup**, reconnect the local app with the generated setup, then open a lab window. Exercise the app yourself and capture the readings. The setup uses `performanceEvidence: { enabled: true, metadata: "none" }`.
+Run Phantom can retain bounded native browser timing alongside an application verification report. Capture is disabled by default. In the verification page, select **Also record page performance** when you pair the app, reconnect the local app with the generated setup, then open a lab window. Exercise the app yourself and capture the readings. The setup uses `performanceEvidence: { enabled: true, metadata: "none" }`.
 
 The optional SDK metadata mode `"origin-path"` permits bounded resource/script locations. It removes credentials, queries and fragments and applies existing credential and exact entered-value redaction. Numeric mode never reads resource URL or script-attribution getters. No mode acquires bodies, server-timing descriptions, DOM attribution, script function names or invoker descriptions.
 

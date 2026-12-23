@@ -1,5 +1,6 @@
 import { comparisonModelSettings } from "../prompts/comparison-types";
 import { evidenceLoss, toolInventory, type TimedCall } from "./checks/tool-evidence";
+import { emptyReplyGap } from "./empty-reply";
 import { holdsMask } from "./checks/masks";
 import { stepsConfirmed } from "./tool-evidence";
 import { normalizeEvaluationInput, UNAVAILABLE_EVIDENCE, type AgentMessage, type JudgeInput, type RubricRule, type Snapshot } from "./protocol";
@@ -111,6 +112,8 @@ const lost = (part: string, status: "unreadable" | "shed") => status === "shed" 
 /** Everything the rule asks to send, or why it cannot be sent whole. A judge never decides on part of the evidence. */
 export function judgeEvidence(rule: RubricRule, snapshot: Snapshot, input: string | null, expectedAnswer?: string): JudgeEvidence {
   const gap = (reason: string) => ({ gap: reason });
+  const unproven = snapshot.complete ? emptyReplyGap(snapshot.output) : null;
+  if (unproven !== null) return gap(unproven);
   if (!snapshot.complete || !snapshot.output.complete || !readable(input) || !readable(snapshot.input) || !readable(snapshot.output.value)) {
     return gap("Model judge requires complete, readable input and output evidence");
   }
@@ -128,7 +131,7 @@ export function judgeEvidence(rule: RubricRule, snapshot: Snapshot, input: strin
     const inventory = toolInventory(snapshot);
     if (inventory.gap !== null) return gap(inventory.gap);
     calls = inventory.calls;
-    if (snapshot.tools.some(tool => tool.sameCallAs !== undefined)) return gap("Two steps carry the same call ID at the same time, so the judge could count one call twice");
+    if (snapshot.tools.some(tool => tool.sameCallAs !== undefined)) return gap("Two steps may be two records of one call, so the judge could count one call twice");
     for (const { name, arguments: args, result } of calls) {
       const missing = evidenceLoss(args), noResult = rule.evidence.toolResults ? evidenceLoss(result) : null;
       if (missing) return gap(`The arguments of ${name} ${missing}`);
