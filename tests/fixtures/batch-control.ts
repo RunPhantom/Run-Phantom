@@ -403,8 +403,13 @@ await play({
       assert.equal((await repeated({ maxCalls: 3, maxCostUsd: (reserved + 2 * charged) / 1_000_000 })).cases[0].pass, 3);
       const short = await repeated({ maxCalls: 3, maxCostUsd: (reserved + 2 * charged - 1) / 1_000_000 });
       assert.deepEqual([short.cases[0].pass, short.cases[0].inconclusive, asked], [2, 1, 8]);
+      // The agent can change real data, so it is not called for a pass that can no longer be judged.
+      const acted = calls.length, poor = await repeated({ maxCalls: 3, maxCostUsd: (reserved + charged - 1) / 1_000_000 });
+      assert.equal(poor.status, "interrupted"); assert.match(poor.problem!, /cost limit for the judge/); assert.deepEqual([calls.length - acted, asked], [2, 9]);
       const before = calls.length, stopped = await repeated({ maxCalls: 2, maxCostUsd: 1 });
-      assert.equal(stopped.status, "interrupted"); assert.match(stopped.problem!, /limit for judge calls/); assert.deepEqual([calls.length - before, asked], [2, 10]);
+      assert.equal(stopped.status, "interrupted"); assert.match(stopped.problem!, /limit for judge calls/); assert.deepEqual([calls.length - before, asked], [2, 11]);
+      const idle = calls.length; delete process.env.OPENAI_API_KEY;
+      await api(BATCHES, 400, await request(revision, { judgeConsent: { maxCalls: 1, maxCostUsd: 1 } })); assert.equal(calls.length, idle);
     } finally { globalThis.fetch = real; delete process.env.OPENAI_API_KEY; }
   },
 

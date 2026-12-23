@@ -1,16 +1,10 @@
+import { listed, PROVIDER_NAMES, sentText } from "../../../../src/evaluations/judge-text";
 import { evaluatorVersion } from "../../../../src/evaluations/evaluator-versions";
 import { judgeInputs } from "../../../../src/evaluations/judge-request";
 import { EVALUATION_LIMITS, type Rule } from "../../../../src/evaluations/protocol";
 import type { JudgeInput, RubricRule } from "../../api/evaluations-b";
 
-export const PROVIDER_NAMES: Readonly<Record<RubricRule["provider"], string>> = { openai: "OpenAI", anthropic: "Anthropic", local: "the local model" };
-const INPUTS: Readonly<Record<JudgeInput, string>> = {
-  request: "the case input", systemPrompt: "your agent's system prompt", messages: "the messages", response: "the response", toolPath: "tool names, arguments and failures", toolResults: "tool results", expectedAnswer: "the expected answer", requirements: "your requirements",
-};
-export function listed(items: readonly string[]): string {
-  return items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} and ${items.at(-1)}`;
-}
-export const sentText = (inputs: readonly JudgeInput[]): string => listed(inputs.map(input => INPUTS[input]));
+export { listed, PROVIDER_NAMES, sentText };
 type Target = { provider: RubricRule["provider"]; sends: readonly JudgeInput[] };
 export function judgeTargets(rules: readonly Rule[]): Target[] {
   const targets = new Map<string, Set<JudgeInput>>();
