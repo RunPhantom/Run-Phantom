@@ -10,7 +10,7 @@ import { doubtReason, CONTENT_MISSING, noModelCall, mayHaveMoreRuns, recordedToo
 import { checkToolPath, countAttempts, explainTools } from "./tool-policy";
 import { explainBudget, explainErrors, explainMismatch } from "./reasons";
 import { shown } from "./checks/parsing";
-import { includesAsSeen } from "./text-pattern";
+import { includesAsSeen, oneSpelling } from "./text-pattern";
 import { isMasked } from "./tool-response";
 import { hidesArgument, holdsMask, isMaskedAt } from "./checks/masks";
 import { checkFor, evidenceGap, isNewCodeRule, readsTools } from "./checks";
@@ -180,7 +180,7 @@ export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEv
     // Only text that is plainly there decides. A mask can hide the rest.
     const found = rule.operation !== "equals" && includesAsSeen(output.value, rule.value);
     if (output.masked && !found) return unknown("Part of the response was masked.");
-    const pass = rule.operation === "equals" ? output.value.normalize("NFC") === rule.value.normalize("NFC") : rule.operation === "contains" ? found : !found;
+    const pass = rule.operation === "equals" ? oneSpelling(output.value) === oneSpelling(rule.value) : rule.operation === "contains" ? found : !found;
     return make(pass ? "pass" : "fail", ({ equals: pass ? "The response is the expected text." : "The response is not the expected text.", contains: pass ? "The response contains the expected text." : "The response does not contain the expected text.",
       notContains: pass ? "The response does not contain the unwanted text." : "The response contains text it must not." })[rule.operation], output.value, rule.value, spanIds);
   }

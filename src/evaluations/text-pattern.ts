@@ -9,9 +9,13 @@ export interface PatternMatch { result: "match" | "noMatch" | "textTooLong"; ste
 
 const encoder = new TextEncoder();
 
-const INVISIBLE = /[\u00ad\u200b-\u200d\u2060\ufeff]/g, OTHER_SPACES = /[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]/g;
+const INVISIBLE = /\p{Default_Ignorable_Code_Point}/gu, OTHER_SPACES = /[\u00a0\u1680\u2000-\u200a\u202f\u205f\u3000]/g;
+/** Sorting a long run of accents takes quadratic time. No letter of any language needs this many. */
+const MANY_MARKS = /(\p{M}{16})\p{M}+/gu;
 /** The text as a person sees it: one spelling for an accented letter, plain spaces, and nothing that takes no room. */
-export const asSeen = (text: string): string => text.replace(INVISIBLE, "").replace(OTHER_SPACES, " ").normalize("NFC");
+export const asSeen = (text: string): string => text.replace(INVISIBLE, "").replace(OTHER_SPACES, " ").replace(MANY_MARKS, "$1").normalize("NFC");
+/** The same accented letter can be stored in two ways. Everything else stays as it is written. */
+export const oneSpelling = (text: string): string => text.search(MANY_MARKS) < 0 ? text.normalize("NFC") : text;
 /** Whether a reader would find `wanted` in the text. */
 export function includesAsSeen(text: string, wanted: string): boolean {
   const seen = asSeen(wanted);

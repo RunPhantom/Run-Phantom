@@ -95,10 +95,13 @@ function reviewEnding({ status, rootError, modelCalls, snapshot }: ReviewEvidenc
   else if (status.status === "interrupted") drafts.push({ area: "ending", level: "problem", title: "The run never finished", detail: "No step has arrived for 10 minutes and the end of the run was never recorded. It may have crashed.", spanIds: lastStep ? [lastStep] : snapshot.tools.slice(-1).map(tool => tool.spanId), check: { check: null, noCheck: NEEDS_NO_CHECK } });
   // A failed model call with a later one that worked is a retry.
   // An outer step ends after the call inside it, so its error and its success are no other request.
-  const worked = modelCalls.filter(call => !call.failed && !call.outer), errors = modelCalls.filter(call => call.failed), requests = errors.filter(call => !call.outer), failed = requests.length ? requests : errors;
-  const recovered = errors.every(call => worked.some(other => (other.endedAt ?? 0) > (call.endedAt ?? Infinity) || (other.startedAt ?? 0) >= (call.endedAt ?? Infinity)));
+  const worked = modelCalls.filter(call => !call.failed && !call.outer), endOf = (call: typeof modelCalls[number]) => call.endedAt ?? call.startedAt ?? 0;
+  const after = (call: typeof modelCalls[number]) => worked.some(other => endOf(other) > endOf(call) || (other.startedAt ?? 0) >= endOf(call));
+  const failed = modelCalls.filter(call => call.failed && !call.outer), recovered = failed.every(after), around = failed.length ? [] : modelCalls.filter(call => call.failed);
   if (failed.length && !(status.status === "failed" && !recovered)) drafts.push({ area: "ending", level: recovered ? "note" : "problem", title: recovered ? `${plural(failed.length, "model call")} failed and a later one worked` : "The last model call failed",
     detail: recovered ? "The run carried on." : "The run ended without another try.", found: failed.at(-1)!.failed, spanIds: failed.map(call => call.spanId), candidates: [noFailedStep()] });
+  else if (around.length && status.status !== "failed") drafts.push({ area: "ending", level: around.every(after) ? "note" : "problem", title: "The step around a model call failed", detail: "The model answered, and the step that called it ended with an error.",
+    found: around.at(-1)!.failed, spanIds: around.map(call => call.spanId), candidates: [noFailedStep()] });
   return { drafts, gap: status.status === "unknown" || status.status === "interrupted" && answered ? "This trace does not record whether the run finished." : null };
 }
 
