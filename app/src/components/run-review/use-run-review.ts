@@ -6,7 +6,7 @@ import { useRunPhantomEvent } from "../../hooks/use-runphantom-ws";
 
 const KEY = "run-review", POLL_MS = 700;
 const reviewKey = (runId: string) => [KEY, "run", runId] as const;
-const jobKey = (runIds: readonly string[]) => [KEY, "job", runIds.join(" ")] as const;
+const jobKey = (id: string) => [KEY, "job", id] as const;
 
 const reviewQuery = (runId: string) => ({
   queryKey: reviewKey(runId), queryFn: ({ signal }: { signal: AbortSignal }) => runReviewApi.review(runId, signal),
@@ -22,6 +22,8 @@ export function useRunReview(runId: string, enabled: boolean): UseQueryResult<Ru
   return query;
 }
 export function useRunReviews(runIds: readonly string[], enabled: boolean): Array<UseQueryResult<RunReview>> {
+  const client = useQueryClient(), chosen = new Set(runIds);
+  useRunPhantomEvent<{ runIds?: string[] }>("spans", data => { if (enabled) for (const runId of data?.runIds ?? []) if (chosen.has(runId)) void client.invalidateQueries({ queryKey: reviewKey(runId) }); });
   useDropOnClear();
   return useQueries({ queries: runIds.map(runId => ({ ...reviewQuery(runId), enabled })) });
 }
@@ -30,16 +32,20 @@ function useDropOnClear(): void {
   useRunPhantomEvent("clear", () => client.removeQueries({ queryKey: [KEY] }));
 }
 
-/** The running or last AI review of these runs. It is kept outside the panel, so closing the panel does not lose it. */
-export function useReviewJob(runIds: readonly string[]) {
-  const client = useQueryClient(), key = jobKey(runIds);
-  const saved = client.getQueryData<AiReviewJob>(key);
+/**
+ * The review by a model that has one of these runs open, or else the last one that was started for exactly these runs. It is
+ * kept outside the panel, so closing the panel or changing the selection does not lose it.
+ */
+export function useReviewJob(runIds: readonly string[], active: string | null) {
+  const client = useQueryClient(), lastKey = [KEY, "last", runIds.join(" ")] as const, id = active ?? client.getQueryData<string>(lastKey) ?? null;
   const query = useQuery({
-    queryKey: key, enabled: saved !== undefined, gcTime: Infinity, staleTime: Infinity, retry: 2,
-    queryFn: ({ signal }) => { const known = client.getQueryData<AiReviewJob>(key); if (!known) throw new Error("No review was started."); return runReviewApi.job(known.id, signal); },
-    refetchInterval: ({ state }) => state.data?.status === "running" && state.status !== "error" ? POLL_MS : false,
+    queryKey: jobKey(id ?? ""), enabled: id !== null, gcTime: Infinity, staleTime: 0, retry: false,
+    queryFn: ({ signal }) => runReviewApi.job(id!, signal),
+    // A lost connection comes back. Only the daemon can say that it does not know the review.
+    refetchInterval: ({ state }) => state.error instanceof ApiError && state.error.status === 404 || state.data && state.data.status !== "running" ? false : POLL_MS,
   });
-  const job = query.data ?? null, done = job?.runs.filter(run => run.status === "done").map(run => run.runId).join(" ") ?? "";
-  useEffect(() => { for (const runId of done.split(" ").filter(Boolean)) void client.invalidateQueries({ queryKey: reviewKey(runId) }); }, [client, done]);
-  return { job, lost: query.isError, set: (next: AiReviewJob | null) => { if (next) client.setQueryData(key, next); else client.removeQueries({ queryKey: key }); } };
+  const job = query.data ?? null, finished = job?.runs.filter(run => run.status === "done" || run.status === "notReviewed").map(run => run.runId).join(" ") ?? "";
+  useEffect(() => { for (const runId of finished.split(" ").filter(Boolean)) void client.invalidateQueries({ queryKey: reviewKey(runId) }); }, [client, finished]);
+  const set = (next: AiReviewJob) => { client.setQueryDefaults(lastKey, { gcTime: Infinity }); client.setQueryData(lastKey, next.id); client.setQueryData(jobKey(next.id), next); void client.invalidateQueries({ queryKey: jobKey(next.id) }); };
+  return { job, lost: query.error instanceof ApiError && query.error.status === 404, offline: query.isError && !(query.error instanceof ApiError), set };
 }

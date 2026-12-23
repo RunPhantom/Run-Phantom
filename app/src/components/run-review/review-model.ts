@@ -8,8 +8,9 @@ export const plural = (count: number, one: string, many = `${one}s`): string => 
 export const problemsOf = (review: RunReview): ReviewFinding[] => [...review.findings, ...review.ai?.findings ?? []].filter(finding => finding.level === "problem");
 export const notesOf = (review: RunReview): ReviewFinding[] => review.findings.filter(finding => finding.level === "note");
 export const uncheckedOf = (review: RunReview): ReviewedArea[] => review.areas.filter(area => area.state === "notChecked");
-/** Steps arrived after the model read the run. */
-export const isStale = (review: RunReview): boolean => review.ai !== null && review.ai.runUpdatedAt !== review.updatedAt;
+/** What a model was asked and could not tell. An answer about an older state of the run tells nothing about this one. */
+export const openQuestions = (review: RunReview): number => review.ai === null || review.aiStale ? 0 : review.ai.unknown.length;
+export const answeredByModel = (review: RunReview): boolean => review.ai !== null && !review.aiStale && openQuestions(review) === 0;
 
 export type Outcome = "problems" | "noneFound" | "running";
 export const outcomeOf = (review: RunReview): Outcome => !review.finished ? "running" : problemsOf(review).length ? "problems" : "noneFound";
@@ -18,9 +19,10 @@ export const outcomeOf = (review: RunReview): Outcome => !review.finished ? "run
 export function headline(review: RunReview): { title: string; detail: string } {
   if (!review.finished) return { title: "This run is still working", detail: "Review it when it has finished." };
   const problems = problemsOf(review).length, unchecked = uncheckedOf(review).length, checked = review.areas.length - unchecked;
-  const gaps = unchecked ? ` ${plural(unchecked, "area")} could not be checked.` : "";
+  const open = openQuestions(review);
+  const gaps = `${unchecked ? ` ${plural(unchecked, "area")} could not be checked.` : ""}${review.ai && review.aiStale ? " The answer of the model is out of date." : open ? ` The model could not answer ${plural(open, "question")}.` : ""}`;
   if (problems) return { title: `${plural(problems, "problem")} found`, detail: `Open a step to see the evidence.${gaps}` };
-  return { title: "No problems found", detail: `${plural(checked, "area")} checked.${gaps}${review.ai ? "" : " Whether the answer is right was not checked."}` };
+  return { title: "No problems found", detail: `${plural(checked, "area")} checked.${gaps}${answeredByModel(review) ? "" : ` Whether the answer is right was not ${open ? "fully " : ""}checked.`}` };
 }
 
 /** Rounded up, so the limit on the button is never lower than the one that applies. */
