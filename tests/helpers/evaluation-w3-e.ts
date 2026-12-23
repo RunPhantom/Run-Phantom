@@ -25,6 +25,8 @@ export function capture(turn: TurnRequest, { reply = "Done.", tools = [], input 
     start_time_ms: startedAt, end_time_ms: startedAt, duration_ms: 0, attributes: "{}", ...fields } as Parameters<typeof insertSpan>[0]);
   const root = randomBytes(8).toString("hex");
   span({ id: root, name: "Agent", span_type: "AGENT_ROOT", input_payload: input, ...(reply === null ? {} : { output_payload: reply }) });
+  // What the model answered. Without it nobody can know that no tool was asked for.
+  if (reply !== null) span({ parent_span_id: root, name: "chat", span_type: "LLM_GENERATION", attributes: JSON.stringify({ "gen_ai.operation.name": "chat", "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: reply }] }]) }) });
   tools.forEach(tool => addTool(traceId, root, tool, startedAt));
   return traceId;
 }
