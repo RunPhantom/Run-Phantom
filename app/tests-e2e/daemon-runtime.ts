@@ -427,7 +427,9 @@ export async function stopOwnedProcess(owned: OwnedProcess): Promise<{ pid: numb
       if (current !== identity) { identityFailure ??= refusal("fixture_process_identity_lost"); continue; }
       found = true;
       if (process.platform === "win32") {
-        forced = true; await command("taskkill.exe", ["/PID", String(member), "/F"]).catch(async error => { if (await processIdentity(member)) throw error; });
+        // taskkill refuses a process that is already exiting, while the process table can still list it. Like a POSIX
+        // signal, its answer proves nothing: the waits below decide whether every recorded process has gone.
+        forced = true; await command("taskkill.exe", ["/PID", String(member), "/F"]).catch(() => {});
       } else {
         try { process.kill(member, signal); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; }
       }
