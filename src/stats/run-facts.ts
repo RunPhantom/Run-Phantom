@@ -90,6 +90,12 @@ export interface RunRow {
   readonly facts: RunFacts;
 }
 
+/** Everything read from a run's spans, so an unchanged run needs no span read at all. */
+interface CachedRun {
+  readonly legacyModel: string | null;
+  readonly facts: RunFacts;
+}
+
 /**
  * The shared `deriveRunStatus` for a loaded run. It depends on the clock (live, quiet, interrupted) and on
  * metadata (replay outcome), so it is derived per request and never cached with the facts.
@@ -104,7 +110,8 @@ export const RUN_FACT_LIMITS = Object.freeze({
   previewChars: 140,
   errorMessageChars: 200,
   errorsPerRun: 20,
-  cacheEntries: 50_000,
+  /** About 2 KB each. Runs beyond it are computed again on every read that needs the whole history. */
+  cacheEntries: 100_000,
   windowRows: 10_000,
   windowMetadataChars: 4_000_000,
   idsPerQuery: 400,
@@ -114,9 +121,10 @@ export const RUN_FACT_LIMITS = Object.freeze({
   previewSourceBytes: 64 * 1024,
 });
 
+type StoredRun = Omit<RunRow, "legacy_model" | "facts">;
+
 interface Aggregate {
-  id: string; event_id: string | null; name: string | null; event_name: string | null; display_name: string | null; user_id: string | null; convo_id: string | null;
-  started_at: number; last_updated_at: number; metadata: string | null; live_event_count: number; legacy_model: string | null;
+  id: string; legacy_model: string | null;
   span_count: number; error_count: number; tool_error_count: number; tool_count: number; root_count: number; ended_root_count: number; root_error_count: number;
   agent_root_count: number; agent_root_error_count: number;
   min_start: number | null; max_end: number | null;
@@ -142,12 +150,16 @@ const AGGREGATE_COLUMNS = `
   MIN(s.start_time_ms) AS min_start,
   MAX(s.end_time_ms) AS max_end`;
 
-function selectRunAggregates(db: Database, where: string, params: readonly (string | number)[]): Aggregate[] {
+function selectRuns(db: Database, where: string, params: readonly (string | number)[], order: string): StoredRun[] {
   return db.query(`SELECT r.id, r.event_id, r.name, r.event_name, r.display_name, r.user_id, r.convo_id, r.started_at, r.last_updated_at, r.metadata,
-      (SELECT COUNT(*) FROM live_events e WHERE e.trace_id = r.id) AS live_event_count,
-      (SELECT s2.model FROM spans s2 WHERE s2.run_id = r.id AND s2.model IS NOT NULL LIMIT 1) AS legacy_model, ${AGGREGATE_COLUMNS}
+      (SELECT COUNT(*) FROM live_events e WHERE e.trace_id = r.id) AS live_event_count
+    FROM runs r WHERE ${where} ORDER BY ${order}`).all(...params) as StoredRun[];
+}
+
+function selectAggregates(db: Database, runIds: readonly string[]): Aggregate[] {
+  return db.query(`SELECT r.id, (SELECT s2.model FROM spans s2 WHERE s2.run_id = r.id AND s2.model IS NOT NULL LIMIT 1) AS legacy_model, ${AGGREGATE_COLUMNS}
     FROM runs r LEFT JOIN spans s ON s.run_id = r.id
-    WHERE ${where} GROUP BY r.id`).all(...params) as Aggregate[];
+    WHERE r.id IN (${runIds.map(() => "?").join(",")}) GROUP BY r.id`).all(...runIds) as Aggregate[];
 }
 
 interface ReadWindow {
@@ -162,7 +174,7 @@ interface ConnectionCache {
   /** total_changes() of this connection when the cache was last brought up to date. */
   changes: number;
   /** Least recently used first. */
-  readonly facts: Map<string, RunFacts>;
+  readonly facts: Map<string, CachedRun>;
   windows: readonly ReadWindow[];
 }
 let caches = new WeakMap<Database, ConnectionCache>();
@@ -213,17 +225,19 @@ function currentCache(db: Database, path: string): ConnectionCache {
  * Rows for the selected runs. Unchanged selections are returned as they are;
  * after a write, only the runs whose spans changed are computed again. Status,
  * live cutoffs, sorting and totals are time-dependent, so callers derive them.
+ * `order` is the SQL after ORDER BY and may end in a LIMIT, so that one page of
+ * a long history reads only its own runs.
  */
-export function readRunWindow(db: Database, path: string, where: string, params: readonly (number | string)[]): readonly RunRow[] {
+export function readRunWindow(db: Database, path: string, where: string, params: readonly (number | string)[], order = "r.id"): readonly RunRow[] {
   // A caller's uncommitted state must neither reuse nor populate shared facts.
-  if (db.inTransaction) return loadRunRows(db, selectRunAggregates(db, where, params), new Map());
-  const key = JSON.stringify([where, params]);
+  if (db.inTransaction) return loadRunRows(db, selectRuns(db, where, params, order), new Map());
+  const key = JSON.stringify([where, params, order]);
   // One SQLite snapshot for the epoch, aggregates, spans and agent hints.
   const { cache, rows } = db.transaction(() => {
     const cache = currentCache(db, path);
     const hit = cache.windows.find(item => item.key === key);
     if (hit) return { cache, rows: hit.rows };
-    const rows = loadRunRows(db, selectRunAggregates(db, where, params), cache.facts);
+    const rows = loadRunRows(db, selectRuns(db, where, params, order), cache.facts);
     // Raw row text is unbounded, so keep at most two small selections; larger ones still reuse their facts.
     if (fitsWindow(rows)) cache.windows = [{ key, rows }, ...cache.windows.slice(0, 1)];
     return { cache, rows };
@@ -231,6 +245,27 @@ export function readRunWindow(db: Database, path: string, where: string, params:
   // Only after the commit: a rolled-back read also rolls back the triggers a new cache depends on.
   caches.set(db, cache);
   return rows;
+}
+
+const SLICE_RUNS = 20;
+
+/**
+ * Computes the facts a later readRunWindow of the same selection will need, a
+ * few runs at a time, so that the first read of a long history after a start
+ * does not hold up captures and other requests for seconds. The later read is
+ * still one snapshot and computes whatever changed or is missing by then.
+ */
+export async function prepareRunWindow(db: Database, path: string, where: string, params: readonly (number | string)[], cancelled: () => boolean = () => false): Promise<void> {
+  readRunWindow(db, path, "0 = 1", []); // Drops facts from before another connection's commit.
+  const absent = (id: string) => !caches.get(db)?.facts.has(id);
+  const ids = (db.query(`SELECT r.id FROM runs r WHERE ${where} ORDER BY r.last_updated_at DESC`).all(...params) as { id: string }[]).map(row => row.id).filter(absent);
+  for (let offset = 0; offset < ids.length && !cancelled(); offset += SLICE_RUNS) {
+    // Another request may have computed these while this one waited its turn.
+    const slice = ids.slice(offset, offset + SLICE_RUNS).filter(absent);
+    if (!slice.length) continue;
+    readRunWindow(db, path, `r.id IN (${slice.map(() => "?").join(",")})`, slice);
+    await new Promise<void>(resolve => setImmediate(resolve));
+  }
 }
 
 function fitsWindow(rows: readonly RunRow[]): boolean {
@@ -249,36 +284,35 @@ export function clearRunFactsCache(): void {
   caches = new WeakMap();
 }
 
-function loadRunRows(db: Database, aggregates: readonly Aggregate[], cached: Map<string, RunFacts>): RunRow[] {
-  const facts = new Map<string, RunFacts>();
-  const missing: Aggregate[] = [];
-  for (const aggregate of aggregates) {
-    const hit = cached.get(aggregate.id);
-    if (!hit) { missing.push(aggregate); continue; }
-    cached.delete(aggregate.id);
-    cached.set(aggregate.id, hit);
-    facts.set(aggregate.id, hit);
+function loadRunRows(db: Database, runs: readonly StoredRun[], cached: Map<string, CachedRun>): RunRow[] {
+  const loaded = new Map<string, CachedRun>();
+  const missing: string[] = [];
+  for (const { id } of runs) {
+    const hit = cached.get(id);
+    if (!hit) { missing.push(id); continue; }
+    cached.delete(id);
+    cached.set(id, hit);
+    loaded.set(id, hit);
   }
   for (let offset = 0; offset < missing.length; offset += RUN_FACT_LIMITS.idsPerQuery) {
-    const batch = missing.slice(offset, offset + RUN_FACT_LIMITS.idsPerQuery);
-    const ids = batch.map(item => item.id);
+    const ids = missing.slice(offset, offset + RUN_FACT_LIMITS.idsPerQuery);
+    const aggregates = selectAggregates(db, ids);
     const spans = selectSpans(db, ids);
     const hints = selectRootAgentHints(db, ids);
-    for (const aggregate of batch) {
-      const computed = computeRunFacts(aggregate, spans.get(aggregate.id) ?? [], hints.get(aggregate.id)!);
-      facts.set(aggregate.id, computed);
-      remember(cached, aggregate.id, computed, facts);
+    for (const aggregate of aggregates) {
+      const computed = { legacyModel: aggregate.legacy_model, facts: computeRunFacts(aggregate, spans.get(aggregate.id) ?? [], hints.get(aggregate.id)!) };
+      loaded.set(aggregate.id, computed);
+      remember(cached, aggregate.id, computed, loaded);
     }
   }
-  return aggregates.map(aggregate => ({
-    id: aggregate.id, event_id: aggregate.event_id, name: aggregate.name, event_name: aggregate.event_name, display_name: aggregate.display_name,
-    user_id: aggregate.user_id, convo_id: aggregate.convo_id, started_at: aggregate.started_at, last_updated_at: aggregate.last_updated_at,
-    metadata: aggregate.metadata, live_event_count: aggregate.live_event_count, legacy_model: aggregate.legacy_model, facts: facts.get(aggregate.id)!,
-  }));
+  return runs.map(run => {
+    const { legacyModel, facts } = loaded.get(run.id)!;
+    return { ...run, legacy_model: legacyModel, facts };
+  });
 }
 
 /** A full cache never evicts a run the same read uses: a store above the limit would otherwise displace its own rows on every full read and reuse none. */
-function remember(cached: Map<string, RunFacts>, runId: string, computed: RunFacts, inUse: ReadonlyMap<string, RunFacts>): void {
+function remember(cached: Map<string, CachedRun>, runId: string, computed: CachedRun, inUse: ReadonlyMap<string, CachedRun>): void {
   if (cached.size >= RUN_FACT_LIMITS.cacheEntries) {
     const oldest = cached.keys().next().value!;
     if (inUse.has(oldest)) return;

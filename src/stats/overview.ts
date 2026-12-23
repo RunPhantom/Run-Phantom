@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { LIST_PRICE_REVISIONS, PRICE_TABLE_AS_OF, PRICE_TABLE_REVISION } from "../pricing/list-prices";
 import { percentile, queryString, roundUsd, runAgent, runDisplayName, runUsesModel, sortedNumbers, StatsRequestError } from "./common";
-import { readRunWindow, runRowStatus, type GenerationFact, type RunRow } from "./run-facts";
+import { prepareRunWindow, readRunWindow, runRowStatus, type GenerationFact, type RunRow } from "./run-facts";
 import { AGENT_FILTER_CHARS } from "../run-agent";
 import { FINISHED_RUN_OUTCOMES, RUN_OUTCOMES, runOutcome, type RunOutcome } from "../run-status";
 import { bucketEdges, bucketIndex, canonicalTimeZone, zoneOffsetMs, type BucketClock } from "./time-buckets";
@@ -77,16 +77,27 @@ function byCountThenName<T>(count: (row: T) => number, key: (row: T) => string |
   return (a: T, b: T) => count(b) - count(a) || (key(a) === null ? 1 : key(b) === null ? -1 : key(a)! < key(b)! ? -1 : key(a)! > key(b)! ? 1 : 0);
 }
 
+/** The window, the one before it and the live tail, rounded outwards for reuse within the minute. */
+function overviewSelection(durationMs: number, now: number): { where: string; params: number[] } {
+  const minute = Math.floor(now / 60_000) * 60_000;
+  return { where: "((r.started_at >= ? AND r.started_at < ?) OR r.last_updated_at >= ?)", params: [minute - 2 * durationMs, minute + 60_000, minute - OVERVIEW_LIMITS.liveActivityMs] };
+}
+
+/** Await before computeOverview with the same query, so that a long window does not block the daemon. */
+export async function prepareOverview(db: Database, dbPath: string, rawQuery: Record<string, unknown>, cancelled?: () => boolean): Promise<void> {
+  const { where, params } = overviewSelection(OVERVIEW_WINDOWS[parseOverviewQuery(rawQuery).selection].durationMs, Date.now());
+  await prepareRunWindow(db, dbPath, where, params, cancelled);
+}
+
 export function computeOverview(db: Database, dbPath: string, rawQuery: Record<string, unknown>, now = Date.now()): Overview {
   const query = parseOverviewQuery(rawQuery);
   const { durationMs, bucketMs } = OVERVIEW_WINDOWS[query.selection];
   const to = now, from = to - durationMs, previousFrom = from - durationMs;
   const liveSince = now - OVERVIEW_LIMITS.liveActivityMs;
-  // Round outwards for reuse within the minute. Always reapply the exact
-  // half-open ranges, including the live tail, at the request timestamp.
-  const minute = Math.floor(now / 60_000) * 60_000;
-  const all: OutcomeRow[] = readRunWindow(db, dbPath, "((r.started_at >= ? AND r.started_at < ?) OR r.last_updated_at >= ?)",
-    [minute - 2 * durationMs, minute + 60_000, minute - OVERVIEW_LIMITS.liveActivityMs])
+  // The selection is wider than the window. Always reapply the exact half-open
+  // ranges, including the live tail, at the request timestamp.
+  const { where, params } = overviewSelection(durationMs, now);
+  const all: OutcomeRow[] = readRunWindow(db, dbPath, where, params)
     .filter(row => (row.started_at >= previousFrom && row.started_at < to) || row.last_updated_at >= liveSince)
     .filter(row => (!query.agent || runAgent(row) === query.agent) && (!query.model || runUsesModel(row, query.model)))
     .map(row => ({ ...row, outcome: runOutcome(runRowStatus(row, now).status) }));
