@@ -42,6 +42,16 @@ const children = () => lines("children.log").map(Number);
 const allEnd = () => { assert.equal(lifelines.seen, children().length); return lifelines.allEnded(); };
 const noTool: Rule = { kind: "toolCount", name: "refund", groupBy: "", max: 0 };
 
+/** A local judge that says yes, says no or gives no answer. */
+function localJudge() {
+  const judge = { verdict: "yes" as "yes" | "no", asked: 0, silent: false, stop: () => server.stop(true) };
+  const server = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => { judge.asked++; return judge.silent ? new Response(null, { status: 500 }) : Response.json({ choices: [{ message: { role: "assistant", content: JSON.stringify({ requirements: answers(judge.verdict, "yes") }) }, finish_reason: "stop" }] }); } });
+  writeFileSync(path.join(os.homedir(), ".runphantom", "local-judge.json"), JSON.stringify({ version: 1, enabled: true, url: `http://127.0.0.1:${server.port}/v1/chat/completions`, model: "small", maximumOutputTokens: 512 }), { mode: 0o600 });
+  save(file(2, { rules: [rule({ provider: "local", model: "small" })] })); plan({});
+  return judge;
+}
+const allowJudge = (count: number) => ["--allow-judges", "--max-judge-calls", String(count), "--max-judge-cost-usd", "0"];
+
 /** A case that failed in a run of the command, and the words that prove a fix of it. */
 async function failure(): Promise<{ experiment: Experiment; proof: string[] }> {
   const experiment = await latest(), caseId = experiment.results.find(item => item.status === "fail")!.caseId;
@@ -390,7 +400,11 @@ await play({
     await prove(2, [...proof, ...GO], /no-such-program.*not found/, ["no-such-program"]); await prove(2, [...proof, ...GO], /Replace YOUR_COMMAND with the command/, ["YOUR_COMMAND"]); await prove(2, ["--experiment", crypto.randomUUID(), "--case", original.caseId, ...GO], /was not found on this machine/); await prove(2, [...proof, "--stop-after-usd", "1"], /needs your command after --/, []);
     await prove(2, ["--experiment", failed.id, "--case", failed.results[0].caseId, ...GO], /did not fail a check/);
     assert.equal(calls().length, sent);
+  },
 
+  async provedFix() {
+    save(file(2)); plan({ "Order 2": { output: "no" } }); await expectCode(1, GO, /Blocked/);
+    const { experiment: failed, proof } = await failure(), [original] = failed.results.filter(item => item.status === "fail"), sent = calls().length;
     // Still broken, then broken once, then fixed. Only the failed case runs, on the input that failed.
     await prove(1, [...proof, ...GO, "--runs", "2"], /Still failing 2 of 2/); assert.deepEqual(calls().slice(sent), ["Order 2", "Order 2"]);
     forget(); plan({ "Order 2": [{}, { output: "no" }] }); await prove(1, [...proof, ...GO, "--runs", "2"], /Still failing 1 of 2/);
@@ -421,10 +435,14 @@ await play({
 
   async unprovableRest() {
     save(file(1)); plan({ "*": { output: "no" } }); await expectCode(1, GO, /Blocked/); const { proof } = await failure();
-    // The first run that proves nothing stops the rest, and so does the cost limit.
+    // The first run that proves nothing stops the rest.
     forget(); plan({ "*": [{}, { trace: "none" }] }); const second = await prove(2, [...proof, ...GO, "--runs", "4"], /This run left nothing to check[^]*2 runs did not start/); assert.equal(calls().length, 2); assert.doesNotMatch(second.all, /--keep-going/); assert.match(second.out, /Could not check 3 of 4/);
-    plan({ "*": { trace: "none" } }); let sent = calls().length; await prove(2, [...proof, ...GO, "--runs", "4"], /3 runs did not start/); assert.equal(calls().length, sent + 1);
-    plan({ "*": { costUsd: 0.4 } }); sent = calls().length; const dear = await prove(2, [...proof, ...GO, "--runs", "4", "--stop-after-usd", "0.5"], /The captured cost of 0\.80 USD reached the limit/); assert.equal(calls().length, sent + 2); assert.match(dear.out, /Could not check 2 of 4/);
+    plan({ "*": { trace: "none" } }); const sent = calls().length; await prove(2, [...proof, ...GO, "--runs", "4"], /3 runs did not start/); assert.equal(calls().length, sent + 1);
+  },
+
+  async unprovableCost() {
+    save(file(1)); plan({ "*": { output: "no" } }); await expectCode(1, GO, /Blocked/); const { proof } = await failure();
+    plan({ "*": { costUsd: 0.4 } }); const sent = calls().length, dear = await prove(2, [...proof, ...GO, "--runs", "4", "--stop-after-usd", "0.5"], /The captured cost of 0\.80 USD reached the limit/); assert.equal(calls().length, sent + 2); assert.match(dear.out, /Could not check 2 of 4/);
     // An edit while it runs leaves a run that is not about one version.
     commitCode(); plan({ "*": { edits: "tools.ts" } }); assert.doesNotMatch((await prove(2, [...proof, ...GO, "--runs", "1"], /tools\.ts/)).out, /^Fixed/m);
   },
@@ -480,25 +498,30 @@ await play({
   async judged() {
     // Windows cannot check who owns the file of a local judge.
     if (process.platform === "win32") return;
-    let verdict: "yes" | "no" = "yes", asked = 0, silent = false;
-    const judge = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => { asked++; return silent ? new Response(null, { status: 500 }) : Response.json({ choices: [{ message: { role: "assistant", content: JSON.stringify({ requirements: answers(verdict, "yes") }) }, finish_reason: "stop" }] }); } });
-    writeFileSync(path.join(os.homedir(), ".runphantom", "local-judge.json"), JSON.stringify({ version: 1, enabled: true, url: `http://127.0.0.1:${judge.port}/v1/chat/completions`, model: "small", maximumOutputTokens: 512 }), { mode: 0o600 });
-    const allow = (count: number) => ["--allow-judges", "--max-judge-calls", String(count), "--max-judge-cost-usd", "0"];
-    save(file(2, { rules: [rule({ provider: "local", model: "small" })] })); plan({});
+    const judge = localJudge();
     try {
-      await expectCode(2, GO, /use a model judge\. Add --allow-judges/); assert.equal(calls().length + asked, 0);
-      assert.match((await expectCode(0, [...GO, ...allow(2)], /Passed/)).err, /Up to 2 judge calls, not priced\./); assert.equal(asked, 2);
+      await expectCode(2, GO, /use a model judge\. Add --allow-judges/); assert.equal(calls().length + judge.asked, 0);
+      assert.match((await expectCode(0, [...GO, ...allowJudge(2)], /Passed/)).err, /Up to 2 judge calls, not priced\./); assert.equal(judge.asked, 2);
       // One limit covers all runs. Without judge calls for the last one there is no decision.
-      await expectCode(2, [...GO, ...allow(2), "--runs", "2"], /The limit for judge calls was reached before the last run/); assert.equal(asked, 4);
-      await expectCode(0, [...GO, ...allow(4), "--runs", "2"], /Passed/); assert.equal(asked, 8);
-      verdict = "no"; await expectCode(1, [...GO, ...allow(2)], /Blocked\. 2 cases failed/);
+      await expectCode(2, [...GO, ...allowJudge(2), "--runs", "2"], /The limit for judge calls was reached before the last run/); assert.equal(judge.asked, 4);
+      await expectCode(0, [...GO, ...allowJudge(4), "--runs", "2"], /Passed/); assert.equal(judge.asked, 8);
+      judge.verdict = "no"; await expectCode(1, [...GO, ...allowJudge(2)], /Blocked\. 2 cases failed/);
+    } finally { await judge.stop(); }
+  },
+
+  async judgedProof() {
+    // Windows cannot check who owns the file of a local judge.
+    if (process.platform === "win32") return;
+    const judge = localJudge();
+    try {
+      judge.verdict = "no"; await expectCode(1, [...GO, ...allowJudge(2)], /Blocked\. 2 cases failed/);
       // The proof of a fix asks the same judge, with a permission of its own.
-      const { proof } = await failure(), sent = calls().length, before = Number(asked); verdict = "yes";
-      await prove(2, [...proof, ...GO, "--runs", "2"], /A check uses a model judge\. Add --allow-judges/); await prove(2, [...proof, ...GO, "--runs", "2", "--allow-judges"], /cost limit/); assert.deepEqual([calls().length, asked], [sent, before]);
-      await prove(0, [...proof, ...GO, "--runs", "2", "--allow-judges", "--max-judge-cost-usd", "0"], /Fixed 2 of 2/); assert.deepEqual([calls().length, asked], [sent + 2, before + 2]);
+      const { proof } = await failure(), sent = calls().length, before = Number(judge.asked); judge.verdict = "yes";
+      await prove(2, [...proof, ...GO, "--runs", "2"], /A check uses a model judge\. Add --allow-judges/); await prove(2, [...proof, ...GO, "--runs", "2", "--allow-judges"], /cost limit/); assert.deepEqual([calls().length, judge.asked], [sent, before]);
+      await prove(0, [...proof, ...GO, "--runs", "2", "--allow-judges", "--max-judge-cost-usd", "0"], /Fixed 2 of 2/); assert.deepEqual([calls().length, judge.asked], [sent + 2, before + 2]);
       // Without an answer of the judge no other run can prove anything either.
-      const again = calls().length; silent = true; await prove(2, [...proof, ...GO, "--runs", "3", "--allow-judges", "--max-judge-cost-usd", "0"], /Run 1 could not be checked\.[^]*2 runs did not start/); assert.equal(calls().length, again + 1);
-    } finally { await judge.stop(true); }
+      const again = calls().length; judge.silent = true; await prove(2, [...proof, ...GO, "--runs", "3", "--allow-judges", "--max-judge-cost-usd", "0"], /Run 1 could not be checked\.[^]*2 runs did not start/); assert.equal(calls().length, again + 1);
+    } finally { await judge.stop(); }
   },
 
   async environment() {
