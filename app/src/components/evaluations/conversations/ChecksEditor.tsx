@@ -5,7 +5,7 @@ import { emptyRule, RuleEditor, ruleDraft } from "../RuleEditor";
 import { checkSentence, finishChecks, NO_ERRORS, NO_TOOLS, same, type ChecksDraft } from "./conversation-draft";
 
 /** A short list of sentences. One check at a time is open in the form. */
-export function ChecksEditor({ label, value, onChange, limit = 8 }: { label: string; value: ChecksDraft; onChange: (value: ChecksDraft) => void; limit?: number }) {
+export function ChecksEditor({ label, where, value, onChange, limit = 8 }: { label: string; /** Tells equal buttons apart for a screen reader. */ where: string; value: ChecksDraft; onChange: (value: ChecksDraft) => void; limit?: number }) {
   const { checks, editing } = value, id = useId();
   const [error, setError] = useState(""), group = useRef<HTMLDivElement>(null), add = useRef<HTMLButtonElement>(null);
   const change = (next: Partial<ChecksDraft>) => { setError(""); onChange({ ...value, ...next }); };
@@ -43,8 +43,8 @@ export function ChecksEditor({ label, value, onChange, limit = 8 }: { label: str
     </div>}
     {error && <p role="alert" className="conversation-problem">{error}</p>}
     <div className="conversation-quick">
-      {quick.map(item => <Button key={item.label} size="sm" variant="outline" disabled={full} onClick={() => change({ checks: [...checks, item.rule] })}><Plus aria-hidden="true" />{item.label}</Button>)}
-      {!editing && <Button ref={add} size="sm" variant="outline" disabled={full} onClick={() => open(null)}><Plus aria-hidden="true" />Add check</Button>}
+      {quick.map(item => <Button key={item.label} size="sm" variant="outline" aria-label={`${item.label}, ${where}`} disabled={full} onClick={() => { change({ checks: [...checks, item.rule] }); requestAnimationFrame(() => (add.current ?? group.current?.querySelector<HTMLElement>("button"))?.focus()); }}><Plus aria-hidden="true" />{item.label}</Button>)}
+      {!editing && <Button ref={add} size="sm" variant="outline" aria-label={`Add check, ${where}`} disabled={full} onClick={() => open(null)}><Plus aria-hidden="true" />Add check</Button>}
       {full && <span className="evaluation-meta">{limit} of {limit} checks used. Remove one to add another.</span>}
     </div>
   </div>;

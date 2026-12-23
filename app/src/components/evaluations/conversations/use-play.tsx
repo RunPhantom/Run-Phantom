@@ -22,6 +22,8 @@ export function usePlay(id: string) {
   }, [playing, queryClient]);
   return { run: query.data, loading: query.isLoading, error: stop.error ?? query.error, refetch: () => { stop.reset(); void query.refetch(); }, stop: () => stop.mutate(), stopping: stop.isPending };
 }
+/** A result can also start in another tab, or after this tab lost its answer. */
+export const HISTORY_REFRESH_MS = 5000;
 export function RunProblem({ play }: { play: ReturnType<typeof usePlay> }) {
   if (play.loading) return <p role="status" className="evaluation-meta">Loading the conversation…</p>;
   if (!play.error) return null;

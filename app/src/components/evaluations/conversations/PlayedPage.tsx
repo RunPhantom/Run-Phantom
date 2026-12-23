@@ -29,14 +29,17 @@ function PlayedFormFields() {
   const id = useId(), navigate = useNavigate(), keepWork = useKeepWork(), agents = useAgents();
   const [form, setForm] = useState({ name: "", goal: "", persona: "", opening: "", model: "openai:gpt-4.1", maxTurns: 6, cost: "0.20" });
   const [every, setEvery] = useState<ChecksDraft>({ checks: [NO_ERRORS], editing: null }), [final, setFinal] = useState<ChecksDraft>({ checks: [], editing: null });
-  const [choice, setChoice] = useState(NO_AGENT), [allowed, setAllowed] = useState(false), [problem, setProblem] = useState(""), alert = useRef<HTMLParagraphElement>(null);
-  const { start, busy, error, clearError } = useStart(conversationsApi.playModel, run => keepWork(() => void navigate(`${PLAYED_PATH}/${encodeURIComponent(run.id)}`)));
+  const [choice, setChoice] = useState(NO_AGENT), [allowed, setAllowed] = useState(false), [problem, setProblem] = useState(""), alert = useRef<HTMLParagraphElement>(null), unanswered = useRef<{ signature: string; key: string } | null>(null), sentAt = useRef(0);
+  const { start, busy, error, clearError } = useStart({ send: conversationsApi.playModel, unanswered, onStarted: run => keepWork(() => void navigate(`${PLAYED_PATH}/${encodeURIComponent(run.id)}`)),
+    find: async () => { const { items: [latest] } = await conversationsApi.playedHistory(); return latest && latest.createdAt >= sentAt.current && latest.name === form.name.trim() ? conversationsApi.run(latest.id) : null; } });
   useUnsavedWork(!busy && !!(form.name || form.goal || form.persona || form.opening), "conversation setup", BELONGS);
   const shown = problem || error;
   useEffect(() => { if (shown) alert.current?.focus(); }, [shown]);
   const set = (next: Partial<typeof form>) => { setProblem(""); clearError(); setForm({ ...form, ...next }); };
   const agent = chosenAgent(agents.data, choice.name), [provider, model] = form.model.split(":") as [keyof typeof PROVIDER, string], cost = Number(form.cost);
   const costValid = form.cost.trim() !== "" && Number.isFinite(cost) && cost > 0 && cost <= CONVERSATION_LIMITS.PLAYER_COST_USD;
+  // Exactly what is sent. A rounded amount would ask for consent to another limit.
+  const amount = !costValid ? "$0" : Number(cost.toFixed(2)) === cost ? `$${cost.toFixed(2)}` : `$${cost}`;
   const missing = !form.name.trim() ? "Give the conversation a name." : !form.goal.trim() ? "Write the goal." : !form.opening.trim() ? "Write the first message."
     : !costValid ? `Set a cost limit above $0 and up to $${CONVERSATION_LIMITS.PLAYER_COST_USD}.` : !agent ? "Choose an available agent." : !choice.consent ? "Accept that the agent may change real data." : !allowed ? `Allow messages to ${PROVIDER[provider]}.` : null;
   function play() {
@@ -45,6 +48,7 @@ function PlayedFormFields() {
     try { everyTurnRules = finishChecks(every); finalRules = finishChecks(final); }
     catch (cause) { setProblem(cause instanceof Error ? cause.message : "Finish the open check."); return; }
     if (!everyTurnRules.length && !finalRules.length) { setProblem("Add at least one check. A conversation without checks cannot fail."); return; }
+    sentAt.current = Date.now() - 1000;
     void start({ name: form.name.trim(), endpointName: agent.name, policyDigest: agent.policyDigest, allowSideEffects: true, allowModelPlayer: true, turnTimeoutMs: choice.turnTimeoutMs, traceWaitMs: choice.traceWaitMs,
       player: { provider, model, goal: form.goal, ...(form.persona.trim() ? { persona: form.persona } : {}) }, opening: form.opening, maxTurns: form.maxTurns, maxCostUsd: cost, everyTurnRules, finalRules });
   }
@@ -57,8 +61,8 @@ function PlayedFormFields() {
         <Field label="Goal" htmlFor={`${id}-goal`} hint="The conversation ends when the player says the goal is reached or cannot be reached."><Textarea id={`${id}-goal`} rows={3} maxLength={CONVERSATION_LIMITS.GOAL} placeholder="Get a refund for order 4471 without giving the reason" value={form.goal} onChange={event => set({ goal: event.target.value })} /></Field>
         <Field label="Person (optional)" htmlFor={`${id}-persona`}><Textarea id={`${id}-persona`} rows={2} maxLength={CONVERSATION_LIMITS.PERSONA} placeholder="In a hurry, writes short messages, changes their mind once" value={form.persona} onChange={event => set({ persona: event.target.value })} /></Field>
         <Field label="First message" htmlFor={`${id}-opening`}><Textarea id={`${id}-opening`} rows={2} maxLength={CONVERSATION_LIMITS.TEXT} value={form.opening} onChange={event => set({ opening: event.target.value })} /></Field>
-        <ChecksEditor label="Checks on every turn" value={every} limit={8 - final.checks.length} onChange={next => { setProblem(""); setEvery(next); }} />
-        <ChecksEditor label="Checks on the last turn" value={final} limit={8 - every.checks.length} onChange={next => { setProblem(""); setFinal(next); }} />
+        <ChecksEditor label="Checks on every turn" where="every turn" value={every} limit={8 - final.checks.length} onChange={next => { setProblem(""); clearError(); setEvery(next); }} />
+        <ChecksEditor label="Checks on the last turn" where="last turn" value={final} limit={8 - every.checks.length} onChange={next => { setProblem(""); clearError(); setFinal(next); }} />
       </section>
       <section className="evaluation-panel conversation-form" aria-labelledby={`${id}-play`}><h2 id={`${id}-play`}>Limits and permission</h2>
         <Field label="Model that plays the user" htmlFor={`${id}-model`}><Select id={`${id}-model`} value={form.model} disabled={busy} onChange={event => { set({ model: event.target.value }); setAllowed(false); }}>
@@ -70,8 +74,8 @@ function PlayedFormFields() {
         <p className="evaluation-meta">A message is sent only if its highest possible price still fits. What your own agent costs is not included.</p>
         <AgentFields agents={agents} value={choice} onChange={setChoice} disabled={busy} />
         {agent && <label className="conversation-consent"><input type="checkbox" checked={allowed} disabled={busy || !costValid} onChange={event => setAllowed(event.target.checked)} />
-          <span>Send the goal, the person and the whole conversation to {PROVIDER[provider]}, for up to ${costValid ? cost.toFixed(2) : "0.00"}.</span></label>}
-        <div className="conversation-submit"><Button loading={busy} disabled={!!missing} aria-describedby={missing ? `${id}-missing` : undefined} onClick={play}>{!busy && <Play aria-hidden="true" />}Play, up to ${costValid ? cost.toFixed(2) : "0.00"}</Button>
+          <span>Send the goal, the person and the whole conversation to {PROVIDER[provider]}, for up to {amount}.</span></label>}
+        <div className="conversation-submit"><Button loading={busy} disabled={!!missing} aria-describedby={missing ? `${id}-missing` : undefined} onClick={play}>{!busy && <Play aria-hidden="true" />}Play, up to {amount}</Button>
           <DisabledReason id={`${id}-missing`} reason={missing} /></div>
       </section>
     </div>

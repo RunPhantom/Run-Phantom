@@ -16,7 +16,7 @@ export const createEExtension: CreateExtension = ({ database, authority, spend, 
   return {
     mount(router) {
       router.use("/scenarios", (_req, res, next) => { res.setHeader("Cache-Control", "no-store"); next(); });
-      router.get("/scenarios", (_req, res) => { res.json(scenarios.list()); });
+      router.get("/scenarios", (_req, res) => { res.json(scenarios.list(id => runtime.lastRun(id))); });
       router.post("/scenarios", (req, res) => { res.status(201).json(scenarios.create(req.body)); });
       router.get("/scenarios/:id", (req, res) => {
         const { version } = req.query;

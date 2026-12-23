@@ -175,7 +175,7 @@ test("start from a captured run and from a scenario file", async ({ page, runPha
   await dialog.getByLabel("Run in conversation").selectOption(run);
   await page.screenshot({ path: testInfo.outputPath("from-run.png"), animations: "disabled" });
   await dialog.getByRole("button", { name: "Start from messages" }).click();
-  await expect(page.getByLabel("User says")).toHaveCount(2); await expect(page.getByLabel("User says").nth(1)).toHaveValue("Yes, cancel it.");
+  await expect(page.getByLabel(/^User says/)).toHaveCount(2); await expect(page.getByLabel("User says, turn 2")).toHaveValue("Yes, cancel it.");
   await expect(page.getByText("Wrong answer")).toHaveCount(0);
 
   await page.goto(`${runPhantom.url}/evaluations/conversations`);
@@ -276,4 +276,61 @@ test("a played conversation says that results vary, what it cost and why it stop
   for (const width of [390, 1440]) { await page.setViewportSize({ width, height: 900 }); await fits(page); await page.screenshot({ path: testInfo.outputPath(`played-result-${width}.png`), animations: "disabled" }); }
   await page.goto(`${runPhantom.url}/evaluations/conversations/played/fails`);
   await expect(page.locator(".conversation-outcome")).toContainText("Failed"); await expect(page.getByText("The reply does not contain this text.")).toBeVisible(); await expect(page.getByText(/was not reported/)).toBeVisible();
+});
+
+test("typing goes on through a save, also on a new conversation and while the save is slow", async ({ page, runPhantom }) => {
+  await page.goto(`${runPhantom.url}/evaluations/conversations/new`);
+  await page.getByLabel("Name", { exact: true }).fill("Typing");
+  const field = page.getByLabel("User says, turn 1");
+  await field.fill("Hello"); await page.keyboard.press("ControlOrMeta+s"); await page.keyboard.type(" there, how are you");
+  await expect(page).toHaveURL(/conversations\/[0-9a-f-]{36}$/);
+  await expect(field).toBeFocused(); await expect(field).toHaveValue("Hello there, how are you");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Saved", exact: true })).toBeFocused();
+  let release = () => {}; const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/evaluations/scenarios/*", async route => { if (route.request().method() === "PUT") await held; await route.continue(); });
+  await field.fill("Second"); await page.keyboard.press("ControlOrMeta+s"); await expect(page.getByRole("button", { name: "Saving…" })).toBeVisible();
+  await page.keyboard.type(" and more"); release();
+  await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible(); await expect(field).toHaveValue("Second and more"); await expect(field).toBeFocused();
+  await page.getByRole("button", { name: "Save", exact: true }).click(); await expect(page.getByRole("status").filter({ hasText: "Saved as revision 4." })).toBeVisible();
+  await page.reload(); await expect(field).toHaveValue("Second and more");
+});
+
+test("two tabs that edit the same conversation can both keep their work", async ({ page, context, request, runPhantom }, testInfo) => {
+  const { scenarioId } = await saveConversation(request, runPhantom.url), url = `${runPhantom.url}/evaluations/conversations/${scenarioId}`, other = await context.newPage();
+  for (const tab of [page, other]) { await tab.goto(url); await expect(tab.getByLabel("User says, turn 1")).toBeVisible(); }
+  await other.getByLabel("User says, turn 1").fill("From the other tab"); await other.getByRole("button", { name: "Save", exact: true }).click(); await expect(other.getByRole("button", { name: "Saved", exact: true })).toBeVisible();
+  await page.getByLabel("User says, turn 1").fill("Mine"); await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("Your changes are still here, but they are not saved."); await expect(page.getByLabel("User says, turn 1")).toHaveValue("Mine");
+  await page.screenshot({ path: testInfo.outputPath("conflict.png"), animations: "disabled" });
+  await page.getByRole("button", { name: "Save mine as revision 3" }).click(); await expect(page.getByRole("status").filter({ hasText: "Saved as revision 3." })).toBeVisible();
+  await page.getByLabel("Revision", { exact: true }).selectOption("2"); await expect(page.getByText("From the other tab")).toBeVisible();
+  await other.getByLabel("User says, turn 2").fill("Too late"); await other.getByRole("button", { name: "Save", exact: true }).click();
+  await other.getByRole("button", { name: "Discard mine and load revision 3" }).click(); await expect(other.getByLabel("User says, turn 1")).toHaveValue("Mine"); await expect(other.getByRole("alert")).toHaveCount(0);
+});
+
+test("a lost answer to Play still shows the conversation that runs, here and in another tab, and it is sent once", async ({ page, context, request, runPhantom }) => {
+  await withAgent(runPhantom.runtime.profile, runPhantom.url, ({ conversationTurn: { index } }) => correct[index], async calls => {
+    const { scenarioId } = await saveConversation(request, runPhantom.url), url = `${runPhantom.url}/evaluations/conversations/${scenarioId}`, other = await context.newPage();
+    await other.goto(url); await expect(result(other)).toContainText("Not played yet"); await page.goto(url);
+    await page.route("**/api/evaluations/conversations", async route => { if (route.request().method() === "POST") { await route.fetch(); await route.abort("connectionreset"); } else await route.continue(); });
+    await play(page);
+    await expect(verdict(page)).toContainText("Running"); await expect(result(page).getByRole("button", { name: "Stop" })).toBeVisible();
+    await expect(verdict(page)).toContainText("All 3 turns passed.", { timeout: 30_000 }); await expect(verdict(other)).toContainText("All 3 turns passed.", { timeout: 15_000 });
+    expect(calls).toHaveLength(3);
+  });
+});
+
+test("an unfinished expectation is named, an untouched check is dropped, and small limits are shown exactly", async ({ page, request, runPhantom }) => {
+  await page.goto(`${runPhantom.url}/evaluations/conversations/new`);
+  await page.getByLabel("Name", { exact: true }).fill("Exact"); await page.getByLabel("User says, turn 1").fill("Hi");
+  await page.getByRole("radio", { name: "Exact" }).click(); await page.getByRole("button", { name: "Add check, turn 1" }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click(); await expect(page.getByRole("alert")).toHaveText("Turn 1: write the exact reply, or choose Not checked.");
+  await page.getByRole("radio", { name: "Not checked" }).click(); await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(page).toHaveURL(/conversations\/[0-9a-f-]{36}$/);
+  const saved = await (await request.get(`${runPhantom.url}/api/evaluations/scenarios/${page.url().split("/").at(-1)}`)).json() as { scenario: { turns: Array<{ rules: unknown[] }> } };
+  expect(saved.scenario.turns[0].rules).toEqual([{ kind: "errors", max: 0 }]);
+  await page.getByRole("button", { name: "No tool runs, turn 1" }).focus(); await page.keyboard.press("Enter"); await expect(page.getByRole("button", { name: "Add check, turn 1" })).toBeFocused();
+  await page.goto(`${runPhantom.url}/evaluations/conversations/played`);
+  await page.getByLabel("Cost limit in USD").fill("0.004"); await expect(page.getByRole("button", { name: "Play, up to $0.004" })).toBeVisible();
 });

@@ -78,7 +78,7 @@ async function exercise() {
   await until(cleared.id, () => calls.length === 6);
   await request("/api/clear", 200, post({}));
   await request(`${root}/${cleared.id}`, 410); await request(root, 410, post(late));
-  assert.deepEqual(await request("/api/evaluations/scenarios"), []); assert.deepEqual(await request(root), { items: [], hasMore: false });
+  assert.deepEqual(await request("/api/evaluations/scenarios"), []); assert.deepEqual(await request(root), { items: [], hasMore: false, unreadable: 0 });
   assert.deepEqual(getDrizzleDb().$client.query("SELECT (SELECT count(*) FROM conversation_content) content,(SELECT count(*) FROM conversation_receipts WHERE status<>'deleted') receipts").get(), { content: 0, receipts: 0 });
   assert.equal(calls.length, 6);
   holdTurn = -1;

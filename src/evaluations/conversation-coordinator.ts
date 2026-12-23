@@ -1,13 +1,12 @@
 import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
-import { getReplayTraces } from "../replay-map";
 import type { ChatMessage, ConversationAgent } from "./conversation-agent";
 import { foldStatuses, type ConversationRecord, type ConversationTurn } from "./conversation-protocol";
-import { LATE_STEPS, type TurnEvidence } from "./conversation-store";
 import { loadSnapshot } from "./loader";
 import { normalizeEvaluationInput, type ConversationRun, type Rule, type Snapshot } from "./protocol";
 import { evaluateRule } from "./rules";
 import type { WaitForTraces } from "./trace-wait";
+import { brokenEvidence, traceDigest, type TurnEvidence } from "./turn-evidence";
 
 export type StopReason = NonNullable<ConversationRun["stopReason"]>;
 export interface NextTurn { user: string; rules: readonly Rule[] }
@@ -23,19 +22,14 @@ export interface PlayContext {
 export const newTurn = (index: number, user: string, rules: readonly Rule[]): ConversationTurn =>
   ({ index, turnId: randomUUID(), user, reply: null, runId: null, status: "notPlayed", reason: "", rules: [...rules], checks: [], sideEffects: "not_dispatched" });
 
-interface Observed { turn: ConversationTurn; snapshot: Snapshot; reply: string; fingerprint: string; evidence: TurnEvidence }
+interface Observed { turn: ConversationTurn; snapshot: Snapshot; reply: string; evidence: TurnEvidence }
 type Finding = { ok: Observed } | { problem: string; mayStillArrive?: true };
-
-const fingerprint = (snapshot: Snapshot) => JSON.stringify({ ...snapshot, capturedAt: 0 });
-function claimants(db: Database, turnId: string): Set<string> {
-  return new Set([...(db.query("SELECT id FROM runs WHERE event_id=? LIMIT 2").all(turnId) as Array<{ id: string }>).map(row => row.id), ...getReplayTraces(turnId)]);
-}
 
 /** Reads the trace once and says why it cannot stand for this turn. Nothing the agent answered over HTTP is used. */
 function inspect(db: Database, runId: string, turn: ConversationTurn, conversationId: string, sentAt: number): Finding {
-  const run = db.query("SELECT convo_id conversation,started_at startedAt,last_updated_at updatedAt FROM runs WHERE id=?").get(runId) as { conversation: string | null; startedAt: number; updatedAt: number } | null;
+  const run = db.query("SELECT convo_id conversation,started_at startedAt FROM runs WHERE id=?").get(runId) as { conversation: string | null; startedAt: number } | null;
   if (!run) return { problem: "The trace of this turn was deleted." };
-  const spans = db.query("SELECT count(*) count,min(start_time_ms) first,max(end_time_ms) last FROM spans WHERE run_id=?").get(runId) as { count: number; first: number | null; last: number | null };
+  const spans = db.query("SELECT min(start_time_ms) first,max(end_time_ms) last FROM spans WHERE run_id=?").get(runId) as { first: number | null; last: number | null };
   let snapshot: Snapshot;
   try { snapshot = loadSnapshot(runId); } catch { return { problem: "The trace is too large to check." }; }
   if (!snapshot.complete) return { problem: "The trace has no finished end, so later steps may be missing.", mayStillArrive: true };
@@ -47,7 +41,7 @@ function inspect(db: Database, runId: string, turn: ConversationTurn, conversati
   if (snapshot.input === null) return { problem: "The user message was not captured in the trace.", mayStillArrive: true };
   if (normalizeEvaluationInput(snapshot.input) !== normalizeEvaluationInput(turn.user)) return { problem: "The trace shows a different user message than the one that was sent." };
   if (!snapshot.output.complete || snapshot.output.value === null) return { problem: "The agent's reply was not captured in the trace.", mayStillArrive: true };
-  return { ok: { turn, snapshot, reply: snapshot.output.value, fingerprint: fingerprint(snapshot), evidence: { turnId: turn.turnId, runId, updatedAt: run.updatedAt, spanCount: spans.count } } };
+  return { ok: { turn, snapshot, reply: snapshot.output.value, evidence: { turnId: turn.turnId, runId, digest: traceDigest(db, runId)! } } };
 }
 
 /** Waits until the trace is quiet and whole. A run that ever claimed this turn stays on record, also if the claim later disappears. */
@@ -70,17 +64,12 @@ async function observe(turn: ConversationTurn, conversationId: string, sentAt: n
 }
 
 /** A trace can grow while a later turn runs. Every earlier turn must still show exactly what was checked. */
-function recheck(observed: readonly Observed[], context: PlayContext): boolean {
-  let intact = true;
-  for (const { turn, evidence, fingerprint: before } of observed) {
-    const problem = (() => {
-      if ([...claimants(context.db, turn.turnId)].some(id => id !== evidence.runId)) return "Another trace claimed this turn after it was checked.";
-      try { return fingerprint(loadSnapshot(evidence.runId)) === before ? null : LATE_STEPS; } catch { return "The trace of this turn was deleted before the conversation ended."; }
-    })();
-    if (problem === null) continue;
-    intact = false; turn.status = "inconclusive"; turn.reason = problem;
+function recheck(run: ConversationRecord, observed: readonly Observed[], db: Database): boolean {
+  const broken = brokenEvidence(db, run.conversationId, observed.map(item => item.evidence));
+  for (const { turn } of observed) if (broken.has(turn.turnId)) {
+    turn.status = "inconclusive"; turn.reason = broken.get(turn.turnId) ?? "The trace of this turn was deleted before the conversation ended.";
   }
-  return intact;
+  return !broken.size;
 }
 
 function grade(turn: ConversationTurn, rules: readonly Rule[], snapshot: Snapshot): void {
@@ -113,12 +102,12 @@ export async function playConversation(run: ConversationRecord, context: PlayCon
   for (let index = 0; ; index++) {
     signal.throwIfAborted();
     context.assertCurrent();
-    if (!recheck(observed, context)) { end({ stopReason: "evidenceMissing", unfinished: true }); return; }
+    if (!recheck(run, observed, context.db)) { end({ stopReason: "evidenceMissing", unfinished: true }); return; }
     const step = await script.next(index, messages, signal);
     signal.throwIfAborted();
     if ("stopReason" in step) {
       // Deciding what to say can take a model call, and a trace may have grown meanwhile.
-      if (!recheck(observed, context)) { end({ stopReason: "evidenceMissing", unfinished: true }); return; }
+      if (!recheck(run, observed, context.db)) { end({ stopReason: "evidenceMissing", unfinished: true }); return; }
       const last = observed.at(-1);
       if (last && step.finalRules?.length) { last.turn.rules.push(...step.finalRules); grade(last.turn, step.finalRules, last.snapshot); };
       end(step);

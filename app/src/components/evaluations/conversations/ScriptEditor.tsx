@@ -49,7 +49,7 @@ function TurnEditor({ turn, index, count, onChange, onMove, onRemove }: { turn: 
       </span>}
     </div>
     <Field label="User says" htmlFor={`${id}-user`}>
-      <Textarea ref={user} id={`${id}-user`} rows={2} maxLength={CONVERSATION_LIMITS.TEXT} value={turn.user} onChange={event => onChange({ ...turn, user: event.target.value })} />
+      <Textarea ref={user} id={`${id}-user`} aria-label={`User says, turn ${n}`} rows={2} maxLength={CONVERSATION_LIMITS.TEXT} value={turn.user} onChange={event => onChange({ ...turn, user: event.target.value })} />
     </Field>
     {index > 0 && !turn.user.includes(PREVIOUS_REPLY) && <Button variant="link" size="sm" className="conversation-insert" onClick={insertReply}>Insert the agent's previous reply</Button>}
     <div className="grid gap-2">
@@ -58,7 +58,7 @@ function TurnEditor({ turn, index, count, onChange, onMove, onRemove }: { turn: 
       {turn.mode !== "none" && <Textarea rows={2} maxLength={4096} aria-label={turn.mode === "equals" ? `Exact reply of turn ${n}` : `Text in the reply of turn ${n}`}
         placeholder={turn.mode === "equals" ? "The whole reply, word for word" : "Text that must appear in the reply"} value={turn.reply} onChange={event => onChange({ ...turn, reply: event.target.value })} />}
     </div>
-    <ChecksEditor label="Other checks" value={turn} limit={turn.mode === "none" ? 8 : 7} onChange={checks => onChange({ ...turn, ...checks })} />
+    <ChecksEditor label="Other checks" where={`turn ${n}`} value={turn} limit={turn.mode === "none" ? 8 : 7} onChange={checks => onChange({ ...turn, ...checks })} />
   </li>;
 }
 

@@ -3,7 +3,7 @@ import type { Database } from "bun:sqlite";
 import { registeredConversationAgent, type ConversationAgent } from "./conversation-agent";
 import { newTurn, playConversation, type Script } from "./conversation-coordinator";
 import { createPlayer, type PlayerClient } from "./conversation-player";
-import { CONVERSATION_LIMITS as C, parseConversationRequest, parsePlayedRequest, PREVIOUS_REPLY, type ConversationHistory, type ConversationRecord } from "./conversation-protocol";
+import { CONVERSATION_LIMITS as C, parseConversationRequest, parsePlayedRequest, PREVIOUS_REPLY, type ConversationHistory, type ConversationRecord, type ScenarioSummary } from "./conversation-protocol";
 import { ConversationStore, type Admission, type HistoryFilter } from "./conversation-store";
 import type { GenerationAuthority } from "./guarded-router";
 import type { ConversationRequest, PlayedConversationRequest } from "./protocol";
@@ -34,15 +34,19 @@ export class ConversationRuntime {
   }
 
   /** The player's cost comes from the ledger, because a stopped run may have been charged after its last record. */
-  #priced<T extends Pick<ConversationRecord, "id" | "kind" | "playerCostUsd">>(run: T): T {
+  #priced<T extends Pick<ConversationRecord, "id" | "kind" | "status" | "playerCostUsd">>(run: T): T {
     if (run.kind !== "played") return run;
-    const { chargedMicrousd, unknownCostCalls } = this.options.spend.operation(run.id);
-    return { ...run, playerCostUsd: unknownCostCalls ? null : chargedMicrousd / 1_000_000 };
+    const { chargedMicrousd, heldMicrousd, unknownCostCalls } = this.options.spend.operation(run.id);
+    return { ...run, playerCostUsd: unknownCostCalls || heldMicrousd && run.status !== "running" ? null : chargedMicrousd / 1_000_000 };
   }
   get(id: string): ConversationRecord { return this.#priced(this.#store.get(id)); }
+  /** Null for a result that can no longer be read. */
+  lastRun(id: string): ScenarioSummary["lastRun"] {
+    try { const { status, verdict, createdAt, scenario } = this.#store.get(id); return { id, status, verdict, createdAt, version: scenario!.version }; } catch { return null; }
+  }
   history(filter: HistoryFilter = {}): ConversationHistory {
-    const { items, hasMore } = this.#store.history(filter);
-    return { items: items.map(item => this.#priced(item)), hasMore };
+    const { items, ...rest } = this.#store.history(filter);
+    return { items: items.map(item => this.#priced(item)), ...rest };
   }
 
   start(body: unknown, generation: symbol): ConversationRecord {
@@ -106,9 +110,9 @@ export class ConversationRuntime {
 
   cancel(id: string, generation: symbol): ConversationRecord {
     this.options.authority.assertCurrent(generation);
-    const run = this.#store.stop(id, "cancelled");
-    this.#jobs.get(id)?.controller.abort();
-    return this.#priced(run);
+    try { return this.#priced(this.#store.stop(id, "cancelled")); }
+    // The person asked for the agent to stop, whatever happens to the record.
+    finally { this.#jobs.get(id)?.controller.abort(); }
   }
 
   async #drain(): Promise<string[]> {

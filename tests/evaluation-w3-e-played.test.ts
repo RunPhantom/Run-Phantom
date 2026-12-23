@@ -22,14 +22,14 @@ beforeEach(() => {
 });
 afterEach(() => { closeDb(); if (previous === undefined) delete process.env.RUNPHANTOM_DB_PATH; else process.env.RUNPHANTOM_DB_PATH = previous; rmSync(directory, { recursive: true, force: true }); });
 
-type Answer = string | Error | { done: boolean; message: string };
+type Answer = string | Error | Promise<never> | { done: boolean; message: string };
 const say = (message: string) => ({ done: false, message }), done = { done: true, message: "" };
 /** Bills 1,000 input and 100 output tokens per call, unless `usage` is false. */
 function setup(answers: Answer[], { behavior = () => ({}), ceiling = 1_000_000, usage = true, finishReason = "stop", key = true }: { behavior?: Behavior; ceiling?: number; usage?: boolean; finishReason?: string; key?: boolean } = {}) {
   const fake = fakeAgent(behavior), prompts: string[] = [], spend = createSpendLedger(db, { providerCeilings: { openai: ceiling, anthropic: ceiling } });
   const playerClient: PlayerClient = { available: () => key, async execute({ compiled }) {
     prompts.push(compiled);
-    const answer = answers.shift() ?? done;
+    const answer = await (answers.shift() ?? done);
     if (answer instanceof Error) throw answer;
     return { output: typeof answer === "string" ? answer : JSON.stringify(answer), finishReason, provenance: "controlled-http-fixture",
       usage: usage ? { model: "gpt-4.1-2025-04-14", inputTokens: 1000, outputTokens: 100, cacheReadTokens: 0, reasoningTokens: 0, tier: "standard", contextTokens: 1000 } : {} };
@@ -89,6 +89,12 @@ describe("the cost limit", () => {
     expect(db.query("SELECT coalesce(sum(charged_microusd+held_microusd),0) n FROM provider_spend").get()).toEqual({ n: 0 });
     expect(db.query("SELECT count(*) n FROM conversation_receipts").get()).toEqual({ n: 0 });
   });
+});
+
+test("a cancel during a model call never reports a known cost of zero", async () => {
+  const { runtime, spend } = setup([new Promise<never>(() => {})]), { id } = runtime.startPlayed(played(), gate.capture());
+  for (let i = 0; i < 400 && !spend.operation(id).heldMicrousd; i++) await Bun.sleep(5);
+  expect(runtime.cancel(id, gate.capture()).playerCostUsd).toBeNull();
 });
 
 describe("a player that fails", () => {

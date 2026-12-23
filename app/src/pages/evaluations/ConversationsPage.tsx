@@ -2,7 +2,7 @@ import { useSearchParams } from "react-router-dom";
 import { ConversationList } from "../../components/evaluations/conversations/ConversationList";
 import { ScenarioFile } from "../../components/evaluations/conversations/ScenarioFile";
 
-export { ConversationDetail, NewConversation } from "../../components/evaluations/conversations/ConversationDetail";
+export { ConversationDetail } from "../../components/evaluations/conversations/ConversationDetail";
 export { PlayedForm, PlayedResult } from "../../components/evaluations/conversations/PlayedPage";
 export { ScenarioFile } from "../../components/evaluations/conversations/ScenarioFile";
 

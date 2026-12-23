@@ -26,7 +26,7 @@ export type ConversationTurn = ConversationRun["turns"][number] & { rules: Rule[
 /** `detail` says more about why it stopped, when no single turn can. */
 export interface ConversationRecord extends Omit<ConversationRun, "turns"> { turns: ConversationTurn[]; detail?: string }
 export type ConversationSummary = Omit<ConversationRecord, "turns"> & { turnCount: number; playedTurns: number };
-export interface ConversationHistory { items: ConversationSummary[]; hasMore: boolean }
+export interface ConversationHistory { items: ConversationSummary[]; hasMore: boolean; unreadable: number }
 
 export function safeText(value: unknown, label: string, max: number = C.TEXT): string {
   const text = boundedText(value, label, max);

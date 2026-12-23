@@ -6,11 +6,13 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { clearAll, closeDb, getDrizzleDb } from "../src/db";
 import { conversationFromScenario, parseConversationRequest, parseScenarioV2 } from "../src/evaluations/conversation-protocol";
+import type { TurnRequest } from "../src/evaluations/conversation-agent";
 import { ConversationRuntime } from "../src/evaluations/conversation-runtime";
 import { ConversationStore } from "../src/evaluations/conversation-store";
 import type { ConversationRun, ScenarioV2 } from "../src/evaluations/protocol";
 import { parseScenario, runScenario } from "../src/evaluations/scenario";
 import { ScenarioStore } from "../src/evaluations/scenario-store";
+import { setReplayTrace } from "../src/replay-map";
 import { createSpendLedger } from "../src/evaluations/spend";
 import { addTool, authority, capture, contains, fakeAgent, finished, noErrors, noTools, onlyTools, quickTraceWait, requestFor, talk, type Behavior } from "./helpers/evaluation-w3-e";
 import { skipDiskFlushes } from "./helpers/skip-disk-flushes";
@@ -149,6 +151,65 @@ describe("late steps", () => {
   });
 });
 
+describe("evidence that changes after the last check", () => {
+  const one = talk([{ user: "Hi", rules: [contains("Done"), noTools] }]);
+  const changes: Array<[string, (runId: string, turn: TurnRequest) => void]> = [
+    ["a new step", runId => { addTool(runId, undefined, "issue_refund"); }],
+    ["a second trace for the same turn", (_runId, turn) => { capture(turn, { reply: "Refund failed." }); }],
+    ["a second trace that is known only by the turn it replayed", (_runId, turn) => { setReplayTrace(turn.turnId, capture(turn, { eventId: "other", conversationId: null })); }],
+    ["the same step sent again with another outcome", runId => { db.query("UPDATE spans SET status='ERROR',output_payload='Fail.' WHERE run_id=?").run(runId); }],
+    ["the trace moves to another conversation", runId => { db.query("UPDATE runs SET convo_id='elsewhere' WHERE id=?").run(runId); }],
+    ["a trace in the same conversation that belongs to no turn", (_runId, turn) => { capture(turn, { eventId: "worker", tools: ["issue_refund"] }); }],
+  ];
+  for (const [name, change] of changes) test(`${name} takes a saved pass away everywhere`, async () => {
+    const { play, runtime, calls } = setup(() => ({})), run = await play(one);
+    expect(run.verdict).toBe("pass");
+    change(run.turns[0].runId!, calls[0]);
+    expect(runtime.get(run.id)).toMatchObject({ verdict: "inconclusive", turns: [{ status: "inconclusive" }] });
+    expect(runtime.history().items[0].verdict).toBe("inconclusive");
+    expect(scenarios.list(id => runtime.lastRun(id))[0].lastRun!.verdict).toBe("inconclusive");
+  });
+  for (const [name, change] of changes) test(`${name} during the next turn stops the play`, async () => {
+    const { play, calls } = setup(turn => { if (turn.index === 1) change((db.query("SELECT id FROM runs WHERE event_id=?").get(calls[0].turnId) as { id: string }).id, calls[0]); return {}; });
+    const run = await play(talk([{ user: "Hi", rules: [contains("Done"), noTools] }, { user: "Go on", rules: [contains("Done")] }, { user: "Bye", rules: [contains("Done")] }]));
+    expect(run).toMatchObject({ verdict: "inconclusive", stopReason: "evidenceMissing" }); expect(calls).toHaveLength(2);
+  });
+  test("a trace from a worker beside the turn's own trace hides steps, so the turn is not a pass", async () => {
+    const run = await setup(turn => { capture(turn, { eventId: "worker", tools: ["issue_refund"] }); return {}; }).play(one);
+    expect(run.verdict).toBe("inconclusive"); expect(run.turns[0].reason).toContain("not part of any turn");
+  });
+  test("the same trace sent twice, or deleted, changes nothing", async () => {
+    const { play, runtime } = setup(() => ({})), run = await play(one);
+    db.query("UPDATE spans SET status=status WHERE run_id=?").run(run.turns[0].runId);
+    expect(runtime.get(run.id).verdict).toBe("pass");
+    db.query("DELETE FROM spans WHERE run_id=?").run(run.turns[0].runId); db.query("DELETE FROM runs WHERE id=?").run(run.turns[0].runId);
+    expect(runtime.get(run.id).verdict).toBe("pass");
+  });
+});
+
+describe("damaged records", () => {
+  const one = talk([{ user: "Hi", rules: [contains("Done")] }]);
+  test("one unreadable transcript is counted and hides no other", async () => {
+    const { play, runtime } = setup(() => ({})), first = await play(one), second = await play(one);
+    db.query("UPDATE conversation_content SET digest=? WHERE conversation_id=?").run("0".repeat(64), first.id);
+    expect(runtime.history()).toMatchObject({ items: [{ id: second.id }], unreadable: 1 });
+    expect(scenarios.list(id => runtime.lastRun(id)).map(item => item.lastRun?.id ?? null).sort()).toEqual([null, second.id].sort());
+  });
+  test("an unreadable conversation can still be deleted", () => {
+    const { scenarioId } = scenarios.create(one);
+    db.query("UPDATE evaluation_scenario_revisions SET hash='x' WHERE scenario_id=?").run(scenarioId);
+    expect(() => scenarios.get(scenarioId)).toThrow("verified"); scenarios.delete(scenarioId); expect(scenarios.list(() => null)).toEqual([]);
+  });
+  test("stopping ends the job even when its record cannot be read", async () => {
+    let stopped = false;
+    const { start, runtime, calls } = setup((_turn, signal) => new Promise((_, reject) => { signal.addEventListener("abort", () => { stopped = true; reject(signal.reason as Error); }); })), { id } = start(one);
+    for (let i = 0; i < 200 && !calls.length; i++) await Bun.sleep(5);
+    db.query("UPDATE conversation_content SET digest=? WHERE conversation_id=?").run("0".repeat(64), id);
+    expect(() => runtime.cancel(id, gate.capture())).toThrow("verified");
+    expect(stopped).toBe(true);
+  });
+});
+
 describe("an agent that fails", () => {
   const two = talk([{ user: "Hi", rules: [contains("Done")] }, { user: "Bye", rules: [contains("Done")] }]);
   for (const answer of ["failed", "unreadable"] as const) test(`an ${answer} answer stops the run even when its trace looks right`, async () => {
@@ -273,7 +334,7 @@ describe("saved conversations", () => {
     expect(scenarios.update(first.scenarioId, { expectedVersion: 2, scenario: second.scenario }).version).toBe(2);
     expect(() => scenarios.update(first.scenarioId, { expectedVersion: 1, scenario: first.scenario })).toThrow("revision 2");
     expect(runtime.get(run.id)).toMatchObject({ name: "Refund", scenario: { version: 1, hash: first.hash }, turns: [{ user: "Hi" }] });
-    expect(scenarios.list()).toMatchObject([{ name: "Renamed", version: 2, turns: 1, lastRun: { id: run.id, version: 1, verdict: "pass" } }]);
+    expect(scenarios.list(id => runtime.lastRun(id))).toMatchObject([{ name: "Renamed", version: 2, turns: 1, lastRun: { id: run.id, version: 1, verdict: "pass" } }]);
     expect(runtime.history({ scenarioId: first.scenarioId }).items).toHaveLength(1); expect(runtime.history({ kind: "played" }).items).toHaveLength(0);
     scenarios.delete(first.scenarioId);
     expect(() => scenarios.get(first.scenarioId)).toThrow("deleted");

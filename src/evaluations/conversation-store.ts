@@ -1,15 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import { CONVERSATION_LIMITS as C, type ConversationHistory, type ConversationRecord, type ConversationSummary } from "./conversation-protocol";
+import { brokenEvidence, type TurnEvidence } from "./turn-evidence";
 import { EvaluationError } from "./validation";
 
-/** What a turn's verdict was based on. A trace can still grow after it was checked. */
-export interface TurnEvidence { turnId: string; runId: string; updatedAt: number; spanCount: number }
 interface Saved { run: ConversationRecord; evidence: TurnEvidence[] }
 interface Receipt { id: string; request_digest: string; policy_digest: string; job_token: string; status: ConversationRecord["status"] | "deleted" }
 export interface HistoryFilter { scenarioId?: string; kind?: ConversationRecord["kind"] }
 export interface Admission { operationKey: string; requestDigest: string; policyDigest: string }
-export const LATE_STEPS = "New steps arrived after this turn was checked. Play the conversation again.";
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 const isActive = (status: string) => status === "queued" || status === "running";
@@ -42,18 +40,15 @@ export class ConversationStore {
     this.db.query("UPDATE conversation_content SET record=?,digest=?,completed_at=? WHERE conversation_id=?").run(record, sha256(record), saved.run.completedAt, saved.run.id);
   }
 
-  #changed({ runId, updatedAt, spanCount }: TurnEvidence): boolean {
-    const row = this.db.query("SELECT last_updated_at updatedAt,(SELECT count(*) FROM spans WHERE run_id=runs.id) spanCount FROM runs WHERE id=?").get(runId) as Pick<TurnEvidence, "updatedAt" | "spanCount"> | null;
-    // A deleted run leaves nothing newer to look at.
-    return row !== null && (row.updatedAt !== updatedAt || row.spanCount !== spanCount);
-  }
-  /** A pass must not outlive the evidence it was made from. */
+  /** A pass must not outlive the evidence it was made from. A deleted run leaves nothing newer to look at. */
   #current({ run, evidence }: Saved): ConversationRecord {
     if (run.status !== "completed") return run;
-    const late = new Set(evidence.filter(item => this.#changed(item)).map(item => item.turnId));
-    if (!late.size) return run;
-    const turns = run.turns.map(turn => late.has(turn.turnId) && turn.status === "pass" ? { ...turn, status: "inconclusive" as const, reason: LATE_STEPS }
-      : late.has(turn.turnId) && turn.status !== "inconclusive" ? { ...turn, reason: LATE_STEPS } : turn);
+    const broken = brokenEvidence(this.db, run.conversationId, evidence), changed = run.turns.some(turn => broken.get(turn.turnId));
+    if (!changed) return run;
+    const turns = run.turns.map(turn => {
+      const reason = broken.get(turn.turnId);
+      return !reason || turn.status === "inconclusive" ? turn : { ...turn, reason, status: turn.status === "fail" ? turn.status : "inconclusive" as const };
+    });
     return { ...run, turns, verdict: run.verdict === "pass" ? "inconclusive" : run.verdict };
   }
   get(id: string): ConversationRecord { this.#receipt(id); return this.#current(this.#read(id)); }
@@ -61,11 +56,15 @@ export class ConversationStore {
   history({ scenarioId, kind }: HistoryFilter = {}): ConversationHistory {
     const rows = this.db.query(`SELECT c.conversation_id id FROM conversation_content c JOIN conversation_receipts r ON r.id=c.conversation_id
       WHERE (?1 IS NULL OR c.scenario_id=?1) AND (?2 IS NULL OR r.kind=?2) ORDER BY r.status IN ('queued','running') DESC,r.created_at DESC,r.rowid DESC LIMIT ?3`).all(scenarioId ?? null, kind ?? null, C.HISTORY + 1) as Array<{ id: string }>;
-    const items = rows.slice(0, C.HISTORY).map(({ id }): ConversationSummary => {
-      const { turns, ...run } = this.#current(this.#read(id));
-      return { ...run, turnCount: turns.length, playedTurns: turns.filter(turn => turn.sideEffects === "may_have_occurred").length };
-    });
-    return { items, hasMore: rows.length > C.HISTORY };
+    const items: ConversationSummary[] = [];
+    let unreadable = 0;
+    for (const { id } of rows.slice(0, C.HISTORY)) {
+      try {
+        const { turns, ...run } = this.#current(this.#read(id));
+        items.push({ ...run, turnCount: turns.length, playedTurns: turns.filter(turn => turn.sideEffects === "may_have_occurred").length });
+      } catch { unreadable++; }
+    }
+    return { items, hasMore: rows.length > C.HISTORY, unreadable };
   }
 
   /** The operation key outlives the transcript, so a repeated request can never send anything again. */

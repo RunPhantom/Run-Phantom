@@ -7,15 +7,16 @@ import { useReturnFocus } from "../../ui/confirm-dialog";
 import { Dialog, DialogClose, DialogContent, DialogFooter } from "../../ui/dialog";
 import { DisabledReason } from "../field";
 import { AgentFields, chosenAgent, NO_AGENT, readyAgents, useAgents } from "./AgentFields";
-import { useStart } from "./use-start";
+import { useStart, type Unanswered } from "./use-start";
 
-export function PlayDialog({ revision, onClose, onStarted, returnFocus, resultFocus }: {
+export function PlayDialog({ revision, onClose, onStarted, returnFocus, resultFocus, unanswered, find }: {
   revision: ScenarioRevision; onClose: () => void; onStarted: (run: ConversationRecord) => void;
   /** Where focus goes when nothing was sent, and when a conversation started. */
   returnFocus: () => HTMLElement | null; resultFocus: () => HTMLElement | null;
+  unanswered: Unanswered; find: () => Promise<ConversationRecord | null>;
 }) {
   const id = useId(), agents = useAgents(), [choice, setChoice] = useState(NO_AGENT), focus = useReturnFocus(returnFocus), started = useRef(false);
-  const { start, busy, error } = useStart(conversationsApi.play, run => { started.current = true; onStarted(run); }), agent = chosenAgent(agents.data, choice.name);
+  const { start, busy, error } = useStart({ send: conversationsApi.play, onStarted: run => { started.current = true; onStarted(run); }, unanswered, find }), agent = chosenAgent(agents.data, choice.name);
   const { scenario, version } = revision, turns = plural(scenario.turns.length, "message"), ready = readyAgents(agents.data).length > 0;
   const reason = !agent ? "Choose an agent." : !choice.consent ? "Accept that the agent may change real data." : null;
   return <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }}>

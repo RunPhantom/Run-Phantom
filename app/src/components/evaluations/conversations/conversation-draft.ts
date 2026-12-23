@@ -2,7 +2,7 @@ import { CONVERSATION_FORMAT, CONVERSATION_LIMITS, parseScenarioV2, PREVIOUS_REP
 import type { CapturedTurn } from "../../../../../src/evaluations/scenario";
 import type { Rule } from "../../../../../src/evaluations/protocol";
 import type { ScenarioV2 } from "../../../api/evaluations-e";
-import { buildRule, ruleLabel, type RuleDraft } from "../RuleEditor";
+import { buildRule, emptyRule, ruleLabel, type RuleDraft } from "../RuleEditor";
 
 export type ReplyMode = "none" | "contains" | "equals";
 /** `editing` holds a check that is still open in the form, so saving can finish it instead of losing it. */
@@ -43,21 +43,27 @@ export function draftFromCaptures(captures: readonly CapturedTurn[]): Conversati
   return { name: "", turns };
 }
 
-/** `turn` is where to look, or null for the conversation as a whole. */
-export class DraftProblem extends Error { constructor(message: string, readonly turn: number | null) { super(message); } }
+/** Tells a person what to correct. */
+export class DraftProblem extends Error {}
 export function finishChecks({ checks, editing }: ChecksDraft): Rule[] {
-  if (!editing) return checks;
+  // A new check that nobody filled in would otherwise be saved as "the reply is empty".
+  if (!editing || editing.index === null && same(editing.draft, emptyRule())) return checks;
   const rule = buildRule(editing.draft);
   if (rule.kind === "rubric") throw new Error("A model judge cannot check a conversation. Choose another kind of check.");
   return editing.index === null ? [...checks, rule] : checks.map((item, index) => index === editing.index ? rule : item);
 }
+/** The same draft with every open check finished. Turns keep their identity, so the field being typed in stays. */
+export function settled(draft: ConversationDraft): ConversationDraft {
+  return { ...draft, turns: draft.turns.map(turn => ({ ...turn, checks: finishChecks(turn), editing: null })) };
+}
 export function scenarioOf({ name, turns }: ConversationDraft): ScenarioV2 {
-  if (!name.trim()) throw new DraftProblem("Give the conversation a name.", null);
+  if (!name.trim()) throw new DraftProblem("Give the conversation a name.");
   const built = turns.map((turn, index) => {
-    const fail = (message: string): never => { throw new DraftProblem(`Turn ${index + 1}: ${message}`, index); };
+    const fail = (message: string): never => { throw new DraftProblem(`Turn ${index + 1}: ${message}`); };
     if (!turn.user.trim()) fail("write what the user says.");
     if (turn.user.split(PREVIOUS_REPLY).length > (index ? 2 : 1)) fail(index ? "use the previous reply only once." : "there is no previous reply yet.");
     if (turn.mode === "contains" && !turn.reply.trim()) fail("write the text that the reply should contain.");
+    if (turn.mode === "equals" && !turn.reply) fail("write the exact reply, or choose Not checked.");
     let checks: Rule[];
     try { checks = finishChecks(turn); } catch (cause) { return fail(cause instanceof Error ? cause.message : "finish the open check."); }
     const rules: Rule[] = [...(turn.mode === "none" ? [] : [{ kind: "output" as const, operation: turn.mode, value: turn.reply }]), ...checks];
@@ -65,5 +71,5 @@ export function scenarioOf({ name, turns }: ConversationDraft): ScenarioV2 {
     return { user: turn.user, rules };
   });
   try { return parseScenarioV2({ format: CONVERSATION_FORMAT, name, turns: built }); }
-  catch (cause) { throw new DraftProblem(cause instanceof Error ? cause.message + (/[.!?]$/.test(cause.message) ? "" : ".") : "This conversation cannot be saved.", null); }
+  catch (cause) { throw new DraftProblem(cause instanceof Error ? cause.message + (/[.!?]$/.test(cause.message) ? "" : ".") : "This conversation cannot be saved."); }
 }
