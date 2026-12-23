@@ -878,6 +878,7 @@ describe("absence needs a response that was understood in full", () => {
     expect(snapshot(agent, ...both)).toMatchObject({ toolsComplete: true, metrics: { toolCalls: 1 } });
     // What only one of them lists is still a call.
     expect(step(traced(reply(text)), own({ "gen_ai.output.messages": reply(asks(tool)) }))).toEqual(open);
+    expect(step(traced(reply(text), { [id]: "Aq8xZ-0PlbK4_dUPh-_x" }), own({ [id]: "Aq8xZ-0PlbK4_dUPh-_x" }))).toEqual(settled);
     const unsure = [[traced(reply(text)), own({ [id]: "msg_9876543210" })], [traced(reply(text)), own({ [LIBRARY]: "opentelemetry.instrumentation.anthropic" })], [traced(reply(text)), own({}, { id: "one" }), own({}, { id: "two" })],
       [traced(reply(text), { [id]: "1" }), own({ [id]: "1" })], [traced(null), own()], [traced(reply(text)), own({ [LIBRARY]: "" })]];
     for (const spans of unsure) expect(step(...spans)).toEqual(open);
@@ -931,6 +932,75 @@ describe("absence needs a response that was understood in full", () => {
       expect(taken(attributes).responseContentMissing).toBe(true);
     }
     expect(judge({ "llm.token_count.completion": "3", "openinference.span.kind": "LLM" }, { failed: true })).toEqual(open);
+  });
+
+  test("older Logfire spans without any standard attribute are model calls", () => {
+    const old = (response: object | null, messages: object[] = [asked], more: Attributes = {}) => at("message", { request_data: JSON.stringify({ model: "claude-sonnet-4-5", max_tokens: 100, messages }), ...(response ? { response_data: JSON.stringify(response) } : {}), ...more });
+    const done = { message: { role: "assistant", content: "Done." }, usage: { input_tokens: 1 } }, calls = { message: { role: "assistant", content: "Let me check.", tool_calls: [{ function: { arguments: "{}", name: tool } }] } };
+    expect(step(old(done))).toEqual(settled);
+    expect(step(old(calls))).toEqual(open);
+    // The text of a stream was joined without the calls beside it.
+    expect(step(old({ combined_chunk_content: "Let me check.", chunk_count: 1 }))).toEqual(open);
+    expect(step(old({ combined_chunk_content: "Done.", chunk_count: 1 }, [asked], { "gen_ai.operation.name": "text_completion" }))).toEqual(settled);
+    expect(step(old(null))).toEqual(open);
+    // The next request still states the call.
+    expect(step(old(done, [asked, { role: "assistant", content: [{ type: "tool_use", id: "t1", name: tool, input: {} }] }, { role: "user", content: [{ type: "tool_result", tool_use_id: "t1", content: "ok" }] }]))).toEqual(open);
+    expect(step(at("embed", { request_data: '{"model":"text-embedding-3-small","input":"refund"}' }))).toEqual(settled);
+  });
+
+  test("a rejected call needs no reply although Logfire states a response model for it", () => {
+    const rejected = (more: Attributes = {}) => at("rejected", { "gen_ai.operation.name": "chat", "gen_ai.request.model": "gpt-4.1", "gen_ai.response.model": "gpt-4.1", request_data: '{"model":"gpt-4.1"}', ...more }, { failed: true });
+    const answered = at("answered", { "gen_ai.operation.name": "chat", "gen_ai.output.messages": '[{"role":"assistant","parts":[{"type":"text","content":"Done."}]}]' });
+    expect(step(rejected(), answered)).toEqual(settled);
+    expect(step(rejected({ "gen_ai.response.id": "chatcmpl-1" }), answered)).toEqual(open);
+  });
+
+  test("shapes that only look like a copy, a request or hidden content prove nothing", () => {
+    const llm = (value: Attributes) => step(at("chat", { "openinference.span.kind": "LLM", ...value })), offered = [{ type: "function", function: { name: tool, parameters: { type: "object", properties: {} } } }];
+    for (const extra of [{ tool_calls: [{ name: tool, arguments: {} }] }, { result: { name: tool, arguments: {} } }]) expect(llm({ "output.value": JSON.stringify({ messages: [{ role: "user", content: INPUT }], tools: offered, ...extra }) })).toEqual(open);
+    for (const raw of [`Response(output={'message': {'content': [{'toolUse': {'name': '${tool}', 'input': {}}}]}})`, `Output(tool='${tool}', tool_input={'order': '25'})`]) expect(llm({ "output.value": JSON.stringify({ role: "assistant", content: "Done.", raw }) })).toEqual(open);
+    expect(judge({ "ai.operationId": "ai.generateText.doGenerate", "ai.response.text": "Done.", "ai.response.toolCalls": "__REDACTED__" })).toEqual(open);
+    // A short number is no unique id, and two models are two calls.
+    const traced = (scope: string, more: Attributes) => at(scope, { "gen_ai.operation.name": "chat", "otel.scope.name": scope, ...more }), reply = { "gen_ai.output.messages": '[{"role":"assistant","parts":[{"type":"text","content":"Done."}]}]' };
+    for (const [one, two] of [[{ "gen_ai.response.id": "chatcmpl-123" }, { "gen_ai.response.id": "chatcmpl-123" }], [{ "gen_ai.response.id": "msg_0123456789", "gen_ai.response.model": "a" }, { "gen_ai.response.id": "msg_0123456789", "gen_ai.response.model": "b" }]] as Attributes[][]) expect(step(traced("library", { ...one, ...reply }), traced("sdk", two))).toEqual(open);
+  });
+
+  test("spans under names of their own still count as model calls, tool runs and outputs", () => {
+    const reply = { role: "assistant", content: "Done." }, calls = { role: "assistant", content: null, tool_calls: [{ id: "c1", type: "function", function: { name: tool, arguments: "{}" } }] };
+    // MLflow, Langfuse, and Semantic Kernel, which records no reply on its spans.
+    const mlflow = (kind: string, output: unknown, more: Attributes = {}) => at("other", { "mlflow.spanType": JSON.stringify(kind), "mlflow.spanOutputs": JSON.stringify(output), ...more });
+    expect(step(mlflow("CHAT_MODEL", { choices: [{ message: reply, finish_reason: "stop" }] }))).toEqual(settled);
+    expect(step(mlflow("CHAT_MODEL", { choices: [{ message: calls, finish_reason: "tool_calls" }] }))).toEqual(open);
+    const langfuse = (kind: string, output: unknown, id = "other") => at(id, { "langfuse.observation.type": kind, "langfuse.observation.output": JSON.stringify(output) });
+    expect(step(langfuse("generation", reply))).toEqual(settled);
+    expect(step(langfuse("generation", calls))).toEqual(open);
+    expect(step(langfuse("tool", { ok: true }, tool))).toEqual(open);
+    expect(step(langfuse("tool", { ok: true }, "lookup_order"))).toEqual(settled);
+    for (const name of ["chat.completions", "chat.streaming_completions"]) {
+      expect(step(at("kernel", { "gen_ai.operation.name": name, "gen_ai.response.finish_reason": "FinishReason.STOP" }))).toEqual(open);
+      expect(step(at("kernel", { "gen_ai.operation.name": name, "gen_ai.completion": JSON.stringify([reply]) }))).toEqual(settled);
+    }
+    // Haystack: its own tracer, and messages that OpenInference prints inside JSON.
+    expect(step(at("haystack", { "haystack.agent.step.llm.output": JSON.stringify({ replies: [{ role: "assistant", meta: {}, name: null, content: [{ tool_call: { tool_name: tool, arguments: {}, id: "c1", extra: null } }] }] }) }))).toEqual(open);
+    expect(step(at("haystack", { "haystack.tool.name": tool }))).toEqual(open);
+    for (const name of ["lookup_order", "none"]) expect(step(at("haystack", { "haystack.tool.name": name }))).toEqual(settled);
+    const printed = (name: string) => step(at("agent run", { "openinference.span.kind": "CHAIN", "output.value": JSON.stringify({ messages: [`ChatMessage(_role=<ChatRole.USER: 'user'>, _content=[TextContent(text='Hi')])`, `ChatMessage(_role=<ChatRole.ASSISTANT: 'assistant'>, _content=[ToolCall(tool_name='${name}', arguments={'order': '25'}, id='c1')])`, `ChatMessage(_role=<ChatRole.TOOL: 'tool'>, _content=[ToolCallResult(result='ok', origin=ToolCall(tool_name='${name}', arguments={}, id='c1'), error=False)])`] }) }));
+    expect(printed(tool)).toEqual(open);
+    expect(printed("lookup_order")).toEqual(settled);
+  });
+
+  test("the pieces of one model call are no calls of their own", () => {
+    const place = { "openinference.span.kind": "LLM", "otel.scope.name": "@mastra/otel-exporter" };
+    const whole = (id: string, output: object, more: Attributes = {}) => at(id, { ...place, "llm.model_name": "gpt-4.1", "output.value": JSON.stringify([{ role: "assistant", parts: [output] }]), ...more });
+    const piece = (output: object | null, more: Attributes = {}, where: Partial<Captured> = {}) => at("piece", { ...place, "mastra.span.type": "model_chunk", ...(output ? { "output.value": JSON.stringify(output) } : {}), ...more }, { start: 51, end: 51, ...where });
+    const text = { type: "text", content: "Done." };
+    expect(step(whole("chat", text), piece(null), piece({ text: "Done." }, {}, { id: "piece 2" }))).toEqual(settled);
+    const asks = snapshot(agent, whole("chat", { type: "tool_call", id: "c1", name: "lookup_order", arguments: {} }), piece({ toolName: "lookup_order", toolCallId: "c1", toolInput: {} }), refund({ "gen_ai.tool.name": "lookup_order", "gen_ai.tool.call.id": "c1" }, { id: "ran", start: 52, end: 53 }), whole("next", text, { "otel.scope.name": "other" }));
+    expect(asks).toMatchObject({ toolsComplete: true, metrics: { toolCalls: 1 } });
+    expect(step(whole("chat", text), piece({ toolName: tool, toolCallId: "c2", toolInput: {} }))).toEqual(open);
+    // A span that names a model or its usage is a call. So is one beside two calls, at another place, or beside a call without a reply.
+    for (const spans of [[whole("chat", text), piece(null, { "llm.model_name": "gpt-4.1" })], [whole("chat", text), piece(null, { "llm.token_count.completion": "3" })], [whole("chat", text), piece(null, { "input.value": "Hi" })], [whole("chat", text), whole("chat 2", text), piece(null)],
+      [whole("chat", text), piece(null, {}, { parent: "first" })], [whole("chat", text), piece(null, { "otel.scope.name": "other" })], [piece(null)]]) expect(step(...spans)).toEqual(open);
   });
 
   test("embedding and rerank spans need no reply", () => {

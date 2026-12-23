@@ -81,7 +81,7 @@ function paired(made: SnapshotSpan, calls: Call[], as: NonNullable<World["pair"]
   const start = made.start_time_ms!, end = made.end_time_ms!;
   if (as.startsWith("libraries")) {
     // One library records the response, and the SDK traces itself without it.
-    const id = `response-of-${made.id}`, inside = as.includes("inside"), answer = { ...JSON.parse(made.attributes!), "otel.scope.name": "library", "gen_ai.response.model": "gpt", "gen_ai.usage.output_tokens": 4, ...(inside ? {} : { "gen_ai.response.id": id }) };
+    const id = `response-of-model-call-${made.id}`, inside = as.includes("inside"), answer = { ...JSON.parse(made.attributes!), "otel.scope.name": "library", "gen_ai.response.model": "gpt", "gen_ai.usage.output_tokens": 4, ...(inside ? {} : { "gen_ai.response.id": id }) };
     const bare = (slot: string, more: object = {}) => span(`${made.id}-${slot}`, "LLM_GENERATION", start, end, { "gen_ai.operation.name": "chat", "otel.scope.name": "sdk", "gen_ai.response.model": "gpt", "gen_ai.usage.output_tokens": 4, "gen_ai.response.id": id, ...more }, inside ? made.id : made.parent_span_id);
     return [{ ...made, attributes: JSON.stringify(answer) }, ...as === "libraries, both answers" ? [bare("a", { "gen_ai.output.messages": chat(calls) })] : as === "libraries, second call" ? [bare("a"), bare("b", { "gen_ai.response.id": "response-of-another" })] : as === "libraries, one repeats an id" ? [bare("a", { "otel.scope.name": "library" })]
       : as === "libraries, id used twice" ? [bare("a"), bare("b")] : as === "libraries, second call inside" ? [bare("a", { "gen_ai.usage.output_tokens": 7 })] : as === "libraries, two inside" ? [bare("a"), bare("b", { "gen_ai.usage.output_tokens": 7 })] : [bare("a")]];
@@ -356,7 +356,7 @@ describe("tool names under a namespace", () => {
   });
 
   test("a recorded run under a namespace is no proof that the short name never ran", () => {
-    for (const name of ["mcp__billing__issue_refund", "billing.issue_refund"]) {
+    for (const name of ["mcp__billing__issue_refund", "billing.issue_refund", "Billing-issue_refund"]) {
       expect([forbidden, required, atMostNone].map(value => judgeNames(null, [name], value))).toEqual(["inconclusive", "inconclusive", "inconclusive"]);
       expect(evaluateRule(forbidden, capture({ layout: "steps", backwards: false, requests: [], runs: [{ id: null, name }] })).reason).toContain(name);
       // Closed lists compare the recorded name as written.
@@ -365,5 +365,6 @@ describe("tool names under a namespace", () => {
     // Another word in a recorded name is part of the name.
     expect(judgeNames(null, ["reissue_refund"], forbidden)).toBe("pass");
     expect(judgeNames(null, ["bulk_issue_refund"], forbidden)).toBe("pass");
+    expect(judgeNames(null, ["bulk-refund"], { ...forbidden, names: ["refund"] })).toBe("pass");
   });
 });

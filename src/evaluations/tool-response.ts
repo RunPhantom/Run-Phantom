@@ -359,7 +359,10 @@ export class ResponseReader {
       }
     }
     // The provider's reply, printed beside what was read from it, hides nothing if each of its calls was read.
-    for (const copy of copies) if (!isCopy(copy, this.found.slice(listed))) this.text(copy, "answer", depth + 1);
+    for (const copy of copies) {
+      if (!isCopy(copy, this.found.slice(listed))) this.text(copy, "answer", depth + 1);
+      for (const [, name] of copy.matchAll(/[=:]\s*["']([\w.:/-]{1,128})["']/g)) this.mention(name);
+    }
     for (const name of Object.keys(item)) if (typeof item[name] !== "object" && /[_.:/-]\p{L}|\p{Ll}\p{Lu}/u.test(name) && !known && origin !== "detail") this.mention(name);
     // Whatever its fields are called, a call pairs a name with arguments. In an answer that is data as often as not.
     if (args && origin === "raw" && !known && this.found.length + this.results.length === before) { this.paired ||= possible.length > 0; possible.forEach(name => this.possible.add(name)); }
@@ -411,6 +414,7 @@ function isCopy(text: string, calls: readonly ToolRequest[]): boolean {
   const names = [...text.matchAll(/\bname=(["'])([^"'\\]{1,256})\1/g)].map(match => match[2]), left = calls.map(call => call.name);
   const count = (pattern: RegExp) => [...text.matchAll(pattern)].length;
   if (count(/\b(?:function|name)=(?!None\b)/g) !== 2 * names.length || count(/\btool_calls=\[(?!\])/g) > 0 !== names.length > 0 || count(/\bfunction_call=(?!None\b)/g) > 0) return false;
+  if ([...text.matchAll(/\b(\w{0,64}tool\w{0,64})["']?\s*[=:]\s*(?!None\b|null\b|\[\]|0\b)/gi)].some(([, key]) => key !== "tool_calls" && key !== "tool_call_id")) return false;
   return names.every(name => { const at = left.indexOf(name); if (at < 0) return false; left.splice(at, 1); return true; });
 }
 
@@ -423,7 +427,7 @@ export function isRequest(value: unknown): boolean {
   if (!Array.isArray(messages) || !messages.length || !Array.isArray(tools) || !tools.length || !tools.every(isDefinition)) return false;
   const last: unknown = messages[messages.length - 1];
   const role = typeof last === "string" ? /^\w{1,64}\(role=(?:<\w{1,64}\.\w{1,64}: )?["'](\w{1,64})["']/.exec(last)?.[1] : firstText(object(last).role);
-  return !!role && [OTHERS, RUNNERS].some(roles => roles.test(plain(role))) && !Object.keys(value as Entry).some(key => /^(?:choices|candidates|generations|output|content|message|response|text)$/.test(plain(key)));
+  return !!role && [OTHERS, RUNNERS].some(roles => roles.test(plain(role))) && !Object.keys(value as Entry).some(key => /^(?:choices|candidates|generations|outputs?|content|message|response|text|results?|toolcalls|functioncall)$/.test(plain(key)));
 }
 
 /** Whether an object is a message, a part of one or a provider reply. */
@@ -482,11 +486,22 @@ export function parseWhole(text: string): unknown {
   }
   return value;
 }
-/** The first document in a text that may be cut, and the names that the text gives to tools if it cannot be read. */
-export function readWrapper(value: unknown): { read: unknown; names: string[] } {
+/** The names that a text gives to tools, and among them those that only a call has. */
+function namesIn(text: string): { names: string[]; calls: string[] } {
+  // Not the member of an enumeration, as in `<ChatRole.TOOL: 'tool'>`.
+  const found = [...text.matchAll(/(?<![\w.])(name|tool|function|tool_?name|function_?name)\\*["']?\s*[:=]\s*\\*["']([\w.:/-]{1,128})/gi)].filter(match => !isMasked(match[2]));
+  return { names: found.map(match => match[2]), calls: found.filter(match => match[1].toLowerCase() !== "name").map(match => match[2]) };
+}
+/** Printed objects inside a document, such as the messages that Haystack prints. */
+function printedIn(value: unknown, depth = 0): string[] {
+  if (typeof value === "string") return PRINTED_OBJECT.test(value) ? [value] : [];
+  return value && typeof value === "object" && depth < MAX_DEPTH ? Object.values(value).flatMap(item => printedIn(item, depth + 1)) : [];
+}
+/** The first document in a text that may be cut, and the names that the text gives to tools where it cannot be read. */
+export function readWrapper(value: unknown): { read: unknown; names: string[]; calls: string[] } {
   const { documents, broken } = typeof value === "string" ? decode(value) : { documents: [value], broken: false };
-  return { read: documents.length === 1 ? documents[0] : documents, names: broken && typeof value === "string" && readLoose(value, true).shows
-    ? [...value.matchAll(/(?:name|tool|function)\\*["']?\s*[:=]\s*\\*["']([\w.:/-]+)/gi)].map(match => match[1]) : [] };
+  const unread = [...broken && typeof value === "string" ? [value] : [], ...printedIn(documents)].filter(text => readLoose(text, true).shows).map(namesIn);
+  return { read: documents.length === 1 ? documents[0] : documents, names: unread.flatMap(({ names }) => names), calls: unread.flatMap(({ calls }) => calls) };
 }
 function hasRepeatedKeys(text: string): boolean {
   if (!JSON_START.test(text)) return false;

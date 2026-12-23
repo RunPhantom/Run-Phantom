@@ -81,3 +81,11 @@ test("a trace with thousands of paired spans is read in linear time", () => {
     expect(performance.now() - started).toBeLessThan(5 * LIMIT_MS);
   }
 });
+
+test("names that spans print are not compared with every recorded tool again and again", () => {
+  const printed = (from: number) => JSON.stringify({ log: Array.from({ length: 600 }, (_, index) => `Log(function='load_item_${from * 600 + index}', level='info')`) });
+  const trace = [root, ...Array.from({ length: 200 }, (_, index) => span(`tool ${index}`, "TOOL_CALL", JSON.stringify({ "gen_ai.tool.name": `load_item_${index}` }))), ...Array.from({ length: 200 }, (_, index) => span(`step ${index}`, "INTERNAL", JSON.stringify({ output: printed(index % 100) })))];
+  const started = performance.now(), captured = snapshotRun({ id: "run" }, trace);
+  expect(captured.toolsComplete).toBe(false);
+  expect(performance.now() - started).toBeLessThan(8 * LIMIT_MS);
+});

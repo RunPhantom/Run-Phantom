@@ -23,6 +23,8 @@ export interface SpanRequests {
   possible: Set<string>;
   /** Tool names in the unreadable output of a span around the model. That output repeats calls, so a recorded run explains them. */
   repeated: Set<string>;
+  /** The same names, but the output says that they were called. */
+  called: Set<string>;
   /** Part of the response is missing or was not understood, so it may hide any request. */
   unreadable: boolean;
   /** The span is a model call without a reply or a call of a tool. It may have asked for any tool. */
@@ -38,9 +40,11 @@ const CALL_LISTS = new Set(["ai.response.toolCalls", "lk.response.function_calls
 const REPLIES = /^(?:runphantom\.output|gen_ai\.completion\.\d+\.content|llm\.output_messages\.\d+\.(?:message\.)?content)$/;
 const RESPONSES = /^(?:output\.value|gen_ai\.completion)$|(?:^|[._])(?:outputs?|completions?|response|response_data|output_messages|spanOutputs)$/;
 const WRAPPED = /^(?:output\.value|traceloop\.entity\.output|runphantom\.output|(?:pydantic_ai\.)?all_messages(?:_events)?)$/;
+/** The output of a span whose role is not known, and the name of the tool that it ran. */
+const OUTPUTS = /(?:^|[._])outputs?(?:_data)?$|spanOutputs$/, TOOL_NAME = /(?:^|[._])tool[._]?name$/i;
 const WORDS = /^(?:ai\.response\.(?:text|object)|lk\.response\.text)$|\.message_content\.text$/;
 const NOT_RESPONSE = /input|prompt|request|definition|usage|token|parameter|schema|metadata|choice\b/i;
-const HISTORIES = /^(?:gen_ai\.(?:input\.messages|prompt)|ai\.prompt(?:\.messages)?|input\.value|traceloop\.entity\.input|lk\.chat_ctx|runphantom\.input)$/;
+const HISTORIES = /^(?:gen_ai\.(?:input\.messages|prompt)|ai\.prompt(?:\.messages)?|input\.value|traceloop\.entity\.input|lk\.chat_ctx|runphantom\.input|request_data)$/;
 const INDEXED_CALL = /^((llm\.output_messages)\.\d+\.(?:message\.)?(?:tool_calls\.\d+|function_call(?=_))|(gen_ai\.completion)\.\d+\.(?:tool_calls\.\d+|function_call))(?:\.(?:.+\.)?|_)(id|name|arguments|type)$/;
 /** The same in the attributes of an exporter that is not known. */
 const LISTED_CALL = /^(.*(?:tool|function)_?calls?(?:\.\d+)?)\.(?:.+\.)?(id|name)$/i;
@@ -225,25 +229,34 @@ function exchange(value: unknown): { messages: Entry[]; reply: Entry[] } | null 
   return { messages: messages.map(({ body }) => body), reply: messages.slice(start).map(({ body }) => body) };
 }
 
+/** What an exporter with attributes of its own calls the span, such as `mlflow.spanType` or `langfuse.observation.type`. */
+export function statedRole(attributes: Entry): "model" | "tool" | null {
+  const kinds = Object.entries(attributes).flatMap(([key, value]) => typeof value === "string" && /(?:span[._]?type|observation\.type)$/i.test(key) ? [value.replace(/"/g, "").toLowerCase()] : []);
+  return kinds.includes("tool") ? "tool" : kinds.some(kind => /^(?:llm|chat_model|generation)$/.test(kind)) ? "model" : null;
+}
+/** Semantic Kernel names its model calls `chat.completions`. */
+export const isModelOperation = (attributes: Entry) => /^(?:chat|text)[._](?:streaming_)?completions?$/.test(String(attributes["gen_ai.operation.name"]));
+
 /** Whether a span without a stated role still holds a model response, as those of Google ADK and older Logfire versions do. */
 export function holdsResponse(attributes: Entry): boolean {
   const keys = Object.keys(attributes);
-  return keys.some(key => /(?:^|[._])llm_response$/.test(key))
-    || typeof attributes["gen_ai.request.model"] === "string" && !/embed/i.test(attributes["gen_ai.request.model"]) && keys.some(key => key === "events" || key === "response_data"
-      || key === "request_data" && typeof attributes[key] === "string" && Array.isArray(object(parseWhole(attributes[key])).messages));
+  if (keys.some(key => /(?:^|[._])llm_response$/.test(key))) return true;
+  const request = typeof attributes.request_data === "string" ? object(parseWhole(attributes.request_data)) : {};
+  const model = firstText(attributes["gen_ai.request.model"], request.model);
+  return model !== null && !/embed/i.test(model) && (keys.includes("events") || keys.includes("response_data") || Array.isArray(request.messages));
 }
-/** Whether the attributes of a failed call show that some of a response had arrived. */
+/** Whether the attributes of a failed call show that some of a response had arrived. Logfire copies the requested model to the response model. */
 function answered(attributes: Entry, stored: ModelEvents | null): boolean {
   return !!stored?.streamed || !!stored?.events.some(event => !INPUT_EVENT.test(event.name))
-    || Object.entries(attributes).some(([key, value]) => /^(?:gen_ai|ai|llm)\.response\.|first_?(?:chunk|token)/i.test(key) || FINISH_KEY.test(key) || /(?:output|completion)_?tokens$|token_count\.(?:output|completion)$/i.test(key) && Number(value) > 0);
+    || Object.entries(attributes).some(([key, value]) => /^(?:gen_ai|ai|llm)\.response\.(?!model$)|first_?(?:chunk|token)/i.test(key) || FINISH_KEY.test(key) || /(?:output|completion)_?tokens$|token_count\.(?:output|completion)$/i.test(key) && Number(value) > 0);
 }
 
 /**
  * Read the evidence one span holds about tool use. `stored` is null when the stored events were withheld. The `payload`
  * column is read only if no attribute holds any of the response, because it usually repeats one.
  */
-export function readToolRequests(attributes: Entry, stored: ModelEvents | null, generation: boolean, names: ToolNames, payload: string | null = null, failed = false): SpanRequests {
-  const indexed = new Map<string, ToolRequest>(), descriptions = new Map<string, ToolRequest[]>(), mentions = new Set<string>(), repeated = new Set<string>(), possible = new Set<string>();
+export function readToolRequests(attributes: Entry, stored: ModelEvents | null, generation: boolean, names: ToolNames, payload: string | null = null, failed = false, roleless = false): SpanRequests {
+  const indexed = new Map<string, ToolRequest>(), descriptions = new Map<string, ToolRequest[]>(), mentions = new Set<string>(), repeated = new Set<string>(), called = new Set<string>(), possible = new Set<string>();
   const finishes: unknown[] = [], conversations: unknown[] = generation ? indexedMessages(attributes) : [], wrapped: ToolRequest[][] = [];
   // `described`: the attributes list the calls of the response. `whole`: a single one does, so none can be missing.
   // `replied`: the attributes hold at least some of the response.
@@ -261,7 +274,7 @@ export function readToolRequests(attributes: Entry, stored: ModelEvents | null, 
     return reader;
   };
   const read = (key: string, raw: unknown): "response" | "text" | "cut" | null => {
-    if (raw === null || raw === undefined || generation && raw === HIDDEN) return null;
+    if (raw === null || raw === undefined || generation && raw === HIDDEN && !CALL_LISTS.has(key) && !CALLISH_KEY.test(key)) return null;
     // LlamaIndex marks the step that prepares a request as a model call, with the request as its output.
     if (generation && key === "output.value" && typeof raw === "string" && raw.startsWith("{") && raw.includes('"messages"') && isRequest(parseWhole(raw))) { asks = true; return null; }
     if (generation && HISTORIES.test(key)) conversations.push(typeof raw === "string" ? parseWhole(raw) : raw);
@@ -272,6 +285,8 @@ export function readToolRequests(attributes: Entry, stored: ModelEvents | null, 
       return describe(key, read.reply).unreadable ? "cut" : "response";
     } else if (key === "gen_ai.output.messages" || CALL_LISTS.has(key) || generation && !NOT_RESPONSE.test(key) && (RESPONSES.test(key) || REPLIES.test(key) || CALLISH_KEY.test(key) && typeof raw !== "number")) {
       const reader = describe(key, raw);
+      // Older Logfire versions join the text of a stream and drop its tool calls. The old completions API has none.
+      if (key === "response_data" && attributes["gen_ai.operation.name"] !== "text_completion" && typeof raw === "string" && "combined_chunk_content" in object(parseWhole(raw))) return "cut";
       // ADK writes a note in place of a response that it could not serialize.
       if (/llm_response$/.test(key) && typeof raw === "string") {
         const response = parseWhole(raw);
@@ -285,10 +300,13 @@ export function readToolRequests(attributes: Entry, stored: ModelEvents | null, 
       if (reader.found.length) append(descriptions, key, reader.found);
       reader.mentions.forEach(name => mentions.add(name));
       return reader.unreadable ? "cut" : "text";
-    } else if (!generation && WRAPPED.test(key)) {
+    } else if (!generation && (WRAPPED.test(key) || roleless && OUTPUTS.test(key))) {
       const wrapper = readWrapper(raw);
       wrapped.push(wrappedCalls(wrapper.read, names));
       wrapper.names.forEach(name => repeated.add(name));
+      wrapper.calls.forEach(name => called.add(name));
+    } else if (roleless && !generation && TOOL_NAME.test(key) && typeof raw === "string" && identity(raw) && !/^(?:none|null)$/i.test(raw)) {
+      called.add(raw);
     }
     return null;
   };
@@ -345,7 +363,7 @@ export function readToolRequests(attributes: Entry, stored: ModelEvents | null, 
   const silent = generation && !said && !response.length && !((failed || asks) && !answered(attributes, stored));
   // Stored event values are capped far below attributes. A cut event matters unless an attribute lists the whole
   // response. Plain text does not, because it can stand beside tool calls that only the event carries.
-  return { response, turns: [...conversations.map(conversation => turnCalls(conversation, names)), ...wrapped].filter(calls => calls.length), mentions, possible, repeated, unreadable: unreadable || cutEvent && !described,
+  return { response, turns: [...conversations.map(conversation => turnCalls(conversation, names)), ...wrapped].filter(calls => calls.length), mentions, possible, repeated, called, unreadable: unreadable || cutEvent && !described,
     silent, full: generation && whole && said && !unreadable && !cutEvent && !failed };
 }
 

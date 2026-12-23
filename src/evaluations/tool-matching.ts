@@ -5,8 +5,14 @@ function ownName(name: string): string | null {
 /** Whether one name is the other under a namespace, such as `mcp__billing__issue_refund` for `issue_refund`. */
 export function inNamespace(left: string, right: string): boolean {
   const [short, long] = left.length < right.length ? [left, right] : [right, left];
-  return short === long || short.length > 0 && long.endsWith(short) && /(?:__|[./:])$/.test(long.slice(0, -short.length));
+  if (short === long) return true;
+  const before = short.length > 0 && long.endsWith(short) ? long.slice(0, -short.length) : "";
+  // Semantic Kernel writes `Orders-issue_refund`. Within a name in one style, as in `bulk-refund`, a hyphen is only a space.
+  return /(?:__|[./:])$/.test(before) || before.endsWith("-") && /^[^-]*(?:_|\p{Ll}\p{Lu})[^-]*$/u.test(short);
 }
+const plain = (value: string) => value.replace(/[^\p{L}\p{N}]+/gu, "_").replace(/^_|_$/g, "").toLowerCase();
+/** Names that can mean one tool end in the same word, so a long list has to be compared only with these. */
+export const lastWord = (name: string) => plain(name).replace(/^.*_/, "");
 /**
  * Whether a requested name can mean the other tool. Providers rewrite the separators they do not accept, so
  * `billing_issue_refund` can be `issue_refund` on a billing server. Only a complete namespace rules that out: the tool
@@ -14,7 +20,6 @@ export function inNamespace(left: string, right: string): boolean {
  */
 export function couldMean(requested: string, name: string): boolean {
   if (requested === name || inNamespace(requested, name)) return true;
-  const plain = (value: string) => value.replace(/[^\p{L}\p{N}]+/gu, "_").replace(/^_|_$/g, "").toLowerCase();
   const [short, long] = plain(requested).length < plain(name).length ? [requested, name] : [name, requested];
   const tail = plain(short), whole = plain(long), own = ownName(long);
   if (!tail) return false;

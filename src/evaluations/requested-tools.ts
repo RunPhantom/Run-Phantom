@@ -1,4 +1,5 @@
-import { append, CUT_RESPONSE, holdsResponse, HIDDEN, readToolRequests, ToolNames, unmatched, type ModelEvents, type SpanRequests } from "./tool-requests";
+import { couldMean, lastWord } from "./tool-matching";
+import { append, CUT_RESPONSE, holdsResponse, HIDDEN, isModelOperation, readToolRequests, statedRole, ToolNames, unmatched, type ModelEvents, type SpanRequests } from "./tool-requests";
 import { callId, firstText, MAX_REQUESTS, object, parseWhole, type ToolRequest } from "./tool-response";
 
 export interface ToolEvidenceSpan {
@@ -16,6 +17,7 @@ export interface ToolEvidenceSpan {
   /** Null when the stored events were withheld. */
   events: ModelEvents | null;
   toolName: string;
+  label: string;
   /** Ancestors in the same agent loop, so the walk stops at the first tool call. */
   enclosing: readonly string[];
 }
@@ -59,7 +61,7 @@ function sameResponse(readings: readonly Reading[]): Reading[][] {
   const groups = new Map<string, Reading[]>();
   for (const reading of readings) {
     const id = reading.generation ? responseId(reading.span) : null;
-    if (id && id.length >= MIN_ID && reading.span.attributes?.[SCOPE]) append(groups, id, [reading]);
+    if (id && isUnique(id) && reading.span.attributes?.[SCOPE]) append(groups, id, [reading]);
   }
   return [...groups.values()].filter(group => {
     const scopes = new Map<unknown, ToolEvidenceSpan>();
@@ -67,12 +69,24 @@ function sameResponse(readings: readonly Reading[]): Reading[][] {
       const scope = span.attributes![SCOPE], other = scopes.get(scope);
       scopes.set(scope, span);
       return !other || other.enclosing.includes(span.id) || span.enclosing.includes(other.id);
-    }) && scopes.size > 1;
+    }) && scopes.size > 1 && group.every(({ span }) => agree(span, group[0].span, [RESPONSE_MODEL], true));
   });
 }
-/** A shorter id can be a word or a number that the output states for another reason. */
-const MIN_ID = 12;
-const MODELS = ["gen_ai.response.model", "gen_ai.request.model", "llm.model_name"], TOKENS = ["gen_ai.usage.output_tokens", "llm.token_count.completion"];
+/**
+ * Pieces of a model call that the exporter writes as spans beside it, as Mastra does for each chunk. They state no model,
+ * input or usage of their own. They belong to the call only if it is the one model call at that place.
+ */
+function fragments(readings: readonly Reading[]): Reading[][] {
+  const places = new Map<string, Reading[]>();
+  for (const reading of readings) if (reading.generation) append(places, JSON.stringify([reading.span.parent, reading.span.attributes?.[SCOPE]]), [reading]);
+  const isPiece = ({ span }: Reading) => !!span.attributes && !Object.keys(span.attributes).some(key => PART_OF_CALL.test(key));
+  return [...places.values()].map(place => [...place.filter(reading => !isPiece(reading)), ...place.filter(isPiece)])
+    .filter(place => place.length > 1 && !isPiece(place[0]) && isPiece(place[1]) && place[0].full && MODELS.some(key => place[0].span.attributes?.[key]));
+}
+const PART_OF_CALL = /(?:^|[._])(?:model(?:[._](?:name|id))?|prompt.*|input.*|output_messages.*|.*token.*|usage.*|finish_?reasons?|response|completion.*)$|response[._]id|operation\.(?:name|id)$|operationId$/i;
+/** Some local servers use short numbers, such as `chatcmpl-123`. */
+const isUnique = (id: string) => id.length >= 20 || /[A-Za-z0-9]{8}$/.test(id);
+const RESPONSE_MODEL = "gen_ai.response.model", MODELS = [RESPONSE_MODEL, "gen_ai.request.model", "llm.model_name"], TOKENS = ["gen_ai.usage.output_tokens", "llm.token_count.completion"];
 /**
  * Whether the only model call inside another library's span is the call of that span. The output of the span has to state
  * the response id, as that of LangChain does. LangChain leaves it out of streamed replies. Then the model and the number
@@ -80,8 +94,9 @@ const MODELS = ["gen_ai.response.model", "gen_ai.request.model", "llm.model_name
  */
 function isInner({ span: outer, full }: Reading, inner: ToolEvidenceSpan): boolean {
   const [left, right] = [outer, inner].map(({ attributes }) => attributes ?? {}), id = responseId(inner), own = responseId(outer);
-  if (!full || !left[SCOPE] || !right[SCOPE] || left[SCOPE] === right[SCOPE] || own && own !== id) return false;
-  if (id && id.length >= MIN_ID && typeof left["output.value"] === "string" && left["output.value"].includes(`"${id}"`)) return true;
+  if (!full || !left[SCOPE] || !right[SCOPE] || left[SCOPE] === right[SCOPE] || own && own !== id || !agree(outer, inner, [RESPONSE_MODEL], true)) return false;
+  const text = left["output.value"];
+  if (id && isUnique(id) && typeof text === "string" && ['"id": ', '"id":'].some(key => text.includes(`${key}"${id}"`))) return true;
   const [tokens, others] = [left, right].map(from => TOKENS.map(key => from[key]).find(value => value !== undefined)), models = MODELS.map(key => left[key]);
   return Number(tokens) > 0 && Number(tokens) === Number(others) && MODELS.some(key => right[key] && models.includes(right[key]));
 }
@@ -97,8 +112,8 @@ function isInner({ span: outer, full }: Reading, inner: ToolEvidenceSpan): boole
  * - Two libraries can trace one call. Both state the id that the provider gave the response, or one span is the only
  *   model call inside the other.
  */
-function answeredElsewhere(readings: readonly Reading[], groups: readonly Reading[][]): Set<string> {
-  const found = new Set<string>(), spans = new Map(readings.map(reading => [reading.span.id, reading]));
+function answeredElsewhere(readings: readonly Reading[], groups: readonly Reading[][], pieces: readonly Reading[][]): Set<string> {
+  const found = new Set(pieces.flatMap(([, ...rest]) => rest.map(({ span }) => span.id))), spans = new Map(readings.map(reading => [reading.span.id, reading]));
   for (const group of groups) for (const { silent, span } of group) if (silent && group.some(other => other.full && other.span.attributes![SCOPE] !== span.attributes![SCOPE])) found.add(span.id);
   const children = new Map<string, Reading[]>(), inside = new Map<string, Reading[]>(), streams = new Map<string, { requests: Reading[]; records: Reading[] }>();
   for (const reading of readings) {
@@ -153,14 +168,16 @@ export function toolCoverageGap(spans: readonly ToolEvidenceSpan[]): ToolGap | n
   const names = new ToolNames();
   const readings = spans.filter(span => span.type !== "TOOL_CALL").map(span => {
     const roleless = (span.type === "INTERNAL" || span.type === null) && !ROLES.some(key => span.attributes?.[key] !== undefined);
-    const generation = span.type === "LLM_GENERATION" || roleless && !!span.attributes && holdsResponse(span.attributes);
+    const role = roleless && span.attributes ? statedRole(span.attributes) : null;
+    const generation = span.type === "LLM_GENERATION" || !!span.attributes && isModelOperation(span.attributes) || role === "model" || roleless && !!span.attributes && holdsResponse(span.attributes);
     const events = generation && span.responseWithheld && span.output !== HIDDEN && span.events ? { ...span.events, events: [...span.events.events, CUT_RESPONSE] } : span.events;
     const unclassified = roleless && !!span.events?.lostAttributes;
-    const reading = span.attributes ? readToolRequests(span.attributes, events, generation, names, span.output, span.failed) : { response: [], turns: [], mentions: new Set<string>(), possible: new Set<string>(), repeated: new Set<string>(), unreadable: generation, silent: false, full: false };
+    const reading = span.attributes ? readToolRequests(span.attributes, events, generation, names, span.output, span.failed, roleless) : { response: [], turns: [], mentions: new Set<string>(), possible: new Set<string>(), repeated: new Set<string>(), called: new Set<string>(), unreadable: generation, silent: false, full: false };
     const replies = !/^(?:embedding|rerank)/i.test(String(span.attributes?.["llm.request.type"] ?? ""));
+    if (role === "tool") reading.called.add(span.label);
     return { span, generation, ...reading, unreadable: reading.unreadable || unclassified, silent: reading.silent && replies };
   });
-  const groups = sameResponse(readings), repeated = answeredElsewhere(readings, groups), silent = readings.filter(reading => reading.silent && !repeated.has(reading.span.id)).length;
+  const twins = sameResponse(readings), pieces = fragments(readings), groups = [...twins, ...pieces], repeated = answeredElsewhere(readings, twins, pieces), silent = readings.filter(reading => reading.silent && !repeated.has(reading.span.id)).length;
   // SDK wrappers repeat the response of the generation they enclose, so inner spans are counted first.
   const enclosed = new Map<string, ToolRequest[]>(), shared = new Map<string, ToolRequest[]>();
   for (const group of groups) { const calls: ToolRequest[] = []; for (const { span } of group) shared.set(span.id, calls); }
@@ -183,7 +200,10 @@ export function toolCoverageGap(spans: readonly ToolEvidenceSpan[]): ToolGap | n
   const ran = new Set(executed.map(call => call.name));
   const mentions = [...new Set(readings.flatMap(reading => [...reading.mentions, ...[...reading.repeated].filter(name => !ran.has(name))]))];
   // The shape gives no id, so not even a recorded run with the same name shows that this was its request.
-  const possible = readings.flatMap(reading => [...reading.possible]);
-  return missing.length || unknown || mentions.length || possible.length
+  const possible = new Set(readings.flatMap(reading => [...reading.possible])), byWord = new Map<string, string[]>();
+  for (const name of ran) if (name) append(byWord, lastWord(name), [name]);
+  // A snapshot keeps far fewer names. With more, every tool is in doubt.
+  for (const name of new Set(readings.flatMap(reading => [...reading.called]))) if (possible.size <= MAX_REQUESTS && !byWord.get(lastWord(name))?.some(other => couldMean(name, other))) possible.add(name);
+  return missing.length || unknown || mentions.length || possible.size
     ? { names: [...new Set([...missing.flatMap(call => call.name ?? []), ...possible])], mentions, unknown, silent } : null;
 }
