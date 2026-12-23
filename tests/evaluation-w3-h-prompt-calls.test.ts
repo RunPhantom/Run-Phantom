@@ -211,3 +211,16 @@ test("missing positions in an indexed prompt mean that messages were lost", () =
   expect(only({ ...rows([0]), "gen_ai.prompt.1.content": "no role" }).messagesComplete).toBe(false);
   expect(only({ "gen_ai.prompt.0.role": "assistant", "gen_ai.prompt.0.tool_calls.1.name": "search" }).messagesComplete).toBe(false);
 });
+
+test("dropped attributes make an indexed prompt incomplete although no position is missing", () => {
+  const rows = { "gen_ai.prompt.0.role": "user", "gen_ai.prompt.0.content": "Hi" }, evidence = (count: number) => ({ otlp_evidence: { droppedAttributesCount: count } }) as unknown as Partial<Span>;
+  expect(only(rows, evidence(57)).messagesComplete).toBe(false);
+  expect(only(rows, evidence(0)).messagesComplete).toBe(true);
+  expect(only({ "gen_ai.input.messages": [{ role: "user", content: "Hi" }] }, evidence(57)).messagesComplete).toBe(true);
+});
+
+test("text that only starts like JSON is whole, and a call is known by either of its ids", () => {
+  for (const text of ["[Image] describe this", "{not json} do it"]) expect(only({ "ai.prompt": text })).toMatchObject({ messagesComplete: true, messages: [{ role: "user", content: text }] });
+  const items = [{ type: "function_call", id: "fc_1", call_id: "call_1", name: "get", arguments: "{}" }, { type: "function_call_output", call_id: "call_1", output: "res" }];
+  expect(only({ "gen_ai.input.messages": items }).messages!.at(-1)).toEqual({ role: "tool", content: "res", toolName: "get" });
+});
