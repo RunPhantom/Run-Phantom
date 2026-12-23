@@ -25,6 +25,9 @@ export function withQuery(path: string, params: URLSearchParams | Record<string,
 export function datasetPath(id: string, version?: number | "latest"): string {
   return withQuery(`${DATASETS_PATH}/${encodeURIComponent(id)}`, version ? { version: String(version) } : {});
 }
+export function casePath(datasetId: string, caseId: string, version: number | "latest"): string {
+  return withQuery(`${DATASETS_PATH}/${encodeURIComponent(datasetId)}/cases/${encodeURIComponent(caseId)}`, { version: String(version) });
+}
 export function experimentPath(id: string, caseId?: string): string {
   return withQuery(`${EXPERIMENTS_PATH}/${encodeURIComponent(id)}`, caseId ? { case: caseId } : {});
 }

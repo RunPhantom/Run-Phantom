@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { FlaskConical, Plus } from "lucide-react";
@@ -52,22 +52,8 @@ export function useOpenDataset() {
   };
 }
 
-export function useNewDataset({ defaultName = "", seed = "", before = action => action(), onCreated }: {
-  defaultName?: string;
-  /** Identifies what `defaultName` came from. Each source offers its name once, so a cleared field stays cleared. */
-  seed?: string;
-  before?: (action: () => void) => void;
-  onCreated: (revision: DatasetRevision) => string;
-}) {
+export function useNewDataset({ onCreated }: { onCreated: (revision: DatasetRevision) => string }) {
   const [name, setName] = useState("");
-  const field = useRef<HTMLInputElement>(null), touched = useRef(false), seeded = useRef("");
-  const offerName = useCallback(() => {
-    // The name can load after someone clicks into the field, and typing would then add to it. Offer it when they leave.
-    if (!defaultName || touched.current || seeded.current === seed || field.current && document.activeElement === field.current) return;
-    seeded.current = seed;
-    setName(defaultName);
-  }, [defaultName, seed]);
-  useEffect(offerName, [offerName]);
   const [open, setOpen] = useState(false);
   const focus = useReturnFocus(), keepNewFocus = useRef(false);
   const { busy, error, setError, perform } = useOperation();
@@ -75,18 +61,13 @@ export function useNewDataset({ defaultName = "", seed = "", before = action => 
   const dialogReason = useId();
   const blocker = !name.trim() ? "Name the dataset to create it." : null;
   function create() {
-    before(() => void perform(async () => {
+    void perform(async () => {
       const created = await evaluationsApi.createDataset(name.trim());
       keepNewFocus.current = open;
       saved(created);
       setName(""); setOpen(false);
-    }));
+    });
   }
-  const nameField = <Field label="Dataset name"><Input ref={field} value={name} onBlur={offerName} onChange={event => { touched.current = true; setName(event.target.value); }} placeholder="Checkout regression cases" maxLength={128} /></Field>;
-  const createButton = (reasonId: string) => <div className="space-y-2">
-    <Button disabled={busy || !!blocker} aria-describedby={blocker ? reasonId : undefined} onClick={create}>Create dataset</Button>
-    <DisabledReason id={reasonId} reason={!busy && blocker} />
-  </div>;
   const dialog = <Dialog open={open} onOpenChange={next => { if (!busy) setOpen(next); }}>
     <DialogContent title="New dataset" description="A dataset holds test cases built from captured runs. Name it now and add cases next." className="max-w-xl"
       onCloseAutoFocus={event => {
@@ -95,14 +76,17 @@ export function useNewDataset({ defaultName = "", seed = "", before = action => 
         event.preventDefault();
       }}>
       <div className="evaluation-dialog-body mt-5 space-y-4">
-        {nameField}
-        {createButton(dialogReason)}
+        <Field label="Dataset name"><Input value={name} onChange={event => setName(event.target.value)} placeholder="Checkout regression cases" maxLength={128} /></Field>
+        <div className="space-y-2">
+          <Button disabled={busy || !!blocker} aria-describedby={blocker ? dialogReason : undefined} onClick={create}>Create dataset</Button>
+          <DisabledReason id={dialogReason} reason={!busy && blocker} />
+        </div>
         {error && <p role="alert" className="text-13 text-rp-danger">{error}</p>}
         <p className="border-t border-rp-line-muted pt-4"><Link to={`${DATASETS_PATH}/import`}>Import a dataset file instead</Link></p>
       </div>
     </DialogContent>
   </Dialog>;
-  return { open: () => { setError(""); focus.remember(); setOpen(true); }, dialog, nameField, createButton, error: open ? "" : error };
+  return { open: () => { setError(""); focus.remember(); setOpen(true); }, dialog };
 }
 
 export function NewDatasetButton({ primary, onClick }: { primary?: boolean; onClick: () => void }) {
@@ -112,13 +96,13 @@ export function NewDatasetButton({ primary, onClick }: { primary?: boolean; onCl
 export function DatasetPicker({ workspace, disabled, onSelect }: {
   workspace: DatasetWorkspace; disabled?: boolean; onSelect: (id: string, version: number | "latest") => void;
 }) {
-  const { datasets, dataset, datasetId, draft, latestVersion, selectedVersion, selectionError, versionFor } = workspace;
+  const { datasets, dataset, datasetId, latestVersion, selectedVersion, selectionError } = workspace;
   return <div className="evaluation-dataset-picker">
-    <Field label="Dataset"><Select value={selectionError ? "" : datasetId} disabled={disabled} onChange={event => onSelect(event.target.value, versionFor(event.target.value))}>
+    <Field label="Dataset"><Select value={selectionError ? "" : datasetId} disabled={disabled} onChange={event => onSelect(event.target.value, "latest")}>
       {selectionError && <option value="">Choose a dataset</option>}
       {datasets.data?.map(item => <option key={item.id} value={item.id}>{item.name}</option>)}
     </Select></Field>
-    <Field label="Revision"><Select value={selectionError ? "" : selectedVersion ?? draft?.version ?? latestVersion} disabled={disabled || !dataset}
+    <Field label="Revision"><Select value={selectionError ? "" : selectedVersion ?? latestVersion} disabled={disabled || !dataset}
       onChange={event => onSelect(datasetId, Number(event.target.value))}>
       {selectionError && <option value="">Choose a revision</option>}
       {Array.from({ length: latestVersion }, (_, index) => index + 1).map(item => <option value={item} key={item}>Revision {item}{item === latestVersion ? " (latest)" : ""}</option>)}
@@ -132,12 +116,10 @@ export function DatasetAlert({ workspace, error, onRefresh }: { workspace: Datas
   </EvaluationAlert>;
 }
 
-/** What is selected, and why unsaved edits may be behind it. */
-export function RevisionState({ workspace: { visibleRevision: revision, historical, draft, latestVersion, datasetId, selectionError, revision: read } }: { workspace: DatasetWorkspace }) {
+export function RevisionState({ workspace: { visibleRevision: revision, historical, datasetId, selectionError, revision: read } }: { workspace: DatasetWorkspace }) {
   return <>
     {revision && <div className="evaluation-revision-context" role="group" aria-label="Selected dataset revision"><strong>{revision.datasetName}</strong><span>Revision {revision.version}{historical ? " · Historical" : " · Latest"}</span><span className="evaluation-meta">{plural(revision.cases.length, "saved case")}</span></div>}
     {read.isLoading && datasetId && !selectionError && <p role="status" className="evaluation-meta">Loading dataset revision…</p>}
-    {draft && historical && <p role="status" className="evaluation-notice">Revision {latestVersion} was saved elsewhere. Your unsaved edits started from revision {draft.version} and can’t be saved over it. Copy what you need, then choose revision {latestVersion}.</p>}
   </>;
 }
 
@@ -150,7 +132,7 @@ export function useNewExperiment({ visibleRevision, revision, historical }: Data
   const blocker = revision.isLoading ? "Loading the selected revision…"
     : !visibleRevision ? "Choose a dataset first."
       : historical ? "Select the latest revision to start an experiment."
-        : !visibleRevision.cases.length ? "Add a case and save a new revision first." : null;
+        : !visibleRevision.cases.length ? "Add a case first." : null;
   // Captures from a registered execution are only a proposal. The dialog verifies them again before grading.
   const launch = (candidates?: ExperimentCandidates) => { focus.remember(); setProposed(candidates); setOpen(true); };
   function started(next: Experiment) {
@@ -172,16 +154,14 @@ export function useNewExperiment({ visibleRevision, revision, historical }: Data
   return { button, hint, dialog, launch: blocker ? undefined : launch };
 }
 
-type FocusTarget = "dataset" | "case";
 /** Scrolls inside one page only. Moving between pages is routing, and EvaluationsLayout puts focus on the new title. */
-export function focusInPage(target: FocusTarget) {
-  const section = document.getElementById(target === "case" ? "new-case" : "evaluation-dataset");
-  const field = target === "case" ? section?.querySelector("select") : section;
-  if (!section || !field) return;
-  if (target === "dataset") section.tabIndex = -1;
-  field.focus({ preventScroll: true });
+function focusDataset() {
+  const section = document.getElementById("evaluation-dataset");
+  if (!section) return;
+  section.tabIndex = -1;
+  section.focus({ preventScroll: true });
   // A save reports under the page title, so show the title and that message above the panel.
-  const saved = target === "dataset" && document.getElementById(NOTICE_ID);
+  const saved = document.getElementById(NOTICE_ID);
   (saved && section.closest(".evaluation-page") || section).scrollIntoView({ block: "start" });
 }
 
@@ -191,17 +171,17 @@ function movedDuringSave(): boolean {
   return !!active && active !== document.body && !active.closest('[role="dialog"],[role="alertdialog"]');
 }
 
-/** Moves focus once per navigation, as soon as the part that a link asked for has loaded. */
-export function useRequestedFocus(fallback: FocusTarget | undefined, ready: boolean) {
+/** Moves focus to the dataset once per navigation that asked for it, as soon as the dataset has loaded. */
+export function useRequestedFocus(ready: boolean) {
   const { key, state } = useLocation();
   const handled = useRef(""), returned = useReturnedToPlace();
-  const target: FocusTarget | undefined = state?.keepControlFocus ? undefined : state?.focus ?? fallback;
+  const target = !state?.keepControlFocus && state?.focus === "dataset";
   useEffect(() => {
     if (!target || !ready || handled.current === key || returned()) return;
     const frame = requestAnimationFrame(() => {
       handled.current = key;
-      if (!state?.focus || !movedDuringSave()) focusInPage(target);
+      if (!movedDuringSave()) focusDataset();
     });
     return () => cancelAnimationFrame(frame);
-  }, [target, ready, key, returned, state]);
+  }, [target, ready, key, returned]);
 }

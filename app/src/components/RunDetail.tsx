@@ -55,6 +55,7 @@ import { usePrefersReducedMotion } from "../hooks/use-prefers-reduced-motion";
 import { useDialogFocus } from "../hooks/use-dialog-focus";
 import { Badge, StatsLine, runStatsFor, type RunStats } from "./run-detail/RunStats";
 import { AttachedReportsLink, HEADER_ACTION, MoreMenu } from "./run-detail/RunActionsMenu";
+import { CreateCaseButton } from "./evaluations/CreateCaseButton";
 import { countedToolSpans, failureSentence, type FailureSentence } from "./run-detail/trace-model";
 import "./run-detail/run-detail.css";
 
@@ -704,6 +705,7 @@ function ViewHeader({
                   )}
                 </>;
                 })()}
+                {run && <CreateCaseButton runId={run.id} className={HEADER_ACTION} />}
                 <MoreMenu
                   runId={run?.id}
                   triggerRef={moreBtnRef}
