@@ -103,3 +103,18 @@ test("a running call the reader opened stays when it ends well, and focus surviv
   await fold.getByRole("button", { name: /Fold$/ }).click();
   await expect(page.locator("[data-tool-span-id]")).toHaveCount(0);
 });
+
+test("E focuses the failed step itself, also a failed first answer and a failed retrieval", async ({ page, runPhantom }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await sendRun(runPhantom.url, RUN, MINUTE, [
+    { id: "root", name: "research-agent", kind: "agent", at: 0, ms: 4000 },
+    { id: "ask", parent: "root", name: "chat", kind: "model", at: 10, ms: 40, messages: [textMessage("user", "Read it")], output: "Partial", error: "Rate limited" },
+    { id: "find", parent: "root", name: "retrieve docs", kind: "tool", at: 100, error: "Vector store offline", attributes: { "gen_ai.operation.name": "retrieval", "openinference.span.kind": "RETRIEVER" } },
+  ]);
+  await page.goto(`${runPhantom.url}/runs/${RUN}`);
+  await expect(page.locator("[data-failed-step]").first()).toBeVisible();
+  await page.keyboard.press("e");
+  await expect(page.locator(`[data-failed-step="${spanId("ask")}"]`)).toBeFocused();
+  await page.keyboard.press("e");
+  await expect(page.locator(`[data-failed-step="${spanId("find")}"], [data-tool-span-id="${spanId("find")}"] > button`)).toBeFocused();
+});

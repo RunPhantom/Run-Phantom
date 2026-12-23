@@ -46,7 +46,7 @@ function ConfirmationDialog({ value, close }: { value: Confirmation | null; clos
     </Dialog.Root>;
 }
 
-export function ReviewQueues({ initialQueueId = "", initialItemId = "", linkedRunId = "", onRetainedChange }: { initialQueueId?: string; initialItemId?: string; linkedRunId?: string; onRetainedChange?: (value: { retained: number; inFlight: number }) => void }) {
+export function ReviewQueues({ initialQueueId = "", initialItemId = "", linkedRunId = "", onRetainedChange }: { initialQueueId?: string; initialItemId?: string; linkedRunId?: string; onRetainedChange?: (value: PendingWork) => void }) {
   const [queues, setQueues] = useState<Array<ReviewQueue & { counts: ReviewCounts }>>([]), [selected, setSelected] = useState(initialQueueId), [name, setName] = useState("");
   const [schema, setSchema] = useState<ReviewSchema>(defaultQueueSchema), [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const dirty = useRef(0), [workspaceBusy, setWorkspaceBusy] = useState(false), [confirmation, setConfirmation] = useState<Confirmation | null>(null);
@@ -55,7 +55,7 @@ export function ReviewQueues({ initialQueueId = "", initialItemId = "", linkedRu
   const refresh = useCallback(async () => { const values = await api.queues(); setQueues(values); }, []);
   useEffect(() => { let active = true; api.queues().then(values => { if (active) setQueues(values); }).catch(failure => { if (active) setError(errorText(failure)); }).finally(() => { if (active) setLoading(false); }); return () => { active = false; }; }, []);
   const queue = queues.find(value => value.id === selected);
-  const reportDirty = useCallback((count: number, inFlight: number) => { dirty.current = count; onRetainedChange?.({ retained: count, inFlight }); }, [onRetainedChange]);
+  const reportDirty = useCallback((count: number, inFlight: number, adding: boolean) => { dirty.current = count; onRetainedChange?.({ retained: count, inFlight, adding }); }, [onRetainedChange]);
   const selectQueue = (id: string) => { if (workspaceBusy || dirty.current) { setError("You have unsaved drafts. Save, retry or discard them before switching queues."); return; } setError(""); setSelected(id); };
   const createBlocker = workspaceBusy || dirty.current ? "Save or discard your drafts first." : !name.trim() ? "Name the queue to create it." : null;
   const empty = !loading && !queues.length && !error;
@@ -127,6 +127,7 @@ function QueueTable({ queues, selected, disabled, onOpen }: { queues: Array<Revi
   </div>;
 }
 
+export interface PendingWork { retained: number; inFlight: number; adding: boolean }
 const FAILURES_SHOWN = 4;
 const NO_ITEMS: ReviewPage["items"] = [];
 
@@ -152,18 +153,20 @@ function ReviewQueuesEmptyState({ onCreate, linkedRunId }: { onCreate: () => voi
   </section>;
 }
 
-function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, onChanged, onConfirm }: { queue: ReviewQueue; linkedRunId: string; initialItemId: string; onDirty: (count: number, inFlight: number) => void; onBusy: (value: boolean) => void; onChanged: () => Promise<void>; onConfirm: (value: Confirmation) => void }) {
+function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, onChanged, onConfirm }: { queue: ReviewQueue; linkedRunId: string; initialItemId: string; onDirty: (count: number, inFlight: number, adding: boolean) => void; onBusy: (value: boolean) => void; onChanged: () => Promise<void>; onConfirm: (value: Confirmation) => void }) {
   const [pages, setPages] = useState<Array<{ cursor: ReviewCursor; data: ReviewPage }>>([]), [cursor, setCursor] = useState<ReviewCursor>({ limit: 50 });
   const [history, setHistory] = useState<ReviewCursor[]>([]), [windowItems, setWindow] = useState<ReviewItem[]>([]), [centerId, setCenter] = useState(initialItemId);
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState(""), [refreshTick, setRefreshTick] = useState(0);
   const [datasets, setDatasets] = useState<Dataset[]>([]), [datasetId, setDataset] = useState(""), [selection, setSelection] = useState<Map<string, number>>(new Map()), [receipt, setReceipt] = useState<PromotionReceipt | null>(null);
   const pendingPromotion = useRef<PromotionRequest | null>(null), windowRequest = useRef(0), [, forceRender] = useState(0);
+  /** Runs are being added. Set before `busy` is reported. */
+  const adding = useRef(false);
   const drafts = useRef<ReviewDrafts | null>(null);
   if (!drafts.current) drafts.current = new ReviewDrafts(api, 600, stored => { setWindow(prior => prior.map(item => item.id === stored.id ? stored : item)); setRefreshTick(tick => tick + 1); });
   const state = drafts.current;
   useEffect(() => { onBusy(busy); return () => onBusy(false); }, [busy, onBusy]);
-  useEffect(() => { const report = () => { forceRender(tick => tick + 1); onDirty(state.dirtyCount, Math.max(busy ? 1 : 0, [...state.entries.values()].filter(value => value.busy || value.approving).length)); }; report(); return state.subscribe(report); }, [state, onDirty, busy]);
-  useEffect(() => { const unload = (event: BeforeUnloadEvent) => { if (state.dirtyCount) { event.preventDefault(); event.returnValue = ""; } }; window.addEventListener("beforeunload", unload); return () => { window.removeEventListener("beforeunload", unload); state.dispose(); onDirty(0, 0); }; }, [state, onDirty]);
+  useEffect(() => { const report = () => { forceRender(tick => tick + 1); onDirty(state.dirtyCount, Math.max(busy ? 1 : 0, [...state.entries.values()].filter(value => value.busy || value.approving).length), busy && adding.current); }; report(); return state.subscribe(report); }, [state, onDirty, busy]);
+  useEffect(() => { const unload = (event: BeforeUnloadEvent) => { if (state.dirtyCount) { event.preventDefault(); event.returnValue = ""; } }; window.addEventListener("beforeunload", unload); return () => { window.removeEventListener("beforeunload", unload); state.dispose(); onDirty(0, 0, false); }; }, [state, onDirty]);
   useEffect(() => { let active = true; setLoading(true); api.page(queue.id, cursor).then(data => { if (!active) return; setPages(prior => [...prior.filter(page => JSON.stringify(page.cursor) !== JSON.stringify(cursor)), { cursor, data }].slice(-2)); }).catch(failure => { if (active) setError(errorText(failure)); }).finally(() => { if (active) setLoading(false); }); return () => { active = false; }; }, [queue.id, cursor, refreshTick]);
   useEffect(() => {
     let active = true;
@@ -188,8 +191,17 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, on
   const item = windowItems.find(value => value.id === centerId), pending = item ? state.entries.get(item.id) : undefined, draft = pending?.draft ?? item?.draft;
   const perform = useCallback(async (action: () => Promise<void>) => { setBusy(true); setError(""); setNotice(""); try { await action(); } catch (failure) { setError(errorText(failure)); } finally { setBusy(false); } }, []);
   const approve = useCallback(async () => { if (!item) return; await perform(async () => { const result = await state.approve(item); setWindow(prior => prior.map(value => value.id === result.id ? result : value)); setSelection(prior => new Map(prior).set(result.id, result.revision)); setRefreshTick(tick => tick + 1); await onChanged(); setNotice("Approved. Select approved items below to add them to a dataset."); }); }, [item, state, perform, onChanged]);
-  const step = useCallback(async (direction: -1 | 1) => { const beside = (items: readonly { id: string }[]) => { const index = items.findIndex(value => value.id === centerId); return index < 0 ? undefined : items[index + direction]; }; const next = beside(pageItems) ?? beside(windowItems); if (next) await loadWindow(next.id); }, [pageItems, windowItems, centerId, loadWindow]);
-  useEffect(() => { const shortcut = (event: KeyboardEvent) => { if (!allowsReviewShortcut(event) || busy) return; if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); void step(event.key === "ArrowLeft" ? -1 : 1).catch(failure => setError(errorText(failure))); } else if (event.key === "Enter" && item?.state === "draft" && !pending?.conflict) { event.preventDefault(); void approve(); } }; window.addEventListener("keydown", shortcut); return () => window.removeEventListener("keydown", shortcut); }, [busy, item, pending?.conflict, step, approve]);
+  const turnPage = useCallback((direction: -1 | 1) => {
+    if (direction < 0 && history.length) { setCursor(history[history.length - 1]!); setHistory(prior => prior.slice(0, -1)); }
+    else if (direction > 0 && page?.nextCursor) { setHistory(prior => [...prior, cursor].slice(-20)); setCursor({ limit: 50, ...page.nextCursor }); }
+  }, [history, page, cursor]);
+  const step = useCallback(async (direction: -1 | 1) => { const beside = (items: readonly { id: string }[]) => { const index = items.findIndex(value => value.id === centerId); return index < 0 ? undefined : items[index + direction]; }; const onPage = beside(pageItems), next = onPage ?? beside(windowItems); if (!next) return;
+    if (!onPage && pageItems.some(value => value.id === centerId)) turnPage(direction);
+    await loadWindow(next.id); }, [pageItems, windowItems, centerId, loadWindow, turnPage]);
+  useEffect(() => { const shortcut = (event: KeyboardEvent) => {
+    // Clicking an item leaves focus on its button in the list. Approving must work from there.
+    const onItem = event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.defaultPrevented && event.target instanceof Element && !!event.target.closest("[data-review-item]");
+    if (!(allowsReviewShortcut(event) || onItem) || busy) return; if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); void step(event.key === "ArrowLeft" ? -1 : 1).catch(failure => setError(errorText(failure))); } else if (event.key === "Enter" && item?.state === "draft" && !pending?.conflict) { event.preventDefault(); void approve(); } }; window.addEventListener("keydown", shortcut); return () => window.removeEventListener("keydown", shortcut); }, [busy, item, pending?.conflict, step, approve]);
   const edit = (next: ReviewDraft) => { if (!item) return; try { state.edit(item, next); setError(""); } catch (failure) { setError(errorText(failure)); } };
   const updateSelection = (id: string, revision: number, checked: boolean) => { if (pendingPromotion.current) { setError("Retry adding the selected items to the dataset before changing the selection."); return; } if (checked && !selection.has(id) && selection.size >= 50) { setError("Select up to 50 approved items."); return; } setSelection(prior => { const next = new Map(prior); if (checked) next.set(id, revision); else next.delete(id); return next; }); };
   const choose = async (id: string) => { if (busy) return; setError(""); try { await loadWindow(id); } catch (failure) { setError(errorText(failure)); } };
@@ -200,6 +212,7 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, on
     await onChanged();
   };
   const addFailures = (runs: readonly FailureCandidate[]) => perform(async () => {
+    adding.current = true;
     // One at a time: a run that was deleted or cannot be stored must not stop the others.
     const added: string[] = [], failed: string[] = [];
     for (const run of runs) {
@@ -208,7 +221,7 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, on
     const count = new Set(added).size;
     if (count) { await stored(added[0]); setNotice(`${plural(count, "run")} ${count === 1 ? "is" : "are"} now in this queue.`); }
     if (failed.length) throw new Error(`${plural(failed.length, "run")} could not be added. ${failed.slice(0, 3).join(" ")}`);
-  });
+  }).finally(() => { adding.current = false; });
   const navigate = useNavigate(), verdict = passFailField(queue.schema);
   const nextDraft = () => {
     const items = page?.items ?? [], at = items.findIndex(value => value.id === centerId);
@@ -254,14 +267,14 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, on
     <div className="grid items-start gap-5 lg:grid-cols-[260px_minmax(0,1fr)]">
       <section aria-label="Queue items" className={panel}>
     <h2 className={heading}>{queue.name}</h2>{page && <p className="mt-2 text-xs leading-5 text-rp-ink-muted">{queueSummary(page.counts)}</p>}{loading && <p role="status" className="mt-4 text-sm">Loading items…</p>}{page && !page.items.length && <p className="mt-4 text-sm text-rp-ink-muted">This page has no items. Add a captured source to start reviewing.</p>}<ol className="mt-4 space-y-2">{page?.items.map(row => <li key={row.id} className={`flex items-start gap-2 rounded-md border transition-[background-color,border-color] duration-250 ease-standard ${centerId === row.id ? "border-rp-wash-border bg-rp-wash shadow-[inset_2px_0_0_var(--rp-blue)] [&_.rq-row-name]:text-rp-blue" : "border-rp-line bg-rp-surface hover:border-rp-wash-border hover:bg-rp-row-hover"}`}>
-        {row.state === "approved" && <input className="ml-3 mt-4 size-4 accent-rp-blue" type="checkbox" aria-label={`Select ${row.name} to add to a dataset`} checked={selection.has(row.id)} onChange={event => updateSelection(row.id,row.revision,event.target.checked)} />}<button type="button" disabled={busy} aria-current={centerId === row.id ? "true" : undefined} className="min-h-10 min-w-0 flex-1 rounded-md p-3 text-left text-[13px]" onClick={() => void choose(row.id)}>
+        {row.state === "approved" && <input className="ml-3 mt-4 size-4 accent-rp-blue" type="checkbox" aria-label={`Select ${row.name} to add to a dataset`} checked={selection.has(row.id)} onChange={event => updateSelection(row.id,row.revision,event.target.checked)} />}<button type="button" data-review-item disabled={busy} aria-current={centerId === row.id ? "true" : undefined} className="min-h-10 min-w-0 flex-1 rounded-md p-3 text-left text-[13px]" onClick={() => void choose(row.id)}>
     <span className="rq-row-name block break-words font-semibold">{row.name}</span>
     <span className="mt-1 block text-xs text-rp-ink-muted">{row.state === "approved" ? "Approved" : row.state === "promoted" ? "Added to a dataset" : "Draft"} · revision {row.revision}{state.entries.has(row.id) ? " · unsaved draft" : ""}</span>
     </button>
     </li>)}</ol>
     <div className="mt-4 flex gap-2">
-    <Button className="min-h-10" variant="outline" disabled={loading || !history.length} onClick={() => { setCursor(history[history.length - 1]!); setHistory(prior => prior.slice(0,-1)); }}>Previous page</Button>
-    <Button className="min-h-10" variant="outline" disabled={loading || !page?.nextCursor} onClick={() => { setHistory(prior => [...prior,cursor].slice(-20)); setCursor({ limit: 50, ...page!.nextCursor! }); }}>Next page</Button>
+    <Button className="min-h-10" variant="outline" disabled={loading || !history.length} onClick={() => turnPage(-1)}>Previous page</Button>
+    <Button className="min-h-10" variant="outline" disabled={loading || !page?.nextCursor} onClick={() => turnPage(1)}>Next page</Button>
     </div>
     </section>
       {!item || !draft ? <section className={`${panel} py-12`}>

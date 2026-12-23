@@ -92,6 +92,8 @@ export function StackedBars({ label, buckets, series, axisLabels, width: fixedWi
     hint: empty ? "" : `Use the left and right arrow keys to read each bar${onActivate ? `; press Enter to ${activates}` : ""}.`,
   });
 
+  const tickLabel = (tick: number) => <text key={`label-${tick}`} x={axisW - 8} y={y(tick)} dy="0.32em" textAnchor="end" className="fill-[color:var(--rp-chart-axis)] font-mono text-11 tabular-nums">{format(tick)}</text>;
+
   return (
     <div
       ref={ref}
@@ -113,12 +115,16 @@ export function StackedBars({ label, buckets, series, axisLabels, width: fixedWi
       }}
       data-stacked-bars
     >
+      {/* A wide chart scrolls sideways. Its scale stays in view. */}
+      {fixedWidth && <div aria-hidden="true" className="pointer-events-none sticky left-0 z-[1] h-0 w-0">
+        <svg width={axisW - 4} height={TOP + plotH + 6} className="absolute left-0 top-0 bg-rp-surface">{ticks.map(tickLabel)}</svg>
+      </div>}
       {width > 0 && (
         <svg width={width} height={height} aria-hidden="true" focusable="false" className="block" style={{ cursor: onActivate && !empty ? "pointer" : undefined }}>
           {ticks.map(tick => (
             <g key={tick}>
               <line x1={axisW} x2={width} y1={y(tick)} y2={y(tick)} stroke="var(--rp-chart-grid)" strokeWidth={1} shapeRendering="crispEdges" />
-              <text x={axisW - 8} y={y(tick)} dy="0.32em" textAnchor="end" className="fill-[color:var(--rp-chart-axis)] font-mono text-11 tabular-nums">{format(tick)}</text>
+              {!fixedWidth && tickLabel(tick)}
             </g>
           ))}
           {active !== null && !empty && (

@@ -133,3 +133,32 @@ test("a wrapper around the real request is left out, and calls are in start orde
   const observed = model("seen", {}, { normalized: { kind: "llm", messages: [], userMessage: "", systemPrompt: "", capture: { entityKind: "assistant" } } as unknown as Span["normalized"] });
   expect(promptCalls([late, wrapper, step, inner, observed]).map(call => call.spanId)).toEqual(["inner", "late"]);
 });
+
+describe("text that happens to be JSON", () => {
+  const legacy = (role: string, content: unknown) => only({ "gen_ai.prompt.0.role": role, "gen_ai.prompt.0.content": content });
+  test("a tool result that is a list of records is counted whole", () => {
+    for (const content of ['[{"id":1,"title":"Long policy title","text":"abc"}]', '[{"id":"ord_1","total":129}]', '{"type":"invoice","text":"x"}', '[{"type":"file","name":"a.txt"}]', "[]"])
+      expect(legacy("tool", content)).toMatchObject({ messagesComplete: true, messages: [{ role: "tool", content }] });
+    expect(legacy("user", '[{"type":"file","name":"a.txt"}]').messages).toEqual([{ role: "user", content: '[{"type":"file","name":"a.txt"}]' }]);
+  });
+  test("typed content blocks are still unpacked, also one alone", () => {
+    expect(legacy("user", '{"type":"tool_result","tool_use_id":"c","content":"found"}').messages).toEqual([{ role: "tool", content: "found" }]);
+    expect(legacy("user", '[{"type":"text","text":"a"},{"type":"image","source":{}}]').messages).toEqual([{ role: "user", content: "a", otherParts: 1 }]);
+    expect(legacy("tool", '[{"type":"text","text":"a"}]').messages).toEqual([{ role: "tool", content: "a" }]);
+  });
+});
+
+test("a prompt recorded as plain text is one user message", () => {
+  expect(only({ "input.value": "Summarise the policy" })).toMatchObject({ messagesComplete: true, messages: [{ role: "user", content: "Summarise the policy" }] });
+  expect(only({ "input.value": "42" }).messages).toEqual([{ role: "user", content: "42" }]);
+  expect(only({ "ai.prompt": "Fix the test", "ai.prompt.system": "Be careful" })).toMatchObject({ messagesComplete: true, messages: [{ role: "system", content: "Be careful" }, { role: "user", content: "Fix the test" }] });
+  expect(only({ "input.value": '{"messages":[{"role":"us' }).messagesComplete).toBe(false);
+  expect(only({ "input.value": '{"question":"q"}' }).messages).toBeNull();
+});
+
+test("tool definitions and cached tokens are read under the names other SDKs use", () => {
+  expect(only({ "gen_ai.prompt.0.role": "user", "gen_ai.prompt.0.content": "q", "llm.request.functions.0.name": "search", "llm.request.functions.0.parameters": '{"type":"object"}' }).toolDefinitions).toBe('[{"name":"search","parameters":{"type":"object"}}]');
+  expect(only({ "ai.usage.cachedInputTokens": 700 }).cachedTokens).toBe(700);
+  expect(only({ "gen_ai.usage.cache_read_input_tokens": 300 }).cachedTokens).toBe(300);
+  expect(only({ "ai.usage.cachedInputTokens": 700, "gen_ai.usage.cache_read_input_tokens": 300 }).cachedTokens).toBeNull();
+});

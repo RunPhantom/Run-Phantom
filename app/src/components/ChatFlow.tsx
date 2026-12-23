@@ -20,6 +20,12 @@ import { FoldedCalls } from "./FoldedCalls";
 import { PromptFillPanel } from "./run-detail/PromptFillPanel";
 import { useRegisterShortcuts } from "../shell/commands";
 
+/** What "Next failed step" can find and focus. The step itself takes focus, because the first control in it may do something else. */
+const failedStep = (id: string | false) => id ? { "data-failed-step": id, role: "group", "aria-label": "Failed step", tabIndex: -1 } as const : {};
+
+/** The transcript the reader pointed at last. Clicking text moves no focus. */
+let lastPointed: Element | null = null;
+
 function PreviousMessages({ messages }: { messages: { role: string; content: string }[] }) {
   const [expanded, setExpanded] = useState(false);
   const counts = ["assistant", "user", "tool"]
@@ -450,7 +456,13 @@ function ChatItemList({ items, spans, subAgents, onDiveIn, md, onMdChange, onEdi
       );
     }
 
-    if (item.type === "capture") return <div key={`cap-${item.span.id}`} className="px-4 py-1"><CaptureVisibilityDetails span={item.span} /></div>;
+    if (item.type === "capture") {
+      const failed = item.span.status === "ERROR";
+      return <div key={`cap-${item.span.id}`} {...failedStep(failed && item.span.id)} className="px-4 py-1">
+        {failed && <p className="text-12 font-medium text-rp-danger">{item.span.name} failed</p>}
+        <CaptureVisibilityDetails span={item.span} />
+      </div>;
+    }
 
     if (item.type === "system_msg") {
       return (
@@ -474,7 +486,7 @@ function ChatItemList({ items, spans, subAgents, onDiveIn, md, onMdChange, onEdi
       const capture = s.normalized?.capture;
       const content = capture?.entityKind === "assistant" ? capture.assistantText : s.output_payload;
       return (
-        <div key={`lo${i}`} data-failed-step={isErr ? s.id : undefined} className="px-4 py-2">
+        <div key={`lo${i}`} {...failedStep(isErr && s.id)} className="px-4 py-2">
           {isFirstLLM && onMdChange && (
             <div className="mb-2 flex justify-start" data-testid="llm-render-mode-toolbar">
               <RenderModeToggle md={md} onChange={onMdChange} />
@@ -493,7 +505,7 @@ function ChatItemList({ items, spans, subAgents, onDiveIn, md, onMdChange, onEdi
 
     if (item.type === "llm_stop") {
       return (
-        <div key={`ls${i}`} data-failed-step={item.error ? item.span.id : undefined} className="px-4 py-2" data-testid="llm-stop">
+        <div key={`ls${i}`} {...failedStep(!!item.error && item.span.id)} className="px-4 py-2" data-testid="llm-stop">
           {item.error
             ? <div className="max-w-[85%]"><LLMErrorBanner content={item.error} /></div>
             : <p role="status" className="max-w-[85%] text-[13px] leading-6 text-rp-ink-muted">
@@ -601,18 +613,20 @@ export function ChatFlow({ spans, liveEvents, subAgents = EMPTY_SUB_AGENTS, onDi
     const step = id && scrollRef.current?.querySelector(`[data-tool-span-id="${id}"], [data-failed-step="${id}"], [data-sub-agent="${id}"]`);
     if (!step) return;
     awaited.current = null;
-    step.querySelector<HTMLElement>("button, [tabindex]")?.focus({ preventScroll: true });
+    (step instanceof HTMLElement && step.dataset.failedStep ? step : step.querySelector<HTMLElement>("button, [tabindex]"))?.focus({ preventScroll: true });
     step.scrollIntoView({ block: "center" });
   }, [failureRequest, expanded]);
-  // A replay comparison shows two transcripts. The key belongs to the one that holds focus, or else to the first.
+  // A replay comparison shows two transcripts. The key belongs to the one in use, or else to the first that has a failure.
+  const hasFailure = useMemo(() => spans.some(toolFailed), [spans]);
   const shortcutId = useId();
   useRegisterShortcuts([
     { id: `conversation:next-error:${shortcutId}`, keys: "e", scope: "Run detail", description: "Next failed step", handler: goToNextFailure, when: () => {
       const active = document.activeElement, own = scrollRef.current;
-      if (!own || !spans.some(toolFailed)) return false;
+      if (!own || !hasFailure) return false;
       if (own.contains(active)) return true;
       const free = !active || active === document.body || active.id === "runphantom-main" || !!active.closest('[role="tablist"], nav[aria-label="Run list"]');
-      return free && document.querySelector("[data-transcript]") === own;
+      const failing = [...document.querySelectorAll('[data-transcript="failed"]')];
+      return free && (lastPointed && failing.includes(lastPointed) ? lastPointed : failing[0]) === own;
     } },
   ], [shortcutId]);
 
@@ -662,7 +676,7 @@ export function ChatFlow({ spans, liveEvents, subAgents = EMPTY_SUB_AGENTS, onDi
 
   return (
     <AgentDisclosureContext.Provider value={disclosure}>
-      <div ref={scrollRef} data-transcript className="space-y-1.5 py-2 pb-24">
+      <div ref={scrollRef} data-transcript={hasFailure ? "failed" : ""} onPointerDown={event => { lastPointed = event.currentTarget; }} className="space-y-1.5 py-2 pb-24">
         {spans.some(span => span.normalized?.capture) && <div role="status" className="rp-meta px-4">Producer-reported observations · Partial capture · Runtime unverified</div>}
         <div className="min-w-0 px-3 pt-1 sm:px-4"><FlameTimeline spans={spans} subAgents={subAgents} onDiveIn={onDiveIn} knownRootSpanId={agentRootSpanId} /></div>
         <PromptFillPanel spans={spans} onOpenStep={onOpenStep} />

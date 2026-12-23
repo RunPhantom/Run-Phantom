@@ -110,4 +110,5 @@ test("arrow keys bring the bars of a long run into view", async ({ page, runPhan
   await chart.focus();
   await page.keyboard.press("End");
   await expect(chart.getByText("Model call 80", { exact: true })).toBeInViewport();
+  await expect(chart.locator(".sticky text").last()).toBeInViewport();
 });

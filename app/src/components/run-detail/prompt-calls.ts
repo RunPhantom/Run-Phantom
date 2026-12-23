@@ -1,5 +1,5 @@
 import type { ModelCall, PromptMessage } from "../../../../src/evaluations/prompt-fill";
-import { normalizeUsage } from "../../../../src/pricing/usage";
+import { normalizeUsage, validTokenCount } from "../../../../src/pricing/usage";
 import type { Span } from "../../utils/types";
 import { parseSpanAttributes } from "../../utils/span-evidence";
 import { isLlmSpan, traceKind } from "./trace-model";
@@ -39,8 +39,9 @@ function captured(source: Row, span: Span): Captured | null {
     return [key, value.replace(SHORTENED, "[TRUNCATED]")];
   }));
   const isCut = (prefix: string) => [...cut].some(key => key.startsWith(prefix));
-  const instructions = parsed(attributes["gen_ai.system_instructions"]) ?? attributes["gen_ai.system_instructions"];
-  const indexedTools = indexed(attributes, "llm.tools.").map(row => parsed(row["tool.json_schema"]) ?? row["tool.json_schema"]);
+  const instructions = parsed(attributes["gen_ai.system_instructions"]) ?? attributes["gen_ai.system_instructions"] ?? attributes["ai.prompt.system"];
+  const functions = indexed(attributes, "llm.request.functions.").map(row => ({ ...row, parameters: parsed(row.parameters) ?? row.parameters }));
+  const indexedTools = [...indexed(attributes, "llm.tools.").map(row => parsed(row["tool.json_schema"]) ?? row["tool.json_schema"]), ...functions];
   const tools = attributes["gen_ai.tool.definitions"] ?? attributes["gen_ai.request.tools"] ?? attributes["ai.prompt.tools"] ?? (indexedTools.length ? indexedTools : undefined);
   const genAi = list(attributes["gen_ai.input.messages"]);
   if (genAi) return { messages: genAi, instructions, tools, shortened: false };
@@ -51,7 +52,7 @@ function captured(source: Row, span: Span): Captured | null {
     tool_calls: indexed(row, "message.tool_calls.").map(call => ({ id: call["tool_call.id"], name: call["tool_call.function.name"], arguments: call["tool_call.function.arguments"] })),
   })) };
   const legacy = indexed(attributes, "gen_ai.prompt.");
-  if (legacy.length) return { instructions, tools, shortened: isCut("gen_ai.prompt."), messages: legacy.map(row => ({ ...row, content: list(row.content) ?? row.content, tool_calls: indexed(row, "tool_calls.") })) };
+  if (legacy.length) return { instructions, tools, shortened: isCut("gen_ai.prompt."), messages: legacy.map(row => ({ ...row, content: typedBlocks(row.content, row.role === "tool") ?? row.content, tool_calls: indexed(row, "tool_calls.") })) };
   const aiSdk = list(attributes["ai.prompt.messages"]);
   if (aiSdk) return { messages: aiSdk, instructions, tools, shortened: false };
   for (const candidate of [attributes["ai.prompt"], attributes["lk.chat_ctx"], span.input_payload, attributes["traceloop.entity.input"], attributes["input.value"]]) {
@@ -62,13 +63,30 @@ function captured(source: Row, span: Span): Captured | null {
     const messages = [body.messages, body.contents, body.items, body.input].find(Array.isArray) as unknown[] | undefined ?? (plain === null ? null : [{ role: "user", content: plain }]);
     if (messages) return { messages, instructions: body.system ?? body.instructions ?? body.systemInstruction ?? body.system_instruction ?? instructions, tools: body.tools ?? tools, shortened: false };
   }
-  return null;
+  // Some instrumentations record the text alone. A piece of JSON that does not parse was cut short.
+  if (span.normalized?.kind === "llm" && span.normalized.messages.length) return null;
+  const text = named(attributes["ai.prompt"], attributes["traceloop.entity.input"], attributes["input.value"], span.input_payload), value = parsed(text);
+  if (text === undefined || !text.trim() || value && typeof value === "object") return null;
+  return { messages: [{ role: "user", content: typeof value === "string" ? value : text }], instructions, tools, shortened: text.endsWith("[TRUNCATED]") || /^\s*[[{]/.test(text) };
 }
 
 const ROLES: Record<string, PromptMessage["role"]> = { system: "system", developer: "developer", assistant: "assistant", model: "assistant", ai: "assistant", tool: "tool", function: "tool", ipython: "tool" };
 const TEXT = new Set(["text", "input_text", "output_text", "thinking", "reasoning"]), CALL = new Set(["tool_call", "tool-call", "tool_use", "function_call"]);
 const RESULT = new Set(["tool_call_response", "tool-result", "tool_result", "function_call_output"]), FILE = new Set(["image", "image_url", "input_image", "file", "input_file", "document", "audio", "input_audio", "video", "blob", "uri",
   "media", "image-data", "image-url", "image-file-id", "file-data", "file-url", "file-id"]);
+const FILE_KEYS = ["source", "data", "content", "image", "image_url", "input_audio", "file", "file_id", "fileId", "file_data", "url", "uri", "mimeType", "mime_type", "mediaType", "media_type"];
+const typeOf = (row: Row | null) => typeof row?.type === "string" ? row.type : "";
+/** A record such as { type: "file", name: "a.txt" } is data, not an attached file. */
+const isFile = (row: Row | null) => FILE.has(typeOf(row)) && FILE_KEYS.some(key => row![key] !== undefined);
+const isText = (row: Row | null) => TEXT.has(typeOf(row)) && typeof (row!.text ?? row!.content) === "string";
+
+/** Content blocks that were stored as text. Any other JSON is the text itself, above all in the result of a tool. */
+function typedBlocks(content: unknown, fromTool: boolean): unknown[] | null {
+  const value = parsed(content), blocks = (Array.isArray(value) ? value : [value]).map(record);
+  if (!blocks.length) return null;
+  const known = fromTool ? blocks.every(block => RESULT.has(typeOf(block))) || blocks.every(isText) : blocks.every(block => RESULT.has(typeOf(block)) || CALL.has(typeOf(block)) || isText(block) || isFile(block));
+  return known ? blocks : null;
+}
 /** AI SDK results come as { type, value }, and only the value is sent. */
 const WRAPPED = new Set(["text", "json", "error-text", "error-json", "content"]);
 
@@ -93,9 +111,9 @@ class Reader {
   #result(value: unknown): { content: string; otherParts: number } {
     const row = record(value), type = typeof row?.type === "string" ? row.type : "";
     if (row && "value" in row && WRAPPED.has(type)) return type === "content" ? this.#result(row.value) : { content: typeof row.value === "string" ? row.value : JSON.stringify(row.value ?? null), otherParts: 0 };
-    const blocks = (Array.isArray(value) ? value : row ? [row] : []).map(record), kind = (block: Row | null) => typeof block?.type === "string" ? block.type : "";
-    if (blocks.length && blocks.every(block => FILE.has(kind(block)) || TEXT.has(kind(block)) && typeof (block!.text ?? block!.content) === "string")) {
-      const texts = blocks.filter(block => !FILE.has(kind(block)));
+    const blocks = (Array.isArray(value) ? value : row ? [row] : []).map(record);
+    if (blocks.length && blocks.every(block => isFile(block) || isText(block))) {
+      const texts = blocks.filter(isText);
       return { content: texts.map(block => named(block!.text, block!.content) ?? "").filter(Boolean).join("\n"), otherParts: blocks.length - texts.length };
     }
     return { content: value === undefined || value === null ? "" : typeof value === "string" ? value : JSON.stringify(value), otherParts: 0 };
@@ -162,6 +180,12 @@ function toolDefinitions(value: unknown): string | null {
   return tools ? tools.length ? JSON.stringify(tools.map(tool => parsed(tool) ?? tool)) : "" : null;
 }
 
+/** Names that the cost calculation does not read. */
+function cachedByOtherNames(attributes: Row): number | null {
+  const counts = new Set(["ai.usage.cachedInputTokens", "gen_ai.usage.cache_read_input_tokens"].flatMap(key => attributes[key] === undefined ? [] : [attributes[key]])), [count] = counts;
+  return counts.size === 1 && validTokenCount(count) ? count : null;
+}
+
 /** The spans of real requests to a model, in the order they started. */
 export function modelRequests(spans: readonly Span[]): Span[] {
   const byId = new Map(spans.map(span => [span.id, span])), wrappers = new Set<string>();
@@ -188,6 +212,6 @@ export function promptCalls(spans: readonly Span[]): ModelCall[] {
       for (const { role, content, toolCallId } of span.normalized.messages) if (role !== "system") reader.add({ role, content, tool_call_id: toolCallId });
     }
     return { spanId: span.id, messages: prompt || reader.messages.length ? reader.messages : null, messagesComplete: reader.complete && !prompt?.shortened && !span.normalized?.capture,
-      toolDefinitions: toolDefinitions(prompt?.tools), inputTokens: usage.input.count, cachedTokens: usage.cache_read.count };
+      toolDefinitions: toolDefinitions(prompt?.tools), inputTokens: usage.input.count, cachedTokens: usage.cache_read.state === "missing" ? cachedByOtherNames(attributes) : usage.cache_read.count };
   });
 }

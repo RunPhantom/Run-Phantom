@@ -19,6 +19,11 @@ const shape = (lines: readonly TranscriptLine[]) => lines.map(line => line.type 
 const agent = (id: string, ids: string[], changes: Partial<SubAgent> = {}): SubAgent => ({ root_span_id: id, name: "helper", span_ids: [id, ...ids], status: "OK", model: null, start_time_ms: 0, duration_ms: 1,
   tool_count: 1, llm_count: 0, total_input_tokens: 0, total_output_tokens: 0, ...changes } as SubAgent);
 
+test("a failed retrieval is a failed step", () => {
+  const { items } = view([root(), span("r", { span_type: "RETRIEVAL", status: "ERROR" }), span("ok", { span_type: "RETRIEVAL" })]);
+  expect(failedSteps(items, [], [])).toEqual([{ id: "r", within: [] }]);
+});
+
 describe("folding a transcript", () => {
   test("repeated calls become one line and failed calls stay visible", () => {
     const { lines } = view([root(), span("a"), span("b"), span("c", { status: "ERROR" }), span("d"), span("e")]);

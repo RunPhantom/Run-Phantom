@@ -110,7 +110,7 @@ export function contentTracks(rows: readonly RunListRow[], statusLabel: (row: Ru
  * repeats the run name, and Errors before Tokens because Status names them. Input is never dropped: it is the only column
  * that shows what the run was asked.
  */
-const NARROW_DROP_ORDER: readonly RunsTableColumn[] = ["agent", "model", "errors", "tokens", "steps", "cost"];
+const NARROW_DROP_ORDER: readonly RunsTableColumn[] = ["agent", "model", "errors", "tokens", "steps", "cost", "duration", "started"];
 /** Agent is shown only when Input can still be this much wider than its minimum. */
 const INPUT_ROOM_PX = 120;
 
@@ -118,9 +118,11 @@ const INPUT_ROOM_PX = 120;
  * The chosen columns that fit `available` px. When too little can be left out (phones), every chosen column stays and the
  * table scrolls sideways.
  */
-export function fitColumns(columns: readonly RunsTableColumn[], available: number, tracks?: Partial<Record<RunsTableColumn, string>>): RunsTableColumn[] {
+export function fitColumns(columns: readonly RunsTableColumn[], available: number, tracks?: Partial<Record<RunsTableColumn, string>>, sort?: RunsViewSort): RunsTableColumn[] {
   let fitted = [...columns];
   for (const column of NARROW_DROP_ORDER) {
+    // Without the column it is sorted by, the order of the list looks random.
+    if (sort && COLUMN_META[column].sort === sort) continue;
     const room = column === "agent" && fitted.includes("agent") && fitted.includes("input") ? INPUT_ROOM_PX : 0;
     if (minTableWidth(fitted, tracks) + room <= available) return fitted;
     fitted = fitted.filter(item => item !== column);
@@ -261,6 +263,12 @@ export function errorsCell(row: Pick<RunListRow, "error_count">): CellText {
  */
 export function statusCellText(status: Pick<RunStatusSummary, "status" | "label">): string {
   return status.status === "complete" ? "" : status.status === "completed_with_errors" ? status.label.replace(/^Completed · /, "") : status.label;
+}
+
+/** The same for a whole row: a run that has not finished cleanly by itself can have errors too. */
+export function rowStatusText(row: RunListRow, status: RunStatusSummary): string {
+  const text = statusCellText(status);
+  return row.error_count && ["live", "quiet", "interrupted"].includes(status.status) ? `${text} · ${plural(row.error_count, "error")}` : text;
 }
 
 /** "gpt-5-nano-2025-08-07" reads as "gpt-5-nano" in a narrow cell; the tooltip keeps the exact id. */
