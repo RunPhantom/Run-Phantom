@@ -143,7 +143,7 @@ describe("late steps", () => {
     expect(run.verdict).toBe("pass");
     addTool(first, undefined, "issue_refund");
     expect(runtime.get(run.id)).toMatchObject({ verdict: "inconclusive", turns: [{ status: "inconclusive" }] });
-    expect(runtime.history(null).items[0].verdict).toBe("inconclusive");
+    expect(runtime.history().items[0].verdict).toBe("inconclusive");
   });
 });
 
@@ -213,7 +213,7 @@ describe("a run that does not finish never has a verdict", () => {
     clearAll(); gate.open(); runtime.finishClear();
     await Bun.sleep(50);
     expect(() => runtime.get(id)).toThrow("removed");
-    expect(runtime.history(null).items).toEqual([]);
+    expect(runtime.history().items).toEqual([]);
     expect(db.query("SELECT status FROM conversation_receipts").all()).toEqual([{ status: "deleted" }]);
     for (const { name } of db.query("SELECT name FROM sqlite_master WHERE type='table'").all() as Array<{ name: string }>) expect(JSON.stringify(db.query(`SELECT * FROM "${name}"`).all()), name).not.toContain("PRIVATE-MARKER");
   });
@@ -233,6 +233,7 @@ describe("a run that does not finish never has a verdict", () => {
     const { start, runtime, calls } = setup(hold), { id } = start(two);
     await untilSecond(calls);
     expect(() => start(two)).toThrow("Another conversation");
+    expect(() => scenarios.delete(runtime.get(id).scenario!.id)).toThrow("Stop it first");
     runtime.cancel(id, gate.capture()); await runtime.close();
   });
   test("a changed policy or revision is refused before anything is sent", () => {
@@ -271,9 +272,10 @@ describe("saved conversations", () => {
     expect(() => scenarios.update(first.scenarioId, { expectedVersion: 1, scenario: first.scenario })).toThrow("revision 2");
     expect(runtime.get(run.id)).toMatchObject({ name: "Refund", scenario: { version: 1, hash: first.hash }, turns: [{ user: "Hi" }] });
     expect(scenarios.list()).toMatchObject([{ name: "Renamed", version: 2, turns: 1, lastRun: { id: run.id, version: 1, verdict: "pass" } }]);
+    expect(runtime.history({ scenarioId: first.scenarioId }).items).toHaveLength(1); expect(runtime.history({ kind: "played" }).items).toHaveLength(0);
     scenarios.delete(first.scenarioId);
-    expect(runtime.get(run.id).verdict).toBe("pass");
     expect(() => scenarios.get(first.scenarioId)).toThrow("deleted");
+    expect(() => runtime.get(run.id)).toThrow("removed");
   });
   test("the oldest revision goes at the limit, so editing never stops", () => {
     let current = scenarios.create(talk([{ user: "0", rules: [noErrors] }]));

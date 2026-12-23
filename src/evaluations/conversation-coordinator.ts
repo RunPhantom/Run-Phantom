@@ -2,14 +2,13 @@ import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { getReplayTraces } from "../replay-map";
 import type { ChatMessage, ConversationAgent } from "./conversation-agent";
-import { foldStatuses, type ConversationRecord } from "./conversation-protocol";
+import { foldStatuses, type ConversationRecord, type ConversationTurn } from "./conversation-protocol";
 import { LATE_STEPS, type TurnEvidence } from "./conversation-store";
 import { loadSnapshot } from "./loader";
 import { normalizeEvaluationInput, type ConversationRun, type Rule, type Snapshot } from "./protocol";
 import { evaluateRule } from "./rules";
 import type { WaitForTraces } from "./trace-wait";
 
-export type Turn = ConversationRun["turns"][number];
 export type StopReason = NonNullable<ConversationRun["stopReason"]>;
 export interface NextTurn { user: string; rules: readonly Rule[] }
 /** `unfinished` means that the conversation was cut short, so it can fail but never pass. */
@@ -21,10 +20,10 @@ export interface PlayContext {
   assertCurrent: () => void; publish: (run: ConversationRecord, evidence: readonly TurnEvidence[]) => boolean;
   turnTimeoutMs: number; traceWaitMs: number; quietMs: number;
 }
-export const newTurn = (index: number, user: string): Turn =>
-  ({ index, turnId: randomUUID(), user, reply: null, runId: null, status: "notPlayed", reason: "", checks: [], sideEffects: "not_dispatched" });
+export const newTurn = (index: number, user: string, rules: readonly Rule[]): ConversationTurn =>
+  ({ index, turnId: randomUUID(), user, reply: null, runId: null, status: "notPlayed", reason: "", rules: [...rules], checks: [], sideEffects: "not_dispatched" });
 
-interface Observed { turn: Turn; snapshot: Snapshot; reply: string; fingerprint: string; evidence: TurnEvidence }
+interface Observed { turn: ConversationTurn; snapshot: Snapshot; reply: string; fingerprint: string; evidence: TurnEvidence }
 type Finding = { ok: Observed } | { problem: string; mayStillArrive?: true };
 
 const fingerprint = (snapshot: Snapshot) => JSON.stringify({ ...snapshot, capturedAt: 0 });
@@ -33,7 +32,7 @@ function claimants(db: Database, turnId: string): Set<string> {
 }
 
 /** Reads the trace once and says why it cannot stand for this turn. Nothing the agent answered over HTTP is used. */
-function inspect(db: Database, runId: string, turn: Turn, conversationId: string, sentAt: number): Finding {
+function inspect(db: Database, runId: string, turn: ConversationTurn, conversationId: string, sentAt: number): Finding {
   const run = db.query("SELECT convo_id conversation,started_at startedAt,last_updated_at updatedAt FROM runs WHERE id=?").get(runId) as { conversation: string | null; startedAt: number; updatedAt: number } | null;
   if (!run) return { problem: "The trace of this turn was deleted." };
   const spans = db.query("SELECT count(*) count,min(start_time_ms) first,max(end_time_ms) last FROM spans WHERE run_id=?").get(runId) as { count: number; first: number | null; last: number | null };
@@ -52,7 +51,7 @@ function inspect(db: Database, runId: string, turn: Turn, conversationId: string
 }
 
 /** Waits until the trace is quiet and whole. A run that ever claimed this turn stays on record, also if the claim later disappears. */
-async function observe(turn: Turn, conversationId: string, sentAt: number, context: PlayContext): Promise<Finding> {
+async function observe(turn: ConversationTurn, conversationId: string, sentAt: number, context: PlayContext): Promise<Finding> {
   const { db, waitForTraces, signal, assertCurrent, quietMs } = context, deadline = performance.now() + context.traceWaitMs, runs = new Set<string>();
   let latest: Finding = { problem: "No trace arrived for this turn. The agent must report the replayRunId it received as runphantom.event.id." };
   for (;;) {
@@ -84,7 +83,7 @@ function recheck(observed: readonly Observed[], context: PlayContext): boolean {
   return intact;
 }
 
-function grade(turn: Turn, rules: readonly Rule[], snapshot: Snapshot): void {
+function grade(turn: ConversationTurn, rules: readonly Rule[], snapshot: Snapshot): void {
   turn.checks = [...turn.checks, ...rules.map(rule => evaluateRule(rule, snapshot))];
   turn.status = turn.checks.length ? foldStatuses(turn.checks.map(check => check.status)) : "notChecked";
   const failed = turn.checks.find(check => check.status === "fail") ?? turn.checks.find(check => check.status === "inconclusive");
@@ -121,12 +120,12 @@ export async function playConversation(run: ConversationRecord, context: PlayCon
       // Deciding what to say can take a model call, and a trace may have grown meanwhile.
       if (!recheck(observed, context)) { end({ stopReason: "evidenceMissing", unfinished: true }); return; }
       const last = observed.at(-1);
-      if (last && step.finalRules?.length) grade(last.turn, step.finalRules, last.snapshot);
+      if (last && step.finalRules?.length) { last.turn.rules.push(...step.finalRules); grade(last.turn, step.finalRules, last.snapshot); };
       end(step);
       return;
     }
 
-    const turn = run.turns[index] ??= newTurn(index, step.user);
+    const turn = run.turns[index] ??= newTurn(index, step.user, step.rules);
     turn.user = step.user;
     const refused = agent.refusal();
     if (refused !== null) { turn.reason = refused; end({ stopReason: "agentFailed", unfinished: true }); return; }

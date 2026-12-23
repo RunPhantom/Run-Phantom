@@ -45,7 +45,7 @@ describe("a model plays the user", () => {
     const { play, calls, prompts } = setup([say("Order 4471."), done]), run = await play();
     expect(run).toMatchObject({ kind: "played", verdict: "pass", stopReason: "playerFinished", repeatable: false, scenario: null });
     expect(calls.map(call => call.messages.at(-1)!.content)).toEqual(["I want my money back.", "Order 4471."]);
-    expect(run.turns.map(turn => turn.checks.length)).toEqual([1, 2]);
+    expect(run.turns.map(turn => turn.checks.length)).toEqual([1, 2]); expect(run.turns[1].rules).toEqual([noErrors, contains("Done")]);
     expect(prompts).toHaveLength(2); expect(run.playerCostUsd).toBeCloseTo(0.0056, 6);
   });
   test("the player says it is done while a final check fails: fail", async () => {

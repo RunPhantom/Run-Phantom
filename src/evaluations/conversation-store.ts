@@ -7,6 +7,7 @@ import { EvaluationError } from "./validation";
 export interface TurnEvidence { turnId: string; runId: string; updatedAt: number; spanCount: number }
 interface Saved { run: ConversationRecord; evidence: TurnEvidence[] }
 interface Receipt { id: string; request_digest: string; policy_digest: string; job_token: string; status: ConversationRecord["status"] | "deleted" }
+export interface HistoryFilter { scenarioId?: string; kind?: ConversationRecord["kind"] }
 export interface Admission { operationKey: string; requestDigest: string; policyDigest: string }
 export const LATE_STEPS = "New steps arrived after this turn was checked. Play the conversation again.";
 
@@ -57,9 +58,9 @@ export class ConversationStore {
   }
   get(id: string): ConversationRecord { this.#receipt(id); return this.#current(this.#read(id)); }
 
-  history(scenarioId: string | null): ConversationHistory {
+  history({ scenarioId, kind }: HistoryFilter = {}): ConversationHistory {
     const rows = this.db.query(`SELECT c.conversation_id id FROM conversation_content c JOIN conversation_receipts r ON r.id=c.conversation_id
-      WHERE ?1 IS NULL OR c.scenario_id=?1 ORDER BY r.status IN ('queued','running') DESC,r.created_at DESC,r.rowid DESC LIMIT ?2`).all(scenarioId, C.HISTORY + 1) as Array<{ id: string }>;
+      WHERE (?1 IS NULL OR c.scenario_id=?1) AND (?2 IS NULL OR r.kind=?2) ORDER BY r.status IN ('queued','running') DESC,r.created_at DESC,r.rowid DESC LIMIT ?3`).all(scenarioId ?? null, kind ?? null, C.HISTORY + 1) as Array<{ id: string }>;
     const items = rows.slice(0, C.HISTORY).map(({ id }): ConversationSummary => {
       const { turns, ...run } = this.#current(this.#read(id));
       return { ...run, turnCount: turns.length, playedTurns: turns.filter(turn => turn.sideEffects === "may_have_occurred").length };

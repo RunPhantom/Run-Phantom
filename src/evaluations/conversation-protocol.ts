@@ -21,8 +21,10 @@ export interface ScenarioSummary {
   scenarioId: string; name: string; version: number; turns: number; updatedAt: number;
   lastRun: Pick<ConversationRun, "id" | "status" | "verdict" | "createdAt"> & { version: number } | null;
 }
+/** `rules[i]` is what `checks[i]` answers, so an old play stays readable after its revision is gone. */
+export type ConversationTurn = ConversationRun["turns"][number] & { rules: Rule[] };
 /** `detail` says more about why it stopped, when no single turn can. */
-export interface ConversationRecord extends ConversationRun { detail?: string }
+export interface ConversationRecord extends Omit<ConversationRun, "turns"> { turns: ConversationTurn[]; detail?: string }
 export type ConversationSummary = Omit<ConversationRecord, "turns"> & { turnCount: number; playedTurns: number };
 export interface ConversationHistory { items: ConversationSummary[]; hasMore: boolean }
 

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import { CONVERSATION_LIMITS as C, parseScenarioV2, type ScenarioSummary } from "./conversation-protocol";
 import type { ScenarioRevision } from "./protocol";
-import { EvaluationError, fields, object, parseId, parseVersion } from "./validation";
+import { EvaluationError, fields, object, parseVersion } from "./validation";
 
 interface Row { version: number; hash: string; definition: string; created_at: number }
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
@@ -59,10 +59,18 @@ export class ScenarioStore {
     }).immediate();
   }
 
+  /** Its transcripts go too, because no page could open them any more. Their operation keys stay used. */
   delete(scenarioId: string): void {
-    if (!this.db.query("DELETE FROM evaluation_scenarios WHERE id=?").run(parseId(scenarioId)).changes) {
-      throw new EvaluationError("This conversation was deleted or never existed on this machine", 404);
-    }
+    this.db.transaction(() => {
+      this.get(scenarioId);
+      const runs = this.db.query("SELECT r.id,r.status FROM conversation_receipts r JOIN conversation_content c ON c.conversation_id=r.id WHERE c.scenario_id=?").all(scenarioId) as Array<{ id: string; status: string }>;
+      if (runs.some(run => run.status === "queued" || run.status === "running")) throw new EvaluationError("This conversation is being played. Stop it first.", 409);
+      for (const { id } of runs) {
+        this.db.query("DELETE FROM conversation_content WHERE conversation_id=?").run(id);
+        this.db.query("UPDATE conversation_receipts SET status='deleted' WHERE id=?").run(id);
+      }
+      this.db.query("DELETE FROM evaluation_scenarios WHERE id=?").run(scenarioId);
+    }).immediate();
   }
 
   #insert(scenarioId: string, version: number, scenario: ScenarioRevision["scenario"]) {

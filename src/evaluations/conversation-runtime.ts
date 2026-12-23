@@ -4,7 +4,7 @@ import { registeredConversationAgent, type ConversationAgent } from "./conversat
 import { newTurn, playConversation, type Script } from "./conversation-coordinator";
 import { createPlayer, type PlayerClient } from "./conversation-player";
 import { CONVERSATION_LIMITS as C, parseConversationRequest, parsePlayedRequest, PREVIOUS_REPLY, type ConversationHistory, type ConversationRecord } from "./conversation-protocol";
-import { ConversationStore, type Admission } from "./conversation-store";
+import { ConversationStore, type Admission, type HistoryFilter } from "./conversation-store";
 import type { GenerationAuthority } from "./guarded-router";
 import type { ConversationRequest, PlayedConversationRequest } from "./protocol";
 import type { ScenarioStore } from "./scenario-store";
@@ -33,15 +33,15 @@ export class ConversationRuntime {
     catch (error) { console.error("[runphantom] An unfinished conversation could not be marked as interrupted. It will not continue.", error); }
   }
 
-  /** What the player cost comes from the ledger, because a stopped run may have been charged after its last record. */
+  /** The player's cost comes from the ledger, because a stopped run may have been charged after its last record. */
   #priced<T extends Pick<ConversationRecord, "id" | "kind" | "playerCostUsd">>(run: T): T {
     if (run.kind !== "played") return run;
     const { chargedMicrousd, unknownCostCalls } = this.options.spend.operation(run.id);
     return { ...run, playerCostUsd: unknownCostCalls ? null : chargedMicrousd / 1_000_000 };
   }
   get(id: string): ConversationRecord { return this.#priced(this.#store.get(id)); }
-  history(scenarioId: string | null): ConversationHistory {
-    const { items, hasMore } = this.#store.history(scenarioId);
+  history(filter: HistoryFilter = {}): ConversationHistory {
+    const { items, hasMore } = this.#store.history(filter);
     return { items: items.map(item => this.#priced(item)), hasMore };
   }
 
@@ -51,7 +51,7 @@ export class ConversationRuntime {
       const revision = this.options.scenarios.get(request.scenarioId, request.version);
       if (revision.hash !== request.hash) throw new EvaluationError("This conversation changed. Open the latest revision before playing it.", 409);
       const { name, turns } = revision.scenario;
-      return { name, scenario: { id: revision.scenarioId, version: revision.version, hash: revision.hash }, turns: turns.map((turn, index) => newTurn(index, turn.user)),
+      return { name, scenario: { id: revision.scenarioId, version: revision.version, hash: revision.hash }, turns: turns.map((turn, index) => newTurn(index, turn.user, turn.rules)),
         script: { async next(index, messages) {
           if (index === turns.length) return { stopReason: "allTurnsPlayed" };
           const { user, rules } = turns[index];
@@ -65,7 +65,7 @@ export class ConversationRuntime {
     return this.#start("played", request, generation, id => {
       const player = createPlayer(request, id, this.options.playerClient, this.options.spend);
       player.preflight();
-      return { name: request.name, scenario: null, turns: [newTurn(0, request.opening)],
+      return { name: request.name, scenario: null, turns: [newTurn(0, request.opening, everyTurnRules)],
         script: { async next(index, messages, signal) {
           if (index === 0) return { user: request.opening, rules: everyTurnRules };
           // The player is also asked after the last allowed turn, because only its answer tells whether it was finished.

@@ -30,8 +30,10 @@ export const createEExtension: CreateExtension = ({ database, authority, spend, 
       mount("/conversations", REQUEST_BYTES, ({ router, route, body }) => {
         router.get("/", route(req => {
           const query = [...new URL(req.originalUrl, "http://localhost").searchParams];
-          if (query.length > 1 || query.some(([name]) => name !== "scenarioId")) throw invalidRequest();
-          return runtime.history(query.length ? parseId(query[0][1]) : null);
+          if (!query.length) return runtime.history();
+          const [name, value] = query[0];
+          if (query.length > 1 || name !== "scenarioId" && !(name === "kind" && value === "played")) throw invalidRequest();
+          return runtime.history(name === "kind" ? { kind: "played" } : { scenarioId: parseId(value) });
         }));
         router.post("/", route((req, generation) => runtime.start(body(req), generation), 202));
         router.post("/played", route((req, generation) => runtime.startPlayed(body(req), generation), 202));
