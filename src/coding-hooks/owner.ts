@@ -33,9 +33,8 @@ export async function acquireCodingHookOwner(databasePath: string, signal?: Abor
   if (signal?.aborted) throw new CodingHookOwnerRefusal("aborted");
   const existing = (() => { try { return lstatSync(lockPath); } catch { return null; } })();
   if (existing && !lockFile(existing)) throw new CodingHookOwnerRefusal("invalid_owner_path");
-  let lock: Database, opened: Stats;
+  let lock: Database;
   try { lock = new Database(lockPath, { create: true, readwrite: true }); } catch { throw new CodingHookOwnerRefusal("unavailable"); }
-  try { opened = lstatSync(lockPath); } catch { lock.close(); throw new CodingHookOwnerRefusal("occupied"); }
   let active = false, releasing: Promise<void> | undefined, held: Stats | undefined;
   const release = (): Promise<void> => {
     active = false;
@@ -47,8 +46,10 @@ export async function acquireCodingHookOwner(databasePath: string, signal?: Abor
     try { lock.exec("PRAGMA busy_timeout=0"); lock.exec("BEGIN EXCLUSIVE"); }
     catch (error) { throw new CodingHookOwnerRefusal((error as { code?: string }).code === "SQLITE_BUSY" ? "occupied" : "unavailable"); }
     try { held = lstatSync(lockPath); } catch { throw new CodingHookOwnerRefusal("occupied"); }
-    // An uninstall removed the file between opening and locking it, so this lock holds nothing.
-    if (!same(opened, held)) throw new CodingHookOwnerRefusal("occupied");
+    // An uninstall can delete the file while it is opened here. Then the name leads to another file, whose lock is still free.
+    let second: Database | undefined;
+    try { second = new Database(lockPath, { create: false, readwrite: true }); second.exec("PRAGMA busy_timeout=0"); second.exec("BEGIN EXCLUSIVE"); throw new CodingHookOwnerRefusal("occupied"); }
+    catch (error) { if ((error as { code?: string }).code !== "SQLITE_BUSY") throw new CodingHookOwnerRefusal("occupied"); } finally { second?.close(); }
     if (!lockFile(held)) throw new CodingHookOwnerRefusal("invalid_owner_path");
     await new Promise<void>(resolve => setImmediate(resolve));
     const after = ownerPath(databasePath);
