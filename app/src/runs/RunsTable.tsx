@@ -191,6 +191,7 @@ export function RunsTable(props: RunsTableProps) {
         aria-activedescendant={activeRow ? `runs-row-${activeIndex}` : undefined}
         onKeyDown={onGridKeyDown}
         onFocus={event => { if (event.target === event.currentTarget && activeIndex < 0 && rows.length > 0) props.onActiveIndexChange(0); }}
+        data-has-input={columns.includes("input") || undefined}
         className="rp-runs-grid text-[13px] outline-none focus-visible:outline-none"
         style={{ "--rp-runs-cols": template, minWidth: minTableWidth(columns, tracks) - checkboxWidth + menuWidth } as CSSProperties}
       >
