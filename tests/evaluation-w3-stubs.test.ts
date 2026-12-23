@@ -19,9 +19,8 @@ const unfinished = () => [
 ];
 /** Remove a line in the same change that finishes the part. */
 const KNOWN_UNFINISHED = [
-  ...[..."efg"].map(lane => `src/evaluations/extensions/${lane}.ts`),
-  ...[..."efg"].map(lane => `app/src/api/evaluations-${lane}.ts`),
-  "app/src/pages/evaluations/ErrorPatternsPage.tsx",
+  ...[..."eg"].map(lane => `src/evaluations/extensions/${lane}.ts`),
+  ...[..."eg"].map(lane => `app/src/api/evaluations-${lane}.ts`),
 ];
 
 // RUNPHANTOM_FINAL_BUILD=1 is for the last build of this wave, which must have nothing left in the list.

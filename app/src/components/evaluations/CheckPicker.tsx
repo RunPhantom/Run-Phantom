@@ -3,16 +3,20 @@ import { Dialog, DialogContent } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { findChecks, type CheckOption } from "./check-picker-options";
 
-export function CheckPicker({ open, onOpenChange, onPick, onCloseAutoFocus }: { open: boolean; onOpenChange: (open: boolean) => void; onPick: (option: CheckOption) => void; onCloseAutoFocus: (event: Event) => void }) {
+export function CheckPicker({ open, onOpenChange, onPick, onCloseAutoFocus, judge = true, description = "Choose what must be true for this case to pass." }: {
+  open: boolean; onOpenChange: (open: boolean) => void; onPick: (option: CheckOption) => void; onCloseAutoFocus: (event: Event) => void; description?: string;
+  /** False where no model may be asked. */
+  judge?: boolean;
+}) {
   return <Dialog open={open} onOpenChange={onOpenChange}>
-    <DialogContent title="Add a check" description="Choose what must be true for this case to pass." className="check-picker max-w-xl" onCloseAutoFocus={onCloseAutoFocus}>
-      <Options onPick={onPick} />
+    <DialogContent title="Add a check" description={description} className="check-picker max-w-xl" onCloseAutoFocus={onCloseAutoFocus}>
+      <Options onPick={onPick} judge={judge} />
     </DialogContent>
   </Dialog>;
 }
-function Options({ onPick }: { onPick: (option: CheckOption) => void }) {
+function Options({ onPick, judge }: { onPick: (option: CheckOption) => void; judge: boolean }) {
   const [query, setQuery] = useState("");
-  const groups = findChecks(query), first = groups[0]?.options[0];
+  const groups = findChecks(query, judge), first = groups[0]?.options[0];
   return <div className="mt-4" onKeyDown={event => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     const items = [...event.currentTarget.querySelectorAll<HTMLElement>("input, [data-check-option]")], at = items.indexOf(document.activeElement as HTMLElement);

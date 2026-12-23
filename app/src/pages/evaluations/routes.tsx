@@ -5,6 +5,7 @@ import { ComparePage } from "./ComparePage";
 import { ConversationsPage } from "./ConversationsPage";
 import { DatasetPage } from "./DatasetPage";
 import { DatasetsPage } from "./DatasetsPage";
+import { ErrorPatternsPage } from "./ErrorPatternsPage";
 import { EvaluationsLayout } from "./EvaluationsLayout";
 import { ExperimentPage } from "./ExperimentPage";
 import { ExperimentsPage } from "./ExperimentsPage";
@@ -17,7 +18,6 @@ import { FindingsPage, ReportsPage } from "./ReportsPage";
 // Last, so the shared evaluation rules still follow the style sheets that single components import.
 import "../../components/evaluations/styles";
 
-/** ErrorPatternsPage has no route until it shows something. */
 export const evaluationRoute: RouteObject = {
   path: "evaluations", element: <EvaluationsLayout />, errorElement: <RouteError />,
   children: [
@@ -35,6 +35,8 @@ export const evaluationRoute: RouteObject = {
     { path: "compare", element: <ComparePage /> },
     { path: "conversations", element: <ConversationsPage /> },
     { path: "live", element: <LivePage /> },
+    { path: "live/patterns", element: <ErrorPatternsPage /> },
+    { path: "live/patterns/:signature", element: <ErrorPatternsPage /> },
     { path: "reports", element: <ReportsPage /> },
     { path: "reports/findings", element: <FindingsPage /> },
   ].map(route => ({ ...route, errorElement: <RouteError /> })),

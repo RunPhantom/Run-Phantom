@@ -60,9 +60,9 @@ test("a run without a recorded model call never passes a check that a tool did n
     if (reason) await expect(article.getByText(reason).first()).toBeVisible();
 
     await page.goto(`${runPhantom.url}/evaluations?runId=${runId}`);
-    const source = page.getByRole("region", { name: "Source snapshot", exact: true });
+    const source = page.getByRole("region", { name: "From the run", exact: true });
     await expect(source.getByText(reply)).toBeVisible();
     await expect(source.getByText(/No model call was recorded for the agent/)).toHaveCount(runId === ANSWERED ? 0 : 1);
-    await expect(source.locator("dl > div").filter({ hasText: "Tool calls" }).locator("dd")).toHaveText(runId === ANSWERED ? "0" : "Unavailable");
+    await expect(source.getByRole("region", { name: "Tool steps" })).toContainText(runId === ANSWERED ? "This run called no tools." : runId === ROOT_ONLY ? "No tool step was recorded, and neither was a model call." : "issue_refund");
   }
 });

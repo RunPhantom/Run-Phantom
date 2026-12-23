@@ -1536,6 +1536,7 @@ export async function createServer(port: number, options: { comparisons?: Compar
         started_at: ts,
         last_updated_at: ts,
       });
+      extensions.runsUpdated([normalizedTraceId]);
       broadcast("live", {
         persistedId,
         traceId: normalizedTraceId,
