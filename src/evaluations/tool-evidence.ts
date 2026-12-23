@@ -52,7 +52,8 @@ export function doubtReason({ recorded, unrecorded, mentioned, contentMissing }:
   if (unrecorded === null && contentMissing) return CONTENT_MISSING;
   if (unrecorded === null) return "The capture does not show whether every tool the model requested ran";
   if (!unrecorded.length && spelled) return `The recorded tool ${spelled} may be the declared tool under a server namespace`;
-  if (!unrecorded.length) return `A model response states ${mentioned?.find(other => names.some(name => mayName(other, name))) ?? "a tool name"}, but not in a request that could be read`;
+  // A reason is copied into reports, and what the response states can hold other text of the reply, such as a web address.
+  if (!unrecorded.length) return `A model response states ${names.find(name => mentioned?.some(other => mayName(other, name))) ?? "a tool name"}, but not in a request that could be read`;
   const shown = unrecorded.slice(0, 3).join(", ") + (unrecorded.length > 3 ? ` and ${unrecorded.length - 3} more` : "");
   return `The model requested ${shown}, but not every request has a recorded run`;
 }

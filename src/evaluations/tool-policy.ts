@@ -121,12 +121,15 @@ const PASSED: Record<ToolsRule["operation"], string> = {
 };
 type ToolsRule = Extract<Rule, { kind: "tools" }>;
 /** The reason, the evidence and the steps to cite. A step that explains a failure comes first, because only five are kept. */
-export function explainTools({ operation, names }: ToolsRule, tools: Snapshot["tools"], pass: boolean): [string, string[], string[], string[]] {
+export function explainTools({ operation, names }: ToolsRule, snapshot: Snapshot, pass: boolean): [string, string[], string[], string[]] {
+  const tools = recordedTools(snapshot), evidence = toolEvidence(snapshot);
+  // A tool that may have run unseen is not the reason for a failure.
+  const settled = (name: string) => !mayHaveMoreRuns(evidence, name);
   const called = tools.map(tool => tool.name), all = tools.map(tool => tool.spanId);
   const say = (reason: string, first: readonly string[] = []): [string, string[], string[], string[]] => [reason, called, names, [...new Set([...first, ...all])]];
   if (pass) return say(PASSED[operation]);
   const count = (from: readonly string[], name: string) => from.filter(item => item === name).length;
-  const missing = [...new Set(names)].filter(name => !called.includes(name)).map(shown), wasNever = `${list(missing)} ${missing.length === 1 ? "was" : "were"} never called.`;
+  const missing = [...new Set(names)].filter(name => !called.includes(name) && settled(name)).map(shown), wasNever = `${list(missing)} ${missing.length === 1 ? "was" : "were"} never called.`;
   if (operation === "forbidden" || operation === "allowed") {
     const index = tools.findIndex(tool => names.includes(tool.name) === (operation === "forbidden"));
     return say(`${shown(called[index])} was called at step ${index + 1}${operation === "allowed" ? " but is not an allowed tool" : ""}.`, [all[index]]);
@@ -137,7 +140,7 @@ export function explainTools({ operation, names }: ToolsRule, tools: Snapshot["t
     if (pair < 0) return say("The tools were not called in the expected order.");
     return say(`${shown(names[pair])} came before ${shown(names[pair - 1])}.`, [all[called.lastIndexOf(names[pair])], all[called.indexOf(names[pair - 1])]]);
   }
-  const uneven = [...new Set([...names, ...called])].find(name => count(called, name) !== count(names, name));
+  const uneven = [...new Set([...names, ...called])].find(name => count(called, name) > count(names, name) || count(called, name) < count(names, name) && settled(name));
   if (uneven !== undefined) {
     const got = count(called, uneven), want = count(names, uneven);
     const reason = got === 0 ? wasNever : want === 0 ? `${shown(uneven)} was called but is not in the expected path.` : `${shown(uneven)} was called ${plural(got, "time")}. Expected ${want}.`;

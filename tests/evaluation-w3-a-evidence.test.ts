@@ -339,6 +339,20 @@ test("a reason never carries captured text into a report", async () => {
   for (const text of [JSON.stringify(json), evaluationReportJUnit(json), releaseReport(json).markdown]) expect(text).not.toContain(marker);
 });
 
+test("a reason that a tool may have run unseen names the tool of the check, not the text of the reply", async () => {
+  const marker = "jane-roe";
+  capture("stated", [agent(), model("ask", { "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: `https://acme.test/customers/${marker}/issue_refund` }] }]) })]);
+  const saved = await experiment([0, 5, 6, 7, 12, 14, 15].map(index => never[index]), "stated"), json = service.report(saved.id, undefined, true);
+  expect(saved.results[0].checks.filter(check => check.reason.includes("states issue_refund,"))).toHaveLength(7);
+  for (const text of [JSON.stringify(json), evaluationReportJUnit(json), releaseReport(json).markdown]) expect(text).not.toContain(marker);
+});
+
+test("a failure blames only tools that certainly did not run", () => {
+  const steps = [agent(), model("ask", { "ai.response.toolCalls": '[{"toolCallId":"c1","toolName":"refund_b","input":"{}"}]' })];
+  for (const operation of ["required", "sequence", "exact", "unordered"] as const)
+    expect(grade({ kind: "tools", operation, names: ["absent_a", "refund_b"] }, ...steps)).toMatchObject({ status: "fail", reason: "absent_a was never called." });
+});
+
 test("a dataset that fitted before tool results were kept still fits", async () => {
   // 50 cases of about 60 KiB each leave almost nothing of the 3 MiB limit.
   const big = Array.from({ length: 13 }, (_, index) => refund(`t${index}`, { orderId: "4471", pad: "a".repeat(1200) }, { status: "ok", pad: "b".repeat(1200) }, { start: 10 + index, end: 11 + index }));

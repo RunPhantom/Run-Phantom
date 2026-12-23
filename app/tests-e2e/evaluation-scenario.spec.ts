@@ -497,7 +497,7 @@ test("a run captured without response content says how to make its tool checks d
     await page.screenshot({ path: testInfo.outputPath(`experiment-content-${contentOn ? "on" : "off"}.png`), fullPage: true, animations: "disabled" });
 
     await page.goto(`${runPhantom.url}/evaluations?runId=${runId}`);
-    await expect(page.getByRole("region", { name: "Source snapshot", exact: true }).getByText(reply)).toBeVisible();
+    await expect(page.getByRole("region", { name: "From the run", exact: true }).getByText(reply)).toBeVisible();
     await expect(page.getByText(/recorded no response content for 2 model calls.*Turn on content capture in the exporter to fix this/)).toHaveCount(contentOn ? 0 : 1);
     await page.screenshot({ path: testInfo.outputPath(`snapshot-content-${contentOn ? "on" : "off"}.png`), fullPage: true, animations: "disabled" });
   }

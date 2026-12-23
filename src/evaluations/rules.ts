@@ -132,7 +132,7 @@ export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEv
   if (rule.kind === "tools") {
     const { status, reason } = checkToolPath(rule, snapshot), tools = recordedTools(snapshot);
     if (status === "inconclusive") return make(status, reason, tools.map((tool) => tool.name), rule.names, tools.map((tool) => tool.spanId));
-    return make(status, ...explainTools(rule, tools, status === "pass"));
+    return make(status, ...explainTools(rule, snapshot, status === "pass"));
   }
   if (rule.kind === "toolArgument") {
     const calls = recordedTools(snapshot).filter((tool) => tool.name === rule.name);

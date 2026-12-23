@@ -243,9 +243,12 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
   </div></UnfinishedText.Provider>;
 }
 
+const SHOWN_WARNINGS = 2;
 function RunState({ snapshot, sameInput }: { snapshot: Snapshot; sameInput: boolean }) {
   return <>{!snapshot.complete && <p className="evidence-note">This run has not finished. Checks may change.</p>}
     {(snapshot.redacted || snapshot.truncated) && <p className="evidence-note">Some of this run was {snapshot.redacted ? "redacted" : "shortened"}, so checks on those parts cannot decide anything.</p>}
+    {snapshot.warnings.slice(0, SHOWN_WARNINGS).map(warning => <p key={warning} className="evidence-note">{warning}</p>)}
+    {snapshot.warnings.length > SHOWN_WARNINGS && <details><summary>{plural(snapshot.warnings.length - SHOWN_WARNINGS, "more note")} on this capture</summary>{snapshot.warnings.slice(SHOWN_WARNINGS).map(warning => <p key={warning} className="evidence-note">{warning}</p>)}</details>}
     {!sameInput && <p className="evidence-note">This run had another input than your case. An experiment would not grade it.</p>}</>;
 }
 function SavedCopy({ item }: { item: DatasetCase }) {
