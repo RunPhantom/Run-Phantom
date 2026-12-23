@@ -1,0 +1,168 @@
+import { mkdirSync } from "node:fs";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { expect, type Page } from "@playwright/test";
+import { test as daemonTest } from "./fixtures";
+import { test as base } from "@playwright/test";
+import { startComparisonFixture } from "./comparison-fixture";
+import type { DatasetRevision, Rule } from "../../src/evaluations/protocol";
+import type { PromptRevision } from "../../src/prompts/protocol";
+
+const test = base.extend<{ local: Awaited<ReturnType<typeof startComparisonFixture>> }>({ local: async ({}, use) => { const fixture = await startComparisonFixture("local"); try { await use(fixture); } finally { await fixture.close(); } } });
+const shots = process.env.W3_G_SHOTS;
+/** Looks at the page at both widths and in both themes, and fails when anything makes the page scroll sideways. */
+async function look(page: Page, name: string) {
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: width === 390 ? 844 : 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth), `${name} at ${width}`).toBeLessThanOrEqual(width);
+    if (shots) for (const theme of ["light", "dark"] as const) {
+      await page.evaluate(value => { document.documentElement.dataset.theme = value; document.documentElement.classList.toggle("dark", value === "dark"); }, theme);
+      await page.waitForTimeout(350); mkdirSync(shots, { recursive: true }); await page.screenshot({ path: path.join(shots, `${name}-${width}-${theme}.png`), fullPage: true });
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+}
+const says = (value: string): Rule => ({ kind: "output", operation: "contains", value });
+const never: Rule = { kind: "tools", operation: "forbidden", names: ["issue_refund"] };
+async function post<T>(page: Page, url: string, data: unknown): Promise<T> { const response = await page.request.post(url, { data }); expect(response.ok(), await response.text()).toBe(true); return await response.json() as T; }
+const prompt = (page: Page, url: string, name: string, template: string) => post<PromptRevision>(page, `${url}/api/prompts`, { operationKey: randomUUID(), name, template });
+const revise = (page: Page, url: string, source: PromptRevision, template: string) => post<PromptRevision>(page, `${url}/api/prompts/${source.id}/revisions`, { operationKey: randomUUID(), name: source.name, template, expectedRevision: source.revision });
+const dataset = (page: Page, url: string, name: string, cases: Array<{ name: string; input: string; rules: Rule[] }>) => post<DatasetRevision>(page, `${url}/api/evaluations/datasets/import`, { format: "runphantom-evaluations/v1", name, cases });
+const refunds = [
+  { name: "Refund a late parcel", input: "My parcel for order 4471 never came. I want my money back.", rules: [says("Controlled"), never] },
+  { name: "Two charges for one order", input: "I was charged twice for order 5120.", rules: [says("Controlled")] },
+  { name: "Asks for the policy", input: "How long do I have to return a jacket?", rules: [says("30 days")] },
+  { name: "Long complaint", input: `This is a long message about a broken kettle [length]. ${"It keeps switching itself off after a minute. ".repeat(12)}`, rules: [says("Controlled")] },
+];
+
+test("a saved prompt runs over a dataset, and two revisions are compared", async ({ page, local: { url } }) => {
+  const errors: string[] = []; page.on("pageerror", error => errors.push(error.message));
+  const first = await prompt(page, url, "Refund reply", "Answer the customer politely.\n\nCustomer: {{message}}");
+  await prompt(page, url, "Triage label", "Label this: {{text}}"); await dataset(page, url, "Refund questions", refunds);
+  await page.goto(`${url}/prompts`);
+  const list = page.getByRole("region", { name: "Saved prompts" });
+  await expect(list.getByRole("listitem")).toHaveCount(2); await expect(page.getByLabel("Template", { exact: true })).toHaveCount(0); await look(page, "list");
+  await page.getByRole("button", { name: "Refund reply Revision 1", exact: true }).click(); await expect(page).toHaveURL(new RegExp(`prompt=${first.id}`));
+  await page.getByRole("button", { name: "Compare revisions", exact: true }).click(); await expect(page.getByText("This prompt has one revision.")).toBeVisible();
+  await page.getByRole("button", { name: "Run on a dataset", exact: true }).click();
+  const panel = page.getByRole("region", { name: "Run on a dataset" });
+  await expect(panel.getByText("This tests the prompt and model only, not your agent's tools.")).toBeVisible();
+  await expect(panel.getByText("4 calls to gpt-4.1, at most $")).toBeVisible();
+  await expect(panel.getByRole("figure")).toHaveCount(3); await expect(panel.getByText("And 1 more, filled in the same way.")).toBeVisible();
+  await expect(panel.locator("pre").first()).toHaveText(`Answer the customer politely.\n\nCustomer: ${refunds[0].input}`);
+  await expect(panel.getByText("1 case has checks on tools or your own code.")).toBeVisible();
+  const send = panel.getByRole("button", { name: "Send 4 prompts", exact: true });
+  await expect(panel.getByLabel("Cost limit (USD)")).toHaveValue("0"); await expect(send).toBeDisabled(); await expect(panel.getByText("Set a cost limit above zero to allow this.")).toBeVisible();
+  await look(page, "run-setup");
+  await panel.getByRole("button", { name: /^Allow up to \$/ }).click(); await expect(send).toBeEnabled(); await send.click();
+  const result = panel.getByRole("region", { name: "Prompt run", exact: true });
+  await expect(result.getByText("Finished", { exact: true })).toBeVisible(); await expect(result.getByText("4 of 4", { exact: true })).toBeVisible();
+  await expect(result.getByText("1 passed, 1 failed, 2 could not be checked")).toBeVisible(); await expect(result.getByRole("link", { name: "Open results" })).toBeVisible();
+  await expect(panel.getByLabel("Cost limit (USD)")).toHaveValue("0"); await look(page, "run-finished");
+  await page.reload(); await expect(page.getByRole("region", { name: "Prompt run", exact: true }).getByText("4 of 4", { exact: true })).toBeVisible();
+
+  await revise(page, url, first, "Answer the customer politely and mention that returns are accepted for 30 days.\n\nCustomer: {{message}}");
+  await page.goto(`${url}/prompts?prompt=${first.id}&view=revisions`);
+  const compare = page.getByRole("region", { name: "Compare revisions" });
+  await expect(compare.getByText("No answers to compare yet")).toBeVisible(); await expect(compare.locator("ins")).toContainText("mention that returns are accepted for 30 days."); await look(page, "revisions-without-runs");
+  await compare.getByRole("button", { name: "Run on a dataset", exact: true }).click();
+  await panel.getByRole("button", { name: /^Allow up to \$/ }).click(); await panel.getByRole("button", { name: "Send 4 prompts", exact: true }).click(); await expect(result.getByText("Finished", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Compare revisions", exact: true }).click();
+  await expect(compare.getByRole("row", { name: /Revision 1 1 of 4 1 2/ })).toBeVisible(); await expect(compare.getByRole("row", { name: /Revision 2 2 of 4 0 2/ })).toBeVisible(); await look(page, "revisions-compared");
+  await compare.getByRole("link", { name: "Compare case by case" }).click(); await expect(page).toHaveURL(/\/evaluations\/compare\?baseline=.+&candidate=.+/); await expect(page.getByText("Asks for the policy").first()).toBeVisible();
+  await page.goBack(); await expect(compare).toBeVisible(); expect(errors).toEqual([]);
+});
+
+test("the whole journey works from the keyboard, and a run can be stopped", async ({ page, local: { url } }) => {
+  await prompt(page, url, "Refund reply", "{{message}}"); await dataset(page, url, "Slow questions", [{ name: "Answers", input: "hello", rules: [says("Controlled")] }, { name: "Waits", input: "please [hold]", rules: [says("Controlled")] }]);
+  await page.goto(`${url}/prompts`); await page.getByRole("button", { name: "Refund reply Revision 1", exact: true }).focus(); await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Run on a dataset", exact: true }).focus(); await page.keyboard.press("Enter");
+  const allow = page.getByRole("button", { name: /^Allow up to \$/ }); await allow.focus(); await page.keyboard.press("Enter");
+  const send = page.getByRole("button", { name: "Send 2 prompts", exact: true }); await expect(send).toBeEnabled(); await send.focus(); await page.keyboard.press("Enter");
+  await expect(page.getByRole("heading", { name: "Refund reply · revision 1" })).toBeFocused();
+  const result = page.getByRole("region", { name: "Prompt run", exact: true });
+  await expect(result.getByText("Answered", { exact: true }).nth(1)).toBeVisible(); await look(page, "run-running");
+  await result.getByRole("button", { name: "Stop", exact: true }).focus(); await page.keyboard.press("Enter");
+  await expect(result.getByText("You stopped this run.")).toBeVisible(); await expect(result.getByText(/^up to \$0\.00\d\d\. 1 call did not report a cost\.$/)).toBeVisible(); await expect(page.getByRole("heading", { name: "Refund reply · revision 1" })).toBeFocused();
+  await expect(page.getByRole("region", { name: "Earlier prompt runs" }).getByText("Stopped", { exact: true })).toBeVisible(); await expect(result.getByText("This call may have been charged.")).toBeVisible(); await expect(result.getByRole("link", { name: "Open results" })).toHaveCount(0); await look(page, "run-stopped");
+});
+
+test("saved checks are applied to a model comparison, and cut answers and tools cannot be checked", async ({ page, local: { url } }) => {
+  await prompt(page, url, "Refund reply", "Say hello [length]"); await dataset(page, url, "Refund questions", [{ name: "Policy", input: "x", rules: [says("Controlled"), never] }]);
+  await prompt(page, url, "Greeting", "Say hello");
+  for (const [name, words] of [["Greeting", ["Passed", "Could not check"]], ["Refund reply", ["Could not check", "Could not check"]]] as const) {
+    await page.goto(`${url}/prompts`); await page.getByRole("button", { name: `${name} Revision 1`, exact: true }).click(); await page.getByRole("button", { name: "Compare models", exact: true }).click();
+    const workspace = page.getByTestId("comparison-workspace"); await workspace.getByLabel("gpt-4.1", { exact: false }).check(); await workspace.getByRole("button", { name: "Run comparison", exact: true }).click(); await page.getByRole("button", { name: "Confirm run comparison", exact: true }).click();
+    await workspace.getByRole("button", { name: "Apply 2 checks", exact: true }).click();
+    const checked = page.getByRole("article", { name: "Checks for gpt-4.1" }); await expect(checked.getByRole("listitem")).toHaveCount(2);
+    for (const [index, word] of words.entries()) await expect(checked.getByRole("listitem").nth(index)).toContainText(word);
+    await expect(checked).toContainText("never ran your agent"); await look(page, `comparison-checks-${name.toLowerCase().replace(" ", "-")}`);
+  }
+});
+
+test("leaving an unsaved draft asks first, also with the Back button", async ({ page, local: { url } }) => {
+  await prompt(page, url, "Refund reply", "Saved text"); await page.goto(`${url}/prompts`); await page.getByRole("button", { name: "Refund reply Revision 1", exact: true }).click();
+  await page.getByLabel("Template", { exact: true }).fill("Changed text"); await page.goBack();
+  await expect(page.getByRole("alertdialog")).toContainText("Leave unsaved changes?"); await page.getByRole("button", { name: "Keep working", exact: true }).click(); await expect(page.getByLabel("Template", { exact: true })).toHaveValue("Changed text");
+  await page.getByRole("button", { name: "Run on a dataset", exact: true }).click(); await expect(page.getByText("You have unsaved changes. They are not part of revision 1.")).toBeVisible();
+  await page.getByRole("button", { name: "Write", exact: true }).click(); await expect(page.getByLabel("Template", { exact: true })).toHaveValue("Changed text");
+  await page.getByRole("button", { name: "All prompts", exact: true }).click(); await page.getByRole("button", { name: "Discard changes", exact: true }).click(); await expect(page.getByRole("region", { name: "Saved prompts" })).toBeVisible();
+  await page.getByRole("button", { name: "New prompt", exact: true }).click(); await expect(page.getByLabel("Template", { exact: true })).toHaveValue("");
+});
+
+const allowAndSend = async (page: Page, label: string) => { await page.getByRole("button", { name: /^Allow up to \$/ }).click(); await page.getByRole("button", { name: label, exact: true }).click(); };
+
+test("a lost reply never leads to a second paid run", async ({ page, local: { url } }) => {
+  const source = await prompt(page, url, "Refund reply", "{{message}}"); await dataset(page, url, "Questions", [{ name: "One", input: "hello", rules: [says("Controlled")] }]);
+  await page.goto(`${url}/prompts?prompt=${source.id}&view=dataset`);
+  await page.route("**/api/evaluations/prompt-runs", async route => { if (route.request().method() !== "POST") return route.fallback(); await route.fetch(); await route.abort(); }, { times: 1 });
+  await allowAndSend(page, "Send 1 prompt");
+  await expect(page.getByRole("alert")).toContainText("this run may have started"); await expect(page.getByRole("button", { name: "Find the run", exact: true })).toBeInViewport(); await expect(page.getByLabel("Cost limit (USD)")).toBeDisabled(); await expect(page.getByLabel("Longest answer")).toBeDisabled(); await look(page, "lost-reply");
+  await page.getByRole("button", { name: "Find the run", exact: true }).click(); await expect(page.getByRole("region", { name: "Prompt run", exact: true }).getByText("Finished", { exact: true })).toBeVisible();
+  expect(await (await page.request.get(`${url}/api/evaluations/prompt-runs`)).json()).toHaveLength(1);
+});
+
+test("a limit below the possible cost is explained before anything is sent", async ({ page, local: { url } }) => {
+  const source = await prompt(page, url, "Refund reply", "{{message}}"); await dataset(page, url, "Questions", [1, 2, 3].map(index => ({ name: `Case ${index}`, input: `hello ${index}`, rules: [says("Controlled")] })));
+  await page.goto(`${url}/prompts?prompt=${source.id}&view=dataset`); const limit = page.getByLabel("Cost limit (USD)"), send = page.getByRole("button", { name: "Send 3 prompts", exact: true });
+  await limit.fill("0.0001"); await expect(page.getByText(/^One call can cost up to \$/)).toBeVisible(); await expect(send).toBeDisabled();
+  await limit.fill("0.007"); await expect(page.getByText("This limit may not cover every case.")).toBeVisible(); await expect(send).toBeEnabled();
+  await page.getByRole("button", { name: /^Allow up to \$/ }).click(); await expect(limit).toBeFocused(); await expect(page.getByText("This limit may not cover every case.")).toHaveCount(0);
+});
+
+test("revisions filled in different ways are not compared, and a clear removes old results", async ({ page, local: { url } }) => {
+  const source = await prompt(page, url, "Refund reply", "Be {{tone}}: {{message}}"); await dataset(page, url, "Questions", [{ name: "One", input: "hello", rules: [says("Be kind")] }]);
+  const run = async (tone: string) => {
+    await page.getByLabel("{{tone}} is filled with").selectOption("text"); await page.getByLabel("Text for tone").fill(tone); await expect(page.getByLabel("Filled prompt for One")).toContainText(`Be ${tone}`);
+    await allowAndSend(page, "Send 1 prompt"); await expect(page.getByRole("region", { name: "Prompt run", exact: true }).getByText("Finished", { exact: true })).toBeVisible();
+  };
+  await page.goto(`${url}/prompts?prompt=${source.id}&view=dataset`); await run("kind"); await revise(page, url, source, "Be {{tone}}!: {{message}}"); await page.goto(`${url}/prompts?prompt=${source.id}&view=dataset`); await run("rude");
+  await page.getByRole("button", { name: "Compare revisions", exact: true }).click(); await expect(page.getByText("No answers to compare yet")).toBeVisible();
+  await page.getByRole("region", { name: "Compare revisions" }).getByRole("button", { name: "Run on a dataset", exact: true }).click(); await run("kind");
+  await page.getByRole("button", { name: "Compare revisions", exact: true }).click(); await expect(page.getByRole("row", { name: /Revision 2/ })).toBeVisible();
+  await page.request.post(`${url}/api/clear`, { data: {} }); await expect(page.getByRole("row", { name: /Revision 2/ })).toHaveCount(0); await expect(page.getByText("No answers to compare yet")).toBeVisible();
+});
+
+test("a prompt that fails to load can be tried again and never shows another prompt", async ({ page, local: { url } }) => {
+  const first = await prompt(page, url, "Refund reply", "First text"); await prompt(page, url, "Triage label", "Second text"); await page.goto(`${url}/prompts`);
+  await page.route(`**/api/prompts/${first.id}/history`, route => route.fulfill({ status: 500, json: { error: "Prompt request failed." } }), { times: 1 });
+  await page.getByRole("button", { name: "Refund reply Revision 1", exact: true }).click(); await expect(page.getByRole("alert")).toBeVisible(); await expect(page.getByLabel("Template", { exact: true })).toHaveCount(0);
+  await page.getByRole("button", { name: "Refresh prompts", exact: true }).click(); await expect(page.getByLabel("Template", { exact: true })).toHaveValue("First text");
+  await page.getByRole("button", { name: "All prompts", exact: true }).focus(); await page.keyboard.press("Enter"); await expect(page.getByRole("heading", { name: "Prompts", level: 1 })).toBeFocused();
+  await page.getByRole("button", { name: "Triage label Revision 1", exact: true }).focus(); await page.keyboard.press("Enter"); await expect(page.getByRole("heading", { name: "Triage label", level: 1 })).toBeFocused();
+});
+
+daemonTest("without data, a key or a spending limit the page says what to do next", async ({ page, runPhantom: { url } }) => {
+  await page.goto(`${url}/prompts`); await expect(page.getByText("No prompts yet. Save your first template to start its history.")).toBeVisible(); await look(page, "empty");
+  const saved = await prompt(page, url, "Refund reply", "{{message}} {{tone}}"); await page.goto(`${url}/prompts?prompt=${saved.id}&view=dataset`);
+  await expect(page.getByText("No cases to run yet")).toBeVisible(); await look(page, "no-dataset");
+  await dataset(page, url, "Refund questions", [{ name: "Not JSON", input: "plain", rules: [says("a")] }, { name: "JSON", input: '{"tone":"kind"}', rules: [says("a")] }]); await page.reload();
+  const panel = page.getByRole("region", { name: "Run on a dataset" });
+  await expect(panel.getByText("Choose what fills tone.").first()).toBeVisible();
+  await panel.getByLabel("{{tone}} is filled with").selectOption("inputJson"); await panel.getByLabel("Field for tone").fill("tone");
+  await expect(panel.getByText("1 case cannot be sent")).toBeVisible(); await panel.getByText("1 case cannot be sent").click(); await expect(panel.getByText("The input is not JSON that can be read exactly.")).toBeVisible();
+  await expect(panel.getByText(/No OpenAI key is saved|No spending limit is set/)).toBeVisible(); await expect(panel.getByRole("button", { name: "Send 1 prompt", exact: true })).toBeDisabled(); await look(page, "blocked");
+  await page.route("**/api/evaluations/prompt-runs/preview", route => route.fulfill({ status: 500, json: { error: "Evaluation request failed" } })); await panel.getByLabel("Longest answer").fill("100");
+  await expect(panel.getByRole("alert")).toContainText("Evaluation request failed"); await look(page, "preview-error");
+  await page.goto(`${url}/prompts?prompt=${randomUUID()}`); await expect(page.getByRole("alert")).toBeVisible(); await expect(page.getByRole("button", { name: "All prompts", exact: true })).toBeVisible(); await look(page, "not-found");
+});

@@ -29,6 +29,7 @@ test("real Team prompt journey pins revisions, retains conflicts, exports litera
   const roster = await (await page.request.get(`${team.url}/api/team${base}`)).json() as PromptPage, id = roster.items[0].id;
   const source = await (await page.request.get(`${team.url}/api/team${base}/${id}/revisions/1`)).json() as PromptRevision; expect(source.template).toBe(template); expect(source.templateSha256).toBe(createHash("sha256").update(template).digest("hex"));
   const literal = '$& $$ \\ {{later}} <img src="https://untrusted.example.invalid/pixel">';
+  for (const name of ["Run on a dataset", "Compare revisions"]) await expect(page.getByRole("button", { name, exact: true })).toHaveCount(0);
   await page.getByLabel("topic", { exact: true }).fill(literal); await page.getByRole("button", { name: "Compile revision 1", exact: true }).click(); await expect(page.getByTestId("prompt-compiled")).toHaveText(`Review ${literal}.\nJSON: {"outer":{"ok":true}}`); await expect(page.locator("img[src*='untrusted.example.invalid']")).toHaveCount(0);
   await page.getByLabel("Template", { exact: true }).fill("Second: {{topic}}"); await page.getByRole("button", { name: "Save new revision", exact: true }).click(); await expect(page.getByRole("button", { name: "Compile revision 2", exact: true })).toBeEnabled();
   await page.getByRole("button", { name: "Revision 1", exact: true }).click(); await expect(page.getByLabel("Template", { exact: true })).toHaveValue(template); await expect(page.getByLabel("Template", { exact: true })).toBeDisabled();
