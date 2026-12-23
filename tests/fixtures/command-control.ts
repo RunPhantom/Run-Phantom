@@ -96,14 +96,13 @@ await play({
     // The Enter key sends a carriage return. A Windows console does not take a line feed for it and would wait forever.
     for (const [answer, code] of [["n\r", 2], ["\r", 2], ["\u0003", 2], ["y\r", 0]] as const) {
       let shown = "", answered = false;
-      // Bun closes a terminal of its own as soon as the command ends. On Windows that can wait forever for output that nobody reads any more.
+      // It stays open after the command, so that its last lines still arrive.
       const terminal = new Bun.Terminal({ cols: 120, rows: 40, data(terminal, data) { shown += Buffer.from(data).toString(); if (!answered && /Start 1 run\?\s*\[y\/N\]/.test(visible(shown))) { answered = true; terminal.write(answer); } } });
       terminal.unref();
       const child = Bun.spawn([...command, "eval", "exec", target, "--url", origin(), "--trace-wait", "1", "--", ...AGENT], { cwd: directory, terminal, env: { HOME: os.homedir(), USERPROFILE: os.homedir(), PATH: process.env.PATH!, TERM: "xterm", ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) } });
       let stall = "";
       const timer = setTimeout(() => { stall = answered ? "no end after the answer" : "the question was not seen"; child.kill("SIGKILL"); }, deadline - Date.now()), ended = await child.exited;
       clearTimeout(timer); assert.equal(stall, "", JSON.stringify(shown)); assert.equal(ended, code, JSON.stringify(shown));
-      // The last lines can arrive after the command has ended.
       await until(async () => visible(shown), text => /Nothing was started|Passed/.test(text), 10_000);
       const painted = shown; shown = visible(painted);
       assert.equal(calls().length, code ? 0 : 1, shown); assert.match(shown, code ? /Nothing was started/ : /Passed/);
