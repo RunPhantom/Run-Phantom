@@ -266,6 +266,25 @@ test("a comparison link shows its case, or says why another one is shown", async
   await expect(pane.getByRole("alert")).toContainText("The linked case is not part of this comparison. Another case is shown.");
 });
 
+test("the case list stays where a keyboard reader went when the window changes", async ({ page, request, runPhantom: { url } }) => {
+  const { dataset, after } = await seedShop(request, url), pane = comparison(page), list = pane.getByRole("list", { name: "Compared cases" }), rows = list.getByRole("button");
+  await page.setViewportSize({ width: 390, height: 844 });
+  const inSight = () => list.evaluate(box => { const row = document.activeElement!.getBoundingClientRect(), frame = box.getBoundingClientRect(); return row.top >= frame.top && row.bottom <= frame.bottom; });
+  await page.goto(`${url}/evaluations/compare?candidate=${after.id}&change=all&case=${dataset.cases[0].id}`);
+  await rows.first().focus();
+  for (let step = 1; step < 10; step++) await page.keyboard.press("Tab");
+  await expect(rows.nth(9)).toBeFocused(); expect(await inSight()).toBe(true);
+  await page.setViewportSize({ width: 420, height: 844 });
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  expect(await inSight()).toBe(true);
+  await page.goto(`${url}/evaluations/compare?candidate=${after.id}&change=all&case=${dataset.cases[0].id}`);
+  await rows.first().focus(); await page.keyboard.press("End");
+  await expect.poll(() => list.evaluate(box => box.scrollTop)).toBeGreaterThan(300);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  expect(await list.evaluate(box => box.scrollTop)).toBeGreaterThan(300);
+});
+
 test("choosing a case keeps the whole list when nothing regressed", async ({ page, request, runPhantom: { url } }) => {
   const names = ["Track a parcel", "Say which card was charged", "Find a lost invoice"], pane = comparison(page), evidence = pane.getByRole("group", { name: "Case evidence" });
   const dataset = await createDataset(request, url, "Support agent", names.map(name => ({ name, input: `${name}, please.`, rules: [says("Friday")] })));

@@ -153,7 +153,7 @@ export function CaseReview({ cases, baseline, candidate, candidatePasses, select
   const position = useRef(at);
   position.current = at;
   // The list scrolls on its own, so a linked case far down would be selected but out of sight. Rows still grow when a font
-  // arrives late, so this follows their size until the reader scrolls the list.
+  // arrives late, so this follows their size until the reader moves in the list.
   useEffect(() => {
     const box = list.current;
     if (!box) return;
@@ -162,10 +162,10 @@ export function CaseReview({ cases, baseline, candidate, candidatePasses, select
       if (row && (row.offsetTop < box.scrollTop || row.offsetTop + row.offsetHeight > box.scrollTop + box.clientHeight)) box.scrollTop = row.offsetTop - (box.clientHeight - row.offsetHeight) / 2;
     };
     show();
-    const sizes = new ResizeObserver(show), stop = () => sizes.disconnect(), scrolls = ["wheel", "touchmove", "pointerdown"];
+    const sizes = new ResizeObserver(show), stop = () => sizes.disconnect(), moves = ["wheel", "touchmove", "pointerdown", "keydown", "focusin"];
     for (const item of [box, ...box.children]) sizes.observe(item);
-    for (const name of scrolls) box.addEventListener(name, stop, { passive: true });
-    return () => { stop(); for (const name of scrolls) box.removeEventListener(name, stop); };
+    for (const name of moves) box.addEventListener(name, stop, { passive: true });
+    return () => { stop(); for (const name of moves) box.removeEventListener(name, stop); };
   }, [selected.caseId, cases.length]);
   function select(index: number, focus: boolean) {
     const next = cases[index];
