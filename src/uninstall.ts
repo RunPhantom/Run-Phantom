@@ -447,7 +447,8 @@ async function wipeState(
     for (const entry of fs.readdirSync(root)) {
       // This command holds the lock of the daemon, and removes that file when it lets go.
       if (!opts.dryRun && entry === "runphantom.db.hook-owner.lock") continue;
-      if (/^replay-.*\.log$/.test(entry) || /^runphantom\.db\.[\w.-]+\.lock$/.test(entry)) {
+      // A crash while a key is saved can leave the temporary file with it.
+      if (/^replay-.*\.log$/.test(entry) || /^\.secrets\.json\..+\.tmp$/.test(entry) || /^runphantom\.db\.[\w.-]+\.lock$/.test(entry)) {
         await removePath(path.join(root, entry), "Run Phantom state", opts);
       }
     }

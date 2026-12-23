@@ -13,7 +13,7 @@ const uninstall = (wipe: boolean, dryRun = false) => runUninstall({ homeDir: hom
 beforeEach(() => {
   home = realpathSync(mkdtempSync(path.join(tmpdir(), "rp-uninstall-wipe-")));
   delete process.env[STORE];
-  for (const name of ["secrets.json", "agent-provider.json", "local-judge.json", "dataset-execution-policy.json", "active-workspace.json", "runphantom.db", "runphantom.db.hook-owner.lock", "runphantom.db.comparison-owner.lock", "replay-shop.log"]) write(name);
+  for (const name of ["secrets.json", "agent-provider.json", "local-judge.json", "dataset-execution-policy.json", "active-workspace.json", "runphantom.db", "runphantom.db.hook-owner.lock", "runphantom.db.comparison-owner.lock", "replay-shop.log", ".secrets.json.123.abc.tmp"]) write(name);
   write("ui-cache", "1.0.0", "index.html"); write("browser-artifacts", "page.png"); write("bin", "runphantom");
 });
 afterEach(() => { if (prior === undefined) delete process.env[STORE]; else process.env[STORE] = prior; rmSync(home, { recursive: true, force: true }); });
