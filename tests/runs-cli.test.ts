@@ -12,7 +12,7 @@ const NOW = Date.now(), PASSED = "aaaa1111" + "0".repeat(23) + "1", FAILED = "aa
 const ESCAPE = "\u001b]0;owned\u0007\u001b[2J";
 let directory: string, url: string, close: () => Promise<void>;
 
-const LONG_A = "cccc4444" + "0".repeat(23) + "4", LONG_B = "dddd5555" + "0".repeat(23) + "5", MANY = "eeee6666" + "0".repeat(23) + "6", OUTPUT_ONLY = "ffff7777" + "0".repeat(23) + "7", TIMED = "ffff8888" + "0".repeat(23) + "8";
+const LONG_A = "cccc4444" + "0".repeat(23) + "4", LONG_B = "dddd5555" + "0".repeat(23) + "5", MANY = "eeee6666" + "0".repeat(23) + "6", OUTPUT_ONLY = "ffff7777" + "0".repeat(23) + "7", SHAPES = "ffff9999" + "0".repeat(23) + "9", TIMED = "ffff8888" + "0".repeat(23) + "8";
 interface Step { name: string; ms: number; parent?: number; attributes?: Record<string, string | number>; error?: string }
 function trace(id: string, startedAt: number, steps: Step[]) {
   const span = (at: number) => `${id.slice(0, 4)}${String(at + 1).padStart(12, "0")}`;
@@ -44,6 +44,8 @@ beforeAll(async () => {
     ...[LONG_A, LONG_B].map(id => trace(id, NOW - 10 * 86_400_000, [{ name: "invoke_agent long", ms: 2000, attributes: agent }, ...Array.from({ length: 120 }, (_, at) => ({
       name: `tool_${at}`, ms: 5, parent: 0, attributes: { ...tool("{}", at === 100 ? `${"same ".repeat(60)}${id === LONG_A ? "left" : "right"}` : "r"), "gen_ai.tool.name": `tool_${at}` } }))])),
     trace(OUTPUT_ONLY, NOW - 12 * 86_400_000, [{ name: "invoke_agent pay", ms: 1200, attributes: agent }, { name: "pay", ms: 5, parent: 0, attributes: { ...tool("{}", "Card declined: insufficient funds"), "gen_ai.tool.name": "pay" }, error: " " }, { name: "refund", ms: 5, parent: 0, attributes: { ...tool("{}", ""), "gen_ai.tool.name": "refund" }, error: " " }]),
+    trace(SHAPES, NOW - 14 * 86_400_000, [{ name: "invoke_agent shapes", ms: 1200, attributes: agent }, ...[JSON.stringify({ isError: true, content: [{ type: "text", text: "Order A9 not found" }] }), JSON.stringify({ status: "declined", code: "NO_FUNDS" }), "[\"bad\"]", "null"]
+      .map((output, at) => ({ name: `shape_${at}`, ms: 5, parent: 0, attributes: { ...tool("{}", output), "gen_ai.tool.name": `shape_${at}` }, error: " " }))]),
     trace(TIMED, NOW - 13 * 86_400_000, [{ name: "invoke_agent pay", ms: 1204, attributes: agent }]),
     trace(MANY, NOW - 11 * 86_400_000, [{ name: "invoke_agent many", ms: 2000, attributes: agent }, ...Array.from({ length: 60 }, (_, at) => ({ name: `level_${at}`, ms: 900 - at, parent: at, error: `boom ${at}. Details ${at}` }))]),
   ]) expect((await fetch(`${url}/v1/traces`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).status).toBe(200);
@@ -84,7 +86,7 @@ describe("runs in the terminal", () => {
   });
   test("says when nothing matches and when the list goes on", async () => {
     expect((await runs(["--search", "nothing holds this"])).out).toBe("No runs match.\n");
-    expect((await runs(["--limit", "2"])).out).toContain("2 of 8 runs.");
+    expect((await runs(["--limit", "2"])).out).toContain("2 of 9 runs.");
   });
   test("shows why a run failed: the step inside, not the agent around it", async () => {
     const { out } = await runs(["show", "last-failed"]);
@@ -129,6 +131,12 @@ describe("runs in the terminal", () => {
     const { out } = await runs(["show", OUTPUT_ONLY]);
     expect(out).toMatch(/Failed steps: 2\n.* pay: Card declined: insufficient funds\n.* refund: no reason was recorded\n/);
     expect((await runs(["show", OUTPUT_ONLY, "--step", "ffff000000000002"])).out).toContain("Reason: Card declined: insufficient funds\n");
+  });
+  test("never says that nothing was recorded when the output holds something", async () => {
+    const { out } = await runs(["show", SHAPES]);
+    expect(out).toContain("shape_0: Order A9 not found\n");
+    expect(out).toContain('shape_1: the output starts with {"status":"declined","code":"NO_FUNDS"}\n');
+    expect(out).toContain('shape_2: the output starts with ["bad"]\n');
   });
   test("shows a small difference in time", async () => {
     expect((await runs(["compare", OUTPUT_ONLY, TIMED])).out).toMatch(/invoke_agent pay 1200 ms -> 1204 ms/);

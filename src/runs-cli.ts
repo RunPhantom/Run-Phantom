@@ -211,6 +211,14 @@ export function stepTree<T extends { id: string; parent_id: string | null }>(ste
 const payload = (daemon: Daemon, run: RunListRow, id: string, target: "input" | "output") =>
   daemon.read<Payload>(`/api/spans/${encodeURIComponent(id)}/payload?${new URLSearchParams({ target, run_id: run.id, max_chars: String(LIMIT.payload), format: "text" })}`);
 
+/** The text of a tool result that is a list of blocks, as MCP servers return it. */
+function resultText(value: unknown): string {
+  try {
+    const { content } = JSON.parse(String(value)) as { content?: unknown };
+    return Array.isArray(content) ? content.map(block => (block as { text?: unknown } | null)?.text).filter(text => typeof text === "string").join("\n") : "";
+  } catch { return ""; }
+}
+
 /** The recorded reason, whole if the step reported one, or else what Home says. */
 async function reason(daemon: Daemon, run: RunListRow, id: string): Promise<string> {
   const step = await daemon.read<{ attributes: string | null }>(`/api/spans/${encodeURIComponent(id)}?${new URLSearchParams({ run_id: run.id })}`);
@@ -220,7 +228,8 @@ async function reason(daemon: Daemon, run: RunListRow, id: string): Promise<stri
   if (reported !== undefined) return flat(reported);
   // Many tools say why only in their output. Half of a long JSON output cannot be read, and then the output itself has to be.
   const output = await payload(daemon, run, id, "output"), why = errorMessage({ attributes: step.attributes, output_payload: typeof output.value === "string" ? output.value : null });
-  return flat(why) || "no reason was recorded";
+  const said = flat(why) || flat(resultText(output.value));
+  return said || (output.total_chars > 0 ? `the output starts with ${line(typeof output.value === "string" ? output.value : JSON.stringify(output.value), 200)}` : "no reason was recorded");
 }
 
 /** Failed steps without a failed step inside them. A parent usually fails because of what is inside it. */
