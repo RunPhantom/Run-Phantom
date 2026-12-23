@@ -77,7 +77,7 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
   const run = listed ?? older.data, agent = run ? agentOf(run) : snapshot?.runName ?? "", knownAgents = useMemo(() => [...new Set(runs.data?.map(agentOf))], [runs.data]);
   const linkedDataset = source.datasetId;
   // Until the agent is known, the dataset that is filled in may be the wrong one.
-  const findingAgent = !saved && !!runId && datasetChoice === null && (runs.isLoading || older.isLoading);
+  const lookingUp = !saved && !!runId && (runs.isLoading || older.isLoading), findingAgent = lookingUp && datasetChoice === null;
   const datasetId = datasetChoice ?? (datasets.some(item => item.id === linkedDataset) ? linkedDataset : datasetToOffer(agent, datasets, knownAgents)) ?? NEW_DATASET, dataset = datasets.find(item => item.id === datasetId);
   const datasetName = newName ?? (agent ? `${agent} cases`.slice(0, L.MAX_NAME) : "");
   const failedTools = [...new Set(snapshot?.tools.filter(tool => tool.error && tool.name !== "Unavailable").map(tool => tool.name))];
@@ -183,7 +183,7 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
       {!saved && <Field label="Dataset"><Select value={datasetId} onChange={event => { setDatasetChoice(event.target.value); setProblem(null); }}>
         {datasets.map(item => <option key={item.id} value={item.id} disabled={item.caseCount >= L.MAX_CASES}>{item.name} · {item.caseCount >= L.MAX_CASES ? "full" : plural(item.caseCount, "case")}</option>)}
         <option value={NEW_DATASET}>New dataset…</option></Select></Field>}
-      {!saved && datasetId === NEW_DATASET && <Field label="Dataset name"><Input value={datasetName} maxLength={L.MAX_NAME} placeholder="Support agent" onChange={event => { setNewName(event.target.value); setProblem(null); }} /></Field>}
+      {!saved && datasetId === NEW_DATASET && <Field label="Dataset name"><Input value={datasetName} disabled={newName === null && (lookingUp || !agent && evidence.isLoading)} maxLength={L.MAX_NAME} placeholder="Support agent" onChange={event => { setNewName(event.target.value); setProblem(null); }} /></Field>}
       <Field label="Source run"><Select value={runId} onChange={event => { setRunId(event.target.value); setSpanId(""); setGoodChoice(null); setProblem(null); setOwnInput(!event.target.value || ownInput && !!input.trim()); }}>
         <option value="">No run. I write the input myself</option>
         {runId && !runs.data?.some(item => item.id === runId) && <option value={runId}>{runGone ? "Deleted run" : snapshot?.runName ?? "This run"}</option>}

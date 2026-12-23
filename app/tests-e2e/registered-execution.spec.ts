@@ -129,7 +129,7 @@ test.describe("registered agents on a private local profile", () => {
       await start(page).click();
       await expect(results(page).getByRole("status")).toBeFocused();
       await expect(results(page).getByRole("status")).toContainText("Execution completed", { timeout: 15_000 });
-      await expect(results(page)).toContainText("Captured grading: pass");
+      await expect(results(page).locator("li .evaluation-outcome")).toHaveText("Passed");
       await expect(results(page)).toContainText("Attempt 1: Request failed");
       await expect(results(page)).toContainText("Attempt 2: Response received");
       await expect(results(page).getByRole("link", { name: "Open newly captured run" })).toHaveAttribute("href", "/runs/" + freshId);
@@ -230,7 +230,7 @@ test.describe("registered agents on a private local profile", () => {
       await results(page).getByRole("button", { name: "Cancel remaining work" }).click();
       await expect(results(page).getByRole("status")).toContainText("Execution cancelled");
       await expect(results(page)).toContainText("External side effects may have occurred");
-      await expect(results(page)).toContainText("Captured grading: inconclusive");
+      await expect(results(page).locator("li .evaluation-outcome")).toHaveText("Could not check");
       await results(page).getByRole("button", { name: "Refresh execution" }).click();
       await expect(results(page).getByRole("status")).toContainText("Execution cancelled");
       expect(calls).toHaveLength(1);

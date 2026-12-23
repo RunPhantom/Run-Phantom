@@ -377,7 +377,7 @@ test("release audit: settings tabs, secrets, agents, and 320px reflow work end t
   await agentsPanel.getByLabel("Agent name").fill("test-agent");
   await agentsPanel.getByLabel("Replay endpoint URL").fill("http://127.0.0.1:65530/replay");
   await agentsPanel.getByRole("button", { name: "Add agent endpoint" }).click();
-  await expect(agentsPanel.getByText("test-agent", { exact: true })).toBeVisible();
+  await expect(agentsPanel.locator("span").getByText("test-agent", { exact: true })).toBeVisible();
   await agentsPanel.getByRole("button", { name: "Remove test-agent" }).click();
   await expect(agentsPanel.getByText("test-agent", { exact: true })).toHaveCount(0);
 
