@@ -24,9 +24,11 @@ export function outcomeSentence(run: ConversationRecord): string {
   const sent = run.turns.filter(turn => turn.sideEffects === "may_have_occurred").length, last = `turn ${Math.max(1, sent)}`;
   const rest = run.turns.length - sent, later = rest > 0 ? ` ${rest === 1 ? `Turn ${run.turns.length} was` : `The ${rest} turns after it were`} not sent.` : "";
   const unchecked = run.turns.filter(turn => turn.status === "notChecked").length;
+  // Every check could be made, so the turn lost its result only afterwards.
+  const withdrawn = run.verdict === "inconclusive" && run.turns.some(turn => turn.status === "inconclusive" && turn.checks.every(check => check.status !== "inconclusive"));
+  if (withdrawn && (run.stopReason === "allTurnsPlayed" || run.stopReason === "playerFinished")) return "A trace changed after it was checked, so this result no longer counts.";
   switch (run.stopReason) {
-    case "allTurnsPlayed": return run.verdict === "pass" ? unchecked ? `${plural(sent - unchecked, "turn")} passed. ${plural(unchecked, "turn")} had no checks.` : sent === 1 ? "The turn passed." : `All ${sent} turns passed.`
-      : "A trace changed after it was checked, so this result no longer counts.";
+    case "allTurnsPlayed": return unchecked ? `${plural(sent - unchecked, "turn")} passed. ${plural(unchecked, "turn")} had no checks.` : sent === 1 ? "The turn passed." : `All ${sent} turns passed.`;
     case "checkFailed": return `A check failed at ${last}.${later}`;
     case "evidenceMissing": return `Stopped at ${last}, because a trace could not be checked.${later}`;
     case "agentFailed": return run.turns[sent - 1]?.status !== "inconclusive" ? `Turn ${sent + 1} was not sent, because the agent is no longer allowed.` : `The agent did not finish ${last}.${later}`;

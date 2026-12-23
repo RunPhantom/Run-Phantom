@@ -7,6 +7,7 @@ import { ConfirmDialog } from "../../ui/confirm-dialog";
 import { Field, Input, Textarea } from "../../ui/input";
 import { SegmentedControl } from "../../ui/tabs";
 import { ChecksEditor } from "./ChecksEditor";
+import { TooLong } from "./TooLong";
 import { checkSentence } from "../check-text";
 import { newTurn, NO_ERRORS, same, type ConversationDraft, type ReplyMode, type TurnDraft } from "./conversation-draft";
 
@@ -57,14 +58,16 @@ function TurnEditor({ turn, index, count, onChange, onMove, onRemove }: { turn: 
       </span>}
     </div>
     <Field label="User says" htmlFor={`${id}-user`}>
-      <Textarea ref={user} id={`${id}-user`} aria-label={`User says, turn ${n}`} rows={2} maxLength={CONVERSATION_LIMITS.TEXT} value={turn.user} onFocus={() => { placed.current = true; }} onChange={event => onChange({ ...turn, user: event.target.value })} />
+      <Textarea ref={user} id={`${id}-user`} aria-label={`User says, turn ${n}`} rows={2} value={turn.user} onFocus={() => { placed.current = true; }} onChange={event => onChange({ ...turn, user: event.target.value })} />
+      <TooLong text={turn.user} max={CONVERSATION_LIMITS.TEXT} />
     </Field>
     {index > 0 && !turn.user.includes(PREVIOUS_REPLY) && <Button variant="link" size="sm" className="conversation-insert" onClick={insertReply}>Insert the agent's previous reply</Button>}
     <div className="grid gap-2">
       <span className="rp-field-label" id={`${id}-mode`}>Expected reply</span>
       <SegmentedControl<ReplyMode> size="sm" label={`Expected reply of turn ${n}`} options={MODES} value={turn.mode} onChange={mode => onChange({ ...turn, mode })} />
-      {turn.mode !== "none" && <Textarea rows={2} maxLength={4096} aria-label={turn.mode === "equals" ? `Exact reply of turn ${n}` : `Text in the reply of turn ${n}`}
+      {turn.mode !== "none" && <Textarea rows={2} aria-label={turn.mode === "equals" ? `Exact reply of turn ${n}` : `Text in the reply of turn ${n}`}
         placeholder={turn.mode === "equals" ? "The whole reply, word for word" : "Text that must appear in the reply"} value={turn.reply} onChange={event => onChange({ ...turn, reply: event.target.value })} />}
+      {turn.mode !== "none" && <TooLong text={turn.reply} max={CONVERSATION_LIMITS.TEXT} />}
       {turn.mode === "none" && !!turn.reply.trim() && <p role="status" className="evaluation-meta">Saving removes the reply you wrote, because it is not checked.</p>}
     </div>
     <ChecksEditor label="Other checks" where={`turn ${n}`} value={turn} limit={turn.mode === "none" ? 8 : 7} onChange={checks => onChange({ ...turn, ...checks })} />

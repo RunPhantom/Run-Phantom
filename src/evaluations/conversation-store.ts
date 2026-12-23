@@ -68,8 +68,16 @@ export class ConversationStore {
       throw error;
     }
   }
-  /** Withdraws a pass for good when its evidence no longer stands. Throws when that could not be written down. */
-  stillPasses(id: string, carriers: readonly string[]): boolean {
+  /**
+   * Withdraws a pass for good when its evidence no longer stands. Throws when that could not be written down. Without
+   * `write` it is only remembered, because every try on a busy database takes a while.
+   */
+  stillPasses(id: string, carriers: readonly string[], write = true): boolean {
+    if (!write) {
+      const saved = this.#read(id), run = this.#corrected({ ...saved, run: this.#unwritten.get(id) ?? saved.run }, carriers);
+      if (run !== saved.run) this.#unwritten.set(id, run);
+      return true;
+    }
     return this.#withdraw(this.#read(id), carriers).verdict === "pass";
   }
   /** What to watch for each saved pass. */
