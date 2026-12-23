@@ -214,10 +214,22 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     && !ancestry.get(view.row.id)?.some((ancestor) => ancestor.row.span_type === "AGENT_ROOT" || ancestor.row.span_type === "TOOL_CALL"));
   // A subagent captured as a run of its own is the agent of that run.
   const isSubagent = (view: SpanView) => !!view.row.parent_span_id && (view.row.name === "agent.subagent" || view.attrs["runphantom.agent.role"] === "subagent" || !!view.attrs["runphantom.agent.parent_id"]);
-  const mainGenerations = generations.filter((view) => view.row.name !== "agent.subagent" && view.attrs["runphantom.agent.role"] !== "subagent"
+  const generationsOf = (agents: readonly SpanView[]) => generations.filter((view) => view.row.name !== "agent.subagent" && view.attrs["runphantom.agent.role"] !== "subagent"
     && !view.attrs["runphantom.agent.parent_id"] && !ancestry.get(view.row.id)?.some((ancestor) => ancestor.row.span_type === "TOOL_CALL"
       || ancestor.row.name === "agent.subagent" || ancestor.attrs["runphantom.agent.role"] === "subagent"
-      || ancestor.row.span_type === "AGENT_ROOT" && !agentRoots.includes(ancestor)));
+      || ancestor.row.span_type === "AGENT_ROOT" && !agents.includes(ancestor)));
+  let mainGenerations = generationsOf(agentRoots);
+  // Some SDKs put a workflow agent around the agent that does the work. Two agents inside it could be a pipeline, so then nobody can say whose reply counts.
+  let innerAgent: SpanView | undefined;
+  if (!mainGenerations.length && agentRoots.length === 1) {
+    const inner = views.filter((view) => view.row.span_type === "AGENT_ROOT" && view !== agentRoots[0] && !isSubagent(view)
+      && ancestry.get(view.row.id)!.every((ancestor) => ancestor === agentRoots[0] || ancestor.row.span_type !== "AGENT_ROOT" && ancestor.row.span_type !== "TOOL_CALL" && !isSubagent(ancestor)));
+    if (inner.length === 1) { innerAgent = inner[0]; mainGenerations = generationsOf([agentRoots[0], innerAgent]); }
+  }
+  const agentsWith = (text: "input" | "output") => {
+    const own = agentRoots.filter((view) => view[text] !== null);
+    return own.length || !innerAgent || innerAgent[text] === null ? own : [innerAgent];
+  };
   const generationProvenanceKnown = generations.every((view) => view.attrsAvailable
     && ancestry.get(view.row.id)!.every((ancestor) => ancestor.attrsAvailable));
 
@@ -229,7 +241,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     if (selected.output === null) throw new EvaluationError("Selected response span has no readable output payload");
     source = "selected";
   } else {
-    const rootOutputs = agentRoots.filter((view) => view.complete && view.output !== null);
+    const rootOutputs = agentsWith("output").filter((view) => view.complete);
     if (rootOutputs.length === 1) { selected = rootOutputs[0]; source = "agentRoot"; }
     else if (rootOutputs.length > 1) warn("Multiple agent roots contain output; select the intended response span.");
     else if (generationProvenanceKnown) {
@@ -249,7 +261,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
   if (selected && (safeOutput.redacted || safeOutput.truncated || safeOutput.value === null)) warn("Selected response is redacted, truncated or unavailable.");
   if (selected?.outputCompletion === "unconfirmed") warn("The selected response lacks trustworthy completion evidence; its captured output remains inspectable but completion is unknown.");
   let input: string | null = null;
-  const rootInputs = agentRoots.filter((view) => view.input !== null);
+  const rootInputs = agentsWith("input");
   if (rootInputs.length === 1) {
     if (hasNonTextPrompt(rootInputs[0].input)) warn("Captured input contains unsupported non-text content; input matching is unavailable.");
     else input = text(rootInputs[0].input);

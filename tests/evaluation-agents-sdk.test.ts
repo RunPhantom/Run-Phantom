@@ -1,0 +1,71 @@
+import { describe, expect, test } from "bun:test";
+import type { Rule, SnapshotRun, SnapshotSpan } from "../src/evaluations/protocol";
+import { evaluateRule } from "../src/evaluations/rules";
+import { snapshotRun } from "../src/evaluations/snapshot";
+import { parseOtlpRequest } from "../src/parse";
+
+const RUN: SnapshotRun = { id: "a".repeat(32), name: "Agent workflow", last_updated_at: 10 };
+const QUESTION = "Where is order A1002?", REPLY = "Order A1002 is in transit.", CALL = "call_4pHVD1kR1S0UndCWH2Hq96LX";
+const never = (name: string): Rule => ({ kind: "tools", operation: "forbidden", names: [name] });
+const says = (value: string): Rule => ({ kind: "output", operation: "contains", value });
+type Values = Record<string, unknown>;
+interface Step { id: number; parent?: number; name: string; at: number; end: number; values: Values }
+const spanId = (id: number) => id.toString(16).padStart(16, "0");
+
+/** The counters of hosted tools that every Responses API reply carries, as recorded on 23 December 2026. */
+const counters = (searches: number) => ({ image_gen: { input_tokens: 0, input_tokens_details: { image_tokens: 0, text_tokens: 0 }, output_tokens: 0, total_tokens: 0, cached_tokens: null }, web_search: { num_requests: searches } });
+const response = (output: unknown[], searches = 0) => JSON.stringify({ id: "resp_1", object: "response", model: "gpt-4.1-mini", status: "completed", instructions: "You are a support agent.", output, parallel_tool_calls: true, tool_choice: "auto",
+  tools: [{ type: "function", name: "lookup_order", parameters: { type: "object", properties: {} } }, { type: "function", name: "issue_refund", parameters: { type: "object", properties: {} } }], tool_usage: counters(searches), usage: { input_tokens: 84, output_tokens: 18, total_tokens: 102 } });
+const model = (values: Values): Values => ({ "openinference.span.kind": "LLM", "llm.model_name": "gpt-4.1-mini", "llm.system": "openai", "input.value": JSON.stringify([{ role: "user", content: QUESTION }]), "llm.input_messages.0.message.role": "user", "llm.input_messages.0.message.content": QUESTION, ...values });
+const says_ = (text: string): Values => model({ "output.value": response([{ type: "message", role: "assistant", status: "completed", content: [{ type: "output_text", text, annotations: [] }] }]), "llm.output_messages.0.message.role": "assistant", "llm.output_messages.0.message.content": text });
+const asks = (searches = 0): Values => model({ "output.value": response([{ type: "function_call", name: "lookup_order", call_id: CALL, arguments: "{\"order_id\":\"A1002\"}", status: "completed" }], searches), "llm.output_messages.0.message.role": "assistant",
+  "llm.output_messages.0.message.tool_calls.0.tool_call.id": CALL, "llm.output_messages.0.message.tool_calls.0.tool_call.function.name": "lookup_order", "llm.output_messages.0.message.tool_calls.0.tool_call.function.arguments": "{\"order_id\":\"A1002\"}" });
+const agent = (id: number, parent: number | undefined, name: string, at: number, end: number, values: Values = {}): Step => ({ id, parent, name, at, end, values: { "openinference.span.kind": "AGENT", ...values } });
+const chain = (id: number, parent: number, name: string, at: number, end: number): Step => ({ id, parent, name, at, end, values: { "openinference.span.kind": "CHAIN" } });
+const tool = (id: number, parent: number, name: string, at: number, end: number): Step => ({ id, parent, name, at, end, values: { "openinference.span.kind": "TOOL", "tool.name": name, "input.value": "{\"order_id\":\"A1002\"}", "output.value": "in transit" } });
+
+/** What OpenInference sends for one run of the OpenAI Agents SDK: a workflow agent without text around the agent. */
+const run = (searches = 0): Step[] => [agent(1, undefined, "Agent workflow", 0, 100), chain(2, 1, "Agent workflow", 0, 100), agent(3, 2, "support", 1, 99), chain(4, 3, "turn", 2, 50),
+  { id: 5, parent: 4, name: "response", at: 3, end: 30, values: asks(searches) }, tool(6, 4, "lookup_order", 31, 40), chain(7, 3, "turn", 51, 98), { id: 8, parent: 7, name: "response", at: 52, end: 97, values: says_(REPLY) }];
+function snapshot(steps: Step[]) {
+  const nanos = (ms: number) => String(BigInt(1_798_000_000_000 + ms) * 1_000_000n);
+  const spans = parseOtlpRequest({ resourceSpans: [{ scopeSpans: [{ spans: steps.map(step => ({ traceId: RUN.id, spanId: spanId(step.id), parentSpanId: step.parent === undefined ? undefined : spanId(step.parent), name: step.name,
+    startTimeUnixNano: nanos(step.at), endTimeUnixNano: nanos(step.end), status: { code: 1 }, attributes: Object.entries(step.values).map(([key, value]) => ({ key, value: { stringValue: String(value) } })) })) }] }] });
+  return snapshotRun(RUN, spans.map((span): SnapshotSpan => ({ id: span.spanId, run_id: RUN.id, parent_span_id: span.parentSpanId ?? null, name: span.name, span_type: span.spanType, status: span.status, input_payload: span.inputPayload ?? null, output_payload: span.outputPayload ?? null,
+    start_time_ms: span.startTimeMs, end_time_ms: span.endTimeMs, duration_ms: span.durationMs, model: span.model, provider: span.provider, attributes: JSON.stringify(span.attributes) })));
+}
+
+describe("a run of the OpenAI Agents SDK, as OpenInference records it", () => {
+  test("has the question and the reply of the one agent inside its workflow", () => {
+    const seen = snapshot(run());
+    expect(seen).toMatchObject({ complete: true, input: QUESTION, output: { value: REPLY, spanId: spanId(8), source: "terminalGeneration", complete: true } });
+    expect(evaluateRule(says("in transit"), seen).status).toBe("pass");
+    expect(evaluateRule(says("refunded"), seen).status).toBe("fail");
+  });
+
+  test("proves which tools were not called, although each reply counts the hosted tools", () => {
+    const seen = snapshot(run());
+    expect(evaluateRule(never("issue_refund"), seen).status).toBe("pass");
+    expect(evaluateRule(never("lookup_order"), seen).status).toBe("fail");
+    expect(seen.metrics.toolCalls).toBe(1);
+  });
+
+  test("leaves a hosted search open that is counted and not listed", () => {
+    expect(evaluateRule(never("web_search"), snapshot(run(2))).status).toBe("inconclusive");
+  });
+
+  test("chooses no reply when the workflow passes the question on to a second agent", () => {
+    const steps = [...run(), agent(9, 2, "critic", 100, 120), { id: 10, parent: 9, name: "response", at: 101, end: 119, values: says_("Looks good.") }].map(step => step.id < 3 ? { ...step, end: 121 } : step);
+    expect(snapshot(steps)).toMatchObject({ input: null, output: { value: null, source: "unavailable" } });
+  });
+
+  test("never takes the reply of a nested agent when the outer agent answers itself", () => {
+    const steps = [...run(), { id: 9, parent: 1, name: "response", at: 100, end: 110, values: says_("The outer agent answers.") }].map(step => step.id < 3 ? { ...step, end: 111 } : step);
+    expect(snapshot(steps).output.value).toBe("The outer agent answers.");
+  });
+
+  test("never takes the reply of a marked subagent", () => {
+    const steps = run().map(step => step.id === 3 ? { ...step, values: { ...step.values, "runphantom.agent.role": "subagent" } } : step);
+    expect(snapshot(steps).output).toMatchObject({ value: null, source: "unavailable" });
+  });
+});

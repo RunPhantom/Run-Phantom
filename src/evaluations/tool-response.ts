@@ -110,6 +110,8 @@ const ID_KEYS = ["callid", "toolcallid", "tooluseid", "id"];
 const NAME_KEYS = ["toolname", "functionname", "recipientname", "name", "tool", "function"];
 const ARGUMENT_KEYS = ["arguments", "args", "input", "toolinput", "toolargs", "toolarguments", "toolkwargs", "kwargs", "rawinput"];
 const KIND_KEYS = ["type", "partkind", "blocktype", "contenttype", "itemtype", "kind"];
+/** Every Responses API reply counts the use of hosted tools, also when none ran. A count above zero stays a call that is not listed. */
+const countsNothing = (value: unknown): boolean => value === null || value === 0 || typeof value === "object" && Object.values(value).every(countsNothing);
 /** Settings and plans that a reply repeats. They name tools without calling one. */
 const SETTINGS = words("toolchoice toolconfig toolplan paralleltoolcalls maxtoolcalls disableparalleltooluse");
 /** Where a reply lists the tools that the model could have called. */
@@ -394,6 +396,7 @@ export class ResponseReader {
     if (args && origin === "raw" && !known && this.found.length + this.results.length === before) { this.paired ||= possible.length > 0; possible.forEach(name => this.possible.add(name)); }
   }
   private toolField(key: string, value: unknown, depth: number): void {
+    if (key === "toolusage" && countsNothing(value)) return;
     if (isEmpty(value)) { this.said ||= Array.isArray(value) && /^(?:tool|function)calls?$/.test(key); Object.keys(object(value)).forEach(name => this.mention(name)); return; }
     const list = typeof value === "string" ? parseWhole(value) : value;
     if (OFFERED.test(key) && (Array.isArray(list) ? list : [list]).every(isDefinition)) return;
