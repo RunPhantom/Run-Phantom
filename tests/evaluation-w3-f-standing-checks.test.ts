@@ -375,3 +375,42 @@ test("a new name for a run does not ask for another check", async () => {
   expect(totals(trend)).toEqual({ ...NONE, pass: 1 });
   expect(trend.recent[0].runName).toBe("Renamed");
 });
+
+test("turning a check off never costs real results, however many runs it missed", async () => {
+  const { id, ...check } = await live.check(noErrors);
+  await live.ingest("bad", [root("support-agent", { error: "Broken" })]);
+  await live.ingest("good", [root()]);
+  live.pass(3_000);
+  live.database.transaction(() => {
+    const run = live.database.query("INSERT INTO runs(id,name,started_at,last_updated_at) VALUES(?,'Answer',?,?)"), span = live.database.query("INSERT INTO spans(id,run_id,name,status,start_time_ms,end_time_ms) VALUES('a',?,'Answer','OK',?,?)");
+    for (let index = 0; index < 5_200; index++) { run.run(`bulk-${index}`, live.now, live.now); span.run(`bulk-${index}`, live.now, live.now); }
+  })();
+  live.database.query("UPDATE run_arrivals SET last_at=? WHERE checked_writes=0").run(live.now);
+  const before = totals(await live.trend(id));
+  expect(before).toEqual({ ...NONE, pass: 1, fail: 1, missed: 5_200 });
+  expect((await put({ id, ...check }, { enabled: false })).status).toBe(200);
+  expect(totals(await live.trend(id))).toEqual(before);
+  expect((await live.call("DELETE", "/api/runs/bulk-0")).status).toBe(200);
+  expect(totals(await live.trend(id)).missed).toBe(5_199);
+}, 30_000);
+
+test("a run that no agent has claimed yet is counted while it is open and after the check is off", async () => {
+  const check = await live.check(noErrors, { agent: "support-agent" });
+  await live.ingest("lost", [{ id: "lookup", parent: "root", attributes: tool("lookup") }]);
+  expect(await live.trend(check.id)).toMatchObject({ unknownAgent: 1, waiting: 0, missed: 0 });
+  live.pass(1_000);
+  await put(check, { enabled: false });
+  live.pass(400_000);
+  expect(await live.trend(check.id)).toMatchObject({ unknownAgent: 1, waiting: 0, missed: 0 });
+});
+
+test("a run whose agent became known leaves the count of runs without one", async () => {
+  const { id } = await live.check(noErrors, { agent: "support-agent" });
+  await live.ingest("lost", [{ id: "lookup", parent: "root", attributes: tool("lookup") }]);
+  live.pass(300_000);
+  await live.ingest("lost", [root()]);
+  live.pass(2_000);
+  const trend = await live.trend(id);
+  expect(trend.unknownAgent).toBe(0);
+  expect(totals(trend)).toEqual({ ...NONE, pass: 1 });
+});

@@ -20,9 +20,9 @@ A live check is a set of checks that Run Phantom applies to every new run on thi
 
 Failed runs with the same error pattern are counted together. Run Phantom looks at the first step that failed and has no failed step inside it, and compares the agent, the step, the error type, the code and the message. Only IDs and full timestamps are ignored. "Order 18 not found" and "Order 249 not found" therefore stay apart. The same pattern does not prove the same cause.
 
-- A run whose error cannot be compared safely is **not grouped**. The page always says how many there are and why. Examples are a masked message, or one that mentions a password.
+- A run whose error cannot be compared safely is **not grouped**. The page always says how many there are and why. It also mentions failed runs that arrived in the period but are dated before it. Examples are a masked message, or one that mentions a password.
 - Text that may be private is shown as "…" or "[number]". You can read the full message inside each run.
-- **Mark as fixed** keeps a pattern closed until a run that started later, by the clock of this machine, fails in the same way. It then shows **Came back**.
+- **Mark as fixed** keeps a pattern closed until a run that started later, by the clock of this machine, fails in the same way. It then shows **Came back**. A run that you import counts as new, so it can also bring a pattern back.
 - A failed live check forms its own pattern. A run that fails "No step fails" is listed under its error instead, if that error has a pattern.
 - The latest 2,000 failed runs of the period are read, and the 100 most frequent patterns are shown.
 

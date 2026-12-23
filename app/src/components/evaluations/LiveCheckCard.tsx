@@ -7,7 +7,7 @@ import { ConfirmDialog } from "../ui/confirm-dialog";
 import { Skeleton } from "../ui/skeleton";
 import { checkSentence, explainCheck } from "./check-text";
 import { LiveTrendChart, RunRow } from "./LiveParts";
-import { checksKey, trendKey, trendNotes, trendParts, trendTotals } from "./live-model";
+import { checksKey, LIVE_KEY, trendKey, trendNotes, trendParts, trendTotals } from "./live-model";
 
 const FAILURES_SHOWN = 3;
 export function LiveCheckCard({ check, days, onEdit, onDeleted }: { check: StandingCheck; days: number; onEdit: () => void; onDeleted: () => void }) {
@@ -24,6 +24,7 @@ export function LiveCheckCard({ check, days, onEdit, onDeleted }: { check: Stand
       await liveApi.update(check, { name, agent, rules, enabled: !enabled });
     } catch (cause) { setError((cause as Error).message); }
     await queryClient.invalidateQueries({ queryKey: checksKey });
+    void queryClient.invalidateQueries({ queryKey: LIVE_KEY });
     setBusy(false);
   }
   const titleId = `live-check-${check.id}`;

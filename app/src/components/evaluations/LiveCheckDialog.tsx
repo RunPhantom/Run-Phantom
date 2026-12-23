@@ -10,7 +10,7 @@ import { Dialog, DialogContent, DialogFooter } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Field, Select } from "./field";
 import { LiveCheckRules, type LiveCheckRulesHandle } from "./LiveCheckRules";
-import { checksKey, runs } from "./live-model";
+import { checksKey, LIVE_KEY, runs } from "./live-model";
 
 /** `check` is the one to edit, or null for a new one. */
 export function LiveCheckDialog({ check, onClose, returnFocus }: { check: StandingCheck | null; onClose: () => void; returnFocus: () => HTMLElement | null | undefined }) {
@@ -55,8 +55,9 @@ function CheckForm({ check, onChanged, onCancel, onSaved }: { check: StandingChe
   }
   const save = () => {
     void run("save", async draft => {
-      await (check ? liveApi.update(check, draft) : liveApi.create(draft));
-      await queryClient.invalidateQueries({ queryKey: checksKey });
+      try { await (check ? liveApi.update(check, draft) : liveApi.create(draft)); }
+      finally { await queryClient.invalidateQueries({ queryKey: checksKey }); }
+      void queryClient.invalidateQueries({ queryKey: LIVE_KEY });
       onSaved();
     });
   };
