@@ -9,6 +9,7 @@ import path from "node:path";
 import { gzipSync } from "node:zlib";
 import { OTLP_EVIDENCE_LIMITS } from "../src/spans/otlp-evidence";
 import { encodeFidelityRequest, fidelityOutput, fidelityRequest, fidelityTraceId } from "./fixtures/otlp-evidence";
+import { childWaitMs } from "./helpers/state-wait";
 
 const directory = mkdtempSync(path.join(realpathSync(tmpdir()), "rp-otlp-evidence-"));
 const processes: ChildProcess[] = [];
@@ -30,7 +31,7 @@ async function startStore(name: string): Promise<string> {
   processes.push(proc);
   stores.set(name, proc);
   const url = `http://127.0.0.1:${port}`;
-  for (let attempt = 0; attempt < 200; attempt++) {
+  for (let attempt = 0; attempt < childWaitMs(5_000) / 25; attempt++) {
     if (proc.exitCode !== null || proc.signalCode !== null) throw new Error("Owned fixture daemon exited before health");
     try { const response = await fetch(`${url}/health`); if (response.ok && (await response.json()).pid === proc.pid) return url; } catch { /* starting */ }
     await Bun.sleep(25);
@@ -46,7 +47,7 @@ async function stopStore(proc: ChildProcess) {
   });
 }
 
-beforeAll(async () => { [source, destination] = await Promise.all([startStore("source"), startStore("destination")]); }, 15_000);
+beforeAll(async () => { [source, destination] = await Promise.all([startStore("source"), startStore("destination")]); }, childWaitMs(15_000));
 beforeEach(async () => { for (const url of [source, destination]) expect((await fetch(`${url}/api/clear`, { method: "POST" })).status).toBe(200); });
 afterAll(async () => { await Promise.all(processes.map(stopStore)); rmSync(directory, { recursive: true, force: true }); });
 
