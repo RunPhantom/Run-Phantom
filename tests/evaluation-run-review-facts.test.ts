@@ -54,7 +54,7 @@ describe("failures", () => {
   test("a reply that claims success after the tool failed", () => {
     const result = review({ steps: [{ ...order, error: "Write conflict" }], reply: "I've created the order for 6 packs." });
     expect(problems(result)).toEqual(["The reply says it worked, but create_order failed"]);
-    expect(result.findings[0]).toMatchObject({ said: "I've created the order for 6 packs.", found: "Write conflict", steps: [{ spanId: "tool-0", name: "create_order" }, { spanId: "root", name: "whole run" }], check: { rules: [{ kind: "errors", max: 0 }] } });
+    expect(result.findings[0]).toMatchObject({ said: "I've created the order for 6 packs.", found: "Write conflict", steps: [{ spanId: "tool-0", name: "create_order" }, { spanId: "root", name: "reply" }], check: { rules: [{ kind: "errors", max: 0 }] } });
   });
   test("a success claim is still found when the reply admits another failure", () => {
     const result = review({ steps: [{ tool: "get_usage", error: "Timed out" }, { ...order, error: "Write conflict" }], reply: "I could not look up the usage. I've created the order for 6 packs." });
@@ -105,7 +105,7 @@ describe("repeats", () => {
   test("a change that was made twice", () => {
     const step = (order_id: string) => ({ ...order, result: { order_id } }), result = review({ steps: [step("PO-10023"), step("PO-10024")], reply: "I have placed the order. The number is PO-10024." });
     expect(problems(result)).toEqual(["create_order ran 2 times with the same input"]);
-    expect(result.findings[0]).toMatchObject({ steps: [{ spanId: "tool-1", name: "create_order" }, { spanId: "tool-0", name: "create_order" }], check: { sentence: "create_order is called at most once with the same item_id" } });
+    expect(result.findings[0]).toMatchObject({ steps: [{ spanId: "tool-1", name: "create_order, call 2" }, { spanId: "tool-0", name: "create_order, call 1" }], check: { sentence: "create_order is called at most once with the same item_id" } });
   });
   test("the order of keys does not hide it, and another quantity is another order", () => {
     expect(problems(review({ id: "keys", steps: [{ tool: "create_order", args: { a: 1, b: "x" } }, { tool: "create_order", args: { b: "x", a: 1 } }], reply: "Done." }))).toHaveLength(1);

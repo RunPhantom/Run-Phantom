@@ -5,20 +5,21 @@ import { parseRule } from "../validation";
 import type { ReviewCheck } from "./types";
 
 export const JUDGE_MODEL = "gpt-6-luna";
-const NO_EVIDENCE = "This run lacks evidence that a check would need, so no check can be made from it.";
+const NO_EVIDENCE = "No check can be made from this run, because its trace lacks evidence that the check would read.";
+const NO_STEPS = "No check can be made from this run, because its trace does not record tools as steps of their own.";
 
 export interface Candidate { rule: Rule; sentence: string }
 /**
  * The first check that fails on this run. A check that passes here would not have caught the fault, and one that cannot
  * decide proves nothing, so neither is offered.
  */
-export function checkThatFails(candidates: readonly Candidate[], snapshot: Snapshot): { check: ReviewCheck | null; noCheck: string | null } {
+export function checkThatFails(candidates: readonly Candidate[], snapshot: Snapshot, onlyMessages = false): { check: ReviewCheck | null; noCheck: string | null } {
   for (const { rule, sentence } of candidates) {
     let parsed: Rule;
     try { parsed = parseRule(rule); } catch { continue; }
     if (evaluateRule(parsed, snapshot).status === "fail") return { check: { rules: [parsed], sentence, usesJudge: false }, noCheck: null };
   }
-  return { check: null, noCheck: NO_EVIDENCE };
+  return { check: null, noCheck: onlyMessages ? NO_STEPS : NO_EVIDENCE };
 }
 
 /** For faults that only a reader can recognise. It cannot be tried here, because trying it would call a model. */

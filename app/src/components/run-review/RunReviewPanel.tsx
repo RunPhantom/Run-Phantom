@@ -37,12 +37,12 @@ function Review({ review, onLeave, onRefresh, refreshing }: { review: RunReview;
     <div role="status" className="run-review-headline" data-outcome={outcome}><p className="run-review-title">{title}</p><p>{detail}</p></div>
     {!review.finished ? <div className="run-review-actions"><Button size="sm" variant="secondary" loading={refreshing} onClick={onRefresh}>Check again</Button></div> : <>
       {problems.length > 0 && <section aria-label="Problems"><ul className="run-review-findings">{problems.map(finding => <FindingCard key={finding.id} finding={finding} runId={review.runId} onLeave={onLeave} />)}</ul></section>}
-      <section aria-labelledby="run-review-ai"><h3 id="run-review-ai">Asked a model</h3>
+      {notes.length > 0 && <details className="run-review-notes" open={!problems.length || undefined}><summary>{plural(notes.length, "thing")} worth knowing</summary><ul className="run-review-findings">{notes.map(finding => <FindingCard key={finding.id} finding={finding} runId={review.runId} onLeave={onLeave} />)}</ul></details>}
+      <section aria-labelledby="run-review-ai"><h3 id="run-review-ai">{review.ai ? "What a model says" : "Ask a model"}</h3>
         {review.ai && <AiAnswers review={review.ai} stale={isStale(review)} onLeave={onLeave} />}
         {review.aiAvailable ? <AiReviewSection runIds={[review.runId]} reviewed={review.ai !== null} /> : !review.ai && <p className="run-review-muted">Not available yet. Whether the agent followed its instructions and gave a right answer was not checked.</p>}
       </section>
       <section aria-labelledby="run-review-areas"><h3 id="run-review-areas">Checked without a model</h3><Areas areas={review.areas} /></section>
-      {notes.length > 0 && <details className="run-review-notes"><summary>{plural(notes.length, "thing")} worth knowing</summary><ul className="run-review-findings">{notes.map(finding => <FindingCard key={finding.id} finding={finding} runId={review.runId} onLeave={onLeave} />)}</ul></details>}
     </>}
   </div>;
 }

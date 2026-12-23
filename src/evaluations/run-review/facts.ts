@@ -28,7 +28,7 @@ export function reviewFacts(evidence: ReviewEvidence): FactReview {
   const reply = snapshot.output.value, replySpan = snapshot.output.spanId;
   const area = (name: ReviewArea, clear: string, gap: string | null) => {
     const problem = drafts.find(draft => draft.area === name && draft.level === "problem");
-    areas.push({ area: name, state: problem ? "problem" : gap === null ? "clear" : "notChecked", text: problem ? [`${problem.title}.`, gap].filter(Boolean).join(" ") : gap ?? clear });
+    areas.push({ area: name, state: problem ? "problem" : gap === null ? "clear" : "notChecked", text: problem ? [`${problem.title}.`, gap].filter(Boolean).join(" ") : [gap ?? clear, ...drafts.filter(draft => draft.area === name && name === "tools").map(draft => `${draft.title}.`)].join(" ") });
   };
 
   // How the run ended.
@@ -63,8 +63,10 @@ export function reviewFacts(evidence: ReviewEvidence): FactReview {
   drafts.push(...claims.drafts);
   area("claims", claims.clear, claims.gap);
 
+  // A tool that the trace knows only from messages has no step that a check could read.
+  const onlyMessages = current.some(call => evidence.modelCalls.some(model => model.spanId === call.spanId));
   const findings = drafts.map((draft): ReviewFinding => {
-    const { check, noCheck } = draft.check ?? checkThatFails(draft.candidates ?? [], snapshot);
+    const { check, noCheck } = draft.check ?? checkThatFails(draft.candidates ?? [], snapshot, onlyMessages);
     const steps = namedSteps(evidence, draft.spanIds, L.steps);
     return { id: createHash("sha256").update(JSON.stringify([draft.area, draft.title, steps.map(step => step.spanId), draft.said ?? null])).digest("hex").slice(0, 16),
       area: draft.area, level: draft.level, title: draft.title, detail: draft.detail, said: quote(draft.said ?? null), found: quote(draft.found ?? null), steps, check, noCheck };
@@ -163,17 +165,17 @@ const LENGTH = /^(?:length|max_?tokens|max_?output_?tokens|model_length|max_?len
 const COMPLETE_REPLY = "The reply is complete. It does not stop in the middle of a sentence, a list or a code block.";
 /** A reply that stops on one of these was going to continue. */
 const UNFINISHED_TEXT = /(?:[,({–—[]|\b(?:and|or|the|a|an|to|of|with|for|in|on|at|by|from|your|is|are|because|that|which))\s*$/i;
-function reviewReply({ snapshot, author, status, completion, modelCalls }: ReviewEvidence): { drafts: Draft[]; gap: string | null } {
-  const { value: reply, spanId, source } = snapshot.output, spanIds = [spanId ?? author?.spanId].filter((id): id is string => !!id), finish = author?.exchange.finish ?? [];
-  const problem = (title: string, detail: string, said: string | null = null): { drafts: Draft[]; gap: null } => ({ gap: null, drafts: [{ area: "reply", level: "problem", title, detail, said, spanIds: [author?.spanId, ...spanIds].filter((id): id is string => !!id), check: requirementCheck("complete-reply", COMPLETE_REPLY) }] });
+function reviewReply({ snapshot, author, status, completion }: ReviewEvidence): { drafts: Draft[]; gap: string | null } {
+  const { value: reply, source } = snapshot.output, spanIds = [author?.spanId, snapshot.output.spanId].filter((id): id is string => !!id), finish = author?.exchange.finish ?? [];
+  const problem = (title: string, detail: string, said: string | null = null): { drafts: Draft[]; gap: null } => ({ gap: null, drafts: [{ area: "reply", level: "problem", title, detail, said, spanIds: spanIds.slice(0, 1), check: requirementCheck("complete-reply", COMPLETE_REPLY) }] });
   const tail = reply?.trim() ? `…${[...reply.trim()].slice(-120).join("")}` : null;
   if (finish.some(reason => LENGTH.test(reason))) return problem("The reply was cut off", "The model reached its output limit before it was done.", tail);
   if (finish.some(reason => FILTER.test(reason))) return problem("The reply was stopped by a content filter", "The provider ended the reply early.", tail);
+  const ended = status.status === "complete" || status.status === "completed_with_errors";
   if (!reply?.trim()) {
-    const ended = status.status === "complete" || status.status === "completed_with_errors";
     // Asking for a tool is an answer too, and it is reported on its own.
     if (ended && (reply !== null || author?.exchange.outputRecorded) && !author?.exchange.output.some(part => part.type === "request" || part.type === "text")) return problem("The run finished without a reply", "The last model call returned no text.");
-    return { drafts: [], gap: snapshot.redacted || snapshot.truncated ? "The reply is redacted or too long to read." : source === "unavailable" && modelCalls.length ? "It is not clear which step holds the final reply." : "No reply was recorded." };
+    return { drafts: [], gap: snapshot.redacted || snapshot.truncated ? "The reply is redacted or too long to read." : source === "unavailable" && ended ? "It is not clear which step holds the final reply." : "No reply was recorded." };
   }
   if ((reply.match(/^\s*```/gm)?.length ?? 0) % 2 === 1 || UNFINISHED_TEXT.test(reply)) return problem("The reply stops in the middle", finish.length ? "Its text is not finished, although the model reported a normal end." : "Its text is not finished, and the trace does not say why the model stopped.", tail);
   return { drafts: [], gap: completion === "unconfirmed" && !finish.length ? "The trace does not show whether the streamed reply was complete." : null };

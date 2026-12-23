@@ -46,9 +46,15 @@ export interface ReviewEvidence {
 }
 
 /** What a link to a step says. A call that is only known from messages leads to the model call that holds it. */
-export function namedSteps({ calls, modelCalls }: Pick<ReviewEvidence, "calls" | "modelCalls">, spanIds: readonly string[], limit: number): Array<{ spanId: string; name: string }> {
+export function namedSteps({ calls, modelCalls, snapshot }: Pick<ReviewEvidence, "calls" | "modelCalls" | "snapshot">, spanIds: readonly string[], limit: number): Array<{ spanId: string; name: string }> {
   const model = new Set(modelCalls.map(call => call.spanId));
-  return [...new Set(spanIds)].slice(0, limit).map(spanId => ({ spanId, name: model.has(spanId) ? "model call" : calls.find(call => call.spanId === spanId)?.name ?? "whole run" }));
+  const name = (spanId: string): string => {
+    if (spanId === snapshot.output.spanId) return "reply";
+    if (model.has(spanId)) return "model call";
+    const call = calls.find(item => item.spanId === spanId), same = calls.filter(item => item.name === call?.name);
+    return !call ? "whole run" : same.length > 1 ? `${call.name}, call ${same.indexOf(call) + 1}` : call.name;
+  };
+  return [...new Set(spanIds)].slice(0, limit).map(spanId => ({ spanId, name: name(spanId) }));
 }
 
 interface Row {

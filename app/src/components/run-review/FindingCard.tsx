@@ -16,8 +16,8 @@ export function FindingCard({ finding, runId, onLeave }: { finding: ReviewFindin
       {found && <div><dt>The run recorded</dt><dd>{found}</dd></div>}
     </dl>}
     <div className="run-review-actions">
-      {steps.map((step, index) => <Button key={step.spanId} asChild size="sm" variant="secondary">
-        <Link to={traceSpanPath("/runs", runId, step.spanId)} onClick={onLeave} aria-label={`Open ${step.name}${steps.filter(other => other.name === step.name).length > 1 ? `, step ${index + 1}` : ""}`}>
+      {steps.map(step => <Button key={step.spanId} asChild size="sm" variant="secondary">
+        <Link to={traceSpanPath("/runs", runId, step.spanId)} onClick={onLeave}>
           <span className="run-review-step">Open {step.name}</span><ArrowRight aria-hidden="true" /></Link></Button>)}
       {check && !creating && <Button size="sm" variant="secondary" onClick={() => setCreating(true)}><ListChecks aria-hidden="true" />Create check</Button>}
     </div>
