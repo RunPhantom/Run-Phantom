@@ -183,9 +183,22 @@ describe("words before a tool that an agent step repeats are not its reply", () 
     const answer = model({ id: 4, at: 20, end: 29, events: [["gen_ai.choice", { message: words, finish_reason: "end_turn" }]] });
     if (reason !== "tool_use") expect(judge(tools("forbidden"), first, asked, ...rest, { ...answer, values: asked.values })).toBe("pass");
   });
-  test("a reply of the agent in words of its own, or of a later call, is one", () => {
+  test("when words and request stand in two events of one call, or the stored copy of the words is short", () => {
+    const [first, , ran] = steps(null), request = { role: "assistant", tool_calls: [{ id: "c1", type: "function", function: { name: "lookup_order", arguments: "{}" } }] }, long = "Let me look up that order. ".repeat(200);
+    const apart = [first, model({ events: [["gen_ai.choice", { message: words }], ["gen_ai.choice", { message: request }]] }), ran];
+    const cut = [agent({ events: [["gen_ai.choice", { message: long }]] }), model({ values: { ...CHAT, "gen_ai.input.messages": [{ role: "user", parts: [{ type: "text", content: "Where?" }] }] }, events: [["gen_ai.choice", { message: { ...request, content: long } }]] }), ran];
+    const joined = [agent({ events: [["gen_ai.choice", { message: `First words. ${words}` }]] }), ...steps(null).slice(1)];
+    for (const run of [apart, cut, joined]) for (const rule of [tools("forbidden"), text("notContains", "refunded"), text("contains", "look up")]) expect(judge(rule, ...run)).toBe("inconclusive");
+  });
+  test("a long reply in events can be checked when a reason says that the model was done", () => {
+    const long = "On its way. ".repeat(500), said: Step["events"] = [["gen_ai.choice", { message: { role: "assistant", content: long }, finish_reason: "end_turn" }]];
+    expect(judge(text("notContains", "refunded"), agent({ events: said }), model({ events: said }))).toBe("pass");
+  });
+  test("a reply that the agent states as an attribute, or that a later call wrote, is one", () => {
     const [first, ...rest] = steps("end_turn"), own = { ...first, events: [["gen_ai.choice", { message: "On its way", finish_reason: "end_turn" }]] as Step["events"] };
-    expect(judge(tools("forbidden"), own, ...rest)).toBe("pass");
+    // An event of the agent alone does not show that anything came after the tool.
+    expect(judge(tools("forbidden"), own, ...rest)).toBe("inconclusive");
+    expect(judge(tools("forbidden"), agent({ values: { "gen_ai.output.messages": [{ role: "assistant", parts: [{ type: "text", content: "On its way" }] }] } }), ...rest)).toBe("pass");
     expect(judge(tools("forbidden"), own, ...rest, model({ id: 4, at: 20, end: 29, events: [["gen_ai.choice", { message: "On its way", finish_reason: "end_turn" }]] }))).toBe("pass");
   });
 });
