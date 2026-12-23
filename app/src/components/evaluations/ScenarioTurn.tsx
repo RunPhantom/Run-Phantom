@@ -99,7 +99,7 @@ function displayed(text: string | null) {
 export function TurnReport({ turn, result }: { turn: ScenarioTurn; result: TurnResult }) {
   const { actual, expectedInput, reasons } = result;
   const runPath = actual.runId && `/runs/${encodeURIComponent(actual.runId)}`;
-  const unrecorded = actual.unrecorded && !actual.unrecorded.contentMissing && (actual.unrecorded.tools ?? ["Unnamed tool"]);
+  const unrecorded = actual.unrecorded && !actual.unrecorded.contentMissing && !actual.unrecorded.modelCallMissing && (actual.unrecorded.tools ?? ["Unnamed tool"]);
   return <>
     {reasons.length > 0 && <ul className="scenario-issues" data-outcome={result.status}>
       {reasons.map((reason, i) => <li key={i}>{reason}</li>)}

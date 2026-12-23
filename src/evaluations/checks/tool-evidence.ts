@@ -30,6 +30,12 @@ export function toolInventory(snapshot: Snapshot, names?: readonly string[]): { 
   return { calls: calls.sort((a, b) => a.startedAt - b.startedAt || a.endedAt - b.endedAt), gap: null };
 }
 
+/** The recorded calls of a run whose model calls are missing. There may be more, so they can only break a rule, never meet one. */
+export function callsBeyondDoubt(snapshot: Snapshot): TimedCall[] {
+  if (!snapshot.modelCallMissing) return [];
+  return toolInventory({ ...snapshot, toolsComplete: true, modelCallMissing: undefined, metrics: { ...snapshot.metrics, toolCalls: snapshot.tools.length } }).calls ?? [];
+}
+
 const MAX_REPEATS = 20;
 /**
  * Two tracing libraries can write a step each for one call, but an agent can also run one request twice. So a check that

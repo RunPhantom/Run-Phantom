@@ -65,6 +65,8 @@ function trace(input = "Question", output = "Answer", tools: Array<[string, numb
   });
   const spans = [span(1, "Protected boundary", 0, 100, [text("runphantom.span.kind", "agent_root"),
     text("runphantom.input", input), text("runphantom.output", output)]),
+  // Without a recorded model call, no check can tell that a tool did not run.
+  span(0xff, "chat", 1, 5, [text("gen_ai.operation.name", "chat"), text("gen_ai.output.messages", '[{"role":"assistant","parts":[{"type":"text","content":"Let me check."}]}]')], root),
   ...tools.map(([name, begin, end], i) => span(i + 2, name, begin, end,
     [text("ai.operationId", "ai.toolCall"), text("ai.toolCall.name", name)], orphan ? "fffffffffffffff0" : root))];
   return { id, body: { resourceSpans: [{ scopeSpans: [{ spans }] }] } };
@@ -117,7 +119,7 @@ test("R01/R02: actual OTLP graphs and repeated tool intervals retain unknown den
       expect(done.results[0].checks.every(check => check.status === "inconclusive" && check.score === null)).toBe(true);
     }
     if (runId === overlap) expect(done.results[0].checks[1].reason).toContain("overlap");
-    expect(exported.cases[0].checks.map(check => check.evaluatorVersion)).toEqual(["code:2", "trajectory:1"]);
+    expect(exported.cases[0].checks.map(check => check.evaluatorVersion)).toEqual(["code:2", "trajectory:2"]);
   }
 }, 15_000);
 
@@ -149,7 +151,7 @@ test("R03: captured numeric text and exact string IDs stay distinct through API 
       expect(older.cases[0].checks[0].evaluatorVersion).toBe("code:1");
       const compared = await request(`/api/evaluations/compare?baseline=${historical.id}&candidate=${lossy.id}`);
       expect(compared.status).toBe(409);
-      expect(await compared.json()).toEqual({ error: "Comparison requires completed experiments with identical dataset revisions and evaluator versions" });
+      expect(await compared.json()).toEqual({ error: "Comparison requires completed experiments with identical dataset revisions and evaluator versions. Run Phantom has changed how it grades a check since one of them ran, so a different result may not come from your agent. Evaluate both sets of runs again to compare them" });
       const batch = (pairs: unknown) => request("/api/evaluations/compare-summaries", { pairs });
       const pair = { baseline: historical.id, candidate: lossy.id };
       const mixed = await batch([pair, { ...pair, baseline: "absent" }, { ...pair, baseline: lossy.id }]);

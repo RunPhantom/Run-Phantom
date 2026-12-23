@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -26,6 +27,32 @@ afterAll(() => {
   for (const [name, value] of saved) if (value === undefined) delete process.env[name]; else process.env[name] = value;
   rmSync(directory, { recursive: true, force: true });
 });
+
+/**
+ * What an earlier build made of the same runs. Two things were meant to change since: tool checks have a new version, and a run
+ * without a recorded model call no longer reads as one that called no tools.
+ */
+function asEarlierBuild(value: unknown, seen: { versions: number; snapshots: number }): unknown {
+  if (Array.isArray(value)) return value.map(item => asEarlierBuild(item, seen));
+  if (typeof value === "string") {
+    // Rows store their record as JSON text. JUnit reports name the version inside a sentence.
+    if (/^(?:\{"evaluationVersion"|\[")/.test(value)) return JSON.stringify(asEarlierBuild(JSON.parse(value), seen));
+    return value.replace(/\b(?:trajectory:2|toolcount:2|toolargs:3)\b/g, version => { seen.versions++; return version.replace(/\d$/, digit => String(Number(digit) - 1)); });
+  }
+  if (!value || typeof value !== "object") return value;
+  const { modelCallMissing, ...fields } = value as Record<string, unknown>;
+  if (modelCallMissing) {
+    seen.snapshots++;
+    expect(fields).toMatchObject({ tools: [], toolsComplete: false, warnings: [expect.stringContaining("No model call was recorded")], metrics: { toolCalls: null } });
+    Object.assign(fields, { toolsComplete: true, warnings: [], metrics: { ...fields.metrics as object, toolCalls: 0 } });
+  }
+  // An unfinished run without a model call used to report zero tool calls as well.
+  const metrics = fields.metrics as { toolCalls?: number | null } | undefined;
+  if (fields.complete === false && Array.isArray(fields.tools) && !fields.tools.length && metrics?.toolCalls === null) fields.metrics = { ...metrics, toolCalls: 0 };
+  const earlier: Record<string, unknown> = Object.fromEntries(Object.entries(fields).map(([key, item]) => [key, asEarlierBuild(item, seen)]));
+  if ("digest" in earlier && earlier.snapshot) earlier.digest = createHash("sha256").update(JSON.stringify(earlier.snapshot)).digest("hex");
+  return earlier;
+}
 
 /** Clearer sentences for the same verdicts. A wording that is not listed here, or any other change, still fails. */
 const REWORDED: ReadonlyArray<[now: string, before: string]> = [
@@ -64,9 +91,11 @@ describe("results saved before the third evaluation wave", () => {
     expect(requested.snapshot).toEqual({ ...frozen.snapshots.requested.snapshot, toolsComplete: false, unrecordedTools: ["issue_refund"],
       warnings: [expect.stringContaining("The model requested a tool that has no recorded execution (issue_refund)")], metrics: { ...frozen.snapshots.requested.snapshot.metrics, toolCalls: null } });
     built.snapshots.requested = frozen.snapshots.requested;
+    const seen = { versions: 0, snapshots: 0 }, comparable = asEarlierBuild(JSON.parse(JSON.stringify(built)), seen) as typeof built;
+    expect(Math.min(seen.versions, seen.snapshots)).toBeGreaterThan(0);
     // Compare sections first, so that a difference names the contract that moved.
-    for (const key of Object.keys(frozen)) expect(built[key]).toEqual(frozen[key]);
-    expect(JSON.stringify(built)).toBe(JSON.stringify(frozen));
+    for (const key of Object.keys(frozen)) expect(comparable[key]).toEqual(frozen[key]);
+    expect(JSON.stringify(comparable)).toBe(JSON.stringify(frozen));
   });
 
   test("rows that an earlier build saved still read, compare, export and report identically", () => {

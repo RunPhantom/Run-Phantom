@@ -116,7 +116,7 @@ describe("missing evidence is never judged", () => {
   test("other gaps in the trace", async () => {
     const noArguments = snapshot(); delete noArguments.tools[0].arguments;
     const hidden = snapshot("run", { tools: [tool("a", "issue_refund", 1, { orderId: "[REDACTED]" }, {})] });
-    for (const run of [noArguments, hidden, snapshot("run", { toolsComplete: false }), snapshot("run", { toolInventory: undefined }), snapshot("run", { complete: false }), snapshot("run", { origin: "promptRun" }),
+    for (const run of [noArguments, hidden, snapshot("run", { toolsComplete: false }), snapshot("run", { toolInventory: undefined }), snapshot("run", { agentCalls: undefined }), snapshot("run", { complete: false }), snapshot("run", { origin: "promptRun" }),
       snapshot("run", { input: "Something else" }), snapshot("run", { input: null }), snapshot("run", { output: { value: REPLY, spanId: null, source: "agentRoot", complete: false } })]) {
       const { result, sent } = await judge({}, run);
       expect(sent).toHaveLength(0); expect(result.status).toBe("inconclusive");

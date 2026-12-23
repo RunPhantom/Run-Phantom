@@ -61,7 +61,7 @@ export function analyzeTrials(ids: string[], read: (ids: string[], consume: (exp
     const ordered = [...experiment.results].sort((a, b) => a.caseId < b.caseId ? -1 : a.caseId > b.caseId ? 1 : 0);
     const identity = JSON.stringify([experiment.datasetId, experiment.datasetVersion, experiment.datasetHash, experiment.evaluationVersion, experiment.snapshotVersion,
       canonicalCaseDefinitions(ordered.map(result => result.case)), ordered.map(result => result.checks.map(check => check.evaluatorVersion))]);
-    if (definition !== undefined && definition !== identity) throw new EvaluationError("Repeated trials require identical dataset revisions, case membership and evaluator versions", 409);
+    if (definition !== undefined && definition !== identity) throw new EvaluationError("Repeated trials require identical dataset revisions, case membership and evaluator versions. A version changes when Run Phantom changes how it grades a check", 409);
     definition = identity;
     const report = createEvaluationReport(experiment);
     analysis ??= { format: TRIAL_ANALYSIS_FORMAT, dataset: report.dataset, evaluationVersion: experiment.evaluationVersion, snapshotVersion: experiment.snapshotVersion,
