@@ -198,7 +198,7 @@ await run({
     assert.deepEqual(summary(await check(rules(runId, [rubric]), 1, limit)), ["stillFailing", "Still failing 1 of 1"]);
 
     const runs = calls.length, asked = sent.length, minimum = judge.limit!.minimumUsd!;
-    assert.match((await request<{ error: string }>(base, 400, ask(rules(runId, [rubric]), 1, { judgeConsent: { maxCalls: 2, maxCostUsd: minimum * 0.9 } }))).error, /One answer of the model judge can cost up to \$0\.\d{4}\. A lower limit/);
+    assert.match((await request<{ error: string }>(base, 400, ask(rules(runId, [rubric]), 1, { judgeConsent: { maxCalls: 2, maxCostUsd: minimum * 0.9 } }))).error, /^Allow at least \$0\.\d{4} for the model judge\. It reads the original run first/);
     assert.deepEqual([calls.length, sent.length], [runs, asked], "a limit that cannot pay for one run starts nothing");
     const wanted: Rule = { ...rubric, evidence: { toolPath: true, expectedAnswer: true } };
     assert.match((await plan(rules(runId, [wanted]))).problem!, /no expected answer/);
@@ -226,7 +226,16 @@ await run({
     assert.match(long.checks[0].reason, /^Not checked, because the input/);
     process.env.OPENAI_API_KEY = "test-key";
     const scored: Rule = { kind: "rubric", provider: "openai", model: "gpt-4.1-mini", rubric: "Asks first", threshold: 1 };
-    assert.match((await request<{ error: string }>(base, 400, ask(rules(runId, [scored]), 1, { judgeConsent: { maxCalls: 2, maxCostUsd: 0 } }))).error, /A lower limit cannot pay for it/);
+    assert.match((await request<{ error: string }>(base, 400, ask(rules(runId, [scored]), 1, { judgeConsent: { maxCalls: 2, maxCostUsd: 0 } }))).error, /^Allow at least/);
+    // The run is deleted while its check goes on. Nothing of it may stay.
+    const gone = await captured({ ...failing, reply: "PRIVATE-MARKER done" });
+    behave({ ...passing, delayMs: 1_000 });
+    const asked = calls.length, going = await request<FixCheckView>(base, 202, ask(rules(gone), 1));
+    while (calls.length === asked) await Bun.sleep(20);
+    await fetch(`http://127.0.0.1:${daemon.port}/api/runs/${gone}`, { method: "DELETE" });
+    for (const end = Date.now() + 30_000; Date.now() < end && (db().query("SELECT status FROM evaluation_fix_checks WHERE id=?").get(going.id) as { status: string }).status === "running";) await Bun.sleep(100);
+    await request(`${base}/${going.id}`, 410);
+    assert.ok(!JSON.stringify(db().query("SELECT * FROM evaluation_fix_checks").all()).includes("PRIVATE-MARKER"));
     // A gateway gives up on an agent that goes on, so the next run must not start beside it.
     behave({ ...passing, status: 504, error: "Upstream timed out" });
     const before = calls.length, late = await check(rules(runId), 3);
@@ -257,10 +266,10 @@ await run({
     assert.deepEqual([calls.length, unanswered.result.verdict], [both, "couldNotCheck"]);
     assert.match(unanswered.problem!, /could not decide about the original run\. .*HTTP 401\.$/);
     // One question at a time is paid for, so a limit for one is enough to start with.
-    assert.equal((await ends([["yes", "yes"]], 1, { judgeConsent: { maxCalls: 2, maxCostUsd: minimum * 1.2 } })).view.result.headline, "Fixed 1 of 1");
+    assert.equal((await ends([["yes", "yes"]], 1, { judgeConsent: { maxCalls: 2, maxCostUsd: Math.ceil(minimum * 10_000) / 10_000 } })).view.result.headline, "Fixed 1 of 1");
     // The limit pays for the original answer, and not for another one. The agent must not run for that.
     const agentRuns = calls.length;
-    judge.tokens = 9_000;
+    judge.tokens = 12_000;
     const usedUp = await ends([], 3, { judgeConsent: { maxCalls: 10, maxCostUsd: minimum * 1.2 } }).catch(() => null), last = checks.overview(runId).checks[0], shown = checks.get(last.id);
     judge.tokens = 900; judge.answers = [];
     assert.equal(calls.length, agentRuns, "no run for a limit that is used up");
@@ -273,6 +282,23 @@ await run({
     const { id: experimentId } = await request<{ id: string }>("/api/evaluations/experiments", 202, { datasetId, name: "Both", assignments: [{ caseId: revision.cases[0].id, runId: bare }], ...limit });
     while ((await request<{ status: string }>(`/api/evaluations/experiments/${experimentId}`)).status !== "completed") await Bun.sleep(50);
     assert.match((await plan({ kind: "experiment", experimentId, caseId: revision.cases[0].id })).problem!, /cannot read the original run\. No system prompt was captured/);
+    // Broken arguments may be the very fault that was fixed, so they must not stop the check.
+    const loose = await captured({ ...failing, rawArgs: '{"orderId": 4471' }), graded = async (runId: string, list: Rule[]) => {
+      const { datasetId, version } = await request<DatasetRevision>("/api/evaluations/datasets", 201, { name: "One" });
+      const { cases } = await request<DatasetRevision>(`/api/evaluations/datasets/${datasetId}`, 201, { expectedVersion: version, cases: [{ name: "One", sourceRunId: runId, tags: [], rules: list }] }, "PUT");
+      const { id } = await request<{ id: string }>("/api/evaluations/experiments", 202, { datasetId, name: "One", assignments: [{ caseId: cases[0].id, runId }], ...limit });
+      while ((await request<{ status: string }>(`/api/evaluations/experiments/${id}`)).status !== "completed") await Bun.sleep(50);
+      return { kind: "experiment" as const, experimentId: id, caseId: cases[0].id };
+    };
+    const lostOnce = await graded(loose, [ASKS, rubric]), lostPlan = await plan(lostOnce);
+    assert.deepEqual([lostPlan.problem, lostPlan.checks[1].status], [null, "inconclusive"]);
+    judge.answers = [["yes", "yes"]];
+    assert.deepEqual(summary(await askJudge(lostOnce, 1, { judgeConsent: { maxCalls: 1, maxCostUsd: Math.ceil(lostPlan.judge.limit!.minimumUsd! * 10_000) / 10_000 } })), ["fixed", "Fixed 1 of 1"], "the lowest limit is enough for a short run");
+    // A run with another input is not the fault of the judge.
+    behave({ ...passing, input: "Something else" }); judge.answers = [["no", "yes"]];
+    const elsewhere = await askJudge(rules(runId, [rubric]), 1, limit);
+    assert.match(elsewhere.repeats[0].problem!, /same input/); assert.equal(elsewhere.problem, null);
+    behave(passing);
     const nonsense = await ends([new Response("nonsense")], 1);
     assert.match(nonsense.reason, /^The model judge gave no answer\. /);
     const unsure = await ends([["yes", "unknown"]], 1);

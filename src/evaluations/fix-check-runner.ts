@@ -14,7 +14,7 @@ import { FIX_CHECK_LIMITS as L, type CheckSource, type FixCheck, type FixCheckPl
 import { callCeiling } from "./judge-consent";
 import { missingKey, planCheck } from "./judge-estimate";
 import { scoreGap } from "./judge";
-import { judgeEvidence, judgeInputs } from "./judge-request";
+import { judgeEvidence, judgeInputs, requirementsRequest, scoreRequest } from "./judge-request";
 import { EVIDENCE_RUBRIC_EVALUATOR_VERSION } from "./evaluator-versions";
 import { summarizeJudgeSpend } from "./judge-usage";
 import { loadSnapshot } from "./loader";
@@ -102,7 +102,7 @@ const requestLine = (input: string | null): string | null => {
 };
 
 const NOTHING: FixCheckRepeat = { runId: null, status: "inconclusive", failure: null, problem: null, checks: [], durationMs: null, totalTokens: null, costUsd: null };
-interface Original { result: CaseResult; runName: string; agent: string; outputSpanId: string | null; /** Judge checks that have no answer yet. */ unanswered: number[]; judge: FixCheckPlan["judge"]; /** The price of the dearest single question to a judge. */ minimumUsd: number; problem: string | null }
+interface Original { result: CaseResult; runName: string; agent: string; outputSpanId: string | null; /** Judge checks that have no answer yet. */ unanswered: number[]; judge: FixCheckPlan["judge"]; /** The price of the dearest single answer of a judge. */ answerUsd: number; minimumUsd: number; problem: string | null }
 interface Job { id: string; abort: AbortController; stopAs: "cancelled" | "interrupted"; done: Promise<void>; spent: () => FixCheckView["judgeSpend"] }
 type Ask = (index: number, snapshot: Snapshot) => Promise<RuleResult>;
 /** `placeholder` is the ID that the agent was given. `error` stays also when a trace was found. `mark` separates the runs that existed before the call. */
@@ -114,13 +114,17 @@ const UNANSWERED: ReadonlySet<string | undefined> = new Set(["agent_timeout", "a
 /** What a gateway says when it gives up on an agent that goes on. */
 const STILL_WORKING: ReadonlySet<number | undefined> = new Set([408, 502, 503, 504]);
 /** A judge check without an answer. When a run lacks the evidence for it but failed another check, that failure still counts and the repeats go on. */
-function silentJudge({ case: { rules, input, expectedAnswer }, checks, snapshot }: CaseResult): RuleResult | undefined {
+function silentJudge({ case: { rules, input, expectedAnswer }, checks, snapshot, inputMatch }: CaseResult): RuleResult | undefined {
+  // It was never asked about a run with another input.
+  if (inputMatch !== "match") return undefined;
   return checks.find((check, index) => {
     const rule = rules[index];
-    if (rule.kind !== "rubric" || check.status !== "inconclusive" || check.requirements) return false;
+    if (rule.kind !== "rubric" || check.status !== "inconclusive" || check.requirements || check.reason === PENDING) return false;
     return !checks.some(item => item.status === "fail") || (evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION ? judgeEvidence(rule, snapshot, input, expectedAnswer).gap : scoreGap(snapshot, input)) === null;
   });
 }
+/** Rounded up, so that a limit made from it is enough. */
+const price = (usd: number) => `$${(Math.ceil(usd * 10_000 - 1e-9) / 10_000).toFixed(4)}`;
 const sentence = (text: string) => /[.!?]$/.test(text) ? text : `${text}.`;
 /** Before a judge has read the original run, nobody can say that it did not fail. */
 const unread = (result: FixCheck, waiting: boolean): FixCheck => waiting ? { ...result, notes: result.notes.filter(note => note !== NOT_FAILED) } : result;
@@ -164,6 +168,8 @@ export class FixCheckRunner {
         record.progress = null; record.completedAt = Date.now();
       }
       this.#db.query("UPDATE evaluation_fix_checks SET status=?,record=? WHERE id=?").run(status, JSON.stringify(record), id);
+      // A running check keeps its record when its run is deleted, so what it holds of that run goes when it ends.
+      if (status !== "running") this.#db.query("UPDATE evaluation_fix_checks SET record=NULL,run_id=NULL WHERE id=? AND NOT EXISTS(SELECT 1 FROM runs WHERE id=run_id)").run(id);
     }).immediate();
   }
 
@@ -197,7 +203,7 @@ export class FixCheckRunner {
     const result: CaseResult = { ...base, checks: graded, status: fold(graded) };
     const run = this.#db.query("SELECT name,display_name,event_name FROM runs WHERE id=?").get(base.runId) as { name: string | null; display_name: string | null; event_name: string | null } | null;
     const agent = (run?.event_name ?? "").replace(/^replay:/, "");
-    return { result, outputSpanId, unanswered, agent, judge: judge.plan, minimumUsd: judge.minimumUsd, runName: shown(run?.display_name ?? requestLine(base.snapshot.input) ?? run?.name ?? base.snapshot.runName), problem: this.#problem(result, !!run, unanswered, outputSpanId) ?? judge.problem };
+    return { result, outputSpanId, unanswered, agent, judge: judge.plan, answerUsd: judge.answerUsd, minimumUsd: judge.minimumUsd, runName: shown(run?.display_name ?? requestLine(base.snapshot.input) ?? run?.name ?? base.snapshot.runName), problem: this.#problem(result, !!run, unanswered, outputSpanId) ?? judge.problem };
   }
   #problem(result: CaseResult, exists: boolean, unanswered: number[], outputSpanId: string | null): string | null {
     // A judge check without an answer may still turn out to be the one that failed.
@@ -245,7 +251,7 @@ export class FixCheckRunner {
     const calls = original.judge.perRun * request.runs + original.judge.original;
     if (request.judgeConsent && request.judgeConsent.maxCalls < calls) throw new EvaluationError(`This check needs up to ${calls} judge calls, and the limit allows ${request.judgeConsent.maxCalls}.`);
     const minimum = original.minimumUsd;
-    if (request.judgeConsent && request.judgeConsent.maxCostUsd < minimum) throw new EvaluationError(`One answer of the model judge can cost up to $${(Math.ceil(minimum * 10_000) / 10_000).toFixed(4)}. A lower limit cannot pay for it.`);
+    if (request.judgeConsent && request.judgeConsent.maxCostUsd < minimum) throw new EvaluationError(`Allow at least ${price(minimum)} for the model judge. ${original.judge.original ? "It reads the original run first, and one" : "One"} answer can cost up to ${price(original.answerUsd)}.`);
     const judge = original.result.case.rules.some(isRubric) ? this.#context.evaluations.chooseJudge(id, [original.result.case], request) : null;
     const { result } = original, before = this.#failedBefore(result);
     const record: CheckRecord = { completedAt: null, runId: result.runId, runName: original.runName, agent: shown(original.agent), source: request.source, planned: request.runs, caseName: request.source.kind === "rules" ? null : result.caseName, checks: gradedChecks(result),
@@ -273,9 +279,9 @@ export class FixCheckRunner {
     const { signal } = job.abort, { result } = original, caseItem = result.case;
     /** Why the next run could not be graded any more, so that the agent does not act for nothing. */
     const spentUp = (): string | null => {
-      if (!judgeConsent || !original.minimumUsd) return null;
+      if (!judgeConsent || !original.answerUsd) return null;
       const { chargedMicrousd, heldMicrousd } = this.#context.spend.operation(job.id), left = judgeConsent.maxCostUsd - (chargedMicrousd + heldMicrousd) / 1_000_000;
-      return left < original.minimumUsd ? `The cost limit has $${Math.max(0, left).toFixed(4)} left, and one answer of the model judge can cost up to $${(Math.ceil(original.minimumUsd * 10_000) / 10_000).toFixed(4)}.` : null;
+      return left < original.answerUsd ? `The cost limit has $${Math.max(0, left).toFixed(4)} left, and one answer of the model judge can cost up to ${price(original.answerUsd)}.` : null;
     };
     const current = () => { signal.throwIfAborted(); this.#context.authority.assertCurrent(generation); };
     const save = (change: (record: CheckRecord) => void) => { current(); this.#write(job.id, "running", change); };
@@ -526,28 +532,44 @@ function gradedChecks({ case: { rules }, checks }: CaseResult): GradedCheck[] {
   return rules.map((rule, index) => { const { status, reason, actual, expected, spanIds, requirements } = checks[index]; return { rule, status, reason, actual, expected, spanIds, ...(requirements ? { requirements } : {}), judge: isRubric(rule) }; });
 }
 
-/** A run that broke off has nothing to measure. A new one is then expected to be about this long. */
-const USUAL_PROMPT_BYTES = 32 * 1024, USUAL_OUTPUT_TOKENS = 8192;
+/** A run that a judge cannot read has nothing to measure. A new one is then expected to be about this long. */
+const USUAL_PROMPT_BYTES = 32 * 1024;
 /** A new answer or tool path can be longer than the original one, and a limit that is reached leaves the whole check undecided. */
 const ROOM_FOR_LONGER_RUNS = 2;
+/** The reply and the steps of a short run. */
+const SHORT_RUN_BYTES = 4 * 1024;
+/** The size of the question about a short run, when nothing is known but its input. */
+function shortQuestion(rule: RubricRule, input: string): { promptBytes: number; maxOutputTokens: number } {
+  const { promptBytes, maxOutputTokens } = evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION ? requirementsRequest(rule, { gap: null, record: { request: input, steps: [], reply: "" }, spans: [], systemPrompt: false, side: false })
+    : rule.provider === "local" ? { promptBytes: 1, maxOutputTokens: 1 } : scoreRequest({ ...rule, provider: rule.provider }, input, "");
+  return { promptBytes: promptBytes + SHORT_RUN_BYTES, maxOutputTokens };
+}
+/** What no other run of this agent and case would have either. Lost arguments or results may be the very fault that was fixed. */
+function lastingGap(rule: RubricRule, { snapshot, case: { expectedAnswer } }: CaseResult): boolean {
+  const prompt = snapshot.context?.systemPrompt, evidence = evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION;
+  return rule.provider === "local" || evidence && (!!rule.evidence?.expectedAnswer && !expectedAnswer || !rule.requirements && snapshot.complete && !(prompt?.status === "available" && prompt.values.length > 0) && !prompt?.status.match(/unreadable|shed/));
+}
+interface JudgePlan { plan: FixCheckPlan["judge"]; /** The price of the dearest single answer. */ answerUsd: number; /** The lowest limit that lets a check begin and grade one new run. */ minimumUsd: number; problem: string | null }
 /** What the judge checks would send and cost, and why asking them would be pointless. */
-function judgePlan(base: CaseResult, unanswered: readonly number[]): { plan: FixCheckPlan["judge"]; minimumUsd: number; problem: string | null } {
+function judgePlan(base: CaseResult, unanswered: readonly number[]): JudgePlan {
   const targets: JudgeLimit["targets"] = [];
-  const finished = base.snapshot.complete && base.snapshot.output.complete;
-  let perRun: number | null = 0, minimum = 0, count = 0, limited = false, withoutSystemPrompt = false, problem: string | null = null;
+  let perRun: number | null = 0, answer = 0, reading = 0, count = 0, limited = false, withoutSystemPrompt = false, problem: string | null = null;
   for (const [index, rule] of base.case.rules.entries()) {
     if (rule.kind !== "rubric") continue;
-    const version = evaluatorVersion(rule), planned = planCheck(rule, base), cost = planned.gap === null ? planned.ceiling : callCeiling(rule, USUAL_PROMPT_BYTES, USUAL_OUTPUT_TOKENS);
+    const version = evaluatorVersion(rule), planned = planCheck(rule, base), short = shortQuestion(rule, base.case.input ?? "");
+    const cost = planned.gap === null ? planned.ceiling : callCeiling(rule, Math.max(short.promptBytes, USUAL_PROMPT_BYTES), short.maxOutputTokens);
     count++; limited ||= version === EVIDENCE_RUBRIC_EVALUATOR_VERSION; withoutSystemPrompt ||= planned.gap === null && planned.evidence && !planned.systemPrompt;
     perRun = perRun === null || cost === null ? null : perRun + cost;
-    minimum = Math.max(minimum, (planned.gap === null ? planned.ceiling : callCeiling(rule, 1, 512)) ?? 0);
-    // What a finished run lacks, such as a system prompt, the next one will lack too. Without a key or a local model, every new run would act on real data and still end without an answer.
-    problem ??= (missingKey(rule) && `Add your ${rule.provider === "anthropic" ? "Anthropic" : "OpenAI"} key in Settings first. The model judge needs it.`) ?? (planned.gap !== null && (rule.provider === "local" || unanswered.includes(index) || finished) ? `A model judge cannot read the original run. ${planned.gap}.` : null);
+    answer = Math.max(answer, (planned.gap === null ? planned.ceiling : callCeiling(rule, short.promptBytes, short.maxOutputTokens)) ?? 0);
+    // The original answer has its real price before the first new run is graded, and that is far below its ceiling.
+    if (unanswered.includes(index)) reading += (planned.gap === null ? planned.ceiling ?? 0 : 0) / 2;
+    // Every new run would act on real data and still end without an answer.
+    problem ??= (missingKey(rule) && `Add your ${rule.provider === "anthropic" ? "Anthropic" : "OpenAI"} key in Settings first. The model judge needs it.`) ?? (planned.gap !== null && (unanswered.includes(index) || lastingGap(rule, base)) ? `A model judge cannot read the original run. ${sentence(planned.gap)}` : null);
     const known = targets.find(item => item.provider === rule.provider && item.model === rule.model), sends = judgeInputs(rule, version);
     if (known) known.sends = [...new Set([...known.sends, ...sends])]; else targets.push({ provider: rule.provider, model: rule.model, sends });
   }
-  const minimumUsd = minimum / 1_000_000;
-  if (limited && minimumUsd > EVALUATION_LIMITS.MAX_JUDGE_COST_USD) problem ??= `One answer of this model judge can cost more than $${EVALUATION_LIMITS.MAX_JUDGE_COST_USD}, the highest limit. Choose a cheaper model in the check.`;
-  return { problem, minimumUsd, plan: { perRun: count, original: unanswered.length,
+  const answerUsd = answer / 1_000_000, minimumUsd = (answer + reading) / 1_000_000;
+  if (limited && minimumUsd > EVALUATION_LIMITS.MAX_JUDGE_COST_USD) problem ??= `This model judge can cost more than $${EVALUATION_LIMITS.MAX_JUDGE_COST_USD} for one run, the highest limit. Choose a cheaper model in the check.`;
+  return { problem, answerUsd, minimumUsd, plan: { perRun: count, original: unanswered.length,
     ...(limited ? { limit: { perRunUsd: perRun === null ? null : perRun * ROOM_FOR_LONGER_RUNS / 1_000_000, minimumUsd, targets, ...(withoutSystemPrompt ? { withoutSystemPrompt: true as const } : {}) } } : {}) } };
 }
