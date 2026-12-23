@@ -18,11 +18,15 @@ function settings(rule: Rule): string {
 export interface CheckChanges { removed: string[]; added: string[]; details: Array<{ sentence: string; before: string; after: string }>; reordered: boolean }
 /** Sentences are shortened, so two different checks can read the same. Those are listed as a changed detail. */
 export function checkChanges(before: readonly Rule[], after: readonly Rule[]): CheckChanges {
-  const removed = without(before, after, canonicalJson), added = without(after, before, canonicalJson), details: CheckChanges["details"] = [], gone: string[] = [];
+  const removed = without(before, after, canonicalJson), added = without(after, before, canonicalJson), details: CheckChanges["details"] = [], gone: string[] = [], pairs = new Map<string, string>();
   for (const rule of removed) {
     const sentence = checkSentence(rule), at = added.findIndex(item => checkSentence(item) === sentence);
-    if (at < 0) gone.push(sentence); else details.push({ sentence, before: settings(rule), after: settings(added.splice(at, 1)[0]) });
+    if (at < 0) { gone.push(sentence); continue; }
+    const [next] = added.splice(at, 1);
+    pairs.set(canonicalJson(next), canonicalJson(rule));
+    details.push({ sentence, before: settings(rule), after: settings(next) });
   }
-  const kept = without(before, removed, canonicalJson).map(canonicalJson), stayed = without(after, without(after, before, canonicalJson), canonicalJson).map(canonicalJson);
+  const lost = removed.filter(rule => ![...pairs.values()].includes(canonicalJson(rule)));
+  const kept = without(before, lost, canonicalJson).map(canonicalJson), stayed = without(after, added, canonicalJson).map(rule => pairs.get(canonicalJson(rule)) ?? canonicalJson(rule));
   return { removed: gone, added: added.map(checkSentence), details, reordered: kept.some((item, index) => item !== stayed[index]) };
 }

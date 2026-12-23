@@ -73,6 +73,6 @@ test("a key alone offers no way back, and long texts are compared only when open
   await expect(changes.getByRole("group", { name: "Changed text" })).toHaveCount(0);
   await changes.locator("li details > summary").first().press("Enter");
   const changed = changes.getByRole("group", { name: "Changed text" });
-  await expect(changes).toContainText("Not compared word by word.");
+  await expect(changes).toContainText("Shown as a whole, the old text first");
   expect(await changed.evaluate(element => element.clientHeight)).toBeLessThanOrEqual(200);
 });

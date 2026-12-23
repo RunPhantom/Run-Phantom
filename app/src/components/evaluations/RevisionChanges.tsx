@@ -19,7 +19,7 @@ function Added({ text }: { text: string }) { return <ins><span className="sr-onl
 function Texts({ before, after }: { before: string; after: string }) {
   const parts = useMemo(() => wordDiff(before, after), [before, after]);
   // Texts without a common word, and texts too long to compare word by word, come back as one removed and one added part.
-  if (before && after && !parts.some(part => part.kind === "same")) return <><p>Not compared word by word. The old text comes first, then the new one.</p>
+  if (before && after && !parts.some(part => part.kind === "same")) return <><p>Shown as a whole, the old text first and then the new one.</p>
     <div className="revision-diff" tabIndex={0} role="group" aria-label="Changed text"><p><Removed text={before} /></p><p><Added text={after} /></p></div></>;
   return <p className="revision-diff" tabIndex={0} role="group" aria-label="Changed text">{parts.map((part, index) => part.kind === "same" ? <span key={index}>{part.text}</span>
     : part.kind === "added" ? <Added key={index} text={part.text} /> : <Removed key={index} text={part.text} />)}</p>;
@@ -36,7 +36,8 @@ function Checks({ before, after }: { before: DatasetCase; after: DatasetCase }) 
 function sourceText(before: DatasetCase, after: DatasetCase): string {
   if (!after.sourceRunId) return "No longer linked to a run";
   if (!before.sourceRunId) return "Now linked to a run";
-  return before.sourceRunId === after.sourceRunId && before.sourceSpanId === after.sourceSpanId ? "The same run, with another saved response" : "Linked to another run or step";
+  if (before.sourceRunId !== after.sourceRunId || before.sourceSpanId !== after.sourceSpanId) return "Linked to another run or step";
+  return before.sourceOutput === after.sourceOutput ? "The same run and response, saved again" : "The same run, with another saved response";
 }
 function FieldChange({ field, before, after, alone }: { alone: boolean; field: ChangeField; before: DatasetCase; after: DatasetCase }) {
   return <div><dt className={alone ? "sr-only" : undefined}>{FIELD_NAMES[field]}</dt><dd>

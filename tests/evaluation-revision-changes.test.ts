@@ -27,6 +27,7 @@ describe("which fields differ", () => {
   test("a source with another run, step or saved response is a change, and so is a key, which alone cannot be undone", () => {
     const linked = item("a", { sourceRunId: "r", sourceSpanId: "s", sourceOutput: "First" });
     for (const extra of [{ sourceRunId: "other" }, { sourceSpanId: "other" }, { sourceOutput: "Second" }, { sourceRedacted: true }]) expect(revisionChanges([linked], [{ ...linked, ...extra }]).changed[0]?.fields).toEqual(["source"]);
+    expect(isSame(revisionChanges([item("a", { sourceRedacted: true })], [item("a")]))).toBe(true);
     const [keyed] = revisionChanges([linked], [{ ...linked, key: "k" }]).changed, [both] = revisionChanges([linked], [{ ...linked, key: "k", name: "New" }]).changed;
     expect([keyed.fields, canUndo(keyed), canUndo(both)]).toEqual([["key"], false, true]);
   });
@@ -38,6 +39,8 @@ describe("which fields differ", () => {
     expect(checkChanges([rubric("Polite")], [rubric("Rude")]).details[0]).toMatchObject({ before: expect.stringContaining("rubric: Polite"), after: expect.stringContaining("rubric: Rude") });
     expect(checkChanges([says("1"), says("2")], [says("2"), says("1"), says("3")])).toMatchObject({ removed: [], added: ["Response contains “3”"], details: [], reordered: true });
     expect(checkChanges([says("1"), says("2")], [says("2")])).toMatchObject({ removed: ["Response contains “1”"], reordered: false });
+    expect(checkChanges([long("x"), says("B")], [says("B"), long("y")])).toMatchObject({ removed: [], added: [], details: [{}], reordered: true });
+    expect(checkChanges([says("gone"), long("x"), says("B")], [long("y"), says("B")])).toMatchObject({ removed: ["Response contains “gone”"], details: [{}], reordered: false });
     expect(listChanges(["a", "a", "b"], ["a", "c"])).toEqual({ removed: ["a", "b"], added: ["c"] });
   });
 });
@@ -96,6 +99,13 @@ describe("bringing an older revision back", () => {
     expect(old.cases.map(entry => entry.key)).toEqual([keys[0], keys[2]]);
     const again = (await restore(first, { version: 3, expectedVersion: old.version })).body as DatasetRevision;
     expect([again.hash, again.cases.map(entry => entry.key)]).toEqual([keyed.hash, ["k0", "k1"]]);
+  });
+  test("cases that no longer fit one dataset file are refused, and nothing is saved", async () => {
+    const big = (from: number) => Array.from({ length: 25 }, (_, index) => ({ name: `Case ${from + index}`, input: "q".repeat(16_000), rules: Array.from({ length: 8 }, (_, rule) => says(`${rule}${"x".repeat(4000)}`)) }));
+    const first = app.dataset(big(0)); app.edit(first, () => big(25));
+    const reply = await restore(first, { version: 2, expectedVersion: 3, caseIds: first.cases.map(entry => entry.id) });
+    expect(reply.status).toBeGreaterThanOrEqual(400); expect(reply.status).toBeLessThan(500);
+    expect((await app.api(`/datasets/${first.datasetId}`)).body.version).toBe(3);
   });
   test("two cases that come back never share a key", async () => {
     const first = app.dataset([{ name: "One" }, { name: "Two" }]), id = first.datasetId, draft = (key: string, caseId?: string) => ({ ...(caseId ? { id: caseId } : {}), name: key, input: "Question", rules: [says("Answer")], key });

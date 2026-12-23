@@ -8,7 +8,7 @@ export interface RevisionChanges { added: DatasetCase[]; removed: DatasetCase[];
 
 const VALUES: Readonly<Record<ChangeField, (item: DatasetCase) => unknown>> = {
   name: item => item.name, input: item => item.input, expectedAnswer: item => item.expectedAnswer ?? "", tags: item => [...item.tags].sort(),
-  rules: item => item.rules, source: item => [item.sourceRunId, item.sourceSpanId, item.sourceOutput, item.sourceRedacted, item.sourceTruncated, item.sourceSnapshotVersion], key: item => item.key ?? null,
+  rules: item => item.rules, source: item => item.sourceRunId && [item.sourceRunId, item.sourceSpanId, item.sourceOutput, item.sourceRedacted, item.sourceTruncated, item.sourceSnapshotVersion], key: item => item.key ?? null,
 };
 /** Cases are matched by ID, so a new name is a change and not one removed and one added case. */
 export function revisionChanges(before: readonly DatasetCase[], after: readonly DatasetCase[]): RevisionChanges {
