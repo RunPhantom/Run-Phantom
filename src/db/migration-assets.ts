@@ -22,6 +22,7 @@ import migration0016Path from "../../drizzle/0016_dataset_execution.sql" with { 
 import migration0017Path from "../../drizzle/0017_evaluation_wave3.sql" with { type: "file" };
 import migration0018Path from "../../drizzle/0018_run_arrivals.sql" with { type: "file" };
 import migration0019Path from "../../drizzle/0019_fix_loop.sql" with { type: "file" };
+import migration0020Path from "../../drizzle/0020_run_reviews.sql" with { type: "file" };
 
 export const embeddedMigrationJournal = {
   "version": "7",
@@ -166,6 +167,13 @@ export const embeddedMigrationJournal = {
       "when": 1797998877348,
       "tag": "0019_fix_loop",
       "breakpoints": true
+    },
+    {
+      "idx": 20,
+      "version": "6",
+      "when": 1797999352307,
+      "tag": "0020_run_reviews",
+      "breakpoints": true
     }
   ]
 } as const;
@@ -250,5 +258,9 @@ export const embeddedMigrationFiles = [
   {
     relativePath: "0019_fix_loop.sql",
     sourcePath: migration0019Path,
+  },
+  {
+    relativePath: "0020_run_reviews.sql",
+    sourcePath: migration0020Path,
   },
 ] as const;

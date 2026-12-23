@@ -8,9 +8,11 @@ import { createEExtension } from "./e";
 import { createFExtension } from "./f";
 import { createGExtension } from "./g";
 import { createFixLoopExtension } from "./fix-loop";
+import { createRunReviewExtension } from "./run-review";
+import { connectReviewJudge } from "../run-review/connect";
 import type { CreateExtension, ExtensionContext } from "./types";
 
-const LANES: readonly CreateExtension[] = [createAExtension, createBExtension, createCExtension, createDExtension, createEExtension, createFExtension, createGExtension, createFixLoopExtension];
+const LANES: readonly CreateExtension[] = [createAExtension, createBExtension, createCExtension, createDExtension, createEExtension, createFExtension, createGExtension, createFixLoopExtension, createRunReviewExtension(connectReviewJudge)];
 const BASE = "/api/evaluations";
 
 export interface EvaluationExtensions {

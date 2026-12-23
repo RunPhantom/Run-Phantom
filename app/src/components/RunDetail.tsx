@@ -58,6 +58,7 @@ import { StatsLine, runStatsFor, type RunStats } from "./run-detail/RunStats";
 import { AttachedReportsLink, HEADER_ACTION, MoreMenu } from "./run-detail/RunActionsMenu";
 import { CreateCaseButton } from "./evaluations/CreateCaseButton";
 import { FixCheckButton } from "./fix-loop/FixCheckButton";
+import { ReviewRunButton } from "./run-review/ReviewRunButton";
 import { countedToolSpans, failureSentence, type FailureSentence } from "./run-detail/trace-model";
 import "./run-detail/run-detail.css";
 
@@ -590,6 +591,7 @@ function ViewHeader({
                   <MessageCircle aria-hidden="true" />
                   <span data-action-label>Debug</span>
                 </button>
+                <ReviewRunButton runId={run.id} className={HEADER_ACTION} labelClassName="max-md:sr-only" />
                 <CreateCaseButton runId={run.id} className={HEADER_ACTION} compact={status.status === "failed"} />
                 <FixCheckButton runId={run.id} runFailed={status.status === "failed"} className={HEADER_ACTION} />
                 {onFork && (() => {

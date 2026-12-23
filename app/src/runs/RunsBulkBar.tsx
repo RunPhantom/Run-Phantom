@@ -12,6 +12,7 @@ import { evaluationsApi, type DatasetCaseDraft, type DatasetRevision } from "../
 import { plural, runDisplayName } from "../utils/helpers";
 import { copyCaseExtras } from "../../../src/evaluations/case-extras";
 import { EVALUATION_LIMITS } from "../../../src/evaluations/protocol";
+import { ReviewRunsButton } from "../components/run-review/ReviewRunsButton";
 import { exportRowsJson } from "./table-model";
 
 const MAX_CASES = EVALUATION_LIMITS.MAX_CASES;
@@ -78,6 +79,7 @@ export function RunsBulkBar({ rows, shortIds, onCompare, onClear, onDeleted, ann
         onClick={() => onCompare(ordered[0]!.id, ordered[1]!.id)}>
         <GitCompare aria-hidden="true" />Compare
       </Button>
+      <ReviewRunsButton runs={rows.map(row => ({ id: row.id, name: runDisplayName(row) }))} returnFocus={returnFocus} />
       <Button type="button" size="sm" variant="secondary" onClick={exportJson}><Download aria-hidden="true" />Export JSON</Button>
       <Button type="button" size="sm" variant="secondary" onClick={() => setDatasetOpen(true)}><FlaskConical aria-hidden="true" />Add to dataset</Button>
       <Button type="button" size="sm" variant="destructive-outline" onClick={() => setConfirmDelete(true)}><Trash2 aria-hidden="true" />Delete</Button>
