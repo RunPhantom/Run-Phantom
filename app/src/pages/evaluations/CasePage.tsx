@@ -17,7 +17,7 @@ const returnToDataset = { focus: "dataset" } as const;
 
 export function CasePage() {
   const { datasetId, caseId } = useParams();
-  return <LeaveGuard title="Discard this case?">{datasetId && caseId ? <SavedCase key={`${datasetId}:${caseId}`} datasetId={datasetId} caseId={caseId} /> : <NewCase />}</LeaveGuard>;
+  return <LeaveGuard title={caseId ? "Discard your changes?" : "Discard this case?"}>{datasetId && caseId ? <SavedCase key={`${datasetId}:${caseId}`} datasetId={datasetId} caseId={caseId} /> : <NewCase />}</LeaveGuard>;
 }
 
 function NewCase() {

@@ -3,6 +3,7 @@ import { UNAVAILABLE_EVIDENCE, type CheckOutcome, type JsonSource, type Snapshot
 import { fields, object } from "../validation-primitives";
 import { selectPath } from "../../verification/state-select";
 import { oneOf, parsePath, parseToolName, refuse, shown } from "./parsing";
+import { isMasked } from "./masks";
 import { cite, evidenceLoss, isAfter, toolInventory, type TimedCall } from "./tool-evidence";
 
 /**
@@ -34,6 +35,9 @@ const fail = (reason: string, spanIds: string[]): Reading => ({ status: "fail", 
 
 function readPath(root: unknown, path: string, where: string, spanIds: string[], judge: (value: unknown) => Judgement): Reading {
   const selected = selectPath(root, path);
+  // A mask can stand for an object, so a field below it is not absent.
+  const masked = selected.found ? isMasked(selected.value) : path.split(".").some((_, index, names) => { const above = selectPath(root, names.slice(0, index).join(".")); return above.found && isMasked(above.value); });
+  if (masked) return unknown(`${path === "" ? where : `${where}, ${shown(path)}`}: the value was masked.`, spanIds);
   if (!selected.found) return fail(`${where}: ${shown(path)} is absent.`, spanIds);
   const judged = judge(selected.value);
   return { actual: selected.value, ...judged, reason: `${path === "" ? where : `${where}, ${shown(path)}`}: ${judged.reason}`, spanIds };
@@ -65,7 +69,7 @@ function readCalls(from: Extract<ValueSource, { tool: string }>, snapshot: Snaps
     const text = from.in === "toolResult" && call.result?.format === "text";
     const loss = evidenceLoss(evidence) ?? (from.in === "toolResult" && (call.result?.format === null || text && typeof evidence?.value !== "string") ? "are not usable" : null);
     if (loss) return unknown(`${where}: the contents ${loss}.`, spanIds);
-    if (text && from.path !== "") return fail(`${where}: the result is plain text, so ${shown(from.path)} is absent.`, spanIds);
+    if (text && from.path !== "" && !isMasked(evidence?.value)) return fail(`${where}: the result is plain text, so ${shown(from.path)} is absent.`, spanIds);
     return readPath(evidence?.value, from.path, where, spanIds, judge);
   };
   if (from.calls === "last") {

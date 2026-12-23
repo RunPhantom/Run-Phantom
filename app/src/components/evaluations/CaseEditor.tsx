@@ -86,7 +86,7 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
   const changed = unfinished.size > 0 || (saved ? JSON.stringify([caseName, runId, spanId, ownInput, ownInput ? input : "", tagList, answer, checks.map(check => check.rule)])
       !== JSON.stringify([saved.name, saved.sourceRunId ?? "", saved.sourceSpanId ?? "", saved.input !== null, saved.input ?? "", saved.tags, saved.expectedAnswer ?? "", saved.rules])
     : name !== null || edited !== null || !!tagList.length || !!answer || !!input || newName !== null || datasetChoice !== null || runId !== linked!.runId);
-  useUnsavedWork(changed || busy, busy ? "case, which is still being saved," : "unsaved case", BELONGS_TO);
+  useUnsavedWork(changed || busy, busy ? "case, which is still being saved," : saved ? "unsaved changes to this case" : "unsaved case", BELONGS_TO);
   useLayoutEffect(() => { onChanged?.(changed || busy); }, [onChanged, changed, busy]);
 
   function change(update: (list: Check[]) => Check[]) {
@@ -164,7 +164,8 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
 
   const offered = suggestions.filter(item => !reads.some(read => read.ok && JSON.stringify(read.rule) === JSON.stringify(item.rule)));
   const graded = reads.map(read => read.ok ? preview.resultOf(read.rule)?.status ?? null : null);
-  const pathOffered = !!(compared ?? snapshot)?.tools.length && !checks.some(check => check.rule.kind === "calls");
+  // The path of a run that went wrong would ask for the same mistake.
+  const wentWrong = suggestions.some(item => item.selected), pathOffered = (!!compared || !wentWrong) && !!(compared ?? snapshot)?.tools.length && !checks.some(check => check.rule.kind === "calls");
   const sameInput = !ownInput || !snapshot || snapshot.input === null || normalizeEvaluationInput(snapshot.input) === normalizeEvaluationInput(input);
   const checkCount = `${checks.length} of ${L.MAX_RULES}`;
 
@@ -243,9 +244,12 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
   </div></UnfinishedText.Provider>;
 }
 
+const SHOWN_WARNINGS = 2;
 function RunState({ snapshot, sameInput }: { snapshot: Snapshot; sameInput: boolean }) {
   return <>{!snapshot.complete && <p className="evidence-note">This run has not finished. Checks may change.</p>}
     {(snapshot.redacted || snapshot.truncated) && <p className="evidence-note">Some of this run was {snapshot.redacted ? "redacted" : "shortened"}, so checks on those parts cannot decide anything.</p>}
+    {snapshot.warnings.slice(0, SHOWN_WARNINGS).map(warning => <p key={warning} className="evidence-note">{warning}</p>)}
+    {snapshot.warnings.length > SHOWN_WARNINGS && <details><summary>{plural(snapshot.warnings.length - SHOWN_WARNINGS, "more note")} on this capture</summary>{snapshot.warnings.slice(SHOWN_WARNINGS).map(warning => <p key={warning} className="evidence-note">{warning}</p>)}</details>}
     {!sameInput && <p className="evidence-note">This run had another input than your case. An experiment would not grade it.</p>}</>;
 }
 function SavedCopy({ item }: { item: DatasetCase }) {

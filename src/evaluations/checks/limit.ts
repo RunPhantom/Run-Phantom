@@ -2,7 +2,7 @@ import type { CheckModule, CheckOutcome, LimitRule, Snapshot } from "../protocol
 import { fields, number } from "../validation-primitives";
 import { compareExact, exactNumber, sumExact, toNumber, type ExactNumber } from "./exact-number";
 import { boundsLabel, oneOf, parseToolName, plural, refuse, shown } from "./parsing";
-import { cite, toolInventory, type TimedCall } from "./tool-evidence";
+import { cite, countedOnce, toolInventory, type TimedCall } from "./tool-evidence";
 
 const MEASURES = ["modelCalls", "toolCalls", "toolTimeTotalMs", "toolTimeSlowestMs"] as const;
 
@@ -71,7 +71,7 @@ function label({ measure, tool, min, max }: LimitRule): string {
 
 const bound = { type: "number", minimum: 0, description: "Counts need a whole number. At least one bound is required." };
 export const limitCheck: CheckModule<LimitRule> = {
-  kind: "limit", version: "limit:1", parse, evaluate, label,
+  kind: "limit", version: "limit:1", parse, evaluate: countedOnce(evaluate), label,
   schema: { type: "object", required: ["kind", "measure"], additionalProperties: false, properties: {
     kind: { const: "limit" }, measure: { enum: MEASURES, description: "Counts and times include calls that ended in an error. A time limit on a tool that never ran is inconclusive." },
     tool: { type: "string", minLength: 1, maxLength: 128, description: "Only for the three tool measures. Leave out to measure every tool." }, min: bound, max: bound,

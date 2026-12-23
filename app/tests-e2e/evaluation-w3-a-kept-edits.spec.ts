@@ -296,3 +296,15 @@ test("Enter creates the dataset that was just named", async ({ page, request, ru
   await expect(page.getByRole("heading", { level: 1, name: "Checkout", exact: true })).toBeVisible();
   expect(await (await request.get(`${url}/api/evaluations/datasets`)).json()).toHaveLength(1);
 });
+
+test("a run that went wrong never offers its own path, and leaving a saved case speaks of changes", async ({ page, request, runPhantom: { url } }) => {
+  await captureRefund(request, url, "twice");
+  await page.goto(`${url}/evaluations/cases/new?runId=${REFUND_RUNS.twice}`);
+  await expect(row(page, 1)).toContainText("issue_refund was called 2 times with the same orderId.");
+  await expect(page.getByRole("button", { name: /tool path/ })).toHaveCount(0);
+  const revision = await refundDataset(request, url, [{ name: "Saved", rules: [JSON_CHECK] }]);
+  await page.goto(`${url}/evaluations/datasets/${revision.datasetId}/cases/${revision.cases[0].id}`);
+  await name(page).fill("Changed");
+  await page.getByRole("link", { name: "Reports", exact: true }).click();
+  await expect(page.getByRole("alertdialog", { name: "Discard your changes?" })).toContainText("Your unsaved changes to this case will be lost.");
+});

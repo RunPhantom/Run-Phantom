@@ -4,6 +4,7 @@ import { foldCase, matchTextPattern, parseTextPattern, PATTERN_LIMITS } from "..
 import { compareExact, exactNumber } from "./exact-number";
 import { firstDifference } from "./json-difference";
 import { JSON_SOURCE_SCHEMAS, judgeSource, parseSource, sourceLabel, typeWord, type Judgement } from "./json-source";
+import { holdsMask } from "./masks";
 import { boundsLabel, oneOf, parseFlag, plural, refuse, shown } from "./parsing";
 
 export const VALUE_LIMITS = { MAX_CHOICES: 20 } as const;
@@ -102,7 +103,15 @@ function judgeLength(test: Extract<ValueTest, { is: "length" }>, value: unknown)
   return test.max !== undefined && length > test.max ? fail(`${has} The maximum is ${test.max}.`) : pass;
 }
 
+/** A mask can hide the text that decides. Only text that is plainly there decides on its own. */
 function judge(test: ValueTest, value: unknown, fromResponse: boolean): Judgement {
+  const judged = judgeVisible(test, value, fromResponse);
+  if (test.is === "exists" || test.is === "type" || !holdsMask(value)) return judged;
+  if (typeof value !== "string" && test.is === "length") return judged;
+  if ((test.is === "contains" || test.is === "containsAny") && judged.status === "pass" || test.is === "notContains" && judged.status === "fail") return judged;
+  return { status: "inconclusive", reason: "Part of the value was masked." };
+}
+function judgeVisible(test: ValueTest, value: unknown, fromResponse: boolean): Judgement {
   switch (test.is) {
     case "equals": {
       const difference = firstDifference(value, test.value, "exact");

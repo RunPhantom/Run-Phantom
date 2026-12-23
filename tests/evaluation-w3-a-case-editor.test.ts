@@ -90,6 +90,8 @@ describe("the words of a check", () => {
     const say = (rule: Rule) => checkSentence(rule), call = (name: string) => ({ name });
     expect(say({ kind: "calls", order: "same", extra: "forbid", calls: [call("a"), call("b"), call("c")] })).toBe("Calls a, b, then c, and nothing else");
     expect(say({ kind: "calls", order: "any", extra: "allow", calls: [call("a")] })).toBe("Calls a");
+    const shape = (more: object): Rule => ({ kind: "shape", from: { in: "responseJson", path: "" }, shape: { type: "object", fields: {}, ...more } });
+    expect([shape({}), shape({ extra: "forbid" }), shape({ fields: { a: { type: "string" } } })].map(say)).toEqual(["Response JSON is any object", "Response JSON is an empty object", "Response JSON is an object with 1 field"]);
     expect(say({ kind: "errors", max: 0 })).toBe("No step fails");
     expect(say({ kind: "limit", measure: "toolCalls", tool: "a", min: 1, max: 1 })).toBe("a is called exactly once");
     expect(say({ kind: "limit", measure: "modelCalls", max: 1 })).toBe("Makes at most 1 model call");

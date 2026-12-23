@@ -4,6 +4,8 @@ import { sanitizeWithReport } from "../verification/serialization";
 import { receiptOf } from "./long-attributes";
 import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 import { EVALUATION_LIMITS as L, UNAVAILABLE_EVIDENCE, type CaseResult, type ReportedCheck, type Rule, type Snapshot, type SnapshotSpan, type ToolResultEvidence } from "./protocol";
+import { holdsMask } from "./checks/masks";
+import { callId } from "./tool-response";
 import { isToolName } from "./validation-primitives";
 
 export const SNAPSHOT_EXTRAS_READY = true;
@@ -32,6 +34,9 @@ export function addSnapshotExtras(snapshot: Snapshot, spans: readonly CapturedSp
     return true;
   };
   add("toolInventory", "reconciled");
+  if (holdsMask(snapshot.output.value) && room > 32) { snapshot.output.masked = true; room -= 16; }
+  markRepeats(snapshot, spans);
+  room = L.MAX_SNAPSHOT - size(snapshot);
   add("modelCalls", snapshot.complete ? countModelCalls(spans) : null);
   const reported = readReportedChecks(spans, clean);
   while (!add("reportedChecks", reported) && reported.items.length) { reported.items.pop(); reported.complete = false; }
@@ -51,6 +56,18 @@ export function addSnapshotExtras(snapshot: Snapshot, spans: readonly CapturedSp
   return snapshot;
 }
 
+const CALL_IDS = ["ai.toolCall.id", "gen_ai.tool.call.id", "tool_call.id", "lk.function_tool.id"];
+function markRepeats(snapshot: Snapshot, spans: readonly CapturedSpan[]): void {
+  const first = new Map<string, Snapshot["tools"]>(), ids = new Map(spans.map(({ row, attributes }) => [row.id, callId(...CALL_IDS.map(key => attributes?.[key]))]));
+  for (const tool of snapshot.tools) {
+    const id = ids.get(tool.spanId), { startedAt, endedAt } = tool;
+    if (!id || startedAt === null || endedAt === null) continue;
+    const others = first.get(id) ?? [], same = others.find(other => startedAt <= other.endedAt! && other.startedAt! <= endedAt);
+    if (same) tool.sameCallAs = same.spanId; else first.set(id, [...others, tool]);
+  }
+  // Without room for the marks, nobody may count these calls.
+  if (size(snapshot) > L.MAX_SNAPSHOT) { for (const tool of snapshot.tools) delete tool.sameCallAs; delete snapshot.toolInventory; }
+}
 const cost = (result: ToolResultEvidence) => size({ result });
 const shed = ({ source }: ToolResultEvidence): ToolResultEvidence => ({ status: "shed", source, format: null, value: null });
 
@@ -68,8 +85,19 @@ function countModelCalls(spans: readonly CapturedSpan[]): number | null {
   return real.some(call => enclosing(call).some(outer => !wrappers.has(outer.row.id))) ? null : real.length;
 }
 
-/** Half a JSON document is not the text a tool returned. A log line that starts with a bracket is. */
-const CUT_JSON = /^\s*(?:\{\s*"|\[\s*[{[])/;
+/** Half a JSON document is not the text a tool returned. A log line that starts with a bracket is, because it closes it. */
+function isCutJson(text: string): boolean {
+  if (!/^\s*[[{]/.test(text)) return false;
+  let depth = 0, quoted = false;
+  for (let index = 0; index < text.length; index++) {
+    const character = text[index];
+    if (quoted) { if (character === "\\") index++; else if (character === '"') quoted = false; }
+    else if (character === '"') quoted = depth > 0;
+    else if (character === "[" || character === "{") depth++;
+    else if ((character === "]" || character === "}") && depth) depth--;
+  }
+  return depth > 0;
+}
 function readResult({ row, complete, output, outputSource: source }: CapturedSpan, clean: CleanText): ToolResultEvidence {
   const unavailable = (status: Exclude<ToolResultEvidence["status"], "available">): ToolResultEvidence => ({ status, source, format: null, value: null });
   if (!complete) return unavailable("incomplete");
@@ -84,7 +112,7 @@ function readResult({ row, complete, output, outputSource: source }: CapturedSpa
     return redacted ? unavailable("redacted") : truncation ? unavailable("truncated") : { status: "available", source, format: "json", value };
   } catch (error) {
     if (error instanceof LossyJsonNumberError) return unavailable("truncated");
-    return error instanceof DuplicateJsonKeyError || CUT_JSON.test(safe.value) ? unavailable("invalid") : { status: "available", source, format: "text", value: safe.value };
+    return error instanceof DuplicateJsonKeyError || isCutJson(safe.value) ? unavailable("invalid") : { status: "available", source, format: "text", value: safe.value };
   }
 }
 

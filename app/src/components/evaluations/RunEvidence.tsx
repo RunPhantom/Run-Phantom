@@ -48,7 +48,7 @@ export function RunEvidence({ snapshot, onAdd, disabled }: { snapshot: Snapshot;
             {tool.error && <span className="evidence-flag" data-tone="danger">failed</span>}{first !== undefined && <span className="evidence-flag">same input as step {first}</span>}</div>
             {tool.name !== "Unavailable" && <><Payload name={tool.name} evidence={tool.arguments} kind="toolArgument" onAdd={onAdd} /><Payload name={tool.name} evidence={tool.result} kind="toolResult" onAdd={onAdd} /></>}</li>;
         })}</ol>}
-      {!!tools.length && !snapshot.toolsComplete && <p className="evidence-lost">Some tool steps are missing or unreadable, so checks on tools cannot decide anything for this run.</p>}
+      {!snapshot.toolsComplete && <p className="evidence-lost">Some tool steps may be missing. A check cannot decide anything about a tool that may have run unseen.</p>}
     </section>
     <section aria-label="Response"><h4>Response</h4>
       {output.value === null ? <p className="evidence-lost">No response could be read from this run.</p> : json !== undefined

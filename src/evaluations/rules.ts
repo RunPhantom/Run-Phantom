@@ -138,7 +138,7 @@ export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEv
   if (rule.kind === "tools") {
     const { status, reason } = checkToolPath(rule, snapshot), tools = recordedTools(snapshot);
     if (status === "inconclusive") return make(status, reason, tools.map((tool) => tool.name), rule.names, tools.map((tool) => tool.spanId));
-    return make(status, ...explainTools(rule, tools, status === "pass"));
+    return make(status, ...explainTools(rule, snapshot, status === "pass"));
   }
   if (rule.kind === "toolArgument") {
     const calls = recordedTools(snapshot).filter((tool) => tool.name === rule.name);
@@ -172,6 +172,9 @@ export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEv
   if (!output.complete || output.value === null || UNAVAILABLE_EVIDENCE.test(output.value)) return unknown("No complete response was captured.");
   const spanIds = output.spanId ? [output.spanId] : [];
   if (rule.kind === "output") {
+    // Only text that is plainly there decides. A mask can hide the rest.
+    const visible = output.value.includes(rule.value) && rule.operation !== "equals";
+    if (output.masked && !visible) return unknown("Part of the response was masked.");
     const pass = rule.operation === "equals" ? output.value === rule.value : rule.operation === "contains" ? output.value.includes(rule.value) : !output.value.includes(rule.value);
     return make(pass ? "pass" : "fail", ({ equals: pass ? "The response is the expected text." : "The response is not the expected text.", contains: pass ? "The response contains the expected text." : "The response does not contain the expected text.",
       notContains: pass ? "The response does not contain the unwanted text." : "The response contains text it must not." })[rule.operation], output.value, rule.value, spanIds);
