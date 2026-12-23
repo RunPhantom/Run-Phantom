@@ -27,6 +27,7 @@ import {
   insertSpan,
   getDbPath,
   getRuns,
+  ensureDatabaseFile,
   getDrizzleDb,
   closeDb,
   getRunWithSpans,
@@ -71,7 +72,7 @@ import { countRuns, listRuns, prepareRunCounts, prepareRunFacets, prepareRunList
 import { createSavedView, deleteSavedView, listSavedViews, savedViewsWithCounts, updateSavedView } from "./saved-views";
 import { RunsViewError, parseSavedViewCreate, parseSavedViewUpdate, runsListQuery } from "./saved-views-protocol";
 import { sliceSpanPayload } from "./payload-slice";
-import { startCodingHookOwner } from "./coding-hooks/owner";
+import { acquireCodingHookOwner, CodingHookOwnerRefusal, startCodingHookOwner } from "./coding-hooks/owner";
 import { CodingHookController } from "./coding-hooks/service";
 import { ClaudeHookManagement } from "./coding-hooks/management";
 import { executeHookManagement, parseHookManagementCommand } from "./coding-hooks/configuration";
@@ -770,7 +771,15 @@ export async function createServer(port: number, options: { comparisons?: Compar
     openSockets.add(socket);
     socket.once("close", () => openSockets.delete(socket));
   });
-  const hookOwner = await startCodingHookOwner(getDrizzleDb().$client, undefined, { contextTransport: true });
+  // The lock comes before the database, so that nobody deletes or updates the database while this daemon does.
+  const lease = await acquireCodingHookOwner(ensureDatabaseFile()).catch((error: unknown) => {
+    // Opening a path that is no usable database says more about it than the refusal of the lock.
+    if (error instanceof CodingHookOwnerRefusal && error.reason !== "occupied") getDrizzleDb();
+    throw error;
+  });
+  let database: ReturnType<typeof getDrizzleDb>["$client"];
+  try { database = getDrizzleDb().$client; } catch (error) { await lease.release(); throw error; }
+  const hookOwner = await startCodingHookOwner(database, undefined, { contextTransport: true }, lease);
   let hookController: CodingHookController;
   let clearingHooks = false;
   const hookManagementWork = new Set<Promise<void>>();

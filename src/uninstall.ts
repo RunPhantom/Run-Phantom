@@ -23,7 +23,7 @@ import {
   stopRunPhantomStartup,
   type RunPhantomStartupDisableOptions,
 } from "./runphantom-startup";
-import { databaseInUse, databaseReason, databaseReleased, findRecordedDaemon, pidFile, portFile, processAlive, removeReleased, whenDatabaseReleased } from "./daemon-process";
+import { databaseInUse, databaseReason, databaseReleased, findRecordedDaemon, holdDatabase, pidFile, portFile, processAlive, removeReleased, whenDatabaseReleased } from "./daemon-process";
 import { VERSION } from "./version";
 
 interface ParsedUninstallArgs {
@@ -506,9 +506,14 @@ export async function runUninstall(opts: RunUninstallOptions = {}): Promise<RunU
 
   // The steps above take a while, and what they waited for may have been a daemon that has started since.
   const database = path.join(stateDir(homeDir), "runphantom.db");
-  if (wipe && !dryRun && !daemonStopFailed && !hookCleanupFailed && !await databaseReleased(database)) {
-    daemonStopFailed = true; failures.push(`a Run Phantom daemon has started and is still using ${database}. Stop it, then run uninstall again`);
+  let hold: ReturnType<typeof holdDatabase> = null;
+  if (wipe && !dryRun && !daemonStopFailed && !hookCleanupFailed) {
+    // Held until everything is deleted, so that no daemon starts to use what is about to go.
+    let reason = "";
+    if (await databaseReleased(database)) try { hold = holdDatabase(database); } catch (error) { reason = databaseReason(error) || " (unknown error)"; }
+    if (!hold) { daemonStopFailed = true; failures.push(reason ? `the lock beside ${database} could not be taken${reason}. Nothing in it was deleted; run uninstall again` : `a Run Phantom daemon has started and is still using ${database}. Stop it, then run uninstall again`); }
   }
+  try {
   if (wipe && !daemonStopFailed && !hookCleanupFailed) {
     await wipeState(homeDir, { dryRun, removed, failures });
   } else if (wipe) {
@@ -517,6 +522,7 @@ export async function runUninstall(opts: RunUninstallOptions = {}): Promise<RunU
 
   if (!daemonStopFailed && !hookCleanupFailed) removeBinary(opts.execPath ?? process.execPath, homeDir, { dryRun, removed, warnings, failures });
   else warnings.push("kept the Run Phantom binary because daemon or hook cleanup must be retried");
+  } finally { hold?.release(); }
 
   if (!dryRun) cleanupEmptyStateDirs(homeDir);
 

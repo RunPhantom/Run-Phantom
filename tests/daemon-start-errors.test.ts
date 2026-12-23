@@ -104,6 +104,15 @@ test("a second daemon on the same database is refused in one plain sentence", as
   expect(await healthyPid(port)).not.toBeNull();
 }, TEST_TIMEOUT_MS);
 
+test("two starts at once both succeed while the database takes long to update", async () => {
+  const holder = Bun.spawn([process.execPath, "-e", `const { Database } = require("bun:sqlite"); const db = new Database(${JSON.stringify(database())}); db.exec("PRAGMA journal_mode=WAL"); db.exec("BEGIN IMMEDIATE"); console.log(1); setTimeout(() => process.exit(), 7000)`], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
+  children.push(holder); await holder.stdout.getReader().read();
+  const port = await freePort(), env = { RUNPHANTOM_PORT: String(port) };
+  const starts = await Promise.all([run(["start"], env), run(["start"], env)]);
+  const pid = await healthyPid(port); if (pid) detached.push(pid);
+  expect(starts.map(start => [start.status, start.stderr])).toEqual([[0, ""], [0, ""]]);
+}, TEST_TIMEOUT_MS);
+
 test("a port that another program uses is refused in one plain sentence", async () => {
   const other = net.createServer();
   await new Promise<void>((resolve, reject) => { other.once("error", reject); other.listen(0, "127.0.0.1", resolve); });

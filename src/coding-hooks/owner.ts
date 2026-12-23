@@ -66,8 +66,8 @@ export async function acquireCodingHookOwner(databasePath: string, signal?: Abor
 }
 
 /** The migrated owner connection is supplied by trusted startup, never selected by callback input. */
-export async function startCodingHookOwner(db: Database, signal?: AbortSignal, options: { contextTransport: boolean } = { contextTransport: false }): Promise<{ store: CodingHookStore; lease: CodingHookOwnerLease; revoke(): void; close(): Promise<void> }> {
-  const lease = await acquireCodingHookOwner(db.filename, signal);
+export async function startCodingHookOwner(db: Database, signal?: AbortSignal, options: { contextTransport: boolean } = { contextTransport: false }, held?: CodingHookOwnerLease): Promise<{ store: CodingHookStore; lease: CodingHookOwnerLease; revoke(): void; close(): Promise<void> }> {
+  const lease = held ?? await acquireCodingHookOwner(db.filename, signal);
   try {
     let active = true;
     const store = new CodingHookStore(db, {}, () => active && lease.isActive(), options); store.beginOwner();

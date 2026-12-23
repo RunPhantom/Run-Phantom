@@ -87,6 +87,35 @@ export function databaseInUse(databasePath: string): boolean {
   } catch (error) { return (error as { code?: string }).code === "SQLITE_BUSY"; } finally { lock?.close(); }
 }
 
+/**
+ * Takes the lock of a daemon, so that none can start to use the database until `release`. Null when one uses it.
+ * The lock file needs no database: a daemon creates both.
+ */
+export function holdDatabase(databasePath: string): { release(): void } | null {
+  let file: string;
+  try { file = path.join(realpathSync(path.dirname(databasePath)), path.basename(databasePath)); } catch { return { release() {} }; }
+  try { file = realpathSync(file); } catch { /* No database yet. */ }
+  file += ".hook-owner.lock";
+  const existed = existsSync(file), lock = new Database(file, { readwrite: true, create: true });
+  try { lock.exec("PRAGMA busy_timeout=0"); lock.exec("BEGIN EXCLUSIVE"); }
+  catch (error) { lock.close(); if ((error as { code?: string }).code === "SQLITE_BUSY") return null; throw error; }
+  return { release() {
+    // A file that was not there before goes while it is held. Windows removes no open file and keeps it.
+    if (!existed) try { rmSync(file, { force: true }); } catch { /* It is empty and harmless. */ }
+    lock.close();
+  } };
+}
+
+/** Whether a process is writing to the database at this moment, as a daemon does while it updates it. */
+export function databaseBeingUpdated(databasePath: string): boolean {
+  let database: Database | undefined;
+  try {
+    database = new Database(databasePath, { readwrite: true, create: false });
+    database.exec("PRAGMA busy_timeout=0"); database.exec("BEGIN IMMEDIATE"); database.exec("ROLLBACK");
+    return false;
+  } catch (error) { return (error as { code?: string }).code === "SQLITE_BUSY"; } finally { database?.close(); }
+}
+
 /** Windows can keep the files of a process open for a moment after it has ended. */
 export async function databaseReleased(databasePath: string, timeoutMs = 3_000): Promise<boolean> {
   for (const deadline = Date.now() + timeoutMs; databaseInUse(databasePath);) {

@@ -1,5 +1,6 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { Database } from "bun:sqlite";
+import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import fs, { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { removeConfiguredCodexHooks } from "../src/coding-hooks/codex-install";
@@ -104,6 +105,40 @@ test("uninstall keeps the database of a daemon that started while it waited", as
     expect(existsSync(database), result.removed.join("\n")).toBe(true); expect(existsSync(binary())).toBe(true);
     expect(result.ok).toBe(false); expect(result.failures.join("\n")).toContain(`still using ${database}`);
   } finally { started.kill("SIGKILL"); await started.exited; }
+}, TEST_TIMEOUT_MS);
+
+test("uninstall keeps the database of a daemon that is still updating it", async () => {
+  await record("serve");
+  const database = file("runphantom.db"), other = path.join(home, "hold.ts");
+  // The update of an old database takes as long as this transaction. The daemon has not started to listen by then.
+  const holder = Bun.spawn([process.execPath, "-e", `const { Database } = require("bun:sqlite"); const db = new Database(${JSON.stringify(database)}); db.exec("BEGIN IMMEDIATE"); console.log(1); setInterval(() => {}, 1000)`], { stdin: "ignore", stdout: "pipe", stderr: "inherit" });
+  await holder.stdout.getReader().read();
+  writeFileSync(other, `import { createServer } from ${JSON.stringify(path.resolve(import.meta.dir, "../src/server"))}; console.log(1); await createServer(0);`);
+  const starting = Bun.spawn([process.execPath, "--no-env-file", other], { env: { ...process.env, HOME: home, USERPROFILE: home, RUNPHANTOM_DB_PATH: database, RUNPHANTOM_SECRET_STORE_PATH: path.join(home, "secrets.json") }, stdin: "ignore", stdout: "pipe", stderr: "inherit" });
+  try {
+    await starting.stdout.getReader().read();
+    await Bun.sleep(500);
+    const result = await uninstall();
+    expect(starting.exitCode ?? starting.signalCode).toBeNull();
+    expect(existsSync(database), result.removed.join("\n")).toBe(true); expect(existsSync(binary())).toBe(true);
+    expect(result.ok).toBe(false); expect(result.failures.join("\n")).toContain(`still using ${database}`);
+  } finally { for (const process of [starting, holder]) { process.kill("SIGKILL"); await process.exited; } }
+}, TEST_TIMEOUT_MS);
+
+test("no daemon can start to use the database while uninstall deletes it", async () => {
+  await record("serve");
+  const attempts: string[] = [], read = fs.readdirSync;
+  // The last files to go are looked up in the folder, so the database has just been deleted by then.
+  const spy = spyOn(fs, "readdirSync").mockImplementation(((...args: Parameters<typeof read>) => {
+    if (String(args[0]) === path.join(home, ".runphantom")) {
+      const lock = new Database(`${file("runphantom.db")}.hook-owner.lock`, { create: true });
+      try { lock.exec("PRAGMA busy_timeout=0"); lock.exec("BEGIN EXCLUSIVE"); attempts.push("started"); } catch (error) { attempts.push((error as { code: string }).code); } finally { lock.close(); }
+    }
+    return read(...args);
+  }) as typeof read);
+  try { expect((await uninstall()).failures).toEqual([]); } finally { spy.mockRestore(); }
+  expect(attempts).toEqual(["SQLITE_BUSY"]);
+  expect(existsSync(path.join(home, ".runphantom"))).toBe(false);
 }, TEST_TIMEOUT_MS);
 
 test("uninstall stops a login service beside a dead pid before it judges the port", async () => {
