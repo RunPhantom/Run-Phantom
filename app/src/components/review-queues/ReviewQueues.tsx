@@ -129,6 +129,9 @@ function QueueTable({ queues, selected, disabled, onOpen }: { queues: Array<Revi
 
 export interface PendingWork { retained: number; inFlight: number; adding: boolean; /** Runs that the last addition could not store, while the page still says which. */ notAdded: number }
 const FAILURES_SHOWN = 4;
+/** The page of the list that was open, kept with the address so that Back returns to it. */
+interface Place { queueId: string; cursor: ReviewCursor; history: ReviewCursor[] }
+const placeOf = (queueId: string): Place | null => { const place = (window.history.state as { reviewPlace?: Place } | null)?.reviewPlace; return place?.queueId === queueId ? place : null; };
 const NO_ITEMS: ReviewPage["items"] = [];
 
 function ReviewQueuesEmptyState({ onCreate, linkedRunId }: { onCreate: () => void; linkedRunId: string }) {
@@ -154,8 +157,8 @@ function ReviewQueuesEmptyState({ onCreate, linkedRunId }: { onCreate: () => voi
 }
 
 function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, onChanged, onConfirm }: { queue: ReviewQueue; linkedRunId: string; initialItemId: string; onDirty: (count: number, inFlight: number, adding: boolean, notAdded: number) => void; onBusy: (value: boolean) => void; onChanged: () => Promise<void>; onConfirm: (value: Confirmation) => void }) {
-  const [pages, setPages] = useState<Array<{ cursor: ReviewCursor; data: ReviewPage }>>([]), [cursor, setCursor] = useState<ReviewCursor>({ limit: 50 });
-  const [history, setHistory] = useState<ReviewCursor[]>([]), [windowItems, setWindow] = useState<ReviewItem[]>([]), [centerId, setCenter] = useState(initialItemId);
+  const [pages, setPages] = useState<Array<{ cursor: ReviewCursor; data: ReviewPage }>>([]), [cursor, setCursor] = useState<ReviewCursor>(() => placeOf(queue.id)?.cursor ?? { limit: 50 });
+  const [history, setHistory] = useState<ReviewCursor[]>(() => placeOf(queue.id)?.history ?? []), [windowItems, setWindow] = useState<ReviewItem[]>([]), [centerId, setCenter] = useState(initialItemId);
   const [loading, setLoading] = useState(true), [busy, setBusy] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState(""), [refreshTick, setRefreshTick] = useState(0);
   const [datasets, setDatasets] = useState<Dataset[]>([]), [datasetId, setDataset] = useState(""), [selection, setSelection] = useState<Map<string, number>>(new Map()), [receipt, setReceipt] = useState<PromotionReceipt | null>(null);
   const pendingPromotion = useRef<PromotionRequest | null>(null), windowRequest = useRef(0), [, forceRender] = useState(0);
@@ -180,7 +183,7 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, on
       const values = await api.window(queue.id, id); if (token !== windowRequest.current) return;
       values.forEach(item => state.hydrate(item)); setWindow(values); setCenter(id); return values.find(item => item.id === id);
     } catch (failure) {
-      if (token === windowRequest.current && failure instanceof ReviewRequestError && failure.status === 404) { setWindow([]); setCenter(""); }
+      if (token === windowRequest.current && failure instanceof ReviewRequestError && failure.status === 404) { setWindow([]); setCenter(""); setRefreshTick(tick => tick + 1); }
       throw failure;
     }
   }, [queue.id, state]);
@@ -252,7 +255,8 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, on
     { id: "review:open-run", keys: "o", scope: "Review queue", description: "Open the captured run", when: hasItem, handler: () => {
       if (!item) return;
       // Back must return to this item. The address is changed in place, because a navigation would start the page again.
-      window.history.replaceState(window.history.state, "", `/review-queues?${new URLSearchParams({ queueId: queue.id, itemId: item.id })}`);
+      const place: Place = { queueId: queue.id, cursor, history };
+      window.history.replaceState({ ...window.history.state, reviewPlace: place }, "", `/review-queues?${new URLSearchParams({ queueId: queue.id, itemId: item.id })}`);
       navigate(`/runs/${encodeURIComponent(item.source.runId)}`);
     } },
     { id: "review:approve", keys: "mod+enter", scope: "Review queue", description: "Approve this item, when no text box is in use" },
