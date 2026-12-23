@@ -102,11 +102,12 @@ async function prove({ source, runs, sideEffects, judges, url }: Options, io: Pr
 
 export async function proveFromTerminal(args: readonly string[], defaultUrl: string): Promise<0 | 1 | 2> {
   const stop = new AbortController(), interrupt = () => stop.abort();
-  process.once("SIGINT", interrupt);
+  const signals: NodeJS.EventEmitter = process;
+  signals.once("SIGINT", interrupt).once("SIGTERM", interrupt);
   const ask = process.stdin.isTTY && process.stderr.isTTY ? async (question: string) => {
     const reader = createInterface({ input: process.stdin, output: process.stderr });
     try { return await reader.question(question, { signal: stop.signal }); } catch { return ""; } finally { reader.close(); }
   } : null;
   try { return await runProve(args, { out: line => console.log(line), err: line => console.error(line), ask, fetch, signal: stop.signal }, defaultUrl); }
-  finally { (process as NodeJS.EventEmitter).off("SIGINT", interrupt); }
+  finally { signals.off("SIGINT", interrupt).off("SIGTERM", interrupt); }
 }

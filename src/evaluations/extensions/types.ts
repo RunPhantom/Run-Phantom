@@ -1,12 +1,13 @@
 import type { Database } from "bun:sqlite";
 import type { Router } from "express";
+import type { ExecutionRuntime } from "../execution-runtime";
 import type { GenerationAuthority, GuardedRoutes } from "../guarded-router";
 import type { EvaluationService } from "../service";
 import type { SpendLedger } from "../spend";
 import type { WaitForTraces } from "../trace-wait";
 
 export interface ExtensionContext {
-  database: Database; evaluations: EvaluationService; authority: GenerationAuthority; spend: SpendLedger; waitForTraces: WaitForTraces;
+  database: Database; evaluations: EvaluationService; authority: GenerationAuthority; executions: ExecutionRuntime; spend: SpendLedger; waitForTraces: WaitForTraces;
   /** Tells every open page. Use it for "spans" when a run was added or changed. */
   broadcast: (event: string, data: unknown) => void;
 }

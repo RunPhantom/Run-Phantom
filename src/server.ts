@@ -849,7 +849,7 @@ export async function createServer(port: number, options: { comparisons?: Compar
   const evaluations = createEvaluationService();
   const evidenceDatabase = getDrizzleDb().$client;
   const executions = new ExecutionRuntime(evidenceDatabase, hookOwner.lease);
-  const extensions = createEvaluationExtensions({ database: evidenceDatabase, evaluations, authority: executions,
+  const extensions = createEvaluationExtensions({ database: evidenceDatabase, evaluations, authority: executions, executions,
     spend: createSpendLedger(evidenceDatabase, { providerCeilings: comparisonBudgets(options.comparisons) }), waitForTraces: createTraceWait(() => evidenceDatabase),
     broadcast: broadcastTrace });
   evidenceDatabase.transaction(() => {

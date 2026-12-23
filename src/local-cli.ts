@@ -647,6 +647,11 @@ TEAM
     runphantom team serve            Start the isolated shared team service.
     runphantom team --help           Show team configuration and access.
 
+EVALUATIONS
+    runphantom eval run FILE         Run a dataset file against a local agent and decide the release gate.
+    runphantom eval prove            Run a failed case again and grade the new runs.
+    runphantom eval --help           Show dataset sync, baselines, reports and exit codes.
+
 TOOLS
     runphantom hooks install codex --local --full --consent-full
                                     Capture this project's Codex observations.
@@ -654,7 +659,6 @@ TOOLS
                                     Inspect configuration without claiming capture.
     runphantom sync                  Refresh tracked agent integrations.
     runphantom replay register       Register replay configuration for this project.
-    runphantom eval prove            Run a failed case again and grade the new runs.
     runphantom uninstall             Remove Run Phantom from this machine.
 
 ENVIRONMENT
@@ -801,7 +805,7 @@ async function dispatchRunPhantom(verb: string | undefined, rest: string[]): Pro
       process.exit(await dispatchReplay(process.argv[3], process.argv.slice(4)));
       break;
     case "eval":
-      process.exit(await (await import("./evaluations/cli")).runEvalCli(process.argv.slice(3), process.env.RUNPHANTOM_URL ?? `http://127.0.0.1:${(hasExplicitPort() ? null : readPort()) ?? getConfiguredPort()}`));
+      process.exit(await (await import("./evaluations/cli")).cmdEval(process.argv.slice(3), process.env.RUNPHANTOM_URL ?? `http://127.0.0.1:${hasExplicitPort() ? getConfiguredPort() : readPort() ?? DEFAULT_PORT}`));
       break;
     case "uninstall":
       process.exit(await cmdUninstall(process.argv.slice(3)));
