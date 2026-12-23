@@ -134,8 +134,6 @@ export function useNewExperiment({ visibleRevision, revision, historical }: Data
     : !visibleRevision ? "Choose a dataset first."
       : historical ? "Select the latest revision to start an experiment."
         : !visibleRevision.cases.length ? "Add a case first." : null;
-  // Captures from a registered execution are only a proposal. The dialog verifies them again before grading.
-  const launch = (candidates?: ExperimentCandidates) => { focus.remember(); setProposed(candidates); setOpen(true); };
   const location = useLocation(), asked = location.state?.runAndCompare === true;
   useEffect(() => {
     if (!asked || blocker) return;
@@ -146,6 +144,8 @@ export function useNewExperiment({ visibleRevision, revision, historical }: Data
   }, [asked, blocker, location.pathname, location.search, navigate]);
   /** A link on another page opened the dialog, so the control that would open it here takes the focus. */
   const closeFocus = (event: Event) => { focus.onCloseAutoFocus(event); if (!event.defaultPrevented && opener.current) { event.preventDefault(); opener.current.focus(); } };
+  // Captures from a registered execution are only a proposal. The dialog verifies them again before grading.
+  const launch = (candidates?: ExperimentCandidates) => { focus.remember(); setProposed(candidates); setOpen(true); };
   function openResult(path: string, message: string) {
     if (!isCurrent()) return;
     void queryClient.invalidateQueries({ queryKey: ["evaluations", "experiments"] });
