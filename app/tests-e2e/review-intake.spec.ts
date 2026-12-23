@@ -49,7 +49,9 @@ test("a linked run waits for an explicit queue and confirmation", async ({ page,
   const id = await queue(request, url);
   await capture(request, url, "refund-a", "Refund denied");
   await page.goto(`${url}/review-queues?runId=refund-a`);
-  await expect(page.getByText(/Choose or create a queue/)).toBeVisible();
+  const linked = page.getByRole("region", { name: "Review this run" });
+  await expect(linked).toContainText("refund-a");
+  await expect(linked.getByRole("combobox", { name: "Review queue" }).getByRole("option", { selected: true })).toHaveText("Refund audit");
   await page.getByRole("button", { name: "Open queue Refund audit" }).click();
   await expect(page.getByRole("combobox", { name: "Source run", exact: true })).toHaveValue("refund-a");
   const list = await (await request.get(`${url}/api/review-queues/${id}/items`)).json();
