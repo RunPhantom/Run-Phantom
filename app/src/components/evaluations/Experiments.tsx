@@ -24,7 +24,7 @@ import { HumanReview } from "./HumanReview";
 import { useExperimentReview } from "./drafts";
 import { percent } from "./overview-model";
 import { caseRows, CHECK_GROUPS, experimentLabels, gateCommand, sortRows, type CheckGroup, type Sort } from "./results-model";
-import { isActive, useBaselines, useRelease } from "./use-experiments";
+import { isActive, LATE_POLL_MS, useBaselines, useRelease } from "./use-experiments";
 import { experimentPath } from "../../pages/evaluations/legacy-path";
 
 export { StartExperiment, startBlocker } from "./StartExperiment";
@@ -63,7 +63,8 @@ export function ExperimentResults({ experimentId, experiments, query, onQuery, o
   const experiment = useQuery({
     queryKey: ["evaluations", "experiment", experimentId], queryFn: () => evaluationsApi.experiment(experimentId),
     retry: (failures, cause) => failures < 1 && !deleted(cause),
-    refetchInterval: ({ state }) => !deleted(state.error) && (!state.data || state.error || isActive(state.data.status)) ? 1000 : false,
+    // Later steps of an agent run take its result back, so a finished one is looked at again.
+    refetchInterval: ({ state }) => deleted(state.error) ? false : !state.data || state.error || isActive(state.data.status) ? 1000 : state.data.batch ? LATE_POLL_MS : false,
   });
   const reviews = useQuery({ queryKey: ["evaluations", "reviews", experimentId], queryFn: () => evaluationsApi.reviews(experimentId) });
   const connected = useRunPhantomConnected();
@@ -77,7 +78,7 @@ export function ExperimentResults({ experimentId, experiments, query, onQuery, o
     wasConnected.current = connected;
   }, [connected, experimentId, queryClient]);
   const data = experiment.data, active = !!data && isActive(data.status);
-  const release = useRelease(experimentId, undefined, !!data && !active);
+  const release = useRelease(experimentId, undefined, !!data && !active, false, !!data?.batch);
   const history = useQuery({ queryKey: ["evaluations", "dataset-history", data?.datasetId], queryFn: ({ signal }) => experimentsApi.datasetHistory(data!.datasetId, 8, signal), enabled: !!data && query.view === "history", retry: 1 });
   const approvedBaseline = useBaselines(data?.datasetId ?? "").data?.some(item => item.endedAt === null);
   const ratingField = useRef<HTMLSelectElement>(null);

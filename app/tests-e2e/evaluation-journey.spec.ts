@@ -14,7 +14,7 @@ test("tabs, saved experiments and comparisons move keyboard focus and survive re
   await page.goto(`${url}/evaluations?datasetId=${revision.datasetId}&version=2`);
   const tabs = page.getByRole("navigation", { name: "Evaluation workspaces" });
   const title = (name: string) => page.getByRole("heading", { level: 1, name, exact: true });
-  const launch = page.getByRole("button", { name: "New experiment", exact: true });
+  const launch = page.getByRole("button", { name: "Run and compare", exact: true });
   const result = page.getByRole("group", { name: "Selected experiment", exact: true });
   const comparison = page.getByRole("region", { name: "Experiment comparison", exact: true });
   const change = page.getByRole("button", { name: "Show 1 regression against Approved" });
@@ -155,7 +155,7 @@ test("dataset choices follow new revisions on reload while a numbered link stays
   await expect(version).toHaveValue("2");
   await page.getByRole("link", { name: "View full dataset", exact: true }).click();
   await expect(version).toHaveValue("2");
-  await expect(page.getByRole("button", { name: "New experiment", exact: true })).toBeDisabled();
+  await expect(page.getByRole("button", { name: "Run and compare", exact: true })).toBeDisabled();
   await page.getByRole("button", { name: "Use latest revision" }).click();
   await expect(version).toHaveValue("3");
 });
@@ -326,7 +326,7 @@ for (const width of [1440, 390]) {
     await expect(version.getByRole("option", { name: "Revision 3 (latest)" })).toHaveCount(1);
     await expect(page.getByLabel("Selected dataset revision")).toContainText("Revision 3 · Latest");
     await page.getByRole("link", { name: "View full dataset", exact: true }).click();
-    await expect(page.getByRole("button", { name: "New experiment", exact: true })).toBeEnabled();
+    await expect(page.getByRole("button", { name: "Run and compare", exact: true })).toBeEnabled();
     await page.getByRole("navigation", { name: "Evaluation workspaces" }).getByRole("link", { name: "Datasets" }).click();
     await expect(page.getByRole("region", { name: "Dataset list", exact: true }).getByRole("row").filter({ hasText: "First" })).toContainText("Revision 3");
   });

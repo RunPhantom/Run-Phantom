@@ -48,7 +48,7 @@ export function ExperimentsPage() {
       {experiments.isLoading ? <p role="status" className="evaluation-meta">Loading experiments…</p>
         : experiments.isLoadingError ? <p className="evaluation-meta">Experiments are unavailable. Refresh evaluations to try again.</p>
           : !list.length ? <div className="evaluation-empty">
-            <p>No experiments yet. Open a dataset and choose New experiment to grade captured runs against its cases.</p>
+            <p>No experiments yet. Open a dataset and choose Run and compare to grade runs against its cases.</p>
             <Button asChild variant="outline"><Link to={datasetName ? datasetPath(datasetId, "latest") : DATASETS_PATH}>{datasetName ? `Open ${datasetName}` : "Go to datasets"}</Link></Button>
           </div>
             : <ExperimentIndex experiments={list} overview={overview.data ?? []} ready={!overview.isLoading} filters={filters} datasetName={datasetId ? datasetName ?? "an unavailable dataset" : ""} onFilter={filter}

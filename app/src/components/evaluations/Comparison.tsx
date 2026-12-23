@@ -60,7 +60,7 @@ export function ExperimentComparison({ experiments, selection, onSelect }: { exp
   const wanted = selection.baseline || (approved && approved.experimentId !== candidateId ? "approved" : previous?.id ?? "");
   const fallback = selection.baseline === "approved" && known && !approved && !!previous, baseline = fallback ? previous.id : wanted;
   const [preparing, setPreparing] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState(""), [busy, setBusy] = useState(false);
-  const same = !!baseline && baseline === candidateId, release = useRelease(candidateId, baseline || undefined, !!candidateId && !!subject && known && !same, preparing || !!subject && isActive(subject.status));
+  const same = !!baseline && baseline === candidateId, release = useRelease(candidateId, baseline || undefined, !!candidateId && !!subject && known && !same, preparing || !!subject && isActive(subject.status), !!subject?.batch || !!experiments.find(item => item.id === baseline)?.batch);
   const view = release.data, waiting = view?.waiting ?? null, comparison = view?.comparison ?? null;
   useEffect(() => { setPreparing(false); setError(""); setNotice(""); setAdding(false); }, [baseline, candidateId]);
   useEffect(() => { if (view && !waiting) setPreparing(false); }, [view, waiting]);

@@ -22,11 +22,11 @@ const KNOWN_UNFINISHED = [
   ...["calls", "limit", "reported", "shape", "value"].map(kind => `check ${kind}`),
   ...["calls", "limit", "reported", "shape", "value"].map(kind => `form ${kind}`),
   "snapshot extras",
-  ...[..."abdefg"].map(lane => `src/evaluations/extensions/${lane}.ts`),
-  ...[..."abdefg"].map(lane => `app/src/api/evaluations-${lane}.ts`),
+  ...[..."abefg"].map(lane => `src/evaluations/extensions/${lane}.ts`),
+  ...[..."abefg"].map(lane => `app/src/api/evaluations-${lane}.ts`),
   ...["ErrorPatternsPage", "JudgeTrialPage"].map(name => `app/src/pages/evaluations/${name}.tsx`),
-  ...["CreateCaseButton", "DatasetFileLine"].map(name => `app/src/components/evaluations/${name}.tsx`),
-  ...["LocalAgentSection", "ModelJudgeSection"].map(name => `app/src/components/settings/${name}.tsx`),
+  ...["CreateCaseButton"].map(name => `app/src/components/evaluations/${name}.tsx`),
+  ...["ModelJudgeSection"].map(name => `app/src/components/settings/${name}.tsx`),
 ];
 
 // RUNPHANTOM_FINAL_BUILD=1 is for the last build of this wave, which must have nothing left in the list.

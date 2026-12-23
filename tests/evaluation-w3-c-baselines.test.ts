@@ -93,6 +93,26 @@ describe("baseline=approved", () => {
     expect(await api(`/compare?baseline=approved&candidate=${after.id}`)).toMatchObject({ status: 409, body: { code: "regrading" } });
     expect(await app.command(after.id, "--baseline", "approved")).toMatchObject({ code: 2, stderr: expect.stringContaining("graded again") });
   }, 30_000);
+  test("a regrade that stopped, or that a clock put in the past, never lets an older one speak", async () => {
+    run("k"); run("bad", "Refused"); run("next-k"); run("next-n", "Refused");
+    const first = dataset([{}]), before = await grade(first, ["k"]); await approve(before);
+    await api(`/datasets/${first.datasetId}/gate`, { minPassRate: .3, mustPassTags: [] }, "PUT");
+    const second = edit(first, cases => [...cases, { name: "N", input: "Question", rules: [says("Answer")] }]), after = await grade(second, ["next-k", "next-n"]);
+    const view = async () => { const { evidence, waiting } = await release(after.id, "approved"); return waiting?.code ?? decideGate(evidence).decision; };
+    const add = (withRun: boolean) => regrade(before.id, second.version, { allowMissing: true, acceptFailures: true, ...(withRun ? { assignments: [{ caseId: second.cases[1].id, runId: "bad" }] } : {}) });
+    const change = (id: string, patch: object) => { const row = sql().query("SELECT summary FROM evaluation_experiments WHERE id=?").get(id) as { summary: string }; sql().query("UPDATE evaluation_experiments SET summary=? WHERE id=?").run(JSON.stringify({ ...JSON.parse(row.summary), ...patch }), id); };
+    for (const stopped of [{ status: "cancelled" }, { error: "Interrupted by daemon restart" }]) {
+      const accepted = await add(true); expect(await view()).toBe("passes");
+      const withdrawn = await add(false); expect(await view()).toBe("blocked");
+      change(withdrawn.id, stopped); expect(await view()).toBe("needsRegrade");
+      expect((await app.command(after.id, "--baseline", "approved")).code).toBe(2);
+      // Asking again starts a new one instead of handing out one of these.
+      const again = await add(false); expect([accepted.id, withdrawn.id]).not.toContain(again.id); expect(await view()).toBe("blocked");
+    }
+    const accepted = await add(true); expect(await view()).toBe("passes");
+    sql().query("UPDATE evaluation_experiments SET created_at=created_at+60000,summary=json_set(summary,'$.createdAt',created_at+60000) WHERE id=?").run(accepted.id);
+    await add(false); expect(await view()).toBe("blocked");
+  }, 30_000);
   test("a judge is never asked without permission, and an older result has to catch up", async () => {
     run("a"); const first = dataset([{}]), old = await grade(first, ["a"]), before = await grade(first, ["a"]); await approve(before);
     const second = edit(first, cases => cases.map(item => ({ ...item, rules: [says("Answer"), judge] })));

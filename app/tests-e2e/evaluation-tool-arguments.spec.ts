@@ -1,4 +1,4 @@
-import { startEvaluation } from "./evaluation-fixture";
+import { startEvaluation, reviewRuns } from "./evaluation-fixture";
 import { readFileSync } from "node:fs";
 import type { APIRequestContext } from "@playwright/test";
 import { test, expect } from "./fixtures";
@@ -63,11 +63,11 @@ test("tool arguments: user declares every/any, detects wrong calls and downloads
   const results = page.getByRole("region", { name: "Experiment results", exact: true });
   const start = async (kind: keyof typeof runs, outcome: "pass" | "fail" | "inconclusive", name = kind) => {
     await page.goto(`${runPhantom.url}/evaluations/datasets/${datasetId}`);
-    await page.getByRole("button", { name: "New experiment", exact: true }).click();
+    await page.getByRole("button", { name: "Run and compare", exact: true }).click();
     const controls = page.getByRole("region", { name: "Start experiment", exact: true });
-    await controls.getByRole("textbox", { name: "Experiment name", exact: true }).fill(name);
+    await reviewRuns(page, name);
     await controls.getByRole("combobox", { name: "Candidate run for Correct refund recipient", exact: true }).selectOption(runs[kind]);
-    await controls.getByRole("button", { name: "Start experiment", exact: true }).click();
+    await controls.getByRole("button", { name: /^(?:Grade|Compare) \d+ runs?$/ }).click();
     await expect(results.getByRole("heading", { name, exact: true })).toBeVisible();
     await expect(results.getByRole("status").first()).toHaveText("completed");
     await results.getByRole("button", { name: `${words[outcome]} Correct refund recipient`, exact: true }).click();

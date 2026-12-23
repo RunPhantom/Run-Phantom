@@ -193,6 +193,22 @@ function stripNul<T extends string | undefined>(value: T): T {
     : value) as T;
 }
 
+/** Replay exporters echo this stitch key so the received trace replaces the placeholder created when replay began. */
+export function replayRunIdOf(read: (key: string) => unknown): string | undefined {
+  for (const key of ["ai.telemetry.metadata.runphantom.replayRunId",
+    // Exporters that flatten nested metadata emit this spelling instead of the JSON blob read below.
+    "ai.telemetry.metadata.runphantom.properties.replayRunId", "runphantom.replay.run_id", "traceloop.association.properties.replayRunId"]) {
+    const value = read(key);
+    if (value !== undefined && value !== null && value !== "") return value as string;
+  }
+  const properties = read("ai.telemetry.metadata.runphantom.properties");
+  if (typeof properties !== "string" || !properties) return undefined;
+  try {
+    const { replayRunId } = JSON.parse(properties) as { replayRunId?: unknown };
+    return typeof replayRunId === "string" && replayRunId ? replayRunId : undefined;
+  } catch { return undefined; /* properties wasn't JSON; nothing to do */ }
+}
+
 export function parseOtlpRequest(body: any, ambiguousTags?: WeakSet<object>): ParsedSpan[] {
   const spans: ParsedSpan[] = [];
   if (!body?.resourceSpans) return spans;
@@ -282,29 +298,7 @@ export function parseOtlpRequest(body: any, ambiguousTags?: WeakSet<object>): Pa
         const eventName = first(attrs, "ai.telemetry.metadata.runphantom.eventName", "runphantom.event.name", "traceloop.association.properties.event_name") as string | undefined;
         const userId = first(attrs, "ai.telemetry.metadata.runphantom.userId", "runphantom.user.id", "traceloop.association.properties.user_id", "user.id") as string | undefined;
         const convoId = first(attrs, "ai.telemetry.metadata.runphantom.convoId", "runphantom.conversation.id", "traceloop.association.properties.convo_id", "gen_ai.conversation.id", "session.id") as string | undefined;
-        // Replay exporters echo this stitch key so the received trace replaces
-        // the placeholder created when replay began.
-        let replayRunId = first(
-          attrs,
-          "ai.telemetry.metadata.runphantom.replayRunId",
-          // Exporters that flatten nested metadata emit this spelling instead of
-          // the JSON blob read below, and it was recognised by neither — so a
-          // replay from such an exporter never stitched and timed out.
-          "ai.telemetry.metadata.runphantom.properties.replayRunId",
-          "runphantom.replay.run_id",
-          "traceloop.association.properties.replayRunId",
-        ) as string | undefined;
-        if (!replayRunId) {
-          const propsStr = getAttr(attrs, "ai.telemetry.metadata.runphantom.properties") as string | undefined;
-          if (propsStr) {
-            try {
-              const props = JSON.parse(propsStr);
-              if (props && typeof props.replayRunId === "string" && props.replayRunId) {
-                replayRunId = props.replayRunId;
-              }
-            } catch { /* properties wasn't JSON; nothing to do */ }
-          }
-        }
+        const replayRunId = replayRunIdOf(key => getAttr(attrs, key));
 
         spans.push({
           traceId: normalizeOtelId(s.traceId, 16) ?? s.traceId,

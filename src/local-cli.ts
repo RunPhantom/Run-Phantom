@@ -647,6 +647,10 @@ TEAM
     runphantom team serve            Start the isolated shared team service.
     runphantom team --help           Show team configuration and access.
 
+EVALUATIONS
+    runphantom eval run FILE         Run a dataset file against a local agent and decide the release gate.
+    runphantom eval --help           Show dataset sync, baselines, reports and exit codes.
+
 TOOLS
     runphantom hooks install codex --local --full --consent-full
                                     Capture this project's Codex observations.
@@ -798,6 +802,9 @@ async function dispatchRunPhantom(verb: string | undefined, rest: string[]): Pro
       break;
     case "replay":
       process.exit(await dispatchReplay(process.argv[3], process.argv.slice(4)));
+      break;
+    case "eval":
+      process.exit(await (await import("./evaluations/cli")).cmdEval(process.argv.slice(3), process.env.RUNPHANTOM_URL ?? `http://127.0.0.1:${hasExplicitPort() ? getConfiguredPort() : readPort() ?? DEFAULT_PORT}`));
       break;
     case "uninstall":
       process.exit(await cmdUninstall(process.argv.slice(3)));
