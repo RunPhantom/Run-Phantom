@@ -429,4 +429,46 @@ describe("evidence that looks whole but is not", () => {
     expect(grade(limit({ max: 1 }), agent(), asked, traced("a", 10, 20), traced("b", 30, 40)).status).toBe("fail");
     expect(grade(path(2, "same"), agent(), asked, traced("a", 10, 20), traced("b", 30, 40)).status).toBe("pass");
   });
+  test("older checks refuse a mask in what they compare", () => {
+    const args: Rule = { kind: "toolArgument", name: "issue_refund", path: "order.id", equals: "1", match: "all" }, count: Rule = { kind: "toolCount", name: "issue_refund", groupBy: "id", max: 1 };
+    for (const order of ["[MASKED]", { id: "[MASKED]" }, { id: "****4242" }]) expect([order, status(args, { order }, {})]).toEqual([order, "inconclusive"]);
+    expect(status(args, { order: { id: "1" }, email: "[MASKED]" }, {})).toBe("pass");
+    expect(grade(count, agent(), model("ask"), refund("a", { id: "[MASKED]" }, {}), refund("b", { id: "[MASKED]" }, {}, { start: 30, end: 40 })).status).toBe("inconclusive");
+    const reply = (value: object) => agent({ attributes: { "runphantom.span.kind": "agent_root", "runphantom.input": INPUT, "runphantom.output": JSON.stringify(value) } });
+    for (const order of ["[MASKED]", { id: "[MASKED]" }]) expect(grade({ kind: "jsonPath", path: "order.id", equals: "1" }, reply({ order }), model("ask")).status).toBe("inconclusive");
+    expect(grade({ kind: "jsonPath", path: "id", equals: "1" }, reply({ id: "1", email: "[MASKED]" }), model("ask")).status).toBe("pass");
+  });
+  test("the marks of common redaction tools are known", () => {
+    for (const mark of ["****4242", "**** **** **** 4242", "j***@example.com", "sk-****1234", "XXX-XX-1234", "<EMAIL_ADDRESS>", "<PERSON>", "[EMAIL]", "[PII]", "[REDACTED:email]", "[NAME_1]"])
+      expect([mark, status(value("toolResult", { is: "notContains", text: "4111" }), {}, `card or person ${mark} here`)]).toEqual([mark, "inconclusive"]);
+    for (const plain of ["**bold** and ***both***", "XXX", "a [link](https://a.test)", "<b>EMAIL</b>", "[1] first", "x * 2 ** 3"]) expect([plain, status(value("toolResult", clean), {}, plain)]).toEqual([plain, "pass"]);
+  });
+  test("a masked reply without room for its mark decides nothing", () => {
+    const absent: Rule = { kind: "output", operation: "notContains", value: "zz" }, answer = [{ role: "assistant", parts: [{ type: "text", content: "k" }] }], marked = new Set<boolean>();
+    const steps = Array.from({ length: 60 }, (_, index): Step => ({ id: `s${index}`, start: 10 + index, end: 90, attributes: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "n".repeat(120), "gen_ai.tool.call.arguments": JSON.stringify({ a: "q".repeat(250) }) } }));
+    const captured = (width: number) => snapshot(agent({ attributes: { "runphantom.span.kind": "agent_root", "runphantom.input": "in", "runphantom.output": `[MASKED] ${"w".repeat(15_000)}` } }), ...steps,
+      ...Array.from({ length: 90 }, (_, index) => model(`g${index}`, { "gen_ai.request.model": `m${index}`.padEnd(100 + width, "z"), "gen_ai.output.messages": JSON.stringify(answer) })));
+    // Each step in width adds 90 bytes, and the last bytes come from the reply.
+    for (let width = 0; width < 28; width++) {
+      const full = captured(width);
+      marked.add(full.output.masked === true);
+      expect([width, evaluateRule(absent, full).status]).toEqual([width, "inconclusive"]);
+    }
+    expect(marked.size).toBe(2);
+  });
+  test("long runs of digits do not stall the reader", () => {
+    const digits = "1234567890".repeat(1_600), started = performance.now();
+    snapshot(agent(), ...Array.from({ length: 60 }, (_, index) => model(`m${index}`, { "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: digits }] }]) })));
+    expect(performance.now() - started).toBeLessThan(5_000);
+  });
+  test("one ID on two tools is no repeat, and three steps can be two calls", () => {
+    const step = (id: string, name: string, start: number): Step => ({ ...refund(id, {}, {}, { start, end: start + 10 }), attributes: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": name, "gen_ai.tool.call.id": "call_0", "gen_ai.tool.call.arguments": "{}" } });
+    const none: Rule = { kind: "limit", measure: "toolCalls", tool: "issue_refund", max: 0 }, two: Rule = { kind: "limit", measure: "toolCalls", min: 2, max: 2 };
+    expect(grade(none, agent(), model("ask"), step("a", "lookup", 10), step("b", "issue_refund", 11)).status).toBe("fail");
+    expect(grade(two, agent(), model("ask"), ...["a", "b", "c"].map((id, index) => step(id, "issue_refund", 10 + index))).status).toBe("inconclusive");
+  });
+  test("an order failure names two calls that were made", () => {
+    const asked = model("ask", { "ai.response.toolCalls": '[{"toolCallId":"c9","toolName":"b","input":"{}"}]' }), step = (name: string, start: number): Step => ({ ...refund(name, {}, {}, { start, end: start + 5 }), attributes: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": name, "gen_ai.tool.call.arguments": "{}" } });
+    expect(grade({ kind: "tools", operation: "sequence", names: ["a", "b", "c"] }, agent(), asked, step("c", 10), step("a", 20))).toMatchObject({ status: "fail", reason: "c came before a.", redacted: false });
+  });
 });

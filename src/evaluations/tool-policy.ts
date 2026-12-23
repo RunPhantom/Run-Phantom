@@ -1,4 +1,5 @@
 import { selectPath } from "../verification/state-select";
+import { hidesArgument } from "./checks/masks";
 import { plural, shown } from "./checks/parsing";
 import { UNAVAILABLE_EVIDENCE, type Rule, type Snapshot, type Status } from "./protocol";
 import { doubtReason, mayHaveMoreRuns, recordedTools, toolEvidence, toolState } from "./tool-evidence";
@@ -33,7 +34,7 @@ export function countAttempts(rule: Extract<Rule, { kind: "toolCount" }>, snapsh
       const selected = args?.status === "available" && args.source !== null
         ? selectPath(args.value, rule.groupBy) : undefined;
       if (!selected?.found || typeof selected.value !== "string" || !selected.value.trim()
-        || UNAVAILABLE_EVIDENCE.test(selected.value)) {
+        || UNAVAILABLE_EVIDENCE.test(selected.value) || hidesArgument(snapshot, args?.value, rule.groupBy)) {
         missingKeys++;
         continue;
       }
@@ -136,9 +137,11 @@ export function explainTools({ operation, names }: ToolsRule, snapshot: Snapshot
   }
   if (missing.length && operation !== "exact") return say(wasNever);
   if (operation === "sequence") {
-    const pair = names.findIndex((name, index) => index > 0 && called.lastIndexOf(name) < called.indexOf(names[index - 1]));
-    if (pair < 0) return say("The tools were not called in the expected order.");
-    return say(`${shown(names[pair])} came before ${shown(names[pair - 1])}.`, [all[called.lastIndexOf(names[pair])], all[called.indexOf(names[pair - 1])]]);
+    for (const [index, later] of names.entries()) for (const earlier of names.slice(0, index).reverse()) {
+      const [last, first] = [called.lastIndexOf(later), called.indexOf(earlier)];
+      if (last >= 0 && last < first) return say(`${shown(later)} came before ${shown(earlier)}.`, [all[last], all[first]]);
+    }
+    return say("The tools were not called in the expected order.");
   }
   const uneven = [...new Set([...names, ...called])].find(name => count(called, name) > count(names, name) || count(called, name) < count(names, name) && settled(name));
   if (uneven !== undefined) {

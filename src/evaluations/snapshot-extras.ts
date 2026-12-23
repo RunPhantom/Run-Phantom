@@ -34,7 +34,11 @@ export function addSnapshotExtras(snapshot: Snapshot, spans: readonly CapturedSp
     return true;
   };
   add("toolInventory", "reconciled");
-  if (holdsMask(snapshot.output.value) && room > 32) { snapshot.output.masked = true; room -= 16; }
+  if (holdsMask(snapshot.output.value)) {
+    snapshot.output.masked = true;
+    // Without room for the mark, the response must not decide anything.
+    if (size(snapshot) > L.MAX_SNAPSHOT) { delete snapshot.output.masked; snapshot.output.complete = false; }
+  }
   markRepeats(snapshot, spans);
   room = L.MAX_SNAPSHOT - size(snapshot);
   add("modelCalls", snapshot.complete ? countModelCalls(spans) : null);
@@ -62,7 +66,7 @@ function markRepeats(snapshot: Snapshot, spans: readonly CapturedSpan[]): void {
   for (const tool of snapshot.tools) {
     const id = ids.get(tool.spanId), { startedAt, endedAt } = tool;
     if (!id || startedAt === null || endedAt === null) continue;
-    const others = first.get(id) ?? [], same = others.find(other => startedAt <= other.endedAt! && other.startedAt! <= endedAt);
+    const others = first.get(id) ?? [], same = others.find(other => other.name === tool.name && startedAt <= other.endedAt! && other.startedAt! <= endedAt);
     if (same) tool.sameCallAs = same.spanId; else first.set(id, [...others, tool]);
   }
   // Without room for the marks, nobody may count these calls.
