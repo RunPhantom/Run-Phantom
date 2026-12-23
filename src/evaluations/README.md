@@ -22,9 +22,10 @@ permission to run a model.
 Choose **Review** on a result to focus its rating. Saving a case that leaves
 the chosen filter moves on to the next case in it. Once a filter is empty,
 all cases are shown again. Filtering or switching cases keeps unfinished
-notes separate until you leave the experiment. They also stay in place while
-the daemon is briefly unavailable. Clearing the workspace erases them, even
-if this page was disconnected when it happened.
+notes separate. They stay while you move between the Evaluations tabs, until
+you leave Evaluations or reload the page. They also stay in place while the
+daemon is briefly unavailable. Clearing the workspace erases them, even if this
+page was disconnected when it happened.
 After rating a case with one model rubric, expand **Compare model scores
 with human ratings**. A false pass means the model passed a case that a
 person failed. A false failure means the reverse. Each preview groups
@@ -223,7 +224,7 @@ The existing MCP server includes `eval_dataset`, `eval_run`, `eval_compare` and 
 
 `eval_run` with `action: "report"`, `experimentId`, and optional `baseline` returns a compact report and strict quality gate. The HTTP equivalent is `GET /api/evaluations/experiments/:id/report?format=json`; use `format=junit` for XML and `baseline=ID` for a compatible comparison. Reports include identity, versions, case counts, verdicts, and bounded code-check reasons. They omit raw prompts, responses, rule expectations/actual values, and free-form model explanations. Report generation does not change saved scores or make provider calls.
 
-From the repository, `bun scripts/check-evaluation.ts --experiment ID --format junit --output results.junit.xml` writes a new report file and returns 0 only for a complete passing experiment. Failed/inconclusive/nonterminal outcomes return 1; operational errors or incompatible comparisons return 2. An existing output file is not overwritten. JUnit uses failures for contradicted checks and errors for inconclusive evidence or an unfinished experiment gate. All cases remain in the denominator. Optional baseline comparison does not excuse preexisting candidate failures.
+From the repository, `bun scripts/check-evaluation.ts --experiment ID --format junit --output results.junit.xml` writes a new report file and returns 0 only for a complete passing experiment. Failed/inconclusive/nonterminal outcomes return 1; operational errors, incompatible comparisons, an experiment that ran only some chosen cases, and results from an unknown check version return 2, because no decision is possible. A case that has no run counts as inconclusive. An existing output file is not overwritten. JUnit uses failures for contradicted checks and errors for inconclusive evidence or an unfinished experiment gate. All cases remain in the denominator. Optional baseline comparison does not excuse preexisting candidate failures.
 
 Dataset and experiment sizes, input acquisition, retained evidence, job count and provider responses are bounded. Redacted or truncated evidence is identified explicitly. The original trace replay and the application verification tools keep their existing roles.
 

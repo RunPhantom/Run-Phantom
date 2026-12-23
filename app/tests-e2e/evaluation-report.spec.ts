@@ -27,8 +27,7 @@ test("evaluation reports: user downloads JSON/JUnit and a real CLI gate distingu
   const passed = await evaluate(EVALUATION_RUNS.baseline);
   const failed = await evaluate(EVALUATION_RUNS.rejected);
   const unknown = await evaluate(EVALUATION_RUNS.mismatch);
-  await page.goto(`${runPhantom.url}/evaluations`);
-  await page.getByRole("combobox", { name: "View experiment", exact: true }).selectOption(passed);
+  await page.goto(`${runPhantom.url}/evaluations?experimentId=${passed}`);
   for (const format of ["JSON", "JUnit"]) {
     const downloadPromise = page.waitForEvent("download");
     await page.getByRole("button", { name: `Download ${format} report`, exact: true }).click();
@@ -96,7 +95,7 @@ test("a reviewer can download the full comparison and enforce per-case limits in
   expect(await response.text()).toBe(regressed.stdout);
   expect((await request.get(`${path}?include=metrics`)).status()).toBe(400);
   expect((await request.get(`${path}?format=markdown&baseline=${prior}`)).status()).toBe(409);
-  await page.goto(`${runPhantom.url}/evaluations`);
+  await page.goto(`${runPhantom.url}/evaluations/compare`);
   const region = page.getByRole("region", { name: "Experiment comparison", exact: true });
   await region.getByRole("combobox", { name: "Compare baseline" }).selectOption(repaired);
   await region.getByRole("combobox", { name: "Compare candidate" }).selectOption(prior);

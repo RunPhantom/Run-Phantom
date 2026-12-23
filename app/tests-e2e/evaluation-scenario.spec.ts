@@ -44,8 +44,8 @@ test("scenarios detect early tools, invalidate stale results and round-trip the 
     if (request.method() !== "GET" && request.url().includes("/api/evaluations/")) writes.push(request.url());
   });
   await page.goto(`${runPhantom.url}/evaluations`);
-  await page.getByRole("button", { name: "Scenarios", exact: true }).click();
-  await expect(page.getByRole("heading", { name: "Scenarios", exact: true })).toBeVisible();
+  await page.getByRole("link", { name: "Conversations", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "Conversations", exact: true })).toBeVisible();
   const execute = page.getByRole("button", { name: "Run scenario" });
   await page.evaluate(() => document.fonts.ready);
   await fits(page);
@@ -128,7 +128,7 @@ test("captured turns come from a complete real conversation and ignore the simul
   await page.screenshot({ path: testInfo.outputPath("scenario-capture.png"), fullPage: true, animations: "disabled" });
   await page.setViewportSize({ width: 320, height: 800 });
   await fits(page);
-  await page.getByRole("heading", { name: "Scenarios", exact: true }).scrollIntoViewIfNeeded();
+  await page.getByRole("heading", { name: "Conversations", exact: true }).scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath("scenario-capture-mobile.png"), animations: "disabled" });
   await page.setViewportSize({ width: 1440, height: 980 });
   const file = page.waitForEvent("download");
@@ -388,14 +388,14 @@ test("scenario controls work on a narrow screen and protect edited turns on navi
   await page.getByRole("button", { name: "Delete turn" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete turn" }).click();
   await page.getByLabel("Scenario name").fill("Keep my draft");
-  const next = page.getByRole("button", { name: "Compare findings", exact: true });
+  const next = page.getByRole("link", { name: "Reports", exact: true });
   await next.click();
   await expect(page.getByRole("alertdialog")).toContainText("Leave this draft?");
   await page.keyboard.press("Escape");
   await expect(page.getByLabel("Scenario name")).toHaveValue("Keep my draft");
   await next.click();
   await page.getByRole("button", { name: "Discard changes" }).click();
-  await expect(page.getByRole("heading", { name: "Compare findings" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "External reports" })).toBeVisible();
 });
 
 test("scenario capture reads are cancellable and cannot outlive a change of source", async ({ page, request, runPhantom }) => {

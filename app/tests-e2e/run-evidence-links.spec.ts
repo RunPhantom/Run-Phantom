@@ -49,6 +49,42 @@ test("Evaluate run names the dataset after a run that is not in the loaded run l
   await expect(page.getByRole("region", { name: "Run to evaluate", exact: true })).toContainText(run.display_name || run.event_name || run.name || "");
 });
 
+test("a dataset name that loads while someone is typing never changes what they type", async ({ page, request, runPhantom }) => {
+  await seedEvaluationRuns(request, runPhantom.url);
+  let release = () => {};
+  await page.route(url => url.pathname === `/api/runs/${EVALUATION_RUNS.baseline}/outline`, async route => {
+    await new Promise<void>(resolve => { release = resolve; });
+    await route.continue();
+  });
+  const loaded = page.getByRole("region", { name: "Run to evaluate", exact: true }).getByRole("link", { name: "Open run" });
+  const outline = () => page.waitForRequest(request => new URL(request.url()).pathname.endsWith(`/${EVALUATION_RUNS.baseline}/outline`));
+  let requested = outline();
+  await page.goto(`${runPhantom.url}/evaluations?runId=${EVALUATION_RUNS.baseline}`);
+  const name = page.getByRole("textbox", { name: "Dataset name", exact: true });
+  await requested;
+  await name.click();
+  release();
+  await expect(loaded).toBeVisible();
+  await expect(name).toHaveValue("");
+  await name.blur();
+  await expect(name).toHaveValue(/ regression cases$/);
+  await name.fill("");
+  await name.blur();
+  await expect(name).toHaveValue("");
+
+  requested = outline();
+  await page.reload();
+  await requested;
+  await name.click();
+  await page.keyboard.type("Check");
+  release();
+  await expect(loaded).toBeVisible();
+  await page.keyboard.type("out");
+  await expect(name).toHaveValue("Checkout");
+  await name.blur();
+  await expect(name).toHaveValue("Checkout");
+});
+
 test("attaching a test report to a run links it from the run with the current count", async ({ page, request, runPhantom }) => {
   await seedEvaluationRuns(request, runPhantom.url);
   await page.goto(`${runPhantom.url}/runs/${EVALUATION_RUNS.baseline}`);
@@ -67,7 +103,7 @@ test("attaching a test report to a run links it from the run with the current co
   const link = page.getByRole("link", { name: "Attached test reports (1)", exact: true });
   await expect(link).toBeVisible();
   await link.click();
-  await expect(page).toHaveURL(new RegExp(`/evaluations\\?view=evidence&anchorKind=run&anchorId=${EVALUATION_RUNS.baseline}$`));
+  await expect(page).toHaveURL(new RegExp(`/evaluations/reports\\?anchorKind=run&anchorId=${EVALUATION_RUNS.baseline}$`));
   await expect(page.getByTestId("evidence-workspace").getByRole("combobox", { name: "Evidence attachment", exact: true })).toHaveValue(EVALUATION_RUNS.baseline);
 });
 

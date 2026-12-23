@@ -57,7 +57,7 @@ interface PathResult { status: Status; reason: string }
 /** Judge what the recorded calls prove first, then withhold any answer that a tool of unknown state could change. */
 export function checkToolPath(rule: PathRule, snapshot: Snapshot): PathResult {
   const tools = recordedTools(snapshot), names = tools.map(tool => tool.name), evidence = toolEvidence(snapshot);
-  const compared = "Compared the recorded tool calls with the declared requirement";
+  const compared = "Compared the recorded normalized tool calls with the declared requirement";
   const pass: PathResult = { status: "pass", reason: compared }, fail: PathResult = { status: "fail", reason: compared };
   const unknown = (reason = doubtReason(evidence, rule.names)): PathResult => ({ status: "inconclusive", reason });
   const states = rule.names.map(name => toolState(evidence, name));

@@ -1,6 +1,7 @@
 import { randomUUID, createHash } from "node:crypto";
 import { fields, object, boundedText, parseId, parseVersion, canonicalCaseDefinitions, parseRule, EvaluationError } from "./validation";
 import { sanitizeSnapshotText } from "./snapshot";
+import { copyCaseExtras } from "./case-extras";
 import type { DatasetRevision, DatasetCase } from "./protocol";
 import { EXECUTION_FORMAT, EXECUTION_LIMITS as L, type ExecutionDraft, type ExecutionRequest, type DatasetExecution, type ExecutionCase, type ExecutionAttempt, type DispatchResult } from "./execution-protocol";
 
@@ -54,7 +55,7 @@ export function freezeExecution(revision: DatasetRevision, request: ExecutionDra
       sourceOutput: output.value, tags: item.tags.map(tag => sanitizeSnapshotText(boundedText(tag, "Tag", 64)).value ?? "[UNAVAILABLE]"), rules: item.rules.map(parseRule),
       sourceCapturedAt: typeof item.sourceCapturedAt === "number" && Number.isSafeInteger(item.sourceCapturedAt) && item.sourceCapturedAt >= 0 ? item.sourceCapturedAt : null,
       sourceRedacted: item.sourceRedacted === true || input.redacted || output.redacted, sourceTruncated: item.sourceTruncated === true || input.truncated || output.truncated,
-      sourceSnapshotVersion: item.sourceSnapshotVersion === 1 ? 1 : null };
+      sourceSnapshotVersion: item.sourceSnapshotVersion === 1 ? 1 : null, ...copyCaseExtras(value) };
   });
   const createdAt = Date.now();
   const result: DatasetExecution = { format: EXECUTION_FORMAT, kind: "registered_endpoint_execution", id: randomUUID(),

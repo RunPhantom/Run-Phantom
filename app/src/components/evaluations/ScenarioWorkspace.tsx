@@ -55,8 +55,7 @@ export function ScenarioWorkspace() {
   const leaving = useRef(false);
   const queryClient = useQueryClient();
   const dirty = saved !== script;
-  const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty &&
-    (currentLocation.pathname !== nextLocation.pathname || new URLSearchParams(nextLocation.search).get("view") !== "scenarios"));
+  const blocker = useBlocker(({ currentLocation, nextLocation }) => dirty && currentLocation.pathname !== nextLocation.pathname);
   useEffect(() => {
     if (!dirty) return;
     function warn(event: BeforeUnloadEvent) { event.preventDefault(); event.returnValue = true; }
@@ -206,7 +205,7 @@ export function ScenarioWorkspace() {
     {!pending && <Play aria-hidden="true" />}{mode === "captured" ? "Check capture" : "Run scenario"}
   </Button>;
   return <div className="evaluation-workspace scenario-workspace">
-    <PageHeader eyebrow="Evaluations" title="Scenarios" description="Check what an agent says and which tools it calls at each turn." actions={<>
+    <PageHeader eyebrow="Evaluations" title="Conversations" description="Check what an agent says and which tools it calls at each turn." actions={<>
       <Button variant="ghost" size="sm" onClick={() => open({ format: SCENARIO_FORMAT, name: "", turns: [emptyTurn()] })}>
         <Plus aria-hidden="true" />New
       </Button>

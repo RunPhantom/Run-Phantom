@@ -4,16 +4,64 @@ export const EVALUATION_VERSION = 1 as const;
 export const SNAPSHOT_VERSION = 1 as const;
 export const UNAVAILABLE_EVIDENCE = /\[(?:REDACTED|TRUNCATED|UNSERIALIZABLE|CIRCULAR|UNAVAILABLE)\]|__REDACTED__/i;
 export const EVALUATION_LIMITS = {
-  MAX_SPANS: 5000, MAX_TRACE_DEPTH: 128, MAX_PAYLOAD_BYTES: 64 * 1024, MAX_ACQUIRED_PAYLOAD_BYTES: 32 * 1024 * 1024, MAX_DATASETS: 50, MAX_REVISIONS: 20,
+  MAX_SPANS: 5000, MAX_TRACE_DEPTH: 128, MAX_PAYLOAD_BYTES: 64 * 1024, MAX_ACQUIRED_PAYLOAD_BYTES: 32 * 1024 * 1024, MAX_DATASETS: 50, MAX_REVISIONS: 200, MAX_REVISION_BYTES: 32 * 1024 * 1024,
   MAX_CASES: 50, MAX_RULES: 8, MAX_TAGS: 8, MAX_NAME: 128, MAX_UNRECORDED_TOOLS: 20, MAX_MENTIONED_BYTES: 8 * 1024, MAX_EXPECTED: 4096,
   MAX_RUBRIC: 2000, MAX_NOTE: 2000, MAX_REQUEST: 2 * 1024 * 1024, MAX_SNAPSHOT: 64 * 1024,
   MAX_TEXT_BYTES: 16 * 1024, MAX_FROZEN_EXPERIMENT: 3 * 1024 * 1024, MAX_RESULT_BYTES: 2048,
   MAX_TOOL_ARGUMENT_BYTES: 8 * 1024, MAX_TOOL_ARGUMENT_TOTAL_BYTES: 16 * 1024,
   MAX_EXPERIMENT: 4 * 1024 * 1024, MAX_EXPERIMENTS: 200, MAX_REVIEWS: 1000,
   MAX_ACTIVE_JOBS: 2, MAX_REASON: 512, MAX_JUDGE_RESPONSE_BYTES: 64 * 1024, JUDGE_TIMEOUT_MS: 30_000,
+  MAX_EXPECTED_CALLS: 20, MAX_TOOL_RESULT_BYTES: 4 * 1024, MAX_TOOL_RESULT_TOTAL_BYTES: 16 * 1024, MAX_REPORTED_CHECKS: 32,
+  MAX_REQUIREMENTS: 6, MAX_REQUIREMENT: 240, MAX_JUDGE_CALLS: 400, MAX_JUDGE_COST_USD: 5, MAX_BASELINE_NOTE: 2000,
 } as const;
 export type Status = "pass" | "fail" | "inconclusive";
 export type BudgetMetric = "inputTokens" | "outputTokens" | "totalTokens" | "durationMs" | "costUsd" | "toolCalls";
+/** Arguments are compared as JSON values. `ignore` holds own-property dot paths removed from both sides first. */
+export interface CallExpectation {
+  name: string;
+  args?: { match: "exact" | "partial"; value: unknown; ignore?: string[] };
+}
+/** `same` compares order. `any` finds a one-to-one pairing. `extra: "allow"` tolerates calls that are not listed. */
+export interface CallsRule { kind: "calls"; order: "same" | "any"; extra: "forbid" | "allow"; calls: CallExpectation[] }
+
+export type JsonSource =
+  | { in: "responseJson"; path: string }
+  | { in: "toolArgument" | "toolResult"; tool: string; path: string; calls: "any" | "every" | "last" };
+export type ValueSource = { in: "response" } | JsonSource;
+
+export type ValueTest =
+  | { is: "equals"; value: unknown }
+  | { is: "oneOf"; values: unknown[] }
+  | { is: "contains" | "notContains" | "startsWith" | "endsWith"; text: string; ignoreCase?: true }
+  | { is: "containsAny"; texts: string[]; ignoreCase?: true }
+  | { is: "pattern"; pattern: string; ignoreCase?: true }
+  | { is: "atLeast" | "atMost"; number: number }
+  | { is: "between"; min: number; max: number }
+  | { is: "length"; min?: number; max?: number }
+  | { is: "type"; type: "string" | "number" | "integer" | "boolean" | "null" | "array" | "object" }
+  | { is: "exists" };
+export interface ValueRule { kind: "value"; from: ValueSource; test: ValueTest }
+
+interface ShapeOptions { optional?: true; nullable?: true }
+export type Shape = ShapeOptions & (
+  | { type: "string" | "number" | "integer" | "boolean" | "null" | "any"; oneOf?: Array<string | number | boolean | null> }
+  | { type: "object"; fields: { [name: string]: Shape }; extra?: "forbid" }
+  | { type: "array"; items: Shape; minItems?: number; maxItems?: number });
+export interface ShapeRule { kind: "shape"; from: JsonSource; shape: Shape }
+
+/** At least one bound is required. `tool` is accepted only for the three tool measures. */
+export interface LimitRule {
+  kind: "limit"; measure: "modelCalls" | "toolCalls" | "toolTimeTotalMs" | "toolTimeSlowestMs";
+  tool?: string; min?: number; max?: number;
+}
+export interface ReportedRule { kind: "reported"; name: string; minScore?: number; checkerVersion?: string }
+/** A rule without `evidence`, `requirements` or `local` is byte-identical to one saved before they existed. */
+export interface RubricRule {
+  kind: "rubric"; provider: "openai" | "anthropic" | "local"; model: string; rubric: string; threshold: number;
+  evidence?: { toolPath?: true; toolResults?: true; expectedAnswer?: true };
+  requirements?: Array<{ id: string; text: string }>;
+}
+export type NewCodeRule = CallsRule | ValueRule | ShapeRule | LimitRule | ReportedRule;
 export type Rule =
   | { kind: "output"; operation: "equals" | "contains" | "notContains"; value: string }
   | { kind: "json" }
@@ -23,8 +71,7 @@ export type Rule =
   | { kind: "toolArgument"; name: string; path: string; equals: unknown; match: "any" | "all" }
   | { kind: "budget"; metric: BudgetMetric; max: number }
   | { kind: "errors"; max: number }
-  | { kind: "rubric"; provider: "openai" | "anthropic"; model: string; rubric: string; threshold: number };
-export type RubricRule = Extract<Rule, { kind: "rubric" }>;
+  | RubricRule | NewCodeRule;
 /**
  * Provider usage for one model-judge request. Present only when a request may have reached the provider; a token
  * field or costUsd is null when the provider did not report it or the model has no frozen rate, never 0 as a stand-in.
@@ -43,6 +90,10 @@ export interface RuleResult {
   status: Status; source: "code" | "llm"; evaluatorVersion: string; score: number | null;
   reason: string; actual: unknown; expected: unknown; spanIds: string[]; redacted: boolean; truncated: boolean;
   usage?: JudgeUsage;
+  /** `spanId` is the step the judge cited, mapped and checked by the daemon. */
+  requirements?: Array<{ id: string; met: "yes" | "no" | "unknown"; note?: string; spanId?: string }>;
+  judgeKey?: string;
+  reusedFrom?: { experimentId: string; judgedAt: number };
 }
 export interface PayloadUnavailable { input: boolean; output: boolean; attributes: boolean; otlpEvidence?: boolean }
 /** Exact stored identities with acquisition-time payload withholding. No coalesced display metrics. */
@@ -82,11 +133,23 @@ export interface ToolArgumentEvidence {
   source: "inputPayload" | "adapterInput" | "runphantomInput" | null;
   value: unknown;
 }
+export interface ToolResultEvidence {
+  /** `shed` means the result was readable but dropped to fit a storage limit. */
+  status: "available" | "missing" | "withheld" | "redacted" | "truncated" | "invalid" | "incomplete" | "shed";
+  source: "outputPayload" | "adapterOutput" | "runphantomOutput" | null;
+  format: "json" | "text" | null;
+  value: unknown;
+}
+export interface ReportedCheck {
+  name: string; result: "pass" | "fail" | "inconclusive"; score: number | null;
+  /** Text from the user's own code. Shown in the app and copied to `actual`, never to `reason`. */
+  reason: string | null; version: string | null; spanId: string;
+}
 export interface Snapshot {
   version: typeof SNAPSHOT_VERSION; runId: string; runName: string; capturedAt: number;
   complete: boolean; warnings: string[]; input: string | null;
   output: { value: string | null; spanId: string | null; source: "agentRoot" | "selected" | "terminalGeneration" | "unavailable"; complete: boolean };
-  tools: Array<{ spanId: string; name: string; startedAt: number | null; endedAt: number | null; error: boolean; arguments?: ToolArgumentEvidence }>;
+  tools: Array<{ spanId: string; name: string; startedAt: number | null; endedAt: number | null; error: boolean; arguments?: ToolArgumentEvidence; result?: ToolResultEvidence }>;
   toolsComplete: boolean;
   /** Set only when every call that may be missing is a request for one of these tools. Absent with incomplete tools means any tool may be missing. */
   unrecordedTools?: string[];
@@ -98,14 +161,24 @@ export interface Snapshot {
   models: Array<{ provider: string; model: string; requests: number; errorSpans: number | null; inputTokens: number | null; outputTokens: number | null; costUsd: number | null }>;
   redacted: boolean; truncated: boolean;
   agentDefinitions?: CapturedAgentDefinitions;
+  /** Present only when tool requests in model output were matched with executed tool spans. Absent means not captured. */
+  toolInventory?: "reconciled";
+  modelCalls?: number | null;
+  reportedChecks?: { complete: boolean; items: ReportedCheck[] };
+  origin?: "promptRun";
 }
 export interface DatasetCaseDraft {
   id?: string; name: string; input?: string; sourceRunId?: string; sourceSpanId?: string; tags?: string[]; rules: Rule[];
+  key?: string;
+  /** An empty string clears the saved answer. Leaving either field out of an update keeps the saved value. */
+  expectedAnswer?: string;
 }
 export interface DatasetCase {
   id: string; name: string; input: string | null; sourceRunId: string | null; sourceSpanId: string | null;
   sourceOutput: string | null; tags: string[]; rules: Rule[]; sourceCapturedAt: number | null;
   sourceRedacted: boolean; sourceTruncated: boolean; sourceSnapshotVersion: number | null;
+  /** Both are omitted when absent, never null, so that a case saved without them keeps its hash. */
+  key?: string; expectedAnswer?: string;
 }
 export interface Dataset { id: string; name: string; latestVersion: number; caseCount: number; createdAt: number }
 export type DatasetSummary = Dataset;
@@ -119,20 +192,210 @@ export interface CaseResult {
   caseId: string; caseName: string; runId: string; inputMatch: "match" | "mismatch" | "unavailable";
   status: Status; checks: RuleResult[]; snapshot: Snapshot; case: DatasetCase;
 }
+/** A case whose input changed is never missing. It stays in the result as inconclusive, so it cannot disappear from a comparison. */
+export type MissingReason = "newCase" | "noRun" | "notSelected";
+export interface JudgeConsent { maxCalls: number; maxCostUsd: number }
+export interface GatePolicy { minPassRate: number; mustPassTags: string[] }
 export interface Experiment {
   evaluationVersion: typeof EVALUATION_VERSION; snapshotVersion: typeof SNAPSHOT_VERSION;
   id: string; name: string; datasetId: string; datasetName: string; datasetVersion: number; datasetHash: string;
   status: "queued" | "running" | "completed" | "cancelled"; verdict: Status | null;
   createdAt: number; completedAt: number | null; results: CaseResult[];
   summary: { total: number; pass: number; fail: number; inconclusive: number; passRate: number; judgeSpend?: JudgeSpend }; error: string | null;
+  /** `removedCases` holds the names of cases the source had and this revision does not. */
+  derivedFrom?: { experimentId: string; mode: "rules" | "unfinished"; removedCases: string[] };
+  /** Cases of the revision that this experiment has no result for. */
+  partial?: { missing: Array<{ caseId: string; caseName: string; reason: MissingReason }> };
+  /** Set when this experiment is one pass of a batch. */
+  batch?: { id: string; pass: number; passes: number; minPassing: number };
+  gate?: GatePolicy;
+  origin?: "promptRun";
+  judgeConsent?: JudgeConsent;
 }
 export type ExperimentSummary = Omit<Experiment, "results">;
 export interface Review { id: string; experimentId: string; caseId: string; rating: "pass" | "fail"; note: string; createdAt: number }
+export interface CaseRuns { caseId: string; pass: number; fail: number; inconclusive: number; needed: number }
 export interface Comparison {
   baselineId: string; candidateId: string; datasetHash: string;
   summary: { regressions: number; improvements: number; unchanged: number; inconclusive: number };
   cases: Array<{ caseId: string; caseName: string; baseline: Status; candidate: Status;
     change: "regression" | "improvement" | "unchanged" | "inconclusive";
-    deltas: { totalTokens: number | null; durationMs: number | null; costUsd: number | null } }>;
+    deltas: { totalTokens: number | null; durationMs: number | null; costUsd: number | null };
+    /** Set when `change` does not show that the case failed for more than its old reasons (`new`) or may have (`unclear`). Such a case always blocks. */
+    notExcused?: { failure: "new" | "unclear"; checks: number[] } }>;
+  newCases?: Array<{ caseId: string; caseName: string; candidate: Status }>;
+  removedCases?: string[];
+  /** Present when the candidate ran more than once. Verdicts then come from all passes, and metric changes are null. */
+  runs?: CaseRuns[];
 }
-export interface ExperimentDraft { datasetId: string; version?: number; name: string; assignments: Assignment[]; allowModelJudges?: boolean }
+/** Without `allowMissing`, every case needs exactly one run. */
+export interface ExperimentDraft {
+  datasetId: string; version?: number; name: string; assignments: Assignment[]; allowModelJudges?: boolean;
+  judgeConsent?: JudgeConsent; reuseJudgeResults?: true; allowMissing?: true;
+  /** Cases the person chose. The others become `notSelected`. A chosen case without a run becomes `noRun`. */
+  caseIds?: string[];
+}
+
+export interface CheckOutcome { status: Status; reason: string; actual?: unknown; expected?: unknown; spanIds?: string[] }
+export interface CheckModule<R extends { kind: string }> {
+  readonly kind: R["kind"];
+  readonly version: `${string}:${number}`;
+  /** Throws EvaluationError. Returns a rebuilt rule with absent options omitted, never null. */
+  parse(value: Record<string, unknown>): R;
+  /** Pure and synchronous. No clock, network, database or node import, because the browser loads it. */
+  evaluate(rule: R, snapshot: Snapshot): CheckOutcome;
+  label(rule: R): string;
+  /** JSON Schema fragment used by the MCP tool description. */
+  readonly schema: Record<string, unknown>;
+}
+export type CheckRegistry = { readonly [K in NewCodeRule["kind"]]: CheckModule<Extract<NewCodeRule, { kind: K }>> };
+
+export interface DatasetFileV2 {
+  format: "runphantom-evaluations/v2"; key: string; name: string; gate?: GatePolicy;
+  cases: Array<{ key: string; name: string; input?: string; expectedAnswer?: string; tags?: string[]; rules: Rule[] }>;
+}
+export interface SyncRequest { dataset: DatasetFileV2; apply?: true; expectedVersion?: number }
+export interface SyncResult {
+  datasetId: string | null; fromVersion: number | null; toVersion: number | null; applied: boolean;
+  added: string[]; changed: string[]; removed: string[]; unchanged: number; gateChanged: boolean;
+}
+export interface AdoptKeysRequest { key: string; expectedVersion: number }
+
+export interface RegradePlan {
+  experimentId: string; datasetId: string; fromVersion: number; toVersion: number; toHash: string;
+  cases: Array<{ caseId: string; caseName: string; evidence: "frozen" | "needsRun" | "inputChanged" | "newCase"; reason: string | null; rulesChanged: boolean }>;
+  removedCases: string[];
+  judge: { calls: number; estimatedCostUsd: number | null };
+}
+export interface RegradeRequest {
+  name: string; version: number; mode: "rules" | "unfinished"; assignments?: Assignment[];
+  judgeConsent?: JudgeConsent; reuseJudgeResults?: true; allowMissing?: true;
+}
+export interface Baseline {
+  id: string; datasetId: string; version: number; hash: string; experimentId: string;
+  note: string; knownFailures: number; approvedAt: number; endedAt: number | null;
+}
+export interface ApproveBaselineRequest { version: number; experimentId: string; note?: string; acceptFailures?: true }
+export interface CaseHistoryEntry {
+  experimentId: string; experimentName: string; createdAt: number; version: number; status: Status; runId: string;
+  durationMs: number | null; totalTokens: number | null; firstFailure: string | null;
+  definitionChanged: boolean; evaluatorVersions: string[]; partial: boolean; derivedFrom: string | null; origin: "agentRun" | "promptRun";
+}
+export interface CaseHistory { caseId: string; caseName: string; entries: CaseHistoryEntry[]; notIndexed: number; hasMore: boolean }
+/** `null` means the case was not part of that experiment. */
+export interface DatasetHistory {
+  experiments: Array<{ id: string; name: string; version: number; createdAt: number; pass: number; total: number }>;
+  cases: Array<{ caseId: string; statuses: Array<Status | null> }>;
+}
+export interface OverviewRow {
+  datasetId: string; latestExperimentId: string | null; baselineId: string | null;
+  gate: "passes" | "blocked" | "noDecision" | null; regressions: number; inconclusive: number;
+}
+/** Same input, and its case passed in a finished experiment. "No errors" is not enough to be called good. */
+export interface GoodRun { runId: string; runName: string; startedAt: number; experimentId: string }
+/** Browser-safe pure function, not an endpoint. */
+export interface ChangeStrength {
+  worse: number; better: number; changed: number;
+  verdict: "noChange" | "tooFew" | "couldBeChance" | "unlikelyChance"; probability: number | null; sentence: string;
+}
+export interface TagResult { tag: string; total: number; pass: number; fail: number; inconclusive: number; mustPass: boolean }
+
+export interface BatchRequest {
+  datasetId: string; version: number; datasetHash: string; endpointName: string; policyDigest: string; operationKey: string;
+  /** `minPassing` defaults to `runsPerCase`. A case with a must-pass tag always needs every run. */
+  runsPerCase: number; minPassing?: number; concurrency: number;
+  /** Per agent call. A single execution's `timeoutMs` covers all its cases together, which 50 slow cases cannot meet. */
+  callTimeoutMs: number; traceWaitMs?: number;
+  allowSideEffects: true; allowRepeatSideEffects?: true;
+  /** Covers every pass. Required when any chosen case has a judge check. */
+  judgeConsent?: JudgeConsent;
+  /** Send one of these or neither. `rerunFailedFrom` is an experiment of the same revision and hash; the daemon derives the cases. */
+  caseIds?: string[]; rerunFailedFrom?: string;
+}
+export interface ExecutionBatch {
+  id: string; datasetId: string; version: number; datasetHash: string; endpointName: string; runsPerCase: number; minPassing: number;
+  status: "running" | "completed" | "cancelled" | "interrupted"; createdAt: number; completedAt: number | null;
+  /** One experiment per pass, made by the daemon when that pass ends. The case verdicts below come from these. */
+  executionIds: string[]; experimentIds: string[]; omittedCases: number; rerunOf: string | null;
+  cases: Array<{ caseId: string; caseName: string; pass: number; fail: number; inconclusive: number; status: Status }>;
+}
+
+export interface CheckPreviewRequest { runId: string; outputSpanId?: string; rules: Rule[] }
+/** Same evaluator as an experiment. A rubric comes back inconclusive, because a preview never calls a model. */
+export interface CheckPreview { runId: string; updatedAt: number; checks: RuleResult[] }
+
+export interface JudgeTrialRequest { rule: RubricRule; experimentIds: string[]; judgeConsent: JudgeConsent; operationKey: string }
+export interface JudgeTrialPreview {
+  eligible: number; skipped: Array<{ reason: "notReviewed" | "severalChecks" | "evidenceUnavailable" | "inputMismatch"; count: number }>;
+  calls: number; estimatedCostUsd: number | null;
+}
+export interface JudgeAgreement { compared: number; agree: number; falsePass: number; falseFail: number; inconclusive: number }
+export interface JudgeTrial {
+  id: string; createdAt: number; status: "running" | "completed" | "cancelled" | "interrupted"; rule: RubricRule;
+  before: JudgeAgreement; after: JudgeAgreement;
+  cases: Array<{ experimentId: string; caseId: string; human: "pass" | "fail"; before: Status; after: Status; reason: string }>;
+  costUsd: number | null; costUnknownCalls: number;
+}
+export interface LocalJudgeStatus { available: boolean; reason: string; model: string | null }
+export interface LocalJudgeProbe { correct: number; total: 3; results: Array<{ example: string; expected: "pass" | "fail"; actual: Status }> }
+
+/** `user` may contain `{{previousReply}}`, as in v1. It is filled from the captured reply. */
+export interface ScenarioV2 {
+  format: "runphantom-scenario/v2"; name: string;
+  turns: Array<{ user: string; rules: Rule[] }>;
+}
+export interface ScenarioRevision { scenarioId: string; version: number; hash: string; scenario: ScenarioV2; createdAt: number }
+export interface ConversationRequest {
+  scenarioId: string; version: number; hash: string; endpointName: string; policyDigest: string; operationKey: string;
+  turnTimeoutMs?: number; traceWaitMs?: number; allowSideEffects: true;
+}
+/** A model plays the user. Never repeatable, so it can never decide a release. */
+export interface PlayedConversationRequest {
+  name: string; endpointName: string; policyDigest: string; operationKey: string; allowSideEffects: true; allowModelPlayer: true;
+  player: { provider: "openai" | "anthropic"; model: string; goal: string; persona?: string };
+  opening: string; maxTurns: number; maxCostUsd: number; turnTimeoutMs?: number; traceWaitMs?: number;
+  everyTurnRules: Rule[]; finalRules: Rule[];
+}
+export interface ConversationRun {
+  id: string; kind: "scripted" | "played"; name: string; conversationId: string; endpointName: string;
+  scenario: { id: string; version: number; hash: string } | null;
+  status: "queued" | "running" | "completed" | "cancelled" | "interrupted"; verdict: Status | null; repeatable: boolean;
+  stopReason: "allTurnsPlayed" | "checkFailed" | "evidenceMissing" | "agentFailed" | "turnLimit" | "costLimit" | "playerFinished" | "playerFailed" | "cancelled" | "interrupted" | null;
+  turns: Array<{ index: number; turnId: string; user: string; reply: string | null; runId: string | null;
+    status: Status | "notChecked" | "notPlayed"; reason: string; checks: RuleResult[]; sideEffects: "not_dispatched" | "may_have_occurred" }>;
+  playerCostUsd: number | null; createdAt: number; completedAt: number | null;
+}
+
+export interface StandingCheckDraft { name: string; agent: string | null; rules: Rule[]; enabled: boolean }
+export interface StandingCheck extends StandingCheckDraft { id: string; revision: number; createdAt: number; updatedAt: number }
+export interface StandingTrend {
+  checkId: string; revision: number; from: number; to: number; retained: number; oldestRetainedAt: number | null; waiting: number; missed: number;
+  days: Array<{ day: string; pass: number; fail: number; inconclusive: number }>;
+  recent: Array<{ runId: string; runName: string; status: Status; checkedAt: number; checks: RuleResult[] }>;
+}
+export interface StandingPreview { scanned: number; pass: number; fail: number; inconclusive: number; notFinished: number; failingRunIds: string[] }
+export interface FailureGroup {
+  key: string; signatureVersion: 1; source: "error" | "standingCheck";
+  /** Display text. Parts may be hidden, so compare and look up groups by `key` only. */
+  agent: string; step: string; errorClass: string | null; errorCode: string | null; httpStatus: number | null;
+  /** Null when the messages were withheld or absent. Those runs share only the listed fields. */
+  pattern: string | null; messageUse: "compared" | "withheld" | "absent";
+  runs: number; firstSeen: number; lastSeen: number; exampleRunIds: string[]; state: "open" | "resolved" | "returned";
+}
+export interface FailureReport { days: 1 | 7 | 30; scannedRuns: number; failedRuns: number; ungrouped: number; hasMore: boolean; groups: FailureGroup[] }
+
+export type PromptVariable = { from: "input" } | { from: "inputJson"; path: string } | { from: "text"; text: string };
+export interface PromptRunPreviewRequest {
+  promptId: string; revision: number; datasetId: string; version: number; datasetHash: string;
+  target: { provider: "openai" | "anthropic"; model: string }; options: { maxOutputTokens: number; temperature: number };
+  variables: Record<string, PromptVariable>;
+}
+export interface PromptRunPreview { cases: number; refused: Array<{ caseId: string; reason: string }>; reservedCostUsd: number; providerRemainingUsd: number; warnings: string[] }
+export interface PromptRunRequest extends PromptRunPreviewRequest { name: string; operationKey: string; maxCostUsd: number; judgeConsent?: JudgeConsent }
+export interface PromptRun {
+  id: string; name: string; status: "queued" | "running" | "completed" | "cancelled" | "interrupted"; request: PromptRunPreviewRequest;
+  cases: Array<{ caseId: string; status: "notStarted" | "running" | "completed" | "failed" | "notSent"; runId: string | null; reason: string | null }>;
+  costUsd: number | null; costUnknownCalls: number; experimentId: Experiment["id"] | null; createdAt: number; completedAt: number | null;
+}
+export interface ComparisonCheckRequest { comparisonId: string; rules: Rule[] }
+export interface ComparisonCheckResult { attempts: Array<{ position: number; provider: string; model: string; status: Status; checks: RuleResult[] }> }

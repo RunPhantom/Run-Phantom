@@ -14,7 +14,7 @@ export const toolRegressionAction: SpanAction = {
   label: "Create regression case",
   icon: ListChecks,
   when: ({ span, runId }) => span.span_type === "TOOL_CALL" && span.run_id === runId && usable(runId) && usable(span.id),
-  run: ({ span, runId, navigate }) => navigate(`/evaluations?${new URLSearchParams({ runId, toolSpanId: span.id })}`),
+  run: ({ span, runId, navigate }) => navigate(`/evaluations/cases/new?${new URLSearchParams({ runId, toolSpanId: span.id })}`),
 };
 
 // A link selects evidence. Only the daemon's snapshot can supply a tool name.

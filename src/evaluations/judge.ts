@@ -16,7 +16,8 @@ const encoder = new TextEncoder();
 const responseLimits = readerLimits({ maxDepth: 12 });
 class JudgeFailure extends Error {}
 
-function validRule(rule: RubricRule): boolean {
+type HostedRule = RubricRule & { provider: JudgeUsage["provider"] };
+function validRule(rule: RubricRule): rule is HostedRule {
   if (!rule || typeof rule !== "object" || Array.isArray(rule)) return false;
   if (Object.keys(rule).some((key) => !["kind", "provider", "model", "rubric", "threshold"].includes(key))) return false;
   return rule.kind === "rubric" && (rule.provider === "openai" || rule.provider === "anthropic")
@@ -70,7 +71,7 @@ function object(value: unknown): Record<string, unknown> {
   return value as Record<string, unknown>;
 }
 
-function parseScore(provider: RubricRule["provider"], body: unknown): { score: number; reason: string } {
+function parseScore(provider: JudgeUsage["provider"], body: unknown): { score: number; reason: string } {
   const envelope = object(body);
   if (envelope.error != null || envelope.type === "error") throw new JudgeFailure("Model judge returned an error");
   let content: unknown;

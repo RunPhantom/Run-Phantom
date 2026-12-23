@@ -1,0 +1,27 @@
+import type { Rule } from "./protocol";
+import { CHECKS, checkFor, isNewCodeRule } from "./checks";
+
+export const CODE_EVALUATOR_VERSION = "code:2";
+export const RUBRIC_EVALUATOR_VERSION = "rubric:2";
+export const EVIDENCE_RUBRIC_EVALUATOR_VERSION = "rubric:3";
+export const TOOL_ARGUMENT_EVALUATOR_VERSION = "toolargs:2";
+
+export function evaluatorVersion(rule: Rule): string {
+  if (isNewCodeRule(rule)) return checkFor(rule.kind).version;
+  if (rule.kind === "rubric") return rule.evidence || rule.requirements || rule.provider === "local" ? EVIDENCE_RUBRIC_EVALUATOR_VERSION : RUBRIC_EVALUATOR_VERSION;
+  if (rule.kind === "toolArgument") return TOOL_ARGUMENT_EVALUATOR_VERSION;
+  if (rule.kind === "toolCount") return "toolcount:1";
+  if (rule.kind === "tools") return "trajectory:1";
+  if (rule.kind === "jsonPath") return "jsonpath:1";
+  return CODE_EVALUATOR_VERSION;
+}
+
+/** Every version that a saved result can carry. The app, the report and the command refuse any other. */
+export const KNOWN_EVALUATOR_VERSIONS: Readonly<Record<"code" | "llm", ReadonlySet<string>>> = {
+  code: new Set(["code:1", CODE_EVALUATOR_VERSION, "toolargs:1", TOOL_ARGUMENT_EVALUATOR_VERSION, "toolcount:1", "trajectory:1", "jsonpath:1", ...Object.values(CHECKS).map(check => check.version)]),
+  llm: new Set(["rubric:1", RUBRIC_EVALUATOR_VERSION, EVIDENCE_RUBRIC_EVALUATOR_VERSION]),
+};
+/** For saved results, where an old record may name the wrong source. The version alone says how the verdict was made. */
+export const isSavedVersionKnown = ({ evaluatorVersion: version }: { evaluatorVersion: string }): boolean => KNOWN_EVALUATOR_VERSIONS.code.has(version) || KNOWN_EVALUATOR_VERSIONS.llm.has(version);
+export const isKnownVersion = ({ source, evaluatorVersion: version }: { source: unknown; evaluatorVersion: string }): boolean =>
+  (source === "code" || source === "llm") && KNOWN_EVALUATOR_VERSIONS[source].has(version);

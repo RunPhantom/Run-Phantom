@@ -5,7 +5,8 @@ import { loadSnapshot, listResponseSpans } from "./loader";
 import { previewCandidates, snapshotTag } from "./candidates";
 import * as store from "./store";
 import { redactText } from "../verification/serialization";
-import { createEvaluationReport, evaluationReportJUnit } from "./report";
+import { evaluationReportJUnit } from "./report";
+import { DATASET_FILE_FORMAT } from "./dataset-file";
 import { releaseReport } from "./release-report";
 import { analyzeTrials, parseTrialSelection } from "./trials";
 import { analyzeScoreDistribution, parseDistributionRequest } from "./distributions";
@@ -23,7 +24,11 @@ function version(value: unknown): number | undefined {
   if (typeof value !== "string" || !/^[1-9]\d*$/.test(value)) throw new EvaluationError("version must be a positive integer");
   return parseVersion(Number(value));
 }
-export function createEvaluationRouter(service: EvaluationService, evidence?: { service: EvidenceImportService; owner: EvidenceOwner }): express.Router {
+function baselineId(value: unknown): string {
+  if (value === "approved") throw new EvaluationError("Approved baselines are not available yet");
+  return parseId(value);
+}
+export function createEvaluationRouter(service: EvaluationService, evidence?: { service: EvidenceImportService; owner: EvidenceOwner }, extensions?: { mount(router: express.Router): void }): express.Router {
   const router = express.Router();
   if (evidence) router.use("/evidence", createEvidenceRouter(evidence.service, evidence.owner));
   if (evidence?.owner.scope.kind === "local") {
@@ -35,7 +40,10 @@ export function createEvaluationRouter(service: EvaluationService, evidence?: { 
   };
   router.get("/datasets", route((_req, res) => res.json(store.listDatasets())));
   router.post("/datasets", route((req, res) => res.status(201).json(service.createDataset(req.body))));
-  router.post("/datasets/import", route((req, res) => res.status(201).json(service.importDataset(req.body))));
+  router.post("/datasets/import", route((req, res) => {
+    if ((req.body as { format?: unknown } | null)?.format === DATASET_FILE_FORMAT) throw new EvaluationError("Importing a v2 file is not available yet");
+    res.status(201).json(service.importDataset(req.body));
+  }));
   const candidates = route((req, res) => {
     res.setHeader("Cache-Control", "no-store");
     const selected = version(req.query.version);
@@ -44,7 +52,10 @@ export function createEvaluationRouter(service: EvaluationService, evidence?: { 
   });
   router.get("/datasets/:id/candidates", candidates);
   router.post("/datasets/:id/candidates", candidates);
-  router.get("/datasets/:id/export", route((req, res) => res.json(service.exportDataset(parseId(req.params.id), version(req.query.version)))));
+  router.get("/datasets/:id/export", route((req, res) => {
+    if (req.query.format === "v2") throw new EvaluationError("Exporting a v2 file is not available yet");
+    res.json(service.exportDataset(parseId(req.params.id), version(req.query.version)));
+  }));
   router.get("/datasets/:id", route((req, res) => res.json(store.getRevision(parseId(req.params.id), version(req.query.version)))));
   router.put("/datasets/:id", route((req, res) => res.status(201).json(service.updateDataset(parseId(req.params.id), req.body))));
   router.delete("/datasets/:id", route((req, res) => { store.deleteDataset(parseId(req.params.id)); res.status(204).end(); }));
@@ -76,19 +87,17 @@ export function createEvaluationRouter(service: EvaluationService, evidence?: { 
   }));
   router.post("/experiments", route((req, res) => res.status(202).json(service.start(req.body))));
   router.post("/compare-summaries", route((req, res) => res.json(service.compareSummaries(req.body))));
-  router.get("/compare", route((req, res) => res.json(service.compare(parseId(req.query.baseline), parseId(req.query.candidate)))));
+  router.get("/compare", route((req, res) => res.json(service.compare(baselineId(req.query.baseline), parseId(req.query.candidate)))));
   router.get("/experiments/:id", route((req, res) => res.json(service.getExperiment(parseId(req.params.id)))));
   router.get("/experiments/:id/report", route((req, res) => {
     const format = req.query.format ?? "json";
     if (format !== "json" && format !== "junit" && format !== "markdown") throw new EvaluationError("format must be json, junit or markdown");
     const id = parseId(req.params.id);
-    const baseline = req.query.baseline === undefined ? undefined : parseId(req.query.baseline);
+    const baseline = req.query.baseline === undefined ? undefined : baselineId(req.query.baseline);
     if (req.query.include !== undefined && (req.query.include !== "metrics" || format !== "json" || !baseline)) {
       throw new EvaluationError("include=metrics requires a baseline and JSON format");
     }
-    const comparison = baseline ? service.compare(baseline, id) : undefined;
-    const detailed = format === "markdown" || req.query.include === "metrics";
-    const report = createEvaluationReport(service.getExperiment(id), comparison, detailed && baseline ? service.getExperiment(baseline) : undefined);
+    const report = service.report(id, baseline, format === "markdown" || req.query.include === "metrics");
     res.setHeader("Cache-Control", "no-store");
     if (format === "junit") res.type("application/xml").send(evaluationReportJUnit(report));
     else if (format === "markdown") res.type("text/markdown").send(releaseReport(report).markdown);
@@ -97,6 +106,7 @@ export function createEvaluationRouter(service: EvaluationService, evidence?: { 
   router.post("/experiments/:id/cancel", route((req, res) => res.json(service.cancel(parseId(req.params.id)))));
   router.get("/experiments/:id/reviews", route((req, res) => res.json(store.listReviews(parseId(req.params.id)))));
   router.post("/experiments/:id/reviews", route((req, res) => res.status(201).json(service.addReview(parseId(req.params.id), req.body))));
+  extensions?.mount(router);
   router.use((error: unknown, _req: Request, res: Response, _next: NextFunction) => {
     const expected = error instanceof EvaluationError;
     res.status(expected ? error.status : 500).json({ error: expected ? redactText(error.message) : "Evaluation request failed" });

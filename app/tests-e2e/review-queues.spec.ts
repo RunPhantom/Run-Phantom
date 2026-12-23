@@ -106,7 +106,7 @@ test("actual review component persists A/B drafts, immediately approves newest e
 test("existing Evaluations defaults retain first dataset and latest revision", async ({ page, request }) => {
   const made = await (await request.post("/api/evaluations/datasets",{ data:{ name:"Legacy selection dataset" } })).json();
   await request.put(`/api/evaluations/datasets/${made.datasetId}`,{ data:{ expectedVersion:1,cases:[] } });
-  await page.goto("/evaluations");
+  await page.goto("/evaluations/cases/new");
   await expect(page.getByRole("combobox",{ name:"Dataset",exact:true })).toHaveValue(made.datasetId);
   await expect(page.getByRole("combobox",{ name:"Revision",exact:true })).toHaveValue("2");
 });

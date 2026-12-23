@@ -1,8 +1,8 @@
 # Check incoming captures against a dataset
 
-Open a saved revision in **Evaluations** and expand **Regression monitor**.
-Choose **Preview recent runs** to check the current window once, or **Watch
-new runs** to check it and follow new span events while the panel is open.
+Open **Evaluations → Live checks** and choose a dataset and revision. Then
+choose **Preview recent runs** to check the current window once, or **Watch new
+runs** to check it and follow new span events while the panel is open.
 Select **Open trace** to inspect the evidence behind a verdict. **Review**
 opens the review workflow for a failure.
 

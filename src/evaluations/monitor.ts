@@ -53,7 +53,7 @@ function frozenCases(request: MonitorRequest): DatasetCase[] {
   if (!row) throw new EvaluationError("Dataset revision not found", 404);
   if (row.cases === null) throw new EvaluationError("Dataset revision exceeds the monitor size limit", 413);
   try {
-    const cases = strictEvidenceJson(row.cases, readerLimits({ maxDepth: 16 })) as DatasetCase[];
+    const cases = strictEvidenceJson(row.cases, readerLimits({ maxDepth: 32 })) as DatasetCase[];
     if (!Array.isArray(cases) || !cases.length || cases.length > L.MAX_CASES ||
       new Set(cases.map(item => parseId(item.id))).size !== cases.length ||
       createHash("sha256").update(canonicalCaseDefinitions(cases)).digest("hex") !== row.hash) throw new Error();

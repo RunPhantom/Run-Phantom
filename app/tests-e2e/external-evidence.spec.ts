@@ -12,7 +12,7 @@ test("evidence workspace: real files retain truthful observations, revisions and
   await seedEvaluationRuns(request, runPhantom.url);
   await page.goto(`${runPhantom.url}/evaluations`);
   await expect(page.getByRole("heading", { name: "Evaluations", exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "External reports", exact: true }).click();
+  await page.getByRole("link", { name: "Reports", exact: true }).click();
   const workspace = page.getByTestId("evidence-workspace");
   await expect(workspace.getByRole("heading", { name: "External reports", exact: true })).toBeVisible();
   await workspace.getByRole("combobox", { name: "Evidence attachment", exact: true }).selectOption(EVALUATION_RUNS.baseline);
@@ -231,7 +231,7 @@ test.describe("touch evidence workspace", () => {
   test("real touch controls publish a normalized-only file and keep content readable at CSS200percent", async ({ page, request, runPhantom }, testInfo) => {
     await seedEvaluationRuns(request, runPhantom.url);
     await page.goto(`${runPhantom.url}/evaluations`);
-    await page.getByRole("button", { name: "External reports", exact: true }).tap();
+    await page.getByRole("link", { name: "Reports", exact: true }).tap();
     const workspace = page.getByTestId("evidence-workspace");
     expect(await page.evaluate(() => navigator.maxTouchPoints)).toBeGreaterThan(0);
     await workspace.getByRole("combobox", { name: "Evidence attachment", exact: true }).selectOption(EVALUATION_RUNS.baseline);

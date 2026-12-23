@@ -18,20 +18,19 @@ export function useDatasetDraftGuard(open: DatasetRevision, dirty: boolean, savi
     if (released.current !== "cleared") released.current = null;
     return () => { if (released.current !== "cleared") released.current = "left"; };
   }, [key, saving]);
-  // Unsaved edits hold their revision open for links that name it, follow its latest version or name no dataset.
-  function selection(params: URLSearchParams) {
+  // Unsaved edits hold their revision open for links that name it, follow its latest version or name no revision.
+  // A page whose path names the dataset has no `datasetId` in its query.
+  function selection(search: string) {
+    const params = new URLSearchParams(search);
     const ids = params.getAll("datasetId"), versions = params.getAll("version");
-    if (!ids.length && !versions.length) return JSON.stringify([[open.datasetId], [String(open.version)]]);
-    const latest = ids.length === 1 && ids[0] === open.datasetId && versions.length === 1 && versions[0] === "latest";
-    return JSON.stringify([ids, latest ? [String(open.version)] : versions]);
+    const same = !ids.length || ids.length === 1 && ids[0] === open.datasetId;
+    const held = same && (!versions.length || versions.length === 1 && versions[0] === "latest");
+    return JSON.stringify([same ? [open.datasetId] : ids, held ? [String(open.version)] : versions]);
   }
   const blocker = useBlocker(({ currentLocation, nextLocation }) => {
     if (released.current || !dirty) return false;
-    if (currentLocation.pathname !== nextLocation.pathname) return true;
-    const from = new URLSearchParams(currentLocation.search);
-    const to = new URLSearchParams(nextLocation.search);
-    // Hashes, result selections and section jumps keep this editor mounted.
-    return JSON.stringify(from.getAll("view")) !== JSON.stringify(to.getAll("view")) || selection(from) !== selection(to);
+    // Hashes and other query values keep this editor mounted.
+    return currentLocation.pathname !== nextLocation.pathname || selection(currentLocation.search) !== selection(nextLocation.search);
   });
   // The broker dispatches raw messages before event listeners, including the workspace URL reset.
   useRunPhantomMessage<{ event?: string }>(message => {
