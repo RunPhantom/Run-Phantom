@@ -56,7 +56,7 @@ const CAPTURES: Array<[string, DraftSpanInput]> = [
   ["gemini (native body)", geminiNativeSpan],
 ];
 
-const TARGET_MODEL: Record<PlaygroundProvider, string> = { openai: "gpt-5-nano", anthropic: "claude-haiku-4-5-20251001", gemini: "gemini-3.8-flash" };
+const TARGET_MODEL: Record<PlaygroundProvider, string> = { openai: "gpt-5.4-nano", anthropic: "claude-haiku-4-5-20251001", gemini: "gemini-3.8-flash" };
 
 /** Checks the conversation rules each provider enforces with HTTP 400 on a replayed tool history. */
 function assertValidHistory(provider: PlaygroundProvider, body: Json): number {
@@ -194,11 +194,12 @@ describe("draft fidelity", () => {
       const draft = draftFromSpan(aiSdkSpan([{ role: "user", content: "hi" }], model, provider), null);
       return [draft.model, draft.modelSubstituted, draft.warnings.filter(warning => warning.includes("not available"))];
     };
-    expect(opened("gpt-5-mini-2025-08-07")).toEqual(["gpt-5-mini", false, []]);
+    expect(opened("gpt-5.4-mini-2026-03-17")).toEqual(["gpt-5.4-mini", false, []]);
+    expect(opened("gpt-5-mini-2025-08-07")).toEqual(["gpt-5.4-nano", true, ["gpt-5-mini-2025-08-07 is not available in the Playground, so gpt-5.4-nano was selected instead."]]);
     expect(opened("gpt-4o-mini-latest")).toEqual(["gpt-4o-mini", true, ["gpt-4o-mini-latest is not available in the Playground, so gpt-4o-mini was selected instead."]]);
     expect(opened("claude-haiku-4-5", "anthropic")).toEqual(["claude-haiku-4-5-20251001", false, []]);
     expect(opened("models/gemini-3.8-flash", "google")).toEqual(["gemini-3.8-flash", false, []]);
-    expect(opened("gpt-5-nano-doesnotexist")).toEqual(["gpt-5-nano", true, ["gpt-5-nano-doesnotexist is not available in the Playground, so gpt-5-nano was selected instead."]]);
+    expect(opened("gpt-5.4-nano-doesnotexist")).toEqual(["gpt-5.4-nano", true, ["gpt-5.4-nano-doesnotexist is not available in the Playground, so gpt-5.4-nano was selected instead."]]);
     expect(opened("gpt-4o-mini-search-preview")).toEqual(["gpt-4o-mini", true, ["gpt-4o-mini-search-preview is not available in the Playground, so gpt-4o-mini was selected instead."]]);
     expect(opened("claude-haiku-4-5-20250101", "anthropic")[1]).toBe(true);
   });

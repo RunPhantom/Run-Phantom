@@ -47,14 +47,14 @@ afterEach(() => {
 
 const openAiToolCall = (calls: { id: string; name: string; args: unknown }[], usage = { prompt_tokens: 400, completion_tokens: 60 }) => ({
   body: {
-    id: "chatcmpl-1", model: "gpt-5-nano-2025-08-07",
+    id: "chatcmpl-1", model: "gpt-5.4-nano-2026-03-17",
     choices: [{ index: 0, finish_reason: "tool_calls", message: { role: "assistant", content: null, tool_calls: calls.map((call) => ({ id: call.id, type: "function", function: { name: call.name, arguments: JSON.stringify(call.args) } })) } }],
     usage: { ...usage, prompt_tokens_details: { cached_tokens: 0 }, completion_tokens_details: { reasoning_tokens: 32 } },
   },
 });
 const openAiText = (text: string) => ({
   body: {
-    id: "chatcmpl-2", model: "gpt-5-nano-2025-08-07",
+    id: "chatcmpl-2", model: "gpt-5.4-nano-2026-03-17",
     choices: [{ index: 0, finish_reason: "stop", message: { role: "assistant", content: text } }],
     usage: { prompt_tokens: 700, completion_tokens: 90, prompt_tokens_details: { cached_tokens: 0 }, completion_tokens_details: { reasoning_tokens: 40 } },
   },
@@ -112,7 +112,7 @@ describe("tool-agent example: exported traces", () => {
     expect(result).toMatchObject({ ok: true, text: "Refunded $89 for order A1001.", steps: 3 });
     expect(result.toolCalls.map((call) => [call.name, call.ok])).toEqual([["lookup_order", true], ["issue_refund", true]]);
     expect(providerRequests[0]!.url).toBe("https://api.openai.com/v1/chat/completions");
-    expect(providerRequests[0]!.body).toMatchObject({ model: "gpt-5-nano", store: false });
+    expect(providerRequests[0]!.body).toMatchObject({ model: "gpt-5.4-nano", store: false });
     for (const tool of providerRequests[0]!.body.tools as { function: { strict?: boolean; parameters: { required: string[]; properties: object; additionalProperties: boolean } } }[]) {
       expect(tool.function.strict).toBe(true);
       expect(tool.function.parameters.additionalProperties).toBe(false);
@@ -130,9 +130,9 @@ describe("tool-agent example: exported traces", () => {
     expect(llms).toHaveLength(3);
     for (const llm of llms) {
       expect(llm.parentSpanId).toBe(root!.spanId);
-      expect(llm).toMatchObject({ model: "gpt-5-nano-2025-08-07", provider: "openai", status: "OK" });
+      expect(llm).toMatchObject({ model: "gpt-5.4-nano-2026-03-17", provider: "openai", status: "OK" });
       expect(llm.attributes["gen_ai.operation.name"]).toBe("chat");
-      expect(llm.attributes["gen_ai.request.model"]).toBe("gpt-5-nano");
+      expect(llm.attributes["gen_ai.request.model"]).toBe("gpt-5.4-nano");
       expect(spanCost({ model: llm.model ?? null, provider: llm.provider ?? null, input_tokens: llm.inputTokens ?? null, output_tokens: llm.outputTokens ?? null, attributes: JSON.stringify(llm.attributes), start_time_ms: llm.startTimeMs }).source).toBe("list-price");
     }
     expect(llms[0]).toMatchObject({ inputTokens: 400, outputTokens: 60 });

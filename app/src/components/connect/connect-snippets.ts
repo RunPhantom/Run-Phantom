@@ -20,7 +20,7 @@ export interface CliTarget {
   runtime: LocalRuntime;
 }
 export const ENDPOINT_VARIABLE = "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT";
-export const EXAMPLE_MODEL = "gpt-5-nano";
+export const EXAMPLE_MODEL = "gpt-5.4-nano";
 export const EXAMPLE_PROMPT = "Where is order A1002?";
 
 export type ConnectTabId = "typescript" | "python" | "opentelemetry" | "curl" | "coding-agents";

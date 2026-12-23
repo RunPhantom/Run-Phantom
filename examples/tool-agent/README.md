@@ -32,7 +32,7 @@ Phantom. Runs are named after the first 60 characters of the user's message.
 | Option | Meaning |
 | --- | --- |
 | `--provider openai\|anthropic\|gemini` | Provider to call. Default `openai`. |
-| `--model <id>` | Model to use. Defaults: `gpt-5-nano`, `claude-haiku-4-5-20251001`, `gemini-3.8-flash`. |
+| `--model <id>` | Model to use. Defaults: `gpt-5.4-nano`, `claude-haiku-4-5-20251001`, `gemini-3.8-flash`. |
 | `--prompt <text>` | One user turn. Repeat it for a multi-turn conversation. |
 | `--interactive` | Chat in the terminal. Every turn shares one conversation id. Type `exit` to stop. |
 | `--subagent` | Adds a `delegate_research` tool that runs a nested `researcher` agent. |
@@ -104,13 +104,13 @@ Each user turn is one trace:
 
 ```text
 invoke_agent support-agent           (root; conversation id, input and final answer)
-├── chat gpt-5-nano                  (messages, tool definitions, usage)
+├── chat gpt-5.4-nano                (messages, tool definitions, usage)
 ├── execute_tool lookup_order        (arguments, result, error)
 ├── execute_tool delegate_research   (only with --subagent)
 │   └── invoke_agent researcher
-│       ├── chat gpt-5-nano
+│       ├── chat gpt-5.4-nano
 │       └── execute_tool search_kb
-└── chat gpt-5-nano
+└── chat gpt-5.4-nano
 ```
 
 Spans follow the OpenTelemetry GenAI semantic conventions:
