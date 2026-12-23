@@ -119,6 +119,7 @@ function textsOf(reply: string | null): string[] {
   // The last message of a conversation, or a quoted text, is the whole reply, however short it is.
   return conversation && texts.length ? texts : [whole, ...texts];
 }
+const TOOL_NAMES = ["gen_ai.tool.name", "ai.toolCall.name", "tool.name", "traceloop.entity.name"];
 /** A shorter text can stand in a reply by chance. */
 const MIN_PART = 20;
 function isWrittenBy([whole, ...parts]: readonly string[], written: string): boolean {
@@ -183,7 +184,7 @@ export function runEnding(evidence: EndingEvidence): RunEnding {
   const worked = calls.filter(call => !call.broken && !call.wrapper), texts = textsOf(reply.value);
   const known = new Map<Call, ReturnType<typeof readReply>>();
   const written = (call: Call) => {
-    const said = known.get(call) ?? (call.attributes ? readReply(call.attributes, call.output) : { text: call.output ?? "", asks: false });
+    const said = known.get(call) ?? (call.attributes ? readReply(call.attributes, call.output) : { text: call.output ?? "", asks: false, tools: [] });
     known.set(call, said);
     return said;
   };
@@ -200,7 +201,11 @@ export function runEnding(evidence: EndingEvidence): RunEnding {
   const shown = (call: Call) => call.attributes ? readShown(call.attributes, call.input) : "";
   /** An agent can add to what the model wrote, such as its sources. */
   const isInReply = (other: Call) => [written(other).text, other.output ?? ""].some(text => text.trim().length >= MIN_PART && texts.some(part => part.includes(text.trim())));
-  const ranTool = (other: Call) => written(other).asks && steps.some(step => step.type === "TOOL_CALL" && startOf(step) >= startOf(other));
+  const ranTool = (other: Call) => written(other).asks && steps.some(step => {
+    if (step.type !== "TOOL_CALL" || startOf(step) < startOf(other)) return false;
+    const name = TOOL_NAMES.map(key => step.attributes?.[key]).find(value => typeof value === "string"), { tools: asked } = written(other);
+    return !name || !asked.length || asked.includes(name as string);
+  });
   /** A title after a failed call works as well. Where the reply is known, a call that took over wrote it, ran a tool or was shown the same messages. */
   const tookOver = (other: Call, call: Call) => !texts.length || share(other) > 0 || isInReply(other) || ranTool(other) || shown(call).length <= 2 || shown(other) === shown(call);
   const recovered = (call: Call) => worked.some(other => isAfter(other, call) && (!other.inTool || call.inTool) && tookOver(other, call)) || !!author && !stopped(author.finish) && startOf(call) < endOf(author) && !author.above.includes(call.id);

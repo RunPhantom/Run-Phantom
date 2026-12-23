@@ -167,14 +167,16 @@ function normalizeCurrentGenAiMessages(attrs: Record<string, string | number | b
 
 /**
  * The reply that an agent step states as messages. Such a step can list the whole conversation, so only its last message is
- * the reply, and only if it does not end with a request for a tool.
+ * the reply, and only if no request for a tool is open in it. A provider that runs a tool itself puts the result behind the request.
  */
 export function lastGenAiReply(messages: unknown): string | undefined {
   if (typeof messages !== "string") return undefined;
   const parsed = parseJsonOrRaw(messages), last: unknown = Array.isArray(parsed) ? parsed.at(-1) : undefined;
   if (!last || typeof last !== "object" || /^(?:user|system|tool)$/.test(String((last as Record<string, unknown>).role))) return undefined;
   const { parts, content, tool_calls: calls, function_call: call } = last as Record<string, unknown>, list: unknown[] = Array.isArray(parts) ? parts : Array.isArray(content) ? content : [];
-  if (call || Array.isArray(calls) && calls.length || /^(?:tool[-_]?(?:call|use)|function_?call)$/i.test(String((list.at(-1) as Record<string, unknown> | undefined)?.type))) return undefined;
+  const types = list.map(part => String((part as Record<string, unknown> | null)?.type));
+  const open = types.some((type, index) => /^(?:tool[-_]?(?:call|use)|function_?call)$/i.test(type) && !types.slice(index + 1).some(later => /(?:result|response|output)$/i.test(later)));
+  if (call || Array.isArray(calls) && calls.length || open) return undefined;
   const text = genAiHasTextContent(last) ? genAiTextContent(last) : "";
   return text.trim() ? text : undefined;
 }

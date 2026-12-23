@@ -71,11 +71,21 @@ describe("what an agent step states as its last message", () => {
 
   test("is no reply when it asks for a tool", () => {
     const LOOK = "Let me look up order 4471 for you first.";
-    for (const last of [{ role: "assistant", parts: [{ type: "text", content: LOOK }, { type: "tool_call", id: "c1", name: "lookup_order", arguments: {} }] }, { role: "assistant", content: LOOK, tool_calls: [{ id: "c1", function: { name: "lookup_order", arguments: "{}" } }] }]) {
+    for (const last of [{ role: "assistant", parts: [{ type: "text", content: LOOK }, { type: "tool_call", id: "c1", name: "lookup_order", arguments: {} }] }, { role: "assistant", content: LOOK, tool_calls: [{ id: "c1", function: { name: "lookup_order", arguments: "{}" } }] },
+      { role: "assistant", parts: [{ type: "tool_call", id: "c1", name: "lookup_order", arguments: {} }, { type: "text", content: LOOK }] }, { role: "assistant", parts: [{ type: "text", content: LOOK }, { type: "tool_call", id: "c1", name: "lookup_order", arguments: {} }, { type: "reasoning", content: "I need the date." }] }]) {
       const seen = run([root(last), chat("b", 10, LOOK, { asks: true }), tool(70)]);
       expect(seen.ending).toBe("unanswered");
       expect(evaluateRule(never, seen).status).toBe("inconclusive");
     }
+  });
+  test("is a reply when the provider ran the tool within the same message", () => {
+    const parts = [{ type: "tool_call", id: "c1", name: "web_search", arguments: {} }, { type: "tool_call_response", id: "c1", response: "paid" }, { type: "text", content: ANSWER }];
+    expect(run([root({ role: "assistant", parts }), { ...chat("b", 10, ANSWER) }])).toMatchObject({ ending: "finished", output: { value: ANSWER, spanId: "a".repeat(16) } });
+  });
+  test("is complete when the model call that streamed it is", () => {
+    const streamed = root(says(ANSWER), { values: { "gen_ai.is_streaming": "true" } });
+    expect(run([streamed, chat("b", 10, ANSWER)]).output).toMatchObject({ value: ANSWER, complete: true });
+    expect(run([streamed, chat("b", 10, "Another text of the model.")]).output.complete).toBe(false);
   });
   test("is no reply when it is empty, so the words of the model count", () => {
     expect(run([root(says("")), chat("b", 10, ANSWER)])).toMatchObject({ ending: "finished", output: { value: ANSWER, complete: true } });
@@ -91,8 +101,9 @@ describe("what an agent step states as its last message", () => {
   test("is not made up for by a title that is written through a tool", () => {
     const title = chat("d", 70, "Refund", { shown: "Write a title", asks: true });
     expect(run([root(says("Sorry, something went wrong.")), chat("b", 10, null), title]).ending).toBe("modelFailed");
-    // A call whose tool really ran went on with the work.
+    // A call whose tool really ran went on with the work, and the tool of somebody else says nothing about it.
     expect(run([root(says("Sorry, that order is closed.")), chat("b", 10, null), title, tool(130)]).ending).toBe("finished");
+    expect(run([root(says("Sorry, something went wrong.")), chat("b", 10, null), title, { ...tool(130), name: "execute_tool save_session", values: { ...tool(130).values, "gen_ai.tool.name": "save_session" } }]).ending).toBe("modelFailed");
   });
   test("decides only for a single agent, because the last of several answers", () => {
     const triage = root(says("This is about billing."), { parent: "e", at: 10, end: 300 }), billing = root(says(ANSWER), { parent: "e", at: 310, end: 800, name: "invoke_agent billing", values: { "gen_ai.agent.name": "billing" } }, "c");
