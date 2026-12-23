@@ -183,8 +183,9 @@ export function toolCoverageGap(spans: readonly ToolEvidenceSpan[]): ToolGap | n
   for (const group of groups) { const calls: ToolRequest[] = []; for (const { span } of group) shared.set(span.id, calls); }
   const requests: ToolRequest[] = [];
   for (const { span, response } of [...readings].sort((a, b) => b.span.enclosing.length - a.span.enclosing.length)) {
-    const twin = shared.get(span.id), own = unmatched(response, [...new Set([...enclosed.get(span.id) ?? [], ...twin ?? []])], true);
-    requests.push(...own); twin?.push(...own);
+    // With more calls than a snapshot can list, every tool is in doubt anyway.
+    const group = shared.get(span.id), twin = group && group.length <= MAX_REQUESTS ? group : undefined, own = unmatched(response, [...new Set([...enclosed.get(span.id) ?? [], ...twin ?? []])], true);
+    requests.push(...own); group?.push(...own);
     for (const id of own.length ? span.enclosing : []) append(enclosed, id, own);
   }
   const turns = readings.flatMap(reading => reading.turns).map(calls => calls.map(call => names.resolve(call)));
@@ -202,8 +203,10 @@ export function toolCoverageGap(spans: readonly ToolEvidenceSpan[]): ToolGap | n
   // The shape gives no id, so not even a recorded run with the same name shows that this was its request.
   const possible = new Set(readings.flatMap(reading => [...reading.possible])), byWord = new Map<string, string[]>();
   for (const name of ran) if (name) append(byWord, lastWord(name), [name]);
-  // A snapshot keeps far fewer names. With more, every tool is in doubt.
-  for (const name of new Set(readings.flatMap(reading => [...reading.called]))) if (possible.size <= MAX_REQUESTS && !byWord.get(lastWord(name))?.some(other => couldMean(name, other))) possible.add(name);
+  // A snapshot keeps far fewer names. With more, or with too many to compare, every tool is in doubt.
+  let comparisons = 50_000;
+  const isKnown = (name: string) => !!byWord.get(lastWord(name))?.some(other => comparisons-- > 0 && couldMean(name, other));
+  for (const name of new Set(readings.flatMap(reading => [...reading.called]))) if (possible.size <= MAX_REQUESTS && !isKnown(name)) possible.add(name);
   return missing.length || unknown || mentions.length || possible.size
     ? { names: [...new Set([...missing.flatMap(call => call.name ?? []), ...possible])], mentions, unknown, silent } : null;
 }

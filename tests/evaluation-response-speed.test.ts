@@ -89,3 +89,15 @@ test("names that spans print are not compared with every recorded tool again and
   expect(captured.toolsComplete).toBe(false);
   expect(performance.now() - started).toBeLessThan(8 * LIMIT_MS);
 });
+
+test("a long run whose calls have no ids is matched in linear time", () => {
+  const call = (index: number) => ({ type: "tool_call", name: `tool_${index % 8}`, arguments: {} });
+  const steps = Array.from({ length: 2_400 }, (_, index) => [
+    span(`model ${index}`, "LLM_GENERATION", JSON.stringify({ "gen_ai.operation.name": "chat", "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [call(index)] }]),
+      "gen_ai.input.messages": JSON.stringify([{ role: "user", content: "Hello" }, ...[3, 2, 1].map(back => ({ role: "assistant", parts: [call(index + 8 - back)] }))]) })),
+    span(`tool ${index}`, "TOOL_CALL", JSON.stringify({ "gen_ai.tool.name": `tool_${index % 8}` })),
+  ]).flat();
+  const started = performance.now();
+  snapshotRun({ id: "run" }, [root, ...steps]);
+  expect(performance.now() - started).toBeLessThan(3 * LIMIT_MS);
+});

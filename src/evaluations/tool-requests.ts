@@ -81,6 +81,23 @@ function requestsIn(reader: ResponseReader): ToolRequest[] {
   return [...found, ...unmatched(results, found, true)];
 }
 
+/** Every follow-up input is matched against all runs of a trace, so those are filed only once. */
+const indexes = new WeakMap<readonly ToolRequest[], Map<string, ToolRequest[]>>();
+function indexed(recorded: readonly ToolRequest[]): Map<string, ToolRequest[]> {
+  const index = new Map<string, ToolRequest[]>();
+  const file = (entry: ToolRequest, ...key: (string | null)[]) => append(index, JSON.stringify(key), [entry]);
+  for (const entry of recorded) {
+    const { id, name } = entry;
+    if (id !== null && name !== null) file(entry, "exact", id, name);
+    if (id !== null) file(entry, "id", id);
+    if (name !== null) file(entry, "name", name);
+    if (id === null) { file(entry, "without id"); file(entry, "without id", name); }
+    if (name === null) { file(entry, "without name"); file(entry, "without name", id); }
+    file(entry, "any");
+  }
+  return index;
+}
+
 /**
  * Requests that no recorded entry accounts for. An entry covers one request, and only if their ids and names agree:
  *
@@ -95,20 +112,10 @@ function requestsIn(reader: ResponseReader): ToolRequest[] {
  */
 export function unmatched(requests: readonly ToolRequest[], recorded: readonly ToolRequest[], merge = false): ToolRequest[] {
   if (!requests.length || !recorded.length) return [...requests];
-  const used = new Set<ToolRequest>(), index = new Map<string, ToolRequest[]>();
-  const file = (entry: ToolRequest, ...key: (string | null)[]) => append(index, JSON.stringify(key), [entry]);
-  // Every follow-up input is matched against all runs of a long trace, so runs with an unrelated id are skipped first.
-  const ids = new Set(requests.map(call => call.id));
-  for (const entry of recorded) {
-    const { id, name } = entry;
-    if (id !== null && !ids.has(id) && !ids.has(null)) continue;
-    if (id !== null && name !== null) file(entry, "exact", id, name);
-    if (id !== null) file(entry, "id", id);
-    if (name !== null) file(entry, "name", name);
-    if (id === null) { file(entry, "without id"); file(entry, "without id", name); }
-    if (name === null) { file(entry, "without name"); file(entry, "without name", id); }
-    file(entry, "any");
-  }
+  const used = new Set<ToolRequest>(), next = new Map<string, number>();
+  let index = merge ? undefined : indexes.get(recorded);
+  if (!index) index = indexed(recorded);
+  if (!merge) indexes.set(recorded, index);
   const claim = (call: ToolRequest, entry: ToolRequest) => {
     used.add(entry);
     if (merge) {
@@ -119,8 +126,11 @@ export function unmatched(requests: readonly ToolRequest[], recorded: readonly T
     return true;
   };
   const take = (call: ToolRequest, ...key: (string | null)[]) => {
-    const options = index.get(JSON.stringify(key));
-    for (let next = options?.pop(); next; next = options!.pop()) if (!used.has(next)) return claim(call, next);
+    const from = JSON.stringify(key), options = index.get(from) ?? [];
+    for (let at = (next.get(from) ?? options.length) - 1; at >= 0; at--) {
+      next.set(from, at);
+      if (!used.has(options[at])) return claim(call, options[at]);
+    }
     return false;
   };
   const alias = (call: ToolRequest) => {
