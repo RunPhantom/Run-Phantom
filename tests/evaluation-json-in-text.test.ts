@@ -43,7 +43,7 @@ describe("JSON inside a response", () => {
   });
   test("what stands around the only value can show that it is not the answer", () => {
     const rest = `"previous": ${ORDER}, "status": "open"}`;
-    for (const reply of [rest, block(rest), `{"status":"paid"}, "status":"open"}`, `${ORDER}}`, `1, ${ORDER}]`, `${ORDER}\n${FENCE}json\n{\n  "`, `${ORDER}\n{"status"`, `${ORDER}\n{`,
+    for (const reply of [rest, block(rest), `{"status":"paid"}, "status":"open"}`, `${ORDER}}`, `1, ${ORDER}]`, `${ORDER}\n${FENCE}json\n{\n  "`, `${ORDER}\n{"status"`, `${ORDER}\n{`, `${ORDER}\n[`, `${ORDER}\n[{`, `${ORDER}\n[\n  "open",`,
       ...['{status: open}', '"open"', "[]"].map(other => `Example ${ORDER}\n${block(other)}`), `Example ${ORDER}\n${FENCE}json title\n[]\n${FENCE}`, `Example ${ORDER}\n> ${FENCE}json\n> []\n> ${FENCE}`,
       `Example ${ORDER}. Result: {status: "open"}`, `Example ${ORDER}. Result: {'status': 'open'}`, `Example ${ORDER}. Result: {\u201Cstatus\u201D: 1}`]) expect([reply, check(reply).status]).toEqual([reply, "inconclusive"]);
   });
