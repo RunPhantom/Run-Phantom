@@ -74,7 +74,9 @@ function progress(job: AiReviewJob, shown: readonly string[]): string {
 }
 function ended(job: AiReviewJob, one: boolean, reviewed: boolean): string {
   const done = job.runs.filter(run => run.status === "done").length, cost = `Cost: ${spentText(job.costUsd)}${job.unknownCostCalls ? `, with ${plural(job.unknownCostCalls, "call")} counted at the highest price` : ""}.`;
-  if (one && job.runs.length === 1) return done || reviewed && job.runs[0].reason === null ? cost : `${job.runs[0].reason ?? "The run was not reviewed."} ${cost}`;
+  // The answer above names its own cost, when it is known.
+  if (one && done === 1 && job.runs.length === 1) return reviewed && !job.unknownCostCalls ? "The model has answered." : `The model has answered. ${cost}`;
+  if (one && job.runs.length === 1) return `${job.runs[0].reason ?? "The run was not reviewed."} ${cost}`;
   return `${job.status === "cancelled" ? "Stopped. " : ""}${done} of ${plural(job.runs.length, "run")} reviewed. ${cost}`;
 }
 

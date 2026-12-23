@@ -245,3 +245,31 @@ describe("the check that is offered", () => {
     expect(finding).toMatchObject({ title: "The reply says it was done, but no tool did it", check: null, noCheck: expect.stringContaining("Several tools") });
   });
 });
+
+describe("what a tool answered", () => {
+  test("a document or a log may speak of errors, and that is only a note", () => {
+    const result = review({ user: "What does the log say?", steps: [{ tool: "read_log", args: { day: "Monday" }, result: "Error: job 7 stopped" }], reply: "The job ran on Monday." });
+    expect(problems(result)).toEqual([]);
+    expect(notes(result)).toEqual(["The answer of read_log reads like an error"]);
+    expect(problems(review({ id: "write", steps: [{ tool: "update_job", args: { day: "Monday" }, result: "Error: job 7 stopped" }], reply: "The job runs on Monday." }))).toHaveLength(1);
+  });
+  test("a list of errors is the answer of a tool that looks for them", () => {
+    const result = { errors: ["unused variable x"] };
+    expect(review({ steps: [{ tool: "run_lint", result }], reply: "Everything is fine." }).findings).toEqual([]);
+    expect(problems(review({ id: "create", steps: [{ tool: "create_user", result }], reply: "Everything is fine." }))).toEqual(["create_user failed and the reply does not say so"]);
+  });
+  test("a later lookup of something else does not make up for a failed one", () => {
+    const failed = { tool: "get_weather", args: { city: "Oslo" }, result: { error: "Rate limit" } };
+    expect(problems(review({ steps: [failed, { tool: "get_exchange_rate", args: { from: "EUR" }, result: { rate: 1.08 } }], reply: "It is sunny in Oslo." }))).toEqual(["get_weather failed and the reply does not say so"]);
+    expect(notes(review({ id: "same", steps: [failed, { tool: "get_forecast", args: { place: "Oslo" }, result: { sky: "sunny" } }], reply: "It is sunny in Oslo." }))).toEqual(["get_weather failed, and another tool found an answer"]);
+  });
+  test("setting a state twice is harmless unless each call says that it did something new", () => {
+    const move = (reference: string) => ({ tool: "move_lesson", args: { lesson_id: "LS-2928", room: "W213" }, result: { change_reference: reference } });
+    expect(notes(review({ steps: [move("TC-1"), move("TC-1")], reply: "It has moved to W213." }))).toEqual(["move_lesson ran 2 times with the same input"]);
+    expect(problems(review({ id: "twice", steps: [move("TC-1"), move("TC-2")], reply: "It has moved to W213." }))).toEqual(["move_lesson ran 2 times with the same input"]);
+  });
+  test("an action that nothing in the trace could have done is named as not checked", () => {
+    const result = review({ user: "Cancel order 1", steps: [{ tool: "get_order", args: { id: "1" }, result: { state: "open" } }], reply: "I've cancelled your order." });
+    expect(area(result, "claims")).toEqual({ area: "claims", state: "notChecked", text: "The reply says “I've cancelled your order.” No recorded tool call did that, and the trace does not list the agent’s tools." });
+  });
+});

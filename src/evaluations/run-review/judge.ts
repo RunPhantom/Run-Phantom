@@ -92,7 +92,7 @@ export function readAnswers(result: RuleResult, run: PreparedRun, plan: Extract<
     const [first, ...others] = answers.sort((a, b) => MOST_EXACT_FIRST.indexOf(a.question.id) - MOST_EXACT_FIRST.indexOf(b.question.id));
     const also = others.length ? ` This also counts against: ${others.map(({ question }) => question.topic.toLowerCase()).join(", ")}.` : "";
     return { id: `ai-${first.question.id}`, area: "instructions", level: "problem", title: first.question.broken, detail: `${first.reason ?? "The model gave no reason."}${also}`, said: null, found: null,
-      steps: run.stepsOf(step.startsWith("no step") ? undefined : step), ...requirementCheck(answers.map(({ question }) => question)) };
+      steps: run.stepsOf(step.startsWith("no step") ? undefined : step), ...requirementCheck([first.question]) };
   });
   return { ...at, model: result.usage?.responseModel ?? plan.rule.model, sawInstructions: plan.seesInstructions, sawTools: plan.sees, findings, met, unknown, usage: result.usage ?? null };
 }

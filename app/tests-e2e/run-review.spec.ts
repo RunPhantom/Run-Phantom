@@ -153,7 +153,7 @@ test("a model is asked only after the price is accepted, and its answer names a 
   await expect(panel(page).getByRole("heading", { name: "What a model says" })).toBeVisible();
   await expect(panel(page).getByRole("status").first()).toContainText("1 problem found");
   await expect(panel(page)).toContainText("Its own instructions: could not tell.");
-  await expect(panel(page).getByText("Cost: $0.0009.")).toBeFocused();
+  await expect(panel(page).getByText("The model has answered.")).toBeFocused();
   await page.screenshot({ path: info.outputPath("answer.png") });
   expect(starts).toBe(1);
 });
