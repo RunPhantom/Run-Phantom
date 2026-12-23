@@ -305,6 +305,13 @@ export async function assertNewReport(output: string): Promise<void> {
   if (await stat(output).then(() => true, () => false)) stop("Could not create the report file, because it exists. Choose a new path.");
 }
 
+/** Who judges, how often and for how much, and exactly what they receive. */
+export function sayJudges(cases: DatasetFileV2["cases"], { maxCalls, maxCostUsd }: JudgeConsent): void {
+  const checks = cases.flatMap(item => item.rules.flatMap(rule => rule.kind === "rubric" ? [rule] : []));
+  const judges = [...new Set(checks.map(rule => `${PROVIDER_NAMES[rule.provider]} (${rule.model})`))], sends = [...new Set(checks.flatMap(rule => judgeInputs(rule, evaluatorVersion(rule))))];
+  say(`  Up to ${maxCalls} judge calls${checks.some(rule => rule.provider !== "local") ? ` and ${maxCostUsd} USD` : ", not priced"}. For each run, ${listed(judges)} ${judges.length === 1 ? "receives" : "receive"} ${sentText(sends)}.`);
+}
+
 async function run(flags: Flags, daemon: Daemon, signal: AbortSignal): Promise<number> {
   const plan = parsePlan(flags), dataset = await readFileCases(flags.file);
   // A report that cannot be saved and a looser flag must be found before anything is sent.
@@ -326,11 +333,7 @@ async function run(flags: Flags, daemon: Daemon, signal: AbortSignal): Promise<n
   say(); say(`${dataset.name}: ${plural(dataset.cases.length, "case")}, ${plural(calls + before, "agent call")}`);
   for (const [name, digest] of digests) say(`  ${name === plan.agent ? "agent" : "baseline agent"} ${name}, ${plural(name === plan.agent ? calls : before, "call")}, policy ${digest}`);
   if (plan.runs > 1) say(`  Each case runs ${plan.runs} times, so its side effects can happen ${plan.runs} times. ${plan.needs} of ${plan.runs} must pass.`);
-  if (rubrics && plan.judges) {
-    const checks = dataset.cases.flatMap(item => item.rules.flatMap(rule => rule.kind === "rubric" ? [rule] : []));
-    const judges = [...new Set(checks.map(rule => `${PROVIDER_NAMES[rule.provider]} (${rule.model})`))], sends = [...new Set(checks.flatMap(rule => judgeInputs(rule, evaluatorVersion(rule))))];
-    say(`  Up to ${plan.judges.maxCalls} judge calls${checks.some(rule => rule.provider !== "local") ? ` and ${plan.judges.maxCostUsd} USD` : ", not priced"}. For each run, ${listed(judges)} ${judges.length === 1 ? "receives" : "receive"} ${sentText(sends)}.`);
-  }
+  if (rubrics && plan.judges) sayJudges(dataset.cases, plan.judges);
   if (!flags.on.has("--allow-side-effects")) stop("Your agent may change real data during these calls. Nothing was sent. Add --allow-side-effects to accept that.");
 
   const saved = differs(preview) ? await apply(daemon, dataset, preview) : preview, datasetId = saved.datasetId!;

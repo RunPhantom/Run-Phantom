@@ -7,7 +7,7 @@ import { recordCodeVersion, rewrittenFiles, type RecordedCode } from "./code-ver
 import { commandEnvironment, shellEnvironment } from "./command-environment";
 import { CommandProcess, findProgram, type Exit } from "./command-process";
 import { COMMAND_LIMITS as C, type CommandEnd, type CommandSession, type CommandSessionRequest } from "./command-run-protocol";
-import { apply, assertNewReport, Daemon, decide, differs, EVALUATIONS, findBaseline, number, parseFlags, plural, printDifference, readFileCases, say, Stop, stop, type Flags, type Kind, type ReportFormat } from "./cli";
+import { apply, assertNewReport, Daemon, decide, differs, EVALUATIONS, findBaseline, number, parseFlags, plural, printDifference, readFileCases, say, sayJudges, Stop, stop, type Flags, type Kind, type ReportFormat } from "./cli";
 import { decimalSum } from "./decimal";
 import { EXECUTION_LIMITS as L } from "./execution-protocol";
 import { tightenGate } from "./gate";
@@ -172,8 +172,8 @@ class Runner {
   /** Settles once the session has what is asked for, and reports that this command is still here. */
   async #until(session: CommandSession, ready: (session: CommandSession) => boolean): Promise<CommandSession> {
     for (let current = session; ; current = await this.daemon.read<CommandSession>(`${SESSIONS}/${session.id}`)) {
+      if (current.status === "cancelled") stop(current.problem ?? "Run Phantom stopped this command run.");
       if (ready(current)) return current;
-      if (current.status !== "running") stop(current.problem ?? "Run Phantom stopped this command run.");
       await this.interrupt.pause(POLL_MS);
     }
   }
@@ -191,7 +191,7 @@ class Runner {
           early = await this.#one(base, item, pass);
           if (early !== null) break;
         }
-        say(`Waiting for traces and checking ${this.plan.runs > 1 ? `pass ${pass} of ${this.plan.runs}` : "the results"}.`);
+        say(`Waiting for traces and checking ${this.plan.runs > 1 ? `run ${pass} of ${this.plan.runs} of each case` : "the results"}.`);
         session = await this.#until(await this.daemon.read<CommandSession>(`${base}/grade`, early === null ? {} : { stop: true }), current => current.experimentIds.length === pass);
         this.#explain(session, pass);
       }
@@ -201,7 +201,7 @@ class Runner {
       const last = await this.daemon.find<CommandSession>(`${base}/cancel`, {}, AbortSignal.timeout(CANCEL_MS)).catch(() => null);
       if (cause instanceof Stop && this.interrupt.signal.aborted) {
         const saved = last?.experimentIds.length ?? 0, kept = !last ? "Run Phantom did not answer, so it is not known whether a result was saved." : !saved ? "No result was saved."
-          : saved === this.plan.runs ? "The result had already been saved, and you can open it in the app." : `${plural(saved, "finished pass", "finished passes")} of ${this.plan.runs} stayed saved, which is not enough for a decision.`;
+          : saved === this.plan.runs ? "The result had already been saved, and you can open it in the app." : `${saved} of ${this.plan.runs} runs of each case stayed saved, which is not enough for a decision.`;
         stop(`Stopped after ${this.#done} of ${plural(this.#total, "run")}. ${kept} What your command already did cannot be undone.`);
       }
       throw cause;
@@ -245,7 +245,7 @@ class Runner {
       if (first && !trace.usable) early = `The first run left nothing to check. ${trace.reason} Fix this first, or add --keep-going.`;
       else if (first && !trace.inputMatches) early = `The first run could not be checked. ${WRONG_INPUT} Fix this first, or add --keep-going.`;
     }
-    say(`${String(this.#done).padStart(String(this.#total).length)} of ${this.#total}  ${item.name}${plan.runs > 1 ? `, pass ${pass}` : ""}: ${how(exit, timedOut, plan.timeoutMs)} after ${took}${cost}`);
+    say(`${String(this.#done).padStart(String(this.#total).length)} of ${this.#total}  ${item.name}${plan.runs > 1 ? `, run ${pass}` : ""}: ${how(exit, timedOut, plan.timeoutMs)} after ${took}${cost}`);
     if (exit.leftovers) say("        Stopped processes that this run had left in the background.");
     // Without other runs to stop, the result of this one already says that it could not be checked.
     if (changed !== null) { if (left) early = changed; else say(changed); }
@@ -323,7 +323,7 @@ async function exec(flags: Flags, words: string[], defaultUrl: string, interrupt
   if (plan.runs > 1) say(`  Each case runs ${plan.runs} times, so its side effects can happen ${plan.runs} times. ${plan.needs} of ${plan.runs} must pass.`);
   say(plan.stopAfterUsd === undefined ? "  There is no cost limit. --stop-after-usd N stops before the next run once the captured cost reaches N."
     : `  Stops before the next run once the captured cost reaches ${plan.stopAfterUsd} USD, or when a cost is unknown. The run in progress can go over.`);
-  if (rubrics && plan.judges) say(`  Up to ${plan.judges.maxCalls} judge calls and ${plan.judges.maxCostUsd} USD on top. Responses are sent to the judge's provider.`);
+  if (rubrics && plan.judges) sayJudges(chosen, plan.judges);
   if (silent.length) say(`  ${plural(silent.length, "case has", "cases have")} no input and cannot be run: ${silent.map(item => item.name).join(", ")}.`);
   if (wantedKeys && chosen.length < dataset.cases.length) say("  Only some cases run, so the result cannot decide a release.");
   await consent(flags.on.has("--allow-side-effects"), runs, interrupt);
