@@ -30,6 +30,12 @@ describe("a trace without a model call", () => {
     "only an agent root": [root],
     "unrelated internal steps": [root, span("load-history", "INTERNAL"), span("http", "INTERNAL", { "http.request.method": "GET" })],
     "only an embedding": [root, span("embed", "LLM_GENERATION", { "gen_ai.operation.name": "embeddings", "llm.request.type": "embedding" })],
+    "only a rerank": [root, span("rank", "LLM_GENERATION", { "gen_ai.operation.name": "rerank", "gen_ai.prompt.0.content": "q", "gen_ai.completion.0.content": "doc" })],
+    "only an embedding with an output": [root, span("embed", "LLM_GENERATION", { "gen_ai.operation.name": "embeddings" }, { output_payload: "[0.1]" })],
+    "only an embedding from Logfire": [root, span("embed", "INTERNAL", { "gen_ai.request.model": "BAAI/bge-m3", "logfire.msg_template": "Embedding Creation with {gen_ai.request.model!r}",
+      request_data: '{"model":"BAAI/bge-m3","input":"hello"}', response_data: '{"usage":{"total_tokens":3}}' })],
+    "a model call only below a subagent": [root, span("sub", "INTERNAL", { "runphantom.agent.role": "subagent" }), { ...reply, parent_span_id: "sub" }],
+    "a model call marked as a subagent": [root, { ...reply, name: "agent.subagent" }],
     "a model call only inside a tool": [root, call("search"), { ...reply, parent_span_id: "search", start_time_ms: 12, end_time_ms: 15 }],
   };
   for (const [name, spans] of Object.entries(traces)) test(`${name}: an absent tool stays unproven`, () => {
@@ -89,6 +95,17 @@ test("model calls that were understood in full still prove absence", () => {
   expect(turn(captured, "issue_refund").reasons).toEqual(["Missing calls to issue_refund."]);
 });
 
+test("a model call recorded on the agent root is read like any other", () => {
+  const messages = (part: object) => JSON.stringify([{ role: "assistant", parts: [part] }]);
+  const on = (attributes: Record<string, unknown>) => capture({ ...root, attributes: JSON.stringify(attributes) });
+  for (const captured of [on({ "gen_ai.operation.name": "chat", "gen_ai.output.messages": messages({ type: "text", content: REPLY }) }), on({ "ai.operationId": "ai.generateText", "ai.response.text": REPLY })]) {
+    expect(captured).toMatchObject({ toolsComplete: true, warnings: [] });
+    expect(evaluateRule(tools("forbidden", "issue_refund"), captured).status).toBe("pass");
+  }
+  const asked = on({ "gen_ai.operation.name": "chat", "gen_ai.output.messages": messages({ type: "tool_call", id: "1", name: "issue_refund", arguments: {} }) });
+  expect(evaluateRule(tools("forbidden", "issue_refund"), asked).status).toBe("inconclusive");
+});
+
 test("an empty trace decides nothing", () => {
   const captured = capture();
   expect(captured).toMatchObject({ complete: false, toolsComplete: false });
@@ -99,6 +116,11 @@ test("an empty trace decides nothing", () => {
 test("a failed forbidden check names the tool that ran", () => {
   const { status, reason } = evaluateRule(tools("forbidden", "delete_order", "issue_refund"), capture(root, reply, call("issue_refund")));
   expect([status, reason]).toEqual(["fail", "issue_refund ran, but must not be called"]);
+});
+
+test("a failed forbidden check stays readable when many tools ran", () => {
+  const names = Array.from({ length: 17 }, (_, at) => `${"long_tool_name_".repeat(3)}${at}`);
+  expect(evaluateRule(tools("forbidden", ...names), capture(root, reply, ...names.map(name => call(name)))).reason).toBe(`${names.slice(0, 3).join(", ")} and 14 more ran, but must not be called`);
 });
 
 test("a blank scenario name or reply gets a plain message", () => {
