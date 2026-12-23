@@ -90,6 +90,12 @@ test("a queue can be reviewed with the keyboard", async ({ page, runPhantom }) =
   await expect(captured).toContainText("Question 1");
   await page.keyboard.press("j");
   await expect(captured).toContainText("Question 2");
+  // Clicking an item leaves focus on its button.
+  await page.getByRole("region", { name: "Queue items" }).locator("[data-review-item]").nth(1).click();
+  await page.keyboard.press("f");
+  await page.keyboard.press("Control+Enter");
+  await expect(page.getByRole("button", { name: "Reopen review" })).toBeVisible();
+  await expect(page.getByRole("region", { name: "Queue items" })).toContainText("0 to review");
 });
 
 test("the empty page offers real failures and no invented queues", async ({ page, runPhantom }) => {
@@ -120,6 +126,15 @@ test("quick steps are not lost, drafts on other pages are counted, and adding bl
   await expect(items.nth(6)).toHaveAttribute("aria-current", "true");
   await expect(page.getByRole("region", { name: "Captured run" })).toContainText("Question 7");
 
+  await items.nth(49).click();
+  await expect(page.getByRole("region", { name: "Captured run" })).toContainText("Question 50");
+  await page.keyboard.press("j");
+  await expect(items).toHaveCount(3);
+  await expect(items.first()).toHaveAttribute("aria-current", "true");
+  await page.keyboard.press("k");
+  await expect(items).toHaveCount(50);
+  await expect(items.nth(49)).toHaveAttribute("aria-current", "true");
+
   await page.route("**/api/evaluations/standing-checks", route => route.fulfill({ json: [{ id: "c1", name: "Refund once", enabled: true }] }));
   await page.route("**/api/evaluations/standing-checks/c1/trend?*", route => route.fulfill({ json: { days: [], recent: [{ runId: run(0), runName: "support-agent", status: "fail", checkedAt: 1, checks: [] }] } }));
   await page.route(`**/api/review-queues/${queueId}/items`, async route => { await new Promise(resolve => setTimeout(resolve, 1500)); await route.continue(); });
@@ -128,5 +143,29 @@ test("quick steps are not lost, drafts on other pages are counted, and adding bl
   await page.getByRole("button", { name: "Add 1 run" }).click();
   await toggle.click();
   await expect(page.getByRole("button", { name: "Open queue Other" })).toBeDisabled();
+  await page.getByRole("link", { name: /Home/ }).first().click();
+  const leaving = page.getByRole("dialog", { name: "Runs are still being added" });
+  await expect(leaving.getByRole("button", { name: "Leave this page" })).toBeDisabled();
+  await leaving.getByRole("button", { name: "Stay on this page" }).click();
   await expect(page.getByText("1 run is now in this queue.", { exact: false })).toBeVisible();
+});
+
+test("regressions are found in more datasets than one request can compare, and one broken half hides nothing", async ({ page, request, runPhantom }) => {
+  const { url } = runPhantom, queueId = await queueFrom(url, "Many datasets");
+  await seedEvaluationRuns(request, url);
+  for (let index = 0; index < 10; index++) {
+    const dataset = await createEvaluationDataset(request, url, [{ kind: "jsonPath", path: "status", equals: "paid" }]);
+    await startEvaluation(request, url, dataset, EVALUATION_RUNS.baseline, "Version 1");
+    await startEvaluation(request, url, dataset, EVALUATION_RUNS.rejected, "Version 2");
+  }
+  await page.goto(`${url}/review-queues?queueId=${queueId}`);
+  await page.getByRole("button", { name: "Add regressions and live check failures" }).click();
+  await expect(page.getByRole("combobox", { name: "Failures from" }).locator("option")).toHaveCount(10);
+  await page.route("**/compare-summaries", route => route.fulfill({ status: 500, json: { error: "Comparison is broken." } }));
+  await page.route("**/api/evaluations/standing-checks", route => route.fulfill({ json: [{ id: "c1", name: "Refund once", enabled: true }] }));
+  await page.route("**/api/evaluations/standing-checks/c1/trend?*", route => route.fulfill({ json: { days: [], recent: [{ runId: EVALUATION_RUNS.rejected, runName: "agent", status: "fail", checkedAt: 1, checks: [] }] } }));
+  await page.reload();
+  await page.getByRole("button", { name: "Add regressions and live check failures" }).click();
+  await expect(page.getByRole("combobox", { name: "Failures from" })).toContainText("Refund once: 1 recent run failed this live check");
+  await expect(page.getByText("Regressions could not be looked up: Comparison is broken.")).toBeVisible();
 });

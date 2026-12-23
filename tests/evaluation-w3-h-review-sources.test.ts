@@ -7,7 +7,7 @@ import type { ReviewField } from "../src/review-queues/protocol";
 const experiment = (id: string, createdAt: number, changes: Partial<ExperimentSummary> = {}) => ({ id, name: id, datasetId: "d", datasetName: "Support", datasetVersion: 1, datasetHash: "h", evaluationVersion: 1, snapshotVersion: 1, status: "completed", createdAt, ...changes }) as ExperimentSummary;
 const compared = (caseId: string, change: Comparison["cases"][number]["change"]) => ({ caseId, caseName: caseId, baseline: "pass", candidate: "fail", change, deltas: { totalTokens: null, durationMs: null, costUsd: null } }) as Comparison["cases"][number];
 const result = (caseId: string, runId: string, output: { source: string; spanId: string | null } = { source: "agentRoot", spanId: "root" }) =>
-  ({ caseId, caseName: `Case ${caseId}`, runId, checks: [{ status: "pass", reason: "fine" }, { status: "fail", reason: "issue_refund was called 2 times." }], snapshot: { output } }) as unknown as Experiment["results"][number];
+  ({ caseId, caseName: `Case ${caseId}`, runId, status: "fail", checks: [{ status: "pass", reason: "fine" }, { status: "fail", reason: "issue_refund was called 2 times." }], snapshot: { output } }) as unknown as Experiment["results"][number];
 
 const ids = (all: ExperimentSummary[]) => latestPairs(all).pairs.map(({ baseline, candidate, older }) => [baseline.id, candidate.id, older]);
 
@@ -47,14 +47,23 @@ describe("regressions offered for review", () => {
     expect(readComparisons([], 0, []).clean).toBe("No dataset has two finished experiments to compare.");
   });
   test("a reason that only names the method gives way to the two values", () => {
-    const failing = (check: object) => regressedRuns({ cases: [compared("1", "regression")] } as Comparison, { results: [{ ...result("1", "r1"), checks: [{ status: "fail", reason: "Compared the selected JSON value using structural equality", ...check }] }] as Experiment["results"] })[0]!.reason;
+    const failing = (check: object) => regressedRuns({ cases: [compared("1", "regression")] } as Comparison, [{ results: [{ ...result("1", "r1"), checks: [{ status: "fail", reason: "Compared the selected JSON value using structural equality", ...check }] }] as Experiment["results"] }])[0]!.reason;
     expect(failing({ expected: "paid", actual: "declined" })).toBe('Expected "paid", got "declined".');
     expect(failing({ expected: { a: 1 }, actual: "declined" })).toBe("Passed before, fails now.");
+    expect(failing({ reason: "Applied contains to the selected captured response", expected: "Done", actual: "No" })).toBe('The answer does not contain "Done".');
+    expect(failing({ reason: "Applied notContains to the selected captured response", expected: "sorry", actual: "sorry" })).toBe('The answer contains "sorry".');
+  });
+  test("the passes of a batch are one experiment, and only their failed runs are offered", () => {
+    const pass = (id: string, createdAt: number, batch: string) => experiment(id, createdAt, { batch: { id: batch, pass: 1, passes: 3, minPassing: 3 } });
+    expect(ids([pass("a1", 1, "A"), pass("a2", 2, "A"), pass("b1", 3, "B"), pass("b2", 4, "B"), pass("b3", 5, "B")])).toEqual([["a2", "b3", false]]);
+    expect(latestPairs([pass("a1", 1, "A"), pass("a2", 2, "A")])).toEqual({ pairs: [], without: 0 });
+    const good = { ...result("1", "ok"), status: "pass" } as Experiment["results"][number];
+    expect(regressedRuns({ cases: [compared("1", "regression")] } as Comparison, [{ results: [good] }, { results: [result("1", "bad")] }]).map(run => run.runId)).toEqual(["bad"]);
   });
   test("takes only cases that got worse, once per run, with the reason that failed", () => {
     const comparison = { cases: [compared("1", "regression"), compared("2", "inconclusive"), compared("3", "unchanged"), compared("4", "regression"), compared("5", "regression")] } as Comparison;
     const results = [result("1", "r1"), result("2", "r2"), result("3", "r3"), result("4", "r1"), result("5", "r1", { source: "selected", spanId: "s9" })];
-    expect(regressedRuns(comparison, { results })).toEqual([
+    expect(regressedRuns(comparison, [{ results }])).toEqual([
       { runId: "r1", title: "Case 1", reason: "issue_refund was called 2 times." }, { runId: "r1", outputSpanId: "s9", title: "Case 5", reason: "issue_refund was called 2 times." },
     ]);
   });
