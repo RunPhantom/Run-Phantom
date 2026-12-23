@@ -349,3 +349,10 @@ describe("rules that only a pair of runs can show", () => {
     expect(problems(review({ ...asked, id: "first" }))).toEqual(["The reply says it was done, but cancel_hold was never called"]);
   });
 });
+
+test("a request that only the checks noticed keeps the area open", () => {
+  captureScene({ steps: [{ tool: "find_item", args: { name: "agarose" }, result: item }] });
+  const evidence = loadReviewEvidence("run", LATER), noticed = (names: string[]) => area(reviewFacts({ ...evidence, snapshot: { ...evidence.snapshot, unrecordedTools: names } }), "tools");
+  expect(noticed(["find_item"]).state).toBe("clear");
+  expect(noticed(["create_order"])).toEqual({ area: "tools", state: "notChecked", text: "The model asked for create_order, and what became of it was not found." });
+});

@@ -40,10 +40,13 @@ export function reviewFacts(evidence: ReviewEvidence): FactReview {
   const failures = reviewFailures(distinct, reply, replySpan, request, foreign);
   drafts.push(...failures.drafts, ...reviewPending(evidence, reply));
   const unclear = evidence.pending.filter(item => item.state === "unclear").length, unread = evidence.modelCalls.filter(call => call.exchange.input === null && !call.exchange.output.length).length;
+  // The checks read traces with rules of their own. What they noticed and this reader did not is no reason to say "clear".
+  const overlooked = (snapshot.unrecordedTools ?? []).filter(name => !evidence.calls.some(call => call.name === name) && !evidence.pending.some(item => item.name === name));
   area("tools", current.length ? `Looked at ${plural(distinct.length, "tool call")}.` : evidence.pending.length ? "The requested tools have no recorded answer." : "The run asked for no tools.",
     unclear ? `${plural(unclear, "requested tool")} ${unclear === 1 ? "has" : "have"} no recorded answer, and the model calls that follow cannot be read.`
       : evidence.unreadable.calls ? `${plural(evidence.unreadable.calls, "tool step")} ${evidence.unreadable.calls === 1 ? "is" : "are"} too large to read.`
         : !evidence.modelCalls.length && !current.length ? "The trace has no model calls and no tool steps."
+          : overlooked.length ? `The model asked for ${overlooked.slice(0, 3).map(shown).join(", ")}, and what became of it was not found.`
           : !current.length && unread ? `The messages of ${plural(unread, "model call")} cannot be read, so it is not clear whether tools were used.`
             : failures.gap);
 
