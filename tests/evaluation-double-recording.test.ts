@@ -91,7 +91,7 @@ describe("what only one of the steps states reaches the review", () => {
     capture("two-partial", [{ at: 100, result: partial }, { at: 101, library: "two", args: other, result: { failed: 10, total: 100 } }]);
     expect(problems(review("two-partial"))).toEqual(["issue_refund failed for 12 of 492 items", "issue_refund failed for 10 of 100 items"]);
     capture("two-failed", [{ at: 100, failed: true, result: { error: "card expired" } }, { at: 101, args: other, failed: true, result: { error: "order not found" } }]);
-    expect(problems(review("two-failed")).join()).toContain("2 times");
+    expect(review("two-failed").findings.find(item => item.area === "tools")).toMatchObject({ detail: expect.stringContaining("2 times"), steps: expect.arrayContaining([expect.objectContaining({ spanId: "two-failed-refund-0" }), expect.objectContaining({ spanId: "two-failed-refund-1" })]) });
     capture("three-inputs", [{ at: 100, args: null }, { at: 101, library: "two", result: partial }, { at: 102, library: "three", args: other, result: { failed: 10, total: 100 } }]);
     expect(problems(review("three-inputs"))).toHaveLength(2);
   });
