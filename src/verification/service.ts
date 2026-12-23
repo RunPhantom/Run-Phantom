@@ -34,6 +34,7 @@ export class VerificationService {
   act(id: string, value: unknown) {
     const command = parseCommand(value);
     const session = this.bridge.get(id);
+    this.bridge.withhold(session, command);
     return this.lock(session, async () => {
       const { unavailable: _unavailable, ...result } = await this.bridge.command(session, command);
       return result;
