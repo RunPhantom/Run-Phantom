@@ -65,7 +65,7 @@ export function checkToolPath(rule: PathRule, snapshot: Snapshot): PathResult {
     case "required":
       return states.every(state => state === "ran") ? pass : states.includes("absent") ? fail : unknown();
     case "forbidden":
-      return states.includes("ran") ? fail : states.every(state => state === "absent") ? pass : unknown();
+      return states.includes("ran") ? { status: "fail", reason: `${rule.names.filter((_, at) => states[at] === "ran").join(", ")} ran, but must not be called` } : states.every(state => state === "absent") ? pass : unknown();
     case "allowed":
       return names.some(name => !rule.names.includes(name)) ? fail
         : evidence.unrecorded?.every(name => rule.names.includes(name)) ? pass : unknown();

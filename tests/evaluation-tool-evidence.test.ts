@@ -131,7 +131,9 @@ function capture(world: World): Snapshot {
   const runs = world.runs.map(({ id, name }, index) => span(`t${index}`, "TOOL_CALL", 10 + index * 10, 15 + index * 10,
     { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": name, ...(id ? { "gen_ai.tool.call.id": id } : {}) }));
   const root = { ...span("root", "AGENT_ROOT", 1, 100, {}, null), input_payload: "Hello", output_payload: "Done" };
-  const last = world.reply === undefined ? [] : [span("last", "LLM_GENERATION", 91, 95, { "gen_ai.operation.name": "chat", "gen_ai.completion.0.finish_reason": "stop", "gen_ai.completion.0.content": world.reply })];
+  // A run whose model called nothing still records that the model answered. Without that, nothing is absent.
+  const reply = world.reply ?? (world.requests.length ? undefined : "Done.");
+  const last = reply === undefined ? [] : [span("last", "LLM_GENERATION", 91, 95, { "gen_ai.operation.name": "chat", "gen_ai.completion.0.finish_reason": "stop", "gen_ai.completion.0.content": reply })];
   const spans = [root, ...models, ...runs, ...last];
   return snapshotRun({ id: "run" }, world.backwards ? spans.reverse() : spans);
 }

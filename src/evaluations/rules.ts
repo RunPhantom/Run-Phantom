@@ -6,7 +6,7 @@ import { isToolName, parseId } from "./validation";
 import { boundJudgeUsage } from "./judge-usage";
 import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 
-import { CONTENT_MISSING, doubtReason, mayHaveMoreRuns, recordedTools, toolEvidence } from "./tool-evidence";
+import { CONTENT_MISSING, doubtReason, noModelCall, mayHaveMoreRuns, recordedTools, toolEvidence } from "./tool-evidence";
 import { checkToolPath, countAttempts } from "./tool-policy";
 import { checkFor, evidenceGap, isNewCodeRule, readsTools } from "./checks";
 import { CODE_EVALUATOR_VERSION, evaluatorVersion, RUBRIC_EVALUATOR_VERSION } from "./evaluator-versions";
@@ -107,7 +107,8 @@ export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEv
     if (rule.metric === "toolCalls" && actual === null && recorded > rule.max) {
       return make("fail", `At least ${recorded} recorded tool calls exceed the declared maximum ${rule.max}`, recorded, rule.max, snapshot.tools.map((tool) => tool.spanId));
     }
-    if (actual === null || !Number.isFinite(actual)) return unknown(rule.metric === "toolCalls" && snapshot.responseContentMissing ? CONTENT_MISSING : `The ${rule.metric} measurement is unavailable`);
+    if (actual === null || !Number.isFinite(actual)) return unknown(rule.metric === "toolCalls" && snapshot.responseContentMissing ? CONTENT_MISSING
+      : rule.metric === "toolCalls" && snapshot.modelCallMissing ? noModelCall(recorded > 0) : `The ${rule.metric} measurement is unavailable`);
     return make(actual <= rule.max ? "pass" : "fail", `Recorded ${rule.metric} ${actual} ${actual <= rule.max ? "is within" : "exceeds"} the declared maximum ${rule.max}`, actual, rule.max);
   }
   if (rule.kind === "errors") {

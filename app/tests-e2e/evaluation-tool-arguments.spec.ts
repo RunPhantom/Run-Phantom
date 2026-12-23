@@ -72,7 +72,7 @@ test("tool arguments: user declares every/any, detects wrong calls and downloads
     await expect(results.getByRole("article", { name: `Correct refund recipient: ${outcome}`, exact: true })).toBeVisible();
     const id = await page.getByRole("combobox", { name: "View experiment", exact: true }).inputValue();
     const experiment = await (await request.get(`${runPhantom.url}/api/evaluations/experiments/${id}`)).json() as Experiment;
-    expect(experiment.results[0].checks[0].evaluatorVersion).toBe("toolargs:2");
+    expect(experiment.results[0].checks[0].evaluatorVersion).toBe("toolargs:3");
     return experiment;
   };
   await start("good", "pass");
@@ -150,6 +150,6 @@ test("tool limits survive save, capture grading and portable export", async ({ p
   expect(exported.cases[0].rules).toEqual([{ kind: "toolCount", name: "refund", groupBy: "customer.id", max: 1 }]);
   const graded = await startEvaluation(request, runPhantom.url, revision, runs.mixed, "Different customers");
   expect(graded.verdict).toBe("pass");
-  expect(graded.results[0].checks[0].evaluatorVersion).toBe("toolcount:1");
+  expect(graded.results[0].checks[0].evaluatorVersion).toBe("toolcount:2");
   expect((await startEvaluation(request, runPhantom.url, revision, runs.missing, "No identifier")).verdict).toBe("inconclusive");
 });

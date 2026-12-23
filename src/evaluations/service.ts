@@ -13,7 +13,7 @@ import { copyCaseExtras } from "./case-extras";
 import { assertV1CanCarry } from "./dataset-file";
 import { NOT_AVAILABLE } from "./checks/pending";
 import { hasAdditions } from "./batch-fold";
-import { comparePasses, type ComparisonSide, type MeasureCase } from "./compare-new-cases";
+import { CHECKS_CHANGED, comparePasses, type ComparisonSide, type MeasureCase } from "./compare-new-cases";
 import { createEvaluationReport, type EvaluationReport } from "./report";
 import * as store from "./store";
 
@@ -344,14 +344,18 @@ export class EvaluationService {
     if (hasAdditions(baseline) || hasAdditions(candidate)) return comparePasses(this.side(baseline), this.side(candidate), measureCase);
     const baselineId = baseline.id, candidateId = candidate.id;
     const byCase = new Map(candidate.results.map(result => [result.caseId, result]));
+    let sameChecks = true;
     const compatible = baseline.status === "completed" && candidate.status === "completed" &&
       baseline.evaluationVersion === candidate.evaluationVersion && baseline.snapshotVersion === candidate.snapshotVersion &&
       baseline.datasetId === candidate.datasetId && baseline.datasetVersion === candidate.datasetVersion && baseline.datasetHash === candidate.datasetHash &&
       baseline.results.length === candidate.results.length && baseline.results.every((left) => {
         const right = byCase.get(left.caseId);
-        return !!right && left.checks.length === right.checks.length && left.checks.every((check, index) => check.evaluatorVersion === right.checks[index].evaluatorVersion);
+        if (!right || left.checks.length !== right.checks.length) return false;
+        sameChecks &&= left.checks.every((check, index) => check.evaluatorVersion === right.checks[index].evaluatorVersion);
+        return true;
       });
     if (!compatible) throw new EvaluationError("Comparison requires completed experiments with identical dataset revisions and evaluator versions", 409);
+    if (!sameChecks) throw new EvaluationError(CHECKS_CHANGED, 409);
     const summary = { regressions: 0, improvements: 0, unchanged: 0, inconclusive: 0 };
     const cases = baseline.results.map((left) => {
       const right = byCase.get(left.caseId)!;

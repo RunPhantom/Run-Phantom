@@ -65,7 +65,7 @@ describe("shared deterministic check orchestration", () => {
     f.captures[0].spans[0].input_payload = "Question\n";
     f.captures[1].spans.push({ ...f.captures[1].spans[0], id: "1111111111111111", parent_span_id: f.captures[1].spans[0].id, name: "charge", span_type: "TOOL_CALL", input_payload: null });
     const check = await f.service.create(scope, { ...draft(), rules: [{ kind: "toolArgument", name: "charge", path: "customer", equals: "correct", match: "all" }] });
-    expect(check.results[0].ruleResults[0]).toMatchObject({ status: "inconclusive", source: "code", evaluatorVersion: "toolargs:2" });
+    expect(check.results[0].ruleResults[0]).toMatchObject({ status: "inconclusive", source: "code", evaluatorVersion: "toolargs:3" });
   });
   test("rejects rubrics, spoofed fields, unsafe definitions and absent references before any save", async () => {
     for (const value of [{ ...draft(), projectId: "project-b" }, { ...draft(), candidateRunIds: [id(2), id(2)] }, { ...draft(), rules: [{ kind: "rubric", provider: "openai", model: "test", rubric: "judge", threshold: .5 }] }, { ...draft(), name: "rp_team_ingest_abcdefghijklmnopqrstuvwxyz123456" }, { ...draft(), rules: [{ kind: "jsonPath", path: "n", equals: Infinity }] }]) expect(() => parseCheckCreate(value)).toThrow();

@@ -22,7 +22,7 @@ export function ExperimentIndex({ experiments, filters, datasetName, onFilter, o
   /** Names the dataset that `filters.dataset` limits the list to. */
   datasetName: string;
   onFilter: (filters: ExperimentFilters) => void; onOpen: (id: string) => void;
-  onCompare: (baseline: string, candidate: string, filter: ChangeFilter) => void;
+  onCompare: (baseline: string, candidate: string, filter?: ChangeFilter) => void;
 }) {
   const { q: query, outcome, dataset, page } = filters;
   const search = useRef<HTMLInputElement>(null);
@@ -72,7 +72,7 @@ export function ExperimentIndex({ experiments, filters, datasetName, onFilter, o
               <td>{item.status === "completed" || item.status === "cancelled" ? <PassRate experiment={item} /> : <span className="evaluation-meta">Not finished</span>}{item.summary.inconclusive > 0 && <span className="evaluation-meta">{item.summary.inconclusive} inconclusive</span>}</td>
               <td>{!previous ? <span className="evaluation-meta" title="No earlier comparable result in this list.">—</span>
                 : comparisons.isError ? <button type="button" className="evaluation-meta" aria-label={`Retry comparison for ${item.name}`} onClick={() => void comparisons.refetch()}>Retry comparison</button>
-                  : summary === null ? <span className="evaluation-meta">Not comparable</span>
+                  : summary === null ? <button type="button" className="evaluation-meta" aria-label={`Why ${item.name} cannot be compared with ${previous.name}`} onClick={() => onCompare(previous.id, item.id)}>Not comparable</button>
                   : !summary ? <span className="evaluation-meta">Comparing…</span>
                     : <span className="evaluation-change-counts">
                       <ChangeButton count={summary.regressions} kind="regression" against={previous.name} onClick={() => onCompare(previous.id, item.id, "regression")} />

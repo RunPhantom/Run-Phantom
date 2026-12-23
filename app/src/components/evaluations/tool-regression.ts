@@ -21,7 +21,7 @@ export const toolRegressionAction: SpanAction = {
 export function toolRegression(params: URLSearchParams, snapshot: Snapshot) {
   const runs = params.getAll("runId"), spans = params.getAll("toolSpanId");
   if (runs.length !== 1 || spans.length !== 1 || !usable(runs[0]) || !usable(spans[0]) || runs[0] !== snapshot.runId
-    || !snapshot.complete || !snapshot.toolsComplete || snapshot.input === null || snapshot.redacted || snapshot.truncated) return null;
+    || !snapshot.complete || !snapshot.toolsComplete && !snapshot.modelCallMissing || snapshot.input === null || snapshot.redacted || snapshot.truncated) return null;
   const matches = snapshot.tools.filter(tool => tool.spanId === spans[0]);
   if (matches.length !== 1) return null;
   const { spanId, name, error } = matches[0];

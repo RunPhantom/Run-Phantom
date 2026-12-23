@@ -56,7 +56,7 @@ test("CLI passes a complete versioned report", async () => {
   expect(JSON.parse(result.stdout).gate.pass).toBe(true);
 });
 
-test.each(["code:2", "toolargs:1", "toolargs:2", "toolcount:1", "trajectory:1", "jsonpath:1"])("CLI accepts supported code evaluator %s", async version => {
+test.each(["code:2", "toolargs:1", "toolargs:2", "toolargs:3", "toolcount:1", "toolcount:2", "toolbudget:1", "trajectory:1", "trajectory:2", "jsonpath:1"])("CLI accepts supported code evaluator %s", async version => {
   const report = valid(); report.cases[0].checks[0].evaluatorVersion = version;
   const result = await cli(JSON.stringify(report));
   expect(result.code, result.stderr).toBe(0);
@@ -71,7 +71,7 @@ test.each(["rubric:1", "rubric:2"])("CLI reads model results without reinterpret
   expect(JSON.parse(result.stdout).cases[0].checks[0]).toMatchObject({ source: "llm", evaluatorVersion });
 });
 
-test.each([["code", "code:999"], ["code", "toolcount:2"], ["llm", "trajectory:1"], ["llm", "code:2"], ["code", "rubric:1"], ["llm", "rubric:4"]])("CLI refuses unsupported evaluator provenance %s / %s", async (source, evaluatorVersion) => {
+test.each([["code", "code:999"], ["code", "toolcount:3"], ["llm", "trajectory:1"], ["llm", "code:2"], ["code", "rubric:1"], ["llm", "rubric:4"]])("CLI refuses unsupported evaluator provenance %s / %s", async (source, evaluatorVersion) => {
   const report = valid(); Object.assign(report.cases[0].checks[0], { source, evaluatorVersion });
   const result = await cli(JSON.stringify(report));
   expect(result.code).toBe(2);

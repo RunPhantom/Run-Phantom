@@ -53,7 +53,7 @@ export function ExperimentsPage() {
           </div>
             : <ExperimentIndex experiments={list} filters={filters} datasetName={datasetId ? datasetName ?? "an unavailable dataset" : ""} onFilter={filter}
               onOpen={id => void navigate(experimentPath(id))}
-              onCompare={(baseline, candidate, change) => void navigate(withQuery(COMPARE_PATH, { baseline, candidate, change }))} />}
+              onCompare={(baseline, candidate, change) => void navigate(withQuery(COMPARE_PATH, { baseline, candidate, ...(change ? { change } : {}) }))} />}
     </section>
     {!!list.length && <div className="evaluation-analysis-grid"><ScoreDistribution experiments={list} /></div>}
   </div>;
