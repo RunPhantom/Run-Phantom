@@ -4,7 +4,7 @@ An `aiohttp` server that calls the official OpenAI Python SDK directly and
 exports OTLP/HTTP JSON without a product-specific telemetry package.
 
 ```bash
-python -m venv .venv
+python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 export OPENAI_API_KEY=...

@@ -451,7 +451,12 @@ export function SearchPage() {
           description={hasFilters ? "Try a shorter phrase, or search “error” to list every run with a failed step." : "Connect an agent or load sample runs to start searching."}
           action={hasFilters
             ? <Button type="button" variant="outline" size="sm" onClick={clearFilters}>Clear filters</Button>
-            : <Button type="button" variant="outline" size="sm" loading={demoLoading} onClick={() => void loadSamples()}>{demoLoading ? "Loading sample runs…" : "Load sample runs"}</Button>}
+            : (
+              <div className="flex flex-wrap gap-2">
+                <Button asChild size="sm"><Link to="/connect">Connect an agent</Link></Button>
+                <Button type="button" variant="outline" size="sm" loading={demoLoading} onClick={() => void loadSamples()}>{demoLoading ? "Loading sample runs…" : "Load sample runs"}</Button>
+              </div>
+            )}
         />
       );
     }

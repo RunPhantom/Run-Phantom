@@ -39,6 +39,7 @@ import {
   getCachedRun,
   deleteCachedRun,
   deleteRun,
+  eraseDeletedContent,
   getSpanMeta,
   getSpanById,
   getSpanPayloadColumn,
@@ -2062,6 +2063,7 @@ export async function createServer(port: number, options: { comparisons?: Compar
       for (const id of verification.bridge.sessions.keys()) verification.bridge.remove(id);
       executions.finishClear(clearAll);
       extensions.finishClear();
+      eraseDeletedContent({ rebuild: true });
       hookController = new CodingHookController(hookOwner.store, runId => broadcastTrace("spans", { runIds: [runId] }));
       clearingHooks = false;
       broadcast("clear", {});
@@ -2748,6 +2750,7 @@ export async function createServer(port: number, options: { comparisons?: Compar
     const checks = evidenceDatabase.query("SELECT id FROM verification_reports WHERE run_id=?").all(req.params.id) as { id: string }[];
     void evidenceImports.invalidateAttachments(evidenceOwner, [{ kind: "run", id: req.params.id }, { kind: "inspection", id: req.params.id }, ...checks.map(check => ({ kind: "check" as const, id: check.id }))]).then(() => {
       deleteRun(req.params.id);
+      eraseDeletedContent();
       broadcast("spans", { runIds: [req.params.id] });
       res.json({ ok: true });
     }).catch(() => res.status(500).json({ error: "Run deletion failed" }));

@@ -3,6 +3,7 @@ import { Database } from "bun:sqlite";
 import path from "node:path";
 import { startTeamFixture } from "./helpers/team-server";
 import { TEAM_LIMITS as L, type Check, type Project, type SessionResponse } from "../src/team/protocol";
+import { childWaitMs } from "./helpers/state-wait";
 
 const trace = (n: number) => n.toString(16).padStart(32, "0");
 const span = (n: number) => n.toString(16).padStart(16, "0");
@@ -61,4 +62,4 @@ test("maximum check acquisition keeps actual HTTP session health and ingestion r
     expect((db.query("SELECT COUNT(*) AS count FROM checks WHERE project_id=?").get(project.id) as { count: number }).count).toBe(2);
     console.info(JSON.stringify({ fixture: "team-check-responsiveness", acquiredBytes, spans: 200, checks: 2, rulesPerCheck: 8, healthMs: pulse.elapsedMs, ingestMs: ingestResult.elapsedMs, calculationMs: results.map(item => item.calculationDurationMs) }));
   } finally { db?.close(); await fixture.close(); }
-}, 30_000);
+}, childWaitMs(30_000));

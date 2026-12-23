@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { TeamStore, hashTeamToken } from "../src/team/store";
 import { normalizeTeamIngest } from "../src/team/ingest";
 import { startTeamFixture } from "./helpers/team-server";
+import { childWaitMs } from "./helpers/state-wait";
 
 const owned: Array<{ dir: string; store: TeamStore }> = [];
 afterEach(() => { for (const f of owned.splice(0)) { f.store.close(); rmSync(f.dir, { recursive: true, force: true }); } });
@@ -104,4 +105,4 @@ test("actual private HTTP activates typed filters and refuses malformed or dupli
     expect((await fetch(`${service.url}${route}?filter=%7B%7D&filter=%7B%7D`,{headers:{Cookie:cookie}})).status).toBe(400);
     expect((await fetch(service.url+"/api/runs/search",{headers:{Cookie:cookie}})).status).toBe(404);
   } finally { await service.close(); }
-},15_000);
+},childWaitMs(15_000));

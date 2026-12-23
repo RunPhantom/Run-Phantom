@@ -7,6 +7,7 @@ import { Database } from "bun:sqlite";
 import { drizzle } from "drizzle-orm/bun-sqlite";
 import { migrate } from "drizzle-orm/bun-sqlite/migrator";
 import { removeOwnedDirectory } from "../app/tests-e2e/owned-directory";
+import { CHILD_TEST_MS, childWaitMs } from "./helpers/state-wait";
 
 const checkout = path.resolve(import.meta.dir, "..");
 const migrations = path.join(checkout, "drizzle");
@@ -35,7 +36,7 @@ function fixture(name: string, change: (cache: string) => void, run: (invoke: (a
   for (const entry of journal.entries) fs.copyFileSync(path.join(migrations, entry.tag + ".sql"), path.join(cache, entry.tag + ".sql"));
   change(cache);
   const invoke = (action = "read") => {
-    const result = Bun.spawnSync([executable, action], { cwd: path.dirname(executable), timeout: 10_000,
+    const result = Bun.spawnSync([executable, action], { cwd: path.dirname(executable), timeout: childWaitMs(10_000),
       env: { ...process.env, HOME: home, USERPROFILE: home, RUNPHANTOM_DB_PATH: path.join(home, "workspace.db"), ANTHROPIC_API_KEY: "", OPENAI_API_KEY: "" } });
     const output = new TextDecoder().decode(result.stdout).trim();
     return { result, body: output ? JSON.parse(output) : {} };
@@ -50,7 +51,7 @@ test("copied same-version runtime replaces a stale journal even when every SQL f
     expect(body.tables).toContainEqual({ name: "evaluation_finding_comparisons" });
     expect(JSON.parse(fs.readFileSync(path.join(cache, "meta/_journal.json"), "utf8"))).toEqual(journal);
   });
-});
+}, CHILD_TEST_MS);
 
 test("copied same-version runtime replaces changed SQL bytes instead of silently recording their hash", () => {
   fixture("sql", cache => fs.appendFileSync(path.join(cache, "0008_otlp_evidence.sql"), "\n-- stale cache bytes\n"), (invoke, cache) => {
@@ -59,7 +60,7 @@ test("copied same-version runtime replaces changed SQL bytes instead of silently
     expect((body.history as { hash: string; created_at: number }[]).find(row => row.created_at === 1791757794360)?.hash).toBe(expected);
     expect(fs.readFileSync(path.join(cache, "0008_otlp_evidence.sql"))).toEqual(fs.readFileSync(path.join(migrations, "0008_otlp_evidence.sql")));
   });
-});
+}, CHILD_TEST_MS);
 
 test("copied migration bootstrap survives two boots with exact persisted bytes and no reseed", () => {
   fixture("reopen", () => {}, invoke => {
@@ -69,7 +70,7 @@ test("copied migration bootstrap survives two boots with exact persisted bytes a
     expect(second.body.payload).toEqual([{ otlp_evidence: '{"exact":"retained"}' }]);
     expect(second.body.foreignKeys).toEqual([]);
   });
-});
+}, CHILD_TEST_MS);
 
 test("copied canonical runtime upgrades the actual legacy F07 schema and preserves its receipts across reopen", () => {
   let retainedRows: unknown[], legacyHistory: unknown[];
@@ -100,4 +101,4 @@ test("copied canonical runtime upgrades the actual legacy F07 schema and preserv
     expect(second.body.history).toEqual(first.body.history); expect(second.body.findingRows).toEqual(retainedRows);
     expect(second.body.foreignKeys).toEqual([]);
   });
-});
+}, CHILD_TEST_MS);
