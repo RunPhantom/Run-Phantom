@@ -413,8 +413,8 @@ function AgentEndpointsSection() {
 }
 
 const PROVIDERS: { key: SecretKey; label: string; placeholder: string; usage: string; getKeyUrl: string }[] = [
-  { key: "openai", label: "OpenAI", placeholder: "sk-...", usage: "Used for Ask Agent and chat when those features call OpenAI.", getKeyUrl: "https://platform.openai.com/api-keys" },
-  { key: "anthropic", label: "Anthropic", placeholder: "sk-ant-...", usage: "Used for Ask Agent, model discovery, and summaries that call Anthropic.", getKeyUrl: "https://console.anthropic.com/settings/keys" },
+  { key: "openai", label: "OpenAI", placeholder: "sk-...", usage: "Used for the AI review of runs and the demo chat, when a coding agent asks about a run of an OpenAI model, and when you choose an OpenAI model in the Playground, a prompt run, a model comparison, a model judge or a played conversation.", getKeyUrl: "https://platform.openai.com/api-keys" },
+  { key: "anthropic", label: "Anthropic", placeholder: "sk-ant-...", usage: "Used for run summaries and the model list, when a coding agent asks about a run of an Anthropic model, and when you choose an Anthropic model in the Playground, a prompt run, a model comparison, a model judge or a played conversation.", getKeyUrl: "https://console.anthropic.com/settings/keys" },
   { key: "gemini", label: "Google Gemini", placeholder: "AIza...", usage: "Used when the Playground calls Gemini models.", getKeyUrl: "https://aistudio.google.com/app/apikey" },
 ];
 
@@ -584,9 +584,13 @@ function KeysSection() {
       >
         <Eyebrow className="mb-1.5">What leaves this machine</Eyebrow>
         <ul className="list-disc space-y-0.5 pl-5 marker:text-rp-ink-muted">
-          <li>Captured runs, saved runs, notes and replay endpoints stay here.</li>
-          <li>Ask Agent and provider summaries send the selected trace content to that provider. The Playground sends the prompt you write to the provider you pick.</li>
-          <li>Model discovery and the connection test ask a provider to list its models. Public pricing, if you turn it on, downloads OpenRouter's price list.</li>
+          <li>Captured runs, saved runs, notes and replay endpoints are stored here. These features send content when you use them:</li>
+          <li>The chat beside each page passes your messages to Claude Code, Codex or OpenCode on this machine. They use their own accounts and providers, and Claude Code and Codex can read your captured runs.</li>
+          <li>When a coding agent asks Run Phantom about a run, content of that run goes to the provider of the model that the run used. A run summary that you ask Anthropic to write sends the run to Anthropic, and an AI review sends it to OpenAI.</li>
+          <li>A model judge sends the parts of each run or answer that its check needs, unless the judge is a model on this machine.</li>
+          <li>The Playground, prompt runs and model comparisons send your prompt with its values. That includes captured messages when you open a step in the Playground, and the inputs of dataset cases.</li>
+          <li>A model that plays the user gets the goal, the description of the person and the conversation. The demo chat sends what you type to OpenAI.</li>
+          <li>With an Anthropic key, opening a run asks Anthropic for its list of models. The connection test asks the same of the provider you test. Public pricing, if you turn it on, downloads OpenRouter's price list.</li>
         </ul>
       </div>
 
