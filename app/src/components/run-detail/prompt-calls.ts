@@ -33,8 +33,35 @@ export const isShortened = (span: Pick<Span, "attributes">) => !!span.attributes
 
 interface Captured { messages: unknown[]; instructions?: unknown; tools?: unknown; shortened: boolean }
 
+/**
+ * What is left of JSON that was cut short, with the open text and lists closed. A piece that cannot be closed is left out.
+ * Undefined when nothing can be read.
+ */
+function repaired(value: unknown): unknown {
+  if (typeof value !== "string") return undefined;
+  const text = value.replace(/\[TRUNCATED\]$/, "");
+  if (!/^\s*[[{]/.test(text)) return undefined;
+  const open: string[] = [];
+  let inText = false, escaped = false, whole: string | undefined;
+  for (let at = 0; at < text.length; at++) {
+    const char = text[at];
+    if (escaped) escaped = false;
+    else if (inText) { if (char === "\\") escaped = true; else if (char === '"') inText = false; }
+    else if (char === '"') inText = true;
+    else if (char === "[" || char === "{") open.push(char === "[" ? "]" : "}");
+    else if (char === "]" || char === "}") { open.pop(); whole = undefined; if (open.length) whole = String(at + 1) + ":" + [...open].reverse().join(""); }
+  }
+  const closing = [...open].reverse().join("");
+  const closed = parsed((inText ? `${text.replace(/\\(?:u[0-9a-fA-F]{0,3})?$/, "")}[TRUNCATED]"` : text) + closing);
+  if (closed !== undefined || whole === undefined) return closed;
+  const [end, rest] = whole.split(":");
+  return parsed(text.slice(0, Number(end)) + rest);
+}
+
 /** The prompt as the instrumentation wrote it. The normalized view leaves out parts that this has to count. */
-function captured(source: Row, span: Span): Captured | null {
+function captured(source: Row, span: Span, repair = false): Captured | null {
+  const read = (value: unknown) => parsed(value) ?? (repair ? repaired(value) : undefined);
+  const listOf = (value: unknown) => { const found = read(value); return Array.isArray(found) ? found : null; };
   const cut = new Set<string>();
   const attributes = Object.fromEntries(Object.entries(source).map(([key, value]) => {
     if (typeof value !== "string" || !SHORTENED.test(value)) return [key, value];
@@ -46,7 +73,7 @@ function captured(source: Row, span: Span): Captured | null {
   const functions = indexed(attributes, "llm.request.functions.").map(row => ({ ...row, parameters: parsed(row.parameters) ?? row.parameters }));
   const indexedTools = [...indexed(attributes, "llm.tools.").map(row => parsed(row["tool.json_schema"]) ?? row["tool.json_schema"]), ...functions];
   const tools = attributes["gen_ai.tool.definitions"] ?? attributes["gen_ai.request.tools"] ?? attributes["ai.prompt.tools"] ?? (indexedTools.length ? indexedTools : undefined);
-  const genAi = list(attributes["gen_ai.input.messages"]);
+  const genAi = listOf(attributes["gen_ai.input.messages"]);
   if (genAi) return { messages: genAi, instructions, tools, shortened: false };
   const inference = indexed(attributes, "llm.input_messages.");
   if (inference.length) return { instructions, tools, shortened: isCut("llm.input_messages."), messages: inference.map(row => ({
@@ -56,22 +83,23 @@ function captured(source: Row, span: Span): Captured | null {
   })) };
   const legacy = indexed(attributes, "gen_ai.prompt.");
   if (legacy.length) return { instructions, tools, shortened: isCut("gen_ai.prompt."), messages: legacy.map(row => ({ ...row, content: typedBlocks(row.content, row.role === "tool") ?? row.content, tool_calls: someOf(indexed(row, "tool_calls.")) })) };
-  const aiSdk = list(attributes["ai.prompt.messages"]);
+  const aiSdk = listOf(attributes["ai.prompt.messages"]);
   if (aiSdk) return { messages: aiSdk, instructions, tools, shortened: false };
   for (const candidate of [attributes["ai.prompt"], attributes["lk.chat_ctx"], span.input_payload, attributes["traceloop.entity.input"], attributes["input.value"]]) {
-    const value = parsed(candidate), body = record(value);
+    const value = read(candidate), body = record(value);
     if (Array.isArray(value) && value.some(item => record(item)?.role !== undefined)) return { messages: value, instructions, tools, shortened: false };
     if (!body) continue;
     const plain = typeof body.prompt === "string" ? body.prompt : typeof body.input === "string" ? body.input : null;
     const messages = [body.messages, body.contents, body.items, body.input].find(Array.isArray) as unknown[] | undefined ?? (plain === null ? null : [{ role: "user", content: plain }]);
     if (messages) return { messages, instructions: body.system ?? body.instructions ?? body.systemInstruction ?? body.system_instruction ?? instructions, tools: body.tools ?? tools, shortened: false };
   }
+  if (repair) return null;
+  const rest = captured(source, span, true);
+  if (rest) return { ...rest, shortened: true };
   // Some instrumentations record the text alone. A piece of JSON that does not parse was cut short.
   const raw = named(attributes["ai.prompt"]);
   if (raw === undefined && span.normalized?.kind === "llm" && span.normalized.messages.length) return null;
-  // These hold a list of messages. Text that is no JSON at all is no prompt.
-  const lists = [attributes["gen_ai.input.messages"], attributes["ai.prompt.messages"], attributes["lk.chat_ctx"]].filter(value => typeof value === "string" && /^\s*[[{]/.test(value));
-  const text = [raw, ...lists, attributes["traceloop.entity.input"], attributes["input.value"], span.input_payload]
+  const text = [raw, attributes["traceloop.entity.input"], attributes["input.value"], span.input_payload]
     .find((candidate): candidate is string => { const found = parsed(candidate); return typeof candidate === "string" && candidate.trim() !== "" && !(found && typeof found === "object"); });
   if (text === undefined) return null;
   const value = parsed(text);
@@ -86,7 +114,7 @@ const FILE_KEYS = ["source", "data", "content", "image", "image_url", "input_aud
 const typeOf = (row: Row | null) => typeof row?.type === "string" ? row.type : "";
 /** A record such as { type: "file", name: "a.txt" } is data, not an attached file. */
 const isFile = (row: Row | null) => FILE.has(typeOf(row)) && FILE_KEYS.some(key => row![key] !== undefined);
-const isText = (row: Row | null) => TEXT.has(typeOf(row)) && typeof (row!.text ?? row!.content) === "string";
+const isText = (row: Row | null) => TEXT.has(typeOf(row)) && typeof (row!.text ?? row!.content ?? row!.thinking) === "string";
 
 /** Content blocks that were stored as text. Any other JSON is the text itself, above all in the result of a tool. */
 function typedBlocks(content: unknown, fromTool: boolean): unknown[] | null {
@@ -122,7 +150,7 @@ class Reader {
     const blocks = (Array.isArray(value) ? value : row ? [row] : []).map(record);
     if (blocks.length && blocks.every(block => isFile(block) || isText(block))) {
       const texts = blocks.filter(isText);
-      return { content: texts.map(block => named(block!.text, block!.content) ?? "").filter(Boolean).join("\n"), otherParts: blocks.length - texts.length };
+      return { content: texts.map(block => named(block!.text, block!.content, block!.thinking) ?? "").filter(Boolean).join("\n"), otherParts: blocks.length - texts.length };
     }
     return { content: value === undefined || value === null ? "" : typeof value === "string" ? value : JSON.stringify(value), otherParts: 0 };
   }
@@ -194,24 +222,42 @@ function cachedByOtherNames(attributes: Row): number | null {
   return counts.size === 1 && validTokenCount(count) ? count : null;
 }
 
-/** The spans of real requests to a model, in the order they started. */
-export function modelRequests(spans: readonly Span[]): Span[] {
-  const byId = new Map(spans.map(span => [span.id, span])), wrappers = new Set<string>();
+interface Requests { requests: Span[]; /** The model spans around each request, the nearest first. */ around: Map<string, Span[]>; /** How many requests each of them holds. */ held: Map<string, number> }
+function findRequests(spans: readonly Span[]): Requests {
+  const byId = new Map(spans.map(span => [span.id, span])), wrappers = new Set<string>(), above = new Map<string, Span[]>();
   // An observed prompt or answer is not a request. A streamed placeholder repeats a call that also has a real span.
   const models = spans.filter(span => isLlmSpan(span) && !["prompt", "assistant"].includes(span.normalized?.capture?.entityKind ?? ""));
   const isPlaceholder = (span: Span) => span.id.startsWith("evt_") || span.span_type === "LLM", hasReal = models.some(span => !isPlaceholder(span));
-  const requests = models.filter(span => !hasReal || !isPlaceholder(span));
-  for (const span of requests) {
+  const candidates = models.filter(span => !hasReal || !isPlaceholder(span));
+  for (const span of candidates) {
     // An SDK wraps its request in a span of its own. Above a tool or an agent, a model call is a request in its own right.
-    const seen = new Set([span.id]);
-    for (let above = byId.get(span.parent_span_id ?? ""); above && !seen.has(above.id) && !["tool", "agent"].includes(traceKind(above)); above = byId.get(above.parent_span_id ?? "")) { seen.add(above.id); wrappers.add(above.id); }
+    const seen = new Set([span.id]), own: Span[] = [];
+    for (let next = byId.get(span.parent_span_id ?? ""); next && !seen.has(next.id) && !["tool", "agent"].includes(traceKind(next)); next = byId.get(next.parent_span_id ?? "")) { seen.add(next.id); wrappers.add(next.id); if (isLlmSpan(next)) own.push(next); }
+    above.set(span.id, own);
   }
-  return requests.filter(span => !wrappers.has(span.id)).sort((a, b) => a.start_time_ms - b.start_time_ms);
+  const requests = candidates.filter(span => !wrappers.has(span.id)).sort((a, b) => a.start_time_ms - b.start_time_ms), held = new Map<string, number>();
+  for (const { id } of requests) for (const wrapper of above.get(id)!) held.set(wrapper.id, (held.get(wrapper.id) ?? 0) + 1);
+  return { requests, around: above, held };
+}
+
+/** The spans of real requests to a model, in the order they started. */
+export const modelRequests = (spans: readonly Span[]): Span[] => findRequests(spans).requests;
+
+const attributesOf = (span: Span): Row => parseSpanAttributes(span.attributes) ?? {};
+
+/** Each request with the span that holds its prompt. That is the span around it when only that one recorded the text and holds no other request. */
+export function promptSources(spans: readonly Span[]): Array<{ request: Span; source: Span }> {
+  const { requests, around, held } = findRequests(spans);
+  return requests.map(request => {
+    const wrappers = around.get(request.id)!.filter(({ id }) => held.get(id) === 1);
+    if (!wrappers.length || captured(attributesOf(request), request) || request.normalized?.kind === "llm" && request.normalized.messages.length) return { request, source: request };
+    return { request, source: wrappers.find(span => captured(attributesOf(span), span)) ?? request };
+  });
 }
 
 export function promptCalls(spans: readonly Span[]): ModelCall[] {
-  return modelRequests(spans).map((span): ModelCall => {
-    const attributes = parseSpanAttributes(span.attributes) ?? {}, usage = normalizeUsage(attributes).categories, prompt = captured(attributes, span);
+  return promptSources(spans).map(({ request, source: span }): ModelCall => {
+    const attributes = attributesOf(request), usage = normalizeUsage(attributes).categories, prompt = captured(attributesOf(span), span);
     const reader = new Reader();
     if (prompt) { reader.instructions(prompt.instructions); prompt.messages.forEach(message => reader.add(message)); }
     else if (span.normalized?.kind === "llm") {
@@ -219,7 +265,7 @@ export function promptCalls(spans: readonly Span[]): ModelCall[] {
       reader.instructions(span.normalized.systemPrompt);
       for (const { role, content, toolCallId } of span.normalized.messages) if (role !== "system") reader.add({ role, content, tool_call_id: toolCallId });
     }
-    return { spanId: span.id, messages: prompt || reader.messages.length ? reader.messages : null, messagesComplete: reader.complete && !prompt?.shortened && !span.normalized?.capture,
+    return { spanId: request.id, messages: prompt || reader.messages.length ? reader.messages : null, messagesComplete: reader.complete && !prompt?.shortened && !span.normalized?.capture,
       toolDefinitions: toolDefinitions(prompt?.tools), inputTokens: usage.input.count, cachedTokens: usage.cache_read.state === "missing" ? cachedByOtherNames(attributes) : usage.cache_read.count };
   });
 }

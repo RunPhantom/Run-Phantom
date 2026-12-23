@@ -136,3 +136,19 @@ test("long prompts of a busy live run are shown while it goes on, and a table ke
   await panel.getByRole("button", { name: "All calls" }).click();
   await expect(panel.getByRole("button", { name: "View as chart" })).toBeFocused();
 });
+
+test("the overview says when prompts were cut short, and reads what is left of them", async ({ page, runPhantom }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const cut = (index: number) => JSON.stringify([textMessage("system", "Rule. ".repeat(100)), ...Array.from({ length: 40 }, (_, at) => textMessage("user", `Question ${index} ${at} ${"x".repeat(60)}`))]).slice(0, 1900);
+  await sendRun(runPhantom.url, RUN, MINUTE, [root, ...[1, 2, 3].map(index => call(`c${index}`, index * 10, cut(index)))]);
+  await page.goto(`${runPhantom.url}/runs/${RUN}`);
+  const panel = page.getByRole("region", { name: "What filled the prompt" });
+  await panel.getByRole("button", { name: /^What filled the prompt/ }).click();
+  await expect(panel.locator("p", { hasText: "3 prompts were only partly captured, so their sizes are too small." }).last()).toBeVisible();
+  await expect(panel.getByText("This instruction text was sent at least 3 times", { exact: false })).toBeVisible();
+  await panel.getByRole("group", { name: /^Estimated tokens/ }).focus();
+  await page.keyboard.press("Home");
+  await expect(panel.getByText("Part of this prompt is missing, so the sizes are too small.").first()).toBeVisible();
+  await panel.getByRole("button", { name: "View as table" }).click();
+  await expect(panel.getByRole("row", { name: /^Call 1/ })).toContainText("or more");
+});

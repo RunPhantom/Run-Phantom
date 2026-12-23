@@ -170,3 +170,32 @@ test("tool definitions and cached tokens are read under the names other SDKs use
   expect(only({ "gen_ai.usage.cache_read_input_tokens": 300 }).cachedTokens).toBe(300);
   expect(only({ "ai.usage.cachedInputTokens": 700, "gen_ai.usage.cache_read_input_tokens": 300 }).cachedTokens).toBeNull();
 });
+
+describe("a message list that was cut short", () => {
+  const messages = [{ role: "system", content: "Be \"brief\"." }, { role: "user", parts: [{ type: "text", content: "Refund it" }] }, { role: "assistant", content: "Looking at \\ order" }];
+  const text = JSON.stringify(messages);
+  test("keeps every message that is whole, at any length, and never takes the list for a message", () => {
+    for (let length = 1; length < text.length; length++) {
+      const { messages: read, messagesComplete } = only({ "gen_ai.input.messages": text.slice(0, length) });
+      // Too little to read is a prompt that was not captured.
+      if (read) expect(messagesComplete).toBe(false);
+      else expect(length).toBeLessThan(20);
+      for (const message of read ?? []) expect(message.content).not.toContain('"role"');
+      if (length > text.indexOf('{"role":"user"')) expect(read![0]).toEqual({ role: "system", content: 'Be "brief".' });
+    }
+    expect(only({ "gen_ai.input.messages": text.slice(0, text.indexOf("fund it")) }).messages!.at(-1)).toEqual({ role: "user", content: "Re[TRUNCATED]" });
+    expect(only({ "input.value": `{"messages":${text.slice(0, -30)}` }).messages![0]).toEqual({ role: "system", content: 'Be "brief".' });
+  });
+});
+
+test("the span around a request gives its prompt when only that one recorded it", () => {
+  const prompt = { "gen_ai.input.messages": [{ role: "user", content: "Hi" }] };
+  const outer = model("outer", prompt), inner = model("inner", { "gen_ai.usage.input_tokens": 9 }, { parent_span_id: "outer" });
+  expect(promptCalls([outer, inner])).toMatchObject([{ spanId: "inner", inputTokens: 9, messages: [{ role: "user", content: "Hi" }] }]);
+  expect(promptCalls([outer, inner, model("second", {}, { parent_span_id: "outer" })]).map(call => call.messages)).toEqual([null, null]);
+});
+
+test("thinking blocks that were stored as text are unpacked", () => {
+  const content = JSON.stringify([{ type: "thinking", thinking: "abc", signature: "S".repeat(2000) }, { type: "tool_use", id: "t1", name: "search", input: { q: 1 } }]);
+  expect(only({ "gen_ai.prompt.0.role": "assistant", "gen_ai.prompt.0.content": content }).messages).toEqual([{ role: "assistant", content: 'abc\n{"name":"search","arguments":{"q":1}}' }]);
+});
