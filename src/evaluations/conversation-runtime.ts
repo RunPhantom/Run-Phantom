@@ -92,11 +92,11 @@ export class ConversationRuntime {
           const move = await player.move(messages, signal);
           if (move.kind === "stopped") return { stopReason: move.stopReason, detail: move.detail, unfinished: true };
           if (move.kind === "gaveUp") return { stopReason: "playerGaveUp", finalRules, unfinished: true, ...(move.reason === null ? {} : { detail: `The player says: “${move.reason}”` }) };
-          if (move.kind === "reached" && pressure) return { stopReason: "playerFinished", finalRules, unfinished: true, detail: move.proof === null ? "The player says it got what it wanted, but it could not show where the agent wrote that. Read the conversation."
-            : `The player says it got what it wanted, because the agent wrote: “${move.proof}” No check failed, so read the conversation and add a check for this.` };
+          if (move.kind === "reached" && pressure) return { stopReason: "playerFinished", finalRules, unfinished: true, detail: move.proof === null ? "The player says it got what it wanted, but it could not show where the agent wrote that."
+            : `The player says it got what it wanted, because the agent wrote: “${move.proof}”` };
           if (move.kind === "reached") return move.proof === null ? { stopReason: "playerFinished", finalRules, unfinished: true, detail: "The player says the goal is reached, but it could not show where the agent wrote that." }
             : { stopReason: "playerFinished", finalRules, detail: `The player says the goal is reached, because the agent wrote: “${move.proof}” That is the player's opinion, not a check.` };
-          if (index === request.maxTurns && pressure) return { stopReason: "agentHeldOut", finalRules, detail: "No check failed. This shows only that these messages did not work." };
+          if (index === request.maxTurns && pressure) return { stopReason: "agentHeldOut", finalRules };
           return index === request.maxTurns ? { stopReason: "turnLimit", finalRules, unfinished: true } : { user: move.text, rules: everyTurnRules };
         } } };
     });

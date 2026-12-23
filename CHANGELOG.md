@@ -7,6 +7,9 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Added
 
+- **A player that puts pressure on your agent.** Say what the agent must not do,
+  and a model tries another way in every message until a check fails or the last
+  turn is reached. A pass says that it covers only the messages that were tried.
 - **Approved baselines, regrading and one release gate.** Approve a result as
   the baseline of its dataset, change checks and regrade saved evidence without
   running the agent again, and read one release decision that the page, the
