@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { removeConfiguredCodexHooks } from "../src/coding-hooks/codex-install";
 import { runUninstall, type RunUninstallOptions } from "../src/uninstall";
 
 const TEST_TIMEOUT_MS = 60_000;
@@ -69,4 +70,16 @@ test("uninstall stops a login service beside a dead pid before it judges the por
   await service.stop(true);
   expect(result.failures).toEqual([]);
   expect(existsSync(file("runphantom.db"))).toBe(false);
+}, TEST_TIMEOUT_MS);
+
+test("on Windows an absent Codex hook folder means nothing to remove, and an existing one is refused", async () => {
+  const platform = Object.getOwnPropertyDescriptor(process, "platform")!;
+  const removal = () => removeConfiguredCodexHooks(home).catch((error: Error) => error.message);
+  await record();
+  Object.defineProperty(process, "platform", { ...platform, value: "win32" });
+  try {
+    expect(await removal()).toBe(0);
+    mkdirSync(file("codex-hooks"), { mode: 0o700 });
+    expect(await removal()).toContain("private_filesystem_profile_unavailable");
+  } finally { Object.defineProperty(process, "platform", platform); }
 }, TEST_TIMEOUT_MS);
