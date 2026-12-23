@@ -20,7 +20,10 @@ function secretStructure(value: unknown, depth = 0, budget = { nodes: 0 }): bool
   if (!value || typeof value !== "object") return false;
   return Object.keys(value).some(key => sensitiveKey(key) || secretStructure((value as Record<string, unknown>)[key], depth + 1, budget));
 }
+/** What JSON can start with. Most texts are words, and the error for each of them takes longer than everything else here. */
+const JSON_START = /^\s*(?:[[{"\d-]|true|false|null)/;
 function sensitiveJsonText(text: string): boolean {
+  if (!JSON_START.test(text)) return false;
   const parsed: unknown = JSON.parse(text);
   if (secretStructure(parsed)) return true;
   if (!parsed || typeof parsed !== "object" || !hasDuplicateJsonKeys(text)) return false;

@@ -5,7 +5,7 @@ import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import express from "express";
-import { clearAll, closeDb, getDrizzleDb } from "../src/db";
+import { clearAll, closeDb, getDrizzleDb, runInTransaction } from "../src/db";
 import { createAExtension } from "../src/evaluations/extensions/a";
 import type { ExtensionContext } from "../src/evaluations/extensions/types";
 import { loadSnapshot } from "../src/evaluations/loader";
@@ -48,9 +48,10 @@ function capture(runId: string, steps: Step[], times: { startedAt?: number } = {
     traceId: runId, spanId: id, parentSpanId: id === "root" ? undefined : parent, name: id, status: { code }, startTimeUnixNano: String(start * 1_000_000), endTimeUnixNano: String(end * 1_000_000),
     attributes: listed(Object.entries(attributes)), ...(droppedEventsCount === undefined ? {} : { droppedEventsCount }), ...(droppedAttributesCount === undefined ? {} : { droppedAttributesCount }),
     ...(events ? { events: events.map(event => ({ ...event, timeUnixNano: "1", attributes: listed(event.attributes) })) } : {}) })) }] }] });
-  sql().query("INSERT INTO runs(id,name,started_at,last_updated_at) VALUES(?,?,?,10)").run(runId, runId, times.startedAt ?? 1);
+  // One transaction for each batch, as in the daemon. A commit for every span flushed the disk 4,000 times in one test.
+  runInTransaction(() => { sql().query("INSERT INTO runs(id,name,started_at,last_updated_at) VALUES(?,?,?,10)").run(runId, runId, times.startedAt ?? 1);
   for (const span of parsed) sql().query(`INSERT INTO spans(run_id,id,parent_span_id,name,span_type,status,input_payload,output_payload,start_time_ms,end_time_ms,attributes,otlp_evidence) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
-    .run(runId, span.spanId, span.parentSpanId ?? null, span.name, span.spanType, span.status ?? null, span.inputPayload ?? null, span.outputPayload ?? null, span.startTimeMs, span.endTimeMs, JSON.stringify(span.attributes), JSON.stringify(span.otlpEvidence));
+    .run(runId, span.spanId, span.parentSpanId ?? null, span.name, span.spanType, span.status ?? null, span.inputPayload ?? null, span.outputPayload ?? null, span.startTimeMs, span.endTimeMs, JSON.stringify(span.attributes), JSON.stringify(span.otlpEvidence)); });
 }
 const INPUT = "Refund order 4471", REPLY = "I refunded $129.";
 const agent = (more: Partial<Step> = {}): Step => ({ id: "root", attributes: { "runphantom.span.kind": "agent_root", "runphantom.input": INPUT, "runphantom.output": REPLY }, ...more });

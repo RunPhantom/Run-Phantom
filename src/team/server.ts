@@ -34,7 +34,7 @@ import { TeamAuth, RateBuckets, rawHeader, readSessionSecret, checkCsrf, tokenHa
 const INGEST = "/api/team/ingest/v1/traces";
 const PUBLIC_POSTS = new Set(["/api/team/setup", "/api/team/login", "/api/team/invites/accept"]);
 const ERROR_FIELDS = new Set(["email", "password", "currentPassword", "newPassword", "name", "label", "text", "role", "rules", "referenceRunId", "candidateRunIds"]);
-interface RequestState { requestId: string; signal: AbortSignal; session?: SessionContext; secret?: string }
+interface RequestState { requestId: string; signal: AbortSignal; session?: SessionContext; secret?: string; release?: () => void }
 
 function pageQuery(req: Request, extras: string[] = []): PageQuery & Record<string, string | number | undefined> {
   const allowed = new Set(["limit", "cursor", ...extras]);
@@ -130,7 +130,7 @@ export async function createTeamServer(input: TeamConfig = loadTeamConfig(), opt
   server.headersTimeout = L.REQUEST_TIMEOUT_MS; server.requestTimeout = L.REQUEST_TIMEOUT_MS;
   server.maxConnections = L.REQUEST_CONCURRENCY; server.keepAliveTimeout = 5000;
   server.on("upgrade", (_req, socket) => { socket.end("HTTP/1.1 404 Not Found\r\nConnection: close\r\n\r\n"); });
-  const states = new WeakMap<Request, RequestState>();
+  const states = new WeakMap<Request, RequestState>(), refused = new Set<Request["socket"]>();
   const socketRates = new RateBuckets(L.RATE_SOCKET_IDENTITIES), globalRates = new RateBuckets(1);
   const sessionRates = new RateBuckets(L.ACCOUNTS * L.USER_SESSIONS), keyRates = new RateBuckets(L.PROJECTS * L.PROJECT_KEYS);
   let active = 0;
@@ -163,6 +163,7 @@ export async function createTeamServer(input: TeamConfig = loadTeamConfig(), opt
       const timer = setTimeout(() => { controller.abort(); req.destroy(); }, L.REQUEST_TIMEOUT_MS);
       timer.unref();
       const release = () => { if (!released) { released = true; active--; clearTimeout(timer); } };
+      states.get(req)!.release = release;
       req.once("aborted", () => controller.abort());
       res.once("finish", release);
       res.once("close", () => { if (!res.writableEnded) controller.abort(); release(); });
@@ -509,25 +510,25 @@ export async function createTeamServer(input: TeamConfig = loadTeamConfig(), opt
         if (secret && !store.getSession(tokenHash(secret))) setSessionCookie(res, config, null);
       } catch { /* An ambiguous credential is rejected without changing another session. */ }
     }
-    if (!req.complete) {
-      res.setHeader("Connection", "close");
-      const socket = req.socket;
-      // Closing at once with upload bytes still unread resets the connection, and the client loses this answer. Discard the
-      // rest instead, for at most REQUEST_TIMEOUT_MS from the answer. "close" on req can fire while bytes still arrive, so
-      // only the socket ends the limit.
-      res.once("finish", () => {
-        req.resume();
-        const limit = setTimeout(() => socket.destroy(), options.refusedUploadMs ?? L.REQUEST_TIMEOUT_MS);
-        limit.unref(); socket.once("close", () => clearTimeout(limit));
-      });
-    }
-    send(res, { error: { code: safe.code, message: Buffer.byteLength(safe.message) <= 512 ? safe.message : "Request failed", requestId: states.get(req)?.requestId ?? randomUUID(), ...(safe.field && ERROR_FIELDS.has(safe.field) ? { field: safe.field } : {}) } }, safe.status);
+    const body = { error: { code: safe.code, message: Buffer.byteLength(safe.message) <= 512 ? safe.message : "Request failed", requestId: states.get(req)?.requestId ?? randomUUID(), ...(safe.field && ERROR_FIELDS.has(safe.field) ? { field: safe.field } : {}) } };
+    if (req.complete) { send(res, body, safe.status); return; }
+    // Closing with upload bytes still unread resets the connection, and the client loses this answer. Bun 1.4.5 closes as
+    // soon as a "Connection: close" response ends, so the whole answer is written now and the response ends once the rest of
+    // the upload was discarded, or the socket is destroyed REQUEST_TIMEOUT_MS after the answer.
+    const json = Buffer.from(JSON.stringify(body)), socket = req.socket, end = () => { res.end(); };
+    const limit = setTimeout(() => socket.destroy(), options.refusedUploadMs ?? L.REQUEST_TIMEOUT_MS);
+    limit.unref(); refused.add(socket); socket.once("close", () => { clearTimeout(limit); refused.delete(socket); });
+    states.get(req)?.release?.();
+    req.once("end", end); req.once("aborted", end);
+    res.status(safe.status).type("application/json").set({ Connection: "close", "Content-Length": String(json.byteLength) });
+    if (req.method !== "HEAD") res.write(json);
+    if (req.method === "HEAD" || req.aborted || req.destroyed) end(); else req.resume();
   });
   let closeTask: Promise<void> | undefined;
   const close = (): Promise<void> => {
     closeTask ??= (async () => {
       checks.close();
-      await new Promise<void>(resolve => { server.close(() => resolve()); server.closeAllConnections(); });
+      await new Promise<void>(resolve => { server.close(() => resolve()); server.closeAllConnections(); for (const socket of refused) socket.destroy(); });
       await store.shutdownEvidence();
       await store.shutdownComparisons();
       socketRates.clear(); globalRates.clear(); sessionRates.clear(); keyRates.clear(); store.close();

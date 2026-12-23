@@ -44,7 +44,7 @@ function MonitorPanel({ revision }: { revision: DatasetRevision }) {
     setNotice(failed ? "" : message);
   }, []);
 
-  useRunPhantomEvent<{ runIds?: unknown } | undefined>("spans", data => session.current?.receive(data?.runIds));
+  useRunPhantomEvent<{ runIds?: unknown; promptOnly?: boolean } | undefined>("spans", data => session.current?.receive(data?.promptOnly ? undefined : data?.runIds));
   useRunPhantomEvent("clear", () => stop("Run history cleared."));
   useLayoutEffect(() => {
     if (!connected && session.current) stop("The daemon disconnected. Choose a new preview or watch after reconnecting.");
