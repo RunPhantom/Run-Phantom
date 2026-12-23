@@ -7,6 +7,9 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Added
 
+- **A check for loops.** One check now finds an agent that repeats a call with
+  the same input, whichever tool it is.
+  ([#275](https://github.com/RunPhantom/Run-Phantom/pull/275))
 - **A tool call that has to work.** A check can now ask for a call that did not
   fail, so a refund that ended in an error no longer satisfies it and a retry
   that worked does. A result that reports an error counts as a failure, also

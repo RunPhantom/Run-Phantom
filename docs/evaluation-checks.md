@@ -30,6 +30,7 @@ the meantime, you choose which version to keep.
 | Tool path | The calls in order or in any order, with all, some or none of their arguments. Extra calls can be refused. |
 | Tool is called and works | At least one call that did not end in an error and did not return one. |
 | Number of calls | At most a number of calls, for the whole run or for each value of one argument, such as one refund for each order. |
+| Calls with the same input | At most a number of calls of one tool with exactly the same input. It finds an agent that goes in circles, whichever tool it calls. |
 | Tool input or result | One field, for every call, at least one call or the last call. |
 | Limits | Tokens, time, reported cost, model calls, tool calls, or the time that tools take. |
 | Steps that fail | None, or a fixed number. |
@@ -75,6 +76,9 @@ Some rules apply to all of them:
   For a tool that looks something up, only the frame around its answer can prove a failure. A pass means that no failure
   was recorded. An empty answer or the state "pending" passes too, so it does not prove that the work was done. Evidence that an
   older version saved does not show whether a step recorded an error without ending in one.
+- Calls have the same input when every argument is the same. The order of the fields does not matter. If an input was
+  lost, hidden, shortened or could not be read, and it could change the answer, the check is **Could not check**. So is a
+  repeat that may be one call recorded by two steps, one inside the other.
 - If two steps may be two records of one call, a check that counts calls decides only when one call and two calls give the same answer. That is so if they ran at the same time and share a call ID, or come from two tracing libraries with the same tool and input.
 - The reasons in JSON and JUnit reports contain no captured text. The app shows the recorded value next to a failed check.
 
