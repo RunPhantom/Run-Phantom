@@ -42,7 +42,8 @@
 .evidence-empty { margin-top: 16px; padding: 16px; border: 1px dashed var(--rp-line-dashed); border-radius: var(--rp-radius-sm); color: var(--rp-ink-muted); font-size: 13px; }
 .evidence-history { padding-top: 20px; margin-top: 20px; border-top: 1px solid var(--rp-line-muted); }
 .evidence-alert { background: var(--rp-danger-soft); border: 1px solid var(--rp-danger-border); border-radius: var(--rp-radius-md); padding: 12px 16px; margin-bottom: 24px; display: flex; flex-wrap: wrap; gap: 12px; align-items: center; justify-content: space-between; }
-.evidence-alert p { color: var(--rp-danger); font-size: 13px; overflow-wrap: anywhere; flex: 1 1 240px; }
+.evidence-alert p { color: var(--rp-danger); font-size: 13px; overflow-wrap: anywhere; }
+.evidence-alert > :is(p, div) { flex: 1 1 240px; min-width: 0; }
 .evidence-notice { display: flex; align-items: center; gap: 10px; color: var(--rp-ink); background: var(--rp-surface); border: 1px solid var(--rp-line); border-radius: var(--rp-radius-md); margin-bottom: 24px; padding: 12px 16px; font-size: 13px; animation: rp-fade-rise var(--rp-dur-rise) var(--rp-ease-standard) both; }
 .evidence-notice::before { content: ""; flex: none; width: 7px; height: 7px; background: var(--rp-blue); }
 .evidence-badge { font-family: var(--font-mono); font-size: 11px; line-height: 16px; letter-spacing: .02em; color: var(--rp-blue); background: var(--rp-wash); padding: 3px 8px; border-radius: var(--rp-radius-sm); }

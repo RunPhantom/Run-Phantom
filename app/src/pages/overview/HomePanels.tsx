@@ -178,7 +178,7 @@ export function NeedsALookPanel({ overview }: { overview: Overview }) {
                 </Link>
                 <div className="ml-[26px] flex flex-wrap items-center gap-x-4">
                   <Button asChild variant="link" size="sm" className="rp-touch-target min-h-7 gap-1.5">
-                    <Link to={`/evaluations?runId=${runId}`} aria-label={`Evaluate ${subject}`}>
+                    <Link to={`/evaluations/cases/new?runId=${runId}`} aria-label={`Evaluate ${subject}`}>
                       <FlaskConical aria-hidden="true" />Evaluate
                     </Link>
                   </Button>

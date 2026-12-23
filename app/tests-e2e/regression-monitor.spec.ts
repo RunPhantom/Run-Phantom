@@ -27,9 +27,9 @@ async function capture(request: APIRequestContext, url: string, traceId: string,
 async function openDataset(page: Page, request: APIRequestContext, url: string) {
   await capture(request, url, baseline);
   const revision = await createEvaluationDataset(request, url, [{ kind: "errors", max: 0 }], "Checkout safeguards");
-  await page.goto(url + `/evaluations?datasetId=${revision.datasetId}&version=${revision.version}`);
-  const panel = page.getByRole("region", { name: "Selected dataset", exact: true });
-  await expect(panel.getByRole("heading", { name: "Checkout safeguards", exact: true })).toBeVisible();
+  await page.goto(url + `/evaluations/live?dataset=${revision.datasetId}&version=${revision.version}`);
+  const panel = page.getByRole("region", { name: "Watched dataset", exact: true });
+  await expect(panel.getByLabel("Selected dataset revision")).toContainText("Checkout safeguards");
   await panel.evaluate(node => node.scrollIntoView({ block: "start" }));
   return revision;
 }

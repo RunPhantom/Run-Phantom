@@ -340,7 +340,7 @@ describe("evaluation workbench backend", () => {
     expect(() => store.getExperiment(finished.id)).toThrow("not found"); expect(store.getExperiment(active.id).status).toBe("queued");
     expect(getDrizzleDb().$client.query("SELECT COUNT(*) AS n FROM evaluation_experiments").get()).toEqual({ n: L.MAX_EXPERIMENTS });
     expect(getDrizzleDb().$client.query("SELECT COUNT(*) AS n FROM evaluation_reviews").get()).toEqual({ n: 0 });
-    expect(store.listExperiments()).toHaveLength(50); runningService.cancel(active.id); gate.resolve();
+    expect(store.listExperiments()).toHaveLength(L.MAX_EXPERIMENTS); runningService.cancel(active.id); gate.resolve();
   });
   test("real REST routes preserve status contracts, version validation, body cap, and lightweight experiment lists", async () => {
     const s = service(), app = express();

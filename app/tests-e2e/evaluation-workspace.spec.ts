@@ -9,7 +9,7 @@ test("evaluation workspace: find saved experiments without changing original out
   const passing = await startEvaluation(request, runPhantom.url, revision, EVALUATION_RUNS.baseline, "Approved checkout");
   const failing = await startEvaluation(request, runPhantom.url, revision, EVALUATION_RUNS.rejected, "Declined checkout");
   for (let index = 1; index <= 7; index++) await startEvaluation(request, runPhantom.url, revision, EVALUATION_RUNS.repaired, `Checkout trial ${index}`);
-  await page.goto(`${runPhantom.url}/evaluations?datasetId=${revision.datasetId}&version=${revision.version}`);
+  await page.goto(`${runPhantom.url}/evaluations?section=experiments&datasetId=${revision.datasetId}`);
   const search = page.getByRole("searchbox", { name: "Search experiments", exact: true });
   const list = page.getByRole("region", { name: "Experiment list", exact: true });
   await expect(list.getByRole("button", { name: /^Open experiment / })).toHaveCount(8);
@@ -28,6 +28,8 @@ test("evaluation workspace: find saved experiments without changing original out
   await expect(page.getByRole("combobox", { name: "View experiment", exact: true })).toHaveValue(failing.id);
   const results = page.getByRole("region", { name: "Experiment results", exact: true });
   await expect(results.getByRole("article", { name: "Checkout result: fail", exact: true })).toBeVisible();
+  await page.goBack();
+  await expect(page.getByRole("combobox", { name: "Experiment outcome", exact: true })).toHaveValue("fail");
   await page.getByRole("button", { name: "Clear filters", exact: true }).click();
   await search.fill("APPROVED");
   await list.getByRole("button", { name: "Open experiment Approved checkout", exact: true }).focus();
@@ -45,12 +47,14 @@ test("evaluation workspace: find saved experiments without changing original out
   expect(appearance.accent).toBe("#0021CC");
   expect(appearance.heading).toContain("Syne");
   expect(appearance.syne && appearance.inter).toBe(true);
-  await page.getByRole("heading", { name: "Evaluations", exact: true }).scrollIntoViewIfNeeded();
+  await page.goBack();
+  await expect(search).toHaveValue("APPROVED");
+  await search.fill("");
   await page.screenshot({ path: testInfo.outputPath("evaluation-workspace-desktop.png"), fullPage: true });
   for (const width of [390, 320, 768, 1024, 1280]) {
     await page.setViewportSize({ width, height: 900 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBe(width);
-    await expect(page.getByRole("navigation", { name: "Evaluation workspaces", exact: true }).getByRole("button", { name: "Compare findings", exact: true })).toBeVisible();
+    await expect(page.getByRole("navigation", { name: "Evaluation workspaces", exact: true }).getByRole("link", { name: "Reports", exact: true })).toBeVisible();
   }
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: testInfo.outputPath("evaluation-workspace-mobile.png"), fullPage: true });
@@ -61,7 +65,7 @@ test("evaluation workspace: find saved experiments without changing original out
   await expect.poll(() => list.evaluate(element => element.scrollLeft)).toBeGreaterThan(0);
   await page.emulateMedia({ reducedMotion: "reduce" });
   const nav = page.getByRole("navigation", { name: "Evaluation workspaces", exact: true });
-  const motionSeconds = await nav.getByRole("button", { name: "External reports", exact: true }).evaluate(element => getComputedStyle(element).transitionDuration.split(",").map(value => parseFloat(value)));
+  const motionSeconds = await nav.getByRole("link", { name: "Reports", exact: true }).evaluate(element => getComputedStyle(element).transitionDuration.split(",").map(value => parseFloat(value)));
   expect(motionSeconds.every(value => value <= 0.00001)).toBe(true);
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.evaluate(() => { document.documentElement.style.zoom = "2"; });
@@ -76,14 +80,16 @@ test("evaluation workspace: navigation keeps revision links and leaves review qu
   const revision = await createEvaluationDataset(request, runPhantom.url, [{ kind: "json" }], "Frozen selection");
   await page.goto(`${runPhantom.url}/evaluations?datasetId=${revision.datasetId}&version=${revision.version}`);
   const nav = page.getByRole("navigation", { name: "Evaluation workspaces", exact: true });
-  await expect(nav.getByRole("button")).toHaveText(["Datasets and experiments", "External reports", "Compare findings"]);
-  await expect(nav.getByRole("link")).toHaveCount(0);
-  await nav.getByRole("button", { name: "External reports", exact: true }).click();
+  await expect(nav.getByRole("link")).toHaveText(["Overview", "Datasets", "Experiments", "Conversations", "Live checks", "Reports"]);
+  await expect(nav.getByRole("button")).toHaveCount(0);
+  await nav.getByRole("link", { name: "Reports", exact: true }).click();
   await expect(page.getByRole("heading", { name: "External reports", exact: true })).toBeVisible();
-  await expect(page).toHaveURL(new RegExp(`datasetId=${revision.datasetId}&version=2&view=evidence`));
-  await nav.getByRole("button", { name: "Compare findings", exact: true }).click();
+  await expect(page).toHaveURL(`${runPhantom.url}/evaluations/reports`);
+  await page.getByRole("link", { name: "Compare findings", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Compare findings", exact: true })).toBeVisible();
-  await nav.getByRole("button", { name: "Datasets and experiments", exact: true }).click();
+  await page.goBack();
+  await page.goBack();
+  await expect(page).toHaveURL(`${runPhantom.url}/evaluations/datasets/${revision.datasetId}?version=2`);
   await expect(page.getByRole("combobox", { name: "Revision", exact: true })).toHaveValue("2");
   const sidebar = page.getByRole("navigation", { name: "Primary navigation" });
   await sidebar.getByRole("link", { name: "Review queues", exact: true }).click();

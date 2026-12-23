@@ -1,75 +1,38 @@
-import { Link, useSearchParams } from "react-router-dom";
-import { Button } from "../ui/button";
-import { Select } from "../ui/input";
-import "./evaluation-workspace.css";
+import { useLayoutEffect, useRef } from "react";
+import { Link, NavLink, useLocation } from "react-router-dom";
 
-export type EvaluationView = "regression" | "evidence" | "findings";
-const views = [
-  { id: "regression", label: "Datasets and experiments" },
-  { id: "evidence", label: "External reports" },
-  { id: "findings", label: "Compare findings" },
+const tabs = [
+  { path: "/evaluations", label: "Overview", also: [] },
+  { path: "/evaluations/datasets", label: "Datasets", also: ["/evaluations/cases"] },
+  { path: "/evaluations/experiments", label: "Experiments", also: ["/evaluations/compare"] },
+  { path: "/evaluations/conversations", label: "Conversations", also: [] },
+  { path: "/evaluations/live", label: "Live checks", also: [] },
+  { path: "/evaluations/reports", label: "Reports", also: [] },
 ] as const;
+const within = (pathname: string, path: string) => pathname === path || pathname.startsWith(`${path}/`);
 
-/** Sub-navigation for the Evaluations page only; Review queues and Prompts live in the sidebar. */
-export function EvaluationNavigation({ active, onView }: { active: EvaluationView; onView: (view: EvaluationView) => void }) {
+/** Sub-navigation for the Evaluations pages only; Review queues and Prompts live in the sidebar. */
+export function EvaluationNavigation() {
+  const { pathname } = useLocation();
+  const row = useRef<HTMLDivElement>(null);
+  const active = tabs.find(tab => tab.path === "/evaluations" ? pathname === tab.path : [tab.path, ...tab.also].some(path => within(pathname, path)));
+  // scrollIntoView would also scroll the page around the tabs.
+  function center(tab: HTMLElement | null | undefined) {
+    if (row.current && tab) row.current.scrollLeft = tab.offsetLeft - (row.current.clientWidth - tab.offsetWidth) / 2;
+  }
+  useLayoutEffect(() => center(row.current?.querySelector<HTMLElement>('[aria-current="page"]')), [active]);
   return <nav aria-label="Evaluation workspaces" className="evaluation-navigation">
-    <div className="evaluation-navigation-primary">
-      {views.map(view => <Button key={view.id} variant="ghost" aria-current={active === view.id ? "page" : undefined} onClick={() => onView(view.id)}>{view.label}</Button>)}
+    <div ref={row} className="evaluation-navigation-primary">
+      {tabs.map(tab => <Link key={tab.path} to={tab.path} onFocus={event => { if (event.currentTarget.matches(":focus-visible")) center(event.currentTarget); }} aria-current={active === tab ? "page" : undefined}>{tab.label}</Link>)}
     </div>
   </nav>;
 }
 
-const sections = [
-  { id: "overview", label: "Overview" },
-  { id: "experiments", label: "Experiments" },
-  { id: "dataset", label: "Dataset" },
-  { id: "compare", label: "Compare" },
-  { id: "analysis", label: "Analysis" },
-] as const;
-
-export type EvaluationSection = typeof sections[number]["id"];
-export type EvaluationTarget = EvaluationSection | "results" | "case";
-
-export function requestedSection(params: URLSearchParams): EvaluationSection | undefined {
-  return sections.find(section => section.id === params.get("section"))?.id;
-}
-
-export function focusEvaluationTarget(target: EvaluationTarget) {
-  const selector = {
-    overview: ".evaluation-workspace h1",
-    experiments: "#evaluation-experiments",
-    dataset: "#evaluation-dataset",
-    results: "#evaluation-results",
-    compare: '.evaluation-analysis-grid > section[aria-label="Experiment comparison"]',
-    analysis: '.evaluation-analysis-grid > section[aria-label="Score distribution analysis"]',
-    case: "#new-case select",
-  }[target];
-  const element = document.querySelector<HTMLElement>(selector);
-  if (!element) return;
-  if (target !== "case") element.tabIndex = -1;
-  element.focus({ preventScroll: true });
-  const destination = target === "case" ? document.getElementById("new-case") : element;
-  destination?.scrollIntoView({ block: "start" });
-}
-
-export function EvaluationSections({ hasDatasets }: { hasDatasets: boolean }) {
-  const [params, setParams] = useSearchParams();
-  const selected = requestedSection(params) ?? (params.has("experimentId") ? "experiments" : "overview");
-  const available = sections.filter(({ id }) => id !== "dataset" || hasDatasets);
-  function jump(id: string) {
-    const next = new URLSearchParams(params);
-    next.set("section", id);
-    next.delete("caseId");
-    return next;
-  }
-
-  return <nav aria-label="Evaluation sections" className="evaluation-sections">
-    {available.map(({ id, label }) => <Link key={id} className="inline-flex" to={{ search: jump(id).toString() }} state={{ focusList: id === "experiments" }}
-      aria-current={selected === id ? "location" : undefined} preventScrollReset>{label}</Link>)}
-    <Select value="" aria-label="Jump to section" onChange={event => setParams(jump(event.target.value),
-      { preventScrollReset: true, state: { focusList: event.target.value === "experiments" } })}>
-      <option value="" disabled>Jump to…</option>
-      {available.map(({ id, label }) => <option value={id} key={id}>{label}</option>)}
-    </Select>
+/** Both report pages describe the same attachment, so moving between them keeps the query. */
+export function ReportNavigation() {
+  const { search } = useLocation();
+  return <nav aria-label="Reports" className="evaluation-subnavigation">
+    <NavLink end to={{ pathname: "/evaluations/reports", search }}>External reports</NavLink>
+    <NavLink to={{ pathname: "/evaluations/reports/findings", search }}>Compare findings</NavLink>
   </nav>;
 }

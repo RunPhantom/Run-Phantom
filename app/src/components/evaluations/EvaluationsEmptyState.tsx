@@ -34,7 +34,7 @@ export function EvaluationsEmptyState({ onCreate }: { onCreate: () => void }) {
     <div aria-hidden="true" inert className="evaluation-ghost" data-evaluations-ghost>
       <p className="rp-type-eyebrow mb-2 text-rp-ink-subtle">Sample · not your data</p>
       <div className="evaluation-overview-grid">
-        <section className="evaluation-panel"><div className="evaluation-panel-head"><h2>Datasets</h2></div><DatasetsTable datasets={preview.datasets} experiments={preview.experiments} selectedId="" onOpen={() => {}} /></section>
+        <section className="evaluation-panel"><div className="evaluation-panel-head"><h2>Datasets</h2></div><DatasetsTable datasets={preview.datasets} experiments={preview.experiments} onOpen={() => {}} /></section>
         <PassRateHistogram experiments={preview.experiments} />
       </div>
     </div>

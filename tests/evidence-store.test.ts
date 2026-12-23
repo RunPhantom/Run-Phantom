@@ -7,6 +7,7 @@ import { fileURLToPath } from "node:url";
 import { EvidenceStore, EVIDENCE_STORAGE_SQL, type EvidenceStoreOptions } from "../src/evaluations/evidence-store";
 import { EVIDENCE_LIMITS as L, EVIDENCE_PREDICATE_TYPE, EVIDENCE_STATEMENT_TYPE, EvidenceError, type EvidenceCapability, type EvidenceExpectedSource, type EvidenceImportRequest, type NormalizedEvidenceSource } from "../src/evaluations/evidence-protocol";
 import { canonicalEvidenceJson, deriveEvidenceCounts, evidenceDigest } from "../src/evaluations/evidence-validation";
+import { childWaitMs } from "./helpers/state-wait";
 
 let db: Database, store: EvidenceStore;
 let capabilities: Set<EvidenceCapability>;
@@ -424,12 +425,12 @@ describe("transactional evidence resource reservations", () => {
       const ready = [path.join(directory, "ready-a"), path.join(directory, "ready-b")];
       const worker = fileURLToPath(new URL("./evidence-quota-worker.ts", import.meta.url));
       ready.forEach((marker, i) => children.push(Bun.spawn([process.execPath, "run", worker, filename, barrier, marker, `race-${i}`], { env, stdout: "pipe", stderr: "pipe" })));
-      const deadline = Date.now() + 5_000;
+      const deadline = Date.now() + childWaitMs(5_000);
       while (!ready.every(marker => existsSync(marker))) { if (Date.now() >= deadline) throw new Error("Quota fixture readiness timed out"); await Bun.sleep(5); }
       writeFileSync(barrier, "go");
       const output = await Promise.all(children.map(async child => {
         const stdout = new Response(child.stdout as ReadableStream).text(), stderr = new Response(child.stderr as ReadableStream).text();
-        const result = await Promise.race([child.exited, Bun.sleep(5_000).then(() => { throw new Error("Quota fixture process timed out"); })]);
+        const result = await Promise.race([child.exited, Bun.sleep(childWaitMs(5_000)).then(() => { throw new Error("Quota fixture process timed out"); })]);
         expect(result).toBe(0); expect(await stderr).toBe(""); return JSON.parse(await stdout) as { admitted: boolean };
       }));
       expect(output.filter(result => result.admitted)).toHaveLength(1); expect(output.filter(result => !result.admitted)).toHaveLength(1);
@@ -438,7 +439,7 @@ describe("transactional evidence resource reservations", () => {
       for (const child of children) { if (child.exitCode === null) child.kill(); await child.exited; }
       fileDb.close(); rmSync(directory, { recursive: true, force: true });
     }
-  }, 15_000);
+  }, childWaitMs(15_000));
 });
 
 describe("bounded stored-evidence readers", () => {

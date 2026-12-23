@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { startTeamFixture } from "./helpers/team-server";
 import { TEAM_LIMITS as L, type Project, type SessionResponse } from "../src/team/protocol";
+import { childWaitMs } from "./helpers/state-wait";
 
 test("oversized raw and inherited captures reject before expensive work while real HTTP remains responsive", async () => {
   const fixture = await startTeamFixture("ingest-admission");
@@ -71,4 +72,4 @@ test("oversized raw and inherited captures reject before expensive work while re
     expect((await captured.json() as { items: unknown[] }).items).toHaveLength(1);
     console.info(JSON.stringify({ fixture: "team-ingest-unused-metadata", requestBytes: unusedPayloads.map(body => Buffer.byteLength(body)), accepted: 4, maxHealthMs: Math.max(...health), healthRequests: health.length }));
   } finally { await fixture.close(); }
-}, 30_000);
+}, childWaitMs(30_000));
