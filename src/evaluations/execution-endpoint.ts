@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { IncomingMessage } from "node:http";
@@ -8,7 +9,7 @@ import { ownerFilesSupported, readOwnerFile } from "../owner-file";
 import { strictEvidenceJson } from "./evidence-reader/json";
 import { readerLimits } from "./evidence-reader/limits";
 import { object, fields, parseId, EvaluationError } from "./validation";
-import { EXECUTION_LIMITS as L, type DispatchResult, type ExecutionCapabilities } from "./execution-protocol";
+import { EXECUTION_LIMITS as L, type DispatchResult, type ExecutionCapabilities, type PolicyFile } from "./execution-protocol";
 import type { EndpointDispatch } from "./executor";
 
 export interface NativeExecutionEndpointPolicy {
@@ -78,11 +79,24 @@ export function readExecutionPolicyFile(file: string): { policy: NativeExecution
   return { policy: bytes === null ? disabled() : parseExecutionPolicy(decodeExecutionJson(bytes)) };
 }
 
+const POLICY_NAME = "dataset-execution-policy.json";
+const policyPath = () => path.join(os.homedir(), ".runphantom", POLICY_NAME);
 export function nativeExecutionPolicy() {
-  return readExecutionPolicyFile(path.join(os.homedir(), ".runphantom", "dataset-execution-policy.json"));
+  return readExecutionPolicyFile(policyPath());
+}
+function policyFile(): PolicyFile {
+  const file = (state: PolicyFile["state"], detail: string): PolicyFile => ({ path: `~/.runphantom/${POLICY_NAME}`, state, detail });
+  if (!nativeExecutionSupported) return file("unsupported", "This system cannot verify who owns the file, so local agents cannot be run from here.");
+  if (!existsSync(policyPath())) return file("missing", "The file does not exist yet.");
+  try { return nativeExecutionPolicy().policy.enabled ? file("ready", "The file can be read and is enabled.") : file("disabled", "The file sets enabled to false."); }
+  catch (cause) {
+    const refused = !(cause instanceof EvaluationError) || cause.status === 403;
+    return refused ? file("refused", "The file must be a regular file that only you can read and write (mode 0600), in a directory that only you can change.") : file("invalid", `${cause.message}.`);
+  }
 }
 
-export function executionCapabilities(): Omit<ExecutionCapabilities, "retained"> {
+export function executionCapabilities(): Omit<ExecutionCapabilities, "retained"> { return { ...endpointCapabilities(), policyFile: policyFile() }; }
+function endpointCapabilities(): Omit<ExecutionCapabilities, "retained" | "policyFile"> {
   const off = (reason: string) => ({ enabled: false, reason, endpoints: [] });
   if (!nativeExecutionSupported) return off("This host cannot verify the native policy file owner and permissions.");
   try {

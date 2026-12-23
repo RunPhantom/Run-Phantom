@@ -16,7 +16,7 @@ import { normalizeClaudeHook } from "../src/coding-hooks/claude";
 import type { InstallationBinding } from "../src/coding-hooks/store";
 import { createServer } from "../src/server";
 import { closeDb, getDrizzleDb } from "../src/db";
-import { stateWaitMs } from "./helpers/state-wait";
+import { CHILD_TEST_MS, childWaitMs, stateWaitMs } from "./helpers/state-wait";
 const privateFilesystemTest = test.skipIf(process.platform === "win32");
 let directory: string, prior: string | undefined, server: Server | undefined;
 let configPrior: string | undefined, secretPrior: string | undefined, providerPrior: string | undefined;
@@ -127,9 +127,9 @@ test("native management CLI matches actual daemon owner and refuses global full 
 test("a competing actual CLI daemon refuses before owner generation changes or the current listener is disturbed", async () => {
   const runtime = await start(), before = getDrizzleDb().$client.query("SELECT * FROM coding_hook_owner").all();
   const child = spawn(process.execPath, ["--no-env-file", path.resolve(import.meta.dir, "../src/index.ts"), "serve"], { env: { ...process.env, RUNPHANTOM_PORT: String(runtime.port), BUN_RUNTIME_TRANSPILER_CACHE_PATH: "0", OPENAI_API_KEY: "", RUNPHANTOM_OPENAI_API_KEY: "", ANTHROPIC_API_KEY: "" }, stdio: "pipe" });
-  let error = ""; child.stderr.on("data", x => error += x); child.stdout.resume(); child.stdin.end(); const timer = setTimeout(() => child.kill("SIGKILL"), 2000);
+  let error = ""; child.stderr.on("data", x => error += x); child.stdout.resume(); child.stdin.end(); const timer = setTimeout(() => child.kill("SIGKILL"), childWaitMs(2_000));
   const status = await new Promise(resolve => child.once("close", resolve)); clearTimeout(timer); expect(status).toBe(1); expect(error).toContain("occupied"); expect(getDrizzleDb().$client.query("SELECT * FROM coding_hook_owner").all()).toEqual(before); expect((await fetch(`http://127.0.0.1:${runtime.port}/health`)).status).toBe(200);
-});
+}, CHILD_TEST_MS);
 privateFilesystemTest("main to SubagentStop to main advances one descriptor while forged agent paths cannot grant another cursor", async () => {
   const runtime = await start(), b = binding("local", "workspace", "full"); await runtime.codingHooks.management().install(b, { fullConsent: true }); source(b); await native(b);
   const db = getDrizzleDb().$client, first = db.query("SELECT incarnation_key,source_cursor FROM coding_hook_sessions").get() as { incarnation_key: string; source_cursor: number };

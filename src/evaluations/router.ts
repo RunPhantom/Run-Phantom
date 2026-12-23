@@ -3,12 +3,11 @@ import type { EvaluationService } from "./service";
 import { parseId, parseVersion, EvaluationError } from "./validation";
 import { loadSnapshot, listResponseSpans } from "./loader";
 import { previewCandidates, snapshotTag } from "./candidates";
-import { loadScenarioTurns } from "./scenario-capture";
-import { isLoopbackRemoteAddress } from "../local-access";
 import * as store from "./store";
 import { redactText } from "../verification/serialization";
 import { evaluationReportJUnit } from "./report";
 import { DATASET_FILE_FORMAT } from "./dataset-file";
+import { exportFile, importFile } from "./dataset-file-store";
 import { releaseReport } from "./release-report";
 import { analyzeTrials, parseTrialSelection } from "./trials";
 import { analyzeScoreDistribution, parseDistributionRequest } from "./distributions";
@@ -18,6 +17,8 @@ import type { EvidenceImportService } from "./evidence-import";
 import type { EvidenceOwner } from "./evidence-inventory";
 import { createFindingRouter } from "./finding-router";
 import { createCompletionRouter } from "../claims/router";
+import { loadScenarioTurns } from "./scenario-capture";
+import { isLoopbackRemoteAddress } from "../local-access";
 
 function version(value: unknown): number | undefined {
   if (value === undefined) return undefined;
@@ -41,19 +42,20 @@ export function createEvaluationRouter(service: EvaluationService, evidence?: { 
   router.get("/datasets", route((_req, res) => res.json(store.listDatasets())));
   router.post("/datasets", route((req, res) => res.status(201).json(service.createDataset(req.body))));
   router.post("/datasets/import", route((req, res) => {
-    if ((req.body as { format?: unknown } | null)?.format === DATASET_FILE_FORMAT) throw new EvaluationError("Importing a v2 file is not available yet");
+    if ((req.body as { format?: unknown } | null)?.format === DATASET_FILE_FORMAT) { res.status(201).json(importFile(service, req.body)); return; }
     res.status(201).json(service.importDataset(req.body));
   }));
   const candidates = route((req, res) => {
     res.setHeader("Cache-Control", "no-store");
     const selected = version(req.query.version);
     if (!selected) throw new EvaluationError("Candidate matching requires a dataset version");
-    res.json(previewCandidates(parseId(req.params.id), selected, req.method === "POST" ? req.body ?? null : undefined));
+    res.json(previewCandidates(parseId(req.params.id), selected, req.method === "POST" ? req.body ?? null : undefined,
+      req.query.baseline === undefined ? undefined : parseId(req.query.baseline)));
   });
   router.get("/datasets/:id/candidates", candidates);
   router.post("/datasets/:id/candidates", candidates);
   router.get("/datasets/:id/export", route((req, res) => {
-    if (req.query.format === "v2") throw new EvaluationError("Exporting a v2 file is not available yet");
+    if (req.query.format === "v2") { res.json(exportFile(parseId(req.params.id), version(req.query.version))); return; }
     res.json(service.exportDataset(parseId(req.params.id), version(req.query.version)));
   }));
   router.get("/datasets/:id", route((req, res) => res.json(store.getRevision(parseId(req.params.id), version(req.query.version)))));
@@ -65,13 +67,13 @@ export function createEvaluationRouter(service: EvaluationService, evidence?: { 
     res.json({ ...snapshot, snapshotTag: snapshotTag(snapshot) });
   }));
   router.get("/runs/:id/response-spans", route((req, res) => res.json(listResponseSpans(parseId(req.params.id)))));
+  router.get("/experiments", route((_req, res) => res.json(store.listExperiments())));
   router.get("/runs/:id/scenario-turns", route((req, res) => {
     res.setHeader("Cache-Control", "no-store");
     if (!evidence || !isLoopbackRemoteAddress(req.socket.remoteAddress)) throw new EvaluationError("A local workspace is required.", 403);
     if (Object.keys(req.query).length) throw new EvaluationError("Scenario captures do not accept query parameters.");
     res.json(loadScenarioTurns(evidence.owner, parseId(req.params.id)));
   }));
-  router.get("/experiments", route((_req, res) => res.json(store.listExperiments())));
   router.get("/judge-spend", route((_req, res) => res.json(store.judgeSpendTotals())));
   router.post("/monitor", route((req, res) => {
     res.setHeader("Cache-Control", "no-store");

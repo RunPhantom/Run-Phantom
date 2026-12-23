@@ -689,7 +689,8 @@ export class TeamStore {
       const span = JSON.parse(row.data) as Span;
       const snapshot: SnapshotSpan = { id: span.id, run_id: span.runId, parent_span_id: span.parentSpanId, name: span.name, span_type: span.kind, status: span.status,
         input_payload: span.inputPayload, output_payload: span.outputPayload, start_time_ms: span.startedAt, end_time_ms: span.endedAt, duration_ms: span.durationMs,
-        model: span.model, provider: span.provider, input_tokens: span.inputTokens, output_tokens: span.outputTokens, attributes: span.attributes, unavailable: span.unavailable };
+        model: span.model, provider: span.provider, input_tokens: span.inputTokens, output_tokens: span.outputTokens, attributes: span.attributes,
+        unavailable: { input: span.unavailable.input, output: span.unavailable.output, attributes: span.unavailable.attributes, otlpEvidence: span.unavailable.events === true } };
       return snapshot;
     });
     return { run, spans };

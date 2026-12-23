@@ -1,12 +1,11 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import path from "node:path";
-import { migrateDatabase } from "../src/db/migrate";
 import { createTraceWait } from "../src/evaluations/trace-wait";
 import { setReplayTrace } from "../src/replay-map";
+import { applyMigrations } from "./helpers/migrated-database";
 
 let db: Database, time: number, steps: Map<number, () => void>;
-beforeEach(() => { db = new Database(":memory:"); migrateDatabase(db, path.resolve(import.meta.dir, "../drizzle")); time = 0; steps = new Map(); });
+beforeEach(() => { db = applyMigrations(new Database(":memory:")); time = 0; steps = new Map(); });
 afterEach(() => db.close());
 const wait = createTraceWait(() => db, { now: () => time, async sleep(ms) {
   const next = time + ms;
@@ -23,6 +22,12 @@ test("a trace settles only once no span has arrived for the quiet time", async (
   const result = (await wait(["event"], options())).get("event")!;
   expect(result).toEqual({ status: "settled", runId: "r", updatedAt: 4, spanCount: 3 });
   expect(time).toBeGreaterThanOrEqual(2700); expect(time).toBeLessThan(3200);
+});
+test("a span that is sent again with more in it starts the quiet time again", async () => {
+  run("r", "event"); span("r"); const id = `span-${spans}`;
+  steps.set(800, () => db.query("UPDATE spans SET output_payload='the whole answer' WHERE id=?").run(id));
+  expect((await wait(["event"], options())).get("event")!.status).toBe("settled");
+  expect(time).toBeGreaterThanOrEqual(1800);
 });
 test("nothing, a run without spans, and a trace that keeps growing are three honest answers", async () => {
   run("empty", "without spans"); run("busy", "growing"); span("busy");

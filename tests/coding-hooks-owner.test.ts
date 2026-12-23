@@ -8,6 +8,7 @@ import path from "node:path";
 import { closeDb, getDrizzleDb } from "../src/db";
 import { acquireCodingHookOwner, codingHookOwnerLockPath, CodingHookOwnerRefusal, startCodingHookOwner } from "../src/coding-hooks/owner";
 import { CodingHookStore } from "../src/coding-hooks/store";
+import { CHILD_TEST_MS, childWaitMs } from "./helpers/state-wait";
 
 let directory: string, file: string, prior: string | undefined;
 const children: ReturnType<typeof Bun.spawn>[] = [];
@@ -20,7 +21,7 @@ afterEach(async () => { for (const child of children.splice(0)) { child.kill("SI
 async function launch(dbPath = file) {
   const child = Bun.spawn([process.execPath, path.join(import.meta.dir, "fixtures/coding-hooks-owner-process.ts"), dbPath], { stdout: "pipe", stderr: "pipe", env: { ...process.env, ANTHROPIC_API_KEY: "", OPENAI_API_KEY: "" } }); children.push(child);
   const reader = child.stdout.getReader(); let raw = "";
-  const timer = setTimeout(() => child.kill("SIGKILL"), 2000);
+  const timer = setTimeout(() => child.kill("SIGKILL"), childWaitMs(2_000));
   try { while (!raw.includes("\n")) { const next = await reader.read(); if (next.done) break; raw += new TextDecoder().decode(next.value); } }
   finally { clearTimeout(timer); reader.releaseLock(); }
   return { child, receipt: JSON.parse(raw) as { status: string; reason?: string; generation?: string; source_epoch?: string; birth?: string } };
@@ -29,20 +30,20 @@ test("a competing actual process refuses before changing the current owner gener
   const first = await launch(); expect(first.receipt).toMatchObject({ status: "owned" });
   const second = await launch(); expect(second.receipt.status).toBe("refused"); expect(second.receipt.reason).toBe("occupied");
   const db = new Database(file); try { expect(db.query("SELECT generation FROM coding_hook_owner").get()).toEqual({ generation: first.receipt.generation }); } finally { db.close(); }
-});
+}, CHILD_TEST_MS);
 test("actual SIGKILL recovery releases the lease and creates a new birth/generation with stable source epoch", async () => {
   const first = await launch(); expect(first.receipt).toMatchObject({ status: "owned" });
   first.child.kill("SIGKILL"); await first.child.exited;
   const next = await launch(); expect(next.receipt).toMatchObject({ status: "owned" }); expect(next.receipt.birth).toMatch(/^[a-f0-9]{32}$/);
   expect(next.receipt.birth).not.toBe(first.receipt.birth); expect(next.receipt.generation).not.toBe(first.receipt.generation); expect(next.receipt.source_epoch).toBe(first.receipt.source_epoch);
-});
+}, CHILD_TEST_MS);
 test("two unrelated actual database files can be owned concurrently", async () => {
   const other = path.join(directory, "other.sqlite"); process.env.RUNPHANTOM_DB_PATH = other;
   getDrizzleDb(); closeDb();
   const fixture = new Database(other); expect(fixture.query("SELECT count(*) count FROM coding_hook_owner").get()).toEqual({ count: 0 }); fixture.close();
   expect(codingHookOwnerLockPath(other)).not.toBe(codingHookOwnerLockPath(file));
   const first = await launch(), second = await launch(other); expect(first.receipt).toMatchObject({ status: "owned" }); expect(second.receipt).toMatchObject({ status: "owned" }); expect(second.receipt.birth).not.toBe(first.receipt.birth);
-});
+}, CHILD_TEST_MS);
 test("an unrelated listener on the port the old hashed lease would use cannot deny ownership", async () => {
   // Formula of the former port lease: every profile on the host hashed into one shared 10000-port range.
   const port = 20000 + createHash("sha256").update("runphantom.coding-hook-owner/v1\0" + file).digest().readUInt32BE(0) % 10000;
@@ -50,13 +51,13 @@ test("an unrelated listener on the port the old hashed lease would use cannot de
   await new Promise<void>((resolve, reject) => { unrelated.once("error", reject); unrelated.listen({ host: "127.0.0.1", port, exclusive: true }, resolve); });
   try { expect((await launch()).receipt).toMatchObject({ status: "owned" }); }
   finally { await new Promise<void>(resolve => unrelated.close(() => resolve())); }
-});
+}, CHILD_TEST_MS);
 function holdLock(lockPath: string): Database { const holder = new Database(lockPath); holder.exec("PRAGMA busy_timeout=0"); holder.exec("BEGIN EXCLUSIVE"); return holder; }
 test("a held owner lock refuses without creating an owner row", async () => {
   const holder = holdLock(codingHookOwnerLockPath(file));
   try { const attempted = await launch(); expect(attempted.receipt.status).toBe("refused"); expect(attempted.receipt.reason).toBe("occupied"); const db = new Database(file); try { expect(db.query("SELECT * FROM coding_hook_owner").all()).toEqual([]); } finally { db.close(); } }
   finally { holder.close(); }
-});
+}, CHILD_TEST_MS);
 test("a second lease in the same process refuses, and release is idempotent and permits recovery", async () => {
   const lease = await acquireCodingHookOwner(file); expect(lease.isActive()).toBe(true);
   let error: unknown; try { await acquireCodingHookOwner(file); } catch (caught) { error = caught; } expect((error as CodingHookOwnerRefusal).reason).toBe("occupied"); expect(lease.isActive()).toBe(true);

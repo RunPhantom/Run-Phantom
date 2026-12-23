@@ -2,6 +2,9 @@ import type { Snapshot } from "./protocol";
 
 export const PROMPT_RUN_ATTRIBUTE = "runphantom.prompt_run.id";
 const MARKS = [PROMPT_RUN_ATTRIBUTE, "runphantom.playground"];
+/** True for a row of `runs` that Run Phantom made by sending a prompt itself. */
+export const PROMPT_ONLY_SQL = `EXISTS(SELECT 1 FROM spans WHERE run_id=runs.id AND parent_span_id IS NULL
+  AND CASE WHEN length(CAST(attributes AS BLOB))<=65536 AND json_valid(attributes) THEN ${MARKS.map(mark => `json_type(attributes,'$."${mark}"') IS NOT NULL`).join(" OR ")} END)`;
 /** Every other reason means that the text may stop in the middle. */
 const FINISHED = new Set(["stop", "end_turn", "stop_sequence", "tool_calls", "tool_use", "function_call"]);
 

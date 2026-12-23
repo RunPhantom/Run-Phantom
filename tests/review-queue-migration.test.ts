@@ -10,6 +10,7 @@ import { migrateDatabase } from "../src/db/migrate";
 import { createReviewQueue, insertReviewItem } from "../src/review-queues/store";
 import { generateSQLiteDrizzleJson, generateSQLiteMigration } from "drizzle-kit/api";
 import * as typedSchema from "../src/db/schema";
+import { CHILD_TEST_MS, childWaitMs } from "./helpers/state-wait";
 
 const checkout = path.resolve(import.meta.dir,".."), migrations = path.join(checkout,"drizzle");
 const journal = JSON.parse(readFileSync(path.join(migrations,"meta/_journal.json"),"utf8"));
@@ -77,10 +78,10 @@ test("actual source upgrade and frozen review intake survive a genuine second Bu
   const imports=`import {getDrizzleDb,closeDb} from ${JSON.stringify(path.join(checkout,"src/db.ts"))}; import {createReviewQueue,insertReviewItem} from ${JSON.stringify(path.join(checkout,"src/review-queues/store.ts"))};`;
   const script=path.join(directory,"source-reopen.ts");
   writeFileSync(script,imports+`const db=getDrizzleDb().$client; if(process.argv[2]==="write"){const queue=createReviewQueue({name:"Process curation"});insertReviewItem(queue.id,{runId:"retained-source"});}console.log(JSON.stringify({pid:process.pid,history:db.query("SELECT hash,created_at FROM __drizzle_migrations ORDER BY created_at").all(),items:db.query("SELECT * FROM review_queue_items ORDER BY id").all(),queues:db.query("SELECT * FROM review_queues ORDER BY id").all(),foreignKeys:db.query("PRAGMA foreign_key_check").all()}));closeDb();`);
-  const invoke=(action:string)=>{ const result=Bun.spawnSync([process.execPath,script,action],{ cwd:directory,env:{ ...process.env,OPENAI_API_KEY:"",ANTHROPIC_API_KEY:"",RUNPHANTOM_CLAUDE_CLI_CHAT:"0" },timeout:10000 });expect(result.exitCode).toBe(0);return JSON.parse(new TextDecoder().decode(result.stdout)); };
+  const invoke=(action:string)=>{ const result=Bun.spawnSync([process.execPath,script,action],{ cwd:directory,env:{ ...process.env,OPENAI_API_KEY:"",ANTHROPIC_API_KEY:"",RUNPHANTOM_CLAUDE_CLI_CHAT:"0" },timeout:childWaitMs(10_000) });expect(result.exitCode).toBe(0);return JSON.parse(new TextDecoder().decode(result.stdout)); };
   const first=invoke("write"),second=invoke("read");expect(first.pid).not.toBe(second.pid);expect(first.pid).not.toBe(process.pid);expect(second.history).toHaveLength(journal.entries.length);expect(second.history).toEqual(first.history);expect(second.items).toEqual(first.items);expect(second.items).toHaveLength(1);expect(second.queues).toEqual(first.queues);expect(second.foreignKeys).toEqual([]);
   expect(retained(getDrizzleDb().$client)).toBe(original);
-});
+}, CHILD_TEST_MS);
 test("the existing clear transaction deletes actual queue rows and cascades their frozen sources", () => {
   const db=getDrizzleDb().$client;seed(db);const queue=createReviewQueue({ name:"Clear source owner" });insertReviewItem(queue.id,{ runId:"retained-source" });
   clearAll();expect(db.query("SELECT * FROM review_queues").all()).toEqual([]);expect(db.query("SELECT * FROM review_queue_items").all()).toEqual([]);expect(db.query("SELECT * FROM review_queue_promotions").all()).toEqual([]);expect(db.query("PRAGMA foreign_key_check").all()).toEqual([]);expect(history(db)).toHaveLength(journal.entries.length);

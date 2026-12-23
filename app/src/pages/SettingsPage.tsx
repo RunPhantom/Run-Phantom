@@ -54,6 +54,7 @@ const TABS: { id: Tab; label: string; eyebrow: string; description: string }[] =
 function hashTab(hash: string): Tab | null {
   if (hash === "#pricing" || hash === "#providers") return "keys";
   if (hash === "#data") return "debug";
+  if (hash === "#local-agent") return "agents";
   return null;
 }
 

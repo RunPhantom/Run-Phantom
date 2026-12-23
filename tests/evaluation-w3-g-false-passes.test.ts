@@ -94,6 +94,14 @@ test("a prompt run is known by its trace and cannot stand in for the agent", asy
   expect(report.gate.decision).toBe("noDecision");
 });
 
+test("prompt runs do not push runs of the agent out of the search for matches", async () => {
+  const dataset = await daemon.dataset(Array.from({ length: 35 }, (_, index) => ({ name: `Case ${index}`, input: `${input} ${index}`, rules: [says("Order")] }))), prompt = await daemon.prompt("{{question}}");
+  const agentRunId = await agentRun("Order received.", `${input} 7`);
+  for (let i = 0; i < 2; i++) await daemon.run(daemon.request(prompt, dataset));
+  const { matches, inspected } = await daemon.ok<{ matches: Array<{ runId: string }>; inspected: number }>(`/api/evaluations/datasets/${dataset.datasetId}/candidates?version=1`);
+  expect(matches.map(match => match.runId)).toEqual([agentRunId]); expect(inspected).toBe(1);
+});
+
 test("two revisions of a prompt are compared case by case", async () => {
   const dataset = await daemon.dataset([{ name: "Refund", input, rules: [says("Order")] }, { name: "Hours", input: "When do you open?", rules: [says("nine")] }]);
   const first = await daemon.prompt("{{question}}"), second = await daemon.ok<typeof first>(`/api/prompts/${first.id}/revisions`, { operationKey: randomUUID(), name: first.name, template: "Be exact. {{question}}", expectedRevision: 1 });
