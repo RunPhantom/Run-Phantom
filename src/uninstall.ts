@@ -23,7 +23,7 @@ import {
   stopRunPhantomStartup,
   type RunPhantomStartupDisableOptions,
 } from "./runphantom-startup";
-import { databaseInUse, databaseReleased, findRecordedDaemon, pidFile, portFile, processAlive, removeReleased } from "./daemon-process";
+import { databaseInUse, databaseReason, databaseReleased, findRecordedDaemon, pidFile, portFile, processAlive, removeReleased, whenDatabaseReleased } from "./daemon-process";
 import { VERSION } from "./version";
 
 interface ParsedUninstallArgs {
@@ -484,8 +484,8 @@ export async function runUninstall(opts: RunUninstallOptions = {}): Promise<RunU
   if (!dryRun && !daemonStopFailed) {
     try { const count = await removeConfiguredCodexHooks(homeDir); if (count) removed.push(`removed ${count} owned Codex hook installations`); }
     catch { hookCleanupFailed = true; failures.push("failed to remove owned Codex hooks; preserving installation state for retry"); }
-    try { const count = await removeConfiguredClaudeHooks(process.env.RUNPHANTOM_DB_PATH || path.join(homeDir, ".runphantom/runphantom.db")); if (count) removed.push(`revoked and removed ${count} owned Claude hook installations`); }
-    catch { hookCleanupFailed = true; failures.push("failed to revoke owned Claude hook installations; preserving installation state for retry"); }
+    try { const count = await whenDatabaseReleased(() => removeConfiguredClaudeHooks(process.env.RUNPHANTOM_DB_PATH || path.join(homeDir, ".runphantom/runphantom.db"))); if (count) removed.push(`revoked and removed ${count} owned Claude hook installations`); }
+    catch (error) { hookCleanupFailed = true; failures.push(`failed to revoke owned Claude hook installations${databaseReason(error)}; preserving installation state for retry`); }
   }
 
   removeStartup({ ...opts, homeDir, dryRun, removed, failures });
