@@ -132,6 +132,7 @@ function PromptFillChart({ spans, onOpenStep }: { spans: readonly Span[]; onOpen
             onActivate={index => setSelected(index)}
             activateHint="Click to see what this call held"
             activates="see what it held"
+            emptyLabel="No text to measure"
           />
         </div>
       </ChartFrame>

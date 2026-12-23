@@ -59,6 +59,11 @@ describe("never claims more than was captured", () => {
     expect(only(null)).toMatchObject({ messages: null, inputTokens: null, cachedTokens: null });
     expect(only({ "gen_ai.input.messages": "not json" }).messages).toBeNull();
   });
+  test("a message without its text makes the prompt incomplete in every format", () => {
+    for (const rows of [{ "gen_ai.prompt.0.role": "user" }, { "llm.input_messages.0.message.role": "user" }, { "gen_ai.input.messages": [{ role: "user" }] }]) expect(only(rows).messagesComplete).toBe(false);
+    expect(only({ "llm.input_messages.0.message.role": "assistant", "llm.input_messages.0.message.tool_calls.0.tool_call.function.name": "search" })).toMatchObject({ messagesComplete: true, messages: [{ role: "assistant" }] });
+    expect(only({ "gen_ai.prompt.0.role": "user", "gen_ai.prompt.0.content": "" }).messagesComplete).toBe(true);
+  });
   test("tool definitions are unknown unless the span has them", () => {
     expect(only({ "gen_ai.input.messages": [{ role: "user", content: "Hi" }] }).toolDefinitions).toBeNull();
     expect(only({ "gen_ai.input.messages": [{ role: "user", content: "Hi" }], "gen_ai.tool.definitions": "[]" }).toolDefinitions).toBe("");
