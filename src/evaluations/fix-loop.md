@@ -14,7 +14,7 @@ Three connected features for one failed run: check the fix, see what changed in 
 | Could not check | At least one run has no usable evidence, or the code changed while the runs were going |
 
 - It needs at least one check that failed on the original run. A run that ends without an error proves nothing.
-- It needs an agent that is registered for replay, and a run with a recorded model call.
+- It needs an agent that is registered for replay, and a run with a recorded model call. For any other agent, the panel, the command and the brief name the command for the terminal below.
 - It leaves out the recorded system prompt, system messages and model options. The agent must use its own when they are absent. Otherwise a changed prompt would never be tested.
 - It uses the code on disk. Run Phantom cannot see what an agent process loaded earlier, so restart one that does not reload changes.
 - Runs go one after another. It stops when a run leaves no trace, when the agent runs out of time, or when a file is written, even if the edit is taken back. A file that the agent writes itself belongs in `.gitignore`.
@@ -26,6 +26,14 @@ Three connected features for one failed run: check the fix, see what changed in 
 - Only one check runs at a time. The newest 100 results are kept. A request keeps its identity after its result is removed, so it cannot run twice. A result keeps the values that the checks compared. Deleting the original run deletes them. Deleting a repeat deletes what its checks read, and keeps its verdict.
 
 `runphantom eval prove --experiment ID --case ID` does the same from a terminal and exits with 0 only when every run passed, 1 when it still fails, and 2 when nothing was decided. It asks a person first, or needs `--allow-side-effects`.
+
+Without a registered agent, put the command that starts yours after `--`:
+
+```bash
+runphantom eval prove --experiment ID --case ID -- bun agent.ts
+```
+
+It starts that command once per run in the terminal, under the [contract, consent and cost rules](../../docs/run-your-own-command.md) of `runphantom eval exec`. `--stop-after-usd`, `--call-timeout` and `--trace-wait` work as they do there, and a model judge always needs `--allow-judges` and `--max-judge-cost-usd`. The checks are those of the failed result, also when the dataset has changed since. The command only names its runs. The daemon reads from its own record which runs it made, grades them, and keeps the answer, so "Check my fix" shows it as well. Each run is saved as a partial result of one case, which never decides a release.
 
 ## What changed in the code
 

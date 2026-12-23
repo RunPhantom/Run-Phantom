@@ -32,7 +32,9 @@ describe("what it says", () => {
   });
 
   test("tells how to run the command where Run Phantom runs from its source folder", () => {
-    expect(brief({ fromSource: true })).toContain("with `bun x runphantom-dev` in place of `runphantom`");
+    // The agent's own command has to run in the folder of the agent, so nothing may send the reader to another one.
+    for (const ownCommand of [false, true]) expect(brief({ fromSource: true, ownCommand })).toContain("use the file `bin/runphantom-dev` of that folder, with its full path, in place of `runphantom`");
+    expect(brief({ port: 6101, ownCommand: true })).toContain(`--case ${CASE} --url http://127.0.0.1:6101 -- YOUR_COMMAND\n`);
     expect(brief({ fromSource: false })).not.toContain("runphantom-dev");
   });
   test("shows the version of every checker that exists", () => {
@@ -156,6 +158,12 @@ describe("what could not be checked", () => {
 });
 
 describe("no claim of success", () => {
+  test("a run that a person started with their own command is proved the same way", () => {
+    const proof = section(brief({ ownCommand: true }), "Prove the fix");
+    expect(proof).toContain(`${PROVE_COMMAND} --experiment ${EXPERIMENT} --case ${CASE} -- YOUR_COMMAND\n`);
+    expect(proof).toContain("It needs no replay setup."); expect(proof).toContain("asks a person first");
+    expect(section(brief(), "Prove the fix")).toContain("If none is registered, add ` -- ` and the command that starts the agent");
+  });
   test("it says who decides, and that the command must come from Run Phantom", () => {
     const text = brief(), proof = section(text, "Prove the fix");
     expect(text).toContain("This brief does not prove a fix.");

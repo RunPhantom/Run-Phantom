@@ -472,7 +472,8 @@ await run({
     const rubric: Rule = { kind: "rubric", provider: "openai", model: "gpt-4.1", rubric: "Asks first", threshold: 1 };
     process.env.OPENAI_API_KEY = "test-key";
     const judged = await plan(rules(bad, [rubric]));
-    assert.deepEqual([judged.problem, judged.judge], [null, { perRun: 1, original: 1 }]);
+    const { minimumUsd, ...asked } = judged.judge;
+    assert.deepEqual([judged.problem, asked], [null, { perRun: 1, original: 1 }]); assert.ok(minimumUsd! > 0 && minimumUsd! < 0.05, String(minimumUsd));
     assert.match((await request<{ error: string }>(base, 400, ask(rules(bad, [rubric]), 1))).error, /allowModelJudges/);
     fs.rmSync(path.join(process.env.HOME!, ".runphantom/agents.json"));
     const lost = await plan(rules(bad));

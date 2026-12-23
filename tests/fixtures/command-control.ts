@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import type { CodeChangeView } from "../../src/evaluations/fix-loop-protocol";
+import type { CodeChangeView, FixLoopOverview } from "../../src/evaluations/fix-loop-protocol";
 import type { DatasetFileV2, Experiment, ExperimentSummary, Rule } from "../../src/evaluations/protocol";
 import type { EvaluationReport } from "../../src/evaluations/report";
 import { api, db, experiment, file, isOk, origin, play, until } from "./batch-daemon";
@@ -42,6 +42,19 @@ const children = () => lines("children.log").map(Number);
 const allEnd = () => { assert.equal(lifelines.seen, children().length); return lifelines.allEnded(); };
 const noTool: Rule = { kind: "toolCount", name: "refund", groupBy: "", max: 0 };
 
+/** A case that failed in a run of the command, and the words that prove a fix of it. */
+async function failure(): Promise<{ experiment: Experiment; proof: string[] }> {
+  const experiment = await latest(), caseId = experiment.results.find(item => item.status === "fail")!.caseId;
+  return { experiment, proof: ["--experiment", experiment.id, "--case", caseId] };
+}
+async function prove(code: number, args: string[], text: RegExp, words = AGENT) {
+  const child = Bun.spawn([...command, "eval", "prove", "--url", origin(), ...args, ...(words.length ? ["--", ...words] : [])], { cwd: directory, stdin: "ignore", stdout: "pipe", stderr: "pipe",
+    env: { HOME: os.homedir(), USERPROFILE: os.homedir(), PATH: process.env.PATH!, LIFELINE: String(lifelines.port), ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) } });
+  const ended = await result(child as ReturnType<typeof start>);
+  assert.equal(ended.code, code, `${args.join(" ")}\n${ended.all}`);
+  assert.match(ended.all, text);
+  return ended;
+}
 const changes = (baseline: string, candidate: string) => api<CodeChangeView>(`/api/evaluations/code-changes?${new URLSearchParams({ baseline, candidate })}`);
 /** Makes the folder of the agent a repository with one commit. */
 function commitCode() {
@@ -365,6 +378,67 @@ await play({
     assert.match((await expectCode(0, [...GO, "--baseline", candidate], /Passed/)).err, /No files changed since the baseline/);
   },
 
+  async proved() {
+    save(file(2)); plan({ "Order 2": { output: "no" } }); await expectCode(1, GO, /Blocked/);
+    const { experiment: failed, proof } = await failure(), [original] = failed.results.filter(item => item.status === "fail"), sent = calls().length;
+    // Without a command it says who can run it and how, and starts nothing.
+    const told = await prove(2, proof, /Your own command \(\S+ command-agent\.ts\) made this run, so only you can start it again/, []);
+    assert.match(told.err, new RegExp(`runphantom eval prove --experiment ${failed.id} --case ${original.caseId} --url http://127\\.0\\.0\\.1:\\d+ -- YOUR_COMMAND\\n`)); assert.doesNotMatch(told.err, /setup-agent-replay/);
+    // The same consent as for the first run, and wrong options are found before anything starts.
+    const asked = await prove(2, proof, /Nothing was started\. Add --allow-side-effects/);
+    for (const text of ["Case 2: 5 runs of your command", "may call paid models and change real data", "side effects can happen 5 times", "There is no cost limit", directory]) assert.ok(asked.err.includes(text), text);
+    await prove(2, [...proof, ...GO], /no-such-program.*not found/, ["no-such-program"]); await prove(2, [...proof, ...GO], /Replace YOUR_COMMAND with the command/, ["YOUR_COMMAND"]); await prove(2, ["--experiment", crypto.randomUUID(), "--case", original.caseId, ...GO], /was not found on this machine/); await prove(2, [...proof, "--stop-after-usd", "1"], /needs your command after --/, []);
+    await prove(2, ["--experiment", failed.id, "--case", failed.results[0].caseId, ...GO], /did not fail a check/);
+    assert.equal(calls().length, sent);
+
+    // Still broken, then broken once, then fixed. Only the failed case runs, on the input that failed.
+    await prove(1, [...proof, ...GO, "--runs", "2"], /Still failing 2 of 2/); assert.deepEqual(calls().slice(sent), ["Order 2", "Order 2"]);
+    forget(); plan({ "Order 2": [{}, { output: "no" }] }); await prove(1, [...proof, ...GO, "--runs", "2"], /Still failing 1 of 2/);
+    plan({}); const fixed = await prove(0, [...proof, ...GO, "--runs", "2"], /Fixed 2 of 2/); assert.match(fixed.err, /Run 2 of 2: passed {2}http/);
+    // The page of the failed run shows the same answers.
+    const { checks } = await api<FixLoopOverview>(`/api/evaluations/fix-checks?runId=${original.runId}`);
+    assert.deepEqual(checks.map(item => item.result.headline), ["Fixed 2 of 2", "Still failing 1 of 2", "Still failing 2 of 2"]);
+  },
+
+  async provedLater() {
+    // The checks that failed decide, also when the dataset asks for something else by now.
+    const value = save(file(2)); plan({ "Order 2": { output: "no" } }); await expectCode(1, GO, /Blocked/); const { proof } = await failure();
+    save({ ...value, cases: value.cases.map(item => ({ ...item, rules: [noTool] })) }); await expectCode(0, [...GO, "--apply"], /Passed/); const latestFull = (await latest()).id;
+    await prove(1, [...proof, ...GO, "--runs", "1"], /Still failing 1 of 1/);
+    plan({}); await prove(0, [...proof, ...GO, "--runs", "1"], /Fixed 1 of 1/);
+    // One case decides no release.
+    const [row] = await api<Array<{ latestExperimentId: string }>>("/api/evaluations/overview"); assert.equal(row.latestExperimentId, latestFull);
+    // Runs that were not made to prove this failure are no proof, even of the same case, and neither is a name that nobody knows.
+    save({ ...value, cases: value.cases.slice(1) }); await expectCode(0, [...GO, "--apply"], /Passed/); const other = (await latest()).batch!.id, source = { kind: "experiment", experimentId: proof[1], caseId: proof[3] };
+    await api("/api/evaluations/fix-checks/command", 409, { source, commandId: other }); await api("/api/evaluations/fix-checks/command", 404, { source, commandId: crypto.randomUUID() });
+  },
+
+  async unprovable() {
+    save(file(1)); plan({ "*": { output: "no" } }); await expectCode(1, GO, /Blocked/); const { proof } = await failure();
+    const never: Array<[Step, RegExp]> = [[{ trace: "none" }, /No trace arrived/], [{ trace: "twice" }, /More than one trace/], [{ exit: 7 }, /exit code 7/], [{ input: "Order 9" }, /exactly the text from standard input/], [{ output: "" }, /without a reply/], [{ trace: "unended" }, /Could not check/]];
+    for (const [step, text] of never) { plan({ "*": step }); assert.doesNotMatch((await prove(2, [...proof, ...GO, "--runs", "1"], text)).out, /^Fixed/m, JSON.stringify(step)); }
+  },
+
+  async unprovableRest() {
+    save(file(1)); plan({ "*": { output: "no" } }); await expectCode(1, GO, /Blocked/); const { proof } = await failure();
+    // The first run that proves nothing stops the rest, and so does the cost limit.
+    forget(); plan({ "*": [{}, { trace: "none" }] }); const second = await prove(2, [...proof, ...GO, "--runs", "4"], /This run left nothing to check[^]*2 runs did not start/); assert.equal(calls().length, 2); assert.doesNotMatch(second.all, /--keep-going/); assert.match(second.out, /Could not check 3 of 4/);
+    plan({ "*": { trace: "none" } }); let sent = calls().length; await prove(2, [...proof, ...GO, "--runs", "4"], /3 runs did not start/); assert.equal(calls().length, sent + 1);
+    plan({ "*": { costUsd: 0.4 } }); sent = calls().length; const dear = await prove(2, [...proof, ...GO, "--runs", "4", "--stop-after-usd", "0.5"], /The captured cost of 0\.80 USD reached the limit/); assert.equal(calls().length, sent + 2); assert.match(dear.out, /Could not check 2 of 4/);
+    // An edit while it runs leaves a run that is not about one version.
+    commitCode(); plan({ "*": { edits: "tools.ts" } }); assert.doesNotMatch((await prove(2, [...proof, ...GO, "--runs", "1"], /tools\.ts/)).out, /^Fixed/m);
+  },
+
+  async provedUntil() {
+    save(file(1)); plan({ "*": { output: "no" } }); await expectCode(1, GO, /Blocked/); const { proof, experiment: failed } = await failure();
+    plan({}); await prove(0, [...proof, ...GO, "--runs", "1"], /Fixed 1 of 1/);
+    // A step that arrives afterwards takes the answer back.
+    const headline = async () => (await api<FixLoopOverview>(`/api/evaluations/fix-checks?runId=${failed.results[0].runId}`)).checks[0].result.headline, now = String(BigInt(Date.now()) * 1_000_000n);
+    assert.equal(await headline(), "Fixed 1 of 1");
+    await api("/v1/traces", 200, { resourceSpans: [{ scopeSpans: [{ spans: [{ traceId: (await latest()).results[0].runId, spanId: "eeeeeeeeeeeeeeee", name: "refund", startTimeUnixNano: now, endTimeUnixNano: now }] }] }] });
+    assert.equal(await headline(), "Could not check 1 of 1");
+  },
+
   async edited() {
     save(file(2)); plan({}); commitCode();
     await expectCode(0, GO, /Passed/); const baseline = (await experiments())[0].id;
@@ -406,8 +480,8 @@ await play({
   async judged() {
     // Windows cannot check who owns the file of a local judge.
     if (process.platform === "win32") return;
-    let verdict: "yes" | "no" = "yes", asked = 0;
-    const judge = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => { asked++; return Response.json({ choices: [{ message: { role: "assistant", content: JSON.stringify({ requirements: answers(verdict, "yes") }) }, finish_reason: "stop" }] }); } });
+    let verdict: "yes" | "no" = "yes", asked = 0, silent = false;
+    const judge = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => { asked++; return silent ? new Response(null, { status: 500 }) : Response.json({ choices: [{ message: { role: "assistant", content: JSON.stringify({ requirements: answers(verdict, "yes") }) }, finish_reason: "stop" }] }); } });
     writeFileSync(path.join(os.homedir(), ".runphantom", "local-judge.json"), JSON.stringify({ version: 1, enabled: true, url: `http://127.0.0.1:${judge.port}/v1/chat/completions`, model: "small", maximumOutputTokens: 512 }), { mode: 0o600 });
     const allow = (count: number) => ["--allow-judges", "--max-judge-calls", String(count), "--max-judge-cost-usd", "0"];
     save(file(2, { rules: [rule({ provider: "local", model: "small" })] })); plan({});
@@ -418,6 +492,12 @@ await play({
       await expectCode(2, [...GO, ...allow(2), "--runs", "2"], /The limit for judge calls was reached before the last run/); assert.equal(asked, 4);
       await expectCode(0, [...GO, ...allow(4), "--runs", "2"], /Passed/); assert.equal(asked, 8);
       verdict = "no"; await expectCode(1, [...GO, ...allow(2)], /Blocked\. 2 cases failed/);
+      // The proof of a fix asks the same judge, with a permission of its own.
+      const { proof } = await failure(), sent = calls().length, before = Number(asked); verdict = "yes";
+      await prove(2, [...proof, ...GO, "--runs", "2"], /A check uses a model judge\. Add --allow-judges/); await prove(2, [...proof, ...GO, "--runs", "2", "--allow-judges"], /cost limit/); assert.deepEqual([calls().length, asked], [sent, before]);
+      await prove(0, [...proof, ...GO, "--runs", "2", "--allow-judges", "--max-judge-cost-usd", "0"], /Fixed 2 of 2/); assert.deepEqual([calls().length, asked], [sent + 2, before + 2]);
+      // Without an answer of the judge no other run can prove anything either.
+      const again = calls().length; silent = true; await prove(2, [...proof, ...GO, "--runs", "3", "--allow-judges", "--max-judge-cost-usd", "0"], /Run 1 could not be checked\.[^]*2 runs did not start/); assert.equal(calls().length, again + 1);
     } finally { await judge.stop(true); }
   },
 

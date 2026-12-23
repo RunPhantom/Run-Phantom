@@ -187,6 +187,10 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
   the player says that the goal is reached, the result quotes the words of the
   agent that show it.
   ([#251](https://github.com/RunPhantom/Run-Phantom/pull/251))
+- **A fix can be proved with your own command.** `runphantom eval prove … -- bun agent.ts`
+  runs a failed case again without a replay setup, with the consent and cost
+  rules of `runphantom eval exec`. "Check my fix" and the fix brief name that
+  command when Run Phantom cannot start the agent itself.
 - **Evaluation results say only what was checked.** A result from before a
   dataset changed no longer shows as a passing gate: the overview, Compare, the
   report and the command say that it is out of date. An empty reply that was

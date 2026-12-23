@@ -23,7 +23,7 @@ export default function FixCheckBody({ runId, failedCase, draft, onDraft, onLeav
   if (overview.data && held.current === undefined) held.current = answerFor(overview.data, failedCase)?.id ?? null;
   if (overview.data && held.current && !overview.data.checks.some(check => check.id === held.current)) held.current = null;
   const id = chosen === undefined ? held.current ?? null : chosen;
-  const newest = overview.data?.checks[0], unseen = chosen === undefined && newest && newest.id !== id && newest.status !== "running" ? newest : null;
+  const newest = overview.data?.checks[0], [known, setKnown] = useState<string>(), unseen = (chosen === undefined || chosen === null && newest?.id !== known) && newest && newest.id !== id && newest.status !== "running" ? newest : null;
   const check = useQuery({ queryKey: checkKey(id ?? ""), queryFn: ({ signal }) => fixLoopApi.get(id!, signal), enabled: id !== null, retry: (count, error) => count < 2 && !(error instanceof ApiError) && !client.getQueryData(checkKey(id!)), refetchOnWindowFocus: true,
     refetchInterval: query => query.state.data?.status === "running" ? POLL_MS : false });
   const keep = (view: FixCheckView) => { client.setQueryData(checkKey(view.id), view); void client.invalidateQueries({ queryKey: overviewKey(runId) }); };
@@ -31,7 +31,7 @@ export default function FixCheckBody({ runId, failedCase, draft, onDraft, onLeav
   useEffect(() => { if (finished) void client.invalidateQueries({ queryKey: overviewKey(runId) }); }, [finished, client, runId]);
   /** A check of another case or run says nothing about what to check here. */
   const belongs = ({ source, runId: other }: FixCheckView) => other === runId && (!failedCase || source.kind !== "experiment" || source.experimentId === failedCase.experimentId && source.caseId === failedCase.caseId);
-  const show = (next: string | null) => { moved.current = true; setChosen(next); };
+  const show = (next: string | null) => { moved.current = true; setKnown(overview.data?.checks[0]?.id); setChosen(next); };
   useEffect(() => {
     if (!moved.current || id !== null && !check.data) return;
     moved.current = false;

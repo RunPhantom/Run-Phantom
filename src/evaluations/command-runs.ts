@@ -44,7 +44,7 @@ interface Session {
 
 /** Every attribute of a step that Run Phantom reads the name of a run from. */
 const SPAN_RUN_IDS = [RESOURCE_RUN_ID, "ai.telemetry.metadata.runphantom.eventId", "traceloop.association.properties.event_id"];
-const FIELDS = ["datasetId", "version", "datasetHash", "label", "runsPerCase", "minPassing", "traceWaitMs", "traceWaitFull", "caseIds", "judgeConsent", "codeVersion"];
+const FIELDS = ["datasetId", "version", "datasetHash", "label", "runsPerCase", "minPassing", "traceWaitMs", "traceWaitFull", "caseIds", "judgeConsent", "codeVersion", "proves"];
 function whole(value: unknown, label: string, min: number, max: number): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < min || value > max) throw new EvaluationError(`${label} must be a whole number from ${min} to ${max}`);
   return value;
@@ -52,13 +52,18 @@ function whole(value: unknown, label: string, min: number, max: number): number 
 function parseSessionRequest(body: unknown): CommandSessionRequest {
   const value = object(body, "Command run");
   fields(value, FIELDS, "Command run");
-  const { datasetHash, traceWaitFull, caseIds, judgeConsent, codeVersion } = value, runsPerCase = whole(value.runsPerCase, "Runs per case", 1, MAX_PASSES);
+  const { datasetHash, traceWaitFull, caseIds, judgeConsent, codeVersion, proves } = value, runsPerCase = whole(value.runsPerCase, "Runs per case", 1, MAX_PASSES);
   if (typeof datasetHash !== "string" || !/^[a-f0-9]{64}$/.test(datasetHash)) throw new EvaluationError("Dataset hash is invalid");
   if (caseIds !== undefined && (!Array.isArray(caseIds) || !caseIds.length || caseIds.length > L.MAX_CASES || new Set(caseIds).size !== caseIds.length)) throw new EvaluationError(`Choose 1 to ${L.MAX_CASES} different cases`);
   if (traceWaitFull !== undefined && traceWaitFull !== true) throw new EvaluationError("traceWaitFull must be true");
   return { datasetId: parseId(value.datasetId), version: parseVersion(value.version), datasetHash, label: boundedText(value.label, "Command", C.MAX_LABEL), runsPerCase,
     minPassing: whole(value.minPassing, "Runs that must pass", 1, runsPerCase), traceWaitMs: whole(value.traceWaitMs, "Time to wait for traces in milliseconds", 0, L.MAX_TRACE_WAIT_MS), ...(traceWaitFull ? { traceWaitFull } : {}),
-    ...(caseIds === undefined ? {} : { caseIds: (caseIds as unknown[]).map(parseId) }), ...(judgeConsent === undefined ? {} : { judgeConsent: parseJudgeConsent(judgeConsent) }), ...(codeVersion === undefined ? {} : { codeVersion: parseCodeVersion(codeVersion) }) };
+    ...(caseIds === undefined ? {} : { caseIds: (caseIds as unknown[]).map(parseId) }), ...(judgeConsent === undefined ? {} : { judgeConsent: parseJudgeConsent(judgeConsent) }), ...(codeVersion === undefined ? {} : { codeVersion: parseCodeVersion(codeVersion) }), ...(proves === undefined ? {} : { proves: parseProof(proves) }) };
+}
+function parseProof(value: unknown): NonNullable<CommandSessionRequest["proves"]> {
+  const proof = object(value, "Proof");
+  fields(proof, ["experimentId", "caseId"], "Proof");
+  return { experimentId: parseId(proof.experimentId), caseId: parseId(proof.caseId) };
 }
 function parseEnd(body: unknown): CommandEnd {
   const { outcome, exitCode, signal, sameCode, ...rest } = object(body, "End of a run");
@@ -128,6 +133,10 @@ export class CommandRuns {
     if ([...this.#sessions.values()].filter(session => session.status === "running").length >= C.MAX_SESSIONS) throw new EvaluationError(`${C.MAX_SESSIONS} commands are already running their cases. Wait for one to finish.`, 409);
     const wanted = request.caseIds && new Set(request.caseIds), chosen = wanted ? revision.cases.filter(item => wanted.has(item.id)) : revision.cases;
     if (!chosen.length || wanted && chosen.length !== wanted.size) throw new EvaluationError("A chosen case is not in this dataset revision");
+    if (request.proves) {
+      const { experimentId, caseId } = request.proves, failed = getExperiment(experimentId);
+      if (failed.datasetId !== revision.datasetId || failed.datasetVersion !== revision.version || chosen.length !== 1 || chosen[0].id !== caseId || !failed.results.some(item => item.caseId === caseId)) throw new EvaluationError("These runs are not about the failed case");
+    }
     const id = randomUUID();
     // The judge comes last, but a refusal must come before the command has done anything.
     if (hasRubric(chosen)) {
@@ -307,7 +316,7 @@ export class CommandRuns {
    */
   #insert({ id, request, revision, chosen, gate, name }: Session): void {
     const record: BatchRecord = { datasetId: revision.datasetId, version: revision.version, datasetHash: revision.hash, endpointName: request.label, runsPerCase: request.runsPerCase, minPassing: request.minPassing,
-      mustPassTags: gate?.mustPassTags ?? [], name, omittedCases: revision.cases.length - chosen.length, rerunOf: null, completedAt: null, problem: null, cases: chosen.map(({ id, name, tags }) => ({ id, name, tags })), ownCommand: true, graded: [] };
+      mustPassTags: gate?.mustPassTags ?? [], name, omittedCases: revision.cases.length - chosen.length, rerunOf: null, completedAt: null, problem: null, cases: chosen.map(({ id, name, tags }) => ({ id, name, tags })), ownCommand: true, ...(request.proves ? { proves: request.proves } : {}), graded: [] };
     this.context.database.query("INSERT INTO dataset_execution_batches VALUES(?,?,?,'running','[]','[]',?,?)").run(id, id, createHash("sha256").update(JSON.stringify(request)).digest("hex"), JSON.stringify(record), Date.now());
   }
   #record({ id }: Session, experimentId: string, graded: readonly GradedCase[]): void {
