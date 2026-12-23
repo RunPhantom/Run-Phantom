@@ -16,6 +16,9 @@ async function send(request: APIRequestContext, url: string, runs: Array<{ trace
 const panel = (page: Page) => page.getByRole("dialog", { name: /^Review of/ });
 const fits = (page: Page) => panel(page).evaluate(node => node.scrollWidth <= node.clientWidth);
 
+// A screen may still be reading when a test ends.
+test.afterEach(({ page }) => page.unrouteAll({ behavior: "wait" }));
+
 const planned = ({ runId }: { runId: string }, changes: Partial<AiReviewPlan["runs"][number]> = {}): AiReviewPlan["runs"][number] => ({ runId, runName: "library", reason: null, seesInstructions: false, seesTools: "results", reviewed: false, ceilingUsd: 0.0041, fingerprint: "a".repeat(32), ...changes });
 type Answer = NonNullable<RunReview["ai"]>;
 const answer = (runId: string, changes: Partial<Answer> = {}): Answer => ({ runId, runUpdatedAt: 1, fingerprint: "a".repeat(32), reviewedAt: 1_797_000_000_000, model: "test-model", sawInstructions: false, sawTools: "results", met: [], unknown: [], findings: [], usage: null, ...changes });
