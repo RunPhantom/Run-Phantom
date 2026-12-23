@@ -38,7 +38,7 @@ export function pathOptions(from: ValueSource, facts: RunFacts): string[] {
 const SOURCES: Array<[ValueSource["in"], string]> = [["response", "Response text"], ["responseJson", "A field in the response JSON"], ["toolArgument", "What a tool was given"], ["toolResult", "What a tool returned"]];
 export function newSource(kind: ValueSource["in"], before: ValueSource, facts: RunFacts): ValueSource {
   if (kind === "response") return { in: kind };
-  if (kind === "responseJson") return { in: kind, path: "" };
+  if (kind === "responseJson") return { in: kind, path: "", ...(facts.jsonInText ? { inText: true } : {}) };
   return { in: kind, tool: "tool" in before ? before.tool : facts.tools.length === 1 ? facts.tools[0] : "", path: "", calls: "calls" in before ? before.calls : "every" };
 }
 /** Where the value comes from. `allowText` is off for checks that need JSON. */
@@ -51,6 +51,7 @@ export function SourceFields<S extends ValueSource>({ from, facts, allowText, on
     {"tool" in from && <ToolField value={from.tool} facts={facts} onChange={tool => onChange({ ...from, tool })} />}
     {from.in !== "response" && <SuggestField label="Field" value={(from as { path: string }).path} options={pathOptions(from, facts)} placeholder="order.status" hint="Names joined by dots. Leave it empty to read the whole value."
       onChange={path => onChange({ ...from, path } as ValueSource)} />}
+    {from.in === "responseJson" && <label className="check-toggle check-wide"><input type="checkbox" checked={!!from.inText} onChange={event => onChange({ in: "responseJson", path: from.path, ...(event.target.checked ? { inText: true } : {}) })} />JSON may stand in a code block or between other text</label>}
     {"calls" in from && <label className="check-field"><span className="rp-field-label">Which calls</span>
       <Select value={everyCall ? "every" : from.calls} disabled={everyCall} onChange={event => onChange({ ...from, calls: event.target.value as "any" | "every" | "last" })}>
         <option value="every">Every call</option><option value="any">At least one call</option><option value="last">The last call</option>

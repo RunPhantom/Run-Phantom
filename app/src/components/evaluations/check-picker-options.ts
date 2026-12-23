@@ -4,6 +4,7 @@ import { newRubricDraft } from "./rule-forms/rubric";
 
 export interface CheckOption { id: string; label: string; hint: string; words: string; create: (facts: RunFacts) => Rule }
 interface CheckGroup { title: string; options: CheckOption[] }
+const jsonSource = ({ jsonInText }: RunFacts, path = "") => ({ in: "responseJson" as const, path, ...(jsonInText ? { inText: true as const } : {}) });
 const only = (names: readonly string[]) => names.length === 1 ? names[0] : "";
 
 /** Each entry says what it checks. Nobody needs to know the name of a check type. */
@@ -13,9 +14,10 @@ export const CHECK_GROUPS: CheckGroup[] = [
     { id: "not-contains", label: "Response does not contain some text", hint: "Words that must never appear.", words: "excludes avoids output", create: () => ({ kind: "output", operation: "notContains", value: "" }) },
     { id: "equals", label: "Response is exactly some text", hint: "Only for replies that never vary.", words: "same equal output", create: () => ({ kind: "value", from: { in: "response" }, test: { is: "equals", value: undefined } }) },
     { id: "pattern", label: "Response matches a pattern", hint: "Text with slots, for example {any}${number}{any}.", words: "regex format slot output", create: () => ({ kind: "value", from: { in: "response" }, test: { is: "pattern", pattern: "" } }) },
-    { id: "json-field", label: "A field in the response JSON has a value", hint: "Compare text, a number, true or false, or a list.", words: "path property equals between range", create: facts => ({ kind: "value", from: { in: "responseJson", path: facts.responseFields[0] ?? "" }, test: { is: "equals", value: undefined } }) },
-    { id: "shape", label: "Response JSON has the right shape", hint: "List the fields and their types.", words: "schema structure fields types", create: () => ({ kind: "shape", from: { in: "responseJson", path: "" }, shape: { type: "object", fields: {} } }) },
-    { id: "json", label: "Response is valid JSON", hint: "Any JSON value is fine.", words: "parse", create: () => ({ kind: "json" }) },
+    { id: "json-field", label: "A field in the response JSON has a value", hint: "Compare text, a number, true or false, or a list.", words: "path property equals between range", create: facts => ({ kind: "value", from: jsonSource(facts, facts.responseFields[0]), test: { is: "equals", value: undefined } }) },
+    { id: "shape", label: "Response JSON has the right shape", hint: "List the fields and their types.", words: "schema structure fields types", create: facts => ({ kind: "shape", from: jsonSource(facts), shape: { type: "object", fields: {} } }) },
+    { id: "json-in-text", label: "Response contains JSON", hint: "In a code block or between other text.", words: "extract markdown fence parse valid", create: () => ({ kind: "value", from: { in: "responseJson", path: "", inText: true }, test: { is: "exists" } }) },
+    { id: "json", label: "Response is valid JSON", hint: "The whole response, and nothing else.", words: "parse", create: () => ({ kind: "json" }) },
   ] },
   { title: "Tools", options: [
     { id: "called", label: "A tool is called", hint: "At least once.", words: "required uses", create: facts => ({ kind: "tools", operation: "required", names: facts.tools.length === 1 ? [...facts.tools] : [] }) },

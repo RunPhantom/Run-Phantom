@@ -9,6 +9,7 @@ import { DuplicateJsonKeyError, LossyJsonNumberError, parseUniqueJsonEvidence } 
 import { doubtReason, CONTENT_MISSING, noModelCall, mayHaveMoreRuns, recordedTools, stepsConfirmed, toolEvidence } from "./tool-evidence";
 import { checkToolPath, countAttempts, explainTools } from "./tool-policy";
 import { explainBudget, explainErrors, explainMismatch } from "./reasons";
+import { notJson } from "./checks/json-in-text";
 import { shown } from "./checks/parsing";
 import { isMasked } from "./tool-response";
 import { hidesArgument, holdsMask, isMaskedAt } from "./checks/masks";
@@ -191,7 +192,7 @@ export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEv
     if (error instanceof LossyJsonNumberError) return rule.kind === "json"
       ? make("pass", "The response is valid JSON, although one of its numbers is too long to read exactly.", output.value, "valid JSON", spanIds)
       : unknown("A number in the response JSON is too long to compare exactly.");
-    return make("fail", "The response is not valid JSON.", output.value, "valid JSON", spanIds);
+    return make("fail", notJson(output.value), output.value, "valid JSON", spanIds);
   }
   if (rule.kind === "json") return make("pass", "The response is valid JSON.", json, "valid JSON", spanIds);
   const selected = selectPath(json, rule.path);

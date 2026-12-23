@@ -25,7 +25,8 @@ export interface CallExpectation {
 export interface CallsRule { kind: "calls"; order: "same" | "any"; extra: "forbid" | "allow"; calls: CallExpectation[] }
 
 export type JsonSource =
-  | { in: "responseJson"; path: string }
+  /** Without `inText` the whole response must be JSON. With it, one JSON value may stand in a code block or between words. */
+  | { in: "responseJson"; path: string; inText?: true }
   | { in: "toolArgument" | "toolResult"; tool: string; path: string; calls: "any" | "every" | "last" };
 export type ValueSource = { in: "response" } | JsonSource;
 
