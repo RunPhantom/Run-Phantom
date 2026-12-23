@@ -45,6 +45,7 @@ describe("an empty reply that the capture proves", () => {
   const traces: Record<string, SnapshotSpan[]> = {
     "the model's words were recorded and the agent returned none": [root(""), span("chat", "LLM_GENERATION", messages("Your order is on its way."))],
     "the last model call reports that it wrote nothing": [root(""), span("chat", "LLM_GENERATION", { "gen_ai.operation.name": "chat", "gen_ai.usage.input_tokens": 40, "gen_ai.usage.output_tokens": 0 })],
+    "the last model call recorded a whole response with an empty message": [root(""), span("chat", "LLM_GENERATION", { "openinference.span.kind": "LLM", "output.value": JSON.stringify({ choices: [{ message: { role: "assistant", content: "" }, finish_reason: "stop" }] }) })],
   };
   for (const [name, spans] of Object.entries(traces)) test(name, () => {
     const captured = capture(...spans);

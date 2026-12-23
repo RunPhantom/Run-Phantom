@@ -151,7 +151,7 @@ Tool-argument rules compare a declared JSON path in the captured arguments of a 
 
 Every check is **pass**, **fail** or **inconclusive**, with its expected and observed values and a reason. A case fails when a declared rule fails. If no rule fails but some evidence is unavailable, the case is inconclusive. Empty cases and datasets cannot produce a successful experiment.
 
-An empty reply is judged only when the capture proves it: the exporter recorded what the model said, the last model call reports 0 output tokens, or Run Phantom recorded a prompt run itself. Otherwise the reply may simply not have been captured, so every check of it is inconclusive and the reason says to turn on content capture. `""` and `null` count as empty as well.
+An empty reply is judged only when the capture proves it: the exporter recorded what the model said, the last model call recorded a whole empty provider response or reports 0 output tokens, or Run Phantom recorded a prompt run itself. Otherwise the reply may simply not have been captured, so every check of it is inconclusive and the reason says to turn on content capture. `""` and `null` count as empty as well.
 
 Unknown usage is displayed as **Unavailable**. Cache and reasoning details are not added to totals a second time. Ambiguous nested usage is withheld instead of double-counted. Duration is the wall-time window of captured completed spans. Cost budgets use instrumentation-reported USD cost, with no assumption that an unpriced call was free. These are measurements of captured spans, not a guarantee of complete instrumentation or task correctness.
 

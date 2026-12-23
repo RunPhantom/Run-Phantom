@@ -82,6 +82,7 @@ test("text that is not part of a check yet stops the save and stays", async ({ p
   await expect(alert).toHaveText("Another field already has this name, or the name is empty.");
   await field.first().fill("state");
   const path = await addCheck(page, "The run uses an exact tool path");
+  // The check starts with the calls of the source run, and the added one goes last.
   await path.getByRole("textbox", { name: "Another call" }).fill("lookup_order");
   await save(page).click();
   await expect(alert).toHaveText("Add the call “lookup_order” or clear it.");
@@ -92,7 +93,7 @@ test("text that is not part of a check yet stops the save and stays", async ({ p
   await expect(page.getByText(/^Saved in Support agent cases/)).toBeVisible();
   const [{ id }] = await (await request.get(`${url}/api/evaluations/datasets`)).json();
   expect((await latest(request, url, id)).cases[0].rules).toEqual([{ kind: "shape", from: { in: "responseJson", path: "" }, shape: { type: "object", fields: { status: { type: "string" }, refund: { type: "string" } } } },
-    { kind: "calls", order: "same", extra: "forbid", calls: [{ name: "lookup_order" }] }]);
+    { kind: "calls", order: "same", extra: "forbid", calls: [...["lookup_order", "check_refund_policy", "issue_refund"].map(name => ({ name, args: { match: "exact", value: expect.any(Object) } })), { name: "lookup_order" }] }]);
 });
 
 test("switching how arguments are compared keeps the edited values", async ({ page, request, runPhantom: { url } }) => {
@@ -150,7 +151,7 @@ test("a question about losing a case goes away once the case is saved", async ({
   await page.goto(`${url}/runs/${REFUND_RUNS.failed}`);
   await page.locator("[data-run-header]").getByRole("button", { name: "Create regression case" }).click();
   const sheet = page.getByRole("dialog", { name: "Create regression case" });
-  await expect(name(page)).toHaveValue("issue_refund fails");
+  await expect(name(page)).toHaveValue("issue_refund works without an error");
   let release = () => {};
   await page.route("**/api/evaluations/datasets/*", async route => { if (route.request().method() === "PUT") await new Promise<void>(resolve => { release = resolve; }); await route.continue(); });
   const sent = page.waitForRequest(item => item.method() === "PUT");

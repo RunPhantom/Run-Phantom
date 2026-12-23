@@ -233,12 +233,33 @@ test("two selected experiments open a comparison, and more open as repeats", asy
   await expect(comparison(page).getByRole("combobox", { name: "Compare candidate" })).toHaveValue(after.id);
 });
 
+for (const width of [1440, 390]) test(`a result from before a check was added is out of date everywhere until it is regraded, at ${width} pixels`, async ({ page, request, runPhantom: { url } }) => {
+  await page.setViewportSize({ width, height: 900 });
+  const input = "Where is my parcel?", run = (reply: string) => captureRun(request, url, { input, reply, tools: ["lookup_order"] });
+  const dataset = await createDataset(request, url, "Parcel agent", [{ name: "Parcel", input, rules: [says("Friday")] }]);
+  await approve(request, url, await gradeRuns(request, url, dataset, [await run("It arrives on Friday. Track it online.")], "1.0"));
+  await gradeRuns(request, url, dataset, [await run("It arrives on Friday.")], "1.1");
+  const table = page.getByRole("region", { name: "Dataset list" }).getByRole("row", { name: /Parcel agent/ }), attention = page.getByRole("region", { name: "Needs attention" });
+  await page.goto(`${url}/evaluations`);
+  await expect(table).toContainText("Passes");
+  await editDataset(request, url, dataset, cases => cases.map(item => ({ ...item, rules: [...item.rules, says("Track")] })));
+  await expect(table).toContainText("Out of date", { timeout: 15_000 }); await expect(table).not.toContainText("Passes");
+  await attention.getByRole("link", { name: "Regrade: Parcel agent" }).click();
+  await expect(gate(page)).toContainText("Out of date"); await expect(gate(page)).toContainText("Regrade it on the latest revision");
+  await comparison(page).getByRole("button", { name: "Regrade this experiment" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Regrade 1 case" }).click();
+  await expect(gate(page)).toContainText("Blocked", { timeout: 20_000 }); await expect(gate(page)).toContainText("1 regression.");
+  await page.goto(`${url}/evaluations`);
+  await expect(table).toContainText("Blocked"); await expect(table).toContainText("0 of 1 passed"); await expect(attention).toContainText("1 regression against the approved baseline");
+  expect(await page.evaluate(noSidewaysScroll)).toBe(true);
+});
+
 test("a list row says how many cases could not be compared, instead of only two zeros", async ({ page, request, runPhantom: { url } }) => {
   const { dataset, oldRuns } = await seedShop(request, url);
   await gradeRuns(request, url, dataset, oldRuns, "same runs again");
   await page.goto(`${url}/evaluations/experiments`);
   const row = page.getByRole("region", { name: "Experiment list" }).getByRole("row", { name: /same runs again/ });
-  await expect(row).toContainText("0 regressions"); await expect(row).toContainText("10 could not compare");
+  await expect(row).toContainText("0 regressions"); await expect(row).toContainText("10 could not be compared");
 });
 
 test("a comparison link shows its case, or says why another one is shown", async ({ page, request, runPhantom: { url } }) => {

@@ -36,7 +36,7 @@ for (const caseCount of [1, 2]) test(`explicit repeated trials preserve mixed ou
   const panel = page.getByRole("region", { name: "Repeated trial analysis" });
   const result = panel.getByLabel("Repeated trial results");
   await expect(result).toContainText(`3 selected trials · ${caseCount === 1 ? "1 case" : "2 cases"} · ${3 * caseCount} case-trial outcomes`);
-  await expect(result).toContainText(`Pass: ${caseCount} · Fail: ${caseCount} · Inconclusive: ${caseCount}`);
+  await expect(result).toContainText(`Pass: ${caseCount} · Fail: ${caseCount} · Could not check: ${caseCount}`);
   await expect(result).toContainText("not a confidence interval");
   const downloadPromise = page.waitForEvent("download"); await panel.getByRole("button", { name: "Download trial analysis JSON" }).click();
   const download = await downloadPromise; const file = testInfo.outputPath(download.suggestedFilename()); await download.saveAs(file);
@@ -44,7 +44,7 @@ for (const caseCount of [1, 2]) test(`explicit repeated trials preserve mixed ou
   expect(report.format).toBe("runphantom-repeated-trial-analysis/v1"); expect(report.trials.map((item: { experimentId: string }) => item.experimentId)).toEqual(trials.slice(0, 3).map(item => item.id));
   expect(report.summary).toMatchObject({ pass: caseCount, fail: caseCount, inconclusive: caseCount, total: 3 * caseCount }); expect(text).not.toContain("Describe the result of this checkout.");
   await result.screenshot({ path: testInfo.outputPath(`repeated-trial-results-${caseCount}-cases.png`) });
-  await result.getByRole("button", { name: "Trial 1: pass", exact: true }).first().click();
+  await result.getByRole("button", { name: "Trial 1: Passed", exact: true }).first().click();
   await expect(page).toHaveURL(`${runPhantom.url}/evaluations/experiments/${trials[0].id}?case=${revision.cases[0].id}`);
   await expect(page.getByRole("article", { name: "Checkout result: pass", exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Experiment results", exact: true })).toContainText(caseCount === 1 ? "1 / 1 case passed" : "2 / 2 cases passed");
