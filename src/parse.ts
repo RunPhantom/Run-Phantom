@@ -1,6 +1,6 @@
 import { normalizeOtelId } from "./ids";
 import { inferSpanType, type CaptureVisibilityV1 } from "./spans/adapters/capture-visibility";
-import { eventFinishReasons, type SpanEventInput } from "./spans/adapters/library-messages";
+import { eventFinishReasons, leavesRequestOpen, type SpanEventInput } from "./spans/adapters/library-messages";
 import { surroundingPayload } from "./spans/adapters/library-spans";
 import { normalizeSpan } from "./spans/normalize";
 import type { NormalizedSpan } from "./spans/normalized";
@@ -331,6 +331,8 @@ export function parseOtlpRequest(body: any, ambiguousTags?: WeakSet<object>): Pa
         const spanType = inferSpanType(operationId, traceloopKind, typeof legacyToolName === "string" && !!legacyToolName, runPhantomSpanKind, allAttrs);
         // The reply is read from the events too. Without the reason beside it, a reply that was cut off looks finished.
         const finish = spanType === "TOOL_CALL" || !["", "[]", "undefined"].includes(String(allAttrs["gen_ai.response.finish_reasons"]).trim()) ? [] : eventFinishReasons(events);
+        // The stored copy of the events can lose the end of a long message, and with it a request for a tool. Here it is still whole.
+        if (spanType === "LLM_GENERATION" && !finish.length && ["", "[]", "undefined"].includes(String(allAttrs["gen_ai.response.finish_reasons"]).trim()) && leavesRequestOpen({}, events)) finish.push("tool_calls");
         if (finish.length) allAttrs["gen_ai.response.finish_reasons"] = JSON.stringify(finish);
         const toolName = legacyToolName ?? (spanType === "TOOL_CALL" ? getAttr(attrs, "gen_ai.tool.name") : undefined);
         const toolCallName = typeof toolName === "string" && toolName ? toolName : undefined;
