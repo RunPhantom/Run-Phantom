@@ -106,6 +106,27 @@ test("a model call recorded on the agent root is read like any other", () => {
   expect(evaluateRule(tools("forbidden", "issue_refund"), asked).status).toBe("inconclusive");
 });
 
+test("the final output or failure of the agent does not stand in for a model response on the root", () => {
+  const lookup = call("lookup_order");
+  for (const attributes of [{ "gen_ai.operation.name": "chat" }, { "gen_ai.operation.name": "chat", "runphantom.output": REPLY }, { "ai.operationId": "ai.generateText" }]) {
+    for (const more of [{}, { status: "ERROR", output_payload: null }]) for (const steps of [[], [lookup]]) {
+      const captured = capture({ ...root, attributes: JSON.stringify(attributes), ...more }, ...steps);
+      expect(captured).toMatchObject({ toolsComplete: false, responseContentMissing: true });
+      for (const operation of ["forbidden", "required"] as const) {
+        expect(evaluateRule(tools(operation, "issue_refund"), captured)).toMatchObject({ status: "inconclusive", reason: expect.stringContaining("Turn on content capture") });
+      }
+    }
+  }
+  // The model calls below such a root still decide.
+  expect(evaluateRule(tools("forbidden", "issue_refund"), capture({ ...root, attributes: '{"gen_ai.operation.name":"chat"}' }, reply)).status).toBe("pass");
+});
+
+test("a subagent captured as its own run is the agent of that run", () => {
+  for (const mark of [{ attributes: '{"runphantom.agent.role":"subagent"}' }, { attributes: '{"runphantom.agent.parent_id":"main"}' }, { name: "agent.subagent" }]) {
+    expect(evaluateRule(tools("forbidden", "issue_refund"), capture({ ...root, ...mark }, reply)).status).toBe("pass");
+  }
+});
+
 test("an empty trace decides nothing", () => {
   const captured = capture();
   expect(captured).toMatchObject({ complete: false, toolsComplete: false });
