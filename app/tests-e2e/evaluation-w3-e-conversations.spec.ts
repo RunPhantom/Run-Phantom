@@ -604,3 +604,10 @@ test("the cursor is never lost to a newer revision, and Save and play works whil
     await expect(page.getByRole("dialog")).toContainText("from revision 3"); await page.keyboard.press("Escape"); release(); await page.waitForTimeout(400); await expect(page.getByRole("dialog")).toHaveCount(0); await expect(page.getByText("You changed the script.")).toHaveCount(0);
   });
 });
+
+test("focus reaches a heading after an empty form is chosen and after a clear from elsewhere", async ({ page, request, runPhantom }) => {
+  await page.goto(`${runPhantom.url}/evaluations/conversations/played?from=nope`); await page.getByRole("link", { name: "Start with an empty form" }).click();
+  await expect(page.getByLabel("Goal", { exact: true })).toBeVisible(); await expect(page.getByRole("heading", { name: "Let a model play the user" })).toBeFocused();
+  const { scenarioId } = await saveConversation(request, runPhantom.url); await page.goto(`${runPhantom.url}/evaluations/conversations/${scenarioId}`); await page.getByLabel("User says, turn 1").fill("Typing");
+  expect((await request.post(`${runPhantom.url}/api/clear`)).ok()).toBe(true); await expect(page).toHaveURL(/\/evaluations\/conversations$/); await expect(page.getByRole("heading", { name: "Conversations", exact: true })).toBeFocused();
+});

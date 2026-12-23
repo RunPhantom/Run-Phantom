@@ -9,8 +9,8 @@ export const LATE_STEPS = "New steps arrived after this turn was checked. Play t
 const SECOND_TRACE = "Another trace claimed this turn after it was checked. Play the conversation again.";
 const UNKNOWN_TRACE = "This conversation has another trace that is not part of any turn, so some steps may be missing. Put all steps of a turn in one trace.";
 
-const NAMES = ["runphantom.conversation.id", "ai.telemetry.metadata.runphantom.convoId", "traceloop.association.properties.convo_id", "gen_ai.conversation.id", "session.id",
-  "runphantom.event.id", "ai.telemetry.metadata.runphantom.eventId", "traceloop.association.properties.event_id"];
+const EVENT_NAMES = ["runphantom.event.id", "ai.telemetry.metadata.runphantom.eventId", "traceloop.association.properties.event_id"];
+const NAMES = ["runphantom.conversation.id", "ai.telemetry.metadata.runphantom.convoId", "traceloop.association.properties.convo_id", "gen_ai.conversation.id", "session.id", ...EVENT_NAMES];
 /** Only steps whose text holds one of these words are read, because a trace can have thousands. */
 function* attributesOf(db: Database, runId: string, words: readonly string[]): Generator<Record<string, unknown>> {
   for (const { attributes } of db.query(`SELECT attributes FROM spans WHERE run_id=? AND (${words.map(() => "instr(attributes,?)").join(" OR ")})`).iterate(runId, ...words) as Iterable<{ attributes: string }>) {
@@ -37,10 +37,31 @@ export function idsNamedIn(db: Database, runId: string): Set<string> {
   for (const values of attributesOf(db, runId, ["runphantom", "traceloop.association", "conversation.id", "session.id"])) {
     for (const id of [...NAMES.map(key => values[key]), replayRunIdOf(key => values[key])]) if (typeof id === "string" && id) ids.add(id);
   }
-  for (const { metadata } of db.query("SELECT DISTINCT metadata FROM live_events WHERE trace_id=? AND metadata IS NOT NULL").iterate(runId) as Iterable<{ metadata: string }>) {
-    try { const { eventId, event_id, convoId } = JSON.parse(metadata) as Record<string, unknown>; for (const id of [eventId, event_id, convoId]) if (typeof id === "string" && id) ids.add(id); } catch { /* Nothing readable was reported here. */ }
-  }
+  for (const id of liveIds(db, runId, ["eventId", "event_id", "convoId"])) ids.add(id);
   return ids;
+}
+function* liveIds(db: Database, runId: string, keys: readonly string[]): Generator<string> {
+  for (const { metadata } of db.query("SELECT DISTINCT metadata FROM live_events WHERE trace_id=? AND metadata IS NOT NULL").iterate(runId) as Iterable<{ metadata: string }>) {
+    let values: Record<string, unknown>;
+    try { values = JSON.parse(metadata) as Record<string, unknown>; } catch { continue; /* Nothing readable was reported here. */ }
+    for (const key of keys) { const id = values[key]; if (typeof id === "string" && id) yield id; }
+  }
+}
+
+/**
+ * Whether any step belongs to a turn other than the one this trace stands for. An agent may use an event ID of its own
+ * when it reports the received ID as the replay ID, but then every step has to carry that same one.
+ */
+export function namesOtherTurn(db: Database, runId: string, turnId: string): boolean {
+  const events = new Set<string>(), own = new Set([turnId]);
+  for (const values of attributesOf(db, runId, ["runphantom", "traceloop.association"])) {
+    const replay = replayRunIdOf(key => values[key]), named = EVENT_NAMES.map(key => values[key]).filter(id => typeof id === "string" && id !== "") as string[];
+    if (replay !== undefined && replay !== turnId) return true;
+    for (const id of named) (replay === turnId ? own : events).add(id);
+  }
+  for (const id of liveIds(db, runId, ["eventId", "event_id"])) events.add(id);
+  // Two IDs on the steps of one turn would let a step of another turn hide behind the second.
+  return own.size > 2 || [...events].some(id => !own.has(id));
 }
 
 /** Covers everything a check can read. Sending the same step again unchanged leaves it as it was. Null when the run is gone. */

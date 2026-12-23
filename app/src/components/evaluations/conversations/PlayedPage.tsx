@@ -20,6 +20,7 @@ import { useKeepWork, useUnsavedWork } from "../unsaved-work";
 import { AgentFields, chosenAgent, hasConsent, NO_AGENT, useAgents } from "./AgentFields";
 import { ChecksEditor } from "./ChecksEditor";
 import { DraftProblem, finishChecks, newCheck, NO_ERRORS, same, type ChecksDraft } from "./conversation-draft";
+import { focusHeading } from "./outcome";
 import { TooLong } from "./TooLong";
 import { Transcript } from "./Transcript";
 import { RunProblem, usePlay } from "./use-play";
@@ -64,7 +65,7 @@ function PlayedFormFields({ source }: { source?: ConversationRecord }) {
   const shown = problem || error;
   useEffect(() => { if (shown) alert.current?.focus(); }, [shown]);
   // The page that showed the loading had the focus on a heading of its own.
-  useEffect(() => { const heading = page.current?.querySelector<HTMLElement>("h1"); if (source && heading && document.activeElement === document.body) { heading.tabIndex = -1; heading.focus({ preventScroll: true }); } }, [source]);
+  useEffect(focusHeading, []);
   const keys = useQuery({ queryKey: ["secret-statuses"], queryFn: getSecretStatuses, retry: false, refetchOnWindowFocus: true, staleTime: 0 });
   const set = (next: Partial<typeof form>) => { setProblem(""); clearError(); setForm({ ...form, ...next }); };
   const agent = chosenAgent(agents.data, choice.name), [provider, model] = form.model.split(":") as [keyof typeof PROVIDER, string], cost = Number(form.cost);

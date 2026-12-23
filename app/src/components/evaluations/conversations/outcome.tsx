@@ -20,6 +20,11 @@ export function playMark({ status, verdict }: Play): MarkName {
   return status === "completed" ? verdict ?? "inconclusive" : status === "cancelled" || status === "interrupted" ? status : "running";
 }
 
+/** For a page that was replaced while something in it had the cursor. */
+export function focusHeading(): void {
+  const heading = document.querySelector<HTMLElement>("main h1");
+  if (heading && document.activeElement === document.body) { heading.tabIndex = -1; heading.focus({ preventScroll: true }); }
+}
 /** Messages of the daemon have no full stop, and another sentence often follows. */
 export const ended = (text: string) => /[.!?]$/.test(text) ? text : `${text}.`;
 

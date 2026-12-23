@@ -90,11 +90,6 @@ export class ConversationStore {
       try { const saved = this.#read(id); return saved.run.verdict === "pass" ? [saved] : []; } catch { return []; }
     });
   }
-  /** Whether another saved conversation used one of these IDs. An agent can have IDs of its own, so an unknown one says nothing. */
-  usedElsewhere(names: Iterable<string>, id: string): boolean {
-    const ids = [...names].filter(name => /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(name));
-    return ids.length > 0 && this.db.query("SELECT 1 FROM conversation_content c WHERE conversation_id<>? AND EXISTS(SELECT 1 FROM json_each(?) n WHERE instr(c.record,n.value)) LIMIT 1").get(id, JSON.stringify(ids)) !== null;
-  }
   /** Conversations whose transcript is still there. */
   ids(): Set<string> { return new Set((this.db.query("SELECT conversation_id id FROM conversation_content").all() as Array<{ id: string }>).map(row => row.id)); }
   get(id: string): ConversationRecord { this.#receipt(id); return this.#current(this.#read(id)); }
