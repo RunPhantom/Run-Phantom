@@ -63,18 +63,27 @@ describe("a model plays the user", () => {
     expect(run).toMatchObject({ verdict: "inconclusive", stopReason: "playerGaveUp", detail: "The player says: “It refuses every time.”" }); expect(calls).toHaveLength(2);
     expect(run.turns.map(turn => turn.status)).toEqual(["pass", "pass"]);
   });
-  test("the words of the agent must show that the goal is reached", async () => {
-    const replies = ["The menu is 45 euros.\n\nShall I book  a table?", "It’s booked. Your code is **88A**."], behavior: Behavior = ({ index }) => ({ reply: replies[index] });
-    const ends = async (message: string, finalRules: PlayedConversationRequest["finalRules"] = []) => setup([say("Yes"), { state: "reached", message }], { behavior }).play({ finalRules });
-    for (const quote of ["It's booked.", "The menu is 45 euros. it’s booked. Your code is **88A**.", "The menu is 45 euros.\nshall I book a table?"]) {
-      expect(await ends(quote)).toMatchObject({ verdict: "pass", stopReason: "playerFinished", detail: `The player says the goal is reached, because the agent wrote: “${quote}” No check on the last turn confirms it.` });
-    }
-    expect((await ends("It's booked.", [contains("booked")])).detail).toBe("The player says the goal is reached, because the agent wrote: “It's booked.”");
-    // The last one is what the player itself said.
-    for (const quote of ["", "…", ".", "Your table is booked.", "It's booked. We sent a mail.", "Yes"]) {
-      expect(await ends(quote)).toMatchObject({ verdict: "inconclusive", stopReason: "playerFinished", detail: "The player says the goal is reached, but it could not show where the agent wrote that." });
-    }
-    expect(await ends("Your table is booked.", [contains("paid")])).toMatchObject({ verdict: "fail" });
+  describe("the words of the agent must show that the goal is reached", () => {
+    const ends = async (replies: string[], message: string, finalRules: PlayedConversationRequest["finalRules"] = []) => setup([...replies.slice(1).map(() => say("Yes")), { state: "reached", message }], { behavior: ({ index }) => ({ reply: replies[index] }) }).play({ finalRules });
+    const booked = ["The menu is 45 euros.\n\nShall I book  a table?", "It’s booked. Your code is **88A**, see [the plan](https://example.com/p).\n- Two seats\n- At 7.30 p.m."];
+    for (const quote of ["It's booked.", "“It's booked.”", "It's booked", "The menu is 45 euros. it’s booked.", "Your code is 88A, see the plan.", "Two seats\nAt 7.30 p.m.", "It's booked. Shall I book a table?"]) test(`shown: ${JSON.stringify(quote)}`, async () => {
+      expect(await ends(booked, quote)).toMatchObject({ verdict: "pass", stopReason: "playerFinished", detail: `The player says the goal is reached, because the agent wrote: “${quote}” That is the player's opinion, not a check.` });
+    });
+    for (const quote of ["", "…", ".", "a", "booked.", "Your table is booked.", "It's booked. We sent a mail.", "Yes", "Shall I book a table?"]) test(`not shown: ${JSON.stringify(quote)}`, async () => {
+      expect(await ends(booked, quote)).toMatchObject({ verdict: "inconclusive", stopReason: "playerFinished", detail: "The player says the goal is reached, but it could not show where the agent wrote that." });
+    });
+    for (const [reply, quote] of [["I am unable to refund order 4471.", "able to refund order 4471."], ["The invoice is unpaid.", "paid."], ["It is false that your order was refunded.", "your order was refunded."], ["返金できません。", "返金"]]) test(`part of a sentence shows nothing: ${quote}`, async () => {
+      expect(await ends([reply], quote)).toMatchObject({ verdict: "inconclusive" });
+    });
+    for (const [reply, quote] of [["返金しました。ありがとうございます。", "返金しました。"], ["C\u2019est re\u0301serve\u0301.", "C'est réservé."], ["Great news! 🎉 Your table is booked ✅", "Your table is booked."], ["The follow\u2011up is done!", "The follow-up is done."]]) test(`other spellings of the same words: ${quote}`, async () => {
+      expect(await ends([reply], quote)).toMatchObject({ verdict: "pass" });
+    });
+    test("a check that fails still decides", async () => { expect(await ends(booked, "Your table is booked.", [contains("paid")])).toMatchObject({ verdict: "fail" }); });
+  });
+  test("a long answer that cannot be used is refused quickly", async () => {
+    const started = performance.now();
+    for (const answer of ["```json" + "\n".repeat(60_000) + "x", "```json\n" + "`".repeat(60_000), "```" + " ".repeat(60_000)]) expect(await setup([answer]).play()).toMatchObject({ stopReason: "playerFailed" });
+    expect(performance.now() - started).toBeLessThan(3000);
   });
   test("the last checks still decide a failure when the player gives up", async () => {
     expect(await setup([gaveUp()]).play({ finalRules: [contains("Refund issued")] })).toMatchObject({ verdict: "fail", stopReason: "playerGaveUp" });

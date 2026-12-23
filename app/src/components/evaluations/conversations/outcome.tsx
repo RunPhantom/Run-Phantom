@@ -48,7 +48,7 @@ export function outcomeSentence(run: ConversationRecord): string {
     case "agentFailed": return run.turns[sent - 1]?.status !== "inconclusive" ? `Turn ${sent + 1} was not sent, because the agent is no longer allowed.` : `The agent did not finish ${last}.${later}`;
     case "turnLimit": return `${failed}The limit of ${plural(sent, "turn")} was reached before the player was finished.`;
     case "costLimit": return `Stopped at the cost limit after ${plural(sent, "turn")}.`;
-    case "playerFinished": return `${failed}The player was finished after ${plural(sent, "turn")}.`;
+    case "playerFinished": return `${failed}The player was finished after ${plural(sent, "turn")}.${run.verdict === "pass" && !run.detail ? " This older result does not say whether the goal was reached." : ""}`;
     case "playerGaveUp": return `${failed}The player gave up after ${plural(sent, "turn")}${run.verdict === "fail" ? "" : ", so this is not a pass"}.`;
     case "playerFailed": return `The model that plays the user could not continue after ${last}.`;
     case "cancelled": return `Stopped by you at ${last}.${later} A stopped conversation has no result.`;
