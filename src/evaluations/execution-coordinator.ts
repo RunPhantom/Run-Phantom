@@ -1,4 +1,5 @@
 import { getDrizzleDb } from "../db";
+import { namesAnotherCall } from "./turn-evidence";
 import { claimsOf, traceState, type GradedTrace } from "./late-steps";
 import { loadSnapshot } from "./loader";
 import { runProblem } from "./run-problems";
@@ -143,6 +144,7 @@ export async function coordinateExecution(id: string, token: string, store: Exec
           !Number.isSafeInteger(timing.started) || timing.started! < attempt.startedAt || !Number.isSafeInteger(timing.ended) || timing.ended! > Date.now()) {
           capture.reason = "The recorded times do not show that this run was made by this call"; continue;
         }
+        if (namesAnotherCall(db, row.id, attempt.id)) { capture.reason = "Some steps in this trace name another call. Put only the steps of one call in a trace, and give them the replayRunId that was received."; continue; }
         const snapshot = loadSnapshot(row.id);
         capture.attributed = { snapshot, state: traceState(db, row.id)! };
         if (!snapshot.complete || !snapshot.output.complete || snapshot.redacted || snapshot.truncated || snapshot.input !== item.case.input) {

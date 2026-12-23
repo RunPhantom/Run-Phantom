@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { replayRunIdOf } from "../parse";
+import { callsNamedOn } from "./turn-evidence";
 import { getReplayTraces, setReplayTrace } from "../replay-map";
 import { changedSince, takeBack, withdrawResults, type GradedTrace } from "./late-steps";
 import { correctReads } from "./store";
@@ -121,18 +121,17 @@ export class LateStepWatch {
     }
   }
   /**
-   * Claims by replay ID are only kept in memory, so after a start they are read back from the stored steps. A second
+   * Claims by a step that does not name its run are only kept in memory, so after a start they are read back from the stored steps. A second
    * claim comes after the graded trace, so older steps are left out.
    */
   #recall(): void {
     if (this.#recalled) return;
     const { first } = this.db.query("SELECT min(s.rowid) first FROM json_each(?) r JOIN spans s ON s.run_id=r.value").get(JSON.stringify([...this.#batchesOf.keys()])) as { first: number | null };
     if (first !== null) {
-      for (const { runId, attributes } of this.db.query("SELECT run_id runId,attributes FROM spans WHERE rowid>=? AND (instr(attributes,'replayRunId') OR instr(attributes,'replay.run_id'))").iterate(first) as Iterable<{ runId: string; attributes: string }>) {
+      for (const { runId, attributes } of this.db.query("SELECT run_id runId,attributes FROM spans WHERE rowid>=? AND (instr(attributes,'replayRunId') OR instr(attributes,'replay.run_id') OR instr(attributes,'event.id') OR instr(attributes,'eventId') OR instr(attributes,'event_id'))").iterate(first) as Iterable<{ runId: string; attributes: string }>) {
         let values: Record<string, unknown>;
         try { values = JSON.parse(attributes) as Record<string, unknown>; } catch { continue; }
-        const id = replayRunIdOf(key => values[key]), graded = id === undefined ? undefined : this.#attempts.get(id);
-        if (id !== undefined && graded && graded.runId !== runId) setReplayTrace(id, runId);
+        for (const id of callsNamedOn(values)) { const graded = this.#attempts.get(id); if (graded && graded.runId !== runId) setReplayTrace(id, runId); }
       }
     }
     this.#recalled = true;

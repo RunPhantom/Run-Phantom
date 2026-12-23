@@ -16,7 +16,7 @@ const pause = () => new Promise<void>(resolve => setTimeout(resolve, 10));
 async function qualify(scenario: string) {
   const { createServer } = await import("../src/server");
   const { closeDb, findRunByEventId, getDrizzleDb } = await import("../src/db");
-  const { getReplayTrace, _replayTraceMapSize } = await import("../src/replay-map");
+  const { getReplayTrace, _clearReplayTraces, _replayTraceMapSize } = await import("../src/replay-map");
   skipDiskFlushes(getDrizzleDb().$client);
   const daemon = await createServer(0);
   daemon.server.listen(0, "127.0.0.1"); await once(daemon.server, "listening");
@@ -115,6 +115,8 @@ async function qualify(scenario: string) {
       await ingest([span(2, placeholder, placeholder), ...Array.from({ length: 1001 }, (_, index) =>
         span(index + 10, `pressure-${index}`, `pressure-${index}`))]);
       assert.equal(_replayTraceMapSize(), 1000);
+      assert.equal(getReplayTrace(placeholder), id(2), "a call that Run Phantom made is not pushed out");
+      _clearReplayTraces();
       assert.equal(getReplayTrace(placeholder), undefined);
       assert.deepEqual(findRunByEventId(placeholder), { id: id(2) });
       const unrelated = await exported(id(1010));
@@ -127,7 +129,7 @@ async function qualify(scenario: string) {
       assert.deepEqual(await exported(id(1010)), unrelated);
       assert.deepEqual(await exported(id(1)), source);
       writeFileSync(restartRecord, JSON.stringify({ scenario, exports: [source, output, unrelated] }));
-      console.log(JSON.stringify({ scenario, cacheSize: _replayTraceMapSize(), cacheMiss: true, databaseIdentity: id(2),
+      console.log(JSON.stringify({ scenario, cacheMiss: true, databaseIdentity: id(2),
         events: replay.events, output: output.spans[0].output_payload, unrelatedUnchanged: true, sourceUnchanged: true }));
     } else if (scenario === "cancelled-late" || scenario === "cancelled-poll") {
       const controller = new AbortController();
@@ -203,7 +205,7 @@ if (process.argv.includes("--replay-qualification-child")) {
   catch (error) { console.error(error); process.exit(1); }
 } else {
   for (const [scenario, title] of [
-    ["capacity", "R22: actual ingest pressure evicts the cache but exact persisted identity completes the correct replay"],
+    ["capacity", "R22: actual ingest pressure keeps the call, and without the cache exact persisted identity completes the correct replay"],
     ["cancelled-late", "R23: a cancelled HTTP replay stays terminal when its delayed evidence arrives after another attempt completes"],
     ["cancelled-poll", "R23: cancellation after endpoint acceptance interrupts real correlation polling and fences delayed evidence"],
     ["ambiguous-deadline", "R23: two expired attempts never promote nearby same-name traces without identity"],
