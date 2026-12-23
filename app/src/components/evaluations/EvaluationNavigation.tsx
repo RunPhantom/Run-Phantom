@@ -3,11 +3,12 @@ import { Button } from "../ui/button";
 import { Select } from "../ui/input";
 import "./evaluation-workspace.css";
 
-export type EvaluationView = "regression" | "evidence" | "findings";
+export type EvaluationView = "regression" | "evidence" | "findings" | "scenarios";
 const views = [
   { id: "regression", label: "Datasets and experiments" },
   { id: "evidence", label: "External reports" },
   { id: "findings", label: "Compare findings" },
+  { id: "scenarios", label: "Scenarios" },
 ] as const;
 
 /** Sub-navigation for the Evaluations page only; Review queues and Prompts live in the sidebar. */

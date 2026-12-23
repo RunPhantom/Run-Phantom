@@ -76,7 +76,7 @@ test("evaluation workspace: navigation keeps revision links and leaves review qu
   const revision = await createEvaluationDataset(request, runPhantom.url, [{ kind: "json" }], "Frozen selection");
   await page.goto(`${runPhantom.url}/evaluations?datasetId=${revision.datasetId}&version=${revision.version}`);
   const nav = page.getByRole("navigation", { name: "Evaluation workspaces", exact: true });
-  await expect(nav.getByRole("button")).toHaveText(["Datasets and experiments", "External reports", "Compare findings"]);
+  await expect(nav.getByRole("button")).toHaveText(["Datasets and experiments", "External reports", "Compare findings", "Scenarios"]);
   await expect(nav.getByRole("link")).toHaveCount(0);
   await nav.getByRole("button", { name: "External reports", exact: true }).click();
   await expect(page.getByRole("heading", { name: "External reports", exact: true })).toBeVisible();
