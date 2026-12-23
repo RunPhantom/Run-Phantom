@@ -241,18 +241,18 @@ export function runEnding(evidence: EndingEvidence): RunEnding {
     if (found) return found;
     if (final.some(reason => BROKEN_OFF.test(reason))) return "modelFailed";
   }
-  // Where nobody recorded the reply, a title after an open request for a tool would stand for it. A call that goes on was shown the request or what the tool returned.
+  // Where nobody recorded the reply, a title after an open request for a tool would stand for it. A call that goes on was shown the request, what the tool returned, or exactly the same once more.
   if (reply.unrecorded && !author) {
     const agentOf = (call: Call) => call.above.find(id => steps.some(step => step.id === id && step.type === "AGENT_ROOT")), asking = lastOf(outside.filter(call => isOpenRequest(call, written(call).asks)));
-    if (asking && asking !== last && !evidence.answersWithTool?.(asking.id) && shown(asking).length > 2) {
+    if (last && asking && asking !== last && !evidence.answersWithTool?.(asking.id) && shown(asking).length > 2) {
       const { tools: names } = written(asking), ran = steps.filter(step => step.type === "TOOL_CALL" && startOf(step) >= startOf(asking)), before = shown(asking).slice(0, -1);
-      const goesOn = (text: string) => text.length <= 2 || text.length > before.length + 1 && text.startsWith(before) || /"type":"(?:request|result)"/.test(text) || names.some(name => text.includes(name))
+      const goesOn = (text: string, call: Call) => text.length <= 2 || text === shown(asking) && sameInstructions(call, asking) || text.length > before.length + 1 && text.startsWith(before) || /"type":"(?:request|result)"/.test(text) || names.some(name => text.includes(name))
         || ran.some(({ output }) => !!output?.trim() && text.includes(JSON.stringify(output.trim()).slice(1, -1)));
       const chosen = !ran.length && Object.values(asking.attributes ?? {}).some(value => typeof value === "string" && FORCED.test(value));
       // An SDK can record the whole loop as one model call around the others, with the answer on it.
-      const said = written(last!).text.trim(), stated = !!said && calls.some(call => call.wrapper && [asking, last!].every(inner => inner.above.includes(call.id)) && written(call).text.trim() === said);
+      const said = written(last).text.trim(), stated = !!said && calls.some(call => call.wrapper && [asking, last].every(inner => inner.above.includes(call.id)) && written(call).text.trim() === said);
       const later = outside.filter(call => isAfter(call, asking) && agentOf(call) === agentOf(asking));
-      if (!chosen && !stated && later.includes(last!) && !later.some(call => goesOn(shown(call)))) return "unanswered";
+      if (!chosen && !stated && later.includes(last) && !later.some(call => goesOn(shown(call), call))) return "unanswered";
     }
   }
   if (last && (!last.attributes || last.lossy && !last.finish.length)) return "unreadable";

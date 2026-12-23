@@ -140,7 +140,7 @@ describe("a call beside the work", () => {
   });
   test("is not one that goes on with the result of the tool", () => {
     const first = user(QUESTION)[0];
-    for (const shown of [[first, { role: "assistant", parts: [lookup] }, { role: "tool", parts: [result] }], [{ role: "tool", parts: [result] }], user("lookup_order says: paid. Answer the customer."), null]) fine([agent(), chat("b", 10, { asks: true }), tool, chat("d", 110, { shown, says: ANSWER })]);
+    for (const shown of [[first, { role: "assistant", parts: [lookup] }, { role: "tool", parts: [result] }], [{ role: "tool", parts: [result] }], user("lookup_order says: paid. Answer the customer."), user(QUESTION), null]) fine([agent(), chat("b", 10, { asks: true }), tool, chat("d", 110, { shown, says: ANSWER })]);
     fine([agent(), chat("b", 10, { asks: true, shown: null }), tool, chat("d", 110, { shown: null })]);
   });
   test("is not a worker that a router chose with a forced tool", () => {
