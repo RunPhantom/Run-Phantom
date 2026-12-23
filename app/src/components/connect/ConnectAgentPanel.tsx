@@ -68,7 +68,7 @@ function TabBody({ tab, service, compact }: { tab: ConnectTabId; service: Resolv
       );
       const ownCode = (
         <Step index={source && !compact ? 2 : undefined} title="Send steps from your own code">
-          <Hint>No dependencies. Save it as <Code>runphantom.ts</Code> and run <Code>bun runphantom.ts</Code>, or <Code>node runphantom.ts</Code> on Node 23.6 or later: a run named &ldquo;chat {EXAMPLE_MODEL}&rdquo; appears. Then call <Code>sendSpan</Code> after each model or tool call.</Hint>
+          <Hint>No dependencies. Save it as <Code>runphantom.ts</Code> and run <Code>bun runphantom.ts</Code>, or <Code>node runphantom.ts</Code> on Node 23.6 or later: a run of &ldquo;my-agent&rdquo; appears. In your own code, call <Code>startRun</Code> once for each run, <Code>step</Code> after each model or tool call and <Code>finish</Code> at the end.</Hint>
           <CodeBlock code={typescriptSnippet(endpoint)} label="Copy TypeScript snippet" caption="runphantom.ts" maxHeight={compact ? 180 : 440} unavailable={unavailable} />
         </Step>
       );
@@ -84,7 +84,7 @@ function TabBody({ tab, service, compact }: { tab: ConnectTabId; service: Resolv
       return (
         <div className={compact ? "space-y-3" : "space-y-6"}>
           <Step title="Send steps from Python">
-            <Hint>Standard library only. Save it as <Code>runphantom.py</Code> and run <Code>python3 runphantom.py</Code>: a run named &ldquo;chat {EXAMPLE_MODEL}&rdquo; appears.</Hint>
+            <Hint>Standard library only. Save it as <Code>runphantom.py</Code> and run <Code>python3 runphantom.py</Code>: a run of &ldquo;my-agent&rdquo; appears. In your own code, create one <Code>Run</Code> for each run, call <Code>step</Code> after each model or tool call and <Code>finish</Code> at the end.</Hint>
             <CodeBlock code={pythonSnippet(endpoint)} label="Copy Python snippet" caption="runphantom.py" maxHeight={compact ? 180 : 440} unavailable={unavailable} />
           </Step>
           {!compact && <Hint>Already use OpenTelemetry? Set the variables on the OpenTelemetry tab instead.</Hint>}
