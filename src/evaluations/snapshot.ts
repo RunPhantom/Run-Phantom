@@ -144,8 +144,8 @@ function isStructural(receipt: string | null, stored: Record<string, unknown>): 
 
 const OWN_TEXT = { input: ["runphantom.input", "traceloop.entity.input", "tool.input", "input.value"], output: ["runphantom.output", "traceloop.entity.output", "tool.output", "output.value"] };
 const IN_EVENTS = { input: /"name":\s?"gen_ai\.(?:user\.message|content\.prompt|client\.inference\.operation\.details)"/, output: /"name":\s?"gen_ai\.(?:choice|content\.completion|client\.inference\.operation\.details)"/ };
-/** Whether an agent step states its question or its reply only in messages, or as the result that every Pydantic AI agent states. */
-const onlyInMessages = ({ row, attrs }: SpanView, side: "input" | "output"): boolean => !OWN_TEXT[side].some((key) => attrs[key] !== undefined) && (attrs[`gen_ai.${side}.messages`] !== undefined || side === "output" && attrs.final_result !== undefined || IN_EVENTS[side].test(receiptOf(row) ?? ""));
+/** Whether an agent step states its question or its reply only in messages, or as the result that every Pydantic AI agent states. Events that are too large to read can hold it as well. */
+const onlyInMessages = ({ row, attrs }: SpanView, side: "input" | "output"): boolean => !OWN_TEXT[side].some((key) => attrs[key] !== undefined) && (attrs[`gen_ai.${side}.messages`] !== undefined || side === "output" && attrs.final_result !== undefined || receiptOf(row) === null || IN_EVENTS[side].test(receiptOf(row)!));
 
 /** Whether a reply was read from span events of which some are missing. A response attribute can still hold all of it. */
 function hasCutEvents({ row, attrs, output }: SpanView, stored: ModelEvents | null): boolean {
