@@ -1427,10 +1427,14 @@ export interface RunOutline {
     tool_calls: {
       total: number;
       by_name: ToolCallSummary[];
+      /** Tool names that a caller with `max_spans` did not get. */
+      names_omitted?: number;
     };
     final_response_preview: string;
   };
   spans: OutlineSpan[];
+  /** Steps in the middle that a caller with `max_spans` did not get. The counts still cover them. */
+  spans_omitted?: number;
   live_events: {
     count: number;
     first_ts: number | null;
@@ -1441,6 +1445,8 @@ export interface RunOutline {
   annotations: unknown[];
   /** `reason` is the first line of the reported error: the failing span's output, else its status or exception message. */
   errors: Array<{ span_id: string; name: string; ts: number; first_line_of_output: string; reason: string }>;
+  /** All failed steps. `errors` holds the first 50 of them. */
+  errors_total: number;
 }
 
 function firstLine(text: string | null | undefined, cap = 200): string {
@@ -1468,10 +1474,13 @@ function emptyOutline(): RunOutline {
     sub_agents: [],
     annotations: [],
     errors: [],
+    errors_total: 0,
   };
 }
 
-export function getRunOutline(runId: string, payloadPreviewChars = 80): RunOutline {
+const MAX_OUTLINE_TOOLS = 50;
+/** With `maxSpans`, a longer run keeps its first and last steps, where a reader looks first. */
+export function getRunOutline(runId: string, payloadPreviewChars = 80, maxSpans = Infinity): RunOutline {
   const cap = Math.max(0, Math.min(400, payloadPreviewChars | 0));
 
   const run = rawQuery(`
@@ -1614,11 +1623,13 @@ export function getRunOutline(runId: string, payloadPreviewChars = 80): RunOutli
     }
   }
 
+  const tools = Array.from(toolCounts.values()).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  const cut = maxSpans !== Infinity && tools.length > MAX_OUTLINE_TOOLS;
   const summary: RunOutline["summary"] = {
     span_type_counts,
     tool_calls: {
       total: totalToolCalls,
-      by_name: Array.from(toolCounts.values()).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
+      ...(cut ? { by_name: tools.sort((a, b) => b.errors - a.errors).slice(0, MAX_OUTLINE_TOOLS), names_omitted: tools.length - MAX_OUTLINE_TOOLS } : { by_name: tools }),
     },
     final_response_preview: finalResponsePreview,
   };
@@ -1691,11 +1702,12 @@ export function getRunOutline(runId: string, payloadPreviewChars = 80): RunOutli
   return {
     run: { ...(run as Record<string, unknown>), agent: runAgentFor(run as RunForAgent) },
     summary,
-    spans,
+    ...(spans.length > maxSpans ? { spans: [...spans.slice(0, Math.ceil(maxSpans / 2)), ...spans.slice(spans.length - Math.floor(maxSpans / 2))], spans_omitted: spans.length - maxSpans } : { spans }),
     live_events: { count: eventBounds.cnt, first_ts: eventBounds.first_ts, last_ts: eventBounds.last_ts, types },
     sub_agents,
     annotations: annotations as unknown[],
     errors,
+    errors_total: spans.filter((span) => span.status === "ERROR").length,
   };
 }
 

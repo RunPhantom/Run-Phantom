@@ -1972,7 +1972,9 @@ export async function createServer(port: number, options: { comparisons?: Compar
   app.get("/api/runs/:id/outline", (req, res) => {
     const previewRaw = Number(req.query.payload_preview_chars ?? 80);
     const preview = Number.isFinite(previewRaw) ? previewRaw : 80;
-    const out = getRunOutline(req.params.id, preview);
+    const wanted = req.query.max_spans === undefined ? undefined : Number(req.query.max_spans);
+    if (wanted !== undefined && (!Number.isInteger(wanted) || wanted < 1)) { res.status(400).json({ error: "max_spans must be a whole number above 0" }); return; }
+    const out = getRunOutline(req.params.id, preview, wanted);
     if (!out.run) { res.status(404).json({ error: "Not found" }); return; }
     res.json(out);
   });
