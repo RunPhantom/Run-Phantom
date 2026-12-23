@@ -850,7 +850,8 @@ export async function createServer(port: number, options: { comparisons?: Compar
   const evidenceDatabase = getDrizzleDb().$client;
   const executions = new ExecutionRuntime(evidenceDatabase, hookOwner.lease);
   const extensions = createEvaluationExtensions({ database: evidenceDatabase, evaluations, authority: executions, executions,
-    spend: createSpendLedger(evidenceDatabase, { providerCeilings: comparisonBudgets(options.comparisons) }), waitForTraces: createTraceWait(() => evidenceDatabase) });
+    spend: createSpendLedger(evidenceDatabase, { providerCeilings: comparisonBudgets(options.comparisons) }), waitForTraces: createTraceWait(() => evidenceDatabase),
+    broadcast: broadcastTrace });
   evidenceDatabase.transaction(() => {
     evidenceDatabase.query("INSERT OR IGNORE INTO evaluation_evidence_scopes(scope_key,generation,active) VALUES('local:local',1,1)").run();
     evidenceDatabase.query("INSERT INTO prompt_scope_controls(scope_key,generation) SELECT scope_key,1 FROM evaluation_evidence_scopes WHERE scope_key='local:local' ON CONFLICT(scope_key) DO NOTHING").run();

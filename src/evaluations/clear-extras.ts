@@ -12,6 +12,7 @@ export function clearEvaluationExtras(db: Database): void {
     DELETE FROM evaluation_scenario_revisions; DELETE FROM evaluation_scenarios; DELETE FROM conversation_content;
     DELETE FROM standing_results; DELETE FROM standing_checks; DELETE FROM failure_marks;
     UPDATE dataset_execution_batches SET record=NULL,status=CASE status WHEN 'running' THEN 'cancelled' ELSE status END;
+    UPDATE evaluation_fix_checks SET record=NULL,run_id=NULL,status=CASE status WHEN 'running' THEN 'cancelled' ELSE status END;
     UPDATE prompt_runs SET record=NULL,experiment_id=NULL,status=CASE WHEN status IN ('queued','running') THEN 'cancelled' ELSE status END;`);
   for (const { id } of db.query("SELECT id FROM conversation_receipts WHERE status IN ('queued','running')").all() as Array<{ id: string }>) {
     db.query("UPDATE conversation_receipts SET status='cancelled',job_token=? WHERE id=?").run(randomUUID(), id);

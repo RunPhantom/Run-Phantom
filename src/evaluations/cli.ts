@@ -316,6 +316,7 @@ async function run(flags: Flags, daemon: Daemon, signal: AbortSignal): Promise<n
 /** Never starts a daemon: a pipeline must decide itself what runs on its machine. */
 export async function cmdEval(args: string[], defaultUrl: string): Promise<number> {
   const [verb, ...rest] = args;
+  if (verb === "prove") return (await import("./cli-prove")).proveFromTerminal(rest, defaultUrl);
   if (!verb || verb === "--help" || verb === "-h" || rest.includes("--help")) { console.log(HELP); return verb ? 0 : 2; }
   const abort = new AbortController(), cancel = () => abort.abort();
   const signals: NodeJS.EventEmitter = process;
