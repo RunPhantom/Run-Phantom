@@ -168,8 +168,9 @@ function focusDataset() {
 /** A save replaces the control that started it, so focus that is still on the page is where someone moved while they waited. */
 function movedDuringSave(): boolean {
   const active = document.activeElement;
-  // The title of a page that just opened takes focus while its dataset still loads.
-  return !!active && active !== document.body && active.tagName !== "H1" && !active.closest('[role="dialog"],[role="alertdialog"]');
+  // The title of a page that just opened takes focus while its dataset still loads. A dialog that is closing still holds
+  // focus. In an open one, someone may already be typing.
+  return !!active && active !== document.body && active.tagName !== "H1" && !active.closest(':is([role="dialog"],[role="alertdialog"]):not([data-state="open"])');
 }
 
 /** Moves focus to the dataset once per navigation that asked for it, as soon as the dataset has loaded. */
