@@ -83,7 +83,10 @@ await run({
     assert.deepEqual([second.code!.status, second.code!.files.map(file => file.path)], ["changed", ["prompts/system.md", "agent.json"]]);
     // Another check on the original must not borrow that rate for other checks.
     assert.equal((await check(rules(failed, [ASKS, REFUND_ONCE]), 1)).result.before, null);
-    // Different: the first check passes now, another fails.
+  },
+  async different() {
+    const runId = await captured();
+    // The first check passes now, another fails.
     behave({ reply: "Shall I refund it?", steps: [{ name: "issue_refund" }, { name: "issue_refund" }] });
     assert.deepEqual(summary(await check(rules(runId, [ASKS, REFUND_ONCE]), 1)), ["failsDifferently", "Fails differently 1 of 1"]);
     // Another input is not this input.
@@ -99,6 +102,9 @@ await run({
     assert.deepEqual(summary(await check(rules(twice, [REFUND_ONCE]), 1)), ["stillFailing", "Still failing 1 of 1"], "a step within the quiet time is graded");
     behave({ steps: [{ name: "issue_refund" }], lateSteps: [{ name: "issue_refund" }], lateMs: 4_000 });
     assert.deepEqual(summary(await check(rules(twice, [REFUND_ONCE]), 1)), ["stillFailing", "Still failing 1 of 1"], "a step after the first grade is graded again");
+  },
+  async open() {
+    const twice = await captured({ steps: [{ name: "issue_refund" }, { name: "issue_refund" }] });
     behave({ steps: [{ name: "issue_refund" }], holdRootMs: 4_000 });
     assert.deepEqual(summary(await check(rules(twice, [REFUND_ONCE]), 1)), ["fixed", "Fixed 1 of 1"], "an open step is waited for");
     behave({ steps: [{ name: "issue_refund" }] });
@@ -122,13 +128,18 @@ await run({
     const traced = await check(rules(runId, [NO_ERRORS]), 2);
     assert.deepEqual(summary(traced), ["stillFailing", "Still failing 2 of 2"]);
     assert.equal(traced.result.counts.sameFailure + traced.result.counts.unclearFailure, 2);
-    const before = calls.length;
+  },
+  async untraced() {
+    const runId = await captured({ steps: [{ name: "issue_refund", error: "Ledger is closed" }] }), before = calls.length;
     behave({ trace: false, status: 500, error: "No database" });
     const silent = await check(rules(runId, [NO_ERRORS]), 5);
     assert.deepEqual(summary(silent), ["couldNotCheck", "Could not check 5 of 5"]);
     assert.match(silent.problem!, /Stopped after 1 of 5/);
     assert.match(silent.repeats[0].problem!, /No database/);
     assert.equal(calls.length - before, 1, "it does not go on acting on real data without evidence");
+  },
+  async done() {
+    const runId = await captured({ steps: [{ name: "issue_refund", error: "Ledger is closed" }] });
     // "Done" without a trace is not a pass either.
     behave({ trace: false });
     assert.deepEqual(summary(await check(rules(runId, [NO_ERRORS]), 1)), ["couldNotCheck", "Could not check 1 of 1"]);
@@ -167,6 +178,9 @@ await run({
       assert.deepEqual(summary(view), ["couldNotCheck", "Could not check 1 of 1"], JSON.stringify(act));
       assert.match(view.repeats[0].problem!, act.error ? /ended in an error/ : /without a reply/);
     }
+  },
+  async proven() {
+    const NOT: Rule = { kind: "output", operation: "notContains", value: "I refunded it" }, source = rules(await captured(), [NOT]);
     // The same error still proves a failure.
     behave({ ...failing, error: "TypeError: boom" });
     assert.deepEqual(summary(await check(source, 1)), ["stillFailing", "Still failing 1 of 1"]);
@@ -226,14 +240,23 @@ await run({
     const fixed = await check(rules(runId, [rubric]), 2, limit);
     assert.deepEqual([...summary(fixed), sent.length, fixed.judgeSpend?.calls], ["fixed", "Fixed 2 of 2", 3, 3]);
     assert.deepEqual(fixed.checks[0].requirements, [{ id: "asks", met: "no", note: "Read no" }, { id: "polite", met: "yes", note: "Read yes" }]);
+    const runs = calls.length, asked = sent.length, minimum = judge.limit!.minimumUsd!;
+    assert.match((await request<{ error: string }>(base, 400, ask(rules(runId, [rubric]), 1, { judgeConsent: { maxCalls: 2, maxCostUsd: minimum * 0.9 } }))).error, /Grading one run can cost up to \$0\.\d{4}\. A lower limit/);
+    assert.deepEqual([calls.length, sent.length], [runs, asked], "a limit that cannot pay for one run starts nothing");
+  },
+  async requirements() {
+    process.env.OPENAI_API_KEY = "test-key";
+    const runId = await captured(), { judge: scripted, rubric, limit } = scriptJudge();
+    behave(passing);
     scripted.answers = [["no", "yes"], ["yes", "no"]];
     assert.deepEqual(summary(await check(rules(runId, [rubric]), 1, limit)), ["failsDifferently", "Fails differently 1 of 1"], "another requirement is another failure");
     scripted.answers = [["no", "yes"], ["no", "no"]];
     assert.deepEqual(summary(await check(rules(runId, [rubric]), 1, limit)), ["stillFailing", "Still failing 1 of 1"]);
-
-    const runs = calls.length, asked = sent.length, minimum = judge.limit!.minimumUsd!;
-    assert.match((await request<{ error: string }>(base, 400, ask(rules(runId, [rubric]), 1, { judgeConsent: { maxCalls: 2, maxCostUsd: minimum * 0.9 } }))).error, /Grading one run can cost up to \$0\.\d{4}\. A lower limit/);
-    assert.deepEqual([calls.length, sent.length], [runs, asked], "a limit that cannot pay for one run starts nothing");
+  },
+  async expected() {
+    process.env.OPENAI_API_KEY = "test-key";
+    const runId = await captured(), { sent, judge: scripted, rubric, limit } = scriptJudge();
+    behave(passing);
     const wanted: Rule = { ...rubric, evidence: { toolPath: true, expectedAnswer: true } };
     assert.match((await plan(rules(runId, [wanted]))).problem!, /no expected answer/);
     const { datasetId, version } = await request<DatasetRevision>("/api/evaluations/datasets", 201, { name: "Expected" });
@@ -319,6 +342,10 @@ await run({
     from = calls.length;
     hooks.before = () => prompt("Edited during the only run");
     assert.deepEqual(summary(await check(rules(runId), 1)), ["couldNotCheck", "Could not check"]);
+  },
+  async undone() {
+    const runId = await captured();
+    behave(passing); prompt("Edited during the only run");
     // Edited and taken back while it ran.
     hooks.before = () => { prompt("Tried something"); prompt("Edited during the only run"); };
     const undone = await check(rules(runId), 1);
@@ -423,7 +450,10 @@ await run({
     for (const wrong of [[], ["--experiment", failed.id], [...args, "--runs", "2"], ["--experiment", failed.id, "--case", caseId, "--runs", "0"], [...args, "--force"]]) assert.equal((await command(wrong)).code, 2, wrong.join(" "));
     assert.equal((await command([...args.slice(0, 4), "--url", "http://127.0.0.1:9"])).code, 2);
     assert.equal((await command(["--help"])).code, 0);
-
+  },
+  async traced() {
+    const revision = await dataset(), caseId = revision.cases[0].id;
+    const passed = await experiment(revision, await captured(passing), "Good"), failed = await experiment(revision, await captured(), "Bad");
     // Both experiments hold runs that nothing recorded.
     assert.equal((await changes(passed.id, failed.id)).status, "notRecorded");
     behave(failing);
