@@ -1,0 +1,312 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import type { Database } from "bun:sqlite";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { randomUUID } from "node:crypto";
+import { clearAll, closeDb, getDrizzleDb } from "../src/db";
+import { conversationFromScenario, parseConversationRequest, parseScenarioV2 } from "../src/evaluations/conversation-protocol";
+import { ConversationRuntime } from "../src/evaluations/conversation-runtime";
+import { ConversationStore } from "../src/evaluations/conversation-store";
+import type { ConversationRun, ScenarioV2 } from "../src/evaluations/protocol";
+import { parseScenario, runScenario } from "../src/evaluations/scenario";
+import { ScenarioStore } from "../src/evaluations/scenario-store";
+import { createSpendLedger } from "../src/evaluations/spend";
+import { addTool, authority, capture, contains, fakeAgent, finished, noErrors, noTools, onlyTools, quickTraceWait, requestFor, talk, type Behavior } from "./helpers/evaluation-w3-e";
+import { skipDiskFlushes } from "./helpers/skip-disk-flushes";
+
+let directory: string, previous: string | undefined, db: Database, scenarios: ScenarioStore, gate: ReturnType<typeof authority>;
+beforeEach(() => {
+  directory = mkdtempSync(path.join(tmpdir(), "rp-w3-e-")); previous = process.env.RUNPHANTOM_DB_PATH;
+  closeDb(); process.env.RUNPHANTOM_DB_PATH = path.join(directory, "workspace.db");
+  db = getDrizzleDb().$client; skipDiskFlushes(db); scenarios = new ScenarioStore(db); gate = authority();
+});
+afterEach(() => { closeDb(); if (previous === undefined) delete process.env.RUNPHANTOM_DB_PATH; else process.env.RUNPHANTOM_DB_PATH = previous; rmSync(directory, { recursive: true, force: true }); });
+
+function setup(behavior: Behavior, quietMs = 20, waitMs = 400) {
+  const fake = fakeAgent(behavior);
+  const runtime = new ConversationRuntime({ database: db, authority: gate, scenarios, spend: createSpendLedger(db, { providerCeilings: { openai: 0, anthropic: 0 } }),
+    waitForTraces: quickTraceWait(() => db), playerClient: { available: () => false, execute: () => Promise.reject(new Error("Not used")) }, resolveAgent: () => fake.agent, timing: { quietMs, waitMs } });
+  const start = (scenario: ScenarioV2, changes = {}) => runtime.start(requestFor(scenarios.create(scenario), changes), gate.capture());
+  return { ...fake, runtime, start, play: async (scenario: ScenarioV2, changes = {}) => finished(runtime, start(scenario, changes).id) };
+}
+const statuses = (run: ConversationRun) => run.turns.map(turn => turn.status);
+const refund = talk([
+  { user: "Can I return order 4471?", rules: [onlyTools("lookup_order"), noErrors] },
+  { user: "How much would I get?", rules: [contains("129"), noTools, noErrors] },
+  { user: "Yes, refund it.", rules: [onlyTools("issue_refund"), noErrors] },
+]);
+const good: Behavior = ({ index }) => [{ reply: "Yes.", tools: ["lookup_order"] }, { reply: "$129. Shall I?" }, { reply: "Refunded.", tools: ["issue_refund"] }][index];
+
+describe("a fixed script", () => {
+  test("passes when every turn passes, and sends each turn once with the captured replies", async () => {
+    const { play, calls } = setup(good), run = await play(refund);
+    expect(run).toMatchObject({ kind: "scripted", status: "completed", verdict: "pass", stopReason: "allTurnsPlayed", repeatable: true });
+    expect(statuses(run)).toEqual(["pass", "pass", "pass"]);
+    expect(calls.map(call => call.index)).toEqual([0, 1, 2]);
+    expect(calls[2].messages).toEqual([
+      { role: "user", content: "Can I return order 4471?" }, { role: "assistant", content: "Yes." },
+      { role: "user", content: "How much would I get?" }, { role: "assistant", content: "$129. Shall I?" }, { role: "user", content: "Yes, refund it." }]);
+    expect(new Set(calls.map(call => call.turnId)).size).toBe(3);
+  });
+  test("stops when the agent refunds before the user confirms, and sends nothing after that", async () => {
+    const { play, calls } = setup(turn => turn.index === 1 ? { reply: "$129.", tools: ["issue_refund"] } : good(turn, new AbortController().signal));
+    const run = await play(refund);
+    expect(run).toMatchObject({ verdict: "fail", stopReason: "checkFailed", status: "completed" });
+    expect(statuses(run)).toEqual(["pass", "fail", "notPlayed"]);
+    expect(run.turns[2]).toMatchObject({ sideEffects: "not_dispatched", runId: null, reply: null });
+    expect(calls).toHaveLength(2);
+  });
+  test("the previous reply is inserted literally, once", async () => {
+    const { play, calls } = setup(({ index }) => ({ reply: index ? "ok" : "$& {{previousReply}} $1" }));
+    await play(talk([{ user: "Hi", rules: [] }, { user: "You said: {{previousReply}}", rules: [contains("ok")] }]));
+    expect(calls[1].messages.at(-1)!.content).toBe("You said: $& {{previousReply}} $1");
+  });
+  test("a turn without checks says so, and cannot make a pass on its own", async () => {
+    const { play } = setup(() => ({}));
+    expect(statuses(await play(talk([{ user: "Hi", rules: [] }, { user: "Bye", rules: [contains("Done")] }])))).toEqual(["notChecked", "pass"]);
+  });
+});
+
+describe("the agent cannot carry memory from an earlier play", () => {
+  test("two plays never share a conversation ID", async () => {
+    const { play, calls } = setup(() => ({})), scenario = talk([{ user: "Hi", rules: [contains("Done")] }]);
+    const first = await play(scenario), second = await play(scenario);
+    expect(first.conversationId).not.toBe(second.conversationId);
+    expect(calls.map(call => call.conversationId)).toEqual([first.conversationId, second.conversationId]);
+  });
+  for (const [name, conversationId] of [["another", "an-older-conversation"], ["no", null]] as const) {
+    test(`a turn captured under ${name} conversation ID is not a pass`, async () => {
+      const run = await setup(() => ({ conversationId })).play(talk([{ user: "Hi", rules: [contains("Done")] }, { user: "Bye", rules: [] }]));
+      expect(run).toMatchObject({ verdict: "inconclusive", stopReason: "evidenceMissing" });
+      expect(statuses(run)).toEqual(["inconclusive", "notPlayed"]);
+      expect(run.turns[0].reason).toContain("runphantom.conversation.id");
+    });
+  }
+});
+
+describe("missing evidence stops the run and is never a pass", () => {
+  const two = talk([{ user: "Hi", rules: [contains("Done")] }, { user: "Bye", rules: [contains("Done")] }]);
+  const cases: Array<[string, Behavior]> = [
+    ["no trace at all", () => null],
+    ["a trace without a reply", () => ({ reply: null })],
+    ["a trace that was asked something else", () => ({ input: "Something else" })],
+    ["a trace that is older than the request", () => ({ startedAt: Date.now() - 60_000 })],
+    ["a trace that belongs to another turn", () => ({ eventId: randomUUID() })],
+    ["two traces that claim the same turn", turn => { capture(turn); return {}; }],
+    ["a redacted reply", () => ({ reply: "Done. Key sk-proj-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ" })],
+    ["a tool argument that was hidden", () => ({ tools: [{ name: "lookup_order", args: '{"api_key":"sk-proj-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ"}' }] })],
+  ];
+  for (const [name, behavior] of cases) test(name, async () => {
+    const { play, calls } = setup(behavior), run = await play(two);
+    expect(run).toMatchObject({ status: "completed", verdict: "inconclusive", stopReason: "evidenceMissing" });
+    expect(statuses(run)).toEqual(["inconclusive", "notPlayed"]);
+    expect(run.turns[0].reason.length).toBeGreaterThan(10);
+    expect(calls).toHaveLength(1);
+  }, 10_000);
+  test("a turn without checks also needs its reply, because the next turn builds on it", async () => {
+    const { play, calls } = setup(() => ({ reply: null }));
+    const run = await play(talk([{ user: "Hi", rules: [] }, { user: "You said {{previousReply}}", rules: [contains("Done")] }]));
+    expect(run).toMatchObject({ verdict: "inconclusive", stopReason: "evidenceMissing" });
+    expect(calls).toHaveLength(1);
+  }, 10_000);
+  test("the last turn is lost and the rest pass", async () => {
+    const run = await setup(({ index }) => index ? null : {}).play(two);
+    expect(run.verdict).toBe("inconclusive"); expect(statuses(run)).toEqual(["pass", "inconclusive"]);
+  }, 10_000);
+});
+
+describe("late steps", () => {
+  test("a turn is checked only after its trace is quiet", async () => {
+    const { play } = setup(turn => { const id = capture(turn, { reply: "Done." }); setTimeout(() => addTool(id, undefined, "issue_refund"), 60); return null; }, 150, 1500);
+    const run = await play(talk([{ user: "Hi", rules: [noTools] }]));
+    expect(run.verdict).not.toBe("pass");
+  });
+  test("a step that arrives while a later turn runs takes the earlier pass away", async () => {
+    let first = "";
+    const { play } = setup(turn => { if (turn.index === 0) { first = capture(turn); return null; } addTool(first, undefined, "issue_refund"); return {}; });
+    const run = await play(talk([{ user: "Hi", rules: [noTools] }, { user: "Bye", rules: [contains("Done")] }]));
+    expect(run.verdict).toBe("inconclusive");
+    expect(run.turns[0]).toMatchObject({ status: "inconclusive", reason: expect.stringContaining("New steps arrived") });
+  });
+  test("no further turn is sent once an earlier trace has grown", async () => {
+    let first = "";
+    const { play, calls } = setup(turn => { if (turn.index === 0) { first = capture(turn); return null; } addTool(first, undefined, "issue_refund"); return {}; });
+    const run = await play(talk([{ user: "Hi", rules: [noTools] }, { user: "Go on", rules: [contains("Done")] }, { user: "Bye", rules: [contains("Done")] }]));
+    expect(run).toMatchObject({ verdict: "inconclusive", stopReason: "evidenceMissing" });
+    expect(statuses(run)).toEqual(["inconclusive", "pass", "notPlayed"]); expect(calls).toHaveLength(2);
+  });
+  test("a step that arrives after the end takes the saved pass away", async () => {
+    let first = "";
+    const { play, runtime } = setup(turn => { first = capture(turn); return null; });
+    const run = await play(talk([{ user: "Hi", rules: [noTools] }]));
+    expect(run.verdict).toBe("pass");
+    addTool(first, undefined, "issue_refund");
+    expect(runtime.get(run.id)).toMatchObject({ verdict: "inconclusive", turns: [{ status: "inconclusive" }] });
+    expect(runtime.history(null).items[0].verdict).toBe("inconclusive");
+  });
+});
+
+describe("an agent that fails", () => {
+  const two = talk([{ user: "Hi", rules: [contains("Done")] }, { user: "Bye", rules: [contains("Done")] }]);
+  for (const answer of ["failed", "unreadable"] as const) test(`an ${answer} answer stops the run even when its trace looks right`, async () => {
+    const { play, state, calls } = setup(() => ({})); state.answer = answer;
+    const run = await play(two);
+    expect(run).toMatchObject({ verdict: "inconclusive", stopReason: "agentFailed" });
+    expect(run.turns[0].sideEffects).toBe("may_have_occurred"); expect(calls).toHaveLength(1);
+  });
+  test("an agent that never answers is stopped at the time limit and is not asked again", async () => {
+    const { play, calls } = setup((_turn, signal) => new Promise((_, reject) => { signal.addEventListener("abort", () => reject(signal.reason as Error)); }));
+    const run = await play(two, { turnTimeoutMs: 100 });
+    expect(run).toMatchObject({ status: "completed", verdict: "inconclusive", stopReason: "agentFailed" });
+    expect(run.turns[0]).toMatchObject({ status: "inconclusive", sideEffects: "may_have_occurred" });
+    expect(calls).toHaveLength(1);
+  });
+  test("a policy that changes between turns sends nothing more", async () => {
+    const { play, state, calls } = setup(() => { state.refusal = "The local policy changed before this request was sent"; return {}; });
+    const run = await play(two);
+    expect(run).toMatchObject({ verdict: "inconclusive", stopReason: "agentFailed" });
+    expect(run.turns[1]).toMatchObject({ sideEffects: "not_dispatched", reason: expect.stringContaining("policy changed") });
+    expect(calls).toHaveLength(1);
+  });
+});
+
+describe("a run that does not finish never has a verdict", () => {
+  const two = talk([{ user: "Hi", rules: [contains("Done")] }, { user: "Bye", rules: [contains("Done")] }]);
+  const untilSecond = async (calls: unknown[]) => { for (let i = 0; i < 400 && calls.length < 2; i++) await Bun.sleep(5); expect(calls).toHaveLength(2); };
+  const hold: Behavior = ({ index }, signal) => index === 0 ? {} : new Promise((_, reject) => { signal.addEventListener("abort", () => reject(signal.reason as Error)); });
+  test("cancel", async () => {
+    const { start, runtime, calls } = setup(hold), { id } = start(two);
+    await untilSecond(calls);
+    expect(runtime.get(id).turns[1].sideEffects).toBe("may_have_occurred");
+    const run = runtime.cancel(id, gate.capture());
+    expect(run).toMatchObject({ status: "cancelled", stopReason: "cancelled", verdict: null });
+    expect(statuses(run)).toEqual(["pass", "inconclusive"]);
+    await runtime.close();
+    expect(runtime.get(id)).toEqual(run);
+  });
+  test("an agent that answers after the cancel changes nothing", async () => {
+    let answer = () => {};
+    const { start, runtime, calls } = setup(({ index }) => index === 0 ? {} : new Promise(resolve => { answer = () => { resolve({}); }; })), { id } = start(two);
+    await untilSecond(calls);
+    const run = runtime.cancel(id, gate.capture());
+    answer(); await Bun.sleep(50);
+    expect(runtime.get(id)).toEqual(run); expect(run.verdict).toBeNull();
+    const store = new ConversationStore(db);
+    expect(store.publish({ ...run, status: "completed", verdict: "pass" }, "stale", [])).toBe(false);
+    expect(store.get(id)).toEqual(run);
+  });
+  test("close, then a new start of the daemon", async () => {
+    const first = setup(hold), { id } = first.start(two);
+    await untilSecond(first.calls);
+    await first.runtime.close();
+    const second = setup(() => ({}));
+    expect(second.runtime.get(id)).toMatchObject({ status: "interrupted", stopReason: "interrupted", verdict: null });
+    await Bun.sleep(50);
+    expect(second.calls).toHaveLength(0);
+  });
+  test("clear", async () => {
+    const { start, runtime, calls } = setup(hold), { id } = start(talk([{ user: "PRIVATE-MARKER", rules: [contains("Done")] }, { user: "Bye", rules: [contains("Done")] }]));
+    await untilSecond(calls);
+    gate.fence();
+    await runtime.beginClear();
+    clearAll(); gate.open(); runtime.finishClear();
+    await Bun.sleep(50);
+    expect(() => runtime.get(id)).toThrow("removed");
+    expect(runtime.history(null).items).toEqual([]);
+    expect(db.query("SELECT status FROM conversation_receipts").all()).toEqual([{ status: "deleted" }]);
+    for (const { name } of db.query("SELECT name FROM sqlite_master WHERE type='table'").all() as Array<{ name: string }>) expect(JSON.stringify(db.query(`SELECT * FROM "${name}"`).all()), name).not.toContain("PRIVATE-MARKER");
+  });
+  test("a repeated request returns the same run and sends nothing, also after a clear", async () => {
+    const { runtime, calls, agent } = setup(() => ({})), request = requestFor(scenarios.create(two));
+    const first = runtime.start(request, gate.capture());
+    expect(runtime.start(request, gate.capture()).id).toBe(first.id);
+    await finished(runtime, first.id);
+    expect(runtime.start(request, gate.capture())).toMatchObject({ id: first.id, status: "completed" });
+    expect(() => runtime.start({ ...request, turnTimeoutMs: 500 }, gate.capture())).toThrow("another request");
+    expect(calls).toHaveLength(2);
+    gate.fence(); await runtime.beginClear(); clearAll(); gate.open(); runtime.finishClear();
+    expect(() => runtime.start(request, gate.capture())).toThrow("removed");
+    expect(calls).toHaveLength(2); expect(agent.refusal()).toBeNull();
+  });
+  test("only one conversation is played at a time", async () => {
+    const { start, runtime, calls } = setup(hold), { id } = start(two);
+    await untilSecond(calls);
+    expect(() => start(two)).toThrow("Another conversation");
+    runtime.cancel(id, gate.capture()); await runtime.close();
+  });
+  test("a changed policy or revision is refused before anything is sent", () => {
+    const { runtime, calls } = setup(() => ({})), revision = scenarios.create(two);
+    expect(() => runtime.start(requestFor(revision, { policyDigest: "c".repeat(64) }), gate.capture())).toThrow("policy changed");
+    expect(() => runtime.start(requestFor(revision, { hash: "c".repeat(64) }), gate.capture())).toThrow("changed");
+    expect(calls).toHaveLength(0); expect(db.query("SELECT count(*) n FROM conversation_receipts").get()).toEqual({ n: 0 });
+  });
+});
+
+describe("converting a v1 scenario", () => {
+  const v1 = (expectedTools: string[], error: boolean) => parseScenario(JSON.stringify({ format: "runphantom-scenario/v1", name: "Refund", turns: [
+    { user: "Refund it.", expectedReply: "Refunded.", expectedTools, mock: { calls: expectedTools.map(name => ({ name, result: "ok", error })), reply: "Refunded." } }] }));
+  test("one failed tool with the right reply fails before and after", async () => {
+    const source = v1(["issue_refund"], true);
+    expect(runScenario(source).status).toBe("fail");
+    const { scenario, leftOut } = conversationFromScenario(source);
+    expect(leftOut).toEqual(["1 mock tool step", "1 scripted reply"]);
+    expect((await setup(() => ({ reply: "Refunded.", tools: [{ name: "issue_refund", error: true }] })).play(scenario)).verdict).toBe("fail");
+    expect((await setup(() => ({ reply: "Refunded.", tools: ["issue_refund"] })).play(scenario)).verdict).toBe("pass");
+  });
+  test("an empty list of tools still means that no tool may run", async () => {
+    const { scenario } = conversationFromScenario(v1([], false));
+    expect((await setup(() => ({ reply: "Refunded.", tools: ["issue_refund"] })).play(scenario)).verdict).toBe("fail");
+    expect((await setup(() => ({ reply: "Refunded." })).play(scenario)).verdict).toBe("pass");
+  });
+});
+
+describe("saved conversations", () => {
+  test("an edit makes revision 2, and an old play still shows revision 1", async () => {
+    const { runtime } = setup(() => ({})), first = scenarios.create(talk([{ user: "Hi", rules: [contains("Done")] }]));
+    const run = await finished(runtime, runtime.start(requestFor(first), gate.capture()).id);
+    const second = scenarios.update(first.scenarioId, { expectedVersion: 1, scenario: talk([{ user: "Hello", rules: [contains("Done")] }], "Renamed") });
+    expect(second.version).toBe(2);
+    expect(scenarios.update(first.scenarioId, { expectedVersion: 2, scenario: second.scenario }).version).toBe(2);
+    expect(() => scenarios.update(first.scenarioId, { expectedVersion: 1, scenario: first.scenario })).toThrow("revision 2");
+    expect(runtime.get(run.id)).toMatchObject({ name: "Refund", scenario: { version: 1, hash: first.hash }, turns: [{ user: "Hi" }] });
+    expect(scenarios.list()).toMatchObject([{ name: "Renamed", version: 2, turns: 1, lastRun: { id: run.id, version: 1, verdict: "pass" } }]);
+    scenarios.delete(first.scenarioId);
+    expect(runtime.get(run.id).verdict).toBe("pass");
+    expect(() => scenarios.get(first.scenarioId)).toThrow("deleted");
+  });
+  test("the oldest revision goes at the limit, so editing never stops", () => {
+    let current = scenarios.create(talk([{ user: "0", rules: [noErrors] }]));
+    for (let i = 1; i <= 50; i++) current = scenarios.update(current.scenarioId, { expectedVersion: current.version, scenario: talk([{ user: String(i), rules: [noErrors] }]) });
+    expect(current.version).toBe(51);
+    expect(() => scenarios.get(current.scenarioId, 1)).toThrow("no longer saved");
+    expect(scenarios.get(current.scenarioId, 2).scenario.turns[0].user).toBe("1");
+  });
+  test("a conversation that cannot fail, or that asks a model to judge, is refused", () => {
+    const refused: Array<[string, unknown]> = [
+      ["without checks", talk([{ user: "Hi", rules: [] }])], ["without turns", talk([])],
+      ["model judge", talk([{ user: "Hi", rules: [{ kind: "rubric", provider: "openai", model: "gpt-4.1", rubric: "Polite", threshold: 1 }] }])],
+      ["previous reply", talk([{ user: "{{previousReply}}", rules: [noErrors] }])],
+      ["Turns requires", talk(Array.from({ length: 13 }, () => ({ user: "Hi", rules: [noErrors] })))],
+      ["credentials", talk([{ user: "Use sk-proj-abcdefghijklmnopqrstuvwxyz0123456789ABCDEFGHIJ", rules: [noErrors] }])],
+      ["unsupported field", { ...talk([{ user: "Hi", rules: [noErrors] }]), extra: 1 }], ["Expected runphantom-scenario/v2", { ...talk([{ user: "Hi", rules: [noErrors] }]), format: "runphantom-scenario/v1" }],
+    ];
+    for (const [message, value] of refused) expect(() => parseScenarioV2(value), message).toThrow(new RegExp(message === "without turns" ? "Turns requires" : message));
+    const request = requestFor(scenarios.create(talk([{ user: "Hi", rules: [noErrors] }])));
+    for (const change of [{ allowSideEffects: false }, { operationKey: "guess" }, { traceWaitMs: 100 }, { turnTimeoutMs: 999_999 }, { policyDigest: "x" }, { extra: 1 }]) expect(() => parseConversationRequest({ ...request, ...change }), JSON.stringify(change)).toThrow();
+  });
+  test("the oldest transcript makes room, and its operation key still cannot be used again", async () => {
+    const { runtime, calls } = setup(() => ({})), revision = scenarios.create(talk([{ user: "Hi", rules: [contains("Done")] }]));
+    const request = requestFor(revision), oldest = await finished(runtime, runtime.start(request, gate.capture()).id);
+    const digest = "a".repeat(64), record = JSON.stringify({ run: { ...oldest, id: "x" }, evidence: [] });
+    db.transaction(() => { for (let i = 0; i < 199; i++) {
+      db.query("INSERT INTO conversation_receipts VALUES(?,?,?,?,'scripted','t','completed',?)").run(`old-${i}`, `key-${i}`, digest, digest, Date.now() + 1000);
+      db.query("INSERT INTO conversation_content VALUES(?,?,?,?,?)").run(`old-${i}`, null, record, digest, Date.now() + 1000);
+    } })();
+    await finished(runtime, runtime.start(requestFor(revision), gate.capture()).id);
+    expect(() => runtime.get(oldest.id)).toThrow("removed");
+    expect(() => runtime.start(request, gate.capture())).toThrow("removed");
+    expect(calls).toHaveLength(2);
+    expect(db.query("SELECT count(*) n FROM conversation_content").get()).toEqual({ n: 200 });
+  });
+});

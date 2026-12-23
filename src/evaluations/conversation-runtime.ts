@@ -1,0 +1,126 @@
+import { createHash, randomUUID } from "node:crypto";
+import type { Database } from "bun:sqlite";
+import { registeredConversationAgent, type ConversationAgent } from "./conversation-agent";
+import { newTurn, playConversation, type Script } from "./conversation-coordinator";
+import { createPlayer, type PlayerClient } from "./conversation-player";
+import { CONVERSATION_LIMITS as C, parseConversationRequest, parsePlayedRequest, PREVIOUS_REPLY, type ConversationHistory, type ConversationRecord } from "./conversation-protocol";
+import { ConversationStore, type Admission } from "./conversation-store";
+import type { GenerationAuthority } from "./guarded-router";
+import type { ConversationRequest, PlayedConversationRequest } from "./protocol";
+import type { ScenarioStore } from "./scenario-store";
+import type { SpendLedger } from "./spend";
+import type { WaitForTraces } from "./trace-wait";
+import { EvaluationError } from "./validation";
+
+export interface ConversationRuntimeOptions {
+  database: Database; authority: GenerationAuthority; scenarios: ScenarioStore; spend: SpendLedger; waitForTraces: WaitForTraces; playerClient: PlayerClient;
+  resolveAgent?: (endpointName: string, runId: string) => ConversationAgent;
+  /** Tests shorten these. A request can only choose a wait inside the public limits. */
+  timing?: { quietMs: number; waitMs: number };
+}
+interface Job { controller: AbortController; done: Promise<void> }
+type Prepared = Pick<ConversationRecord, "name" | "scenario" | "turns"> & { script: Script };
+
+/** Plays one conversation at a time. A turn is sent once, whatever happens to its answer. */
+export class ConversationRuntime {
+  readonly #store: ConversationStore;
+  readonly #jobs = new Map<string, Job>();
+  #stopping = false;
+
+  constructor(private readonly options: ConversationRuntimeOptions) {
+    this.#store = new ConversationStore(options.database);
+    try { this.#store.recover(); }
+    catch (error) { console.error("[runphantom] An unfinished conversation could not be marked as interrupted. It will not continue.", error); }
+  }
+
+  /** What the player cost comes from the ledger, because a stopped run may have been charged after its last record. */
+  #priced<T extends Pick<ConversationRecord, "id" | "kind" | "playerCostUsd">>(run: T): T {
+    if (run.kind !== "played") return run;
+    const { chargedMicrousd, unknownCostCalls } = this.options.spend.operation(run.id);
+    return { ...run, playerCostUsd: unknownCostCalls ? null : chargedMicrousd / 1_000_000 };
+  }
+  get(id: string): ConversationRecord { return this.#priced(this.#store.get(id)); }
+  history(scenarioId: string | null): ConversationHistory {
+    const { items, hasMore } = this.#store.history(scenarioId);
+    return { items: items.map(item => this.#priced(item)), hasMore };
+  }
+
+  start(body: unknown, generation: symbol): ConversationRecord {
+    const request = parseConversationRequest(body);
+    return this.#start("scripted", request, generation, () => {
+      const revision = this.options.scenarios.get(request.scenarioId, request.version);
+      if (revision.hash !== request.hash) throw new EvaluationError("This conversation changed. Open the latest revision before playing it.", 409);
+      const { name, turns } = revision.scenario;
+      return { name, scenario: { id: revision.scenarioId, version: revision.version, hash: revision.hash }, turns: turns.map((turn, index) => newTurn(index, turn.user)),
+        script: { async next(index, messages) {
+          if (index === turns.length) return { stopReason: "allTurnsPlayed" };
+          const { user, rules } = turns[index];
+          return { user: user.replace(PREVIOUS_REPLY, () => messages.at(-1)!.content), rules };
+        } } };
+    });
+  }
+
+  startPlayed(body: unknown, generation: symbol): ConversationRecord {
+    const request = parsePlayedRequest(body), { everyTurnRules, finalRules } = request;
+    return this.#start("played", request, generation, id => {
+      const player = createPlayer(request, id, this.options.playerClient, this.options.spend);
+      player.preflight();
+      return { name: request.name, scenario: null, turns: [newTurn(0, request.opening)],
+        script: { async next(index, messages, signal) {
+          if (index === 0) return { user: request.opening, rules: everyTurnRules };
+          // The player is also asked after the last allowed turn, because only its answer tells whether it was finished.
+          const move = await player.move(messages, signal);
+          if (move.kind === "stopped") return { stopReason: move.stopReason, detail: move.detail, unfinished: true };
+          if (move.kind === "done") return { stopReason: "playerFinished", finalRules };
+          return index === request.maxTurns ? { stopReason: "turnLimit", finalRules, unfinished: true } : { user: move.text, rules: everyTurnRules };
+        } } };
+    });
+  }
+
+  #start(kind: ConversationRecord["kind"], request: ConversationRequest | PlayedConversationRequest, generation: symbol, prepare: (id: string) => Prepared): ConversationRecord {
+    const { database: db, authority, waitForTraces, resolveAgent = registeredConversationAgent, timing } = this.options;
+    if (this.#stopping) throw new EvaluationError("Run Phantom is clearing its data or closing", 409);
+    authority.assertCurrent(generation);
+    const admission: Admission = { operationKey: request.operationKey, policyDigest: request.policyDigest, requestDigest: createHash("sha256").update(JSON.stringify([kind, request])).digest("hex") };
+    // A lost answer is recovered with the same key, also when the policy has changed since.
+    const prior = this.#store.find(admission);
+    if (prior) return this.#priced(prior);
+    const id = randomUUID(), agent = resolveAgent(request.endpointName, id);
+    if (agent.policyDigest !== request.policyDigest) throw new EvaluationError("The agent's policy changed. Review it before playing.", 409);
+    this.#store.assertIdle();
+    const { script, ...content } = prepare(id);
+    const { run, token, reused } = this.#store.admit({ id, kind, ...content, conversationId: randomUUID(), endpointName: request.endpointName, status: "running", verdict: null,
+      repeatable: kind === "scripted", stopReason: null, playerCostUsd: null, createdAt: Date.now(), completedAt: null }, admission);
+    if (reused) return this.#priced(run);
+
+    const controller = new AbortController(), assertCurrent = () => authority.assertCurrent(generation);
+    const done = playConversation(structuredClone(run), { db, agent, script, signal: controller.signal, waitForTraces, assertCurrent, publish: (next, evidence) => this.#store.publish(next, token, evidence),
+      turnTimeoutMs: request.turnTimeoutMs ?? C.TURN_MS, traceWaitMs: timing?.waitMs ?? request.traceWaitMs ?? C.WAIT_MS, quietMs: timing?.quietMs ?? C.QUIET_MS })
+      .catch(() => {
+        // After a clear or a lost lease nothing may be written. The clear, or the next start, ends the record.
+        try { assertCurrent(); this.#store.stop(id, "interrupted"); } catch { /* The next owner recovers it. */ }
+      }).finally(() => { this.#jobs.delete(id); });
+    this.#jobs.set(id, { controller, done });
+    return this.#priced(run);
+  }
+
+  cancel(id: string, generation: symbol): ConversationRecord {
+    this.options.authority.assertCurrent(generation);
+    const run = this.#store.stop(id, "cancelled");
+    this.#jobs.get(id)?.controller.abort();
+    return this.#priced(run);
+  }
+
+  async #drain(): Promise<string[]> {
+    this.#stopping = true;
+    const active = [...this.#jobs];
+    for (const [, job] of active) job.controller.abort();
+    await Promise.allSettled(active.map(([, job]) => job.done));
+    return active.map(([id]) => id);
+  }
+  async beginClear(): Promise<void> { await this.#drain(); }
+  finishClear(): void { this.#stopping = false; }
+  async close(): Promise<void> {
+    for (const id of await this.#drain()) try { this.#store.stop(id, "interrupted"); } catch { /* The next start recovers it. */ }
+  }
+}
