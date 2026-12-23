@@ -708,3 +708,23 @@ test("row text stays in the middle of its row on a touch tablet", async ({ brows
   expect(Math.abs(row.y + row.height / 2 - (name.y + name.height / 2))).toBeLessThan(2);
   await tablet.close();
 });
+
+test("many folders can be scrolled on a phone, and a run without input shows its ID", async ({ page, runPhantom }) => {
+  await seedThree(runPhantom.url);
+  for (let index = 0; index < 14; index++) expect((await page.request.post(`${runPhantom.url}/api/saved-runs/folders`, { data: { name: `Folder ${index}` } })).ok()).toBe(true);
+  await page.setViewportSize({ width: 390, height: 664 });
+  await page.goto(`${runPhantom.url}/runs/${CHEAP}`);
+  await page.getByRole("button", { name: "More actions" }).click();
+  await page.getByRole("menuitem", { name: "Save", exact: true }).click();
+  const folders = page.getByRole("dialog", { name: /folder$/ }), box = (await folders.boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(664);
+  await folders.getByRole("button", { name: "Remove from saved" }).scrollIntoViewIfNeeded();
+  await expect(folders.getByRole("button", { name: "Remove from saved" })).toBeInViewport({ ratio: 1 });
+
+  const bare = "a1000000000000000000000000000009", at = String(BigInt(Date.now()) * 1_000_000n);
+  await fetch(`${runPhantom.url}/v1/traces`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans: [{ traceId: bare, spanId: spanHex(1), name: "bare", startTimeUnixNano: at, endTimeUnixNano: at, status: { code: 1 }, attributes: [{ key: "gen_ai.operation.name", value: { stringValue: "invoke_agent" } }] }] }] }] }) });
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(`${runPhantom.url}/runs`);
+  await expect(page.locator(`[role=row][data-run-id="${bare}"] [data-run-short-id]`)).toBeVisible();
+  await expect(page.locator(`[role=row][data-run-id="${CHEAP}"] [data-run-short-id]`)).toBeHidden();
+});
