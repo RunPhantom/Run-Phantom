@@ -17,13 +17,6 @@
 .conversation-turn-actions { display: flex; margin-left: auto; margin-block: -6px; }
 .conversation-page .conversation-insert { justify-self: start; min-height: 28px; margin-top: -10px; }
 .conversation-check-editor { display: grid; gap: 8px; grid-template-columns: minmax(0, 1fr); }
-.conversation-check-editor > ul { border: 1px solid var(--rp-line); border-radius: var(--rp-radius-sm); }
-.conversation-check-editor > ul > li { display: flex; align-items: center; gap: 4px; padding-right: 4px; }
-.conversation-check-editor > ul > li + li { border-top: 1px solid var(--rp-line-muted); }
-.conversation-page .conversation-sentence { flex: 1; min-width: 0; padding: 8px 12px; text-align: left; font-size: 13px; line-height: 20px; color: var(--rp-ink); }
-.conversation-sentence:hover { color: var(--rp-blue); }
-.conversation-check-form { display: grid; gap: 12px; padding: 0 14px 14px; border: 1px solid var(--rp-wash-border); border-radius: var(--rp-radius-sm); background: var(--rp-canvas-blue); }
-.conversation-check-form fieldset { border-top: 0; }
 .conversation-quick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .conversation-problem { color: var(--rp-danger); font-size: 13px; line-height: 20px; }
 .conversation-check-list { display: grid; gap: 4px; margin-left: 60px; padding-left: 16px; list-style: disc; font-size: 13px; line-height: 20px; color: var(--rp-ink-soft); }
@@ -110,8 +103,9 @@
   .conversation-table tbody td:not(:has(button)):last-of-type, .conversation-table tbody td:nth-of-type(2) { text-align: right; }
 }
 @media (pointer: coarse), (max-width: 600px) {
-  .conversation-page .conversation-turn-actions button, .conversation-page .conversation-check-editor li button[aria-label^="Remove"] { min-width: 44px; min-height: 44px; }
+  .conversation-page .conversation-turn-actions button, .conversation-page .conversation-check-editor .check-row-remove { min-width: 44px; min-height: 44px; }
   .conversation-page .conversation-turn-head > a, .conversation-page .conversation-table tbody th a { display: inline-flex; align-items: center; min-height: 44px; }
   .conversation-page .conversation-revision { min-height: 44px; }
   .conversation-page .conversation-turn-actions { margin-block: 0; }
 }
+.conversation-check-editor .check-row-form .flex > button { flex: none; white-space: nowrap; }

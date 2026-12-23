@@ -34,14 +34,20 @@ test("write a conversation, play it and see the early refund stop it", async ({ 
     const second = page.getByRole("list", { name: "Script" }).locator("> li").nth(1);
     await second.getByRole("radio", { name: "Contains" }).click();
     await second.getByLabel("Text in the reply of turn 2").fill("$129");
-    await second.getByRole("button", { name: "No tool runs" }).click();
-    await expect(second.getByRole("button", { name: "Edit check: No tool runs" })).toBeVisible();
+    await second.getByRole("button", { name: "No tool is called" }).click();
+    await expect(second.getByRole("list", { name: "Checks, turn 2" })).toContainText("No tool is called");
     const third = page.getByRole("list", { name: "Script" }).locator("> li").nth(2);
     await third.getByRole("button", { name: "Add check" }).click();
-    await third.getByLabel("Rule type").selectOption("tools"); await third.getByLabel("Tool names").fill("issue_refund");
+    const picker = page.getByRole("dialog", { name: "Add a check" });
+    await picker.getByLabel("Search checks").fill("judge"); await expect(picker.getByText(/No check matches/)).toBeVisible();
+    await picker.getByLabel("Search checks").fill(""); await picker.getByRole("button", { name: /^A tool is called At least once/ }).click();
+    await page.keyboard.type("issue_refund"); await third.getByRole("button", { name: "Done", exact: true }).click();
+    // A name that was typed but not added is pointed out, never dropped.
+    await page.getByRole("button", { name: "Save and play" }).click();
+    await expect(page.getByRole("alert").first()).toContainText("Turn 3: Add the tool “issue_refund” or clear it."); await expect(third.getByLabel("Another tool")).toBeFocused();
+    await page.keyboard.press("Enter"); await expect(third.getByRole("list", { name: "Checks, turn 3" })).toContainText("issue_refund is called");
     await page.screenshot({ path: testInfo.outputPath("editor.png"), fullPage: true });
 
-    // The open check is finished by saving, not lost.
     await page.getByRole("button", { name: "Save and play" }).click();
     const dialog = page.getByRole("dialog");
     await expect(dialog).toContainText("up to 3 messages from revision 1");
@@ -56,7 +62,7 @@ test("write a conversation, play it and see the early refund stop it", async ({ 
     await expect(verdict(page)).toContainText("A check failed at turn 2. Turn 3 was not sent.");
     const turns = result(page).getByRole("list", { name: "Conversation" }).locator("> li");
     await expect(turns.nth(0)).toContainText("Passed"); await expect(turns.nth(2)).toContainText("Not sent");
-    await expect(turns.nth(1).getByRole("list", { name: "Checks of turn 2" }).locator("li").first()).toContainText("No tool runs");
+    await expect(turns.nth(1).getByRole("list", { name: "Checks of turn 2" }).locator("li").first()).toContainText("No tool is called");
     await expect(turns.nth(1).getByRole("link", { name: "Open the run of turn 2" })).toHaveAttribute("href", /\/runs\/[0-9a-f]{32}/);
     expect(calls).toHaveLength(2);
     await fits(page); await page.screenshot({ path: testInfo.outputPath("failed.png"), fullPage: true });
@@ -190,7 +196,7 @@ test("start from a captured run and from a scenario file", async ({ page, runPha
   for (const width of [390, 1440]) { await page.setViewportSize({ width, height: 900 }); await fits(page); await page.screenshot({ path: testInfo.outputPath(`file-saved-${width}.png`), animations: "disabled" }); }
   await saved.getByRole("link", { name: "Open it" }).click();
   await expect(page.getByLabel("Exact reply of turn 1")).toHaveValue("Shall I?");
-  for (const name of ["No tool runs", "No step fails"]) await expect(page.getByRole("button", { name: `Edit check: ${name}` })).toBeVisible();
+  for (const name of ["No tool is called", "No step fails"]) await expect(page.getByRole("list", { name: "Checks, turn 1" })).toContainText(name);
 });
 
 test("a model plays the user only with a budget, and says why when it cannot", async ({ page, runPhantom }, testInfo) => {
@@ -235,7 +241,7 @@ for (const [width, theme] of [[1440, "dark"], [390, "dark"], [390, "light"]] as 
       await tabTo(page, dialog.getByRole("button", { name: /^Send/ })); await page.keyboard.press("Enter");
       await expect(result(page).getByRole("heading", { name: "Result", exact: true })).toBeFocused();
       await expect(verdict(page)).toContainText("A check failed at turn 2.", { timeout: 20_000 });
-      await expect(result(page)).toContainText("It ran 2 tools.");
+      await expect(result(page)).toContainText("Tools were called 2 times. The limit is 0.");
       await fits(page); await page.screenshot({ path: testInfo.outputPath(`result-${width}-${theme}.png`), animations: "disabled" });
       await tabTo(page, result(page).getByRole("link", { name: "Open the run of turn 2" })); await page.keyboard.press("Enter");
       await expect(page).toHaveURL(/\/runs\//);
@@ -265,7 +271,7 @@ test("loading, a failed list and long text stay readable", async ({ page, reques
 
 test("a played conversation says that results vary, what it cost and why it stopped", async ({ page, runPhantom }, testInfo) => {
   const turn = (index: number, user: string, reply: string, status: "pass" | "fail") => ({ index, turnId: `turn-${index}`, user, reply, runId: `run-${index}`, status, reason: "", rules: [{ kind: "output", operation: "contains", value: "refunded" }], sideEffects: "may_have_occurred",
-    checks: [{ status, source: "code", evaluatorVersion: "code:2", score: null, reason: "Applied contains", actual: reply, expected: "refunded", spanIds: [], redacted: false, truncated: false }] });
+    checks: [{ status, source: "code", evaluatorVersion: "code:2", score: null, reason: "The response does not contain the expected text.", actual: reply, expected: "refunded", spanIds: [], redacted: false, truncated: false }] });
   const base = { kind: "played", name: "Impatient refund", conversationId: "c", endpointName: "support-agent", scenario: null, status: "completed", repeatable: false, createdAt: Date.now(), completedAt: Date.now() };
   const runs = [{ ...base, id: "limit", verdict: "inconclusive", stopReason: "costLimit", detail: "The next message could cost more than what is left of your $0.02 limit.", playerCostUsd: 0.0012, turns: [turn(0, "Where is my money?", "It was refunded.", "pass")] },
     { ...base, id: "fails", verdict: "fail", stopReason: "playerFinished", playerCostUsd: null, turns: [turn(0, "Where is my money?", "On its way.", "fail")] }] satisfies unknown[] as ConversationRecord[];
@@ -280,7 +286,7 @@ test("a played conversation says that results vary, what it cost and why it stop
   await expect(page.getByText("so they never decide a release")).toBeVisible();
   for (const width of [390, 1440]) { await page.setViewportSize({ width, height: 900 }); await fits(page); await page.screenshot({ path: testInfo.outputPath(`played-result-${width}.png`), animations: "disabled" }); }
   await page.goto(`${runPhantom.url}/evaluations/conversations/played/fails`);
-  await expect(page.locator(".conversation-outcome")).toContainText("Failed"); await expect(page.getByText("The reply does not contain this text.")).toBeVisible(); await expect(page.getByText(/was not reported/)).toBeVisible();
+  await expect(page.locator(".conversation-outcome")).toContainText("Failed"); await expect(page.getByText("The response does not contain the expected text.")).toBeVisible(); await expect(page.getByText(/was not reported/)).toBeVisible();
 });
 
 test("typing goes on through a save, also on a new conversation and while the save is slow", async ({ page, runPhantom }) => {
@@ -326,16 +332,19 @@ test("a lost answer to Play still shows the conversation that runs, here and in 
   });
 });
 
-test("an unfinished expectation is named, an untouched check is dropped, and small limits are shown exactly", async ({ page, request, runPhantom }) => {
+test("an unfinished expectation is named, an empty check is named too, and small limits are shown exactly", async ({ page, request, runPhantom }) => {
   await page.goto(`${runPhantom.url}/evaluations/conversations/new`);
   await page.getByLabel("Name", { exact: true }).fill("Exact"); await page.getByLabel("User says, turn 1").fill("Hi");
-  await page.getByRole("radio", { name: "Exact" }).click(); await page.getByRole("button", { name: "Add check, turn 1" }).click();
-  await page.getByRole("button", { name: "Save", exact: true }).click(); await expect(page.getByRole("alert")).toHaveText("Turn 1: write the exact reply, or choose Not checked.");
-  await page.getByRole("radio", { name: "Not checked" }).click(); await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("radio", { name: "Exact" }).click(); await page.getByRole("button", { name: "Save", exact: true }).click(); await expect(page.getByRole("alert")).toHaveText("Turn 1: write the exact reply, or choose Not checked.");
+  await page.getByRole("radio", { name: "Not checked" }).click();
+  await page.getByRole("button", { name: "Add check, turn 1" }).click(); await page.getByRole("button", { name: /^Response contains some text/ }).click();
+  await page.getByRole("button", { name: "Save", exact: true }).click(); await expect(page.locator(".evaluation-alert")).toHaveText("Turn 1: Enter the text to look for.");
+  await page.getByRole("button", { name: /^Remove check 2/ }).click(); await expect(page.getByRole("button", { name: "Add check, turn 1" })).toBeFocused();
+  await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page).toHaveURL(/conversations\/[0-9a-f-]{36}$/);
   const saved = await (await request.get(`${runPhantom.url}/api/evaluations/scenarios/${page.url().split("/").at(-1)}`)).json() as { scenario: { turns: Array<{ rules: unknown[] }> } };
   expect(saved.scenario.turns[0].rules).toEqual([{ kind: "errors", max: 0 }]);
-  await page.getByRole("button", { name: "No tool runs, turn 1" }).focus(); await page.keyboard.press("Enter"); await expect(page.getByRole("button", { name: "Add check, turn 1" })).toBeFocused();
+  await page.getByRole("button", { name: "No tool is called, turn 1" }).focus(); await page.keyboard.press("Enter"); await expect(page.getByRole("button", { name: "Add check, turn 1" })).toBeFocused();
   await page.goto(`${runPhantom.url}/evaluations/conversations/played`);
   await page.getByLabel("Cost limit in USD").fill("0.004"); await expect(page.getByRole("button", { name: "Play, up to $0.004" })).toBeVisible();
 });

@@ -267,13 +267,14 @@ test.describe("reference shell touch primitives", () => {
     const seeded = await request.post(`${runPhantom.url}/api/evaluations/datasets`, { data: { name: "Existing touch dataset" } });
     expect(seeded.status()).toBe(201);
     const existing = await seeded.json() as DatasetRevision;
-    await page.goto(`${runPhantom.url}/evaluations/cases/new`);
+    await page.goto(`${runPhantom.url}/evaluations/datasets/${existing.datasetId}`);
     await expectHeader(page, "Evaluations");
     expect(await page.evaluate(() => matchMedia("(pointer: coarse)").matches)).toBe(true);
     const name = page.getByRole("textbox", { name: "Dataset name", exact: true });
     const dataset = page.getByRole("combobox", { name: "Dataset", exact: true });
     await expect(dataset).toHaveValue(existing.datasetId);
     const datasetMetric = await dataset.evaluate(element => ({ tag: element.tagName, fontSize: getComputedStyle(element).fontSize, height: element.getBoundingClientRect().height }));
+    await page.goto(`${runPhantom.url}/evaluations/datasets`);
     await page.getByRole("button", { name: "New dataset", exact: true }).tap();
     const json = page.getByRole("textbox", { name: "Dataset JSON", exact: true });
     const metrics = [];
@@ -304,7 +305,7 @@ test.describe("reference shell touch primitives", () => {
     await json.evaluate(element => element.scrollIntoView({ block: "center", behavior: "instant" }));
     await expectUnobscured(json);
     await capture(page, testInfo, "reference-touch-readable-json");
-    await page.goto(`${runPhantom.url}/evaluations/cases/new`);
+    await page.goto(`${runPhantom.url}/evaluations/datasets`);
     await page.getByRole("button", { name: "New dataset", exact: true }).tap();
     await name.tap();
     await name.pressSequentially("Touch-created regression dataset");
@@ -362,10 +363,8 @@ test("reference shell: keyboard focus contrasts on primary and outline controls 
   await expect(page.getByRole("combobox", { name: "Dataset", exact: true })).toHaveValue(saved.datasetId);
   // The dialog scrim fades out after the dialog closes; it still takes the pointer until it unmounts.
   await expect(page.locator(".fixed.inset-0[data-state]")).toHaveCount(0);
-  // Without cases Run and compare is disabled, so the hint link sits between the picker and Export.
+  // Without cases Run and compare is disabled, so Export comes right before the picker.
   await page.getByRole("combobox", { name: "Dataset", exact: true }).focus();
-  await page.keyboard.press("Shift+Tab");
-  await expect(page.getByRole("button", { name: "Go to case editor", exact: true })).toBeFocused();
   await page.keyboard.press("Shift+Tab");
   const outline = page.getByRole("button", { name: "Export selected revision", exact: true });
   await expect(outline).toBeFocused();

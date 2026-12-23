@@ -107,9 +107,12 @@ export function createEvaluationReport(experiment: Experiment, comparison?: Comp
   };
   if (missing.length) report.missing = missing.map(({ caseId, caseName, reason, detail }) => ({ id: label(caseId), name: label(caseName), reason, ...(detail ? { detail: label(detail, L.MAX_REASON) } : {}) }));
   const sides = source ? [source.candidate, ...source.baseline ? [source.baseline] : []] : [{ passes: [experiment] }];
-  if (sides.some(({ passes }) => passes.some(item => hasAdditions(item) || item.results.some(result => !result.checks.every(isSavedVersionKnown))))) {
-    let decided: ReturnType<typeof decideFromReport> | null = null;
-    try { if (source) decided = decideFromReport(source); } catch { /* Evidence that cannot be read decides nothing. */ }
+  const added = sides.some(({ passes }) => passes.some(item => hasAdditions(item) || item.results.some(result => !result.checks.every(isSavedVersionKnown))));
+  let decided: ReturnType<typeof decideFromReport> | null = null;
+  try { if (source) decided = decideFromReport(source); } catch { /* Evidence that cannot be read decides nothing. */ }
+  // Two ordinary experiments keep the report they always had, unless its answer would differ from the one gate. A run on both
+  // sides needs the evidence as well, because the two statuses alone would read as "unchanged".
+  if (added || decided?.evidence.cases.some(item => item.sameRun) || decided && (decided.result.decision === "passes") !== report.gate.pass || decided?.result.decision === "noDecision") {
     const { decision, reasons } = decided?.result ?? noDecision("The evidence for this decision could not be read.");
     report.gate = { pass: decision === "passes", reasons, decision };
     if (decided) report.evidence = decided.evidence;
@@ -167,7 +170,8 @@ export function evaluationReportJUnit(report: EvaluationReport): string {
     "    <properties>",
     ...Object.entries({ experiment: report.experiment.id, dataset: report.dataset.id, revision: report.dataset.version,
       datasetHash: report.dataset.hash, evaluationVersion: report.experiment.evaluationVersion, snapshotVersion: report.experiment.snapshotVersion,
-      gate: report.gate.decision === "noDecision" ? "none" : report.gate.pass ? "pass" : "fail", ...(report.comparison ? { baseline: report.comparison.baselineId } : {}) })
+      gate: report.gate.decision === "noDecision" ? "none" : report.gate.pass ? "pass" : "fail", ...(report.comparison ? { baseline: report.comparison.baselineId } : {}),
+      ...(report.evidence?.removedCases.length ? { removedCases: JSON.stringify(report.evidence.removedCases) } : {}) })
       .map(([key, value]) => `      <property name="${key}" value="${xml(String(value))}"/>`),
     "    </properties>", ...body, "  </testsuite>", "</testsuites>", "",
   ].join("\n");

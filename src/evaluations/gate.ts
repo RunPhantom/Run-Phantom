@@ -120,6 +120,9 @@ const countOf = (value: number, one: string, many = `${one}s`) => `${value} ${va
 const percent = (rate: number) => `${Number((rate * 100).toPrecision(12))}%`;
 const EXIT_CODES = { passes: 0, blocked: 1, noDecision: 2 } as const;
 
+/** Removing a case can be right, so it never blocks, but nobody should have to discover it. */
+export const removedSentence = (count: number) => `${countOf(count, "case was", "cases were")} removed since the baseline`;
+
 /** For a gate that has no evidence to look at, such as a missing baseline or a refused comparison. */
 export function noDecision(reason: string): GateResult {
   return { decision: "noDecision", exitCode: EXIT_CODES.noDecision, summary: reason, reasons: [reason.slice(0, L.MAX_REASON)], requirements: [],
@@ -223,6 +226,8 @@ export function decideGate(evidence: GateEvidence, limits: GateLimits = {}): Gat
     block(null, `${countOf(failed.length, "case")} failed.${policy.minPassRate < 1 ? " Without a baseline, every case must pass." : ""}`);
   }
   if (unknown.length) block(null, `${countOf(unknown.length, "case")} could not be checked.`);
+  const hidden = broken.length - regressed.length - newlyFailing.length;
+  if (hidden) block(`${hidden} case(s) that could not be compared fail something that passed in the baseline.`, `${countOf(hidden, "case that could not be compared fails", "cases that could not be compared fail")} something that passed in the baseline.`);
   if (notCompared.length) block("Baseline comparison contains inconclusive cases.", comparedOnly.length ? `${countOf(comparedOnly.length, "case")} could not be compared.` : null);
 
   if (fresh.length) {

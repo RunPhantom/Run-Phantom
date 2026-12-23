@@ -99,6 +99,7 @@ describe("missing evidence stops the run and is never a pass", () => {
     ["a trace that belongs to another turn", () => ({ eventId: randomUUID() })],
     ["two traces that claim the same turn", turn => { capture(turn); return {}; }],
     ["a redacted reply", () => ({ reply: `Done. Key ${secret}` })],
+    ["a reply that the agent's own library masked", () => ({ reply: "Done. Your card is [MASKED]." })],
     ["a tool argument that was hidden", () => ({ tools: [{ name: "lookup_order", args: JSON.stringify({ api_key: secret }) }] })],
   ];
   for (const [name, behavior] of cases) test(name, async () => {
@@ -305,6 +306,16 @@ describe("a run that does not finish never has a verdict", () => {
     expect(() => runtime.start(requestFor(revision, { hash: "c".repeat(64) }), gate.capture())).toThrow("changed");
     expect(calls).toHaveLength(0); expect(db.query("SELECT count(*) n FROM conversation_receipts").get()).toEqual({ n: 0 });
   });
+});
+
+test("a tool that the model asked for but that left no step is not proof that no tool ran", async () => {
+  const { play } = setup(turn => {
+    const id = capture(turn);
+    db.query("INSERT INTO spans(id,run_id,parent_span_id,name,span_type,status,start_time_ms,end_time_ms,attributes) SELECT 'model',run_id,id,'model','LLM_GENERATION','OK',start_time_ms,end_time_ms,? FROM spans WHERE run_id=? AND parent_span_id IS NULL")
+      .run(JSON.stringify({ "gen_ai.operation.name": "chat", "ai.response.toolCalls": JSON.stringify([{ toolCallId: "1", toolName: "issue_refund", args: "{}" }]) }), id);
+    return null;
+  });
+  expect(await play(talk([{ user: "Hi", rules: [noTools] }]))).toMatchObject({ verdict: "inconclusive" });
 });
 
 describe("converting a v1 scenario", () => {

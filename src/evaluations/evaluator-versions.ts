@@ -8,7 +8,7 @@ export const TOOL_ARGUMENT_EVALUATOR_VERSION = "toolargs:2";
 
 export function evaluatorVersion(rule: Rule): string {
   if (isNewCodeRule(rule)) return checkFor(rule.kind).version;
-  if (rule.kind === "rubric") return rule.evidence || rule.requirements || rule.provider === "local" ? EVIDENCE_RUBRIC_EVALUATOR_VERSION : RUBRIC_EVALUATOR_VERSION;
+  if (rule.kind === "rubric") return rule.evidence || rule.requirements || rule.reasoning || rule.provider === "local" ? EVIDENCE_RUBRIC_EVALUATOR_VERSION : RUBRIC_EVALUATOR_VERSION;
   if (rule.kind === "toolArgument") return TOOL_ARGUMENT_EVALUATOR_VERSION;
   if (rule.kind === "toolCount") return "toolcount:1";
   if (rule.kind === "tools") return "trajectory:1";

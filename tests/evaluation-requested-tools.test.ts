@@ -729,9 +729,9 @@ describe("absence needs a response that was understood in full", () => {
         expect([name, judge(attributes)]).toEqual([name, open]);
       }
     }
-    // A masked run is certain only as it is written.
+    // A masked name can be any tool, an allowed one as well. Only a rule that names the mask itself is certain.
     const masked = snapshot(agent, refund({ "gen_ai.tool.name": "issue_******" }));
-    expect(verdicts(masked)).toEqual(["inconclusive", "fail", "inconclusive", "inconclusive"]);
+    expect(verdicts(masked)).toEqual(["inconclusive", "inconclusive", "inconclusive", "inconclusive"]);
     expect(evaluateRule(tools("forbidden", "issue_******"), masked).status).toBe("fail");
     for (const name of ["list_hidden_files", "filtered_search", "mcp__billing__status", "max_x"]) expect([name, taken({ "ai.response.toolCalls": JSON.stringify([{ toolCallId: "c1", toolName: name }]) }).unrecordedTools]).toEqual([name, [name]]);
   });

@@ -17,6 +17,7 @@ import { Dialog, DialogContent } from "../../ui/dialog";
 import { Select } from "../../ui/input";
 import { PageHeader } from "../../ui/typography";
 import { LeaveGuard } from "../leave-guard";
+import { UnfinishedText } from "../rule-forms/form";
 import { ScenarioRunPicker } from "../ScenarioRunPicker";
 import { useKeepWork, useUnsavedWork } from "../unsaved-work";
 import { conversationPath } from "./ConversationList";
@@ -66,8 +67,11 @@ function Editor({ saved, latest, onCreated }: { saved: ScenarioRevision | null; 
   const [base, setBase] = useState(saved), [draft, setDraft] = useState<ConversationDraft>(() => saved ? draftOf(saved.scenario) : emptyDraft()), [clean, setClean] = useState(draft);
   const [problem, setProblem] = useState(""), [conflict, setConflict] = useState<ScenarioRevision | null>(null), [saving, setSaving] = useState(false), [playing, setPlaying] = useState<ScenarioRevision | null>(null), [copying, setCopying] = useState(params.get("from") === "run");
   const alert = useRef<HTMLDivElement>(null), result = useRef<HTMLHeadingElement>(null), playButton = useRef<HTMLButtonElement>(null), saveButton = useRef<HTMLButtonElement>(null), unanswered = useRef<{ signature: string; key: string } | null>(null);
-  const contents = ({ name, turns }: ConversationDraft) => ({ name, turns: turns.map(({ id: _id, ...turn }) => turn) });
-  const dirty = !readOnly && !same(contents(draft), contents(clean));
+  const contents = ({ name, turns }: ConversationDraft) => ({ name, turns: turns.map(({ user, mode, reply, checks }) => ({ user, mode, reply, checks: checks.map(check => check.rule) })) });
+  // Text in a form that is not part of its check yet, such as half a number.
+  const [unfinished, setUnfinished] = useState<ReadonlySet<string>>(new Set()), root = useRef<HTMLDivElement>(null);
+  const reportUnfinished = useCallback((field: string, on: boolean) => setUnfinished(previous => { const next = new Set(previous); if (on) next.add(field); else next.delete(field); return next; }), []);
+  const dirty = !readOnly && (unfinished.size > 0 || !same(contents(draft), contents(clean)));
   useUnsavedWork(dirty && !saving, "changes to this conversation", BELONGS);
   // Another tab may have saved a newer revision. Without unsaved work there is nothing to ask about.
   useEffect(() => {
@@ -81,6 +85,15 @@ function Editor({ saved, latest, onCreated }: { saved: ScenarioRevision | null; 
   async function save(over = base): Promise<ScenarioRevision | null> {
     if (saving) return null;
     if (!dirty && base && over === base) return base;
+    const loose = root.current?.querySelector<HTMLElement>("[data-unfinished]");
+    if (loose) {
+      const turn = Number(loose.closest<HTMLElement>("[data-turn]")?.dataset.turn), check = loose.closest<HTMLElement>("[data-check]")?.dataset.check ?? null;
+      setProblem(`Turn ${turn + 1}: ${loose.dataset.unfinished!}`);
+      // Its form may be closed. The cursor goes to the field, because that is where the answer is.
+      setDraft({ ...draft, turns: draft.turns.map((item, index) => index === turn ? { ...item, editing: check } : item) });
+      requestAnimationFrame(() => loose.focus());
+      return null;
+    }
     const sent = draft;
     let scenario: ScenarioV2;
     try { scenario = scenarioOf(sent); }
@@ -138,7 +151,7 @@ function Editor({ saved, latest, onCreated }: { saved: ScenarioRevision | null; 
     return latestRun && latestRun.id !== before ? conversationsApi.run(latestRun.id) : null;
   }
 
-  return <div className="evaluation-workspace conversation-page">
+  return <UnfinishedText.Provider value={reportUnfinished}><div ref={root} className="evaluation-workspace conversation-page">
     <PageHeader className="evaluation-header" eyebrow={<Link to={CONVERSATIONS_PATH}>Conversations</Link>} title={base?.scenario.name ?? "New conversation"}
       actions={<>
         {!base && <Button variant="outline" onClick={() => setCopying(true)}>Start from a captured run</Button>}
@@ -178,7 +191,7 @@ function Editor({ saved, latest, onCreated }: { saved: ScenarioRevision | null; 
     </div>
     {playing && <PlayDialog revision={playing} onClose={() => setPlaying(null)} onStarted={show} returnFocus={() => playButton.current} resultFocus={() => result.current} unanswered={unanswered} find={find} />}
     {copying && <CopyDialog dirty={dirty} onClose={() => setCopying(false)} onCopied={next => { change(next); setCopying(false); }} />}
-  </div>;
+  </div></UnfinishedText.Provider>;
 }
 
 function CopyDialog({ dirty, onClose, onCopied }: { dirty: boolean; onClose: () => void; onCopied: (draft: ConversationDraft) => void }) {
