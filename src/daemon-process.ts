@@ -14,7 +14,7 @@ const output = (file: string, args: readonly string[]) => new Promise<string>((r
   execFile(file, [...args], { encoding: "utf8", timeout: 10_000, windowsHide: true, env: { ...process.env, LC_ALL: "C", TZ: "UTC" } }, (error, stdout) => { if (error) reject(error as Error); else resolve(stdout.trim()); });
 });
 
-async function processFacts(pid: number): Promise<ProcessFacts | null> {
+export async function processFacts(pid: number): Promise<ProcessFacts | null> {
   try {
     if (process.platform === "linux") {
       const stat = readFileSync(`/proc/${pid}/stat`, "utf8");

@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { registerReplayProject } from "../../src/agents-config";
+import { stopStartedAgents } from "../../src/replay-processes";
 import { callFixBriefTool } from "../../src/mcp/fix-brief-tool";
 import type { DatasetRevision, Rule } from "../../src/evaluations/protocol";
 import type { FixCheckView } from "../../src/evaluations/fix-loop-protocol";
-import { ask, ASKS, base, behave, calls, captured, changes, check, command, daemon, dataset, db, experiment, failing, finished, folder, git, hooks, INPUT, overview, passing, plan, prompt, request, restart, rules, run, runner, send } from "./fix-loop-daemon";
+import { agentProcess, ask, ASKS, base, behave, calls, captured, changes, check, command, daemon, dataset, db, deskRun, experiment, failing, finished, folder, git, hooks, INPUT, overview, passing, plan, prompt, registerCommand, request, restart, rules, run, runner, send } from "./fix-loop-daemon";
 
 const REFUND_ONCE: Rule = { kind: "toolCount", name: "issue_refund", groupBy: "", max: 1 };
 const NO_ERRORS: Rule = { kind: "errors", max: 0 };
@@ -539,6 +543,42 @@ await run({
     for (const wrong of [[], ["--experiment", failed.id], [...args, "--runs", "2"], ["--experiment", failed.id, "--case", caseId, "--runs", "0"], [...args, "--force"]]) assert.equal((await command(wrong)).code, 2, wrong.join(" "));
     assert.equal((await command([...args.slice(0, 4), "--url", "http://127.0.0.1:9"])).code, 2);
     assert.equal((await command(["--help"])).code, 0);
+  },
+  async stale() {
+    const run = await deskRun();
+    registerCommand();
+    behave(passing);
+    // Registering a project starts its agent and leaves it running.
+    await registerReplayProject(folder);
+    const registered = (await agentProcess())!;
+    try {
+      behave(failing);
+      const broken = await check(rules(run), 1);
+      assert.equal(broken.result.headline, "Still failing 1 of 1", JSON.stringify(broken));
+      behave(passing);
+      const fixed = await check(rules(run), 1);
+      assert.equal(fixed.result.headline, "Fixed 1 of 1", JSON.stringify(fixed));
+      assert.ok(!fixed.result.notes.some(note => note.includes("did not start this agent")));
+      behave(failing);
+      assert.equal((await check(rules(run), 1)).result.headline, "Still failing 1 of 1");
+      const own = (await agentProcess())!;
+      assert.notEqual(own.pid, registered.pid);
+      assert.throws(() => process.kill(registered.pid, 0), "the first process is gone");
+
+      // Somebody else starts it. What that process loaded is unknown, also when it would pass.
+      assert.deepEqual((await stopStartedAgents(path.join(os.homedir(), ".runphantom"))).stopped.map(item => item.eventName), ["desk"]);
+      assert.equal(await agentProcess(), null);
+      behave(passing);
+      const other = spawn(process.execPath, ["agent.ts"], { cwd: folder, stdio: "ignore", env: { ...process.env, RUNPHANTOM_LOCAL_DEBUGGER: `http://127.0.0.1:${daemon.port}/v1/` } });
+      try {
+        while (!await agentProcess()) await Bun.sleep(50);
+        behave(failing);
+        const unknown = await check(rules(run), 1);
+        assert.deepEqual([unknown.result.verdict, unknown.repeats.length], ["couldNotCheck", 0]);
+        assert.match(unknown.problem!, /was not started by Run Phantom.*Stop the process at 127\.0\.0\.1:610\d\d/);
+        assert.equal(other.exitCode, null, "a process of somebody else is never stopped");
+      } finally { other.kill(); }
+    } finally { await stopStartedAgents(path.join(os.homedir(), ".runphantom")); }
   },
   async traced() {
     const revision = await dataset(), caseId = revision.cases[0].id;

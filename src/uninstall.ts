@@ -24,6 +24,7 @@ import {
   type RunPhantomStartupDisableOptions,
 } from "./runphantom-startup";
 import { databaseInUse, databaseReason, databaseReleased, findRecordedDaemon, pidFile, portFile, processAlive, removeReleased, whenDatabaseReleased } from "./daemon-process";
+import { listStartedAgents, stopStartedAgents } from "./replay-processes";
 import { VERSION } from "./version";
 
 interface ParsedUninstallArgs {
@@ -92,7 +93,8 @@ USAGE
 
 WHAT IT DOES
     Removes Run Phantom skills, MCP entries, startup registration, PATH edits,
-    and the installed binary. Local traces are preserved by default.
+    and the installed binary. Stops the daemon and the replay agents that Run
+    Phantom started. Local traces are preserved by default.
 
 FLAGS
     --wipe       Also delete the local Run Phantom DB, logs, bundles, and caches.
@@ -169,6 +171,16 @@ async function stopRunPhantomDaemon(opts: Pick<RunUninstallOptions, "platform" |
     await sleep(100);
   }
   opts.failures.push(`Run Phantom pid ${pid} did not exit within ${opts.timeoutMs}ms`);
+}
+
+async function stopReplayAgents(homeDir: string, opts: { dryRun: boolean; removed: string[]; failures: string[] }): Promise<void> {
+  if (opts.dryRun) {
+    for (const { eventName, pid } of await listStartedAgents(stateDir(homeDir))) opts.removed.push(`would stop replay agent ${eventName} pid ${pid}`);
+    return;
+  }
+  const { stopped, running } = await stopStartedAgents(stateDir(homeDir));
+  for (const { eventName, pid } of stopped) opts.removed.push(`stopped replay agent ${eventName} pid ${pid}`);
+  for (const { eventName, pid } of running) opts.failures.push(`replay agent ${eventName} pid ${pid} did not stop. Stop it yourself, then run uninstall again`);
 }
 
 function removeFile(
@@ -480,6 +492,7 @@ export async function runUninstall(opts: RunUninstallOptions = {}): Promise<RunU
     timeoutMs: opts.stopTimeoutMs ?? 5_000,
   });
   let daemonStopFailed = failures.length > 0;
+  if (!daemonStopFailed) await stopReplayAgents(homeDir, { dryRun, removed, failures });
   let hookCleanupFailed = false;
   if (!dryRun && !daemonStopFailed) {
     try { const count = await removeConfiguredCodexHooks(homeDir); if (count) removed.push(`removed ${count} owned Codex hook installations`); }

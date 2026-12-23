@@ -128,6 +128,38 @@ await once(agent, "listening");
 export const register = () => fs.writeFileSync(path.join(state, "agents.json"), JSON.stringify({ shop: { url: `http://127.0.0.1:${(agent.address() as { port: number }).port}/replay` } }), { mode: 0o600 });
 register();
 
+const DESK = { "ai.telemetry.metadata.runphantom.eventName": "desk" };
+/** A failed run of the agent below. Its name is its own, because every daemon on this computer looks for agents on the same ports. */
+export async function deskRun(): Promise<string> { const trace = newTrace(); await send(trace, INPUT, failing, DESK); return trace; }
+/** An agent in a process of its own, which reads `agent.json` only when it starts, as a program loads its code. The project names its command. */
+export function registerCommand(): void {
+  fs.writeFileSync(path.join(state, "agents.json"), "{}");
+  fs.writeFileSync(path.join(folder, "agent.ts"), `import { readFileSync } from "node:fs";
+const act = JSON.parse(readFileSync("agent.json", "utf8")) as { reply: string }, hex = (size: number) => Buffer.from(crypto.getRandomValues(new Uint8Array(size))).toString("hex");
+const fetch_ = async (request: Request): Promise<Response> => {
+  if (new URL(request.url).pathname === "/health") return Response.json({ ok: true, eventName: "desk", cwd: process.cwd(), command: "bun agent.ts", pid: process.pid });
+  const { replayRunId, messages } = await request.json() as { replayRunId: string; messages: unknown[] }, now = Date.now(), nano = (ms: number) => String(BigInt(ms) * 1000000n);
+  const attributes = { "ai.operationId": "ai.generateText.doGenerate", "ai.model.id": "fixture-model", "ai.response.text": act.reply, "ai.prompt.messages": JSON.stringify(messages), "ai.telemetry.metadata.runphantom.eventName": "desk", "runphantom.event.id": replayRunId, "runphantom.replay.run_id": replayRunId };
+  await fetch(process.env.RUNPHANTOM_LOCAL_DEBUGGER + "traces", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans: [{ traceId: hex(16), spanId: hex(8), name: "ai.generateText.doGenerate",
+    status: { code: 1 }, startTimeUnixNano: nano(now), endTimeUnixNano: nano(now + 5), attributes: Object.entries(attributes).map(([key, stringValue]) => ({ key, value: { stringValue } })) }] }] }] }) });
+  return Response.json({ status: "done" });
+};
+setTimeout(() => process.exit(), 110_000); // Outlives a killed test for no longer than this.
+for (let port = 61020; port <= 61044; port++) try { Bun.serve({ port, hostname: "127.0.0.1", fetch: fetch_ }); break; } catch { /* In use. */ }
+`);
+  fs.mkdirSync(path.join(folder, ".runphantom"), { recursive: true });
+  fs.writeFileSync(path.join(folder, ".runphantom", "agents.yaml"), "desk:\n  command: bun agent.ts\n");
+  git("add", "-A"); git("commit", "-qm", "Replay server");
+}
+/** The process that answers for the agent of this folder now. */
+export async function agentProcess(): Promise<{ pid: number; port: number } | null> {
+  for (let port = 61020; port <= 61044; port++) {
+    const health = await fetch(`http://127.0.0.1:${port}/health`).then(response => response.json() as Promise<{ cwd: string; pid: number }>, () => null);
+    if (health?.cwd === fs.realpathSync(folder)) return { pid: health.pid, port };
+  }
+  return null;
+}
+
 export const base = "/api/evaluations/fix-checks";
 export const ASKS: Rule = { kind: "output", operation: "contains", value: "Shall I" };
 export const failing: Behaviour = { reply: "Done. I refunded it.", steps: [{ name: "issue_refund", args: { orderId: "4471" }, result: { ok: true } }] };

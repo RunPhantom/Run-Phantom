@@ -36,7 +36,8 @@ It asks first, or needs `--allow-side-effects`. It exits with 0 only when every 
 - It needs at least one check that failed on the original run. A run that ends without an error proves nothing.
 - It needs an agent that is registered for replay, and a run with a recorded model call. For any other agent, the panel, the command and the brief name the command for the terminal below.
 - It leaves out the recorded system prompt, system messages and model options. The agent must use its own when they are absent. Otherwise a changed prompt would never be tested.
-- It uses the code on disk. Run Phantom cannot see what an agent process loaded earlier, so restart one that does not reload changes.
+- It uses the code on disk. A process keeps the code that it loaded, so Run Phantom stops the agent that it started earlier and starts it again before each check. This also ends any other run that this agent is working on.
+- It never stops an agent that you started yourself. When the project names a command for that agent, the check does not start. It asks you to stop your own process first, so that Run Phantom can start the agent. An agent that is known only by its address is used as it is, and the answer says that its code may be older.
 - Runs go one after another. It stops when a run leaves no trace, when the agent runs out of time, or when a file is written, even if the edit is taken back. A file that the agent writes itself belongs in `.gitignore`.
 - A run that the agent did not finish can prove a failure but never a pass, because it may have stopped before the mistake. The same holds for a run whose trace ends in an error, whose last model call failed, whose reply was cut off or is empty, whatever the agent answered.
 - A run that existed before the call, or that shares its ID with a second trace, does not count.
