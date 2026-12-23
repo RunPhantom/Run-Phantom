@@ -2,6 +2,7 @@ import fs from "fs";
 import path from "path";
 import os from "os";
 import { spawn } from "child_process";
+import { rememberStartedAgent, stopStartedAgents } from "./replay-processes";
 
 const STATE_DIR = path.join(os.homedir(), ".runphantom");
 const AGENTS_CONFIG_PATH = path.join(STATE_DIR, "agents.json");
@@ -447,7 +448,7 @@ async function validateReplayAgentStartup(
   const alreadyHealthy = await findHealthyAgent(eventName, config);
   if (alreadyHealthy) return { config: alreadyHealthy, attemptedStart: false, logPath: replayLogPath(config) ?? undefined };
 
-  const logPath = spawnReplayCommand(config) ?? replayLogPath(config) ?? undefined;
+  const logPath = await spawnReplayCommand(eventName, config) ?? replayLogPath(config) ?? undefined;
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, 300));
@@ -682,7 +683,7 @@ function replayLogPath(config: AgentConfig): string | null {
   return path.join(STATE_DIR, `replay-${path.basename(config.cwd)}.log`);
 }
 
-function spawnReplayCommand(config: AgentConfig): string | null {
+async function spawnReplayCommand(eventName: string, config: AgentConfig): Promise<string | null> {
   if (!config.cwd || !config.command) return null;
   const parsed = parseReplayCommand(config.command);
   const logPath = path.join(STATE_DIR, `replay-${path.basename(config.cwd)}.log`);
@@ -719,11 +720,27 @@ function spawnReplayCommand(config: AgentConfig): string | null {
   });
   child.unref();
   fs.closeSync(out);
+  if (child.pid) {
+    try { await rememberStartedAgent(STATE_DIR, normalizeEventName(eventName), child.pid); }
+    catch (err) { console.error(`[runphantom] replay agent ${child.pid} could not be recorded: ${(err as Error).message}`); }
+  }
   return logPath;
 }
 
-export async function ensureAgentEndpointDetailed(eventName: string): Promise<EnsureAgentEndpointResult> {
+/** True when the project names a command for this agent. The registry alone also holds commands that an agent only reported about itself. */
+export function canStartAgent(eventName: string): boolean {
+  const name = normalizeEventName(eventName), configPath = getAgentEndpoint(name)?.configPath;
+  if (!configPath) return false;
+  try { return !!parseSimpleAgentsYaml(fs.readFileSync(configPath, "utf8"))[name]?.command; } catch { return false; }
+}
+
+/**
+ * `restart` first stops this agent if Run Phantom started it, because a process keeps the code that it loaded. When the result then says
+ * `attemptedStart: false`, somebody else runs the agent and its code is unknown.
+ */
+export async function ensureAgentEndpointDetailed(eventName: string, { restart = false }: { restart?: boolean } = {}): Promise<EnsureAgentEndpointResult> {
   const name = normalizeEventName(eventName);
+  if (restart) await stopStartedAgents(STATE_DIR, name);
   let config = getAgentEndpoint(name);
   if (config) {
     const healthy = await findHealthyAgent(name, config);
@@ -763,7 +780,7 @@ export async function ensureAgentEndpointDetailed(eventName: string): Promise<En
       reason: "not_registered",
     };
   }
-  const logPath = spawnReplayCommand(config) ?? replayLogPath(config) ?? undefined;
+  const logPath = await spawnReplayCommand(name, config) ?? replayLogPath(config) ?? undefined;
 
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline) {

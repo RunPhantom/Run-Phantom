@@ -23,6 +23,7 @@ const scenarios = {
   unfinished: "a repeat whose model call failed or whose reply was cut off is never a fix",
   hidden: "a repeat that ended in an error or without a reply is never a fix",
   cases: "an answer about one case of a run is no answer about another",
+  stale: "an agent that Run Phantom started is started again with the code on disk, and one that somebody else runs proves nothing",
   moving: "code that changes during the repeats gives no answer",
   undone: "an edit that was taken back is noticed, and code outside of Git is not compared",
   errors: "an agent that fails is still judged by its trace",

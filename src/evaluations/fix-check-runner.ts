@@ -1,6 +1,6 @@
 import type { Database } from "bun:sqlite";
 import { createHash, randomUUID } from "node:crypto";
-import { discoverReplayAgents, ensureAgentEndpointDetailed, getAgentEndpoint } from "../agents-config";
+import { canStartAgent, discoverReplayAgents, ensureAgentEndpointDetailed, getAgentEndpoint } from "../agents-config";
 import { getRunWithSpans } from "../db";
 import { promoteLocalReplayRun, runReplay, type ReplaySink } from "../replay";
 import { getReplayTraces } from "../replay-map";
@@ -98,6 +98,12 @@ const sleep = (ms: number, signal: AbortSignal) => new Promise<void>(resolve => 
 export const RUN_DELETED = "This run was deleted, and what its checks read was deleted with it.";
 /** Leaves the verdict and the numbers, and removes every text that came from the run. */
 function forget(repeat: FixCheckRepeat): void { repeat.checks = []; repeat.problem = RUN_DELETED; }
+const FOREIGN_AGENT = "Run Phantom did not start this agent, so it cannot tell whether the agent had loaded the code on disk. If it does not reload changes, restart it and check again.";
+/** Files that differ between two records, or that were written although they read the same. */
+const writtenBetween = (before: RecordedCode, after: RecordedCode): string[] => {
+  const change = compareCode(before.version, after.version);
+  return (change.status === "changed" ? change.files.map(file => file.path) : rewrittenFiles(before, after)).slice(0, 20);
+};
 /** For work that cannot be stopped itself. What it still does after that is finding an agent, never running one. */
 const untilStopped = <T>(work: Promise<T>, signal: AbortSignal) => new Promise<T>((resolve, reject) => {
   const stop = () => reject(signal.reason as Error);
@@ -328,19 +334,33 @@ export class FixCheckRunner {
     const empty = spentUp();
     if (empty) { end(record => { record.judgeSpend = spent(); record.problem = empty; }); return; }
     // The folder of the agent is known only once it answers. This may start it, which the person has agreed to.
-    const endpoint = await untilStopped(ensureAgentEndpointDetailed(original.agent), signal);
-    current();
+    // An agent that Run Phantom started earlier still holds the code of that time, so it is started again.
+    const home = getAgentEndpoint(original.agent)?.cwd, version = (folder: string | undefined): Promise<RecordedCode> | RecordedCode => folder ? recordCodeVersion(folder, { signal }) : { version: null, stamps: null, problem: "The agent did not say which folder it runs in." };
+    const start = async () => {
+      const before = await version(home), endpoint = await untilStopped(ensureAgentEndpointDetailed(original.agent, { restart: true }), signal), folder = endpoint.config?.cwd ?? endpoint.cwd, code = await version(folder);
+      current();
+      return { endpoint, folder, code, written: endpoint.attemptedStart ? writtenBetween(before, code) : [] };
+    };
+    let started = await start();
+    // A first start may leave files behind, such as compiled modules. A second one must not.
+    if (started.written.length) started = await start();
+    const { endpoint, folder, written } = started;
     if (!endpoint.config?.url) {
       end(record => { record.problem = endpoint.registered ? `Run Phantom could not start ${record.agent}.${endpoint.logPath ? ` Its log is ${endpoint.logPath}.` : ""}` : `Run Phantom does not know how to run ${record.agent}. ${SETUP_HELP}`; });
       return;
     }
-    const folder = endpoint.config.cwd ?? endpoint.cwd;
-    const read = async (): Promise<RecordedCode> => folder ? recordCodeVersion(folder, { signal }) : { version: null, stamps: null, problem: "The agent did not say which folder it runs in." };
+    if (written.length) { end(record => { record.changedDuring = written; record.problem = `Files changed while ${record.agent} was starting, so its code is not known. Check again. A file that the agent writes itself belongs in .gitignore.`; }); return; }
+    const foreign = !endpoint.attemptedStart;
+    if (foreign && canStartAgent(original.agent)) {
+      end(record => { record.problem = `${record.agent} was already running and was not started by Run Phantom, so it may still use older code. Stop the process at ${new URL(endpoint.config!.url!).host}, then check again. Run Phantom then starts it with the code on disk.`; });
+      return;
+    }
+    const read = () => version(folder);
     const repeats: Repeat[] = [], details: FixCheckRepeat[] = [], evidence: CheckRecord["evidence"] = {}, ids: string[] = [];
-    let recorded: RecordedCode = await read(), changedDuring: string[] = [], stopped: string | null = null, lastEnd = 0;
+    let recorded: RecordedCode = started.code, changedDuring: string[] = [], stopped: string | null = null, lastEnd = 0;
     const fill = (record: CheckRecord) => {
       const { version } = recorded, folded = fixCheck({ original: first, planned, repeats, before, codeAfter: version, rewritten: changedDuring.length > 0 });
-      record.result = folded;
+      record.result = foreign ? { ...folded, notes: [FOREIGN_AGENT, ...folded.notes] } : folded;
       record.repeats = details.map((item, index) => ({ ...item, status: folded.repeats[index].status, failure: folded.repeats[index].failure, problem: item.problem ?? folded.repeats[index].problem }));
       record.judgeSpend = spent(); record.evidence = evidence; record.changedDuring = changedDuring; record.problem = stopped;
       record.code = codeChangeView(compareCode(code, version), code, version); record.codeProblem = recorded.problem;
@@ -363,7 +383,7 @@ export class FixCheckRunner {
       const next = await read();
       current();
       const change = compareCode(used.version, next.version), last = index + 1 === planned;
-      changedDuring = (change.status === "changed" ? change.files.map(file => file.path) : rewrittenFiles(used, next)).slice(0, 20);
+      changedDuring = writtenBetween(used, next);
       // The same version again keeps its object, so that it is not compared with itself for every pair of runs.
       recorded = change.status === "same" ? { ...next, version: used.version } as RecordedCode : next;
       // Once a repeat left no trace, another would only act on real data again without telling us more. One that has not ended may still be at work.
