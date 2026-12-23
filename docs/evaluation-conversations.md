@@ -87,6 +87,34 @@ checks, so an old result still shows what was played.
   later.
 - Model judges are not available on turns.
 
+## Play from the command line
+
+```bash
+runphantom eval play "Refund needs a confirmation" --agent checkout --allow-side-effects --runs 5
+runphantom eval play evals/conversations/*.json --agent checkout --allow-side-effects
+```
+
+Name a saved conversation, or give a file. **Download file** on the page of a
+conversation saves its latest revision as a file that you can keep in your
+repository. The command talks to a daemon that is already running and never starts
+one.
+
+- `--runs 5` plays each conversation five times, one after another. All plays must
+  pass, or as many as `--needs` says. An agent that fails one time in three often
+  passes a single play.
+- A file is saved under the name inside it, so its results open in the app. When
+  the saved conversation differs from the file, nothing is sent until you add
+  `--apply`, which saves the file as a new revision.
+- For every play that did not pass, the output names the turn and the reason, and
+  gives the address of the result.
+- `--format json` or `junit` writes a report for CI. It has names, results and
+  reasons, but no messages.
+- The exit code is 0 when every conversation passed, 1 when one failed or could
+  not be checked, and 2 when there is no result.
+
+All results are read once more at the end, because a late step takes a pass away.
+Ctrl+C stops the conversation. `runphantom eval play --help` lists every option.
+
 ## Use a scenario file
 
 **Open a scenario file** still rehearses a `runphantom-scenario/v1` file with

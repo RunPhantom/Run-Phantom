@@ -29,6 +29,7 @@ USAGE
     runphantom eval prove --experiment ID --case ID [--runs N] [--allow-side-effects]
         [--allow-judges [--max-judge-cost-usd X]] [--url URL]
     runphantom eval exec <file> [options] -- <command> [arguments]
+    runphantom eval play <conversation>... --agent NAME --allow-side-effects [options]
 
 EXEC
     Starts your own command once per case instead, paid or free. See runphantom eval exec --help.
@@ -50,6 +51,9 @@ RUN
     --must-pass TAG        Cases with this tag must pass in every run. Can be repeated.
     --format, --output     Write a report for CI. Without --output it goes to stdout, and everything else to stderr.
 
+PLAY
+    Plays saved conversations with several turns. Its options and exit codes are in runphantom eval play --help.
+
 PROVE
     Runs one failed case again and grades the new runs. Its options and exit codes are in runphantom eval prove --help.
 
@@ -68,11 +72,12 @@ const SHARED: Record<string, Kind> = { "--url": "text", "--apply": "switch" };
 const RUN: Record<string, Kind> = { ...SHARED, "--agent": "text", "--allow-side-effects": "switch", "--runs": "text", "--needs": "text", "--call-timeout": "text", "--trace-wait": "text",
   "--allow-judges": "switch", "--max-judge-calls": "text", "--max-judge-cost-usd": "text", "--baseline": "text", "--baseline-agent": "text", "--min-pass-rate": "text", "--must-pass": "list", "--format": "text", "--output": "text" };
 export interface Flags { file: string; text: Map<string, string>; on: Set<string>; lists: Map<string, string[]> }
-export function parseFlags(args: string[], kinds: Record<string, Kind>, help = "runphantom eval --help"): Flags {
+/** With `many`, every argument that is not an option goes there, and none is required. */
+export function parseFlags(args: string[], kinds: Record<string, Kind>, help = "runphantom eval --help", many?: string[]): Flags {
   const flags: Flags = { file: "", text: new Map(), on: new Set(), lists: new Map() };
   for (let index = 0; index < args.length; index++) {
     const name = args[index];
-    if (!name.startsWith("--")) { if (flags.file) stop(`Give one dataset file. Unexpected argument: ${name}`); flags.file = name; continue; }
+    if (!name.startsWith("--")) { if (many) { many.push(name); continue; } if (flags.file) stop(`Give one dataset file. Unexpected argument: ${name}`); flags.file = name; continue; }
     const kind = Object.hasOwn(kinds, name) ? kinds[name] : stop(`Unknown option ${name}. See ${help}.`);
     if (flags.text.has(name) || flags.on.has(name)) stop(`${name} was given twice.`);
     if (kind === "switch") { flags.on.add(name); continue; }
@@ -80,7 +85,7 @@ export function parseFlags(args: string[], kinds: Record<string, Kind>, help = "
     if (!value || value.startsWith("--")) stop(`${name} needs a value.`);
     if (kind === "text") flags.text.set(name, value); else flags.lists.set(name, [...flags.lists.get(name) ?? [], value]);
   }
-  return flags.file ? flags : stop(`Give the path of a dataset file. See ${help}.`);
+  return flags.file || many ? flags : stop(`Give the path of a dataset file. See ${help}.`);
 }
 export function number(flags: Flags, name: string, min: number, max: number, whole = false): number | undefined {
   const raw = flags.text.get(name);
@@ -135,10 +140,10 @@ export class Daemon {
     if (health?.service !== "runphantom") stop(`No Run Phantom daemon answers at ${this.origin}. Start it with: runphantom start`);
   }
   /** `null` for a missing route or record. Every other refusal ends the command with the daemon's own reason. */
-  async find<T>(path: string, body?: unknown, signal = AbortSignal.any([AbortSignal.timeout(30_000), ...this.interrupt ? [this.interrupt] : []])): Promise<T | null> {
+  async find<T>(path: string, body?: unknown, signal = AbortSignal.any([AbortSignal.timeout(30_000), ...this.interrupt ? [this.interrupt] : []]), method: "GET" | "POST" | "PUT" = body === undefined ? "GET" : "POST"): Promise<T | null> {
     let response: Response, value: unknown;
     try {
-      response = await fetch(this.origin + path, { method: body === undefined ? "GET" : "POST", redirect: "error", signal,
+      response = await fetch(this.origin + path, { method, redirect: "error", signal,
         ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) });
       value = await response.json().catch(() => null);
     } catch { return stop(this.interrupt?.aborted ? "Stopped." : `The daemon at ${this.origin} stopped answering.`); }
@@ -146,12 +151,14 @@ export class Daemon {
     if (!response.ok) stop((value as { error?: unknown } | null)?.error ? String((value as { error: unknown }).error) : `The daemon refused the request (HTTP ${response.status}).`);
     return value as T;
   }
-  async read<T>(path: string, body?: unknown): Promise<T> { return await this.find<T>(path, body) ?? stop("The daemon does not have what this command needs. Update Run Phantom and try again."); }
+  async read<T>(path: string, body?: unknown, method?: "PUT"): Promise<T> { return await this.find<T>(path, body, undefined, method) ?? stop("The daemon does not have what this command needs. Update Run Phantom and try again."); }
 }
 
 export const EVALUATIONS = "/api/evaluations", BATCHES = `${EVALUATIONS}/executions/batches`;
 /** Not `console.error`, which paints ordinary progress red in a terminal. Written at once, because the process exits right after the last line. */
 export function say(line = ""): void { write(2, `${line}\n`); }
+/** For results. Everything else is said, so that a report can be piped. */
+export function print(text: string): void { write(1, text); }
 function write(descriptor: 1 | 2, text: string): void {
   for (let rest = Buffer.from(text); rest.length;) {
     try { rest = rest.subarray(writeSync(descriptor, rest)); }
@@ -378,6 +385,7 @@ export async function cmdEval(args: string[], defaultUrl: string): Promise<numbe
   if (verb === "prove") return (await import("./cli-prove")).proveFromTerminal(rest, defaultUrl);
   // Everything after -- belongs to the person's own command, also a --help.
   if (verb === "exec") return (await import("./command-cli")).cmdExec(rest, defaultUrl);
+  if (verb === "play") return (await import("./play-cli")).cmdPlay(rest, defaultUrl);
   if (!verb || verb === "--help" || verb === "-h" || rest.includes("--help")) { console.log(HELP); return verb ? 0 : 2; }
   const abort = new AbortController(), cancel = () => abort.abort();
   const signals: NodeJS.EventEmitter = process;
