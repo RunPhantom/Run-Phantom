@@ -58,14 +58,15 @@ function textsOf(value: unknown, into = new Set<string>(), depth = 0): Set<strin
 
 /** `frame` is true as long as this is the answer itself. `fine` means that it states a success. `rows` are data that a tool returned. */
 interface Place { key: string; depth: number; frame: boolean; fine: boolean; rows: boolean }
-const readings = new WeakMap<ToolResultEvidence, { tool: string; reading: Reading }>();
+type Read = { loss: string } | { loss: null; reading: Reading };
+const results = new WeakMap<ToolResultEvidence, { tool: string; read: Read }>();
 /** A check that counts calls compares every reading of the steps, and each one copies the steps. The copies share the result, so it is read once. */
-function readAnswer(call: ToolCall): Reading {
-  const result = call.result!, known = readings.get(result);
-  if (known?.tool === call.name) return known.reading;
-  const reading = readResult(call);
-  readings.set(result, { tool: call.name, reading });
-  return reading;
+function readOnce(call: ToolCall): Read {
+  const known = call.result && results.get(call.result);
+  if (known?.tool === call.name) return known.read;
+  const loss = evidenceLoss(call.result), read = loss === null ? { loss, reading: readResult(call) } : { loss };
+  if (call.result) results.set(call.result, { tool: call.name, read });
+  return read;
 }
 function readResult(call: ToolCall): Reading {
   const tool = call.name, { effect, verb, objects } = toolWords(tool), changes = effect !== "read" && !judgesOthers(tool);
@@ -137,7 +138,7 @@ const open = "so it is not known whether it worked";
 const MAY_REPORT = unknown(name => `The result of ${name} may report a failure, ${open}`);
 function ownOutcome(call: ToolCall, { metrics }: Pick<Snapshot, "metrics">): CallOutcome {
   if (call.error) return { state: "failed", why: "ended in an error" };
-  const loss = evidenceLoss(call.result), reading = loss === null ? readAnswer(call) : null;
+  const read = readOnce(call), { loss } = read, reading = read.loss === null ? read.reading : null;
   if (reading === "failed") return { state: "failed", why: "returned an error" };
   if (call.problem) return unknown(name => `The step of ${name} recorded an error without ending in one, ${open}`);
   if (metrics.errorSpans === null) return unknown(name => `The trace does not say clearly which steps failed, so it is not known whether ${name} worked`);
@@ -156,7 +157,7 @@ export function callOutcome(call: ToolCall, snapshot: Pick<Snapshot, "metrics" |
   const doubt = snapshot.tools.some(other => {
     if (other.spanId === call.spanId || (other.sameCallAs ?? other.spanId) !== first) return false;
     // An outer or inner step without a result of its own is common and says nothing against the call.
-    return other.error || other.problem || evidenceLoss(other.result) === null && ownOutcome(other, snapshot).state !== "worked";
+    return other.error || other.problem || readOnce(other).loss === null && ownOutcome(other, snapshot).state !== "worked";
   });
   return doubt ? unknown(name => `Another step may describe ${name} and reports a problem, ${open}`) : outcome;
 }
