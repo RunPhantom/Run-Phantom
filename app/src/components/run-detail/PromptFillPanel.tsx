@@ -109,7 +109,7 @@ function PromptFillChart({ spans, onOpenStep }: { spans: readonly Span[]; onOpen
           caption: "Estimated tokens per model call", columns: ["Call", ...SERIES.map(series => series.label), "Total", "Reported input", "Cached"],
           rows: fill.calls.map((call, index) => [
             `Call ${index + 1}`, ...KINDS.map(kind => call.sizes ? call.sizes[kind].toLocaleString("en-US") : "Not captured"), call.sizes ? total(call.sizes).toLocaleString("en-US") : "Not captured",
-            call.reportedInputTokens?.toLocaleString("en-US") ?? "Not reported", call.cachedTokens?.toLocaleString("en-US") ?? "Not reported",
+            call.reportedInputTokens?.toLocaleString("en-US") ?? "Unknown", call.cachedTokens?.toLocaleString("en-US") ?? "Unknown",
           ]),
         }}
       >
