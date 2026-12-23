@@ -123,12 +123,6 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
 
   async function save(overwrite = false) {
     if (busy || readOnly) return;
-    const active = document.activeElement;
-    if (active instanceof HTMLElement && root.current?.contains(active) && "commitOnBlur" in active.dataset) {
-      active.blur();
-      requestAnimationFrame(() => void latestSave.current(overwrite));
-      return;
-    }
     setAsked(true);
     const stop = (text: string, focus?: () => void) => { setProblem({ text }); if (focus) requestAnimationFrame(focus); };
     if (!caseName.trim()) return stop("Name this case.", () => nameField.current?.focus());
@@ -162,8 +156,6 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
       setProblem({ text: cause instanceof Error ? cause.message : "The case could not be saved. Try again.", ...(cause instanceof CaseConflict ? { conflict: cause } : {}) });
     } finally { setBusy(false); }
   }
-  const latestSave = useRef(save);
-  latestSave.current = save;
   const openPicker = () => { if (full || readOnly) return; picked.current = false; pickerFocus.remember(); setPicking(true); };
   useRegisterShortcuts([
     { id: "case:add-check", keys: "a", scope: "Case editor", description: "Add a check", handler: openPicker },
@@ -176,7 +168,7 @@ export function CaseEditor({ source, datasets, onSaved, onCancel, onChanged }: {
   const sameInput = !ownInput || !snapshot || snapshot.input === null || normalizeEvaluationInput(snapshot.input) === normalizeEvaluationInput(input);
   const checkCount = `${checks.length} of ${L.MAX_RULES}`;
 
-  return <UnfinishedText.Provider value={reportUnfinished}><div ref={root} role="form" className="case-editor" aria-label={saved ? "Edit case" : "New case"}
+  return <UnfinishedText.Provider value={reportUnfinished}><div ref={root} role="form" className="case-editor" aria-label={saved ? "Edit case" : "New case"} onInput={() => setProblem(null)}
     onKeyDown={event => { if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "s" && root.current?.closest('[role="dialog"]')) { event.preventDefault(); void save(); } }}>
     <fieldset disabled={busy || readOnly} className="case-basics">
       <Field label="Case name"><Input ref={nameField} value={caseName} maxLength={L.MAX_NAME} placeholder="Refund issued twice for one order" aria-invalid={asked && !caseName.trim()} onChange={event => { setName(event.target.value); setProblem(null); }}
