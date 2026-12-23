@@ -34,7 +34,7 @@ for (const width of [390, 768]) {
     await expect(page.locator("[data-home-dashboard]")).toBeVisible({ timeout: 15_000 });
     await expectNoSidewaysScroll(page);
     await expectTouchSized(page, "Needs a look row", page.locator("[data-needs-a-look]"));
-    await expectTouchSized(page, "Failure actions", page.getByRole("region", { name: "Needs a look" }).getByRole("link", { name: /^(Evaluate|Review) / }));
+    await expectTouchSized(page, "Failure actions", page.getByRole("region", { name: "Needs a look" }).getByRole("link", { name: /^(Create regression case|Review) / }));
     await expectTouchSized(page, "Latest activity row", page.locator("[data-activity-run]"));
     await expectTouchSized(page, "Window choice", page.getByRole("group", { name: "Time window" }).getByRole("button"));
 
