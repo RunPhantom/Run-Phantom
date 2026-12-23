@@ -471,7 +471,9 @@ function ViewHeader({
   }, [savePopoverOpen, savingFromMenu]);
   const closeSave = () => {
     setSavePopoverOpen(false);
-    if (savingFromMenu) moreBtnRef.current?.focus();
+    const button = isPhone ? moreBtnRef : saveBtnRef;
+    // On the next frame: the Enter press that closed the popover would also press a button focused now.
+    window.requestAnimationFrame(() => { if (!document.activeElement || document.activeElement === document.body) button.current?.focus(); });
   };
   const openSave = (fromMenu = false) => {
     setSavingFromMenu(fromMenu);
@@ -558,7 +560,7 @@ function ViewHeader({
               </span>
             </div>
             {run && (
-              <div ref={optionsRef} data-run-actions className="relative flex min-w-0 flex-wrap items-center gap-1.5 max-md:w-full max-md:[&>div:last-of-type]:ml-auto">
+              <div ref={optionsRef} data-run-actions className="relative flex min-w-0 flex-wrap items-center gap-1.5 max-md:w-full">
                 {/* On a phone Save and Debug are in the More menu, so the actions people came for fit on one row. */}
                 <button
                   ref={saveBtnRef}
@@ -721,14 +723,14 @@ function ViewHeader({
                   )}
                 </>;
                 })()}
-                <MoreMenu
+                <div className="max-md:ml-auto"><MoreMenu
                   runId={run?.id}
                   triggerRef={moreBtnRef}
                   onAnnotate={onAnnotateRun ? () => { setSavePopoverOpen(false); setOptionsOpen(false); setAnnotationPopoverOpen(true); } : undefined}
                   onDownload={onDownload}
                   compact={isPhone ? { saved: isSaved, onSave: () => openSave(true), onDebug: openDebug } : undefined}
                   ids={run}
-                />
+                /></div>
                 {annotationPopoverOpen && onAnnotateRun && (
                   <AnnotationCreatePopover
                     anchorRef={moreBtnRef}
