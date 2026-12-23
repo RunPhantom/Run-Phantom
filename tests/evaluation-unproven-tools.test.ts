@@ -108,7 +108,8 @@ test("a model call recorded on the agent root is read like any other", () => {
 
 test("the final output or failure of the agent does not stand in for a model response on the root", () => {
   const lookup = call("lookup_order");
-  for (const attributes of [{ "gen_ai.operation.name": "chat" }, { "gen_ai.operation.name": "chat", "runphantom.output": REPLY }, { "ai.operationId": "ai.generateText" }]) {
+  for (const attributes of [{ "gen_ai.operation.name": "chat" }, { "gen_ai.operation.name": "chat", "runphantom.output": REPLY }, { "ai.operationId": "ai.generateText" },
+    { "gen_ai.operation.name": "chat.completions" }, { "gen_ai.operation.name": "chat", "langfuse.observation.output": REPLY, output: REPLY }]) {
     for (const more of [{}, { status: "ERROR", output_payload: null }]) for (const steps of [[], [lookup]]) {
       const captured = capture({ ...root, attributes: JSON.stringify(attributes), ...more }, ...steps);
       expect(captured).toMatchObject({ toolsComplete: false, responseContentMissing: true });

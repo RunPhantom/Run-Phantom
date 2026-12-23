@@ -61,17 +61,19 @@ export interface Trace { id: string; root: string; event: string }
 export const newTrace = (body: Dispatch): Trace => ({ id: hex(32), root: hex(16), event: body.replayRunId });
 const times = new Map<string, string>();
 /** A step that is sent again keeps its time, as a real exporter does. */
-export async function send(trace: Trace, name: string, spanId: string, attributes: Record<string, string>, parentSpanId?: string) {
+export const send = (trace: Trace, name: string, spanId: string, attributes: Record<string, string>, parentSpanId?: string) => post(step(trace, name, spanId, attributes, parentSpanId));
+function step(trace: Trace, name: string, spanId: string, attributes: Record<string, string>, parentSpanId?: string) {
   const time = times.get(trace.id + spanId) ?? String(BigInt(Date.now()) * 1_000_000n), values = { "runphantom.event.id": trace.event, ...attributes };
   times.set(trace.id + spanId, time);
-  await api("/v1/traces", 200, { resourceSpans: [{ scopeSpans: [{ spans: [{ traceId: trace.id, spanId, parentSpanId, name, kind: 1, status: { code: 1 }, startTimeUnixNano: time, endTimeUnixNano: time,
-    attributes: Object.entries(values).map(([key, stringValue]) => ({ key, value: { stringValue } })) }] }] }] });
+  return { traceId: trace.id, spanId, parentSpanId, name, kind: 1, status: { code: 1 }, startTimeUnixNano: time, endTimeUnixNano: time,
+    attributes: Object.entries(values).map(([key, stringValue]) => ({ key, value: { stringValue } })) };
 }
+const post = (...spans: object[]) => api("/v1/traces", 200, { resourceSpans: [{ scopeSpans: [{ spans }] }] });
 /** The finished root step, which carries what the agent was asked and what it answered. */
 export async function sendRoot(trace: Trace, input: string, output = "ok") {
   // Without a recorded model call, no check can tell that another tool did not run.
-  await send(trace, "chat", `${trace.root.slice(1)}0`, { "gen_ai.operation.name": "chat", "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: output }] }]) }, trace.root);
-  await send(trace, "Agent", trace.root, { "runphantom.span.kind": "agent_root", "runphantom.input": input, "runphantom.output": output });
+  await post(step(trace, "chat", `${trace.root.slice(1)}0`, { "gen_ai.operation.name": "chat", "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: output }] }]) }, trace.root),
+    step(trace, "Agent", trace.root, { "runphantom.span.kind": "agent_root", "runphantom.input": input, "runphantom.output": output }));
 }
 export const sendTool = (trace: Trace, tool: string) => send(trace, tool, hex(16), { "ai.operationId": "ai.toolCall", "ai.toolCall.name": tool, "ai.toolCall.args": "{}", "ai.toolCall.result": "{}" }, trace.root);
 export const answer = (output: string | ((body: Dispatch, count: number) => string) = "ok"): Reply => (body, count) => sendRoot(newTrace(body), body.userMessage, typeof output === "string" ? output : output(body, count));

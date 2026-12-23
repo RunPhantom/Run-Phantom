@@ -42,13 +42,13 @@ const ROLES = ["runphantom.span.kind", "openinference.span.kind", "traceloop.spa
 const REPLYLESS = ["llm.request.type", "gen_ai.operation.name", "logfire.msg_template"];
 /** An agent without framework spans can record its only model call on the root itself. */
 const isRootCall = (attributes: Record<string, unknown>) => /^(?:chat|text_completion|generate_content)$/.test(String(attributes["gen_ai.operation.name"]))
-  || /^ai\.(?:generate|stream)(?:Text|Object)\b/.test(String(attributes["ai.operationId"]));
-/** Attributes that hold what the agent said in the end. On a root they are no evidence of what a model call answered. */
-const AGENT_OUTPUT = ["runphantom.output", "output.value", "traceloop.entity.output"];
+  || isModelOperation(attributes) || /^ai\.(?:generate|stream)(?:Text|Object)\b/.test(String(attributes["ai.operationId"]));
+/** Attributes that describe a model call. Any other output on a root is what the agent said in the end, which is no evidence of what the model answered. */
+const OF_MODEL_CALL = /^(?:gen_ai|ai|llm|lk)\.|^(?:events|request_data|response_data)$|(?:^|[._])llm_response$/;
 /** Whether a model call on the root recorded its answer. A failed agent may have asked for a tool first, so a failure explains nothing here. */
 function rootAnswer({ type, attributes, events }: ToolEvidenceSpan): "recorded" | "silent" | null {
   if (type !== "AGENT_ROOT" || !attributes || !isRootCall(attributes)) return null;
-  const own = Object.fromEntries(Object.entries(attributes).filter(([key]) => !AGENT_OUTPUT.includes(key)));
+  const own = Object.fromEntries(Object.entries(attributes).filter(([key]) => OF_MODEL_CALL.test(key)));
   return readToolRequests(own, events, true, new ToolNames(), null, false, false).silent ? "silent" : "recorded";
 }
 const CALL_IDS = ["ai.toolCall.id", "gen_ai.tool.call.id", "tool_call.id", "lk.function_tool.id"];
@@ -187,7 +187,7 @@ export function toolCoverageGap(spans: readonly ToolEvidenceSpan[]): ToolGap | n
     const roleless = (span.type === "INTERNAL" || span.type === null) && !ROLES.some(key => span.attributes?.[key] !== undefined);
     const role = roleless && span.attributes ? statedRole(span.attributes) : null;
     const root = rootAnswer(span);
-    const generation = span.type === "LLM_GENERATION" || root === "recorded" || !!span.attributes && isModelOperation(span.attributes) || role === "model" || roleless && !!span.attributes && holdsResponse(span.attributes);
+    const generation = span.type === "LLM_GENERATION" || root === "recorded" || root === null && !!span.attributes && isModelOperation(span.attributes) || role === "model" || roleless && !!span.attributes && holdsResponse(span.attributes);
     const events = generation && span.responseWithheld && span.output !== HIDDEN && span.events ? { ...span.events, events: [...span.events.events, CUT_RESPONSE] } : span.events;
     const unclassified = roleless && !!span.events?.lostAttributes;
     const reading = span.attributes ? readToolRequests(span.attributes, events, generation, names, span.output, span.failed, roleless) : { response: [], turns: [], mentions: new Set<string>(), possible: new Set<string>(), repeated: new Set<string>(), called: new Set<string>(), unreadable: generation, silent: false, full: false, prepares: false };
