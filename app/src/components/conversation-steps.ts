@@ -68,6 +68,7 @@ export interface FailedStep {
 export function failedSteps(items: readonly ChatItem[], spans: readonly Span[], subAgents: readonly SubAgent[], within: string[] = []): FailedStep[] {
   return items.flatMap((item): FailedStep[] => {
     if (item.type === "llm_out") return item.span.status === "ERROR" ? [{ id: item.span.id, within }] : [];
+    if (item.type === "capture") return item.span.status === "ERROR" ? [{ id: item.span.id, within }] : [];
     if (item.type === "llm_stop") return item.error ? [{ id: item.span.id, within }] : [];
     if (item.type !== "tool_group") return [];
     return item.items.flatMap((entry): FailedStep[] => {
