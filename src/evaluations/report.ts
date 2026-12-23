@@ -27,7 +27,7 @@ export interface EvaluationReport {
     metrics?: Array<Pick<Comparison["cases"][number], "caseId" | "baseline" | "deltas">>;
   } | null;
   /** Cases of the revision without a result. The summary counts them as inconclusive. */
-  missing?: Array<{ id: string; name: string; reason: MissingReason }>;
+  missing?: Array<{ id: string; name: string; reason: MissingReason; detail?: string }>;
   /** The facts behind a decision about more than one ordinary experiment, so that the command can decide again. */
   evidence?: GateEvidence;
 }
@@ -105,7 +105,7 @@ export function createEvaluationReport(experiment: Experiment, comparison?: Comp
     summary, gate: { pass: reasons.length === 0, reasons }, cases,
     comparison: comparison ? { baselineId: label(comparison.baselineId), candidateId: label(comparison.candidateId), summary: { ...comparison.summary } } : null,
   };
-  if (missing.length) report.missing = missing.map(({ caseId, caseName, reason }) => ({ id: label(caseId), name: label(caseName), reason }));
+  if (missing.length) report.missing = missing.map(({ caseId, caseName, reason, detail }) => ({ id: label(caseId), name: label(caseName), reason, ...(detail ? { detail: label(detail, L.MAX_REASON) } : {}) }));
   const sides = source ? [source.candidate, ...source.baseline ? [source.baseline] : []] : [{ passes: [experiment] }];
   if (sides.some(({ passes }) => passes.some(item => hasAdditions(item) || item.results.some(result => !result.checks.every(isSavedVersionKnown))))) {
     let decided: ReturnType<typeof decideFromReport> | null = null;
@@ -157,8 +157,8 @@ export function evaluationReportJUnit(report: EvaluationReport): string {
     const provenance = result.agentDefinitions === undefined ? "" : `<properties><property name="runphantom.agent-definitions" value="${xml(JSON.stringify(parseCapturedAgentDefinitions(result.agentDefinitions)))}"/></properties>`;
     return `    <testcase name="${xml(result.name)}" classname="${xml(report.dataset.name)}">${provenance}${problem}</testcase>`;
   });
-  for (const { name, reason } of report.missing ?? []) body.push(`    <testcase name="${xml(name)}" classname="${xml(report.dataset.name)}"><error message="No result">${missing[reason]}</error></testcase>`);
-  if (extraGate) body.push(`    <testcase name="Experiment quality gate" classname="Run Phantom"><error message="Quality gate incomplete">${xml(gateReasons.join("\n"))}</error></testcase>`);
+  for (const { name, reason, detail } of report.missing ?? []) body.push(`    <testcase name="${xml(name)}" classname="${xml(report.dataset.name)}"><error message="No result">${detail ? xml(detail) : missing[reason]}</error></testcase>`);
+  if (extraGate) body.push(`    <testcase name="Experiment quality gate" classname="Run Phantom"><error message="${report.gate.decision === "blocked" ? "Release gate blocked" : "Quality gate incomplete"}">${xml(gateReasons.join("\n"))}</error></testcase>`);
   const attributes = `tests="${tests}" failures="${report.summary.fail}" errors="${errors}" skipped="0"`;
   const result = [
     '<?xml version="1.0" encoding="UTF-8"?>',

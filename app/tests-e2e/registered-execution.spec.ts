@@ -5,7 +5,7 @@ import path from "node:path";
 import type { APIRequestContext, Page } from "@playwright/test";
 import type { DatasetExecution } from "../../src/evaluations/execution-protocol";
 import { executionCandidates } from "../src/components/evaluations/execution-candidates";
-import { createEvaluationDataset, EVALUATION_INPUT, seedEvaluationRuns } from "./evaluation-fixture";
+import { createEvaluationDataset, EVALUATION_INPUT, seedEvaluationRuns, reviewRuns } from "./evaluation-fixture";
 import { expect, test } from "./fixtures";
 
 const executionPath = "/api/evaluations/executions";
@@ -190,15 +190,16 @@ test.describe("registered agents on a private local profile", () => {
       await page.keyboard.press("Escape");
       await expect(propose).toBeFocused();
 
-      await page.getByRole("button", { name: "New experiment", exact: true }).click();
-      await expect(dialog.getByRole("status").first()).toHaveText("0 of 1 assigned");
-      await expect(candidate).toHaveValue("");
+      await page.getByRole("button", { name: "Run and compare", exact: true }).click();
+      // Without a proposal the newest matching run is offered, which is the same fresh capture.
+      await reviewRuns(page);
+      await expect(candidate).toHaveValue(freshId);
       await page.keyboard.press("Escape");
 
       await propose.press("Enter");
       await expect(candidate).toHaveValue(freshId);
       await dialog.getByRole("textbox", { name: "Experiment name" }).fill("Fresh capture");
-      await dialog.getByRole("button", { name: "Start experiment", exact: true }).click();
+      await dialog.getByRole("button", { name: /^(?:Grade|Compare) \d+ runs?$/ }).click();
       await expect(page.getByRole("article", { name: `${revision.cases[0].name}: pass` })).toBeVisible({ timeout: 15_000 });
       const [saved] = await (await request.get(experiments)).json();
       const experiment = await (await request.get(`${experiments}/${saved.id}`)).json();

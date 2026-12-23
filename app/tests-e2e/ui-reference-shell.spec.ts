@@ -362,7 +362,7 @@ test("reference shell: keyboard focus contrasts on primary and outline controls 
   await expect(page.getByRole("combobox", { name: "Dataset", exact: true })).toHaveValue(saved.datasetId);
   // The dialog scrim fades out after the dialog closes; it still takes the pointer until it unmounts.
   await expect(page.locator(".fixed.inset-0[data-state]")).toHaveCount(0);
-  // Without cases New experiment is disabled, so the hint link sits between the picker and Export.
+  // Without cases Run and compare is disabled, so the hint link sits between the picker and Export.
   await page.getByRole("combobox", { name: "Dataset", exact: true }).focus();
   await page.keyboard.press("Shift+Tab");
   await expect(page.getByRole("button", { name: "Go to case editor", exact: true })).toBeFocused();

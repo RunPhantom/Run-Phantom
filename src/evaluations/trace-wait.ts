@@ -46,8 +46,10 @@ export function createTraceWait(database: () => Database, { now, sleep }: TraceW
           if (item.conflicting) { item.result = { status: "conflicting", runId: null, updatedAt: null, spanCount: 0 }; continue; }
           const [runId] = item.runs;
           const row = runId === undefined ? null : db.query("SELECT last_updated_at updatedAt,(SELECT count(*) FROM spans WHERE run_id=runs.id) spanCount FROM runs WHERE id=?").get(runId) as { updatedAt: number | null; spanCount: number } | null;
+          // A step that is sent again with more in it changes neither the count nor the time.
+          const { bytes } = db.query("SELECT total(coalesce(length(input_payload),0)+coalesce(length(output_payload),0)+coalesce(length(attributes),0)) bytes FROM spans WHERE run_id=?").get(runId ?? "") as { bytes: number };
           if (!row?.spanCount) { item.state = ""; item.result = { status: "missing", runId: null, updatedAt: null, spanCount: 0 }; continue; }
-          const state = `${row.spanCount}:${row.updatedAt}`;
+          const state = `${row.spanCount}:${row.updatedAt}:${bytes}`;
           if (state !== item.state) { item.state = state; item.changedAt = time; }
           item.result = { status: time - item.changedAt >= quietMs ? "settled" : "unsettled", runId, ...row };
         }

@@ -2,7 +2,9 @@ import { createServer, type Server } from "node:http";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { APIRequestContext, Page, TestInfo } from "@playwright/test";
+import { reviewRuns } from "./evaluation-fixture";
 import { expect, test, type RunPhantomHandle } from "./fixtures";
+import { withAgent } from "./local-agent-fixture";
 import type { DatasetCaseDraft, DatasetRevision, Experiment, RubricRule } from "../../src/evaluations/protocol";
 
 const PROMPT = "You are a library desk agent. Never renew a loan that another member has reserved. Always tell the member the new due date.";
@@ -64,9 +66,9 @@ async function graded(request: APIRequestContext, url: string, revision: Dataset
   await expect.poll(async () => { done = await (await request.get(`${url}/api/evaluations/experiments/${id}`)).json() as Experiment; return done.status; }).toBe("completed");
   return done;
 }
-async function openStart(page: Page, url: string, datasetId: string) {
-  await page.goto(`${url}/evaluations/datasets/${datasetId}`); await page.getByRole("button", { name: "New experiment" }).click();
-  return page.getByRole("region", { name: "Start experiment" });
+async function openStart(page: Page, url: string, datasetId: string, name?: string) {
+  await page.goto(`${url}/evaluations/datasets/${datasetId}`); await page.getByRole("button", { name: "Run and compare" }).click();
+  return reviewRuns(page, name);
 }
 /** Tall enough to hold the whole state, because these pages scroll inside themselves. */
 async function look(page: Page, info: TestInfo, name: string) {
@@ -124,15 +126,14 @@ test("write a judge check, allow it, read the answers and try a change", async (
 
     const cases = [TRACES.good, TRACES.bad, TRACES.bare].map((trace, index) => ({ name: `Loan ${index + 1}`, sourceRunId: runId(trace), rules: [localRule(["The reply is polite.", "The reply gives the new due date."])] }));
     const full = await dataset(request, url, cases, "Three loans");
-    const start = await openStart(page, url, full.datasetId);
-    await start.getByRole("textbox", { name: "Experiment name" }).fill("Desk 1");
+    const start = await openStart(page, url, full.datasetId, "Desk 1");
     await expect(start.getByRole("region", { name: "Model judge" })).toHaveCount(0);
     for (const [index, trace] of [TRACES.good, TRACES.bad, TRACES.bare].entries()) await start.getByRole("combobox", { name: `Candidate run for Loan ${index + 1}` }).selectOption(runId(trace));
     const panel = start.getByRole("region", { name: "Model judge" });
     await expect(panel).toContainText("3 judge calls"); await expect(panel).toContainText("Not priced"); await expect(panel).toContainText("1 case without a captured system prompt: Loan 3");
-    await expect(start.getByRole("button", { name: "Start experiment" })).toBeDisabled(); expect(judge.requests).toHaveLength(0);
+    await expect(start.getByRole("button", { name: "Grade 3 runs" })).toBeDisabled(); expect(judge.requests).toHaveLength(0);
     await panel.getByRole("checkbox", { name: "Use the local model. Not priced." }).check();
-    await start.getByRole("button", { name: "Start experiment" }).click();
+    await start.getByRole("button", { name: "Grade 3 runs" }).click();
     await expect(page.getByRole("article", { name: "Loan 2: fail" })).toBeVisible({ timeout: 20_000 });
     const failed = page.getByRole("article", { name: "Loan 2: fail" });
     await expect(failed.getByRole("list", { name: "Requirements" }).getByRole("listitem").first()).toContainText("Not met");
@@ -182,8 +183,7 @@ test("a hosted judge names what it sends and needs a limit, by keyboard", async 
   const hosted: RubricRule = { ...localRule(["The reply gives the new due date."]), provider: "openai", model: "gpt-6-luna" };
   const revision = await dataset(request, url, [{ name: "Renew", sourceRunId: runId(TRACES.good), rules: [hosted] }, { name: "Needs tool steps", sourceRunId: runId(TRACES.unrecorded), rules: [{ ...hosted, evidence: { toolPath: true, toolResults: true } }] }]);
   await secret(request, url, "put");
-  const start = await openStart(page, url, revision.datasetId), panel = start.getByRole("region", { name: "Model judge" }), button = start.getByRole("button", { name: "Start experiment" });
-  await start.getByRole("textbox", { name: "Experiment name" }).fill("Hosted");
+  const start = await openStart(page, url, revision.datasetId, "Hosted"), panel = start.getByRole("region", { name: "Model judge" }), button = start.getByRole("button", { name: "Grade 2 runs" });
   await start.getByRole("combobox", { name: "Candidate run for Renew" }).selectOption(runId(TRACES.good)); await start.getByRole("combobox", { name: "Candidate run for Needs tool steps" }).selectOption(runId(TRACES.unrecorded));
   await expect(panel).toContainText("Sends your agent's system prompt, the messages, the response and your requirements.");
   await expect(panel).toContainText("could not confirm that it recorded every tool step");
@@ -238,13 +238,32 @@ test("a cancelled check that reached the judge says that it was sent", async ({ 
   } finally { release(); await judge.close(); }
 });
 
+test("running an agent names everything that the judge receives, and judges each run once", async ({ page, request, runPhantom }, info) => {
+  test.skip(process.platform === "win32", NEEDS_OWNER_FILE);
+  const { url } = runPhantom, judge = await localJudge(runPhantom), profile = path.join(path.dirname(runPhantom.dbPath), "profile");
+  try {
+    await ingest(request, url, TRACES.good); const revision = await dataset(request, url, [{ name: "Renew", sourceRunId: runId(TRACES.good), rules: [localRule(["The reply gives the new due date."])] }]);
+    await withAgent(profile, url, () => TRACES.good.output, async calls => {
+      await page.goto(`${url}/evaluations/datasets/${revision.datasetId}`); await page.getByRole("button", { name: "Run and compare" }).click();
+      const dialog = page.getByRole("dialog", { name: "Run and compare" });
+      await dialog.getByRole("radio", { name: /Run my agent/ }).check(); await dialog.getByRole("combobox", { name: "Runs per case" }).selectOption("3");
+      await expect(dialog).toContainText("Then 3 judge calls."); await expect(dialog).toContainText("For each run, send the judge your agent's system prompt, the messages, the response and your requirements.");
+      await dialog.getByRole("checkbox", { name: /My agent may change real data/ }).check(); await look(page, info, "agent-run");
+      await expect(dialog.getByRole("button", { name: /^Start/ })).toBeDisabled(); await dialog.getByRole("checkbox", { name: /send the judge/ }).check();
+      await dialog.getByRole("button", { name: /^Start 3 agent calls/ }).click();
+      await expect.poll(async () => (await (await request.get(`${url}/api/evaluations/experiments`)).json() as Experiment[]).map(item => [item.status, item.verdict]), { timeout: 60_000 }).toEqual(Array.from({ length: 3 }, () => ["completed", "pass"]));
+      expect(calls).toHaveLength(3); expect(judge.requests).toHaveLength(3);
+    });
+  } finally { await judge.close(); }
+});
+
 test("a model without a price cannot be allowed", async ({ page, request, runPhantom }) => {
   const { url } = runPhantom; await ingest(request, url, TRACES.good);
   const revision = await dataset(request, url, [{ name: "Renew", sourceRunId: runId(TRACES.good), rules: [{ ...localRule(["Polite."]), provider: "openai", model: "gpt-6-nobody-priced" }] }]);
   await secret(request, url, "put");
   const start = await openStart(page, url, revision.datasetId);
-  await start.getByRole("textbox", { name: "Experiment name" }).fill("Unpriced"); await start.getByRole("combobox", { name: "Candidate run for Renew" }).selectOption(runId(TRACES.good));
-  await expect(start.getByRole("alert")).toContainText("No price is known for this model, so a limit cannot be enforced. Choose another model."); await expect(start.getByRole("button", { name: "Start experiment" })).toBeDisabled();
+  await start.getByRole("combobox", { name: "Candidate run for Renew" }).selectOption(runId(TRACES.good));
+  await expect(start.getByRole("alert")).toContainText("No price is known for this model, so a limit cannot be enforced. Choose another model."); await expect(start.getByRole("button", { name: "Grade 1 run" })).toBeDisabled();
 });
 
 test("six long answers, cited steps and a reused result stay readable", async ({ page, request, runPhantom }, info) => {
