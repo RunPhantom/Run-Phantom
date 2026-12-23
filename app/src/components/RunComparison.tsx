@@ -58,7 +58,7 @@ function Definitions({ comparison }: { comparison: Comparison }) {
   </section>;
 }
 function Evidence({ evidence }: { evidence: ComparisonValue }) {
-  if (evidence.unavailable) return <span className="text-rp-ink-muted">Unavailable · {evidence.unavailable}</span>;
+  if (evidence.unavailable) return <span className="text-[12px] text-rp-ink-muted">Unavailable · {evidence.unavailable}</span>;
   return <><pre className="whitespace-pre-wrap break-all font-mono text-[11px] leading-relaxed text-rp-ink">{String(evidence.value)}</pre>
     {evidence.previewTruncated && <span className="text-[11px] text-rp-ink-muted">Preview shortened; equality uses the complete captured field.</span>}</>;
 }
@@ -72,12 +72,14 @@ function FieldRow({ field }: { field: ComparisonField }) {
   return <div className="grid min-w-0 gap-2 border-t border-rp-line-muted py-2 sm:grid-cols-[7rem_minmax(0,1fr)_minmax(0,1fr)]" data-comparison-field={field.name}>
     <div className="text-[12px]"><span className="font-medium text-rp-ink">{labels[field.name]}</span><span className={cn("ml-1 sm:ml-0 sm:block", field.state === "changed" ? "text-rp-blue" : "text-rp-ink-muted")}>{field.state}</span>
       {field.delta !== null && field.delta !== 0 && <span className="block font-mono text-rp-ink-muted">Δ {field.delta > 0 ? "+" : ""}{field.delta}</span>}</div>
-    <div className="min-w-0"><span className="text-[11px] text-rp-ink-muted sm:hidden">Baseline</span><Evidence evidence={field.baseline} /></div>
-    <div className="min-w-0"><span className="text-[11px] text-rp-ink-muted sm:hidden">Candidate</span><Evidence evidence={field.candidate} /></div>
+    <div className="min-w-0"><span className="block text-[11px] text-rp-ink-muted sm:hidden">Baseline</span><Evidence evidence={field.baseline} /></div>
+    <div className="min-w-0"><span className="block text-[11px] text-rp-ink-muted sm:hidden">Candidate</span><Evidence evidence={field.candidate} /></div>
   </div>;
 }
 function Difference({ row }: { row: ComparisonRow }) {
-  const fields = row.fields.filter(item => item.state !== "same");
+  // A field neither run recorded says nothing about how they differ.
+  const secondary = (item: ComparisonField) => item.state === "same" || (item.baseline.unavailable === "missing" && item.candidate.unavailable === "missing");
+  const fields = row.fields.filter(item => !secondary(item));
   return <details className="rounded-sm border border-rp-line bg-rp-surface" data-comparison-row={row.state}>
     <summary className="rp-disclosure cursor-pointer rounded-sm px-3 py-2.5 text-xs transition-colors duration-250 ease-standard hover:bg-rp-row-hover">
       <span className={cn("font-mono text-[11px] font-medium uppercase tracking-[0.08em]", stateTone(row.state))}>{row.state}</span>
@@ -91,7 +93,7 @@ function Difference({ row }: { row: ComparisonRow }) {
       <div className="grid gap-3 sm:grid-cols-2"><SpanLinks links={row.baseline} side="Baseline" /><SpanLinks links={row.candidate} side="Candidate" /></div>
       {fields.map(field => <FieldRow key={field.name} field={field} />)}
       {row.fields.length > 0 && <details><summary className="rp-disclosure cursor-pointer py-1 text-[12px] font-medium text-rp-blue">All captured field comparisons</summary>
-        {row.fields.filter(field => field.state === "same").map(field => <FieldRow key={field.name} field={field} />)}</details>}
+        {row.fields.filter(secondary).map(field => <FieldRow key={field.name} field={field} />)}</details>}
     </div>
   </details>;
 }

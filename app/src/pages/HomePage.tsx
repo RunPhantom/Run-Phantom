@@ -238,7 +238,7 @@ function Headline({ overview }: { overview: Overview }) {
 
 function WindowSelector({ value, onChange }: { value: OverviewWindow; onChange: (next: OverviewWindow) => void }) {
   return (
-    <div role="group" aria-label="Time window" className="flex h-8 overflow-hidden rounded-control border border-rp-line bg-rp-surface" data-home-window>
+    <div role="group" aria-label="Time window" className="flex min-h-8 overflow-hidden rounded-control border border-rp-line bg-rp-surface" data-home-window>
       {OVERVIEW_WINDOW_OPTIONS.map(option => (
         <button
           key={option}
