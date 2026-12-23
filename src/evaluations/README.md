@@ -41,7 +41,7 @@ without sending any requests or changing the frozen experiment.
 1. Open an agent run and choose **Create regression case**. You can also open a dataset and choose to add a case, then paste a run or write one without a run.
 2. Read the input and the response that will be judged. If several responses could represent the result, select the step yourself.
 3. Keep, change or remove the suggested checks. Each shows whether this run passes it. A case built from a bad run should have at least one check that fails.
-4. Name the case for what goes wrong, choose a dataset or create one, and save. Saving adds one dataset revision.
+4. Name the case for what a good run must do, such as "One refund for each order", choose a dataset or create one, and save. Saving adds one dataset revision.
 5. Choose **Run and compare** on the dataset. It takes the newest captured run with the same input for each case, or sends the cases to your agent. See [Run and compare](../../docs/dataset-runs.md).
 6. Inspect each result and its evidence. Compare a baseline and candidate experiment against the same dataset revision, then add a separate human review where useful.
 
