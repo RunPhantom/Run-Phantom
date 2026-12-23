@@ -79,3 +79,13 @@ export function toolName(value: unknown): string {
 const KEY = /^[a-z0-9][a-z0-9._-]{0,63}$/;
 export const KEY_RULE = "needs 1 to 64 lowercase letters, digits, dots, dashes or underscores, starting with a letter or digit";
 export const isStableKey = (value: unknown): value is string => typeof value === "string" && KEY.test(value);
+function canonical(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonical);
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = Object.create(null);
+    for (const key of Object.keys(value).sort()) out[key] = canonical((value as Record<string, unknown>)[key]);
+    return out;
+  }
+  return value;
+}
+export const canonicalJson = (value: unknown): string => JSON.stringify(canonical(value));
