@@ -12,9 +12,9 @@ import { ConversationStore } from "../src/evaluations/conversation-store";
 import type { ConversationRun, ScenarioV2 } from "../src/evaluations/protocol";
 import { parseScenario, runScenario } from "../src/evaluations/scenario";
 import { ScenarioStore } from "../src/evaluations/scenario-store";
-import { setReplayTrace } from "../src/replay-map";
+import { _clearReplayTraces, setReplayTrace } from "../src/replay-map";
 import { createSpendLedger } from "../src/evaluations/spend";
-import { addTool, authority, capture, contains, fakeAgent, finished, noErrors, noTools, onlyTools, quickTraceWait, requestFor, talk, type Behavior } from "./helpers/evaluation-w3-e";
+import { addTool, authority, capture, contains, fakeAgent, finished, noErrors, noTools, onlyTools, quickTraceWait, requestFor, rows, talk, type Behavior } from "./helpers/evaluation-w3-e";
 import { skipDiskFlushes } from "./helpers/skip-disk-flushes";
 
 let directory: string, previous: string | undefined, db: Database, scenarios: ScenarioStore, gate: ReturnType<typeof authority>;
@@ -174,6 +174,59 @@ describe("evidence that changes after the last check", () => {
     const { play, calls } = setup(turn => { if (turn.index === 1) change((db.query("SELECT id FROM runs WHERE event_id=?").get(calls[0].turnId) as { id: string }).id, calls[0]); return {}; });
     const run = await play(talk([{ user: "Hi", rules: [contains("Done"), noTools] }, { user: "Go on", rules: [contains("Done")] }, { user: "Bye", rules: [contains("Done")] }]));
     expect(run).toMatchObject({ verdict: "inconclusive", stopReason: "evidenceMissing" }); expect(calls).toHaveLength(2);
+  });
+  for (const [name, change] of changes) test(`${name}, then deleting the evidence, never brings the pass back`, async () => {
+    const { play, runtime, calls } = setup(() => ({})), run = await play(one), first = run.turns[0].runId!;
+    change(first, calls[0]);
+    // The daemon hears about new steps when they arrive. Nobody has opened the result yet.
+    runtime.runsUpdated(rows(db, "SELECT id FROM runs").map(row => (row as { id: string }).id)); await Bun.sleep(5);
+    db.exec("DELETE FROM spans; DELETE FROM runs"); _clearReplayTraces();
+    expect(runtime.get(run.id)).toMatchObject({ verdict: "inconclusive", turns: [{ status: "inconclusive" }] });
+    expect(setup(() => ({})).runtime.get(run.id).verdict).toBe("inconclusive");
+  });
+  test("a pass withdrawn while reading stays withdrawn", async () => {
+    const { play, runtime } = setup(() => ({})), run = await play(one);
+    addTool(run.turns[0].runId!, undefined, "issue_refund"); expect(runtime.get(run.id).verdict).toBe("inconclusive");
+    db.exec("DELETE FROM spans; DELETE FROM runs"); expect(runtime.get(run.id).verdict).toBe("inconclusive");
+  });
+  test("a change that arrived just before the daemon stopped is found at the next start", async () => {
+    const { play } = setup(() => ({})), run = await play(one);
+    addTool(run.turns[0].runId!, undefined, "issue_refund");
+    const next = setup(() => ({})).runtime; await Bun.sleep(20);
+    db.exec("DELETE FROM spans; DELETE FROM runs"); expect(next.get(run.id).verdict).toBe("inconclusive");
+  });
+  test("a framework's own session ID on another step does not hide the conversation ID the agent reported", async () => {
+    const { play, runtime } = setup(turn => {
+      const id = capture(turn, { conversationId: "framework-thread" });
+      db.query("UPDATE spans SET attributes=json_set(attributes,'$.\"runphantom.conversation.id\"',?) WHERE run_id=? AND parent_span_id IS NULL").run(turn.conversationId, id);
+      return null;
+    }), run = await play(one);
+    expect(run.verdict).toBe("pass");
+    db.query("UPDATE runs SET convo_id=? WHERE id=?").run(run.conversationId, run.turns[0].runId); expect(runtime.get(run.id).verdict).toBe("pass");
+  });
+  test("a second trace is found when a framework's session ID hides the conversation ID it reported", async () => {
+    const { play, runtime } = setup(() => ({})), run = await play(one);
+    const stray = capture({ ...run.turns[0], turnId: "none", messages: [{ role: "user", content: "x" }], conversationId: run.conversationId, index: 0 } as never, { conversationId: "framework-thread", eventId: "background" });
+    db.query("UPDATE spans SET attributes=json_set(attributes,'$.\"runphantom.conversation.id\"',?) WHERE run_id=?").run(run.conversationId, stray);
+    runtime.runsUpdated([stray]); await Bun.sleep(10);
+    expect(runtime.get(run.id)).toMatchObject({ verdict: "inconclusive", turns: [{ status: "inconclusive" }] });
+  });
+  test("a withdrawal that could not be written is tried again", async () => {
+    const { play, runtime } = setup(() => ({})), run = await play(one);
+    db.exec("CREATE TRIGGER locked BEFORE UPDATE ON conversation_content BEGIN SELECT RAISE(ABORT,'busy'); END");
+    addTool(run.turns[0].runId!, undefined, "issue_refund"); runtime.runsUpdated([run.turns[0].runId!]); await Bun.sleep(10);
+    db.exec("DROP TRIGGER locked"); await Bun.sleep(1100);
+    db.exec("DELETE FROM spans; DELETE FROM runs"); expect(runtime.get(run.id).verdict).toBe("inconclusive");
+  });
+  test("a clear that was given up keeps watching", async () => {
+    const { play, runtime } = setup(() => ({})), run = await play(one);
+    await runtime.beginClear(); runtime.finishClear();
+    addTool(run.turns[0].runId!, undefined, "issue_refund"); runtime.runsUpdated([run.turns[0].runId!]); await Bun.sleep(10);
+    db.exec("DELETE FROM spans; DELETE FROM runs"); expect(runtime.get(run.id).verdict).toBe("inconclusive");
+  });
+  test("a reply that is too long to keep names the limit", async () => {
+    const run = await setup(() => ({ reply: "x".repeat(20_000) })).play(talk([{ user: "Hi", rules: [contains("x")] }]));
+    expect(run.verdict).toBe("inconclusive"); expect(run.turns[0].reason).toContain("16 KB");
   });
   test("a trace from a worker beside the turn's own trace hides steps, so the turn is not a pass", async () => {
     const run = await setup(turn => { capture(turn, { eventId: "worker", tools: ["issue_refund"] }); return {}; }).play(one);

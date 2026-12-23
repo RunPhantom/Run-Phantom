@@ -72,7 +72,8 @@ checks, so an old result still shows what was played.
 - The next turn is sent only after the last one was captured and passed.
 - A turn without checks shows **Not checked**. At least one turn needs a check.
 - If new steps arrive in a trace after it was checked, a saved pass becomes
-  **Could not check**.
+  **Could not check**. It stays that way, also when the captured run is deleted
+  later.
 - Model judges are not available on turns.
 
 ## Use a scenario file
@@ -101,6 +102,9 @@ the provider does not report counts in full and is shown as not reported. The
 goal, the description of the person and the whole conversation are sent to the
 provider. What your own agent spends is not included.
 
+The result shows the goal, the person and the limits. **Play again** opens the
+form with the same values, and asks for both permissions again.
+
 Results vary between runs, so they never decide a release. The player can end
 the conversation but cannot make it pass: only the checks do. A conversation
 that reaches the turn limit or the cost limit can fail, but it cannot pass.
@@ -112,6 +116,7 @@ that reaches the turn limit or the cost limit can fail, but it cannot pass.
 | Saved conversations | 50, each with its latest 50 revisions |
 | Turns and checks | 12 turns, 8 checks per turn |
 | Message and script | 4,096 characters, 128 KiB |
+| Evidence of one turn | A reply of 16 KiB, and tool inputs of 16 KiB together, 8 KiB for one call and 4,096 characters for one text in it. A turn with more shows **Could not check** |
 | Time per turn | 0.1 to 120 seconds |
 | Wait for a trace | 3 to 30 seconds, and 2 seconds without new steps |
 | Saved results | 200 or 32 MiB. The oldest finished one is removed first |
