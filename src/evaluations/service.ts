@@ -356,9 +356,11 @@ export class EvaluationService {
     return createEvaluationReport(experiment, comparison, undefined, evidence);
   }
   private compareResults(baseline: Experiment, candidate: Experiment): Comparison {
-    if (hasAdditions(baseline) || hasAdditions(candidate)) return comparePasses(this.side(baseline), this.side(candidate), measureCase);
-    const baselineId = baseline.id, candidateId = candidate.id;
     const byCase = new Map(candidate.results.map(result => [result.caseId, result]));
+    // One captured run on both sides proves no change, which only the shared comparison knows.
+    const sameRun = baseline.id !== candidate.id && baseline.results.some(result => byCase.get(result.caseId)?.runId === result.runId);
+    if (sameRun || hasAdditions(baseline) || hasAdditions(candidate)) return comparePasses(this.side(baseline), this.side(candidate), measureCase);
+    const baselineId = baseline.id, candidateId = candidate.id;
     const compatible = baseline.status === "completed" && candidate.status === "completed" &&
       baseline.evaluationVersion === candidate.evaluationVersion && baseline.snapshotVersion === candidate.snapshotVersion &&
       baseline.datasetId === candidate.datasetId && baseline.datasetVersion === candidate.datasetVersion && baseline.datasetHash === candidate.datasetHash &&

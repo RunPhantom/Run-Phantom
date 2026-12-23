@@ -117,6 +117,7 @@ describe("false passes", () => {
   test("a run is not evidence against itself", async () => {
     run("a"); const first = dataset([{}]), before = await grade(first, ["a"]), after = await grade(first, ["a"]);
     expect(decideGate((await release(after.id, before.id)).evidence)).toMatchObject({ decision: "blocked", counts: { notCompared: 1 } });
+    expect((await api(`/compare?baseline=${before.id}&candidate=${after.id}`)).body.summary).toEqual({ regressions: 0, improvements: 0, unchanged: 0, inconclusive: 1 });
     expect((await app.command(after.id, "--baseline", before.id)).code).toBe(1);
   }, 20_000);
   test("changing the gate later leaves old reports identical", async () => {
