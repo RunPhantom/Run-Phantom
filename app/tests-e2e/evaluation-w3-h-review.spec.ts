@@ -204,6 +204,17 @@ test("Ctrl+Enter approves from the verdict field, never another item than the op
   await page.keyboard.press("Control+Enter");
   await expect(items.first()).toContainText("Approved");
   await expect(items.nth(1)).toContainText("Draft");
+  // A button that was used before keeps the focus, as "Add 5 runs" does.
+  await page.getByRole("button", { name: "Next item" }).click();
+  await expect(items.nth(1)).toHaveAttribute("aria-current", "true");
+  await expect(verdict).toBeEnabled();
+  await expect(verdict.locator("option:checked")).not.toHaveText("Passed");
+  await page.keyboard.press("p");
+  await expect(verdict.locator("option:checked")).toHaveText("Passed");
+  await expect(page.getByText("All changes saved")).toBeVisible();
+  await page.getByRole("button", { name: "Add regressions and live check failures" }).focus();
+  await page.keyboard.press("Control+Enter");
+  await expect(items.nth(1)).toContainText("Approved");
 });
 
 test("leaving after a failed addition says so, and Back returns to the open item", async ({ page, runPhantom }) => {

@@ -55,6 +55,10 @@ describe("regressions offered for review", () => {
     expect(readComparisons(pairs, 0, [unchanged])).toMatchObject({ clean: null, regressed: [], stillFailing: [{ count: 2 }] });
     expect(readComparisons(pairs, 0, [{ ...unchanged, regressions: 1 }])).toMatchObject({ regressed: [{ count: 1 }], stillFailing: [{ count: 1 }] });
     expect(readComparisons(pairs, 0, [{ ...unchanged, regressions: 2 }]).stillFailing).toEqual([]);
+    const batch = latestPairs([experiment("b1", 1), experiment("b2", 2, { ...failing, batch: { id: "B", pass: 1, passes: 3, minPassing: 2 } })]).pairs;
+    expect(readComparisons(batch, 0, [unchanged], 0, new Map([["b2", 0]]))).toMatchObject({ stillFailing: [], gaps: [] });
+    expect(readComparisons(batch, 0, [unchanged], 0, new Map([["b2", 1]])).stillFailing).toMatchObject([{ count: 1 }]);
+    expect(readComparisons(batch, 0, [unchanged], 0, new Map([["b2", null]]))).toMatchObject({ clean: null, gaps: ["1 repeated experiment could not be read."] });
     const comparison = { cases: [compared("1", "regression"), compared("2", "unchanged")] } as Comparison;
     expect(regressedRuns(comparison, [{ results: [result("1", "r1"), result("2", "r2")] }], "stillFailing").map(run => run.runId)).toEqual(["r2"]);
   });

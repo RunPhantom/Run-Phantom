@@ -46,9 +46,11 @@ function failureReason({ checks, case: { rules } }: Pick<CaseResult, "checks" | 
   return /^(Compared|Applied) /.test(failed.reason) ? `Not met: ${checkSentence(rule)}.` : explainCheck(rule, failed);
 }
 
+const isStillFailing = (item: Comparison["cases"][number]) => item.candidate === "fail" && item.change !== "regression";
+
 /** The candidate's failed runs of every case that got worse, over all of its passes. A case that could not be compared is not a regression. */
 export function regressedRuns(comparison: Comparison, passes: readonly Pick<Experiment, "results">[], which: "regression" | "stillFailing" = "regression"): FailureCandidate[] {
-  const worse = new Set(comparison.cases.filter(item => which === "regression" ? item.change === "regression" : item.candidate === "fail" && item.change !== "regression").map(item => item.caseId)), rows = new Map<string, { run: Pick<FailureCandidate, "runId" | "outputSpanId">; cases: Set<string>; reasons: Set<string> }>();
+  const worse = new Set(comparison.cases.filter(item => which === "regression" ? item.change === "regression" : isStillFailing(item)).map(item => item.caseId)), rows = new Map<string, { run: Pick<FailureCandidate, "runId" | "outputSpanId">; cases: Set<string>; reasons: Set<string> }>();
   for (const result of passes.flatMap(pass => pass.results)) {
     const { caseId, caseName, runId, status, snapshot } = result;
     if (status !== "fail" || !worse.has(caseId)) continue;
@@ -63,18 +65,21 @@ export function regressedRuns(comparison: Comparison, passes: readonly Pick<Expe
 
 interface Found { sources: FailureSource[]; /** What was not looked at or not found out. */ gaps: string[]; /** Set only when everything was read and nothing failed. */ clean: string | null }
 
-/** `summaries` has one entry per pair, null when the pair was refused. */
-export function readComparisons(pairs: readonly Pair[], without: number, summaries: ReadonlyArray<Comparison["summary"] | null>, unfinished = 0, passesOf: (experiment: ExperimentSummary) => readonly ExperimentSummary[] = experiment => [experiment]): Pick<Found, "gaps" | "clean"> & {
+/**
+ * `summaries` has one entry per pair, null when the pair was refused. One pass of a batch decides nothing, so `batches` holds how many
+ * cases of a repeated experiment failed before and fail again, or null when that could not be read.
+ */
+export function readComparisons(pairs: readonly Pair[], without: number, summaries: ReadonlyArray<Comparison["summary"] | null>, unfinished = 0, batches: ReadonlyMap<string, number | null> = new Map()): Pick<Found, "gaps" | "clean"> & {
   regressed: Array<{ pair: Pair; count: number }>;
-  /** Pairs with cases that failed before and fail again. `count` is null for a batch, where one pass alone decides nothing. */
-  stillFailing: Array<{ pair: Pair; count: number | null }>;
+  /** Pairs with cases that failed before and fail again. */
+  stillFailing: Array<{ pair: Pair; count: number }>;
 } {
   const regressed = pairs.flatMap((pair, index) => { const count = summaries[index]?.regressions ?? 0; return count ? [{ pair, count }] : []; });
   const stillFailing = pairs.flatMap((pair, index) => {
-    const summary = summaries[index], fails = passesOf(pair.candidate).reduce((most, pass) => Math.max(most, pass.summary.fail), 0);
-    if (!summary || !fails || !pair.candidate.batch && fails <= summary.regressions) return [];
-    return [{ pair, count: pair.candidate.batch ? null : fails - summary.regressions }];
+    const summary = summaries[index], { id, batch, summary: own } = pair.candidate, count = !summary ? 0 : batch ? batches.get(id) ?? 0 : own.fail - summary.regressions;
+    return count > 0 ? [{ pair, count }] : [];
   });
+  const unknown = [...batches.values()].filter(count => count === null).length;
   const refused = without + pairs.filter((_, index) => !summaries[index]).length, older = pairs.filter((pair, index) => pair.older && summaries[index]).length;
   const between = pairs.filter((pair, index) => pair.passedOver && summaries[index]).length;
   const cases = summaries.reduce((sum, summary) => sum + (summary?.inconclusive ?? 0), 0);
@@ -83,6 +88,7 @@ export function readComparisons(pairs: readonly Pair[], without: number, summari
     ...older ? [`The newest experiment of ${plural(older, "dataset")} has nothing to be compared with, so an earlier one was used.`] : [],
     ...unfinished ? [`The newest experiment of ${plural(unfinished, "dataset")} did not finish or is still running, so it was not looked at.`] : [],
     ...between ? [`${plural(between, "dataset")} ${between === 1 ? "has" : "have"} an experiment in between that could not be used, for example because it lacks results for some cases.`] : [],
+    ...unknown ? [`${plural(unknown, "repeated experiment")} could not be read.`] : [],
     ...cases ? [`${plural(cases, "case")} could not be compared.`] : [],
   ];
   return { regressed, stillFailing, gaps, clean: regressed.length || stillFailing.length || gaps.length ? null : pairs.length ? "No case fails in the latest experiment of any dataset that can be compared." : "No dataset has two finished experiments to compare." };
@@ -94,7 +100,10 @@ async function regressionSources(signal: AbortSignal): Promise<Found> {
   for (let at = 0; at < pairs.length; at += PAIRS_AT_ONCE)
     summaries.push(...await evaluationsApi.compareSummaries(pairs.slice(at, at + PAIRS_AT_ONCE).map(({ baseline, candidate }) => ({ baseline: baseline.id, candidate: candidate.id })), signal));
   const passesOf = ({ id, batch }: ExperimentSummary) => experiments.filter(item => batch ? item.batch?.id === batch.id : item.id === id);
-  const { regressed, stillFailing, gaps, clean } = readComparisons(pairs, without, summaries, unfinished, passesOf), skipped = all.length - pairs.length;
+  const batches = new Map(await Promise.all(pairs.filter(({ candidate }, index) => candidate.batch && summaries[index] && passesOf(candidate).some(pass => pass.summary.fail))
+    .map(async ({ baseline, candidate }): Promise<[string, number | null]> => [candidate.id, await evaluationsApi.compare(baseline.id, candidate.id)
+      .then(comparison => comparison.cases.filter(isStillFailing).length, () => null)])));
+  const { regressed, stillFailing, gaps, clean } = readComparisons(pairs, without, summaries, unfinished, batches), skipped = all.length - pairs.length;
   const source = ({ baseline, candidate }: Pair, which: "regression" | "stillFailing", what: string): FailureSource => ({
     id: `${which}:${candidate.id}`, label: `${candidate.datasetName}: ${what}`,
     load: async () => {
@@ -106,7 +115,7 @@ async function regressionSources(signal: AbortSignal): Promise<Found> {
     gaps: [...gaps, ...skipped ? [`${plural(skipped, "older dataset")} ${skipped === 1 ? "was" : "were"} not looked at.`] : []], clean: skipped ? null : clean,
     sources: [
       ...regressed.map(({ pair, count }) => source(pair, "regression", `${plural(count, "regression")} in ${pair.candidate.name} since ${pair.baseline.name}`)),
-      ...stillFailing.map(({ pair, count }) => source(pair, "stillFailing", `${count === null ? "cases that fail" : plural(count, "case that fails", "cases that fail")} in ${pair.candidate.name} and did not pass in ${pair.baseline.name}`)),
+      ...stillFailing.map(({ pair, count }) => source(pair, "stillFailing", `${plural(count, "case that fails", "cases that fail")} in ${pair.candidate.name} and did not pass in ${pair.baseline.name}`)),
     ],
   };
 }

@@ -202,9 +202,11 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, on
     if (!onPage && pageItems.some(value => value.id === centerId)) turnPage(direction);
     await loadWindow(next.id); }, [page, pageItems, windowItems, centerId, loadWindow, turnPage]);
   useEffect(() => { const shortcut = (event: KeyboardEvent) => {
-    // Approving also works from the open item in the list, where a click leaves the focus, and from the fields that are not typed in.
+    // Approving also works from the fields that are not typed in and from any button that was used last, but never from another item
+    // in the list or from the drafts that wait to be discarded.
     const inUse = event.key === "Enter" && (event.metaKey || event.ctrlKey) && !event.defaultPrevented && event.target instanceof Element
-      && !!event.target.closest('[data-review-item][aria-current="true"], [data-review-draft] :is(select, input[type="checkbox"])');
+      && !!event.target.matches('[data-review-draft] :is(select, input[type="checkbox"]), button:not([data-review-item], [aria-label="Unsaved drafts"] *), [data-review-item][aria-current="true"]')
+      && !document.querySelector('[role="dialog"], [role="alertdialog"]');
     if (!(allowsReviewShortcut(event) || inUse) || busy) return; if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); void step(event.key === "ArrowLeft" ? -1 : 1).catch(failure => setError(errorText(failure))); } else if (event.key === "Enter" && item?.state === "draft" && !pending?.conflict) { event.preventDefault(); void approve(); } }; window.addEventListener("keydown", shortcut); return () => window.removeEventListener("keydown", shortcut); }, [busy, item, pending?.conflict, step, approve]);
   // Focus on the list follows the open item, so the marked item and the focused one are never two.
   useEffect(() => {
