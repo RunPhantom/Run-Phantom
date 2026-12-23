@@ -260,6 +260,15 @@ test("failures that share an error pattern are one row, and nothing else is hidd
     await expect(panel.getByText("cause", { exact: false })).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)).toBe(0);
   }
+  // Resolving the last pattern must not bring its runs back one by one.
+  await page.route("**/api/evaluations/failures?*", route => route.fulfill({ json: { days: 1, scannedRuns: 20, failedRuns: 9, ungrouped: 0, hasMore: false, groups: [{ ...group, state: "resolved" }] } }));
+  await page.reload();
+  const panel = page.getByRole("region", { name: "Needs a look" });
+  await expect(panel.getByText("Nothing needs a look. Every error pattern", { exact: false })).toBeVisible();
+  await expect(panel.locator("[data-needs-a-look], [data-failing-tool]")).toHaveCount(0);
+  await page.unroute("**/api/evaluations/failures?*");
+  await page.route("**/api/evaluations/failures?*", route => route.fulfill({ json: { days: 1, scannedRuns: 20, failedRuns: 9, ungrouped: 0, hasMore: false, groups: [group] } }));
+  await page.reload();
   await page.getByRole("link", { name: "Create regression case from support-agent, issue_refund" }).click();
   await expect(page).toHaveURL(/\/evaluations\/cases\/new\?runId=demo_review$/);
 });
