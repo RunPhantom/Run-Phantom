@@ -14,7 +14,7 @@ import { downloadReport } from "./Experiments";
 import { GateLine } from "./GateLine";
 import { message } from "./outcome";
 import { previousComparable } from "./overview-model";
-import { consentOf, JudgeLimit } from "./RegradeDialog";
+import { consentOf, JudgeLimit, RegradeDialog } from "./RegradeDialog";
 import { changedCases, CHANGES, CHANGE_LABELS, firstChange, type Change } from "./results-model";
 import { isActive, useBaselines, useRefreshExperiments, useRelease } from "./use-experiments";
 
@@ -26,15 +26,19 @@ export interface ComparisonSelection {
 }
 
 /** Grades the approved baseline on the candidate's revision. It starts by itself only when no model judge is involved. */
-function PrepareBaseline({ approvedId, name, version, needsConsent, reason, onChanged }: { approvedId: string; name: string; version: number; needsConsent: boolean; reason: string; onChanged: (running: boolean) => void }) {
-  const [error, setError] = useState(""), [busy, setBusy] = useState(false), [cost, setCost] = useState("0.50"), [agreed, setAgreed] = useState(false), started = useRef(false);
+function PrepareBaseline({ approvedId, name, version, needsConsent, reason, experiments, onChanged }: { experiments: ExperimentSummary[]; approvedId: string; name: string; version: number; needsConsent: boolean; reason: string; onChanged: (running: boolean) => void }) {
+  const [error, setError] = useState(""), [busy, setBusy] = useState(false), [cost, setCost] = useState("0.50"), [agreed, setAgreed] = useState(false), started = useRef(false), [regradeId, setRegradeId] = useState("");
+  const regrade = experiments.find(item => item.id === regradeId), failed = regrade && (regrade.status === "cancelled" || regrade.error !== null) ? "The baseline regrade stopped before it finished." : "";
   const plan = useQuery({ queryKey: ["evaluations", "regrade-plan", approvedId, version], queryFn: ({ signal }) => experimentsApi.regradePlan(approvedId, { version }, signal), enabled: needsConsent, retry: 1 });
   const calls = plan.data?.judge.calls ?? 0, consent = needsConsent ? consentOf(calls, cost, agreed) : null;
   async function start() {
-    setBusy(true); setError("");
-    try { await experimentsApi.regrade(approvedId, { name: `${name} on r${version}`.slice(0, 128), version, mode: "rules", allowMissing: true, ...(consent ? { judgeConsent: consent } : {}) }); onChanged(true); }
+    setBusy(true); setError(""); setRegradeId("");
+    try { const next = await experimentsApi.regrade(approvedId, { name: `${name} on r${version}`.slice(0, 128), version, mode: "rules", allowMissing: true, ...(consent ? { judgeConsent: consent } : {}) }); setRegradeId(next.id); onChanged(true); }
     catch (cause) { setError(message(cause)); setBusy(false); onChanged(false); }
   }
+  const changed = useRef(onChanged);
+  useEffect(() => { changed.current = onChanged; });
+  useEffect(() => { if (failed) { setBusy(false); setError(failed); changed.current(false); } }, [failed]);
   useEffect(() => { if (needsConsent || started.current) return; started.current = true; void start(); });
   return <div className="prepare-baseline space-y-3" role="group" aria-label="Prepare the baseline">
     {!needsConsent && !error && <p role="status">Regrading the baseline from saved evidence. No agent and no model is called.</p>}
@@ -47,7 +51,7 @@ function PrepareBaseline({ approvedId, name, version, needsConsent, reason, onCh
 export function ExperimentComparison({ experiments, selection, onSelect }: { experiments: ExperimentSummary[]; selection: ComparisonSelection; onSelect: (patch: Partial<ComparisonSelection>, replace: boolean) => void }) {
   const { candidate: candidateId, dataset } = selection, candidate = experiments.find(item => item.id === candidateId), refresh = useRefreshExperiments();
   const single = useQuery({ queryKey: ["evaluations", "experiment", candidateId], queryFn: ({ signal }) => evaluationsApi.experiment(candidateId, signal), enabled: !!candidateId && !candidate, retry: false });
-  const [adding, setAdding] = useState(false), full = useQuery({ queryKey: ["evaluations", "experiment", candidateId], queryFn: ({ signal }) => evaluationsApi.experiment(candidateId, signal), enabled: adding });
+  const [adding, setAdding] = useState(false), [regrading, setRegrading] = useState(false), full = useQuery({ queryKey: ["evaluations", "experiment", candidateId], queryFn: ({ signal }) => evaluationsApi.experiment(candidateId, signal), enabled: adding });
   const subject = candidate ?? single.data, baselines = useBaselines(subject?.datasetId ?? dataset), approved = baselines.data?.find(item => item.endedAt === null) ?? null;
   const name = (id: string) => experiments.find(item => item.id === id)?.name ?? "the baseline";
   const previous = subject && previousComparable(subject, experiments), known = !subject || !!baselines.data || !!baselines.error;
@@ -55,7 +59,7 @@ export function ExperimentComparison({ experiments, selection, onSelect }: { exp
   const wanted = selection.baseline || (approved && approved.experimentId !== candidateId ? "approved" : previous?.id ?? "");
   const fallback = selection.baseline === "approved" && known && !approved && !!previous, baseline = fallback ? previous.id : wanted;
   const [preparing, setPreparing] = useState(false), [error, setError] = useState(""), [notice, setNotice] = useState(""), [busy, setBusy] = useState(false);
-  const same = !!baseline && baseline === candidateId, release = useRelease(candidateId, baseline || undefined, !!candidateId && !!subject && known && !same, preparing);
+  const same = !!baseline && baseline === candidateId, release = useRelease(candidateId, baseline || undefined, !!candidateId && !!subject && known && !same, preparing || !!subject && isActive(subject.status));
   const view = release.data, waiting = view?.waiting ?? null, comparison = view?.comparison ?? null;
   useEffect(() => { setPreparing(false); setError(""); setNotice(""); setAdding(false); }, [baseline, candidateId]);
   useEffect(() => { if (view && !waiting) setPreparing(false); }, [view, waiting]);
@@ -71,7 +75,6 @@ export function ExperimentComparison({ experiments, selection, onSelect }: { exp
   async function perform(work: () => Promise<void>) { setBusy(true); setError(""); try { await work(); } catch (cause) { setError(message(cause)); } finally { setBusy(false); } }
   const regradeOn = (id: string, version: number) => experimentsApi.regrade(id, { name: `${name(id)} on r${version}`.slice(0, 128), version, mode: "rules", allowMissing: true });
   async function latest() { return (await evaluationsApi.revision(subject!.datasetId)).version; }
-  const regradeCandidate = () => perform(async () => { const next = await regradeOn(candidateId, await latest()); await refresh(); onSelect({ candidate: next.id, caseId: "", change: "" }, false); });
   const regradeBoth = () => perform(async () => { const version = await latest(), before = await regradeOn(baseline, version), after = await regradeOn(candidateId, version); await refresh(); onSelect({ baseline: before.id, candidate: after.id, caseId: "", change: "" }, false); });
   const pick = (side: "baseline" | "candidate", id: string) => onSelect({ [side]: id, caseId: "", change: "" }, false);
 
@@ -87,10 +90,10 @@ export function ExperimentComparison({ experiments, selection, onSelect }: { exp
     {release.error && <div role="alert" className="evaluation-alert"><span>Could not load this comparison. Your experiments are safe. {release.error.message}</span><Button size="sm" variant="outline" onClick={() => void release.refetch()}>Try again</Button></div>}
     {error && <p role="alert" className="text-rp-danger">{error}</p>}{notice && <p role="status">{notice}</p>}
     {view && subject && !same && <div className="space-y-4">
-      <GateLine key={`${candidateId}:${baseline}`} view={view} baseline={baseline || null} onOpenCase={caseId => onSelect({ caseId, change: "all" }, true)} />
+      <GateLine key={`${candidateId}:${baseline}`} view={view} running={isActive(subject.status)} baseline={baseline || null} onOpenCase={caseId => onSelect({ caseId, change: "all" }, true)} />
       {isActive(subject.status) && <p role="status">Waiting for {name(candidateId)} to finish. {subject.summary.pass + subject.summary.fail} of {plural(subject.summary.total, "case")} have a result.</p>}
-      {waiting && approved && (waiting.code === "needsRegrade" || waiting.code === "needsConsent") && <PrepareBaseline key={`${candidateId}:${waiting.code}`} approvedId={approved.experimentId} name={name(approved.experimentId)} version={subject.datasetVersion} needsConsent={waiting.code === "needsConsent"} reason={waiting.message} onChanged={running => { setPreparing(running); void refresh(); }} />}
-      {waiting?.code === "candidateOutdated" && <Button size="sm" loading={busy} onClick={() => void regradeCandidate()}>Regrade this experiment</Button>}
+      {waiting && approved && (waiting.code === "needsRegrade" || waiting.code === "needsConsent") && <PrepareBaseline key={`${candidateId}:${waiting.code}`} approvedId={approved.experimentId} name={name(approved.experimentId)} version={subject.datasetVersion} needsConsent={waiting.code === "needsConsent"} reason={waiting.message} experiments={experiments} onChanged={running => { setPreparing(running); void refresh(); }} />}
+      {waiting?.code === "candidateOutdated" && <Button size="sm" onClick={() => setRegrading(true)}>Regrade this experiment</Button>}
       {different && baseline !== "approved" && <Button size="sm" loading={busy} onClick={() => void regradeBoth()}>Regrade both on the latest revision</Button>}
       <div className="flex flex-wrap items-center gap-2">
         {comparison && <Button size="sm" variant="outline" disabled={busy} title="Export all cases and measured changes without names, prompts or responses." onClick={() => void perform(async () => downloadReport(await evaluationsApi.report(comparison.candidateId, "markdown", comparison.baselineId), "runphantom-comparison.md"))}>Download Markdown</Button>}
@@ -104,6 +107,7 @@ export function ExperimentComparison({ experiments, selection, onSelect }: { exp
         {!shown.length ? <p className="evaluation-empty-note">No cases in this group.</p> : <CaseReview cases={shown} baseline={comparison.baselineId} candidate={candidateId} candidatePasses={passes} selected={selection.caseId} onSelect={caseId => onSelect({ caseId }, true)} runs={runs} onAddRun={gaps.length ? () => setAdding(true) : null} />}
       </div>}
     </div>}
+    {regrading && subject && <RegradeDialog experiment={subject} mode="rules" onClose={() => setRegrading(false)} onStarted={next => { setRegrading(false); void refresh(); onSelect({ candidate: next.id, caseId: "", change: "" }, false); }} />}
     {adding && plan.data && full.data && <BaselineRunsDialog plan={plan.data} name={`${name(plan.data.experimentId)} on r${plan.data.toVersion}`.slice(0, 128)} exclude={new Set(full.data.results.map(item => item.runId))} onClose={() => setAdding(false)} onDone={() => { setAdding(false); setPreparing(true); void refresh(); }} />}
   </section>;
 }

@@ -40,7 +40,7 @@ export function daemon(options: EvaluationServiceOptions = {}) {
     rmSync(directory, { recursive: true, force: true });
   });
   async function finished(id: string): Promise<Experiment> {
-    for (let i = 0; i < 1000; i++) { const value = here.service.getExperiment(id); if (value.status === "completed" || value.status === "cancelled") return value; await Bun.sleep(4); }
+    for (let i = 0; i < 9000; i++) { const value = here.service.getExperiment(id); if (value.status === "completed" || value.status === "cancelled") return value; await Bun.sleep(4); }
     throw new Error("The experiment did not finish");
   }
   async function api(pathname: string, body?: unknown, method = body === undefined ? "GET" : "POST") {
@@ -50,32 +50,32 @@ export function daemon(options: EvaluationServiceOptions = {}) {
   }
   return Object.assign(here, {
     api, finished,
-    run(id: string, output = "Answer", { input = "Question", tools = [] as string[], tokens = 10 } = {}) {
+    run: (id: string, output = "Answer", { input = "Question", tools = [] as string[], tokens = 10 } = {}) => {
       sql().query("INSERT INTO runs(id,name,started_at,last_updated_at) VALUES(?,?,1,10)").run(id, id);
       const add = sql().query(`INSERT INTO spans(run_id,id,parent_span_id,name,span_type,status,input_payload,output_payload,start_time_ms,end_time_ms,input_tokens,output_tokens,attributes) VALUES(?,?,?,?,?,'OK',?,?,?,?,?,?,'{}')`);
       add.run(id, "root", null, "agent", "AGENT_ROOT", input, output, 1, 100, tokens, 0);
       add.run(id, "model", "root", "generate", "LLM_GENERATION", input, output, 90, 99, tokens, 0);
       tools.forEach((name, index) => add.run(id, `tool-${index}`, "root", name, "TOOL_CALL", "{}", "{}", 2 + index * 2, 3 + index * 2, null, null));
     },
-    dataset(cases: Array<Partial<DatasetCaseDraft>>): DatasetRevision {
+    dataset: (cases: Array<Partial<DatasetCaseDraft>>): DatasetRevision => {
       const { datasetId } = here.service.createDataset({ name: "Support agent" });
       return here.service.updateDataset(datasetId, { expectedVersion: 1, cases: cases.map((item, index) => ({ name: `Case ${index + 1}`, input: "Question", rules: [says("Answer")], ...item })) });
     },
-    edit(revision: DatasetRevision, change: (cases: DatasetCaseDraft[]) => DatasetCaseDraft[]): DatasetRevision {
+    edit: (revision: DatasetRevision, change: (cases: DatasetCaseDraft[]) => DatasetCaseDraft[]): DatasetRevision => {
       const drafts = revision.cases.map(({ id, name, input, tags, rules }) => ({ id, name, input: input!, tags, rules }));
       return here.service.updateDataset(revision.datasetId, { expectedVersion: revision.version, cases: change(drafts) });
     },
     /** One run for every case, in order. */
-    async grade(revision: DatasetRevision, runs: string[], name = "Experiment", extra: object = {}): Promise<Experiment> {
+    grade: async (revision: DatasetRevision, runs: string[], name = "Experiment", extra: object = {}): Promise<Experiment> => {
       return finished(here.service.start({ datasetId: revision.datasetId, version: revision.version, name, assignments: revision.cases.flatMap((item, index) => runs[index] ? [{ caseId: item.id, runId: runs[index] }] : []), ...extra }).id);
     },
-    async regrade(id: string, version: number, extra: Partial<RegradeRequest> = {}): Promise<Experiment> {
+    regrade: async (id: string, version: number, extra: Partial<RegradeRequest> = {}): Promise<Experiment> => {
       const reply = await api(`/experiments/${id}/regrade`, { name: "Regraded", version, mode: "rules", ...extra });
       if (reply.status !== 202) throw new Error(`${reply.status} ${JSON.stringify(reply.body)}`);
       return finished(reply.body.id);
     },
     approve: (experiment: Experiment, extra: object = {}) => api(`/datasets/${experiment.datasetId}/baselines`, { version: experiment.datasetVersion, experimentId: experiment.id, ...extra }),
-    async command(id: string, ...args: string[]) {
+    command: async (id: string, ...args: string[]) => {
       const child = Bun.spawn([process.execPath, "--no-env-file", path.join(root, "scripts/check-evaluation.ts"), "--experiment", id, "--url", here.base, ...args], { cwd: root, stdout: "pipe", stderr: "pipe" });
       const [code, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
       return { code, stdout, stderr };

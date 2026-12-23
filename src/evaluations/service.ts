@@ -266,7 +266,8 @@ export class EvaluationService {
         } else check = evaluateRule(rule, result.snapshot, job.frozenCaseIds?.has(result.caseId) ? { frozenEvidence: true } : {});
         if (!this.valid(id, job)) return;
         result.checks[i] = boundRuleResult(check); completedChecks++; aggregate(experiment);
-        if (!store.updateExperiment(experiment, job.token, completedChecks)) return;
+        // A regrade can finish within a second, and writing megabytes after every check would take most of it. A paid answer is saved at once.
+        if ((!job.frozenCaseIds || rule.kind === "rubric") && !store.updateExperiment(experiment, job.token, completedChecks)) return;
         // Yield between persisted checks so cancellation and other daemon requests remain responsive.
         await new Promise<void>((resolve) => setImmediate(resolve));
       }

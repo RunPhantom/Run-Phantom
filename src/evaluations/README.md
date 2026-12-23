@@ -112,7 +112,7 @@ Human pass/fail reviews and notes are separate, append-only decisions. They do n
 
 The [trial matrix guide](./trial-matrix.md) covers recurring checks, unresolved cases, review disagreements and links back to individual experiments.
 
-In the **Repeated trials** section of Evaluations, select 2–20 completed or cancelled experiments from one frozen dataset revision and choose **Analyze selected trials**. Every selected case and trial stays in the denominator. The same captured run cannot appear twice for a case, including when it was graded again under another experiment name. Distinct captures do not establish independent sampling or identical agent configuration.
+In **Evaluations → Experiments**, tick 2–20 completed or cancelled experiments from one frozen dataset revision and choose **View as repeats**. Every selected case and trial stays in the denominator. The same captured run cannot appear twice for a case, including when it was graded again under another experiment name. Distinct captures do not establish independent sampling or identical agent configuration.
 
 The analysis shows passing, failing and inconclusive outcomes, the observed pass fraction, and resolved coverage. Unresolved-outcome bounds range from the fraction already known to pass to the fraction that could pass if all inconclusive outcomes passed. This range reflects missing evidence; it is not a confidence interval. A cancelled or errored experiment keeps its available case results but prevents the all-trial gate from passing.
 
@@ -136,13 +136,15 @@ Jobs expose progress and cancellation. Restarting the daemon preserves completed
 
 The existing MCP server includes `eval_dataset`, `eval_run`, `eval_compare` and `eval_review`. These use the same `/api/evaluations` service as the UI. Starting a job returns its ID and state; clients can poll or cancel it. Model grading remains opt-in through MCP as well.
 
-`eval_run` with `action: "report"`, `experimentId`, and optional `baseline` returns a compact report and strict quality gate. The HTTP equivalent is `GET /api/evaluations/experiments/:id/report?format=json`; use `format=junit` for XML and `baseline=ID` for a compatible comparison. Reports include identity, versions, case counts, verdicts, and bounded code-check reasons. They omit raw prompts, responses, rule expectations/actual values, and free-form model explanations. Report generation does not change saved scores or make provider calls.
+`eval_run` with `action: "report"`, `experimentId`, and optional `baseline` returns a compact report and strict quality gate. The HTTP equivalent is `GET /api/evaluations/experiments/:id/report?format=json`; use `format=junit` for XML and `baseline=ID` or `baseline=approved` for a compatible comparison. Reports include identity, versions, case counts, verdicts, and bounded code-check reasons. They omit raw prompts, responses, rule expectations/actual values, and free-form model explanations. Report generation does not change saved scores or make provider calls.
 
-From the repository, `bun scripts/check-evaluation.ts --experiment ID --format junit --output results.junit.xml` writes a new report file and returns 0 only for a complete passing experiment. Failed/inconclusive/nonterminal outcomes return 1; operational errors, incompatible comparisons, an experiment that ran only some chosen cases, and results from an unknown check version return 2, because no decision is possible. A case that has no run counts as inconclusive. An existing output file is not overwritten. JUnit uses failures for contradicted checks and errors for inconclusive evidence or an unfinished experiment gate. All cases remain in the denominator. Optional baseline comparison does not excuse preexisting candidate failures.
+From the repository, `bun scripts/check-evaluation.ts --experiment ID --format junit --output results.junit.xml` writes a new report file and returns 0 only for a complete passing experiment. Failed and inconclusive outcomes return 1; an unfinished or interrupted experiment, operational errors, incompatible comparisons, an experiment that ran only some chosen cases, and results from an unknown check version return 2, because no decision is possible. A case that has no run counts as inconclusive. An existing output file is not overwritten. JUnit uses failures for contradicted checks and errors for inconclusive evidence or an unfinished experiment gate. All cases remain in the denominator. Optional baseline comparison does not excuse preexisting candidate failures.
 
 Dataset and experiment sizes, input acquisition, retained evidence, job count and provider responses are bounded. Redacted or truncated evidence is identified explicitly. The original trace replay and the application verification tools keep their existing roles.
 
 ## Inspect a change
+
+The [experiments guide](../../docs/evaluation-experiments.md) covers regrading, approved baselines, the release gate and the history of a case.
 
 Select a regression or improvement count in the experiment list. Focus a case
 and use the arrow keys or J and K to move through the filtered group. Changed

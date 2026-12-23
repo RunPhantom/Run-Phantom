@@ -1,6 +1,6 @@
 # Review a release against a frozen baseline
 
-Pick two completed experiments on the same dataset revision and evaluator versions. In **Evaluations**, compare them and choose **Download Markdown**. The file covers every case, including rows hidden by the current filter. It uses the candidate report's case order, starting at 1. Find a regressed case by its position in that report or open the **Regressions** filter in the comparison.
+Open a finished experiment in **Evaluations** and choose **Compare with baseline**. The **Release gate** line gives the same decision as the command below, and **Copy CI command** copies that command with both sides and your limits filled in. Choose **Download Markdown** for a file to keep. The file covers every case, including rows hidden by the current filter. It uses the candidate report's case order, starting at 1. Find a regressed case by its position in that report or open the **Regressions** filter in the comparison.
 
 The Markdown file contains counts, revision number, case positions and measured changes. Experiment names, case names, IDs, prompts, responses, model explanations and free-form check messages stay out. Default JSON and JUnit reports still include labels and identifiers. Review those artifacts before sharing them.
 
@@ -14,13 +14,19 @@ bun scripts/check-evaluation.ts \
   --format markdown --output comparison.md
 ```
 
+`--baseline approved` uses the baseline that is approved for the dataset on that daemon. If its checks have changed since, the command gives no decision until you open the comparison once and the baseline is regraded. A fresh CI machine has no approved baseline, so pass an experiment ID there.
+
 The CLI uses `http://127.0.0.1:5947` by default. Set `RUNPHANTOM_URL` or supply `--url` to select a different trusted origin. The output path must be new. Omit `--output` to write the report to standard output. Diagnostics go to standard error.
 
 | Exit | Meaning |
 | --- | --- |
-| 0 | Every candidate case passed, all comparisons were conclusive and all configured limits passed. |
+| 0 | The gate passed. By default that needs every candidate case to pass, every comparison to be conclusive and every configured limit to hold. |
 | 1 | The evidence gate or a configured limit failed. The report is still available for review. |
-| 2 | No decision was possible, for example because only some cases were chosen or a result comes from an unknown check version. Check arguments, daemon availability, report integrity, compatibility and the output path. Using one experiment as both sides is an argument error in every format. |
+| 2 | No decision was possible, for example because only some cases were chosen, an experiment was cancelled or interrupted, a baseline must be regraded first, or a result comes from an unknown check version. Check arguments, daemon availability, report integrity, compatibility and the output path. Using one experiment as both sides is an argument error in every format. |
+
+A dataset can have its own gate: the share of cases that must pass and tags that must always pass. Set it on the dataset page. It is saved with each experiment when it starts, so a later change never rewrites an old answer. A lower share only allows failures that the baseline already had. The same captured run on both sides of a case proves no change, so that case counts as not compared and blocks.
+
+Cases that were removed since the baseline do not block. The JSON and JUnit reports and the diagnostics name them, and Markdown gives their number.
 
 Improvements cannot offset a regression or an existing failure. A passing experiment still fails the comparison gate if the baseline contains an inconclusive case. To check one experiment without comparing it, omit `--baseline` and the increase limits.
 

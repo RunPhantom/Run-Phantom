@@ -25,11 +25,10 @@ export function readLimits(text: LimitText): { limits: GateLimits; invalid: stri
 }
 
 /** The decision the command would give for the same evidence. Both call `decideGate`. */
-export function GateLine({ view, baseline, onOpenCase }: { view: ReleaseView; baseline: string | null; onOpenCase: (caseId: string) => void }) {
+export function GateLine({ view, running, baseline, onOpenCase }: { view: ReleaseView; running: boolean; baseline: string | null; onOpenCase: (caseId: string) => void }) {
   const [text, setText] = useState<LimitText>({}), { limits, invalid } = readLimits(text), { evidence, waiting } = view;
   const blockedByBaseline = waiting && baseline, result = blockedByBaseline ? noDecision(waiting.message) : invalid.length ? noDecision("A limit is not a valid number.") : decideGate(evidence, limits);
   const Icon = ICONS[result.decision], names = new Map(evidence.cases.map(item => [item.caseId, item.caseName])), strength = view.comparison && changeStrength(view.comparison.summary);
-  const running = evidence.problems.includes("unfinished");
   return <section aria-label="Release gate" className="gate-line" data-decision={result.decision}>
     <div className="gate-head"><p className="gate-verdict"><Icon aria-hidden="true" /><span>Release gate</span><strong>{running ? "Waiting" : LABELS[result.decision]}</strong></p>
       <p role="status" className="gate-summary">{running ? "This experiment is still running." : result.summary}</p>
