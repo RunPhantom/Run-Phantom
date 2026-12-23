@@ -188,7 +188,7 @@ function FailureGroups({ report, window }: { report: FailureReport; window: Over
       <p className="mt-auto flex flex-wrap items-center gap-x-3 pt-3 text-12 text-rp-ink-subtle">
         <span>Each row is one error pattern.</span>
         {(hidden > 0 || report.hasMore) && <Link to="/evaluations/live/patterns" className={TEXT_LINK}>{hidden > 0 && !report.hasMore ? plural(hidden, "more pattern") : "More patterns"}</Link>}
-        {report.ungrouped > 0 && <Link to={runsLink({ status: ["failed", "completed_with_errors"], window })} className={TEXT_LINK}>{plural(report.ungrouped, "failed run")} not grouped</Link>}
+        {report.ungrouped > 0 && <span>{plural(report.ungrouped, "failed run")} not grouped. <Link to={runsLink({ status: ["failed", "completed_with_errors"], window })} className={TEXT_LINK}>All failed runs</Link></span>}
       </p>
     </>
   );

@@ -20,7 +20,7 @@ describe("failure groups on Home", () => {
   test("one unreadable group makes the report unusable instead of breaking the page or hiding a failure", () => {
     expect(readFailureReport(report([group("a")]), 1)).not.toBeNull();
     for (const broken of [null, {}, { ...group("a"), exampleRunIds: null }, { ...group("a"), step: 4 }, { ...group("a"), lastSeen: null }]) expect(readFailureReport(report([group("b"), broken as FailureGroup]), 1)).toBeNull();
-    for (const value of [null, "x", { days: 7, groups: [] }, { days: 1 }]) expect(readFailureReport(value, 1)).toBeNull();
+    for (const value of [null, "x", { days: 7, groups: [] }, { days: 1 }, { days: 1, groups: [] }]) expect(readFailureReport(value, 1)).toBeNull();
   });
   test("nothing needs a look only when a whole report was read and nothing in it is open", () => {
     expect(nothingOpen(report([]))).toBe(true);
