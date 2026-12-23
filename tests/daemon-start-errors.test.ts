@@ -3,7 +3,8 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realp
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { processAlive } from "../src/daemon-process";
+import { acquireCodingHookOwner } from "../src/coding-hooks/owner";
+import { holdDatabase, processAlive } from "../src/daemon-process";
 import { childWaitMs } from "./helpers/state-wait";
 
 const entry = path.resolve(import.meta.dir, "../src/index.ts");
@@ -103,6 +104,35 @@ test("a second daemon on the same database is refused in one plain sentence", as
   ]);
   expect(await healthyPid(port)).not.toBeNull();
 }, TEST_TIMEOUT_MS);
+
+test("a daemon is refused before it opens or upgrades a database that is in use", async () => {
+  // What is held here can be another daemon in the middle of an upgrade, or an uninstall that deletes the files.
+  writeFileSync(database(), "");
+  const held = (await holdDatabase(database()))!;
+  const second = await run(["serve"], { RUNPHANTOM_PORT: String(await freePort()) });
+  expect(second.status).toBe(1);
+  expect(second.stderr).toStartWith("Another Run Phantom daemon is already using");
+  expect(readFileSync(database()).length).toBe(0);
+  expect(existsSync(`${database()}-wal`)).toBe(false);
+
+  held.release();
+  const port = await freePort();
+  cli(["serve"], { RUNPHANTOM_PORT: String(port) });
+  await until(() => healthyPid(port));
+  expect(readFileSync(database()).length).toBeGreaterThan(0);
+}, TEST_TIMEOUT_MS);
+
+test("the files of a database are only free to delete once no daemon holds it", async () => {
+  expect(await holdDatabase(path.join(profile, "absent", "runs.db"))).not.toBeNull();
+  writeFileSync(database(), "");
+  const daemon = await acquireCodingHookOwner(database());
+  expect(await holdDatabase(database(), 200)).toBeNull();
+  await daemon.release();
+  const held = (await holdDatabase(database()))!;
+  expect(await acquireCodingHookOwner(database()).catch((error: Error) => error.message)).toStartWith("occupied");
+  held.release();
+  await (await acquireCodingHookOwner(database())).release();
+});
 
 test("a port that another program uses is refused in one plain sentence", async () => {
   const other = net.createServer();

@@ -28,6 +28,7 @@ import {
   getDbPath,
   getRuns,
   getDrizzleDb,
+  prepareDatabaseFile,
   closeDb,
   getRunWithSpans,
   SpanSearchLimitError,
@@ -71,7 +72,7 @@ import { countRuns, listRuns, prepareRunCounts, prepareRunFacets, prepareRunList
 import { createSavedView, deleteSavedView, listSavedViews, savedViewsWithCounts, updateSavedView } from "./saved-views";
 import { RunsViewError, parseSavedViewCreate, parseSavedViewUpdate, runsListQuery } from "./saved-views-protocol";
 import { sliceSpanPayload } from "./payload-slice";
-import { startCodingHookOwner } from "./coding-hooks/owner";
+import { acquireCodingHookOwner, startCodingHookOwner } from "./coding-hooks/owner";
 import { CodingHookController } from "./coding-hooks/service";
 import { ClaudeHookManagement } from "./coding-hooks/management";
 import { executeHookManagement, parseHookManagementCommand } from "./coding-hooks/configuration";
@@ -770,7 +771,11 @@ export async function createServer(port: number, options: { comparisons?: Compar
     openSockets.add(socket);
     socket.once("close", () => openSockets.delete(socket));
   });
-  const hookOwner = await startCodingHookOwner(getDrizzleDb().$client, undefined, { contextTransport: true });
+  // Opening the database can upgrade it for seconds. Another daemon, reset and uninstall have to see before that it is in use.
+  const databaseFile = prepareDatabaseFile();
+  const lease = fs.statSync(databaseFile, { throwIfNoEntry: false })?.isFile() ? await acquireCodingHookOwner(databaseFile) : undefined;
+  let hookOwner: Awaited<ReturnType<typeof startCodingHookOwner>>;
+  try { hookOwner = await startCodingHookOwner(getDrizzleDb().$client, undefined, { contextTransport: true }, lease); } catch (error) { await lease?.release(); throw error; }
   let hookController: CodingHookController;
   let clearingHooks = false;
   const hookManagementWork = new Set<Promise<void>>();

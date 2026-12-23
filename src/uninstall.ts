@@ -23,7 +23,7 @@ import {
   stopRunPhantomStartup,
   type RunPhantomStartupDisableOptions,
 } from "./runphantom-startup";
-import { databaseInUse, databaseReason, databaseReleased, findRecordedDaemon, pidFile, portFile, processAlive, removeReleased, whenDatabaseReleased } from "./daemon-process";
+import { databaseInUse, databaseReason, databaseReleased, findRecordedDaemon, holdDatabase, pidFile, portFile, processAlive, removeReleased, whenDatabaseReleased } from "./daemon-process";
 import { VERSION } from "./version";
 
 interface ParsedUninstallArgs {
@@ -506,11 +506,15 @@ export async function runUninstall(opts: RunUninstallOptions = {}): Promise<RunU
 
   // The steps above take a while, and what they waited for may have been a daemon that has started since.
   const database = path.join(stateDir(homeDir), "runphantom.db");
-  if (wipe && !dryRun && !daemonStopFailed && !hookCleanupFailed && !await databaseReleased(database)) {
-    daemonStopFailed = true; failures.push(`a Run Phantom daemon has started and is still using ${database}. Stop it, then run uninstall again`);
+  let held: Awaited<ReturnType<typeof holdDatabase>> = null;
+  if (wipe && !dryRun && !daemonStopFailed && !hookCleanupFailed) {
+    // Held until the files are gone, so no daemon can start on them in between.
+    try { held = await holdDatabase(database); if (!held) failures.push(`a Run Phantom daemon has started and is still using ${database}. Stop it, then run uninstall again`); }
+    catch (error) { failures.push(`the lock beside ${database} could not be taken${databaseReason(error)}. Run uninstall again`); }
+    daemonStopFailed = !held;
   }
   if (wipe && !daemonStopFailed && !hookCleanupFailed) {
-    await wipeState(homeDir, { dryRun, removed, failures });
+    try { await wipeState(homeDir, { dryRun, removed, failures }); } finally { held?.release(); }
   } else if (wipe) {
     warnings.push("skipped local state wipe because daemon or hook cleanup did not complete");
   }

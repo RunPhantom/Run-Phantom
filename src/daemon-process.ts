@@ -87,6 +87,29 @@ export function databaseInUse(databasePath: string): boolean {
   } catch (error) { return (error as { code?: string }).code === "SQLITE_BUSY"; } finally { lock?.close(); }
 }
 
+/**
+ * Takes the lock of a daemon, so that none can start on the database while its files are deleted. Null if one still holds it
+ * after `timeoutMs`; Windows can keep the files of a process open for a moment after it has ended.
+ */
+export async function holdDatabase(databasePath: string, timeoutMs = 3_000): Promise<{ release(): void } | null> {
+  if (!existsSync(path.dirname(databasePath))) return { release: () => {} };
+  const file = path.join(realpathSync(path.dirname(databasePath)), `${path.basename(databasePath)}.hook-owner.lock`);
+  for (const deadline = Date.now() + timeoutMs; ;) {
+    let lock: Database | undefined;
+    try {
+      lock = new Database(file, { readwrite: true, create: true });
+      lock.exec("PRAGMA busy_timeout=0"); lock.exec("BEGIN EXCLUSIVE");
+      const held = lock;
+      return { release: () => { held.close(); } };
+    } catch (error) {
+      lock?.close();
+      if ((error as { code?: string }).code !== "SQLITE_BUSY" && Date.now() >= deadline) throw error;
+      if (Date.now() >= deadline) return null;
+    }
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+}
+
 /** Windows can keep the files of a process open for a moment after it has ended. */
 export async function databaseReleased(databasePath: string, timeoutMs = 3_000): Promise<boolean> {
   for (const deadline = Date.now() + timeoutMs; databaseInUse(databasePath);) {

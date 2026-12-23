@@ -12,7 +12,7 @@ import { stopRunPhantomStartup } from "./runphantom-startup";
 import { registerReplayProject } from "./agents-config";
 import { openInBrowser } from "./open-browser";
 import { SOURCE_ENTRY } from "./source-paths";
-import { databaseInUse, databaseReleased, findRecordedDaemon, getRunPhantomHealth, pidFile, portFile, processAlive, readPid, readPort, removeReleased, signDaemon } from "./daemon-process";
+import { databaseInUse, databaseReleased, findRecordedDaemon, getRunPhantomHealth, holdDatabase, pidFile, portFile, processAlive, readPid, readPort, removeReleased, signDaemon } from "./daemon-process";
 
 const STATE_DIR = path.join(os.homedir(), ".runphantom");
 const PID_PATH = pidFile(STATE_DIR);
@@ -368,13 +368,14 @@ This deletes local traces and saved data after confirmation.
   }
 
   closeDb();
-  if (databaseInUse(dbPath)) {
+  const held = await holdDatabase(dbPath);
+  if (!held) {
     console.error(`A Run Phantom daemon has started to use ${dbPath}; aborting reset.`);
     return 1;
   }
-  for (const target of existing) {
-    await removeReleased(target);
-  }
+  try {
+    for (const target of existing) await removeReleased(target);
+  } finally { held.release(); }
   if (existing.length === 0) {
     console.log("Reset successfully.");
   } else {

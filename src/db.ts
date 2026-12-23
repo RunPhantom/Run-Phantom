@@ -84,7 +84,7 @@ export function getDbPath(): string {
 // SQLite gives new -wal and -shm files the mode of the database, so a new database starts private.
 function createPrivateDatabase(dbPath: string): void {
   // Closing a descriptor drops this process's SQLite locks on the file, so an existing one is not opened.
-  if (process.platform === "win32" || fs.existsSync(dbPath)) return;
+  if (fs.existsSync(dbPath)) return;
   try {
     fs.closeSync(fs.openSync(dbPath, "a", 0o600));
   } catch {
@@ -113,8 +113,8 @@ export class DatabaseFolderError extends Error {
   }
 }
 
-export function getDrizzleDb(): RunPhantomDb {
-  if (_drizzleDb) return _drizzleDb;
+/** The path of the database, which exists afterwards, so that a daemon can lock it before anything opens it. */
+export function prepareDatabaseFile(): string {
   const dbPath = resolveDbPath();
   // Traces, keys and hook capabilities live here; Codex hook install refuses a group- or world-readable state folder.
   try {
@@ -127,6 +127,12 @@ export function getDrizzleDb(): RunPhantomDb {
   const actualDbPath = path.join(fs.realpathSync(path.dirname(dbPath)), path.basename(dbPath));
   _dbPath = actualDbPath;
   createPrivateDatabase(actualDbPath);
+  return actualDbPath;
+}
+
+export function getDrizzleDb(): RunPhantomDb {
+  if (_drizzleDb) return _drizzleDb;
+  const dbPath = resolveDbPath(), actualDbPath = prepareDatabaseFile();
   _sqliteDb = new Database(actualDbPath, { create: true });
   _drizzleDb = drizzle(_sqliteDb, { schema });
   try {
