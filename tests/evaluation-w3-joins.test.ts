@@ -33,7 +33,7 @@ describe("a masked tool name", () => {
 describe("what a judge receives", () => {
   test("a call that two libraries traced is not shown as two calls", () => {
     const twice = [tool("a", "issue_refund", 10, { id: 1 }, {}), { ...tool("b", "issue_refund", 11, { id: 1 }, {}), sameCallAs: "a" }];
-    expect(evidence(snapshot("run", { tools: twice })).gap).toContain("same call ID");
+    expect(evidence(snapshot("run", { tools: twice })).gap).toContain("two records of one call");
     expect(evidence(snapshot("run", { tools: twice }), rule({ evidence: {} })).gap).toBeNull();
   });
   test("a hidden value is explained only where there is one", () => {
