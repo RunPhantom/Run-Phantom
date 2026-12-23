@@ -45,6 +45,8 @@ Some rules apply to all of them:
   block or between other text (`"inText": true` in a file). Then the one JSON object or list of the response is read. The check cannot
   decide when there are two, in a code block or not, or when the text around it looks like more JSON. Broken or cut JSON fails.
   Between words, `{}` and a list without objects, such as `[1]`, do not count as JSON.
+- An ignored argument of a tool path can name every entry of a list with a star: `items.*.lineId` ignores the line ID of each item
+  and still compares the rest. The number of entries is compared too. To leave out the whole list, ignore `items`.
 - Unreadable, redacted, masked or cut-off values cannot be checked. They are never treated as empty.
 - A mask is a marker in brackets such as `[REDACTED]`, `<masked>` or `<EMAIL_ADDRESS>`, four or more stars, or a crossed-out
   group such as `XXX-XX-1234`. A mask in another form is read as ordinary text. Text beside a mask still counts.

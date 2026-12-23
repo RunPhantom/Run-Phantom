@@ -20,6 +20,10 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
   values, or JSON mixed with something else, the check decides nothing. A check
   that needs the whole reply to be JSON still fails, and now says that JSON was
   there. ([#253](https://github.com/RunPhantom/Run-Phantom/pull/253))
+- **Tool paths look inside lists.** An ignored argument can name every entry of a
+  list, such as `items.*.lineId`. When two good runs differ only in such an ID, the
+  suggested path ignores the ID. It used to ignore the whole list, so a changed
+  amount in it passed.
 - **Approved baselines, regrading and one release gate.** Approve a result as
   the baseline of its dataset, change checks and regrade saved evidence without
   running the agent again, and read one release decision that the page, the

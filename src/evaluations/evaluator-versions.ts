@@ -1,5 +1,6 @@
 import type { Rule } from "./protocol";
 import { CHECKS, checkFor, isNewCodeRule } from "./checks";
+import { CALLS_WITH_ENTRIES_VERSION } from "./checks/calls";
 
 export const CODE_EVALUATOR_VERSION = "code:2";
 export const RUBRIC_EVALUATOR_VERSION = "rubric:2";
@@ -7,7 +8,7 @@ export const EVIDENCE_RUBRIC_EVALUATOR_VERSION = "rubric:3";
 export const TOOL_ARGUMENT_EVALUATOR_VERSION = "toolargs:3";
 
 export function evaluatorVersion(rule: Rule): string {
-  if (isNewCodeRule(rule)) return checkFor(rule.kind).version;
+  if (isNewCodeRule(rule)) { const check = checkFor(rule.kind); return check.versionOf?.(rule) ?? check.version; }
   if (rule.kind === "rubric") return rule.evidence || rule.requirements || rule.reasoning || rule.provider === "local" ? EVIDENCE_RUBRIC_EVALUATOR_VERSION : RUBRIC_EVALUATOR_VERSION;
   if (rule.kind === "toolArgument") return TOOL_ARGUMENT_EVALUATOR_VERSION;
   if (rule.kind === "toolCount") return "toolcount:2";
@@ -19,7 +20,7 @@ export function evaluatorVersion(rule: Rule): string {
 
 /** Every version that a saved result can carry. The app, the report and the command refuse any other. */
 export const KNOWN_EVALUATOR_VERSIONS: Readonly<Record<"code" | "llm", ReadonlySet<string>>> = {
-  code: new Set(["code:1", CODE_EVALUATOR_VERSION, "toolargs:1", "toolargs:2", TOOL_ARGUMENT_EVALUATOR_VERSION, "toolcount:1", "toolcount:2", "toolbudget:1", "trajectory:1", "trajectory:2", "jsonpath:1", "calls:1", "limit:1", "value:1", "shape:1", ...Object.values(CHECKS).map(check => check.version)]),
+  code: new Set(["code:1", CODE_EVALUATOR_VERSION, "toolargs:1", "toolargs:2", TOOL_ARGUMENT_EVALUATOR_VERSION, "toolcount:1", "toolcount:2", "toolbudget:1", "trajectory:1", "trajectory:2", "jsonpath:1", "calls:1", CALLS_WITH_ENTRIES_VERSION, "limit:1", "value:1", "shape:1", ...Object.values(CHECKS).map(check => check.version)]),
   llm: new Set(["rubric:1", RUBRIC_EVALUATOR_VERSION, EVIDENCE_RUBRIC_EVALUATOR_VERSION]),
 };
 /** For saved results, where an old record may name the wrong source. The version alone says how the verdict was made. */
