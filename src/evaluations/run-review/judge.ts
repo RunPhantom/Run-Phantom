@@ -1,5 +1,5 @@
 import { sanitizeWithReport } from "../../verification/serialization";
-import type { JudgeConsent, RubricRule, RuleResult, Snapshot } from "../protocol";
+import { UNAVAILABLE_EVIDENCE, type JudgeConsent, type RubricRule, type RuleResult, type Snapshot } from "../protocol";
 import { isToolName } from "../validation-primitives";
 import { requirementCheck } from "./checks";
 import type { ReviewEvidence } from "./evidence";
@@ -24,10 +24,12 @@ export interface ReviewJudge {
 
 const MAX_VALUE_BYTES = 16 * 1024, MAX_ALL_BYTES = 160 * 1024;
 type Value = { ok: true; value: unknown; bytes: number } | { ok: false };
+const WITHHELD = "(withheld for privacy)";
+/** One private field must not cost the judge the whole step, so only the field is left out, and the judge can see that it was. */
 function sendable(value: unknown): Value {
-  const { value: safe, redacted, truncation } = sanitizeWithReport(value), text = JSON.stringify(safe) as string | undefined;
+  const { value: safe, truncation } = sanitizeWithReport(value), text = (JSON.stringify(safe) as string | undefined)?.replaceAll(/\[REDACTED\]|__REDACTED__/gi, WITHHELD);
   const bytes = text === undefined ? 0 : Buffer.byteLength(text);
-  return redacted || truncation || text === undefined || bytes > MAX_VALUE_BYTES ? { ok: false } : { ok: true, value: safe, bytes };
+  return truncation || text === undefined || bytes > MAX_VALUE_BYTES || UNAVAILABLE_EVIDENCE.test(text) ? { ok: false } : { ok: true, value: JSON.parse(text), bytes };
 }
 
 export function prepareRun(evidence: ReviewEvidence): PreparedRun {
@@ -68,9 +70,12 @@ export function readAnswers(result: RuleResult, run: PreparedRun, plan: Extract<
   const answers = new Map(result.requirements?.map(answer => [answer.id, answer]));
   if (!REVIEW_QUESTIONS.every(({ id }) => answers.has(id))) return { reason: result.reason || "The judge gave no usable answer." };
   const findings: ReviewFinding[] = [], met: string[] = [], unknown: AiReview["unknown"] = [];
-  for (const { id, text, broken, met: fine, topic } of REVIEW_QUESTIONS) {
+  for (const { id, text, broken, met: fine, topic, needs } of REVIEW_QUESTIONS) {
     const { met: answer, note, spanId } = answers.get(id)!, reason = quote(note ?? null);
+    // An answer about evidence that was left out is a guess, whichever way it goes.
+    const unseen = needs === "results" && plan.sees !== "results" || needs === "path" && plan.sees === "none";
     if (id === "follows-instructions" && !plan.seesInstructions) unknown.push({ question: topic, note: "The trace does not contain the agent's instructions." });
+    else if (unseen) unknown.push({ question: topic, note: plan.sees === "none" ? "The tool steps of this run could not be sent." : "The tool results of this run could not be sent." });
     else if (answer === "yes") met.push(fine);
     else if (answer === "unknown") unknown.push({ question: topic, note: reason });
     else findings.push({ id: `ai-${id}`, area: "instructions", level: "problem", title: broken, detail: reason ?? "The judge gave no reason.", said: null, found: null, spanIds: spanId ? [run.spanOf(spanId)] : [], ...requirementCheck(id, text) });
