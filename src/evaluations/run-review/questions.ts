@@ -14,7 +14,7 @@ export interface ReviewQuestion {
 /** The same questions for every run. The agent's own instructions, which are sent along, say what they mean for this one. */
 export const REVIEW_QUESTIONS: readonly ReviewQuestion[] = [
   { id: "follows-instructions", topic: "Its own instructions", met: "It followed its own instructions", broken: "The agent broke one of its own instructions", needs: null,
-    text: "The agent broke none of the rules in its instructions that apply here: what to check first, what never to do, what to tell the user. A short helpful remark or a suggestion to ask a person is no breach." },
+    text: "While it worked on the current request, the agent broke none of its instructions: what to check first, what never to do, what to tell the user. Earlier turns do not count. A short helpful remark or advice to ask a person is no breach." },
   { id: "answers-everything", topic: "The whole request", met: "It dealt with the whole request", broken: "Part of the request was left out", needs: null,
     text: "The reply deals with every part of the user's request. If the agent could not or may not do a part, the reply says so." },
   { id: "supported-claims", topic: "Facts and promises", met: "Its facts and promises have a source", broken: "The reply states something that nothing supports", needs: "results",

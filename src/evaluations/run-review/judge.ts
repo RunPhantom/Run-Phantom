@@ -24,7 +24,7 @@ export interface ReviewJudge {
 
 const MAX_VALUE_BYTES = 16 * 1024, MAX_ALL_BYTES = 160 * 1024;
 type Value = { ok: true; value: unknown; bytes: number } | { ok: false };
-const WITHHELD = "(withheld for privacy)";
+const WITHHELD = "(hidden from this review only, the tool received the real value)";
 /** One private field must not cost the judge the whole step, so only the field is left out, and the judge can see that it was. */
 function sendable(value: unknown): Value {
   const { value: safe, truncation } = sanitizeWithReport(value), text = (JSON.stringify(safe) as string | undefined)?.replaceAll(/\[REDACTED\]|__REDACTED__/gi, WITHHELD);
