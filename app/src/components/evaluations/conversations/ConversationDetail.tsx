@@ -199,7 +199,7 @@ function Editor({ saved, latest, onCreated }: { saved: ScenarioRevision | null; 
     <PageHeader className="evaluation-header" eyebrow={<Link to={CONVERSATIONS_PATH}>Conversations</Link>} title={base?.scenario.name ?? "New conversation"}
       actions={<>
         {!base && <Button variant="outline" onClick={() => setCopying(true)}>Start from a captured run</Button>}
-        {base && <Button variant="outline" onClick={() => downloadConversation(readOnly ? saved.scenario : base.scenario)}><Download aria-hidden="true" />Download file</Button>}
+        {base && <Button variant="outline" onClick={() => { downloadConversation(readOnly ? saved.scenario : base.scenario); notify(dirty ? `The file has revision ${base.version}, without your unsaved changes.` : ""); }}><Download aria-hidden="true" />Download file</Button>}
         {/* Never disabled, because a disabled button drops the focus of someone who just pressed it. */}
         {!readOnly && <Button ref={saveButton} variant="outline" className="conversation-save" aria-disabled={saving || !!base && !dirty} onClick={() => { if (!saving && (!base || dirty)) void saveOnly(); }}><Save aria-hidden="true" />{saving ? "Saving…" : base && !dirty ? "Saved" : "Save"}</Button>}
         <Button ref={playButton} disabled={saving || !!play.run && isPlaying(play.run)} onClick={() => readOnly ? setPlaying(saved) : void openPlay()}><Play aria-hidden="true" />{dirty || !base ? "Save and play" : "Play conversation"}</Button>

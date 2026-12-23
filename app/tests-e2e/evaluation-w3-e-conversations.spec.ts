@@ -2,6 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Page } from "@playwright/test";
 import type { ConversationRecord } from "../../src/evaluations/conversation-protocol";
+import type { ScenarioV2 } from "../../src/evaluations/protocol";
 import { correct, exportTurn, fits, refund, saveConversation, withAgent, type AgentTurn } from "./evaluation-w3-e-fixture";
 import { expect, test } from "./fixtures";
 
@@ -292,6 +293,24 @@ test("a played conversation says that results vary, what it cost and why it stop
   for (const width of [390, 1440]) { await page.setViewportSize({ width, height: 900 }); await fits(page); await page.screenshot({ path: testInfo.outputPath(`played-result-${width}.png`), animations: "disabled" }); }
   await page.goto(`${runPhantom.url}/evaluations/conversations/played/fails`);
   await expect(page.locator(".conversation-outcome")).toContainText("Failed"); await expect(page.getByText("The response does not contain the expected text.")).toBeVisible(); await expect(page.getByText(/was not reported/)).toBeVisible();
+});
+
+test("a saved conversation is downloaded as a file that can be saved again, without the unsaved text", async ({ page, request, runPhantom }, testInfo) => {
+  const { scenarioId } = await saveConversation(request, runPhantom.url, { ...refund, name: "Refund: é / 4471?" });
+  await page.addInitScript(() => localStorage.setItem("runphantom:theme", "system"));
+  await page.goto(`${runPhantom.url}/evaluations/conversations/new`);
+  await expect(page.getByRole("heading", { name: "New conversation" })).toBeVisible(); await expect(page.getByRole("button", { name: "Download file" })).toHaveCount(0);
+  await page.goto(`${runPhantom.url}/evaluations/conversations/${scenarioId}`);
+  await page.getByLabel("User says").first().fill("Not saved yet");
+  const button = page.getByRole("button", { name: "Download file" });
+  await button.focus();
+  const [download] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Enter")]);
+  expect(download.suggestedFilename()).toBe("refund-e-4471.json");
+  const file = JSON.parse(await readFile(await download.path(), "utf8")) as ScenarioV2;
+  expect(file).toEqual({ ...refund, name: "Refund: é / 4471?" });
+  expect((await saveConversation(request, runPhantom.url, file)).scenario).toEqual(file);
+  await expect(button).toBeFocused(); await expect(page.getByRole("status").filter({ hasText: "The file has revision 1, without your unsaved changes." })).toBeVisible();
+  for (const colorScheme of ["light", "dark"] as const) for (const width of [390, 1440]) { await page.emulateMedia({ colorScheme }); await page.setViewportSize({ width, height: 900 }); await fits(page); await page.screenshot({ path: testInfo.outputPath(`download-${colorScheme}-${width}.png`), animations: "disabled" }); }
 });
 
 test("typing goes on through a save, also on a new conversation and while the save is slow", async ({ page, runPhantom }) => {
