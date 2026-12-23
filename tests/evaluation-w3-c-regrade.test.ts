@@ -10,7 +10,7 @@ let answer: () => RuleResult["status"] = () => "pass";
 const verdict = async (rule: unknown): Promise<RuleResult> => { asked++; const status = answer();
   return { status, source: "llm", evaluatorVersion: "rubric:2", score: status === "pass" ? 1 : null, reason: status === "inconclusive" ? "Model judge timed out" : "Fine", actual: null, expected: rule, spanIds: [], redacted: false, truncated: false }; };
 const app = daemon({ judge: verdict, hooks: { consent: () => verdict } });
-const { run, dataset, edit, grade, regrade, api } = app;
+const { run, dataset, edit, grade, regrade, api, approve } = app;
 const consent = { judgeConsent: { maxCalls: 10, maxCostUsd: 1 } };
 
 describe("regrading", () => {
@@ -70,6 +70,7 @@ describe("regrading", () => {
     expect(refused).toMatchObject({ status: 409, body: { code: "missingRuns", cases: ["Added"] } });
     const partial = await regrade(before.id, second.version, { allowMissing: true });
     expect(partial).toMatchObject({ verdict: "inconclusive", partial: { missing: [{ caseName: "Added", reason: "newCase" }] }, derivedFrom: { removedCases: ["Dropped"] } });
+    await approve(before);
     const full = await regrade(before.id, second.version, { assignments: [{ caseId: second.cases[1].id, runId: "b" }] });
     expect(full).toMatchObject({ verdict: "pass", results: [{ runId: "a" }, { runId: "b" }] });
     // A second regrade still names what the first one lost.
@@ -85,27 +86,38 @@ describe("regrading", () => {
   });
   test("a run cannot replace usable evidence, nor fill a gap with something worse", async () => {
     run("good"); run("bad", "Refused"); run("better");
-    const first = dataset([{}]), before = await grade(first, ["good"]), caseId = first.cases[0].id, body = (runId: string, version = 2) => ({ name: "R", version, mode: "rules", assignments: [{ caseId, runId }] });
+    const first = dataset([{}]), before = await grade(first, ["good"]), caseId = first.cases[0].id, body = (runId: string, version = 2) => ({ name: "R", version, mode: "rules", assignments: [{ caseId, runId }], acceptFailures: true });
+    await approve(before);
     expect(await api(`/experiments/${before.id}/regrade`, body("bad"))).toMatchObject({ status: 409, body: { error: expect.stringContaining("already has a usable saved run") } });
-    const failing = await grade(first, ["bad"]);
-    expect((await api(`/experiments/${failing.id}/regrade`, body("better"))).status).toBe(409);
     // The tool check needs a new run, and that run may not lose the answer that the saved one had.
     const second = edit(first, cases => cases.map(item => ({ ...item, rules: [says("Answer"), never("issue_refund")] })));
     expect(await api(`/experiments/${before.id}/regrade`, body("bad", second.version))).toMatchObject({ status: 409, body: { error: expect.stringContaining("does not pass a check") } });
     expect((await regrade(before.id, second.version, { assignments: [{ caseId, runId: "better" }] })).verdict).toBe("pass");
   });
-  test("a run cannot replace a tool check that the saved run passed or failed, although that evidence is too old to grade again", async () => {
-    run("good"); run("bad", "Answer", { tools: ["issue_refund"] }); run("other", "Answer", { tools: ["issue_refund"] });
-    const first = dataset([{ rules: [says("Answer"), never("issue_refund")] }]), before = await grade(first, ["good"]), failing = await grade(first, ["bad"]), second = edit(first, cases => cases.map(item => ({ ...item, name: "Renamed" })));
-    const body = (runId: string, version: number) => ({ name: "R", version, mode: "rules", assignments: [{ caseId: first.cases[0].id, runId }], acceptFailures: true });
-    expect(await api(`/experiments/${before.id}/regrade`, body("other", second.version))).toMatchObject({ status: 409, body: { error: expect.stringContaining("does not pass a check that the saved run passed") } });
-    expect(await api(`/experiments/${failing.id}/regrade`, body("good", first.version))).toMatchObject({ status: 409, body: { error: expect.stringContaining("already failed a check") } });
-    // Grading it once more in between loses the verdict, but not the proof.
-    const between = await regrade(failing.id, first.version); expect(between.verdict).toBe("inconclusive");
-    expect(await api(`/experiments/${between.id}/regrade`, body("good", first.version))).toMatchObject({ status: 409, body: { error: expect.stringContaining("already failed a check") } });
+  test("runs of a candidate are never exchanged, however often it was regraded or its check was edited", async () => {
+    run("base"); run("bad", "Answer", { tools: ["issue_refund"] }); run("good"); const first = dataset([{ rules: [never("issue_refund")] }]), before = await grade(first, ["base"]), candidate = await grade(first, ["bad"]); await approve(before);
+    const second = edit(first, cases => cases.map(item => ({ ...item, rules: [{ kind: "tools", operation: "forbidden", names: ["issue_refund", "other"] }] }))), between = await regrade(candidate.id, second.version);
+    for (const id of [candidate.id, between.id]) expect(await api(`/experiments/${id}/regrade`, { name: "R", version: second.version, mode: "rules", acceptFailures: true, assignments: [{ caseId: first.cases[0].id, runId: "good" }] })).toMatchObject({ status: 409, body: { error: expect.stringContaining("only to the approved baseline") } });
+  });
+  test("a run for the baseline must pass what the saved run passed, also after its check was edited", async () => {
+    run("good"); run("bad", "Answer", { tools: ["issue_refund"] }); run("fine");
+    const first = dataset([{ rules: [says("Answer"), never("issue_refund")] }]), before = await grade(first, ["good"]); await approve(before);
+    const renamed = edit(first, cases => cases.map(item => ({ ...item, name: "Renamed" }))), edited = edit(renamed, cases => cases.map(item => ({ ...item, rules: [never("other")] })));
+    for (const { version } of [renamed, edited]) {
+      const body = (runId: string) => ({ name: "R", version, mode: "rules", assignments: [{ caseId: first.cases[0].id, runId }], acceptFailures: true });
+      expect(await api(`/experiments/${before.id}/regrade`, body("bad"))).toMatchObject({ status: 409, body: { error: expect.stringContaining("does not pass a check that the saved run passed") } });
+      expect((await api(`/experiments/${before.id}/regrade`, body("fine"))).status).toBe(202);
+    }
+  });
+  test("an accepted failure of the baseline is not exchanged for another run", async () => {
+    run("bad", "Answer", { tools: ["issue_refund"] }); run("good"); const first = dataset([{ rules: [never("issue_refund")] }]), before = await grade(first, ["bad"]); await approve(before, { acceptFailures: true });
+    for (const names of [["issue_refund"], ["issue_refund", "other"]]) {
+      const next = edit({ ...first, version: names.length + 1 }, cases => cases.map(item => ({ ...item, name: `Renamed ${names.length}`, rules: [{ kind: "tools", operation: "forbidden", names }] })));
+      expect(await api(`/experiments/${before.id}/regrade`, { name: "R", version: next.version, mode: "rules", assignments: [{ caseId: first.cases[0].id, runId: "good" }], acceptFailures: true })).toMatchObject({ status: 409, body: { error: expect.stringContaining("already failed a check") } });
+    }
   });
   test("a failing run for a new case or a new input needs the same yes as an approval", async () => {
-    run("a"); run("bad", "Refused"); run("changed", "Refused", { input: "Other" }); const first = dataset([{}, {}]), before = await grade(first, ["a", "a"]);
+    run("a"); run("bad", "Refused"); run("changed", "Refused", { input: "Other" }); const first = dataset([{}, {}]), before = await grade(first, ["a", "a"]); await approve(before);
     const second = edit(first, cases => [cases[0], { ...cases[1], name: "Asked differently", input: "Other" }, { name: "Added", input: "Question", rules: [says("Answer")] }]);
     const body = { name: "R", version: second.version, mode: "rules", assignments: [{ caseId: second.cases[1].id, runId: "changed" }, { caseId: second.cases[2].id, runId: "bad" }] };
     expect(await api(`/experiments/${before.id}/regrade`, body)).toMatchObject({ status: 409, body: { code: "knownFailures", cases: ["Asked differently", "Added"] } });
@@ -113,16 +125,18 @@ describe("regrading", () => {
   });
   test("a run that changed since the first request is another request", async () => {
     run("a"); run("b"); const first = dataset([{}]), before = await grade(first, ["a"]), second = edit(first, cases => [...cases, { name: "Added", input: "Question", rules: [says("Answer")] }]);
+    await approve(before);
     const assignments = [{ caseId: second.cases[1].id, runId: "b" }], one = await regrade(before.id, second.version, { assignments });
     expect((await regrade(before.id, second.version, { assignments })).id).toBe(one.id);
     sql().exec("UPDATE spans SET output_payload='Answer, and more' WHERE run_id='b'; UPDATE runs SET last_updated_at=77 WHERE id='b'");
     expect((await regrade(before.id, second.version, { assignments: [{ ...assignments[0], expectedUpdatedAt: 77 }] })).id).not.toBe(one.id);
   });
-  test("a case that was removed and brought back is not new", async () => {
-    run("a"); const first = dataset([{ name: "Kept" }, { name: "Back again" }]), before = await grade(first, ["a", "a"]), second = edit(first, cases => cases.slice(0, 1)), { id, name, input, tags, rules } = first.cases[1];
-    const middle = await regrade(before.id, second.version), third = edit(second, cases => [...cases, { id, name, input: input!, tags, rules }]);
-    const last = await regrade(middle.id, third.version, { allowMissing: true });
-    expect(last.partial!.missing).toMatchObject([{ caseName: "Back again", reason: "noRun" }]); expect(last.derivedFrom!.removedCases).toEqual([]);
+  test("a case that came back is new to a baseline that never had it, and only its own name leaves the removed ones", async () => {
+    run("a"); run("b"); const first = dataset([{ name: "Kept" }, { name: "A" }, { name: "B" }]), before = await grade(first, ["a", "a", "a"]), second = edit(first, cases => cases.slice(0, 1)), { id, input, tags, rules } = first.cases[1];
+    const middle = await regrade(before.id, second.version); await approve(middle);
+    const third = edit(second, cases => [...cases, { id, name: "B", input: input!, tags, rules }]), candidate = await grade(third, ["b", "b"]), last = await regrade(middle.id, third.version, { allowMissing: true });
+    expect(last).toMatchObject({ partial: { missing: [{ caseName: "B", reason: "newCase" }] }, derivedFrom: { removedCases: ["B"] } });
+    expect((await api(`/compare?baseline=approved&candidate=${candidate.id}`)).body).toMatchObject({ baselineId: last.id, newCases: [{ caseId: id }], removedCases: ["B"] });
   });
   test("every pass of a batch is regraded together, under a new batch", async () => {
     run("a"); run("b", "Refused"); const first = dataset([{}]), { pendingCase } = await import("../src/evaluations/service"), { loadSnapshot } = await import("../src/evaluations/loader");
@@ -180,14 +194,14 @@ describe("model judges", () => {
     expect(await api(`/experiments/${after.id}/regrade`, { name: "R", version: 2, mode: "unfinished" })).toMatchObject({ status: 409, body: { error: "Every check of this experiment finished." } });
   });
   test("a judge is not needed for a case whose input changed, and is needed for a run that is added", async () => {
-    asked = 0; answer = () => "pass"; run("a"); run("b", "Answer", { input: "Other" }); const first = dataset([{ rules: [judge] }]), before = await grade(first, ["a"], "Judged", { allowModelJudges: true });
+    asked = 0; answer = () => "pass"; run("a"); run("b", "Answer", { input: "Other" }); const first = dataset([{ rules: [judge] }]), before = await grade(first, ["a"], "Judged", { allowModelJudges: true }); await approve(before);
     const second = edit(first, cases => cases.map(item => ({ ...item, input: "Other" }))), assignments = [{ caseId: first.cases[0].id, runId: "b" }];
     expect(await regrade(before.id, second.version)).toMatchObject({ verdict: "inconclusive" }); expect(asked).toBe(1);
     expect(await api(`/experiments/${before.id}/regrade`, { name: "R", version: second.version, mode: "rules", assignments, acceptFailures: true })).toMatchObject({ status: 409, body: { code: "needsConsent", calls: 1 } });
     expect((await regrade(before.id, second.version, { assignments, acceptFailures: true, ...consent })).verdict).toBe("pass"); expect(asked).toBe(2);
   });
   test("a run cannot be added where a judge passed the saved one, because it could be judged differently", async () => {
-    answer = () => "pass"; run("a"); run("b"); const first = dataset([{ rules: [judge, never("issue_refund")] }]), before = await grade(first, ["a"], "Judged", { allowModelJudges: true });
+    answer = () => "pass"; run("a"); run("b"); const first = dataset([{ rules: [judge, never("issue_refund")] }]), before = await grade(first, ["a"], "Judged", { allowModelJudges: true }); await approve(before);
     expect(await api(`/experiments/${before.id}/regrade`, { name: "R", version: 2, mode: "rules", assignments: [{ caseId: first.cases[0].id, runId: "b" }], acceptFailures: true, ...consent })).toMatchObject({ status: 409, body: { error: expect.stringContaining("model judge passed the saved run") } });
   });
   test("a judge that answered no is not asked until it says yes", async () => {

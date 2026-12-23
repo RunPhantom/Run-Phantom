@@ -28,7 +28,9 @@ After you change a check, **Regrade** applies the new checks to the saved eviden
 - A case added later has no result until you give it a run. In a comparison it is a **new case**: it must pass, and it is neither a regression nor an improvement.
 - A case without a run in the source stays marked as that.
 - Tool checks need evidence that was searched for missing tool steps. Experiments saved by an older version need one new run.
-- A run can be added only for a case without usable evidence. It cannot replace a run that already failed a check, and it must pass every check that the saved run passed. A run that fails, or that a model still has to judge, needs `acceptFailures`, like a failure in an approval.
+- Runs can be added only to the approved baseline, and only for a case without usable evidence. To grade other runs of a candidate, start a new experiment.
+- An added run cannot replace a run that failed a check or that a model judged. It must pass every check that the saved run passed, in the form the check had then. An input that differs only in spaces is another input.
+- An added run that fails, or that a model still has to judge, needs `acceptFailures`, like a failure in an approval.
 - Checks by a model are asked again only after you set a limit.
 
 A comparison regrades the approved baseline by itself when no model is involved. **Retry unfinished checks** asks a model again only where no answer ever came back.

@@ -41,6 +41,9 @@ export function datasetSettings(id: string): { key: string | null; gate: GatePol
   if (problem !== null) throw new EvaluationError(`The saved gate of this dataset is not valid. ${problem}`, 409);
   return { key: row.key, gate: gate as GatePolicy };
 }
+export function approvedExperimentId(datasetId: string): string | null {
+  return getDrizzleDb().select({ id: baselines.experiment_id }).from(baselines).where(and(eq(baselines.dataset_id, datasetId), isNull(baselines.ended_at))).get()?.id ?? null;
+}
 /** Existing keys stay, because a repository file refers to them. */
 function withKeys(cases: DatasetCase[]): DatasetCase[] {
   const newKey = keyMaker(cases.flatMap(item => item.key ?? []));
