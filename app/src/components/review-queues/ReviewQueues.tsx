@@ -1,13 +1,19 @@
 import { useCallback, useEffect, useId, useRef, useState } from "react";
-import { Link } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import * as Dialog from "@radix-ui/react-dialog";
 import { Plus } from "lucide-react";
 import { Dialog as UiDialog, DialogContent } from "../ui/dialog";
-import { Eyebrow, PageHeader } from "../ui/typography";
-import { ago, plural } from "../../utils/helpers";
+import { PageHeader } from "../ui/typography";
+import { useQuery } from "@tanstack/react-query";
+import { listRunsPage } from "../../api/runs";
+import { useRegisterShortcuts } from "../../shell/commands";
+import { ago, plural, runDisplayName, runStatus } from "../../utils/helpers";
 import { useReturnFocus } from "../../hooks/use-return-focus";
 import { SourcePicker } from "./SourcePicker";
+import { FailurePicker } from "./FailurePicker";
+import type { FailureCandidate } from "./failure-sources";
 import { ReviewIntake } from "./ReviewIntake";
+import { passFailField } from "./pass-fail";
 import { Button } from "../ui/button";
 import { Input, Select } from "../ui/input";
 import { Field } from "./fields";
@@ -62,7 +68,7 @@ export function ReviewQueues({ initialQueueId = "", initialItemId = "", linkedRu
     {error && <p role="alert" className={alertBox}>{error}</p>}
     {linkedRunId && !queue && <p role="status" className="text-sm text-rp-ink-muted">Choose or create a queue to review the linked run. You can check the selection before adding it.</p>}
     {loading ? <p className="text-sm" role="status">Loading queues…</p>
-      : empty ? <ReviewQueuesEmptyState onCreate={openCreate} />
+      : empty ? <ReviewQueuesEmptyState onCreate={openCreate} linkedRunId={linkedRunId} />
         : <section className={panel} aria-labelledby="review-queue-list-title">
           <div className="flex flex-wrap items-baseline justify-between gap-2"><h2 id="review-queue-list-title" className={heading}>Queues</h2><span className="font-mono text-12 text-rp-ink-muted">{plural(queues.length, "queue")} · {plural(queues.reduce((sum, value) => sum + value.counts.draft, 0), "item")} to review</span></div>
           <QueueTable queues={queues} selected={selected} disabled={workspaceBusy} onOpen={openQueue} />
@@ -121,27 +127,29 @@ function QueueTable({ queues, selected, disabled, onOpen }: { queues: Array<Revi
   </div>;
 }
 
-const SAMPLE_QUEUES: Array<ReviewQueue & { counts: ReviewCounts }> = [
-  { id: "sample-1", name: "Refund answers to check", schema: defaultQueueSchema, schemaHash: "", createdAt: Date.now() - 3_600_000 * 26, counts: { total: 24, draft: 9, approved: 11, promoted: 4 } },
-  { id: "sample-2", name: "Order status replies", schema: defaultQueueSchema, schemaHash: "", createdAt: Date.now() - 3_600_000 * 70, counts: { total: 12, draft: 0, approved: 4, promoted: 8 } },
-  { id: "sample-3", name: "Tool failures the agent explained", schema: defaultQueueSchema, schemaHash: "", createdAt: Date.now() - 3_600_000 * 5, counts: { total: 6, draft: 6, approved: 0, promoted: 0 } },
-];
+const FAILURES_SHOWN = 4;
+const NO_ITEMS: ReviewPage["items"] = [];
 
-function ReviewQueuesEmptyState({ onCreate }: { onCreate: () => void }) {
-  return <div className="relative min-h-[420px]" data-review-queues-empty>
-    <div aria-hidden="true" inert className="pointer-events-none select-none opacity-40 saturate-[0.4]">
-      <p className="rp-type-eyebrow mb-2 text-rp-ink-subtle">Sample · not your data</p>
-      <section className={panel}><h2 className={heading}>Queues</h2><QueueTable queues={SAMPLE_QUEUES} selected="" disabled onOpen={() => {}} /></section>
-    </div>
-    <div className="absolute inset-x-0 top-10 flex justify-center px-0 sm:top-16 sm:px-6">
-      <section aria-labelledby="review-queues-get-started" className="w-full max-w-[600px] rounded-lg border border-rp-line bg-rp-surface p-5 shadow-e4 sm:p-7">
-        <Eyebrow marker tone="accent">Nothing to review yet</Eyebrow>
-        <h2 id="review-queues-get-started" className="rp-type-headline mt-3 text-rp-ink">Check agent answers by hand.</h2>
-        <p className="rp-type-prose mt-2 text-rp-ink-muted">Add captured runs to a queue, write the answer you expected for each, and add the ones you approve to a dataset as test cases.</p>
-        <div className="mt-5"><Button onClick={onCreate}><Plus aria-hidden="true" />Create a review queue</Button></div>
-      </section>
-    </div>
-  </div>;
+function ReviewQueuesEmptyState({ onCreate, linkedRunId }: { onCreate: () => void; linkedRunId: string }) {
+  const failures = useQuery({ queryKey: ["runs", "review-suggestions"], queryFn: ({ signal }) => listRunsPage({ status: "failed,completed_with_errors", limit: String(FAILURES_SHOWN) }, signal), retry: false });
+  const runs = failures.data?.runs ?? [];
+  return <section aria-labelledby="review-queues-get-started" className={`${panel} max-w-[760px]`} data-review-queues-empty>
+    <h2 id="review-queues-get-started" className={heading}>Nothing to review yet</h2>
+    <p className="rp-type-prose mt-2 text-rp-ink-muted">Create a queue, add captured runs to it and write the answer you expected for each. The ones you approve become cases in a dataset.</p>
+    <div className="mt-4"><Button onClick={onCreate}><Plus aria-hidden="true" />Create a review queue</Button></div>
+    {!linkedRunId && runs.length > 0 && <div className="mt-6 border-t border-rp-line-muted pt-4">
+      <h3 className="text-[13px] font-medium text-rp-ink">Recent failures you could start with</h3>
+      <ul className="mt-1 divide-y divide-rp-line-muted">
+        {runs.map(run => <li key={run.id} className="flex items-center gap-3 py-1.5 text-[13px]">
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-rp-ink">{run.input_preview ?? "No input captured"}</span>
+            <span className="block truncate text-12 text-rp-ink-muted">{runDisplayName(run)} · {runStatus(run).label} · {ago(run.started_at)}</span>
+          </span>
+          <Link className="inline-flex min-h-10 shrink-0 items-center font-medium text-rp-blue underline-offset-4 hover:underline" aria-label={`Review ${runDisplayName(run)}: ${run.input_preview ?? run.id}`} to={`/review-queues?runId=${encodeURIComponent(run.id)}`}>Review</Link>
+        </li>)}
+      </ul>
+    </div>}
+  </section>;
 }
 
 function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, onChanged, onConfirm }: { queue: ReviewQueue; linkedRunId: string; initialItemId: string; onDirty: (count: number, inFlight: number) => void; onBusy: (value: boolean) => void; onChanged: () => Promise<void>; onConfirm: (value: Confirmation) => void }) {
@@ -175,15 +183,54 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, on
   }, [queue.id, state]);
   useEffect(() => { if (initialItemId) void loadWindow(initialItemId).catch(failure => setError(errorText(failure))); }, [initialItemId, loadWindow]);
   const page = pages.find(value => JSON.stringify(value.cursor) === JSON.stringify(cursor))?.data;
+  // The page is known before an item's neighbours have loaded, so quick steps are not lost.
+  const pageItems = page?.items ?? NO_ITEMS;
   const item = windowItems.find(value => value.id === centerId), pending = item ? state.entries.get(item.id) : undefined, draft = pending?.draft ?? item?.draft;
   const perform = useCallback(async (action: () => Promise<void>) => { setBusy(true); setError(""); setNotice(""); try { await action(); } catch (failure) { setError(errorText(failure)); } finally { setBusy(false); } }, []);
   const approve = useCallback(async () => { if (!item) return; await perform(async () => { const result = await state.approve(item); setWindow(prior => prior.map(value => value.id === result.id ? result : value)); setSelection(prior => new Map(prior).set(result.id, result.revision)); setRefreshTick(tick => tick + 1); await onChanged(); setNotice("Approved. Select approved items below to add them to a dataset."); }); }, [item, state, perform, onChanged]);
-  const step = useCallback(async (direction: -1 | 1) => { const index = windowItems.findIndex(value => value.id === centerId), next = windowItems[index + direction]; if (next) await loadWindow(next.id); }, [windowItems, centerId, loadWindow]);
+  const step = useCallback(async (direction: -1 | 1) => { const beside = (items: readonly { id: string }[]) => { const index = items.findIndex(value => value.id === centerId); return index < 0 ? undefined : items[index + direction]; }; const next = beside(pageItems) ?? beside(windowItems); if (next) await loadWindow(next.id); }, [pageItems, windowItems, centerId, loadWindow]);
   useEffect(() => { const shortcut = (event: KeyboardEvent) => { if (!allowsReviewShortcut(event) || busy) return; if (event.key === "ArrowLeft" || event.key === "ArrowRight") { event.preventDefault(); void step(event.key === "ArrowLeft" ? -1 : 1).catch(failure => setError(errorText(failure))); } else if (event.key === "Enter" && item?.state === "draft" && !pending?.conflict) { event.preventDefault(); void approve(); } }; window.addEventListener("keydown", shortcut); return () => window.removeEventListener("keydown", shortcut); }, [busy, item, pending?.conflict, step, approve]);
   const edit = (next: ReviewDraft) => { if (!item) return; try { state.edit(item, next); setError(""); } catch (failure) { setError(errorText(failure)); } };
   const updateSelection = (id: string, revision: number, checked: boolean) => { if (pendingPromotion.current) { setError("Retry adding the selected items to the dataset before changing the selection."); return; } if (checked && !selection.has(id) && selection.size >= 50) { setError("Select up to 50 approved items."); return; } setSelection(prior => { const next = new Map(prior); if (checked) next.set(id, revision); else next.delete(id); return next; }); };
   const choose = async (id: string) => { if (busy) return; setError(""); try { await loadWindow(id); } catch (failure) { setError(errorText(failure)); } };
   const disabled = busy || !!pending?.approving || item?.state !== "draft";
+  const stored = async (firstId?: string) => {
+    setRefreshTick(tick => tick + 1);
+    if (firstId && !centerId && !windowRequest.current && !state.dirtyCount) await loadWindow(firstId);
+    await onChanged();
+  };
+  const addFailures = (runs: readonly FailureCandidate[]) => perform(async () => {
+    // One at a time: a run that was deleted or cannot be stored must not stop the others.
+    const added: string[] = [], failed: string[] = [];
+    for (const run of runs) {
+      try { added.push((await api.insert(queue.id, run.runId, run.outputSpanId)).id); } catch (failure) { failed.push(`${run.title}: ${errorText(failure)}`); }
+    }
+    const count = new Set(added).size;
+    if (count) { await stored(added[0]); setNotice(`${plural(count, "run")} ${count === 1 ? "is" : "are"} now in this queue.`); }
+    if (failed.length) throw new Error(`${plural(failed.length, "run")} could not be added. ${failed.slice(0, 3).join(" ")}`);
+  });
+  const navigate = useNavigate(), verdict = passFailField(queue.schema);
+  const nextDraft = () => {
+    const items = page?.items ?? [], at = items.findIndex(value => value.id === centerId);
+    const next = [...items.slice(at + 1), ...items.slice(0, Math.max(0, at))].find(value => value.state === "draft");
+    if (next) void choose(next.id); else {
+      const elsewhere = (page?.counts.draft ?? 0) - items.filter(value => value.state === "draft").length;
+      setNotice(elsewhere > 0 ? `No other draft on this page. ${plural(elsewhere, "draft")} on other pages.` : "No other draft to review.");
+    }
+  };
+  const rate = (choice: "pass" | "fail") => { if (draft && verdict) edit({ ...draft, target: { ...draft.target, [verdict.key]: verdict[choice] } }); };
+  const hasItem = () => !!item && !busy;
+  useRegisterShortcuts([
+    { id: "review:next", keys: "j", scope: "Review queue", description: "Next item", when: () => !!centerId && !busy, handler: () => void step(1).catch(failure => setError(errorText(failure))) },
+    { id: "review:previous", keys: "k", scope: "Review queue", description: "Previous item", when: () => !!centerId && !busy, handler: () => void step(-1).catch(failure => setError(errorText(failure))) },
+    { id: "review:next-draft", keys: "n", scope: "Review queue", description: "Next item without a review", when: () => !busy && !!page?.items.length, handler: nextDraft },
+    ...(verdict ? [
+      { id: "review:pass", keys: "p", scope: "Review queue", description: `Set ${verdict.label} to ${verdict.pass}`, when: () => hasItem() && !disabled, handler: () => rate("pass") },
+      { id: "review:fail", keys: "f", scope: "Review queue", description: `Set ${verdict.label} to ${verdict.fail}`, when: () => hasItem() && !disabled, handler: () => rate("fail") },
+    ] : []),
+    { id: "review:open-run", keys: "o", scope: "Review queue", description: "Open the captured run", when: hasItem, handler: () => { if (item) navigate(`/runs/${encodeURIComponent(item.source.runId)}`); } },
+    { id: "review:approve", keys: "mod+enter", scope: "Review queue", description: "Approve this item, when no text box is in use" },
+  ], [verdict?.key]);
   return <div className="space-y-5">
     <section className={panel} aria-label="Add captured source">
     <h2 className="mb-3 text-14 font-semibold text-rp-ink">Add a run to {queue.name}</h2>
@@ -194,14 +241,11 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, onDirty, onBusy, on
       await onChanged();
       setNotice("Added to the queue.");
     })} />
-    <ReviewIntake queueId={queue.id} busy={busy} onStored={async firstId => {
-      setRefreshTick(tick => tick + 1);
-      if (firstId && !centerId && !windowRequest.current && !state.dirtyCount) await loadWindow(firstId);
-      await onChanged();
-    }} />
+    <ReviewIntake queueId={queue.id} busy={busy} onStored={stored} />
+    <FailurePicker busy={busy} onAdd={runs => void addFailures(runs)} />
     </section>
     {error && <p role="alert" className={alertBox}>{error}</p>}
-    <p role="status" aria-live="polite" className="text-sm text-rp-ink-muted">{state.dirtyCount ? `${state.dirtyCount} unsaved ${state.dirtyCount === 1 ? "draft" : "drafts"} on this page${pending?.busy ? " · saving…" : ""}` : notice || "All changes saved"}</p>
+    <p role="status" aria-live="polite" className="text-sm text-rp-ink-muted">{state.dirtyCount ? `${state.dirtyCount} unsaved ${state.dirtyCount === 1 ? "draft" : "drafts"} on this page${pending?.busy ? " · saving…" : ""}${notice ? ` · ${notice}` : ""}` : notice || "All changes saved"}</p>
     {!!state.entries.size && <section aria-label="Unsaved drafts" className={`${panel} space-y-3`}>
     <h2 className="text-sm font-semibold">Unsaved drafts</h2>{[...state.entries].map(([id, value]) => <div key={id} className="flex flex-wrap items-center gap-2 text-xs">
     <Button variant="ghost" className="min-h-10" disabled={busy} onClick={() => void choose(id)}>{value.draft.name}</Button>

@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useState, type KeyboardEvent, type MouseEvent } from "react";
 import { ChartTooltip, TooltipRow, useChartA11y } from "./ChartFrame";
 import { chartKeyStep, columnPath, compact, endpointIndices, linear, niceTicks, slotAt } from "./scale";
 import { useElementSize } from "./use-element-size";
@@ -29,7 +29,7 @@ const RADIUS = 2;
  * baseline; later series stack on top, separated by a 2px surface gap. Hover or
  * arrow keys show every series for that bucket; click or Enter calls `onActivate`.
  */
-export function StackedBars({ label, buckets, series, axisLabels, width: fixedWidth, height: fixedHeight, minHeight = 160, emptyLabel = "No runs in this window", onActivate, activateHint, format = compact, integer = true }: {
+export function StackedBars({ label, buckets, series, axisLabels, width: fixedWidth, height: fixedHeight, minHeight = 160, emptyLabel = "No runs in this window", onActivate, activateHint, activates = "open its runs", format = compact, integer = true }: {
   /** One-sentence summary; the chart's accessible name. */
   label: string;
   buckets: readonly StackBucket[];
@@ -45,6 +45,8 @@ export function StackedBars({ label, buckets, series, axisLabels, width: fixedWi
   onActivate?: (index: number) => void;
   /** Pointer hint in the tooltip, e.g. "Click to open these runs"; keyboard users hear "Press Enter to …". */
   activateHint?: string;
+  /** Completes "press Enter to …" in the chart's key help. */
+  activates?: string;
   /** Axis and tooltip values; counts by default. */
   format?: (value: number) => string;
   /** Whole-number ticks, for counts. Turn off for money. */
@@ -66,10 +68,9 @@ export function StackedBars({ label, buckets, series, axisLabels, width: fixedWi
   const columnW = Math.max(2, Math.min(MAX_COLUMN, slot * 0.5));
   const empty = max === 0;
 
-  const pointer = (event: PointerEvent<HTMLDivElement>) => {
-    const box = event.currentTarget.getBoundingClientRect();
-    const index = slotAt(event.clientX - box.left - axisW, plotW, buckets.length);
-    setActive(event.clientX - box.left < axisW ? null : index);
+  const indexAt = (event: MouseEvent<HTMLDivElement>) => {
+    const x = event.clientX - event.currentTarget.getBoundingClientRect().left;
+    return x < axisW ? null : slotAt(x - axisW, plotW, buckets.length);
   };
   const key = (event: KeyboardEvent<HTMLDivElement>) => {
     if ((event.key === "Enter" || event.key === " ") && active !== null && onActivate) { event.preventDefault(); onActivate(active); return; }
@@ -77,6 +78,9 @@ export function StackedBars({ label, buckets, series, axisLabels, width: fixedWi
     if (next === undefined) return;
     if (event.key !== "Escape") event.preventDefault();
     setActive(next);
+    // A wide chart sits in a scrolling box. The bar that the keyboard reaches must be in view.
+    const scroller = event.currentTarget.parentElement;
+    if (next !== null && scroller && scroller.scrollWidth > scroller.clientWidth) scroller.scrollLeft = axisW + slot * (next + 0.5) - scroller.clientWidth / 2;
   };
 
   const activeBucket = active !== null ? buckets[active] : null;
@@ -85,22 +89,28 @@ export function StackedBars({ label, buckets, series, axisLabels, width: fixedWi
   const a11y = useChartA11y({
     label,
     readout: activeBucket && !empty ? stackReadout(activeBucket, series, onActivate ? activeLabel : "", format) : "",
-    hint: empty ? "" : `Use the left and right arrow keys to read each bar${onActivate ? "; press Enter to open its runs" : ""}.`,
+    hint: empty ? "" : `Use the left and right arrow keys to read each bar${onActivate ? `; press Enter to ${activates}` : ""}.`,
   });
 
   return (
     <div
       ref={ref}
       className="relative select-none outline-none focus-visible:rounded-sm focus-visible:ring-2 focus-visible:ring-[color:var(--rp-focus)]"
-      style={fixedHeight ? { height: fixedHeight } : { height: "100%", minHeight }}
+      style={{ ...(fixedHeight ? { height: fixedHeight } : { height: "100%", minHeight }), ...(fixedWidth ? { width: fixedWidth } : {}) }}
       tabIndex={buckets.length ? 0 : -1}
       {...a11y.rootProps}
       aria-keyshortcuts="ArrowLeft ArrowRight Home End Enter"
-      onPointerMove={pointer}
+      onPointerMove={event => setActive(indexAt(event))}
       onPointerLeave={() => setActive(null)}
       onBlur={() => setActive(null)}
       onKeyDown={key}
-      onClick={() => { if (active !== null && onActivate) onActivate(active); }}
+      onClick={event => {
+        // A finger does not move over the chart before it taps, so the bar comes from the tap itself.
+        const index = indexAt(event);
+        if (index === null || !onActivate) return;
+        onActivate(index);
+        if ((event.nativeEvent as globalThis.PointerEvent).pointerType === "touch") setActive(null);
+      }}
       data-stacked-bars
     >
       {width > 0 && (

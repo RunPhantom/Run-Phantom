@@ -1,15 +1,16 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
-import { ArrowDown, ArrowUp } from "lucide-react";
+import { ArrowDown, ArrowUp, MoreHorizontal } from "lucide-react";
 import { cn } from "@/lib/utils";
 import type { RunListRow } from "../api/runs";
 import { ago, runDisplayName, runStatus, runStatusTone } from "../utils/helpers";
 import { runPath } from "../utils/navigation";
 import type { RunsTableColumn, RunsViewFilters, RunsViewSort } from "../../../src/saved-views-protocol";
-import { CHECKBOX_TRACK_PX, COLUMN_META, ROW_HEIGHT, contentTracksFor, contentWidths, fitColumns, widerContent, type ContentWidths, minTableWidth, absoluteTime, agentCell, costCell, durationCell, errorsCell, isSampleRun, modelCell, tokensCell, type CellText, type RunsDensity } from "./table-model";
+import { CHECKBOX_TRACK_PX, COLUMN_META, ROW_HEIGHT, contentTracksFor, contentWidths, fitColumns, widerContent, type ContentWidths, minTableWidth, absoluteTime, agentCell, costCell, durationCell, errorsCell, isSampleRun, modelCell, statusCellText, tokensCell, type CellText, type RunsDensity } from "./table-model";
 
 const OVERSCAN = 12;
 const LOAD_MORE_AHEAD = 30;
+const MENU_TRACK_PX = 36;
 
 export const STATUS_DOT: Record<"success" | "warning" | "danger" | "neutral", string> = {
   success: "bg-rp-mark-success",
@@ -17,7 +18,7 @@ export const STATUS_DOT: Record<"success" | "warning" | "danger" | "neutral", st
   danger: "bg-rp-mark-danger",
   neutral: "bg-rp-ink-faint",
 };
-const STATUS_TEXT: Record<"success" | "warning" | "danger" | "neutral", string> = {
+export const STATUS_TEXT: Record<"success" | "warning" | "danger" | "neutral", string> = {
   success: "text-rp-ink",
   warning: "text-rp-warning",
   danger: "text-rp-danger",
@@ -58,6 +59,8 @@ export interface RunsTableProps {
   detailHeight?: number;
   /** Grid tracks that differ from COLUMN_META for this table. */
   tracks?: Partial<Record<RunsTableColumn, string>>;
+  /** Opens the row's actions, or closes them when they are open. */
+  onRowMenu?: (row: RunListRow) => void;
   /** Chosen columns left out because the window is too narrow for all of them. */
   onNarrowHiddenChange?: (hidden: readonly RunsTableColumn[]) => void;
 }
@@ -74,7 +77,7 @@ function Cell({ cell, className, mono = true }: { cell: CellText; className?: st
 
 export function RunsTable(props: RunsTableProps) {
   const { rows, total, columns: chosenColumns, density, filters, shortIds, selected, activeIndex, flashIds, hasMore, loadingMore, loadMoreError, scrollRef, gridRef } = props;
-  const { label = "Runs", selectable = true, sortable = true, rowHref = runPath, renderDetail, detailHeight = 0, tracks: tableTracks, onNarrowHiddenChange } = props;
+  const { label = "Runs", selectable = true, sortable = true, rowHref = runPath, renderDetail, detailHeight = 0, tracks: tableTracks, onNarrowHiddenChange, onRowMenu } = props;
   const lineHeight = ROW_HEIGHT[density];
   const rowHeight = lineHeight + (renderDetail ? detailHeight : 0);
   const [viewport, setViewport] = useState({ top: 0, height: 800, width: 0 });
@@ -84,19 +87,19 @@ export function RunsTable(props: RunsTableProps) {
   const grown = useRef<{ key: string; widths: ContentWidths | null }>({ key: filtersKey, widths: null });
   const measured = useMemo(() => {
     const previous = grown.current.key === filtersKey ? grown.current.widths : null;
-    const widths = widerContent(previous, contentWidths(rows, row => runStatus(row).label));
+    const widths = widerContent(previous, contentWidths(rows, row => statusCellText(runStatus(row))));
     grown.current = { key: filtersKey, widths };
     return widths;
   }, [filtersKey, rows]);
   const tracks = useMemo(() => ({ ...contentTracksFor(measured), ...tableTracks }), [measured, tableTracks]);
-  const checkboxWidth = selectable ? 0 : CHECKBOX_TRACK_PX;
+  const checkboxWidth = selectable ? 0 : CHECKBOX_TRACK_PX, menuWidth = onRowMenu ? MENU_TRACK_PX : 0;
   const columns = useMemo(
-    () => viewport.width > 0 ? fitColumns(chosenColumns, viewport.width + checkboxWidth, tracks) : [...chosenColumns],
-    [checkboxWidth, chosenColumns, tracks, viewport.width],
+    () => viewport.width > 0 ? fitColumns(chosenColumns, viewport.width + checkboxWidth - menuWidth, tracks) : [...chosenColumns],
+    [checkboxWidth, chosenColumns, menuWidth, tracks, viewport.width],
   );
   const hiddenKey = chosenColumns.filter(column => !columns.includes(column)).join(",");
   useEffect(() => { onNarrowHiddenChange?.(hiddenKey ? hiddenKey.split(",") as RunsTableColumn[] : []); }, [hiddenKey, onNarrowHiddenChange]);
-  const template = useMemo(() => `${selectable ? `${CHECKBOX_TRACK_PX}px ` : ""}${columns.map(column => tracks[column] ?? COLUMN_META[column].track).join(" ")}`, [columns, selectable, tracks]);
+  const template = useMemo(() => `${selectable ? `${CHECKBOX_TRACK_PX}px ` : ""}${columns.map(column => tracks[column] ?? COLUMN_META[column].track).join(" ")}${onRowMenu ? ` ${MENU_TRACK_PX}px` : ""}`, [columns, onRowMenu, selectable, tracks]);
   const maxDuration = useMemo(() => rows.reduce((max, row) => Math.max(max, row.duration_ms ?? 0), 0), [rows]);
   const sort = filters.sort ?? "last_updated_at";
   const order = filters.order ?? "desc";
@@ -138,6 +141,13 @@ export function RunsTable(props: RunsTableProps) {
 
   const onGridKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
     if (event.target !== event.currentTarget || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (onRowMenu && (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey))) {
+      const row = rows[activeIndex];
+      if (!row) return;
+      event.preventDefault();
+      onRowMenu(row);
+      return;
+    }
     const move = (index: number) => { event.preventDefault(); props.onActiveIndexChange(Math.max(0, Math.min(rows.length - 1, index))); };
     if (event.key === "ArrowDown") move(activeIndex + 1);
     else if (event.key === "ArrowUp") move(activeIndex <= 0 ? 0 : activeIndex - 1);
@@ -173,13 +183,13 @@ export function RunsTable(props: RunsTableProps) {
         tabIndex={0}
         aria-label={label}
         aria-rowcount={(total ?? rows.length) + 1}
-        aria-colcount={columns.length + (selectable ? 1 : 0)}
+        aria-colcount={columns.length + (selectable ? 1 : 0) + (onRowMenu ? 1 : 0)}
         aria-multiselectable={selectable ? "true" : undefined}
         aria-activedescendant={activeRow ? `runs-row-${activeIndex}` : undefined}
         onKeyDown={onGridKeyDown}
         onFocus={event => { if (event.target === event.currentTarget && activeIndex < 0 && rows.length > 0) props.onActiveIndexChange(0); }}
         className="rp-runs-grid text-[13px] outline-none focus-visible:outline-none"
-        style={{ "--rp-runs-cols": template, minWidth: minTableWidth(columns, tracks) - (selectable ? 0 : CHECKBOX_TRACK_PX) } as CSSProperties}
+        style={{ "--rp-runs-cols": template, minWidth: minTableWidth(columns, tracks) - checkboxWidth + menuWidth } as CSSProperties}
       >
         <div role="row" aria-rowindex={1} className="sticky top-0 z-10 grid h-8 items-center border-b border-rp-line bg-rp-canvas" style={{ gridTemplateColumns: "var(--rp-runs-cols)" }}>
           {selectable && <div role="columnheader" className="flex items-center justify-center">
@@ -226,6 +236,7 @@ export function RunsTable(props: RunsTableProps) {
               </div>
             );
           })}
+          {onRowMenu && <div role="columnheader"><span className="sr-only">Actions</span></div>}
         </div>
         <div aria-hidden="true" style={{ height: first * rowHeight }} />
         {visible.map((row, offset) => {
@@ -246,6 +257,7 @@ export function RunsTable(props: RunsTableProps) {
               active={index === activeIndex}
               flash={flashIds.has(row.id)}
               maxDuration={maxDuration}
+              onMenu={onRowMenu && (() => { props.onActiveIndexChange(index); onRowMenu(row); })}
               onClick={event => rowClick(event, row, index)}
               onToggle={range => props.onToggle(row.id, { range })}
             />
@@ -269,7 +281,7 @@ export function RunsTable(props: RunsTableProps) {
   );
 }
 
-function RunsTableRow({ row, index, columns, rowHeight, lineHeight, selectable, href, detail, shortId, selected, active, flash, maxDuration, onClick, onToggle }: {
+function RunsTableRow({ row, index, columns, rowHeight, lineHeight, selectable, href, detail, shortId, selected, active, flash, maxDuration, onMenu, onClick, onToggle }: {
   row: RunListRow;
   index: number;
   columns: readonly RunsTableColumn[];
@@ -283,6 +295,7 @@ function RunsTableRow({ row, index, columns, rowHeight, lineHeight, selectable, 
   active: boolean;
   flash: boolean;
   maxDuration: number;
+  onMenu?: () => void;
   onClick: (event: ReactMouseEvent) => void;
   onToggle: (range: boolean) => void;
 }) {
@@ -324,7 +337,7 @@ function RunsTableRow({ row, index, columns, rowHeight, lineHeight, selectable, 
             return (
               <div key={column} role="gridcell" className="flex min-w-0 items-center gap-2 px-2" data-run-list-status={status.status} title={status.detail}>
                 <span aria-hidden="true" className={cn("size-2 shrink-0 rounded-full", status.status === "live" ? "pulse-dot bg-rp-mark-success" : STATUS_DOT[tone])} />
-                <span className={cn("truncate text-[12px]", STATUS_TEXT[tone])}>{status.label}</span>
+                {statusCellText(status) ? <span className={cn("truncate text-[12px]", STATUS_TEXT[tone])}>{statusCellText(status)}</span> : <span className="sr-only">{status.label}</span>}
               </div>
             );
           case "run":
@@ -333,7 +346,7 @@ function RunsTableRow({ row, index, columns, rowHeight, lineHeight, selectable, 
                 <Link to={href} tabIndex={-1} data-run-name className="min-w-0 flex-[1_1_auto] truncate font-medium text-rp-ink hover:text-rp-blue hover:underline" onClick={event => event.stopPropagation()}>
                   {name}
                 </Link>
-                <span className="rp-run-short-id min-w-[5ch] max-w-[9ch] flex-[0_4_auto] truncate font-mono text-[11px] text-rp-ink-subtle" title={row.id}>{shortId}</span>
+                <span data-run-short-id className="rp-run-short-id min-w-[5ch] max-w-[9ch] flex-[0_4_auto] truncate font-mono text-[11px] text-rp-ink-subtle" title={row.id}>{shortId}</span>
                 {sample && <span className="shrink-0 rounded-sm border border-rp-line px-1 font-mono text-[11px] uppercase leading-4 tracking-[0.06em] text-rp-ink-subtle">Sample</span>}
               </div>
             );
@@ -341,8 +354,8 @@ function RunsTableRow({ row, index, columns, rowHeight, lineHeight, selectable, 
             return <div key={column} role="gridcell" className="flex min-w-0 px-2 text-[12px]"><Cell cell={agentCell(row)} mono={false} /></div>;
           case "input":
             return (
-              <div key={column} role="gridcell" className="min-w-0 truncate px-2 text-rp-ink-muted" title={row.input_preview ?? undefined}>
-                {row.input_preview ?? <span className="text-rp-ink-subtle" title="No user message was captured">—</span>}
+              <div key={column} role="gridcell" className="min-w-0 truncate px-2 text-rp-ink" title={row.input_preview ?? undefined}>
+                {row.input_preview ?? <span className="text-rp-ink-subtle">{row.facts_unavailable ? "Input could not be loaded" : "No input captured"}</span>}
               </div>
             );
           case "model": {
@@ -378,6 +391,13 @@ function RunsTableRow({ row, index, columns, rowHeight, lineHeight, selectable, 
             return <div key={column} role="gridcell" className="truncate px-2 text-right text-[12px] text-rp-ink-muted" title={absoluteTime(row.started_at)}>{ago(row.started_at)}</div>;
         }
       })}
+      {onMenu && <div role="gridcell" className="flex items-center justify-center">
+        <button type="button" tabIndex={-1} aria-haspopup="menu" aria-label={`Actions for ${name} ${shortId}`} title="Actions (Shift+F10)"
+          onClick={event => { event.stopPropagation(); onMenu(); }}
+          className="rp-row-menu size-7 shrink-0 items-center justify-center rounded-control text-rp-ink-muted hover:bg-rp-line-muted hover:text-rp-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-rp-blue">
+          <MoreHorizontal aria-hidden="true" className="size-4" />
+        </button>
+      </div>}
       {detail && <div role="gridcell" aria-colspan={columns.length + (selectable ? 1 : 0)} className="min-w-0 self-start px-2" style={{ gridColumn: "1 / -1" }} data-row-detail>{detail}</div>}
     </div>
   );

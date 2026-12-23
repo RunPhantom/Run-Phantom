@@ -1,0 +1,135 @@
+import { describe, expect, test } from "bun:test";
+import { promptCalls } from "../app/src/components/run-detail/prompt-calls";
+import { promptFill } from "../src/evaluations/prompt-fill";
+import type { Span } from "../app/src/utils/types";
+
+let clock = 0;
+const model = (id: string, attributes: Record<string, unknown> | null, changes: Partial<Span> = {}): Span => {
+  const start = clock += 10;
+  return { id, run_id: "run", parent_span_id: null, name: "chat", span_type: "LLM_GENERATION", status: "OK", start_time_ms: start, end_time_ms: start + 5, duration_ms: 5, provider: null,
+    model: "m", input_tokens: null, output_tokens: null, input_payload: null, output_payload: null, attributes: attributes && JSON.stringify(attributes), ...changes } as Span;
+};
+const only = (attributes: Record<string, unknown> | null, changes: Partial<Span> = {}) => promptCalls([model("a", attributes, changes)])[0]!;
+
+describe("reads what each instrumentation captured", () => {
+  test("OpenTelemetry GenAI messages with parts, instructions and tools", () => {
+    const call = only({
+      "gen_ai.system_instructions": [{ type: "text", content: "Be brief." }], "gen_ai.tool.definitions": [{ name: "list_orders" }],
+      "gen_ai.input.messages": JSON.stringify([
+        { role: "user", parts: [{ type: "text", content: "Refund it" }, { type: "blob", modality: "image", content: "…" }] },
+        { role: "assistant", parts: [{ type: "text", content: "Looking." }, { type: "tool_call", id: "c1", name: "list_orders", arguments: { page: 1 } }] },
+        { role: "tool", parts: [{ type: "tool_call_response", id: "c1", response: { orders: [] } }] },
+      ]),
+    });
+    expect(call).toMatchObject({ messagesComplete: true, toolDefinitions: '[{"name":"list_orders"}]', messages: [
+      { role: "system", content: "Be brief." }, { role: "user", content: "Refund it", otherParts: 1 },
+      { role: "assistant", content: 'Looking.\n{"name":"list_orders","arguments":{"page":1}}' }, { role: "tool", content: '{"orders":[]}', toolName: "list_orders" },
+    ] });
+  });
+  test("AI SDK messages keep an assistant message that only calls tools", () => {
+    const call = only({ "ai.prompt.messages": JSON.stringify([
+      { role: "system", content: "Be brief." }, { role: "user", content: [{ type: "text", text: "Hi" }] },
+      { role: "assistant", content: [{ type: "tool-call", toolCallId: "t1", toolName: "search", input: { q: "policy" } }] },
+      { role: "tool", content: [{ type: "tool-result", toolCallId: "t1", toolName: "search", output: { type: "text", value: "Thirty days" } }] },
+    ]) });
+    expect(call.messages).toEqual([{ role: "system", content: "Be brief." }, { role: "user", content: "Hi" }, { role: "assistant", content: '{"name":"search","arguments":{"q":"policy"}}' }, { role: "tool", content: "Thirty days", toolName: "search" }]);
+  });
+  test("Anthropic request bodies split several tool results in one user message", () => {
+    const body = { system: "Be brief.", tools: [{ name: "a" }], messages: [
+      { role: "assistant", content: [{ type: "tool_use", id: "x", name: "a", input: {} }, { type: "tool_use", id: "y", name: "b", input: {} }] },
+      { role: "user", content: [{ type: "tool_result", tool_use_id: "x", content: "one" }, { type: "tool_result", tool_use_id: "y", content: [{ type: "text", text: "two" }] }, { type: "text", text: "Go on" }] },
+    ] };
+    const call = only({}, { input_payload: JSON.stringify(body) });
+    expect(call.messages!.slice(2)).toEqual([{ role: "tool", content: "one", toolName: "a" }, { role: "tool", content: "two", toolName: "b" }, { role: "user", content: "Go on" }]);
+    expect(call.toolDefinitions).toBe('[{"name":"a"}]');
+  });
+  test("OpenAI chat bodies, OpenInference and legacy indexed attributes", () => {
+    const openai = only({}, { input_payload: JSON.stringify([{ role: "developer", content: "Rules" }, { role: "assistant", content: null, tool_calls: [{ id: "c", function: { name: "f", arguments: "{\"a\":1}" } }] }, { role: "tool", tool_call_id: "c", content: "ok" }]) });
+    expect(openai.messages).toEqual([{ role: "developer", content: "Rules" }, { role: "assistant", content: '{"name":"f","arguments":{"a":1}}' }, { role: "tool", content: "ok", toolName: "f" }]);
+    const inference = only({ "llm.input_messages.0.message.role": "user", "llm.input_messages.0.message.content": "Hi", "llm.input_messages.1.message.role": "assistant",
+      "llm.input_messages.1.message.tool_calls.0.tool_call.function.name": "f", "llm.input_messages.1.message.tool_calls.0.tool_call.function.arguments": "{}", "llm.tools.0.tool.json_schema": "{\"name\":\"f\"}" });
+    expect(inference).toMatchObject({ messages: [{ role: "user", content: "Hi" }, { role: "assistant", content: '{"name":"f","arguments":{}}' }], toolDefinitions: '[{"name":"f"}]' });
+    expect(only({ "gen_ai.prompt.0.role": "user", "gen_ai.prompt.0.content": "Hi" }).messages).toEqual([{ role: "user", content: "Hi" }]);
+  });
+});
+
+describe("never claims more than was captured", () => {
+  test("no prompt is null, not an empty prompt", () => {
+    expect(only({ "gen_ai.request.model": "m" })).toMatchObject({ messages: null, toolDefinitions: null });
+    expect(only(null)).toMatchObject({ messages: null, inputTokens: null, cachedTokens: null });
+    expect(only({ "gen_ai.input.messages": "not json" }).messages).toBeNull();
+  });
+  test("tool definitions are unknown unless the span has them", () => {
+    expect(only({ "gen_ai.input.messages": [{ role: "user", content: "Hi" }] }).toolDefinitions).toBeNull();
+    expect(only({ "gen_ai.input.messages": [{ role: "user", content: "Hi" }], "gen_ai.tool.definitions": "[]" }).toolDefinitions).toBe("");
+  });
+  test("a part that cannot be read makes the prompt incomplete", () => {
+    expect(only({ "gen_ai.input.messages": [{ role: "user", parts: [{ type: "text", content: "Hi" }, { type: "mystery", ref: 4 }] }] })).toMatchObject({ messagesComplete: false, messages: [{ content: "Hi" }] });
+    expect(only({ "gen_ai.input.messages": [{ role: "assistant", content: [{ type: "redacted_thinking", data: "x" }] }] }).messagesComplete).toBe(false);
+    expect(only({ "gen_ai.input.messages": [null, { role: "user", content: "Hi" }] }).messagesComplete).toBe(false);
+  });
+  test("messages known only from the normalized view may lack parts, so they count as incomplete", () => {
+    const normalized = { kind: "llm", messages: [{ role: "user", content: "Hi" }], userMessage: "Hi", systemPrompt: "Rules" } as Span["normalized"];
+    expect(only({}, { normalized })).toMatchObject({ messagesComplete: false, messages: [{ role: "system", content: "Rules" }, { role: "user", content: "Hi" }] });
+  });
+  test("cached and input tokens come from the provider's report only", () => {
+    expect(only({ "gen_ai.usage.input_tokens": 900, "gen_ai.usage.cache_read.input_tokens": 640 })).toMatchObject({ inputTokens: 900, cachedTokens: 640 });
+    expect(only({ "gen_ai.usage.input_tokens": 900, "gen_ai.usage.cache_read.input_tokens": "many" })).toMatchObject({ inputTokens: 900, cachedTokens: null });
+  });
+});
+
+const SHORTENED = "… [10,004 chars; read with get_span_payload]";
+describe("text that the run detail shortened", () => {
+  test("is marked as cut, so two different messages are never taken for the same one", () => {
+    const span = (id: string) => model(id, { "llm.input_messages.0.message.role": "user", "llm.input_messages.0.message.content": `${"x".repeat(2000)}${SHORTENED}` });
+    const calls = promptCalls([span("a"), span("b")]);
+    expect(calls.map(call => call.messagesComplete)).toEqual([false, false]);
+    expect(calls[0]!.messages![0]!.content).toEndWith("[TRUNCATED]");
+    expect(promptFill(calls).calls[0]!.notes.join(" ")).toContain("too small");
+  });
+  test("falls back to the whole payload and keeps instructions and tools", () => {
+    const call = only({ "gen_ai.input.messages": `[{"role":"user"${SHORTENED}`, "gen_ai.system_instructions": "Be brief.", "gen_ai.tool.definitions": [{ name: "a" }] }, { input_payload: JSON.stringify([{ role: "user", content: "Hi" }]) });
+    expect(call).toMatchObject({ messagesComplete: true, toolDefinitions: '[{"name":"a"}]', messages: [{ role: "system", content: "Be brief." }, { role: "user", content: "Hi" }] });
+  });
+  test("shortened tool definitions were captured, only not whole", () => {
+    expect(only({ "gen_ai.input.messages": [{ role: "user", content: "Hi" }], "gen_ai.tool.definitions": `[{"name":"a"${SHORTENED}` }).toolDefinitions).toBe('[{"name":"a"[TRUNCATED]');
+  });
+});
+
+describe("tool results are counted whole", () => {
+  const result = (response: unknown) => only({ "gen_ai.input.messages": [{ role: "tool", parts: [{ type: "tool_call_response", id: "c", response }] }] }).messages![0]!;
+  test("an object is sent as JSON, also when it has a text or content field", () => {
+    for (const value of [{ title: "Policy", text: "short", html: "<p>long</p>" }, [{ id: 1, title: "a", text: "b" }], { content: "a", extra: 1 }, { type: "invoice", value: 4 }]) expect(result(value).content).toBe(JSON.stringify(value));
+  });
+  test("AI SDK output is unwrapped to the value that is sent", () => {
+    const sdk = (output: unknown) => only({ "ai.prompt.messages": [{ role: "tool", content: [{ type: "tool-result", toolCallId: "t", toolName: "s", output }] }] }).messages![0]!;
+    expect(sdk({ type: "json", value: { text: "a", data: [1] } }).content).toBe('{"text":"a","data":[1]}');
+    expect(sdk({ type: "content", value: [{ type: "text", text: "a" }, { type: "media", data: "A".repeat(500), mediaType: "image/png" }] })).toEqual({ role: "tool", toolName: "s", content: "a", otherParts: 1 });
+  });
+  test("an image in a result is named, not measured as text", () => {
+    const body = { messages: [{ role: "user", content: [{ type: "tool_result", tool_use_id: "x", content: [{ type: "image", source: { type: "base64", data: "A".repeat(900) } }] }] }] };
+    expect(only({}, { input_payload: JSON.stringify(body) }).messages).toEqual([{ role: "tool", content: "", otherParts: 1 }]);
+  });
+});
+
+test("OpenAI Responses items and LiveKit chat items are read, and unknown items make the prompt incomplete", () => {
+  const items = [{ role: "user", content: "q" }, { type: "function_call", call_id: "a", name: "search", arguments: "{\"q\":1}" }, { type: "function_call_output", call_id: "a", output: "found" }];
+  const expected = [{ role: "user", content: "q" }, { role: "assistant", content: '{"name":"search","arguments":{"q":1}}' }, { role: "tool", content: "found", toolName: "search" }];
+  expect(only({ "gen_ai.input.messages": items })).toMatchObject({ messages: expected, messagesComplete: true });
+  expect(only({ "traceloop.entity.input": { instructions: "Rules", input: items } }).messages).toEqual([{ role: "system", content: "Rules" }, ...expected]);
+  expect(only({ "input.value": { input: "q" } }).messages).toEqual([{ role: "user", content: "q" }]);
+  expect(only({ "lk.chat_ctx": { items } })).toMatchObject({ messages: expected, messagesComplete: true });
+  expect(only({ "gen_ai.input.messages": [...items, { type: "item_reference", id: "z" }] }).messagesComplete).toBe(false);
+});
+
+test("a request whose tool started another agent is still a request", () => {
+  const spans = [model("first", {}), model("ask", {}, { parent_span_id: "first", span_type: "TOOL_CALL" }), model("nested", {}, { parent_span_id: "ask" }), model("last", {})];
+  expect(promptCalls(spans).map(call => call.spanId)).toEqual(["first", "nested", "last"]);
+});
+
+test("a wrapper around the real request is left out, and calls are in start order", () => {
+  const late = model("late", {}, { start_time_ms: 5000 }), wrapper = model("wrapper", {}, { start_time_ms: 1 });
+  const step = model("step", {}, { parent_span_id: "wrapper", span_type: "INTERNAL", start_time_ms: 2 }), inner = model("inner", {}, { parent_span_id: "step", start_time_ms: 3 });
+  const observed = model("seen", {}, { normalized: { kind: "llm", messages: [], userMessage: "", systemPrompt: "", capture: { entityKind: "assistant" } } as unknown as Span["normalized"] });
+  expect(promptCalls([late, wrapper, step, inner, observed]).map(call => call.spanId)).toEqual(["inner", "late"]);
+});

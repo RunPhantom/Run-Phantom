@@ -12,7 +12,8 @@ for (const width of [1440, 1280, 1024, 768, 390, 320]) {
     await page.locator(`[data-run-id="${source.id}"]`).click();
     await expect(page).toHaveURL(new RegExp(`/runs/${source.id}`));
     await page.screenshot({ path: info.outputPath(`capture-collapsed-${width}.png`), fullPage: true });
-    await expect(page.getByText(captureInput, { exact: true })).toBeVisible();
+    // The run list also names the run by its input.
+    await expect(page.getByRole("tabpanel").getByText(captureInput, { exact: true })).toBeVisible();
     await expect(page.getByText(captureOutput, { exact: true })).toHaveCount(1);
     const retrieval = page.getByRole("region", { name: "Retrieval evidence", exact: true });
     await expect(retrieval).toBeVisible(); const summary = retrieval.locator("summary").first();
