@@ -36,12 +36,12 @@ function comparable(experiments: readonly ExperimentSummary[], { datasetId, vers
   // A later pass without a run for some case leaves the whole batch without a full answer.
   const finished = finishedPasses(experiments.filter(item => !item.partial));
   return experiments.filter(item => item.datasetId === datasetId && item.datasetVersion === version && item.datasetHash === hash && item.status === "completed" && !item.error
-    && !item.partial && !item.derivedFrom && !item.origin && (!item.batch || item.batch.pass === 1 && finished.get(item.batch.id) === item.batch.passes)).sort((a, b) => b.createdAt - a.createdAt).slice(0, BASELINE_OPTIONS);
+    && !item.partial && !item.derivedFrom && !item.origin && !item.batch?.proof && (!item.batch || item.batch.pass === 1 && finished.get(item.batch.id) === item.batch.passes)).sort((a, b) => b.createdAt - a.createdAt).slice(0, BASELINE_OPTIONS);
 }
 /** The first pass stands for the whole batch, so its own number would mislead. */
 /** The newest result that asked about every case. A case without a usable run did not pass either, so it must stay on offer. */
 const rerunnable = (experiments: readonly ExperimentSummary[], { datasetId, version, hash }: DatasetRevision) => experiments.filter(item => item.datasetId === datasetId && item.datasetVersion === version && item.datasetHash === hash
-  && item.status === "completed" && !item.error && !item.derivedFrom && !item.origin && !item.partial?.missing.some(({ reason }) => reason === "notSelected")
+  && item.status === "completed" && !item.error && !item.derivedFrom && !item.origin && !item.batch?.proof && !item.partial?.missing.some(({ reason }) => reason === "notSelected")
   && (!item.batch || item.batch.pass === 1 && finishedPasses(experiments).get(item.batch.id) === item.batch.passes)).sort((a, b) => b.createdAt - a.createdAt)[0] as ExperimentSummary | undefined;
 /** Looks at every pass, because a case can fail in the second run of an experiment whose first run was clean. */
 const hasUnfinished = (experiment: ExperimentSummary, experiments: readonly ExperimentSummary[]) =>

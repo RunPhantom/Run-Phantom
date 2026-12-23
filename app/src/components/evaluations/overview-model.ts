@@ -37,7 +37,7 @@ export function previousComparable(experiment: ExperimentSummary, experiments: r
   if (experiment.status !== "completed" || !isWhole(experiment)) return null;
   return experiments
     // A partial, regraded or prompt result is no earlier full result, and a pass of the same batch is the same result.
-    .filter(item => item.id !== experiment.id && !item.partial && !item.derivedFrom && !item.origin && item.error === null && isWhole(item) && (!item.batch || item.batch.id !== experiment.batch?.id) && item.status === "completed" && item.datasetId === experiment.datasetId
+    .filter(item => item.id !== experiment.id && !item.partial && !item.derivedFrom && !item.origin && !item.batch?.proof && item.error === null && isWhole(item) && (!item.batch || item.batch.id !== experiment.batch?.id) && item.status === "completed" && item.datasetId === experiment.datasetId
       && item.datasetVersion === experiment.datasetVersion && item.datasetHash === experiment.datasetHash
       && item.evaluationVersion === experiment.evaluationVersion && item.snapshotVersion === experiment.snapshotVersion
       && (item.createdAt < experiment.createdAt || item.createdAt === experiment.createdAt && item.id < experiment.id))

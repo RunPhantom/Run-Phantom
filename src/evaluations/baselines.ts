@@ -33,6 +33,7 @@ export const sideOf = (experiment: Experiment): ComparisonSide => ({ id: experim
 export function approvalProblem(experiment: Experiment): string | null {
   const { passes } = sideOf(experiment), fold = foldPasses(passes);
   if (fold.promptRun) return "A prompt run never ran your agent, so it cannot be the baseline.";
+  if (passes.some(({ batch }) => batch?.proof)) return "The proof of a fix only repeats one failed case, so it cannot be the baseline.";
   if (fold.passes > 1) return "This experiment ran each case more than once. Approve one with a single run per case.";
   if (experiment.partial) return "This experiment has cases without a result. Approve one that covers every case.";
   if (experiment.status !== "completed" || sideProblems(passes, fold).length) return "Only an experiment that finished with intact evidence can be the baseline.";
