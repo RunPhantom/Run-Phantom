@@ -55,7 +55,7 @@ function readResponse(from: Extract<ValueSource, { in: "response" | "responseJso
   if (json.found === "value") return readPath(json.value, from.path, "Response JSON", spanIds, judge);
   if (json.found === "unclear") return unknown(`Response JSON: ${json.cause instanceof DuplicateJsonKeyError ? "a field appears twice, so its value is unclear" : "a number is too long to compare exactly"}.`, spanIds);
   if (!from.inText) return fail(notJson(value), spanIds);
-  // A mask can be what broke the JSON, or what hides it.
+  // A mask can be what broke the JSON, what hides it, or a second value beside it.
   if (holdsMask(value)) return unknown("Part of the response was masked, so its JSON cannot be read.", spanIds);
   if (json.found === "several") return unknown("The response holds more than one JSON value, so it is unclear which one to check.", spanIds);
   if (json.found === "mixed") return unknown("The JSON in the response is mixed with other text, so it is unclear what to check.", spanIds);

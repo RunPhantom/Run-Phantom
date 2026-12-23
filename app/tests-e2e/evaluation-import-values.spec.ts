@@ -76,3 +76,15 @@ test("a dataset that cannot be read, a refused save and a lost answer never chan
   await expect(page.getByText("Added 1 case to Other, revision 3.")).toBeVisible();
   expect((await call<DatasetRevision>(request, url, `/datasets/${other.datasetId}`)).cases).toHaveLength(1);
 });
+
+test("a case that keeps the check of an earlier import is named, so nobody takes it for a stricter one", async ({ page, request, runPhantom: { url } }, info) => {
+  const dataset = await createDataset(request, url, "Sums", [{ name: "2+2?", input: "2+2?", expectedAnswer: "4", rules: [{ kind: "output", operation: "contains", value: "4" }] }]);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${url}/evaluations/datasets/import?datasetId=${dataset.datasetId}`);
+  await page.getByLabel("Import dataset file").setInputFiles({ name: "sums.jsonl", mimeType: "application/jsonl", buffer: Buffer.from('{"input":"2+2?","expected":4}\n{"input":"3+3?","expected":6}') });
+  const check = page.getByRole("region", { name: "Check and import" }), older = check.getByText("1 of these keeps the check of an earlier import, which also finds 4 in 14.");
+  await expect(older).toBeVisible();
+  await expect(check.getByRole("button", { name: "Add 1 case" })).toBeEnabled();
+  expect(await page.evaluate(noSidewaysScroll)).toBe(true);
+  await older.scrollIntoViewIfNeeded(); await page.screenshot({ path: info.outputPath("older-390.png") });
+});

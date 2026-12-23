@@ -300,16 +300,17 @@ describe("matching columns and checks", () => {
   test("cases join a dataset once, with their own keys or new ones", () => {
     const saved = (name: string, value: string, key?: string): DatasetCase => ({ id: name, name, input: name, sourceRunId: null, sourceSpanId: null, sourceOutput: null, tags: [], rules: [{ value, operation: "contains", kind: "output" }], sourceCapturedAt: null, sourceRedacted: false, sourceTruncated: false, sourceSnapshotVersion: null, ...(key ? { key } : {}) });
     const [one, two] = [fileCase("one", { input: "one", rules: [contains("x")] }), fileCase("two", { input: "two", rules: [contains("x")] })];
-    expect(addToDataset([saved("one", "x")], [one, two], false)).toEqual({ added: [{ name: two.name, input: "two", rules: two.rules }], already: 1, taken: [] });
+    expect(addToDataset([saved("one", "x")], [one, two], false)).toEqual({ added: [{ name: two.name, input: "two", rules: two.rules }], already: 1, older: 0, taken: [] });
     // Earlier imports saved the answer check in its old form.
     const imported = { ...one, expectedAnswer: "4", rules: [saysAnswer("4")] }, old = { ...saved("one", ""), expectedAnswer: "4", rules: [contains("4")] };
-    expect(addToDataset([old], [imported], false)).toEqual({ added: [], already: 1, taken: [] });
+    expect(addToDataset([old], [imported], false)).toEqual({ added: [], already: 1, older: 1, taken: [] });
+    expect(addToDataset([old, { ...old, id: "new", rules: imported.rules }], [imported], false)).toMatchObject({ already: 1, older: 0 });
     expect(addToDataset([{ ...old, rules: [contains("5")] }], [imported], false).added).toHaveLength(1);
     expect(addToDataset([saved("one", "changed")], [one], false)).toMatchObject({ added: [{ input: "one" }], already: 0 });
     expect(addToDataset([saved("other", "x", "zzz")], [one], true).added[0].key).toBe("one");
     expect(addToDataset([saved("other", "x", "one")], [one, two], true)).toMatchObject({ added: [{ key: "two" }], already: 0, taken: ["one"] });
     const answered = (text: string) => jsonl(`{"input":"s","want":${text}}`, { input: "input", expectedAnswer: "want" }).ready[0].case, { rules, expectedAnswer } = answered('{"a":"x","b":2}');
-    for (const text of ['{"b":2,"a":"x"}', '{"a":"x", "b":2.0}']) for (const own of [true, false]) expect(addToDataset([{ ...saved("s", ""), rules, expectedAnswer, key: "s" }], [answered(text)], own)).toEqual({ added: [], already: 1, taken: [] });
+    for (const text of ['{"b":2,"a":"x"}', '{"a":"x", "b":2.0}']) for (const own of [true, false]) expect(addToDataset([{ ...saved("s", ""), rules, expectedAnswer, key: "s" }], [answered(text)], own)).toEqual({ added: [], already: 1, older: 0, taken: [] });
     expect(addToDataset([{ ...saved("s", ""), rules, expectedAnswer }], [answered('{"a":"x","b":3}')], false).added).toHaveLength(1);
     expect(addToDataset([saved("one", "x", "one")], [{ ...one, expectedAnswer: "new" }], false).added).toHaveLength(1);
     const many = Array.from({ length: 49 }, (_, index) => saved(`n${index}`, "x"));

@@ -297,18 +297,21 @@ function answerContent(answer: string): unknown {
   try { return parseUniqueJsonEvidence(answer); } catch { return answer; }
 }
 /** Earlier imports looked for the answer anywhere in the response. Importing such a file again must not add every case a second time. */
-const sameCheck = (rule: Rule): Rule => rule.kind === "output" && rule.operation === "contains" ? saysAnswer(rule.value) : rule;
-const caseContent = ({ input, expectedAnswer, rules }: Pick<FileCase, "input" | "expectedAnswer" | "rules">) => canonicalJson([input ?? null, answerContent(expectedAnswer ?? ""), rules.map(sameCheck)]);
+const olderCheck = (rule: Rule, answer: string): Rule => rule.kind === "output" && rule.operation === "contains" && rule.value === answer.replace(/\r\n?/g, "\n").trim() ? saysAnswer(rule.value) : rule;
+const caseContent = ({ input, expectedAnswer, rules }: Pick<FileCase, "input" | "expectedAnswer" | "rules">, asNew = false) =>
+  canonicalJson([input ?? null, answerContent(expectedAnswer ?? ""), asNew ? rules.map(rule => olderCheck(rule, expectedAnswer ?? "")) : rules]);
 /**
  * Joins imported cases to a dataset. It only adds: a case whose input, answer and checks are already there is left out, and so is
  * one whose key the dataset uses for something else. `ownKeys` says that the file named the keys. Keys made from names are
- * dropped, because the dataset makes its own.
+ * dropped, because the dataset makes its own. `older` counts the cases left out whose saved check is the weaker one of an earlier
+ * import, so that nobody takes them for checked as whole words.
  */
-export function addToDataset(saved: readonly DatasetCase[], cases: readonly FileCase[], ownKeys: boolean): { added: DatasetCaseDraft[]; already: number; taken: string[] } {
-  const known = new Set(saved.map(item => caseContent({ input: item.input ?? undefined, expectedAnswer: item.expectedAnswer, rules: item.rules }))), keys = new Set(saved.flatMap(item => item.key ?? []));
+export function addToDataset(saved: readonly DatasetCase[], cases: readonly FileCase[], ownKeys: boolean): { added: DatasetCaseDraft[]; already: number; older: number; taken: string[] } {
+  const contents = (asNew: boolean) => new Set(saved.map(({ input, expectedAnswer, rules }) => caseContent({ input: input ?? undefined, expectedAnswer, rules }, asNew)));
+  const exact = contents(false), known = new Set([...contents(true), ...exact]), keys = new Set(saved.flatMap(item => item.key ?? []));
   const fresh = cases.filter(item => !known.has(caseContent(item))), taken = ownKeys ? fresh.filter(item => keys.has(item.key)) : [], added = fresh.filter(item => !taken.includes(item));
   if (saved.length + added.length > L.MAX_CASES) refuse(`This dataset has ${saved.length} cases and holds ${L.MAX_CASES}, so ${added.length} more do not fit`, 409);
-  return { added: added.map(({ key, ...item }) => ownKeys ? { key, ...item } : item), already: cases.length - fresh.length, taken: taken.map(item => item.key) };
+  return { added: added.map(({ key, ...item }) => ownKeys ? { key, ...item } : item), already: cases.length - fresh.length, older: cases.filter(item => known.has(caseContent(item)) && !exact.has(caseContent(item))).length, taken: taken.map(item => item.key) };
 }
 
 /** Room for everything in a file that is not a case. */

@@ -50,7 +50,7 @@ Some rules apply to all of them:
 - "Contains" finds text inside longer words too: `4` is found in `14`. With "Whole words and numbers only" (`"wholeWords": true`)
   it is not, nor in `4.5`, `-4` or `4k`, but `4` is found in `4 kg` and `4kg`, and `129` in `129.00`. In `4,5`, which can be one number or
   two, and beside a mask the check cannot decide. Chinese, Japanese, Korean, Thai, Arabic and Hebrew
-  text is searched as before, because its words have no such edge. Expected answers from an imported file use this option.
+  text is searched as before, because its words have no such edge. Expected answers from an imported file use this option, unless you choose an exact match or the answer has fields.
 - Models often write `can’t` with a curly quote or `10 USD` with a special space. `"ignoreTypography": true` treats these like the plain
   characters. A failed "contains" check says when only the letter case, such characters or a longer word stood in the way.
 - Unreadable, redacted, masked or cut-off values cannot be checked. They are never treated as empty.

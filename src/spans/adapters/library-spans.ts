@@ -1,4 +1,4 @@
-import { ADK_REQUEST, ADK_RESPONSE, eventConversation, libraryConversation, list, present, type Row, type SpanEventInput } from "./library-messages";
+import { ADK_REQUEST, ADK_RESPONSE, eventConversation, finalReply, libraryConversation, list, present, type Row, type SpanEventInput } from "./library-messages";
 import { parseJsonOrRaw } from "./helpers";
 import { readGenAiConversation } from "./traceloop";
 import type { AdapterInput, SpanAdapter } from "./types";
@@ -80,9 +80,15 @@ export function surroundingPayload(spanType: AdapterInput["spanType"], attrs: Ad
   }
   if (spanType !== "AGENT_ROOT") return {};
   const found = eventConversation(events);
-  const read = readGenAiConversation([], found.output.length ? found.output : list(attrs["gen_ai.output.messages"]), null);
+  const read = readGenAiConversation([], finalReply(found.output.length ? found.output : list(attrs["gen_ai.output.messages"])), null);
   const final = attrs.final_result;
   return { input: question(found.input.length ? found.input : list(attrs["gen_ai.input.messages"])), output: read.output ?? (present(final) && attrs["gen_ai.agent.name"] !== undefined ? String(final) : undefined) };
+}
+
+/** OpenLIT and others name the tools that a reply asks for in the attributes of a tool step. Such a step asked for a tool and ran none. */
+function statesModelCall(attrs: AdapterInput["attrs"]): boolean {
+  return attrs["gen_ai.operation.name"] !== undefined || Object.keys(attrs).some(key => /^gen_ai\.(?:(?:request|response)\.model|usage\..+|output\.messages|response\.finish_reasons)$/.test(key)
+    || /(?:span[._]?type|observation\.type)$/i.test(key) && /^"?(?:llm|chat_model|generation)"?$/i.test(String(attrs[key])));
 }
 
 /** The kind of a step whose library does not use the GenAI operation names. */
@@ -93,6 +99,7 @@ export function librarySpanType(attrs: AdapterInput["attrs"]): "LLM_GENERATION" 
     if (operation === "llm_call" || operation === "tool_call" || operation === "agent_call") return kind[operation];
   }
   const names = attrs["gen_ai.tool.name"];
+  if (statesModelCall(attrs)) return null;
   if (typeof names === "string" && names && (attrs["gen_ai.tool.call.id"] !== undefined || TOOL_ARGUMENTS.some(key => attrs[key] !== undefined))) return "TOOL_CALL";
   if (attrs["gen_ai.agent.name"] !== undefined && ["final_result", "pydantic_ai.all_messages", "all_messages_events"].some(key => attrs[key] !== undefined)) return "AGENT_ROOT";
   return null;

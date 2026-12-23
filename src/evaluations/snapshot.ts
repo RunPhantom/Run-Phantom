@@ -8,7 +8,7 @@ import { sanitizeWithReport } from "../verification/serialization";
 import { toolCoverageGap } from "./requested-tools";
 import { receiptOf, wholeAttributes } from "./long-attributes";
 import { noModelCall } from "./tool-evidence";
-import { modelEvents } from "./tool-requests";
+import { CUT_RESPONSE, modelEvents, type ModelEvents } from "./tool-requests";
 import { isMasked, isWithheld } from "./tool-response";
 import { EVALUATION_LIMITS as L, SNAPSHOT_VERSION, type Snapshot, type SnapshotRun, type SnapshotSpan, type ToolArgumentEvidence, type ToolResultEvidence } from "./protocol";
 import { EvaluationError, isToolName, parseId } from "./validation";
@@ -134,6 +134,14 @@ function isStructural(receipt: string | null, stored: Record<string, unknown>): 
     return attributes.every(({ key }) => STRUCTURAL.has(key)) && Object.keys(stored).every((key) => STRUCTURAL.has(key) || ADDED_AT_CAPTURE.includes(key) || around.has(key)) && !events.length && !droppedAttributesCount && !droppedEventsCount
       && capture.droppedAttributes === 0 && capture.droppedEvents === 0 && capture.truncatedValues === 0 && capture.invalidValues === 0 && capture.redactedValues === 0;
   } catch { return false; }
+}
+
+/** Whether a reply was read from span events of which some are missing. The attributes can still hold all of it. */
+function hasCutEvents({ row, attrs, output }: SpanView, stored: ModelEvents | null): boolean {
+  if (output === null || stored && !stored.events.includes(CUT_RESPONSE)) return false;
+  const written = JSON.stringify(output).slice(1, -1);
+  if (Object.values(attrs).some((value) => typeof value === "string" && (value === output || value.includes(written)))) return false;
+  try { return normalizeStoredSpan({ ...row, output_payload: null }).outputPayload !== output; } catch { return true; }
 }
 
 /** Build one immutable evaluation view from bounded SQL rows; never fetches data or contacts a provider. */
@@ -353,6 +361,8 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
       enclosing: (tool < 0 ? ancestors : ancestors.slice(0, tool)).map((ancestor) => ancestor.row.id), delegated: tool >= 0 || [view, ...ancestors].some(isSubagent) };
   });
   const gap = toolCoverageGap(requests);
+  const outputCut = !!selected && hasCutEvents(selected, requests[views.indexOf(selected)].events);
+  if (outputCut) warn("Part of the selected response may have been dropped by the exporter, so its text cannot be checked.");
   let unrecordedTools: string[] | undefined;
   const rootErrors = views.filter((view) => view.error && !view.row.parent_span_id && view.row.span_type === "AGENT_ROOT").length;
   const failedRoots = views.every((view) => view.statusKnown) && views.filter((view) => view.error).length > rootErrors ? rootErrors : 0;
@@ -385,7 +395,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
   const snapshot: Snapshot = {
     version: SNAPSHOT_VERSION, runId: run.id, runName: clipped(text(run.display_name ?? run.event_name ?? run.name ?? run.id) ?? "Unavailable", L.MAX_NAME), capturedAt: Date.now(),
     complete, warnings, input, output: { value: safeOutput.value, spanId: selected?.row.id ?? null, source,
-      complete: complete && !!selected?.complete && selected.outputCompletion !== "unconfirmed" && safeOutput.value !== null && !safeOutput.redacted && !safeOutput.truncated },
+      complete: complete && !!selected?.complete && selected.outputCompletion !== "unconfirmed" && !outputCut && safeOutput.value !== null && !safeOutput.redacted && !safeOutput.truncated },
     tools, toolsComplete, ...(unrecordedTools ? { unrecordedTools } : {}), ...(gap?.unknown === "silent" ? { responseContentMissing: true as const } : {}), ...(modelCallMissing ? { modelCallMissing: true as const } : {}), ...(failedRoots ? { failedRoots } : {}), agentCalls: gap?.noModel ? "missing" : "recorded", ...(mentionedNames?.length && !crowded ? { mentionedNames } : {}), metrics: { inputTokens: metric(generations, "inputTokens"), outputTokens: metric(generations, "outputTokens"), totalTokens: metric(generations, "totalTokens"),
       durationMs: complete ? Math.max(...views.map((view) => view.ended!)) - Math.min(...views.map((view) => view.started!)) : null,
       costUsd: metric(generations, "cost"), toolCalls: missing || crowded ? null : toolRows.length,

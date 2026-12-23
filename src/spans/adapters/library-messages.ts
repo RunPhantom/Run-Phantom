@@ -57,6 +57,8 @@ function textOf(blocks: unknown): unknown {
   return texts.length && texts.every(item => typeof item === "string") ? texts.join("\n") : blocks;
 }
 
+/** A whole message that cannot be read as JSON, because it was cut. Its raw text is not what was said. */
+const CUT_MESSAGE = /^\s*(?:\[\s*)?\{\s*"role"\s*:\s*"(?:system|developer|user|assistant|model|tool)"/;
 /**
  * The blocks of a message. Any other JSON, such as a reply in JSON, is what was said and stays word for word. A block of
  * a kind that is not known is kept, but its data is not text that anyone said.
@@ -65,6 +67,7 @@ function parts(content: unknown): Row[] {
   if (!present(content)) return [];
   const value = decode(content);
   if (value === null) return [];
+  if (typeof value === "string" && CUT_MESSAGE.test(value)) return [{ type: "other", value }];
   if (Array.isArray(value) && (typeof content !== "string" || value.some(isBlock))) {
     return value.filter(present).map(item => isBlock(item) ? block(item) : typeof item === "object" ? { type: "other", value: item } : text(item));
   }
@@ -127,6 +130,14 @@ const rows = (items: readonly unknown[]): Row[] => items.map(row).filter((item):
 export const list = (value: unknown): Row[] => { const items = decode(value); return Array.isArray(items) ? rows(items) : []; };
 
 const spoken = (value: unknown, role: string): Row[] => rows(list(value).map(item => message(roleOf(item.role ?? role), item)));
+
+/** An agent can record its whole turn. Its reply is what it said after the last tool, not what it said on the way. */
+export function finalReply(messages: readonly Row[]): Row[] {
+  const speaker = (item: Row) => roleOf(item.role ?? "assistant");
+  const usesTool = (item: Row) => speaker(item) === "tool" || list(message(speaker(item), item)?.parts).some(({ type }) => /tool|function/.test(String(type)));
+  const after = messages.slice(messages.map(usesTool).lastIndexOf(true) + 1);
+  return (after.length ? after : messages.slice(-1)).filter(item => speaker(item) === "assistant");
+}
 
 /** A message list, or the text alone. */
 function plain(value: unknown, role: string): Row[] {

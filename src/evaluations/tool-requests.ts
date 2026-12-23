@@ -285,17 +285,19 @@ export function readToolRequests(attributes: Entry, stored: ModelEvents | null, 
     append(descriptions, key.replace(/\.\d+\./, "."), requestsIn(reader).filter(call => !reader.unreadable || call.name !== null));
     return reader;
   };
-  const read = (key: string, raw: unknown): "response" | "text" | "cut" | null => {
+  // An event of a step around the model holds messages under the same keys as a model call.
+  const read = (key: string, raw: unknown, inEvent = false): "response" | "text" | "cut" | null => {
     if (raw === null || raw === undefined || generation && raw === HIDDEN && !CALL_LISTS.has(key) && !CALLISH_KEY.test(key)) return null;
     // LlamaIndex marks the step that prepares a request as a model call, with the request as its output.
     if (generation && key === "output.value" && typeof raw === "string" && raw.startsWith("{") && raw.includes('"messages"') && isRequest(parseWhole(raw))) { asks = true; return null; }
-    if (generation && HISTORIES.test(key)) conversations.push(typeof raw === "string" ? parseWhole(raw) : raw);
+    const messages = generation || inEvent && key.startsWith("gen_ai.");
+    if (messages && HISTORIES.test(key)) conversations.push(typeof raw === "string" ? parseWhole(raw) : raw);
     else if (generation && key === "events") {
       const read = exchange(raw);
       if (!read) return "cut";
       conversations.push(read.messages);
       return describe(key, read.reply).unreadable ? "cut" : "response";
-    } else if (key === "gen_ai.output.messages" || CALL_LISTS.has(key) || generation && !NOT_RESPONSE.test(key) && (RESPONSES.test(key) || REPLIES.test(key) || CALLISH_KEY.test(key) && typeof raw !== "number")) {
+    } else if (key === "gen_ai.output.messages" || CALL_LISTS.has(key) || messages && !NOT_RESPONSE.test(key) && (RESPONSES.test(key) || REPLIES.test(key) || CALLISH_KEY.test(key) && typeof raw !== "number")) {
       const reader = describe(key, raw);
       // Older Logfire versions join the text of a stream and drop its tool calls. The old completions API has none.
       if (key === "response_data" && attributes["gen_ai.operation.name"] !== "text_completion" && typeof raw === "string" && "combined_chunk_content" in object(parseWhole(raw))) return "cut";
@@ -353,7 +355,7 @@ export function readToolRequests(attributes: Entry, stored: ModelEvents | null, 
   for (const event of stored?.events ?? []) {
     const role = /^gen_ai\.(system|user|assistant|tool)\.message$/.exec(event.name)?.[1];
     if (!role && event.name !== "gen_ai.choice") {
-      for (const [key, value] of Object.entries(event.attributes)) cutEvent = read(key, value) === "cut" || cutEvent;
+      for (const [key, value] of Object.entries(event.attributes)) cutEvent = read(key, value, true) === "cut" || cutEvent;
       append(descriptions, event.name, namedTools(event.attributes));
       continue;
     }

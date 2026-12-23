@@ -195,11 +195,11 @@ function numericAttr(value: string | number | boolean | undefined): number | und
  * Why a span failed, or undefined when it did not. Successful spans also carry events with a `message`, such as the
  * reply in `gen_ai.choice` or a log line, and adapters treat any message found here as a failed call.
  */
-function spanErrorMessage(spanStatus: any, events: readonly SpanEventInput[]): string | undefined {
+function spanErrorMessage(spanStatus: any, events: readonly SpanEventInput[], errorType: unknown): string | undefined {
   const text = (value: unknown) => typeof value === "string" && value ? value : undefined;
   const described = text(spanStatus?.message);
   if (described) return described;
-  const outcome = spanOutcome(spanStatus?.code);
+  const stated = spanOutcome(spanStatus?.code), outcome = stated === "UNSET" ? endedStatus(spanStatus?.code, errorType) === "ERROR" ? "ERROR" : stated : stated;
   if (outcome !== "OK") {
     const exceptions = events.filter(({ name, attributes }) => name === "exception" || attributes["exception.message"] !== undefined || attributes["exception.type"] !== undefined);
     // A type alone says too little to call a step failed that did not report an error.
@@ -321,7 +321,7 @@ export function parseOtlpRequest(body: any, ambiguousTags?: WeakSet<object>): Pa
           allAttrs["otel.status.code"] = s.status.code;
         }
         const events = spanEvents(s.events);
-        const errorMessage = spanErrorMessage(s.status, events);
+        const errorMessage = spanErrorMessage(s.status, events, getAttr(attrs, "error.type"));
         if (errorMessage) allAttrs["otel.status.message"] = errorMessage;
 
         const operationId = getAttr(attrs, "ai.operationId") as string | undefined;
