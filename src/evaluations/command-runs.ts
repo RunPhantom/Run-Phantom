@@ -293,7 +293,7 @@ export class CommandRuns {
           return { caseId: item.id, caseName: item.name, ...(left ? { reason: "notSelected", ...(selected.has(item.id) ? { detail: NOT_STARTED } : {}) } : { reason: "noRun", detail: byCase.get(item.id)?.trace?.reason ?? (item.input === null ? "This case has no input to give to the command." : "The command was stopped before this run.") }) };
         }),
         // One limit covers every pass, because the judge counts all of them under the ID of the batch.
-        origin: { batch: { id: session.id, pass, passes: request.runsPerCase, minPassing: request.minPassing } }, ...(judged && consent ? { judgeConsent: consent } : {}) });
+        origin: { batch: { id: session.id, pass, passes: request.runsPerCase, minPassing: request.minPassing, ...(request.proves ? { proof: true as const } : {}) } }, ...(judged && consent ? { judgeConsent: consent } : {}) });
       this.#record(session, queued.experiment.id, used);
       return queued;
     }).immediate();

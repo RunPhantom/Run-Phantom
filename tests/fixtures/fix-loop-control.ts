@@ -194,6 +194,12 @@ await run({
       assert.deepEqual(summary(view), ["couldNotCheck", "Could not check 1 of 1"], JSON.stringify(act));
       assert.match(view.repeats[0].problem!, act.error ? /ended with an error/ : /without a reply/);
     }
+    // A check that has nothing to do with the reply decides, so only the empty reply holds the proof back.
+    const twice = rules(await captured({ steps: [{ name: "issue_refund" }, { name: "issue_refund" }] }), [REFUND_ONCE]);
+    behave({ reply: '""', steps: [{ name: "issue_refund" }] });
+    const quotes = await check(twice, 1);
+    assert.deepEqual(summary(quotes), ["couldNotCheck", "Could not check 1 of 1"]);
+    assert.match(quotes.repeats[0].problem!, /without a reply/);
     // The workflow around the agent ends well although the agent inside it failed.
     const never: Rule = { kind: "tools", operation: "forbidden", names: ["issue_refund"] }, wrapped = { steps: [{ name: "lookup_order" }], wrapped: true as const };
     const inner = rules(await captured({ ...failing, wrapped: true }), [never]);

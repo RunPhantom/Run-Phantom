@@ -58,9 +58,9 @@ export function caseHistory(datasetId: string, caseId: string, limit: number): M
   return { caseId, caseName: known, entries: entries.slice(0, limit), notIndexed, hasMore: rows.length > limit };
 }
 
-/** A result of running the agent on every case. Regrades look at old runs again, so they are no new point in time. */
-export const isFullRun = ({ status, error, partial, derivedFrom, origin }: Pick<Experiment, "status" | "error" | "partial" | "derivedFrom" | "origin">): boolean =>
-  status === "completed" && error === null && !partial && !derivedFrom && !origin;
+/** A result of running the agent on every case. Regrades look at old runs again, so they are no new point in time. The proof of a fix is about one failure, also when the dataset has no other case. */
+export const isFullRun = ({ status, error, partial, derivedFrom, origin, batch }: Pick<Experiment, "status" | "error" | "partial" | "derivedFrom" | "origin" | "batch">): boolean =>
+  status === "completed" && error === null && !partial && !derivedFrom && !origin && !batch?.proof;
 
 /** Newest first, one entry per batch. A batch is listed only when every pass is there and finished. */
 export function fullRuns(datasetId: string, summaries: readonly ExperimentSummary[] = store.listExperiments()): ExperimentSummary[] {
@@ -83,7 +83,7 @@ export const NOT_STARTED = "The run stopped before this case.";
  */
 export function latestRun(datasetId: string, summaries: readonly ExperimentSummary[]): ExperimentSummary | undefined {
   const active = ({ status }: ExperimentSummary) => status === "queued" || status === "running";
-  return summaries.find(item => item.datasetId === datasetId && !item.derivedFrom && !item.origin && !active(item) && item.batchResult?.state !== "running"
+  return summaries.find(item => item.datasetId === datasetId && !item.derivedFrom && !item.origin && !item.batch?.proof && !active(item) && item.batchResult?.state !== "running"
     && !item.partial?.missing.some(({ reason, detail }) => reason === "notSelected" && detail !== NOT_STARTED) && (!item.partial || !!item.batch || item.summary.fail > 0));
 }
 

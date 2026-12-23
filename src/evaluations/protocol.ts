@@ -258,7 +258,9 @@ export interface Experiment {
   /** Cases of the revision that this experiment has no result for. */
   partial?: { missing: MissingCase[] };
   /** Set when this experiment is one pass of a batch. */
-  batch?: { id: string; pass: number; passes: number; minPassing: number };
+  batch?: { id: string; pass: number; passes: number; minPassing: number;
+    /** Started to prove the fix of one failed case, so it never stands for the dataset. */
+    proof?: true };
   gate?: GatePolicy;
   origin?: "promptRun";
   judgeConsent?: JudgeConsent;
