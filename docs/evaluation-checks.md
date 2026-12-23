@@ -37,6 +37,10 @@ the meantime, you choose which version to keep.
 
 Some rules apply to all of them:
 
+- Only a run that finished can pass. If the run ended with an error, its last model call failed (a used-up quota, for
+  example), or the reply was cut off at the output limit or by a content filter, the agent may have stopped before it could
+  make the mistake. Such a run can fail a check but never pass one, and the reason says what happened. A model call that failed and then worked is
+  no problem, and neither is a failed tool that the agent dealt with.
 - Text and numbers are different. The text `"129"` does not equal the number `129`.
 - Text is compared the way it looks. The two ways to store `é` are the same letter, special spaces count as spaces, and characters that take no room are skipped. Exact text only ignores how accents are stored.
 - A field path uses dots, such as `order.items.0.sku`. A path that is not there fails the check.

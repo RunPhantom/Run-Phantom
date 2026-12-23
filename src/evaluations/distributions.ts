@@ -75,7 +75,8 @@ function observations(experiment: Experiment, request: DistributionRequest): unk
     const result = experiment.results.find(item => item.caseId === selector.caseId);
     if (!result || !result.checks[selector.ruleIndex]) throw new EvaluationError("Selected check is absent from this frozen population", 409);
     const check = result.checks[selector.ruleIndex], score = check.score;
-    return [typeof score === "number" && Number.isFinite(score) && score >= 0 && score <= 1 && !check.redacted && !check.truncated ? score : null];
+    // A judge can like a run that broke off. Its score stays on the result and counts nowhere.
+    return [check.status !== "inconclusive" && typeof score === "number" && Number.isFinite(score) && score >= 0 && score <= 1 && !check.redacted && !check.truncated ? score : null];
   }
   return experiment.results.map(result => {
     const value = result.snapshot.metrics?.[selector.metric];

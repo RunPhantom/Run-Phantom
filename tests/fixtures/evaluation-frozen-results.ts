@@ -19,7 +19,7 @@ export function withoutAdditions<T>(value: T): T {
   if (typeof value !== "object" || value === null) return value;
   const kept = { ...value } as Record<string, unknown>;
   if (Array.isArray(kept.tools) && "toolsComplete" in kept) {
-    for (const name of ["toolInventory", "modelCalls", "reportedChecks", "mentionedNames", "agentCalls", "spanCount"]) delete kept[name];
+    for (const name of ["toolInventory", "modelCalls", "reportedChecks", "mentionedNames", "agentCalls", "spanCount", "repeatedModelCalls", "ending"]) delete kept[name];
     kept.tools = kept.tools.map(({ result: _result, sameCallAs: _same, ...tool }: Record<string, unknown>) => tool);
   }
   for (const key of Object.keys(kept)) kept[key] = withoutAdditions(kept[key]);

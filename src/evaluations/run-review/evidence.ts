@@ -4,6 +4,7 @@ import { outputCompletionEvidence, type OutputCompletion } from "../../spans/com
 import { parseJsonOrRaw } from "../../spans/adapters/helpers";
 import { normalizeStoredSpan } from "../../spans/normalize";
 import { captureCompletion } from "../../spans/normalized";
+import { groupBy } from "../checks/tool-evidence";
 import { loadSnapshot } from "../loader";
 import type { Snapshot } from "../protocol";
 import { parseId } from "../validation-primitives";
@@ -34,6 +35,8 @@ export interface ReviewCall {
   absorbed: boolean;
   /** The same call was recorded twice: a framework step around a client step. */
   copy: boolean;
+  /** Another step carries the same call ID at the same time, so this may be one call or two. */
+  twice?: true;
   /** Made in an earlier turn. It explains the reply and is no part of this run. */
   prior: boolean;
 }
@@ -172,6 +175,21 @@ function assemble(snapshot: Snapshot, run: { last_updated_at: number; finished: 
     if (!outer) continue;
     call.absorbed ||= outer.failure === null;
     call.copy ||= outer.name === call.name && sameInput(outer.args, call.args);
+  }
+  // Two tracing libraries can write a step each for one call. One step is kept, and it gets everything that only the others hold.
+  const copies = groupBy(snapshot.tools.filter(tool => tool.sameCallAs !== undefined), tool => tool.sameCallAs!);
+  for (const [first, others] of copies) {
+    const group = [first, ...others.map(tool => tool.spanId)].flatMap(id => bySpan.get(id) ?? []).filter(call => !call.copy);
+    if (group.length < 2) continue;
+    const said = (call: ReviewCall) => [call.failure !== null, call.partial !== null, call.doubtful !== null, call.argsKnown, call.resultKnown].reduce((sum, known, index) => sum + (known ? 2 ** (4 - index) : 0), 0);
+    const kept = group.reduce((best, call) => said(call) > said(best) ? call : best);
+    kept.twice = true;
+    for (const call of group) if (call !== kept) {
+      if (!kept.argsKnown && call.argsKnown) { kept.args = call.args; kept.argsKnown = true; }
+      if (!kept.resultKnown && call.resultKnown) { kept.result = call.result; kept.resultKnown = true; }
+      kept.failure ??= call.failure; kept.partial ??= call.partial; kept.doubtful ??= call.doubtful; kept.hard ||= call.hard;
+      call.copy = true;
+    }
   }
   const written = snapshot.output.spanId, author = modelCalls.find(call => call.spanId === written) ?? modelCalls.at(-1) ?? null;
   const spans = runErrorEvidenceFromSpans(rows);

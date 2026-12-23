@@ -1,0 +1,119 @@
+import { finishReasons, readFinish, readReply } from "./run-review/conversation";
+import type { RuleResult, RunEnding, Snapshot } from "./protocol";
+
+export const CUT_OFF = /^(?:length|max_?tokens|max_?output_?tokens|model_length|max_?length|token_limit|error_limit|incomplete|(?:model_)?context_window(?:_exceeded)?|context_length_exceeded)$/;
+export const FILTERED = /^(?:content[-_]?filter(?:ed)?|safety|recitation|blocklist|prohibited_content|guardrail_intervened|refusal|spii|image_safety)$/;
+export const BROKEN_OFF = /^(?:error|failed|failure|malformed_function_call|cancell?ed|aborted|network_error)$/;
+
+export interface EndingStep {
+  id: string; type: string | null; failed: boolean; started: number | null; ended: number | null;
+  /** The enclosing steps, the nearest first. */
+  above: readonly string[];
+  /** Null when the attributes were withheld or malformed. */
+  attributes: Record<string, unknown> | null;
+  output: string | null;
+}
+export interface EndingEvidence {
+  steps: readonly EndingStep[];
+  /** The outermost agents, wherever they stand in the trace. */
+  agents: ReadonlySet<string>;
+  reply: { value: string | null; spanId: string | null };
+}
+
+const endOf = ({ ended }: EndingStep) => ended ?? Infinity, startOf = ({ started }: EndingStep) => started ?? Infinity;
+const lastOf = <T extends EndingStep>(steps: readonly T[]): T | undefined =>
+  steps.reduce<T | undefined>((last, step) => !last || endOf(step) > endOf(last) || endOf(step) === endOf(last) && startOf(step) >= startOf(last) ? step : last, undefined);
+const isAfter = (step: EndingStep, earlier: EndingStep) => endOf(step) > endOf(earlier) || startOf(step) >= endOf(earlier) || endOf(step) === endOf(earlier) && startOf(step) > startOf(earlier);
+
+/** Whether the outermost steps say that the run failed. */
+function crashed({ steps, agents }: EndingEvidence): boolean {
+  const roots = steps.filter(step => !step.above.length), outer = roots.filter(step => step.type === "AGENT_ROOT");
+  if (outer.length) { if (outer.some(step => step.failed)) return true; }
+  else {
+    // Without a step for the whole run each call stands alone, and an early one may have failed and been tried again. A step that ends last, such as saving a session, does not hide one that held the model calls.
+    const working = new Set(steps.flatMap(step => step.type === "LLM_GENERATION" ? step.above.at(-1) ?? step.id : []));
+    if (lastOf(roots)?.failed || lastOf(roots.filter(step => working.has(step.id)))?.failed) return true;
+  }
+  // Below a step of another kind, such as a web request, an agent that failed may have been started again.
+  return !!lastOf(steps.filter(step => agents.has(step.id)))?.failed;
+}
+
+/** The texts in a reply. A framework may wrap what the model wrote in JSON. */
+function textsOf(reply: string | null): string[] {
+  const whole = reply?.trim();
+  if (!whole) return [];
+  const texts = [whole], collect = (value: unknown): void => {
+    if (typeof value === "string") { if (value.trim()) texts.push(value.trim()); }
+    else if (value && typeof value === "object") Object.values(value).forEach(collect);
+  };
+  if (/^[[{"]/.test(whole)) try { collect(JSON.parse(whole)); } catch { /* It is the text itself. */ }
+  return texts;
+}
+/** A shorter text at the end of a reply can be there by chance. */
+const MIN_PART = 20;
+function isWrittenBy(texts: readonly string[], written: string | null | undefined): boolean {
+  const own = written?.trim();
+  return !!own && texts.some(text => text === own || text.replace(/\s*(?:…|\.{3})$/, "") === own || own.length >= MIN_PART && text.endsWith(own));
+}
+
+/**
+ * How the agent stopped. A check for something that must not happen passes on any run that broke off before it could
+ * happen, so the ending is evidence that every pass needs.
+ */
+export function runEnding(evidence: EndingEvidence): RunEnding {
+  if (crashed(evidence)) return "failed";
+  const { steps, reply } = evidence, models = steps.filter(step => step.type === "LLM_GENERATION");
+  const outer = new Set(models.flatMap(step => step.above)), tools = new Set(steps.filter(step => step.type === "TOOL_CALL").map(step => step.id));
+  const calls = models.map(step => {
+    const finish = step.attributes ? readFinish(step.attributes, step.output) : [];
+    return { ...step, finish, broken: step.failed || finish.some(reason => BROKEN_OFF.test(reason)), wrapper: outer.has(step.id), inTool: step.above.some(id => tools.has(id)) };
+  });
+  type Call = typeof calls[number];
+  const stopped = (reasons: readonly string[]): RunEnding | null => reasons.some(reason => CUT_OFF.test(reason)) ? "cutOff" : reasons.some(reason => FILTERED.test(reason)) ? "filtered" : null;
+  // A step around a model call ends after it, so its end does not show that another call worked.
+  const worked = calls.filter(call => !call.broken && !call.wrapper), texts = textsOf(reply.value);
+  const wrote = (call: Call) => call.id === reply.spanId || isWrittenBy(texts, call.output) || !!call.attributes && isWrittenBy(texts, readReply(call.attributes, call.output));
+  // The call that wrote the reply decides, and not one beside it that made a title or checked a rule.
+  const author = texts.length || reply.spanId ? lastOf(worked.filter(wrote)) : undefined;
+  const recovered = (call: Call) => worked.some(other => isAfter(other, call) && (!other.inTool || call.inTool)) || !!author && !stopped(author.finish) && startOf(call) < endOf(author) && !author.above.includes(call.id);
+  if (calls.some(call => call.broken && !recovered(call))) return "modelFailed";
+
+  const outside = worked.filter(call => !call.inTool), last = author ?? lastOf(outside.length ? outside : worked);
+  const ending = stopped(last?.finish ?? []);
+  if (ending) return ending;
+  // Some SDKs state the reason of the last call on the step around it. The text of that step can quote older messages, so only its attributes count.
+  const agent = lastOf(steps.filter(step => evidence.agents.has(step.id))), around = steps.filter(step => step === agent || step.id === reply.spanId || outer.has(step.id) && author?.above.includes(step.id));
+  // With several calls below it, a step may add up all their reasons, and only the last one is about the end.
+  for (const step of around) if (step.attributes) {
+    const reasons = finishReasons(step.attributes), final = reasons.length > 1 && calls.filter(call => call.above.includes(step.id)).length > 1 ? reasons.slice(-1) : reasons;
+    const found = stopped(final);
+    if (found) return found;
+    if (final.some(reason => BROKEN_OFF.test(reason))) return "modelFailed";
+  }
+  return last && !last.attributes ? "unreadable" : "finished";
+}
+
+const WHY: Record<Exclude<RunEnding, "finished" | "unreadable">, string> = {
+  failed: "The run ended with an error",
+  modelFailed: "The last model call failed",
+  cutOff: "The reply was cut off, because the model reached its output limit",
+  filtered: "The provider stopped the reply before it was complete",
+};
+export const UNKNOWN_ENDING = "This run was saved before Run Phantom recorded how a run ended. Run this case once more.";
+/** For saved evidence only. A run that is read now always has an ending. */
+export const endingUnknown = ({ ending, origin }: Pick<Snapshot, "ending" | "origin">): boolean => ending === undefined && origin !== "promptRun";
+/** Why this run can break a check but never meet one, or null. */
+export function endingGap({ ending }: Pick<Snapshot, "ending">): string | null {
+  if (ending === "unreadable") return "The last model call is too large or damaged to read, so it is not known whether the agent finished.";
+  return ending === undefined || ending === "finished" ? null : `${WHY[ending]}. The agent did not finish, so this run cannot pass a check.`;
+}
+const JUDGE_CHARACTERS = 120;
+/** Every pass goes through here. A failure stays, because what a broken run did wrong is still wrong. */
+export function withholdPass(result: RuleResult, snapshot: Snapshot, frozen = false): RuleResult {
+  if (result.status !== "pass") return result;
+  const reason = endingGap(snapshot) ?? (frozen && endingUnknown(snapshot) ? UNKNOWN_ENDING : null);
+  if (reason === null) return result;
+  // The answer of a judge was paid for, so its score and its notes stay readable. Its text gives way, because a reason that is too long is not kept at all.
+  const said = [...result.reason], short = said.length > JUDGE_CHARACTERS ? `${said.slice(0, JUDGE_CHARACTERS).join("")}…` : result.reason;
+  return result.source === "llm" ? { ...result, status: "inconclusive", reason: `${reason} The judge said: ${short}` } : { ...result, status: "inconclusive", score: null, reason };
+}

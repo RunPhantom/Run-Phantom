@@ -165,6 +165,8 @@ export interface AgentContext {
   /** `earlier` came before the graded input. `later` was said from then on, before the final reply. */
   messages: { status: "available" | "unreadable" | "shed"; earlier: AgentMessage[]; later: Array<AgentMessage & { at: number; /** Stood in another model call of the agent. Who wrote it is not known. */ side?: true }> };
 }
+/** `failed`: the step for the whole run ended with an error. `modelFailed`: a model call failed and no later one worked. `cutOff` and `filtered`: the model stopped before its reply was whole. `unreadable`: the last model call cannot be read. */
+export type RunEnding = "finished" | "failed" | "modelFailed" | "cutOff" | "filtered" | "unreadable";
 export interface Snapshot {
   version: typeof SNAPSHOT_VERSION; runId: string; runName: string; capturedAt: number;
   complete: boolean; warnings: string[]; input: string | null;
@@ -185,6 +187,8 @@ export interface Snapshot {
   modelCallMissing?: true;
   /** How many of `metrics.errorSpans` stand for the whole run. Set when a step inside failed as well, because run lists count such a failure once. */
   failedRoots?: number;
+  /** How the agent stopped. Only a run that finished can pass a check. Absent means that nobody looked. */
+  ending?: RunEnding;
   /** Whether a model call of the agent itself was recorded. Absent means that nobody looked, so the snapshot cannot show that a tool did not run. */
   agentCalls?: "recorded" | "missing";
   /** Names that a response states outside any request that could be read. They leave a tool with that name in doubt, and no other. */
@@ -196,6 +200,8 @@ export interface Snapshot {
   /** Present when tool requests in model output were compared with executed tool spans. `toolsComplete` and the fields beside it hold the answer. Absent means that nobody looked. */
   toolInventory?: "reconciled" | "shed";
   modelCalls?: number | null;
+  /** How many of them may be a second record of the same call. */
+  repeatedModelCalls?: number;
   reportedChecks?: { complete: boolean; items: ReportedCheck[] };
   origin?: "promptRun";
   /** Absent when the trace has no system prompt and no other messages, or when it was saved before they were recorded. */
