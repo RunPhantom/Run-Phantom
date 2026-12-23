@@ -30,6 +30,7 @@ test("a run without a recorded model call never passes a check that a tool did n
     await page.goto(`${runPhantom.url}/evaluations?view=scenarios&runId=${runId}`);
     await page.getByRole("button", { name: "Start from messages" }).click();
     await page.getByRole("button", { name: "Copy messages" }).click();
+    await expect(page.getByRole("button", { name: /Turn 1\. How much/ })).toBeVisible();
     await page.getByLabel("Expected reply", { exact: true }).fill(reply);
     await page.getByRole("button", { name: "Check capture" }).click();
     const summary = page.getByRole("status").filter({ hasText: "Captured conversation" });

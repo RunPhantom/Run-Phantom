@@ -24,7 +24,10 @@ async function seed(request: APIRequestContext, daemon: string) {
       ] });
     const spans = [{ traceId, spanId: spanId(1), name: `Refund ${kind}`, kind: 1, startTimeUnixNano: time(0), endTimeUnixNano: time(100), status: { code: 1 }, attributes: [
       attribute("runphantom.span.kind", "agent_root"), attribute("runphantom.input", input), attribute("runphantom.output", "Refund accepted."),
-    ] }, tool(2, kind === "missing" ? null : kind === "wrong" ? "other-customer" : "customer-1"), ...(kind === "mixed" ? [tool(3, "other-customer")] : [])];
+    ] }, tool(2, kind === "missing" ? null : kind === "wrong" ? "other-customer" : "customer-1"), ...(kind === "mixed" ? [tool(3, "other-customer")] : []),
+    // Without a recorded model call, no check can tell that another tool did not run.
+    { traceId, spanId: spanId(9), parentSpanId: spanId(1), name: "chat", kind: 1, startTimeUnixNano: time(5), endTimeUnixNano: time(10), status: { code: 1 }, attributes: [
+      attribute("gen_ai.operation.name", "chat"), attribute("gen_ai.output.messages", '[{"role":"assistant","parts":[{"type":"text","content":"Let me check."}]}]')] }];
     expect((await request.post(`${daemon}/v1/traces`, { data: { resourceSpans: [{ scopeSpans: [{ spans }] }] } })).ok()).toBe(true);
   }
 }

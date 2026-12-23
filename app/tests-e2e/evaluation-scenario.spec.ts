@@ -25,6 +25,9 @@ async function conversation(request: APIRequestContext, daemon: string) {
       { traceId, spanId: traceId.slice(-8) + "00000002", parentSpanId: root, name: tool, kind: 1,
         startTimeUnixNano: clock(50), endTimeUnixNano: clock(110), status: { code: 1 },
         attributes: [...shared, attr("ai.operationId", "ai.toolCall"), attr("ai.toolCall.name", tool), attr("ai.toolCall.args", '{"id":"private-argument"}')] },
+      // Without a recorded model call, no turn can show that another tool did not run.
+      { traceId, spanId: traceId.slice(-8) + "00000009", parentSpanId: root, name: "chat", kind: 1, startTimeUnixNano: clock(10), endTimeUnixNano: clock(40), status: { code: 1 },
+        attributes: [...shared, attr("gen_ai.operation.name", "chat"), attr("gen_ai.output.messages", '[{"role":"assistant","parts":[{"type":"text","content":"Let me check."}]}]')] },
     ];
     const response = await request.post(`${daemon}/v1/traces`, { data: { resourceSpans: [{ scopeSpans: [{ spans }] }] } });
     expect(response.ok()).toBe(true);
