@@ -269,15 +269,18 @@ async function run(flags: Flags, daemon: Daemon, signal: AbortSignal): Promise<n
     [baseline] = earlier.experimentIds;
   }
   const batch = await runBatch(daemon, request(plan.agent, plan.runs, plan.needs), plan.agent, signal);
+  const readReport = (index: number) => daemon.read<EvaluationReport>(`${EVALUATIONS}/experiments/${encodeURIComponent(batch.experimentIds[index])}/report${index === 0 && baseline ? `?${new URLSearchParams({ baseline })}` : ""}`);
   const reports: EvaluationReport[] = [];
-  for (const [index, id] of batch.experimentIds.entries()) {
-    const report = await daemon.read<EvaluationReport>(`${EVALUATIONS}/experiments/${encodeURIComponent(id)}/report${index === 0 && baseline ? `?${new URLSearchParams({ baseline })}` : ""}`);
+  for (const index of batch.experimentIds.keys()) {
+    const report = await readReport(index);
     if (report.format !== REPORT_FORMAT) stop("The daemon sent a report of an unknown format. Update Run Phantom.");
     reports.push(report);
   }
   if (!reports[0]?.evidence) stop(reports[0]?.gate.reasons.join(" ") || "The daemon sent no evidence for a decision.");
   if (earlier) await assertNoLateSteps(daemon, earlier.id);
   await assertNoLateSteps(daemon, batch.id);
+  // A saved baseline can be taken back as well, or replaced by another approval.
+  if (baseline && !Bun.deepEquals((await readReport(0)).evidence, reports[0].evidence)) stop("The baseline changed while this command decided. Run it again.");
   // The daemon also sees what a report must hide. When that leaves no decision, nothing that is decided here may replace it.
   const evidence = { ...reports[0].evidence, policy }, result = reports[0].gate.decision === "noDecision" ? noDecision(reports[0].gate.reasons.join(" ")) : decideGate(evidence), report = foldReports(reports, evidence, result);
 

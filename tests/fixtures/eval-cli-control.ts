@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import type { DatasetFileV2, DatasetRevision, ExecutionBatch, Rule } from "../../src/evaluations/protocol";
 import type { EvaluationReport } from "../../src/evaluations/report";
-import { agent, answer, api, BATCHES, calls, file, newTrace, origin, play, policy, run, sendRoot, sendTool, until } from "./batch-daemon";
+import { agent, answer, api, BATCHES, calls, file, newTrace, origin, play, policy, run, sendRoot, sendTool, until, type Trace } from "./batch-daemon";
 
 const root = path.resolve(import.meta.dir, "../.."), directory = mkdtempSync(path.join(os.tmpdir(), "rp-eval-cli-")), target = path.join(directory, "refunds.json");
 // A compiled binary can be tested with the same scenarios.
@@ -159,6 +159,16 @@ await play({
     await Bun.sleep(300);
     assert.equal(hit, true); assert.deepEqual(calls.slice(sent).map(item => item.agent), ["old", "old"]);
     interrupt.close();
+
+    // The saved baseline is taken back while its comparison is on the way to this command.
+    const traces: Trace[] = [];
+    agent.reply = async body => { const trace = newTrace(body); traces.push(trace); await sendRoot(trace, body.userMessage); };
+    const [{ id }] = await api<Array<{ id: string }>>("/api/evaluations/datasets"), saved = await run(await api<DatasetRevision>(`/api/evaluations/datasets/${id}`)), [trace] = traces;
+    let changed = false;
+    const withdraw = await between(async ({ url }) => { if (changed || !url.includes("/report?baseline")) return; changed = true; await sendTool(trace, "late"); });
+    const compared = start([...GO, "--baseline", saved.experimentIds[0]], withdraw.url);
+    assert.equal(await compared.exited, 2); assert.match(await new Response(compared.stderr).text(), /baseline changed/); assert.equal(changed, true);
+    withdraw.close();
   },
 
   async stopped() {

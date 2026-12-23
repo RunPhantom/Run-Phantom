@@ -86,7 +86,7 @@ export function RunAndCompare({ revision, candidates, onOpen }: RunAndComparePro
   return <div className="space-y-5">
     <fieldset className="evaluation-source"><legend className="rp-field-label">Candidate</legend>
       {([["agent", "Run my agent", capabilities.isLoading ? "Checking for a local agent…" : ready ? "Send each case to your local agent now." : "No local agent is ready."],
-        ["captured", "Captured runs", "Grade the newest matching run for each case. No agent calls."]] as const).map(([value, label, hint]) => <label key={value}>
+        ["captured", "Captured runs", "Grade the newest matching run for each case, as it is now. No agent calls."]] as const).map(([value, label, hint]) => <label key={value}>
         <input type="radio" name="candidate-source" value={value} checked={effective === value} disabled={value === "agent" && !ready} onChange={() => { setSource(value); saveSource(value); }} />
         <strong>{label}</strong><span className="evaluation-meta">{hint}</span>
       </label>)}

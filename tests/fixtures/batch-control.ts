@@ -117,6 +117,29 @@ await play({
     assert.equal((await experiment(kept.experimentIds[0])).verdict, "inconclusive");
   },
 
+  /** A change is never forgotten because the database was busy, the daemon ended first or a clear failed. */
+  async remembered() {
+    const traces: Trace[] = [];
+    agent.reply = async body => { const trace = newTrace(body); traces.push(trace); await sendTool(trace, "refund"); await sendRoot(trace, body.userMessage); };
+    const revision = await importDataset(file(1, { rules: [oneRefund] }));
+    const block = (when: string) => db().run(`CREATE TRIGGER blocked BEFORE ${when} BEGIN SELECT RAISE(ABORT,'busy'); END`), unblock = () => db().run("DROP TRIGGER blocked");
+    const withdrawn = (value: ExecutionBatch) => until(() => experiment(value.experimentIds[0]), item => item.verdict === "inconclusive", 10_000);
+    for (const between of [async () => {}, restart]) {
+      const graded = await run(revision);
+      block("UPDATE ON dataset_execution_batches");
+      await sendTool(traces.at(-1)!, "refund");
+      // The saved result cannot be trusted now, so no verdict is given.
+      await api(`${BATCHES}/${graded.id}`, 503);
+      await between(); unblock();
+      await withdrawn(graded);
+      assert.equal((await report(graded.experimentIds[0])).gate.decision, "blocked");
+    }
+    const graded = await run(revision);
+    block("DELETE ON runs"); await api("/api/clear", 500, {}); unblock();
+    await sendTool(traces.at(-1)!, "refund");
+    await withdrawn(graded);
+  },
+
   /** Two runs claim one call while the daemon waits, and one of them is gone again long before the wait ends. */
   async claims() {
     let open = true;

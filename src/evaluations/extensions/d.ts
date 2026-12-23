@@ -25,6 +25,7 @@ export const createDExtension: CreateExtension = context => {
     },
     runsUpdated: runIds => batches.runsUpdated(runIds),
     beginClear: () => batches.beginClear(),
+    finishClear: () => batches.finishClear(),
     close: () => batches.close(),
   };
 };

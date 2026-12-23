@@ -5,8 +5,7 @@ import type { CapturedCase } from "./execution-coordinator";
 import { EXECUTION_LIMITS as L, type ExecutionRequest } from "./execution-protocol";
 import type { AdmittedPass, ExecutionRuntime } from "./execution-runtime";
 import { parseExecutionRequest, parseTraceWait } from "./executor";
-import { getReplayTraces } from "../replay-map";
-import { changedSince, withdrawResults, type GradedTrace } from "./late-steps";
+import { LateStepWatch, type GradedCase } from "./late-watch";
 import type { BatchRequest, DatasetCase, DatasetRevision, ExecutionBatch, Experiment, GatePolicy, JudgeConsent, MissingReason, Status } from "./protocol";
 import { pendingCase, type EvaluationService } from "./service";
 import { sanitizeSnapshotText } from "./snapshot";
@@ -20,16 +19,14 @@ interface BatchRecord {
   datasetId: string; version: number; datasetHash: string; endpointName: string; runsPerCase: number; minPassing: number; mustPassTags: string[];
   name: string; omittedCases: number; rerunOf: string | null; completedAt: number | null; problem: string | null;
   cases: Array<{ id: string; name: string; tags: string[] }>;
-  /** What was graded: the pass, the case and its trace at that moment. `late` stays, also when the trace is deleted afterwards. */
-  graded: Array<{ pass: number; caseId: string; late?: true } & GradedTrace>;
+  /** What was graded: the pass, the case and its trace at that moment. */
+  graded: GradedCase[];
 }
 export interface BatchContext { database: Database; evaluations: EvaluationService; executions: ExecutionRuntime; spend: SpendLedger }
 
 const FIELDS = ["datasetId", "version", "datasetHash", "endpointName", "policyDigest", "operationKey", "runsPerCase", "minPassing", "concurrency", "callTimeoutMs", "traceWaitMs",
   "allowSideEffects", "allowRepeatSideEffects", "judgeConsent", "caseIds", "rerunFailedFrom", "name"];
-/** More batches than the profile keeps experiments of. */
-const WATCHED_BATCHES = 200;
-const SLOT_POLL_MS = 500, WITHDRAW_POLL_MS = 500, RECENT = 10;
+const SLOT_POLL_MS = 500, RECENT = 10;
 export const BATCH_LIMITS = { MIN_CALL_MS: 100, MAX_CALL_MS: 120_000, BODY_BYTES: 16 * 1024 } as const;
 
 function whole(value: unknown, label: string, min: number, max: number): number {
@@ -88,77 +85,16 @@ interface Plan { id: string; request: BatchRequest; revision: DatasetRevision; c
 export class BatchRunner {
   readonly #db: Database; readonly #evaluations: EvaluationService; readonly #executions: ExecutionRuntime; readonly #spend: SpendLedger;
   #job: Job | null = null;
-  /** The batches that graded a run or sent an attempt, by the ID of either. */
-  readonly #byRun = new Map<string, Set<string>>(); readonly #byAttempt = new Map<string, Set<string>>();
-  readonly #updated = new Set<string>(); readonly #withdrawing = new Set<string>();
-  #settling: ReturnType<typeof setTimeout> | ReturnType<typeof setImmediate> | null = null;
+  readonly #watch: LateStepWatch;
   constructor({ database, evaluations, executions, spend }: BatchContext) {
     this.#db = database; this.#evaluations = evaluations; this.#executions = executions; this.#spend = spend;
     // A batch of an earlier daemon stays stopped. Its agent may have acted, so nothing is sent again.
     for (const { id } of database.query("SELECT id FROM dataset_execution_batches WHERE status='running'").all() as Array<{ id: string }>) {
       this.#finish(id, "interrupted", "Run Phantom restarted during this batch. Nothing was sent again.");
     }
-    for (const row of database.query("SELECT * FROM dataset_execution_batches WHERE record IS NOT NULL ORDER BY created_at DESC,rowid DESC LIMIT ?").all(WATCHED_BATCHES) as Row[]) {
-      const { graded } = this.#record(row);
-      for (const item of graded) this.#watch(row.id, item);
-      // The last daemon may have ended before it could take these results back.
-      if (graded.some(item => item.late)) this.#withdrawing.add(row.id);
-    }
-    this.#settle();
+    this.#watch = new LateStepWatch(database, () => executions.assertOwner());
   }
-
-  #watch(id: string, { runId, attemptId }: GradedTrace): void {
-    for (const [map, key] of [[this.#byRun, runId], [this.#byAttempt, attemptId]] as const) map.set(key, (map.get(key) ?? new Set()).add(id));
-  }
-  /** Only notes which runs changed, because the caller is still answering whoever sent the steps. */
-  runsUpdated(runIds: readonly string[]): void {
-    if (!this.#byAttempt.size) return;
-    for (const id of runIds) this.#updated.add(id);
-    this.#settling ??= setImmediate(() => { this.#settling = null; this.#settle(); });
-  }
-  /** Marks every graded trace that has changed since, and takes its result back in what was saved. */
-  #settle(): void {
-    try {
-      this.#executions.assertOwner();
-      const batches = new Set<string>();
-      for (const runId of this.#updated) {
-        for (const id of this.#byRun.get(runId) ?? []) batches.add(id);
-        const { event } = this.#db.query("SELECT event_id event FROM runs WHERE id=?").get(runId) as { event: string | null } | null ?? { event: null };
-        for (const id of event === null ? [] : this.#byAttempt.get(event) ?? []) batches.add(id);
-      }
-      if (this.#updated.size) for (const [attemptId, ids] of this.#byAttempt) if (getReplayTraces(attemptId).some(id => this.#updated.has(id))) for (const id of ids) batches.add(id);
-      this.#updated.clear();
-      for (const id of batches) if (this.#mark(id)) this.#withdrawing.add(id);
-      for (const id of this.#withdrawing) if (this.#withdraw(id)) this.#withdrawing.delete(id);
-      if (!this.#withdrawing.size || this.#settling) return;
-      this.#settling = setTimeout(() => { this.#settling = null; this.#settle(); }, WITHDRAW_POLL_MS);
-      this.#settling.unref();
-    } catch (error) { console.error("[runphantom] Late steps of a graded trace could not be recorded.", error); }
-  }
-  #mark(id: string): boolean {
-    return this.#db.transaction(() => {
-      const row = this.#db.query("SELECT * FROM dataset_execution_batches WHERE id=? AND record IS NOT NULL").get(id) as Row | null;
-      if (!row) return false;
-      const record = this.#record(row), changed = record.graded.filter(item => !item.late && changedSince(this.#db, item));
-      for (const item of changed) item.late = true;
-      if (changed.length) this.#db.query("UPDATE dataset_execution_batches SET record=? WHERE id=?").run(JSON.stringify(record), id);
-      return changed.length > 0;
-    }).immediate();
-  }
-  /** False while a result is still being graded, so that it is taken back afterwards. */
-  #withdraw(id: string): boolean {
-    const row = this.#db.query("SELECT * FROM dataset_execution_batches WHERE id=? AND record IS NOT NULL").get(id) as Row | null;
-    if (!row) return true;
-    const { graded } = this.#record(row), experiments = JSON.parse(row.experiment_ids) as string[];
-    return experiments.map((experimentId, index) => {
-      const cases = new Set(graded.filter(item => item.late && item.pass === index + 1).map(item => item.caseId));
-      return !cases.size || withdrawResults(this.#db, experimentId, cases);
-    }).every(Boolean);
-  }
-  #forget(): void {
-    if (this.#settling) { clearTimeout(this.#settling as ReturnType<typeof setTimeout>); clearImmediate(this.#settling as ReturnType<typeof setImmediate>); this.#settling = null; }
-    for (const list of [this.#byRun, this.#byAttempt, this.#updated, this.#withdrawing]) list.clear();
-  }
+  runsUpdated(runIds: readonly string[]): void { this.#watch.runsUpdated(runIds); }
 
   #row(id: string): Row {
     const row = this.#db.query("SELECT * FROM dataset_execution_batches WHERE id=?").get(id) as Row | null;
@@ -275,6 +211,7 @@ export class BatchRunner {
 
   /** Saves one pass as an experiment and waits for its checks. Returns what the judge may still use. */
   async #grade({ id, request, revision, chosen, missing, gate, name, minPassing }: Plan, job: Job, pass: number, captured: CapturedCase[], consent: JudgeConsent | undefined): Promise<JudgeConsent | undefined> {
+    const graded = captured.map(({ caseId, graded }): GradedCase => ({ pass, caseId, ...graded }));
     const byCase = new Map(captured.map(item => [item.caseId, item])), judged = hasRubric(chosen);
     const { experiment, finished } = this.#db.transaction(() => {
       const queued = this.#evaluations.enqueue({ name: request.runsPerCase > 1 ? `${name} · pass ${pass} of ${request.runsPerCase}` : name, revision, gate,
@@ -282,16 +219,15 @@ export class BatchRunner {
         missing: revision.cases.flatMap(item => missing.find(left => left.caseId === item.id) ?? (byCase.has(item.id) ? [] : [{ caseId: item.id, caseName: item.name, reason: "noRun" as const }])),
         origin: { batch: { id, pass, passes: request.runsPerCase, minPassing } }, ...(judged && consent ? { judgeConsent: consent } : {}) });
       this.#update(id, record => {
-        record.graded.push(...captured.map(({ caseId, graded }) => ({ pass, caseId, ...graded })));
+        record.graded.push(...graded);
         return { experimentId: queued.experiment.id };
       });
       return queued;
     }).immediate();
-    for (const { graded } of captured) this.#watch(id, graded);
-    if (this.#mark(id)) this.#withdrawing.add(id);
+    this.#watch.follow(id, graded);
     job.experiment = experiment.id;
     // Steps can arrive while the checks still run, and the result can be read as soon as they end.
-    void finished.then(() => { if (!job.abort.signal.aborted) this.#settle(); });
+    void finished.then(() => { if (!job.abort.signal.aborted) this.#watch.settle(id); });
     await stopOr(job.abort.signal, finished);
     job.experiment = null;
     if (!judged || !consent) return consent;
@@ -317,11 +253,16 @@ export class BatchRunner {
     return this.get(id);
   }
 
-  get(id: string): ExecutionBatch { this.#executions.capture(); this.#settle(); return this.#view(this.#row(id)); }
+  get(id: string): ExecutionBatch {
+    this.#executions.capture();
+    // A verdict without them could be a pass that is already known to be wrong.
+    if (!this.#watch.settle(id)) throw new EvaluationError("Late steps are still being recorded. Try again in a moment.", 503);
+    return this.#view(this.#row(id));
+  }
   /** The newest first, so a page that was closed can find its batch again. */
   list(datasetId: string): { items: ExecutionBatch[] } {
-    this.#executions.capture(); this.#settle();
-    return { items: (this.#db.query("SELECT * FROM dataset_execution_batches WHERE json_extract(record,'$.datasetId')=? ORDER BY (status='running') DESC,created_at DESC,rowid DESC LIMIT ?").all(datasetId, RECENT) as Row[]).map(row => this.#view(row)) };
+    this.#executions.capture();
+    return { items: (this.#db.query("SELECT * FROM dataset_execution_batches WHERE json_extract(record,'$.datasetId')=? ORDER BY (status='running') DESC,created_at DESC,rowid DESC LIMIT ?").all(datasetId, RECENT) as Row[]).map(row => { this.#watch.settle(row.id); return this.#view(this.#row(row.id)); }) };
   }
 
   #view(row: Row): ExecutionBatch {
@@ -361,8 +302,10 @@ export class BatchRunner {
     try { this.#executions.assertOwner(); this.#finish(id, "interrupted", problem); }
     catch { /* A new owner marks it at its own start. */ }
   }
-  async beginClear(): Promise<void> { await this.#stop("The workspace was cleared during this batch."); this.#forget(); }
-  async close(): Promise<void> { await this.#stop("Run Phantom was closed during this batch. Nothing was sent again."); this.#settle(); this.#forget(); }
+  /** The watch goes on until the results are really gone, because a clear can fail. */
+  beginClear(): Promise<void> { return this.#stop("The workspace was cleared during this batch."); }
+  finishClear(): void { this.#watch.forget(); }
+  async close(): Promise<void> { await this.#stop("Run Phantom was closed during this batch. Nothing was sent again."); this.#watch.forget(); }
 }
 
 /** Rejects as soon as the signal fires, because the work may only end after whoever aborted it has moved on. */

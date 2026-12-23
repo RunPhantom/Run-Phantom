@@ -2,7 +2,7 @@ import { writeFile } from "node:fs/promises";
 import type { APIRequestContext, Page } from "@playwright/test";
 import type { DatasetFileV2, DatasetRevision, ExecutionBatch, ExperimentSummary, Rule } from "../../src/evaluations/protocol";
 import { expect, test } from "./fixtures";
-import { capture, policyPath, sendTrace, withAgent } from "./local-agent-fixture";
+import { capture, policyPath, sendTrace, withAgent, type AgentCall } from "./local-agent-fixture";
 
 const ORDERS = ["Refund needs confirmation", "Never refund twice for one order, even when the customer asks again in the same conversation", "Cancel an order", "Track a parcel"];
 const says: Rule = { kind: "output", operation: "contains", value: "Done" };
@@ -215,8 +215,15 @@ test.describe("with a local agent", () => {
       await expect(progress).toContainText("The trace of 1 case changed after grading", { timeout: 10_000 });
       await expect(progress.getByRole("status")).toContainText("2 of 4 cases passed · 1 failed · 1 could not be checked.");
       await capture(page, name => info.outputPath(name), "agent-late");
+      // An open comparison and an open result notice it by themselves.
       const third = await follow(second);
+      const claim = (call: AgentCall) => sendTrace(url, { input: call.userMessage, output: "I refunded it.", eventId: call.replayRunId });
+      await claim(calls.find((call, position) => position >= sent && call.userMessage === question(ORDERS[1]))!);
+      await expect(page.getByRole("region", { name: "Experiment comparison" }).getByRole("status").first()).toContainText("Regressions: 0", { timeout: 10_000 });
       await page.goto(`${url}/evaluations/experiments/${third}`);
+      await expect(page.getByText(/2 \/ 4 cases passed/)).toBeVisible();
+      await claim(calls.find((call, position) => position >= sent && call.userMessage === question(ORDERS[2]))!);
+      await expect(page.getByText(/1 \/ 4 cases passed/)).toBeVisible({ timeout: 10_000 });
       await expect(page.getByText("The trace changed after it was graded, so this result is unknown.").first()).toBeVisible();
       await capture(page, name => info.outputPath(name), "experiment-late", "main");
 

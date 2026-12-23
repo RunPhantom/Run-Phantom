@@ -45,6 +45,8 @@ not arrived gets the whole wait. The wait never sends anything.
 A trace that still grows when the wait ends is not graded. If a trace changes
 after grading, or a second trace carries the same event ID, that result becomes
 unknown everywhere: in the experiment, its report, comparisons and the gate.
+**Captured runs** are different. You choose a run as it is at that moment, and
+its result stays what it was, also when that run gets more steps later.
 Run again with a longer wait. The wait is 0 or 3 to 30 seconds. An agent that exports from several processes can stay
 quiet for longer than 2 seconds between two parts, so give it a
 `runphantom.event.id` on every step and prefer one flush at the end.
