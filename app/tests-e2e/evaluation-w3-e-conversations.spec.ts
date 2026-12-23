@@ -182,8 +182,13 @@ test("start from a captured run and from a scenario file", async ({ page, runPha
   await page.getByRole("link", { name: "Open a scenario file" }).click();
   await expect(page.getByRole("button", { name: "Run scenario" })).toBeVisible();
   const source = { format: "runphantom-scenario/v1", name: "Cancel", turns: [{ user: "Cancel it.", expectedTools: [], expectedReply: "Shall I?", mock: { calls: [{ name: "cancel", result: "ok", error: false }], reply: "Shall I?" } }] };
-  await page.getByLabel("Scenario file to save as a conversation").setInputFiles({ name: "s.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(source)) });
-  await expect(page.getByRole("status").filter({ hasText: "Left out: 1 mock tool step and 1 scripted reply" })).toBeVisible();
+  await page.getByLabel("Scenario JSON file").setInputFiles({ name: "s.json", mimeType: "application/json", buffer: Buffer.from(JSON.stringify(source)) });
+  await expect(page.getByLabel("Scenario name")).toHaveValue("Cancel");
+  await page.getByRole("button", { name: "Save as conversation" }).click();
+  const saved = page.getByRole("status").filter({ hasText: "was saved as a conversation" });
+  await expect(saved).toContainText("Left out: 1 mock tool step and 1 scripted reply");
+  for (const width of [390, 1440]) { await page.setViewportSize({ width, height: 900 }); await fits(page); await page.screenshot({ path: testInfo.outputPath(`file-saved-${width}.png`), animations: "disabled" }); }
+  await saved.getByRole("link", { name: "Open it" }).click();
   await expect(page.getByLabel("Exact reply of turn 1")).toHaveValue("Shall I?");
   for (const name of ["No tool runs", "No step fails"]) await expect(page.getByRole("button", { name: `Edit check: ${name}` })).toBeVisible();
 });

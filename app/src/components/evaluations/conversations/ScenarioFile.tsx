@@ -1,37 +1,33 @@
-import { useRef, useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { useState } from "react";
+import { Link } from "react-router-dom";
+import { useQueryClient } from "@tanstack/react-query";
 import { conversationFromScenario } from "../../../../../src/evaluations/conversation-protocol";
+import type { Scenario } from "../../../../../src/evaluations/scenario";
 import { conversationsApi } from "../../../api/evaluations-e";
+import { useRunPhantomEvent } from "../../../hooks/use-runphantom-ws";
 import { CONVERSATIONS_PATH } from "../../../pages/evaluations/legacy-path";
-import { useEvaluationWorkspace, useIsCurrent } from "../../../pages/evaluations/workspace";
-import { Button } from "../../ui/button";
+import { useIsCurrent } from "../../../pages/evaluations/workspace";
 import { ScenarioWorkspace } from "../ScenarioWorkspace";
-import { readScenario } from "../scenario-draft";
 import { conversationPath } from "./ConversationList";
 
 const names = new Intl.ListFormat("en", { type: "conjunction" });
 
-/** Rehearsing a file with mock tools stays as it was. This adds a way to turn the same file into a conversation that plays. */
 export function ScenarioFile() {
-  const input = useRef<HTMLInputElement>(null), navigate = useNavigate(), isCurrent = useIsCurrent(), { notify } = useEvaluationWorkspace();
-  const [busy, setBusy] = useState(false), [error, setError] = useState("");
-  async function convert(file: File) {
-    setBusy(true); setError("");
-    try {
-      const { scenario, leftOut } = conversationFromScenario(await readScenario(file)), { scenarioId } = await conversationsApi.create(scenario);
-      if (!isCurrent()) return;
-      notify(`Saved as a conversation.${leftOut.length ? ` Left out: ${names.format(leftOut)}, because your real agent now answers.` : ""}`, conversationPath(scenarioId));
-      void navigate(conversationPath(scenarioId));
-    } catch (cause) { if (isCurrent()) setError(cause instanceof Error ? cause.message : "This file could not be saved as a conversation."); }
-    finally { if (isCurrent()) setBusy(false); }
+  const isCurrent = useIsCurrent(), queryClient = useQueryClient(), [saved, setSaved] = useState<{ id: string; name: string; leftOut: string[] } | null>(null);
+  useRunPhantomEvent("clear", () => setSaved(null));
+  async function save(script: Scenario) {
+    setSaved(null);
+    const { scenario, leftOut } = conversationFromScenario(script), { scenarioId } = await conversationsApi.create(scenario);
+    if (!isCurrent()) return;
+    setSaved({ id: scenarioId, name: scenario.name, leftOut });
+    void queryClient.invalidateQueries({ queryKey: ["evaluations", "conversations"] });
   }
   return <>
     <div className="conversation-file-bar">
-      <p><Link to={CONVERSATIONS_PATH}>Conversations</Link> <span>Rehearse a scenario file with mock tools, or compare it with a captured conversation. To play one with your real agent, save it as a conversation.</span></p>
-      <input ref={input} hidden type="file" accept=".json,application/json" aria-label="Scenario file to save as a conversation" onChange={event => { const file = event.target.files?.[0]; event.target.value = ""; if (file) void convert(file); }} />
-      <Button variant="outline" size="sm" loading={busy} onClick={() => input.current?.click()}>Save a file as a conversation</Button>
-      {error && <p role="alert" className="conversation-problem">{error}</p>}
+      <p><Link to={CONVERSATIONS_PATH}>Conversations</Link> <span>Rehearse a scenario file with mock tools, or compare it with a captured conversation. To play it with your real agent, save it as a conversation.</span></p>
+      {saved && <p role="status" className="evaluation-notice"><span>“{saved.name}” was saved as a conversation.{saved.leftOut.length ? ` Left out: ${names.format(saved.leftOut)}, because your real agent now answers.` : ""}</span>
+        <Link to={conversationPath(saved.id)}>Open it</Link></p>}
     </div>
-    <ScenarioWorkspace />
+    <ScenarioWorkspace onSaveConversation={save} />
   </>;
 }

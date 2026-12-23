@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import type { ExecutionCapabilities } from "../../../../../src/evaluations/execution-protocol";
 import { CONVERSATION_LIMITS } from "../../../../../src/evaluations/conversation-protocol";
@@ -29,6 +30,7 @@ export function AgentFields({ agents, value, onChange, disabled }: { agents: Ret
       {reasons.map(reason => <p key={reason}>{reason}</p>)}
       <p>Run Phantom only calls an agent that you list in <code>~/.runphantom/<wbr />agents.json</code> and allow in <code>~/.runphantom/<wbr />dataset-execution-policy.json</code>.</p>
       <div className="flex flex-wrap items-center gap-3">
+        <Link to="/settings#settings-local-agent">See what is missing in Settings</Link>
         <Button size="sm" variant="outline" loading={agents.isFetching} onClick={() => void agents.refetch()}>Check again</Button>
         <a href="https://github.com/RunPhantom/Run-Phantom/blob/main/docs/dataset-execution.md#register-a-test-endpoint" target="_blank" rel="noopener noreferrer">How to connect an agent</a>
       </div>
