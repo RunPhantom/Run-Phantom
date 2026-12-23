@@ -4,6 +4,7 @@ import path from "node:path";
 import type { APIRequestContext, Page, TestInfo } from "@playwright/test";
 import { reviewRuns } from "./evaluation-fixture";
 import { expect, test, type RunPhantomHandle } from "./fixtures";
+import { withAgent } from "./local-agent-fixture";
 import type { DatasetCaseDraft, DatasetRevision, Experiment, RubricRule } from "../../src/evaluations/protocol";
 
 const PROMPT = "You are a library desk agent. Never renew a loan that another member has reserved. Always tell the member the new due date.";
@@ -65,9 +66,9 @@ async function graded(request: APIRequestContext, url: string, revision: Dataset
   await expect.poll(async () => { done = await (await request.get(`${url}/api/evaluations/experiments/${id}`)).json() as Experiment; return done.status; }).toBe("completed");
   return done;
 }
-async function openStart(page: Page, url: string, datasetId: string) {
+async function openStart(page: Page, url: string, datasetId: string, name?: string) {
   await page.goto(`${url}/evaluations/datasets/${datasetId}`); await page.getByRole("button", { name: "Run and compare", exact: true }).click();
-  return reviewRuns(page);
+  return reviewRuns(page, name);
 }
 async function openCase(page: Page, name: string, timeout = 5000) {
   await page.getByRole("table").getByRole("button", { name: new RegExp(`^(?:Passed|Failed|Could not check|Waiting) ${name}$`) }).click({ timeout });
@@ -128,8 +129,7 @@ test("write a judge check, allow it, read the answers and try a change", async (
 
     const cases = [TRACES.good, TRACES.bad, TRACES.bare].map((trace, index) => ({ name: `Loan ${index + 1}`, sourceRunId: runId(trace), rules: [localRule(["The reply is polite.", "The reply gives the new due date."])] }));
     const full = await dataset(request, url, cases, "Three loans");
-    const start = await openStart(page, url, full.datasetId);
-    await start.getByRole("textbox", { name: "Experiment name" }).fill("Desk 1");
+    const start = await openStart(page, url, full.datasetId, "Desk 1");
     await expect(start.getByRole("region", { name: "Model judge" })).toHaveCount(0);
     for (const [index, trace] of [TRACES.good, TRACES.bad, TRACES.bare].entries()) await start.getByRole("combobox", { name: `Candidate run for Loan ${index + 1}` }).selectOption(runId(trace));
     const panel = start.getByRole("region", { name: "Model judge" });
@@ -242,6 +242,25 @@ test("a cancelled check that reached the judge says that it was sent", async ({ 
     expect((await request.post(`${url}/api/evaluations/experiments/${id}/cancel`)).ok()).toBe(true); await page.getByRole("button", { name: "Refresh" }).click();
     await expect(article).toContainText("Sent to desk-judge on this machine, and no usable answer was recorded."); await expect(article).not.toContainText("Nothing was sent"); await look(page, info, "cancelled");
   } finally { release(); await judge.close(); }
+});
+
+test("running an agent names everything that the judge receives, and judges each run once", async ({ page, request, runPhantom }, info) => {
+  test.skip(process.platform === "win32", NEEDS_OWNER_FILE);
+  const { url } = runPhantom, judge = await localJudge(runPhantom), profile = path.join(path.dirname(runPhantom.dbPath), "profile");
+  try {
+    await ingest(request, url, TRACES.good); const revision = await dataset(request, url, [{ name: "Renew", sourceRunId: runId(TRACES.good), rules: [localRule(["The reply gives the new due date."])] }]);
+    await withAgent(profile, url, () => TRACES.good.output, async calls => {
+      await page.goto(`${url}/evaluations/datasets/${revision.datasetId}`); await page.getByRole("button", { name: "Run and compare" }).click();
+      const dialog = page.getByRole("dialog", { name: "Run and compare" });
+      await dialog.getByRole("radio", { name: /Run my agent/ }).check(); await dialog.getByRole("combobox", { name: "Runs per case" }).selectOption("3");
+      await expect(dialog).toContainText("Then 3 judge calls."); await expect(dialog).toContainText("Let the local model read your agent's system prompt, the messages, the response and your requirements of these runs.");
+      await dialog.getByRole("checkbox", { name: /My agent may change real data/ }).check(); await look(page, info, "agent-run");
+      await expect(dialog.getByRole("button", { name: /^Start/ })).toBeDisabled(); await dialog.getByRole("checkbox", { name: /Let the local model read/ }).check();
+      await dialog.getByRole("button", { name: /^Start 3 agent calls/ }).click();
+      await expect.poll(async () => (await (await request.get(`${url}/api/evaluations/experiments`)).json() as Experiment[]).map(item => [item.status, item.verdict]), { timeout: 60_000 }).toEqual(Array.from({ length: 3 }, () => ["completed", "pass"]));
+      expect(calls).toHaveLength(3); expect(judge.requests).toHaveLength(3);
+    });
+  } finally { await judge.close(); }
 });
 
 test("a model without a price cannot be allowed", async ({ page, request, runPhantom }) => {

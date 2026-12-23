@@ -13,6 +13,7 @@ import { Input } from "../ui/input";
 import { BatchProgress } from "./BatchProgress";
 import type { ExperimentCandidates } from "./experiment-candidates";
 import { DisabledReason, Field, Select } from "./field";
+import { sentText } from "./judge-text";
 import { StartExperiment } from "./StartExperiment";
 
 type Source = "agent" | "captured";

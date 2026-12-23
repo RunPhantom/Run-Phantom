@@ -186,6 +186,7 @@ export class BatchRunner {
     // The caller gets its answer before the first request goes out.
     await Promise.resolve();
     try {
+      let judgeCalls = 0;
       for (let pass = 1; pass <= request.runsPerCase; pass++) {
         let next: CapturedPass | null = null;
         const admitted = pass === 1 ? first : await this.#admitWhenFree(plan, job, (cases, problems) => { next = { cases, problems }; });
@@ -197,7 +198,8 @@ export class BatchRunner {
         this.#executions.assertCurrent(job.generation);
         job.execution = null;
         if (!captured) throw new EvaluationError(`Pass ${pass} of ${request.runsPerCase} did not finish`, 409);
-        await this.#grade(plan, job, pass, captured);
+        judgeCalls += await this.#grade(plan, job, pass, captured);
+        if (pass < request.runsPerCase && request.judgeConsent && judgeCalls >= request.judgeConsent.maxCalls) throw new EvaluationError("The limit for judge calls was reached before the last pass", 409);
       }
       this.#finish(id, "completed", null);
     } catch (cause) {
@@ -210,15 +212,17 @@ export class BatchRunner {
     }
   }
 
-  /** Saves one pass as an experiment and waits for its checks. The judge counts the calls and the cost of all passes together. */
-  async #grade({ id, request, revision, chosen, missing, gate, name, minPassing }: Plan, job: Job, pass: number, { cases: captured, problems }: CapturedPass): Promise<void> {
+  /** Saves one pass as an experiment and waits for its checks. Returns how many judge calls it made. */
+  async #grade({ id, request, revision, chosen, missing, gate, name, minPassing }: Plan, job: Job, pass: number, { cases: captured, problems }: CapturedPass): Promise<number> {
     const graded = captured.map(({ caseId, graded }): GradedCase => ({ pass, caseId, ...graded }));
     const byCase = new Map(captured.map(item => [item.caseId, item]));
     const { experiment, finished } = this.#db.transaction(() => {
       const queued = this.#evaluations.enqueue({ name: request.runsPerCase > 1 ? `${name} · pass ${pass} of ${request.runsPerCase}` : name, revision, gate,
         results: chosen.flatMap(item => { const run = byCase.get(item.id); return run ? [pendingCase(item, run.graded.runId, run.snapshot)] : []; }),
         missing: revision.cases.flatMap(item => missing.find(left => left.caseId === item.id) ?? (byCase.has(item.id) ? [] : [{ caseId: item.id, caseName: item.name, reason: "noRun" as const, ...(problems.has(item.id) ? { detail: problems.get(item.id)! } : {}) }])),
-        origin: { batch: { id, pass, passes: request.runsPerCase, minPassing } }, ...(hasRubric(chosen) && request.judgeConsent ? { judgeConsent: request.judgeConsent } : {}) });
+        origin: { batch: { id, pass, passes: request.runsPerCase, minPassing } },
+        // One limit covers every pass, because the judge counts all of them under the ID of the batch.
+        ...(hasRubric(chosen) && request.judgeConsent ? { judgeConsent: request.judgeConsent } : {}) });
       this.#update(id, record => {
         record.graded.push(...graded);
         return { experimentId: queued.experiment.id };
@@ -231,6 +235,8 @@ export class BatchRunner {
     void finished.then(() => { if (!job.abort.signal.aborted) this.#watch.settle(id); });
     await stopOr(job.abort.signal, finished);
     job.experiment = null;
+    if (!request.judgeConsent || !hasRubric(chosen)) return 0;
+    return getExperiment(experiment.id).results.flatMap(result => result.checks).filter(check => check.sent || check.usage).length;
   }
 
   #stopExecution(job: Job): void {

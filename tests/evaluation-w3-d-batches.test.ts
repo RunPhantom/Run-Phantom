@@ -15,5 +15,6 @@ playScenarios("batch-control", {
   restart: "a closed or crashed daemon ends a batch without sending anything again",
   stop: "one batch runs at a time and a stop, a delete or a clear leaves nothing half done",
   limits: "one slow call loses only its own case, and every refusal comes before the agent acts",
+  judged: "one judge limit covers every pass of a batch, and is counted once",
   full: "a profile at every limit still runs 50 cases five times",
 });
