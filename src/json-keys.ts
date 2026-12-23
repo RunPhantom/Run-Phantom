@@ -21,3 +21,12 @@ export function hasDuplicateJsonKeys(text: string): boolean {
   }
   return false;
 }
+
+/**
+ * Whether a JSON escape in the text could spell part of a lowercase dotted key, or a
+ * backslash that starts another escape layer. Other escapes, such as the ones in
+ * terminal colours, cannot, so the text needs no character-by-character decoding.
+ */
+export function mayEscapeKeyCharacter(raw: string): boolean {
+  return /\\u00(?:2e|5[cf]|6[1-9a-f]|7[0-9a])/i.test(raw);
+}
