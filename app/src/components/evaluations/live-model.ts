@@ -13,12 +13,12 @@ export const trendKey = (id: string, revision: number, days: number) => [...LIVE
 export const failuresKey = (days: number) => [...LIVE_KEY, "failures", days] as const;
 
 /** Results follow a run by a little over two seconds, so a refresh on arrival alone would always show the state before. */
-const AFTER_A_RUN_MS = 2_600;
+const AFTER_A_RUN_MS = 2_600, BETWEEN_REFRESHES_MS = 5_000;
 export function useLiveRefresh(): void {
-  const queryClient = useQueryClient(), timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const queryClient = useQueryClient(), timer = useRef<ReturnType<typeof setTimeout> | null>(null), refreshed = useRef(0);
   useEffect(() => () => { if (timer.current) clearTimeout(timer.current); }, []);
   useRunPhantomEvent("spans", () => {
-    timer.current ??= setTimeout(() => { timer.current = null; void queryClient.invalidateQueries({ queryKey: LIVE_KEY }); }, AFTER_A_RUN_MS);
+    timer.current ??= setTimeout(() => { timer.current = null; refreshed.current = Date.now(); void queryClient.invalidateQueries({ queryKey: LIVE_KEY }); }, Math.max(AFTER_A_RUN_MS, refreshed.current + BETWEEN_REFRESHES_MS - Date.now()));
   });
 }
 

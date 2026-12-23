@@ -4,7 +4,7 @@ import { redactText } from "../verification/serialization";
 import { failureSignature, runFailureSignature, SIGNATURE_VERSION, type FailureFields, type FailureSignature, type TraceStep, type UngroupedReason } from "./failure-signature";
 import type { Rule, RuleResult } from "./protocol";
 import { FAILURE_DAYS, FAILURE_LIMITS as F, type FailurePattern, type FailurePatterns, type UngroupedRun } from "./standing-protocol";
-import { OWN_RUN_SQL, selectOwnRuns, type RunHead } from "./standing-runs";
+import type { RunHead } from "./standing-runs";
 import type { StandingStore } from "./standing-store";
 import { EvaluationError } from "./validation-primitives";
 
@@ -86,12 +86,11 @@ export class FailurePatternReader {
 
   #failed(from: number): { runs: Failed[]; total: number } {
     const where = `r.started_at>=? AND (${FAILED_STEP_SQL} OR ${FAILED_CHECK_SQL})`;
-    const heads = selectOwnRuns(this.db, where, [from], F.MAX_RUNS);
-    const total = heads.length < F.MAX_RUNS ? heads.length : (this.db.query(`SELECT count(*) n FROM runs r WHERE ${where} AND ${OWN_RUN_SQL}`).get(from) as { n: number }).n;
+    const failed = this.checks.runs.select(where, [from]), heads = failed.slice(0, F.MAX_RUNS);
     const checks = new Map(this.checks.list().map(check => [check.id, check]));
     const results = this.db.query("SELECT check_id id,revision,record FROM standing_results WHERE run_id=? AND status='fail'");
     const hasError = this.db.query("SELECT 1 FROM spans WHERE run_id=? AND status='ERROR' LIMIT 1");
-    return { total, runs: heads.map(run => ({ run, signature: hasError.get(run.id) ? this.#signature(run) : null,
+    return { total: failed.length, runs: heads.map(run => ({ run, signature: hasError.get(run.id) ? this.#signature(run) : null,
       checks: (results.all(run.id) as Array<{ id: string; revision: number; record: string }>).flatMap(row => {
         const check = checks.get(row.id);
         if (!check || check.revision !== row.revision) return [];

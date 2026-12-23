@@ -5,7 +5,7 @@ import { sanitizeSnapshotText } from "./snapshot";
 import { EVALUATION_LIMITS as L, type Rule, type RuleResult, type StandingCheck, type StandingCheckDraft, type Status } from "./protocol";
 import { STANDING_LIMITS as S, type StandingDay, type StandingRun, type StandingTrendDetail } from "./standing-protocol";
 import type { StandingOutcome } from "./standing-evaluate";
-import { selectOwnRuns, type RunHead } from "./standing-runs";
+import { OwnRuns, type RunHead } from "./standing-runs";
 import { parseRule } from "./validation";
 import { array, boundedText, EvaluationError, fields, object, parseId, parseVersion } from "./validation-primitives";
 
@@ -34,14 +34,16 @@ const KEEP_RESULTS = S.MAX_RESULTS - 100;
 const MAX_HEADS = 5000;
 
 export class StandingStore {
+  readonly runs: OwnRuns;
   #enabled: StandingCheck[] | null = null;
   #counts = new Map<string, number>();
-  constructor(private readonly db: Database, private readonly now: () => number = Date.now) {}
+  constructor(private readonly db: Database, private readonly now: () => number = Date.now) { this.runs = new OwnRuns(db); }
 
   list(): StandingCheck[] { return (this.db.query("SELECT * FROM standing_checks ORDER BY created_at,id").all() as CheckRow[]).map(toCheck); }
   /** Read once for each change, because every arriving step asks. */
   enabled(): readonly StandingCheck[] { return this.#enabled ??= this.list().filter(check => check.enabled); }
   forget(): void { this.#enabled = null; this.#counts.clear(); }
+  forgetRuns(): void { this.forget(); this.runs.forget(); }
   get(id: string): StandingCheck {
     const row = this.db.query("SELECT * FROM standing_checks WHERE id=?").get(id) as CheckRow | null;
     if (!row) throw new EvaluationError("This live check was deleted", 404);
@@ -116,7 +118,7 @@ export class StandingStore {
     const checks = this.enabled();
     if (!checks.length) return [];
     const since = Math.min(...checks.map(check => check.updatedAt));
-    const heads = selectOwnRuns(this.db, "r.last_updated_at>=? OR EXISTS(SELECT 1 FROM standing_results s WHERE s.run_id=r.id)", [since], MAX_HEADS);
+    const heads = this.runs.select("r.last_updated_at>=? OR EXISTS(SELECT 1 FROM standing_results s WHERE s.run_id=r.id)", [since], MAX_HEADS);
     const results = this.db.query("SELECT check_id id,revision,json_extract(record,'$.marker') marker FROM standing_results WHERE run_id=?");
     return heads.filter(run => {
       const saved = results.all(run.id) as Array<{ id: string; revision: number; marker: string }>;
@@ -158,7 +160,7 @@ export class StandingStore {
     // Turning a check off overwrites when it started, and dropped results are not missed runs. The oldest result left stands for both.
     const since = check.enabled && !dropped ? check.updatedAt : Math.max(first.at ?? Infinity, check.enabled ? check.updatedAt : 0);
     const until = check.enabled ? Number.MAX_SAFE_INTEGER : check.updatedAt;
-    return selectOwnRuns(this.db, `r.id IN (SELECT value FROM json_each(?)) AND ? OR r.last_updated_at>=? AND r.last_updated_at<=? AND r.started_at>=?
+    return this.runs.select(`r.id IN (SELECT value FROM json_each(?)) AND ? OR r.last_updated_at>=? AND r.last_updated_at<=? AND r.started_at>=?
       AND NOT EXISTS(SELECT 1 FROM standing_results s WHERE s.check_id=? AND s.revision=? AND s.run_id=r.id)`,
     [pending, Number(check.enabled), Number.isFinite(since) ? since : Number.MAX_SAFE_INTEGER, until, from, check.id, check.revision], MAX_HEADS);
   }

@@ -2,7 +2,6 @@ import type { Database } from "bun:sqlite";
 import type { StandingPreview } from "./protocol";
 import { evaluateStanding, readRunEvidence } from "./standing-evaluate";
 import { STANDING_LIMITS as S, type StandingTrendDetail } from "./standing-protocol";
-import { selectOwnRuns } from "./standing-runs";
 import { parseStandingDraft, StandingStore } from "./standing-store";
 import { EvaluationError } from "./validation-primitives";
 
@@ -104,7 +103,7 @@ export class StandingRuntime {
     this.#notBefore = this.clock.now() + (now - this.#lastArrival < BUSY_FOR_MS ? Math.min(MAX_PAUSE_MS, spent / BUSY_SHARE) : 0);
   }
   #check(id: string, item: Queued, now: number): void {
-    const [run] = selectOwnRuns(this.db, "r.id=?", [id], 1);
+    const [run] = this.store.runs.select("r.id=?", [id], 1);
     if (!run) { this.store.dropResults(id); return; }
     if (!run.finished && now < item.seenAt + S.UNFINISHED_AFTER_MS) {
       this.#queue.set(id, { seenAt: item.seenAt, dueAt: item.seenAt + S.UNFINISHED_AFTER_MS });
@@ -127,13 +126,13 @@ export class StandingRuntime {
     try { return await work; } finally { if (this.#preview === work) this.#preview = null; }
   }
   async #runPreview(draft: ReturnType<typeof parseStandingDraft>, stopped: () => boolean): Promise<StandingPreview> {
-    const runs = selectOwnRuns(this.db, "1", [], draft.agent === null ? S.MAX_PREVIEW : 2_000)
+    const runs = this.store.runs.select("1", [], draft.agent === null ? S.MAX_PREVIEW : 2_000)
       .filter(run => draft.agent === null || run.agent === draft.agent).slice(0, S.MAX_PREVIEW);
     const preview: StandingPreview = { scanned: 0, pass: 0, fail: 0, inconclusive: 0, notFinished: 0, failingRunIds: [] };
     for (const run of runs) {
       await breathe();
       if (stopped()) throw new EvaluationError("The preview was stopped.", 409);
-      const [current] = selectOwnRuns(this.db, "r.id=?", [run.id], 1), evidence = current && readRunEvidence(this.db, current);
+      const [current] = this.store.runs.select("r.id=?", [run.id], 1), evidence = current && readRunEvidence(this.db, current);
       if (!evidence) continue;
       const outcome = evaluateStanding(draft.rules, evidence);
       preview.scanned++;
@@ -153,7 +152,7 @@ export class StandingRuntime {
     await this.#preview?.catch(() => undefined);
   }
   finishClear(): void {
-    this.store.forget();
+    this.store.forgetRuns();
     this.#notBefore = 0;
     this.#stopped = false;
   }
