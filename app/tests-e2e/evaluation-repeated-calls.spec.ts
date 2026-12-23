@@ -18,6 +18,7 @@ for (const [theme, width] of themes) test(`a repeated call is found without nami
   await expect(row(page, 1)).toContainText("Failed");
 
   const repeats = await addCheck(page, "No call is repeated with the same input"), most = repeats.getByRole("spinbutton", { name: /At most/ });
+  await most.fill("2");
   await expect(repeats).toContainText("No tool is called more than 2 times with the same input");
   await expect(repeats).toContainText("issue_refund was called 2 times with the same input.");
   await expect(repeats).toContainText("Passed");
