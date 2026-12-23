@@ -23,6 +23,7 @@ import migration0017Path from "../../drizzle/0017_evaluation_wave3.sql" with { t
 import migration0018Path from "../../drizzle/0018_live_checks.sql" with { type: "file" };
 import migration0019Path from "../../drizzle/0019_fix_loop.sql" with { type: "file" };
 import migration0020Path from "../../drizzle/0020_run_reviews.sql" with { type: "file" };
+import migration0021Path from "../../drizzle/0021_fix_check_deletion.sql" with { type: "file" };
 
 export const embeddedMigrationJournal = {
   "version": "7",
@@ -174,6 +175,13 @@ export const embeddedMigrationJournal = {
       "when": 1798002296909,
       "tag": "0020_run_reviews",
       "breakpoints": true
+    },
+    {
+      "idx": 21,
+      "version": "6",
+      "when": 1798017597709,
+      "tag": "0021_fix_check_deletion",
+      "breakpoints": true
     }
   ]
 } as const;
@@ -262,5 +270,9 @@ export const embeddedMigrationFiles = [
   {
     relativePath: "0020_run_reviews.sql",
     sourcePath: migration0020Path,
+  },
+  {
+    relativePath: "0021_fix_check_deletion.sql",
+    sourcePath: migration0021Path,
   },
 ] as const;
