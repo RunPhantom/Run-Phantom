@@ -1,11 +1,12 @@
 import { adoptDatasetKeys, syncFile } from "../dataset-file-store";
 import { BATCH_LIMITS, BatchRunner } from "../execution-batches";
+import { CommandRuns, mountCommandRuns } from "../command-runs";
 import { invalidRequest } from "../guarded-router";
 import { fields, object, parseId } from "../validation";
 import type { CreateExtension } from "./types";
 
 export const createDExtension: CreateExtension = context => {
-  const batches = new BatchRunner(context), { evaluations } = context;
+  const batches = new BatchRunner(context), commands = new CommandRuns(context, batches.watch), { evaluations } = context;
   return {
     mount(router) {
       router.post("/datasets/sync", (req, res, next) => { try { res.json(syncFile(evaluations, req.body)); } catch (error) { next(error); } });
@@ -22,10 +23,11 @@ export const createDExtension: CreateExtension = context => {
         router.get("/:id", route(req => batches.get(parseId(req.params.id))));
         router.post("/:id/cancel", route((req, generation) => { fields(object(body(req)), []); return batches.cancel(parseId(req.params.id), generation); }));
       });
+      mountCommandRuns(mount, commands);
     },
-    runsUpdated: runIds => batches.runsUpdated(runIds),
-    beginClear: () => batches.beginClear(),
+    runsUpdated: runIds => { commands.runsUpdated(runIds); batches.runsUpdated(runIds); },
+    beginClear: async () => { await Promise.all([commands.drain(), batches.beginClear()]); },
     finishClear: () => batches.finishClear(),
-    close: () => batches.close(),
+    close: async () => { await commands.drain(); await batches.close(); },
   };
 };

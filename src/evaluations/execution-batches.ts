@@ -16,10 +16,12 @@ import { boundedText, EvaluationError, fields, object, parseId, parseJudgeConsen
 
 interface Row { id: string; operation_key: string; request_digest: string; status: ExecutionBatch["status"]; execution_ids: string; experiment_ids: string; record: string | null; created_at: number }
 /** Everything a clear must remove. The IDs and the digest stay in their own columns. */
-interface BatchRecord {
+export interface BatchRecord {
   datasetId: string; version: number; datasetHash: string; endpointName: string; runsPerCase: number; minPassing: number; mustPassTags: string[];
   name: string; omittedCases: number; rerunOf: string | null; completedAt: number | null; problem: string | null;
   cases: Array<{ id: string; name: string; tags: string[] }>;
+  /** Set when a person's own command made the calls. Only that command can continue or stop them. */
+  ownCommand?: true;
   /** What was graded: the pass, the case and its trace at that moment. */
   graded: GradedCase[];
 }
@@ -89,16 +91,17 @@ interface Plan { id: string; request: BatchRequest; revision: DatasetRevision; c
 export class BatchRunner {
   readonly #db: Database; readonly #evaluations: EvaluationService; readonly #executions: ExecutionRuntime;
   #job: Job | null = null;
-  readonly #watch: LateStepWatch;
+  /** One for all batches, because every read of a saved result asks it. */
+  readonly watch: LateStepWatch;
   constructor({ database, evaluations, executions }: BatchContext) {
     this.#db = database; this.#evaluations = evaluations; this.#executions = executions;
     // A batch of an earlier daemon stays stopped. Its agent may have acted, so nothing is sent again.
     for (const { id } of database.query("SELECT id FROM dataset_execution_batches WHERE status='running'").all() as Array<{ id: string }>) {
       this.#finish(id, "interrupted", "Run Phantom restarted during this batch. Nothing was sent again.");
     }
-    this.#watch = new LateStepWatch(database, () => executions.assertOwner());
+    this.watch = new LateStepWatch(database, () => executions.assertOwner());
   }
-  runsUpdated(runIds: readonly string[]): void { this.#watch.runsUpdated(runIds); }
+  runsUpdated(runIds: readonly string[]): void { this.watch.runsUpdated(runIds); }
 
   #row(id: string): Row {
     const row = this.#db.query("SELECT * FROM dataset_execution_batches WHERE id=?").get(id) as Row | null;
@@ -235,10 +238,10 @@ export class BatchRunner {
       });
       return queued;
     }).immediate();
-    this.#watch.follow(id, graded);
+    this.watch.follow(id, graded);
     job.experiment = experiment.id;
     // Steps can arrive while the checks still run, and the result can be read as soon as they end.
-    void finished.then(() => { if (!job.abort.signal.aborted) this.#watch.settle(id); });
+    void finished.then(() => { if (!job.abort.signal.aborted) this.watch.settle(id); });
     await stopOr(job.abort.signal, finished);
     job.experiment = null;
     if (!request.judgeConsent || !hasRubric(chosen)) return { calls: 0, costReached: false };
@@ -263,18 +266,18 @@ export class BatchRunner {
 
   get(id: string): ExecutionBatch {
     this.#executions.capture();
-    this.#watch.settle(id);
+    this.watch.settle(id);
     return this.#view(this.#row(id));
   }
   /** The newest first, so a page that was closed can find its batch again. */
   list(datasetId: string): { items: ExecutionBatch[] } {
     this.#executions.capture();
-    return { items: (this.#db.query("SELECT * FROM dataset_execution_batches WHERE json_extract(record,'$.datasetId')=? ORDER BY (status='running') DESC,created_at DESC,rowid DESC LIMIT ?").all(datasetId, RECENT) as Row[]).map(row => { this.#watch.settle(row.id); return this.#view(this.#row(row.id)); }) };
+    return { items: (this.#db.query("SELECT * FROM dataset_execution_batches WHERE json_extract(record,'$.datasetId')=? AND json_extract(record,'$.ownCommand') IS NULL ORDER BY (status='running') DESC,created_at DESC,rowid DESC LIMIT ?").all(datasetId, RECENT) as Row[]).map(row => { this.watch.settle(row.id); return this.#view(this.#row(row.id)); }) };
   }
 
   #view(row: Row): ExecutionBatch {
     const record = this.#record(row), { runsPerCase, minPassing } = record, running = row.status === "running";
-    const changed = record.graded.filter(item => item.late || this.#watch.changed(item.runId)), late = new Set(changed.map(item => `${item.pass}:${item.caseId}`)), lateCases = new Set(changed.map(item => item.caseId));
+    const changed = record.graded.filter(item => item.late || this.watch.changed(item.runId)), late = new Set(changed.map(item => `${item.pass}:${item.caseId}`)), lateCases = new Set(changed.map(item => item.caseId));
     // A run whose trace grew afterwards was graded on part of the evidence, so it proves nothing either way.
     const passes = batchPasses(row.id).filter(experiment => experiment.status !== "queued" && experiment.status !== "running").map((experiment): Experiment => ({ ...experiment,
       results: experiment.results.map(result => late.has(`${experiment.batch!.pass}:${result.caseId}`) ? { ...result, status: "inconclusive", checks: [] } : result) }));
@@ -321,12 +324,12 @@ export class BatchRunner {
   }
   /** The watch goes on until the results are really gone, because a clear can fail. */
   beginClear(): Promise<void> { return this.#stop("The workspace was cleared during this batch."); }
-  finishClear(): void { this.#watch.forget(); }
-  async close(): Promise<void> { await this.#stop("Run Phantom was closed during this batch. Nothing was sent again."); this.#watch.forget(); }
+  finishClear(): void { this.watch.forget(); }
+  async close(): Promise<void> { await this.#stop("Run Phantom was closed during this batch. Nothing was sent again."); this.watch.forget(); }
 }
 
 /** Rejects as soon as the signal fires, because the work may only end after whoever aborted it has moved on. */
-function stopOr<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
+export function stopOr<T>(signal: AbortSignal, work: Promise<T>): Promise<T> {
   return new Promise((resolve, reject) => {
     const stop = () => reject(signal.reason instanceof Error ? signal.reason : new Error("Stopped"));
     if (signal.aborted) { stop(); return; }

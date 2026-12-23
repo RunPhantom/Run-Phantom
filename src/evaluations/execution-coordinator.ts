@@ -37,9 +37,9 @@ function whole(runId: string): boolean {
   try { const { complete, toolsComplete } = loadSnapshot(runId); return complete && toolsComplete; } catch { return true; }
 }
 const FULL_WAIT_POLL_MS = 200;
-interface Settled { claims: Map<string, Set<string>>; conflicting: Set<string>; growing: Set<string> }
+export interface Settled { claims: Map<string, Set<string>>; conflicting: Set<string>; growing: Set<string> }
 /** Starts after the last reply and never sends anything. Every run that ever claimed an attempt stays on record. */
-async function settleTraces(ids: string[], { waitMs, waitForTraces, full }: NonNullable<CoordinatorOptions["wait"]>, signal: AbortSignal, assertCurrent: () => void): Promise<Settled> {
+export async function settleTraces(ids: string[], { waitMs, waitForTraces, full }: NonNullable<CoordinatorOptions["wait"]>, signal: AbortSignal, assertCurrent: () => void): Promise<Settled> {
   const deadline = performance.now() + waitMs, claims = new Map(ids.map(id => [id, new Set<string>()])), conflicting = new Set<string>();
   let quiet = new Map<string, TraceWait>(), latest: ReadonlyMap<string, TraceWait> = new Map();
   const same = (left: TraceWait | undefined, right: TraceWait) => !!left && left.runId === right.runId && left.updatedAt === right.updatedAt && left.spanCount === right.spanCount;

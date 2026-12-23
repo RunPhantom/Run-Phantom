@@ -11,6 +11,8 @@ export interface CommandSessionRequest {
   /** For the names of the saved experiments. Only the program and its script, because other arguments can hold secrets. */
   label: string;
   runsPerCase: number; minPassing: number; traceWaitMs: number;
+  /** Use the whole wait before each pass is graded, also when every trace already looks finished. */
+  traceWaitFull?: true;
   /** Cases the person chose. Without it every case runs. */
   caseIds?: string[];
   judgeConsent?: JudgeConsent;

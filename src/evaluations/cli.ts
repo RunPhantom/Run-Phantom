@@ -154,7 +154,12 @@ export function say(line = ""): void { write(2, `${line}\n`); }
 function write(descriptor: 1 | 2, text: string): void {
   for (let rest = Buffer.from(text); rest.length;) {
     try { rest = rest.subarray(writeSync(descriptor, rest)); }
-    catch (cause) { if ((cause as NodeJS.ErrnoException).code !== "EAGAIN") return; Bun.sleepSync(1); }
+    catch (cause) {
+      const { code } = cause as NodeJS.ErrnoException;
+      // A reader that has gone away wanted no more. Anything else would leave a report that looks complete.
+      if (code !== "EAGAIN") { if (descriptor === 1 && code !== "EPIPE") stop(`The report could not be written to standard output (${code ?? "unknown error"}).`); return; }
+      Bun.sleepSync(1);
+    }
   }
 }
 export const differs = ({ datasetId, added, changed, removed, gateChanged, name }: SyncResult) => datasetId === null || added.length + changed.length + removed.length > 0 || gateChanged || !!name;
@@ -204,7 +209,10 @@ async function runBatch(daemon: Daemon, request: BatchRequest, label: string, si
 /** Read once more at the very end, because a step can arrive while the last report is written. */
 async function assertNoLateSteps(daemon: Daemon, id: string, { traceWaitMs, traceWaitFull }: Plan): Promise<void> {
   const late = (await daemon.read<ExecutionBatch>(`${BATCHES}/${id}`)).cases.filter(item => item.lateSteps);
-  if (late.length) stop(`The trace of ${plural(late.length, "case")} changed after grading: ${late.map(item => item.caseName).join(", ")}. ${traceWaitFull && traceWaitMs === L.MAX_TRACE_WAIT_MS ? "The agent still sends steps after the longest wait. Let it send all of them before it answers." : `Run again with ${traceWaitFull ? "a longer --trace-wait" : `--trace-wait ${L.MAX_TRACE_WAIT_MS / 1000}, which always waits that long`}.`}`);
+  if (late.length) stopLate(late.map(item => item.caseName), { traceWaitMs, traceWaitFull });
+}
+export function stopLate(names: readonly string[], { traceWaitMs, traceWaitFull }: Pick<Plan, "traceWaitMs" | "traceWaitFull">): never {
+  return stop(`The trace of ${plural(names.length, "case")} changed after grading: ${names.join(", ")}. ${traceWaitFull && traceWaitMs === L.MAX_TRACE_WAIT_MS ? "The agent still sends steps after the longest wait. Let it send all of them before it answers." : `Run again with ${traceWaitFull ? "a longer --trace-wait" : `--trace-wait ${L.MAX_TRACE_WAIT_MS / 1000}, which always waits that long`}.`}`);
 }
 
 export async function findBaseline(daemon: Daemon, wanted: string, revision: Pick<DatasetRevision, "datasetId" | "version" | "hash">, alternative = "use --baseline-agent to run both versions here"): Promise<string> {
@@ -305,6 +313,13 @@ export async function assertNewReport(output: string): Promise<void> {
   if (await stat(output).then(() => true, () => false)) stop("Could not create the report file, because it exists. Choose a new path.");
 }
 
+/** Who judges, how often and for how much, and exactly what they receive. */
+export function sayJudges(cases: DatasetFileV2["cases"], { maxCalls, maxCostUsd }: JudgeConsent): void {
+  const checks = cases.flatMap(item => item.rules.flatMap(rule => rule.kind === "rubric" ? [rule] : []));
+  const judges = [...new Set(checks.map(rule => `${PROVIDER_NAMES[rule.provider]} (${rule.model})`))], sends = [...new Set(checks.flatMap(rule => judgeInputs(rule, evaluatorVersion(rule))))];
+  say(`  Up to ${maxCalls} judge calls${checks.some(rule => rule.provider !== "local") ? ` and ${maxCostUsd} USD` : ", not priced"}. For each run, ${listed(judges)} ${judges.length === 1 ? "receives" : "receive"} ${sentText(sends)}.`);
+}
+
 async function run(flags: Flags, daemon: Daemon, signal: AbortSignal): Promise<number> {
   const plan = parsePlan(flags), dataset = await readFileCases(flags.file);
   // A report that cannot be saved and a looser flag must be found before anything is sent.
@@ -326,11 +341,7 @@ async function run(flags: Flags, daemon: Daemon, signal: AbortSignal): Promise<n
   say(); say(`${dataset.name}: ${plural(dataset.cases.length, "case")}, ${plural(calls + before, "agent call")}`);
   for (const [name, digest] of digests) say(`  ${name === plan.agent ? "agent" : "baseline agent"} ${name}, ${plural(name === plan.agent ? calls : before, "call")}, policy ${digest}`);
   if (plan.runs > 1) say(`  Each case runs ${plan.runs} times, so its side effects can happen ${plan.runs} times. ${plan.needs} of ${plan.runs} must pass.`);
-  if (rubrics && plan.judges) {
-    const checks = dataset.cases.flatMap(item => item.rules.flatMap(rule => rule.kind === "rubric" ? [rule] : []));
-    const judges = [...new Set(checks.map(rule => `${PROVIDER_NAMES[rule.provider]} (${rule.model})`))], sends = [...new Set(checks.flatMap(rule => judgeInputs(rule, evaluatorVersion(rule))))];
-    say(`  Up to ${plan.judges.maxCalls} judge calls${checks.some(rule => rule.provider !== "local") ? ` and ${plan.judges.maxCostUsd} USD` : ", not priced"}. For each run, ${listed(judges)} ${judges.length === 1 ? "receives" : "receive"} ${sentText(sends)}.`);
-  }
+  if (rubrics && plan.judges) sayJudges(dataset.cases, plan.judges);
   if (!flags.on.has("--allow-side-effects")) stop("Your agent may change real data during these calls. Nothing was sent. Add --allow-side-effects to accept that.");
 
   const saved = differs(preview) ? await apply(daemon, dataset, preview) : preview, datasetId = saved.datasetId!;
