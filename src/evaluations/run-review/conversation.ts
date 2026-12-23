@@ -167,8 +167,8 @@ function collectReasons(value: unknown, found: string[], depth = 0): void {
   else if (isObject(parsed) && typeof parsed.unified === "string") collectReasons(parsed.unified, found, depth + 1);
 }
 /** Where a provider or a framework keeps the parts of a response. What the model wrote stands in none of them, so its own JSON is never read as a reason. */
-const PARTS = ["choices", "candidates", "generations", "messages", "message", "output", "response", "kwargs", "response_metadata", "generation_info", "additional_kwargs", "llm_output"];
-const isResponse = (value: Fields) => value.object === "response" || Array.isArray(value.output) && value.output.some(item => isObject(item) && typeof item.type === "string");
+const PARTS = ["choices", "candidates", "generations", "messages", "message", "output", "response", "kwargs", "response_metadata", "generation_info", "additional_kwargs", "llm_output", "raw"], USAGE = ["usage", "usage_metadata", "usageMetadata"];
+const isResponse = (value: Fields) => value.object === "response" || isObject(value.incomplete_details) || Array.isArray(value.output) && value.output.some(item => isObject(item) && typeof item.type === "string");
 /** Finds the reasons inside a whole response, such as `choices[0].finish_reason`. `part` is false for text that may be the answer itself. */
 function nestedFinish(value: unknown, found: string[], part = false, depth = 0): void {
   const parsed = depth === 0 && typeof value === "string" ? parseJsonOrRaw(value) : value;
@@ -182,8 +182,9 @@ function nestedFinish(value: unknown, found: string[], part = false, depth = 0):
   const fields = parsed as Fields, response = isResponse(fields);
   if (response && isObject(fields.incomplete_details)) collectReasons(fields.incomplete_details.reason, found);
   if (response && (fields.status === "incomplete" && !isObject(fields.incomplete_details) || fields.status === "failed")) found.push(fields.status as string);
-  // Anthropic, Ollama and OpenTelemetry put the reason beside the message.
-  const holds = part || typeof fields.role === "string" || isObject(fields.message) || fields.done === true;
+  // Anthropic, Ollama and OpenTelemetry put the reason beside the message, Gemini beside its content, Bedrock beside its output and most SDKs beside the usage.
+  const { content, output, message } = fields, holds = part || typeof fields.role === "string" || isObject(message) || fields.done === true || isObject(content) && (Array.isArray(content.parts) || typeof content.role === "string")
+    || isObject(output) && isObject(output.message) || USAGE.some(key => isObject(fields[key]));
   if (holds) for (const [key, item] of Object.entries(fields)) if (FINISH_KEY.test(key)) collectReasons(item, found);
   for (const key of PARTS) if (fields[key] && typeof fields[key] === "object") nestedFinish(fields[key], found, true, depth + 1);
 }
@@ -201,9 +202,12 @@ export function readFinish(attributes: Fields, output: string | null, indexed = 
   for (const list of [indexed.get("gen_ai.completion"), indexed.get("llm.output_messages")]) if (list) nestedFinish(list, found, true);
   return [...new Set(found)];
 }
-/** The text that a model call wrote, whichever attribute holds it. */
-export function readReply(attributes: Fields, output: string | null): string {
-  return readExchange(attributes, { input: null, output }).output.flatMap(part => part.type === "text" ? [part.text] : []).join("\n");
+/** The text that a model call wrote, whichever attribute holds it, and whether it asked for a tool. */
+export function readReply(attributes: Fields, output: string | null): { text: string; asks: boolean } {
+  // The input repeats the whole conversation in every call, and it is not needed here.
+  const own = Object.fromEntries(Object.entries(attributes).filter(([key]) => !INPUT_KEYS.includes(key) && !TOOL_KEYS.includes(key) && !/^(?:gen_ai\.prompt|llm\.input_messages|llm\.tools|llm\.request\.functions)\./.test(key)));
+  const parts = readExchange(own, { input: null, output }).output;
+  return { text: parts.flatMap(part => part.type === "text" ? [part.text] : []).join("\n"), asks: parts.some(part => part.type === "request") };
 }
 function definitions(value: unknown, found: Map<string, ToolDefinition>, depth = 0): void {
   if (depth > 5) return;

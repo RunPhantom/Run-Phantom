@@ -341,7 +341,7 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     inputTokens: metric(group, "inputTokens"), outputTokens: metric(group, "outputTokens"), costUsd: metric(group, "cost") }));
   if (groups.size > models.length) { truncated = true; warn("Provider/model evidence list was bounded."); }
   const ending = runEnding({ agents: new Set(agentRoots.map((view) => view.row.id)), // The last own model call only stands in for a reply that nobody recorded.
-    reply: source === "agentRoot" || source === "selected" ? { value: safeOutput.value, spanId: selected!.row.id } : { value: null, spanId: null },
+    reply: source === "agentRoot" || source === "selected" ? { value: selected!.output, spanId: selected!.row.id } : { value: roots.length === 1 && roots[0].row.span_type !== "LLM_GENERATION" ? roots[0].output ?? (typeof roots[0].attrs["output.value"] === "string" ? roots[0].attrs["output.value"] : null) : null, spanId: null },
     steps: views.map((view) => ({ id: view.row.id, type: view.row.span_type, failed: view.error, started: view.started, ended: view.ended, above: ancestry.get(view.row.id)!.map((ancestor) => ancestor.row.id),
       attributes: view.attrsAvailable ? view.attrs : wholeAttributes(view.row), output: view.output })) });
   if (complete && ending !== "finished") warn(endingGap({ ending })!);
