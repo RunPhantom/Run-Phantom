@@ -10,7 +10,6 @@ import { Button } from "../ui/button";
 import { Select } from "../ui/input";
 import { Skeleton } from "../ui/skeleton";
 import { CopyFixBrief } from "./CopyFixBrief";
-import { ceilUsd, usd } from "../evaluations/judge-text";
 import type { FailedCase } from "./answers";
 import { JudgeAgreement, judgeCalls, judgeQuestion, type Agreement } from "./JudgeAgreement";
 import { write, type SetupDraft, type Written } from "./draft";
@@ -38,7 +37,7 @@ export function FixCheckSetup({ runId, sources, draft, onDraft, onStarted, onSho
   const reads = useMemo(() => written.map(item => readCheck(expandRule(item.rule))), [written]);
   const built = useMemo(() => {
     const open = reads.find(read => !read.ok);
-    return open && !open.ok ? { rules: null, problem: open.problem } : { rules: reads.flatMap(read => read.ok ? [read.rule] : []), problem: !reads.length ? "Add at least one check." : loose ? "Correct the text that is not part of a check yet." : null };
+    return open && !open.ok ? { rules: null, problem: open.problem } : { rules: reads.flatMap(read => read.ok ? [read.rule] : []), problem: !reads.length ? "Add at least one check." : loose ? "You typed text that was not added to its check. Add it or clear it." : null };
   }, [reads, loose]);
   const saved = sources.find(item => keyOf(item) === chosen), own = !saved;
   const source = useMemo<FixCheckSource | null>(() => saved ? toSource(saved, runId) : built.rules?.length ? { kind: "rules", runId, rules: built.rules } : null, [saved, built, runId]);
@@ -48,11 +47,11 @@ export function FixCheckSetup({ runId, sources, draft, onDraft, onStarted, onSho
     refetchInterval: query => query.state.data?.busy ? 2000 : false });
   const current = !!plan.data && !plan.isPlaceholderData && settled === source;
   const calls = plan.data ? judgeCalls(plan.data.judge, runs) : 0, question = calls ? judgeQuestion(plan.data!, runs) : "";
-  const [answer, setAnswer] = useState<{ question: string; value: Agreement | null }>({ question: "", value: null }), agreed = answer.question === question ? answer.value : null, busy = plan.data?.busy ?? null, minimum = plan.data?.judge.limit?.minimumUsd ?? 0;
+  const [answer, setAnswer] = useState<{ question: string; value: Agreement | null }>({ question: "", value: null }), agreed = answer.question === question ? answer.value : null, busy = plan.data?.busy ?? null;
   // One key per question that the person agreed to, so a repeated press or a lost answer cannot run the agent twice.
   const request = useMemo<FixCheckRequest | null>(() => source ? { source, runs, operationKey: operationKey(), allowSideEffects: true, ...(agreed === "unlimited" ? { allowModelJudges: true as const } : agreed ? { judgeConsent: agreed } : {}) } : null, [source, runs, agreed]);
   const start = useMutation({ mutationFn: (value: FixCheckRequest) => fixLoopApi.start(value), retry: (count, error) => count < 1 && !(error instanceof ApiError), onSuccess: onStarted });
-  const reason = own && built.problem ? built.problem : plan.isError ? errorText(plan.error) : !current ? "Reading the original run." : plan.data!.problem ?? (busy ? `A fix check of ${busy.runName} is running. Only one can run at a time.` : calls && !agreed ? "Agree to the model judge first." : agreed && agreed !== "unlimited" && agreed.maxCostUsd < minimum ? `Raise the cost limit to at least ${usd(ceilUsd(minimum))}. Less cannot pay for one answer of the judge.` : null);
+  const reason = own && built.problem ? built.problem : plan.isError ? errorText(plan.error) : !current ? "Reading the original run." : plan.data!.problem ?? (busy ? `A fix check of ${busy.runName} is running. Only one can run at a time.` : calls && !agreed ? "Agree to the model judge first." : null);
 
   const blocked = plan.isError || current && (!!plan.data?.problem || !!busy);
   return <>

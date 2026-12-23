@@ -265,6 +265,7 @@ test("copies the brief, or shows it when the browser refuses", async ({ page, co
   await open(page, answers);
   await page.getByRole("button", { name: "Copy fix brief" }).click();
   await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Copied" })).toBeFocused();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(answers.brief);
   await page.evaluate(() => { navigator.clipboard.writeText = () => Promise.reject(new Error("refused")); });
   await page.getByRole("button", { name: /Copied|Copy fix brief/ }).click();
@@ -348,4 +349,19 @@ test("an answer of other checks is found again, and one on screen stays there", 
   await expect(panel(page).getByRole("heading", { name: "Run 3 of 5" })).toBeVisible();
   answers.overview = overview({ sources: [source], checks: [listed(own)] }); answers.check = own;
   await expect(panel(page).getByRole("heading", { name: "Fixed 5 of 5" })).toBeVisible();
+});
+
+test("a check that starts elsewhere does not take the form away", async ({ page }) => {
+  const other = { ...states.fixed, id: "check-1" }, mine = { ...source, caseId: "case-2", caseName: "Never refunds alone" }, answers: Answers = { overview: overview({ sources: [mine, source], checks: [listed(other)] }), check: other };
+  await open(page, answers);
+  await page.getByRole("button", { name: "1 case left to check" }).click();
+  await panel(page).getByRole("radio", { name: /Other checks/ }).check();
+  await panel(page).getByRole("button", { name: "Add check" }).click();
+  await page.getByRole("dialog", { name: "Add a check" }).getByRole("button", { name: /^Response contains some text/ }).click();
+  await panel(page).getByLabel("Text", { exact: true }).last().fill("paid");
+  const running = { ...states.running, id: "check-2" };
+  answers.overview = overview({ sources: [mine, source], checks: [listed(running), listed(other)] }); answers.check = running;
+  await page.evaluate(() => { window.dispatchEvent(new Event("visibilitychange")); });
+  await expect(page.getByRole("button", { name: "Checking the fix", includeHidden: true })).toHaveCount(1);
+  await expect(panel(page).locator("textarea:focus")).toHaveValue("paid");
 });

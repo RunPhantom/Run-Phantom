@@ -22,7 +22,7 @@ export function JudgeAgreement({ plan: { judge, checks }, runs, agreed, onChange
       <span className="font-medium [overflow-wrap:anywhere]">{provider === "local" ? "Local" : PROVIDER_NAMES[provider]}, {model}</span>
       <span className="block text-rp-ink-muted">{provider === "local" ? "Stays on this machine: " : "Receives "}{sentText(sends)}.</span></li>)}</ul>
     {limit?.withoutSystemPrompt && <p className="text-xs leading-5 text-rp-warning">The original run has no captured system prompt, so the judge does not see your agent&apos;s own rules there.</p>}
-    {limit ? <ConsentFields calls={calls} maximumCostUsd={limit.perRunUsd === null ? null : limit.perRunUsd * (runs + (judge.original ? 1 : 0))} targets={targets} onChange={value => onChange(value && { maxCalls: value.maxCalls, maxCostUsd: value.maxCostUsd })} />
+    {limit ? <ConsentFields calls={calls} maximumCostUsd={limit.perRunUsd === null ? null : limit.perRunUsd * (runs + (judge.original ? 1 : 0))} targets={targets} minimumUsd={limit.minimumUsd} onChange={value => onChange(value && { maxCalls: value.maxCalls, maxCostUsd: value.maxCostUsd })} />
       : <label className="flex min-h-11 items-start gap-2.5"><input type="checkbox" checked={agreed} onChange={event => onChange(event.target.checked ? "unlimited" : null)} className="mt-0.5 size-4 shrink-0 accent-[color:var(--rp-blue)]" />
         <span>Send this to {listed([...new Set(targets.map(target => PROVIDER_NAMES[target.provider]))])}. It uses your saved key, and there is no cost limit.</span></label>}
   </div>;

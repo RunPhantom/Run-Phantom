@@ -29,6 +29,8 @@ import { boundedText, EvaluationError, fields, object, parseId, parseJudgeConsen
 interface Row { id: string; operation_key: string; request_digest: string; status: FixCheckView["status"]; run_id: string | null; record: string | null; created_at: number }
 /** Everything that a clear must remove. */
 interface CheckRecord extends Omit<FixCheckView, "id" | "status" | "createdAt" | "result" | "progress"> {
+  /** So that a failure rate is not taken over from another question. */
+  expected: string | null;
   result: FixCheck;
   progress: { step: NonNullable<FixCheckView["progress"]>["step"]; repeat: number; startedAt: number } | null;
   /** What each graded run looked like and the ID it was given, so that later steps and a second trace are noticed. */
@@ -40,7 +42,7 @@ interface CheckRecord extends Omit<FixCheckView, "id" | "status" | "createdAt" |
 export interface RunnerTiming { waitMs: number; quietMs: number; lateMs: number; callMs: number; errorWaitMs: number }
 /** A trace exporter may hold steps back for five seconds, so the last repeat is looked at once more after that. A model judge waits as long, because its answer is paid for once. */
 const TIMING: RunnerTiming = { waitMs: 30_000, quietMs: 2_000, lateMs: 6_000, callMs: L.CALL_MS, errorWaitMs: 5_000 };
-const SETUP_HELP = "Run /setup-agent-replay in the agent's repository, then try again.";
+const SETUP_HELP = "In your coding agent, open the repository of this agent and run /setup-agent-replay. Then try again.";
 
 function runCount(value: unknown): number {
   if (typeof value !== "number" || !Number.isSafeInteger(value) || value < 1 || value > L.MAX_RUNS) throw new EvaluationError(`Choose 1 to ${L.MAX_RUNS} runs`);
@@ -111,12 +113,12 @@ interface Graded { repeat: Repeat; detail: FixCheckRepeat; state: string | null;
 const UNANSWERED: ReadonlySet<string | undefined> = new Set(["agent_timeout", "agent_unreachable", "agent_bad_response"]);
 /** What a gateway says when it gives up on an agent that goes on. */
 const STILL_WORKING: ReadonlySet<number | undefined> = new Set([408, 502, 503, 504]);
-/** The judge was asked and gave no answer, or could not be asked. That a run itself lacks evidence is another matter. */
+/** A judge check without an answer. When a run lacks the evidence for it but failed another check, that failure still counts and the repeats go on. */
 function silentJudge({ case: { rules, input, expectedAnswer }, checks, snapshot }: CaseResult): RuleResult | undefined {
   return checks.find((check, index) => {
     const rule = rules[index];
     if (rule.kind !== "rubric" || check.status !== "inconclusive" || check.requirements) return false;
-    return (evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION ? judgeEvidence(rule, snapshot, input, expectedAnswer).gap : scoreGap(snapshot, input)) === null;
+    return !checks.some(item => item.status === "fail") || (evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION ? judgeEvidence(rule, snapshot, input, expectedAnswer).gap : scoreGap(snapshot, input)) === null;
   });
 }
 const sentence = (text: string) => /[.!?]$/.test(text) ? text : `${text}.`;
@@ -248,7 +250,7 @@ export class FixCheckRunner {
     const { result } = original, before = this.#failedBefore(result);
     const record: CheckRecord = { completedAt: null, runId: result.runId, runName: original.runName, agent: shown(original.agent), source: request.source, planned: request.runs, caseName: request.source.kind === "rules" ? null : result.caseName, checks: gradedChecks(result),
       progress: { step: original.unanswered.length ? "original" : "agent", repeat: 0, startedAt: Date.now() }, repeats: [], result: unread(fixCheck({ original: { result, signature: null, code: null }, planned: request.runs, repeats: [], before }), original.unanswered.length > 0),
-      code: null, codeProblem: null, changedDuring: [], judgeSpend: null, problem: null, savedCase: null, evidence: {}, outputSpanId: original.outputSpanId, oneVersion: false };
+      code: null, codeProblem: null, changedDuring: [], judgeSpend: null, problem: null, savedCase: null, evidence: {}, outputSpanId: original.outputSpanId, oneVersion: false, expected: expectedOf(result) };
     this.#db.transaction(() => {
       this.#db.query(`UPDATE evaluation_fix_checks SET record=NULL,run_id=NULL WHERE id IN (SELECT id FROM evaluation_fix_checks WHERE record IS NOT NULL AND status<>'running' ORDER BY created_at DESC,id LIMIT -1 OFFSET ?)`).run(L.RECORDS - 1);
       this.#db.query("INSERT INTO evaluation_fix_checks(id,operation_key,request_digest,status,run_id,record,created_at) VALUES(?,?,?,'running',?,?,?)")
@@ -256,7 +258,7 @@ export class FixCheckRunner {
     }).immediate();
     const job: Job = { id, abort: new AbortController(), stopAs: "cancelled", done: Promise.resolve(), spent: () => null };
     this.#job = job;
-    job.done = this.#run(job, original, request.runs, before, judge, generation).catch(error => {
+    job.done = this.#run(job, original, request, before, judge, generation).catch(error => {
       if (!job.abort.signal.aborted) console.error("[runphantom] A fix check stopped.", error);
       this.#write(id, job.abort.signal.aborted ? job.stopAs : "interrupted", record => {
         // The call that was cut off was sent, so it counts too.
@@ -267,8 +269,14 @@ export class FixCheckRunner {
     return this.#view(this.#row(id));
   }
 
-  async #run(job: Job, original: Original, planned: number, before: { runs: number; failed: number } | null, judge: Judge | null, generation: symbol): Promise<void> {
+  async #run(job: Job, original: Original, { runs: planned, judgeConsent }: FixCheckRequest, before: { runs: number; failed: number } | null, judge: Judge | null, generation: symbol): Promise<void> {
     const { signal } = job.abort, { result } = original, caseItem = result.case;
+    /** Why the next run could not be graded any more, so that the agent does not act for nothing. */
+    const spentUp = (): string | null => {
+      if (!judgeConsent || !original.minimumUsd) return null;
+      const { chargedMicrousd, heldMicrousd } = this.#context.spend.operation(job.id), left = judgeConsent.maxCostUsd - (chargedMicrousd + heldMicrousd) / 1_000_000;
+      return left < original.minimumUsd ? `The cost limit has $${Math.max(0, left).toFixed(4)} left, and one answer of the model judge can cost up to $${(Math.ceil(original.minimumUsd * 10_000) / 10_000).toFixed(4)}.` : null;
+    };
     const current = () => { signal.throwIfAborted(); this.#context.authority.assertCurrent(generation); };
     const save = (change: (record: CheckRecord) => void) => { current(); this.#write(job.id, "running", change); };
     const end = (change: (record: CheckRecord) => void) => { current(); this.#write(job.id, "completed", change); };
@@ -284,6 +292,8 @@ export class FixCheckRunner {
     if (problem || silent) { end(record => { record.checks = gradedChecks(result); record.judgeSpend = spent(); record.problem = silent ? `The model judge could not decide about the original run. ${sentence(silent.reason)}` : problem; record.result = unread(fixCheck({ original: first, planned, repeats: [], before }), !!silent); }); return; }
     save(record => { record.checks = gradedChecks(result); record.progress = { step: "agent", repeat: 0, startedAt: Date.now() }; });
 
+    const empty = spentUp();
+    if (empty) { end(record => { record.judgeSpend = spent(); record.problem = empty; }); return; }
     // The folder of the agent is known only once it answers. This may start it, which the person has agreed to.
     const endpoint = await untilStopped(ensureAgentEndpointDetailed(original.agent), signal);
     current();
@@ -330,6 +340,7 @@ export class FixCheckRunner {
       else if (!graded.repeat.result && !last) stopped = `Stopped after ${index + 1} of ${planned}, because a run without a trace proves nothing.`;
       else if (refused && !last) stopped = `Stopped after ${index + 1} of ${planned}, because the model judge gave no answer. ${sentence(refused.reason)}`;
       else if (changedDuring.length && !last) stopped = `Stopped after ${index + 1} of ${planned}.`;
+      if (!last && !stopped) { const empty = spentUp(); if (empty) stopped = `Stopped after ${index + 1} of ${planned}. ${empty}`; }
       save(fill);
     }
 
@@ -420,7 +431,7 @@ export class FixCheckRunner {
     if (!parent) return null;
     const record = this.#record(parent), { counts, headline } = withLateRuns(record.result, this.#lateRuns(parent, record));
     const sameChecks = stable(record.checks.map(check => check.rule)) === stable(original.case.rules);
-    return parent.status === "completed" && sameChecks && record.oneVersion && headline !== "Could not check" && counts.fail ? { runs: counts.pass + counts.fail, failed: counts.fail } : null;
+    return parent.status === "completed" && sameChecks && record.expected === expectedOf(original) && record.oneVersion && headline !== "Could not check" && counts.fail ? { runs: counts.pass + counts.fail, failed: counts.fail } : null;
   }
   #parent(runId: string): Row | null {
     return this.#db.query("SELECT f.* FROM evaluation_fix_checks f,json_each(f.record,'$.repeats') r WHERE f.record IS NOT NULL AND json_extract(r.value,'$.runId')=? ORDER BY f.created_at DESC LIMIT 1").get(runId) as Row | null;
@@ -445,7 +456,7 @@ export class FixCheckRunner {
   }
   runsUpdated(runIds: readonly string[]): void { for (const id of runIds) this.#states.delete(id); }
   #view(row: Row): FixCheckView {
-    const record = this.#record(row), { evidence: _evidence, outputSpanId: _outputSpanId, oneVersion: _oneVersion, result: saved, progress, ...rest } = record;
+    const record = this.#record(row), { evidence: _evidence, outputSpanId: _outputSpanId, oneVersion: _oneVersion, expected: _expected, result: saved, progress, ...rest } = record;
     const settled = withLateRuns(saved, this.#lateRuns(row, record)), result = row.status === "completed" ? settled : withoutProof(settled), { verdict, headline, counts, before, notes } = result;
     return { id: row.id, status: row.status, createdAt: row.created_at, ...rest, progress: progress && { step: progress.step, repeat: progress.repeat, elapsedMs: Math.max(0, Date.now() - progress.startedAt) }, result: { verdict, headline, counts, before, notes },
       repeats: rest.repeats.map((item, index) => ({ ...item, ...(result.repeats[index] !== saved.repeats[index] ? { status: result.repeats[index].status, failure: null, problem: result.repeats[index].problem } : {}) })) };
@@ -509,6 +520,8 @@ export class FixCheckRunner {
   }
 }
 
+/** Identifies the expected answer that a judge compared with. Null when no check reads one. */
+const expectedOf = ({ case: { rules, expectedAnswer } }: CaseResult): string | null => expectedAnswer && rules.some(rule => rule.kind === "rubric" && rule.evidence?.expectedAnswer) ? digest(expectedAnswer) : null;
 function gradedChecks({ case: { rules }, checks }: CaseResult): GradedCheck[] {
   return rules.map((rule, index) => { const { status, reason, actual, expected, spanIds, requirements } = checks[index]; return { rule, status, reason, actual, expected, spanIds, ...(requirements ? { requirements } : {}), judge: isRubric(rule) }; });
 }
@@ -520,15 +533,16 @@ const ROOM_FOR_LONGER_RUNS = 2;
 /** What the judge checks would send and cost, and why asking them would be pointless. */
 function judgePlan(base: CaseResult, unanswered: readonly number[]): { plan: FixCheckPlan["judge"]; minimumUsd: number; problem: string | null } {
   const targets: JudgeLimit["targets"] = [];
+  const finished = base.snapshot.complete && base.snapshot.output.complete;
   let perRun: number | null = 0, minimum = 0, count = 0, limited = false, withoutSystemPrompt = false, problem: string | null = null;
   for (const [index, rule] of base.case.rules.entries()) {
     if (rule.kind !== "rubric") continue;
     const version = evaluatorVersion(rule), planned = planCheck(rule, base), cost = planned.gap === null ? planned.ceiling : callCeiling(rule, USUAL_PROMPT_BYTES, USUAL_OUTPUT_TOKENS);
     count++; limited ||= version === EVIDENCE_RUBRIC_EVALUATOR_VERSION; withoutSystemPrompt ||= planned.gap === null && planned.evidence && !planned.systemPrompt;
     perRun = perRun === null || cost === null ? null : perRun + cost;
-    if (planned.gap === null) minimum = Math.max(minimum, planned.ceiling ?? 0);
-    // Without a key or a local model, every new run would act on real data and still end without an answer.
-    problem ??= (missingKey(rule) && `Add your ${rule.provider === "anthropic" ? "Anthropic" : "OpenAI"} key in Settings first. The model judge needs it.`) ?? (planned.gap !== null && (rule.provider === "local" || unanswered.includes(index)) ? `A model judge cannot read the original run. ${planned.gap}.` : null);
+    minimum = Math.max(minimum, (planned.gap === null ? planned.ceiling : callCeiling(rule, 1, 512)) ?? 0);
+    // What a finished run lacks, such as a system prompt, the next one will lack too. Without a key or a local model, every new run would act on real data and still end without an answer.
+    problem ??= (missingKey(rule) && `Add your ${rule.provider === "anthropic" ? "Anthropic" : "OpenAI"} key in Settings first. The model judge needs it.`) ?? (planned.gap !== null && (rule.provider === "local" || unanswered.includes(index) || finished) ? `A model judge cannot read the original run. ${planned.gap}.` : null);
     const known = targets.find(item => item.provider === rule.provider && item.model === rule.model), sends = judgeInputs(rule, version);
     if (known) known.sends = [...new Set([...known.sends, ...sends])]; else targets.push({ provider: rule.provider, model: rule.model, sends });
   }

@@ -11,6 +11,9 @@ export function CopyFixBrief({ experimentId, caseId, variant = "secondary", size
   const key = `${experimentId}\n${caseId}`, current = useRef(key), timer = useRef<ReturnType<typeof setTimeout>>(undefined), id = useId(), button = useRef<HTMLButtonElement>(null);
   current.current = key;
   useEffect(() => { setState("idle"); setError(""); setText(null); return () => clearTimeout(timer.current); }, [key]);
+  // The button cannot hold the focus while it is busy.
+  const wasBusy = useRef(false);
+  useEffect(() => { if (state !== "busy" && wasBusy.current && document.activeElement === document.body && text === null) button.current?.focus(); wasBusy.current = state === "busy"; }, [state, text]);
   const copy = async () => {
     setState("busy"); setError("");
     let brief: string;
