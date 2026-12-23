@@ -12,7 +12,7 @@ const command = process.env.RUNPHANTOM_TEST_BINARY ? [process.env.RUNPHANTOM_TES
 const until = (done: () => boolean) => poll(() => Promise.resolve(done()), value => value);
 const at = (name: string) => path.join(directory, name);
 const save = (name: string, value: unknown) => { writeFileSync(at(name), typeof value === "string" ? value : JSON.stringify(value, null, 2)); return at(name); };
-const start = (args: string[], url = origin()) => Bun.spawn([...command, "eval", "play", ...args, "--url", url], { cwd: directory, stdout: "pipe", stderr: "pipe", env: { HOME: os.homedir(), PATH: process.env.PATH! } });
+const start = (args: string[], url = origin()) => Bun.spawn([...command, "eval", "play", "--url", url, ...args], { cwd: directory, stdout: "pipe", stderr: "pipe", env: { HOME: os.homedir(), PATH: process.env.PATH! } });
 async function ended(child: ReturnType<typeof start>) {
   const [code, out, err] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
   return { code, out, err };
@@ -72,6 +72,15 @@ await play({
     assert.match(failed.out, /FAILED {2}Hello\n {10}Turn 2: .+\n {10}http:\/\/127\.0\.0\.1:\d+\/evaluations\/conversations\/[\w-]+\?play=[\w-]+/);
     assert.deepEqual((await saved()).map(item => item.version), [2]);
 
+    // Any saved conversation plays from its own indented file, and a name can look like an option or a file.
+    const values = Array.from({ length: 100 }, (_, index) => index), big: ScenarioV2 = { format: "runphantom-scenario/v2", name: "--big.json", turns: Array.from({ length: 12 }, () => ({ user: "Hi", rules: [has("ok"), ...Array.from({ length: 7 }, (): Rule => ({ kind: "jsonPath", path: "$.a", equals: [values, values] }))] })) };
+    const large = save("big.json", big); assert(readFileSync(large).length > 256 * 1024);
+    const before = Number(calls.length); await expectCode(1, [large, ...GO], /FAILED {2}--big\.json|unknown {2}--big\.json/); await expectCode(1, [...GO, "--", "--big.json"], /--big\.json/); assert.equal(calls.length, before + 2);
+    await expectCode(2, [...GO, "--", "-h"], /No saved conversation is called “-h”/);
+    // A name from a file cannot repaint the terminal.
+    const odd = await expectCode(1, [save("odd.json", script("Odd\u001b[1A\u001b[2K", ["Hi", "refund"])), ...GO], /FAILED {2}Odd/);
+    assert.doesNotMatch(`${odd.out}${odd.err}`, /\p{Cc}(?<!\n)/u);
+
     // A second conversation with the same name leaves open which one is meant.
     await api<ScenarioRevision>("/api/evaluations/scenarios", 201, script("Hello", ["Hi", "ok"]));
     await expectCode(2, ["Hello", ...GO], /2 saved conversations are called “Hello”/);
@@ -130,6 +139,11 @@ await play({
     const running = (await history()).items.find(item => item.status === "running")!;
     await api<ConversationRecord>(`/api/evaluations/conversations/${running.id}/cancel`, 200, {});
     const other = await again; assert.equal(other.code, 2); assert.match(other.err, /was stopped, so there is no result/);
+    // Deleted by someone else while an earlier one is played.
+    agent.reply = async body => { const item = (await saved()).find(({ name }) => name === "Other"); if (item) await fetch(`${origin()}/api/evaluations/scenarios/${item.scenarioId}`, { method: "DELETE" }); await record(body, "ok"); };
+    const sent = calls.length;
+    await expectCode(2, [save("first.json", script("First", ["Hi", "ok"])), save("other.json", script("Other", ["Hi", "ok"])), ...GO], /Other was deleted while this command ran/);
+    assert.equal(calls.length, sent + 1);
     policy(["local"], false);
     await expectCode(2, [file, ...GO], /local is not ready/);
   },

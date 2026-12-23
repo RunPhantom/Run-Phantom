@@ -7,6 +7,11 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Added
 
+- **Conversations from the command line.** `runphantom eval play` plays saved
+  conversations or files against a local agent, each up to ten times, names the
+  turn that failed and ends with exit code 0, 1 or 2. It writes JSON and JUnit
+  reports without messages. **Download file** saves the script of a conversation.
+  ([#257](https://github.com/RunPhantom/Run-Phantom/pull/257))
 - **Approved baselines, regrading and one release gate.** Approve a result as
   the baseline of its dataset, change checks and regrade saved evidence without
   running the agent again, and read one release decision that the page, the
