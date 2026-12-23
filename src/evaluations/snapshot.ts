@@ -150,6 +150,14 @@ function replyAround(views: readonly SpanView[], ancestry: ReadonlyMap<string, r
   return highest.length === 1 && own.every((view) => ancestry.get(view.row.id)!.includes(highest[0])) ? { value: outputOf(highest[0]), holder: highest[0].row.id } : { value: null, holder: null };
 }
 
+/** Whether an agent that began after `first` had ended was given the same question. One that judges, guards or names the answer is asked something else. */
+function takesOver(first: SpanView, agents: readonly SpanView[], calls: readonly SpanView[], ancestry: ReadonlyMap<string, readonly SpanView[]>): boolean {
+  const questions = (agent: SpanView) => calls.filter((call) => !isReplyless(call.attrs, call.output) && ancestry.get(call.row.id)!.includes(agent)).flatMap(({ normalized }) =>
+    normalized.kind === "llm" ? normalized.messages.flatMap(({ role, content }) => role === "user" && typeof content === "string" && content.trim() ? [content.trim()] : []) : []);
+  const own = new Set(questions(first));
+  return own.size > 0 && agents.some((agent) => agent !== first && agent.started !== null && agent.started >= first.ended! && questions(agent).some((question) => own.has(question)));
+}
+
 /** Build one immutable evaluation view from bounded SQL rows; never fetches data or contacts a provider. */
 export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanId?: string): Snapshot {
   parseId(run.id);
@@ -295,8 +303,8 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     source = "selected";
   } else {
     const rootOutputs = agentsWith("output").filter((view) => view.complete);
-    // An agent that asked a model after this one had ended had the last word, whether its step holds it or not.
-    const overtaken = rootOutputs.length === 1 && agentRoots.some((view) => view !== rootOutputs[0] && view.started !== null && view.started >= rootOutputs[0].ended! && mainGenerations.some((call) => ancestry.get(call.row.id)!.includes(view)));
+    // Another agent can take the question over after this one has ended, and then has the last word, whether its step holds it or not.
+    const overtaken = rootOutputs.length === 1 && takesOver(rootOutputs[0], agentRoots, mainGenerations, ancestry);
     if (rootOutputs.length === 1 && !overtaken) { selected = rootOutputs[0]; source = "agentRoot"; }
     else if (rootOutputs.length > 1) warn("Multiple agent roots contain output; select the intended response span.");
     else if (generationProvenanceKnown) {

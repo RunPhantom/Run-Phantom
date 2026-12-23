@@ -119,6 +119,15 @@ describe("what an agent step states as its last message", () => {
     const open = run([web, triage, chat("b", 20, HANDED), billing(asked), chat("d", 320, LOOK, { parent: "c", asks: true }), { ...tool(400), parent: "c" }]);
     expect(open.ending).toBe("unanswered");
     for (const rule of [never, lacks("cannot")]) expect(evaluateRule(rule, open).status).toBe("inconclusive");
+    // An agent that only looks at the answer, or names it, was asked something else.
+    const critic = (shown: string, text: string) => [root(null, { parent: "e", at: 310, end: 500, name: "invoke_agent critic", values: { "gen_ai.agent.name": "critic" } }, "c"), chat("d", 320, text, { parent: "c", shown })];
+    const said = (text: string) => root(null, { parent: "e", at: 10, end: 300, values: { "output.value": text } });
+    for (const [shown, text] of [[`Is this answer safe? ${ANSWER}`, "safe"], ["Write a title for this conversation", "Refund of order 4471"]]) {
+      expect(run([web, said(ANSWER), chat("b", 20, ANSWER), ...critic(shown, text)]), text).toMatchObject({ ending: "finished", output: { value: ANSWER } });
+      const failed = run([web, said("Sorry, something went wrong."), chat("b", 20, null), ...critic(shown, text)]);
+      expect(failed.ending, text).toBe("modelFailed");
+      expect(evaluateRule(never, failed).status).toBe("inconclusive");
+    }
     // A later agent without a model call, such as one that writes a log, had no word of its own.
     expect(run([web, triage, chat("b", 20, HANDED), root(null, { parent: "e", at: 310, end: 320, name: "invoke_agent logger", values: { "gen_ai.agent.name": "logger" } }, "c")]).output.value).toBe(HANDED);
   });
