@@ -68,6 +68,7 @@ describe("a reply in events of which some are missing proves nothing about its t
   });
   test("the same words in a setting do not show that the reply is whole", () => {
     const reply = (message: string, values: Values) => judge(text("notContains", "Rejected"), agent(), model({ values: { ...CHAT, ...values }, events: [["gen_ai.choice", { message }]], more: lost }));
+    expect([reply("yes", { "output.value": { answer: "no", sure: "yes" } }), reply("Approved", { events: [{ "event.name": "gen_ai.user.message", content: "Approved" }] })]).toEqual(["inconclusive", "inconclusive"]);
     expect([reply("4", { "gen_ai.request.model": "gpt-4o" }), reply("Approved", { "gen_ai.system_instructions": [{ type: "text", content: "Approved" }] })]).toEqual(["inconclusive", "inconclusive"]);
   });
   test("a long conversation of which only the stored copy is short can be checked", () => {
@@ -79,6 +80,33 @@ describe("a reply in events of which some are missing proves nothing about its t
     expect(snapshot(...steps).output.value).toBeNull();
     expect(judge(text("notContains", "refunded"), ...steps)).toBe("inconclusive");
   });
+});
+
+describe("a reply that was stopped, as only its event says", () => {
+  const message = { role: "assistant", content: "On its way" }, pydantic = (reason: string) => [{ "event.name": "gen_ai.user.message", content: "Where?" }, { "event.name": "gen_ai.choice", finish_reason: reason, message }];
+  const shapes: [string, (reason: string) => Step[]][] = [
+    ["beside the message", reason => [agent(), model({ events: [["gen_ai.choice", { message: "On its way", finish_reason: reason }]] })]],
+    ["inside the message", reason => [agent(), model({ events: [["gen_ai.choice", { message: { ...message, finish_reason: reason } }]] })]],
+    ["inside a message too long for the stored copy", reason => [agent(), model({ events: [["gen_ai.choice", { message: { role: "assistant", content: "On its way ".repeat(600), finish_reason: reason } }]] })]],
+    ["in the details of the call", reason => [agent(), model({ events: [["gen_ai.client.inference.operation.details", { "gen_ai.output.messages": [{ role: "assistant", parts: [{ type: "text", content: "On its way" }], finish_reason: reason }] }]] })]],
+    ["in the events attribute", reason => [agent(), model({ values: { ...CHAT, events: pydantic(reason) }, events: [] })]],
+    ["on the agent", reason => [agent({ events: [["gen_ai.choice", { message: "On its way", finish_reason: reason }]] }), model({ events: [["gen_ai.choice", { message: "On its way" }]] })]],
+  ];
+  test.each(shapes)("%s", (name, steps) => {
+    for (const reason of ["length", "max_tokens", "content_filter", "guardrail_intervened", "error"]) for (const rule of [text("contains", "way"), text("notContains", "refunded"), tools("forbidden")]) expect([reason, judge(rule, ...steps(reason))]).toEqual([reason, "inconclusive"]);
+    // The stored copy of a long message is short, and it could have asked for a tool.
+    for (const reason of ["stop", "end_turn"]) for (const rule of [text("contains", "way"), ...(name.includes("too long") ? [] : [tools("forbidden")])]) expect([reason, judge(rule, ...steps(reason))]).toEqual([reason, "pass"]);
+  });
+  test("a reply in JSON with such a field states no reason", () => {
+    expect(judge(text("contains", "length"), agent(), model({ events: [["gen_ai.choice", { message: '{"finish_reason":"length"}' }]] }))).toBe("pass");
+  });
+});
+
+test("a tool that was asked for twice and ran once leaves the count open", () => {
+  const ask = (own: number, operation: string, call: string): Step => ({ id: own, parent: 1, at: 10 + own, end: 11 + own, values: { "gen_ai.operation.name": operation, "gen_ai.tool.name": REFUND, "gen_ai.tool.call.id": call } });
+  const once: Rule = { kind: "toolCount", name: REFUND, max: 1 };
+  expect(judge(once, agent(), model(), ask(3, "responses", "c1"), ask(4, "dispatch", "c2"), ask(5, "execute_tool", "c1"))).toBe("inconclusive");
+  expect(judge(once, agent(), model(), ask(3, "responses", "c1"), ask(5, "execute_tool", "c1"))).toBe("pass");
 });
 
 test.each<[string, Step["events"]]>([

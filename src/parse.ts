@@ -1,6 +1,6 @@
 import { normalizeOtelId } from "./ids";
 import { inferSpanType, type CaptureVisibilityV1 } from "./spans/adapters/capture-visibility";
-import type { SpanEventInput } from "./spans/adapters/library-messages";
+import { eventFinishReasons, type SpanEventInput } from "./spans/adapters/library-messages";
 import { surroundingPayload } from "./spans/adapters/library-spans";
 import { normalizeSpan } from "./spans/normalize";
 import type { NormalizedSpan } from "./spans/normalized";
@@ -329,6 +329,9 @@ export function parseOtlpRequest(body: any, ambiguousTags?: WeakSet<object>): Pa
         const runPhantomSpanKind = getAttr(attrs, "runphantom.span.kind") as string | undefined;
         const legacyToolName = first(attrs, "ai.toolCall.name", "tool.name", "lk.function_tool.name");
         const spanType = inferSpanType(operationId, traceloopKind, typeof legacyToolName === "string" && !!legacyToolName, runPhantomSpanKind, allAttrs);
+        // The reply is read from the events too. Without the reason beside it, a reply that was cut off looks finished.
+        const finish = spanType === "TOOL_CALL" || allAttrs["gen_ai.response.finish_reasons"] !== undefined ? [] : eventFinishReasons(events);
+        if (finish.length) allAttrs["gen_ai.response.finish_reasons"] = JSON.stringify(finish);
         const toolName = legacyToolName ?? (spanType === "TOOL_CALL" ? getAttr(attrs, "gen_ai.tool.name") : undefined);
         const toolCallName = typeof toolName === "string" && toolName ? toolName : undefined;
 

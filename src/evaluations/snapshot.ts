@@ -143,8 +143,8 @@ function isStructural(receipt: string | null, stored: Record<string, unknown>): 
 function hasCutEvents({ row, attrs, output }: SpanView, stored: ModelEvents | null): boolean {
   if (output === null || stored && !stored.replyLost) return false;
   const written = JSON.stringify(output).slice(1, -1);
-  const states = (value: unknown) => typeof value === "string" && (value === output || value.includes(`"${written}"`));
-  if (Object.entries(attrs).some(([key, value]) => (isResponseKey(key) || key === "final_result") && states(value))) return false;
+  if (Object.entries(attrs).some(([key, value]) => (isResponseKey(key) || key === "final_result") && value === output)) return false;
+  if (typeof attrs["gen_ai.output.messages"] === "string" && attrs["gen_ai.output.messages"].includes(`"${written}"`)) return false;
   try { return normalizeStoredSpan({ ...row, output_payload: null }).outputPayload !== output; } catch { return true; }
 }
 

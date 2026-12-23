@@ -1,3 +1,4 @@
+import { eventFinishReasons, recordedEvents } from "../../spans/adapters/library-messages";
 import { parseJsonOrRaw } from "../../spans/adapters/helpers";
 
 /** One thing a model was shown or produced. The order is the order of the conversation. */
@@ -200,6 +201,8 @@ export function readFinish(attributes: Fields, output: string | null, indexed = 
   if (found.length) return found;
   for (const source of [...["gen_ai.output.messages", "output.value", "traceloop.entity.output"].map(key => attributes[key]), output]) nestedFinish(source, found);
   for (const list of [indexed.get("gen_ai.completion"), indexed.get("llm.output_messages")]) if (list) nestedFinish(list, found, true);
+  // Pydantic AI and Logfire write the events of a call to one attribute.
+  if (attributes.events !== undefined) collectReasons(eventFinishReasons(recordedEvents(attributes.events)), found);
   return [...new Set(found)];
 }
 /** The text that a model call wrote, whichever attribute holds it, and whether it asked for a tool. */
