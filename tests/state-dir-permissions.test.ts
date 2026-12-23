@@ -1,5 +1,5 @@
 import { afterAll, expect, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -101,4 +101,22 @@ test.skipIf(process.platform === "win32")("a write-protected database is not mad
   chmodSync(dbPath, 0o444);
   await opens(dbPath);
   expect(mode(dbPath)).toBe(0o400);
+});
+
+test.skipIf(process.platform === "win32")("a database path that names another file leaves that file alone", async () => {
+  const script = path.join(root, "script.sh");
+  writeFileSync(script, "#!/bin/sh\necho this file is not a database, and is long enough for SQLite to say so\n".repeat(4));
+  chmodSync(script, 0o755);
+  expect(await opens(script)).toBe(false);
+  expect(mode(script)).toBe(0o755);
+});
+
+test.skipIf(process.platform === "win32")("a file that a log name links to keeps its mode", async () => {
+  const other = path.join(root, "other.txt"), dbPath = path.join(root, "linked-log.db");
+  writeFileSync(other, "");
+  chmodSync(other, 0o644);
+  symlinkSync(other, `${dbPath}-wal`);
+  await opens(dbPath);
+  expect(mode(other)).toBe(0o644);
+  expect(mode(dbPath)).toBe(0o600);
 });
