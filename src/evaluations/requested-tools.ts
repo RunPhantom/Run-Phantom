@@ -245,8 +245,8 @@ export function toolCoverageGap(spans: readonly ToolEvidenceSpan[]): ToolGap | n
   const otherAgent = onlyOtherAgentsAsked(spans, readings.filter(reading => reading.asked || reading.silentRoot).map(reading => reading.span));
   const noModel = otherAgent || !asked && !readings.some(reading => reading.silentRoot);
   const missing = [requests, ...turns].flatMap(calls => unmatched(calls.map(call => withoutPlace(call, ids)), executed));
-  const unknown = missing.some(call => call.name === null || call.joined) || readings.some(({ response }) => response.length >= MAX_REQUESTS) ? "unnamed"
-    : readings.some(reading => reading.unreadable) ? "unreadable" : noModel ? "noModel" : silent ? "silent" : null;
+  const unknown = readings.some(reading => reading.unreadable) ? "unreadable"
+    : missing.some(call => call.name === null || call.joined) || readings.some(({ response }) => response.length >= MAX_REQUESTS) ? "unnamed" : noModel ? "noModel" : silent ? "silent" : null;
   const ran = new Set(executed.map(call => call.name));
   const mentions = [...new Set(readings.flatMap(reading => [...reading.mentions, ...[...reading.repeated].filter(name => !ran.has(name))]))];
   // The shape gives no id, so not even a recorded run with the same name shows that this was its request.
