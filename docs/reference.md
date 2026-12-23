@@ -95,7 +95,7 @@ it from a price list that is part of the program and works offline.
 
 - `est.` marks an estimate.
 - A `+` after a total means that a part of it has no known price or token count.
-  The real total is higher.
+  The real total can be higher.
 - A call without a known price shows no cost.
 
 **Cost & usage** shows spending and tokens over time, by model and by agent.
