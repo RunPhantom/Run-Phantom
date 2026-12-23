@@ -5,11 +5,16 @@ import { experimentsApi } from "../../api/evaluations-c";
 
 const active = (status: string | undefined) => status === "queued" || status === "running";
 
+/** How often a finished result of agent runs is read again. */
+export const LATE_POLL_MS = 5000;
+
 /** The facts behind one decision. `waiting` reads them again while either side is still being graded. */
-export function useRelease(experimentId: string, baseline: string | undefined, enabled: boolean, waiting = false) {
+export function useRelease(experimentId: string, baseline: string | undefined, enabled: boolean, waiting = false, batch = false) {
   return useQuery({
     queryKey: ["evaluations", "release", experimentId, baseline ?? ""], queryFn: ({ signal }) => experimentsApi.release(experimentId, baseline, signal),
-    enabled, retry: 1, refetchInterval: waiting ? 1000 : false,
+    enabled, retry: 1,
+    // Later steps of an agent run take its result back, so a finished one is looked at again.
+    refetchInterval: waiting ? 1000 : batch ? LATE_POLL_MS : false,
   });
 }
 /** Follows the experiment list, so a result that has just finished is never missing from it. */

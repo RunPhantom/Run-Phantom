@@ -2,7 +2,7 @@ import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { test, expect, REPO_ROOT_PATH } from "./fixtures";
 import {
-  addCheck, createEvaluationDataset, EVALUATION_INPUT, EVALUATION_RUNS, saveCase,
+  addCheck, createEvaluationDataset, EVALUATION_INPUT, EVALUATION_RUNS, reviewRuns, saveCase,
   seedEvaluationRuns, snapshot, startEvaluation,
 } from "./evaluation-fixture";
 import type { Comparison, DatasetRevision, Experiment, Snapshot } from "../../src/evaluations/protocol";
@@ -49,11 +49,11 @@ test("evaluations: user creates a regression case, compares frozen candidates, r
   };
   const startFromUi = async (name: string, runId: string, outcome: "pass" | "fail" | "inconclusive") => {
     await openDataset();
-    await page.getByRole("button", { name: "New experiment", exact: true }).click();
-    const controls = page.getByRole("dialog", { name: "New experiment" }).getByRole("region", { name: "Start experiment", exact: true });
-    await controls.getByRole("textbox", { name: "Experiment name", exact: true }).fill(name);
+    await page.getByRole("button", { name: "Run and compare", exact: true }).click();
+    const controls = page.getByRole("dialog", { name: "Run and compare" }).getByRole("region", { name: "Start experiment", exact: true });
+    await reviewRuns(page, name);
     await controls.getByRole("combobox", { name: "Candidate run for Checkout result", exact: true }).selectOption(runId);
-    const start = controls.getByRole("button", { name: "Start experiment", exact: true });
+    const start = controls.getByRole("button", { name: /^(?:Grade|Compare) \d+ runs?$/ });
     await start.focus();
     await start.press("Enter");
     await expect(results.getByRole("heading", { name, exact: true })).toBeVisible();
@@ -198,9 +198,9 @@ test("evaluations: user resolves ambiguous response selection and sees explicit 
   }], "Visible judge consent");
   await page.goto(`${runPhantom.url}/evaluations/datasets`);
   await page.getByRole("button", { name: "Open dataset Response selection", exact: true }).click();
-  await page.getByRole("button", { name: "New experiment", exact: true }).click();
+  await page.getByRole("button", { name: "Run and compare", exact: true }).click();
   const controls = page.getByRole("region", { name: "Start experiment", exact: true });
-  await controls.getByRole("textbox", { name: "Experiment name", exact: true }).fill("Explicit response selection");
+  await reviewRuns(page, "Explicit response selection");
   await controls.getByRole("combobox", { name: "Candidate run for Checkout result", exact: true }).selectOption(EVALUATION_RUNS.ambiguous);
   await controls.getByRole("button", { name: "Preview candidate for Checkout result", exact: true }).click();
   const candidate = controls.getByRole("region", { name: "Candidate snapshot", exact: true });
@@ -211,17 +211,17 @@ test("evaluations: user resolves ambiguous response selection and sees explicit 
   await expect(candidate.getByText("First parallel response", { exact: true })).toBeVisible();
   await expect(candidate.getByText("Selection: Explicit response span. Complete response.", { exact: true })).toBeVisible();
   await expect(candidate.getByRole("link", { name: "View response span", exact: true })).toHaveAttribute("href", `/runs/${EVALUATION_RUNS.ambiguous}/span/${selectedSpan}`);
-  await controls.getByRole("button", { name: "Start experiment", exact: true }).click();
+  await controls.getByRole("button", { name: /^(?:Grade|Compare) \d+ runs?$/ }).click();
   const results = page.getByRole("region", { name: "Experiment results", exact: true });
   await results.getByRole("button", { name: "Passed Checkout result", exact: true }).click();
   await expect(results.getByRole("article", { name: "Checkout result: pass", exact: true })).toBeVisible();
   await page.goto(`${runPhantom.url}/evaluations/datasets/${reference.datasetId}`);
   await page.getByRole("combobox", { name: "Dataset", exact: true }).selectOption(rubric.datasetId);
-  await page.getByRole("button", { name: "New experiment", exact: true }).click();
-  await controls.getByRole("textbox", { name: "Experiment name", exact: true }).fill("Consent must be deliberate");
+  await page.getByRole("button", { name: "Run and compare", exact: true }).click();
+  await reviewRuns(page, "Consent must be deliberate");
   await controls.getByRole("combobox", { name: "Candidate run for Checkout result", exact: true }).selectOption(EVALUATION_RUNS.baseline);
   const consent = controls.getByRole("checkbox", { name: /^Allow model judges to send selected trace data/ });
-  const start = controls.getByRole("button", { name: "Start experiment", exact: true });
+  const start = controls.getByRole("button", { name: /^(?:Grade|Compare) \d+ runs?$/ });
   await expect(consent).not.toBeChecked();
   await expect(start).toBeDisabled();
   await expect(start).toHaveAccessibleDescription(/Allow the model grader/);

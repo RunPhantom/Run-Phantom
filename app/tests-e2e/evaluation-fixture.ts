@@ -121,3 +121,12 @@ export async function saveCase(page: Page, dataset: string, version: number): Pr
   await caseEditor(page).getByRole("button", { name: "Save case", exact: true }).click();
   await expect(page.getByText(`Saved in ${dataset}, revision ${version}.`)).toBeVisible();
 }
+/** Opens every choice for captured runs, without a comparison, so the result page follows. */
+export async function reviewRuns(page: Page, name?: string): Promise<Locator> {
+  const dialog = page.getByRole("dialog", { name: "Run and compare" }), review = dialog.locator("details").filter({ hasText: "Review choices" });
+  if (name !== undefined) await dialog.getByRole("textbox", { name: "Experiment name", exact: true }).fill(name);
+  await dialog.getByRole("combobox", { name: "Compare with", exact: true }).selectOption("");
+  await expect(dialog.getByRole("button", { name: "Refresh matches", includeHidden: true })).toBeEnabled();
+  if (!await review.evaluate(element => (element as HTMLDetailsElement).open)) await review.locator("summary").first().click();
+  return dialog;
+}

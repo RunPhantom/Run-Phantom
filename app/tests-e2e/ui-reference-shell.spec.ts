@@ -363,7 +363,7 @@ test("reference shell: keyboard focus contrasts on primary and outline controls 
   await expect(page.getByRole("combobox", { name: "Dataset", exact: true })).toHaveValue(saved.datasetId);
   // The dialog scrim fades out after the dialog closes; it still takes the pointer until it unmounts.
   await expect(page.locator(".fixed.inset-0[data-state]")).toHaveCount(0);
-  // Without cases New experiment is disabled, so Export comes right before the picker.
+  // Without cases Run and compare is disabled, so Export comes right before the picker.
   await page.getByRole("combobox", { name: "Dataset", exact: true }).focus();
   await page.keyboard.press("Shift+Tab");
   const outline = page.getByRole("button", { name: "Export selected revision", exact: true });

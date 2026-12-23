@@ -1,6 +1,6 @@
 import type { APIRequestContext } from "@playwright/test";
 import { test, expect } from "./fixtures";
-import { createEvaluationDataset, EVALUATION_INPUT, EVALUATION_RUNS, seedEvaluationRuns } from "./evaluation-fixture";
+import { createEvaluationDataset, EVALUATION_INPUT, EVALUATION_RUNS, seedEvaluationRuns, reviewRuns } from "./evaluation-fixture";
 import type { DatasetRevision } from "../../src/evaluations/protocol";
 
 const REFUND = "Describe a different customer refund.";
@@ -30,10 +30,10 @@ test("candidate matching preserves a chosen response, leaves ambiguous cases ope
   expect(updated.ok()).toBe(true);
   const frozen = await updated.json() as DatasetRevision;
   await page.goto(`${url}/evaluations?datasetId=${frozen.datasetId}&version=${frozen.version}`);
-  await page.getByRole("button", { name: "New experiment", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "New experiment" });
+  await page.getByRole("button", { name: "Run and compare", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Run and compare" });
   const pick = (name: string) => dialog.getByRole("combobox", { name: `Candidate run for ${name}`, exact: true });
-  await dialog.getByRole("textbox", { name: "Experiment name" }).fill("Refund reliability");
+  await reviewRuns(page, "Refund reliability");
   await pick("Checkout").selectOption(EVALUATION_RUNS.ambiguous);
   const chosen = dialog.getByRole("combobox", { name: /^Response span for Checkout/ });
   const responseId = EVALUATION_RUNS.ambiguous.slice(-8) + "00000004";
@@ -42,13 +42,13 @@ test("candidate matching preserves a chosen response, leaves ambiguous cases ope
   await page.screenshot({ path: testInfo.outputPath("assignment-desktop.png") });
   await page.setViewportSize({ width: 390, height: 844 });
   await page.screenshot({ path: testInfo.outputPath("assignment-mobile.png") });
-  await expect(dialog.getByRole("button", { name: "Fill exact matches" })).toBeVisible({ timeout: 3000 });
-  await dialog.getByRole("button", { name: "Fill exact matches" }).click();
+  await pick("Refund").selectOption("");
+  await dialog.getByRole("button", { name: "Use newest runs" }).click();
   await expect(pick("Refund")).toHaveValue(EVALUATION_RUNS.mismatch);
   await expect(pick("Checkout")).toHaveValue(EVALUATION_RUNS.ambiguous);
   await expect(chosen).toHaveValue(responseId);
   await expect(pick("No capture")).toHaveValue("");
-  await expect(dialog.getByRole("button", { name: "Start experiment" })).toBeDisabled();
+  await expect(dialog).toContainText("1 case has no run.");
   await pick("No capture").selectOption(EVALUATION_RUNS.rejected);
   await dialog.getByRole("button", { name: "Preview candidate for No capture" }).click();
   await expect(dialog.getByText(/input differs/i)).toBeVisible();
@@ -57,7 +57,7 @@ test("candidate matching preserves a chosen response, leaves ambiguous cases ope
     expect(await dialog.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   }
   const started = page.waitForRequest(request => request.method() === "POST" && request.url().endsWith("/api/evaluations/experiments"));
-  await dialog.getByRole("button", { name: "Start experiment" }).click();
+  await dialog.getByRole("button", { name: /^(?:Grade|Compare) \d+ runs?$/ }).click();
   const payload = (await started).postDataJSON();
   expect(payload.assignments[0]).toMatchObject({ expectedUpdatedAt: expect.any(Number), expectedSnapshotTag: expect.stringMatching(/^[a-f0-9]{64}$/) });
   expect(payload.assignments[1]).toMatchObject({ outputSpanId: responseId });
@@ -80,10 +80,10 @@ test("source runs and earlier runs are labelled for manual use and never filled 
   ] } });
   const frozen = await response.json() as DatasetRevision;
   await page.goto(`${url}/evaluations?datasetId=${frozen.datasetId}&version=${frozen.version}`);
-  await page.getByRole("button", { name: "New experiment", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "New experiment" });
+  await page.getByRole("button", { name: "Run and compare", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Run and compare" });
   const pick = (name: string) => dialog.getByRole("combobox", { name: `Candidate run for ${name}`, exact: true });
-  const fill = dialog.getByRole("button", { name: "Fill exact matches" });
+  const fill = dialog.getByRole("button", { name: "Use newest runs" });
   for (const name of ["Refund regression", "Refund wording"]) {
     await expect(pick(name)).toHaveAccessibleDescription("Only source runs match");
     await expect(pick(name).locator(`option[value="${EVALUATION_RUNS.mismatch}"]`)).toHaveText(/^Source ·/);
@@ -94,6 +94,8 @@ test("source runs and earlier runs are labelled for manual use and never filled 
   await captureRefund(request, url, "0000000000000000000000000000f001", -60_000);
   await dialog.getByRole("button", { name: "Refresh matches" }).click();
   await expect(pick("Refund regression")).toHaveAccessibleDescription("Only an earlier run matches · choose manually");
+  await expect(pick("Refund wording")).toHaveAccessibleDescription("Exact input");
+  await pick("Refund wording").selectOption("");
   await expect(pick("Refund wording")).toHaveAccessibleDescription("1 exact match");
   await page.screenshot({ path: testInfo.outputPath("candidates-earlier-run.png"), animations: "disabled" });
 
@@ -104,7 +106,8 @@ test("source runs and earlier runs are labelled for manual use and never filled 
   await expect(pick("Refund wording")).toHaveAccessibleDescription("2 exact matches · choose one");
   await fill.click();
   await expect(pick("Refund regression")).toHaveValue(fix);
-  await expect(pick("Refund wording")).toHaveValue("");
+  await expect(pick("Refund wording")).toHaveValue(fix);
+  await expect(pick("Refund wording")).toHaveAccessibleDescription("Newest of 2 matching runs");
   await page.screenshot({ path: testInfo.outputPath("candidates-fix-filled.png"), animations: "disabled" });
 });
 
@@ -119,12 +122,12 @@ test("matches for a deleted source are labelled as undated instead of earlier", 
   await captureRefund(request, url, match, 60_000);
   expect((await request.delete(`${url}/api/runs/${EVALUATION_RUNS.mismatch}`)).ok()).toBe(true);
   await page.goto(`${url}/evaluations?datasetId=${frozen.datasetId}&version=${frozen.version}`);
-  await page.getByRole("button", { name: "New experiment", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "New experiment" });
+  await page.getByRole("button", { name: "Run and compare", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Run and compare" });
   const choose = dialog.getByRole("combobox", { name: "Candidate run for Refund regression", exact: true });
   await expect(choose).toHaveAccessibleDescription("The match may be older than the deleted source · choose manually");
   await expect(choose.locator(`option[value="${match}"]`)).toHaveText(/^Age unknown ·/);
-  await expect(dialog.getByRole("button", { name: "Fill exact matches" })).toBeDisabled();
+  await expect(dialog.getByRole("button", { name: "Use newest runs" })).toBeDisabled();
   await choose.selectOption(match);
   await expect(choose).toHaveAccessibleDescription("Exact input · may be older than the source");
   await page.setViewportSize({ width: 320, height: 800 });
@@ -143,10 +146,10 @@ test("several earlier runs are not offered as exact matches, and an unread newer
   ] } });
   const frozen = await response.json() as DatasetRevision;
   await page.goto(`${url}/evaluations?datasetId=${frozen.datasetId}&version=${frozen.version}`);
-  await page.getByRole("button", { name: "New experiment", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "New experiment" });
+  await page.getByRole("button", { name: "Run and compare", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Run and compare" });
   const choose = dialog.getByRole("combobox", { name: "Candidate run for Refund regression", exact: true });
-  const fill = dialog.getByRole("button", { name: "Fill exact matches" });
+  const fill = dialog.getByRole("button", { name: "Use newest runs" });
   const refresh = dialog.getByRole("button", { name: "Refresh matches" });
   await expect(choose).toHaveAccessibleDescription("Only earlier runs match · choose manually");
   await expect(fill).toBeDisabled();
@@ -197,23 +200,23 @@ test("ambiguous inputs stay manual and model costs follow explicit response choi
   const revision = await saved.json() as DatasetRevision;
   await page.goto(`${url}/evaluations?datasetId=${revision.datasetId}&version=${revision.version}`);
   const report = page.waitForResponse(response => response.url().includes("/candidates?"));
-  await page.getByRole("button", { name: "New experiment", exact: true }).click();
+  await page.getByRole("button", { name: "Run and compare", exact: true }).click();
   expect(await (await report).text()).not.toContain(EVALUATION_INPUT);
-  const dialog = page.getByRole("dialog", { name: "New experiment" });
+  const dialog = page.getByRole("dialog", { name: "Run and compare" });
   const choose = dialog.getByRole("combobox", { name: "Candidate run for Checkout result", exact: true });
+  await reviewRuns(page, "Review before charging");
+  await expect(choose).toHaveAccessibleDescription("Newest of 5 matching runs");
+  await choose.selectOption("");
   await expect(choose).toHaveAccessibleDescription("5 exact matches · choose one");
-  await expect(choose).toHaveValue("");
-  await expect(dialog.getByRole("button", { name: "Fill exact matches" })).toBeDisabled();
   const charges = dialog.getByRole("region", { name: "Model judge preview" });
-  await expect(charges).toContainText("Up to 2 judge calls");
-  await expect(charges).toContainText("Estimate unavailable");
-  await dialog.getByRole("textbox", { name: "Experiment name" }).fill("Review before charging");
+  await expect(charges).toHaveCount(0);
   await choose.selectOption(EVALUATION_RUNS.baseline);
+  await expect(charges).toContainText("Up to 2 judge calls");
   await expect(charges).toContainText("OpenAI · gpt-5-nano");
   await expect(charges).toContainText("OpenAI · gpt-4.1-mini");
   await expect(charges).toContainText(/Estimated \$0\.\d+/);
   const allow = dialog.getByRole("checkbox", { name: /^Allow model judges/ });
-  const start = dialog.getByRole("button", { name: "Start experiment" });
+  const start = dialog.getByRole("button", { name: /^(?:Grade|Compare) \d+ runs?$/ });
   await expect(start).toBeDisabled();
   await allow.check();
   await expect(start).toBeEnabled();
@@ -258,8 +261,8 @@ test("large run and span lists stay searchable and keep the selected IDs when fi
     await route.fulfill({ response, json: { ...row, spans: [...extra, ...row.spans] } });
   });
   await page.goto(`${url}/evaluations?datasetId=${revision.datasetId}&version=${revision.version}`);
-  await page.getByRole("button", { name: "New experiment", exact: true }).click();
-  const dialog = page.getByRole("dialog", { name: "New experiment" });
+  await page.getByRole("button", { name: "Run and compare", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Run and compare" });
   const choose = dialog.getByRole("combobox", { name: "Candidate run for Checkout result", exact: true });
   const search = dialog.getByRole("searchbox", { name: /^Search captured runs/ });
   await expect(search).toBeVisible();
@@ -301,16 +304,14 @@ test("stale input matches require refresh and closing a pending preview cancels 
     await route.fulfill({ response: original, json: data });
   }, { times: 1 });
   await page.goto(`${url}/evaluations?datasetId=${current.datasetId}&version=${current.version}`);
-  const open = page.getByRole("button", { name: "New experiment", exact: true });
+  const open = page.getByRole("button", { name: "Run and compare", exact: true });
   await open.click();
-  const dialog = page.getByRole("dialog", { name: "New experiment" });
+  const dialog = page.getByRole("dialog", { name: "Run and compare" });
   const choose = dialog.getByRole("combobox", { name: "Candidate run for Refund", exact: true });
   await expect(choose).toHaveAccessibleDescription("Run changed · refresh");
-  const fill = dialog.getByRole("button", { name: "Fill exact matches" });
+  const fill = dialog.getByRole("button", { name: "Use newest runs" });
   await expect(fill).toBeDisabled();
   await dialog.getByRole("button", { name: "Refresh matches" }).click();
-  await expect(fill).toBeEnabled();
-  await fill.click();
   await expect(choose).toHaveValue(EVALUATION_RUNS.mismatch);
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
@@ -327,6 +328,7 @@ test("stale input matches require refresh and closing a pending preview cancels 
   release();
   await aborted;
   await open.click();
-  await expect(choose).toHaveValue("");
+  await reviewRuns(page);
+  await expect(choose).toHaveValue(EVALUATION_RUNS.mismatch);
   await expect(dialog.getByRole("region", { name: "Candidate snapshot" })).toHaveCount(0);
 });

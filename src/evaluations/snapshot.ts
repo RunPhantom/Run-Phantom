@@ -3,8 +3,7 @@ import { AGENT_DEFINITION_LIMITS } from "../agent-definitions-protocol";
 import { normalizeStoredSpan } from "../spans/normalize";
 import type { NormalizedSpan } from "../spans/normalized";
 import { outputCompletionEvidence, type OutputCompletion } from "../spans/completion";
-import { redactText, sanitizeWithReport } from "../verification/serialization";
-import { isSensitiveKey } from "../verification/redaction";
+import { sanitizeWithReport } from "../verification/serialization";
 import { toolCoverageGap } from "./requested-tools";
 import { receiptOf, wholeAttributes } from "./long-attributes";
 import { modelEvents } from "./tool-requests";
@@ -15,6 +14,9 @@ import { hasDuplicateJsonKeys } from "../json-keys";
 import { LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 import { decimalSum } from "./decimal";
 import { addSnapshotExtras } from "./snapshot-extras";
+import { bytes, clipped, sanitizeSnapshotText } from "./snapshot-text";
+
+export { sanitizeInput, sanitizeSnapshotText } from "./snapshot-text";
 
 export const REPORTED_COST_ALIASES = ["gen_ai.usage.cost_usd", "gen_ai.usage.cost", "runphantom.cost.usd", "llm.cost.total", "llm.usage.cost", "ai.usage.cost"] as const;
 const INPUT_ALIASES = ["gen_ai.usage.input_tokens", "ai.usage.inputTokens", "gen_ai.usage.prompt_tokens", "ai.usage.promptTokens", "ai.usage.prompt_tokens", "llm.token_count.prompt"];
@@ -23,50 +25,6 @@ const TOTAL_ALIASES = ["gen_ai.usage.total_tokens", "ai.usage.totalTokens", "llm
 const TOOL_NAME_ALIASES = ["ai.toolCall.name", "gen_ai.tool.name", "tool.name", "lk.function_tool.name"];
 // These conventions label the span by operation and record the tool name in a separate attribute.
 const NAMED_TOOL_CONVENTIONS = [["gen_ai.operation.name", "execute_tool"], ["ai.operationId", "ai.toolCall"], ["openinference.span.kind", "TOOL"]] as const;
-const encoder = new TextEncoder();
-function bytes(value: string): number { return encoder.encode(value).byteLength; }
-function clipped(value: string, max: number): string {
-  if (bytes(value) <= max) return value;
-  let end = Math.min(value.length, max);
-  while (end > 0 && bytes(value.slice(0, end)) > max) end = Math.floor(end * .9);
-  return value.slice(0, end);
-}
-function sensitiveKey(key: string): boolean {
-  return isSensitiveKey(key) || ["__proto__", "prototype", "constructor"].includes(key) || redactText(key) !== key;
-}
-function secretStructure(value: unknown, depth = 0, budget = { nodes: 0 }): boolean {
-  if (depth > 16 || ++budget.nodes > 5000) return true;
-  if (typeof value === "string") return redactText(value) !== value || UNAVAILABLE_EVIDENCE.test(value);
-  if (!value || typeof value !== "object") return false;
-  return Object.keys(value).some(key => sensitiveKey(key) || secretStructure((value as Record<string, unknown>)[key], depth + 1, budget));
-}
-function sensitiveJsonText(text: string): boolean {
-  const parsed: unknown = JSON.parse(text);
-  if (secretStructure(parsed)) return true;
-  if (!parsed || typeof parsed !== "object" || !hasDuplicateJsonKeys(text)) return false;
-  // JSON.parse drops overwritten values, but frozen input and output retain the original text.
-  let strings = 0;
-  for (const [, literal, colon] of text.matchAll(/("[^"\\]*(?:\\[\s\S][^"\\]*)*")(\s*:)?/g)) {
-    if (++strings > 5000) return true;
-    const decoded = JSON.parse(literal) as string;
-    if (colon ? sensitiveKey(decoded) : secretStructure(decoded)) return true;
-  }
-  return false;
-}
-export function sanitizeSnapshotText(value: unknown): { value: string | null; redacted: boolean; truncated: boolean } {
-  if (typeof value !== "string") return { value: null, redacted: false, truncated: false };
-  if (bytes(value) > L.MAX_PAYLOAD_BYTES) return { value: null, redacted: false, truncated: true };
-  let sensitive = redactText(value) !== value;
-  try { sensitive ||= sensitiveJsonText(value); } catch { /* plain text is a supported payload */ }
-  if (sensitive) return { value: "[REDACTED]", redacted: true, truncated: false };
-  if (UNAVAILABLE_EVIDENCE.test(value)) return { value: null, redacted: /\[REDACTED\]|__REDACTED__/i.test(value), truncated: true };
-  const bounded = clipped(value, L.MAX_TEXT_BYTES);
-  return { value: bounded, redacted: false, truncated: bounded !== value };
-}
-export function sanitizeInput(value: unknown): string | null {
-  const safe = sanitizeSnapshotText(value);
-  return safe.redacted || safe.truncated ? null : safe.value;
-}
 function finite(value: unknown, integer = false): number | null {
   return typeof value === "number" && Number.isFinite(value) && value >= 0 && (!integer || Number.isSafeInteger(value)) ? value : null;
 }

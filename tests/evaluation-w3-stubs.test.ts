@@ -19,11 +19,10 @@ const unfinished = () => [
 ];
 /** Remove a line in the same change that finishes the part. */
 const KNOWN_UNFINISHED = [
-  ...[..."bdefg"].map(lane => `src/evaluations/extensions/${lane}.ts`),
-  ...[..."bdefg"].map(lane => `app/src/api/evaluations-${lane}.ts`),
+  ...[..."befg"].map(lane => `src/evaluations/extensions/${lane}.ts`),
+  ...[..."befg"].map(lane => `app/src/api/evaluations-${lane}.ts`),
   ...["ErrorPatternsPage", "JudgeTrialPage"].map(name => `app/src/pages/evaluations/${name}.tsx`),
-  "app/src/components/evaluations/DatasetFileLine.tsx",
-  ...["LocalAgentSection", "ModelJudgeSection"].map(name => `app/src/components/settings/${name}.tsx`),
+  "app/src/components/settings/ModelJudgeSection.tsx",
 ];
 
 // RUNPHANTOM_FINAL_BUILD=1 is for the last build of this wave, which must have nothing left in the list.

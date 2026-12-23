@@ -1,0 +1,327 @@
+import { randomUUID } from "node:crypto";
+import { access, constants, readFile, stat, writeFile } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
+import { countRuns, MAX_PASSES, runsNeeded, runsVerdict } from "./batch-fold";
+import { decodeCaseFile } from "./case-import";
+import { caseReaders } from "./case-readers";
+import { readDatasetFile } from "./dataset-file";
+import { EXECUTION_LIMITS as L, type ExecutionCapabilities } from "./execution-protocol";
+import { decideGate, noDecision, tightenGate, type GateEvidence, type GateResult } from "./gate";
+import { EVALUATION_LIMITS, type Baseline, type BatchRequest, type DatasetFileV2, type DatasetRevision, type ExecutionBatch, type Experiment, type ExperimentSummary, type GatePolicy, type JudgeConsent, type Status, type SyncResult } from "./protocol";
+import { evaluationReportJUnit, REPORT_FORMAT, type EvaluationReport } from "./report";
+import { releaseReport } from "./release-report";
+import { EvaluationError } from "./validation-primitives";
+
+const HELP = `runphantom eval: run a dataset file against a local agent and decide the release gate.
+
+USAGE
+    runphantom eval sync <file> [--apply] [--url URL]
+    runphantom eval run <file> --agent NAME --allow-side-effects
+        [--apply] [--runs N [--needs N]] [--call-timeout SECONDS] [--trace-wait SECONDS]
+        [--allow-judges --max-judge-calls N --max-judge-cost-usd X]
+        [--baseline approved|EXPERIMENT_ID | --baseline-agent NAME]
+        [--min-pass-rate R] [--must-pass TAG]...
+        [--format json|junit|markdown] [--output FILE] [--url URL]
+
+SYNC
+    Compares the file with the saved dataset that has the same key. Only --apply writes.
+
+RUN
+    --allow-side-effects   Your agent may change real data during these calls. Nothing is sent without it.
+    --apply                Save the file as a new revision when the saved dataset differs from it.
+    --runs N               Run each case 1 to ${MAX_PASSES} times. More than one also allows repeated side effects.
+    --needs N              How many of those runs must pass. All of them by default. A must-pass case always needs all.
+    --call-timeout S       Time for one agent call, 0.1 to 120 seconds. 60 by default.
+    --trace-wait S         Always wait this long for late steps after the last reply, 0 or 3 to 30 seconds.
+                           Without it the wait ends when the steps stop for 2 seconds, after 10 seconds at most.
+    --baseline             An approved baseline is kept on one machine. A fresh CI machine has none, so use --baseline-agent there.
+    --baseline-agent NAME  Run the old version of your agent on the same cases first, once per case.
+    --min-pass-rate R      From 0 to 1. If the file has a gate, flags can only make it stricter.
+    --must-pass TAG        Cases with this tag must pass in every run. Can be repeated.
+    --format, --output     Write a report for CI. Without --output it goes to stdout, and everything else to stderr.
+
+EXIT CODES
+    0  The gate passed.
+    1  Blocked: a case failed, got worse, could not be checked or never answered.
+    2  No decision: wrong arguments, no daemon, a changed policy, no baseline, stopped, or only some cases were run.`;
+
+/** Ends the command with exit code 2. The message is for a person. */
+class Stop extends Error {}
+function stop(message: string): never { throw new Stop(message); }
+const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
+
+type Kind = "text" | "switch" | "list";
+const SHARED: Record<string, Kind> = { "--url": "text", "--apply": "switch" };
+const RUN: Record<string, Kind> = { ...SHARED, "--agent": "text", "--allow-side-effects": "switch", "--runs": "text", "--needs": "text", "--call-timeout": "text", "--trace-wait": "text",
+  "--allow-judges": "switch", "--max-judge-calls": "text", "--max-judge-cost-usd": "text", "--baseline": "text", "--baseline-agent": "text", "--min-pass-rate": "text", "--must-pass": "list", "--format": "text", "--output": "text" };
+interface Flags { file: string; text: Map<string, string>; on: Set<string>; lists: Map<string, string[]> }
+function parseFlags(args: string[], kinds: Record<string, Kind>): Flags {
+  const flags: Flags = { file: "", text: new Map(), on: new Set(), lists: new Map() };
+  for (let index = 0; index < args.length; index++) {
+    const name = args[index];
+    if (!name.startsWith("--")) { if (flags.file) stop(`Give one dataset file. Unexpected argument: ${name}`); flags.file = name; continue; }
+    const kind = Object.hasOwn(kinds, name) ? kinds[name] : stop(`Unknown option ${name}. See runphantom eval --help.`);
+    if (flags.text.has(name) || flags.on.has(name)) stop(`${name} was given twice.`);
+    if (kind === "switch") { flags.on.add(name); continue; }
+    const value = args[++index];
+    if (!value || value.startsWith("--")) stop(`${name} needs a value.`);
+    if (kind === "text") flags.text.set(name, value); else flags.lists.set(name, [...flags.lists.get(name) ?? [], value]);
+  }
+  return flags.file ? flags : stop("Give the path of a dataset file. See runphantom eval --help.");
+}
+function number(flags: Flags, name: string, min: number, max: number, whole = false): number | undefined {
+  const raw = flags.text.get(name);
+  if (raw === undefined) return undefined;
+  const value = /^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(raw) ? Number(raw) : NaN;
+  return value >= min && value <= max && (!whole || Number.isInteger(value)) ? value : stop(`${name} must be a ${whole ? "whole " : ""}number from ${min} to ${max}.`);
+}
+
+interface Plan { agent: string; baselineAgent?: string; baseline?: string; runs: number; needs: number; callTimeoutMs: number; traceWaitMs: number; traceWaitFull: boolean; judges?: JudgeConsent; gate: Partial<GatePolicy>; format: "text" | "json" | "junit" | "markdown"; output?: string }
+function parsePlan(flags: Flags): Plan {
+  const { text, on, lists } = flags, agent = text.get("--agent") ?? stop("Name the agent to run with --agent NAME.");
+  const runs = number(flags, "--runs", 1, MAX_PASSES, true) ?? 1, traceWait = number(flags, "--trace-wait", 0, L.MAX_TRACE_WAIT_MS / 1000) ?? L.DEFAULT_TRACE_WAIT_MS / 1000;
+  if (traceWait > 0 && traceWait < L.MIN_TRACE_WAIT_MS / 1000) stop("--trace-wait must be 0, or 3 to 30 seconds.");
+  if (text.has("--needs") && runs === 1) stop("--needs has a meaning only with --runs above 1.");
+  const maxCalls = number(flags, "--max-judge-calls", 1, EVALUATION_LIMITS.MAX_JUDGE_CALLS, true), maxCostUsd = number(flags, "--max-judge-cost-usd", 0, EVALUATION_LIMITS.MAX_JUDGE_COST_USD);
+  if (on.has("--allow-judges") !== (maxCalls !== undefined && maxCostUsd !== undefined) || (maxCalls === undefined) !== (maxCostUsd === undefined)) stop("Judges need all three: --allow-judges, --max-judge-calls and --max-judge-cost-usd.");
+  const format = text.get("--format") ?? (text.has("--output") ? "json" : "text"), baseline = text.get("--baseline"), baselineAgent = text.get("--baseline-agent");
+  if (format !== "json" && format !== "junit" && format !== "markdown" && (format !== "text" || text.has("--format"))) stop("--format must be json, junit or markdown.");
+  if (baseline && baselineAgent) stop("Use --baseline or --baseline-agent, not both.");
+  if (baselineAgent === agent) stop("--baseline-agent must name another agent, or it would be compared with itself.");
+  const minPassRate = number(flags, "--min-pass-rate", 0, 1), mustPassTags = lists.get("--must-pass");
+  return { agent, baseline, baselineAgent, runs, needs: number(flags, "--needs", 1, runs, true) ?? runs, callTimeoutMs: Math.round((number(flags, "--call-timeout", 0.1, 120) ?? 60) * 1000), traceWaitMs: Math.round(traceWait * 1000), traceWaitFull: traceWait > 0 && text.has("--trace-wait"),
+    ...(maxCalls !== undefined && maxCostUsd !== undefined ? { judges: { maxCalls, maxCostUsd } } : {}), gate: { ...(minPassRate === undefined ? {} : { minPassRate }), ...(mustPassTags ? { mustPassTags } : {}) },
+    format: format as Plan["format"], output: text.get("--output") };
+}
+
+async function readFileCases(path: string): Promise<DatasetFileV2> {
+  let bytes: Uint8Array;
+  try {
+    if ((await stat(path)).size > EVALUATION_LIMITS.MAX_REQUEST) stop("The dataset file is over 2 MiB. Use fewer or smaller cases.");
+    bytes = await readFile(path);
+  } catch (cause) { if (cause instanceof Stop) throw cause; return stop(`Cannot read ${path}.`); }
+  return readDatasetFile(decodeCaseFile(bytes), caseReaders);
+}
+
+class Daemon {
+  readonly origin: string;
+  constructor(url: string) {
+    const parsed = URL.parse(url);
+    if (!parsed || parsed.protocol !== "http:" || !["127.0.0.1", "localhost", "[::1]"].includes(parsed.hostname) || parsed.pathname !== "/" || parsed.search || parsed.hash || parsed.username) {
+      throw new Stop("--url must be the address of the local daemon, such as http://127.0.0.1:5947.");
+    }
+    this.origin = parsed.origin;
+  }
+  async connect(): Promise<void> {
+    const health = await fetch(`${this.origin}/health`, { signal: AbortSignal.timeout(3000), redirect: "error" }).then(response => response.json() as Promise<{ service?: string }>).catch(() => null);
+    if (health?.service !== "runphantom") stop(`No Run Phantom daemon answers at ${this.origin}. Start it with: runphantom start`);
+  }
+  /** `null` for a missing route or record. Every other refusal ends the command with the daemon's own reason. */
+  async find<T>(path: string, body?: unknown): Promise<T | null> {
+    let response: Response, value: unknown;
+    try {
+      response = await fetch(this.origin + path, { method: body === undefined ? "GET" : "POST", redirect: "error", signal: AbortSignal.timeout(30_000),
+        ...(body === undefined ? {} : { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) });
+      value = await response.json().catch(() => null);
+    } catch { return stop(`The daemon at ${this.origin} stopped answering.`); }
+    if (response.status === 404) return null;
+    if (!response.ok) stop((value as { error?: unknown } | null)?.error ? String((value as { error: unknown }).error) : `The daemon refused the request (HTTP ${response.status}).`);
+    return value as T;
+  }
+  async read<T>(path: string, body?: unknown): Promise<T> { return await this.find<T>(path, body) ?? stop("The daemon does not have what this command needs. Update Run Phantom and try again."); }
+}
+
+const EVALUATIONS = "/api/evaluations", BATCHES = `${EVALUATIONS}/executions/batches`;
+const say = (line = "") => { console.error(line); };
+const differs = ({ datasetId, added, changed, removed, gateChanged, name }: SyncResult) => datasetId === null || added.length + changed.length + removed.length > 0 || gateChanged || !!name;
+const gateText = (gate: GatePolicy | null | undefined) => gate ? `${gate.minPassRate * 100}% must pass, must-pass tags: ${gate.mustPassTags.join(", ") || "none"}` : "none";
+/** Removed cases come first, because a case that quietly leaves takes its failure with it. */
+function printDifference(result: SyncResult): void {
+  if (result.datasetId === null) { say(`New dataset with ${plural(result.added.length, "case")}.`); return; }
+  if (!differs(result)) { say(`In sync with revision ${result.fromVersion}. ${plural(result.unchanged, "case")}.`); return; }
+  say(`Compared with revision ${result.fromVersion}:`);
+  for (const [label, keys] of [["removed", result.removed], ["changed", result.changed], ["added", result.added]] as const) for (const key of keys) say(`  ${label.padEnd(8)} ${key}`);
+  if (result.gateChanged) say(`  changed  release gate, from ${gateText(result.gate?.from)} to ${gateText(result.gate?.to)}`);
+  if (result.name) say(`  changed  dataset name, from ${result.name.from} to ${result.name.to}`);
+  if (result.unchanged) say(`  ${plural(result.unchanged, "case")} unchanged`);
+}
+
+async function sync(flags: Flags, daemon: Daemon): Promise<number> {
+  const dataset = await readFileCases(flags.file);
+  await daemon.connect();
+  const preview = await daemon.read<SyncResult>(`${EVALUATIONS}/datasets/sync`, { dataset });
+  printDifference(preview);
+  if (!differs(preview)) return 0;
+  if (!flags.on.has("--apply")) { say("Nothing was saved. Add --apply to save it."); return 0; }
+  const { toVersion } = await apply(daemon, dataset, preview);
+  say(`Saved as revision ${toVersion}.`);
+  return 0;
+}
+/** The version that was compared is sent along, so an edit made in between is refused and not overwritten. */
+const apply = (daemon: Daemon, dataset: DatasetFileV2, { fromVersion }: SyncResult) =>
+  daemon.read<SyncResult>(`${EVALUATIONS}/datasets/sync`, { dataset, apply: true, ...(fromVersion === null ? {} : { expectedVersion: fromVersion }) });
+
+async function runBatch(daemon: Daemon, request: BatchRequest, label: string, signal: AbortSignal): Promise<ExecutionBatch> {
+  if (signal.aborted) stop(`Stopped before ${label} was called.`);
+  let batch = await daemon.read<ExecutionBatch>(BATCHES, request), shown = "";
+  for (; batch.status === "running"; batch = await daemon.read<ExecutionBatch>(`${BATCHES}/${batch.id}`)) {
+    if (signal.aborted) {
+      await daemon.read<ExecutionBatch>(`${BATCHES}/${batch.id}/cancel`, {});
+      stop("Stopped. Calls that were already sent may still have changed something.");
+    }
+    const { progress } = batch, line = !progress ? "" : `${label}: ${batch.runsPerCase > 1 ? `pass ${progress.pass} of ${batch.runsPerCase}, ` : ""}${progress.waiting ? "waiting for late steps" : `${progress.answered} of ${progress.total} calls ended`}`;
+    if (line && line !== shown) say(line);
+    shown = line;
+    await new Promise<void>(resolve => { const timer = setTimeout(resolve, 400); signal.addEventListener("abort", () => { clearTimeout(timer); resolve(); }, { once: true }); });
+  }
+  if (batch.status !== "completed") stop(`${label} did not finish. ${batch.problem ?? "It was stopped."}`);
+  return batch;
+}
+/** Read once more at the very end, because a step can arrive while the last report is written. */
+async function assertNoLateSteps(daemon: Daemon, id: string, { traceWaitMs, traceWaitFull }: Plan): Promise<void> {
+  const late = (await daemon.read<ExecutionBatch>(`${BATCHES}/${id}`)).cases.filter(item => item.lateSteps);
+  if (late.length) stop(`The trace of ${plural(late.length, "case")} changed after grading: ${late.map(item => item.caseName).join(", ")}. ${traceWaitFull && traceWaitMs === L.MAX_TRACE_WAIT_MS ? "The agent still sends steps after the longest wait. Let it send all of them before it answers." : `Run again with ${traceWaitFull ? "a longer --trace-wait" : `--trace-wait ${L.MAX_TRACE_WAIT_MS / 1000}, which always waits that long`}.`}`);
+}
+
+async function findBaseline(daemon: Daemon, wanted: string, revision: DatasetRevision): Promise<string> {
+  const { datasetId, version, hash } = revision;
+  if (wanted !== "approved") {
+    const experiment = await daemon.find<Experiment>(`${EVALUATIONS}/experiments/${encodeURIComponent(wanted)}`) ?? stop("The baseline experiment does not exist on this machine.");
+    if (experiment.status !== "completed") stop("The baseline experiment has not finished.");
+    if (experiment.datasetId !== datasetId || experiment.datasetVersion !== version || experiment.datasetHash !== hash) stop(`The baseline used revision ${experiment.datasetVersion} of ${experiment.datasetName}. This run uses revision ${version}. Regrade it first.`);
+    return wanted;
+  }
+  const none = "This machine has no approved baseline for this dataset. Approve one in the app, or use --baseline-agent to run both versions here.";
+  const current = (await daemon.find<Baseline[]>(`${EVALUATIONS}/datasets/${encodeURIComponent(datasetId)}/baselines`))?.find(item => item.endedAt === null) ?? stop(none);
+  if (current.version === version && current.hash === hash) return wanted;
+  const experiments = await daemon.read<ExperimentSummary[]>(`${EVALUATIONS}/experiments`);
+  const regraded = experiments.some(item => item.derivedFrom?.experimentId === current.experimentId && item.status === "completed" && item.datasetVersion === version && item.datasetHash === hash);
+  return regraded ? wanted : stop(`The approved baseline used revision ${current.version}, and this run uses revision ${version}. Regrade it in the app first.`);
+}
+
+/** One verdict per case from every pass. `evidence.policy` already holds what the flags added. */
+function caseVerdicts({ cases, passes, minPassing, policy }: GateEvidence): Map<string, { status: Status; pass: number; ran: boolean }> {
+  return new Map(cases.map(({ caseId, tags, runs }) => {
+    const counts = countRuns(runs, passes);
+    return [caseId, { status: runsVerdict({ ...counts, needed: runsNeeded(tags, policy.mustPassTags, { passes, minPassing }) }), pass: counts.pass, ran: runs.length > 0 }];
+  }));
+}
+/** Why runs of this case could not be used, each reason once. */
+function detailOf(reports: readonly EvaluationReport[], caseId: string): { detail?: string } {
+  const details = new Set(reports.flatMap(({ missing }) => missing?.find(item => item.id === caseId)?.detail ?? []));
+  return details.size ? { detail: [...details].join(" ") } : {};
+}
+/** Each pass has its own report. The result shows every case once, with the checks of a run that explains its verdict. */
+export function foldReports(reports: readonly EvaluationReport[], evidence: GateEvidence, result: GateResult): EvaluationReport {
+  const verdicts = caseVerdicts(evidence), { missing: _missing, ...first } = reports[0];
+  const cases = evidence.cases.flatMap(({ caseId }) => {
+    const rows = reports.flatMap(report => report.cases.filter(item => item.id === caseId)), { status } = verdicts.get(caseId)!;
+    return rows.length ? [{ ...(rows.find(item => item.status === status) ?? rows[0]), status }] : [];
+  });
+  const missing = evidence.cases.filter(item => !verdicts.get(item.caseId)!.ran).map(({ caseId, caseName, state }) => ({ id: caseId, name: caseName, reason: state === "notSelected" ? "notSelected" as const : "noRun" as const, ...detailOf(reports, caseId) }));
+  const count = (wanted: Status) => cases.filter(item => item.status === wanted).length;
+  const summary = { total: cases.length + missing.length, pass: count("pass"), fail: count("fail"), inconclusive: count("inconclusive") + missing.length, passRate: 0 };
+  summary.passRate = summary.total ? summary.pass / summary.total : 0;
+  return { ...first, summary, cases, evidence, gate: { pass: result.decision === "passes", reasons: result.reasons, decision: result.decision }, ...(missing.length ? { missing } : {}) };
+}
+
+const WORDS: Record<Status, string> = { pass: "passed", fail: "FAILED", inconclusive: "unknown" };
+/** Names the first check that explains a verdict, because "failed" alone sends the reader somewhere else. */
+function summary(evidence: GateEvidence, { cases }: EvaluationReport, reports: readonly EvaluationReport[]): string[] {
+  const verdicts = caseVerdicts(evidence);
+  return evidence.cases.map(({ caseId, caseName }) => {
+    const { status, pass, ran } = verdicts.get(caseId)!;
+    const { detail } = detailOf(reports, caseId), check = status === "pass" ? undefined : cases.find(item => item.id === caseId)?.checks.find(item => item.status === status);
+    const why = [...(check ? [check.reason] : []), ...(detail && status !== "pass" ? [ran ? `A run could not be used: ${detail}` : detail] : [])];
+    return `  ${WORDS[status]}  ${caseName}${!ran ? " (no usable run)" : evidence.passes > 1 ? ` (${pass} of ${evidence.passes} runs passed)` : ""}${why.map(text => `\n          ${text}`).join("")}`;
+  });
+}
+
+async function run(flags: Flags, daemon: Daemon, signal: AbortSignal): Promise<number> {
+  const plan = parsePlan(flags), dataset = await readFileCases(flags.file);
+  // A report that cannot be saved and a looser flag must be found before anything is sent.
+  if (plan.output && !await access(dirname(resolve(plan.output)), constants.W_OK).then(() => true, () => false)) stop("Could not create the report file. Choose a folder that exists and can be written.");
+  if (plan.output && await stat(plan.output).then(() => true, () => false)) stop("Could not create the report file, because it exists. Choose a new path.");
+  const policy = tightenGate(dataset.gate ?? null, plan.gate), rubrics = dataset.cases.reduce((sum, item) => sum + item.rules.filter(rule => rule.kind === "rubric").length, 0);
+  if (rubrics && !plan.judges) stop(`${plural(rubrics, "check")} in this file ${rubrics === 1 ? "uses" : "use"} a model judge. Add --allow-judges, --max-judge-calls and --max-judge-cost-usd to allow it.`);
+  await daemon.connect();
+  const preview = await daemon.read<SyncResult>(`${EVALUATIONS}/datasets/sync`, { dataset });
+  printDifference(preview);
+  if (preview.datasetId !== null && differs(preview) && !flags.on.has("--apply")) stop("The saved dataset differs from the file. Add --apply to save the file as a new revision, or update the file.");
+
+  const { reason, endpoints } = await daemon.read<ExecutionCapabilities>(`${EVALUATIONS}/executions/capabilities`);
+  const digests = new Map([plan.agent, plan.baselineAgent].flatMap(name => {
+    if (!name) return [];
+    const endpoint = endpoints.find(item => item.name === name);
+    return endpoint?.available ? [[name, endpoint.policyDigest] as const] : stop(`The agent ${name} is not ready. ${endpoint?.reason || reason || "It is not in the local policy file."}`);
+  }));
+  const calls = dataset.cases.length * plan.runs, before = plan.baselineAgent ? dataset.cases.length : 0;
+  say(); say(`${dataset.name}: ${plural(dataset.cases.length, "case")}, ${plural(calls + before, "agent call")}`);
+  for (const [name, digest] of digests) say(`  ${name === plan.agent ? "agent" : "baseline agent"} ${name}, ${plural(name === plan.agent ? calls : before, "call")}, policy ${digest}`);
+  if (plan.runs > 1) say(`  Each case runs ${plan.runs} times, so its side effects can happen ${plan.runs} times. ${plan.needs} of ${plan.runs} must pass.`);
+  if (rubrics && plan.judges) say(`  Up to ${plan.judges.maxCalls} judge calls and ${plan.judges.maxCostUsd} USD. Responses are sent to the judge's provider.`);
+  if (!flags.on.has("--allow-side-effects")) stop("Your agent may change real data during these calls. Nothing was sent. Add --allow-side-effects to accept that.");
+
+  const saved = differs(preview) ? await apply(daemon, dataset, preview) : preview, datasetId = saved.datasetId!;
+  // Exactly the revision that holds this file. Someone may already have saved a newer one with fewer cases.
+  const revision = await daemon.read<DatasetRevision>(`${EVALUATIONS}/datasets/${encodeURIComponent(datasetId)}?${new URLSearchParams({ version: String(saved.toVersion ?? saved.fromVersion) })}`);
+  let baseline = plan.baseline && await findBaseline(daemon, plan.baseline, revision);
+  // Both versions share one limit. Each gets the part that matches its number of runs.
+  const share = (runs: number): Pick<BatchRequest, "judgeConsent"> => {
+    if (!plan.judges || !rubrics) return {};
+    const part = runs / (plan.runs + (before ? 1 : 0)), maxCalls = Math.floor(plan.judges.maxCalls * part);
+    return { judgeConsent: maxCalls ? { maxCalls, maxCostUsd: plan.judges.maxCostUsd * part } : stop("--max-judge-calls is too low for both agents.") };
+  };
+  const request = (endpointName: string, runs: number, needs: number): BatchRequest => ({ datasetId, version: revision.version, datasetHash: revision.hash, endpointName, policyDigest: digests.get(endpointName)!, operationKey: randomUUID(),
+    runsPerCase: runs, minPassing: needs, concurrency: 1, callTimeoutMs: plan.callTimeoutMs, traceWaitMs: plan.traceWaitMs, ...(plan.traceWaitFull ? { traceWaitFull: true as const } : {}), allowSideEffects: true, ...(runs > 1 ? { allowRepeatSideEffects: true } : {}), ...share(runs) });
+  say();
+  let earlier: ExecutionBatch | null = null;
+  if (plan.baselineAgent) {
+    earlier = await runBatch(daemon, request(plan.baselineAgent, 1, 1), plan.baselineAgent, signal);
+    const unknown = earlier.cases.filter(item => item.status === "inconclusive");
+    if (unknown.length) stop(`${plural(unknown.length, "baseline case")} could not be checked: ${unknown.map(item => item.caseName).join(", ")}. There is nothing to compare with.`);
+    [baseline] = earlier.experimentIds;
+  }
+  const batch = await runBatch(daemon, request(plan.agent, plan.runs, plan.needs), plan.agent, signal);
+  const readReport = (index: number) => daemon.read<EvaluationReport>(`${EVALUATIONS}/experiments/${encodeURIComponent(batch.experimentIds[index])}/report${index === 0 && baseline ? `?${new URLSearchParams({ baseline })}` : ""}`);
+  const reports: EvaluationReport[] = [];
+  for (const index of batch.experimentIds.keys()) {
+    const report = await readReport(index);
+    if (report.format !== REPORT_FORMAT) stop("The daemon sent a report of an unknown format. Update Run Phantom.");
+    reports.push(report);
+  }
+  if (!reports[0]?.evidence) stop(reports[0]?.gate.reasons.join(" ") || "The daemon sent no evidence for a decision.");
+  if (earlier) await assertNoLateSteps(daemon, earlier.id, plan);
+  await assertNoLateSteps(daemon, batch.id, plan);
+  // A saved baseline can be taken back as well, or replaced by another approval.
+  if (baseline && !Bun.deepEquals((await readReport(0)).evidence, reports[0].evidence)) stop("The baseline changed while this command decided. Run it again.");
+  // The daemon also sees what a report must hide. When that leaves no decision, nothing that is decided here may replace it.
+  const evidence = { ...reports[0].evidence, policy }, result = reports[0].gate.decision === "noDecision" ? noDecision(reports[0].gate.reasons.join(" ")) : decideGate(evidence), report = foldReports(reports, evidence, result);
+
+  if (plan.format === "text") console.log(summary(evidence, report, reports).join("\n"));
+  else {
+    const output = plan.format === "markdown" ? releaseReport(report).markdown : plan.format === "json" ? `${JSON.stringify(report, null, 2)}\n` : evaluationReportJUnit(report);
+    if (plan.output) await writeFile(plan.output, output, { flag: "wx" }).catch(() => stop("Could not create the report file. Choose a new path that can be written."));
+    else process.stdout.write(output);
+  }
+  const line = `${{ passes: "Passed.", blocked: "Blocked.", noDecision: "No decision." }[result.decision]} ${result.summary}`;
+  if (plan.format === "text") console.log(`\n${line}`); else say(line);
+  return result.exitCode;
+}
+
+/** Never starts a daemon: a pipeline must decide itself what runs on its machine. */
+export async function cmdEval(args: string[], defaultUrl: string): Promise<number> {
+  const [verb, ...rest] = args;
+  if (!verb || verb === "--help" || verb === "-h" || rest.includes("--help")) { console.log(HELP); return verb ? 0 : 2; }
+  const abort = new AbortController(), cancel = () => abort.abort();
+  const signals: NodeJS.EventEmitter = process;
+  signals.once("SIGINT", cancel).once("SIGTERM", cancel);
+  try {
+    if (verb !== "sync" && verb !== "run") stop(`Unknown command: eval ${verb}. See runphantom eval --help.`);
+    const flags = parseFlags(rest, verb === "sync" ? SHARED : RUN), daemon = new Daemon(flags.text.get("--url") ?? defaultUrl);
+    return await (verb === "sync" ? sync(flags, daemon) : run(flags, daemon, abort.signal));
+  } catch (cause) {
+    say(cause instanceof Stop || cause instanceof EvaluationError ? cause.message : "The command stopped after an internal error.");
+    return 2;
+  } finally { signals.off("SIGINT", cancel).off("SIGTERM", cancel); }
+}

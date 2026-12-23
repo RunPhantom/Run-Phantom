@@ -2,10 +2,10 @@ import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { FlaskConical, Plus } from "lucide-react";
-import { evaluationsApi, type DatasetRevision, type Experiment } from "../../api/evaluations";
+import { evaluationsApi, type DatasetRevision } from "../../api/evaluations";
 import { DisabledReason, Field, Select } from "../../components/evaluations/field";
 import type { ExperimentCandidates } from "../../components/evaluations/experiment-candidates";
-import { StartExperiment } from "../../components/evaluations/StartExperiment";
+import { RunAndCompare } from "../../components/evaluations/RunAndCompareDialog";
 import { Button } from "../../components/ui/button";
 import { Dialog, DialogContent } from "../../components/ui/dialog";
 import { Input } from "../../components/ui/input";
@@ -13,7 +13,7 @@ import { useReturnFocus } from "../../hooks/use-return-focus";
 import { useReturnedToPlace } from "../../hooks/use-route-scroll";
 import { plural } from "../../utils/helpers";
 import { EvaluationAlert } from "./data";
-import { DATASETS_PATH, datasetPath, experimentPath } from "./legacy-path";
+import { DATASETS_PATH, datasetPath } from "./legacy-path";
 import type { DatasetWorkspace } from "./use-dataset-workspace";
 import { NOTICE_ID, useEvaluationWorkspace, useIsCurrent } from "./workspace";
 
@@ -136,20 +136,18 @@ export function useNewExperiment({ visibleRevision, revision, historical }: Data
         : !visibleRevision.cases.length ? "Add a case first." : null;
   // Captures from a registered execution are only a proposal. The dialog verifies them again before grading.
   const launch = (candidates?: ExperimentCandidates) => { focus.remember(); setProposed(candidates); setOpen(true); };
-  function started(next: Experiment) {
+  function openResult(path: string, message: string) {
     if (!isCurrent()) return;
-    queryClient.setQueryData(["evaluations", "experiment", next.id], next);
     void queryClient.invalidateQueries({ queryKey: ["evaluations", "experiments"] });
-    const path = experimentPath(next.id);
-    notify(`Experiment ${next.name} started. Results fill in as each check finishes.`, path);
+    notify(message, path);
     setOpen(false);
     void navigate(path);
   }
-  const button = <Button disabled={!!blocker} aria-describedby={blocker ? reasonId : undefined} onClick={() => launch()}><FlaskConical aria-hidden="true" />New experiment</Button>;
+  const button = <Button disabled={!!blocker} aria-describedby={blocker ? reasonId : undefined} onClick={() => launch()}><FlaskConical aria-hidden="true" />Run and compare</Button>;
   const hint = (action: ReactNode) => blocker && <div className="evaluation-next-step"><DisabledReason id={reasonId} reason={blocker} />{action}</div>;
   const dialog = <Dialog open={open} onOpenChange={setOpen}>
-    <DialogContent title="New experiment" description={visibleRevision ? `${visibleRevision.datasetName} · revision ${visibleRevision.version} · ${plural(visibleRevision.cases.length, "case")}` : undefined} className="max-w-2xl" onCloseAutoFocus={focus.onCloseAutoFocus}>
-      <div className="evaluation-dialog-body mt-5">{visibleRevision && <StartExperiment key={`${visibleRevision.datasetId}:${visibleRevision.version}`} revision={visibleRevision} candidates={proposed} onStarted={started} />}</div>
+    <DialogContent title="Run and compare" description={visibleRevision ? `${visibleRevision.datasetName} · revision ${visibleRevision.version} · ${plural(visibleRevision.cases.length, "case")}` : undefined} className="max-w-2xl" onCloseAutoFocus={focus.onCloseAutoFocus}>
+      <div className="evaluation-dialog-body mt-5">{visibleRevision && <RunAndCompare key={`${visibleRevision.datasetId}:${visibleRevision.version}`} revision={visibleRevision} candidates={proposed} onOpen={openResult} />}</div>
     </DialogContent>
   </Dialog>;
   return { button, hint, dialog, launch: blocker ? undefined : launch };

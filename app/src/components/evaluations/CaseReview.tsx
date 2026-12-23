@@ -26,7 +26,9 @@ function useFrozen(id: string) {
   return useQuery({
     queryKey: ["evaluations", "experiment", id],
     queryFn: ({ signal }) => evaluationsApi.experiment(id, signal),
-    staleTime: query => query.state.data?.status === "completed" ? Infinity : 0,
+    // Later steps of an agent run take its result back. Every other finished result stays as it is.
+    staleTime: query => query.state.data?.status === "completed" && !query.state.data.batch ? Infinity : 0,
+    refetchInterval: query => query.state.data?.batch ? 5000 : false,
   });
 }
 
