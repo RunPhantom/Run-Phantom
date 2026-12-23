@@ -1,7 +1,7 @@
 import { computeScoreAggregates } from "./aggregation";
 import { decideGate, OUTDATED, removedSentence } from "./gate";
 import type { Comparison, Status } from "./protocol";
-import type { EvaluationReport } from "./report";
+import { changedNote, type EvaluationReport } from "./report";
 import { EvaluationError, fields, object } from "./validation";
 
 export const RELEASE_METRICS = [
@@ -58,6 +58,7 @@ function decidedReport(report: EvaluationReport, limits: ReleaseLimits) {
   const { summary, evidence } = report, result = evidence && report.gate.decision !== "noDecision" ? decideGate(evidence, limits) : null;
   const decision = result?.decision ?? "noDecision", reasons = result?.reasons ?? report.gate.reasons;
   const lines = [`Dataset revision ${report.dataset.version} · ${summary.pass} of ${summary.total} cases passed · ${summary.fail} failed · ${summary.inconclusive} inconclusive`];
+  if (report.changedRuns?.length) lines.push("", changedNote(report.changedRuns));
   if (evidence && evidence.passes > 1) lines.push("", `Each case ran ${evidence.passes} times. The requirements below count every run.`);
   if (evidence?.removedCases.length) lines.push("", `${removedSentence(evidence.removedCases.length)}. The JSON and JUnit reports name them.`);
   if (evidence && result?.requirements.length) {
@@ -82,6 +83,7 @@ export function releaseReport(report: EvaluationReport, limits: ReleaseLimits = 
   const lines = [
     `Dataset revision ${report.dataset.version} · ${summary.pass} of ${summary.total} cases passed · ${summary.fail} failed · ${summary.inconclusive} inconclusive`,
   ];
+  if (report.changedRuns?.length) lines.push("", changedNote(report.changedRuns));
   const reasons: string[] = [];
   if (comparison) {
     const rows = pairedCases(report);

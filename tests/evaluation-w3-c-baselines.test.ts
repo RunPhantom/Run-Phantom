@@ -55,6 +55,17 @@ describe("approving a baseline", () => {
   });
 });
 
+describe("a report of runs that got more steps later", () => {
+  test("says so in every format and keeps the result, with and without a baseline", async () => {
+    run("old"); run("grown"); const first = dataset([{}]), before = await grade(first, ["old"]), after = await grade(first, ["grown"]);
+    const formats = [["--format", "json"], ["--format", "markdown"], ["--format", "junit"], ["--format", "markdown", "--baseline", before.id]];
+    for (const format of formats) expect((await app.command(after.id, ...format)).stdout, format.join(" ")).not.toContain("changed since");
+    sql().run("INSERT INTO spans(id,run_id,name,span_type,status,start_time_ms,end_time_ms,attributes) VALUES('late','grown','issue_refund','TOOL_CALL','ERROR',1,2,'{}')");
+    expect((await api(`/experiments/${after.id}/report`)).body).toMatchObject({ changedRuns: ["grown"], summary: { pass: 1 } });
+    for (const format of formats.slice(1)) expect(await app.command(after.id, ...format), format.join(" ")).toMatchObject({ code: 0, stdout: expect.stringContaining("The trace of 1 run has changed since this was graded.") });
+  });
+});
+
 describe("baseline=approved", () => {
   test("says what is missing and never starts work", async () => {
     run("a"); run("b", "Refused"); const first = dataset([{}]), before = await grade(first, ["a"]), after = await grade(first, ["b"]);
