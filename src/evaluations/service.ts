@@ -243,8 +243,6 @@ export class EvaluationService {
       for (let next = this.queue.shift(); next; next = this.queue.shift()) { await this.run(next.id); next.finished(); }
     } finally { this.draining = false; }
   }
-  /** For work that costs money before its experiment starts. Refuses now what `enqueue` would refuse afterwards. */
-  assertJudge(cases: DatasetCase[], choice: JudgeChoice): void { this.chooseJudge(randomUUID(), cases, choice); }
   /** Throws when the judge checks of these cases may not run, so a caller can find out before it does anything else. */
   chooseJudge(operationId: string, cases: DatasetCase[], { judgeConsent, reuseJudgeResults, allowModelJudges }: JudgeChoice): Judge {
     const rubrics = cases.flatMap(item => item.rules.filter(rule => rule.kind === "rubric"));

@@ -183,14 +183,14 @@ export class PromptRuns {
       if (!known.record) throw new EvaluationError("This prompt run was removed. Start a new one.", 409);
       return this.#view(known);
     }
-    const plan = this.#plan(request), blocked = this.#blocked(request, plan), judged = PromptRuns.#judged(plan), capMicrousd = Math.floor(Number((maxCostUsd * 1_000_000).toFixed(3)));
+    const id = randomUUID(), plan = this.#plan(request), blocked = this.#blocked(request, plan), judged = PromptRuns.#judged(plan), capMicrousd = Math.floor(Number((maxCostUsd * 1_000_000).toFixed(3)));
     if (blocked) throw new EvaluationError(blocked, 409);
     const cheapest = Math.min(...plan.callMicrousd.filter(amount => amount > 0));
     if (cheapest > capMicrousd) error(`The cost limit does not cover one call, which can cost up to ${dollars(cheapest)}`);
     // The judge comes after the calls, so a refusal must come before them.
-    if (judged.length) this.context.evaluations.assertJudge(judged, { judgeConsent });
+    if (judged.length) this.context.evaluations.chooseJudge(id, judged, { judgeConsent });
     if (this.#jobs.size >= P.waiting) throw new EvaluationError("Five prompt runs are already waiting. Wait for one to finish.", 409);
-    const id = randomUUID(), record: PromptRunRecord = { name, promptName: plan.prompt.name, datasetName: plan.dataset.datasetName, maxCostUsd, request, note: null, completedAt: null,
+    const record: PromptRunRecord = { name, promptName: plan.prompt.name, datasetName: plan.dataset.datasetName, maxCostUsd, request, note: null, completedAt: null,
       cases: plan.dataset.cases.map((item, index) => ({ caseId: item.id, caseName: item.name, status: plan.filled[index].text === null ? "notSent" : "notStarted", runId: null, reason: plan.filled[index].reason })) };
     const { database } = this.context;
     database.transaction(() => {
