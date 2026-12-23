@@ -359,7 +359,7 @@ test("release audit: settings tabs, secrets, agents, and 320px reflow work end t
   await expect(keysTab).toHaveAttribute("aria-selected", "true");
 
   const keysPanel = page.getByRole("tabpanel", { name: "API keys" });
-  await expect(keysPanel.getByRole("note")).toContainText("send the selected trace content");
+  await expect(keysPanel.getByRole("note")).toContainText("content of that run goes to the provider of the model that the run used");
   const openAiKey = keysPanel.getByLabel("OpenAI", { exact: true });
   await openAiKey.fill("test-key-stored-only-in-the-isolated-playwright-home");
   await keysPanel.getByRole("button", { name: "Save OpenAI key" }).click();
@@ -398,7 +398,7 @@ test("release audit: settings tabs, secrets, agents, and 320px reflow work end t
   ]);
   expect(secretsResponse.status()).toBe(200);
   expect(await secretsResponse.json()).toMatchObject({ keys: { openai: { configured: false, source: null, stored: false } } });
-  const openAiUsage = keysPanel.getByText("Used for Ask Agent and chat when those features call OpenAI.", { exact: true });
+  const openAiUsage = keysPanel.getByText("Used for the AI review of runs and the demo chat, when a coding agent asks about a run of an OpenAI model, and when you choose an OpenAI model in the Playground, a prompt run, a model comparison, a model judge or a played conversation.", { exact: true });
   const oldOpenAiUsage = keysPanel.getByText("Used for Ask Agent and demo chat when those features call OpenAI.", { exact: true });
   for (const { width, height, name } of [
     { width: 320, height: 720, name: "320px" },
