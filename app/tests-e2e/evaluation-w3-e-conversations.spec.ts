@@ -295,10 +295,11 @@ test("a played conversation says that results vary, what it cost and why it stop
   for (const width of [390, 1440]) { await page.setViewportSize({ width, height: 900 }); await fits(page); await page.screenshot({ path: testInfo.outputPath(`played-result-${width}.png`), animations: "disabled" }); }
   await page.goto(`${runPhantom.url}/evaluations/conversations/played/fails`);
   await expect(page.locator(".conversation-outcome")).toContainText("Failed"); await expect(page.getByText("The response does not contain the expected text.")).toBeVisible(); await expect(page.getByText(/was not reported/)).toBeVisible();
+  await page.addInitScript(() => localStorage.setItem("runphantom:theme", "system"));
   for (const [id, mark, sentence] of [["gave-up", "Could not check", "The player gave up after 1 turn, so this is not a pass."], ["gave-up-failed", "Failed", "A check on the last turn failed. The player gave up after 1 turn."], ["reached", "Passed", "No check on the last turn confirms it."]] as const) {
     await page.goto(`${runPhantom.url}/evaluations/conversations/played/${id}`);
     const outcome = page.locator(".conversation-outcome"); await expect(outcome).toContainText(mark); await expect(outcome).toContainText(sentence);
-    for (const colorScheme of ["light", "dark"] as const) for (const width of [390, 1440]) { await page.emulateMedia({ colorScheme }); await page.setViewportSize({ width, height: 900 }); await fits(page); await page.screenshot({ path: testInfo.outputPath(`${id}-${colorScheme}-${width}.png`), animations: "disabled" }); }
+    for (const colorScheme of ["light", "dark"] as const) for (const width of [390, 1440]) { await page.emulateMedia({ colorScheme }); await expect(page.locator("html[data-theme=dark]")).toHaveCount(colorScheme === "dark" ? 1 : 0); await page.setViewportSize({ width, height: 900 }); await fits(page); await page.screenshot({ path: testInfo.outputPath(`${id}-${colorScheme}-${width}.png`), animations: "disabled" }); }
   }
 });
 
