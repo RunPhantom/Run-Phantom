@@ -181,7 +181,7 @@ const DAY = 86_400_000;
 const sameDay = (a: Figure["days"][number], b: Figure["days"][number]) => a.month === b.month && a.day === b.day && (a.year === null || b.year === null || a.year === b.year);
 const time = (day: Figure["days"][number], year: number) => Date.UTC(day.year ?? year, day.month - 1, day.day);
 
-const ROUGHLY = /\b(?:about|around|roughly|approximately|approx|nearly|almost|over|under|more than|less than|just|some)\b|~/i;
+const ROUGHLY = /\b(?:about|around|roughly|approximately|approx|nearly|almost|over(?!\s+(?:the|a|\w+\s+(?:day|week|month|year|hour|minute)s?)\b)|under|more than|less than|just|some)\b|~/i;
 const SHARE = /%|\b(?:percent|per|average|mean|median|times|half|third|quarter|double|ratio|share|each)\b/i;
 /** The sentence speaks of a sum, a rest or a change, and not only of one field. */
 const CALCULATES = /\b(?:total(?:s|ling)?|sum|altogether|together|combined|overall|both|all|left|remain(?:s|ing)?|after|before|includ(?:es|ing|ed)|exclud(?:es|ing|ed)|plus|minus|with|without|more|less|fewer|extra|save|saves|saving|savings|difference|discount(?:ed)?|reduced|off|increase[ds]?|decrease[ds]?|rise|rose|fell|drop(?:ped)?|short|over|under|than|per|each|average|annual(?:ly)?|year(?:ly)?|month(?:ly)?|week(?:ly)?|dai?ly|now|new|split|between|tax|vat|spare|enough|leaves|leaving|refund(?:ed|able)?)\b/i;
@@ -223,7 +223,8 @@ function fromPairs(goal: Goal, operands: readonly number[]): boolean {
   const hit = matcher(goal), { sentence, item } = goal, calculates = CALCULATES.test(sentence);
   // A quantity may be named only here: "4 nights plus the flight is 957".
   const numbers = calculates ? [...new Set([...operands, ...readFigures(sentence).filter(other => other.at !== item.at && other.kind === "number").flatMap(other => other.numbers)])] : operands;
-  const share = SHARE.test(sentence);
+  // A price times a quantity with something added. For plain counts, three free values reach too much.
+  const share = SHARE.test(sentence), priced = item.money || /\b(?:plus|minus|fee|cost|price)\b/i.test(sentence);
   for (const [index, a] of numbers.entries()) for (const b of numbers.slice(index)) {
     if (hit(a + b) || hit(Math.abs(a - b)) || hit(a * b) || hit(a * b / 100) || hit(a * b / 1000)) return true;
     for (const [whole, rate] of [[a, b], [b, a]]) {
@@ -231,7 +232,7 @@ function fromPairs(goal: Goal, operands: readonly number[]): boolean {
       if (part !== null && (hit(whole * (1 + part)) || hit(whole * (1 - part)))) return true;
     }
     if (share && a && b && [a / b, b / a, 100 * a / b, 100 * b / a, 100 * (a - b) / b, 100 * (b - a) / a].some(value => hit(value) || hit(Math.abs(value)))) return true;
-    if (calculates && numbers.length <= 40 && numbers.some(c => c !== a && c !== b && (hit(a * b + c) || hit(a * b - c) || hit(a + b + c) || hit(a - b - c) || hit(b - a - c)))) return true;
+    if (calculates && numbers.length <= 40 && numbers.some(c => c !== a && c !== b && (priced && (hit(a * b + c) || hit(a * b - c)) || hit(a + b + c) || hit(a - b - c) || hit(b - a - c)))) return true;
   }
   return false;
 }
@@ -246,7 +247,7 @@ const IDLE = /^\S+\s+(?:of (?:them|the|these|all|your|its)|all|edition|time|step
 
 const NEXT_DAY = /\b(?:tomorrow|yesterday|(?:the )?(?:day|night) (?:before|after)|next day|previous day)\b/i;
 /** Another date or time than the one a tool returned may be meant. */
-const SHIFTED = /\b(?:after|before|later|earlier|within|until|till|by|due|deadline|return(?:s|ed)?|ends?|ending|finish(?:es)?|expir(?:es|y)|from|plus|extend(?:ed)?|renew(?:ed|al)?|new|now|moved?|postponed|rescheduled|last(?:s|ing)?|for|then|check[- ]?out|arriv(?:e|es|al)|be there|leave)\b/i;
+const SHIFTED = /\b(?:after|before|later|earlier|within|until|till|by|return(?:s|ed)?|ends?|ending|finish(?:es)?|expir(?:es|y)|from|plus|extend(?:ed)?|renew(?:ed|al)?|new|now|moved?|postponed|rescheduled|last(?:s|ing)?|for|then|check[- ]?out|arriv(?:e|es|al)|be there|leave)\b/i;
 /** Lengths of time that the run mentions, so that "due three weeks later" can be told from a wrong date. Other numbers are no lengths. */
 function durations({ text, leaves }: Known): { days: ReadonlySet<number>; minutes: ReadonlySet<number> } {
   const days = new Set<number>(), minutes = new Set<number>();
