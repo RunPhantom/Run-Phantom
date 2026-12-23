@@ -71,6 +71,8 @@ const freezing: Record<string, string | string[]> = {
   "maths powers": "$$\n" + "a^b ".repeat(7_950) + "\n$$",
   "unfinished links": "[a](".repeat(8_000),
   "underlined headings": "a\n=\n".repeat(8_000),
+  "short lines that continue a quote": "> " + "a\n".repeat(16_000),
+  "a bracket that never closes": "[" + "&a".repeat(9_000),
 };
 Object.entries(freezing).forEach(([name, text], index) => test(`hostile text does not freeze the page: ${name}`, async ({ page, request, runPhantom }, info) => {
   const id = `e${index}`.repeat(16);

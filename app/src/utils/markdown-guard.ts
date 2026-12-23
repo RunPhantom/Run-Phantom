@@ -3,6 +3,7 @@ export type MarkdownHold = "slow" | "unsafe";
 const MAX_LENGTH = 32_000;
 const MAX_CONTAINERS = 100;
 const MAX_DELIMITER_WORK = 8_000_000;
+const CONTINUED_WEIGHT = 0.6;
 const MAX_TABLE_CELLS = 8_000;
 const MAX_REPEATED_TAGS = 100_000;
 /** Past this multiple of a limit formatting would hang the tab, so it is not offered. */
@@ -10,7 +11,7 @@ const REQUEST_FACTOR = 4;
 export const MAX_REQUESTED_LENGTH = MAX_LENGTH * REQUEST_FACTOR;
 
 export const MAX_FORMULA_LENGTH = 2_000;
-const MAX_MATHS_LENGTH = 16_000;
+export const MAX_MATHS_LENGTH = 16_000;
 const MAX_TREE_DEPTH = 250;
 const MAX_TREE_ELEMENTS = 30_000;
 
@@ -26,6 +27,10 @@ export function markdownHold(text: string): MarkdownHold | null {
   let cells = 0;
   let columns = 0;
   let delimiters = 0;
+  // Lines that continue a quote, list item, footnote or an open bracket. The parser goes over all earlier ones for each of them.
+  let continued = 0;
+  let container = false;
+  let bracket = false;
   let fence = "";
   // Inside HTML, maths or an indented fence, a line of backticks may not open or close code, so nothing is skipped.
   let skipCode = !/(?:^|[\r\n]) {0,3}(?:<|\$\$| `{3}| ~{3})/.test(text);
@@ -40,19 +45,28 @@ export function markdownHold(text: string): MarkdownHold | null {
     if (skipCode) fence = /^(?:`{3,}(?![^]*`)|~{3,})/.exec(line)?.[0] ?? "";
     // Markdown counts only spaces and tabs as blank, so other white space does not end a paragraph.
     if (!/[^ \t]/.test(line)) {
-      work += delimiters ** 2;
-      delimiters = columns = 0;
+      work += delimiters ** 2 + (continued * CONTINUED_WEIGHT) ** 2;
+      delimiters = columns = continued = 0;
+      container = bracket = false;
       continue;
     }
     if (count(/^(?:\[\^(?:\\.|[^\]\\])*\]:|[ \t>*+\-\d.)\ufeff])*/.exec(line)![0], />|(?:[*+-]|\d[.)])(?=[ \t]|$)/g) > MAX_CONTAINERS) return "unsafe";
+    if (/^[ \t]*(?:>|(?:[*+-]|\d{1,9}[.)])(?:[ \t]|$)|\[\^)/.test(line)) {
+      work += (continued * CONTINUED_WEIGHT) ** 2;
+      continued = 0;
+      container = true;
+    } else if (container || bracket) continued += 1;
     // The block splitter can take a fence after a link label as part of a link definition.
     if (/^ {0,3}\[/.test(line)) skipCode = false;
     // A comment or instruction that never closes is searched for to the end of the paragraph, hence its weight.
     delimiters += count(line, /[*_~$]{1,2}/g) + count(line, /[[\]]/g) / 2 + count(line, /<[!?]/g) * 4;
+    // Each entity splits the text that an open bracket has to be compared with.
+    bracket ||= line.includes("[");
+    if (bracket) delimiters += count(line, /&/g) * 0.3;
     cells += columns;
     if (/^[ \t>]*[|:-][ \t|:-]*$/.test(line)) columns = Math.max(columns, count(line, /\|/g) + 1);
   }
-  work += delimiters ** 2;
+  work += delimiters ** 2 + (continued * CONTINUED_WEIGHT) ** 2;
   // An unclosed formatting tag is repeated inside every element after it.
   const repeated = count(text, /<(?:a|b|big|code|em|font|i|nobr|s|small|strike|strong|tt|u)\b/gi) * (lines.length + count(text, /<\w/g));
   const load = Math.max(
