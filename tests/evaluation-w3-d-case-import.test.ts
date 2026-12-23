@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { EVALUATION_LIMITS as L, type Rule } from "../src/evaluations/protocol";
 import { decodeCaseFile, IMPORT_LIMITS, importDatasets, planImport, readCaseFile, suggestColumns, type ColumnMatch, type ImportChecks } from "../src/evaluations/case-import";
 import { formatDatasetFile, readDatasetFile } from "../src/evaluations/dataset-file";
-import { contains, everyRule, fileCase, readers } from "./helpers/evaluation-w3-d";
+import { contains, everyRule, fileCase, readers, saysAnswer } from "./helpers/evaluation-w3-d";
 
 const shared: ImportChecks = { containsExpectedAnswer: true, rules: [{ kind: "errors", max: 0 }] };
 const input = (text: string) => readCaseFile(text, "csv").rows.map(row => row.cells.get("input"));
@@ -19,7 +19,7 @@ describe("CSV cells keep their content", () => {
     const cells = ["=1+1", "+1", "-1", "@SUM(A1:A2)", '=HYPERLINK("http://x.test","y")', "007", "1e5", "  padded  ", "TRUE", "\tx"];
     expect(input(`input,n\n${cells.map(cell => `"${cell.replaceAll('"', '""')}",1`).join("\n")}`)).toEqual(cells);
     expect(input("input,n\n=1+1,1\n007,1\n  padded  ,1")).toEqual(["=1+1", "007", "  padded  "]);
-    expect(csv('input,want\n"  =1+1\n",  42 \n', { input: "input", expectedAnswer: "want" }).ready[0].case).toMatchObject({ input: "  =1+1\n", expectedAnswer: "  42 ", rules: [contains("42"), { kind: "errors" }] });
+    expect(csv('input,want\n"  =1+1\n",  42 \n', { input: "input", expectedAnswer: "want" }).ready[0].case).toMatchObject({ input: "  =1+1\n", expectedAnswer: "  42 ", rules: [saysAnswer("42"), { kind: "errors" }] });
     expect(csv('input,want\n"=1+1",=2\n', { input: "input", expectedAnswer: "want" }).ready[0].case).toMatchObject({ input: "=1+1", expectedAnswer: "=2" });
   });
   test("a byte order mark is dropped only at the start", () => {
@@ -161,15 +161,15 @@ describe("a long number does not stall the page", () => {
 describe("matching columns and checks", () => {
   test("space around an answer, or its kind of line break, does not turn a right reply into a fail", () => {
     const check = (cell: string) => csv(`input, want\nIs it refunded?,${cell}`, { input: "input", expectedAnswer: "want" }).ready[0].case;
-    expect(check(" yes")).toMatchObject({ expectedAnswer: " yes", rules: [contains("yes"), { kind: "errors" }] });
-    expect(check("yes\t ").rules[0]).toEqual(contains("yes"));
-    expect(check('"Refunded.\r\nOrder 249\r\n"')).toMatchObject({ expectedAnswer: "Refunded.\r\nOrder 249\r\n", rules: [contains("Refunded.\nOrder 249"), { kind: "errors" }] });
-    expect(check("not  yet").rules[0]).toEqual(contains("not  yet"));
-    expect(jsonl('{"input":"q","want":" yes "}', { input: "input", expectedAnswer: "want" }).ready[0].case.rules[0]).toEqual(contains("yes"));
+    expect(check(" yes")).toMatchObject({ expectedAnswer: " yes", rules: [saysAnswer("yes"), { kind: "errors" }] });
+    expect(check("yes\t ").rules[0]).toEqual(saysAnswer("yes"));
+    expect(check('"Refunded.\r\nOrder 249\r\n"')).toMatchObject({ expectedAnswer: "Refunded.\r\nOrder 249\r\n", rules: [saysAnswer("Refunded.\nOrder 249"), { kind: "errors" }] });
+    expect(check("not  yet").rules[0]).toEqual(saysAnswer("not  yet"));
+    expect(jsonl('{"input":"q","want":" yes "}', { input: "input", expectedAnswer: "want" }).ready[0].case.rules[0]).toEqual(saysAnswer("yes"));
   });
   test("an answer too long for its check says so, at the length the check really allows", () => {
     const plan = (answer: string, checks = shared) => jsonl(JSON.stringify({ input: "q", want: answer }), { input: "input", expectedAnswer: "want" }, checks);
-    for (const answer of ["e".repeat(4093), "e".repeat(4094), `  ${"e".repeat(4094)}`, '"'.repeat(2047)]) expect(plan(answer).ready[0].case.rules[0]).toEqual(contains(answer.trim()));
+    for (const answer of ["e".repeat(4093), "e".repeat(4094), `  ${"e".repeat(4094)}`, '"'.repeat(2047)]) expect(plan(answer).ready[0].case.rules[0]).toEqual(saysAnswer(answer.trim()));
     for (const answer of ["e".repeat(4095), "e".repeat(4096), '"'.repeat(2048)]) expect(rejected(plan(answer))).toEqual(["Line 1: expected answer is too long for a check on the response, which holds 4,094 characters and counts each quote or line break as two."]);
     // Without that check the full length is fine.
     for (const answer of ["e".repeat(4095), "e".repeat(4096)]) expect(plan(answer, { ...shared, containsExpectedAnswer: false }).ready[0].case.expectedAnswer).toBe(answer);
@@ -182,7 +182,7 @@ describe("matching columns and checks", () => {
   });
   test("the expected answer becomes a check on the response", () => {
     const [{ case: item }] = csv("input,want\nq,Refunded once", { input: "input", expectedAnswer: "want" }).ready;
-    expect(item).toEqual({ key: "q", name: "q", input: "q", expectedAnswer: "Refunded once", rules: [contains("Refunded once"), { kind: "errors", max: 0 }] });
+    expect(item).toEqual({ key: "q", name: "q", input: "q", expectedAnswer: "Refunded once", rules: [saysAnswer("Refunded once"), { kind: "errors", max: 0 }] });
     const [{ case: plain }] = csv("input,want\nq,yes", { input: "input", expectedAnswer: "want" }, { ...shared, containsExpectedAnswer: false }).ready;
     expect(plain.rules).toEqual(shared.rules as Rule[]);
   });

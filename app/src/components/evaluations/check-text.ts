@@ -88,7 +88,7 @@ export function simplifyRule(rule: Rule): Rule {
   const { from, test } = rule;
   if (from.in === "response") {
     if (test.is === "equals" && typeof test.value === "string") return { kind: "output", operation: "equals", value: test.value };
-    if ((test.is === "contains" || test.is === "notContains") && !test.ignoreCase) return { kind: "output", operation: test.is, value: test.text };
+    if ((test.is === "contains" || test.is === "notContains") && !test.ignoreCase && !test.wholeWords && !test.ignoreTypography) return { kind: "output", operation: test.is, value: test.text };
   }
   if (test.is !== "equals") return rule;
   if (from.in === "responseJson") return { kind: "jsonPath", path: from.path, equals: test.value };

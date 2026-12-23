@@ -7,6 +7,10 @@ Run Phantom has no tagged releases yet, so everything below is unreleased.
 
 ### Added
 
+- **Text checks match whole words and plain characters.** "Contains" can refuse
+  `4` inside `14`, and can treat curly quotes, long dashes and special spaces like
+  plain ones. Expected answers from an imported CSV or JSONL file now use both.
+  A failed check says when the text was there in another form.
 - **Approved baselines, regrading and one release gate.** Approve a result as
   the baseline of its dataset, change checks and regrade saved evidence without
   running the agent again, and read one release decision that the page, the

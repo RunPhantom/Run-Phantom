@@ -179,7 +179,8 @@ function derivedName(input: string): string {
 function answerRule(expectedAnswer: string): Rule {
   const value = expectedAnswer.replace(/\r\n?/g, "\n").trim();
   if (JSON.stringify(value).length > L.MAX_EXPECTED) reject(`expected answer is too long for a check on the response, which holds ${(L.MAX_EXPECTED - 2).toLocaleString("en-US")} characters and counts each quote or line break as two.`);
-  return { kind: "output", operation: "contains", value };
+  // An answer such as "4" must not pass on "14", and a model may write "can\u2019t" for "can't".
+  return { kind: "value", from: { in: "response" }, test: { is: "contains", text: value, wholeWords: true, ignoreTypography: true } };
 }
 
 export function planImport(table: ImportTable, match: ColumnMatch, checks: ImportChecks, readers: CaseReaders): ImportPlan {

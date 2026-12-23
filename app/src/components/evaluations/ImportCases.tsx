@@ -95,7 +95,7 @@ export function ImportCases({ fileName, table, onCancel, onImported }: { fileNam
         </table></div>}
         <div className="space-y-3">
           <h3>Checks for every imported case</h3>
-          {match.expectedAnswer !== undefined && <label className="evaluation-consent"><input type="checkbox" checked={contains} onChange={event => setContains(event.target.checked)} /><span>The response contains the expected answer. A line without an answer uses only the other checks.</span></label>}
+          {match.expectedAnswer !== undefined && <label className="evaluation-consent"><input type="checkbox" checked={contains} onChange={event => setContains(event.target.checked)} /><span>The response contains the expected answer as whole words and numbers, so 4 is not found in 14. A line without an answer uses only the other checks.</span></label>}
           <UnfinishedText.Provider value={reportUnfinished}>{drafts.length > 0 && <ol className="check-list">{drafts.map(({ id, rule }, index) => <CheckSentence key={id} id={String(id)} position={index + 1} rule={rule} read={reads[index]} snapshot={null} facts={NO_RUN}
             result={null} waiting={false} showProblem={false} editing={editing === id} onEdit={open => setEditing(open ? id : null)} onChange={next => setDrafts(list => list.map(item => item.id === id ? { id, rule: next } : item))}
             onRemove={() => { setDrafts(list => list.filter(item => item.id !== id)); addButton.current?.focus(); }} />)}</ol>}</UnfinishedText.Provider>

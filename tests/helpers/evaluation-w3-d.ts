@@ -18,6 +18,8 @@ export const readers: CaseReaders = {
 };
 
 export const contains = (value: string): Rule => ({ kind: "output", operation: "contains", value });
+/** The check that an import makes from an expected answer. */
+export const saysAnswer = (text: string): Rule => ({ kind: "value", from: { in: "response" }, test: { is: "contains", text, wholeWords: true, ignoreTypography: true } });
 export const fileCase = (key: string, changes: Partial<FileCase> = {}): FileCase => ({ key, name: `Case ${key}`, input: `Input ${key}`, rules: [contains("done")], ...changes });
 export const datasetFile = (cases: FileCase[], changes: Partial<DatasetFileV2> = {}): DatasetFileV2 =>
   ({ format: "runphantom-evaluations/v2", key: "refunds", name: "Refunds", cases, ...changes });

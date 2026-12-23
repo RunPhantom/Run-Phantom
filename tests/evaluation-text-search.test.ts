@@ -1,0 +1,90 @@
+import { describe, expect, test } from "bun:test";
+import { checkSentence, expandRule, simplifyRule } from "../app/src/components/evaluations/check-text";
+import { importDatasets, planImport, readCaseFile } from "../src/evaluations/case-import";
+import { caseReaders } from "../src/evaluations/case-readers";
+import type { Rule, ValueTest } from "../src/evaluations/protocol";
+import { evaluateRule } from "../src/evaluations/rules";
+import { parseRule } from "../src/evaluations/validation";
+import { replying } from "./helpers/evaluation-w3-a";
+
+const rule = (check: ValueTest): Rule => parseRule({ kind: "value", from: { in: "response" }, test: check });
+const judge = (check: ValueTest, reply: string) => evaluateRule(rule(check), replying(reply));
+const whole = (text: string, reply: string) => judge({ is: "contains", text, wholeWords: true }, reply).status;
+const plain = (text: string, reply: string) => judge({ is: "contains", text, ignoreTypography: true }, reply).status;
+
+describe("whole words and numbers", () => {
+  test("a part of a longer word or number is not found", () => {
+    for (const [text, reply] of [["4", "It is 14."], ["4", "It is 41."], ["4", "It is 4.5."], ["5", "It is 4.5."], ["234", "It is 1,234."], ["1", "It is 1,234."], ["4", "It is -4 degrees."], ["4", "It is \u22124."], ["4", "(-4)"], ["no", "I do not know."], ["no", "nobody"],
+      ["art", "a cart"], ["caf", "café"], ["cafe", "cafe\u0301"], ["$12", "It costs $129."], ["$12", "It costs $12.50."], ["129", "129.000 units"], ["129", "129.005"], ["да", "дата"], ["id", "user_id"], ["v1", "v12"]]) expect([text, reply, whole(text, reply)]).toEqual([text, reply, "fail"]);
+  });
+  test("the word or number itself is found", () => {
+    for (const [text, reply] of [["4", "It is 4."], ["4", "4"], ["4", "14, then 4"], ["4", "2-4 days"], ["4", "order-4"], ["4", "4, 5 and 6"], ["-4", "It is -4."], ["1,234", "It is 1,234."], ["4.5", "4.5%"], ["129", "$129.00 was refunded"], ["$129", "$129.00."], ["129", "129,00 €"],
+      ["no", "No, no."], ["no", "\"no\""], ["can", "can't"], ["Paris", "**Paris**"], ["New York", "in New York, today"], ["(ok)", "all(ok)now"], ["C++", "C++20"], ["да", "да, конечно"]]) expect([text, reply, whole(text, reply)]).toEqual([text, reply, "pass"]);
+  });
+  test("scripts that write no space between words are searched as text", () => {
+    for (const [text, reply] of [["東京", "東京です"], ["서울", "서울은 큽니다"], ["ไทย", "ประเทศไทยครับ"], ["القاهرة", "والقاهرة"], ["4", "4個あります"]]) expect([text, whole(text, reply)]).toEqual([text, "pass"]);
+  });
+  test("a mask beside a word can hide the rest of it", () => {
+    expect(whole("12", "Card 12****")).toBe("inconclusive");
+    expect(whole("12", "Order 12, card ****")).toBe("pass");
+    expect(judge({ is: "notContains", text: "12", wholeWords: true }, "Card 12****").status).toBe("inconclusive");
+    expect(judge({ is: "notContains", text: "12", wholeWords: true }, "Order 12, card ****").status).toBe("fail");
+  });
+  test("applies to every wanted text and to what must not be said", () => {
+    expect(judge({ is: "containsAny", texts: ["4", "four"], wholeWords: true }, "14").status).toBe("fail");
+    expect(judge({ is: "containsAny", texts: ["4", "four"], wholeWords: true }, "four").status).toBe("pass");
+    expect(judge({ is: "notContains", text: "ass", wholeWords: true }, "I can assist").status).toBe("pass");
+  });
+});
+
+describe("typography", () => {
+  test("quotes, dashes, spaces and accents that look the same are the same", () => {
+    for (const [text, reply] of [["can't", "I can\u2019t do it"], ['"ok"', "He said \u201Cok\u201D"], ["10 USD", "10\u202FUSD"], ["10 USD", "10\u00A0USD"], ["well-known", "well\u2011known"], ["2024-2025", "2024\u20132025"], ["café", "cafe\u0301"], ["wait...", "wait\u2026"], ["shipping", "ship\u00ADping"], ["a\nb", "a\r\nb"], ["can\u2019t", "can't"]]) {
+      expect([text, plain(text, reply)]).toEqual([text, "pass"]);
+    }
+  });
+  test("other words stay other words", () => {
+    for (const [text, reply] of [["cafe", "café"], ["cant", "can\u2019t"], ["10USD", "10\u00A0USD"], ["1/2", "½"], ["x2", "x²"], ["file", "ﬁle"]]) expect([text, plain(text, reply)]).toEqual([text, "fail"]);
+  });
+  test("both ends of a reply, and together with whole words", () => {
+    expect(judge({ is: "startsWith", text: "I can't", ignoreTypography: true }, "I can\u2019t").status).toBe("pass");
+    expect(judge({ is: "endsWith", text: "10 USD", ignoreTypography: true }, "is 10\u202FUSD").status).toBe("pass");
+    expect(judge({ is: "contains", text: "10 USD", ignoreTypography: true, wholeWords: true }, "is 110\u202FUSD").status).toBe("fail");
+  });
+  test("text without a visible character is refused, because every reply would hold it", () => {
+    expect(() => rule({ is: "contains", text: "\u200B", ignoreTypography: true })).toThrow("no visible characters");
+  });
+});
+
+describe("a failure says what stood in the way", () => {
+  const old = (operation: "contains" | "notContains" | "equals", value: string, reply: string) => evaluateRule({ kind: "output", operation, value }, replying(reply));
+  test("for saved checks and new ones, without a change of the verdict", () => {
+    expect(old("contains", "Paris", "PARIS")).toMatchObject({ status: "fail", reason: "The response does not contain the expected text. It is there with other upper or lower case letters." });
+    expect(old("contains", "can't", "I can\u2019t")).toMatchObject({ status: "fail", reason: "The response does not contain the expected text. It is there with other quotes, dashes or spaces." });
+    expect(old("notContains", "can't", "I can\u2019t")).toMatchObject({ status: "pass", reason: "The response does not contain the unwanted text. It is there with other quotes, dashes or spaces." });
+    expect(old("contains", "Paris", "Rome").reason).toBe("The response does not contain the expected text.");
+    expect(old("contains", "4", "14").status).toBe("pass");
+    expect(old("equals", "Paris", "Paris\n")).toMatchObject({ status: "fail", reason: "The response is not the expected text. Only spaces or line breaks at its start or end differ." });
+    expect(judge({ is: "contains", text: "4", wholeWords: true }, "14").reason).toBe("Response: The text does not contain the expected text. It is there only as part of a longer word or number.");
+  });
+});
+
+describe("saving, editing and importing", () => {
+  test("options are kept, and only where they mean something", () => {
+    const check: ValueTest = { is: "contains", text: "4", ignoreCase: true, wholeWords: true, ignoreTypography: true };
+    expect(rule(check)).toEqual({ kind: "value", from: { in: "response" }, test: check });
+    expect(simplifyRule(rule({ is: "contains", text: "4", wholeWords: true }))).toEqual(rule({ is: "contains", text: "4", wholeWords: true }));
+    expect(simplifyRule(rule({ is: "contains", text: "4", ignoreTypography: true }))).toEqual(rule({ is: "contains", text: "4", ignoreTypography: true }));
+    expect(simplifyRule(expandRule({ kind: "output", operation: "contains", value: "4" }))).toEqual({ kind: "output", operation: "contains", value: "4" });
+    expect(checkSentence(rule(check))).toBe('Response contains "4", as whole words, ignoring case, ignoring quote and dash styles');
+    for (const wrong of [{ is: "startsWith", text: "a", wholeWords: true }, { is: "contains", text: "a", wholeWords: false }, { is: "pattern", pattern: "a", wholeWords: true }]) expect(() => rule(wrong as unknown as ValueTest)).toThrow();
+  });
+  test("an imported answer of 4 fails on 14 and passes on 4", () => {
+    const { ready } = planImport(readCaseFile("input,expected\n2+2?,4\nMay I?,\"You can't\"\n", "csv"), { input: "input", expectedAnswer: "expected" }, { containsExpectedAnswer: true, rules: [] }, caseReaders);
+    const [sum, refusal] = ready.map(item => item.case.rules[0]);
+    expect(evaluateRule(sum, replying("The answer is 14.")).status).toBe("fail");
+    expect(evaluateRule(sum, replying("The answer is 4.")).status).toBe("pass");
+    expect(evaluateRule(refusal, replying("You can\u2019t.")).status).toBe("pass");
+    expect(importDatasets("Sums", ready.map(item => item.case), caseReaders)).toHaveLength(1);
+  });
+});

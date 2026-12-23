@@ -10,6 +10,7 @@ import { doubtReason, CONTENT_MISSING, noModelCall, mayHaveMoreRuns, recordedToo
 import { checkToolPath, countAttempts, explainTools } from "./tool-policy";
 import { explainBudget, explainErrors, explainMismatch } from "./reasons";
 import { shown } from "./checks/parsing";
+import { nearMiss } from "./checks/text-search";
 import { isMasked } from "./tool-response";
 import { hidesArgument, holdsMask, isMaskedAt } from "./checks/masks";
 import { checkFor, evidenceGap, isNewCodeRule, readsTools } from "./checks";
@@ -180,8 +181,8 @@ export function evaluateRule(rule: Rule, snapshot: Snapshot, options: { frozenEv
     const visible = output.value.includes(rule.value) && rule.operation !== "equals";
     if (output.masked && !visible) return unknown("Part of the response was masked.");
     const pass = rule.operation === "equals" ? output.value === rule.value : rule.operation === "contains" ? output.value.includes(rule.value) : !output.value.includes(rule.value);
-    return make(pass ? "pass" : "fail", ({ equals: pass ? "The response is the expected text." : "The response is not the expected text.", contains: pass ? "The response contains the expected text." : "The response does not contain the expected text.",
-      notContains: pass ? "The response does not contain the unwanted text." : "The response contains text it must not." })[rule.operation], output.value, rule.value, spanIds);
+    return make(pass ? "pass" : "fail", ({ equals: pass ? "The response is the expected text." : `The response is not the expected text.${output.value.trim() === rule.value.trim() ? " Only spaces or line breaks at its start or end differ." : ""}`, contains: pass ? "The response contains the expected text." : `The response does not contain the expected text.${nearMiss(output.value, rule.value)}`,
+      notContains: pass ? `The response does not contain the unwanted text.${nearMiss(output.value, rule.value)}` : "The response contains text it must not." })[rule.operation], output.value, rule.value, spanIds);
   }
   let json: unknown;
   try { json = parseUniqueJsonEvidence(output.value); } catch (error) {
