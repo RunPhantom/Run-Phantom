@@ -55,7 +55,9 @@ function NewTrial() {
   const settled = useSettled(selection, 400), key = JSON.stringify(settled);
   const preview = useQuery({ queryKey: ["evaluations", "judge-trial-preview", key], queryFn: ({ signal }) => judgesApi.previewTrial(settled!, signal), enabled: !!settled, retry: false, gcTime: 0 });
   const current = settled === selection, data = current ? preview.data : undefined;
-  const allowed = current && allowance?.key === key ? allowance.value : null;
+  // New reviews change the cases without changing the choices above, so permission belongs to exactly this answer.
+  const consentKey = data ? JSON.stringify([key, data]) : "";
+  const allowed = data && allowance?.key === consentKey ? allowance.value : null;
   const blocker = !chosen.length ? "Choose at least one experiment." : !rule ? problem : !data ? preview.isError ? "The cases could not be checked." : "Checking the reviewed cases…"
     : !data.eligible ? "None of these cases can be used." : data.eligible > MAX_CASES ? `A trial holds ${MAX_CASES} reviewed cases. Choose fewer experiments.` : !allowed ? "Allow the judge calls before starting." : null;
 
@@ -65,9 +67,9 @@ function NewTrial() {
     setParams(next, { replace: true, preventScrollReset: true, state: { keepControlFocus: true } });
   }
   async function start() {
-    if (blocker || busy || !settled || !allowed) return;
+    if (blocker || busy || !settled || !allowed || !data) return;
     setBusy(true); setError("");
-    const { maxCalls, maxCostUsd } = allowed, request = { ...settled, judgeConsent: { maxCalls, maxCostUsd } }, requestKey = JSON.stringify(request);
+    const { maxCalls, maxCostUsd } = allowed, request = { ...settled, selectionTag: data.selectionTag, judgeConsent: { maxCalls, maxCostUsd } }, requestKey = JSON.stringify(request);
     // A lost reply must not start the same paid work twice.
     if (operation.current?.key !== requestKey) operation.current = { key: requestKey, id: crypto.randomUUID() };
     try {
@@ -76,7 +78,7 @@ function NewTrial() {
       queryClient.setQueryData(["evaluations", "judge-trial", trial.id], trial);
       void queryClient.invalidateQueries({ queryKey: ["evaluations", "judge-trials"] });
       void navigate(`${JUDGE_TRIALS_PATH}/${encodeURIComponent(trial.id)}`);
-    } catch (cause) { if (workspace.isCurrent()) { setError(cause instanceof Error ? cause.message : "The trial could not start."); setBusy(false); } }
+    } catch (cause) { if (workspace.isCurrent()) { setError(cause instanceof Error ? cause.message : "The trial could not start."); setBusy(false); if (cause instanceof ApiError && cause.status === 409) void preview.refetch(); } }
   }
 
   return <div className="evaluation-workspace">
@@ -107,7 +109,7 @@ function NewTrial() {
               {data && rule && data.eligible > 0 && data.eligible <= MAX_CASES && <div className="judge-consent">
                 <p className="font-medium">{plural(data.calls, "judge call")}{rule.provider === "local" ? ", not priced" : data.estimatedCostUsd === null ? "" : `, at most ${usd(ceilUsd(data.estimatedCostUsd))}`}</p>
                 <p className="text-xs text-rp-ink-muted">{rule.provider === "local" ? "Stays on this machine: " : "Sends "}{sentText(judgeInputs(rule, evaluatorVersion(rule)))}.</p>
-                <ConsentFields key={key} calls={data.calls} maximumCostUsd={data.estimatedCostUsd} targets={[{ provider: rule.provider, model: rule.model, sends: [] }]} onChange={value => setAllowance(value && { key, value })} />
+                <ConsentFields key={consentKey} calls={data.calls} maximumCostUsd={data.estimatedCostUsd} targets={[{ provider: rule.provider, model: rule.model, sends: [] }]} onChange={value => setAllowance(value && { key: consentKey, value })} />
               </div>}
               {error && <p role="alert" className="text-13 text-rp-danger">{error}</p>}
               <div className="space-y-2"><Button loading={busy} disabled={!!blocker} aria-describedby={blocker ? reasonId : undefined} onClick={() => void start()}>{data?.eligible ? `Judge ${plural(data.eligible, "case")}` : "Start trial"}</Button><DisabledReason id={reasonId} reason={!busy && blocker} /></div>

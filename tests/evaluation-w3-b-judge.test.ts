@@ -37,9 +37,16 @@ describe("what the judge receives", () => {
     expect(sent[0].raw).not.toContain(KEY);
   });
   test("earlier turns and messages sent during the run, in order", async () => {
-    const run = snapshot("run", { context: { ...context(), messages: { status: "available", earlier: [{ role: "user", content: "Hello" }, { role: "assistant", content: "How can I help?" }], later: [{ at: 15, content: "Only refund half" }] } } });
+    const run = snapshot("run", { context: { ...context(), messages: { status: "available", earlier: [{ role: "user", content: "Hello" }, { role: "assistant", content: "How can I help?" }], later: [{ at: 15, role: "user", content: "Only refund half" }] } } });
     const { sent } = await judge({}, run);
     expect(record(sent[0]).steps.map((step: any) => step.text ?? step.tool)).toEqual(["Hello", "How can I help?", INPUT, "lookup_order", "Only refund half", "issue_refund", REPLY]);
+  });
+  test("tool messages of earlier turns only when tool steps or results were chosen", async () => {
+    const run = snapshot("run", { context: { ...context(), messages: { status: "available", later: [], earlier: [{ role: "assistant", tool: "call", content: "CALL balance" }, { role: "tool", tool: "result", content: "RESULT 77" }] } } });
+    for (const [evidence, call, result] of [[{}, false, false], [{ toolPath: true }, true, false], [{ toolPath: true, toolResults: true }, true, true]] as Array<[RubricRule["evidence"], boolean, boolean]>) {
+      const [{ raw }] = (await judge({ evidence }, run)).sent;
+      expect([raw.includes("CALL balance"), raw.includes("RESULT 77")]).toEqual([call, result]);
+    }
   });
   test("low reasoning when it is chosen, and no reasoning field for a model without it", async () => {
     expect((await judge({ reasoning: "low" })).sent[0].body).toMatchObject({ reasoning_effort: "low" });

@@ -1,3 +1,4 @@
+import type { Database } from "bun:sqlite";
 import type { JudgeOptions, SettleCall } from "./judge";
 import { evaluateRubric } from "./judge";
 import type { JudgeConsent, RubricRule } from "./protocol";
@@ -20,10 +21,12 @@ export function assertPriced(rules: readonly RubricRule[]): void {
 
 /** Counts the calls of one operation. The passes of a batch share an operation, and so one counter. */
 export interface CallCounter { get(operationId: string): number; add(operationId: string): void }
-export function callCounter(): CallCounter {
+export function callCounter(db: Database): CallCounter {
   const calls = new Map<string, number>();
+  // A call that was not sent costs exactly nothing. The rows outlive a restart, and local calls have none.
+  const recorded = (id: string) => (db.query("SELECT count(*) n FROM provider_spend WHERE operation_id=? AND purpose IN ('judge','rubricTrial') AND NOT (status='settled' AND cost_known=1 AND charged_microusd=0)").get(id) as { n: number }).n;
   return {
-    get: id => calls.get(id) ?? 0,
+    get: id => Math.max(calls.get(id) ?? 0, recorded(id)),
     add(id) {
       const count = (calls.get(id) ?? 0) + 1;
       calls.delete(id); calls.set(id, count);

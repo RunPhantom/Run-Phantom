@@ -1,4 +1,5 @@
 import { callCeiling } from "./judge-consent";
+import { scoreGap } from "./judge";
 import { readLocalJudge } from "./judge-local";
 import { judgeEvidence, judgeInputs, requirementsRequest, scoreRequest } from "./judge-request";
 import { EVIDENCE_RUBRIC_EVALUATOR_VERSION, evaluatorVersion } from "./evaluator-versions";
@@ -20,7 +21,8 @@ export function planCheck(rule: RubricRule, { snapshot, case: item, inputMatch }
     const { promptBytes, maxOutputTokens } = requirementsRequest(rule, evidence);
     return { gap: null, ceiling: callCeiling(rule, promptBytes, maxOutputTokens), systemPrompt: evidence.systemPrompt, evidence: true };
   }
-  if (rule.provider === "local" || !snapshot.complete || !snapshot.output.complete || snapshot.output.value === null) return { gap: "The response of this run is not complete" };
+  const gap = scoreGap(snapshot, item.input);
+  if (gap !== null || rule.provider === "local" || snapshot.output.value === null) return { gap: gap ?? "The response of this run is not complete" };
   const { promptBytes, maxOutputTokens } = scoreRequest({ ...rule, provider: rule.provider }, item.input, snapshot.output.value);
   return { gap: null, ceiling: callCeiling(rule, promptBytes, maxOutputTokens), systemPrompt: true, evidence: false };
 }

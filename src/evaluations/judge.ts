@@ -121,6 +121,13 @@ function parseScore(provider: Provider, body: unknown): { score: number; reason:
   return { score: result.score, reason: result.reason };
 }
 
+/** Why a score cannot be asked for, or null. A reused score and an estimate must answer this as a real call does. */
+export function scoreGap(snapshot: Snapshot, input: string | null): string | null {
+  if (!snapshot || snapshot.version !== 1 || !snapshot.complete || !snapshot.output?.complete
+    || !readable(input) || !readable(snapshot.input) || !readable(snapshot.output.value)) return "Model judge requires complete, readable input and output evidence";
+  return normalizeEvaluationInput(snapshot.input) === normalizeEvaluationInput(input) ? null : "Candidate input does not match the frozen case input";
+}
+
 /** Fixed-provider, tool-free rubric adapter. Experiment admission owns explicit external-call opt-in. */
 export async function evaluateRubric(
   rule: RubricRule,
@@ -150,13 +157,8 @@ export async function evaluateRubric(
     if (!validRule(rule)) return finish("inconclusive", "Model judge configuration is invalid");
     expected = { provider: rule.provider, model: rule.model, rubric: rule.rubric, threshold: rule.threshold };
     if (!readable(rule.rubric) || !readable(rule.model)) return finish("inconclusive", "Model judge configuration contains unavailable or sensitive text");
-    if (!snapshot || snapshot.version !== 1 || !snapshot.complete || !snapshot.output?.complete
-      || !readable(frozenCaseInput) || !readable(snapshot.input) || !readable(snapshot.output.value)) {
-      return finish("inconclusive", "Model judge requires complete, readable input and output evidence");
-    }
-    if (normalizeEvaluationInput(snapshot.input) !== normalizeEvaluationInput(frozenCaseInput)) {
-      return finish("inconclusive", "Candidate input does not match the frozen case input");
-    }
+    const gap = scoreGap(snapshot, frozenCaseInput);
+    if (gap !== null || frozenCaseInput === null || snapshot.output.value === null) return finish("inconclusive", gap ?? "Model judge requires complete, readable input and output evidence");
     if (snapshot.output.spanId) spanIds.push(snapshot.output.spanId);
     key = getEffectiveSecret(rule.provider);
     if (!key) return finish("inconclusive", "Model judge provider key is not configured");

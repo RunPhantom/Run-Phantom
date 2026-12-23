@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { decidingSpans, judgeKeyOf, requirementsVerdict } from "./judge";
+import { decidingSpans, judgeKeyOf, requirementsVerdict, scoreGap } from "./judge";
 import { judgedRequirements, judgeEvidence, requirementsRequest, scoreRequest } from "./judge-request";
 import { EVIDENCE_RUBRIC_EVALUATOR_VERSION, evaluatorVersion } from "./evaluator-versions";
 import type { CaseResult, Experiment, RubricRule, RuleResult } from "./protocol";
@@ -13,7 +13,7 @@ function prepare(rule: RubricRule, { snapshot, case: item }: CaseResult) {
   if (rule.provider === "local") return null;
   const hosted = { ...rule, provider: rule.provider };
   if (evaluatorVersion(rule) !== EVIDENCE_RUBRIC_EVALUATOR_VERSION) {
-    if (item.input === null || snapshot.output.value === null) return null;
+    if (scoreGap(snapshot, item.input) !== null || item.input === null || snapshot.output.value === null) return null;
     return { key: judgeKeyOf(hosted, scoreRequest(hosted, item.input, snapshot.output.value)), evidence: null };
   }
   const evidence = judgeEvidence(rule, snapshot, item.input, item.expectedAnswer);

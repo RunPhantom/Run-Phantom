@@ -13,6 +13,6 @@ export const judgesApi = {
   trials: (signal?: AbortSignal) => apiJson<JudgeTrial[]>(`${root}/judge-trials`, { signal, cache: "no-store" }),
   trial: (id: string, signal?: AbortSignal) => apiJson<JudgeTrial>(trialPath(id), { signal, cache: "no-store" }),
   previewTrial: (selection: TrialSelection, signal?: AbortSignal) => apiJson<JudgeTrialPreview>(`${root}/judge-trials/preview`, jsonInit("POST", selection, { signal, cache: "no-store" })),
-  startTrial: (request: TrialSelection & { judgeConsent: JudgeConsent; operationKey: string }) => apiJson<JudgeTrial>(`${root}/judge-trials`, jsonInit("POST", request)),
+  startTrial: (request: TrialSelection & { judgeConsent: JudgeConsent; operationKey: string; selectionTag: string }) => apiJson<JudgeTrial>(`${root}/judge-trials`, jsonInit("POST", request)),
   cancelTrial: (id: string) => apiJson<JudgeTrial>(`${trialPath(id)}/cancel`, jsonInit("POST", {})),
 };

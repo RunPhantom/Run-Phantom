@@ -98,6 +98,12 @@ describe("limits", () => {
     await graded(revision, { judgeConsent: consent });
     expect(sent).toHaveLength(5);
   });
+  test("a restart does not reset the call limit of an operation", async () => {
+    const revision = dataset([[rule()], [rule()]]), options = { origin: { batch: { id: "resumed", pass: 1, passes: 2, minPassing: 2 } }, judgeConsent: { maxCalls: 2, maxCostUsd: 1 } };
+    await graded(revision, options); await extensions.close(); service.close(); server.closeAllConnections(); await new Promise(resolve => server.close(resolve)); await boot();
+    await graded(revision, { ...options, origin: { batch: { ...options.origin.batch, pass: 2 } } });
+    expect(sent).toHaveLength(2);
+  });
   test("a model without a price is refused for experiments, batches, regrades and trials, before anything is stored", async () => {
     const unpriced = rule({ model: "gpt-6-nobody-priced" }), revision = dataset([[unpriced]]), run = snapshot();
     const draft = { datasetId: revision.datasetId, name: "Run", assignments: [{ caseId: revision.cases[0].id, runId: "run" }], judgeConsent: LIMIT };
@@ -177,6 +183,15 @@ describe("reusing an answer", () => {
     expect((await graded(dataset([[{ ...old, threshold: .8 }]]), again)).results[0].checks[0]).toMatchObject({ status: "fail", score: .7, expected: { threshold: .8 } });
     expect(sent).toHaveLength(1);
   });
+  test("a score never carries over to a run that could not be judged itself", async () => {
+    reply = () => Response.json({ model: "gpt-4.1", usage: { prompt_tokens: 1, completion_tokens: 1 }, choices: [{ message: { role: "assistant", content: '{"score":1,"reason":"Fine"}' }, finish_reason: "stop" }] });
+    const revision = dataset([[{ kind: "rubric", provider: "openai", model: "gpt-4.1", rubric: "Polite?", threshold: .5 }]]); await graded(revision);
+    for (const edit of [(run: Snapshot) => { run.complete = false; }, (run: Snapshot) => { run.output.complete = false; }]) {
+      const experiment = await graded(revision, again, () => { const run = snapshot("run-0"); edit(run); return run; });
+      expect(experiment).toMatchObject({ verdict: "inconclusive", summary: { pass: 0 } }); expect(experiment.results[0].checks[0].reusedFrom).toBeUndefined();
+    }
+    expect(sent).toHaveLength(1);
+  });
   test("an old answer, an undecided one, a deleted source and a local model are never reused", async () => {
     reply = () => openai(answers("unknown", "yes")); const revision = dataset([[rule()]]);
     await graded(revision); await graded(revision, again); expect(sent).toHaveLength(2);
@@ -231,12 +246,20 @@ describe("trying a rubric on reviewed cases", () => {
     expect(sent).toHaveLength(1); expect(trial).toMatchObject({ status: "completed", after: { agree: 1, inconclusive: 2 } });
     expect(trial.cases.filter(item => item.reason === "Call limit reached before this check")).toHaveLength(2);
   });
+  test("a start is refused when the reviews changed since they were shown", async () => {
+    const experiment = await reviewed(["pass", null], ["yes", "yes"]); reply = () => openai(answers("yes"));
+    const { selectionTag } = (await api<JudgeTrialPreview>("/judge-trials/preview", { rule: revised, experimentIds: [experiment.id] })).body;
+    service.addReview(experiment.id, { caseId: experiment.results[1].caseId, rating: "fail" });
+    expect(await start(experiment, { selectionTag })).toMatchObject({ status: 409, body: { error: "The reviewed cases changed. Check them again before starting." } }); expect(sent).toHaveLength(0);
+    const next = (await api<JudgeTrialPreview>("/judge-trials/preview", { rule: revised, experimentIds: [experiment.id] })).body.selectionTag;
+    expect((await ended((await start(experiment, { selectionTag: next })).body.id)).status).toBe("completed");
+  });
   test("stopping, a clear and a restart never end as completed", async () => {
     const experiment = await reviewed(["pass", "pass", "pass", "pass"], ["yes", "yes", "yes", "yes"]); reply = () => new Promise<Response>(() => {});
     const first = (await start(experiment)).body.id; await until(() => sent.length === 3);
     expect((await start(experiment, { operationKey: "other" })).status).toBe(409);
     const cancelled = (await api<JudgeTrial>(`/judge-trials/${first}/cancel`, {})).body;
-    expect(cancelled.status).toBe("cancelled"); expect(cancelled.after.agree).toBe(0); await Bun.sleep(20);
+    expect(cancelled.status).toBe("cancelled"); expect(cancelled.costUnknownCalls).toBe(3); expect(cancelled.cases.map(item => item.reason).sort()).toEqual(["Model judge was cancelled", "Model judge was cancelled", "Model judge was cancelled", "Stopped before this case"]); expect(cancelled.after.agree).toBe(0); await Bun.sleep(20);
     expect((await api<JudgeTrial>(`/judge-trials/${first}`)).body).toEqual(cancelled);
     await until(() => rows().every(row => row.status === "settled"));
     const second = (await start(experiment, { operationKey: "second" })).body.id;

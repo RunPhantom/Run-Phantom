@@ -12,7 +12,7 @@ import { hasDuplicateJsonKeys } from "../json-keys";
 import { LossyJsonNumberError, parseUniqueJsonEvidence } from "./json-evidence";
 import { decimalSum } from "./decimal";
 import { addSnapshotExtras } from "./snapshot-extras";
-import { addAgentContext, agentContext } from "./agent-context";
+import { addAgentContext, agentContext, CONTEXT_MARK_BYTES } from "./agent-context";
 
 export const REPORTED_COST_ALIASES = ["gen_ai.usage.cost_usd", "gen_ai.usage.cost", "runphantom.cost.usd", "llm.cost.total", "llm.usage.cost", "ai.usage.cost"] as const;
 const INPUT_ALIASES = ["gen_ai.usage.input_tokens", "ai.usage.inputTokens", "gen_ai.usage.prompt_tokens", "ai.usage.promptTokens", "ai.usage.prompt_tokens", "llm.token_count.prompt"];
@@ -358,13 +358,16 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
     models, redacted, truncated,
   };
   addSnapshotExtras(snapshot, run, spans);
+  const context = agentContext(mainGenerations.map((view) => ({ normalized: view.normalized, input: view.input, attributes: view.attrs, startedAt: view.started,
+    readable: view.attrsAvailable && !view.row.unavailable?.input })), input, sanitizeSnapshotText);
+  const evidenceLimit = L.MAX_SNAPSHOT - (context ? CONTEXT_MARK_BYTES : 0);
   // Absent argument evidence stays unavailable; preserve established identity/timing evidence first.
-  for (let i = snapshot.tools.length - 1; i >= 0 && bytes(JSON.stringify(snapshot)) > L.MAX_SNAPSHOT; i--) {
+  for (let i = snapshot.tools.length - 1; i >= 0 && bytes(JSON.stringify(snapshot)) > evidenceLimit; i--) {
     delete snapshot.tools[i].arguments;
     snapshot.truncated = true;
     warn("Tool argument evidence was shortened to the snapshot storage limit.");
   }
-  while (bytes(JSON.stringify(snapshot)) > L.MAX_SNAPSHOT && (snapshot.tools.length || snapshot.models.length)) {
+  while (bytes(JSON.stringify(snapshot)) > evidenceLimit && (snapshot.tools.length || snapshot.models.length)) {
     snapshot.truncated = true;
     if (snapshot.tools.length) { snapshot.tools.pop(); snapshot.toolsComplete = false; }
     else snapshot.models.pop();
@@ -372,12 +375,11 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
   }
   if (bytes(JSON.stringify(snapshot)) > L.MAX_SNAPSHOT) throw new EvaluationError("Snapshot exceeds its storage limit", 413);
   // Existing output/tools/metrics and verdict semantics take priority over optional provenance storage.
-  const remaining = L.MAX_SNAPSHOT - bytes(JSON.stringify(snapshot)) - 32;
+  const remaining = evidenceLimit - bytes(JSON.stringify(snapshot)) - 32;
   if (remaining > 0) {
     const definitions = deriveCapturedAgentDefinitions(spans, Math.min(remaining, AGENT_DEFINITION_LIMITS.metadataBytes));
     if (definitions) snapshot.agentDefinitions = definitions;
   }
-  addAgentContext(snapshot, agentContext(mainGenerations.map((view) => ({ normalized: view.normalized, startedAt: view.started,
-    readable: view.attrsAvailable && !view.row.unavailable?.input })), input, sanitizeSnapshotText), L.MAX_SNAPSHOT);
+  addAgentContext(snapshot, context, L.MAX_SNAPSHOT);
   return snapshot;
 }

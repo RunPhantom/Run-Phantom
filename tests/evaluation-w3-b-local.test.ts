@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
+import { Database } from "bun:sqlite";
 import { chmodSync, linkSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { once } from "node:events";
 import http, { type IncomingMessage, type Server, type ServerResponse } from "node:http";
@@ -10,6 +11,7 @@ import { localJudgeFile, readLocalJudge } from "../src/evaluations/judge-local";
 import { probeLocalJudge } from "../src/evaluations/judge-probe";
 import type { SpendLedger } from "../src/evaluations/spend";
 import { ownerFilesSupported } from "../src/owner-file";
+import { applyMigrations } from "./helpers/migrated-database";
 import { answers, INPUT, rule, snapshot, type Met } from "./helpers/evaluation-w3-b";
 
 let home: string, server: Server, url: string, requests: Array<{ headers: http.IncomingHttpHeaders; body: any }>, handle: (body: any, response: ServerResponse) => void, spy: { mockRestore(): void };
@@ -31,8 +33,8 @@ ownerTest("a local judge answers the same question, with no key and no price", a
   write(); const result = await ask();
   expect(result).toMatchObject({ status: "pass", evaluatorVersion: "rubric:3", score: 1 }); expect(result.usage).toBeUndefined(); expect(result.judgeKey).toBeUndefined();
   expect(requests[0].headers.authorization).toBeUndefined(); expect(requests[0].body).toMatchObject({ model: "llama3.3", max_tokens: 700, temperature: 0, response_format: { type: "json_schema" } });
-  const spend = { reserve() { throw new Error("Never priced"); } } as unknown as SpendLedger, judge = consentedJudge({ spend, consent: { maxCalls: 1, maxCostUsd: 0 }, operationId: "a", purpose: "judge", calls: callCounter() });
-  expect((await judge(local, snapshot(), INPUT)).status).toBe("pass"); expect((await judge(local, snapshot(), INPUT)).reason).toBe("Call limit reached before this check"); expect(requests).toHaveLength(2);
+  const database = applyMigrations(new Database(":memory:")), spend = { reserve() { throw new Error("Never priced"); } } as unknown as SpendLedger, judge = consentedJudge({ spend, consent: { maxCalls: 1, maxCostUsd: 0 }, operationId: "a", purpose: "judge", calls: callCounter(database) });
+  expect((await judge(local, snapshot(), INPUT)).status).toBe("pass"); expect((await judge(local, snapshot(), INPUT)).reason).toBe("Call limit reached before this check"); expect(requests).toHaveLength(2); database.close();
 });
 ownerTest("no file, or one that is turned off, means no local judge", async () => {
   expect(readLocalJudge().status).toEqual({ available: false, reason: "No local judge is set up", model: null });

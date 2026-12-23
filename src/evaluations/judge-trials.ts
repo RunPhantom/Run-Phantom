@@ -1,5 +1,5 @@
 import type { Database } from "bun:sqlite";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { assertPriced, consentedJudge, type CallCounter, type Judge } from "./judge-consent";
 import { estimateJudges, planCheck, type JudgedCase } from "./judge-estimate";
 import type { JudgeAgreement, JudgeConsent, JudgeTrial, JudgeTrialPreview, RubricRule, Status } from "./protocol";
@@ -48,6 +48,8 @@ function selectCases({ rule, experimentIds }: Selection): { cases: TrialCase[]; 
   return { cases, skipped };
 }
 
+const tagOf = (cases: readonly TrialCase[]): string => createHash("sha256").update(JSON.stringify(cases.map(({ experimentId, caseId, human }) => [experimentId, caseId, human]))).digest("hex");
+
 export function agreement(rows: ReadonlyArray<{ human: "pass" | "fail"; verdict: Status }>): JudgeAgreement {
   const out: JudgeAgreement = { compared: rows.length, agree: 0, falsePass: 0, falseFail: 0, inconclusive: 0 };
   for (const { human, verdict } of rows) out[verdict === "inconclusive" ? "inconclusive" : verdict === human ? "agree" : verdict === "pass" ? "falsePass" : "falseFail"]++;
@@ -59,7 +61,7 @@ const total = (trial: JudgeTrial): void => {
 };
 
 export interface JudgeTrials {
-  preview(body: unknown): JudgeTrialPreview; start(body: unknown): JudgeTrial; list(): JudgeTrial[]; get(id: string): JudgeTrial; cancel(id: string): JudgeTrial;
+  preview(body: unknown): JudgeTrialPreview; start(body: unknown): JudgeTrial; list(): JudgeTrial[]; get(id: string): JudgeTrial; cancel(id: string): Promise<JudgeTrial>;
   beginClear(): Promise<void>; finishClear(): void; close(): Promise<void>;
 }
 export function createJudgeTrials({ database: db, spend, calls, judge }: { database: Database; spend: SpendLedger; calls: CallCounter; judge?: Judge }): JudgeTrials {
@@ -90,6 +92,7 @@ export function createJudgeTrials({ database: db, spend, calls, judge }: { datab
     };
     try {
       await Promise.all(Array.from({ length: PARALLEL }, worker));
+      if (abort.signal.aborted) for (const item of trial.cases) if (item.reason === "Not judged yet") item.reason = "Stopped before this case";
       end(stored, abort.signal.aborted ? stopAs() : "completed");
     } catch (error) {
       console.error("[runphantom] A rubric trial stopped.", error instanceof Error ? error.message : "");
@@ -107,11 +110,11 @@ export function createJudgeTrials({ database: db, spend, calls, judge }: { datab
     preview(body) {
       const obj = object(body); fields(obj, ["rule", "experimentIds"]);
       const { cases, skipped } = selectCases(parseSelection(obj)), estimate = estimateJudges(cases);
-      return { eligible: cases.length, skipped: [...skipped].map(([reason, count]) => ({ reason, count })), calls: estimate.calls, estimatedCostUsd: estimate.maximumCostUsd };
+      return { eligible: cases.length, skipped: [...skipped].map(([reason, count]) => ({ reason, count })), calls: estimate.calls, estimatedCostUsd: estimate.maximumCostUsd, selectionTag: tagOf(cases) };
     },
     start(body) {
       if (!open) throw new EvaluationError("The workspace is being cleared", 409);
-      const obj = object(body); fields(obj, ["rule", "experimentIds", "judgeConsent", "operationKey"]);
+      const obj = object(body); fields(obj, ["rule", "experimentIds", "judgeConsent", "operationKey", "selectionTag"]);
       const selection = parseSelection(obj), consent = parseJudgeConsent(obj.judgeConsent), operationKey = parseId(obj.operationKey);
       const saved = db.query("SELECT record FROM evaluation_rubric_trials WHERE operation_key=?").get(operationKey) as { record: string } | null;
       if (saved) {
@@ -122,6 +125,7 @@ export function createJudgeTrials({ database: db, spend, calls, judge }: { datab
       if (active) throw new EvaluationError("Another trial is running. Wait for it or stop it first.", 409);
       assertPriced([selection.rule]);
       const { cases } = selectCases(selection);
+      if (obj.selectionTag !== undefined && obj.selectionTag !== tagOf(cases)) throw new EvaluationError("The reviewed cases changed. Check them again before starting.", 409);
       if (!cases.length) throw new EvaluationError("None of these cases can be used. Review cases whose only check is a judge first.");
       if (cases.length > MAX_TRIAL_CASES) throw new EvaluationError(`A trial holds ${MAX_TRIAL_CASES} reviewed cases, and these experiments have ${cases.length}. Choose fewer experiments.`);
       const trial: JudgeTrial = { id: randomUUID(), createdAt: Date.now(), status: "running", rule: selection.rule, before: agreement([]), after: agreement([]), costUsd: null, costUnknownCalls: 0,
@@ -140,12 +144,10 @@ export function createJudgeTrials({ database: db, spend, calls, judge }: { datab
     },
     list: () => (db.query("SELECT record FROM evaluation_rubric_trials ORDER BY created_at DESC,rowid DESC").all() as Array<{ record: string }>).map(row => parse(row).trial),
     get: id => read(parseId(id)).trial,
-    cancel(id) {
-      const stored = read(parseId(id));
-      if (stored.trial.status !== "running") return stored.trial;
-      if (active?.id === id) active.abort.abort();
-      for (const item of stored.trial.cases) if (item.reason === "Not judged yet") item.reason = "Stopped before this case";
-      end(stored, "cancelled");
+    async cancel(id) {
+      const { trial } = read(parseId(id));
+      // Wait for the calls in flight, because their cost belongs in the record.
+      if (trial.status === "running" && active?.id === id) await stop("cancelled");
       return read(id).trial;
     },
     async beginClear() { open = false; await stop("cancelled"); },

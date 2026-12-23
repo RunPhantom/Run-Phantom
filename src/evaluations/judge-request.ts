@@ -1,6 +1,6 @@
 import { comparisonModelSettings } from "../prompts/comparison-types";
 import { evidenceLoss, toolInventory, type TimedCall } from "./checks/tool-evidence";
-import { normalizeEvaluationInput, UNAVAILABLE_EVIDENCE, type JudgeInput, type RubricRule, type Snapshot } from "./protocol";
+import { normalizeEvaluationInput, UNAVAILABLE_EVIDENCE, type AgentMessage, type JudgeInput, type RubricRule, type Snapshot } from "./protocol";
 
 const instructions = [
   "You are an evaluation judge. Score the candidate output against the supplied rubric and reference input.",
@@ -126,11 +126,16 @@ export function judgeEvidence(rule: RubricRule, snapshot: Snapshot, input: strin
   }
   const steps: Array<Record<string, unknown>> = [], spans: Array<string | null> = [];
   const add = (step: Record<string, unknown>, spanId: string | null) => { spans.push(spanId); steps.push({ n: spans.length, ...step }); };
-  for (const { role, content } of messages?.earlier ?? []) add({ type: "message", from: role, text: content }, null);
+  // A tool call inside a message is left out exactly as a tool step is, because the person chose what is sent.
+  const say = ({ role, content, tool }: AgentMessage) => {
+    if (tool && !(tool === "call" ? rule.evidence?.toolPath : rule.evidence?.toolResults)) return;
+    add({ type: tool ? `earlier tool ${tool}` : "message", from: role, text: content }, null);
+  };
+  for (const message of messages?.earlier ?? []) say(message);
   add({ type: "message", from: "user", text: input }, null);
-  const during = [...calls.map(call => ({ at: call.startedAt, call, text: "" })), ...(messages?.later ?? []).map(({ at, content }) => ({ at, call: null, text: content }))].sort((a, b) => a.at - b.at);
-  for (const { call, text } of during) {
-    if (!call) add({ type: "message", from: "user", text }, null);
+  const during = [...calls.map(call => ({ at: call.startedAt, call, message: null })), ...(messages?.later ?? []).map(({ at, ...message }) => ({ at, call: null, message }))].sort((a, b) => a.at - b.at);
+  for (const { call, message } of during) {
+    if (!call) say(message);
     else add({ type: "tool", tool: call.name, arguments: call.arguments!.value, ...(rule.evidence?.toolResults ? { result: call.result!.value } : {}), ...(call.error ? { failed: true } : {}) }, call.spanId);
   }
   add({ type: "message", from: "assistant", text: snapshot.output.value }, snapshot.output.spanId);

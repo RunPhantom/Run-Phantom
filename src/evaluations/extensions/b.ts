@@ -13,7 +13,7 @@ const route = (work: (req: Request) => unknown, status = 200): RequestHandler =>
 };
 
 export const createBExtension: CreateExtension = ({ database, evaluations, spend }) => {
-  const calls = callCounter(), trials = createJudgeTrials({ database, spend, calls });
+  const calls = callCounter(database), trials = createJudgeTrials({ database, spend, calls });
   evaluations.useJudgeHooks({
     consent(consent, operationId, rules) { assertPriced(rules); return consentedJudge({ spend, consent, operationId, purpose: "judge", calls }); },
     reuse: createJudgeReuse(database),

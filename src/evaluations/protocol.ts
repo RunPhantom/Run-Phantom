@@ -148,12 +148,14 @@ export interface ReportedCheck {
   /** Text from the user's own code. Shown in the app and copied to `actual`, never to `reason`. */
   reason: string | null; version: string | null; spanId: string;
 }
+/** `tool` marks a call or a result that is part of the conversation. Its content is then what was captured, often as JSON. */
+export interface AgentMessage { role: "user" | "assistant" | "tool"; content: string; tool?: "call" | "result" }
 /** What the agent was told, for a judge. `shed` means it was readable but dropped to fit a storage limit. */
 export interface AgentContext {
   /** More than one value when the instructions changed during the run. */
   systemPrompt: { status: "available" | "missing" | "unreadable" | "shed"; values: string[] };
-  /** `earlier` came before the graded input. `later` came from the user while the agent was working. */
-  messages: { status: "available" | "unreadable" | "shed"; earlier: Array<{ role: "user" | "assistant" | "tool"; content: string }>; later: Array<{ at: number; content: string }> };
+  /** `earlier` came before the graded input. `later` was said from then on, before the final reply. */
+  messages: { status: "available" | "unreadable" | "shed"; earlier: AgentMessage[]; later: Array<AgentMessage & { at: number }> };
 }
 export interface Snapshot {
   version: typeof SNAPSHOT_VERSION; runId: string; runName: string; capturedAt: number;
@@ -329,10 +331,12 @@ export interface CheckPreviewRequest { runId: string; outputSpanId?: string; rul
 /** Same evaluator as an experiment. A rubric comes back inconclusive, because a preview never calls a model. */
 export interface CheckPreview { runId: string; updatedAt: number; checks: RuleResult[] }
 
-export interface JudgeTrialRequest { rule: RubricRule; experimentIds: string[]; judgeConsent: JudgeConsent; operationKey: string }
+export interface JudgeTrialRequest { rule: RubricRule; experimentIds: string[]; judgeConsent: JudgeConsent; operationKey: string; selectionTag?: string }
 export interface JudgeTrialPreview {
   eligible: number; skipped: Array<{ reason: "notReviewed" | "severalChecks" | "evidenceUnavailable" | "inputMismatch"; count: number }>;
   calls: number; estimatedCostUsd: number | null;
+  /** Names exactly these cases and reviews. A start that sends it is refused when they have changed. */
+  selectionTag: string;
 }
 export interface JudgeAgreement { compared: number; agree: number; falsePass: number; falseFail: number; inconclusive: number }
 export interface JudgeTrial {

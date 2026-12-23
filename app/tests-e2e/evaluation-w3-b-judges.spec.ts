@@ -147,20 +147,25 @@ test("write a judge check, allow it, read the answers and try a change", async (
     await expect(page.getByText("2 reviewed cases can be used")).toBeVisible(); await expect(page.getByText("1 case left out without a human review")).toBeVisible();
     await page.getByRole("checkbox", { name: "Use the local model. Not priced." }).check();
     await expect(page.getByRole("button", { name: "Judge 2 cases" })).toBeEnabled();
-    // Permission does not carry over to a changed rubric.
+    // Neither a new review elsewhere nor a changed rubric keeps the permission.
+    const [{ id: experimentId }] = await (await request.get(`${url}/api/evaluations/experiments`)).json() as Experiment[], third = full.cases[2].id;
+    expect((await request.post(`${url}/api/evaluations/experiments/${experimentId}/reviews`, { data: { caseId: third, rating: "pass" } })).status()).toBe(201);
+    await page.getByRole("button", { name: "Refresh" }).click(); await expect(page.getByText("3 reviewed cases can be used")).toBeVisible();
+    await expect(page.getByRole("checkbox", { name: "Use the local model. Not priced." })).not.toBeChecked(); await expect(page.getByRole("button", { name: "Judge 3 cases" })).toBeDisabled();
+    await page.getByRole("checkbox", { name: "Use the local model. Not priced." }).check(); await expect(page.getByRole("button", { name: "Judge 3 cases" })).toBeEnabled();
     await page.getByRole("button", { name: "Remove requirement 2" }).click();
-    await expect(page.getByRole("button", { name: "Judge 2 cases" })).toBeDisabled();
+    await expect(page.getByRole("button", { name: "Judge 3 cases" })).toBeDisabled();
     await expect(page.getByText("Allow the judge calls before starting.")).toBeVisible();
     await expect(page.getByRole("checkbox", { name: "Use the local model. Not priced." })).not.toBeChecked();
     await look(page, info, "trial-new");
     await page.getByRole("checkbox", { name: "Use the local model. Not priced." }).check();
     const release = judge.pause();
-    await page.getByRole("button", { name: "Judge 2 cases" }).click();
-    await expect(page.getByText("0 of 2 cases judged")).toBeVisible(); await look(page, info, "trial-running");
+    await page.getByRole("button", { name: "Judge 3 cases" }).click();
+    await expect(page.getByText("0 of 3 cases judged")).toBeVisible(); await look(page, info, "trial-running");
     release();
     const table = page.getByRole("region", { name: "Before and after" });
-    await expect(table.getByText("Completed. 2 reviewed cases.")).toBeVisible();
-    await expect(table.getByRole("row", { name: "Agrees with the review" })).toContainText("12"); await expect(table.getByRole("row", { name: "Wrong fails" })).toContainText("10");
+    await expect(table.getByText("Completed. 3 reviewed cases.")).toBeVisible();
+    await expect(table.getByRole("row", { name: "Agrees with the review" })).toContainText("23"); await expect(table.getByRole("row", { name: "Wrong fails" })).toContainText("10");
     await expect(table).toContainText("These are the cases you tuned on"); await look(page, info, "trial-done");
     expect((await (await request.get(`${url}/api/evaluations/datasets/${full.datasetId}`)).json() as DatasetRevision).version).toBe(full.version);
   } finally { await judge.close(); }
