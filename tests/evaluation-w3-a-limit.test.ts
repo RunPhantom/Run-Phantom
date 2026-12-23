@@ -46,7 +46,8 @@ describe("measuring", () => {
     for (const snapshot of [older, runWith([], { modelCalls: null }), runWith([], { modelCalls: NaN }), runWith([], { modelCalls: 1.5 }), runWith([], { modelCalls: -1 })]) expect(status({ measure: "modelCalls", max: 5 }, snapshot)).toBe("inconclusive");
     expect(evaluate({ measure: "modelCalls", max: 5 }, older).reason).toContain("Run this case once more");
     expect(status({ measure: "modelCalls", max: 5 }, runWith([], { toolsComplete: false }))).toBe("pass");
-    expect(evaluate({ measure: "modelCalls", max: 0 }, runWith([], { modelCalls: 0 }))).toMatchObject({ status: "pass", actual: 0, reason: "The model was called 0 times." });
+    // No recorded call does not show that no call was made.
+    expect(evaluate({ measure: "modelCalls", max: 0 }, runWith([], { modelCalls: 0 }))).toMatchObject({ status: "inconclusive", reason: expect.stringContaining("Turn on tracing of model calls") });
     expect(status({ measure: "modelCalls", max: 5 }, runWith([], { complete: false }))).toBe("inconclusive");
   });
   test("total time adds every call and slowest takes the longest one", () => {
@@ -84,6 +85,6 @@ describe("measuring", () => {
     expect(label({ measure: "toolTimeTotalMs", min: 5 })).toBe("Total tool time: at least 5 ms");
     expect(label({ measure: "toolTimeSlowestMs", tool: "refund", max: 100 })).toBe("Slowest refund call: at most 100 ms");
     expect(label({ measure: "toolCalls", max: 0 })).toBe("Tool calls: at most 0");
-    expect(limitCheck).toMatchObject({ kind: "limit", version: "limit:1", schema: { type: "object", additionalProperties: false, required: ["kind", "measure"] } });
+    expect(limitCheck).toMatchObject({ kind: "limit", version: "limit:2", schema: { type: "object", additionalProperties: false, required: ["kind", "measure"] } });
   });
 });
