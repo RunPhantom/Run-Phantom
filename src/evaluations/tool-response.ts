@@ -43,9 +43,21 @@ const HIDDEN = "(?:redacted|masked|filtered|removed|hidden|omitted|elided|scrubb
 const LABEL = `(?:[a-z]{1,20}[ _-])?${HIDDEN}(?:[ _-][^\\[\\]<>(){},:=]{0,80})?`;
 const MARKERS = new RegExp([`\\[{1,3}${LABEL}\\]{1,3}`, `<{1,3}${LABEL}>{1,3}`, `\\{{1,3}${LABEL}\\}{1,3}`,
   // Without square brackets a sentence can hold these words, so the marker has to stand alone.
-  "\\((?:redacted|masked)\\)", "redacted", "__\\w{0,20}(?:redacted|masked)\\w{0,20}__", "\\[object Object\\]", "(?:(?:md5|sha\\d{1,3})[:=-])?(?=\\d{0,127}[a-f])[0-9a-f]{32,128}(?![0-9a-f])"].join("|"), "gi");
-/** Whether the text is a list of markers. They are taken out one by one, because one pattern for the whole list can take exponential time. */
-const isReplaced = (text: string) => { const rest = text.replace(MARKERS, ""); return rest !== text && /^[*#\s,;.]*$/.test(rest); };
+  "\\((?:redacted|masked)\\)", "redacted", "__\\w{0,20}(?:redacted|masked)\\w{0,20}__", "\\[object Object\\]", "(?:(?:md5|sha\\d{1,3})[:=-])?(?=\\d{0,127}[a-f])[0-9a-f]{32,128}(?![0-9a-f])"].join("|"), "iy");
+const BETWEEN_MARKERS = /[*#\s,;.]*/y;
+/**
+ * Whether the text is a list of markers. They are read one by one from the start, because one pattern for the whole list
+ * can take exponential time, and a search through the text repeats the bounded look-ahead of a hash at every digit.
+ */
+function isReplaced(text: string): boolean {
+  for (let at = 0, found = false; ; found = true) {
+    BETWEEN_MARKERS.lastIndex = at; BETWEEN_MARKERS.test(text);
+    if (BETWEEN_MARKERS.lastIndex === text.length) return found;
+    MARKERS.lastIndex = BETWEEN_MARKERS.lastIndex;
+    if (!MARKERS.test(text)) return false;
+    at = MARKERS.lastIndex;
+  }
+}
 /** Whether markers, a mask or a hash replaced the whole value. */
 export function isWithheld(value: unknown): boolean {
   if (typeof value !== "string") return false;
