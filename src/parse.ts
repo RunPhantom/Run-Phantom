@@ -13,6 +13,8 @@ export interface ParsedSpan {
   inputTokens?: number; outputTokens?: number; attributes: Record<string, string | number | boolean | string[]>;
   eventId?: string; eventName?: string; userId?: string; convoId?: string;
   replayRunId?: string;
+  /** The run that whoever started the sending process gave it. Its spans can name themselves differently. */
+  processRunId?: string;
   otlpEvidence: OtlpEvidence;
   /**
    * SDK-agnostic typed view of this span. Computed via the adapter dispatcher
@@ -116,6 +118,17 @@ function capturedTags(attrs: any[], droppedAttributesCount: unknown): string[] |
 function first(attrs: any[], ...keys: string[]): string | number | boolean | undefined {
   for (const k of keys) { const v = getAttr(attrs, k); if (v !== undefined) return v; }
   return undefined;
+}
+
+const MAX_RESOURCE_RUN_ID = 128;
+/**
+ * OTEL_RESOURCE_ATTRIBUTES is the only way to name a run from outside without editing the agent. It describes the whole
+ * process and never replaces an ID on a span. An unclear value names nothing instead of the wrong run.
+ */
+function resourceRunId(attrs: any[] | undefined): string | undefined {
+  const values = (attrs ?? []).filter((a: any) => a?.key === "runphantom.event.id");
+  const id: unknown = values.length === 1 ? values[0].value?.stringValue : undefined;
+  return typeof id === "string" && id.trim() && id.length <= MAX_RESOURCE_RUN_ID ? id : undefined;
 }
 
 function status(code: number | string | undefined): string {
@@ -300,6 +313,8 @@ export function parseOtlpRequest(body: any, ambiguousTags?: WeakSet<object>): Pa
         const convoId = first(attrs, "ai.telemetry.metadata.runphantom.convoId", "runphantom.conversation.id", "traceloop.association.properties.convo_id", "gen_ai.conversation.id", "session.id") as string | undefined;
         const replayRunId = replayRunIdOf(key => getAttr(attrs, key));
 
+        const processRunId = resourceRunId(rs.resource?.attributes);
+
         spans.push({
           traceId: normalizeOtelId(s.traceId, 16) ?? s.traceId,
           spanId: normalizeOtelId(s.spanId, 8) ?? s.spanId,
@@ -321,7 +336,7 @@ export function parseOtlpRequest(body: any, ambiguousTags?: WeakSet<object>): Pa
           inputTokens: typeof inputTokens === "number" ? inputTokens : undefined,
           outputTokens: typeof outputTokens === "number" ? outputTokens : undefined,
           attributes: tags === undefined ? allAttrs : { ...allAttrs, tags },
-          eventId, eventName, userId, convoId, replayRunId,
+          eventId, eventName, userId, convoId, replayRunId, ...(processRunId ? { processRunId } : {}),
           otlpEvidence,
           ...(match.captureVisibility ? { captureVisibility: match.captureVisibility } : {}),
           normalized: match.normalized,
