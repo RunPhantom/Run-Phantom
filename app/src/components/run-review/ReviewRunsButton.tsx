@@ -51,8 +51,8 @@ function RunList({ runs, focused, onOpen }: { runs: readonly ReviewedRun[]; /** 
     <div role="status" className="run-review-headline" data-outcome={waiting ? "running" : problems ? "problems" : none ? "noneFound" : "running"}>
       <p className="run-review-title">{waiting ? `Reading ${plural(runs.length, "run")}, ${read.length + failed} done` : `${summary}.`}</p>
       {!waiting && <p>{gaps ? `${plural(gaps, "run")} could not be checked in full. ` : ""}{none + problems > 0 && "Whether the answers are right needs a model or a person."}</p>}
-      {!waiting && failed > 0 && <Button size="sm" variant="secondary" className="run-review-retry" onClick={() => { for (const result of results) if (result.isError) void result.refetch(); }}>Try again</Button>}
     </div>
+    {!waiting && failed > 0 && <div className="run-review-actions"><Button size="sm" variant="secondary" onClick={() => { for (const result of results) if (result.isError) void result.refetch(); }}>Try again</Button></div>}
     {problems > 0 && problems < runs.length && <div className="run-review-filter" role="group" aria-label="Show">
       <button type="button" aria-pressed={!onlyProblems} onClick={() => setOnlyProblems(false)}>All {runs.length}</button><button type="button" aria-pressed={onlyProblems} onClick={() => setOnlyProblems(true)}>With problems {problems}</button></div>}
     <ul className="run-review-list">{runs.map((run, index) => <RunRow key={run.id} run={run} result={results[index]} hidden={onlyProblems && !(results[index].data && outcomeOf(results[index].data) === "problems")} focus={focused === run.id} onOpen={() => onOpen(run.id)} />)}</ul>

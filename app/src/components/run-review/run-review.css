@@ -68,7 +68,6 @@
 .run-review-notes summary:focus-visible, .run-review-preview summary:focus-visible, .run-review-preview pre:focus-visible, .run-review-ai-state a:focus-visible, .run-review-plan a:focus-visible, .run-review-create a:focus-visible, .run-review-filter button:focus-visible, .run-review-list button:focus-visible { outline: 2px solid var(--rp-focus); outline-offset: 2px; border-radius: 2px; }
 
 .run-review-back { margin: 12px 0 -8px -12px; }
-.run-review-retry { margin-top: 10px; }
 .run-review-filter { display: flex; flex-wrap: wrap; gap: 6px; }
 .run-review-filter button { min-height: 32px; padding: 4px 10px; border: 1px solid var(--rp-line); border-radius: var(--rp-radius-control); font-size: 12px; font-weight: 500; color: var(--rp-ink-soft); }
 .run-review-filter button[aria-pressed="true"] { border-color: var(--rp-blue); background: var(--rp-wash); color: var(--rp-blue); }
@@ -82,4 +81,4 @@
 
 @media (max-width: 1023px) { .run-review-panel.run-review-panel { max-width: none; border-left-width: 0; } }
 @media (max-width: 640px) { .run-review-panel.run-review-panel { padding: 16px 16px calc(32px + env(safe-area-inset-bottom)); } }
-@media (pointer: coarse) { .run-review-actions > *, .run-review-ai-state > button, .run-review-filter button, .run-review-notes summary, .run-review-preview summary, .run-review-back, .run-review-retry, .run-review-choice { min-height: 44px; } .run-review-notes summary, .run-review-preview summary, .run-review-choice { padding-block: 12px; } .run-review-panel > button.absolute { min-width: 44px; min-height: 44px; } }
+@media (pointer: coarse) { .run-review-actions > *, .run-review-ai-state > button, .run-review-filter button, .run-review-notes summary, .run-review-preview summary, .run-review-back, .run-review-choice { min-height: 44px; } .run-review-notes summary, .run-review-preview summary, .run-review-choice { padding-block: 12px; } .run-review-panel > button.absolute { min-width: 44px; min-height: 44px; } }

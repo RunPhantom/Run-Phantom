@@ -21,7 +21,7 @@ type Answer = NonNullable<RunReview["ai"]>;
 const answer = (runId: string, changes: Partial<Answer> = {}): Answer => ({ runId, runUpdatedAt: 1, fingerprint: "a".repeat(32), reviewedAt: 1_797_000_000_000, model: "test-model", sawInstructions: false, sawTools: "results", met: [], unknown: [], findings: [], usage: null, ...changes });
 /** The daemon's own facts, with a stand-in for what a model says. */
 async function withModel(page: Page, change: (review: RunReview) => Partial<RunReview>) {
-  await page.route("**/api/evaluations/run-reviews/*", async route => { const review = await (await route.fetch()).json() as RunReview; await route.fulfill({ json: { ...review, aiAvailable: true, ...change(review) } }); });
+  await page.route("**/api/evaluations/run-reviews/*", async route => { const review = await (await route.fetch()).json() as RunReview; await route.fulfill({ json: { ...review, aiAvailable: true, aiBlocked: null, ...change(review) } }); });
 }
 const JOBS = "**/api/evaluations/run-review-jobs", nothingFocusedLost = (page: Page) => page.evaluate(() => document.activeElement?.getAttribute("role") !== "dialog" && document.activeElement !== document.body);
 
