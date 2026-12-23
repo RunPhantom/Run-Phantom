@@ -76,7 +76,7 @@ test("evaluation frame: only finished pages are in the tabs or answer an address
   await seed(page, url);
   await page.goto(`${url}/evaluations`);
   await expect(tabs(page).getByRole("link")).toHaveText(TABS);
-  for (const path of ["live/patterns", "judge-trials"]) {
+  for (const path of ["judge-trials"]) {
     await page.goto(`${url}/evaluations/${path}`);
     await expect(title(page, "Page not found")).toBeVisible();
   }
@@ -118,9 +118,12 @@ test("evaluation frame: clearing drops a note that is out of sight and stays on 
   await page.getByRole("combobox", { name: "Review case", exact: true }).selectOption({ label: "Checkout result" });
   await page.getByRole("textbox", { name: "Review note" }).fill("Private note");
   await tabs(page).getByRole("link", { name: "Live checks" }).click();
+  await page.getByText("Watch a dataset", { exact: true }).click();
+  await expect(page.getByRole("region", { name: "Watched dataset" })).toBeVisible();
   await expect(page.locator("[data-connection-status]")).toHaveAttribute("data-connection-status", "connected");
   expect((await request.post(`${url}/api/clear`)).ok()).toBe(true);
-  await expect(page.getByText("Live checks use the cases in a dataset.")).toBeVisible();
+  await expect(page.getByRole("region", { name: "Watched dataset" })).toHaveCount(0);
+  await expect(page.getByRole("heading", { level: 1, name: "Live checks" })).toBeVisible();
   await page.goBack();
   await expect(page.getByRole("alert")).toContainText("This experiment was deleted");
   await expect(page.locator("body")).not.toContainText("Private note");
