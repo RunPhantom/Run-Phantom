@@ -342,6 +342,14 @@ async function linuxRow(row: ProcessRow): Promise<ProcessRow | null> {
     return { pid: row.pid, parent: Number(fields[1]), identity: `${row.pid}:${fields[19]}` };
   } catch { return null; }
 }
+/**
+ * Windows keeps the number of a parent that has ended, and gives the number to a new process later. A process that began
+ * before its recorded parent is therefore the child of an earlier process, and no part of this tree.
+ */
+export function beganBefore(child: string, parent: string): boolean {
+  const birth = (identity: string) => identity.slice(identity.indexOf(":") + 1);
+  return birth(child).localeCompare(birth(parent), "en", { numeric: true }) < 0;
+}
 async function refreshOwnership(owned: OwnedProcess, lease: Ownership): Promise<void> {
   const expected = await lease.identity, pid = lease.pid;
   if (!expected || !pid) return;
@@ -369,6 +377,7 @@ async function refreshOwnership(owned: OwnedProcess, lease: Ownership): Promise<
       const parentIdentity = candidate.parent === pid ? expected : lease.descendants.get(candidate.parent);
       if (!row || row.parent !== candidate.parent || parent?.identity !== parentIdentity) continue;
       if (!row.identity) throw refusal("fixture_process_birth");
+      if (beganBefore(row.identity, parentIdentity!)) continue;
       if (lease.descendants.has(row.pid) && lease.descendants.get(row.pid) !== row.identity) throw refusal("fixture_process_identity_lost");
       if (lease.descendants.size >= MAX_DESCENDANTS) throw refusal("fixture_process_descendant_limit");
       lease.descendants.set(row.pid, row.identity); anchors.add(row.pid); changed = true;
