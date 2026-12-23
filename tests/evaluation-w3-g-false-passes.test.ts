@@ -5,6 +5,7 @@ import type { ExecutedCall } from "../src/playground/execute";
 import type { PlaygroundRunRequest } from "../src/playground/protocol";
 import { buildPlaygroundOtlp } from "../src/playground/trace";
 import type { Comparison, Rule, Snapshot } from "../src/evaluations/protocol";
+import { snapshotRun } from "../src/evaluations/snapshot";
 import { startPromptDaemon, type PromptDaemon } from "./helpers/evaluation-w3-g";
 
 let daemon: PromptDaemon;
@@ -93,6 +94,8 @@ test("a prompt run is known by its trace and cannot stand in for the agent", asy
     expect(await daemon.call(`/api/evaluations/compare?baseline=${baseline}&candidate=${candidate}`)).toMatchObject({ status: 409 });
   }
   expect((await daemon.call("/api/evaluations/analyses/repeated-trials", { experimentIds: [agentId, experiment!.id] })).status).toBe(409);
+  const scores = (ids: string[]) => daemon.call("/api/evaluations/analyses/score-distributions", { experimentIds: ids, selector: { kind: "check_score", caseId: dataset.cases[0].id, ruleIndex: 0 }, direction: "none", bins: 10 });
+  expect((await scores([agentId])).status).toBe(200); expect((await scores([agentId, experiment!.id])).status).toBe(409);
   expect(await daemon.call(`/api/evaluations/datasets/${dataset.datasetId}/baselines`, { version: 1, experimentId: experiment!.id })).toMatchObject({ status: 409 });
   const report = await daemon.ok<{ gate: { status: string; decision?: string } }>(`/api/evaluations/experiments/${experiment!.id}/report`);
   expect(report.gate.decision).toBe("noDecision");
@@ -144,4 +147,9 @@ test("a Playground answer is known as a prompt too", async () => {
     { ...span, spanId: "b".repeat(16), parentSpanId: "a".repeat(16), name: "chat", attributes: [flag, text("runphantom.span.kind", "llm_call"), { key: "gen_ai.response.finish_reasons", value: { arrayValue: { values: [{ stringValue: "MAX_TOKENS" }] } } }] },
   ] }] }] });
   expect(await daemon.ok<Snapshot>(`/api/evaluations/runs/${traceId}/snapshot`)).toMatchObject({ origin: "promptRun", output: { complete: false } });
+});
+
+test("the mark is also read from the steps, where the stored row was not asked", () => {
+  const span = { id: "root", run_id: "run", name: "chat", span_type: "LLM_GENERATION", status: "OK", input_payload: input, output_payload: "Order", start_time_ms: 1, end_time_ms: 2 };
+  expect(snapshotRun({ id: "run" }, [{ ...span, attributes: '{"runphantom.playground":true}' }]).origin).toBe("promptRun"); expect(snapshotRun({ id: "run" }, [{ ...span, attributes: "{}" }]).origin).toBeUndefined();
 });

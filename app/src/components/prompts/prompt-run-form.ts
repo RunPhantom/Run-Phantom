@@ -1,7 +1,8 @@
 import { COMPARISON_MODELS, COMPARISON_OUTPUT_TOKEN_LIMIT, comparisonModelSettings, type ComparisonTarget } from "../../../../src/prompts/comparison-types";
+import { isStepJudge } from "../../../../src/evaluations/checks";
 import type { Rule } from "../../api/evaluations";
 import { judgeTargets, listed, PROVIDER_NAMES } from "../evaluations/judge-text";
-import { PROMPT_RUN_LIMITS, type PromptRunPreviewView, type PromptRunRequest, type PromptRunView, type PromptVariable } from "../../api/evaluations-g";
+import { PROMPT_RUN_LIMITS, type PromptRunPreviewView, type PromptRunView, type PromptVariable } from "../../api/evaluations-g";
 
 export interface RunForm { datasetId: string; model: string; maxOutputTokens: string; temperature: string; variables: Record<string, PromptVariable | null> }
 export const modelKey = ({ provider, model }: ComparisonTarget) => `${provider}/${model}`;
@@ -30,14 +31,6 @@ export function shortName(name: string, limit = 90): string {
   for (const character of name) { if (short.length + character.length > limit) break; short += character; }
   return short;
 }
-const storageKey = (promptId: string) => `runphantom:prompt-run:${promptId}`;
-/** A request without a reply survives a reload, because sending it again under a new key could pay twice. */
-export function rememberRequest(promptId: string, request: PromptRunRequest | null): void {
-  try { sessionStorage.setItem(storageKey(promptId), JSON.stringify(request)); } catch { /* Kept in memory only. */ }
-}
-export function rememberedRequest(promptId: string): PromptRunRequest | null {
-  try { const saved = JSON.parse(sessionStorage.getItem(storageKey(promptId)) ?? "null") as PromptRunRequest | null; return saved?.promptId === promptId && saved.operationKey ? saved : null; } catch { return null; }
-}
 /** Amounts are whole cents, rounded up, so that the suggested limit always covers every call. */
 export const suggestedLimit = (reservedCostUsd: number) => Math.min(PROMPT_RUN_LIMITS.maxCostUsd, Math.ceil(Number((reservedCostUsd * 100).toFixed(6))) / 100);
 export function startProblem(preview: PromptRunPreviewView | undefined, limit: string, consent: { given: boolean; limit: string }): string | null {
@@ -57,7 +50,7 @@ export function costText(run: PromptRunView): string {
 }
 /** A prompt run has no agent, so the judge gets this prompt where it would get a system prompt, and there are no tool steps to send. */
 export function judgeText(rules: readonly Rule[]): string {
-  return judgeTargets(rules).map(({ provider, sends }) => {
+  return judgeTargets(rules.filter(rule => !isStepJudge(rule))).map(({ provider, sends }) => {
     const parts = listed(["the case input", ...(sends.includes("systemPrompt") ? ["this prompt"] : []), "the answer", ...(sends.includes("expectedAnswer") ? ["the expected answer"] : []), "your written requirements"]);
     return provider === "local" ? `Let the local model read ${parts}. That stays on this machine.` : `Send ${parts} to ${PROVIDER_NAMES[provider]}.`;
   }).join(" ");

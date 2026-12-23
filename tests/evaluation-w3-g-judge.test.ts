@@ -41,9 +41,19 @@ test("without a judge limit, or with a model that has no price, no prompt is sen
   expect((await daemon.start(await setup({ ...general, model: "gpt-without-price" }), { judgeConsent: consent }))).toMatchObject({ status: 409, data: { error: expect.stringContaining("No price is known") } });
   expect(daemon.prompts).toEqual([]); expect(asked).toEqual([]);
 });
-test("a judge that read tool steps cannot decide a prompt run", async () => {
-  const { experiment } = await daemon.run(await setup({ ...general, evidence: { toolPath: true } }), { judgeConsent: consent });
-  expect(experiment!.results[0].checks[0].status).toBe("inconclusive"); expect(asked).toEqual([]);
+// The check editor saves this evidence unless someone turns it off.
+const withSteps: Rule = { ...general, model: "gpt-without-price", evidence: { toolPath: true, toolResults: true }, requirements: [{ id: "kind", text: "The reply is kind." }] };
+test("a judge that reads tool steps is never asked, so it needs no permission and no price", async () => {
+  const body = await setup(withSteps), shown = await daemon.ok<PromptRunPreviewView>("/api/evaluations/prompt-runs/preview", body);
+  expect(shown).toMatchObject({ judgeCalls: 0, blocked: null }); expect(shown.warnings.join()).toContain("1 case has a model judge that reads tool steps");
+  const { experiment } = await daemon.run(body);
+  expect(experiment!.results[0].checks[0]).toMatchObject({ status: "inconclusive", reason: expect.stringContaining("no tool steps") }); expect(asked).toEqual([]);
+});
+test("beside such a judge, another one still needs its own permission", async () => {
+  const body = daemon.request(await daemon.prompt("{{question}}"), await daemon.dataset([{ name: "Both", input: "Where is my order?", rules: [withSteps, general] }]));
+  expect((await daemon.ok<PromptRunPreviewView>("/api/evaluations/prompt-runs/preview", body)).judgeCalls).toBe(1); expect((await daemon.start(body)).status).toBe(400);
+  const { experiment } = await daemon.run(body, { judgeConsent: consent });
+  expect(experiment!.results[0].checks.map(check => check.status)).toEqual(["inconclusive", "pass"]); expect(asked).toHaveLength(1);
 });
 test("a cut answer is never sent to a judge", async () => {
   daemon.answer(() => ({ text: "Order rec", finish: "length" }));
