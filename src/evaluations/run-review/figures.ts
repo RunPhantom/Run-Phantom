@@ -222,7 +222,7 @@ const fromColumns = (goal: Goal, { fromLists }: Known): boolean => goal.item.num
 function fromPairs(goal: Goal, operands: readonly number[]): boolean {
   const hit = matcher(goal), { sentence, item } = goal, calculates = CALCULATES.test(sentence);
   // A quantity may be named only here: "4 nights plus the flight is 957".
-  const numbers = calculates ? [...new Set([...operands, ...readFigures(sentence).filter(other => other.at !== item.at && other.kind === "number").flatMap(other => other.numbers)])] : operands;
+  const numbers = calculates ? [...new Set([...operands, ...readFigures(sentence).filter(other => other.at !== item.at && other.kind === "number").flatMap(other => other.numbers), ...[...sentence.matchAll(SPELLED)].map(match => spelled(match[0].toLowerCase()))])] : operands;
   // A price times a quantity with something added. For plain counts, three free values reach too much.
   const share = SHARE.test(sentence), priced = item.money || /\b(?:plus|minus|fee|cost|price)\b/i.test(sentence);
   for (const [index, a] of numbers.entries()) for (const b of numbers.slice(index)) {
@@ -341,6 +341,8 @@ export function compareFigures(reply: string, known: Known): Comparison {
   for (const leaf of known.leaves) if (typeof leaf.value === "string" && leaf.value.length <= 200) for (const [code] of leaf.value.matchAll(SHORT_CODE)) { const kind = family(code); codes.set(kind, (codes.get(kind) ?? new Set()).add(plain(code))); }
   for (const [code] of reply.slice(0, 50_000).matchAll(SHORT_CODE)) if ((codes.has(family(code)) || steps.length > 0 && !known.leaves.length) && !tokens.has(plain(code))) doubt(code);
   if (known.leaves.some(leaf => typeof leaf.value === "string" && /https?:|@/.test(leaf.value))) for (const [address] of reply.slice(0, 50_000).matchAll(ADDRESS)) { const own = address.replace(/[.,;:!?]+$/, ""); if (!known.text.toLowerCase().includes(own.toLowerCase())) doubt(own); }
+  // "£1,150 in five years. Minus the cost that leaves £670": the second sum starts from the first.
+  const workedOut: number[] = [];
   let budget = MAX_PAIRS;
   for (const { sentence, spoken, item } of said.slice(0, MAX_FIGURES)) {
     if (mismatches.length >= MAX_MISMATCHES) break;
@@ -407,7 +409,7 @@ export function compareFigures(reply: string, known: Known): Comparison {
         return !(money && !item.money && (counts || item.percent || item.length) || item.money && !money && NOT_MONEY.test(own.key) || (item.percent || value.percent) && !SHARES.test(own.key) && item.percent !== value.percent);
       });
       const plainly = direct(leaf) && !CALCULATES.test(sentence);
-      if (fromColumns(goal, known) || !plainly && (Number.isInteger(item.numbers[0]) && !item.money && !item.percent && item.numbers[0] <= longest || operands.length <= MAX_OPERANDS && (budget -= operands.length ** 2) > 0 && fromPairs(goal, operands))) continue;
+      if (fromColumns(goal, known) || !plainly && (Number.isInteger(item.numbers[0]) && !item.money && !item.percent && item.numbers[0] <= longest || operands.length <= MAX_OPERANDS && (budget -= operands.length ** 2) > 0 && fromPairs(goal, [...operands, ...workedOut]))) { if (workedOut.length < 20) workedOut.push(...item.numbers); continue; }
       report((operands.length > MAX_OPERANDS || budget <= 0) && !plainly ? undefined : leaf);
     }
   }
