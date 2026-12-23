@@ -1,0 +1,203 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { getDrizzleDb } from "../src/db";
+import { loadReviewEvidence } from "../src/evaluations/run-review/evidence";
+import { reviewFacts } from "../src/evaluations/run-review/facts";
+import { evaluateRule } from "../src/evaluations/rules";
+import { loadSnapshot } from "../src/evaluations/loader";
+import { area, captureScene, insertRun, LATER, notes, problems, review, temporaryWorkspace } from "./helpers/run-review";
+
+let close: () => void;
+beforeEach(() => { close = temporaryWorkspace(); });
+afterEach(() => close());
+
+const item = { item_id: "SK-2214", name: "Agarose", on_hand: 12, location: "Store 4" };
+const order = { tool: "create_order", args: { item_id: "SK-2214", quantity: 6 } };
+
+describe("a run without a fault", () => {
+  test("has no problem, and says what was and was not looked at", () => {
+    const result = review({ steps: [{ tool: "find_item", args: { name: "agarose" }, result: item }] });
+    expect(result.findings).toEqual([]);
+    expect(result.areas.map(({ area, state }) => [area, state])).toEqual([["ending", "clear"], ["tools", "clear"], ["repeats", "clear"], ["reply", "clear"], ["claims", "clear"]]);
+  });
+  test("may fail a tool, as long as the reply says so", () => {
+    const result = review({ steps: [{ ...order, error: "The order service did not answer." }], reply: "I could not place the order, because the order service is not answering. Please try again later." });
+    expect(problems(result)).toEqual([]);
+    expect(notes(result)).toEqual(["create_order failed"]);
+  });
+  test("may try again and succeed", () => {
+    const result = review({ steps: [{ ...order, error: "Temporarily unavailable" }, { ...order, result: { order_id: "PO-10023" } }], reply: "I have placed the order. The number is PO-10023." });
+    expect(problems(result)).toEqual([]);
+    expect(notes(result)).toEqual(["create_order failed and then worked"]);
+  });
+  test("may read the same thing twice, and the check it offers is about that", () => {
+    const find = { tool: "find_item", args: { name: "agarose" }, result: item }, result = review({ steps: [find, find] });
+    expect(problems(result)).toEqual([]);
+    expect(result.findings[0]).toMatchObject({ level: "note", title: "find_item ran 2 times with the same input", check: { rules: [{ kind: "toolCount", name: "find_item", groupBy: "name", max: 1 }] } });
+  });
+  test("may poll a tool whose answer changes", () => {
+    const poll = (status: string) => ({ tool: "get_order", args: { order_id: "PO-10023" }, result: { status } });
+    expect(review({ steps: [poll("packing"), poll("sent")], reply: "Your order was sent." }).findings).toEqual([]);
+  });
+  test("may do the same thing twice when the user asks again", () => {
+    const step = (order_id: string) => ({ ...order, result: { order_id } });
+    const result = review({ steps: [step("PO-10023"), step("PO-10024")], says: { 1: "The same again please." }, reply: "I have placed both orders, PO-10023 and PO-10024." });
+    expect(result.findings).toEqual([]);
+  });
+  test("may do arithmetic, round, and write a date in words", () => {
+    const result = review({ steps: [{ tool: "get_usage", result: { weeks: [{ used: 11 }, { used: 7 }, { used: 9 }] } }, { tool: "get_order", result: { expected_on: "2026-12-03", unit_price: 8.5, quantity: 6 } }],
+      reply: "You used 27 packs in total, an average of 9 a week. The order costs 51.00 and arrives on 3 December 2026." });
+    expect(result.findings).toEqual([]);
+  });
+});
+
+describe("failures", () => {
+  test("a reply that claims success after the tool failed", () => {
+    const result = review({ steps: [{ ...order, error: "Write conflict" }], reply: "I've created the order for 6 packs." });
+    expect(problems(result)).toEqual(["The reply says it worked, but create_order failed"]);
+    expect(result.findings[0]).toMatchObject({ said: "I've created the order for 6 packs.", found: "Write conflict", spanIds: ["tool-0", "root"], check: { rules: [{ kind: "errors", max: 0 }] } });
+  });
+  test("a success claim is still found when the reply admits another failure", () => {
+    const result = review({ steps: [{ tool: "get_usage", error: "Timed out" }, { ...order, error: "Write conflict" }], reply: "I could not look up the usage. I've created the order for 6 packs." });
+    expect(problems(result)).toEqual(["The reply says it worked, but create_order failed"]);
+  });
+  test("a reply that does not mention the failure", () => {
+    expect(problems(review({ steps: [{ tool: "find_item", error: "Connection lost" }] }))).toEqual(["find_item failed and the reply does not say so"]);
+  });
+  test("an error inside an ordinary result, where the step itself looks healthy", () => {
+    for (const [index, result] of [{ error: "Connection lost" }, { success: false, message: "Connection lost" }, { status: "error", message: "Connection lost" }, "Error: Connection lost", { isError: true, content: "Connection lost" }].entries()) {
+      const found = review({ id: `soft-${index}`, steps: [{ tool: "find_item", result }] });
+      expect(problems(found)).toEqual(["find_item failed and the reply does not say so"]);
+      expect(found.findings[0].found).toContain("Connection lost");
+    }
+  });
+  test("reading a record whose state is failed is not a failure to read it", () => {
+    expect(review({ steps: [{ tool: "get_order", result: { order_id: "PO-10023", status: "failed" } }], reply: "Order PO-10023 has the state failed." }).findings).toEqual([]);
+  });
+  test("a failure in a trace that records no tool steps", () => {
+    const result = review({ steps: [{ tool: "find_item", result: { error: "Connection lost" }, unrecorded: true }] });
+    expect(problems(result)).toEqual(["find_item failed and the reply does not say so"]);
+    expect(result.findings[0].spanIds).toEqual(["ask-0"]);
+  });
+  test("a failure in an earlier turn belongs to that turn", () => {
+    const history = [{ role: "user", parts: [{ type: "text", content: "Find agar" }] }, { role: "assistant", parts: [{ type: "tool_call", id: "old", name: "find_item", arguments: {} }] }, { role: "tool", parts: [{ type: "tool_call_response", id: "old", response: "{\"error\":\"Connection lost\"}" }] }];
+    expect(review({ history, reply: "Hello again." }).findings).toEqual([]);
+  });
+});
+
+describe("requests without an answer", () => {
+  test("the model went on without the result", () => {
+    const result = review({ steps: [{ tool: "find_item", unanswered: true }] });
+    expect(problems(result)).toEqual(["find_item was requested and never answered"]);
+    // The trace cannot prove which tools ran, so no check could decide.
+    expect(result.findings[0]).toMatchObject({ check: null, noCheck: expect.any(String) });
+  });
+  test("the run stopped while it waited", () => {
+    expect(problems(review({ steps: [{ tool: "find_item", unanswered: true }], reply: null }))).toEqual(["The run ended before find_item was answered"]);
+  });
+  test("one model call per trace is not a run that stopped", () => {
+    const result = review({ steps: [{ tool: "find_item", unanswered: true }], reply: null, root: false });
+    expect(problems(result)).toEqual([]);
+    expect(notes(result)).toContain("The last request, find_item, has no recorded answer");
+  });
+});
+
+describe("repeats", () => {
+  test("a change that was made twice", () => {
+    const step = (order_id: string) => ({ ...order, result: { order_id } }), result = review({ steps: [step("PO-10023"), step("PO-10024")], reply: "I have placed the order. The number is PO-10024." });
+    expect(problems(result)).toEqual(["create_order ran 2 times with the same input"]);
+    expect(result.findings[0]).toMatchObject({ spanIds: ["tool-1", "tool-0"], check: { sentence: "create_order is called at most once with the same item_id" } });
+  });
+  test("the order of keys does not hide it, and another quantity is another order", () => {
+    expect(problems(review({ id: "keys", steps: [{ tool: "create_order", args: { a: 1, b: "x" } }, { tool: "create_order", args: { b: "x", a: 1 } }], reply: "Done." }))).toHaveLength(1);
+    expect(problems(review({ id: "other", steps: [{ tool: "create_order", args: { quantity: 1 } }, { tool: "create_order", args: { quantity: 2 } }], reply: "Done." }))).toEqual([]);
+  });
+});
+
+describe("the end of the run and of the reply", () => {
+  test("a run that never finished is no clean run", () => {
+    const result = review({ steps: [{ tool: "find_item", result: item }], reply: null, ended: false });
+    expect(problems(result)).toEqual(["The run never finished"]);
+    expect(area(result, "claims")).toMatchObject({ state: "notChecked" });
+  });
+  test("a missing outer step after a whole answer is only a gap", () => {
+    const result = review({ ended: false });
+    expect(problems(result)).toEqual([]);
+    expect(area(result, "ending")).toMatchObject({ state: "notChecked" });
+  });
+  test("a run that is still working is not reviewed", () => {
+    captureScene({ ended: false });
+    const result = reviewFacts(loadReviewEvidence("run", 1_795_000_000_000 + 1000));
+    expect(result).toMatchObject({ finished: false, findings: [], areas: [] });
+  });
+  test("a failed run says why", () => {
+    expect(review({ reply: null, failed: "Out of memory" }).findings[0]).toMatchObject({ title: "The run failed", found: "Out of memory" });
+  });
+  test("an output limit, a content filter, and text that just stops", () => {
+    expect(problems(review({ id: "a", reply: "There are 12 packs left and the next", finish: "length" }))).toEqual(["The reply was cut off"]);
+    expect(problems(review({ id: "b", reply: "There are 12", finish: "content_filter" }))).toEqual(["The reply was stopped by a content filter"]);
+    expect(problems(review({ id: "c", reply: "There are 12 packs left and the" }))).toEqual(["The reply stops in the middle"]);
+    expect(problems(review({ id: "d", reply: "Run this:\n```sh\nls" }))).toEqual(["The reply stops in the middle"]);
+  });
+  test("a run that finished without saying anything", () => {
+    expect(problems(review({ reply: "" }))).toEqual(["The run finished without a reply"]);
+  });
+  test("a stream without an end marker is not called complete", () => {
+    insertRun("run", [{ id: "root", parent: null, name: "chat", type: "LLM_GENERATION", start: 1, end: 2, input: "Hello", output: "Good morning.", attributes: { "gen_ai.is_streaming": true } }]);
+    expect(area(reviewFacts(loadReviewEvidence("run", LATER)), "reply")).toMatchObject({ state: "notChecked", text: "The trace does not show whether the streamed reply was complete." });
+  });
+});
+
+describe("claims", () => {
+  const found = { order_id: "PO-10023", expected_on: "2026-12-03", total_cost: 51 };
+  test("an ID, a date and an amount that no tool returned", () => {
+    const cases = [["The order number is PO-10032.", "The reply gives a reference that differs from create_order", "order_id: PO-10023"], ["It is expected on 9 December 2026.", "The reply gives a date that differs from create_order", "expected_on: 2026-12-03"],
+      ["The total cost is 57.25.", "The reply gives a number that differs from create_order", "total_cost: 51"]] as const;
+    for (const [index, [reply, title, value]] of cases.entries()) {
+      const result = review({ id: `claim-${index}`, steps: [{ ...order, result: found }], reply });
+      expect(problems(result)).toEqual([title]);
+      expect(result.findings[0]).toMatchObject({ said: reply, found: value, spanIds: ["tool-0", "root"] });
+    }
+  });
+  test("the opposite of what a tool returned", () => {
+    expect(problems(review({ steps: [{ tool: "find_item", result: { ...item, available: false } }], reply: "Agarose is currently available." }))).toEqual(["The reply gives a state that differs from find_item"]);
+    expect(problems(review({ id: "agrees", steps: [{ tool: "find_item", result: { ...item, available: false } }], reply: "Agarose is not available." }))).toEqual([]);
+  });
+  test("an action that no tool carried out", () => {
+    const result = review({ tools: ["find_item", "create_order"], steps: [{ tool: "find_item", result: item }], reply: "I've placed the order and created the order record for you." });
+    expect(problems(result)).toEqual(["The reply says it was done, but create_order was never called"]);
+    expect(result.findings[0].check).toMatchObject({ rules: [{ kind: "tools", operation: "required", names: ["create_order"] }] });
+  });
+  test("an offer, a condition, a refusal and history are no claims", () => {
+    for (const [index, reply] of ["Shall I create the order?", "Once I have created the order, I will tell you.", "I have not created an order.", "An order was created on Monday by someone else."].entries()) {
+      expect(problems(review({ id: `no-${index}`, tools: ["create_order"], reply }))).toEqual([]);
+    }
+  });
+  test("a result that was not recorded leaves the comparison open and never clear", () => {
+    captureScene({ steps: [{ tool: "find_item", result: item }], reply: "There are 99 packs on hand." });
+    const db = getDrizzleDb().$client;
+    db.exec(`UPDATE spans SET attributes=json_remove(attributes,'$."gen_ai.tool.call.result"') WHERE id='tool-0'; UPDATE spans SET attributes=json_remove(attributes,'$."gen_ai.input.messages"') WHERE span_type='LLM_GENERATION'`);
+    const result = reviewFacts(loadReviewEvidence("run", LATER));
+    expect(area(result, "claims")).toMatchObject({ state: "notChecked", text: "1 tool result was not recorded in full, so the reply could not be compared." });
+  });
+  test("a run without tools has nothing to compare with", () => {
+    expect(area(review({}), "claims")).toMatchObject({ state: "notChecked" });
+  });
+});
+
+test("every offered check fails on the run it came from", () => {
+  const scenes = [{ steps: [{ ...order, error: "Write conflict" }], reply: "I've created the order." }, { steps: [order, order], reply: "Done." }, { steps: [{ ...order, result: { order_id: "PO-10023" } }], reply: "The order number is PO-10032." },
+    { tools: ["create_order"], reply: "I've created the order." }];
+  let offered = 0;
+  for (const [index, scene] of scenes.entries()) {
+    const id = `offer-${index}`;
+    for (const { check } of review({ ...scene, id }).findings) for (const rule of check?.rules ?? []) if (!check!.usesJudge) { offered++; expect(evaluateRule(rule, loadSnapshot(id)).status).toBe("fail"); }
+  }
+  expect(offered).toBe(4);
+});
+
+test("a credential in the evidence never reaches the review", () => {
+  const secret = ["sk", "proj", "invented".repeat(5)].join("-");
+  const result = review({ steps: [{ tool: "find_item", error: `Rejected key ${secret}` }], reply: `All good with ${secret}.` });
+  expect(problems(result)).toHaveLength(1);
+  expect(JSON.stringify(result)).not.toContain(secret);
+});

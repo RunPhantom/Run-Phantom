@@ -1,0 +1,195 @@
+import { parseJsonOrRaw } from "../../spans/adapters/helpers";
+
+/** One thing a model was shown or produced. The order is the order of the conversation. */
+export type ConversationPart =
+  | { type: "text"; role: string; text: string }
+  | { type: "request"; key: string; name: string | null; args: unknown }
+  | { type: "result"; key: string | null; name: string | null; value: unknown; failed: boolean };
+
+type Fields = Record<string, unknown>;
+const isObject = (value: unknown): value is Fields => !!value && typeof value === "object" && !Array.isArray(value);
+const text = (...values: unknown[]): string | null => values.find((value): value is string => typeof value === "string" && value.length > 0) ?? null;
+
+const INDEXED = ["gen_ai.prompt", "gen_ai.completion", "llm.input_messages", "llm.output_messages", "llm.request.functions", "llm.tools"] as const;
+type IndexedGroup = typeof INDEXED[number];
+const MAX_INDEX = 2000;
+const UNSAFE = new Set(["__proto__", "constructor", "prototype"]);
+
+/** Some exporters write a list as `llm.input_messages.0.message.role`. This puts the list back together. */
+function expandIndexed(attributes: Fields): Map<IndexedGroup, unknown[]> {
+  const groups = new Map<IndexedGroup, unknown[]>();
+  for (const [key, value] of Object.entries(attributes)) {
+    const group = INDEXED.find(prefix => key.startsWith(`${prefix}.`));
+    if (!group) continue;
+    const path = key.slice(group.length + 1).split(".");
+    if (!/^\d+$/.test(path[0]) || path.some(part => UNSAFE.has(part) || /^\d+$/.test(part) && Number(part) > MAX_INDEX)) continue;
+    let target: Fields | unknown[] = groups.get(group) ?? [];
+    groups.set(group, target as unknown[]);
+    path.forEach((part, index) => {
+      const owner = target as Fields;
+      if (index === path.length - 1) { if (!isObject(owner[part]) && !Array.isArray(owner[part])) owner[part] = value; return; }
+      if (!owner[part] || typeof owner[part] !== "object") owner[part] = /^\d+$/.test(path[index + 1]) ? [] : {};
+      target = owner[part] as Fields;
+    });
+  }
+  for (const [group, list] of groups) groups.set(group, list.filter(item => item !== undefined));
+  return groups;
+}
+
+const REQUEST_BLOCK = /^(?:tool[-_](?:call|use)|(?:function|custom_tool)_call)$/;
+const RESULT_BLOCK = /^(?:tool[-_]result|tool_call_response|(?:function|custom_tool)_call_output)$/;
+
+function unwrapResult(value: unknown): unknown {
+  if (typeof value === "string") return parseJsonOrRaw(value);
+  // The AI SDK tags its results, and MCP and Anthropic return text blocks.
+  if (isObject(value) && (value.type === "json" || value.type === "text" || value.type === "error-text" || value.type === "error-json") && Object.hasOwn(value, "value")) return unwrapResult(value.value);
+  if (Array.isArray(value) && value.length && value.every(item => isObject(item) && item.type === "text" && typeof item.text === "string")) {
+    return parseJsonOrRaw(value.map(item => (item as { text: string }).text).join("\n"));
+  }
+  return value;
+}
+
+type Raw = { type: "text"; role: string; text: string } | { type: "request"; id: string | null; name: string | null; args: unknown } | { type: "result"; id: string | null; name: string | null; value: unknown; failed: boolean };
+
+function readRequest(value: unknown): Raw {
+  const outer = isObject(value) ? value : {}, call = isObject(outer.tool_call) ? outer.tool_call : outer;
+  const definition = isObject(call.function) ? call.function : {};
+  const args = definition.arguments ?? call.arguments ?? call.args ?? call.input ?? null;
+  return { type: "request", id: text(call.call_id, call.id, call.toolCallId, call.tool_call_id), name: text(definition.name, call.name, call.toolName, call.tool_name),
+    args: typeof args === "string" ? parseJsonOrRaw(args) : args };
+}
+function readBlock(block: unknown, role: string, out: Raw[]): void {
+  if (typeof block === "string") { if (block) out.push({ type: "text", role, text: block }); return; }
+  if (!isObject(block)) return;
+  if (isObject(block.message_content)) { readBlock(block.message_content, role, out); return; }
+  const type = typeof block.type === "string" ? block.type : "";
+  if (REQUEST_BLOCK.test(type)) out.push(readRequest(block));
+  else if (RESULT_BLOCK.test(type)) {
+    const value = block.content ?? block.response ?? block.result ?? block.output;
+    out.push({ type: "result", id: text(block.tool_use_id, block.tool_call_id, block.toolCallId, block.call_id, block.id), name: text(block.name, block.toolName),
+      value: unwrapResult(value), failed: block.is_error === true || block.isError === true || isObject(value) && typeof value.type === "string" && value.type.startsWith("error-") });
+  } else if (isObject(block.functionCall)) out.push(readRequest(block.functionCall));
+  else if (isObject(block.functionResponse)) out.push({ type: "result", id: text(block.functionResponse.id), name: text(block.functionResponse.name), value: unwrapResult(block.functionResponse.response), failed: false });
+  else {
+    const content = text(block.text, block.content);
+    if (content) out.push({ type: "text", role, text: content });
+  }
+}
+function readMessage(value: unknown, fallbackRole: string, out: Raw[]): void {
+  if (!isObject(value)) return;
+  const message = isObject(value.message) ? value.message : value;
+  if (typeof message.type === "string" && (REQUEST_BLOCK.test(message.type) || RESULT_BLOCK.test(message.type))) { readBlock(message, fallbackRole, out); return; }
+  const role = text(message.role) ?? fallbackRole;
+  let content = message.parts ?? message.contents ?? message.content;
+  if (typeof content === "string" && /^\s*\[\s*\{/.test(content)) {
+    const parsed = parseJsonOrRaw(content);
+    if (Array.isArray(parsed) && parsed.every(item => isObject(item) && typeof item.type === "string")) content = parsed;
+  }
+  const blocks = Array.isArray(content) ? content : content === undefined || content === null ? [] : [content];
+  if (role === "tool" || role === "function") {
+    if (blocks.some(block => isObject(block) && (RESULT_BLOCK.test(String(block.type)) || isObject(block.functionResponse)))) for (const block of blocks) readBlock(block, role, out);
+    else out.push({ type: "result", id: text(message.tool_call_id, message.toolCallId), name: text(message.name), value: unwrapResult(content), failed: message.is_error === true || message.isError === true });
+    return;
+  }
+  for (const block of blocks) readBlock(block, role, out);
+  const calls = message.tool_calls ?? message.toolCalls;
+  if (Array.isArray(calls)) out.push(...calls.map(readRequest));
+  if (isObject(message.function_call) && text(message.function_call.name)) out.push(readRequest(message.function_call));
+}
+function readMessages(source: unknown, fallbackRole: string): Raw[] {
+  const out: Raw[] = [];
+  const value = typeof source === "string" ? parseJsonOrRaw(source) : source;
+  if (typeof value === "string") return value.trim() ? [{ type: "text", role: fallbackRole, text: value }] : out;
+  const nested = isObject(value) ? value.messages ?? value.items ?? value.input ?? value.choices ?? value.output : undefined;
+  if (isObject(value) && !Array.isArray(nested) && typeof value.prompt === "string" && value.prompt) return [...typeof value.system === "string" && value.system ? [{ type: "text" as const, role: "system", text: value.system }] : [], { type: "text", role: "user", text: value.prompt }];
+  const list = Array.isArray(value) ? value : Array.isArray(nested) ? nested : [value];
+  for (const item of list) {
+    if (typeof item === "string") { if (item.trim()) out.push({ type: "text", role: fallbackRole, text: item }); } else readMessage(item, fallbackRole, out);
+  }
+  if (isObject(value) && typeof value.system === "string" && value.system) out.unshift({ type: "text", role: "system", text: value.system });
+  return out;
+}
+
+/** Providers may leave the ID out or use it again in a later turn, so its place in the conversation is part of the key. */
+export class CallKeys {
+  private readonly uses = new Map<string, number>();
+  private readonly open: Array<{ key: string; id: string | null; name: string | null }> = [];
+  apply(parts: readonly Raw[]): ConversationPart[] {
+    return parts.map((part): ConversationPart => {
+      if (part.type === "text") return part;
+      if (part.type === "request") {
+        const base = part.id ?? `unnamed:${part.name ?? ""}`, use = (this.uses.get(base) ?? 0) + 1;
+        this.uses.set(base, use);
+        const key = `${base}#${use}`;
+        this.open.push({ key, id: part.id, name: part.name });
+        return { type: "request", key, name: part.name, args: part.args };
+      }
+      let at = part.id === null ? -1 : this.open.findIndex(call => call.id === part.id);
+      if (at < 0) at = this.open.findIndex(call => (call.id === null || part.id === null) && (part.name === null || call.name === part.name));
+      const [call] = at < 0 ? [] : this.open.splice(at, 1);
+      return { type: "result", key: call?.key ?? null, name: call?.name ?? part.name, value: part.value, failed: part.failed };
+    });
+  }
+}
+
+const INPUT_KEYS = ["gen_ai.input.messages", "ai.prompt.messages", "ai.prompt", "lk.chat_ctx", "traceloop.entity.input", "input.value", "runphantom.input"];
+const OUTPUT_KEYS = ["gen_ai.output.messages", "ai.response.toolCalls", "lk.response.function_calls", "traceloop.entity.output", "output.value", "runphantom.output"];
+const TOOL_KEYS = ["gen_ai.tool.definitions", "gen_ai.request.tools", "ai.prompt.tools", "lk.function_tools", "llm.request.tools"];
+const FINISH_KEY = /(?:^|[._])(?:finish_?reasons?|stop_?reason)$/i;
+
+export interface ToolDefinition { name: string; description: string | null }
+export interface Exchange {
+  /** Everything the model was shown, or null when it was not recorded in a form this can read. */
+  input: ConversationPart[] | null;
+  output: ConversationPart[];
+  tools: ToolDefinition[];
+  /** Lower case, as reported by the provider or SDK. */
+  finish: string[];
+  /** False when the call has no recorded output at all, which is not the same as an empty one. */
+  outputRecorded: boolean;
+}
+
+function finishReasons(value: unknown, found: string[], depth = 0): void {
+  if (depth > 6) return;
+  const parsed = typeof value === "string" && /^\s*[[{]/.test(value) ? parseJsonOrRaw(value) : value;
+  if (typeof parsed === "string") { if (parsed.trim()) found.push(parsed.trim().toLowerCase()); }
+  else if (Array.isArray(parsed)) for (const item of parsed) finishReasons(item, found, depth + 1);
+  else if (isObject(parsed) && typeof parsed.unified === "string") finishReasons(parsed.unified, found, depth + 1);
+}
+/** Finds the reasons inside a whole response, such as `choices[0].finish_reason`. */
+function nestedFinish(value: unknown, found: string[], depth = 0): void {
+  const parsed = depth === 0 && typeof value === "string" ? parseJsonOrRaw(value) : value;
+  if (depth > 5 || !parsed || typeof parsed !== "object") return;
+  for (const [key, item] of Object.entries(parsed)) if (FINISH_KEY.test(key)) finishReasons(item, found); else nestedFinish(item, found, depth + 1);
+}
+function definitions(value: unknown, found: Map<string, ToolDefinition>, depth = 0): void {
+  if (depth > 5) return;
+  const parsed = typeof value === "string" ? parseJsonOrRaw(value) : value;
+  if (Array.isArray(parsed)) { for (const item of parsed.slice(0, 200)) definitions(item, found, depth + 1); return; }
+  if (!isObject(parsed)) return;
+  const schema = parsed.json_schema ?? (isObject(parsed.tool) ? parsed.tool.json_schema : undefined);
+  if (schema !== undefined) { definitions(schema, found, depth + 1); return; }
+  if (Array.isArray(parsed.functionDeclarations)) { definitions(parsed.functionDeclarations, found, depth + 1); return; }
+  const inner = isObject(parsed.function) ? parsed.function : parsed, name = text(inner.name);
+  if (name && !found.has(name)) found.set(name, { name, description: text(inner.description) });
+}
+
+/** Reads one model call. Several attributes can describe it, and the fullest description wins. They are never added up. */
+export function readExchange(attributes: Fields, payload: { input: string | null; output: string | null }): Exchange {
+  const indexed = expandIndexed(attributes);
+  const fullest = (sources: unknown[], role: string) => sources.map(source => source === undefined || source === null ? [] : readMessages(source, role))
+    .reduce<Raw[]>((best, next) => next.length > best.length ? next : best, []);
+  const input = fullest([...INPUT_KEYS.map(key => attributes[key]), indexed.get("gen_ai.prompt"), indexed.get("llm.input_messages"), payload.input], "user");
+  const output = fullest([...OUTPUT_KEYS.map(key => attributes[key]), indexed.get("gen_ai.completion"), indexed.get("llm.output_messages"), payload.output], "assistant");
+  const system = attributes["gen_ai.system_instructions"] ?? attributes["ai.prompt.system"];
+  if (system !== undefined) input.unshift(...readMessages(system, "system").map(part => part.type === "text" ? { ...part, role: "system" } : part));
+  const tools = new Map<string, ToolDefinition>(), finish: string[] = [];
+  for (const source of [...TOOL_KEYS.map(key => attributes[key]), indexed.get("llm.request.functions"), indexed.get("llm.tools")]) if (source !== undefined) definitions(source, tools);
+  for (const [key, value] of Object.entries(attributes)) if (FINISH_KEY.test(key)) finishReasons(value, finish);
+  for (const key of ["gen_ai.output.messages", "output.value", "traceloop.entity.output"]) nestedFinish(attributes[key], finish);
+  for (const list of [indexed.get("gen_ai.completion"), indexed.get("llm.output_messages")]) if (list) nestedFinish(list, finish);
+  const keys = new CallKeys(), parts = keys.apply(input);
+  // A system prompt alone does not show what the model was asked.
+  return { input: parts.some(part => part.type !== "text" || part.role !== "system") ? parts : null, output: keys.apply(output), tools: [...tools.values()], finish: [...new Set(finish)],
+    outputRecorded: payload.output !== null || OUTPUT_KEYS.some(key => Object.hasOwn(attributes, key)) || indexed.has("gen_ai.completion") || indexed.has("llm.output_messages") };
+}
