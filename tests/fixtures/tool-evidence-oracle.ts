@@ -1,15 +1,16 @@
-import { describe, expect, test } from "bun:test";
-import type { Rule, Snapshot, SnapshotSpan, Status } from "../src/evaluations/protocol";
-import { evaluateRule } from "../src/evaluations/rules";
-import { runScenario } from "../src/evaluations/scenario";
-import { capturedTurn } from "../src/evaluations/scenario-capture";
-import { snapshotRun } from "../src/evaluations/snapshot";
-import { couldMean } from "../src/evaluations/tool-matching";
+import type { Rule, Snapshot, SnapshotSpan, Status } from "../../src/evaluations/protocol";
+import { evaluateRule } from "../../src/evaluations/rules";
+import { runScenario } from "../../src/evaluations/scenario";
+import { capturedTurn } from "../../src/evaluations/scenario-capture";
+import { snapshotRun } from "../../src/evaluations/snapshot";
+import { answerShares, type Share } from "../helpers/shared-work";
 
 /**
  * Every small trace is judged twice: by the product, and by an oracle that shares no code with it. The oracle lists the
  * histories that could have left the trace and applies each check to complete histories only. A decisive verdict has to
  * be right in all of them.
+ *
+ * The test splits the traces over several processes that run this file. Each one lists all of them and judges its share.
  */
 interface Call { id: string | null; name: string | null }
 type Layout = "steps" | "one response" | "nested";
@@ -30,7 +31,7 @@ const SAME_CALL = ["adk", "adk, chunks", "stream", "stream, brief request", "two
 const OTHER_CALL = ["adk, second call", "adk, own and second call", "adk, same event twice", "adk, call further down", "adk, chunks and second call", "adk, chunks of a second call", "stream, second request", "stream, equal second request", "stream, brief second request", "stream, other parent", "stream, earlier record",
   "libraries, second call", "libraries, one repeats an id", "libraries, id used twice", "libraries, second call inside", "libraries, two inside"] as const;
 
-const LOOKUP = "lookup_order", REFUND = "issue_refund", OTHER = "web_search", OUTPUT = "final_result";
+export const LOOKUP = "lookup_order", REFUND = "issue_refund", OTHER = "web_search", OUTPUT = "final_result";
 const IDS = [null, "x", "y"], NAMES = [LOOKUP, REFUND];
 const requestKinds: Call[] = IDS.flatMap(id => [...NAMES, null].map(name => ({ id, name })));
 const runKinds: Call[] = IDS.flatMap(id => NAMES.map(name => ({ id, name })));
@@ -110,7 +111,7 @@ function paired(made: SnapshotSpan, calls: Call[], as: NonNullable<World["pair"]
   if (as === "stream, other parent") return [span(`${made.id}-between`, "INTERNAL", start, end, {}, made.parent_span_id), request("-a", {}, "Hello", `${made.id}-between`), record("", calls)];
   return [record("", calls, made.parent_span_id, start), request("-a", {}, "Hello", made.parent_span_id, end)];
 }
-function capture(world: World): Snapshot {
+export function capture(world: World): Snapshot {
   const groups = world.layout === "one response" ? [world.requests] : world.requests.map(call => [call]);
   const models = groups.flatMap((calls, index) => {
     const hidden = world.hidden?.at === index ? world.hidden.as : null, whole = (world.hosted ? responses : chat)(calls);
@@ -216,31 +217,40 @@ function possible(world: World): number[] {
   return masks;
 }
 
-interface Tally { worlds: number; verdicts: number; inconclusive: number; avoidable: Record<string, number>; mistakes: number; wrong: string[] }
+export interface Tally { worlds: number; verdicts: number; inconclusive: number; avoidable: Record<string, number>; mistakes: number; wrong: string[] }
+export interface Findings { listed: number; taken: number; tallies: Record<string, Tally>; /** Traces whose verdicts are not those of the trace beside them. */ differ: string[] }
+class Study {
+  readonly tallies: Findings["tallies"] = {};
+  readonly differ: string[] = [];
+  constructor(readonly share: Share) {}
+  compare(found: Status[], expected: Status[], facts: object): void {
+    if (found.join() !== expected.join() && this.differ.length < 5) this.differ.push(JSON.stringify({ ...facts, found, expected }));
+  }
+  judge(label: string, worlds: Iterable<World>, judged = checks, each?: (world: World, found: Status[]) => void): void {
+    const tally: Tally = this.tallies[label] = { worlds: 0, verdicts: 0, inconclusive: 0, avoidable: {}, mistakes: 0, wrong: [] };
+    for (const world of this.share.of(worlds)) {
+      const snapshot = { ...capture(world), capturedAt: 0 }, masks = possible(world), found = verdictsOf(snapshot);
+      each?.(world, found);
+      tally.worlds++;
+      checks.forEach((check, index) => {
+        if (!judged.includes(check)) return;
+        const verdict = found[index], mask = masks[index];
+        tally.verdicts++;
+        if (verdict === "inconclusive") {
+          tally.inconclusive++;
+          if (mask !== (PASS | FAIL)) tally.avoidable[check.label] = (tally.avoidable[check.label] ?? 0) + 1;
+        } else if (mask !== (verdict === "pass" ? PASS : FAIL) && tally.mistakes++ < 5) tally.wrong.push(JSON.stringify({ verdict, check: check.label, world }));
+      });
+    }
+  }
+}
+/** Neighbours often look the same to the product, which then judges them once. So they stay in one share. */
+const BLOCK = 64;
 const verdicts = new Map<number | bigint, Status[]>();
 function verdictsOf(snapshot: Snapshot): Status[] {
   const key = Bun.hash(JSON.stringify(snapshot)), found = verdicts.get(key) ?? checks.map(check => check.judge(snapshot));
   verdicts.set(key, found);
   return found;
-}
-function judge(label: string, worlds: Iterable<World>, judged = checks, each?: (world: World, found: Status[]) => void): Tally {
-  const tally: Tally = { worlds: 0, verdicts: 0, inconclusive: 0, avoidable: {}, mistakes: 0, wrong: [] };
-  for (const world of worlds) {
-    const snapshot = { ...capture(world), capturedAt: 0 }, masks = possible(world), found = verdictsOf(snapshot);
-    each?.(world, found);
-    tally.worlds++;
-    checks.forEach((check, index) => {
-      if (!judged.includes(check)) return;
-      const verdict = found[index], mask = masks[index];
-      tally.verdicts++;
-      if (verdict === "inconclusive") {
-        tally.inconclusive++;
-        if (mask !== (PASS | FAIL)) tally.avoidable[check.label] = (tally.avoidable[check.label] ?? 0) + 1;
-      } else if (mask !== (verdict === "pass" ? PASS : FAIL) && tally.mistakes++ < 5) tally.wrong.push(JSON.stringify({ verdict, check: check.label, world }));
-    });
-  }
-  if (process.env.SHOW_EVIDENCE_COUNTS) console.log(label, JSON.stringify({ ...tally, wrong: undefined }));
-  return tally;
 }
 const layouts = (requests: Call[]): Layout[] => requests.length > 1 ? ["steps", "one response", "nested"] : ["steps"];
 function* everyWorld(kinds: Call[], maxRequests: number, runSets: Call[][], more: Partial<World> = {}): Generator<World> {
@@ -250,83 +260,61 @@ function* everyWorld(kinds: Call[], maxRequests: number, runSets: Call[][], more
   }
 }
 
-describe("tool evidence against an independent oracle", () => {
-  test("no trace with up to three requests and three runs gets a wrong verdict", () => {
-    const tally = judge("all", everyWorld(requestKinds, 3, multisets(runKinds, 3)));
-    expect(tally.wrong).toEqual([]);
-    expect(tally.worlds).toBeGreaterThan(200_000);
-    // An avoidable doubt is one the oracle could settle, mostly by counting how many runs can be missing.
-    expect(Object.values(tally.avoidable).reduce((sum, value) => sum + value, 0) / tally.verdicts).toBeLessThan(0.035);
-  }, 300_000);
+const small = () => everyWorld(requestKinds, 2, multisets(runKinds, 2));
+/** The calls of a trace that one odd response can stand for. */
+const places = (world: World) => Array.from({ length: world.layout === "one response" ? 1 : world.requests.length }, (_, at) => at);
 
-  test("a last reply that asks for nothing changes no verdict", () => {
+export const STUDIES = {
+  all: study => { study.judge("all", everyWorld(requestKinds, 3, multisets(runKinds, 3))); },
+  "last reply": study => {
     const replies = ["Done.", '{"refund": 249}\n\nLet me know if you need more.', '{"refund": 249,}', '{"refund": 249}\n{"refund": 12}', '[{"order":25}] is your only open order.', '{"refund": 249}'];
-    let at = 0;
-    for (const world of everyWorld(requestKinds, 2, multisets(runKinds, 2))) {
-      const reply = replies[at++ % replies.length], [found, expected] = [{ ...world, reply }, world].map(world => verdictsOf({ ...capture(world), capturedAt: 0 }));
-      if (found.join() !== expected.join()) expect({ world, reply, found }).toEqual({ world, reply, found: expected });
+    const worlds = function* () { let at = 0; for (const world of small()) yield { world, reply: replies[at++ % replies.length] }; };
+    for (const { world, reply } of study.share.of(worlds())) {
+      const [found, expected] = [{ ...world, reply }, world].map(world => verdictsOf({ ...capture(world), capturedAt: 0 }));
+      study.compare(found, expected, { world, reply });
     }
-    expect(at).toBeGreaterThan(5_000);
-  }, 120_000);
-
-  test("a redacted, cut, dropped or withheld response never leads to a wrong verdict", () => {
+  },
+  unreadable: study => {
     const worlds = function* () {
-      for (const world of everyWorld(requestKinds, 2, multisets(runKinds, 2))) {
-        for (let at = 0; at < (world.layout === "one response" ? 1 : world.requests.length); at++) {
-          for (const as of ["redacted", "cut", "attributes", "dropped", "dropped events", "broken list", "empty"] as const) yield { ...world, hidden: { at, as } };
-        }
-      }
+      for (const world of small()) for (const at of places(world)) for (const as of ["redacted", "cut", "attributes", "dropped", "dropped events", "broken list", "empty"] as const) yield { ...world, hidden: { at, as } };
     };
-    expect(judge("unreadable", worlds()).wrong).toEqual([]);
-  }, 120_000);
-
-  test("an empty span relies on another one only if both are certain to be the same call", () => {
+    study.judge("unreadable", worlds());
+  },
+  pairs: study => {
     const worlds = function* (kinds: readonly NonNullable<World["pair"]>["as"][], maxRuns: number) {
       for (const world of everyWorld(requestKinds, 2, multisets(runKinds, maxRuns))) {
         if (world.backwards && world.runs.length > 1) continue;
-        for (let at = 0; at < (world.layout === "one response" ? 1 : world.requests.length); at++) for (const as of kinds) if (world.layout !== "nested" || !as.startsWith("stream") && as !== "two streams" && as !== "libraries, one inside") yield { ...world, pair: { at, as } };
+        for (const at of places(world)) for (const as of kinds) if (world.layout !== "nested" || !as.startsWith("stream") && as !== "two streams" && as !== "libraries, one inside") yield { ...world, pair: { at, as } };
       }
     };
     // One run is enough: relying on the wrong span would settle a check that no run explains.
-    expect(judge("pairs, another call", worlds(OTHER_CALL, 1)).wrong).toEqual([]);
+    study.judge("pairs, another call", worlds(OTHER_CALL, 1));
     // The empty span adds no doubt: the verdicts are those of the same trace without it.
-    const alone = new Map<string, Status[]>(), differ: unknown[] = [];
-    const tally = judge("pairs, same call", worlds(SAME_CALL, 2), checks, (world, found) => {
+    const alone = new Map<string, Status[]>();
+    study.judge("pairs, same call", worlds(SAME_CALL, 2), checks, (world, found) => {
       // Calls without ids that are nested and also traced twice may be more than one. Doubt is right there.
       if (world.layout === "nested" && world.pair!.as === "libraries, both answers") return;
       const plain: World = { ...world, pair: { at: world.pair!.at, as: world.pair!.as.startsWith("adk") ? "adk" : world.pair!.as.startsWith("libraries") ? "libraries" : "stream", alone: true } }, key = JSON.stringify(plain);
       const expected = alone.get(key) ?? verdictsOf({ ...capture(plain), capturedAt: 0 });
       alone.set(key, expected);
-      if (found.join() !== expected.join() && differ.length < 5) differ.push({ world, found, expected });
+      study.compare(found, expected, { world });
     });
-    expect(tally.wrong).toEqual([]);
-    expect(differ).toEqual([]);
-    expect(tally.worlds).toBeGreaterThan(5_000);
-  }, 300_000);
-
-  test("a response in a shape that nobody has seen never leads to a wrong verdict", () => {
+  },
+  invented: study => {
     const named = requestKinds.filter(call => call.name !== null);
     const worlds = function* (paired: boolean) {
       let shape = paired ? 1 : 1_000_000;
-      for (const world of everyWorld(named, 2, multisets(runKinds, 2))) {
-        for (let at = 0; at < (world.layout === "one response" ? 1 : world.requests.length); at++) for (let again = 0; again < 2; again++) yield { ...world, paired, invented: { at, shape: shape++ } };
-      }
+      for (const world of everyWorld(named, 2, multisets(runKinds, 2))) for (const at of places(world)) for (let again = 0; again < 2; again++) yield { ...world, paired, invented: { at, shape: shape++ } };
     };
-    const tally = judge("invented, name beside arguments", worlds(true));
-    expect(tally.wrong).toEqual([]);
-    expect(tally.worlds).toBeGreaterThan(10_000);
+    study.judge("invented, name beside arguments", worlds(true));
     // A name on its own, or used as a key, can be any word. Checks that state the tool still have to notice it.
-    const stated = checks.filter(check => /^(?:forbidden|required|sequence|attempts)/.test(check.label));
-    expect(judge("invented, any place for the name", worlds(false), stated).wrong).toEqual([]);
-  }, 120_000);
-
-  test("hosted and structured-output tools without a run never lead to a wrong verdict", () => {
+    study.judge("invented, any place for the name", worlds(false), checks.filter(check => /^(?:forbidden|required|sequence|attempts)/.test(check.label)));
+  },
+  hosted: study => {
     const kinds: Call[] = [...["x", "y"].flatMap(id => [...NAMES, OUTPUT].map(name => ({ id, name }))), { id: "ws", name: OTHER }];
-    const tally = judge("hosted", everyWorld(kinds, 3, multisets(runKinds, 3), { hosted: true }));
-    expect(tally.wrong).toEqual([]);
-  }, 300_000);
-
-  test("a trace that records every requested call is always decisive", () => {
+    study.judge("hosted", everyWorld(kinds, 3, multisets(runKinds, 3), { hosted: true }));
+  },
+  complete: study => {
     const worlds = function* () {
       for (const names of sequences(NAMES, 3)) for (const withIds of [true, false]) for (const layout of ["steps", "one response"] as Layout[]) for (const backwards of [false, true]) {
         const calls = names.map((name, index) => ({ id: withIds ? `call_${index}` : null, name }));
@@ -336,37 +324,14 @@ describe("tool evidence against an independent oracle", () => {
         if (layout === "steps") yield { requests: calls.map(call => ({ ...call, id: "call_0" })), runs: calls.map(call => ({ ...call, id: "call_0" })), layout, backwards };
       }
     };
-    expect(judge("complete", worlds())).toMatchObject({ wrong: [], inconclusive: 0 });
-  });
-});
+    study.judge("complete", worlds());
+  },
+} satisfies Record<string, (study: Study) => void>;
+export type StudyName = keyof typeof STUDIES;
 
-describe("tool names under a namespace", () => {
-  const judgeNames = (requested: string | null, recorded: string[], value: Rule) => evaluateRule(value, capture({ layout: "steps", backwards: false,
-    requests: requested ? [{ id: "x", name: requested }] : [], runs: recorded.map(name => ({ id: null, name })) })).status;
-  const forbidden: Rule = { kind: "tools", operation: "forbidden", names: [REFUND] }, required: Rule = { ...forbidden, operation: "required" };
-  const atMostNone: Rule = { kind: "toolCount", name: REFUND, groupBy: "", max: 0 };
-
-  test("an unrecorded request leaves every tool it could mean in doubt", () => {
-    for (const name of ["mcp__billing__issue_refund", "billing.issue_refund", "billing/issue_refund", "billing:issue_refund", "billing_issue_refund", "billing-issue_refund",
-      "billing-issue-refund", "mcp__billing_issue_refund", "Billing_Issue_Refund"]) {
-      expect([name, ...[forbidden, required, atMostNone].map(value => judgeNames(name, [LOOKUP], value))]).toEqual([name, "inconclusive", "inconclusive", "inconclusive"]);
-    }
-    for (const name of ["reissue_refund", "issue_refund_status", "refund", "lookup"]) {
-      expect([name, ...[forbidden, required, atMostNone].map(value => judgeNames(name, [LOOKUP], value))]).toEqual([name, name === "refund" ? "inconclusive" : "pass", name === "refund" ? "inconclusive" : "fail", name === "refund" ? "inconclusive" : "pass"]);
-    }
-    expect(couldMean("mcp__billing__issue_refund", "refund")).toBe(false);
-  });
-
-  test("a recorded run under a namespace is no proof that the short name never ran", () => {
-    for (const name of ["mcp__billing__issue_refund", "billing.issue_refund", "Billing-issue_refund"]) {
-      expect([forbidden, required, atMostNone].map(value => judgeNames(null, [name], value))).toEqual(["inconclusive", "inconclusive", "inconclusive"]);
-      expect(evaluateRule(forbidden, capture({ layout: "steps", backwards: false, requests: [], runs: [{ id: null, name }] })).reason).toContain(name);
-      // Closed lists compare the recorded name as written.
-      expect(judgeNames(null, [name], { ...forbidden, operation: "allowed" })).toBe("fail");
-    }
-    // Another word in a recorded name is part of the name.
-    expect(judgeNames(null, ["reissue_refund"], forbidden)).toBe("pass");
-    expect(judgeNames(null, ["bulk_issue_refund"], forbidden)).toBe("pass");
-    expect(judgeNames(null, ["bulk-refund"], { ...forbidden, names: ["refund"] })).toBe("pass");
-  });
+answerShares(import.meta.main, (name: StudyName, share): Findings => {
+  const study = new Study(share(BLOCK));
+  STUDIES[name](study);
+  const { tallies, differ, share: { listed, taken } } = study;
+  return { listed, taken, tallies, differ };
 });

@@ -154,7 +154,7 @@ test("a judge permission ends when the dataset changes under it", async ({ page,
 
 test("a judge that reads tool steps asks for no permission, because it is never asked", async ({ page, local: { url } }) => {
   const source = await prompt(page, url, "Refund reply", "{{message}}"); await dataset(page, url, "Questions", [{ name: "One", input: "hello", rules: [says("Controlled"), { kind: "rubric", provider: "openai", model: "gpt-4.1", rubric: "The reply is kind.", threshold: 1, evidence: { toolPath: true, toolResults: true } }] }]);
-  await page.goto(`${url}/prompts?prompt=${source.id}&view=dataset`); await expect(page.getByText("1 case has a model judge that reads tool steps.")).toBeVisible(); await expect(page.getByRole("group", { name: "Model judge" })).toHaveCount(0); await look(page, "step-judge");
+  await page.goto(`${url}/prompts?prompt=${source.id}&view=dataset`); await expect(page.getByText("1 case has a model judge that is not asked")).toBeVisible(); await expect(page.getByRole("group", { name: "Model judge" })).toHaveCount(0); await look(page, "step-judge");
   await allowAndSend(page, "Send 1 prompt"); await expect(page.getByText("0 passed, 0 failed, 1 could not be checked")).toBeVisible();
 });
 
@@ -219,6 +219,37 @@ test("results that could not be read are reported and can be read again", async 
   await page.route("**/api/evaluations/experiments/*", route => route.fulfill({ status: 503, json: { error: "The database is busy." } })); await page.goto(`${url}/prompts?prompt=${source.id}&view=dataset`); await allowAndSend(page, "Send 1 prompt");
   const result = page.getByRole("region", { name: "Prompt run", exact: true }); await expect(result.getByRole("alert")).toContainText("Could not load the results. The database is busy."); await expect(result.getByText("Not graded yet")).toHaveCount(0); await look(page, "results-failed");
   await page.unroute("**/api/evaluations/experiments/*"); await result.getByRole("button", { name: "Try again", exact: true }).click(); await expect(result.getByText("1 passed, 0 failed, 0 could not be checked")).toBeVisible();
+});
+
+test("a regrade says what the judge gets of a prompt run", async ({ page, local: { url } }) => {
+  const source = await prompt(page, url, "Refund reply", "{{message}}"), saved = await dataset(page, url, "Questions", [{ name: "One", input: "hello", rules: [says("Controlled")] }]);
+  await page.goto(`${url}/prompts?prompt=${source.id}&view=dataset`); await allowAndSend(page, "Send 1 prompt"); await page.getByRole("link", { name: "Open results" }).click();
+  const changed = await page.request.put(`${url}/api/evaluations/datasets/${saved.datasetId}`, { data: { expectedVersion: 1, cases: [{ id: saved.cases[0].id, name: "One", input: "hello", rules: [{ kind: "rubric", provider: "openai", model: "gpt-4.1", rubric: "Kind", threshold: 1, evidence: {} }] }] } }); expect(changed.ok()).toBe(true);
+  await page.getByRole("button", { name: "Regrade", exact: true }).first().click(); await expect(page.getByRole("checkbox", { name: "Send the case input, this prompt, the answer and your written requirements to OpenAI." })).toBeVisible();
+});
+
+test("the form follows a dataset that changes elsewhere", async ({ page, local: { url } }) => {
+  const source = await prompt(page, url, "Refund reply", "{{message}}"), saved = await dataset(page, url, "Questions", [{ name: "One", input: "old text", rules: [says("Controlled")] }]);
+  await page.goto(`${url}/prompts?prompt=${source.id}&view=dataset`); await expect(page.getByRole("figure")).toContainText("old text");
+  const changed = await page.request.put(`${url}/api/evaluations/datasets/${saved.datasetId}`, { data: { expectedVersion: 1, cases: [{ id: saved.cases[0].id, name: "One", input: "new text", rules: [says("Controlled")] }] } }); expect(changed.ok()).toBe(true);
+  await expect(page.getByRole("figure")).toContainText("new text", { timeout: 15_000 }); await expect(page.getByText("1 case, revision 2")).toBeVisible();
+});
+
+test("watching agents is not disturbed by a prompt run over many cases", async ({ page, local: { url } }) => {
+  const source = await prompt(page, url, "Refund reply", "{{message}}"), saved = await dataset(page, url, "Questions", Array.from({ length: 40 }, (_, index) => ({ name: `Case ${index}`, input: `question ${index}`, rules: [says("refunded")] })));
+  const agent = async (id: string, input: string) => { await post(page, `${url}/api/import-run`, { format: "runphantom-trace/v1", run: { id, name: "Support agent", started_at: Date.now(), last_updated_at: Date.now() }, spans: [{ id: `${id}-root`, run_id: id, name: "Support agent", span_type: "AGENT_ROOT", status: "ERROR", input_payload: input, output_payload: "Order received.", attributes: "{}", start_time_ms: 1, end_time_ms: 2, duration_ms: 1 }], liveEvents: [], annotations: [] }); };
+  await agent("failing-agent", "question 3"); const { id } = await post<{ id: string }>(page, `${url}/api/review-queues`, { name: "Failures" }), intake = await page.context().newPage(), asked: string[] = [];
+  await page.goto(`${url}/evaluations/live`); await page.getByText("Watch a dataset", { exact: true }).click(); await page.getByRole("button", { name: "Regression monitor", exact: true }).click(); const monitor = page.getByRole("region", { name: "Regression monitor", exact: true });
+  await monitor.getByRole("button", { name: "Watch new runs" }).click(); const failure = monitor.getByRole("listitem").filter({ hasText: "Fail" }); await expect(failure).toHaveCount(1); page.on("request", request => { if (request.url().endsWith("/api/evaluations/monitor")) asked.push(request.url()); });
+  await intake.goto(`${url}/review-queues?queueId=${id}`); await intake.getByRole("button", { name: "Sample recent runs" }).click(); const pane = intake.getByRole("region", { name: "Sample recent runs" }); await pane.getByRole("button", { name: "Preview sample" }).click(); await expect(pane).toContainText("Support agent");
+  await pane.getByRole("button", { name: "Watch updates" }).click(); await expect(pane.getByRole("button", { name: "Stop watching" })).toBeVisible(); intake.on("request", request => { if (request.url().includes("/intake/")) asked.push(request.url()); });
+  const connect = await page.context().newPage(); await connect.goto(`${url}/connect`); await expect(connect.getByRole("heading", { name: "Connect an agent", level: 1 })).toBeVisible();
+  const run = await post<{ id: string }>(page, `${url}/api/evaluations/prompt-runs`, { promptId: source.id, revision: 1, datasetId: saved.datasetId, version: 1, datasetHash: saved.hash, target: { provider: "openai", model: "gpt-4.1" }, options: { maxOutputTokens: 100, temperature: 0 }, variables: { message: { from: "input" } }, name: "Many", operationKey: randomUUID(), maxCostUsd: 0.9 });
+  await expect.poll(async () => (await (await page.request.get(`${url}/api/evaluations/prompt-runs/${run.id}`)).json() as { status: string }).status, { timeout: 20_000 }).toBe("completed"); await page.waitForTimeout(1000);
+  await expect(failure).toHaveCount(1); await expect(monitor.getByRole("button", { name: "Stop watching" })).toBeVisible(); await expect(monitor.getByText("never ran your agent")).toHaveCount(0); expect(asked).toEqual([]);
+  await expect(pane.getByRole("button", { name: "Stop watching" })).toBeVisible();
+  await expect(connect.getByText("Run received")).toHaveCount(0); await agent("second-agent", "hello"); await expect(connect.getByText("Run received")).toBeVisible();
+  const scenario = connect.waitForRequest(request => request.url().includes("/api/runs?") && request.url().includes("limit=50")); await connect.goto(`${url}/evaluations/conversations/file`); await connect.getByRole("radio", { name: "Captured runs" }).click(); expect((await scenario).url()).toContain("agentsOnly=1");
 });
 
 test("a second tab learns of a run that the first one started", async ({ page, context, local: { url } }) => {

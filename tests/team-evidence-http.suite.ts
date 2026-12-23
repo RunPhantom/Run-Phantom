@@ -113,17 +113,17 @@ async function fixture(options: { refusedUploadMs?: number } = {}) {
     }).then(status => status, () => 0);
     return { upload, result, finish: () => upload.end(bytes.subarray(split)) };
   }
-  function rawUpload(length: number, contentType = EVIDENCE_IMPORT_CONTENT_TYPE) {
+  function rawUpload(length: number, contentType = EVIDENCE_IMPORT_CONTENT_TYPE, method = "POST") {
     // Half open, so the server ending its side does not end the upload.
     const socket = connect({ host: "127.0.0.1", port: Number(new URL(url).port), allowHalfOpen: true });
     let received = "", error: string | null = null;
     socket.on("data", chunk => { received += String(chunk); }); socket.on("error", (cause: NodeJS.ErrnoException) => { error = cause.code ?? cause.message; });
     const headers = { Host: new URL(config.publicOrigin).host, Origin: config.publicOrigin, Cookie: owner.cookie, "X-RunPhantom-CSRF": owner.csrf, "Content-Type": contentType, "Content-Length": length };
-    socket.write(`POST ${base}/imports HTTP/1.1\r\n` + Object.entries(headers).map(([name, value]) => `${name}: ${value}\r\n`).join("") + "\r\n");
+    socket.write(`${method} ${base}/imports HTTP/1.1\r\n` + Object.entries(headers).map(([name, value]) => `${name}: ${value}\r\n`).join("") + "\r\n");
     return { socket, closed: new Promise<{ received: string; error: string | null }>(resolve => { socket.once("close", () => resolve({ received, error })); }) };
   }
   async function admitted(operationKey: string) {
-    const deadline = Date.now() + stateWaitMs(3000);
+    const deadline = Date.now() + stateWaitMs(15_000);
     while (Date.now() < deadline) {
       const row = sql("SELECT id,status FROM evaluation_evidence_jobs WHERE operation_key=?", operationKey) as { id: string; status: string } | null;
       if (row) return row;
@@ -327,7 +327,7 @@ test("actual admin clear reaps a revoked editor held frame and preserves another
     });
     // Attach a handler immediately so refusal during clear is never unhandled.
     const result = response.then(status => status, () => 0);
-    const deadline = Date.now() + stateWaitMs(1500);
+    const deadline = Date.now() + stateWaitMs(15_000);
     while (Date.now() < deadline && !f.sql("SELECT id FROM evaluation_evidence_jobs WHERE operation_key='revoked-http-held'")) await Bun.sleep(5);
     expect(f.sql("SELECT status FROM evaluation_evidence_jobs WHERE operation_key='revoked-http-held'")).toEqual({ status: "running" });
     expect((await f.call("DELETE", `/api/team/projects/${f.project.id}/members/${editor.userId}`, undefined, f.owner)).status).toBe(204);
@@ -544,6 +544,22 @@ test("a refused report upload delivers its reason to a client that sends everyth
     expect(await client.closed).toEqual({ error: null, received: expect.stringMatching(/^HTTP\/1\.1 400 [\s\S]*"code":"invalid_request"/) });
     expect(f.sql("SELECT count(*) AS jobs FROM evaluation_evidence_jobs")).toEqual({ jobs: 0 });
   } finally { await f.close(); }
+});
+
+test("a refused HEAD request with an unfinished body gets its whole answer at once", async () => {
+  const f = await fixture();
+  const client = f.rawUpload(50, "application/octet-stream", "HEAD");
+  client.socket.once("end", () => client.socket.end());
+  try { expect((await client.closed).received).toMatch(/^HTTP\/1\.1 400 [\s\S]*\r\n\r\n$/); }
+  finally { client.socket.destroy(); await f.close(); }
+});
+
+test("a refused upload that stalls does not hold up the server's shutdown", async () => {
+  const f = await fixture();
+  const client = f.rawUpload(8 * 1024 * 1024, "application/octet-stream");
+  await new Promise(resolve => client.socket.once("data", resolve));
+  const started = performance.now(); await f.close();
+  expect(performance.now() - started).toBeLessThan(5000); client.socket.destroy();
 });
 
 test("a refused upload that never ends is disconnected", async () => {

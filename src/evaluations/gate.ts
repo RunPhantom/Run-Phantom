@@ -1,6 +1,6 @@
 /**
  * What the release gate guarantees. Each rule holds because of how the code is built, and
- * tests/evaluation-w3-c-invariants.test.ts checks each one over every small matrix.
+ * tests/evaluation-w3-c-invariants.suite.ts checks each one over every small matrix.
  *
  * 1. Same standard. `sideProblems` judges the candidate and the baseline. A problem on either side leaves no decision.
  * 2. Same rule. Evidence holds the status of every check in every run and no verdict. `judgePair` folds both sides by

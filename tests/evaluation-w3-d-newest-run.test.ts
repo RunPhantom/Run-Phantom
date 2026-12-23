@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { candidateChoices } from "../app/src/components/evaluations/candidate-model";
-import { clearAll, closeDb, getDrizzleDb } from "../src/db";
+import { clearAll, closeDb, getDrizzleDb, runInTransaction } from "../src/db";
 import { previewCandidates } from "../src/evaluations/candidates";
 import { createEvaluationService, pendingCase, type EvaluationService } from "../src/evaluations/service";
 import { loadSnapshot } from "../src/evaluations/loader";
@@ -18,7 +18,7 @@ const sql = () => getDrizzleDb().$client;
 function run(id: string, startedAt: number, { input = "refund please", attributes = {}, endedAt = startedAt + 5, steps = 0 }: { input?: string; attributes?: object; endedAt?: number; steps?: number } = {}) {
   sql().query("INSERT INTO runs(id,name,started_at,last_updated_at) VALUES(?,?,?,?)").run(id, id, startedAt, endedAt);
   sql().query("INSERT INTO spans(run_id,id,name,span_type,status,input_payload,output_payload,start_time_ms,end_time_ms,attributes) VALUES(?,'root','agent','AGENT_ROOT','OK',?,'done',?,?,?)").run(id, input, startedAt, endedAt, JSON.stringify(attributes));
-  for (let index = 0; index < steps; index++) sql().query("INSERT INTO spans(run_id,id,parent_span_id,name,attributes) VALUES(?,?,'root','step','{}')").run(id, `s${index}`);
+  runInTransaction(() => { for (let index = 0; index < steps; index++) sql().query("INSERT INTO spans(run_id,id,parent_span_id,name,attributes) VALUES(?,?,'root','step','{}')").run(id, `s${index}`); });
   return id;
 }
 function dataset(...cases: object[]): DatasetRevision {

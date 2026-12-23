@@ -9,6 +9,7 @@ import type { EvaluationReport } from "../../src/evaluations/report";
 import { api, db, experiment, file, isOk, origin, play, until } from "./batch-daemon";
 import { answers, rule } from "../helpers/evaluation-w3-b";
 import { holdLifeline, openLifelines } from "../helpers/lifeline";
+import { childWaitMs } from "../helpers/state-wait";
 import type { Step } from "./command-agent";
 
 const root = path.resolve(import.meta.dir, "../.."), directory = mkdtempSync(path.join(realpathSync(os.tmpdir()), "rp-exec-")), target = path.join(directory, "cases.json");
@@ -40,7 +41,17 @@ const experiments = () => api<ExperimentSummary[]>("/api/evaluations/experiments
 const latest = async (): Promise<Experiment> => experiment((await experiments())[0].id);
 const children = () => lines("children.log").map(Number);
 const allEnd = () => { assert.equal(lifelines.seen, children().length); return lifelines.allEnded(); };
+/** The text a person sees in a terminal. A busy Windows console paints a line in pieces, with cursor moves for its spaces. */
+const visible = (painted: string) => Bun.stripANSI(painted.replaceAll("\u001b[C", " ").replaceAll("\u001b[1C", " "));
 const noTool: Rule = { kind: "toolCount", name: "refund", groupBy: "", max: 0 };
+
+const changes = (baseline: string, candidate: string) => api<CodeChangeView>(`/api/evaluations/code-changes?${new URLSearchParams({ baseline, candidate })}`);
+/** Makes the folder of the agent a repository with one commit. */
+function commitCode() {
+    const git = (...args: string[]) => { const { status, stderr } = spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: directory }); assert.equal(status, 0, String(stderr)); };
+    writeFileSync(path.join(directory, ".gitignore"), "*.log\nplan.json\ncases.json\n"); writeFileSync(path.join(directory, "prompt.md"), "Be kind."); writeFileSync(path.join(directory, "tools.ts"), "export {};");
+    git("init", "-q"); git("add", "."); git("commit", "-qm", "first");
+}
 
 /** A call without a price, or a run nobody can price, stops everything. */
 async function unpriced(steps: Step[]) {
@@ -80,13 +91,22 @@ await play({
   async asked() {
     // A person in a terminal is asked. Only a clear yes starts anything.
     save(file(1)); plan({});
-    for (const [answer, code] of [["n\n", 2], ["\n", 2], ["\u0003", 2], ["y\n", 0]] as const) {
+    // Ends before the limit of the scenario, so that a stall shows what the terminal had printed.
+    const deadline = Date.now() + childWaitMs(45_000);
+    // The Enter key sends a carriage return. A Windows console does not take a line feed for it and would wait forever.
+    for (const [answer, code] of [["n\r", 2], ["\r", 2], ["\u0003", 2], ["y\r", 0]] as const) {
       let shown = "", answered = false;
-      const child = Bun.spawn([...command, "eval", "exec", target, "--url", origin(), "--trace-wait", "1", "--", ...AGENT], { cwd: directory, env: { HOME: os.homedir(), USERPROFILE: os.homedir(), PATH: process.env.PATH!, TERM: "xterm" },
-        terminal: { cols: 120, rows: 40, data(terminal, data) { shown += Buffer.from(data).toString(); if (!answered && shown.includes("Start 1 run? [y/N]")) { answered = true; terminal.write(answer); } } } });
-      assert.equal(await child.exited, code, shown);
+      // It stays open after the command, so that its last lines still arrive.
+      const terminal = new Bun.Terminal({ cols: 120, rows: 40, data(terminal, data) { shown += Buffer.from(data).toString(); if (!answered && /Start 1 run\?\s*\[y\/N\]/.test(visible(shown))) { answered = true; terminal.write(answer); } } });
+      terminal.unref();
+      const child = Bun.spawn([...command, "eval", "exec", target, "--url", origin(), "--trace-wait", "1", "--", ...AGENT], { cwd: directory, terminal, env: { HOME: os.homedir(), USERPROFILE: os.homedir(), PATH: process.env.PATH!, TERM: "xterm", ...(process.env.SystemRoot ? { SystemRoot: process.env.SystemRoot } : {}) } });
+      let stall = "";
+      const timer = setTimeout(() => { stall = answered ? "no end after the answer" : "the question was not seen"; child.kill("SIGKILL"); }, deadline - Date.now()), ended = await child.exited;
+      clearTimeout(timer); assert.equal(stall, "", JSON.stringify(shown)); assert.equal(ended, code, JSON.stringify(shown));
+      await until(async () => visible(shown), text => /Nothing was started|Passed/.test(text), 10_000);
+      const painted = shown; shown = visible(painted);
       assert.equal(calls().length, code ? 0 : 1, shown); assert.match(shown, code ? /Nothing was started/ : /Passed/);
-      assert.equal(shown.includes("\u001b[31m"), false, "ordinary lines are not errors");
+      assert.equal(painted.includes("\u001b[31m"), false, "ordinary lines are not errors");
     }
   },
 
@@ -138,11 +158,19 @@ await play({
     plan({ "*": { traceId: old } }); await expectCode(1, GO, /from before the command started/);
     // Steps that were recorded before this start, sent now under its ID.
     plan({ "*": { startedMsAgo: 60_000 } }); await expectCode(1, GO, /from before the command started/);
+  },
+
+  async several() {
+    save(file(1));
     plan({ "*": { trace: "twice" } }); await expectCode(1, GO, /More than one trace arrived/);
     // Also when the second one has a name of its own.
     plan({ "*": { trace: "renamed" } }); await expectCode(1, GO, /More than one trace arrived/);
     // Also when only its spans name this run, and not all of them.
-    save(file(1, { rules: [isOk, noTool] })); plan({ "*": { trace: "disguised" } }); await expectCode(1, GO, /More than one trace arrived/); save(file(1));
+    save(file(1, { rules: [isOk, noTool] })); plan({ "*": { trace: "disguised" } }); await expectCode(1, GO, /More than one trace arrived/);
+  },
+
+  async foreign() {
+    save(file(1));
     // The answer to another question is no answer to this one.
     plan({ "*": { input: "Order 9" } }); await expectCode(1, GO, /Case 1: Its trace must record exactly the text from standard input/); assert.equal((await latest()).results[0].inputMatch, "mismatch");
     // A shell that already belongs to a trace would join every case to it.
@@ -156,6 +184,9 @@ await play({
     save(file(1, { rules: [isOk, noTool] })); plan({ "*": { trace: "late" } });
     await expectCode(0, ["--allow-side-effects", "--trace-wait", "10"], /Passed/);
     plan({ "*": { trace: "late", tool: "refund" } }); await expectCode(1, ["--allow-side-effects", "--trace-wait", "10"], /Blocked\. 1 case failed/);
+  },
+
+  async collected() {
     // Sent by something else, long after everything here has ended, as a collector does.
     writeFileSync(path.join(directory, "collect.ts"), `await Bun.write("id.log", process.env.RUNPHANTOM_RUN_ID);`); save(file(1));
     for (const [wait, delay, code] of [[5, 1_500, 0], [0, 4_000, 1]] as const) {
@@ -203,9 +234,17 @@ await play({
     const { summary, verdict } = await latest(); assert.deepEqual([summary.total, summary.pass, summary.inconclusive, verdict], [3, 2, 1, "inconclusive"]);
     // A failure that the trace proves stays a failure.
     plan({ "Order 2": { exit: 7, output: "no" } }); assert.match((await expectCode(1, GO, /Blocked\. 1 case failed/)).out, /FAILED {2}Case 2\n {10}\S/);
+  },
+
+  async hopeless() {
+    save(file(3));
     // A first run that fails without a proven reason would fail in the same way every time.
     plan({ "Order 1": { exit: 3 } }); const sent = calls().length;
     await expectCode(2, GO, /The first run left nothing to check\. The command ended with exit code 3\.[^]*2 runs did not start/); assert.equal(calls().length, sent + 1);
+  },
+
+  async hanging() {
+    save(file(3));
     // One that takes too long is stopped with everything it started, and is unknown.
     plan({ "Order 2": { hang: true } });
     const slow = await expectCode(1, [...GO, "--call-timeout", "3"], /Case 2: The command was stopped at its time limit\. No trace/);
@@ -216,12 +255,21 @@ await play({
     save(file(4)); plan({ "*": { costUsd: 0.4 } });
     const over = await expectCode(2, [...GO, "--stop-after-usd", "0.5"], /The captured cost of 0\.80 USD reached the limit of 0\.5 USD\. 2 runs did not start/);
     assert.equal(calls().length, 2); assert.match(over.err, /The run in progress can go over/); assert.match(over.out, /No decision\. Only 2 of 4 cases were run/);
+  },
+
+  async costOfPasses() {
     // The limit holds across passes as well.
     save(file(1)); plan({ "*": { costUsd: 1 } });
     await expectCode(2, [...GO, "--runs", "3", "--stop-after-usd", "2"], /Some passes of this batch are missing[^]*1 run did not start/);
+  },
+
+  async costInPass() {
     // In the middle of a pass, what is known stays known.
     save(file(2)); plan({ "Order 1": { costUsd: 0.1, output: "no" }, "*": { costUsd: 0.1 } });
     const middle = await expectCode(2, [...GO, "--runs", "2", "--stop-after-usd", "0.3"], /1 run did not start/); assert.match(middle.out, /FAILED {2}Case 1/); assert.doesNotMatch(middle.out, /not consistent/);
+  },
+
+  async costSum() {
     // Added as decimals: 0.7 and 0.1 are 0.8, and not a little less.
     save(file(3)); plan({ "Order 1": { costUsd: 0.7 }, "*": { costUsd: 0.1 } });
     await expectCode(2, [...GO, "--stop-after-usd", "0.8"], /reached the limit of 0\.8 USD\. 1 run did not start/);
@@ -312,14 +360,11 @@ await play({
   },
 
   async code() {
-    const git = (...args: string[]) => { const { status, stderr } = spawnSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: directory }); assert.equal(status, 0, String(stderr)); };
-    const changes = (baseline: string, candidate: string) => api<CodeChangeView>(`/api/evaluations/code-changes?${new URLSearchParams({ baseline, candidate })}`);
     save(file(2)); plan({});
     // Without a repository nothing is claimed about the code.
     assert.match((await expectCode(0, GO, /Passed/)).err, /The code version is not recorded\. The agent's folder is not in a Git repository/);
     const bare = (await experiments())[0].id;
-    writeFileSync(path.join(directory, ".gitignore"), "*.log\nplan.json\ncases.json\n"); writeFileSync(path.join(directory, "prompt.md"), "Be kind."); writeFileSync(path.join(directory, "tools.ts"), "export {};");
-    git("init", "-q"); git("add", "."); git("commit", "-qm", "first");
+    commitCode();
     assert.match((await expectCode(0, GO, /Passed/)).err, /Code: commit [0-9a-f]{7}\./); const baseline = (await experiments())[0].id;
     // The comparison names exactly what was edited, for every page that asks.
     writeFileSync(path.join(directory, "prompt.md"), "Be brief."); writeFileSync(path.join(directory, "new.ts"), "");
@@ -329,6 +374,11 @@ await play({
     assert.equal(JSON.stringify(db().query("SELECT record FROM code_versions").all()).includes("Be brief"), false);
     assert.equal((await changes(bare, candidate)).status, "notRecorded");
     assert.match((await expectCode(0, [...GO, "--baseline", candidate], /Passed/)).err, /No files changed since the baseline/);
+  },
+
+  async edited() {
+    save(file(2)); plan({}); commitCode();
+    await expectCode(0, GO, /Passed/); const baseline = (await experiments())[0].id;
     // An edit while the command runs, also one that is taken back, leaves runs that are not about one version.
     plan({ "Order 1": { edits: "tools.ts" } }); const sent = calls().length;
     await expectCode(2, GO, /Files changed while your command ran: tools\.ts\. [^]*\.gitignore\. 1 run did not start/); assert.equal(calls().length, sent + 1);

@@ -1,24 +1,17 @@
 #!/usr/bin/env node
-/** Local Run Phantom commands, loaded only after CLI mode selection. */
+/** Local Run Phantom commands, loaded only after CLI mode selection. Each command loads what it needs, because most need no server or database. */
 import fs from "fs";
 import os from "os";
 import path from "path";
 import { spawn } from "child_process";
 import { createInterface } from "readline/promises";
-import { createServer } from "./server";
 import { RUNPHANTOM_BIND_HOST } from "./local-access";
-import { closeDb, getDbPath } from "./db";
 import { findFreePort, isPortFree, parsePortSetting } from "./port-check";
 import { IS_PACKAGED_RUNTIME, VERSION } from "./version";
-import { cmdSetup } from "./init";
-import { cmdSync } from "./install/sync";
-import { cmdUninstall } from "./uninstall";
 import { stopRunPhantomStartup } from "./runphantom-startup";
 import { registerReplayProject } from "./agents-config";
 import { openInBrowser } from "./open-browser";
 import { SOURCE_ENTRY } from "./source-paths";
-import { cmdCodingHooks } from "./coding-hooks/commands";
-import { CodingHookOwnerRefusal } from "./coding-hooks/owner";
 
 const STATE_DIR = path.join(os.homedir(), ".runphantom");
 const PID_PATH = path.join(STATE_DIR, "runphantom.pid");
@@ -57,6 +50,8 @@ function printPortFallback(requestedPort: number, port: number): void {
 }
 
 async function runBackend(): Promise<void> {
+  // Loading takes a while. A port that was free before it may be taken after it.
+  const [{ createServer }, { getDbPath }, { CodingHookOwnerRefusal }] = await Promise.all([import("./server"), import("./db"), import("./coding-hooks/owner")]);
   const requestedPort = getConfiguredPort();
   const port = hasExplicitPort() ? requestedPort : await findFreePort(requestedPort);
   const bindHost = getConfiguredBindHost();
@@ -304,6 +299,7 @@ This deletes local traces and saved data after confirmation.
     }
   }
 
+  const { closeDb, getDbPath } = await import("./db");
   const dbPath = getDbPath();
   const targets = [dbPath, `${dbPath}-wal`, `${dbPath}-shm`];
   const existing = targets.filter((target) => fs.existsSync(target));
@@ -808,13 +804,13 @@ async function dispatchRunPhantom(verb: string | undefined, rest: string[]): Pro
       process.exit(0);
       break;
     case "hooks":
-      process.exit(await cmdCodingHooks(process.argv.slice(3), ensureDaemonRunning));
+      process.exit(await (await import("./coding-hooks/commands")).cmdCodingHooks(process.argv.slice(3), ensureDaemonRunning));
       break;
     case "setup":
-      process.exit(await cmdSetup(process.argv.slice(3)));
+      process.exit(await (await import("./init")).cmdSetup(process.argv.slice(3)));
       break;
     case "sync":
-      process.exit(await cmdSync(process.argv.slice(3)));
+      process.exit(await (await import("./install/sync")).cmdSync(process.argv.slice(3)));
       break;
     case "replay":
       process.exit(await dispatchReplay(process.argv[3], process.argv.slice(4)));
@@ -823,7 +819,7 @@ async function dispatchRunPhantom(verb: string | undefined, rest: string[]): Pro
       process.exit(await (await import("./evaluations/cli")).cmdEval(process.argv.slice(3), process.env.RUNPHANTOM_URL ?? `http://127.0.0.1:${hasExplicitPort() ? getConfiguredPort() : readPort() ?? DEFAULT_PORT}`));
       break;
     case "uninstall":
-      process.exit(await cmdUninstall(process.argv.slice(3)));
+      process.exit(await (await import("./uninstall")).cmdUninstall(process.argv.slice(3)));
       break;
     case "open":
     case "connect":

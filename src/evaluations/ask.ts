@@ -24,6 +24,9 @@ export function readLine(descriptor: number): string {
 export async function askInTerminal(question: string, { signal, onInterrupt }: { signal: AbortSignal; onInterrupt?: () => void }): Promise<string> {
   if (process.platform === "win32") {
     process.stderr.write(question);
+    // A Ctrl+C before the read starts does not end it, and nothing can notice it once the read blocks. So it gets a moment to arrive first.
+    await new Promise(resolve => setTimeout(resolve, 100));
+    if (signal.aborted) return "";
     const answer = readLine(0);
     // A Ctrl+C that came during the read is delivered now.
     await new Promise(resolve => setImmediate(resolve));

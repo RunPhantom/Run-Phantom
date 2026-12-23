@@ -53,7 +53,11 @@ describe.serial("secret store filesystem security", () => {
     fs.symlinkSync(target, link, "dir");
     process.env[RUNPHANTOM_SECRET_STORE_PATH_ENV] = path.join(link, "secrets.json");
 
-    expect(() => getStoredSecret("openai")).toThrow(/symlinked secret-store path component/i);
+    // A link that root owns passes the check of each path component, so for root the check of the directory refuses it.
+    const refusal = process.getuid?.() === 0 ? "refusing symlinked secret-store directory" : "refusing symlinked secret-store path component";
+    expect(() => getStoredSecret("openai")).toThrow(`${refusal}: ${link}`);
+    expect(() => setStoredSecret("openai", "test-secret")).toThrow(`${refusal}: ${link}`);
+    expect(fs.readdirSync(target)).toEqual([]);
   });
 
   // macOS /tmp -> private/tmp is the common case; ostree systems link /home -> var/home.

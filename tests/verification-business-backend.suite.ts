@@ -117,7 +117,7 @@ test("generation request identity history is bounded and reset only by connectio
   try {
     for (let index = 0; index < L.MAX_EVENTS; index++) f.source(`n${index}`);
     const session = f.service.bridge.get(f.created.id);
-    for (let attempt = 0; attempt < 200 && session.responseRequestIds?.size !== L.MAX_EVENTS; attempt++) await new Promise(resolve => setTimeout(resolve, 5));
+    for (let attempt = 0; attempt < 200 && (session.responseRequestIds?.size !== L.MAX_EVENTS || session.bodyRequests.size > 0); attempt++) await new Promise(resolve => setTimeout(resolve, 5));
     expect(session.responseRequestIds.size).toBe(L.MAX_EVENTS); expect(session.bodyRequests.size).toBe(0);
     f.send("network.start", { requestId: "over-cap", url: "http://localhost:4321/order", method: "POST", initiator: "fetch" }); await pause();
     expect(session.responseRequestIds.size).toBe(L.MAX_EVENTS); expect(session.requests.has("over-cap")).toBe(false); expect(session.captureLost).toBe(true);

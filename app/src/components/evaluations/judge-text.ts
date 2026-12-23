@@ -17,6 +17,13 @@ export function judgeConsentText(targets: readonly Target[]): string {
   return [...hosted.map(({ provider, sends }) => `Send ${sentText(sends)} of these runs to ${PROVIDER_NAMES[provider]}.`),
     ...local.map(({ sends }) => `Let the local model read ${sentText(sends)} of these runs. That stays on this machine.`)].join(" ");
 }
+/** A prompt run has no agent, so the judge gets the prompt where it would get a system prompt, and there are no tool steps to send. */
+export function promptJudgeText(targets: readonly Target[]): string {
+  return targets.map(({ provider, sends }) => {
+    const parts = listed(["the case input", ...(sends.includes("systemPrompt") ? ["this prompt"] : []), "the answer", ...(sends.includes("expectedAnswer") ? ["the expected answer"] : []), "your written requirements"]);
+    return provider === "local" ? `Let the local model read ${parts}. That stays on this machine.` : `Send ${parts} to ${PROVIDER_NAMES[provider]}.`;
+  }).join(" ");
+}
 export const tooManyCalls = (calls: number) => `This needs ${calls} judge calls, and at most ${EVALUATION_LIMITS.MAX_JUDGE_CALLS} can be allowed at once. Choose fewer cases or runs.`;
 /** Rounded up, so that a limit made from it always covers the calls. */
 export const ceilUsd = (value: number): number => Math.ceil(value * 10_000 - 1e-9) / 10_000;

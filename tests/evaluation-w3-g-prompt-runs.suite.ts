@@ -313,6 +313,10 @@ describe("while it runs", () => {
     expect((await daemon.call(`/api/evaluations/prompt-runs/${run.id}`)).status).toBe(200); await daemon.run(body);
     expect((await daemon.call(`/api/evaluations/prompt-runs/${run.id}`)).status).toBe(404); expect(db.query("SELECT count(*) n FROM prompt_runs WHERE record IS NULL").get()).toEqual({ n: 1 });
   });
+  test("a key pasted into a name is not kept", async () => {
+    await open(); const key = `sk-proj-${"a1B2".repeat(10)}`, body = daemon.request(await daemon.prompt("{{question}}"), await daemon.dataset(cases(1)));
+    const { run } = await daemon.run(body, { name: `Try ${key}` }); expect(JSON.stringify(run)).not.toContain(key); expect(JSON.stringify(getDrizzleDb().$client.query("SELECT record FROM prompt_runs").get())).not.toContain(key);
+  });
   test.each([["gpt-4.1", 0.7], ["gpt-6.1-terra", null]])("the trace of %s names only a temperature that was sent", async (model, expected) => {
     await open(); const { run } = await daemon.run(daemon.request(await daemon.prompt("{{question}}"), await daemon.dataset(cases(1)), { target: { provider: "openai", model }, options: { maxOutputTokens: 100, temperature: 0.7 } }));
     expect(getDrizzleDb().$client.query(`SELECT json_extract(attributes,'$."gen_ai.request.temperature"') value FROM spans WHERE run_id=? AND span_type='LLM_GENERATION'`).get(run.cases[0].runId)).toEqual({ value: expected });
