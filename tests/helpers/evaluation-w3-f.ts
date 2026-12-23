@@ -20,6 +20,8 @@ const attribute = ([key, value]: [string, Value]) => ({ key, value: typeof value
 const hex = (text: string, length: number) => Buffer.from(text).toString("hex").padStart(length, "0").slice(-length);
 export const runId = (name: string) => hex(name, 32);
 export const tool = (name: string): Record<string, Value> => ({ "ai.operationId": "ai.toolCall", "ai.toolCall.name": name });
+/** Without a recorded model call, nothing proves that a tool was not called. */
+export const modelCall: Step = { id: "model", parent: "root", at: 1, attributes: { "ai.operationId": "ai.generateText", "ai.response.text": "Done." } };
 export const agentRoot = (agent: string, output: string | null = "Done."): Record<string, Value> =>
   ({ "runphantom.span.kind": "agent_root", "gen_ai.agent.name": agent, "runphantom.input": "Refund my order.", ...(output === null ? {} : { "runphantom.output": output }) });
 
