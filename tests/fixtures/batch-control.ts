@@ -157,6 +157,9 @@ await play({
     await withdrawn(unread);
 
     // A claim by replay ID is only in memory, and a new process starts without it. The trace may have an event ID of its own.
+    const mentioned = await run(revision), body = JSON.stringify({ replayRunId: traces.at(-1)!.event }), web = newTrace({ replayRunId: "of-a-server" } as Dispatch);
+    // The request that started the agent names the ID too, and a server may record it. That is not a claim.
+    await send(web, "POST /replay", web.root, { "http.request.body": body });
     const claimed = await run(revision), { event } = traces.at(-1)!, second = newTrace({ replayRunId: "of-its-own" } as Dispatch);
     block("UPDATE ON dataset_execution_batches"); await send(second, "Agent", second.root, { "runphantom.replay.run_id": event });
     assert.equal((await experiment(claimed.experimentIds[0])).verdict, "inconclusive");
@@ -165,6 +168,7 @@ await play({
     await restart();
     assert.equal((await report(claimed.experimentIds[0])).gate.decision, "blocked");
     unblock(); await withdrawn(claimed);
+    assert.equal((await report(mentioned.experimentIds[0])).gate.decision, "passes");
 
     // One damaged record leaves the list of all others readable.
     const damaged = await run(revision), whole = await run(revision);

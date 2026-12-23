@@ -1,4 +1,5 @@
 import type { Database } from "bun:sqlite";
+import { replayRunIdOf } from "../parse";
 import { getReplayTraces, setReplayTrace } from "../replay-map";
 import { changedSince, takeBack, withdrawResults, type GradedTrace } from "./late-steps";
 import { correctReads } from "./store";
@@ -8,7 +9,6 @@ export type GradedCase = { pass: number; caseId: string; late?: true } & GradedT
 const POLL_MS = 500, MAX_RETRY_MS = 5000;
 /** Traces checked in one go after a start, so that a large history does not hold up everything else. */
 const CHUNK = 10;
-const UUID = /[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}/g;
 type ByBatch = Map<string, Set<string>>;
 const add = (list: ByBatch, batchId: string, runId: string) => { list.set(batchId, (list.get(batchId) ?? new Set()).add(runId)); };
 
@@ -129,7 +129,10 @@ export class LateStepWatch {
     const { first } = this.db.query("SELECT min(s.rowid) first FROM json_each(?) r JOIN spans s ON s.run_id=r.value").get(JSON.stringify([...this.#batchesOf.keys()])) as { first: number | null };
     if (first !== null) {
       for (const { runId, attributes } of this.db.query("SELECT run_id runId,attributes FROM spans WHERE rowid>=? AND (instr(attributes,'replayRunId') OR instr(attributes,'replay.run_id'))").iterate(first) as Iterable<{ runId: string; attributes: string }>) {
-        for (const [id] of attributes.matchAll(UUID)) if (this.#attempts.has(id) && this.#attempts.get(id)!.runId !== runId) setReplayTrace(id, runId);
+        let values: Record<string, unknown>;
+        try { values = JSON.parse(attributes) as Record<string, unknown>; } catch { continue; }
+        const id = replayRunIdOf(key => values[key]), graded = id === undefined ? undefined : this.#attempts.get(id);
+        if (id !== undefined && graded && graded.runId !== runId) setReplayTrace(id, runId);
       }
     }
     this.#recalled = true;
