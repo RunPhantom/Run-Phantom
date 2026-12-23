@@ -25,6 +25,7 @@ USAGE
         [--baseline approved|EXPERIMENT_ID | --baseline-agent NAME]
         [--min-pass-rate R] [--must-pass TAG]...
         [--format json|junit|markdown] [--output FILE] [--url URL]
+    runphantom eval prove --experiment ID --case ID [--runs N] [--allow-side-effects] [--allow-judges] [--url URL]
 
 SYNC
     Compares the file with the saved dataset that has the same key. Only --apply writes.
@@ -42,6 +43,9 @@ RUN
     --min-pass-rate R      From 0 to 1. If the file has a gate, flags can only make it stricter.
     --must-pass TAG        Cases with this tag must pass in every run. Can be repeated.
     --format, --output     Write a report for CI. Without --output it goes to stdout, and everything else to stderr.
+
+PROVE
+    Runs one failed case again and grades the new runs. Its own exit codes are in runphantom eval prove --help.
 
 EXIT CODES
     0  The gate passed.
@@ -324,6 +328,7 @@ async function run(flags: Flags, daemon: Daemon, signal: AbortSignal): Promise<n
 /** Never starts a daemon: a pipeline must decide itself what runs on its machine. */
 export async function cmdEval(args: string[], defaultUrl: string): Promise<number> {
   const [verb, ...rest] = args;
+  if (verb === "prove") return (await import("./cli-prove")).proveFromTerminal(rest, defaultUrl);
   if (!verb || verb === "--help" || verb === "-h" || rest.includes("--help")) { console.log(HELP); return verb ? 0 : 2; }
   const abort = new AbortController(), cancel = () => abort.abort();
   const signals: NodeJS.EventEmitter = process;

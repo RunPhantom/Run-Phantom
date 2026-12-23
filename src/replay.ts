@@ -17,13 +17,23 @@ export interface ReplayConfig {
   openaiKey?: string;
   maxIterations?: number;
   contextOverrides?: Record<string, any>;
+  /**
+   * Tests the code as it is now. The recorded system prompt, model options and system messages are left out, because an
+   * agent that follows the replay contract would use them in place of its own and a changed prompt would never be tested.
+   */
+  currentCode?: boolean;
+  /** How long to wait for a trace once the agent has answered. */
+  traceTimeoutMs?: number;
 }
 
-function canWriteSSE(res: ExpressResponse): boolean {
+/** Where the events go. A web response, or a caller that reads them itself. */
+export type ReplaySink = Pick<ExpressResponse, "writableEnded" | "destroyed"> & { write(chunk: string): unknown; end(): unknown };
+
+function canWriteSSE(res: ReplaySink): boolean {
   return !res.writableEnded && !res.destroyed;
 }
 
-function sendSSE(res: ExpressResponse, event: string, data: any): boolean {
+function sendSSE(res: ReplaySink, event: string, data: any): boolean {
   if (!canWriteSSE(res)) return false;
   res.write(`data: ${JSON.stringify({ type: event, ...data })}\n\n`);
   return true;
@@ -268,7 +278,7 @@ export function promoteLocalReplayRun(args: {
 
 async function runLocalAgentReplay(
   config: ReplayConfig,
-  res: ExpressResponse,
+  res: ReplaySink,
   broadcast: (event: string, data: any) => void,
   signal?: AbortSignal,
 ): Promise<void> {
@@ -294,7 +304,7 @@ async function runLocalAgentReplay(
   // run an empty conversation under an invented prompt and return something that
   // looks like a replay of this trace but has nothing to do with it.
   const ctx = extractContext(sourceSpans);
-  const messages = prepareMessages(ctx, config.userMessage);
+  const messages = prepareMessages(ctx, config.userMessage).filter(message => !config.currentCode || message.role !== "system");
   if (messages.length === 0) {
     sendSSE(res, "error", {
       code: "no_replayable_context",
@@ -374,14 +384,16 @@ async function runLocalAgentReplay(
       method: "POST",
       headers: { "Content-Type": "application/json" },
       signal,
+      // Bun gives up after five minutes whatever the signal says. A fix check sets its own, longer limit.
+      ...(config.currentCode ? { timeout: false } : {}),
       body: JSON.stringify({
         sourceRunId: config.sourceRunId,
         replayRunId,
         messages,
-        systemPrompt: config.systemPrompt ?? ctx.systemPrompt,
+        systemPrompt: config.systemPrompt ?? (config.currentCode ? undefined : ctx.systemPrompt),
         userMessage: config.userMessage,
         model: config.model,
-        providerOptions: ctx.providerOptions,
+        providerOptions: config.currentCode ? undefined : ctx.providerOptions,
         context: agentContext,
       }),
     });
@@ -455,7 +467,7 @@ async function runLocalAgentReplay(
     // Poll the replay map for the real OTLP run ID.
     // The agent sends traces with replayRunId in metadata; when the first
     // batch arrives, the ingest handler records the mapping.
-    const maxWaitMs = DEFAULT_REPLAY_TRACE_TIMEOUT_MS;
+    const maxWaitMs = config.traceTimeoutMs ?? DEFAULT_REPLAY_TRACE_TIMEOUT_MS;
     const pollMs = 500;
     const deadline = Date.now() + maxWaitMs;
     let otlpRunId: string | undefined;
@@ -497,7 +509,7 @@ async function runLocalAgentReplay(
 
 export async function runReplay(
   config: ReplayConfig,
-  res: ExpressResponse,
+  res: ReplaySink,
   broadcast: (event: string, data: any) => void,
   options: { signal?: AbortSignal } = {},
 ): Promise<void> {

@@ -885,6 +885,36 @@ export const prompt_runs = sqliteTable("prompt_runs", {
   check("prompt_runs_status", sql`${t.status} IN ('queued','running','completed','cancelled','interrupted')`),
 ]);
 
+/** Names and fingerprints of the files that a run used, never their contents. Runs on the same code share one row. */
+export const code_versions = sqliteTable("code_versions", {
+  digest: text("digest").primaryKey(),
+  record: text("record").notNull(),
+  created_at: integer("created_at").notNull(),
+}, t => [
+  check("code_versions_record", sql`length(${t.digest})=64 AND json_valid(${t.record}) AND length(cast(${t.record} AS BLOB))<=16777216`),
+]);
+export const run_code_versions = sqliteTable("run_code_versions", {
+  run_id: text("run_id").primaryKey().references(() => runs.id, { onDelete: "cascade" }),
+  digest: text("digest").notNull().references(() => code_versions.digest),
+  recorded_at: integer("recorded_at").notNull(),
+}, t => [index("run_code_versions_digest").on(t.digest)]);
+
+/** The identity stays after a clear without its record, so that a repeated request never runs an agent again. */
+export const evaluation_fix_checks = sqliteTable("evaluation_fix_checks", {
+  id: text("id").primaryKey(),
+  operation_key: text("operation_key").notNull(),
+  request_digest: text("request_digest").notNull(),
+  status: text("status").notNull(),
+  run_id: text("run_id"),
+  record: text("record"),
+  created_at: integer("created_at").notNull(),
+}, t => [
+  uniqueIndex("evaluation_fix_checks_operation").on(t.operation_key),
+  index("evaluation_fix_checks_run").on(t.run_id, desc(t.created_at)),
+  check("evaluation_fix_checks_digest", sql`length(${t.request_digest})=64`),
+  check("evaluation_fix_checks_status", sql`${t.status} IN ('running','completed','cancelled','interrupted')`),
+]);
+
 /** Money that was or may have been spent. It holds no content and is never deleted, because clearing must not restart a limit. */
 export const provider_spend = sqliteTable("provider_spend", {
   id: text("id").primaryKey(),
