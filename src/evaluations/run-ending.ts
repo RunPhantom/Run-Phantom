@@ -336,7 +336,9 @@ export function runEnding(recorded: EndingEvidence): RunEnding {
   }
   if (last && (!last.attributes || last.lossy && !last.finish.length)) return "unreadable";
   // A stream that broke off often leaves no reason, or one that says nothing.
-  if (last && last.finish.every(reason => NO_REASON.test(reason)) && stopsInside(written(last).text)) return "unreadable";
+  // JSON and brackets can end in any way and are judged elsewhere.
+  const said = last ? written(last).text : "";
+  if (last?.finish.every(reason => NO_REASON.test(reason)) && !/^\s*[[{]|[[({]\s*$/.test(said) && stopsInside(said)) return "unreadable";
   // The model waited for a tool that crashed, and never got to answer. What the agent returned is its own fixed text.
   if (last && !author && texts.length && isOpenRequest(last, written(last).asks) && !evidence.answersWithTool?.(last.id)
     && lastOf(steps.filter(step => step.type === "TOOL_CALL" && !step.above.some(id => tools.has(id)) && startOf(step) >= startOf(last)))?.failed) return "failed";
