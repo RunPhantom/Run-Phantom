@@ -1,38 +1,63 @@
 import { useEffect, useId, useRef, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { Play } from "lucide-react";
 import { COMPARISON_MODELS } from "../../../../../src/prompts/comparison-types";
 import { CONVERSATION_LIMITS } from "../../../../../src/evaluations/conversation-protocol";
-import { conversationsApi } from "../../../api/evaluations-e";
+import { conversationsApi, type ConversationRecord } from "../../../api/evaluations-e";
+import { useRunPhantomEvent } from "../../../hooks/use-runphantom-ws";
 import { CONVERSATIONS_PATH } from "../../../pages/evaluations/legacy-path";
+import { useEvaluationWorkspace } from "../../../pages/evaluations/workspace";
 import { Button } from "../../ui/button";
 import { Field, Input, Select, Textarea } from "../../ui/input";
+import { plural } from "../../../utils/helpers";
 import { PageHeader } from "../../ui/typography";
 import { DisabledReason } from "../field";
 import { LeaveGuard } from "../leave-guard";
+import { UnfinishedText } from "../rule-forms/form";
 import { useKeepWork, useUnsavedWork } from "../unsaved-work";
-import { AgentFields, chosenAgent, NO_AGENT, useAgents } from "./AgentFields";
+import { AgentFields, chosenAgent, hasConsent, NO_AGENT, useAgents } from "./AgentFields";
 import { ChecksEditor } from "./ChecksEditor";
-import { finishChecks, newCheck, NO_ERRORS, type ChecksDraft } from "./conversation-draft";
+import { DraftProblem, finishChecks, newCheck, NO_ERRORS, same, type ChecksDraft } from "./conversation-draft";
 import { Transcript } from "./Transcript";
 import { RunProblem, usePlay } from "./use-play";
 import { useStart } from "./use-start";
+import { useUnfinishedFields } from "./use-unfinished";
 
 export const PLAYED_PATH = `${CONVERSATIONS_PATH}/played`;
 const PROVIDER = { openai: "OpenAI", anthropic: "Anthropic" } as const;
 const BELONGS: readonly string[] = [];
 
-export function PlayedForm() {
-  return <LeaveGuard title="Leave this conversation?"><PlayedFormFields /></LeaveGuard>;
+const EMPTY = { name: "", goal: "", persona: "", opening: "", model: "openai:gpt-4.1", maxTurns: 6, cost: "0.20" };
+const isPriced = (model: string) => COMPARISON_MODELS.some(item => `${item.provider}:${item.model}` === model);
+
+/** Everything but the permissions, which are given again for every play. */
+function startingValues(run?: ConversationRecord) {
+  const setup = run?.setup;
+  if (!run || !setup) return { form: EMPTY, every: [NO_ERRORS], final: [], choice: NO_AGENT };
+  const { player: { provider, model, goal, persona = "" }, opening, maxTurns, maxCostUsd, turnTimeoutMs = NO_AGENT.turnTimeoutMs, traceWaitMs = NO_AGENT.traceWaitMs } = setup, target = `${provider}:${model}`;
+  return { form: { name: run.name, goal, persona, opening, model: isPriced(target) ? target : EMPTY.model, maxTurns, cost: String(maxCostUsd) }, every: setup.everyTurnRules, final: setup.finalRules,
+    choice: { ...NO_AGENT, name: run.endpointName, turnTimeoutMs, traceWaitMs } };
 }
-function PlayedFormFields() {
+export function PlayedForm() {
+  const from = useSearchParams()[0].get("from") ?? "", source = usePlay(from);
+  if (from && !source.run) return <div className="evaluation-workspace conversation-page">
+    <PageHeader className="evaluation-header" eyebrow={<Link to={CONVERSATIONS_PATH}>Conversations</Link>} title="Let a model play the user" />
+    <RunProblem play={source} />{source.error && <p><Link to={PLAYED_PATH}>Start with an empty form</Link></p>}</div>;
+  return <LeaveGuard title="Leave this conversation?"><PlayedFormFields key={from} source={source.run} /></LeaveGuard>;
+}
+function PlayedFormFields({ source }: { source?: ConversationRecord }) {
+  const [initial] = useState(() => startingValues(source)), { unfinished, report } = useUnfinishedFields(), { notify } = useEvaluationWorkspace();
   const id = useId(), navigate = useNavigate(), keepWork = useKeepWork(), agents = useAgents();
-  const [form, setForm] = useState({ name: "", goal: "", persona: "", opening: "", model: "openai:gpt-4.1", maxTurns: 6, cost: "0.20" });
-  const [every, setEvery] = useState<ChecksDraft>({ checks: [newCheck(NO_ERRORS)], editing: null }), [final, setFinal] = useState<ChecksDraft>({ checks: [], editing: null });
-  const [choice, setChoice] = useState(NO_AGENT), [allowed, setAllowed] = useState(false), [problem, setProblem] = useState(""), alert = useRef<HTMLParagraphElement>(null), unanswered = useRef<{ signature: string; key: string } | null>(null), sentAt = useRef(0), page = useRef<HTMLDivElement>(null);
-  const { start, busy, error, clearError } = useStart({ send: conversationsApi.playModel, unanswered, onStarted: run => keepWork(() => void navigate(`${PLAYED_PATH}/${encodeURIComponent(run.id)}`)),
+  const [form, setForm] = useState(initial.form);
+  const [every, setEvery] = useState<ChecksDraft>(() => ({ checks: initial.every.map(rule => newCheck(rule, true)), editing: null })), [final, setFinal] = useState<ChecksDraft>(() => ({ checks: initial.final.map(rule => newCheck(rule, true)), editing: null }));
+  const [choice, setChoice] = useState(initial.choice), [allowed, setAllowed] = useState(false), [problem, setProblem] = useState(""), alert = useRef<HTMLParagraphElement>(null), unanswered = useRef<{ signature: string; key: string } | null>(null), sentAt = useRef(0), page = useRef<HTMLDivElement>(null);
+  const { start, busy, error, clearError } = useStart({ send: conversationsApi.playModel, unanswered, onRefused: () => void agents.refetch(), onStarted: run => keepWork(() => void navigate(`${PLAYED_PATH}/${encodeURIComponent(run.id)}`)),
     find: async () => { const { items: [latest] } = await conversationsApi.playedHistory(); return latest && latest.createdAt >= sentAt.current && latest.name === form.name.trim() ? conversationsApi.run(latest.id) : null; } });
-  useUnsavedWork(!busy && !!(form.name || form.goal || form.persona || form.opening), "conversation setup", BELONGS);
+  const rules = ({ checks }: ChecksDraft) => checks.map(check => check.rule), settings = ({ name, turnTimeoutMs, traceWaitMs }: typeof choice) => ({ name, turnTimeoutMs, traceWaitMs });
+  const dirty = unfinished || !same([form, rules(every), rules(final), settings(choice)], [initial.form, initial.every, initial.final, settings(initial.choice)]);
+  useUnsavedWork(dirty, "conversation setup", BELONGS);
+  // The clear itself opens the list and removes earlier messages, so this one waits for it.
+  useRunPhantomEvent("clear", () => { if (dirty) setTimeout(() => notify("The workspace was cleared. The conversation you were setting up was removed.", CONVERSATIONS_PATH)); });
   const shown = problem || error;
   useEffect(() => { if (shown) alert.current?.focus(); }, [shown]);
   const set = (next: Partial<typeof form>) => { setProblem(""); clearError(); setForm({ ...form, ...next }); };
@@ -41,20 +66,23 @@ function PlayedFormFields() {
   // Exactly what is sent. A rounded amount would ask for consent to another limit.
   const amount = !costValid ? "$0" : Number(cost.toFixed(2)) === cost ? `$${cost.toFixed(2)}` : `$${cost}`;
   const missing = !form.name.trim() ? "Give the conversation a name." : !form.goal.trim() ? "Write the goal." : !form.opening.trim() ? "Write the first message."
-    : !costValid ? `Set a cost limit above $0 and up to $${CONVERSATION_LIMITS.PLAYER_COST_USD}.` : !agent ? "Choose an available agent." : !choice.consent ? "Accept that the agent may change real data." : !allowed ? `Allow messages to ${PROVIDER[provider]}.` : null;
+    : !costValid ? `Set a cost limit above $0 and up to $${CONVERSATION_LIMITS.PLAYER_COST_USD}.` : !agent ? "Choose an available agent." : !hasConsent(agent, choice) ? "Accept that the agent may change real data." : !allowed ? `Allow messages to ${PROVIDER[provider]}.` : null;
   function play() {
     if (missing || !agent) return;
     const loose = page.current?.querySelector<HTMLElement>("[data-unfinished]");
     if (loose) { setProblem(loose.dataset.unfinished!); return; }
     let everyTurnRules, finalRules;
     try { everyTurnRules = finishChecks(every); finalRules = finishChecks(final); }
-    catch (cause) { setProblem(cause instanceof Error ? cause.message : "Finish the open check."); return; }
+    catch (cause) {
+      const check = cause instanceof DraftProblem ? cause.check ?? null : null, open = (value: ChecksDraft) => value.checks.some(item => item.id === check) ? { ...value, editing: check } : value;
+      setEvery(open); setFinal(open); setProblem(cause instanceof Error ? cause.message : "Finish the open check."); return;
+    }
     if (!everyTurnRules.length && !finalRules.length) { setProblem("Add at least one check. A conversation without checks cannot fail."); return; }
     sentAt.current = Date.now() - 1000;
     void start({ name: form.name.trim(), endpointName: agent.name, policyDigest: agent.policyDigest, allowSideEffects: true, allowModelPlayer: true, turnTimeoutMs: choice.turnTimeoutMs, traceWaitMs: choice.traceWaitMs,
       player: { provider, model, goal: form.goal, ...(form.persona.trim() ? { persona: form.persona } : {}) }, opening: form.opening, maxTurns: form.maxTurns, maxCostUsd: cost, everyTurnRules, finalRules });
   }
-  return <div ref={page} className="evaluation-workspace conversation-page">
+  return <UnfinishedText.Provider value={report}><div ref={page} className="evaluation-workspace conversation-page">
     <PageHeader className="evaluation-header" eyebrow={<Link to={CONVERSATIONS_PATH}>Conversations</Link>} title="Let a model play the user" description="A model writes the user's messages to reach a goal. Use it to find problems. Results vary between runs, so they never decide a release." />
     {shown && <p ref={alert} tabIndex={-1} role="alert" className="evaluation-alert">{shown}</p>}
     <div className="conversation-columns">
@@ -81,15 +109,27 @@ function PlayedFormFields() {
           <DisabledReason id={`${id}-missing`} reason={missing} /></div>
       </section>
     </div>
-  </div>;
+  </div></UnfinishedText.Provider>;
+}
+
+function Setup({ setup: { player, opening, maxTurns, maxCostUsd } }: { setup: NonNullable<ConversationRecord["setup"]> }) {
+  const id = useId();
+  return <section aria-labelledby={id} className="evaluation-panel"><div className="evaluation-panel-head"><h2 id={id}>What the player was asked to do</h2></div><dl className="conversation-setup">
+    <div><dt>Goal</dt><dd>{player.goal}</dd></div>
+    {player.persona && <div><dt>Person</dt><dd>{player.persona}</dd></div>}
+    <div><dt>First message</dt><dd>{opening}</dd></div>
+    <div><dt>Played by</dt><dd>{player.model} · {PROVIDER[player.provider]}</dd></div>
+    <div><dt>Limits</dt><dd>{plural(maxTurns, "turn")}, ${maxCostUsd}</dd></div>
+  </dl></section>;
 }
 
 export function PlayedResult() {
-  const { runId = "" } = useParams(), play = usePlay(runId), run = play.run;
+  const id = useId(), { runId = "" } = useParams(), play = usePlay(runId), run = play.run;
   return <div className="evaluation-workspace conversation-page">
     <PageHeader className="evaluation-header" eyebrow={<Link to={CONVERSATIONS_PATH}>Conversations</Link>} title={run?.name ?? "Played conversation"} description="Played by a model. Results vary between runs, so they never decide a release."
-      actions={<Button asChild variant="outline"><Link to={PLAYED_PATH}>Play another</Link></Button>} />
+      actions={<Button asChild variant="outline"><Link to={run?.setup ? `${PLAYED_PATH}?from=${encodeURIComponent(run.id)}` : PLAYED_PATH}>{run?.setup ? "Play again" : "Play another"}</Link></Button>} />
     <RunProblem play={play} />
-    {run && <section aria-label="Played conversation" className="evaluation-panel"><Transcript run={run} onStop={play.stop} stopping={play.stopping} /></section>}
+    {run && <div className={run.setup && "conversation-columns"}>{run.setup && <Setup setup={run.setup} />}
+      <section aria-labelledby={id} className="evaluation-panel"><div className="evaluation-panel-head"><h2 id={id}>Result</h2></div><Transcript run={run} onStop={play.stop} stopping={play.stopping} /></section></div>}
   </div>;
 }

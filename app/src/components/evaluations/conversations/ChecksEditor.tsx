@@ -27,6 +27,9 @@ export function ChecksEditor({ label, where, value, onChange, limit = 8 }: { lab
     </div>
     <CheckPicker open={picking} onOpenChange={setPicking} description="Choose what must be true." allows={option => option.id !== "judge"}
       onPick={option => { const check = newCheck(option.create(NO_RUN)); picked.current = true; setPicking(false); onChange({ checks: [...checks, check], editing: check.id }); }}
-      onCloseAutoFocus={event => { event.preventDefault(); if (!picked.current) add.current?.focus(); picked.current = false; }} />
+      onCloseAutoFocus={event => { event.preventDefault();
+        // Most forms take focus themselves. A check without fields has nothing to focus.
+        if (!picked.current || document.activeElement === document.body) add.current?.focus();
+        picked.current = false; }} />
   </div>;
 }

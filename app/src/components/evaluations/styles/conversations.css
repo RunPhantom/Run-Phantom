@@ -109,3 +109,8 @@
   .conversation-page .conversation-turn-actions { margin-block: 0; }
 }
 .conversation-check-editor .check-row-form .flex > button { flex: none; white-space: nowrap; }
+
+.conversation-setup { display: grid; gap: 8px; font-size: 13px; line-height: 20px; }
+.conversation-setup > div { display: grid; grid-template-columns: 104px minmax(0, 1fr); gap: 2px 12px; }
+.conversation-setup dt { color: var(--rp-ink-muted); }
+.conversation-setup dd { margin: 0; white-space: pre-wrap; color: var(--rp-ink); }

@@ -38,13 +38,13 @@ export function draftFromCaptures(captures: readonly CapturedTurn[]): Conversati
   return { name: "", turns };
 }
 
-/** Tells a person what to correct. */
-export class DraftProblem extends Error {}
+/** Tells a person what to correct, and in which check. */
+export class DraftProblem extends Error { constructor(message: string, readonly check?: string, readonly turn?: string) { super(message); } }
 /** Throws for the first check that is not complete. */
 export function finishChecks({ checks }: ChecksDraft): Rule[] {
-  return checks.map(({ rule, saved }) => {
+  return checks.map(({ id, rule, saved }) => {
     const read = readCheck(rule, saved);
-    if (!read.ok) throw new DraftProblem(read.problem);
+    if (!read.ok) throw new DraftProblem(read.problem, id);
     return read.rule;
   });
 }
@@ -61,7 +61,10 @@ export function scenarioOf({ name, turns }: ConversationDraft): ScenarioV2 {
     if (turn.mode === "contains" && !turn.reply.trim()) fail("write the text that the reply should contain.");
     if (turn.mode === "equals" && !turn.reply) fail("write the exact reply, or choose Not checked.");
     let checks: Rule[];
-    try { checks = finishChecks(turn); } catch (cause) { return fail(cause instanceof Error ? cause.message : "finish the open check."); }
+    try { checks = finishChecks(turn); } catch (cause) {
+      if (cause instanceof DraftProblem) throw new DraftProblem(`Turn ${index + 1}: ${cause.message}`, cause.check, turn.id);
+      throw cause;
+    }
     const rules: Rule[] = [...(turn.mode === "none" ? [] : [{ kind: "output" as const, operation: turn.mode, value: turn.reply }]), ...checks];
     if (rules.length > 8) fail(`use at most 8 checks. This turn has ${rules.length}.`);
     return { user: turn.user, rules };

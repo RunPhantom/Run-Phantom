@@ -13,6 +13,7 @@ import { Skeleton } from "../../ui/skeleton";
 import { PageHeader } from "../../ui/typography";
 import { isPlaying, Mark, playMark } from "./outcome";
 import { PLAYED_PATH } from "./PlayedPage";
+import { HISTORY_REFRESH_MS } from "./use-play";
 
 export const conversationPath = (id: string) => `${CONVERSATIONS_PATH}/${encodeURIComponent(id)}`;
 export const NEW_PATH = `${CONVERSATIONS_PATH}/new`, FILE_PATH = `${CONVERSATIONS_PATH}/file`;
@@ -22,15 +23,17 @@ function Rows() {
 }
 
 export function ConversationList() {
-  const queryClient = useQueryClient(), navigate = useNavigate(), { notify, isCurrent } = useEvaluationWorkspace(), heading = useRef<HTMLHeadingElement>(null);
-  const saved = useQuery({ queryKey: ["evaluations", "conversations"], queryFn: ({ signal }) => conversationsApi.list(signal), retry: false, refetchInterval: query => query.state.data?.some(item => item.lastRun && isPlaying(item.lastRun)) ? 2000 : false });
-  const played = useQuery({ queryKey: ["evaluations", "conversations-played"], queryFn: ({ signal }) => conversationsApi.playedHistory(signal), retry: false, refetchInterval: query => query.state.data?.items.some(isPlaying) ? 2000 : false });
+  const queryClient = useQueryClient(), navigate = useNavigate(), { notify, isCurrent } = useEvaluationWorkspace(), heading = useRef<HTMLHeadingElement>(null), page = useRef<HTMLDivElement>(null);
+  // The saved list goes away with its last conversation.
+  function afterDelete() { const title = heading.current ?? page.current?.querySelector("h1"); if (title) title.tabIndex = -1; return title; }
+  const saved = useQuery({ queryKey: ["evaluations", "conversations"], queryFn: ({ signal }) => conversationsApi.list(signal), retry: false, refetchInterval: query => query.state.data?.some(item => item.lastRun && isPlaying(item.lastRun)) ? 2000 : HISTORY_REFRESH_MS });
+  const played = useQuery({ queryKey: ["evaluations", "conversations-played"], queryFn: ({ signal }) => conversationsApi.playedHistory(signal), retry: false, refetchInterval: query => query.state.data?.items.some(isPlaying) ? 2000 : HISTORY_REFRESH_MS });
   const [removing, setRemoving] = useState<ScenarioSummary | null>(null), [slow, setSlow] = useState(false);
   useEffect(() => { const timer = setTimeout(() => setSlow(true), 150); return () => clearTimeout(timer); }, []);
   useRunPhantomEvent("clear", () => { setRemoving(null); void saved.refetch(); void played.refetch(); });
   const items = saved.data, plays = played.data?.items ?? [], error = saved.error ?? played.error;
   const empty = !!items && !items.length && !plays.length;
-  return <div className="evaluation-workspace conversation-page">
+  return <div ref={page} className="evaluation-workspace conversation-page">
     <PageHeader className="evaluation-header" title="Conversations" description={empty ? undefined : "Play the same conversation after every change, and check what your agent says and does at each turn."}
       actions={<>
         <Button asChild variant="outline"><Link to={FILE_PATH}><FileJson aria-hidden="true" />Open a scenario file</Link></Button>
@@ -69,7 +72,7 @@ export function ConversationList() {
       </tbody></table></div>
       {played.data?.hasMore && <p className="evaluation-meta">The latest {plays.length} are shown.</p>}
     </section>}
-    <ConfirmDialog open={!!removing} title={`Delete “${removing?.name ?? ""}”?`} confirmLabel="Delete conversation" returnFocus={() => heading.current}
+    <ConfirmDialog open={!!removing} title={`Delete “${removing?.name ?? ""}”?`} confirmLabel="Delete conversation" returnFocus={afterDelete}
       description="Every revision and the transcript of every play go with it. The captured runs stay. This cannot be undone." onOpenChange={open => { if (!open) setRemoving(null); }}
       onConfirm={async () => {
         if (!removing) return;

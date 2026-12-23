@@ -6,7 +6,7 @@ import { Button } from "../../ui/button";
 import { useReturnFocus } from "../../ui/confirm-dialog";
 import { Dialog, DialogClose, DialogContent, DialogFooter } from "../../ui/dialog";
 import { DisabledReason } from "../field";
-import { AgentFields, chosenAgent, NO_AGENT, readyAgents, useAgents } from "./AgentFields";
+import { AgentFields, chosenAgent, hasConsent, NO_AGENT, readyAgents, useAgents } from "./AgentFields";
 import { useStart, type Unanswered } from "./use-start";
 
 export function PlayDialog({ revision, onClose, onStarted, returnFocus, resultFocus, unanswered, find }: {
@@ -16,9 +16,9 @@ export function PlayDialog({ revision, onClose, onStarted, returnFocus, resultFo
   unanswered: Unanswered; find: () => Promise<ConversationRecord | null>;
 }) {
   const id = useId(), agents = useAgents(), [choice, setChoice] = useState(NO_AGENT), focus = useReturnFocus(returnFocus), started = useRef(false);
-  const { start, busy, error } = useStart({ send: conversationsApi.play, onStarted: run => { started.current = true; onStarted(run); }, unanswered, find }), agent = chosenAgent(agents.data, choice.name);
+  const { start, busy, error } = useStart({ send: conversationsApi.play, onStarted: run => { started.current = true; onStarted(run); }, onRefused: () => void agents.refetch(), unanswered, find }), agent = chosenAgent(agents.data, choice.name);
   const { scenario, version } = revision, turns = plural(scenario.turns.length, "message"), ready = readyAgents(agents.data).length > 0;
-  const reason = !agent ? "Choose an agent." : !choice.consent ? "Accept that the agent may change real data." : null;
+  const reason = !agent ? "Choose an agent." : !hasConsent(agent, choice) ? "Accept that the agent may change real data." : null;
   return <Dialog open onOpenChange={open => { if (!open && !busy) onClose(); }}>
     <DialogContent title={`Play “${scenario.name}”`} className="conversation-dialog evaluation-dialog-body max-w-[560px]" onOpenAutoFocus={focus.capture} onCloseAutoFocus={event => { if (!started.current) focus.restore(event); else { event.preventDefault(); resultFocus()?.focus(); } }}
       description={`Sends up to ${turns} from revision ${version} to your agent, one at a time. It stops at the first turn that fails or cannot be checked. No model judge is used.`}>

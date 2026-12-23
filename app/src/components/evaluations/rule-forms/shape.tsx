@@ -1,6 +1,6 @@
 import { useRef, useState } from "react";
 import { Plus, X } from "lucide-react";
-import type { Shape, ShapeRule, ValueSource } from "../../../../../src/evaluations/protocol";
+import type { Shape, ShapeRule, Snapshot, ValueSource } from "../../../../../src/evaluations/protocol";
 import { draftShape } from "../../../../../src/evaluations/checks/shape-draft";
 import { evidenceLoss } from "../../../../../src/evaluations/checks/tool-evidence";
 import { selectPath } from "../../../../../src/verification/state-select";
@@ -19,8 +19,7 @@ function newShape(type: Shape["type"], before: Shape): Shape {
 }
 
 /** The value a shape would read in this run, or why there is none to learn from. */
-function sample(from: ShapeRule["from"], { snapshot }: RunFacts): { value: unknown } | { problem: string } {
-  if (!snapshot) return { problem: "Choose a source run first." };
+function sample(from: ShapeRule["from"], snapshot: Snapshot): { value: unknown } | { problem: string } {
   let root: unknown;
   if (from.in === "responseJson") root = responseJson(snapshot);
   else {
@@ -33,9 +32,9 @@ function sample(from: ShapeRule["from"], { snapshot }: RunFacts): { value: unkno
 }
 
 function ShapeForm({ rule: given, onChange, facts }: RuleFormProps) {
-  const rule = given as ShapeRule, [note, setNote] = useState(""), [learned, setLearned] = useState(0);
-  function learn() {
-    const found = sample(rule.from, facts);
+  const { snapshot } = facts, rule = given as ShapeRule, [note, setNote] = useState(""), [learned, setLearned] = useState(0);
+  function learn(snapshot: Snapshot) {
+    const found = sample(rule.from, snapshot);
     if ("problem" in found) return setNote(found.problem);
     const draft = draftShape(found.value);
     if (!draft.ok) return setNote(`${draft.reason}.`);
@@ -45,7 +44,7 @@ function ShapeForm({ rule: given, onChange, facts }: RuleFormProps) {
   }
   return <FormGrid>
     <SourceFields from={rule.from} facts={facts} allowText={false} onChange={from => onChange({ ...rule, from: from as Exclude<ValueSource, { in: "response" }> })} />
-    <div className="check-wide space-y-2"><Button variant="outline" size="sm" onClick={learn}>Learn from this run</Button>{note && <p role="status" className="evaluation-hint">{note}</p>}</div>
+    {snapshot && <div className="check-wide space-y-2"><Button variant="outline" size="sm" onClick={() => learn(snapshot)}>Learn from this run</Button>{note && <p role="status" className="evaluation-hint">{note}</p>}</div>}
     <div className="check-wide check-shape" key={learned}><ShapeNode shape={rule.shape} label="The value" onChange={shape => onChange({ ...rule, shape })} /></div>
   </FormGrid>;
 }
