@@ -246,7 +246,16 @@ test("a comparison link shows its case, or says why another one is shown", async
   await page.goto(`${url}/evaluations/compare?candidate=${after.id}&change=all&case=${last.id}`);
   await expect(evidence.getByRole("heading", { name: last.name })).toBeVisible();
   const list = pane.getByRole("list", { name: "Compared cases" });
-  await expect.poll(() => list.evaluate(box => { const row = box.querySelector('[aria-pressed="true"]')!.getBoundingClientRect(), frame = box.getBoundingClientRect(); return row.top >= frame.top && row.bottom <= frame.bottom; })).toBe(true);
+  const inSight = () => list.evaluate(box => { const row = box.querySelector('[aria-pressed="true"]')!.getBoundingClientRect(), frame = box.getBoundingClientRect(); return row.top >= frame.top && row.bottom <= frame.bottom; });
+  await expect.poll(inSight).toBe(true);
+  // A late font or wider text wraps the rows again after the page has scrolled.
+  const height = await list.evaluate(box => box.scrollHeight);
+  await page.addStyleTag({ content: ".evaluation-case-review li { letter-spacing: .3em; }" });
+  expect(await list.evaluate(box => box.scrollHeight)).toBeGreaterThan(height);
+  await expect.poll(inSight).toBe(true);
+  await list.hover(); await page.mouse.wheel(0, -5000); await expect.poll(inSight).toBe(false);
+  await page.addStyleTag({ content: ".evaluation-case-review li { letter-spacing: .4em; }" }); await page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done))));
+  expect(await list.evaluate(box => box.scrollTop)).toBe(0);
   await page.goto(`${url}/evaluations/compare?candidate=${after.id}&case=${last.id}`);
   await expect(pane.getByRole("button", { name: "Still passing 5" })).toHaveAttribute("aria-pressed", "true");
   await page.goto(`${url}/evaluations/compare?candidate=${after.id}&change=regression&case=${last.id}`);
