@@ -853,7 +853,7 @@ describe("absence needs a response that was understood in full", () => {
   });
 
   test("a model call that failed before any response asked for nothing", () => {
-    const recovered = (attributes: Attributes) => verdicts(snapshot(agent, first, lookup(), model("last", attributes, { start: 40, end: 50, failed: true }), at("retry", { "gen_ai.operation.name": "chat", "gen_ai.output.messages": '[{"role":"assistant","parts":[{"type":"text","content":"Done."}]}]' }, { start: 51, end: 60 })));
+    const recovered = (attributes: Attributes) => verdicts(snapshot(agent, first, lookup(), model("last", attributes, { start: 40, end: 50, failed: true }), at("retry", { "gen_ai.operation.name": "chat", "gen_ai.output.messages": '[{"role":"assistant","parts":[{"type":"text","content":"You would get $249 back."}]}]' }, { start: 51, end: 60 })));
     expect(recovered({})).toEqual(settled);
     // Without a later answer the run broke off, so it passes nothing. A tool that had to run still did not.
     expect(judge({}, { failed: true })).toEqual(["inconclusive", "inconclusive", "inconclusive", "fail"]);
@@ -1005,7 +1005,7 @@ describe("absence needs a response that was understood in full", () => {
 
   test("a rejected call needs no reply although Logfire states a response model for it", () => {
     const rejected = (more: Attributes = {}) => at("rejected", { "gen_ai.operation.name": "chat", "gen_ai.request.model": "gpt-4.1", "gen_ai.response.model": "gpt-4.1", request_data: '{"model":"gpt-4.1"}', ...more }, { failed: true });
-    const answered = at("answered", { "gen_ai.operation.name": "chat", "gen_ai.output.messages": '[{"role":"assistant","parts":[{"type":"text","content":"Done."}]}]' }, { start: 51, end: 60 });
+    const answered = at("answered", { "gen_ai.operation.name": "chat", "gen_ai.output.messages": '[{"role":"assistant","parts":[{"type":"text","content":"You would get $249 back."}]}]' }, { start: 51, end: 60 });
     expect(step(rejected(), answered)).toEqual(settled);
     expect(step(rejected({ "gen_ai.response.id": "chatcmpl-1" }), answered)).toEqual(open);
   });

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { Rule, SnapshotSpan } from "../src/evaluations/protocol";
 import { evaluateRule } from "../src/evaluations/rules";
+import { runEnding } from "../src/evaluations/run-ending";
 import { snapshotRun } from "../src/evaluations/snapshot";
 import { parseOtlpRequest } from "../src/parse";
 
@@ -117,4 +118,108 @@ test("every documented reason for a reply that is not whole is known", () => {
     { id: "b", parent: "a", name: "chat", at: 10, end: 100, values: { "gen_ai.operation.name": "chat", "gen_ai.request.model": "model", "gen_ai.input.messages": messages("user", QUESTION), "gen_ai.output.messages": messages("assistant", "The order"), "gen_ai.response.finish_reasons": [reason] } }]).ending;
   for (const reason of ["insufficient_system_resource", "UNEXPECTED_TOOL_CALL", "TOO_MANY_TOOL_CALLS", "MISSING_THOUGHT_SIGNATURE", "IMAGE_PROHIBITED_CONTENT", "LANGUAGE", "error_toxic", "user_cancel", "timeout", "max_completion_tokens", "pause_turn"]) expect(ending(reason), reason).not.toBe("finished");
   for (const reason of ["stop", "end_turn", "STOP", "stop_sequence", "eos_token"]) expect(ending(reason), reason).toBe("finished");
+});
+
+describe("a call beside the work", () => {
+  const ANSWER = "Order 4471 was paid on the 3rd and I refunded it today.", SORRY = "Sorry, something went wrong on our side.", OTHER = "gpt-4.1-nano";
+  const lookup = { type: "tool_call", id: "c1", name: "lookup_order", arguments: { id: 4471 } }, result = { type: "tool_call_response", id: "c1", response: "paid" };
+  const agent = (output?: string, id = "a", more: Partial<Step> = {}): Step => ({ id, name: `invoke_agent ${id}`, at: 0, end: 900, ...more, values: { "gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": id === "a" ? "support" : `agent-${id}`, ...(output === undefined ? {} : { "output.value": output }) } });
+  interface Call { shown?: unknown; says?: string; asks?: boolean; failed?: boolean; system?: string; finish?: string; parent?: string; model?: string; more?: Record<string, unknown> }
+  const chat = (id: string, at: number, { shown = [{ role: "user", parts: [{ type: "text", content: QUESTION }] }], says, asks, failed, system, finish, parent = "a", model = "gpt-4.1-mini", more = {} }: Call): Step => ({ id, parent, name: `chat ${model}`, at, end: at + 50, failed, values: { "gen_ai.operation.name": "chat", "gen_ai.request.model": model,
+    ...(shown === null ? {} : { "gen_ai.input.messages": J(shown) }), ...(system ? { "gen_ai.system_instructions": J([{ type: "text", content: system }]) } : {}), ...(failed ? {} : { "gen_ai.response.finish_reasons": [finish ?? (asks ? "tool_calls" : "stop")] }),
+    ...(says === undefined && !asks ? {} : { "gen_ai.output.messages": J([{ role: "assistant", parts: [...(says ? [{ type: "text", content: says }] : []), ...(asks ? [lookup] : [])] }]) }), ...more } });
+  const tool: Step = { id: "f", parent: "a", name: "execute_tool lookup_order", at: 70, end: 90, values: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "lookup_order", "gen_ai.tool.call.id": "c1", "gen_ai.tool.call.result": "paid" } };
+  const web: Step = { id: "e", name: "POST /chat", at: 0, end: 900, values: { "http.request.method": "POST" } };
+  const user = (content: string) => [{ role: "user", parts: [{ type: "text", content }] }];
+  const held = (steps: Step[], ending: string) => { const seen = run(steps); expect(seen.ending).toBe(ending as never); for (const rule of [never, lacks("cannot")]) expect(evaluateRule(rule, seen).status).toBe("inconclusive"); };
+  const fine = (steps: Step[]) => expect(run(steps).ending).toBe("finished");
+
+  test("does not answer for an agent that stopped at a request for a tool", () => {
+    for (const steps of [[], [tool]]) {
+      held([agent(), chat("b", 10, { asks: true }), ...steps, chat("d", 110, { shown: user(`Write a title for: ${QUESTION}`), says: "Refund of order 4471", model: OTHER })], "unanswered");
+      held([agent(), chat("b", 10, { asks: true }), ...steps, chat("d", 110, { system: "Write a title of three words.", says: "Refund of order 4471", model: OTHER })], "unanswered");
+    }
+  });
+  test("does not answer for it either when it only looks like going on", () => {
+    const title = { says: "Refund of order 4471", model: OTHER }, returned = (value: string): Step => ({ ...tool, values: { ...tool.values, "gen_ai.tool.call.result": value } }), ask = chat("b", 10, { asks: true });
+    held([web, agent(undefined, "a", { parent: "e", end: 100 }), ask, tool, chat("d", 110, { ...title, parent: "e", shown: user(`Write a title for: ${QUESTION}`) })], "unanswered");
+    held([agent(), ask, tool, chat("d", 110, { ...title, shown: [...user(QUESTION), ...user("Write a title for this conversation.")] })], "unanswered");
+    for (const value of ["4", "ok", "4471", "Refund"]) held([agent(), ask, returned(value), chat("d", 110, { ...title, shown: user(`Write a title to book: ${QUESTION}`) })], "unanswered");
+    const search = J([{ role: "assistant", parts: [{ ...lookup, name: "search" }] }]);
+    held([agent(), chat("b", 10, { asks: true, more: { "gen_ai.output.messages": search } }), chat("d", 110, { ...title, shown: user("Write a title for: search flights") })], "unanswered");
+    for (const choice of ["auto", { type: "auto" }, { type: "none" }]) held([agent(), chat("b", 10, { asks: true, more: { "llm.invocation_parameters": J({ tool_choice: choice }) } }), chat("d", 110, { ...title, shown: user("Write a title.") })], "unanswered");
+  });
+  test("goes on when its own prompt holds something that the tool found", () => {
+    const rows = { ...tool, values: { ...tool.values, "gen_ai.tool.call.result": J({ rows: [{ topic: "Refunds", rule: "within five days" }] }) } };
+    fine([agent(), chat("b", 10, { asks: true }), rows, chat("d", 110, { shown: user("Use these notes. Refunds: within five days. Answer the customer."), says: ANSWER })]);
+  });
+  test("with a prompt of its own stays in doubt while nobody recorded the reply", () => {
+    const notes = chat("d", 110, { shown: user("Write the answer from the notes of the team."), says: ANSWER });
+    held([agent(), chat("b", 10, { asks: true }), tool, notes], "unanswered");
+    fine([agent(ANSWER), chat("b", 10, { asks: true }), tool, notes]);
+  });
+  test("is not one that goes on with the result of the tool", () => {
+    const first = user(QUESTION)[0];
+    for (const shown of [[first, { role: "assistant", parts: [lookup] }, { role: "tool", parts: [result] }], [{ role: "tool", parts: [result] }], user("lookup_order says: paid. Answer the customer."), user(QUESTION), null]) fine([agent(), chat("b", 10, { asks: true }), tool, chat("d", 110, { shown, says: ANSWER })]);
+    fine([agent(), chat("b", 10, { asks: true, shown: null }), tool, chat("d", 110, { shown: null })]);
+  });
+  test("is not a worker that a router chose with a forced tool", () => {
+    const more = { "llm.invocation_parameters": J({ tool_choice: { type: "function", function: { name: "lookup_order" } } }) };
+    expect(run([agent(), chat("b", 10, { asks: true, more }), chat("d", 110, { system: "You handle refunds.", says: ANSWER })]).ending).toBe("finished");
+  });
+  test("does not make up for a failed call because nobody recorded what they were shown", () => {
+    held([agent(SORRY), chat("b", 10, { failed: true, shown: null }), chat("d", 70, { shown: null, says: "Refund of order 4471" })], "modelFailed");
+    held([agent(SORRY), chat("b", 10, { failed: true, shown: null }), chat("d", 70, { shown: null, model: OTHER })], "modelFailed");
+    const unrecorded = run([agent(SORRY), chat("b", 10, { failed: true, shown: null, system: "You handle refunds." }), chat("d", 70, { shown: null, system: "Write a title." })]);
+    expect([unrecorded.ending, evaluateRule(lacks("cannot"), unrecorded).status]).toEqual(["modelFailed", "inconclusive"]);
+    held([agent(), chat("b", 10, { failed: true, system: "You handle refunds." }), chat("d", 70, { system: "Write a title.", says: "Refund of order 4471" })], "modelFailed");
+    held([agent(SORRY), chat("b", 10, { failed: true, system: "You handle refunds." }), chat("d", 70, { system: "Write a title of three words.", says: "Refund of order 4471" })], "modelFailed");
+  });
+  test("with a wording of its own does not make up for a failed one while nobody recorded the reply", () => {
+    const failed = chat("b", 10, { failed: true }), title = (parent?: string) => chat("d", 110, { parent, shown: user(`Write a title for: ${QUESTION}`), says: "Refund of order 4471", model: OTHER });
+    held([agent(), failed, title()], "modelFailed");
+    held([web, agent(undefined, "a", { parent: "e", end: 100 }), failed, title("e")], "modelFailed");
+    const before = [{ role: "user", parts: [{ type: "text", content: "Hello" }] }, { role: "assistant", parts: [{ type: "text", content: "Hi, how can I help?" }] }];
+    fine([agent(), chat("b", 10, { failed: true, shown: [...before, ...user(QUESTION)] }), chat("d", 110, { says: ANSWER, model: OTHER })]);
+    fine([agent(), failed, chat("d", 110, { asks: true, shown: user("Find the order first.") }), { ...tool, at: 170, end: 180 }, chat("g", 190, { shown: [{ role: "tool", parts: [result] }], says: ANSWER })]);
+    const told = (role: string) => [{ role, parts: [{ type: "text", content: "You handle refunds." }] }, ...user(QUESTION)];
+    fine([agent(), chat("b", 10, { failed: true, shown: told("developer") }), chat("d", 110, { shown: told("system"), says: ANSWER, model: OTHER })]);
+    fine([agent(), chat("b", 10, { failed: true, system: "You handle refunds. It is 2026-12-23 14:06:10." }), chat("d", 110, { system: "You handle refunds. It is 2026-12-23 14:06:12.", says: ANSWER })]);
+  });
+  test("inside a tool may fail when the agent goes on with what the tool said", () => {
+    const inside = chat("g", 72, { parent: "f", failed: true, shown: user("Summarise this page.") }), next = chat("d", 130, { shown: [...user(QUESTION), { role: "assistant", parts: [lookup] }, { role: "tool", parts: [{ ...result, response: "error: unavailable" }] }], says: ANSWER });
+    for (const failed of [false, true]) fine([agent(), chat("b", 10, { asks: true }), { ...tool, end: 125, failed }, inside, next]);
+    held([agent(), chat("b", 10, { asks: true }), { ...tool, end: 125 }, inside, chat("d", 130, { shown: user("Write a title."), says: "Refund of order 4471" })], "unanswered");
+  });
+  test("is read whatever a tool returned", () => {
+    const deep = "[".repeat(15_000) + "]".repeat(15_000), shown = [...user(QUESTION), { role: "assistant", parts: [lookup] }, { role: "tool", parts: [result] }];
+    fine([agent(), chat("b", 10, { asks: true }), { ...tool, values: { ...tool.values, "gen_ai.tool.call.result": deep } }, chat("d", 110, { shown, says: ANSWER })]);
+  });
+  test("whose attributes cannot be read is no reason to give up on the run", () => {
+    const step = (id: string, failed: boolean, at: number) => ({ id, type: "LLM_GENERATION", failed, started: at, ended: at + 5, above: [], attributes: failed ? null : { "gen_ai.input.messages": J(user(QUESTION)) }, input: null, output: null, events: [], lossy: false });
+    expect(runEnding({ steps: [step("b", true, 1), step("d", false, 10)], agents: new Set(), reply: { value: null, spanId: null, holder: null, unrecorded: true } })).toBe("finished");
+  });
+  test("is not a call that was tried again", () => {
+    fine([agent(ANSWER), chat("b", 10, { failed: true, shown: null }), chat("d", 70, { shown: null })]);
+    fine([agent(ANSWER), chat("b", 10, { failed: true, shown: null }), chat("d", 70, { shown: null, says: ANSWER, model: OTHER })]);
+    fine([agent(`<p>${ANSWER}</p>`), chat("b", 10, { failed: true, system: "You handle refunds." }), chat("d", 70, { system: "You handle refunds.", says: `**${ANSWER}**` })]);
+  });
+
+  const two = (second: Call) => [web, agent("This is about billing.", "a", { parent: "e", at: 5, end: 100 }), chat("b", 10, { says: "This is about billing." }), agent(undefined, "c", { parent: "e", at: 105, end: 800 }), chat("d", 110, { parent: "c", ...second })];
+  test("may belong to a second agent, whose reply nobody recorded", () => {
+    const seen = run(two({ says: ANSWER }));
+    expect(seen.output.value).toBeNull();
+    expect(evaluateRule(lacks("refunded"), seen).status).toBe("inconclusive");
+    expect(evaluateRule(never, seen).status).toBe("pass");
+    held(two({ says: "Order 4471 was paid on the", finish: "length" }), "cutOff");
+    expect(run(two({ asks: true })).ending).toBe("unanswered");
+  });
+  test("of a second agent does not make up for the first", () => {
+    const steps = two({ says: "Refund of order 4471", system: "Write a title." });
+    steps[1] = agent(SORRY, "a", { parent: "e", at: 5, end: 100 }); steps[2] = chat("b", 10, { failed: true });
+    expect(run(steps).ending).toBe("modelFailed");
+  });
+  test("leaves the reply alone when a second agent was asked something else", () => {
+    expect(run(two({ says: "Billing", shown: user("Write a title for: This is about billing.") }))).toMatchObject({ ending: "finished", output: { value: "This is about billing." } });
+  });
 });
