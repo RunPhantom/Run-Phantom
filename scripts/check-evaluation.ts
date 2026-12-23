@@ -5,6 +5,9 @@ import { readerLimits } from "../src/evaluations/evidence-reader/limits";
 import { EVALUATION_VERSION, SNAPSHOT_VERSION, EVALUATION_LIMITS as L } from "../src/evaluations/protocol";
 import { REPORT_FORMAT, MAX_REPORT_BYTES, evaluationReportJUnit, type EvaluationReport } from "../src/evaluations/report";
 import { parseCapturedAgentDefinitions } from "../src/agent-definitions";
+import { runVerdict } from "../src/evaluations/batch-fold";
+import { isKnownVersion } from "../src/evaluations/evaluator-versions";
+import { decideGate } from "../src/evaluations/gate";
 import { parseJsonEvidence } from "../src/evaluations/json-evidence";
 import { releaseReport, RELEASE_METRICS, type ReleaseLimits } from "../src/evaluations/release-report";
 
@@ -15,7 +18,8 @@ Checks a frozen experiment without rerunning agents or calling providers.
 A limit applies to each case against a distinct baseline. Missing measurements fail the limit.
 Use nonnegative decimal values and whole tokens. Markdown omits free text and trace identities.
 Exit 0 means the evidence gate and all limits passed.
-Exit 1 means the gate failed. Exit 2 means invalid arguments, an incompatible comparison or an operational failure.
+Exit 1 means the gate failed. Exit 2 means no decision: only some cases were run, invalid arguments,
+an incompatible comparison or an operational failure.
 Without --output, the report is written to stdout. Diagnostics go to stderr.
 See src/evaluations/release-gates.md for examples.`;
 
@@ -43,22 +47,23 @@ function validReport(value: unknown, id: string, baseline?: string, metrics = fa
   const text = (item: unknown, max = 128): item is string => typeof item === "string" && item.length > 0 && item.length <= max;
   const count = (item: unknown): item is number => typeof item === "number" && Number.isSafeInteger(item) && item >= 0 && item <= L.MAX_CASES;
   const status = (item: unknown) => item === "pass" || item === "fail" || item === "inconclusive";
-  if (!keys(value, ["format", "experiment", "dataset", "summary", "gate", "cases", "comparison"])) return false;
+  if (!keys(value, ["format", "experiment", "dataset", "summary", "gate", "cases", "comparison", "missing", "evidence"])) return false;
   const report = value as EvaluationReport;
   if (report.format !== REPORT_FORMAT || !keys(report.experiment, ["id", "name", "status", "evaluationVersion", "snapshotVersion", "createdAt", "completedAt"])
     || !keys(report.dataset, ["id", "name", "version", "hash"]) || !keys(report.summary, ["total", "pass", "fail", "inconclusive", "passRate"])
-    || !keys(report.gate, ["pass", "reasons"]) || !Array.isArray(report.cases) || report.cases.length > L.MAX_CASES) return false;
+    || !keys(report.gate, ["pass", "reasons", "decision"]) || !Array.isArray(report.cases) || report.cases.length > L.MAX_CASES) return false;
   const experiment = report.experiment, dataset = report.dataset, summary = report.summary;
   if (experiment.id !== id || !text(experiment.name) || !["queued", "running", "completed", "cancelled"].includes(experiment.status)
     || experiment.evaluationVersion !== EVALUATION_VERSION || experiment.snapshotVersion !== SNAPSHOT_VERSION
     || !Number.isFinite(experiment.createdAt) || !(experiment.completedAt === null || Number.isFinite(experiment.completedAt))) return false;
   if (!text(dataset.id) || !text(dataset.name) || !text(dataset.hash) || !Number.isSafeInteger(dataset.version) || dataset.version < 1) return false;
-  if (![summary.total, summary.pass, summary.fail, summary.inconclusive].every(count) || summary.total !== report.cases.length
+  if (![summary.total, summary.pass, summary.fail, summary.inconclusive].every(count) || !validMissing(report.missing) || summary.total !== report.cases.length + (report.missing?.length ?? 0)
     || summary.total !== summary.pass + summary.fail + summary.inconclusive || summary.passRate !== (summary.total ? summary.pass / summary.total : 0)) return false;
   if (typeof report.gate.pass !== "boolean" || !Array.isArray(report.gate.reasons) || report.gate.reasons.length > 16
     || !report.gate.reasons.every(reason => text(reason, L.MAX_REASON)) || report.gate.pass !== (report.gate.reasons.length === 0)) return false;
   const ids = new Set<string>();
-  const observed = { pass: 0, fail: 0, inconclusive: 0 };
+  const observed = { pass: 0, fail: 0, inconclusive: report.missing?.length ?? 0 };
+  for (const { id } of report.missing ?? []) { if (ids.has(id)) return false; ids.add(id); }
   for (const result of report.cases) {
     if (!keys(result, ["id", "name", "runId", "status", "checks", "agentDefinitions"]) || !text(result.id) || ids.has(result.id) || !text(result.name) || !text(result.runId)
       || !status(result.status) || !Array.isArray(result.checks) || result.checks.length > L.MAX_RULES) return false;
@@ -68,13 +73,13 @@ function validReport(value: unknown, id: string, baseline?: string, metrics = fa
     ids.add(result.id); observed[result.status]++;
     for (const check of result.checks) {
       if (!keys(check, ["status", "source", "evaluatorVersion", "reason"]) || !status(check.status)
-        || !(check.source === "code" && ["code:1", "code:2", "toolargs:1", "toolargs:2", "toolcount:1", "trajectory:1", "jsonpath:1"].includes(check.evaluatorVersion)
-          || check.source === "llm" && ["rubric:1", "rubric:2"].includes(check.evaluatorVersion))
+        || !isKnownVersion(check)
         || !text(check.reason, L.MAX_REASON)) return false;
     }
     if (result.status === "pass" && (!result.checks.length || !result.checks.every(check => check.status === "pass"))) return false;
   }
   if (observed.pass !== summary.pass || observed.fail !== summary.fail || observed.inconclusive !== summary.inconclusive) return false;
+  if (report.gate.decision !== undefined || report.evidence !== undefined || report.missing !== undefined) return validDecision(report, id, baseline);
   if (baseline === undefined) { if (report.comparison !== null) return false; }
   else {
     const comparison = report.comparison;
@@ -86,6 +91,33 @@ function validReport(value: unknown, id: string, baseline?: string, metrics = fa
     if (report.gate.pass && (counts.regressions || counts.inconclusive)) return false;
   }
   return !report.gate.pass || experiment.status === "completed" && experiment.completedAt !== null && summary.total > 0 && summary.pass === summary.total;
+}
+
+function validMissing(value: EvaluationReport["missing"]): boolean {
+  return value === undefined || Array.isArray(value) && value.length > 0 && value.length <= L.MAX_CASES && value.every(item => !!item && typeof item === "object"
+    && Object.keys(item).sort().join() === "id,name,reason" && [item.id, item.name].every(text => typeof text === "string" && text.length > 0 && text.length <= 128)
+    && ["newCase", "noRun", "notSelected"].includes(item.reason));
+}
+/** A decision made from evidence is trusted only when the same evidence, which must describe the same cases, gives it again. */
+function validDecision(report: EvaluationReport, id: string, baseline?: string): boolean {
+  const { gate, evidence, comparison } = report;
+  if (comparison !== null) {
+    const sides = comparison && typeof comparison === "object" && !Array.isArray(comparison) && Object.keys(comparison).sort().join() === "baselineId,candidateId,summary"
+      && comparison.summary && Object.keys(comparison.summary).sort().join() === "improvements,inconclusive,regressions,unchanged"
+      && Object.values(comparison.summary).every(value => Number.isSafeInteger(value) && value >= 0 && value <= L.MAX_CASES);
+    if (!sides || comparison.baselineId !== baseline || comparison.candidateId !== id) return false;
+  }
+  if (gate.decision === "noDecision" && !gate.pass) return true;
+  if (!evidence) return false;
+  const result = decideGate(evidence);
+  if (evidence.baselineId !== (baseline ?? null) || result.decision !== gate.decision || gate.pass !== (result.decision === "passes")
+    || JSON.stringify(result.reasons) !== JSON.stringify(gate.reasons)) return false;
+  const described = new Map(evidence.cases.map(item => [item.caseId, item])), missing = new Map((report.missing ?? []).map(item => [item.id, item.reason]));
+  if (described.size !== report.cases.length + missing.size || [...report.cases, ...report.missing ?? []].some(item => !described.has(item.id))) return false;
+  // A batch is decided by all its passes, and this report lists the results of one.
+  if (evidence.passes > 1) return true;
+  return report.cases.every(item => { const [run] = described.get(item.id)!.runs; return run !== undefined && runVerdict(run) === item.status; })
+    && [...missing].every(([caseId, reason]) => described.get(caseId)!.state === (reason === "notSelected" ? "notSelected" : "noRun"));
 }
 
 export async function checkEvaluation(args: string[]): Promise<number> {
@@ -133,8 +165,9 @@ export async function checkEvaluation(args: string[]): Promise<number> {
       try { await writeFile(values["--output"], output, { flag: "wx" }); }
       catch { throw new Error("Could not create the report file. Choose a new writable path."); }
     } else process.stdout.write(output);
-    console.error(report.gate.pass ? "Evaluation gate passed." : "Evaluation gate failed. See the report for details.");
-    return report.gate.pass ? 0 : 1;
+    const undecided = report.gate.decision === "noDecision";
+    console.error(report.gate.pass ? "Evaluation gate passed." : undecided ? "No decision. See the report for the reason." : "Evaluation gate failed. See the report for details.");
+    return report.gate.pass ? 0 : undecided ? 2 : 1;
   } catch (cause) {
     // Do not echo server bodies, credentials in URLs, or captured trace content to CI logs.
     console.error(cause instanceof Error ? cause.message.replace(/https?:\/\/\S+/g, "[URL]") : "Evaluation gate failed operationally");

@@ -9,6 +9,9 @@ runphantom hooks install cursor --local --cwd "/absolute/workspace with spaces"
 runphantom hooks doctor cursor --local --cwd "/absolute/workspace with spaces"
 ```
 
+From a source checkout, replace `runphantom` with `bun x runphantom-dev` and run
+the commands in the Run Phantom folder with `--cwd` set to your project.
+
 Full body capture requires explicit workspace-local consent:
 
 ```sh

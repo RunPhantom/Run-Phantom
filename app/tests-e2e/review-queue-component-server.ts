@@ -32,7 +32,7 @@ app.get("/api/runs/search", (req,res) => { const q = typeof req.query.q === "str
 app.use(express.json({ limit:"2mb" }));
 app.use("/api/evaluations",createEvaluationRouter(new EvaluationService()));
 const vite = await createViteServer({ root:path.resolve(import.meta.dirname,".."), server:{ middlewareMode:true,fs:{ allow:[path.resolve(import.meta.dirname,"../.."),realpathSync(path.resolve(import.meta.dirname,"../../node_modules"))] } }, appType:"mpa" });
-app.get("/evaluations", async (req,res,next) => { try { const html = readFileSync(path.resolve(import.meta.dirname,"review-queue-component.html"),"utf8"); res.type("html").send(await vite.transformIndexHtml(req.originalUrl,html)); } catch (failure) { next(failure); } });
+app.get(/^\/evaluations(\/|$)/, async (req,res,next) => { try { const html = readFileSync(path.resolve(import.meta.dirname,"review-queue-component.html"),"utf8"); res.type("html").send(await vite.transformIndexHtml(req.originalUrl,html)); } catch (failure) { next(failure); } });
 app.use(vite.middlewares); server.listen(port,"127.0.0.1");
 const stop = async () => { await vite.close(); server.close(); closeDb(); rmSync(directory,{ recursive:true,force:true }); process.exit(0); };
 process.on("SIGTERM", () => { void stop(); }); process.on("SIGINT", () => { void stop(); });

@@ -108,6 +108,15 @@ describe("unactivated local review real SQLite and HTTP component", () => {
     const changed = await call(`/${queue.id}/promotions`, "POST", { ...body, expectedDatasetVersion: 3 }); expect(changed.status).toBe(409);
     expect(queueStore.readReviewItem(queue.id, item.id).state).toBe("promoted");
   });
+  test("a promoted case gets a key when the dataset has one, and saved keys do not move", async () => {
+    const { queue, item } = await approved(), dataset = datasets.createDataset("Keyed dataset", [], { key: "keyed" });
+    expect((await call(`/${queue.id}/promotions`, "POST", promoteBody(item, dataset.datasetId))).status).toBe(201);
+    const [first] = datasets.getRevision(dataset.datasetId).cases;
+    expect(first.key).toMatch(/^[a-z0-9][a-z0-9._-]{0,63}$/);
+    const { key: _key, ...fresh } = first;
+    const next = datasets.appendRevision(dataset.datasetId, 2, [{ ...fresh, id: "another" }, first]);
+    expect(next.cases[1]).toEqual(first); expect(next.cases[0].key).toBeDefined(); expect(next.cases[0].key).not.toBe(first.key);
+  });
   test("native receipt-insert SQL fault rolls back dataset, item, counter and receipt together", async () => {
     const { queue, item } = await approved(), dataset = datasets.createDataset("Rollback dataset"), db = getDrizzleDb().$client;
     const counter = db.query("SELECT next_ordinal FROM review_queues WHERE id=?").get(queue.id);

@@ -8,6 +8,7 @@ import {
 } from "react-router-dom";
 import { SidebarProvider, SidebarInset, SidebarTrigger } from "@/components/ui/sidebar";
 import { NavSidebar } from "./components/NavSidebar";
+import { SavedRunsAlert } from "./components/SavedRunsAlert";
 import { MessagePane } from "./components/MessagePane";
 import { HomePage } from "./pages/HomePage";
 import { RunsPage } from "./pages/RunsPage";
@@ -17,7 +18,8 @@ import { SavedPage } from "./pages/SavedPage";
 import { NotFoundPage } from "./pages/NotFoundPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { VerificationPage } from "./pages/VerificationPage";
-import { EvaluationsPage } from "./pages/EvaluationsPage";
+import { EvaluationDraftsProvider } from "./components/evaluations/drafts";
+import { evaluationRoute } from "./pages/evaluations/routes";
 import { ReviewQueuesRoute } from "./components/review-queues/ReviewQueuesRoute";
 import { PromptsPage } from "./pages/PromptsPage";
 import { PlaygroundPage } from "./pages/PlaygroundPage";
@@ -103,13 +105,14 @@ function AppLayout() {
                 <div ref={setLauncherSlot} className="contents" />
               </div>
             </header>
+            <SavedRunsAlert />
             <div
               data-workspace-body
               className={`flex min-h-0 flex-1 transition-opacity duration-state ${showDisconnectedNotice ? "pointer-events-none select-none opacity-45" : ""}`}
               aria-hidden={showDisconnectedNotice}
             >
               <div data-workspace-route className="flex-1 min-w-0 overflow-auto">
-                <Outlet />
+                <EvaluationDraftsProvider><Outlet /></EvaluationDraftsProvider>
               </div>
               <MessagePane activeRunId={activeRunId} launcherSlot={launcherSlot} />
             </div>
@@ -185,7 +188,7 @@ export const localRoutes: RouteObject[] = [
       { path: "settings", element: <SettingsPage />, errorElement: <RouteError /> },
       { path: "connect", element: <ConnectPage />, errorElement: <RouteError /> },
       { path: "verification", element: <VerificationPage />, errorElement: <RouteError /> },
-      { path: "evaluations", element: <EvaluationsPage />, errorElement: <RouteError /> },
+      evaluationRoute,
       { path: "costs", element: <CostAnalyticsPage />, errorElement: <RouteError /> },
       { path: "review-queues", element: <ReviewQueuesRoute />, errorElement: <RouteError /> },
       { path: "prompts", element: <PromptsPage />, errorElement: <RouteError /> },

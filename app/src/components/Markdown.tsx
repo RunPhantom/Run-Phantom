@@ -2,11 +2,20 @@ import { useRef, useState } from "react";
 import { cjk } from "@streamdown/cjk";
 import { code } from "@streamdown/code";
 import { math } from "@streamdown/math";
-import { Streamdown } from "streamdown";
+import { defaultRehypePlugins, Streamdown } from "streamdown";
 import { Copy, Check } from "lucide-react";
 import { normalizeMarkdownBullets } from "../utils/markdown-normalize";
 
+type Pluggable = NonNullable<React.ComponentProps<typeof Streamdown>["rehypePlugins"]>[number];
+
 const plugins = { cjk, code, math };
+
+// Captured text is untrusted, and an image loads as soon as it renders, with no action from the reader.
+const [harden, hardenOptions] = defaultRehypePlugins.harden as [Pluggable, Record<string, unknown>];
+const rehypePlugins = Object.values({
+  ...defaultRehypePlugins,
+  harden: [harden, { ...hardenOptions, allowedImagePrefixes: [] }],
+}) as Pluggable[];
 
 function CodeBlock({ children, ...props }: React.HTMLAttributes<HTMLPreElement>) {
   const [copied, setCopied] = useState(false);
@@ -65,6 +74,7 @@ export function Markdown({ children }: { children: string }) {
     <div className="streamdown">
       <Streamdown
         plugins={plugins}
+        rehypePlugins={rehypePlugins}
         linkSafety={linkSafety}
         components={components}
       >

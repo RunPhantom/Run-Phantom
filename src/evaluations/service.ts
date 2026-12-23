@@ -1,25 +1,36 @@
 import { randomUUID } from "node:crypto";
 import { summarizeJudgeSpend } from "./judge-usage";
 import { decimalSum } from "./decimal";
-import { normalizeEvaluationInput, EVALUATION_VERSION, SNAPSHOT_VERSION, EVALUATION_LIMITS as L, type Rule, type RuleResult, type Status, type DatasetCase, type DatasetCaseDraft, type DatasetExport, type Experiment, type Comparison } from "./protocol";
+import { normalizeEvaluationInput, EVALUATION_VERSION, SNAPSHOT_VERSION, EVALUATION_LIMITS as L, type CaseResult, type Rule, type RuleResult, type RubricRule, type Status, type DatasetCase, type DatasetCaseDraft, type DatasetExport, type DatasetRevision, type Experiment, type Comparison, type JudgeConsent, type MissingReason, type Snapshot } from "./protocol";
 import { parseDatasetCreate, parseDatasetUpdate, parseDatasetExport, parseExperimentDraft, parseReviewDraft, parseComparisonPairs, parseId, EvaluationError } from "./validation";
 import { sanitizeInput, sanitizeSnapshotText } from "./snapshot";
 import { evaluateRule, boundRuleResult, evaluatorVersion } from "./rules";
+import { EVIDENCE_RUBRIC_EVALUATOR_VERSION } from "./evaluator-versions";
 import { evaluateRubric } from "./judge";
 import { snapshotTag } from "./candidates";
 import { loadSnapshot } from "./loader";
+import { copyCaseExtras } from "./case-extras";
+import { assertV1CanCarry } from "./dataset-file";
+import { NOT_AVAILABLE } from "./checks/pending";
+import { hasAdditions } from "./batch-fold";
+import { comparePasses, type ComparisonSide, type MeasureCase } from "./compare-new-cases";
+import { createEvaluationReport, type EvaluationReport } from "./report";
 import * as store from "./store";
 
 const safeText = (text: string) => sanitizeSnapshotText(text).value ?? "[UNAVAILABLE]";
 const fold = (statuses: Status[]): Status => statuses.includes("fail") ? "fail" : !statuses.length || statuses.includes("inconclusive") ? "inconclusive" : "pass";
 function portableDataset(name: string, cases: DatasetCase[]): DatasetExport {
-  const portable: DatasetExport = { format: "runphantom-evaluations/v1", name,
+  assertPortable(name, cases);
+  return { format: "runphantom-evaluations/v1", name,
     cases: cases.map(({ name, input, tags, rules }) => ({ name, ...(input === null ? {} : { input }), tags, rules })) };
-  // Match the UI download format so every accepted revision fits the same import boundary.
+}
+/** Match the UI download format so every accepted revision fits the same import boundary. */
+function assertPortable(name: string, cases: DatasetCase[]): void {
+  const portable = { format: "runphantom-evaluations/v1", name,
+    cases: cases.map(item => ({ name: item.name, ...(item.input === null ? {} : { input: item.input }), tags: item.tags, rules: item.rules, ...copyCaseExtras(item) })) };
   if (Buffer.byteLength(JSON.stringify(portable, null, 2)) > L.MAX_REQUEST) {
     throw new EvaluationError("Dataset portable export exceeds the import size limit; use fewer or smaller cases", 413);
   }
-  return portable;
 }
 function pending(rule: Rule, reason = "Pending evaluation"): RuleResult {
   return boundRuleResult({ status: "inconclusive", source: rule.kind === "rubric" ? "llm" : "code",
@@ -28,13 +39,31 @@ function pending(rule: Rule, reason = "Pending evaluation"): RuleResult {
 }
 function aggregate(experiment: Experiment): void {
   for (const result of experiment.results) result.status = fold(result.checks.map((check) => check.status));
-  const counts = { total: experiment.results.length, pass: 0, fail: 0, inconclusive: 0, passRate: 0 };
+  // A case without a result is unknown. Leaving it out of the counts would make the rest look like a full pass.
+  const missing = experiment.partial?.missing.length ?? 0;
+  const counts = { total: experiment.results.length + missing, pass: 0, fail: 0, inconclusive: missing, passRate: 0 };
   for (const result of experiment.results) counts[result.status]++;
   counts.passRate = counts.total ? counts.pass / counts.total : 0;
   const judgeSpend = summarizeJudgeSpend(experiment.results);
   experiment.summary = judgeSpend ? { ...counts, judgeSpend } : counts;
   experiment.verdict = experiment.status === "queued" || experiment.status === "running" ? null : fold(experiment.results.map((result) => result.status));
+  // It proves nothing about the agent, or not about every case.
+  if (experiment.verdict === "pass" && (missing || experiment.origin === "promptRun")) experiment.verdict = "inconclusive";
 }
+/** Every place that pairs saved evidence with a case builds the row here, so that a changed input is never overlooked. */
+export function pendingCase(item: DatasetCase, runId: string, snapshot: Snapshot): CaseResult {
+  const inputMatch = item.input === null || snapshot.input === null ? "unavailable" as const :
+    normalizeEvaluationInput(item.input) === normalizeEvaluationInput(snapshot.input) ? "match" as const : "mismatch" as const;
+  return { caseId: item.id, caseName: item.name, runId, inputMatch, status: "inconclusive",
+    checks: item.rules.map((rule) => pending(rule)), snapshot, case: item };
+}
+const measureCase: MeasureCase = (left, right) => {
+  const delta = (metric: "totalTokens" | "durationMs" | "costUsd") => {
+    const a = left.snapshot.metrics[metric], b = right.snapshot.metrics[metric];
+    return left.inputMatch === "match" && right.inputMatch === "match" && left.snapshot.complete && right.snapshot.complete && a !== null && b !== null && Number.isFinite(b - a) ? decimalSum([b, -a]) : null;
+  };
+  return { totalTokens: delta("totalTokens"), durationMs: delta("durationMs"), costUsd: delta("costUsd") };
+};
 function finishUnstarted(experiment: Experiment, completedChecks: number, reason: string, cancelled: boolean): void {
   let index = 0;
   for (const result of experiment.results) result.checks = result.checks.map((check, position) =>
@@ -42,16 +71,37 @@ function finishUnstarted(experiment: Experiment, completedChecks: number, reason
   experiment.status = cancelled ? "cancelled" : "completed";
   experiment.completedAt = Date.now(); experiment.error = reason; aggregate(experiment);
 }
-interface Job { token: string; generation: number; abort: AbortController; timer: ReturnType<typeof setTimeout> }
-export interface EvaluationServiceOptions { judge?: typeof evaluateRubric }
+type Judge = typeof evaluateRubric;
+interface Job { token: string; generation: number; abort: AbortController; judge: Judge; reuse: boolean; timer?: ReturnType<typeof setTimeout>; frozenCaseIds?: ReadonlySet<string> }
+export interface EvaluationHooks {
+  /** Called before anything is stored. Throws to refuse, or returns a judge that keeps to the limits. While it is absent, every request with a judge limit is refused. */
+  consent?(consent: JudgeConsent, experimentId: string): Judge;
+  /** A saved answer to exactly the same question, or null. While it is absent, a request to reuse results is refused. */
+  reuse?(rule: RubricRule, result: CaseResult): RuleResult | null;
+}
+export interface EvaluationServiceOptions { judge?: Judge; hooks?: EvaluationHooks }
+interface JudgeChoice { judgeConsent?: JudgeConsent; reuseJudgeResults?: true; allowModelJudges?: boolean }
+/** An experiment that the daemon starts itself. `origin` lists what kind it is, and one of the three is always set. */
+export interface PreparedExperiment extends JudgeChoice {
+  name: string; revision: DatasetRevision; results: CaseResult[];
+  missing?: Array<{ caseId: string; caseName: string; reason: MissingReason }>;
+  /** Cases whose evidence comes from an earlier experiment. Tool checks on them need evidence that was searched for missing tool steps. */
+  frozenCaseIds?: Iterable<string>;
+  origin: Pick<Experiment, "batch" | "derivedFrom" | "origin">;
+}
+const MAX_QUEUED = 20;
 
 export class EvaluationService {
   private jobs = new Map<string, Job>();
   private generation = 0;
   private closed = false;
-  private judge: typeof evaluateRubric;
+  private judge: Judge;
+  private hooks: EvaluationHooks;
+  private queue: Array<{ id: string; finished: () => void }> = [];
+  private draining = false;
   constructor(options: EvaluationServiceOptions = {}) {
     this.judge = options.judge ?? evaluateRubric;
+    this.hooks = options.hooks ?? {};
     // Recover persisted work without repeating a possibly paid provider request.
     for (const { id } of store.activeExperiments()) {
       const record = store.getExperimentRecord(id);
@@ -61,7 +111,7 @@ export class EvaluationService {
   }
   createDataset(body: unknown) { return store.createDataset(safeText(parseDatasetCreate(body).name)); }
   private freezeCases(drafts: DatasetCaseDraft[], prior: DatasetCase[] = []): DatasetCase[] {
-    return drafts.map((draft) => {
+    const cases = drafts.map((draft) => {
       const existing = prior.find((item) => item.id === draft.id);
       const sourceRunId = draft.sourceRunId ?? null, sourceSpanId = draft.sourceSpanId ?? null;
       let frozen: Pick<DatasetCase, "sourceOutput" | "sourceCapturedAt" | "sourceRedacted" | "sourceTruncated" | "sourceSnapshotVersion"> = {
@@ -84,60 +134,108 @@ export class EvaluationService {
         frozen.sourceRedacted ||= safe.redacted; frozen.sourceTruncated ||= safe.truncated;
       }
       return { id: draft.id ?? randomUUID(), name: safeText(draft.name), input, sourceRunId, sourceSpanId, ...frozen,
-        tags: (draft.tags ?? []).map(safeText), rules: draft.rules };
+        tags: (draft.tags ?? []).map(safeText), rules: draft.rules, ...copyCaseExtras(draft, existing) };
     });
+    const keys = cases.flatMap(item => item.key ?? []);
+    if (new Set(keys).size !== keys.length) throw new EvaluationError("duplicate case key");
+    return cases;
   }
   updateDataset(id: string, body: unknown) {
     parseId(id); const draft = parseDatasetUpdate(body), prior = store.getRevision(id);
     if (prior.version !== draft.expectedVersion) throw new EvaluationError("Dataset changed; reload before saving", 409);
     const cases = this.freezeCases(draft.cases, prior.cases);
-    portableDataset(prior.datasetName, cases);
+    assertPortable(prior.datasetName, cases);
     return store.appendRevision(id, draft.expectedVersion, cases);
   }
   importDataset(body: unknown) {
     const draft = parseDatasetExport(body);
     const name = safeText(draft.name), cases = this.freezeCases(draft.cases);
-    portableDataset(name, cases);
+    assertPortable(name, cases);
     return store.createDataset(name, cases);
   }
   exportDataset(id: string, version?: number): DatasetExport {
     const revision = store.getRevision(parseId(id), version);
+    assertV1CanCarry(revision.cases);
     return portableDataset(revision.datasetName, revision.cases);
   }
   getExperiment(id: string) { return store.getExperiment(parseId(id)); }
   start(body: unknown): Experiment {
     if (this.closed) throw new EvaluationError("Evaluation service is closed", 409);
     const draft = parseExperimentDraft(body), revision = store.getRevision(draft.datasetId, draft.version);
-    if (!revision.cases.length || draft.assignments.length !== revision.cases.length ||
-      revision.cases.some((item) => !draft.assignments.some((assignment) => assignment.caseId === item.id))) {
+    const assigned = new Map(draft.assignments.map(assignment => [assignment.caseId, assignment]));
+    const chosen = draft.caseIds && new Set(draft.caseIds);
+    if (!revision.cases.length || !draft.allowMissing && (draft.assignments.length !== revision.cases.length || revision.cases.some((item) => !assigned.has(item.id)))) {
       throw new EvaluationError("Assign exactly one candidate run to every dataset case", 400);
     }
-    if (revision.cases.some((item) => item.rules.some((rule) => rule.kind === "rubric")) && draft.allowModelJudges !== true) {
-      throw new EvaluationError("Model judge rules require explicit allowModelJudges=true", 400);
-    }
-    if (store.activeExperiments().length >= L.MAX_ACTIVE_JOBS) throw new EvaluationError("Two experiments are already queued or running", 409);
-    const results = revision.cases.map((item) => {
-      const assignment = draft.assignments.find((candidate) => candidate.caseId === item.id)!;
+    const known = new Set(revision.cases.map(item => item.id));
+    if ([...assigned.keys(), ...chosen ?? []].some(id => !known.has(id))) throw new EvaluationError("A chosen case is not in this dataset revision", 400);
+    if (chosen && [...assigned.keys()].some(id => !chosen.has(id))) throw new EvaluationError("Assign runs only to the chosen cases", 400);
+    const id = randomUUID(), covered = revision.cases.filter(item => assigned.has(item.id));
+    const missing = revision.cases.filter(item => !assigned.has(item.id)).map(item => ({ caseId: item.id, caseName: item.name,
+      reason: chosen && !chosen.has(item.id) ? "notSelected" as const : "noRun" as const }));
+    const judge = this.chooseJudge(id, covered, draft);
+    if (store.activeStarts() >= L.MAX_ACTIVE_JOBS) throw new EvaluationError("Two experiments are already queued or running", 409);
+    const results = covered.map((item) => {
+      const assignment = assigned.get(item.id)!;
       const snapshot = loadSnapshot(assignment.runId, assignment.outputSpanId, undefined, assignment.expectedUpdatedAt);
       if (assignment.expectedSnapshotTag !== undefined && snapshotTag(snapshot) !== assignment.expectedSnapshotTag) {
         throw new EvaluationError("Selected evidence changed. Preview the run again before starting.", 409);
       }
-      const inputMatch = item.input === null || snapshot.input === null ? "unavailable" as const :
-        normalizeEvaluationInput(item.input) === normalizeEvaluationInput(snapshot.input) ? "match" as const : "mismatch" as const;
-      return { caseId: item.id, caseName: item.name, runId: assignment.runId, inputMatch, status: "inconclusive" as const,
-        checks: item.rules.map((rule) => pending(rule)), snapshot, case: item };
+      return pendingCase(item, assignment.runId, snapshot);
     });
+    const { experiment, job } = this.insert(id, { name: draft.name, revision, results, missing, reuseJudgeResults: draft.reuseJudgeResults, origin: {} }, judge);
+    job.timer = setTimeout(() => { void this.run(experiment.id); }, 0);
+    return structuredClone(experiment);
+  }
+  /**
+   * For regrades, batch passes and prompt runs. They wait in one queue and run one at a time, so they never take a
+   * place that a person's own start needs. `finished` resolves when nothing more will be written for the experiment.
+   */
+  enqueue(prepared: PreparedExperiment): { experiment: Experiment; finished: Promise<void> } {
+    if (this.closed) throw new EvaluationError("Evaluation service is closed", 409);
+    const { batch, derivedFrom, origin } = prepared.origin;
+    if (!batch && !derivedFrom && !origin) throw new EvaluationError("A queued experiment needs its origin");
+    if (this.queue.length >= MAX_QUEUED) throw new EvaluationError("Too many experiments are waiting. Wait for one to finish.", 409);
+    const id = randomUUID(), judge = this.chooseJudge(id, prepared.results.map(result => result.case), prepared);
+    const { experiment, job } = this.insert(id, prepared, judge);
+    job.frozenCaseIds = new Set(prepared.frozenCaseIds);
+    const finished = new Promise<void>(resolve => { this.queue.push({ id: experiment.id, finished: resolve }); });
+    void this.drain();
+    return { experiment: structuredClone(experiment), finished };
+  }
+  private async drain(): Promise<void> {
+    if (this.draining) return;
+    this.draining = true;
+    try {
+      await Promise.resolve();
+      for (let next = this.queue.shift(); next; next = this.queue.shift()) { await this.run(next.id); next.finished(); }
+    } finally { this.draining = false; }
+  }
+  private chooseJudge(experimentId: string, cases: DatasetCase[], { judgeConsent, reuseJudgeResults, allowModelJudges }: JudgeChoice): Judge {
+    if (reuseJudgeResults && !this.hooks.reuse) throw new EvaluationError("Reusing judge results is not available yet", 400);
+    if (judgeConsent) {
+      if (!this.hooks.consent) throw new EvaluationError("Judge limits are not available yet", 400);
+      return this.hooks.consent(judgeConsent, experimentId);
+    }
+    const rubrics = cases.flatMap(item => item.rules.filter(rule => rule.kind === "rubric"));
+    if (rubrics.length && allowModelJudges !== true) throw new EvaluationError("Model judge rules require explicit allowModelJudges=true", 400);
+    if (rubrics.some(rule => evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION)) throw new EvaluationError(NOT_AVAILABLE, 400);
+    return this.judge;
+  }
+  private insert(id: string, { name, revision, results, missing = [], origin, reuseJudgeResults, judgeConsent }: PreparedExperiment, judge: Judge): { experiment: Experiment; job: Job } {
     if (Buffer.byteLength(JSON.stringify(results.map((result) => ({ case: result.case, snapshot: result.snapshot })))) > L.MAX_FROZEN_EXPERIMENT) {
       throw new EvaluationError("Frozen dataset and candidate snapshots exceed the experiment limit", 413);
     }
-    const experiment: Experiment = { evaluationVersion: EVALUATION_VERSION, snapshotVersion: SNAPSHOT_VERSION, id: randomUUID(),
-      name: safeText(draft.name), datasetId: revision.datasetId, datasetName: revision.datasetName,
+    const gate = store.datasetSettings(revision.datasetId).gate;
+    const experiment: Experiment = { evaluationVersion: EVALUATION_VERSION, snapshotVersion: SNAPSHOT_VERSION, id,
+      name: safeText(name), datasetId: revision.datasetId, datasetName: revision.datasetName,
       datasetVersion: revision.version, datasetHash: revision.hash, status: "queued", verdict: null, createdAt: Date.now(), completedAt: null,
-      results, summary: { total: results.length, pass: 0, fail: 0, inconclusive: results.length, passRate: 0 }, error: null };
+      results, summary: { total: results.length + missing.length, pass: 0, fail: 0, inconclusive: results.length + missing.length, passRate: 0 }, error: null,
+      ...origin, ...(missing.length ? { partial: { missing } } : {}), ...(gate ? { gate } : {}), ...(judgeConsent ? { judgeConsent } : {}) };
     const token = randomUUID(); store.insertExperiment(experiment, token);
-    const job: Job = { token, generation: this.generation, abort: new AbortController(), timer: setTimeout(() => { void this.run(experiment.id); }, 0) };
+    const job: Job = { token, generation: this.generation, abort: new AbortController(), judge, reuse: reuseJudgeResults === true };
     this.jobs.set(experiment.id, job);
-    return structuredClone(experiment);
+    return { experiment, job };
   }
   private valid(id: string, job: Job): boolean {
     return !this.closed && !job.abort.signal.aborted && job.generation === this.generation && this.jobs.get(id) === job;
@@ -154,9 +252,12 @@ export class EvaluationService {
         let check: RuleResult;
         if (result.inputMatch !== "match") check = pending(rule, result.inputMatch === "mismatch" ? "Candidate input does not match the frozen case input" : "Case or candidate input is unavailable");
         else if (rule.kind === "rubric") {
-          try { check = await this.judge(rule, result.snapshot, result.case.input, { signal: job.abort.signal }); }
+          try {
+            check = (job.reuse ? this.hooks.reuse?.(rule, result) : null)
+              ?? await job.judge(rule, result.snapshot, result.case.input, { signal: job.abort.signal });
+          }
           catch { check = pending(rule, "Model judge could not produce a usable result"); }
-        } else check = evaluateRule(rule, result.snapshot);
+        } else check = evaluateRule(rule, result.snapshot, job.frozenCaseIds?.has(result.caseId) ? { frozenEvidence: true } : {});
         if (!this.valid(id, job)) return;
         result.checks[i] = boundRuleResult(check); completedChecks++; aggregate(experiment);
         if (!store.updateExperiment(experiment, job.token, completedChecks)) return;
@@ -189,6 +290,7 @@ export class EvaluationService {
     this.generation++;
     for (const job of this.jobs.values()) { clearTimeout(job.timer); job.abort.abort(); }
     this.jobs.clear();
+    for (const { finished } of this.queue.splice(0)) finished();
   }
   close(): void {
     if (this.closed) return;
@@ -219,7 +321,27 @@ export class EvaluationService {
     if (baselineId === candidateId) throw new EvaluationError("Choose two different experiments to compare", 409);
     return this.compareResults(store.getExperiment(parseId(baselineId)), store.getExperiment(parseId(candidateId)));
   }
+  /** Every pass of its batch, because one pass alone never decides a case. */
+  private side(experiment: Experiment): ComparisonSide {
+    return { id: experiment.id, passes: experiment.batch ? store.batchPasses(experiment.batch.id) : [experiment] };
+  }
+  report(id: string, baselineId?: string, detailed = false): EvaluationReport {
+    const experiment = store.getExperiment(parseId(id));
+    if (baselineId === undefined) return createEvaluationReport(experiment, undefined, undefined, { candidate: this.side(experiment), baseline: null, measure: measureCase });
+    if (baselineId === id) throw new EvaluationError("Choose two different experiments to compare", 409);
+    const baseline = store.getExperiment(parseId(baselineId));
+    const evidence = { candidate: this.side(experiment), baseline: this.side(baseline), measure: measureCase };
+    if (!hasAdditions(experiment) && !hasAdditions(baseline)) {
+      return createEvaluationReport(experiment, this.compareResults(baseline, experiment), detailed ? baseline : undefined, evidence);
+    }
+    let comparison: Comparison | undefined;
+    // The gate states why two experiments cannot be compared, so a refusal is an answer here and not an error.
+    try { comparison = this.compareResults(baseline, experiment); }
+    catch (cause) { if (!(cause instanceof EvaluationError)) throw cause; }
+    return createEvaluationReport(experiment, comparison, undefined, evidence);
+  }
   private compareResults(baseline: Experiment, candidate: Experiment): Comparison {
+    if (hasAdditions(baseline) || hasAdditions(candidate)) return comparePasses(this.side(baseline), this.side(candidate), measureCase);
     const baselineId = baseline.id, candidateId = candidate.id;
     const byCase = new Map(candidate.results.map(result => [result.caseId, result]));
     const compatible = baseline.status === "completed" && candidate.status === "completed" &&
@@ -236,12 +358,8 @@ export class EvaluationService {
       const change = left.status === "inconclusive" || right.status === "inconclusive" ? "inconclusive" as const :
         left.status === right.status ? "unchanged" as const : left.status === "pass" ? "regression" as const : "improvement" as const;
       summary[change === "regression" ? "regressions" : change === "improvement" ? "improvements" : change]++;
-      const delta = (metric: "totalTokens" | "durationMs" | "costUsd") => {
-        const a = left.snapshot.metrics[metric], b = right.snapshot.metrics[metric];
-        return left.inputMatch === "match" && right.inputMatch === "match" && left.snapshot.complete && right.snapshot.complete && a !== null && b !== null && Number.isFinite(b - a) ? decimalSum([b, -a]) : null;
-      };
       return { caseId: left.caseId, caseName: left.caseName, baseline: left.status, candidate: right.status, change,
-        deltas: { totalTokens: delta("totalTokens"), durationMs: delta("durationMs"), costUsd: delta("costUsd") } };
+        deltas: measureCase(left, right) };
     });
     return { baselineId, candidateId, datasetHash: baseline.datasetHash, summary, cases };
   }

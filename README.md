@@ -251,7 +251,7 @@ bun scripts/check-evaluation.ts \
 | --- | --- |
 | `0` | Every case passed and the experiment is complete. |
 | `1` | Failed, inconclusive, or unfinished evidence. |
-| `2` | Invalid arguments, incompatible comparison, or an operational error. |
+| `2` | No decision: invalid arguments, incompatible comparison, only some cases were chosen, a check version this command does not know, or an operational error. |
 
 Baseline comparisons require the same dataset revision and compatible evaluator
 versions. `--output` creates a new file and never overwrites an existing one.
@@ -391,7 +391,7 @@ exporter endpoint, setup codes, roles, deployment, backups, and storage limits.
 | `RUNPHANTOM_PORT` | Local daemon port; setting it requires that exact port | `5947` when available |
 | `RUNPHANTOM_BIND_HOST` | Local daemon bind address | `127.0.0.1` |
 | `RUNPHANTOM_UI_PORT` | Development UI port | `5948` |
-| `RUNPHANTOM_DB_PATH` | Local SQLite file | `~/.runphantom/runphantom.db` |
+| `RUNPHANTOM_DB_PATH` | Local SQLite file; on macOS and Linux each start removes access for other users | `~/.runphantom/runphantom.db` |
 | `RUNPHANTOM_URL` | Daemon URL for MCP and supporting scripts | `http://127.0.0.1:5947` |
 
 Use exported shell variables for daemon overrides. The

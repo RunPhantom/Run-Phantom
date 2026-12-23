@@ -61,7 +61,7 @@ function TabBody({ tab, service, compact }: { tab: ConnectTabId; service: Resolv
     case "typescript": {
       const example = source && (
         <Step index={compact ? undefined : 1} title="Run the bundled example">
-          <Hint>In the Run Phantom folder, with <Code>OPENAI_API_KEY</Code> set in your shell. One question to {EXAMPLE_MODEL} costs well under a cent.</Hint>
+          <Hint>In a second terminal, in the Run Phantom folder, with <Code>OPENAI_API_KEY</Code> set in your shell. One question to {EXAMPLE_MODEL} costs well under a cent.</Hint>
           <CodeBlock code={exampleCommand(endpoint)} label="Copy example command" caption="Shell · examples/tool-agent" unavailable={unavailable} data-connect-example />
           {!compact && <Hint>Prefer Anthropic or Gemini? Use <Code>--provider anthropic</Code> or <Code>--provider gemini</Code> with that provider&rsquo;s key.</Hint>}
         </Step>

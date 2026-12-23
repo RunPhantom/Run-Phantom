@@ -1,6 +1,6 @@
 import { defaultIsSensitiveKey } from "../../verification/redaction";
 import { redactText } from "../../verification/serialization";
-import { hasDuplicateJsonKeys } from "../../json-keys";
+import { hasDuplicateJsonKeys, mayEscapeKeyCharacter } from "../../json-keys";
 import { validateOtlpEvidence, OTLP_EVIDENCE_LIMITS, type OtlpEvidence, type EvidenceAttribute, type EvidenceValue } from "../otlp-evidence";
 import type { AdapterInput, SpanAdapter } from "./types";
 import { COUNT_ATTRIBUTES } from "../../pricing/usage";
@@ -150,7 +150,7 @@ function ownedCarrierCandidate(raw: string, maximum: number): boolean {
   // An oversized metadata carrier cannot be searched or admitted safely.
   if (raw.length > maximum || Buffer.byteLength(raw) > maximum) return true;
   if (publicKeys.some(key => raw.includes(key))) return true;
-  if (!raw.includes("\\u")) return false;
+  if (!mayEscapeKeyCharacter(raw)) return false;
   let window = "", escaped = "";
   const candidate = (character: string): boolean => {
     if (escaped) {
