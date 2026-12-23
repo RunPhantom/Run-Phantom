@@ -38,8 +38,10 @@ export function firstText(...values: unknown[]): string | null {
 }
 /** Only mask characters, however many: some masks keep the length of what they replaced. */
 const MASK_RUN = /^(?:[*#•●█■\s]{3,}|[xX\s]{4,})$/;
-const HIDDEN = "(?:redacted|masked|filtered|removed|hidden|omitted|elided|scrubbed|withheld|sensitive)(?![a-z])", INSIDE = "[^\\[\\]<>(){}]";
-const MARKERS = new RegExp([`[\\[<{]{1,3}(?:${INSIDE}{0,40}[^a-z\\[\\]<>(){}])?${HIDDEN}${INSIDE}{0,80}[\\]}>]{1,3}`,
+const HIDDEN = "(?:redacted|masked|filtered|removed|hidden|omitted|elided|scrubbed|withheld|sensitive)(?![a-z])";
+// At most one word stands before the marker word, and no list or field follows it. Anything else in brackets is data or code.
+const LABEL = `(?:[a-z]{1,20}[ _-])?${HIDDEN}(?:[ _-][^\\[\\]<>(){},:=]{0,80})?`;
+const MARKERS = new RegExp([`\\[{1,3}${LABEL}\\]{1,3}`, `<{1,3}${LABEL}>{1,3}`, `\\{{1,3}${LABEL}\\}{1,3}`,
   // Without square brackets a sentence can hold these words, so the marker has to stand alone.
   "\\((?:redacted|masked)\\)", "redacted", "__\\w{0,20}(?:redacted|masked)\\w{0,20}__", "\\[object Object\\]", "(?:(?:md5|sha\\d{1,3})[:=-])?(?=\\d*[a-f])[0-9a-f]{32,128}(?![0-9a-f])"].join("|"), "gi");
 /** Whether the text is a list of markers. They are taken out one by one, because one pattern for the whole list can take exponential time. */
@@ -48,7 +50,7 @@ const isReplaced = (text: string) => { const rest = text.replace(MARKERS, ""); r
 export function isWithheld(value: unknown): boolean {
   if (typeof value !== "string") return false;
   const text = value.trim();
-  return UNAVAILABLE_EVIDENCE.exec(value)?.[0] === text || text.length >= 3 && MASK_RUN.test(text) || text.length <= 512 && isReplaced(text);
+  return UNAVAILABLE_EVIDENCE.exec(value)?.[0] === text || text.length >= 3 && MASK_RUN.test(text) || text.length <= 16_384 && isReplaced(text);
 }
 /** A mask hides at least part of a name, so the text does not say which tool it was. */
 export function isMasked(name: string): boolean {
