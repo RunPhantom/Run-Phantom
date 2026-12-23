@@ -1667,7 +1667,8 @@ export function getRunOutline(runId: string, payloadPreviewChars = 80, maxSpans 
         json_extract(${schema.spans.attributes}, '$."error.message"'),
         json_extract(${schema.spans.attributes}, '$."ai.response.error"'),
         json_extract(${schema.spans.attributes}, '$."exception.message"'),
-        json_extract(${schema.spans.attributes}, '$."otel.status.message"')) END`,
+        json_extract(${schema.spans.attributes}, '$."otel.status.message"'),
+        json_extract(${schema.spans.attributes}, '$."error.type"')) END`,
     })
     .from(schema.spans)
     .where(and(eq(schema.spans.run_id, runId), eq(schema.spans.status, "ERROR")))
