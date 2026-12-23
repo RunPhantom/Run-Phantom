@@ -38,8 +38,10 @@ export function reviewFacts(evidence: ReviewEvidence): FactReview {
   const ending = reviewEnding(evidence), whole = reviewReply(evidence), broke = endingGap(snapshot), last = evidence.modelCalls.at(-1)?.spanId;
   drafts.push(...ending.drafts);
   // The checks know more places where a trace says that the agent broke off.
-  if (broke && ![...ending.drafts, ...whole.drafts].some(draft => draft.level === "problem")) drafts.push({ area: "ending", level: "problem", title: "The agent did not finish", detail: broke, spanIds: last ? [last] : [], check: { check: null, noCheck: NEEDS_NO_CHECK } });
-  area("ending", "The run finished.", ending.gap);
+  // An open request has a finding of its own, which knows whether the tool needs an answer at all.
+  const open = snapshot.ending === "unanswered";
+  if (broke && !open && ![...ending.drafts, ...whole.drafts].some(draft => draft.level === "problem")) drafts.push({ area: "ending", level: "problem", title: "The agent did not finish", detail: broke, spanIds: last ? [last] : [], check: { check: null, noCheck: NEEDS_NO_CHECK } });
+  area("ending", "The run finished.", ending.gap ?? (open ? broke : null));
 
   // Tools that failed or were never answered.
   const current = evidence.calls.filter(call => !call.prior), distinct = current.filter(call => !call.copy), foreign = !!reply && isForeign(reply), request = lastRequest(evidence);
