@@ -11,8 +11,8 @@ const HIDDEN = "(?:redacted|masked|filtered|removed|hidden|omitted|elided|scrubb
 // Every part has a bound, because the text is whatever a model or a tool wrote.
 const LABELS = `[[<{]{1,3}(?:[a-z]{1,20}[ _-])?${HIDDEN}(?:[ :_-][^[\\]<>(){},=]{0,80})?[\\]>}]{1,3}|\\((?:redacted|masked)\\)`;
 const LABEL = new RegExp(LABELS, "i"), ONE_LABEL = new RegExp(`^(?:${LABELS})$`, "i"), KIND = new RegExp(`[[<{]{1,2}${KINDS}[\\]>}]{1,2}`), ONE_KIND = new RegExp(`^[[<{]{1,2}${KINDS}[\\]>}]{1,2}$`);
-/** Four mask characters in a row, a mask before the end of a number or an address, or crossed-out groups such as XXX-XX-1234. */
-const CROSSED_OUT = /[*•●█]{4}|[*•●█]{2}\d{3,4}\b|\w[*•●█]{2,12}@|\bX{3,8}[ -]X{2,8}\b/;
+/** Four mask characters in a row (Markdown uses up to three), a mask inside an address, or crossed-out groups such as XXX-XX-1234. */
+const CROSSED_OUT = /[*•●█]{4}|\w[*•●█]{2,12}@|\bX{3,8}[ -]X{2,8}\b/;
 
 /** Whether a mask replaced the whole value, so nobody can say what it was, not even its type. */
 export function isMasked(value: unknown): boolean {
