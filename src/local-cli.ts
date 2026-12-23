@@ -19,7 +19,7 @@ import { openInBrowser } from "./open-browser";
 import { SOURCE_ENTRY } from "./source-paths";
 import { cmdCodingHooks } from "./coding-hooks/commands";
 import { CodingHookOwnerRefusal } from "./coding-hooks/owner";
-import { findRecordedDaemon, getRunPhantomHealth, pidFile, portFile, processAlive, readPid, readPort, type RecordedDaemon } from "./daemon-process";
+import { databaseInUse, findRecordedDaemon, getRunPhantomHealth, pidFile, portFile, processAlive, readPid, readPort, signDaemon } from "./daemon-process";
 
 const STATE_DIR = path.join(os.homedir(), ".runphantom");
 const PID_PATH = pidFile(STATE_DIR);
@@ -123,6 +123,7 @@ async function runBackend(): Promise<void> {
   server.listen(port, bindHost, () => {
     printPortFallback(requestedPort, port);
     printRunPhantomAccess(port);
+    void signDaemon(STATE_DIR, port).catch((error: unknown) => console.error("[runphantom] `runphantom stop` may not recognise this daemon:", (error as Error).message));
   });
 
   // Block forever. Caller (`process.exit(await dispatchRunPhantom(...))`) would
@@ -192,15 +193,14 @@ async function ensureDaemonRunning(): Promise<EnsureDaemonResult> {
 
   if (selection.alreadyRunning) {
     try { fs.writeFileSync(PORT_PATH, String(port)); } catch {}
-    const pid = readPid(STATE_DIR);
-    // Beside a dead pid, `stop` could not tell that the port leads to this daemon.
-    if (pid && !processAlive(pid)) try { fs.unlinkSync(PID_PATH); } catch {}
-    return { alreadyRunning: true, pid: readPid(STATE_DIR), requestedPort, port };
+    const { pid, strayPid } = await findRecordedDaemon(STATE_DIR);
+    if (!strayPid && readPid(STATE_DIR) !== pid) try { fs.unlinkSync(PID_PATH); } catch {}
+    return { alreadyRunning: true, pid, requestedPort, port };
   }
 
   // Until the new daemon answers, the state files may still be the only way to stop another one.
   const recorded = await findRecordedDaemon(STATE_DIR);
-  const keepRecord = recorded.pid !== null || (recorded.doubt !== null && recorded.strayPid === null);
+  const keepRecord = recorded.pid !== null || recorded.doubt !== null;
 
   const logFd = fs.openSync(LOG_PATH, "a");
   // A compiled release re-executes itself; source mode re-executes Bun with
@@ -285,14 +285,14 @@ async function cmdStop(foundPort?: number): Promise<number> {
     if (found.doubt) found = await findRecordedDaemon(STATE_DIR, foundPort);
   }
   const { pid, doubt, strayPid } = found;
+  if (!pid && startup?.ok && !startup.skipped) console.log(startup.message);
   if (strayPid) {
     console.error(`Run Phantom was not stopped: ${doubt}. If it is Run Phantom, stop it yourself; otherwise delete ${PID_PATH}.`);
     return 1;
   }
   if (!pid) {
     const stale = readPid(STATE_DIR);
-    if (startup?.ok && !startup.skipped) console.log(startup.message);
-    else if (stale || !doubt) console.log(`Run Phantom is not running (${stale ? `stale pid ${stale}` : "no pid file"})`);
+    if (!(startup?.ok && !startup.skipped) && (stale || !doubt)) console.log(`Run Phantom is not running (${stale ? `stale pid ${stale}` : "no pid file"})`);
     if (doubt) {
       // Both files stay, so that running `stop` again reaches the same answer.
       console.error(`Nothing was signalled: ${doubt}. If it is Run Phantom, press Ctrl+C in its terminal; otherwise delete ${PORT_PATH}.`);
@@ -347,22 +347,16 @@ This deletes local traces and saved data after confirmation.
     console.error((err as Error).message);
     return 1;
   }
-  // A busy daemon does not answer, but it still owns the database.
-  const mayRun = ({ pid, doubt, strayPid }: RecordedDaemon) => Boolean(pid || (doubt && !strayPid));
-  if (selection.alreadyRunning || mayRun(await findRecordedDaemon(STATE_DIR))) {
+  const dbPath = getDbPath(), found = await findRecordedDaemon(STATE_DIR);
+  if (selection.alreadyRunning || found.pid || databaseInUse(dbPath)) {
     console.error("Run Phantom is running, stopping it first…");
-    const stopCode = await cmdStop(selection.alreadyRunning ? selection.port : undefined);
-    if (stopCode !== 0) {
-      console.error("failed to stop Run Phantom; aborting reset");
-      return stopCode;
-    }
-    if (await isHealthy(selection.port) || mayRun(await findRecordedDaemon(STATE_DIR))) {
-      console.error("Run Phantom may still be running; aborting reset");
-      return 1;
-    }
+    await cmdStop(!found.pid && selection.alreadyRunning ? selection.port : undefined);
+  }
+  if (databaseInUse(dbPath) || (await findRecordedDaemon(STATE_DIR)).pid) {
+    console.error(`A Run Phantom daemon is still using ${dbPath}; aborting reset. Stop it, then try again.`);
+    return 1;
   }
 
-  const dbPath = getDbPath();
   const targets = [dbPath, `${dbPath}-wal`, `${dbPath}-shm`];
   const existing = targets.filter((target) => fs.existsSync(target));
 
@@ -379,6 +373,10 @@ This deletes local traces and saved data after confirmation.
   }
 
   closeDb();
+  if (databaseInUse(dbPath)) {
+    console.error(`A Run Phantom daemon has started to use ${dbPath}; aborting reset.`);
+    return 1;
+  }
   for (const target of existing) {
     fs.rmSync(target, { force: true });
   }

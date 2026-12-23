@@ -3,6 +3,7 @@ import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realp
 import net from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { processAlive } from "../src/daemon-process";
 import { childWaitMs } from "./helpers/state-wait";
 
 const entry = path.resolve(import.meta.dir, "../src/index.ts");
@@ -32,7 +33,7 @@ async function freePort(): Promise<number> {
   return port;
 }
 
-const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catch { return false; } };
+const alive = processAlive;
 const state = (file: "pid" | "port") => path.join(profile, "home", ".runphantom", `runphantom.${file}`);
 const log = () => path.join(profile, "home", ".runphantom", "runphantom.log");
 const recorded = () => [state("pid"), state("port")].map(file => existsSync(file) ? readFileSync(file, "utf8") : null);
@@ -58,6 +59,9 @@ function cli(args: string[], env: Record<string, string>, stdin: Blob | "ignore"
   children.push(child);
   return child;
 }
+
+/** A daemon signs its record just after it starts to listen. */
+const signed = (pid: number) => until(() => existsSync(path.join(path.dirname(state("pid")), "daemons", `${pid}.json`)));
 
 /** Makes `systemctl --user stop` end this daemon, as the login service does. */
 function loginService(pid: number): void {
@@ -191,16 +195,80 @@ test("a failed start drops a record whose pid now belongs to another program", a
 }, TEST_TIMEOUT_MS);
 
 test("stop does not signal a recorded pid it cannot confirm", async () => {
-  // The second process looks like a daemon, but it started after the record was written.
-  for (const args of [[], ["serve"]]) {
-    const unrelated = await recordUnrelated(args);
-    if (args.length) utimesSync(state("pid"), new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
-    const stopped = await run(["stop"], {});
-    expect(alive(unrelated.pid)).toBe(true);
-    expect(stopped.status).toBe(1);
-    expect(stopped.stderr).toContain(`pid ${unrelated.pid} could not be confirmed as this profile's daemon`);
-    expect(recorded()[0]).toBe(String(unrelated.pid));
+  // It looks like a daemon, but it started after the record was written.
+  const unrelated = await recordUnrelated(["serve"]), past = new Date(Date.now() - 60_000);
+  utimesSync(state("pid"), past, past);
+  const stopped = await run(["stop"], {});
+  expect(alive(unrelated.pid)).toBe(true);
+  expect(stopped.status).toBe(1);
+  expect(stopped.stderr).toContain(`pid ${unrelated.pid} could not be confirmed as this profile's daemon`);
+  expect(recorded()[0]).toBe(String(unrelated.pid));
+}, TEST_TIMEOUT_MS);
+
+test("a failed start keeps a record that it cannot confirm", async () => {
+  const unrelated = await recordUnrelated(["serve"]), past = new Date(Date.now() - 60_000), before = recorded();
+  utimesSync(state("pid"), past, past);
+  writeFileSync(database(), "not a database ".repeat(100));
+  expect((await run(["start"], { RUNPHANTOM_PORT: String(await freePort()) })).status).toBe(1);
+  expect(recorded()).toEqual(before); expect(alive(unrelated.pid)).toBe(true);
+}, TEST_TIMEOUT_MS);
+
+test.skipIf(process.platform !== "linux")("a daemon that has ended counts as ended while its parent has not collected it", async () => {
+  // The shell becomes a program that never waits for the child it started.
+  const parent = Bun.spawn(["sh", "-c", "sleep 0 & echo $!; exec sleep 60"], { stdin: "ignore", stdout: "pipe", stderr: "ignore" });
+  children.push(parent);
+  const { value } = await parent.stdout.getReader().read(), pid = Number(new TextDecoder().decode(value));
+  await until(() => / Z /.test(readFileSync(`/proc/${pid}/stat`, "utf8")));
+  expect(() => process.kill(pid, 0)).not.toThrow(); expect(alive(pid)).toBe(false);
+}, TEST_TIMEOUT_MS);
+
+for (const [name, args, sign] of [["does not run the daemon command", [], false], ["is not the process that signed the record", ["serve"], true]] as const) test(`stop drops a record whose process ${name}`, async () => {
+  const unrelated = await recordUnrelated([...args]);
+  if (sign) {
+    mkdirSync(path.join(path.dirname(state("pid")), "daemons"), { mode: 0o700 });
+    writeFileSync(path.join(path.dirname(state("pid")), "daemons", `${unrelated.pid}.json`), JSON.stringify({ identity: "an earlier process", port: 1 }));
   }
+  const stopped = await run(["stop"], {});
+  expect(alive(unrelated.pid)).toBe(true);
+  expect(stopped).toMatchObject({ status: 0, stderr: "" }); expect(stopped.stdout).toContain(`not running (stale pid ${unrelated.pid})`);
+  expect(recorded()).toEqual([null, null]);
+}, TEST_TIMEOUT_MS);
+
+test("a healthy daemon stays stoppable after the clock was set, which moves its start time past the record", async () => {
+  expect((await run(["start"], { RUNPHANTOM_PORT: String(await freePort()) })).status).toBe(0);
+  const pid = Number(recorded()[0]), past = new Date(Date.now() - 3_600_000);
+  detached.push(pid); await signed(pid);
+  for (const file of ["pid", "port"] as const) utimesSync(state(file), past, past);
+  expect((await run(["stop"], {})).stdout).toContain(`Run Phantom stopped (pid ${pid})`);
+}, TEST_TIMEOUT_MS);
+
+test("stop reaches a foreground daemon that was started with another argument", async () => {
+  const port = await freePort(), daemon = cli(["serve", "--verbose"], { RUNPHANTOM_PORT: String(port) });
+  await until(() => healthyPid(port)); await signed(daemon.pid);
+  expect((await run(["start"], { RUNPHANTOM_PORT: String(port) })).status).toBe(0);
+  expect((await run(["stop"], {})).stdout).toContain(`Run Phantom stopped (pid ${daemon.pid})`);
+}, TEST_TIMEOUT_MS);
+
+test("uninstall leaves the daemon of another profile alone when this profile only adopted its port", async () => {
+  const other = path.join(profile, "other"), port = await freePort();
+  mkdirSync(other);
+  const daemon = cli(["serve"], { RUNPHANTOM_PORT: String(port), HOME: other, USERPROFILE: other, RUNPHANTOM_DB_PATH: database("other.db") });
+  await until(() => healthyPid(port));
+  expect((await run(["start"], { RUNPHANTOM_PORT: String(port) })).status).toBe(0);
+  const removed = await run(["uninstall", "--yes"], {});
+  expect(removed).toMatchObject({ status: 0 }); expect(removed.stdout).not.toContain("stopped Run Phantom daemon");
+  expect(alive(daemon.pid)).toBe(true); expect(recorded()).toEqual([null, null]);
+}, TEST_TIMEOUT_MS);
+
+test("reset and uninstall keep a database that a daemon uses on a port nobody recorded", async () => {
+  const file = path.join(profile, "home", ".runphantom", "runphantom.db"), port = await freePort();
+  const daemon = cli(["serve"], { RUNPHANTOM_PORT: String(port), RUNPHANTOM_DB_PATH: file });
+  await until(() => healthyPid(port));
+  const reset = cli(["reset"], { RUNPHANTOM_PORT: String(await freePort()), RUNPHANTOM_DB_PATH: file }, new Blob(["y\n"]));
+  expect(await new Response(reset.stderr).text()).toContain("aborting reset"); expect(await reset.exited).toBe(1);
+  const removed = await run(["uninstall", "--wipe", "--yes"], { RUNPHANTOM_DB_PATH: file });
+  expect(removed.status).toBe(1); expect(`${removed.stdout}${removed.stderr}`).toContain(`still using ${file}`);
+  expect(alive(daemon.pid)).toBe(true); expect(existsSync(file)).toBe(true);
 }, TEST_TIMEOUT_MS);
 
 /** The pid of a process that has already exited, as a crashed daemon leaves behind. */
@@ -231,12 +299,12 @@ test("stop reports a dead record without stopping another profile's daemon on it
 }, TEST_TIMEOUT_MS);
 
 test("stop never signals an unrelated program whose pid the answering service reports", async () => {
-  // A container that publishes the port reports a pid from its own namespace.
-  const unrelated = await recordUnrelated();
+  // A container that publishes the port reports a pid from its own namespace, where another daemon may run.
+  const unrelated = await recordUnrelated(["serve"]);
   const service = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => Response.json({ service: "runphantom", pid: unrelated.pid }) });
   try {
-    const files = { dead: () => recordDead(service.port!), none: () => rmSync(state("pid")), same: () => writeFileSync(state("pid"), String(unrelated.pid)) };
-    for (const [record, status] of [["dead", 0], ["none", 0], ["same", 1]] as const) {
+    const files = { dead: () => recordDead(service.port!), none: () => rmSync(state("pid")) };
+    for (const [record, status] of [["dead", 0], ["none", 0]] as const) {
       await files[record]();
       const stopped = await run(["stop"], {});
       expect(alive(unrelated.pid)).toBe(true);
@@ -375,6 +443,6 @@ test.skipIf(process.platform !== "linux")("stop looks again after stopping a log
   await recordDead(port);
   loginService(daemon.pid);
   const stopped = await run(["stop"], {});
-  expect(stopped).toEqual({ status: 0, stdout: "Run Phantom startup service stopped.\n", stderr: "" });
+  expect(stopped).toEqual({ status: 0, stdout: `Run Phantom startup service stopped.\nRun Phantom stopped (pid ${daemon.pid})\n`, stderr: "" });
   expect(recorded()).toEqual([null, null]);
 }, TEST_TIMEOUT_MS);

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { removeConfiguredCodexHooks } from "../src/coding-hooks/codex-install";
@@ -38,7 +38,9 @@ const uninstall = (dryRun = false, runCommand: RunUninstallOptions["runCommand"]
 });
 
 test("uninstall leaves a pid it cannot confirm, and all state, alone", async () => {
-  await record();
+  // It looks like a daemon, but it started after the record was written.
+  await record("serve");
+  utimesSync(file("runphantom.pid"), new Date(Date.now() - 60_000), new Date(Date.now() - 60_000));
   for (const dryRun of [false, true]) {
     const result = await uninstall(dryRun);
     expect(child.exitCode ?? child.signalCode).toBeNull();
@@ -47,6 +49,14 @@ test("uninstall leaves a pid it cannot confirm, and all state, alone", async () 
     for (const name of ["runphantom.pid", "runphantom.port", "runphantom.db", "runphantom.log"]) expect(existsSync(file(name))).toBe(true);
     expect(existsSync(binary())).toBe(true);
   }
+}, TEST_TIMEOUT_MS);
+
+test("uninstall completes beside a program that took over the recorded pid, and leaves it alone", async () => {
+  await record();
+  const result = await uninstall();
+  expect(child.exitCode ?? child.signalCode).toBeNull();
+  expect(result.failures).toEqual([]);
+  for (const name of ["runphantom.pid", "runphantom.port", "runphantom.db"]) expect(existsSync(file(name))).toBe(false);
 }, TEST_TIMEOUT_MS);
 
 test("uninstall still stops the recorded daemon and wipes its state", async () => {

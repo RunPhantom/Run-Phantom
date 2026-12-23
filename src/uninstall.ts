@@ -23,7 +23,7 @@ import {
   stopRunPhantomStartup,
   type RunPhantomStartupDisableOptions,
 } from "./runphantom-startup";
-import { findRecordedDaemon, pidFile, portFile, processAlive } from "./daemon-process";
+import { databaseInUse, findRecordedDaemon, pidFile, portFile, processAlive } from "./daemon-process";
 import { VERSION } from "./version";
 
 interface ParsedUninstallArgs {
@@ -120,17 +120,21 @@ async function stopRunPhantomDaemon(opts: Pick<RunUninstallOptions, "platform" |
   failures: string[];
   timeoutMs: number;
 }): Promise<void> {
-  let found = await findRecordedDaemon(stateDir(opts.homeDir));
-  if (found.doubt && !opts.dryRun) {
+  const root = stateDir(opts.homeDir), database = path.join(root, "runphantom.db");
+  let found = await findRecordedDaemon(root);
+  if (!found.pid && (found.doubt || databaseInUse(database)) && !opts.dryRun) {
     // The login service runs a daemon that no file names, so look again once it has stopped.
     stopRunPhantomStartup(opts);
-    found = await findRecordedDaemon(stateDir(opts.homeDir));
+    found = await findRecordedDaemon(root);
   }
   const { pid, doubt, strayPid } = found;
-  // A dry run stops nothing, so it cannot tell whether the login service is what answers.
-  if (doubt && (strayPid || !opts.dryRun)) {
-    const record = (strayPid ? pidFile : portFile)(stateDir(opts.homeDir));
-    opts.failures.push(`nothing was signalled: ${doubt}. If it is Run Phantom, stop it yourself; otherwise delete ${record}. Then run uninstall again`);
+  if (strayPid) {
+    opts.failures.push(`nothing was signalled: ${doubt}. If it is Run Phantom, stop it yourself; otherwise delete ${pidFile(root)}. Then run uninstall again`);
+    return;
+  }
+  // Whatever else answers on the recorded port does not use this profile's data. A dry run cannot tell whether the login service does.
+  if (!pid && databaseInUse(database) && !opts.dryRun) {
+    opts.failures.push(`a Run Phantom daemon is still using ${database}. Stop it, for example with Ctrl+C in its terminal, then run uninstall again`);
     return;
   }
   if (!pid) {
@@ -404,6 +408,7 @@ function wipeState(
     path.join(root, "runphantom.startup.log"),
     pidFile(stateDir(homeDir)),
     portFile(stateDir(homeDir)),
+    path.join(root, "daemons"),
     path.join(root, "bundles"),
     path.join(root, "migrations"),
     path.join(root, "updates"),
