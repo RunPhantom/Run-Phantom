@@ -15,7 +15,13 @@ function signTest(worse: number, better: number): number {
   return Math.min(1, 2 * tail / 2 ** changed);
 }
 
-function percent(probability: number): string {
+/** For any count of cases that moved one way or the other. */
+export function directionStrength(one: number, other: number): { probability: number; verdict: "tooFew" | "couldBeChance" | "unlikelyChance" } {
+  const probability = signTest(one, other);
+  return { probability, verdict: one + other < ENOUGH_CHANGES ? "tooFew" : probability <= UNLIKELY ? "unlikelyChance" : "couldBeChance" };
+}
+
+export function percent(probability: number): string {
   const value = probability * 100;
   // 22 against 10 is 5.01%. Shown as "5.0%" it would seem to contradict its own verdict.
   if (probability > UNLIKELY && value.toFixed(1) === "5.0") return "just over 5%";
@@ -39,11 +45,9 @@ export function changeStrength({ regressions: worse, improvements: better, uncha
     if (!unchanged) return { worse, better, changed, verdict: "tooFew", probability: null, sentence: `No case could be compared.${left}` };
     return { worse, better, changed, verdict: "noChange", probability: null, sentence: `No ${left ? "compared " : ""}case changed result.${left}` };
   }
-  const probability = signTest(worse, better);
-  const few = changed < ENOUGH_CHANGES;
+  const { probability, verdict } = directionStrength(worse, better), few = verdict === "tooFew";
   const [most, direction, rest, other] = worse ? [worse, "worse", better, "better"] : [better, "better", worse, "worse"];
   const split = `${most}${few ? most === 1 ? " case" : " cases" : ""} got ${direction} and ${rest || none} got ${other}.`;
-  const verdict = few ? "tooFew" : probability <= UNLIKELY ? "unlikelyChance" : "couldBeChance";
   const reading = verdict === "tooFew" ? "With so few changes this could be chance."
     : verdict === "couldBeChance" ? "This could still be chance." : `This is unlikely to be chance (${percent(probability)}).`;
   return { worse, better, changed, verdict, probability, sentence: `${split} ${reading}${left}` };

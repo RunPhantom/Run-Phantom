@@ -266,7 +266,7 @@ export function decideGate(evidence: GateEvidence, limits: GateLimits = {}): Gat
   const mismatch = PROBLEMS.verdictMismatch.text;
   const whyUndecided = (undecided.length > 1 ? undecided.filter(text => text !== mismatch) : undecided).join(" ");
   const all = total === 1 ? "The only case passed" : `All ${total} cases passed`;
-  const excused = failed.length ? `${passed.length} of ${total} cases passed and nothing got worse. ${countOf(failed.length, "case")} also failed in the baseline.` : `${all} and nothing got worse.`;
+  const excused = failed.length ? `${passed.length} of ${total} cases passed and no result got worse. ${countOf(failed.length, "case")} also failed in the baseline.` : `${all} and no result got worse.`;
   const summary = decision === "noDecision" ? whyUndecided : decision === "blocked" ? blocked.join(" ") : hasBaseline ? excused : `${all}. No baseline was compared.`;
   return { decision, exitCode: EXIT_CODES[decision], summary, reasons: reasons.slice(0, MAX_REASONS), requirements,
     counts: { regressions: regressed.length, newFailures: newlyFailing.length, stillFailing: stillFailing.length, fixed: fixed.length,
