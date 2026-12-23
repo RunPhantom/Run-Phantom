@@ -80,7 +80,7 @@ export function partialFailure(tool: string, value: unknown): PartialFailure | n
     if (value.length > MAX_SHORT) return null;
     const share = /\b(\d{1,6}) (?:of|out of|\/) (\d{1,6})\b/i.exec(value), lost = /\b([1-9]\d{0,5}) (?:\w{1,20} )?(?:failed|bounced|rejected|skipped|refused|not (?:sent|printed|saved|updated|created))\b/i.exec(value);
     const short = share && Number(share[1]) < Number(share[2]) ? Number(share[2]) - Number(share[1]) : null;
-    return lost ? { failed: Number(lost[1]), of: share ? Number(share[2]) : null, message: value.trim() } : short !== null && /\b(?:sent|printed|saved|updated|created|imported|moved|deleted|done|processed|succeeded|ok)\b/i.test(value) ? { failed: short, of: Number(share![2]), message: value.trim() } : null;
+    return lost ? { failed: Number(lost[1]), of: share ? Number(share[2]) : null, message: value.trim() } : short !== null && new RegExp(`\\b(?:${[...pastForms(toolWords(tool).verb ?? "do"), "sent", "saved", "updated", "created", "done", "processed", "succeeded", "completed", "ok"].join("|")})\\b`, "i").test(value) ? { failed: short, of: Number(share![2]), message: value.trim() } : null;
   }
   if (!value || typeof value !== "object") return null;
   for (const list of [value, ...Object.values(value), ...Object.values(value).filter(isObject).flatMap(item => Object.values(item))]) {
