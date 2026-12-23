@@ -11,6 +11,7 @@ import {
   sanitizeName,
 } from "agent-install/skill";
 import { SKILLS } from "./init-skills";
+import { RUNPHANTOM_SECRET_STORE_PATH_ENV, secretStorePath } from "./secret-store";
 import { getSupportedInstallAgents } from "./install/detect";
 import {
   installRegistryId,
@@ -97,7 +98,8 @@ WHAT IT DOES
     Phantom started. Local traces are preserved by default.
 
 FLAGS
-    --wipe       Also delete the local Run Phantom DB, logs, bundles, and caches.
+    --wipe       Also delete the local Run Phantom DB, saved provider keys, settings,
+                 browser captures, logs, bundles, and caches.
     -y, --yes    Skip confirmation prompts.
     --dry-run    Print what would be removed without modifying files.
 `);
@@ -430,20 +432,36 @@ async function wipeState(
     path.join(root, "agents.json"),
     path.join(root, "replay-projects.json"),
     path.join(root, "active-workspace.json"),
+    path.join(root, "secrets.json"),
+    path.join(root, "agent-provider.json"),
+    path.join(root, "local-judge.json"),
+    path.join(root, "dataset-execution-policy.json"),
+    path.join(root, "browser-artifacts"),
+    path.join(root, "ui-cache"),
   ];
 
   for (const target of targets) await removePath(target, "Run Phantom state", opts);
 
-  // Replay command logs use the project basename in the filename, so glob.
+  // Replay command logs use the project basename in the filename, and each owner of the database has a lock file, so glob.
   try {
     for (const entry of fs.readdirSync(root)) {
-      if (/^replay-.*\.log$/.test(entry)) {
+      if (/^replay-.*\.log$/.test(entry) || /^runphantom\.db\.[\w.-]+\.lock$/.test(entry)) {
         await removePath(path.join(root, entry), "Run Phantom state", opts);
       }
     }
   } catch {
     // State dir doesn't exist; nothing to scan.
   }
+}
+
+/** What this command leaves on the computer although a person may not expect it. */
+function keptData(homeDir: string, wiped: boolean): string[] {
+  const root = stateDir(homeDir), kept: string[] = [], own = path.join(root, "secrets.json");
+  const custom = process.env[RUNPHANTOM_SECRET_STORE_PATH_ENV]?.trim() ? secretStorePath() : null;
+  if (!wiped && fs.existsSync(own)) kept.push(`kept your saved provider keys in ${own}. Delete that file, or run uninstall with --wipe, to remove them`);
+  if (custom && custom !== own && fs.existsSync(custom)) kept.push(`kept your saved provider keys in ${custom}, which ${RUNPHANTOM_SECRET_STORE_PATH_ENV} names. Delete that file to remove them`);
+  if (wiped && fs.existsSync(path.join(root, "team"))) kept.push(`kept the data of the team service in ${path.join(root, "team")}. Delete that folder if nobody uses it any more`);
+  return kept;
 }
 
 function isSafeBinaryPath(execPath: string, homeDir: string): boolean {
@@ -538,14 +556,15 @@ export async function runUninstall(opts: RunUninstallOptions = {}): Promise<RunU
   } finally { hold?.release(); }
 
   if (!dryRun) cleanupEmptyStateDirs(homeDir);
+  warnings.push(...keptData(homeDir, wipe && !daemonStopFailed && !hookCleanupFailed));
 
   return { ok: failures.length === 0, dryRun, removed, warnings, failures };
 }
 
 async function confirmUninstall(wipe: boolean): Promise<boolean> {
   const detail = wipe
-    ? "This will remove Run Phantom integrations, the binary, and all local trace data."
-    : "This will remove Run Phantom integrations and the binary. Local trace data will be preserved.";
+    ? "This will remove Run Phantom integrations, the binary, all local trace data, and your saved provider keys and settings."
+    : "This will remove Run Phantom integrations and the binary. Local trace data and saved provider keys will be preserved.";
   console.error(detail);
   const rl = createInterface({ input: process.stdin, output: process.stderr });
   try {
