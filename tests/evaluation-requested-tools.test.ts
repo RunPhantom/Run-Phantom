@@ -604,7 +604,9 @@ describe("responses that the exporter reports as dropped", () => {
         { ...openInferenceSpan, "output.value": JSON.stringify({ choices: [{ message: { role: "assistant", content: "Done." }, finish_reason: "stop" }] }) },
         { "openinference.span.kind": "LLM", "output.value": JSON.stringify({ candidates: [{ content: { parts: [{ text: "Done." }] } }] }) },
         { "openinference.span.kind": "LLM", "output.value": JSON.stringify({ output: { message: { role: "assistant", content: [{ text: "Done." }] } } }) }]) {
-        expect([attributes, judge(attributes, { dropped: { attributes: 5 } }, recorded)]).toEqual([attributes, settled]);
+        // The reason why the model stopped may be among the dropped ones, and then nobody knows whether the run finished.
+        expect([attributes, judge({ ...attributes, "gen_ai.response.finish_reasons": ["stop"] }, { dropped: { attributes: 5 } }, recorded)]).toEqual([attributes, settled]);
+        expect([attributes, judge(attributes, { dropped: { attributes: 5 } }, recorded)]).toEqual([attributes, /"?(?:finish_?reason|stop_?reason)/i.test(JSON.stringify(attributes)) ? settled : { ...settled, verdicts: ["inconclusive", "inconclusive", "inconclusive", "fail"] }]);
       }
     }
     // One of two calls survived, and the recorded run covers it.
@@ -851,7 +853,10 @@ describe("absence needs a response that was understood in full", () => {
   });
 
   test("a model call that failed before any response asked for nothing", () => {
-    expect(judge({}, { failed: true })).toEqual(settled);
+    const recovered = (attributes: Attributes) => verdicts(snapshot(agent, first, lookup(), model("last", attributes, { start: 40, end: 50, failed: true }), at("retry", { "gen_ai.operation.name": "chat", "gen_ai.output.messages": '[{"role":"assistant","parts":[{"type":"text","content":"You would get $249 back."}]}]' }, { start: 51, end: 60 })));
+    expect(recovered({})).toEqual(settled);
+    // Without a later answer the run broke off, so it passes nothing. A tool that had to run still did not.
+    expect(judge({}, { failed: true })).toEqual(["inconclusive", "inconclusive", "inconclusive", "fail"]);
     for (const attributes of [{ "ai.response.msToFirstChunk": "81" }, { "gen_ai.response.id": "resp_1" }, { "ai.response.id": "resp_1" }, { "gen_ai.usage.output_tokens": "12" }, { "gen_ai.response.finish_reasons": ["stop"] }, output('{"role":"assistant","tool_ca')] as Attributes[]) expect([attributes, judge(attributes, { failed: true })]).toEqual([attributes, open]);
   });
 
@@ -1000,7 +1005,7 @@ describe("absence needs a response that was understood in full", () => {
 
   test("a rejected call needs no reply although Logfire states a response model for it", () => {
     const rejected = (more: Attributes = {}) => at("rejected", { "gen_ai.operation.name": "chat", "gen_ai.request.model": "gpt-4.1", "gen_ai.response.model": "gpt-4.1", request_data: '{"model":"gpt-4.1"}', ...more }, { failed: true });
-    const answered = at("answered", { "gen_ai.operation.name": "chat", "gen_ai.output.messages": '[{"role":"assistant","parts":[{"type":"text","content":"Done."}]}]' });
+    const answered = at("answered", { "gen_ai.operation.name": "chat", "gen_ai.output.messages": '[{"role":"assistant","parts":[{"type":"text","content":"You would get $249 back."}]}]' }, { start: 51, end: 60 });
     expect(step(rejected(), answered)).toEqual(settled);
     expect(step(rejected({ "gen_ai.response.id": "chatcmpl-1" }), answered)).toEqual(open);
   });
@@ -1112,13 +1117,17 @@ describe("absence needs a response that was understood in full", () => {
   /** The price of the rule. Each of these is complete and harmless, but cannot be told from a call. */
   const accepted = new Map<string, string>([["hammer", "talks about tools"], ["toolUsed", "talks about tools"], ["functionJson", "talks about functions"], ["exampleTools", "shows a tool call"],
     ["jsonIntent", "pairs a name with an object"], ["packagej", "pairs a name with an object"], ["anthropicStream", "raw stream events"]]);
+  /** The response is understood, and says that the provider ended the reply early. */
+  const stopped = new Set(["refusal", "anthropicRefusal", "anthropicEmptyRefusal", "geminiBlockedReply", "geminiBlockedPrompt", "openaiCompletion"]);
   test("complete replies and SDK responses stay decisive, apart from the listed ones", () => {
     const doubtful = new Set<string>();
     let judged = 0, open = 0;
     for (const [cases, keys] of [[COMPLETE_REPLIES, Object.keys(layouts)], [VENDOR_RESPONSES, ["OpenInference output", "OTel output messages", "Traceloop output"]], [RESPONSES_WITHOUT_CALLS, ["OpenInference output", "OTel output messages", "Traceloop output"]]] as const) {
       for (const [name, value] of Object.entries(cases)) for (const key of keys) {
         judged++;
-        if (judge(layouts[key](typeof value === "string" ? value : JSON.stringify(value))).join() !== settled.join()) { open++; doubtful.add(name); }
+        const undecided = judge(layouts[key](typeof value === "string" ? value : JSON.stringify(value))).join() !== settled.join();
+        if (stopped.has(name)) expect([name, key, undecided]).toEqual([name, key, true]);
+        else if (undecided) { open++; doubtful.add(name); }
       }
     }
     if (process.env.SHOW_EVIDENCE_COUNTS) console.log("complete replies", JSON.stringify({ judged, open, doubtful: [...doubtful] }));

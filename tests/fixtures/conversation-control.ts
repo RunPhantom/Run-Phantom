@@ -21,21 +21,41 @@ async function request<T>(route: string, status = 200, init: RequestInit = {}): 
   for (const value of [os.homedir(), "private-account", "private-answer", "job_token", "evidence"]) assert(!text.includes(value), `${route} shows ${value}`);
   return (text ? JSON.parse(text) : undefined) as T;
 }
-async function until(id: string, done: (run: ConversationRecord) => boolean): Promise<ConversationRecord> {
-  for (let i = 0; i < 1000; i++) { const run = await request<ConversationRecord>(`${root}/${id}`); if (done(run)) return run; await Bun.sleep(10); }
+async function until(id: string, done: (run: ConversationRecord) => boolean, ms = 10_000): Promise<ConversationRecord> {
+  for (let i = 0; i < ms / 10; i++) { const run = await request<ConversationRecord>(`${root}/${id}`); if (done(run)) return run; await Bun.sleep(10); }
   throw new Error("The conversation did not converge");
 }
 interface Turn { replayRunId: string; conversationId: string; userMessage: string; conversationTurn: { index: number; maximumCostMicrousd: number } }
 const calls: Turn[] = [];
-let holdTurn = -1;
+let holdTurn = -1, resource: unknown[] = [];
+type Names = Record<string, string | number | bigint>;
+/** How exporters name a turn: the attributes of the agent's step, and those of its model call. */
+const plain = (turn: Turn): [Names, Names] => [{ "runphantom.replay.run_id": turn.replayRunId, "runphantom.conversation.id": turn.conversationId }, {}];
+const exporters: Record<string, (turn: Turn) => [Names, Names]> = {
+  "the Vercel AI SDK": turn => { const names = { "ai.telemetry.metadata.runphantom.eventId": turn.replayRunId, "ai.telemetry.metadata.runphantom.convoId": turn.conversationId }; return [names, names]; },
+  "Traceloop": turn => { const names = { "traceloop.association.properties.event_id": turn.replayRunId, "traceloop.association.properties.convo_id": turn.conversationId }; return [names, names]; },
+  "OpenInference with a session of its own": turn => [{ ...plain(turn)[0], "session.id": "thread-1" }, { "session.id": "thread-1" }],
+  "GenAI with a thread of its own": turn => [plain(turn)[0], { "gen_ai.conversation.id": "thread-1" }],
+  "GenAI with one session per request": turn => [plain(turn)[0], { "gen_ai.conversation.id": turn.replayRunId }],
+  "an agent with numbers as event IDs": turn => [{ ...plain(turn)[0], "runphantom.event.id": 3_000_000_000 + turn.conversationTurn.index }, { "runphantom.event.id": 3_000_000_000 + turn.conversationTurn.index }],
+  "an agent with numbers of 64 bits as event IDs": turn => { const names = { "runphantom.event.id": 7_204_000_000_000_000_123n + BigInt(turn.conversationTurn.index) }; return [{ ...plain(turn)[0], ...names }, names]; },
+  "an agent with event IDs of its own": turn => {
+    const names = { "ai.telemetry.metadata.runphantom.eventId": `own-${turn.replayRunId}`, "ai.telemetry.metadata.runphantom.convoId": turn.conversationId, "ai.telemetry.metadata.runphantom.properties": JSON.stringify({ replayRunId: turn.replayRunId }) };
+    return [names, names];
+  },
+};
+let nameTurn: (turn: Turn) => [Names, Names] = plain;
 const agent = http.createServer((req, res) => { void (async () => {
   let raw = ""; for await (const chunk of req) raw += String(chunk);
   const turn = JSON.parse(raw) as Turn; calls.push(turn);
   if (turn.conversationTurn.index === holdTurn) return;
   const time = String(BigInt(Date.now()) * 1_000_000n);
-  const attributes = Object.entries({ "runphantom.replay.run_id": turn.replayRunId, "runphantom.conversation.id": turn.conversationId, "runphantom.span.kind": "agent_root", "runphantom.input": turn.userMessage, "runphantom.output": "ok" })
-    .map(([key, stringValue]) => ({ key, value: { stringValue } }));
-  await request("/v1/traces", 200, post({ resourceSpans: [{ scopeSpans: [{ spans: [{ traceId: randomBytes(16).toString("hex"), spanId: randomBytes(8).toString("hex"), name: "Agent", startTimeUnixNano: time, endTimeUnixNano: time, status: { code: 1 }, attributes }] }] }] }));
+  const [agentNames, modelNames] = nameTurn(turn), traceId = randomBytes(16).toString("hex"), parentSpanId = randomBytes(8).toString("hex");
+  const step = (names: Names, fields: object) => ({ traceId, spanId: randomBytes(8).toString("hex"), startTimeUnixNano: time, endTimeUnixNano: time, status: { code: 1 }, ...fields, attributes: Object.entries(names).map(([key, value]) => ({ key, value: typeof value === "string" ? { stringValue: value } : { intValue: String(value) } })) });
+  await request("/v1/traces", 200, post({ resourceSpans: [{ resource: { attributes: resource }, scopeSpans: [{ spans: [
+    step({ ...agentNames, "runphantom.span.kind": "agent_root", "runphantom.input": turn.userMessage, "runphantom.output": "ok" }, { name: "Agent", spanId: parentSpanId }),
+    step({ ...modelNames, "gen_ai.operation.name": "chat", "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: "ok" }] }]) }, { name: "chat", parentSpanId }),
+  ] }] }] }));
   res.end('{"status":"completed","reply":"private-answer"}');
 })().catch(error => { console.error(error); res.writeHead(500).end(); }); });
 agent.listen(0, "127.0.0.1"); await once(agent, "listening");
@@ -105,4 +125,16 @@ async function exercise() {
   assert.equal((await until(last.id, run => run.status === "completed")).verdict, "pass");
   console.log("guard, restart, clear and reuse passed");
 }
-try { await exercise(); } finally { agent.closeAllConnections(); await Promise.all([daemon.close(), new Promise<void>(resolve => { agent.close(() => resolve()); })]); }
+async function exerciseExporters() {
+  // Some set this in OTEL_RESOURCE_ATTRIBUTES, so every step of the process has it unless the step says otherwise.
+  resource = [{ key: "runphantom.event.id", value: { stringValue: "process-1" } }];
+  const named = Object.entries(exporters), rules = [{ kind: "output", operation: "equals", value: "ok" }, { kind: "budget", metric: "toolCalls", max: 0 }];
+  nameTurn = turn => named[turn.conversationTurn.index][1](turn);
+  const { scenarioId, version, hash } = await request<ScenarioRevision>("/api/evaluations/scenarios", 201, post({ format: "runphantom-scenario/v2", name: "Exporters", turns: named.map(([user]) => ({ user, rules })) }));
+  const { endpoints: [{ policyDigest }] } = await request<ExecutionCapabilities>("/api/evaluations/executions/capabilities");
+  const { id } = await request<ConversationRecord>(root, 202, post({ scenarioId, version, hash, endpointName: "local", policyDigest, operationKey: randomUUID(), traceWaitMs: 5000, allowSideEffects: true }));
+  const run = await until(id, item => item.status === "completed", 30_000);
+  assert.deepEqual(run.turns.map(turn => [turn.user, turn.status, turn.reason]), named.map(([user]) => [user, "pass", ""]));
+  console.log("every exporter passed");
+}
+try { await (process.argv[2] === "exporters" ? exerciseExporters() : exercise()); } finally { agent.closeAllConnections(); await Promise.all([daemon.close(), new Promise<void>(resolve => { agent.close(() => resolve()); })]); }

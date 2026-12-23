@@ -427,7 +427,9 @@ export async function stopOwnedProcess(owned: OwnedProcess): Promise<{ pid: numb
       if (current !== identity) { identityFailure ??= refusal("fixture_process_identity_lost"); continue; }
       found = true;
       if (process.platform === "win32") {
-        forced = true; await command("taskkill.exe", ["/PID", String(member), "/F"]).catch(async error => { if (await processIdentity(member)) throw error; });
+        // taskkill refuses a process that is already exiting, while the process table can still list it. Like a POSIX
+        // signal, its answer proves nothing: the waits below decide whether every recorded process has gone.
+        forced = true; await command("taskkill.exe", ["/PID", String(member), "/F"]).catch(() => {});
       } else {
         try { process.kill(member, signal); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ESRCH") throw error; }
       }
@@ -440,7 +442,8 @@ export async function stopOwnedProcess(owned: OwnedProcess): Promise<{ pid: numb
     if (!await signalOwned("SIGKILL")) throw refusal("fixture_process_identity_lost");
     if (!await closedWithin(owned, 2500)) throw refusal("fixture_process_not_closed");
   }
-  const deadline = Date.now() + 2000;
+  // The process table of Windows can list an ended process for seconds on a busy machine, and each query of it takes a part of the time.
+  const deadline = Date.now() + (process.platform === "win32" ? 8_000 : 2_000);
   for (;;) {
     withinDeadline();
     const rows = new Map((await processRows()).map(row => [row.pid, row]));

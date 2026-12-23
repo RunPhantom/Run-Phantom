@@ -21,6 +21,7 @@ import { clearEvaluationExtras } from "./evaluations/clear-extras";
 import { EvidenceError } from "./evaluations/evidence-protocol";
 import { bridgeLegacyFindingMigration } from "./db/legacy-finding-migration";
 import { migrateDatabase } from "./db/migrate";
+import { databaseInUse } from "./daemon-process";
 
 const RUNPHANTOM_DB_PATH_ENV_VAR = "RUNPHANTOM_DB_PATH";
 
@@ -107,21 +108,70 @@ function restrictDatabaseFiles(dbPath: string): void {
   }
 }
 
-export function getDrizzleDb(): RunPhantomDb {
-  if (_drizzleDb) return _drizzleDb;
-  const dbPath = resolveDbPath();
+export class DatabaseFolderError extends Error {
+  constructor(folder: string, options?: ErrorOptions) {
+    super(`The database folder ${folder} cannot be opened or created; check the path and its permissions, or set RUNPHANTOM_DB_PATH.`, options);
+  }
+}
+
+function databaseFile(dbPath: string): string {
   // Traces, keys and hook capabilities live here; Codex hook install refuses a group- or world-readable state folder.
-  fs.mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 });
+  try {
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true, mode: 0o700 });
+  } catch (cause) {
+    throw new DatabaseFolderError(path.dirname(dbPath), { cause });
+  }
   // Trusted startup resolves the real parent once so OS aliases such as /var
   // cannot create a second lifetime-lease identity for the same owner file.
-  const actualDbPath = path.join(fs.realpathSync(path.dirname(dbPath)), path.basename(dbPath));
+  return path.join(fs.realpathSync(path.dirname(dbPath)), path.basename(dbPath));
+}
+
+/** The real path of the database, which exists afterwards. A daemon takes its lock on it before it opens the database. */
+export function ensureDatabaseFile(): string {
+  const file = databaseFile(resolveDbPath());
+  createPrivateDatabase(file);
+  try {
+    if (!fs.existsSync(file)) fs.closeSync(fs.openSync(file, "a"));
+    return fs.realpathSync(file);
+  } catch {
+    return file; // SQLite reports an unusable path with a clearer error.
+  }
+}
+
+/** A daemon can update a large database on a slow disk for this long. Another writer is not known to end, so it is reported early. */
+const UPDATE_WAIT_MS = 60_000, REQUEST_WAIT_MS = 1_000;
+
+const isLocked = (error: unknown) => /^SQLITE_(?:BUSY|LOCKED)/.test(String((error as { code?: unknown } | null)?.code));
+
+/** SQLite refuses to change the journal of a locked database at once, whatever its busy timeout. */
+function useWriteAheadLog(database: Database, waitMs: number): void {
+  for (const deadline = Date.now() + waitMs; ;) {
+    try { database.exec("PRAGMA journal_mode = WAL"); return; }
+    catch (error) { if (!isLocked(error) || Date.now() >= deadline) throw error; }
+    Bun.sleepSync(50);
+  }
+}
+
+export function openingError(error: unknown, dbPath: string): Error {
+  if (isLocked(error)) return new Error(
+    `The Run Phantom database at ${dbPath} is locked by another process, for example a copy that is updating it. Nothing was changed. Wait for it to finish or stop it, then try again.`);
+  return new Error(
+    `Failed to migrate Run Phantom DB at ${dbPath}: ${(error as Error).message}\n` +
+      `If you do not need the local trace history, run: runphantom reset`,
+  );
+}
+
+export function getDrizzleDb(): RunPhantomDb {
+  if (_drizzleDb) return _drizzleDb;
+  const dbPath = resolveDbPath(), actualDbPath = databaseFile(dbPath);
   _dbPath = actualDbPath;
   createPrivateDatabase(actualDbPath);
   _sqliteDb = new Database(actualDbPath, { create: true });
   _drizzleDb = drizzle(_sqliteDb, { schema });
   try {
-    _sqliteDb.exec("PRAGMA busy_timeout = 1000");
-    _sqliteDb.exec("PRAGMA journal_mode = WAL");
+    const waitMs = databaseInUse(actualDbPath) ? UPDATE_WAIT_MS : REQUEST_WAIT_MS;
+    _sqliteDb.exec(`PRAGMA busy_timeout = ${waitMs}`);
+    useWriteAheadLog(_sqliteDb, waitMs);
     restrictDatabaseFiles(actualDbPath);
     // Apple's SQLite overwrites deleted rows by default; the one bundled with Bun elsewhere leaves them readable in the file.
     _sqliteDb.exec("PRAGMA secure_delete = ON");
@@ -152,12 +202,10 @@ export function getDrizzleDb(): RunPhantomDb {
     _sqliteDb.exec("PRAGMA foreign_keys = ON");
     _sqliteDb.exec("PRAGMA legacy_alter_table = OFF");
     validateLegacyUpgrade?.();
+    _sqliteDb.exec(`PRAGMA busy_timeout = ${REQUEST_WAIT_MS}`);
   } catch (err) {
     closeDb();
-    throw new Error(
-      `Failed to migrate Run Phantom DB at ${dbPath}: ${(err as Error).message}\n` +
-        `If you do not need the local trace history, run: runphantom reset`,
-    );
+    throw openingError(err, dbPath);
   }
   return _drizzleDb;
 }
@@ -438,6 +486,20 @@ function assertReadOnlyTraceQuery(sql: string): string {
   return withoutTrailingSemicolon;
 }
 
+/** Keeps the most leading rows whose serialized result fits. Each row is serialized at most once. */
+function rowsWithinBytes(columns: string[], rows: Record<string, unknown>[], truncated: boolean, maxBytes: number): Record<string, unknown>[] {
+  const resultBytes = (count: number, rowBytes: number): number =>
+    envelopeBytes + String(count).length + String(truncated || count < rows.length).length + rowBytes + Math.max(0, count - 1);
+  const envelopeBytes = JSON.stringify({ columns, rows: [], row_count: "", truncated: "", elapsed_ms: 0 }).length - 4;
+  let kept = 0;
+  for (let count = 1, rowBytes = 0; count <= rows.length; count++) {
+    rowBytes += JSON.stringify(rows[count - 1]).length;
+    if (rowBytes > maxBytes) break;
+    if (resultBytes(count, rowBytes) <= maxBytes) kept = count;
+  }
+  return rows.slice(0, kept);
+}
+
 export function queryTraces(sql: string, opts: QueryTracesOpts = {}): QueryTracesResult {
   const started = Date.now();
   const safeSql = assertReadOnlyTraceQuery(sql);
@@ -455,13 +517,8 @@ export function queryTraces(sql: string, opts: QueryTracesOpts = {}): QueryTrace
   const rows = rawRows.slice(0, limit);
   const columns = rows[0] ? Object.keys(rows[0]) : [];
 
-  let keptRows = rows;
-  while (keptRows.length > 0) {
-    const body = { columns, rows: keptRows, row_count: keptRows.length, truncated, elapsed_ms: 0 };
-    if (JSON.stringify(body).length <= maxBytes) break;
-    keptRows = keptRows.slice(0, -1);
-    truncated = true;
-  }
+  const keptRows = rowsWithinBytes(columns, rows, truncated, maxBytes);
+  truncated ||= keptRows.length < rows.length;
 
   return {
     columns,
@@ -516,13 +573,8 @@ export async function queryTracesBounded(
     let truncated = rawRows.length > limit;
     const rows = rawRows.slice(0, limit);
     const columns = rows[0] ? Object.keys(rows[0]) : [];
-    let keptRows = rows;
-    while (keptRows.length > 0) {
-      const body = { columns, rows: keptRows, row_count: keptRows.length, truncated, elapsed_ms: 0 };
-      if (JSON.stringify(body).length <= maxBytes) break;
-      keptRows = keptRows.slice(0, -1);
-      truncated = true;
-    }
+    const keptRows = rowsWithinBytes(columns, rows, truncated, maxBytes);
+    truncated ||= keptRows.length < rows.length;
     return { columns, rows: keptRows, row_count: keptRows.length, truncated, elapsed_ms: Date.now() - started };
   } finally {
     if (timer) clearTimeout(timer);
@@ -1427,10 +1479,14 @@ export interface RunOutline {
     tool_calls: {
       total: number;
       by_name: ToolCallSummary[];
+      /** Tool names that a caller with `max_spans` did not get. */
+      names_omitted?: number;
     };
     final_response_preview: string;
   };
   spans: OutlineSpan[];
+  /** Steps in the middle that a caller with `max_spans` did not get. The counts still cover them. */
+  spans_omitted?: number;
   live_events: {
     count: number;
     first_ts: number | null;
@@ -1441,6 +1497,8 @@ export interface RunOutline {
   annotations: unknown[];
   /** `reason` is the first line of the reported error: the failing span's output, else its status or exception message. */
   errors: Array<{ span_id: string; name: string; ts: number; first_line_of_output: string; reason: string }>;
+  /** All failed steps. `errors` holds the first 50 of them. */
+  errors_total: number;
 }
 
 function firstLine(text: string | null | undefined, cap = 200): string {
@@ -1468,10 +1526,13 @@ function emptyOutline(): RunOutline {
     sub_agents: [],
     annotations: [],
     errors: [],
+    errors_total: 0,
   };
 }
 
-export function getRunOutline(runId: string, payloadPreviewChars = 80): RunOutline {
+const MAX_OUTLINE_TOOLS = 50;
+/** With `maxSpans`, a longer run keeps its first and last steps, where a reader looks first. */
+export function getRunOutline(runId: string, payloadPreviewChars = 80, maxSpans = Infinity): RunOutline {
   const cap = Math.max(0, Math.min(400, payloadPreviewChars | 0));
 
   const run = rawQuery(`
@@ -1614,11 +1675,13 @@ export function getRunOutline(runId: string, payloadPreviewChars = 80): RunOutli
     }
   }
 
+  const tools = Array.from(toolCounts.values()).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name));
+  const cut = maxSpans !== Infinity && tools.length > MAX_OUTLINE_TOOLS;
   const summary: RunOutline["summary"] = {
     span_type_counts,
     tool_calls: {
       total: totalToolCalls,
-      by_name: Array.from(toolCounts.values()).sort((a, b) => b.count - a.count || a.name.localeCompare(b.name)),
+      ...(cut ? { by_name: tools.sort((a, b) => b.errors - a.errors).slice(0, MAX_OUTLINE_TOOLS), names_omitted: tools.length - MAX_OUTLINE_TOOLS } : { by_name: tools }),
     },
     final_response_preview: finalResponsePreview,
   };
@@ -1656,7 +1719,8 @@ export function getRunOutline(runId: string, payloadPreviewChars = 80): RunOutli
         json_extract(${schema.spans.attributes}, '$."error.message"'),
         json_extract(${schema.spans.attributes}, '$."ai.response.error"'),
         json_extract(${schema.spans.attributes}, '$."exception.message"'),
-        json_extract(${schema.spans.attributes}, '$."otel.status.message"')) END`,
+        json_extract(${schema.spans.attributes}, '$."otel.status.message"'),
+        json_extract(${schema.spans.attributes}, '$."error.type"')) END`,
     })
     .from(schema.spans)
     .where(and(eq(schema.spans.run_id, runId), eq(schema.spans.status, "ERROR")))
@@ -1691,11 +1755,12 @@ export function getRunOutline(runId: string, payloadPreviewChars = 80): RunOutli
   return {
     run: { ...(run as Record<string, unknown>), agent: runAgentFor(run as RunForAgent) },
     summary,
-    spans,
+    ...(spans.length > maxSpans ? { spans: [...spans.slice(0, Math.ceil(maxSpans / 2)), ...spans.slice(spans.length - Math.floor(maxSpans / 2))], spans_omitted: spans.length - maxSpans } : { spans }),
     live_events: { count: eventBounds.cnt, first_ts: eventBounds.first_ts, last_ts: eventBounds.last_ts, types },
     sub_agents,
     annotations: annotations as unknown[],
     errors,
+    errors_total: spans.filter((span) => span.status === "ERROR").length,
   };
 }
 

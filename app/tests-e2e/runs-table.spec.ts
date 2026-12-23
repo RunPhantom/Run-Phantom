@@ -619,6 +619,23 @@ test.describe("touch", () => {
   });
 });
 
+test("the buttons of a run stay in place on a phone while its replay setup is checked", async ({ page, runPhantom }) => {
+  await seedThree(runPhantom.url);
+  let release = () => {};
+  const held = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/agents", async route => { await held; await route.continue(); });
+  await page.setViewportSize({ width: 360, height: 667 });
+  await page.goto(`${runPhantom.url}/runs/${CHEAP}`);
+  const create = page.getByRole("button", { name: "Create regression case" }), more = page.getByRole("button", { name: "More actions" }), wait = page.getByRole("status").filter({ hasText: "Checking agent replay setup" });
+  await expect(wait).toHaveCount(1);
+  const place = async () => [await create.boundingBox(), await more.boundingBox()].map(box => Math.round(box!.y));
+  const before = await place();
+  expect(Math.abs(before[0] - before[1])).toBeLessThan(8);
+  release();
+  await expect(wait).toHaveCount(0);
+  expect(await place()).toEqual(before);
+});
+
 test("the words and the count of a choice work like its checkbox, by mouse and by touch", async ({ browser, page, runPhantom }) => {
   await seedThree(runPhantom.url);
   await page.goto(`${runPhantom.url}/runs`);

@@ -47,7 +47,7 @@ export function ExperimentPage() {
           <GitCompare aria-hidden="true" />{against === "approved" ? "Compare with baseline" : against ? "Compare with previous" : "Compare"}</Link></Button>}
       </>} />
     <EvaluationAlert message={experiments.error?.message} onRefresh={refresh} />
-    <WorkspaceNotice />
+    <WorkspaceNotice running={!listed || listed.status === "queued" || listed.status === "running" || listed.batchResult?.state === "running"} />
     <section aria-label="Saved experiments" className="evaluation-panel space-y-4">
       {experiments.isRefetchError && <p className="evaluation-meta">Showing the experiments loaded before this error. Run Phantom will keep trying.</p>}
       {unavailable ? <div role="alert" className="evaluation-alert">

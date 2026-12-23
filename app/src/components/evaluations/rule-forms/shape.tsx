@@ -21,7 +21,11 @@ function newShape(type: Shape["type"], before: Shape): Shape {
 /** The value a shape would read in this run, or why there is none to learn from. */
 function sample(from: ShapeRule["from"], snapshot: Snapshot): { value: unknown } | { problem: string } {
   let root: unknown;
-  if (from.in === "responseJson") root = responseJson(snapshot);
+  if (from.in === "responseJson") {
+    const json = responseJson(snapshot);
+    if (json?.inText && !from.inText) return { problem: "The JSON in this run stands inside other text. Allow that above to learn from it." };
+    root = json?.value;
+  }
   else {
     const evidence = snapshot.tools.filter(tool => tool.name === from.tool).map(tool => from.in === "toolArgument" ? tool.arguments : tool.result).filter(item => evidenceLoss(item) === null).at(-1);
     root = evidence && "format" in evidence && evidence.format === "text" ? undefined : evidence?.value;

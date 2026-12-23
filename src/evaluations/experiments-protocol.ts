@@ -1,5 +1,6 @@
 import type { GateEvidence } from "./gate";
-import type { CaseHistory, CaseHistoryEntry, Comparison, DatasetHistory, OverviewRow } from "./protocol";
+import type { MeasuredChanges } from "./measured-change";
+import type { CaseHistory, CaseHistoryEntry, Comparison, DatasetHistory, OverviewRow, Status } from "./protocol";
 
 export type RefusalCode = "noBaseline" | "needsRegrade" | "regrading" | "needsConsent" | "candidateOutdated" | "missingRuns" | "knownFailures";
 
@@ -16,6 +17,10 @@ export interface ReleaseView {
   /** Why the approved baseline cannot be used yet. */
   waiting: { code: RefusalCode | null; message: string } | null;
   comparison: Comparison | null; evidence: GateEvidence;
+  /** Time, tokens and cost of the compared cases. Null when there is no comparison. */
+  measured: MeasuredChanges | null;
+  /** The dataset asks for something else now than when this experiment was graded. */
+  outdated: boolean;
   /** Why this experiment cannot be approved, or null. */
   approval: string | null;
   /** Some judge checks never got an answer and can be asked again. */
@@ -28,6 +33,10 @@ export interface DatasetOverview extends OverviewRow {
   baselineName: string | null; baselineApprovedAt: number | null;
   /** Set when the baseline has to be prepared before anything can be compared with it. */
   waitingFor: RefusalCode | null;
+  /** The dataset has changed since the latest result, so that result says nothing about the current checks. */
+  outdated: boolean;
+  /** The verdicts of the latest result. A batch counts each case once. */
+  latest: Record<Status, number> & { total: number } | null;
   /** Newest first. */
   trend: DatasetHistory["experiments"];
 }

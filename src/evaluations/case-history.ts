@@ -1,7 +1,7 @@
 import { getDrizzleDb } from "../db";
 import { foldPasses } from "./batch-fold";
 import type { HistoryChange, MarkedCaseHistory, MarkedHistoryEntry } from "./experiments-protocol";
-import { normalizeEvaluationInput, type CaseHistoryEntry, type DatasetHistory, type Experiment, type ExperimentSummary, type Status } from "./protocol";
+import { normalizeEvaluationInput, type BatchResult, type CaseHistoryEntry, type DatasetHistory, type Experiment, type ExperimentSummary, type Status } from "./protocol";
 import * as store from "./store";
 import { EvaluationError, parseId } from "./validation";
 
@@ -58,9 +58,9 @@ export function caseHistory(datasetId: string, caseId: string, limit: number): M
   return { caseId, caseName: known, entries: entries.slice(0, limit), notIndexed, hasMore: rows.length > limit };
 }
 
-/** A result of running the agent on every case. Regrades look at old runs again, so they are no new point in time. */
-export const isFullRun = ({ status, error, partial, derivedFrom, origin }: Pick<Experiment, "status" | "error" | "partial" | "derivedFrom" | "origin">): boolean =>
-  status === "completed" && error === null && !partial && !derivedFrom && !origin;
+/** A result of running the agent on every case. Regrades look at old runs again, so they are no new point in time. The proof of a fix is about one failure, also when the dataset has no other case. */
+export const isFullRun = ({ status, error, partial, derivedFrom, origin, batch }: Pick<Experiment, "status" | "error" | "partial" | "derivedFrom" | "origin" | "batch">): boolean =>
+  status === "completed" && error === null && !partial && !derivedFrom && !origin && !batch?.proof;
 
 /** Newest first, one entry per batch. A batch is listed only when every pass is there and finished. */
 export function fullRuns(datasetId: string, summaries: readonly ExperimentSummary[] = store.listExperiments()): ExperimentSummary[] {
@@ -72,6 +72,19 @@ export function fullRuns(datasetId: string, summaries: readonly ExperimentSummar
     seen.add(item.batch.id);
     return own.filter(other => other.batch?.id === item.batch!.id && isFullRun(other)).length === item.batch.passes;
   });
+}
+
+/** Marks a case that was asked for and never started, because the run stopped before it. */
+export const NOT_STARTED = "The run stopped before this case.";
+/**
+ * The newest run that was meant for every case and is not running any more, also one that broke or was stopped. It is newer than any
+ * result before it, so it must not hide behind one that passed. Runs that a person picked for some cases say nothing about the
+ * others, so they count only with a failure. `summaries` come from `listWithBatches`.
+ */
+export function latestRun(datasetId: string, summaries: readonly ExperimentSummary[]): ExperimentSummary | undefined {
+  const active = ({ status }: ExperimentSummary) => status === "queued" || status === "running";
+  return summaries.find(item => item.datasetId === datasetId && !item.derivedFrom && !item.origin && !item.batch?.proof && !active(item) && item.batchResult?.state !== "running"
+    && !item.partial?.missing.some(({ reason, detail }) => reason === "notSelected" && detail !== NOT_STARTED) && (!item.partial || !!item.batch || item.summary.fail > 0));
 }
 
 /** Steps that arrive after the grading take a finished result back, and that always changes the counts of its pass. */
@@ -91,6 +104,51 @@ function batchVerdicts(batchId: string, summaries: readonly ExperimentSummary[])
     folded.set(key, verdicts);
   }
   return verdicts;
+}
+
+/** The verdicts of one result. A batch counts each case once, and a case without a run is unknown. */
+export function verdictCounts(item: ExperimentSummary, summaries: readonly ExperimentSummary[]): Record<Status, number> & { total: number } {
+  if (!item.batch) { const { pass, fail, inconclusive, total } = item.summary; return { pass, fail, inconclusive, total }; }
+  const counts = { pass: 0, fail: 0, inconclusive: 0, total: 0 };
+  for (const status of batchVerdicts(item.batch.id, summaries).values()) { counts[status]++; counts.total++; }
+  return counts;
+}
+
+/** The saved experiments, with the state of its whole batch on every pass. One finished pass must not read as a finished batch. */
+export function listWithBatches(): ExperimentSummary[] {
+  const summaries = store.listExperiments(), results = new Map<string, BatchResult>();
+  const ids = new Set(summaries.flatMap(({ batch }) => batch && batch.passes > 1 ? [batch.id] : []));
+  if (!ids.size) return summaries;
+  const running = new Set((getDrizzleDb().$client.query("SELECT id FROM dataset_execution_batches WHERE status='running' AND id IN (SELECT value FROM json_each(?))").all(JSON.stringify([...ids])) as Array<{ id: string }>).map(row => row.id));
+  for (const id of ids) {
+    const own = summaries.filter(item => item.batch?.id === id), saved = own.filter(item => item.status === "completed" && item.error === null).length;
+    const state = running.has(id) || own.some(item => item.status === "queued" || item.status === "running") ? "running" : saved === own[0].batch!.passes ? "finished" : "stopped";
+    // A batch that is not finished decides nothing, so its passes are not read.
+    results.set(id, { state, saved, ...(state === "finished" ? verdictCounts(own[0], summaries) : { pass: 0, fail: 0, inconclusive: own[0].summary.total, total: own[0].summary.total }) });
+  }
+  return summaries.map(item => { const batchResult = item.batch && results.get(item.batch.id); return batchResult ? { ...item, batchResult } : item; });
+}
+
+/**
+ * What stands for a full run now: the newest finished result on the current checks among the run and its regrades. When none
+ * covers them, the newest finished one, which is then what is out of date. Regrades of the approved baseline stand for the
+ * baseline and never for a newer result.
+ */
+export function currentResult(run: ExperimentSummary, summaries: readonly ExperimentSummary[], baselineId: string | null, isOutdated: (item: ExperimentSummary) => boolean): ExperimentSummary {
+  const passes = ({ id, batch }: ExperimentSummary) => batch ? summaries.filter(item => item.batch?.id === batch.id) : summaries.filter(item => item.id === id);
+  const family = new Set(passes(run).map(item => item.id)), whole = [run];
+  // Oldest first, so a regrade of a regrade finds its source.
+  for (const item of [...summaries].reverse()) {
+    const source = item.derivedFrom?.experimentId;
+    if (source === undefined || source === baselineId || !family.has(source)) continue;
+    family.add(item.id);
+    const own = passes(item);
+    if (own.length === (item.batch?.passes ?? 1) && own.every(pass => pass.status === "completed" && pass.error === null)) whole.push(item);
+  }
+  whole.reverse();
+  // All of these grade the same captured runs, so none of them can be compared with a baseline among them.
+  const approved = whole.find(item => item.id === baselineId);
+  return approved && !isOutdated(approved) ? approved : whole.find(item => !isOutdated(item)) ?? whole[0];
 }
 
 export function datasetHistory(datasetId: string, limit: number, summaries: readonly ExperimentSummary[] = store.listExperiments()): DatasetHistory {

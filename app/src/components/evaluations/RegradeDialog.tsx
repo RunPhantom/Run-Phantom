@@ -8,18 +8,20 @@ import { Dialog, DialogClose, DialogContent, DialogFooter } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { useReturnFocus } from "../ui/confirm-dialog";
 import { Field } from "./field";
-import { judgeConsentText, tooManyCalls } from "./judge-text";
+import { ceilUsd, judgeConsentText, promptJudgeText, tooManyCalls, usd } from "./judge-text";
 import { message } from "./outcome";
 
-const usd = (value: number) => `$${value.toFixed(value < .01 ? 4 : 2)}`;
+const isPriced = (targets: RegradePlan["judge"]["targets"]) => targets.some(target => target.provider !== "local");
+/** A limit that covers every call, or the usual one when no price is known. */
+export const startingLimit = (maximum: number | null | undefined): string => maximum ? String(Math.min(L.MAX_JUDGE_COST_USD, ceilUsd(maximum))) : "0.50";
 
 /** What leaves the machine and the most it may cost. Nothing is sent before the box is ticked. */
-export function JudgeLimit({ calls, targets, estimate, cost, onCost, agreed, onAgreed }: { calls: number; targets: RegradePlan["judge"]["targets"]; estimate: number | null; cost: string; onCost: (value: string) => void; agreed: boolean; onAgreed: (value: boolean) => void }) {
+export function JudgeLimit({ calls, targets, promptRun = false, estimate, maximum, cost, onCost, agreed, onAgreed }: { calls: number; promptRun?: boolean; targets: RegradePlan["judge"]["targets"]; estimate: number | null; /** Left out when the runs to judge are not chosen yet. */ maximum?: number | null; cost: string; onCost: (value: string) => void; agreed: boolean; onAgreed: (value: boolean) => void }) {
   return <fieldset className="regrade-judge space-y-3"><legend className="sr-only">Model judge</legend>
     {calls > L.MAX_JUDGE_CALLS && <p role="alert" className="text-rp-danger">{tooManyCalls(calls)}</p>}
-    <p>{plural(calls, "model judge call")}. {estimate === null ? "The cost is not known in advance." : `The same questions cost ${usd(estimate)} before.`}</p>
-    <Field label="Most it may cost (USD)"><Input type="number" inputMode="decimal" min={0} max={5} step="0.01" value={cost} onChange={event => onCost(event.target.value)} /></Field>
-    <label className="flex items-start gap-2"><input type="checkbox" checked={agreed} onChange={event => onAgreed(event.target.checked)} /><span>{judgeConsentText(targets)}</span></label>
+    <p>{plural(calls, "model judge call")}. {!isPriced(targets) ? "The local model is not priced." : `${maximum === undefined ? "The cost depends on the runs you choose." : maximum === null ? "No price is known for this model." : `${calls === 1 ? "It costs" : "They cost"} at most ${usd(ceilUsd(maximum))}.`}${estimate === null ? "" : ` The same ${calls === 1 ? "question" : "questions"} cost ${usd(estimate)} before.`}`}</p>
+    {isPriced(targets) && <Field label="Most it may cost (USD)"><Input type="number" inputMode="decimal" min={0} max={5} step="0.01" value={cost} onChange={event => onCost(event.target.value)} /></Field>}
+    <label className="flex items-start gap-2"><input type="checkbox" checked={agreed} onChange={event => onAgreed(event.target.checked)} /><span>{promptRun ? promptJudgeText(targets) : judgeConsentText(targets)}</span></label>
   </fieldset>;
 }
 export function consentOf(calls: number, cost: string, agreed: boolean): JudgeConsent | null {
@@ -29,11 +31,11 @@ export function consentOf(calls: number, cost: string, agreed: boolean): JudgeCo
 
 const names = (list: string[]) => list.length > 5 ? `${list.slice(0, 5).join(", ")} and ${list.length - 5} more` : list.join(", ");
 
-export function RegradeDialog({ experiment, mode, onClose, onStarted }: { experiment: Pick<Experiment, "id" | "name" | "datasetVersion">; mode: RegradeRequest["mode"]; onClose: () => void; onStarted: (next: Experiment) => void }) {
+export function RegradeDialog({ experiment, mode, onClose, onStarted }: { experiment: Pick<Experiment, "id" | "name" | "datasetVersion" | "origin">; mode: RegradeRequest["mode"]; onClose: () => void; onStarted: (next: Experiment) => void }) {
   const reasonId = useId(), focus = useReturnFocus();
   const plan = useQuery({ queryKey: ["evaluations", "regrade-plan", experiment.id, mode], queryFn: ({ signal }) => experimentsApi.regradePlan(experiment.id, mode === "unfinished" ? { version: experiment.datasetVersion, mode } : {}, signal), retry: false, gcTime: 0, staleTime: 0 });
-  const [cost, setCost] = useState("0.50"), [agreed, setAgreed] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState("");
-  const data = plan.data, calls = data?.judge.calls ?? 0, consent = calls ? consentOf(calls, cost, agreed) : null;
+  const [typedCost, setCost] = useState<string | null>(null), [agreed, setAgreed] = useState(false), [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const data = plan.data, cost = typedCost ?? startingLimit(data?.judge.maximumCostUsd), calls = data?.judge.calls ?? 0, consent = calls ? consentOf(calls, cost, agreed) : null;
   const pick = (evidence: string) => data?.cases.filter(item => item.evidence === evidence) ?? [];
   const waiting = pick("needsRun"), inputs = pick("inputChanged"), added = pick("newCase"), changed = data?.cases.filter(item => item.rulesChanged) ?? [], reasons = [...new Set(waiting.map(item => item.reason))];
   async function start() {
@@ -56,9 +58,9 @@ export function RegradeDialog({ experiment, mode, onClose, onStarted }: { experi
           {line("Input changed, will show as could not check", inputs)}{line("Needs a new run, will show as could not check", waiting)}
           {!changed.length && !added.length && !data.removedCases.length && !inputs.length && !waiting.length && <li>{plural(data.cases.length, "case")}, all with usable saved evidence.</li>}</ul>
           {reasons.map(reason => reason && <p key={reason} className="evaluation-meta">{reason}</p>)}
-          {!!calls && <JudgeLimit calls={calls} targets={data.judge.targets} estimate={data.judge.estimatedCostUsd} cost={cost} onCost={setCost} agreed={agreed} onAgreed={setAgreed} />}</>}
+          {!!calls && <JudgeLimit calls={calls} targets={data.judge.targets} promptRun={experiment.origin === "promptRun"} estimate={data.judge.estimatedCostUsd} maximum={data.judge.maximumCostUsd} cost={cost} onCost={setCost} agreed={agreed} onAgreed={setAgreed} />}</>}
         {error && <p role="alert" className="text-rp-danger">{error}</p>}
-        {!!calls && !consent && <p id={reasonId} className="evaluation-hint">Set a limit up to $5 and tick the box to continue.</p>}
+        {!!calls && !consent && <p id={reasonId} className="evaluation-hint">{isPriced(data!.judge.targets) ? "Set a limit up to $5 and tick the box to continue." : "Tick the box to continue."}</p>}
       </div>
       <DialogFooter><DialogClose asChild><Button variant="secondary" disabled={busy}>Cancel</Button></DialogClose>
         <Button loading={busy} disabled={!data || !!calls && !consent} aria-describedby={calls && !consent ? reasonId : undefined} onClick={() => void start()}>{mode === "unfinished" ? "Retry checks" : `Regrade ${plural(data?.cases.length ?? 0, "case")}`}</Button></DialogFooter>

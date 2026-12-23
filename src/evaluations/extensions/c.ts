@@ -3,6 +3,7 @@ import { approveBaseline, approvalProblem, endBaseline, listBaselines, resolveBa
 import { caseHistory, datasetHistory, forgetHistory, parseLimit } from "../case-history";
 import type { ReleaseView } from "../experiments-protocol";
 import { forgetOverview, overview } from "../overview";
+import { isOutdated } from "../outdated";
 import { EvaluationRefusal } from "../refusal";
 import { hasUnfinishedChecks, planRegrade, startRegrade } from "../regrade";
 import * as store from "../store";
@@ -21,7 +22,7 @@ export const createCExtension: CreateExtension = ({ evaluations }) => {
       if (!(cause instanceof EvaluationError) || cause.status !== 409) throw cause;
       baselineId = null; waiting = { code: cause instanceof EvaluationRefusal ? cause.code : null, message: cause.message };
     }
-    return { candidateId: id, baselineId, waiting, ...evaluations.decision(id, baselineId), approval: approvalProblem(candidate), unfinished: hasUnfinishedChecks(candidate) };
+    return { candidateId: id, baselineId, waiting, ...evaluations.decision(id, baselineId, asked === "approved"), outdated: isOutdated(candidate), approval: approvalProblem(candidate), unfinished: hasUnfinishedChecks(candidate) };
   }
   return {
     mount(router: Router) {

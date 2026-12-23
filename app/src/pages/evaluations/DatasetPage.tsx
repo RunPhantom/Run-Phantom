@@ -6,6 +6,7 @@ import { BaselineLine } from "../../components/evaluations/BaselineLine";
 import { DatasetCases } from "../../components/evaluations/DatasetCases";
 import { DatasetExecution } from "../../components/evaluations/DatasetExecution";
 import { DatasetFileLine } from "../../components/evaluations/DatasetFileLine";
+import { RevisionChanges } from "../../components/evaluations/RevisionChanges";
 import { Button } from "../../components/ui/button";
 import { ConfirmDialog } from "../../components/ui/confirm-dialog";
 import { PageHeader } from "../../components/ui/typography";
@@ -70,12 +71,13 @@ export function DatasetPage() {
       <DatasetPicker workspace={workspace} disabled={busy} onSelect={(id, version) => open(id, version, { keepControlFocus: true })} />
       {revision.isLoading && datasetId && !selectionError && <p role="status" className="evaluation-meta">Loading dataset revision…</p>}
       {visibleRevision && historical && <p role="status" className="evaluation-notice">You are viewing revision {visibleRevision.version}. The latest is {latestVersion}, and only that one can be changed.</p>}
+      {visibleRevision && <RevisionChanges key={`${datasetId}:${visibleRevision.version}`} revision={visibleRevision} latestVersion={latestVersion} historical={historical} onSaved={saved} />}
       {visibleRevision && <>
         <BaselineLine datasetId={datasetId} />
         <DatasetFileLine datasetId={datasetId} />
       </>}
       {visibleRevision && <DatasetCases key={visibleRevision.datasetId} revision={visibleRevision} readOnly={historical} caseHref={id => casePath(datasetId, id, historical ? visibleRevision.version : "latest")}
-        addHref={withQuery(NEW_CASE_PATH, { datasetId })} importHref={`${DATASETS_PATH}/import`} onSaved={saved} />}
+        addHref={withQuery(NEW_CASE_PATH, { datasetId })} importHref={withQuery(`${DATASETS_PATH}/import`, { datasetId })} onSaved={saved} />}
       {!!count && visibleRevision && <>
         <DatasetExecution revision={visibleRevision} onUseCaptures={experiment.launch} />
         <p className="evaluation-meta"><Link to={withQuery(LIVE_PATH, { dataset: datasetId, version: String(visibleRevision.version) })}>Check recent runs against this revision</Link></p>

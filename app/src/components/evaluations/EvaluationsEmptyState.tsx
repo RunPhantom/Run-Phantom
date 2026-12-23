@@ -27,7 +27,7 @@ function sample(now: number): { datasets: Dataset[]; experiments: ExperimentSumm
   });
   const overview = datasets.map((dataset, index): DatasetOverview => {
     const own = experiments.filter(item => item.datasetId === dataset.id);
-    return { datasetId: dataset.id, latestExperimentId: own[0].id, baselineId: own[1].id, baselineName: own[1].name, baselineApprovedAt: own[1].createdAt, gate: index === 1 ? "passes" : "blocked", regressions: index === 1 ? 0 : 1, inconclusive: 0, summary: null, waitingFor: null,
+    return { datasetId: dataset.id, latestExperimentId: own[0].id, baselineId: own[1].id, baselineName: own[1].name, baselineApprovedAt: own[1].createdAt, gate: index === 1 ? "passes" : "blocked", regressions: index === 1 ? 0 : 1, inconclusive: 0, summary: null, waitingFor: null, outdated: false, latest: { pass: own[0].summary.pass, fail: own[0].summary.fail, inconclusive: own[0].summary.inconclusive, total: own[0].summary.total },
       trend: own.map(({ id, name, datasetVersion: version, createdAt, summary: { pass, total } }) => ({ id, name, version, createdAt, pass, total })) };
   });
   return { datasets, experiments, overview };

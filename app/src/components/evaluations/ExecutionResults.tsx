@@ -1,3 +1,4 @@
+import { OUTCOME_WORDS } from "./outcome";
 import { useEffect, useId, useRef } from "react";
 import { Link } from "react-router-dom";
 import { Download, RefreshCw, Square } from "lucide-react";
@@ -32,7 +33,7 @@ export function ExecutionResults({ execution, running, busy, focusOnStart, onAct
         : <p className="flex flex-wrap gap-2">
           <span className="evaluation-outcome" data-outcome="pass">{passed} passed</span>
           <span className="evaluation-outcome" data-outcome="fail">{failed} failed</span>
-          <span className="evaluation-outcome" data-outcome="inconclusive">{cases.length - passed - failed} inconclusive</span>
+          <span className="evaluation-outcome" data-outcome="inconclusive">{cases.length - passed - failed} could not be checked</span>
         </p>}
     </div>
     <div className="flex flex-wrap gap-2">
@@ -48,7 +49,7 @@ export function ExecutionResults({ execution, running, busy, focusOnStart, onAct
       {cases.map(item => <li key={item.case.id} className="space-y-2 border-t border-rp-line-muted pt-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h3 className="font-semibold">{item.case.name}</h3>
-          <span className="evaluation-outcome" data-outcome={running ? "pending" : item.grading.status}>Captured grading: {item.grading.status}</span>
+          <span className="evaluation-outcome" data-outcome={running ? "pending" : item.grading.status}>{running ? "Waiting" : OUTCOME_WORDS[item.grading.status]}</span>
         </div>
         <p className="text-rp-ink-soft">{item.grading.reason}</p>
         <ol className="space-y-1">
@@ -68,7 +69,7 @@ export function ExecutionResults({ execution, running, busy, focusOnStart, onAct
           <details className="min-w-0"><summary className="cursor-pointer">Checks and attempts</summary>
             <ol className="space-y-2">
               {item.grading.checks.map((check, index) => <li key={index}>
-                <p className="font-medium">{check.status} · {item.case.rules[index] ? ruleLabel(item.case.rules[index]) : check.evaluatorVersion}</p>
+                <p className="font-medium">{OUTCOME_WORDS[check.status]} · {item.case.rules[index] ? ruleLabel(item.case.rules[index]) : check.evaluatorVersion}</p>
                 <p>{check.reason}</p>
                 {(check.redacted || check.truncated) && <p className="text-rp-warning">{check.redacted && "Sensitive values were redacted. "}{check.truncated && "Some evidence was truncated."}</p>}
                 {check.expected != null && <p>Expected <code>{JSON.stringify(check.expected)}</code></p>}

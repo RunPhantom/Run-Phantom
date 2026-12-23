@@ -1,7 +1,9 @@
 import fs from "fs";
 import path from "path";
 import os from "os";
+import net from "net";
 import { spawn } from "child_process";
+import { answersWithout, listStartedAgents, rememberStartedAgent, stopStartedAgents } from "./replay-processes";
 
 const STATE_DIR = path.join(os.homedir(), ".runphantom");
 const AGENTS_CONFIG_PATH = path.join(STATE_DIR, "agents.json");
@@ -447,7 +449,7 @@ async function validateReplayAgentStartup(
   const alreadyHealthy = await findHealthyAgent(eventName, config);
   if (alreadyHealthy) return { config: alreadyHealthy, attemptedStart: false, logPath: replayLogPath(config) ?? undefined };
 
-  const logPath = spawnReplayCommand(config) ?? replayLogPath(config) ?? undefined;
+  const logPath = (await spawnReplayCommand(eventName, config))?.logPath ?? replayLogPath(config) ?? undefined;
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
     await new Promise(resolve => setTimeout(resolve, 300));
@@ -682,7 +684,7 @@ function replayLogPath(config: AgentConfig): string | null {
   return path.join(STATE_DIR, `replay-${path.basename(config.cwd)}.log`);
 }
 
-function spawnReplayCommand(config: AgentConfig): string | null {
+async function spawnReplayCommand(eventName: string, config: AgentConfig): Promise<{ logPath: string; pid: number | undefined } | null> {
   if (!config.cwd || !config.command) return null;
   const parsed = parseReplayCommand(config.command);
   const logPath = path.join(STATE_DIR, `replay-${path.basename(config.cwd)}.log`);
@@ -719,11 +721,43 @@ function spawnReplayCommand(config: AgentConfig): string | null {
   });
   child.unref();
   fs.closeSync(out);
-  return logPath;
+  if (child.pid) {
+    try { await rememberStartedAgent(STATE_DIR, normalizeEventName(eventName), child.pid); }
+    catch (err) { console.error(`[runphantom] replay agent ${child.pid} could not be recorded: ${(err as Error).message}`); }
+  }
+  return { logPath, pid: child.pid };
 }
 
-export async function ensureAgentEndpointDetailed(eventName: string): Promise<EnsureAgentEndpointResult> {
+/** True when the project names a command for this agent. The registry alone also holds commands that an agent only reported about itself. */
+export function canStartAgent(eventName: string): boolean {
+  const name = normalizeEventName(eventName), configPath = getAgentEndpoint(name)?.configPath;
+  if (!configPath) return false;
+  try { return !!parseSimpleAgentsYaml(fs.readFileSync(configPath, "utf8"))[name]?.command; } catch { return false; }
+}
+
+const START_MS = 10_000;
+/** For a process that is still running, because loading a model or a large program takes longer. */
+const SLOW_START_MS = 60_000;
+
+/** The ports where an agent could answer that something holds already, also when it is too busy to say who it is. */
+async function heldAgentPorts(config: AgentConfig): Promise<Set<number>> {
+  const ports = new Set(Array.from({ length: REPLAY_PORT_END - REPLAY_PORT_START + 1 }, (_, index) => REPLAY_PORT_START + index));
+  const url = normalizeLoopbackHttpUrl(config.url), named = url ? effectivePort(new URL(url)) : null;
+  for (const port of [config.lastSeenPort, named]) if (isValidPort(port)) ports.add(port);
+  const held = await Promise.all([...ports].map(port => new Promise<number[]>(resolve => {
+    const socket = net.connect({ port, host: "127.0.0.1" }), done = (found: number[]) => { socket.destroy(); resolve(found); };
+    socket.once("connect", () => done([port])).once("error", () => done([])).setTimeout(1_000, () => done([port]));
+  })));
+  return new Set(held.flat());
+}
+
+/**
+ * `restart` first stops this agent if Run Phantom started it, because a process keeps the code that it loaded. When the result then says
+ * `attemptedStart: false`, somebody else runs the agent and its code is unknown.
+ */
+export async function ensureAgentEndpointDetailed(eventName: string, { restart = false }: { restart?: boolean } = {}): Promise<EnsureAgentEndpointResult> {
   const name = normalizeEventName(eventName);
+  if (restart) await stopStartedAgents(STATE_DIR, name);
   let config = getAgentEndpoint(name);
   if (config) {
     const healthy = await findHealthyAgent(name, config);
@@ -763,10 +797,16 @@ export async function ensureAgentEndpointDetailed(eventName: string): Promise<En
       reason: "not_registered",
     };
   }
-  const logPath = spawnReplayCommand(config) ?? replayLogPath(config) ?? undefined;
+  const held = await heldAgentPorts(config);
+  const started = await spawnReplayCommand(name, config), logPath = started?.logPath ?? replayLogPath(config) ?? undefined;
+  /** False when somebody else's process answers. It may hold the port already, or take it while the new process is still loading. */
+  const isStarted = async (found: AgentConfig) => {
+    const port = effectivePort(new URL(found.url!));
+    return started?.pid !== undefined && port !== null && !held.has(port) && !await answersWithout(started.pid, async () => await probeReplayHealth(found.url!) !== null);
+  };
 
-  const deadline = Date.now() + 10_000;
-  while (Date.now() < deadline) {
+  const startedAt = Date.now();
+  while (Date.now() < startedAt + START_MS || Date.now() < startedAt + SLOW_START_MS && (await listStartedAgents(STATE_DIR)).some(agent => agent.eventName === name)) {
     await new Promise(resolve => setTimeout(resolve, 300));
     const healthy = await findHealthyAgent(name, config);
     if (healthy?.url) {
@@ -774,7 +814,7 @@ export async function ensureAgentEndpointDetailed(eventName: string): Promise<En
         eventName: name,
         config: { ...config, ...healthy },
         registered: true,
-        attemptedStart: true,
+        attemptedStart: await isStarted(healthy),
         command: config.command,
         cwd: config.cwd,
         logPath,
@@ -786,7 +826,7 @@ export async function ensureAgentEndpointDetailed(eventName: string): Promise<En
         eventName: name,
         config: rescanned[name],
         registered: true,
-        attemptedStart: true,
+        attemptedStart: await isStarted(rescanned[name]),
         command: config.command,
         cwd: config.cwd,
         logPath,

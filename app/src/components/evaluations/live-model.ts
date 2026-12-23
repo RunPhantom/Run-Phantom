@@ -66,8 +66,10 @@ export const runStatusWords = ({ status, notFinished }: Pick<StandingRun, "statu
   status === "pass" ? "Passed" : status === "fail" ? "Failed" : notFinished ? "Not finished" : "Could not check";
 
 /** Stands for a part that was compared but may hold a private value. */
-const HIDDEN = "{…}";
-const readable = (text: string) => text.replaceAll(HIDDEN, "…").replace(/\{(number|uuid|hex|time)\}/g, (_, kind: string) => kind === "number" || kind === "time" ? `[${kind}]` : "[ID]");
+export const HIDDEN = "{…}";
+export const readable = (text: string) => text.replaceAll(HIDDEN, "…").replace(/\{(number|uuid|hex|time)\}/g, (_, kind: string) => kind === "number" || kind === "time" ? `[${kind}]` : "[ID]");
+/** Agent and step names arrive whole or hidden as a whole, so braces in one belong to the name. */
+export const readableName = (value: string) => value === HIDDEN ? "Hidden name" : value;
 export const PATTERN_STATES = { open: "Open", returned: "Came back", resolved: "Fixed" } as const;
 export function patternTitle(pattern: FailurePattern): string {
   if (pattern.check) return `Live check failed: ${pattern.step}`;
@@ -76,12 +78,11 @@ export function patternTitle(pattern: FailurePattern): string {
   return code ? readable(code) : pattern.httpStatus ? `HTTP ${pattern.httpStatus}` : "Error with a hidden message";
 }
 export function patternFacts(pattern: FailurePattern): Array<{ label: string; value: string }> {
-  const named = (value: string) => value === HIDDEN ? "Hidden name" : readable(value);
   const title = patternTitle(pattern);
   return [
-    ...(pattern.check ? [] : [{ label: "Step", value: named(pattern.step) }]), { label: "Agent", value: named(pattern.agent) },
-    ...(pattern.errorClass && readable(pattern.errorClass) !== title ? [{ label: "Error type", value: named(pattern.errorClass) }] : []),
-    ...(pattern.errorCode && readable(pattern.errorCode) !== title ? [{ label: "Code", value: named(pattern.errorCode) }] : []),
+    ...(pattern.check ? [] : [{ label: "Step", value: readableName(pattern.step) }]), { label: "Agent", value: readableName(pattern.agent) },
+    ...(pattern.errorClass && readable(pattern.errorClass) !== title ? [{ label: "Error type", value: pattern.errorClass === HIDDEN ? "Hidden name" : readable(pattern.errorClass) }] : []),
+    ...(pattern.errorCode && readable(pattern.errorCode) !== title ? [{ label: "Code", value: pattern.errorCode === HIDDEN ? "Hidden name" : readable(pattern.errorCode) }] : []),
     ...(pattern.httpStatus !== null && title !== `HTTP ${pattern.httpStatus}` ? [{ label: "HTTP status", value: String(pattern.httpStatus) }] : []),
   ];
 }

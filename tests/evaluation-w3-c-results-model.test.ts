@@ -13,7 +13,7 @@ describe("the results table", () => {
   });
   test("a cell never hides an unknown check behind passed ones", () => {
     const cell = (letters: string) => groupCell(checked("c1", letters, "r"), "response")!;
-    expect(["pp", "pi", "pif", "p", "f"].map(letters => cellText(cell(letters)))).toEqual(["2 passed", "1 of 2 unknown", "1 of 3 failed", "Passed", "Failed"]);
+    expect(["pp", "pi", "pif", "p", "f"].map(letters => cellText(cell(letters)))).toEqual(["2 passed", "1 of 2 could not be checked", "1 of 3 failed", "Passed", "Failed"]);
     expect(groupCell(checked("c1", "p", "r"), "judge")).toBeNull();
   });
   test("a batch gives each case the verdict of all its runs, whichever pass is open", () => {

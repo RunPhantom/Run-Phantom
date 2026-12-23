@@ -137,9 +137,9 @@ export function withLateRuns(result: FixCheck, late: ReadonlySet<string>): FixCh
 }
 
 /** The judge is named when it is the reason, so that nobody looks for missing traces. */
-function undecided({ case: { rules }, checks }: CaseResult): string {
+function undecided({ case: { rules }, checks }: CaseResult, unproven: string | null): string {
   const open = checks.flatMap((check, index) => check.status === "inconclusive" ? [{ check, rule: rules[index] }] : []), judged = open.find(item => item.rule?.kind === "rubric" && item.check.source === "llm" && item.check.reason !== PENDING);
-  if (!judged) return "The run lacks the evidence that a check needs.";
+  if (!judged) return unproven ?? "The run lacks the evidence that a check needs.";
   return judged.check.requirements ? "The model judge could not tell whether every requirement is met." : `The model judge gave no answer. ${judged.check.reason}${/[.!?]$/.test(judged.check.reason) ? "" : "."}`;
 }
 export function fixCheck({ original, planned, repeats, before, codeAfter, rewritten }: FixCheckInput): FixCheck {
@@ -154,9 +154,9 @@ export function fixCheck({ original, planned, repeats, before, codeAfter, rewrit
     const problem = mismatch(first, repeat, used);
     if (!result || problem) return { runId, status: "inconclusive", failure: null, problem };
     used.add(result.runId);
-    const graded = caseVerdict(result), unproven = graded === "pass" ? repeat.unproven ?? null : null, status = unproven ? "inconclusive" : graded;
+    const graded = caseVerdict(result), unproven = graded === "fail" ? null : repeat.unproven ?? null, status = unproven ? "inconclusive" : graded;
     return { runId, status, failure: status === "fail" ? compareFailures({ ...original, result: first }, { ...repeat, result }) : null,
-      problem: unproven ?? (status === "inconclusive" ? undecided(result) : null) };
+      problem: unproven ?? (status === "inconclusive" ? undecided(result, repeat.unproven ?? null) : null) };
   });
 
   const versions = [...new Set([...repeats.map(({ code }) => code), codeAfter])].flatMap(code => code ? [code] : []);

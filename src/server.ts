@@ -27,6 +27,7 @@ import {
   insertSpan,
   getDbPath,
   getRuns,
+  ensureDatabaseFile,
   getDrizzleDb,
   closeDb,
   getRunWithSpans,
@@ -71,7 +72,7 @@ import { countRuns, listRuns, prepareRunCounts, prepareRunFacets, prepareRunList
 import { createSavedView, deleteSavedView, listSavedViews, savedViewsWithCounts, updateSavedView } from "./saved-views";
 import { RunsViewError, parseSavedViewCreate, parseSavedViewUpdate, runsListQuery } from "./saved-views-protocol";
 import { sliceSpanPayload } from "./payload-slice";
-import { startCodingHookOwner } from "./coding-hooks/owner";
+import { acquireCodingHookOwner, CodingHookOwnerRefusal, startCodingHookOwner } from "./coding-hooks/owner";
 import { CodingHookController } from "./coding-hooks/service";
 import { ClaudeHookManagement } from "./coding-hooks/management";
 import { executeHookManagement, parseHookManagementCommand } from "./coding-hooks/configuration";
@@ -770,7 +771,15 @@ export async function createServer(port: number, options: { comparisons?: Compar
     openSockets.add(socket);
     socket.once("close", () => openSockets.delete(socket));
   });
-  const hookOwner = await startCodingHookOwner(getDrizzleDb().$client, undefined, { contextTransport: true });
+  // The lock comes before the database, so that nobody deletes or updates the database while this daemon does.
+  const lease = await acquireCodingHookOwner(ensureDatabaseFile()).catch((error: unknown) => {
+    // Opening a path that is no usable database says more about it than the refusal of the lock.
+    if (error instanceof CodingHookOwnerRefusal && error.reason !== "occupied") getDrizzleDb();
+    throw error;
+  });
+  let database: ReturnType<typeof getDrizzleDb>["$client"];
+  try { database = getDrizzleDb().$client; } catch (error) { await lease.release(); throw error; }
+  const hookOwner = await startCodingHookOwner(database, undefined, { contextTransport: true }, lease);
   let hookController: CodingHookController;
   let clearingHooks = false;
   const hookManagementWork = new Set<Promise<void>>();
@@ -841,7 +850,8 @@ export async function createServer(port: number, options: { comparisons?: Compar
   }
   function recordTrace(body: Record<string, unknown>): void {
     const { updatedRunIds, spansPersisted } = persistParsedSpans(parseOtlpRequest(body));
-    broadcastTrace("spans", { runIds: updatedRunIds, count: spansPersisted });
+    // Lists of recent agent runs skip these, or one prompt run over a dataset would fill them.
+    broadcastTrace("spans", { runIds: updatedRunIds, count: spansPersisted, promptOnly: true });
   }
   hookController = new CodingHookController(hookOwner.store, runId => broadcastTrace("spans", { runIds: [runId] }));
 
@@ -1971,7 +1981,9 @@ export async function createServer(port: number, options: { comparisons?: Compar
   app.get("/api/runs/:id/outline", (req, res) => {
     const previewRaw = Number(req.query.payload_preview_chars ?? 80);
     const preview = Number.isFinite(previewRaw) ? previewRaw : 80;
-    const out = getRunOutline(req.params.id, preview);
+    const wanted = req.query.max_spans === undefined ? undefined : Number(req.query.max_spans);
+    if (wanted !== undefined && (!Number.isInteger(wanted) || wanted < 1)) { res.status(400).json({ error: "max_spans must be a whole number above 0" }); return; }
+    const out = getRunOutline(req.params.id, preview, wanted);
     if (!out.run) { res.status(404).json({ error: "Not found" }); return; }
     res.json(out);
   });

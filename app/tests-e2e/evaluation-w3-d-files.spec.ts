@@ -29,10 +29,10 @@ test("a CSV file becomes cases exactly as written, and every rejected line says 
   const row = page.getByRole("group", { name: "Check 1", exact: true });
   await row.getByRole("textbox").fill("order");
   await expect(check.getByRole("status")).toHaveText("3 ready · 1 rejected");
-  await page.getByRole("checkbox", { name: /contains the expected answer/ }).uncheck();
+  await page.getByLabel("Check on the expected answer").selectOption("none");
   await page.getByRole("button", { name: /^Remove check 1/ }).click();
   await expect(check.getByRole("button", { name: /^Import/ })).toHaveAccessibleDescription("Add at least one check. A case without checks cannot fail.");
-  await page.getByRole("checkbox", { name: /contains the expected answer/ }).check();
+  await page.getByLabel("Check on the expected answer").selectOption("contains");
   for (const leave of [page.getByRole("link", { name: "Reports", exact: true }), check.getByRole("button", { name: "Choose another file" })]) {
     await leave.click();
     const question = page.getByRole("alertdialog", { name: "Discard this import?" });

@@ -59,7 +59,7 @@ test("the editor builds a prompt, validates it and keeps the draft", async ({ pa
   await openPlayground(page, runPhantom.url);
 
   const model = page.getByRole("combobox", { name: "Model", exact: true });
-  await expect(model).toHaveValue("openai/gpt-5-nano");
+  await expect(model).toHaveValue("openai/gpt-5.4-nano");
 
   await page.getByRole("button", { name: "Run", exact: true }).click();
   await expect(page.locator("[data-playground-problem]")).toHaveText("Message 1 is empty. Write a user message or remove it.");
@@ -103,7 +103,7 @@ test("the editor builds a prompt, validates it and keeps the draft", async ({ pa
   await page.getByRole("textbox", { name: "Content of message 1" }).press(`${await modKey(page)}+Enter`);
   await expect.poll(() => requests.length).toBe(1);
   expect(requests[0]).toEqual({
-    targets: [{ provider: "openai", model: "gpt-5-nano" }], system: "Answer briefly.", stream: true,
+    targets: [{ provider: "openai", model: "gpt-5.4-nano" }], system: "Answer briefly.", stream: true,
     messages: [{ role: "user", content: "First question" }, { role: "user", content: "Another question" }],
     params: { maxOutputTokens: 1024 },
     tools: [{ name: "lookup_order", parameters: { type: "object", properties: { id: { type: "string" } } } }],
@@ -112,7 +112,7 @@ test("the editor builds a prompt, validates it and keeps the draft", async ({ pa
 
 test("without a saved key Run is disabled and says why", async ({ page, runPhantom }) => {
   const sent: string[] = []; page.on("request", request => { if (request.url().endsWith("/api/playground/runs")) sent.push(request.url()); });
-  await openPlayground(page, runPhantom.url, { ...baseDraft, messages: [{ id: "a", role: "user", content: "Hi" }], targets: [{ provider: "openai", model: "gpt-5-nano" }, { provider: "anthropic", model: "claude-haiku-4-5-20251001" }] });
+  await openPlayground(page, runPhantom.url, { ...baseDraft, messages: [{ id: "a", role: "user", content: "Hi" }], targets: [{ provider: "openai", model: "gpt-5.4-nano" }, { provider: "anthropic", model: "claude-haiku-4-5-20251001" }] });
   const model = page.getByRole("combobox", { name: "Model 1", exact: true });
   await expect(page.getByText("No key saved").first()).toBeVisible();
   await expect(page.locator("#playground-model-0-key").getByRole("link", { name: "Settings", exact: true })).toHaveAttribute("href", "/settings");
@@ -127,18 +127,18 @@ test("without a saved key Run is disabled and says why", async ({ page, runPhant
 
 test("an answer can be checked with a saved case and saved as a case", async ({ page, runPhantom }) => {
   await page.request.post(`${runPhantom.url}/api/evaluations/datasets/import`, { data: { format: "runphantom-evaluations/v1", name: "Support", cases: [{ name: "Greeting", input: "Hi", rules: [{ kind: "output", operation: "contains", value: "Hello" }, { kind: "tools", operation: "forbidden", names: ["refund"] }] }] } });
-  const request: PlaygroundRunRequest = { targets: [{ provider: "openai", model: "gpt-5-nano" }], system: "", messages: [{ role: "user", content: "Hi" }], params: { maxOutputTokens: 100 }, tools: [], stream: true, source: null };
-  const traceId = "c".repeat(32), result = callResult({ index: 0, provider: "openai", model: "gpt-5-nano", output: { text: "Hello there", toolCalls: [] }, runId: traceId, spanId: "d".repeat(16) }), now = Date.now();
+  const request: PlaygroundRunRequest = { targets: [{ provider: "openai", model: "gpt-5.4-nano" }], system: "", messages: [{ role: "user", content: "Hi" }], params: { maxOutputTokens: 100 }, tools: [], stream: true, source: null };
+  const traceId = "c".repeat(32), result = callResult({ index: 0, provider: "openai", model: "gpt-5.4-nano", output: { text: "Hello there", toolCalls: [] }, runId: traceId, spanId: "d".repeat(16) }), now = Date.now();
   const recorded = await page.request.post(`${runPhantom.url}/v1/traces`, { data: buildPlaygroundOtlp({ request, target: request.targets[0]!, comparisonId: "c", ids: { traceId, rootSpanId: "e".repeat(16), llmSpanId: "d".repeat(16) }, call: { result, startedAt: now - 1200, endedAt: now, sent: { maxOutputTokens: 100, temperature: null, reasoningEffort: null } } }) }); expect(recorded.ok()).toBe(true);
   await mockRuns(page, () => ({ body: sse([["start", { comparisonId: "c", targets: [] }], ["result", result], ["done", { comparisonId: "c" }]]) }));
-  await openPlayground(page, runPhantom.url, { ...baseDraft, messages: [{ id: "a", role: "user", content: "Hi" }], targets: [{ provider: "openai", model: "gpt-5-nano" }] });
+  await openPlayground(page, runPhantom.url, { ...baseDraft, messages: [{ id: "a", role: "user", content: "Hi" }], targets: [{ provider: "openai", model: "gpt-5.4-nano" }] });
   await expect(page.getByRole("region", { name: "Apply checks" })).toHaveCount(0);
   await page.getByRole("button", { name: "Run", exact: true }).click(); await page.getByRole("button", { name: "Apply 2 checks", exact: true }).click();
-  const checks = page.getByRole("article", { name: "Checks for GPT-5 nano" }).getByRole("listitem");
+  const checks = page.getByRole("article", { name: "Checks for GPT-5.4 nano" }).getByRole("listitem");
   await expect(checks.nth(0)).toContainText("Passed"); await expect(checks.nth(1)).toContainText("Could not check");
   expect((await page.locator("[data-playground-column='0']").boundingBox())!.height).toBeGreaterThan(400);
   for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 844 }); expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width); }
-  await page.getByRole("link", { name: "Save the answer from GPT-5 nano as a case" }).click(); await expect(page).toHaveURL(new RegExp(`/evaluations/cases/new\\?runId=${traceId}`)); await page.getByRole("radio", { name: "From the run" }).click(); await expect(page.getByRole("region", { name: "From the run", exact: true })).toContainText("Hello there");
+  await page.getByRole("link", { name: "Save the answer from GPT-5.4 nano as a case" }).click(); await expect(page).toHaveURL(new RegExp(`/evaluations/cases/new\\?runId=${traceId}`)); await page.getByRole("radio", { name: "From the run" }).click(); await expect(page.getByRole("region", { name: "From the run", exact: true })).toContainText("Hello there");
   await page.goBack(); await page.getByRole("button", { name: "Run", exact: true }).click(); await expect(page.getByRole("region", { name: "Apply checks" })).toBeVisible();
   await page.request.post(`${runPhantom.url}/api/clear`, { data: {} }); await expect(page.getByRole("region", { name: "Apply checks" })).toHaveCount(0); await expect(page.getByRole("link", { name: /as a case$/ })).toHaveCount(0);
 });
@@ -154,7 +154,7 @@ test("a key from the daemon's environment is named by its variable, never shown"
   await openPlayground(page, runPhantom.url);
 
   const model = page.getByRole("combobox", { name: "Model", exact: true });
-  await expect(model).toHaveValue("openai/gpt-5-nano");
+  await expect(model).toHaveValue("openai/gpt-5.4-nano");
   await expect(page.locator("#playground-model-0-key")).toHaveText("Using OPENAI_API_KEY from the environment");
   await expect(model).toHaveAttribute("aria-describedby", "playground-model-0-key");
   await expect(page.getByText("No key saved")).toHaveCount(0);
@@ -176,12 +176,12 @@ test("compare runs stream into side-by-side columns with metrics, run links and 
         ["delta", { index: 1, text: "tool call." }],
         ["result", callResult({ index: 1, provider: "anthropic", model: "claude-haiku-4-5-20251001", output: { text: "Tracing records each tool call.", toolCalls: [] }, usage: { inputTokens: 21, outputTokens: 34, cachedInputTokens: 0, cacheWriteInputTokens: 0, reasoningTokens: null, totalTokens: 55 }, latencyMs: 1000, timeToFirstTokenMs: 684 })],
         ["delta", { index: 0, text: "step." }],
-        ["result", callResult({ index: 0, provider: "openai", model: "gpt-5-nano", responseModel: "gpt-5-nano-2025-08-07", output: { text: "Tracing shows each step.", toolCalls: [] } })],
+        ["result", callResult({ index: 0, provider: "openai", model: "gpt-5.4-nano", responseModel: "gpt-5.4-nano-2026-03-17", output: { text: "Tracing shows each step.", toolCalls: [] } })],
         ["done", { comparisonId: "cmp-1" }],
       ]),
     };
   });
-  await openPlayground(page, runPhantom.url, { ...baseDraft, messages: [{ id: "a", role: "user", content: "Why trace agents?" }], targets: [{ provider: "openai", model: "gpt-5-nano" }] });
+  await openPlayground(page, runPhantom.url, { ...baseDraft, messages: [{ id: "a", role: "user", content: "Why trace agents?" }], targets: [{ provider: "openai", model: "gpt-5.4-nano" }] });
 
   await page.getByRole("button", { name: "2 models", exact: true }).click();
   await expect(page.getByRole("button", { name: "2 models", exact: true })).toHaveAttribute("aria-pressed", "true");
@@ -191,7 +191,7 @@ test("compare runs stream into side-by-side columns with metrics, run links and 
   await page.getByRole("button", { name: "Run 2 models", exact: true }).click();
 
   const first = page.locator("[data-playground-column='0']"), other = page.locator("[data-playground-column='1']");
-  await expect(first.getByRole("heading", { name: /GPT-5 nano/ })).toBeVisible();
+  await expect(first.getByRole("heading", { name: /GPT-5\.4 nano/ })).toBeVisible();
   await expect(other.getByRole("heading", { name: /Claude Haiku 4\.5/ })).toBeVisible();
   await expect(first.locator("[data-playground-output]")).toHaveText("Tracing shows each step.");
   await expect(other.locator("[data-playground-output]")).toHaveText("Tracing records each tool call.");
@@ -201,10 +201,10 @@ test("compare runs stream into side-by-side columns with metrics, run links and 
   await expect(metrics).toContainText("684ms");
   await expect(metrics).toContainText("21 in · 34 out");
   await expect(metrics).toContainText("$0.00019");
-  await expect(first.locator("[data-playground-metrics]")).toContainText("gpt-5-nano-2025-08-07");
+  await expect(first.locator("[data-playground-metrics]")).toContainText("gpt-5.4-nano-2026-03-17");
   await expect(first.getByRole("link", { name: /^Open run 00000000/ })).toHaveAttribute("href", "/runs/00000000aaaaaaaabbbbbbbbcccccccc/span/1234567890abcdef");
   await expect(page.getByRole("status").filter({ hasText: "Finished. All 2 models answered." })).toBeAttached();
-  expect(requests[0]!.targets).toEqual([{ provider: "openai", model: "gpt-5-nano" }, { provider: "anthropic", model: "claude-haiku-4-5-20251001" }]);
+  expect(requests[0]!.targets).toEqual([{ provider: "openai", model: "gpt-5.4-nano" }, { provider: "anthropic", model: "claude-haiku-4-5-20251001" }]);
 
   await page.getByRole("button", { name: "Show differences" }).click();
   const diff = other.locator("[data-playground-diff]");
@@ -229,13 +229,13 @@ test("provider failures read as plain errors with the next step", async ({ page,
     : reply === "quota" ? {
       body: sse([
         ["start", { comparisonId: "q", targets: [] }],
-        ["result", callResult({ index: 0, provider: "openai", model: "gpt-5-nano", status: "error", finishReason: "error", output: { text: "", toolCalls: [] }, error: { kind: "quota", message: "OpenAI says this account has no quota left.", providerMessage: "You exceeded your current quota.", httpStatus: 429, retryable: false } })],
+        ["result", callResult({ index: 0, provider: "openai", model: "gpt-5.4-nano", status: "error", finishReason: "error", output: { text: "", toolCalls: [] }, error: { kind: "quota", message: "OpenAI says this account has no quota left.", providerMessage: "You exceeded your current quota.", httpStatus: 429, retryable: false } })],
         ["done", { comparisonId: "q" }],
       ]),
     } : {
       body: sse([
         ["start", { comparisonId: "e", targets: [] }],
-        ["result", callResult({ index: 0, provider: "openai", model: "gpt-5-nano", status: "error", finishReason: "error", output: { text: "", toolCalls: [] }, usage: { inputTokens: null, outputTokens: null, cachedInputTokens: null, cacheWriteInputTokens: null, reasoningTokens: null, totalTokens: null }, timeToFirstTokenMs: null, error: { kind: "auth", message: "OpenAI rejected the API key in OPENAI_API_KEY.", providerMessage: "Incorrect API key provided: sk-…", httpStatus: 401, retryable: false, key: { source: "env", envVar: "OPENAI_API_KEY" } } })],
+        ["result", callResult({ index: 0, provider: "openai", model: "gpt-5.4-nano", status: "error", finishReason: "error", output: { text: "", toolCalls: [] }, usage: { inputTokens: null, outputTokens: null, cachedInputTokens: null, cacheWriteInputTokens: null, reasoningTokens: null, totalTokens: null }, timeToFirstTokenMs: null, error: { kind: "auth", message: "OpenAI rejected the API key in OPENAI_API_KEY.", providerMessage: "Incorrect API key provided: sk-…", httpStatus: 401, retryable: false, key: { source: "env", envVar: "OPENAI_API_KEY" } } })],
         ["result", callResult({ index: 1, provider: "anthropic", model: "claude-haiku-4-5-20251001", status: "error", finishReason: "error", output: { text: "", toolCalls: [] }, usage: { inputTokens: null, outputTokens: null, cachedInputTokens: null, cacheWriteInputTokens: null, reasoningTokens: null, totalTokens: null }, error: { kind: "rate_limit", message: "Anthropic is rate limiting this key.", providerMessage: null, httpStatus: 429, retryable: true } })],
         ["result", callResult({ index: 2, provider: "gemini", model: "gemini-2.5-flash", status: "error", finishReason: "error", output: { text: "", toolCalls: [] }, usage: { inputTokens: null, outputTokens: null, cachedInputTokens: null, cacheWriteInputTokens: null, reasoningTokens: null, totalTokens: null }, runId: null, spanId: null, error: { kind: "invalid_model", message: "Google Gemini does not offer gemini-2.5-flash to this API key.", providerMessage: "This model models/gemini-2.5-flash is no longer available to new users.", httpStatus: 404, retryable: false } })],
         ["done", { comparisonId: "e" }],
@@ -243,7 +243,7 @@ test("provider failures read as plain errors with the next step", async ({ page,
     });
   await openPlayground(page, runPhantom.url, {
     ...baseDraft, messages: [{ id: "a", role: "user", content: "Hello" }],
-    targets: [{ provider: "openai", model: "gpt-5-nano" }, { provider: "anthropic", model: "claude-haiku-4-5-20251001" }, { provider: "gemini", model: "gemini-2.5-flash" }],
+    targets: [{ provider: "openai", model: "gpt-5.4-nano" }, { provider: "anthropic", model: "claude-haiku-4-5-20251001" }, { provider: "gemini", model: "gemini-2.5-flash" }],
   });
   await page.getByRole("button", { name: "Run 3 models", exact: true }).click();
 
@@ -312,25 +312,25 @@ test("Open in Playground fills the editor from a captured model call", async ({ 
 
 test("Open in Playground names the captured model when it opens on a different one", async ({ page, runPhantom }) => {
   await page.route("**/api/playground/draft-from-span/**", route => route.fulfill({ json: {
-    provider: "openai", model: "gpt-5-nano", capturedProvider: "openai", capturedModel: "gpt-5-nano-doesnotexist", modelSubstituted: true,
+    provider: "openai", model: "gpt-5.4-nano", capturedProvider: "openai", capturedModel: "gpt-5.4-nano-doesnotexist", modelSubstituted: true,
     system: "", messages: [{ role: "user", content: "Where is order A1002?" }], params: { maxOutputTokens: 1024 }, tools: [],
-    source: { runId: "run_missing_model", spanId: "span_missing_model", runName: "Where is order A1002?", spanName: "chat gpt-5-nano-doesnotexist", format: "otel-genai" },
-    warnings: ["gpt-5-nano-doesnotexist is not available in the Playground, so gpt-5-nano was selected instead.", "Reasoning blocks from the captured call were left out."],
+    source: { runId: "run_missing_model", spanId: "span_missing_model", runName: "Where is order A1002?", spanName: "chat gpt-5.4-nano-doesnotexist", format: "otel-genai" },
+    warnings: ["gpt-5.4-nano-doesnotexist is not available in the Playground, so gpt-5.4-nano was selected instead.", "Reasoning blocks from the captured call were left out."],
   } }));
   await page.goto(`${runPhantom.url}/playground?span=span_missing_model&run=run_missing_model`);
 
   const banner = page.locator("[data-playground-opened-from]");
   await expect(banner.locator("[data-playground-model-substituted]")).toHaveText(
-    "Different model. This step called gpt-5-nano-doesnotexist, which the Playground does not offer, so it opened on GPT-5 nano instead. Results can differ from the captured call.",
+    "Different model. This step called gpt-5.4-nano-doesnotexist, which the Playground does not offer, so it opened on GPT-5.4 nano instead. Results can differ from the captured call.",
   );
   await expect(banner).not.toContainText("is not available in the Playground");
   await expect(banner).toContainText("Reasoning blocks from the captured call were left out.");
-  await expect(page.getByRole("combobox", { name: "Model", exact: true })).toHaveValue("openai/gpt-5-nano");
+  await expect(page.getByRole("combobox", { name: "Model", exact: true })).toHaveValue("openai/gpt-5.4-nano");
 });
 
 function recordedPlaygroundRun(comparisonId: string, index: number, target: { provider: "openai" | "anthropic"; model: string }, ids: { traceId: string; rootSpanId: string; llmSpanId: string }) {
   const request: PlaygroundRunRequest = {
-    targets: [{ provider: "openai", model: "gpt-5-nano" }, { provider: "anthropic", model: "claude-haiku-4-5-20251001" }],
+    targets: [{ provider: "openai", model: "gpt-5.4-nano" }, { provider: "anthropic", model: "claude-haiku-4-5-20251001" }],
     system: "Answer in one line.", messages: [{ role: "user", content: "Which order is late?" }],
     params: { maxOutputTokens: 300 }, tools: [], stream: true, source: null,
   };
@@ -347,18 +347,18 @@ function recordedPlaygroundRun(comparisonId: string, index: number, target: { pr
 test("History lists compare runs in column order and loads them back into the editor", async ({ page, runPhantom }) => {
   for (const body of [
     recordedPlaygroundRun("cmp-history", 1, { provider: "anthropic", model: "claude-haiku-4-5-20251001" }, { traceId: "b1".repeat(16), rootSpanId: "b2".repeat(8), llmSpanId: "b3".repeat(8) }),
-    recordedPlaygroundRun("cmp-history", 0, { provider: "openai", model: "gpt-5-nano" }, { traceId: "a1".repeat(16), rootSpanId: "a2".repeat(8), llmSpanId: "a3".repeat(8) }),
+    recordedPlaygroundRun("cmp-history", 0, { provider: "openai", model: "gpt-5.4-nano" }, { traceId: "a1".repeat(16), rootSpanId: "a2".repeat(8), llmSpanId: "a3".repeat(8) }),
   ]) expect((await page.request.post(`${runPhantom.url}/v1/traces`, { data: body })).status()).toBe(200);
 
   await openPlayground(page, runPhantom.url, { ...baseDraft, reasoningEffort: "high", messages: [{ id: "a", role: "user", content: "Something else" }], targets: [{ provider: "gemini", model: "gemini-3.8-flash" }] });
   await page.getByRole("button", { name: "History" }).click();
   const row = page.locator("[data-playground-history='cmp-history']");
-  await expect(row.locator("[data-playground-history-models]")).toHaveText("gpt-5-nano · claude-haiku-4-5-20251001");
+  await expect(row.locator("[data-playground-history-models]")).toHaveText("gpt-5.4-nano · claude-haiku-4-5-20251001");
   await expect(row).toContainText("2 models compared");
   await row.getByRole("button", { name: "Load" }).click();
 
   await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.getByRole("combobox", { name: "Model 1", exact: true })).toHaveValue("openai/gpt-5-nano");
+  await expect(page.getByRole("combobox", { name: "Model 1", exact: true })).toHaveValue("openai/gpt-5.4-nano");
   await expect(page.getByRole("combobox", { name: "Model 2", exact: true })).toHaveValue("anthropic/claude-haiku-4-5-20251001");
   await expect(page.getByLabel("System")).toHaveValue("Answer in one line.");
   await expect(page.getByRole("textbox", { name: "Content of message 1" })).toHaveValue("Which order is late?");
@@ -374,7 +374,7 @@ test("Open in Playground offers the replaced draft back", async ({ page, runPhan
   }, { timeout: 30_000 }).toBe(true);
   await openPlayground(page, runPhantom.url, {
     ...baseDraft, system: "My own prompt", messages: [{ id: "a", role: "user", content: "Keep me" }],
-    targets: [{ provider: "openai", model: "gpt-5-nano" }, { provider: "anthropic", model: "claude-haiku-4-5-20251001" }],
+    targets: [{ provider: "openai", model: "gpt-5.4-nano" }, { provider: "anthropic", model: "claude-haiku-4-5-20251001" }],
   });
   await page.goto(`${runPhantom.url}/playground?span=demo_triage_llm-2&run=demo_triage`);
   const banner = page.locator("[data-playground-opened-from]");

@@ -4,7 +4,9 @@ import { ApiError } from "../../api/request";
 import { useRunPhantomConnected, useRunPhantomEvent } from "../../hooks/use-runphantom-ws";
 import { useWarnBeforeUnload } from "./unsaved-work";
 
-export type ReviewDraft = Pick<Review, "rating" | "note">;
+export type FinishedReview = Pick<Review, "rating" | "note">;
+/** Empty until the reviewer chooses, so that saving never records a rating nobody gave. */
+export interface ReviewDraft { rating: Review["rating"] | ""; note: string }
 interface ExperimentReview { caseId: string; drafts: ReadonlyMap<string, ReviewDraft> }
 type Reviews = ReadonlyMap<string, ExperimentReview>;
 
@@ -64,7 +66,7 @@ export function useExperimentReview(experimentId: string) {
   const selectCase = useCallback((id: string) => update(experimentId, review => ({ ...review, caseId: id })), [experimentId, update]);
   const setDraft = useCallback((id: string, draft: ReviewDraft) => update(experimentId, review => {
     const next = new Map(review.drafts);
-    if (draft.rating === "pass" && !draft.note) next.delete(id);
+    if (!draft.rating && !draft.note) next.delete(id);
     else next.set(id, draft);
     return { ...review, drafts: next };
   }), [experimentId, update]);

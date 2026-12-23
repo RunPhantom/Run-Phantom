@@ -5,7 +5,7 @@ import type { Server } from "node:http";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import express from "express";
-import { clearAll, closeDb, getDrizzleDb } from "../src/db";
+import { clearAll, closeDb, getDrizzleDb, runInTransaction } from "../src/db";
 import { createAExtension } from "../src/evaluations/extensions/a";
 import type { ExtensionContext } from "../src/evaluations/extensions/types";
 import { loadSnapshot } from "../src/evaluations/loader";
@@ -17,13 +17,14 @@ import { evaluateRule } from "../src/evaluations/rules";
 import { createEvaluationService, type EvaluationService } from "../src/evaluations/service";
 import { EVALUATION_TOOLS } from "../src/mcp/evaluation-tools";
 import { parseOtlpRequest } from "../src/parse";
+import { skipDiskFlushes } from "./helpers/skip-disk-flushes";
 
 /** Everything here goes through the parser, the database and the loader, because that is where evidence gets lost. */
 let directory: string, previous: string | undefined, service: EvaluationService, server: Server, base: string;
 const sql = () => getDrizzleDb().$client;
 beforeAll(() => {
   directory = mkdtempSync(path.join(tmpdir(), "rp-w3-a-")); previous = process.env.RUNPHANTOM_DB_PATH;
-  closeDb(); process.env.RUNPHANTOM_DB_PATH = path.join(directory, "evaluations.db"); getDrizzleDb();
+  closeDb(); process.env.RUNPHANTOM_DB_PATH = path.join(directory, "evaluations.db"); skipDiskFlushes(getDrizzleDb().$client);
 });
 beforeEach(async () => {
   clearAll(); service = createEvaluationService();
@@ -48,9 +49,10 @@ function capture(runId: string, steps: Step[], times: { startedAt?: number } = {
     traceId: runId, spanId: id, parentSpanId: id === "root" ? undefined : parent, name: id, status: { code }, startTimeUnixNano: String(start * 1_000_000), endTimeUnixNano: String(end * 1_000_000),
     attributes: listed(Object.entries(attributes)), ...(droppedEventsCount === undefined ? {} : { droppedEventsCount }), ...(droppedAttributesCount === undefined ? {} : { droppedAttributesCount }),
     ...(events ? { events: events.map(event => ({ ...event, timeUnixNano: "1", attributes: listed(event.attributes) })) } : {}) })) }] }] });
-  sql().query("INSERT INTO runs(id,name,started_at,last_updated_at) VALUES(?,?,?,10)").run(runId, runId, times.startedAt ?? 1);
+  // One transaction for each batch, as in the daemon. A commit for every span flushed the disk 4,000 times in one test.
+  runInTransaction(() => { sql().query("INSERT INTO runs(id,name,started_at,last_updated_at) VALUES(?,?,?,10)").run(runId, runId, times.startedAt ?? 1);
   for (const span of parsed) sql().query(`INSERT INTO spans(run_id,id,parent_span_id,name,span_type,status,input_payload,output_payload,start_time_ms,end_time_ms,attributes,otlp_evidence) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`)
-    .run(runId, span.spanId, span.parentSpanId ?? null, span.name, span.spanType, span.status ?? null, span.inputPayload ?? null, span.outputPayload ?? null, span.startTimeMs, span.endTimeMs, JSON.stringify(span.attributes), JSON.stringify(span.otlpEvidence));
+    .run(runId, span.spanId, span.parentSpanId ?? null, span.name, span.spanType, span.status ?? null, span.inputPayload ?? null, span.outputPayload ?? null, span.startTimeMs, span.endTimeMs, JSON.stringify(span.attributes), JSON.stringify(span.otlpEvidence)); });
 }
 const INPUT = "Refund order 4471", REPLY = "I refunded $129.";
 const agent = (more: Partial<Step> = {}): Step => ({ id: "root", attributes: { "runphantom.span.kind": "agent_root", "runphantom.input": INPUT, "runphantom.output": REPLY }, ...more });
@@ -88,6 +90,8 @@ describe("a tool that the model asked for and no step shows", () => {
     for (const rule of never) expect([rule, evaluateRule(rule, captured).status]).toEqual([rule, "inconclusive"]);
   });
   describe("one tool has a step and another only a trace of its request", () => {
+    /** Limits on every tool that one call already exceeds. */
+    const brokenByLookup = new Set(never.filter(rule => rule.kind === "budget" || rule.kind === "limit" && rule.tool === undefined));
     const asked = (text = "") => JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: text }, { type: "tool_call", id: "c1", name: "lookup", arguments: {} }, { type: "tool_call", id: "c2", name: "issue_refund", arguments: {} }] }]);
     const lookup: Step = { id: "lookup", start: 10, end: 20, attributes: { "gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": "lookup", "gen_ai.tool.call.arguments": "{}" } };
     const event = (name: string, attributes: Record<string, Value>): Event => ({ name, attributes: Object.entries(attributes) });
@@ -111,7 +115,7 @@ describe("a tool that the model asked for and no step shows", () => {
         if (payload) sql().query("UPDATE spans SET output_payload=? WHERE id='ask'").run(payload);
         const captured = loadSnapshot("run");
         // The step that is recorded may still break a rule by itself.
-        for (const rule of never) expect([rule, evaluateRule(rule, captured).status]).toEqual([rule, steps.length > 2 && rule.kind === "budget" ? "fail" : "inconclusive"]);
+        for (const rule of never) expect([rule, evaluateRule(rule, captured).status]).toEqual([rule, steps.length > 2 && brokenByLookup.has(rule) ? "fail" : "inconclusive"]);
       }
     });
     test("one request that is described in several places counts once", () => {

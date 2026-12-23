@@ -11,6 +11,7 @@ import { fmtCost } from "../../utils/costs";
 import { runPath, traceSpanPath } from "../../utils/navigation";
 import { useRunStatus } from "../../hooks/use-run-status";
 import type { FailureGroup, FailureReport } from "../../../../src/evaluations/protocol";
+import { readableName } from "../../components/evaluations/live-model";
 import { groupReason, nothingOpen, openGroups } from "./failure-groups";
 import { WINDOW_COPY, bucketTitle, formatRate, formatTokens, runsLink, sumKnown } from "./home-model";
 
@@ -172,15 +173,15 @@ function FailureGroups({ report, window }: { report: FailureReport; window: Over
               <span className="min-w-0 flex-1">
                 <span className="flex items-baseline justify-between gap-3">
                   <span className="flex min-w-0 items-baseline gap-2">
-                    <span className="truncate font-mono text-12 font-medium text-rp-ink" title={group.step}>{group.step}</span>
+                    <span className="truncate font-mono text-12 font-medium text-rp-ink" title={readableName(group.step)}>{readableName(group.step)}</span>
                     {group.state === "returned" && <span className="shrink-0 rounded-sm bg-rp-warning-soft px-1 text-11 font-medium text-rp-warning">Came back</span>}
                   </span>
                   <span className="shrink-0 font-mono text-12 text-rp-ink-subtle"><span className="text-rp-danger">{plural(group.runs, "run")}</span> · {ago(group.lastSeen)}</span>
                 </span>
-                <span className="line-clamp-2 text-12 text-rp-ink-subtle [overflow-wrap:anywhere]" title={`${group.agent} · ${groupReason(group)}`}><span className="text-rp-ink-muted">{group.agent}</span> · {groupReason(group)}</span>
+                <span className="line-clamp-2 text-12 text-rp-ink-subtle [overflow-wrap:anywhere]" title={`${readableName(group.agent)} · ${groupReason(group)}`}><span className="text-rp-ink-muted">{readableName(group.agent)}</span> · {groupReason(group)}</span>
               </span>
             </GroupRow>
-            {group.exampleRunIds[0] ? <FailureActions runId={group.exampleRunIds[0]} subject={`${group.agent}, ${group.step}`} />
+            {group.exampleRunIds[0] ? <FailureActions runId={group.exampleRunIds[0]} subject={`${readableName(group.agent)}, ${readableName(group.step)}`} />
               : <p className="ml-[26px] text-12 text-rp-ink-subtle">Its runs are no longer stored.</p>}
           </li>
         ))}

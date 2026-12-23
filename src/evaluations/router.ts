@@ -1,6 +1,10 @@
+import { listWithBatches } from "./case-history";
 import express, { type Request, type Response, type NextFunction } from "express";
 import type { EvaluationService } from "./service";
 import { parseId, parseVersion, EvaluationError } from "./validation";
+import { changedRuns } from "./late-steps";
+import type { ExperimentDetail } from "./protocol";
+import { getDrizzleDb } from "../db";
 import { loadSnapshot, listResponseSpans } from "./loader";
 import { previewCandidates, snapshotTag } from "./candidates";
 import { approvedFor, resolveBaseline } from "./baselines";
@@ -9,7 +13,7 @@ import * as store from "./store";
 import { redactText } from "../verification/serialization";
 import { evaluationReportJUnit } from "./report";
 import { DATASET_FILE_FORMAT } from "./dataset-file";
-import { exportFile, importFile } from "./dataset-file-store";
+import { exportFile, exportFileIfPrepared, importFile } from "./dataset-file-store";
 import { releaseReport } from "./release-report";
 import { analyzeTrials, parseTrialSelection } from "./trials";
 import { analyzeScoreDistribution, parseDistributionRequest } from "./distributions";
@@ -53,11 +57,12 @@ export function createEvaluationRouter(service: EvaluationService, evidence?: { 
   router.get("/datasets/:id/candidates", candidates);
   router.post("/datasets/:id/candidates", candidates);
   router.get("/datasets/:id/export", route((req, res) => {
-    if (req.query.format === "v2") { res.json(exportFile(parseId(req.params.id), version(req.query.version))); return; }
+    if (req.query.format === "v2") { res.json((req.query.ifPrepared === "1" ? exportFileIfPrepared : exportFile)(parseId(req.params.id), version(req.query.version))); return; }
     res.json(service.exportDataset(parseId(req.params.id), version(req.query.version)));
   }));
   router.get("/datasets/:id", route((req, res) => res.json(store.getRevision(parseId(req.params.id), version(req.query.version)))));
   router.put("/datasets/:id", route((req, res) => res.status(201).json(service.updateDataset(parseId(req.params.id), req.body))));
+  router.post("/datasets/:id/restore", route((req, res) => res.status(201).json(service.restoreRevision(parseId(req.params.id), req.body))));
   router.delete("/datasets/:id", route((req, res) => { store.deleteDataset(parseId(req.params.id)); res.status(204).end(); }));
   router.get("/runs/:id/snapshot", route((req, res) => {
     res.setHeader("Cache-Control", "no-store");
@@ -65,7 +70,7 @@ export function createEvaluationRouter(service: EvaluationService, evidence?: { 
     res.json({ ...snapshot, snapshotTag: snapshotTag(snapshot) });
   }));
   router.get("/runs/:id/response-spans", route((req, res) => res.json(listResponseSpans(parseId(req.params.id)))));
-  router.get("/experiments", route((_req, res) => res.json(store.listExperiments())));
+  router.get("/experiments", route((_req, res) => res.json(listWithBatches())));
   router.get("/runs/:id/scenario-turns", route((req, res) => {
     res.setHeader("Cache-Control", "no-store");
     if (!evidence || !isLoopbackRemoteAddress(req.socket.remoteAddress)) throw new EvaluationError("A local workspace is required.", 403);
@@ -91,7 +96,10 @@ export function createEvaluationRouter(service: EvaluationService, evidence?: { 
     const candidate = parseId(req.query.candidate);
     res.json(service.compare(resolveBaseline(req.query.baseline, candidate), candidate));
   }));
-  router.get("/experiments/:id", route((req, res) => res.json(service.getExperiment(parseId(req.params.id)))));
+  router.get("/experiments/:id", route((req, res) => {
+    const experiment = service.getExperiment(parseId(req.params.id)), changed = changedRuns(getDrizzleDb().$client, experiment);
+    res.json({ ...experiment, ...(changed.length ? { changedRuns: changed } : {}) } satisfies ExperimentDetail);
+  }));
   router.get("/experiments/:id/report", route((req, res) => {
     const format = req.query.format ?? "json";
     if (format !== "json" && format !== "junit" && format !== "markdown") throw new EvaluationError("format must be json, junit or markdown");
@@ -100,7 +108,7 @@ export function createEvaluationRouter(service: EvaluationService, evidence?: { 
     if (req.query.include !== undefined && (req.query.include !== "metrics" || format !== "json" || !baseline)) {
       throw new EvaluationError("include=metrics requires a baseline and JSON format");
     }
-    const report = service.report(id, baseline, format === "markdown" || req.query.include === "metrics");
+    const report = service.report(id, baseline, format === "markdown" || req.query.include === "metrics", req.query.baseline === "approved");
     res.setHeader("Cache-Control", "no-store");
     if (format === "junit") res.type("application/xml").send(evaluationReportJUnit(report));
     else if (format === "markdown") res.type("text/markdown").send(releaseReport(report).markdown);

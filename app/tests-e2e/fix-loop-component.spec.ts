@@ -30,6 +30,25 @@ test("says what will happen before it runs anything, and sends exactly that", as
   expect(starts(sent)).toEqual([{ method: "POST", path: "/fix-checks", body: { source: { kind: "experiment", experimentId: "experiment-1", caseId: "case-1" }, runs: 3, operationKey: expect.any(String), allowSideEffects: true } }]);
 });
 
+for (const own of [true, false]) test(`an agent that Run Phantom cannot start gets a command for the terminal, ${own ? "for the person's own command" : "without a registered agent"}`, async ({ page, context }, info) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const command = "runphantom eval prove --experiment experiment-1 --case case-1 -- YOUR_COMMAND", problem = own ? "Your own command (bun agent.ts) made this run, so only you can start it again. Run it from your terminal." : "Run Phantom does not know how to run support-agent. In your coding agent, open the repository of this agent and run /setup-agent-replay. Then try again. Or run your agent from your terminal.";
+  const answers: Answers = { plan: plan({ agentReady: false, problem, terminal: { command, own } }) }, sent = await open(page, answers);
+  await page.getByRole("button", { name: "Check my fix" }).click();
+  const terminal = panel(page).getByRole("group", { name: "From your terminal" });
+  await expect(terminal).toContainText(problem); await expect(terminal).toContainText(own ? "with the whole command as you used it" : "with the command that starts your agent, such as bun agent.ts");
+  await expect(terminal).toContainText("It asks before it runs your agent 5 times.");
+  await expect(panel(page).getByRole("button", { name: /^Run my agent/ })).toHaveCount(0);
+  await panel(page).getByLabel("How many times").selectOption("3");
+  await terminal.getByRole("button", { name: "Copy command" }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("runphantom eval prove --experiment experiment-1 --case case-1 --runs 3 -- YOUR_COMMAND");
+  for (const width of [390, 1440]) { await page.setViewportSize({ width, height: 900 }); expect(await page.evaluate("document.scrollingElement.scrollWidth <= innerWidth + 1")).toBe(true); await page.screenshot({ path: info.outputPath(`terminal-${width}.png`) }); }
+  expect(starts(sent)).toEqual([]);
+  // The answer of the command appears here once the person comes back to the page.
+  Object.assign(answers, { overview: overview({ checks: [listed(states.fixed)] }), check: states.fixed }); await page.evaluate(() => { document.dispatchEvent(new Event("visibilitychange")); });
+  await expect(panel(page)).toContainText("Latest check, for the case");
+});
+
 test("a model judge needs its own agreement, for the number of calls shown", async ({ page }) => {
   const sent = await open(page, { plan: judged });
   await page.getByRole("button", { name: "Check my fix" }).click();
@@ -191,7 +210,7 @@ test("says which other check is running and leads to it", async ({ page }) => {
   await open(page, { plan: plan({ busy: { id: "check-1", runId: "run-1", runName: "Cancel order 18" } }), check: states.running });
   await page.getByRole("button", { name: "Check my fix" }).click();
   await expect(panel(page).getByRole("button", { name: /^Run my agent/ })).toBeDisabled();
-  await expect(panel(page)).toContainText("A fix check of Cancel order 18 is running.");
+  await expect(panel(page)).toContainText("A fix check of “Cancel order 18” is running.");
   await panel(page).getByRole("button", { name: "Open that check" }).click();
   await expect(panel(page).getByRole("heading", { name: "Run 3 of 5" })).toBeFocused();
   await expect(panel(page).getByRole("button", { name: "Stop" })).toBeEnabled();
@@ -377,4 +396,21 @@ test("a check that starts elsewhere does not take the form away", async ({ page 
   await page.evaluate(() => { window.dispatchEvent(new Event("visibilitychange")); });
   await expect(page.getByRole("button", { name: "Checking the fix", includeHidden: true })).toHaveCount(1);
   await expect(panel(page).locator("textarea:focus")).toHaveValue("paid");
+});
+
+test("check again asks the question on screen, and what was written is put aside", async ({ page }) => {
+  const own = { ...states.own, id: "check-own", planned: 3 }, answers: Answers = { overview: overview({ sources: [source], checks: [listed(own)] }), check: own };
+  await open(page, answers);
+  await page.getByRole("button", { name: "1 case left to check" }).click();
+  await panel(page).getByRole("radio", { name: /Other checks/ }).check();
+  await panel(page).getByRole("button", { name: "Add check" }).click();
+  await page.getByRole("dialog", { name: "Add a check" }).getByRole("button", { name: /^A tool is never called/ }).click();
+  await panel(page).getByRole("button", { name: "Open it" }).click();
+  await panel(page).getByRole("button", { name: "Check again" }).click();
+  await expect(panel(page).getByRole("radio", { name: /Other checks/ })).toBeChecked();
+  await expect(panel(page).getByLabel("How many times")).toHaveValue("3");
+  await expect(panel(page).getByText("Response contains “Shall I”", { exact: true })).toBeVisible();
+  await expect(panel(page).getByRole("button", { name: /^Remove check/ })).toHaveCount(2);
+  await panel(page).getByRole("button", { name: "Swap them back" }).click();
+  await expect(panel(page).getByText("Response contains “Shall I”", { exact: true })).toHaveCount(0);
 });

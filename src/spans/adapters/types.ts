@@ -15,6 +15,8 @@ export interface AdapterInput {
   traceId?: string;
   spanId?: string;
   otlpEvidence?: OtlpEvidence;
+  /** Span events as they arrived. Absent on a stored span, whose payloads already hold what they said. */
+  events?: readonly { name: string; attributes: Record<string, unknown> }[];
   /** Flat attribute record. String / number / boolean values; nested JSON is left as a string. */
   attrs: Record<string, string | number | boolean>;
   /**

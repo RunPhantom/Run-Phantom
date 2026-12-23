@@ -1,7 +1,8 @@
 import type { SpanAdapter } from "./types";
 import { parseJsonOrRaw } from "./helpers";
+import { libraryToolPayload } from "./library-spans";
 
-function payload(value: string | number | boolean | undefined): string | undefined {
+function payload(value: unknown): string | undefined {
   return value === undefined ? undefined : typeof value === "string" ? value : JSON.stringify(value);
 }
 
@@ -20,10 +21,11 @@ export const genAiMetadataAdapter: SpanAdapter = {
 export const genAiToolAdapter: SpanAdapter = {
   name: "gen-ai-tool",
   apply(input) {
-    if (input.spanType !== "TOOL_CALL" || input.attrs["gen_ai.operation.name"] !== "execute_tool") return null;
+    if (input.spanType !== "TOOL_CALL" || typeof input.attrs["gen_ai.tool.name"] !== "string" && input.attrs["gen_ai.operation.name"] !== "execute_tool") return null;
     const attrs = input.attrs;
-    const inputPayload = payload(attrs["gen_ai.tool.call.arguments"]);
-    const outputPayload = payload(attrs["gen_ai.tool.call.result"]);
+    const library = libraryToolPayload(input);
+    const inputPayload = payload(attrs["gen_ai.tool.call.arguments"] ?? library.arguments ?? input.inputPayload);
+    const outputPayload = payload(attrs["gen_ai.tool.call.result"] ?? library.result ?? input.outputPayload);
     const name = attrs["gen_ai.tool.name"];
     const status = attrs["otel.status.code"];
     const result = parseJsonOrRaw(outputPayload);

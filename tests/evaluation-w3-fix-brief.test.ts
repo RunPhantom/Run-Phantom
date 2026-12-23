@@ -30,6 +30,13 @@ describe("what it says", () => {
   test("holds its parts in order", () => {
     expect([...brief().matchAll(/^## (.*)$/gm)].map(match => match[1])).toEqual(["Failed check", WRONG, MATCH, "Changed files", "What could not be checked", "Prove the fix"]);
   });
+
+  test("tells how to run the command where Run Phantom runs from its source folder", () => {
+    // The agent's own command has to run in the folder of the agent, so nothing may send the reader to another one.
+    for (const ownCommand of [false, true]) expect(brief({ fromSource: true, ownCommand })).toContain("use the file `bin/runphantom-dev` of that folder, with its full path, in place of `runphantom`");
+    expect(brief({ port: 6101, ownCommand: true })).toContain(`--case ${CASE} --url http://127.0.0.1:6101 -- YOUR_COMMAND\n`);
+    expect(brief({ fromSource: false })).not.toContain("runphantom-dev");
+  });
   test("shows the version of every checker that exists", () => {
     for (const known of [...KNOWN_EVALUATOR_VERSIONS.code, ...KNOWN_EVALUATOR_VERSIONS.llm]) expect(brief({ failed: failed({ check: { evaluatorVersion: known } }) })).toContain(`version ${known}, decided by`);
   });
@@ -39,6 +46,10 @@ describe("what it says", () => {
     expect(text).toContain("Kind: calls (same, forbid), version calls:1, decided by code.");
     expect(text).toContain("Captured: 2025-10-09T08:55:00.000Z");
   });
+  test("says how a text was looked for", () => {
+    const rule: Rule = { kind: "value", from: { in: "response" }, test: { is: "contains", text: "4", wholeWords: true, ignoreTypography: true } };
+    expect(brief({ failed: failed({ rule, check: { evaluatorVersion: "value:2" } }), good: null })).toContain("Kind: value (response, contains, wholeWords, ignoreTypography), version value:2");
+  });
   test("tells the reader where to open the evidence", () => {
     const text = brief();
     expect(text).toContain(`http://localhost:5947/evaluations/experiments/${EXPERIMENT}?case=${CASE}`);
@@ -46,6 +57,8 @@ describe("what it says", () => {
     expect(section(text, WRONG)).toContain(`get_span_payload {"span_id":"${span(2)}","target":"input"}`);
     expect(section(text, MATCH)).toContain(`http://localhost:5947/runs/${GOOD_RUN}/span/${span(13)}`);
     expect(brief({ port: 6001 })).toContain(`http://localhost:6001/runs/${RUN}`);
+    expect(brief({ port: 6001 })).toContain(`--case ${CASE} --url http://127.0.0.1:6001\n`);
+    expect(brief({ port: 5947 })).not.toContain("--url");
     for (const port of [0, 70_000, 1.5, NaN]) expect(() => brief({ port })).toThrow("port");
   });
   test("the step named by the check is matched with the same call in the good run", () => {
@@ -149,6 +162,12 @@ describe("what could not be checked", () => {
 });
 
 describe("no claim of success", () => {
+  test("a run that a person started with their own command is proved the same way", () => {
+    const proof = section(brief({ ownCommand: true }), "Prove the fix");
+    expect(proof).toContain(`${PROVE_COMMAND} --experiment ${EXPERIMENT} --case ${CASE} -- YOUR_COMMAND\n`);
+    expect(proof).toContain("It needs no replay setup."); expect(proof).toContain("asks a person first");
+    expect(section(brief(), "Prove the fix")).toContain("If none is registered, add ` -- ` and the command that starts the agent");
+  });
   test("it says who decides, and that the command must come from Run Phantom", () => {
     const text = brief(), proof = section(text, "Prove the fix");
     expect(text).toContain("This brief does not prove a fix.");

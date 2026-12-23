@@ -9,7 +9,7 @@ import { answerFor, casesLeft, type FailedCase } from "./answers";
 import { EMPTY_DRAFT, type SetupDraft } from "./draft";
 import { Loading } from "./FixCheckPanel";
 import { FixCheckResult } from "./FixCheckResult";
-import { draftFrom, FixCheckSetup } from "./FixCheckSetup";
+import { again, FixCheckSetup } from "./FixCheckSetup";
 import { StatusMark } from "./StatusMark";
 import { checkKey, overviewKey, POLL_MS } from "./use-overview";
 import { VERDICT_STATUS, when } from "./words";
@@ -23,7 +23,7 @@ export default function FixCheckBody({ runId, failedCase, draft, onDraft, onLeav
   if (overview.data && held.current === undefined) held.current = answerFor(overview.data, failedCase)?.id ?? null;
   if (overview.data && held.current && !overview.data.checks.some(check => check.id === held.current)) held.current = null;
   const id = chosen === undefined ? held.current ?? null : chosen;
-  const newest = overview.data?.checks[0], unseen = chosen === undefined && newest && newest.id !== id && newest.status !== "running" ? newest : null;
+  const newest = overview.data?.checks[0], [known, setKnown] = useState<string>(), unseen = (chosen === undefined || chosen === null && newest?.id !== known) && newest && newest.id !== id && newest.status !== "running" ? newest : null;
   const check = useQuery({ queryKey: checkKey(id ?? ""), queryFn: ({ signal }) => fixLoopApi.get(id!, signal), enabled: id !== null, retry: (count, error) => count < 2 && !(error instanceof ApiError) && !client.getQueryData(checkKey(id!)), refetchOnWindowFocus: true,
     refetchInterval: query => query.state.data?.status === "running" ? POLL_MS : false });
   const keep = (view: FixCheckView) => { client.setQueryData(checkKey(view.id), view); void client.invalidateQueries({ queryKey: overviewKey(runId) }); };
@@ -31,7 +31,7 @@ export default function FixCheckBody({ runId, failedCase, draft, onDraft, onLeav
   useEffect(() => { if (finished) void client.invalidateQueries({ queryKey: overviewKey(runId) }); }, [finished, client, runId]);
   /** A check of another case or run says nothing about what to check here. */
   const belongs = ({ source, runId: other }: FixCheckView) => other === runId && (!failedCase || source.kind !== "experiment" || source.experimentId === failedCase.experimentId && source.caseId === failedCase.caseId);
-  const show = (next: string | null) => { moved.current = true; setChosen(next); };
+  const show = (next: string | null) => { moved.current = true; setKnown(overview.data?.checks[0]?.id); setChosen(next); };
   useEffect(() => {
     if (!moved.current || id !== null && !check.data) return;
     moved.current = false;
@@ -45,11 +45,11 @@ export default function FixCheckBody({ runId, failedCase, draft, onDraft, onLeav
     {unseen && <p className="mx-5 mb-3 break-words rounded-sm bg-rp-canvas-blue px-3 py-2 text-xs leading-5 text-rp-ink-soft sm:mx-6">Latest check, {unseen.caseName ? `for the case “${unseen.caseName}”` : "for checks written for this run"}: <strong className="font-medium text-rp-ink">{unseen.result.headline}</strong>. <button type="button" onClick={() => show(unseen.id)} className="font-medium text-rp-blue hover:underline [@media(pointer:coarse)]:block [@media(pointer:coarse)]:min-h-11">Open it</button></p>}
     {overview.isError && !overview.data ? retry(`Could not read the checks of this run. ${overview.error.message}`, () => void overview.refetch())
       : !overview.data ? <Loading />
-      : id === null ? <FixCheckSetup runId={runId} sources={overview.data.sources} draft={draft} onDraft={onDraft} onStarted={view => { onDraft(EMPTY_DRAFT); keep(view); show(view.id); }} onShow={show} first={failedCase ?? casesLeft(overview.data)[0]} />
+      : id === null ? <FixCheckSetup runId={runId} sources={overview.data.sources} draft={draft} onDraft={onDraft} onStarted={view => { onDraft(EMPTY_DRAFT); keep(view); show(view.id); }} onShow={show} onIdle={() => void client.invalidateQueries({ queryKey: overviewKey(runId) })} first={failedCase ?? casesLeft(overview.data)[0]} />
       : check.isError && !check.data ? retry(check.error.message, () => void check.refetch())
       : !check.data ? <Loading />
       : <>{check.data.runId !== runId && <p className="mx-5 mb-3 break-words rounded-sm bg-rp-canvas-blue px-3 py-2 text-xs leading-5 text-rp-ink-soft sm:mx-6">This check belongs to another run. <Link to={`/runs/${encodeURIComponent(check.data.runId)}`} onClick={onLeave} className="font-medium text-rp-blue hover:underline">Open {check.data.runName}</Link></p>}
-        <FixCheckResult key={check.data.id} view={check.data} silent={check.isError} onChange={keep} onLeave={onLeave} onAgain={() => { if (belongs(check.data!)) onDraft(current => current.written ? current : draftFrom(check.data!)); show(null); }} /></>}
+        <FixCheckResult key={check.data.id} view={check.data} silent={check.isError} onChange={keep} onLeave={onLeave} onAgain={() => { if (belongs(check.data!)) onDraft(current => again(current, check.data!)); show(null); }} /></>}
     {overview.data && <Earlier checks={overview.data.checks} current={id} onShow={show} />}
   </div>;
 }

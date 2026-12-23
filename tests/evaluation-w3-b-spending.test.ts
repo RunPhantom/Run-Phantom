@@ -178,7 +178,7 @@ describe("reusing an answer", () => {
   test("a renamed requirement keeps its answer under the new name", async () => {
     reply = () => openai(answers("no", "yes")); await graded(dataset([[rule()]]));
     const renamed = rule({ requirements: rule().requirements!.map(item => ({ ...item, id: `new-${item.id}` })) }), { results: [{ checks: [check] }] } = await graded(dataset([[renamed]]), again);
-    expect(sent).toHaveLength(1); expect(check).toMatchObject({ status: "fail", reason: "1 of 2 requirements met. Not met: new-policy.", requirements: [{ id: "new-policy" }, { id: "new-once" }] });
+    expect(sent).toHaveLength(1); expect(check).toMatchObject({ status: "fail", reason: "1 of 2 requirements met. Not met: “The refund policy was checked before the refund”.", requirements: [{ id: "new-policy" }, { id: "new-once" }] });
   });
   test("a score is compared with the threshold of the new check", async () => {
     reply = () => Response.json({ model: "gpt-4.1", service_tier: "default", usage: { prompt_tokens: 1, completion_tokens: 1 }, choices: [{ message: { role: "assistant", content: '{"score":0.7,"reason":"Fine"}' }, finish_reason: "stop" }] });

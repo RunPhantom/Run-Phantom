@@ -41,7 +41,7 @@ If the user wants to use the existing replay setup:
 
 Find:
 
-- Event name used by tracing.
+- Event name used by tracing: the attribute `runphantom.event.name` on the first span of each run, or `ai.telemetry.metadata.runphantom.eventName` with the AI SDK. If the agent sets neither, add `runphantom.event.name`. `gen_ai.agent.name` alone does not connect a run to its replay agent. Use the same name in `.runphantom/agents.yaml` and `/health`, and use one fixed name, not a title that changes with each run.
 - Agent entry point to invoke.
 - Runtime context the agent requires.
 - Model defaults and obvious supported model overrides.

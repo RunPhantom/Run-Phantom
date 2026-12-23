@@ -81,6 +81,7 @@ test("an unfinished review note survives a look at the evidence and warns before
   expect(await unloadBlocked(page)).toBe(true);
   await page.goBack();
   await expect(note).toHaveValue("The reason is missing.");
+  await form.getByRole("combobox", { name: "Human rating" }).selectOption("pass");
   await form.getByRole("button", { name: "Save human review" }).click();
   await expect(form.getByRole("status")).toContainText("Human review saved for Checkout result");
   expect(await unloadBlocked(page)).toBe(false);

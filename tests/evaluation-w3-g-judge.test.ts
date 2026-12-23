@@ -45,13 +45,13 @@ test("without a judge limit, or with a model that has no price, no prompt is sen
 const withSteps: Rule = { ...general, model: "gpt-without-price", evidence: { toolPath: true, toolResults: true }, requirements: [{ id: "kind", text: "The reply is kind." }] };
 test("a judge that reads tool steps is never asked, so it needs no permission and no price", async () => {
   const body = await setup(withSteps), shown = await daemon.ok<PromptRunPreviewView>("/api/evaluations/prompt-runs/preview", body);
-  expect(shown).toMatchObject({ judgeCalls: 0, blocked: null }); expect(shown.warnings.join()).toContain("1 case has a model judge that reads tool steps");
+  expect(shown).toMatchObject({ judgeCalls: 0, judges: [], blocked: null }); expect(shown.warnings.join()).toContain("1 case has a model judge that is not asked, so it shows as Could not check. It reads tool steps");
   const { experiment } = await daemon.run(body);
   expect(experiment!.results[0].checks[0]).toMatchObject({ status: "inconclusive", reason: expect.stringContaining("no tool steps") }); expect(asked).toEqual([]);
 });
 test("beside such a judge, another one still needs its own permission", async () => {
   const body = daemon.request(await daemon.prompt("{{question}}"), await daemon.dataset([{ name: "Both", input: "Where is my order?", rules: [withSteps, general] }]));
-  expect((await daemon.ok<PromptRunPreviewView>("/api/evaluations/prompt-runs/preview", body)).judgeCalls).toBe(1); expect((await daemon.start(body)).status).toBe(400);
+  expect(await daemon.ok<PromptRunPreviewView>("/api/evaluations/prompt-runs/preview", body)).toMatchObject({ judgeCalls: 1, judges: [{ provider: "openai", sends: expect.not.arrayContaining(["toolPath"]) }] }); expect((await daemon.start(body)).status).toBe(400);
   const { experiment } = await daemon.run(body, { judgeConsent: consent });
   expect(experiment!.results[0].checks.map(check => check.status)).toEqual(["inconclusive", "pass"]); expect(asked).toHaveLength(1);
 });
@@ -60,13 +60,20 @@ test("a regrade asks for no permission for such a judge either", async () => {
   daemon.answer(prompt => prompt === "broken" ? { status: 500 } : { text: "Order received." });
   const first = await daemon.run(daemon.request(await daemon.prompt("{{question}}"), await daemon.dataset([{ name: "Judged", input: "Where is my order?", rules }, lost])), { judgeConsent: consent });
   const path = `/api/evaluations/experiments/${first.experiment!.id}`;
-  expect((await daemon.ok<RegradePlan>(`${path}/regrade-plan?version=1&mode=rules`)).judge).toEqual({ calls: 0, estimatedCostUsd: 0, targets: [] });
+  expect((await daemon.ok<RegradePlan>(`${path}/regrade-plan?version=1&mode=rules`)).judge).toEqual({ calls: 0, estimatedCostUsd: 0, maximumCostUsd: 0, targets: [] });
   const { id } = await daemon.ok<{ id: string }>(`${path}/regrade`, { name: "Again", version: 1, mode: "rules", allowMissing: true }), again = await daemon.experiment(id);
   expect(again.origin).toBe("promptRun"); expect(again.results[0].checks.map(check => check.status)).toEqual(["inconclusive", "pass"]); expect(asked).toEqual([]);
 });
-test("a judge never reads instructions that hide a part of themselves", async () => {
+test("a judge is not asked about a prompt that hides a part of itself, so it needs no permission", async () => {
   const body = daemon.request(await daemon.prompt("Always be [REDACTED]. {{question}}"), await daemon.dataset([{ name: "Judged", input: "Where is my order?", rules: [general] }]));
-  const { experiment } = await daemon.run(body, { judgeConsent: consent }); expect(experiment!.results[0].checks[0].status).toBe("inconclusive"); expect(asked).toEqual([]);
+  const shown = await daemon.ok<PromptRunPreviewView>("/api/evaluations/prompt-runs/preview", body); expect(shown).toMatchObject({ judgeCalls: 0, judges: [], blocked: null }); expect(shown.warnings.join()).toContain("This prompt has a hidden part");
+  const { experiment } = await daemon.run(body); expect(experiment!.results[0].checks[0].status).toBe("inconclusive"); expect(asked).toEqual([]);
+});
+test("a regrade of a cut answer asks for no permission, and one of a whole answer does", async () => {
+  const dataset = await daemon.dataset([{ name: "Cut", input: "cut", rules: [general] }, { name: "Whole", input: "whole", rules: [general] }]); daemon.answer(prompt => ({ text: "Order rec", finish: prompt === "cut" ? "length" : "stop" }));
+  const { experiment } = await daemon.run(daemon.request(await daemon.prompt("{{question}}"), dataset), { judgeConsent: { ...consent, maxCalls: 2 } }), path = `/api/evaluations/experiments/${experiment!.id}`;
+  expect((await daemon.ok<RegradePlan>(`${path}/regrade-plan?version=1&mode=rules`)).judge).toMatchObject({ calls: 1 });
+  expect(await daemon.call(`${path}/regrade`, { name: "Again", version: 1, mode: "rules" })).toMatchObject({ status: 409, data: { error: expect.stringContaining("needs 1 model judge call.") } }); expect(asked).toHaveLength(1);
 });
 test("a cut answer is never sent to a judge", async () => {
   daemon.answer(() => ({ text: "Order rec", finish: "length" }));

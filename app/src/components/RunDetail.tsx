@@ -278,12 +278,14 @@ function annotationToSavedPreview(annotation: Annotation): SavedAnnotationPrevie
   };
 }
 
-function ReplayRegistryNotice({ status, onRetry }: {
+/** In a row of buttons, the short wait would push them onto a second row of a phone and back. There only screen readers get it. */
+function ReplayRegistryNotice({ status, inRow = false, onRetry }: {
   status: "pending" | "error";
+  inRow?: boolean;
   onRetry: () => Promise<void>;
 }) {
   return (
-    <div role={status === "pending" ? "status" : "alert"} className={cn("text-[12px]", status === "error" ? "text-rp-danger" : "text-rp-ink-muted")}>
+    <div role={status === "pending" ? "status" : "alert"} className={cn("text-[12px]", status === "error" ? "text-rp-danger" : "text-rp-ink-muted", inRow && status === "pending" && "max-sm:sr-only")}>
       {status === "pending" ? "Checking agent replay setup…" : <>
         Could not load agent replay setup.{" "}
         <button type="button" aria-label="Retry agent replay setup" className="font-medium text-rp-blue underline-offset-4 hover:underline" onClick={() => { void onRetry(); }}>Retry</button>
@@ -636,7 +638,7 @@ function ViewHeader({
                       <ChevronDown className="h-3.5 w-3.5" />
                     </button>
                   </div>
-                  {!replayUnavailable && agentRegistryStatus !== "success" && <ReplayRegistryNotice status={agentRegistryStatus} onRetry={refetchAgents} />}
+                  {!replayUnavailable && agentRegistryStatus !== "success" && <ReplayRegistryNotice inRow status={agentRegistryStatus} onRetry={refetchAgents} />}
                   <SetupReplayModal
                     open={setupModalOpen && !replayUnavailable}
                     onClose={() => setSetupModalOpen(false)}
@@ -760,7 +762,7 @@ function ViewHeader({
                 failure.tone === "danger" ? "text-rp-danger" : "text-rp-ink")}
             >
               <AlertTriangle aria-hidden="true" className={cn("size-3.5 shrink-0", failure.tone === "danger" ? "text-rp-danger" : "text-rp-warning")} />
-              <span className="min-w-0 truncate">{failure.text}</span>
+              <span className="min-w-0 max-md:line-clamp-3 max-md:[overflow-wrap:anywhere] md:truncate">{failure.text}</span>
             </button>
           )}
           {!active && onFork && replayUnavailable && <div role="status" className="mb-1 basis-full text-[12px] text-rp-ink-muted">Replay unavailable for partial, unverified observations.</div>}

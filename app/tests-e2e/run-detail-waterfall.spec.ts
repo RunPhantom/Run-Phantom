@@ -39,6 +39,15 @@ async function seed(request: APIRequestContext, url: string) {
 
 const row = (page: Page, runId: string, id: string) => page.locator(`[data-span-row="${runId}-${id}"]`);
 
+test("a phone shows the whole reason of a failure", async ({ page, request, runPhantom }) => {
+  await seed(request, runPhantom.url);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(`${runPhantom.url}/runs/${failedRunId}`);
+  const reason = page.locator("[data-run-failure] > span");
+  await expect(reason).toHaveText("Failed at step 3 of 4 — bun test auth/ (680ms): Exit code 1");
+  expect(await reason.evaluate(element => [element.scrollWidth <= element.clientWidth, element.scrollHeight <= element.clientHeight])).toEqual([true, true]);
+});
+
 test("waterfall: nested steps share one time axis, kinds filter, and the header names the failure", async ({ page, request, runPhantom }) => {
   await seed(request, runPhantom.url);
   await page.setViewportSize({ width: 1440, height: 900 });

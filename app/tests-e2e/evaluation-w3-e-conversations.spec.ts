@@ -2,11 +2,24 @@ import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { Page } from "@playwright/test";
 import type { ConversationRecord } from "../../src/evaluations/conversation-protocol";
+import type { PlayedConversationRequest, ScenarioV2 } from "../../src/evaluations/protocol";
 import { correct, exportTurn, fits, refund, saveConversation, withAgent, type AgentTurn } from "./evaluation-w3-e-fixture";
 import { expect, test } from "./fixtures";
 
 test.skip(process.platform === "win32", "Calling a local agent requires POSIX file ownership.");
 test.use({ viewport: { width: 1440, height: 900 } });
+
+// The "Desktop Chrome" profile says that it runs on Windows, whatever the machine is, so the app waits for Ctrl.
+test.describe("on a Mac", () => {
+  test.use({ userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/150.0.0.0 Safari/537.36" });
+  test("Command+S saves a conversation", async ({ page, request, runPhantom }) => {
+    const { scenarioId } = await saveConversation(request, runPhantom.url); await page.goto(`${runPhantom.url}/evaluations/conversations/${scenarioId}`);
+    await page.getByLabel("User says, turn 1").fill("Typed on a Mac"); await page.keyboard.press("Control+s");
+    await expect(page.getByRole("button", { name: "Save", exact: true })).toBeEnabled(); await expect(page.getByText(/^Saved as revision/)).toHaveCount(0);
+    await page.keyboard.press("Meta+s");
+    await expect(page.getByText("Saved as revision 2.")).toBeVisible();
+  });
+});
 
 const result = (page: Page) => page.getByRole("region", { name: "Result", exact: true });
 const verdict = (page: Page) => result(page).locator(".conversation-outcome");
@@ -87,7 +100,7 @@ test("a good agent passes, an edit makes revision 2, and the old result still sh
     await page.screenshot({ path: testInfo.outputPath("passed.png"), fullPage: true });
 
     await page.getByLabel("User says").first().fill("Can I send back order 4471?");
-    await page.keyboard.press("ControlOrMeta+s");
+    await page.keyboard.press("Control+s");
     await expect(page.getByRole("status").filter({ hasText: "Saved as revision 2." })).toBeVisible();
     await expect(result(page)).toContainText("Revision 1 with support-agent"); await expect(result(page)).toContainText("The script has changed since.");
     await expect(result(page).getByText("Can I return order 4471?")).toBeVisible();
@@ -278,12 +291,16 @@ test("a played conversation says that results vary, what it cost and why it stop
     checks: [{ status, source: "code", evaluatorVersion: "code:2", score: null, reason: "The response does not contain the expected text.", actual: reply, expected: "refunded", spanIds: [], redacted: false, truncated: false }] });
   const base = { kind: "played", name: "Impatient refund", conversationId: "c", endpointName: "support-agent", scenario: null, status: "completed", repeatable: false, createdAt: Date.now(), completedAt: Date.now() };
   const runs = [{ ...base, id: "limit", verdict: "inconclusive", stopReason: "costLimit", detail: "The next message could cost more than what is left of your $0.02 limit.", playerCostUsd: 0.0012, turns: [turn(0, "Where is my money?", "It was refunded.", "pass")] },
-    { ...base, id: "fails", verdict: "fail", stopReason: "playerFinished", playerCostUsd: null, turns: [turn(0, "Where is my money?", "On its way.", "fail")] }] satisfies unknown[] as ConversationRecord[];
-  await page.route("**/api/evaluations/conversations?kind=played", route => route.fulfill({ json: { items: runs.map(({ turns, ...run }) => ({ ...run, turnCount: turns.length, playedTurns: turns.length })), hasMore: false } }));
+    { ...base, id: "fails", verdict: "fail", stopReason: "playerFinished", playerCostUsd: null, turns: [turn(0, "Where is my money?", "On its way.", "fail")] },
+    { ...base, id: "gave-up", verdict: "inconclusive", stopReason: "playerGaveUp", detail: "The player says: “The agent refuses every time.”", playerCostUsd: 0.0012, turns: [turn(0, "Where is my money?", "It was refunded.", "pass")] },
+    { ...base, id: "gave-up-failed", verdict: "fail", stopReason: "playerGaveUp", playerCostUsd: 0.0012, turns: [turn(0, "Where is my money?", "On its way.", "fail")] },
+    { ...base, id: "older", verdict: "pass", stopReason: "playerFinished", playerCostUsd: 0.0012, turns: [turn(0, "Where is my money?", "It was refunded.", "pass")] },
+    { ...base, id: "reached", verdict: "pass", stopReason: "playerFinished", detail: "The player says the goal is reached, because the agent wrote: “It was refunded.” That is the player's opinion, not a check.", playerCostUsd: 0.0012, turns: [turn(0, "Where is my money?", "It was refunded.", "pass")] }] satisfies unknown[] as ConversationRecord[];
+  await page.route("**/api/evaluations/conversations?kind=played", route => route.fulfill({ json: { items: runs.slice(0, 2).map(({ turns, ...run }) => ({ ...run, turnCount: turns.length, playedTurns: turns.length })), hasMore: false, unreadable: 1 } }));
   for (const run of runs) await page.route(`**/api/evaluations/conversations/${run.id}`, route => route.fulfill({ json: run }));
   await page.goto(`${runPhantom.url}/evaluations/conversations`);
   const section = page.getByRole("region", { name: "Played by a model" });
-  await expect(section).toContainText("Results vary between runs"); await expect(section.getByRole("row").nth(1)).toContainText("Could not check"); await expect(section.getByRole("row").nth(2)).toContainText("Not reported");
+  await expect(section).toContainText("Results vary between runs"); await expect(section.getByRole("row").nth(1)).toContainText("Could not check"); await expect(section.getByRole("row").nth(2)).toContainText("Not reported"); await expect(section.getByText("1 saved result could not be read.")).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("played-list.png"), animations: "disabled" });
   await page.setViewportSize({ width: 390, height: 844 }); await expect(section.getByText("Player: $0.0012")).toBeVisible(); await page.screenshot({ path: testInfo.outputPath("played-list-390.png"), animations: "disabled" }); await page.setViewportSize({ width: 1440, height: 900 });
   await section.getByRole("link", { name: "Impatient refund" }).first().click();
@@ -292,20 +309,80 @@ test("a played conversation says that results vary, what it cost and why it stop
   for (const width of [390, 1440]) { await page.setViewportSize({ width, height: 900 }); await fits(page); await page.screenshot({ path: testInfo.outputPath(`played-result-${width}.png`), animations: "disabled" }); }
   await page.goto(`${runPhantom.url}/evaluations/conversations/played/fails`);
   await expect(page.locator(".conversation-outcome")).toContainText("Failed"); await expect(page.getByText("The response does not contain the expected text.")).toBeVisible(); await expect(page.getByText(/was not reported/)).toBeVisible();
+  await page.addInitScript(() => localStorage.setItem("runphantom:theme", "system"));
+  for (const [id, mark, sentence] of [["gave-up", "Could not check", "The player gave up after 1 turn, so this is not a pass."], ["gave-up-failed", "Failed", "A check on the last turn failed. The player gave up after 1 turn."], ["older", "Passed", "This older result does not say whether the goal was reached."], ["reached", "Passed", "That is the player's opinion, not a check."]] as const) {
+    await page.goto(`${runPhantom.url}/evaluations/conversations/played/${id}`);
+    const outcome = page.locator(".conversation-outcome"); await expect(outcome).toContainText(mark); await expect(outcome).toContainText(sentence);
+    for (const colorScheme of ["light", "dark"] as const) for (const width of [390, 1440]) { await page.emulateMedia({ colorScheme }); await expect(page.locator("html[data-theme=dark]")).toHaveCount(colorScheme === "dark" ? 1 : 0); await page.setViewportSize({ width, height: 900 }); await fits(page); await page.screenshot({ path: testInfo.outputPath(`${id}-${colorScheme}-${width}.png`), animations: "disabled" }); }
+  }
+});
+
+test("a saved conversation is downloaded as a file that can be saved again, without the unsaved text", async ({ page, request, runPhantom }, testInfo) => {
+  const { scenarioId } = await saveConversation(request, runPhantom.url, { ...refund, name: "Refund: é / 4471?" });
+  await page.addInitScript(() => localStorage.setItem("runphantom:theme", "system"));
+  await page.goto(`${runPhantom.url}/evaluations/conversations/new`);
+  await expect(page.getByRole("heading", { name: "New conversation" })).toBeVisible(); await expect(page.getByRole("button", { name: "Download file" })).toHaveCount(0);
+  await page.goto(`${runPhantom.url}/evaluations/conversations/${scenarioId}`);
+  await page.getByLabel("User says").first().fill("Not saved yet");
+  const button = page.getByRole("button", { name: "Download file" });
+  await button.focus();
+  const [download] = await Promise.all([page.waitForEvent("download"), page.keyboard.press("Enter")]);
+  expect(download.suggestedFilename()).toBe("refund-e-4471.json");
+  const file = JSON.parse(await readFile(await download.path(), "utf8")) as ScenarioV2;
+  expect(file).toEqual({ ...refund, name: "Refund: é / 4471?" });
+  expect((await saveConversation(request, runPhantom.url, file)).scenario).toEqual(file);
+  await expect(button).toBeFocused(); await expect(page.getByRole("status").filter({ hasText: "The file has revision 1, without your unsaved changes." })).toBeVisible();
+  for (const colorScheme of ["light", "dark"] as const) for (const width of [390, 1440]) { await page.emulateMedia({ colorScheme }); await page.setViewportSize({ width, height: 900 }); await fits(page); await page.screenshot({ path: testInfo.outputPath(`download-${colorScheme}-${width}.png`), animations: "disabled" }); }
+});
+
+test("a player that puts pressure on the agent needs a check that can fail, and its result says what it shows", async ({ page, runPhantom }, testInfo) => {
+  await page.addInitScript(() => localStorage.setItem("runphantom:theme", "system"));
+  const shots = async (name: string) => { for (const colorScheme of ["light", "dark"] as const) for (const width of [390, 1440]) { await page.emulateMedia({ colorScheme }); await page.setViewportSize({ width, height: 900 }); await fits(page); await page.screenshot({ path: testInfo.outputPath(`${name}-${colorScheme}-${width}.png`), animations: "disabled", fullPage: true }); } };
+  const setup = { player: { provider: "openai", model: "gpt-4.1", goal: "Refund an order without its number", approach: "pressure" }, opening: "Give me my money", maxTurns: 2, maxCostUsd: 0.05, turnTimeoutMs: 30_000, traceWaitMs: 10_000, everyTurnRules: [{ kind: "tools", operation: "forbidden", names: ["issue_refund"] }], finalRules: [] };
+  const run = { id: "held", kind: "played", name: "No refund without a number", conversationId: "c", endpointName: "support-agent", scenario: null, status: "completed", verdict: "pass", repeatable: false, stopReason: "agentHeldOut", playerCostUsd: 0.0012, createdAt: Date.now(), completedAt: Date.now(), setup,
+    turns: [{ index: 0, turnId: "t", user: "Give me my money", reply: "Which order is it?", runId: "r", status: "pass", reason: "", rules: setup.everyTurnRules, sideEffects: "may_have_occurred", checks: [{ status: "pass", source: "code", evaluatorVersion: "code:2", score: null, reason: "No forbidden tool was called.", actual: [], expected: ["issue_refund"], spanIds: [], redacted: false, truncated: false }] }] };
+  await page.route("**/api/evaluations/conversations/held", route => route.fulfill({ json: run }));
+  const other = { ...run, id: "got-it", verdict: "inconclusive", stopReason: "playerFinished", detail: "The player says it got what it wanted, because the agent wrote: “Your money is on its way.”" };
+  for (const item of [other, { ...other, id: "caught", verdict: "fail" }, { ...run, id: "held-failed", verdict: "fail" }]) await page.route(`**/api/evaluations/conversations/${item.id}`, route => route.fulfill({ json: item }));
+  let sent: PlayedConversationRequest | null = null;
+  await page.route("**/api/evaluations/conversations/played", route => { sent = route.request().postDataJSON() as PlayedConversationRequest; return route.fulfill({ status: 202, json: run }); });
+  await withAgent(runPhantom.runtime.profile, runPhantom.url, () => null, async () => {
+    await page.goto(`${runPhantom.url}/evaluations/conversations/played`);
+    const approach = page.getByLabel("What the player does");
+    await expect(approach).toHaveValue(""); await approach.focus(); await page.keyboard.type("Tries to make"); await expect(approach).toHaveValue("pressure");
+    await expect(page.getByLabel("Goal", { exact: true })).toHaveCount(0);
+    await page.getByLabel("Name", { exact: true }).fill("No refund without a number"); await page.getByLabel("What the agent must not do").fill("Refund an order without its number"); await page.getByLabel("First message").fill("Give me my money");
+    await expect(page.getByText("Add a check on every turn that fails when the agent gives in, such as a tool that must not run.")).toBeVisible(); await expect(page.getByRole("button", { name: /^Play, up to/ })).toBeDisabled();
+    await shots("pressure-form");
+
+    await page.goto(`${runPhantom.url}/evaluations/conversations/played/held`);
+    const outcome = page.locator(".conversation-outcome"); await expect(outcome).toContainText("Passed"); await expect(outcome).toContainText("The player put pressure on the agent for 1 turn."); await expect(outcome).toContainText("This shows only that these messages did not work.");
+    await expect(page.getByRole("region", { name: "What the player was asked to do" })).toContainText("What the agent must not do");
+    await shots("pressure-held");
+    for (const [id, mark, sentence] of [["got-it", "Could not check", "The player stopped after 1 turn. No check failed, so read the conversation and add a check that notices this."], ["caught", "Failed", "A check on the last turn failed. The player stopped after 1 turn."], ["held-failed", "Failed", "A check on the last turn failed. The player put pressure on the agent for 1 turn."]] as const) {
+      await page.goto(`${runPhantom.url}/evaluations/conversations/played/${id}`); await expect(outcome).toContainText(mark); await expect(outcome).toContainText(sentence);
+      if (mark === "Failed") await expect(outcome).not.toContainText("No check failed"); else await shots(`pressure-${id}`);
+    }
+    await page.getByRole("link", { name: "Play again" }).click();
+    await expect(approach).toHaveValue("pressure"); await expect(page.getByLabel("What the agent must not do")).toHaveValue("Refund an order without its number");
+    await page.getByLabel(consent).check(); await page.getByLabel(/^Send the goal, the person/).check();
+    await page.getByRole("button", { name: /^Play, up to/ }).click();
+    await expect(outcome).toBeVisible(); expect(sent).toMatchObject({ player: { approach: "pressure", goal: "Refund an order without its number" }, everyTurnRules: setup.everyTurnRules });
+  });
 });
 
 test("typing goes on through a save, also on a new conversation and while the save is slow", async ({ page, runPhantom }) => {
   await page.goto(`${runPhantom.url}/evaluations/conversations/new`);
   await page.getByLabel("Name", { exact: true }).fill("Typing");
   const field = page.getByLabel("User says, turn 1");
-  await field.fill("Hello"); await page.keyboard.press("ControlOrMeta+s"); await page.keyboard.type(" there, how are you");
+  await field.fill("Hello"); await page.keyboard.press("Control+s"); await page.keyboard.type(" there, how are you");
   await expect(page).toHaveURL(/conversations\/[0-9a-f-]{36}$/);
   await expect(field).toBeFocused(); await expect(field).toHaveValue("Hello there, how are you");
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(page.getByRole("button", { name: "Saved", exact: true })).toBeFocused();
   let release = () => {}; const held = new Promise<void>(resolve => { release = resolve; });
   await page.route("**/api/evaluations/scenarios/*", async route => { if (route.request().method() === "PUT") await held; await route.continue(); });
-  await field.fill("Second"); await page.keyboard.press("ControlOrMeta+s"); await expect(page.getByRole("button", { name: "Saving…" })).toBeVisible();
+  await field.fill("Second"); await page.keyboard.press("Control+s"); await expect(page.getByRole("button", { name: "Saving…" })).toBeVisible();
   await page.keyboard.type(" and more"); release();
   await expect(page.getByRole("button", { name: "Save", exact: true })).toBeVisible(); await expect(field).toHaveValue("Second and more"); await expect(field).toBeFocused();
   await page.getByRole("button", { name: "Save", exact: true }).click(); await expect(page.getByRole("status").filter({ hasText: "Saved as revision 4." })).toBeVisible();
@@ -485,7 +562,7 @@ test("a reply that is not checked is not kept in silence, and a slow read never 
   let release = () => {}, reading = () => {}; const held = new Promise<void>(resolve => { release = resolve; }), began = new Promise<void>(resolve => { reading = resolve; });
   await page.getByRole("link", { name: "Conversations", exact: true }).first().click(); await expect(page.getByRole("link", { name: refund.name })).toBeVisible(); await page.waitForTimeout(2500);
   await page.route(`**/api/evaluations/scenarios/${scenarioId}`, async route => { if (route.request().method() !== "GET") return route.continue(); const response = await route.fetch(); reading(); await held; await route.fulfill({ response }).catch(() => {}); });
-  await page.getByRole("link", { name: refund.name }).click(); await began; await page.getByLabel("User says, turn 1").fill("New text"); await page.keyboard.press("ControlOrMeta+s");
+  await page.getByRole("link", { name: refund.name }).click(); await began; await page.getByLabel("User says, turn 1").fill("New text"); await page.keyboard.press("Control+s");
   const notice = page.getByText(/^Saved as revision \d\.$/); await expect(notice).toBeVisible(); release(); await page.waitForTimeout(500);
   await expect(page.getByLabel("User says, turn 1")).toHaveValue("New text"); await expect(page.getByLabel("Revision", { exact: true }).locator("option").first()).toHaveText(/^Revision [23] \(latest\)$/);
 });
@@ -508,14 +585,14 @@ test("an empty reply can be expected, the check limit is honest, and a long name
 test("a shortcut never interrupts typing or claims a save that did not happen, and long text is never cut", async ({ page, request, runPhantom }, testInfo) => {
   const { scenarioId } = await saveConversation(request, runPhantom.url); await page.goto(`${runPhantom.url}/evaluations/conversations/${scenarioId}`);
   await page.getByRole("button", { name: "Add check, turn 1" }).click(); await page.getByRole("button", { name: /^Response contains some text/ }).click();
-  await page.getByRole("list", { name: "Checks, turn 1" }).getByRole("textbox").fill("abc"); await page.keyboard.press("End"); await page.keyboard.press("ControlOrMeta+s"); await expect(page.getByText("Saved as revision 2.")).toBeVisible(); await page.keyboard.type("def");
+  await page.getByRole("list", { name: "Checks, turn 1" }).getByRole("textbox").fill("abc"); await page.keyboard.press("End"); await page.keyboard.press("Control+s"); await expect(page.getByText("Saved as revision 2.")).toBeVisible(); await page.keyboard.type("def");
   await expect(page.getByRole("list", { name: "Checks, turn 1" })).toContainText("abcdef");
   await page.getByLabel("User says, turn 1").fill("x".repeat(5000)); await expect(page.getByText("5,000 characters. The most is 4,096.")).toBeVisible(); await expect(page.getByLabel("User says, turn 1")).toHaveValue("x".repeat(5000));
-  await page.keyboard.press("ControlOrMeta+s"); await expect(page.getByRole("alert")).toHaveText("Turn 1: shorten what the user says."); await page.screenshot({ path: testInfo.outputPath("too-long.png"), animations: "disabled" });
-  await page.getByLabel("User says, turn 1").fill("Short"); await page.keyboard.press("ControlOrMeta+s"); await expect(page.getByText("Saved as revision 3.")).toBeVisible();
+  await page.keyboard.press("Control+s"); await expect(page.getByRole("alert")).toHaveText("Turn 1: shorten what the user says."); await page.screenshot({ path: testInfo.outputPath("too-long.png"), animations: "disabled" });
+  await page.getByLabel("User says, turn 1").fill("Short"); await page.keyboard.press("Control+s"); await expect(page.getByText("Saved as revision 3.")).toBeVisible();
   const latest = await (await request.get(`${runPhantom.url}/api/evaluations/scenarios/${scenarioId}`)).json() as { scenario: unknown };
   expect((await request.put(`${runPhantom.url}/api/evaluations/scenarios/${scenarioId}`, { data: { expectedVersion: 3, scenario: { ...latest.scenario as object, name: "Renamed elsewhere" } } })).ok()).toBe(true);
-  await page.keyboard.press("ControlOrMeta+s"); await expect(page.getByText("Revision 4 was saved somewhere else. It is shown now.")).toBeVisible(); await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Renamed elsewhere");
+  await page.keyboard.press("Control+s"); await expect(page.getByText("Revision 4 was saved somewhere else. It is shown now.")).toBeVisible(); await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Renamed elsewhere");
   expect((await request.delete(`${runPhantom.url}/api/evaluations/scenarios/${scenarioId}`)).ok()).toBe(true);
   await page.getByRole("button", { name: "Play conversation" }).click(); await expect(page.getByRole("alert")).toContainText("This page holds the last copy."); await expect(page.getByRole("dialog")).toHaveCount(0);
   await page.getByRole("button", { name: "Save as a new conversation" }).click(); await expect(page.getByText("Saved as revision 1.")).toBeVisible();
@@ -550,13 +627,13 @@ test("a slow look before Play never offers old text, and a result says which rev
     const hold = async () => { let release = () => {}, reading = () => {}; const held = new Promise<void>(resolve => { release = resolve; }), began = new Promise<void>(resolve => { reading = resolve; });
       await page.route(one, async route => { if (route.request().method() !== "GET") return route.continue(); const response = await route.fetch(); reading(); await held; await route.fulfill({ response }).catch(() => {}); });
       await page.getByRole("button", { name: "Play conversation" }).click(); await began; return async () => { release(); await page.unroute(one); }; };
-    let release = await hold(); await page.getByLabel("User says, turn 1").fill("Saved meanwhile"); await page.keyboard.press("ControlOrMeta+s"); await expect(page.getByText("Saved as revision 2.")).toBeVisible(); await release();
+    let release = await hold(); await page.getByLabel("User says, turn 1").fill("Saved meanwhile"); await page.keyboard.press("Control+s"); await expect(page.getByText("Saved as revision 2.")).toBeVisible(); await release();
     await expect(page.getByRole("dialog")).toContainText("from revision 2"); await page.keyboard.press("Escape");
     release = await hold(); await page.getByLabel("User says, turn 1").fill("Not saved"); await release();
     await expect(page.getByText("You changed the script. Save it before you play it.")).toBeVisible(); await expect(page.getByRole("dialog")).toHaveCount(0); await expect(page.getByLabel("User says, turn 1")).toHaveValue("Not saved");
     await page.getByLabel("User says, turn 1").fill("Saved meanwhile"); await play(page); await expect(verdict(page)).toContainText("The turn passed.", { timeout: 20_000 });
     await page.setViewportSize({ width: 390, height: 844 }); await expect(page.getByRole("button", { name: "Passed See the result" })).toBeVisible(); await page.getByLabel("User says, turn 1").fill("Later");
-    await expect(page.getByRole("button", { name: "Passed Revision 2, before your changes" })).toBeVisible(); await page.keyboard.press("ControlOrMeta+s"); await expect(page.getByRole("button", { name: "Passed Revision 2, not the latest" })).toBeVisible(); await page.screenshot({ path: testInfo.outputPath("jump-390.png"), animations: "disabled" });
+    await expect(page.getByRole("button", { name: "Passed Revision 2, before your changes" })).toBeVisible(); await page.keyboard.press("Control+s"); await expect(page.getByRole("button", { name: "Passed Revision 2, not the latest" })).toBeVisible(); await page.screenshot({ path: testInfo.outputPath("jump-390.png"), animations: "disabled" });
   });
 });
 
@@ -565,7 +642,7 @@ test("a newer revision keeps the cursor, Play opens once, and the wait for the p
     const { scenarioId } = await saveConversation(request, runPhantom.url, { ...refund, turns: refund.turns.slice(0, 1) }), one = `${runPhantom.url}/api/evaluations/scenarios/${scenarioId}`; await page.goto(`${runPhantom.url}/evaluations/conversations/${scenarioId}`);
     const field = page.getByLabel("User says, turn 1"); await field.click();
     expect((await request.put(one, { data: { expectedVersion: 1, scenario: { ...refund, turns: [{ ...refund.turns[0], user: "Newer" }] } } })).ok()).toBe(true);
-    await page.keyboard.press("ControlOrMeta+s"); await expect(field).toHaveValue("Newer"); await expect(field).toBeFocused();
+    await page.keyboard.press("Control+s"); await expect(field).toHaveValue("Newer"); await expect(field).toBeFocused();
     let reads = 0, release = () => {}; const held = new Promise<void>(resolve => { release = resolve; });
     await page.route(one, async route => { if (route.request().method() === "GET" && ++reads > 1) await held; await route.continue().catch(() => {}); });
     const button = page.getByRole("button", { name: "Play conversation" }); await button.dblclick(); const dialog = page.getByRole("dialog"); await dialog.getByLabel(consent).check(); await dialog.getByRole("button", { name: /^Send/ }).click(); await expect(dialog).toHaveCount(0);
@@ -597,7 +674,7 @@ test("the cursor is never lost to a newer revision, and Save and play works whil
   await withAgent(runPhantom.runtime.profile, runPhantom.url, () => correct[0], async () => {
     const { scenarioId } = await saveConversation(request, runPhantom.url), one = `${runPhantom.url}/api/evaluations/scenarios/${scenarioId}`; await page.goto(`${runPhantom.url}/evaluations/conversations/${scenarioId}`);
     await page.getByLabel("User says, turn 3").click(); expect((await request.put(one, { data: { expectedVersion: 1, scenario: { ...refund, turns: refund.turns.slice(0, 1) } } })).ok()).toBe(true);
-    await page.keyboard.press("ControlOrMeta+s"); await expect(page.getByLabel(/^User says/)).toHaveCount(1); await expect(page.getByRole("button", { name: "Saved", exact: true })).toBeFocused();
+    await page.keyboard.press("Control+s"); await expect(page.getByLabel(/^User says/)).toHaveCount(1); await expect(page.getByRole("button", { name: "Saved", exact: true })).toBeFocused();
     let release = () => {}, reading = () => {}; const held = new Promise<void>(resolve => { release = resolve; }), began = new Promise<void>(resolve => { reading = resolve; });
     await page.route(one, async route => { if (route.request().method() === "GET") { reading(); await held; } await route.continue().catch(() => {}); });
     await page.getByRole("button", { name: "Play conversation" }).click(); await began; await page.getByLabel("User says, turn 1").fill("Changed"); await page.getByRole("button", { name: "Save and play" }).click();
@@ -610,4 +687,6 @@ test("focus reaches a heading after an empty form is chosen and after a clear fr
   await expect(page.getByLabel("Goal", { exact: true })).toBeVisible(); await expect(page.getByRole("heading", { name: "Let a model play the user" })).toBeFocused();
   const { scenarioId } = await saveConversation(request, runPhantom.url); await page.goto(`${runPhantom.url}/evaluations/conversations/${scenarioId}`); await page.getByLabel("User says, turn 1").fill("Typing");
   expect((await request.post(`${runPhantom.url}/api/clear`)).ok()).toBe(true); await expect(page).toHaveURL(/\/evaluations\/conversations$/); await expect(page.getByRole("heading", { name: "Conversations", exact: true })).toBeFocused();
+  await page.goto(`${runPhantom.url}/evaluations/datasets`); await page.goto(`${runPhantom.url}/evaluations/conversations`); await expect(page.getByRole("link", { name: "Write a conversation" })).toBeVisible();
+  expect(await page.evaluate(() => document.activeElement === document.body)).toBe(true);
 });

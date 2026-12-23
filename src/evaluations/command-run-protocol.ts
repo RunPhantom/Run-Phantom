@@ -16,6 +16,8 @@ export interface CommandSessionRequest {
   /** Cases the person chose. Without it every case runs. */
   caseIds?: string[];
   judgeConsent?: JudgeConsent;
+  /** The failed result that these runs are to prove a fix of. Runs from before that failure, or for another purpose, prove nothing. */
+  proves?: { experimentId: string; caseId: string };
   /** The code before the first run. Left out when it could not be recorded. */
   codeVersion?: CodeVersion;
 }

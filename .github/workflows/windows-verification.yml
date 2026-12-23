@@ -10,7 +10,7 @@ concurrency:
 jobs:
   windows:
     runs-on: windows-latest
-    timeout-minutes: 50
+    timeout-minutes: 75
     env:
       ANTHROPIC_API_KEY: ''
       OPENAI_API_KEY: ''

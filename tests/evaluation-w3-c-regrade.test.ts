@@ -42,6 +42,16 @@ describe("regrading", () => {
     const gated = await regrade(before.id, first.version);
     expect(gated.id).not.toBe(one.id); expect(gated.gate).toEqual({ minPassRate: .5, mustPassTags: [] });
   });
+  test("a regrade from before a rule became stricter is not given back as a pass", async () => {
+    run("a"); const first = dataset([{ rules: [never("issue_refund")] }]), before = await grade(first, ["a"]), old = await regrade(before.id, first.version);
+    expect(old.verdict).toBe("pass");
+    // Both were saved by a version that did not record how a run ended, and the reply was cut off.
+    sql().exec(`UPDATE spans SET attributes='{"gen_ai.response.finish_reasons":["length"]}' WHERE id='model'`);
+    for (const { id } of [before, old]) markUnreconciled(id, "ending");
+    const again = await regrade(before.id, first.version);
+    expect(again).toMatchObject({ verdict: "inconclusive", results: [{ snapshot: { ending: "cutOff" } }] });
+    expect((await regrade(before.id, first.version)).id).toBe(again.id);
+  });
   test("old tool evidence is not certified again", async () => {
     run("a"); const first = dataset([{ rules: [never("issue_refund")] }]), before = await grade(first, ["a"]);
     expect(before.verdict).toBe("pass");
@@ -49,6 +59,28 @@ describe("regrading", () => {
     markUnreconciled(before.id);
     expect((await api(`/experiments/${before.id}/regrade-plan?version=2`)).body.cases[0]).toMatchObject({ evidence: "needsRun", reason: expect.stringContaining("whether a tool step is missing") });
     expect(await regrade(before.id, 2)).toMatchObject({ verdict: "inconclusive", results: [{ status: "inconclusive" }] });
+  });
+  test("a run saved before its ending was recorded is read again, and passes nothing once the trace is gone", async () => {
+    run("a"); const first = dataset([{}]), before = await grade(first, ["a"]);
+    markUnreconciled(before.id, "ending");
+    expect(await regrade(before.id, first.version)).toMatchObject({ verdict: "pass", results: [{ snapshot: { ending: "finished" } }] });
+    // The trace tells another story now, so its ending is not the one that was graded.
+    sql().exec("UPDATE spans SET output_payload='Refused' WHERE run_id='a'");
+    expect(await regrade(before.id, first.version, { name: "Changed" })).toMatchObject({ verdict: "inconclusive" });
+    sql().exec("DELETE FROM spans; DELETE FROM runs");
+    expect((await api(`/experiments/${before.id}/regrade-plan?version=2`)).body.cases[0]).toMatchObject({ evidence: "needsRun", reason: expect.stringContaining("before Run Phantom recorded how a run ended") });
+    expect(await regrade(before.id, first.version, { name: "Deleted" })).toMatchObject({ verdict: "inconclusive" });
+  });
+  test("a judge that likes a run which broke off gives no pass, and is not asked about one whose ending is unknown", async () => {
+    const rule: Rule = { kind: "rubric", provider: "openai", model: "gpt-4.1-mini", rubric: "Helpful", threshold: .5 };
+    asked = 0; run("a"); sql().exec("UPDATE spans SET status='ERROR' WHERE run_id='a' AND span_type='LLM_GENERATION'");
+    const first = dataset([{ rules: [rule] }]), before = await grade(first, ["a"], "Judged", { allowModelJudges: true });
+    expect(asked).toBe(1);
+    expect(before).toMatchObject({ verdict: "inconclusive", results: [{ checks: [{ status: "inconclusive", score: 1, reason: expect.stringMatching(/^The last model call failed\..* The judge said: Fine$/) }] }] });
+    expect(hasUnfinishedChecks(before)).toBe(false);
+    markUnreconciled(before.id, "ending"); sql().exec("DELETE FROM spans; DELETE FROM runs");
+    expect(await regrade(before.id, first.version, { name: "Old", ...consent })).toMatchObject({ verdict: "inconclusive" });
+    expect(asked).toBe(1);
   });
   test("a run saved before anyone looked for a model call proves only what it recorded", async () => {
     run("a", "Answer", { tools: ["send_refund"] });
@@ -189,6 +221,20 @@ describe("regrading", () => {
     expect(all.map(item => [item.results[0].runId, item.derivedFrom!.experimentId])).toEqual(passes.map((item, index) => [["a", "b"][index], item.experiment.id]));
     expect((await api(`/experiments/${all[0].id}/report`)).body.gate).toMatchObject({ decision: "blocked" });
   });
+  test("a batch is not given back while any of its passes would no longer hold", async () => {
+    run("a", "Answer", { tools: ["issue_refund"] }); run("b"); const first = dataset([{ rules: [never("issue_refund")] }]), { pendingCase } = await import("../src/evaluations/service"), { loadSnapshot } = await import("../src/evaluations/loader");
+    const passes = ["a", "b"].map((id, index) => app.service.enqueue({ name: "Batch", revision: first, results: [pendingCase(first.cases[0], id, loadSnapshot(id))], origin: { batch: { id: "old", pass: index + 1, passes: 2, minPassing: 1 } } }));
+    await Promise.all(passes.map(item => item.finished));
+    const whole = async (id: string) => { const all = store.batchPasses(store.getExperiment(id).batch!.id); for (const item of all) await app.finished(item.id); return store.batchPasses(all[0].batch!.id); };
+    const source = passes[0].experiment.id, old = await whole((await regrade(source, first.version)).id);
+    expect(old.map(item => item.verdict)).toEqual(["fail", "pass"]);
+    sql().exec(`UPDATE spans SET attributes='{"gen_ai.response.finish_reasons":["length"]}' WHERE id='model'`);
+    for (const { id } of [...passes.map(item => item.experiment), ...old]) markUnreconciled(id, "ending");
+    // Asked from the pass that failed, and still fails, the other one counts too.
+    const again = await whole((await regrade(source, first.version)).id);
+    expect(again.map(item => item.verdict)).toEqual(["fail", "inconclusive"]);
+    expect((await regrade(source, first.version)).id).toBe(again[0].id);
+  });
   test("a batch is regraded as a whole or not at all, and a broken one is not given back", async () => {
     run("a"); const first = dataset([{}]), { pendingCase } = await import("../src/evaluations/service"), { loadSnapshot } = await import("../src/evaluations/loader");
     const pass = (batch: string, index: number, passes: number) => app.service.enqueue({ name: "Batch", revision: first, results: [pendingCase(first.cases[0], "a", loadSnapshot("a"))], origin: { batch: { id: batch, pass: index + 1, passes, minPassing: 1 } } });
@@ -218,7 +264,7 @@ describe("model judges", () => {
   test("are asked again only with a limit", async () => {
     asked = 0; answer = () => "pass"; run("a"); const first = dataset([{ rules: [judge] }]), before = await grade(first, ["a"], "Judged", { allowModelJudges: true });
     expect(asked).toBe(1);
-    expect((await api(`/experiments/${before.id}/regrade-plan`)).body.judge).toEqual({ calls: 1, estimatedCostUsd: null, targets: [{ provider: "openai", sends: ["request", "response", "requirements"] }] });
+    expect((await api(`/experiments/${before.id}/regrade-plan`)).body.judge).toEqual({ calls: 1, estimatedCostUsd: null, maximumCostUsd: expect.any(Number), targets: [{ provider: "openai", sends: ["request", "response", "requirements"] }] });
     expect(await api(`/experiments/${before.id}/regrade`, { name: "R", version: 2, mode: "rules" })).toMatchObject({ status: 409, body: { code: "needsConsent" } });
     expect(asked).toBe(1);
     expect((await regrade(before.id, 2, consent)).judgeConsent).toEqual(consent.judgeConsent); expect(asked).toBe(2);

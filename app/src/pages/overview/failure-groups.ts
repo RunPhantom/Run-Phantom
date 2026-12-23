@@ -1,6 +1,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { apiJsonOrNull } from "../../api/request";
 import type { OverviewWindow } from "../../api/overview";
+import { HIDDEN, readable } from "../../components/evaluations/live-model";
 import type { FailureGroup, FailureReport } from "../../../../src/evaluations/protocol";
 
 /** Failures are grouped over whole days, so the last hour has no groups of its own. */
@@ -39,9 +40,13 @@ export const nothingOpen = (report: FailureReport | null | undefined): boolean =
 
 /** What the runs in a group share. Withheld or missing messages are said to be so, never replaced by a guess. */
 export function groupReason(group: Pick<FailureGroup, "source" | "pattern" | "messageUse" | "errorClass" | "errorCode" | "httpStatus">): string {
-  if (group.source === "standingCheck") return ["Live check failed", group.pattern].filter(Boolean).join(" · ");
-  if (group.pattern) return group.pattern;
+  if (group.source === "standingCheck") return ["Live check failed", group.pattern && readable(group.pattern)].filter(Boolean).join(" · ");
+  if (group.pattern && group.pattern !== HIDDEN) return readable(group.pattern);
+  if (group.pattern) {
+    const known = [group.errorCode, group.errorClass].find(value => value && value !== HIDDEN);
+    return known ? readable(known) : group.httpStatus ? `HTTP ${group.httpStatus}` : "Error with a hidden message";
+  }
   const type = [group.errorClass, group.errorCode, group.httpStatus && `HTTP ${group.httpStatus}`].filter(Boolean).join(" ");
   const missing = group.messageUse === "withheld" ? "Error messages were withheld" : "No error message was recorded";
-  return type ? `${type}. ${missing}` : missing;
+  return type ? `${readable(type)}. ${missing}` : missing;
 }

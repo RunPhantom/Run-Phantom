@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { evaluateRubric } from "../src/evaluations/judge";
+import { evaluateRubric, requirementsVerdict } from "../src/evaluations/judge";
 import { judgeEvidence, NO_SYSTEM_PROMPT, requirementsRequest } from "../src/evaluations/judge-request";
 import { EVALUATION_LIMITS as L, type RubricRule, type Snapshot, type ToolResultEvidence } from "../src/evaluations/protocol";
 import { boundRuleResult } from "../src/evaluations/rules";
@@ -61,7 +61,7 @@ describe("what the judge receives", () => {
   });
   test("Anthropic gets the same question in its own format", async () => {
     const { result, sent } = await judge({ provider: "anthropic", model: "claude-sonnet-4-6" }, snapshot(), () => anthropic(answers("yes", "no")));
-    expect(result).toMatchObject({ status: "fail", score: .5, reason: "1 of 2 requirements met. Not met: once." });
+    expect(result).toMatchObject({ status: "fail", score: .5, reason: "1 of 2 requirements met. Not met: “The order was refunded at most once”." });
     expect(sent[0].url).toBe("https://api.anthropic.com/v1/messages");
     expect(sent[0].body.output_config.format.schema.required).toEqual(["requirements"]);
     expect(JSON.parse(sent[0].body.messages[0].content).steps).toHaveLength(4);
@@ -209,4 +209,17 @@ test("the request of an older rubric is byte for byte the saved one", async () =
 test("the same evidence always makes the same request", () => {
   const make = (run: Snapshot) => { const evidence = judgeEvidence(rule(), run, INPUT); if (evidence.gap !== null) throw new Error(evidence.gap); return JSON.stringify(requirementsRequest(rule(), evidence).body); };
   expect(make(snapshot("one"))).toBe(make(snapshot("two")));
+});
+
+describe("the reason of a judged check", () => {
+  const list = (count: number, text: (index: number) => string) => Array.from({ length: count }, (_, index) => ({ id: `r${index}`, text: text(index) }));
+  const reason = (requirements: Array<{ id: string; text: string }>, met: "yes" | "no" | "unknown") => requirementsVerdict(requirements.map(({ id }, index) => ({ id, met: index ? met : "yes" })), true, requirements).reason;
+  test("names the written requirements and never their IDs", () => {
+    expect(reason(list(3, index => `Rule ${index}.`), "no")).toBe("1 of 3 requirements met. Not met: “Rule 1”, “Rule 2”.");
+    expect(reason(list(6, index => `Rule ${index}`), "unknown")).toBe("1 of 6 requirements met. Cannot tell: “Rule 1”, “Rule 2” and 3 more.");
+  });
+  test("shortens long text, and only counts what would not fit in a saved reason", () => {
+    expect(reason(list(2, () => "x".repeat(200)), "no")).toBe(`1 of 2 requirements met. Not met: “${"x".repeat(89)}…”.`);
+    expect(reason(list(3, () => "確".repeat(200)), "no")).toBe("1 of 3 requirements met. Not met: 2.");
+  });
 });

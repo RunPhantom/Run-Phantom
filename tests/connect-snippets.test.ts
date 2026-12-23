@@ -102,7 +102,7 @@ describe("connect commands", () => {
     const env = openTelemetryEnv("http://127.0.0.1:6540/v1/traces");
     expect(env).toContain("export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:6540/v1/traces");
     expect(env).toContain("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf");
-    expect(exampleCommand("http://127.0.0.1:6540/v1/traces")).toContain("--provider openai --model gpt-5-nano");
+    expect(exampleCommand("http://127.0.0.1:6540/v1/traces")).toContain("--provider openai --model gpt-5.4-nano");
   });
 
   test("only known tabs are accepted from the URL", () => {
@@ -112,6 +112,19 @@ describe("connect commands", () => {
     expect(isConnectTab(null)).toBe(false);
   });
 });
+
+/** The steps of one agent are one run, and its first span ends it. */
+function oneRun() {
+  const [step, root, ...more] = received.flatMap(({ body }) => parseOtlpRequest(body));
+  expect(more).toEqual([]);
+  expect(step.name).toBe("chat gpt-5.4-nano");
+  expect(root.name).toBe("invoke_agent my-agent");
+  expect([root.traceId, root.spanId, root.parentSpanId, root.eventName]).toEqual([step.traceId, step.parentSpanId!, undefined, "my-agent"]);
+  expect(root.startTimeMs).toBeLessThanOrEqual(step.startTimeMs);
+  return step;
+}
+/** The tool call that the snippet shows as a comment. */
+const withTool = (code: string, comment: RegExp, started: string) => code.replace(comment, "").replace(/toolStartedAt|tool_started/, started);
 
 describe("snippets run as written", () => {
   test.skipIf(!posix)("curl", async () => {
@@ -129,9 +142,8 @@ describe("snippets run as written", () => {
     const result = await run([process.execPath, file], { OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: endpoint() });
     expect(result.stderr).toBe("");
     expect(result.status).toBe(0);
-    const [span] = lastParsed();
-    expect(span.name).toBe("chat gpt-5-nano");
-    expect(span.attributes["gen_ai.request.model"]).toBe("gpt-5-nano");
+    lastParsed();
+    expect(oneRun().attributes["gen_ai.request.model"]).toBe("gpt-5.4-nano");
   });
 
   test.skipIf(!posix)("Python", async () => {
@@ -141,8 +153,20 @@ describe("snippets run as written", () => {
     const result = await run(["python3", file]);
     expect(result.stderr).toBe("");
     expect(result.status).toBe(0);
-    const [span] = lastParsed();
-    expect(span.name).toBe("chat gpt-5-nano");
+    lastParsed();
+    oneRun();
+  });
+
+  test.each([["TypeScript", process.execPath, "tool.ts", typescriptSnippet, /^\/\/ (?=await run| {2}"gen|\})/gm, "startedAt"], ["Python", "python3", "tool.py", pythonSnippet, /^# (?=run\.step| {4}"gen|\})/gm, "started"]] as const)("%s keeps the tool call that it shows in the same run", async (language, program, name, snippet, comment, started) => {
+    if (language === "Python" && !posix) return;
+    received = [];
+    const file = path.join(workdir, name);
+    writeFileSync(file, withTool(snippet(endpoint()), comment, started));
+    expect(await run([program, file])).toEqual({ status: 0, stderr: "" });
+    const spans = received.flatMap(({ body }) => parseOtlpRequest(body));
+    expect(spans.map(span => span.name)).toEqual(["chat gpt-5.4-nano", "lookup_order", "invoke_agent my-agent"]);
+    expect(new Set(spans.map(span => span.traceId)).size).toBe(1);
+    expect(spans.map(span => span.parentSpanId)).toEqual([spans[2].spanId, spans[2].spanId, undefined]);
   });
 });
 

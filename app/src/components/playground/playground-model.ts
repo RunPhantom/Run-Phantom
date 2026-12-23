@@ -77,13 +77,13 @@ export function defaultDraft(): PlaygroundDraftState {
     reasoningEffort: "",
     toolsEnabled: false,
     toolsText: EXAMPLE_TOOLS_TEXT,
-    targets: [{ provider: "openai", model: "gpt-5-nano" }],
+    targets: [{ provider: "openai", model: "gpt-5.4-nano" }],
     openedFrom: null,
   };
 }
 
 const PROVIDERS: readonly PlaygroundProvider[] = ["openai", "anthropic", "gemini"];
-const EFFORTS: readonly ReasoningEffort[] = ["minimal", "low", "medium", "high"];
+const EFFORTS: readonly ReasoningEffort[] = ["low", "medium", "high"];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
@@ -203,7 +203,7 @@ export function nextTarget(existing: readonly PlaygroundTarget[], providers: rea
     for (const provider of ordered) if (free(provider, provider.defaultModel)) return { provider: provider.id, model: provider.defaultModel };
     for (const provider of ordered) for (const model of provider.models) if (free(provider, model.id)) return { provider: provider.id, model: model.id };
   }
-  return existing[0] ?? { provider: "openai", model: "gpt-5-nano" };
+  return existing[0] ?? { provider: "openai", model: "gpt-5.4-nano" };
 }
 
 export type ToolsParse = { ok: true; tools: PlaygroundTool[] } | { ok: false; error: string };

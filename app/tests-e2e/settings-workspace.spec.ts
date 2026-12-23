@@ -352,3 +352,21 @@ test("settings data shows where runs live, downloads a backup and deletes runs o
   await expect(remove).toBeDisabled();
   await screenshot(page, "settings-data-desktop");
 });
+
+test("the privacy note and the key descriptions name the features that send content away", async ({ page, local }) => {
+  await page.goto(`${local.url}/settings`);
+  await page.getByRole("tab", { name: "API keys" }).click();
+  const panel = page.getByRole("tabpanel", { name: "API keys" }), note = panel.getByRole("note");
+  await expect(note).toContainText("What leaves this machine");
+  for (const feature of ["chat beside each page", "Claude Code, Codex or OpenCode", "coding agent asks", "demo chat", "opening a run", "run summary", "AI review", "model judge", "Playground", "prompt runs", "model comparisons", "plays the user", "connection test"]) await expect(note).toContainText(feature);
+  const features = ["coding agent asks", "Playground", "prompt run", "model comparison", "model judge", "played conversation"];
+  for (const [provider, only] of [["OpenAI", "AI review of runs"], ["Anthropic", "run summaries"]] as const) {
+    const usage = panel.getByText(new RegExp(`^Used for .*${provider} model in `));
+    for (const feature of [only, ...features]) await expect(usage).toContainText(feature);
+  }
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await screenshot(page, `settings-providers-${width}`);
+  }
+});

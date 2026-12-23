@@ -5,7 +5,7 @@ export type Provider = "openai" | "anthropic" | "gemini";
 export const PROVIDERS: readonly Provider[] = ["openai", "anthropic", "gemini"];
 
 export const DEFAULT_MODELS: Readonly<Record<Provider, string>> = {
-  openai: "gpt-5-nano",
+  openai: "gpt-5.4-nano",
   anthropic: "claude-haiku-4-5-20251001",
   gemini: "gemini-3.8-flash",
 };

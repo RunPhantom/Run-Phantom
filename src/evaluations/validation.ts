@@ -1,9 +1,9 @@
-import { type Assignment, EVALUATION_LIMITS as L, type Rule, type DatasetCaseDraft, type DatasetCase, type DatasetExport, type ExperimentDraft, type JudgeConsent, type RubricRule } from "./protocol";
+import { type Assignment, EVALUATION_LIMITS as L, type Rule, type DatasetCaseDraft, type DatasetCase, type DatasetExport, type ExperimentDraft, type JudgeConsent, type RestoreRequest, type RubricRule } from "./protocol";
 import { isSensitiveKey } from "../verification/redaction";
 import { checkFor, isNewCodeKind } from "./checks";
 import { EVIDENCE_RUBRIC_EVALUATOR_VERSION, evaluatorVersion } from "./evaluator-versions";
 import { isReasoningModel } from "./judge-request";
-import { array, boundedText, error, expectation, fields, isStableKey, KEY_RULE, number, object, parseId, parseVersion, toolName, unsafe } from "./validation-primitives";
+import { array, boundedText, canonicalJson, error, expectation, fields, isStableKey, KEY_RULE, number, object, parseId, parseVersion, toolName, unsafe } from "./validation-primitives";
 
 export { boundedText, EvaluationError, fields, isToolName, object, parseId, parseVersion } from "./validation-primitives";
 
@@ -207,15 +207,15 @@ export function parseReviewDraft(value: unknown): { caseId: string; rating: "pas
   if (obj.rating !== "pass" && obj.rating !== "fail") error("review rating must be pass or fail");
   return { caseId: parseId(obj.caseId), rating: obj.rating, note: obj.note === undefined ? "" : boundedText(obj.note, "review note", L.MAX_NOTE, true) };
 }
-function canonical(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonical);
-  if (value !== null && typeof value === "object") {
-    const out: Record<string, unknown> = Object.create(null);
-    for (const key of Object.keys(value).sort()) out[key] = canonical((value as Record<string, unknown>)[key]);
-    return out;
-  }
-  return value;
+export function parseRestoreRequest(value: unknown): RestoreRequest {
+  const body = object(value, "Restore request"); fields(body, ["version", "expectedVersion", "caseIds"], "Restore request");
+  const version = parseVersion(body.version), expectedVersion = parseVersion(body.expectedVersion);
+  if (version >= expectedVersion) error("Choose a revision that is older than the latest one");
+  if (body.caseIds === undefined) return { version, expectedVersion };
+  const caseIds = array(body.caseIds, "caseIds", L.MAX_CASES, 1).map(parseId);
+  if (new Set(caseIds).size !== caseIds.length) error("Name each case only once");
+  return { version, expectedVersion, caseIds };
 }
 export function canonicalCaseDefinitions(cases: DatasetCase[]): string {
-  return JSON.stringify(canonical(cases.map(({ sourceCapturedAt: _capturedAt, ...definition }) => definition)));
+  return canonicalJson(cases.map(({ sourceCapturedAt: _capturedAt, ...definition }) => definition));
 }

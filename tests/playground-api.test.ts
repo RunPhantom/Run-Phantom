@@ -34,7 +34,7 @@ function sse(events: Array<{ event?: string; data: unknown }>): Response {
 
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 
-const openAiText = (text: string, model = "gpt-5-nano-2025-08-07") => sse([
+const openAiText = (text: string, model = "gpt-5.4-nano-2026-03-17") => sse([
   { data: { id: "chatcmpl-1", model, choices: [{ index: 0, delta: { role: "assistant", content: text.slice(0, 3) }, finish_reason: null }] } },
   { data: { id: "chatcmpl-1", model, choices: [{ index: 0, delta: { content: text.slice(3) }, finish_reason: "stop" }] } },
   { data: { id: "chatcmpl-1", model, choices: [], usage: { prompt_tokens: 20, completion_tokens: 30, total_tokens: 50, prompt_tokens_details: { cached_tokens: 4 }, completion_tokens_details: { reasoning_tokens: 12 } } } },
@@ -105,16 +105,16 @@ function llmSpan(runId: string) {
 describe.serial("POST /api/playground/runs", () => {
   test("calls OpenAI Chat Completions with streaming usage and records a real trace", async () => {
     upstream = () => openAiText("Hello there");
-    const response = await post({ ...userTurn, provider: "openai", model: "gpt-5-nano", params: { temperature: 0.4, maxOutputTokens: 300, reasoningEffort: "minimal" } });
+    const response = await post({ ...userTurn, provider: "openai", model: "gpt-5.4-nano", params: { temperature: 0.4, maxOutputTokens: 300, reasoningEffort: "low" } });
     expect(response.status).toBe(200);
     const body = await response.json() as { comparisonId: string; results: Array<Record<string, any>> };
     const [result] = body.results;
     expect(result).toMatchObject({
-      index: 0, provider: "openai", model: "gpt-5-nano", status: "ok", output: { text: "Hello there", toolCalls: [] },
-      finishReason: "stop", providerFinishReason: "stop", responseModel: "gpt-5-nano-2025-08-07", responseId: "chatcmpl-1",
+      index: 0, provider: "openai", model: "gpt-5.4-nano", status: "ok", output: { text: "Hello there", toolCalls: [] },
+      finishReason: "stop", providerFinishReason: "stop", responseModel: "gpt-5.4-nano-2026-03-17", responseId: "chatcmpl-1",
       usage: { inputTokens: 20, outputTokens: 30, cachedInputTokens: 4, cacheWriteInputTokens: null, reasoningTokens: 12, totalTokens: 50 }, error: null,
     });
-    expect(result.warnings).toEqual(["gpt-5-nano does not accept a temperature setting, so it was sent without one."]);
+    expect(result.warnings).toEqual(["gpt-5.4-nano does not take a temperature together with a reasoning effort, so it was sent without a temperature."]);
     expect(result.latencyMs).toBeGreaterThanOrEqual(0);
     expect(result.runId).toMatch(/^[0-9a-f]{32}$/);
 
@@ -122,17 +122,17 @@ describe.serial("POST /api/playground/runs", () => {
     expect(calls[0].url).toBe("https://api.openai.com/v1/chat/completions");
     expect(calls[0].headers.Authorization).toBe(`Bearer ${KEYS.openai}`);
     expect(calls[0].body).toEqual({
-      model: "gpt-5-nano", stream: true, stream_options: { include_usage: true }, store: false, max_completion_tokens: 300, reasoning_effort: "minimal",
+      model: "gpt-5.4-nano", stream: true, stream_options: { include_usage: true }, store: false, max_completion_tokens: 300, reasoning_effort: "low",
       messages: [{ role: "system", content: "Answer briefly." }, { role: "user", content: "Say hello" }],
     });
 
     const { detail, span, attributes } = llmSpan(result.runId);
-    expect(detail.run?.name).toBe("Playground: gpt-5-nano");
-    expect(detail.run?.event_name).toBe("Playground: gpt-5-nano");
+    expect(detail.run?.name).toBe("Playground: gpt-5.4-nano");
+    expect(detail.run?.event_name).toBe("Playground: gpt-5.4-nano");
     expect(detail.run?.convo_id).toBe(body.comparisonId);
-    expect(span).toMatchObject({ id: result.spanId, model: "gpt-5-nano-2025-08-07", provider: "openai", input_tokens: 20, output_tokens: 30, status: "OK", output_payload: "Hello there" });
+    expect(span).toMatchObject({ id: result.spanId, model: "gpt-5.4-nano-2026-03-17", provider: "openai", input_tokens: 20, output_tokens: 30, status: "OK", output_payload: "Hello there" });
     expect(attributes).toMatchObject({
-      "gen_ai.operation.name": "chat", "gen_ai.request.model": "gpt-5-nano", "gen_ai.usage.cache_read.input_tokens": 4, "gen_ai.usage.output_tokens.reasoning": 12,
+      "gen_ai.operation.name": "chat", "gen_ai.request.model": "gpt-5.4-nano", "gen_ai.usage.cache_read.input_tokens": 4, "gen_ai.usage.output_tokens.reasoning": 12,
       "runphantom.usage.input_includes_cache": true, "runphantom.usage.output_includes_reasoning": true, "runphantom.playground": true, "gen_ai.request.max_tokens": 300,
     });
     expect(JSON.parse(String(attributes["gen_ai.input.messages"]))).toEqual([{ role: "user", parts: [{ type: "text", content: "Say hello" }] }]);
@@ -143,7 +143,7 @@ describe.serial("POST /api/playground/runs", () => {
     for (const key of Object.values(KEYS)) expect(serialized).not.toContain(key);
 
     const runs = await (await fetch(`${base}/api/runs`)).json() as Array<{ id: string; model: string }>;
-    expect(runs.some(run => run.id === result.runId && run.model === "gpt-5-nano-2025-08-07")).toBe(true);
+    expect(runs.some(run => run.id === result.runId && run.model === "gpt-5.4-nano-2026-03-17")).toBe(true);
   });
 
   test("calls Anthropic Messages and counts cache reads and writes as input", async () => {
@@ -253,8 +253,8 @@ describe.serial("POST /api/playground/runs", () => {
 
   test("maps provider failures to one error shape and records them as failed runs", async () => {
     const cases: Array<{ provider: string; model: string; response: () => Response; kind: string; status: number | null }> = [
-      { provider: "openai", model: "gpt-5-nano", response: () => json(401, { error: { message: "Incorrect API key provided: synthetic-openai-playground-key.", type: "invalid_request_error", code: "invalid_api_key" } }), kind: "auth", status: 401 },
-      { provider: "openai", model: "gpt-5-nano", response: () => json(429, { error: { message: "You exceeded your current quota, please check your plan and billing details.", type: "insufficient_quota", code: "insufficient_quota" } }), kind: "quota", status: 429 },
+      { provider: "openai", model: "gpt-5.4-nano", response: () => json(401, { error: { message: "Incorrect API key provided: synthetic-openai-playground-key.", type: "invalid_request_error", code: "invalid_api_key" } }), kind: "auth", status: 401 },
+      { provider: "openai", model: "gpt-5.4-nano", response: () => json(429, { error: { message: "You exceeded your current quota, please check your plan and billing details.", type: "insufficient_quota", code: "insufficient_quota" } }), kind: "quota", status: 429 },
       { provider: "openai", model: "gpt-4o-mini", response: () => json(429, { error: { message: "Rate limit reached for requests", type: "requests", code: "rate_limit_exceeded" } }), kind: "rate_limit", status: 429 },
       { provider: "openai", model: "gpt-4o-mini", response: () => json(404, { error: { message: "The model `gpt-4o-mini` does not exist or you do not have access to it.", code: "model_not_found" } }), kind: "invalid_model", status: 404 },
       { provider: "anthropic", model: "claude-haiku-5-5", response: () => json(400, { type: "error", error: { type: "invalid_request_error", message: "Your credit balance is too low to access the Anthropic API." } }), kind: "quota", status: 400 },
@@ -286,7 +286,7 @@ describe.serial("POST /api/playground/runs", () => {
 
   test("a rejected key names where it came from", async () => {
     upstream = () => json(401, { error: { message: "Incorrect API key provided.", type: "invalid_request_error", code: "invalid_api_key" } });
-    const rejected = async () => ((await (await post({ ...userTurn, provider: "openai", model: "gpt-5-nano" })).json()) as { results: Array<Record<string, any>> }).results[0].error;
+    const rejected = async () => ((await (await post({ ...userTurn, provider: "openai", model: "gpt-5.4-nano" })).json()) as { results: Array<Record<string, any>> }).results[0].error;
     expect(await rejected()).toMatchObject({ kind: "auth", message: "OpenAI rejected the API key in OPENAI_API_KEY.", key: { source: "env", envVar: "OPENAI_API_KEY" } });
     try {
       expect((await fetch(`${base}/api/secrets/openai`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ value: "synthetic-saved-openai-key" }) })).status).toBe(200);
@@ -309,8 +309,8 @@ describe.serial("POST /api/playground/runs", () => {
     expect(result.warnings).toContain("The response stopped before it finished, so the output token count is unknown.");
     expect(llmSpan(result.runId).span.output_tokens ?? null).toBeNull();
 
-    upstream = () => sse([{ data: { id: "c", model: "gpt-5-nano", choices: [{ index: 0, delta: { content: "Cut" } }] } }]);
-    ({ results: [result] } = await (await post({ ...userTurn, provider: "openai", model: "gpt-5-nano" })).json() as { results: Array<Record<string, any>> });
+    upstream = () => sse([{ data: { id: "c", model: "gpt-5.4-nano", choices: [{ index: 0, delta: { content: "Cut" } }] } }]);
+    ({ results: [result] } = await (await post({ ...userTurn, provider: "openai", model: "gpt-5.4-nano" })).json() as { results: Array<Record<string, any>> });
     expect(result).toMatchObject({ status: "error", output: { text: "Cut" }, error: { kind: "invalid_response" } });
   });
 
@@ -343,13 +343,13 @@ describe.serial("POST /api/playground/runs", () => {
 
   test("streams deltas and per-model results as server-sent events", async () => {
     upstream = url => url.includes("openai") ? openAiText("Streaming works") : anthropicText("Also streams");
-    const response = await post({ ...userTurn, stream: true, targets: [{ provider: "openai", model: "gpt-5-mini" }, { provider: "anthropic", model: "claude-haiku-4-5-20251001" }] });
+    const response = await post({ ...userTurn, stream: true, targets: [{ provider: "openai", model: "gpt-5.4-mini" }, { provider: "anthropic", model: "claude-haiku-4-5-20251001" }] });
     expect(response.headers.get("content-type")).toContain("text/event-stream");
     const events = (await response.text()).trim().split("\n\n").map(block => {
       const [eventLine, dataLine] = block.split("\n");
       return { event: eventLine.slice("event: ".length), data: JSON.parse(dataLine.slice("data: ".length)) };
     });
-    expect(events[0]).toMatchObject({ event: "start", data: { targets: [{ index: 0, provider: "openai", model: "gpt-5-mini" }, { index: 1, provider: "anthropic", model: "claude-haiku-4-5-20251001" }] } });
+    expect(events[0]).toMatchObject({ event: "start", data: { targets: [{ index: 0, provider: "openai", model: "gpt-5.4-mini" }, { index: 1, provider: "anthropic", model: "claude-haiku-4-5-20251001" }] } });
     expect(events.filter(item => item.event === "delta" && item.data.index === 0).map(item => item.data.text).join("")).toBe("Streaming works");
     expect(events.filter(item => item.event === "delta" && item.data.index === 1).map(item => item.data.text).join("")).toBe("Also streams");
     const results = events.filter(item => item.event === "result").map(item => item.data);
@@ -360,12 +360,12 @@ describe.serial("POST /api/playground/runs", () => {
 
   test("warns when a reasoning model spends every output token on reasoning", async () => {
     upstream = () => sse([
-      { data: { id: "c", model: "gpt-5-nano", choices: [{ index: 0, delta: { role: "assistant", content: "" }, finish_reason: null }] } },
-      { data: { id: "c", model: "gpt-5-nano", choices: [{ index: 0, delta: {}, finish_reason: "length" }] } },
-      { data: { id: "c", model: "gpt-5-nano", choices: [], usage: { prompt_tokens: 30, completion_tokens: 512, total_tokens: 542, completion_tokens_details: { reasoning_tokens: 512 } } } },
+      { data: { id: "c", model: "gpt-5.4-nano", choices: [{ index: 0, delta: { role: "assistant", content: "" }, finish_reason: null }] } },
+      { data: { id: "c", model: "gpt-5.4-nano", choices: [{ index: 0, delta: {}, finish_reason: "length" }] } },
+      { data: { id: "c", model: "gpt-5.4-nano", choices: [], usage: { prompt_tokens: 30, completion_tokens: 512, total_tokens: 542, completion_tokens_details: { reasoning_tokens: 512 } } } },
       { data: "[DONE]" },
     ]);
-    const { results: [result] } = await (await post({ ...userTurn, provider: "openai", model: "gpt-5-nano", params: { maxOutputTokens: 512 } })).json() as { results: Array<Record<string, any>> };
+    const { results: [result] } = await (await post({ ...userTurn, provider: "openai", model: "gpt-5.4-nano", params: { maxOutputTokens: 512 } })).json() as { results: Array<Record<string, any>> };
     expect(result).toMatchObject({ status: "ok", finishReason: "length", output: { text: "" }, usage: { outputTokens: 512, reasoningTokens: 512 }, timeToFirstTokenMs: null });
     expect(result.warnings).toContain("All output tokens were used for reasoning, so there is no answer. Raise max output tokens or lower the reasoning effort.");
   });
@@ -401,7 +401,7 @@ describe.serial("POST /api/playground/runs", () => {
   test("refuses new calls with 429 while too many paid calls are in flight", async () => {
     const releases: Array<() => void> = [];
     upstream = () => new Promise<Response>(resolve => { releases.push(() => resolve(openAiText("late"))); });
-    const three = { ...userTurn, targets: [{ provider: "openai", model: "gpt-5-nano" }, { provider: "openai", model: "gpt-5-mini" }, { provider: "openai", model: "gpt-4o-mini" }] };
+    const three = { ...userTurn, targets: [{ provider: "openai", model: "gpt-5.4-nano" }, { provider: "openai", model: "gpt-5.4-mini" }, { provider: "openai", model: "gpt-4o-mini" }] };
     const held = [post(three), post(three)];
     while (releases.length < 6) await Bun.sleep(5);
     const refused = await post({ ...userTurn, provider: "openai", model: "gpt-4.1-mini" });
@@ -418,23 +418,24 @@ describe.serial("POST /api/playground/runs", () => {
       [{ ...userTurn, provider: "openai", model: "gpt-6.1-terra" }, "not available in the Playground"],
       [{ ...userTurn, provider: "mistral", model: "x" }, "provider must be one of"],
       [{ ...userTurn, targets: [1, 2, 3, 4] }, "1 to 3 models"],
-      [{ ...userTurn, provider: "openai", model: "gpt-5-nano", params: { maxOutputTokens: 100000 } }, "maxOutputTokens"],
-      [{ ...userTurn, provider: "openai", model: "gpt-5-nano", params: { temperature: 3 } }, "temperature"],
-      [{ provider: "openai", model: "gpt-5-nano", messages: [{ role: "assistant", content: "hi" }] }, "last message"],
-      [{ provider: "openai", model: "gpt-5-nano", messages: [{ role: "user", content: "x" }, { role: "tool", toolCallId: "nope", content: "r" }] }, "no earlier assistant message made"],
-      [{ ...userTurn, provider: "openai", model: "gpt-5-nano", extra: true }, "unsupported field"],
-      [{ ...userTurn, provider: "openai", model: "gpt-5-nano", tools: [{ name: "bad name!" }] }, "tools[0] name"],
+      [{ ...userTurn, provider: "openai", model: "gpt-5.4-nano", params: { maxOutputTokens: 100000 } }, "maxOutputTokens"],
+      [{ ...userTurn, provider: "openai", model: "gpt-5.4-nano", params: { temperature: 3 } }, "temperature"],
+      [{ ...userTurn, provider: "openai", model: "gpt-5.4-nano", params: { reasoningEffort: "minimal" } }, "reasoningEffort"],
+      [{ provider: "openai", model: "gpt-5.4-nano", messages: [{ role: "assistant", content: "hi" }] }, "last message"],
+      [{ provider: "openai", model: "gpt-5.4-nano", messages: [{ role: "user", content: "x" }, { role: "tool", toolCallId: "nope", content: "r" }] }, "no earlier assistant message made"],
+      [{ ...userTurn, provider: "openai", model: "gpt-5.4-nano", extra: true }, "unsupported field"],
+      [{ ...userTurn, provider: "openai", model: "gpt-5.4-nano", tools: [{ name: "bad name!" }] }, "tools[0] name"],
     ];
     for (const [body, message] of refusals) {
       const response = await post(body);
       expect(response.status).toBe(400);
       expect(((await response.json()) as { error: string }).error).toContain(message);
     }
-    const huge = await post({ provider: "openai", model: "gpt-5-nano", messages: [{ role: "user", content: "x".repeat(600 * 1024) }] });
+    const huge = await post({ provider: "openai", model: "gpt-5.4-nano", messages: [{ role: "user", content: "x".repeat(600 * 1024) }] });
     expect(huge.status).toBe(413);
     const notJson = await fetch(`${base}/api/playground/runs`, { method: "POST", headers: { "Content-Type": "text/plain" }, body: "hi" });
     expect(notJson.status).toBe(415);
-    const foreign = await post({ ...userTurn, provider: "openai", model: "gpt-5-nano" }, { Origin: "https://evil.example" });
+    const foreign = await post({ ...userTurn, provider: "openai", model: "gpt-5.4-nano" }, { Origin: "https://evil.example" });
     expect(foreign.status).toBe(403);
     expect(await foreign.json()).toEqual({ error: "forbidden" });
     expect(calls).toHaveLength(0);
@@ -446,7 +447,7 @@ describe.serial("GET /api/playground/models", () => {
     delete process.env.ANTHROPIC_API_KEY;
     const body = await (await fetch(`${base}/api/playground/models`)).json() as { providers: Array<{ id: string; configured: boolean; keySource: string | null; keyEnvVar: string | null; models: Array<{ id: string }> }>; limits: { maxOutputTokens: number } };
     expect(body.providers.map(item => [item.id, item.configured, item.keySource, item.keyEnvVar, item.models.map(model => model.id)])).toEqual([
-      ["openai", true, "env", "OPENAI_API_KEY", ["gpt-5-nano", "gpt-5-mini", "gpt-4.1-mini", "gpt-4o-mini"]],
+      ["openai", true, "env", "OPENAI_API_KEY", ["gpt-5.4-nano", "gpt-5.4-mini", "gpt-4.1-mini", "gpt-4o-mini"]],
       ["anthropic", false, null, null, ["claude-haiku-4-5-20251001", "claude-haiku-5-5", "claude-sonnet-5-5"]],
       ["gemini", true, "env", "GEMINI_API_KEY", ["gemini-3.8-flash", "gemini-2.5-flash", "gemini-2.5-flash-lite"]],
     ]);
@@ -466,7 +467,7 @@ describe.serial("GET /api/playground/models", () => {
       expect((await models()).find(item => item.id === "openai")).toMatchObject({ keySource: "store", keyEnvVar: null });
 
       upstream = () => openAiText("Hello there");
-      const response = await post({ ...userTurn, provider: "openai", model: "gpt-5-nano" });
+      const response = await post({ ...userTurn, provider: "openai", model: "gpt-5.4-nano" });
       const [result] = (await response.json() as { results: Array<{ runId: string; status: string }> }).results;
       expect(result.status).toBe("ok");
       expect(calls[0].headers.Authorization).toBe("Bearer synthetic-saved-openai-key");
@@ -538,14 +539,14 @@ describe.serial("GET /api/playground/draft-from-span/:spanId", () => {
     expect(body.warnings).toEqual(expect.arrayContaining([expect.stringContaining("image"), expect.stringContaining("Reasoning"), expect.stringContaining("lowered")]));
 
     seed("draft-openinference", "span-oi", { provider: "openai", attributes: {
-      "openinference.span.kind": "LLM", "llm.model_name": "gpt-5-mini-2025-08-07", "llm.provider": "openai",
+      "openinference.span.kind": "LLM", "llm.model_name": "gpt-5.4-mini-2026-03-17", "llm.provider": "openai",
       "llm.invocation_parameters": JSON.stringify({ temperature: 0.7, max_completion_tokens: 900 }),
       "llm.input_messages.0.message.role": "system", "llm.input_messages.0.message.content": "Plan carefully.",
       "llm.input_messages.1.message.role": "user", "llm.input_messages.1.message.content": "Book a table",
       "llm.tools.0.tool.json_schema": JSON.stringify({ type: "function", function: { name: "book", parameters: { type: "object", properties: {} } } }),
     } });
     ({ body } = await draft("span-oi"));
-    expect(body).toMatchObject({ provider: "openai", model: "gpt-5-mini", capturedModel: "gpt-5-mini-2025-08-07", modelSubstituted: false, system: "Plan carefully.", messages: [{ role: "user", content: "Book a table" }], params: { temperature: 0.7, maxOutputTokens: 900 }, tools: [{ name: "book" }], source: { format: "openinference" } });
+    expect(body).toMatchObject({ provider: "openai", model: "gpt-5.4-mini", capturedModel: "gpt-5.4-mini-2026-03-17", modelSubstituted: false, system: "Plan carefully.", messages: [{ role: "user", content: "Book a table" }], params: { temperature: 0.7, maxOutputTokens: 900 }, tools: [{ name: "book" }], source: { format: "openinference" } });
 
     seed("draft-aisdk", "span-ai", { attributes: {
       "ai.model.id": "gemini-1.5-pro", "ai.model.provider": "google.generative-ai", "ai.settings.maxOutputTokens": 300,

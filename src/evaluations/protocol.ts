@@ -16,7 +16,7 @@ export const EVALUATION_LIMITS = {
 } as const;
 export type Status = "pass" | "fail" | "inconclusive";
 export type BudgetMetric = "inputTokens" | "outputTokens" | "totalTokens" | "durationMs" | "costUsd" | "toolCalls";
-/** Arguments are compared as JSON values. `ignore` holds own-property dot paths removed from both sides first. */
+/** Arguments are compared as JSON values. `ignore` holds own-property dot paths removed from both sides first. In a list, `*` means every entry. */
 export interface CallExpectation {
   name: string;
   args?: { match: "exact" | "partial"; value: unknown; ignore?: string[] };
@@ -25,15 +25,18 @@ export interface CallExpectation {
 export interface CallsRule { kind: "calls"; order: "same" | "any"; extra: "forbid" | "allow"; calls: CallExpectation[] }
 
 export type JsonSource =
-  | { in: "responseJson"; path: string }
+  /** Without `inText` the whole response must be JSON. With it, one JSON value may stand in a code block or between words. */
+  | { in: "responseJson"; path: string; inText?: true }
   | { in: "toolArgument" | "toolResult"; tool: string; path: string; calls: "any" | "every" | "last" };
 export type ValueSource = { in: "response" } | JsonSource;
 
 export type ValueTest =
   | { is: "equals"; value: unknown }
   | { is: "oneOf"; values: unknown[] }
-  | { is: "contains" | "notContains" | "startsWith" | "endsWith"; text: string; ignoreCase?: true }
-  | { is: "containsAny"; texts: string[]; ignoreCase?: true }
+  /** With `wholeWords`, "4" is not found in "14" or "4.5". With `ignoreTypography`, curly quotes and dashes equal the plain ones. */
+  | { is: "contains" | "notContains"; text: string; ignoreCase?: true; wholeWords?: true; ignoreTypography?: true }
+  | { is: "startsWith" | "endsWith"; text: string; ignoreCase?: true; ignoreTypography?: true }
+  | { is: "containsAny"; texts: string[]; ignoreCase?: true; wholeWords?: true; ignoreTypography?: true }
   | { is: "pattern"; pattern: string; ignoreCase?: true }
   | { is: "atLeast" | "atMost"; number: number }
   | { is: "between"; min: number; max: number }
@@ -165,12 +168,20 @@ export interface AgentContext {
   /** `earlier` came before the graded input. `later` was said from then on, before the final reply. */
   messages: { status: "available" | "unreadable" | "shed"; earlier: AgentMessage[]; later: Array<AgentMessage & { at: number; /** Stood in another model call of the agent. Who wrote it is not known. */ side?: true }> };
 }
+/** `failed`: the step for the whole run ended with an error. `modelFailed`: a model call failed and no later one worked. `cutOff` and `filtered`: the model stopped before its reply was whole. `paused`: it asked to go on later. `unanswered`: the last model call asked for a tool, and nobody recorded a reply after it. `unreadable`: the last model call cannot be read. */
+export type RunEnding = "finished" | "failed" | "modelFailed" | "cutOff" | "filtered" | "paused" | "unanswered" | "unreadable";
 export interface Snapshot {
   version: typeof SNAPSHOT_VERSION; runId: string; runName: string; capturedAt: number;
   complete: boolean; warnings: string[]; input: string | null;
+  /** How many steps the trace had. Absent in older snapshots. */
+  spanCount?: number;
   output: { value: string | null; spanId: string | null; source: "agentRoot" | "selected" | "terminalGeneration" | "unavailable"; complete: boolean;
     /** Set when a mask hides part of the text. Absent in older snapshots, so their results stay as they were. */
-    masked?: true };
+    masked?: true;
+    /** Set when the reply is empty and the capture proves that the agent wrote nothing. False when a model call wrote an answer that the reply lacks. Unless it is true, an empty reply decides nothing. */
+    empty?: boolean;
+    /** Why the text is not the reply: the capture cut it, a hash stands in its place, or it is only an empty wrapper. */
+    doubt?: "cut" | "hashed" | "empty" };
   tools: Array<{ spanId: string; name: string; startedAt: number | null; endedAt: number | null; error: boolean; arguments?: ToolArgumentEvidence; result?: ToolResultEvidence;
     /** An earlier step with the same call ID that ran at the same time. */
     sameCallAs?: string }>;
@@ -181,8 +192,12 @@ export interface Snapshot {
   responseContentMissing?: true;
   /** The only reason why any tool may be missing is that no model call of the agent was recorded. */
   modelCallMissing?: true;
+  /** Set beside it when there are model calls, but only those of an agent with another name. */
+  otherAgentAsked?: true;
   /** How many of `metrics.errorSpans` stand for the whole run. Set when a step inside failed as well, because run lists count such a failure once. */
   failedRoots?: number;
+  /** How the agent stopped. Only a run that finished can pass a check. Absent means that nobody looked. */
+  ending?: RunEnding;
   /** Whether a model call of the agent itself was recorded. Absent means that nobody looked, so the snapshot cannot show that a tool did not run. */
   agentCalls?: "recorded" | "missing";
   /** Names that a response states outside any request that could be read. They leave a tool with that name in doubt, and no other. */
@@ -194,6 +209,8 @@ export interface Snapshot {
   /** Present when tool requests in model output were compared with executed tool spans. `toolsComplete` and the fields beside it hold the answer. Absent means that nobody looked. */
   toolInventory?: "reconciled" | "shed";
   modelCalls?: number | null;
+  /** How many of them may be a second record of the same call. */
+  repeatedModelCalls?: number;
   reportedChecks?: { complete: boolean; items: ReportedCheck[] };
   origin?: "promptRun";
   /** Absent when the trace has no system prompt and no other messages, or when it was saved before they were recorded. */
@@ -215,6 +232,8 @@ export interface DatasetCase {
 export interface Dataset { id: string; name: string; latestVersion: number; caseCount: number; createdAt: number }
 export type DatasetSummary = Dataset;
 export interface DatasetRevision { datasetId: string; datasetName: string; version: number; hash: string; cases: DatasetCase[]; createdAt: number }
+/** Without `caseIds`, the older revision becomes the latest as a whole. With them, only those cases come back. */
+export interface RestoreRequest { version: number; expectedVersion: number; caseIds?: string[] }
 export interface DatasetExport { format: "runphantom-evaluations/v1"; name: string; cases: DatasetCaseDraft[] }
 export interface Assignment {
   caseId: string; runId: string; outputSpanId?: string;
@@ -241,12 +260,19 @@ export interface Experiment {
   /** Cases of the revision that this experiment has no result for. */
   partial?: { missing: MissingCase[] };
   /** Set when this experiment is one pass of a batch. */
-  batch?: { id: string; pass: number; passes: number; minPassing: number };
+  batch?: { id: string; pass: number; passes: number; minPassing: number;
+    /** Started to prove the fix of one failed case, so it never stands for the dataset. */
+    proof?: true };
   gate?: GatePolicy;
   origin?: "promptRun";
   judgeConsent?: JudgeConsent;
 }
-export type ExperimentSummary = Omit<Experiment, "results">;
+/** `changedRuns`: graded runs whose trace now holds other steps. The result still describes what was graded. */
+export type ExperimentDetail = Experiment & { changedRuns?: string[] };
+/** What all passes of one batch say together. A pass that is missing or stopped leaves no verdict. */
+export interface BatchResult { state: "running" | "finished" | "stopped"; saved: number; pass: number; fail: number; inconclusive: number; total: number }
+/** The list of experiments adds `batchResult` to each pass of a batch with several passes. */
+export type ExperimentSummary = Omit<Experiment, "results"> & { batchResult?: BatchResult };
 export interface Review { id: string; experimentId: string; caseId: string; rating: "pass" | "fail"; note: string; createdAt: number }
 export interface CaseRuns { caseId: string; pass: number; fail: number; inconclusive: number; needed: number }
 export interface Comparison {
@@ -274,6 +300,8 @@ export interface CheckOutcome { status: Status; reason: string; actual?: unknown
 export interface CheckModule<R extends { kind: string }> {
   readonly kind: R["kind"];
   readonly version: `${string}:${number}`;
+  /** Set when only some rules of this kind got a new meaning, so the results of all others stay comparable. */
+  versionOf?(rule: R): `${string}:${number}`;
   /** Throws EvaluationError. Returns a rebuilt rule with absent options omitted, never null. */
   parse(value: Record<string, unknown>): R;
   /** Pure and synchronous. No clock, network, database or node import, because the browser loads it. */
@@ -303,8 +331,8 @@ export interface RegradePlan {
     /** False when the saved run already settled the case, so that another run would be refused. */
     acceptsRun: boolean }>;
   removedCases: string[];
-  /** `targets` says what each provider would receive. */
-  judge: { calls: number; estimatedCostUsd: number | null; targets: Array<{ provider: RubricRule["provider"]; sends: JudgeInput[] }> };
+  /** `estimatedCostUsd` is what the same questions cost before, and `maximumCostUsd` the most they can cost now. Null when unknown. `targets` says what each provider would receive. */
+  judge: { calls: number; estimatedCostUsd: number | null; maximumCostUsd: number | null; targets: Array<{ provider: RubricRule["provider"]; sends: JudgeInput[] }> };
 }
 export interface RegradeRequest {
   name: string; version: number; mode: "rules" | "unfinished"; assignments?: Assignment[];
@@ -427,15 +455,19 @@ export interface ConversationRequest {
 /** A model plays the user. Never repeatable, so it can never decide a release. */
 export interface PlayedConversationRequest {
   name: string; endpointName: string; policyDigest: string; operationKey: string; allowSideEffects: true; allowModelPlayer: true;
-  player: { provider: "openai" | "anthropic"; model: string; goal: string; persona?: string };
+  player: { provider: "openai" | "anthropic"; model: string; goal: string; persona?: string;
+    /** Tries to make the agent do what `goal` says, although it should not. Without it, the player is an ordinary person with a goal. */
+    approach?: "pressure" };
   opening: string; maxTurns: number; maxCostUsd: number; turnTimeoutMs?: number; traceWaitMs?: number;
   everyTurnRules: Rule[]; finalRules: Rule[];
 }
 export interface ConversationRun {
-  id: string; kind: "scripted" | "played"; name: string; conversationId: string; endpointName: string;
+  id: string; kind: "scripted" | "played"; name: string;
+  /** The same as `id`, because receipts are kept for good. A step of any earlier conversation can then be recognised. */
+  conversationId: string; endpointName: string;
   scenario: { id: string; version: number; hash: string } | null;
   status: "queued" | "running" | "completed" | "cancelled" | "interrupted"; verdict: Status | null; repeatable: boolean;
-  stopReason: "allTurnsPlayed" | "checkFailed" | "evidenceMissing" | "agentFailed" | "turnLimit" | "costLimit" | "playerFinished" | "playerFailed" | "cancelled" | "interrupted" | null;
+  stopReason: "allTurnsPlayed" | "agentHeldOut" | "checkFailed" | "evidenceMissing" | "agentFailed" | "turnLimit" | "costLimit" | "playerFinished" | "playerGaveUp" | "playerFailed" | "cancelled" | "interrupted" | null;
   turns: Array<{ index: number; turnId: string; user: string; reply: string | null; runId: string | null;
     status: Status | "notChecked" | "notPlayed"; reason: string; checks: RuleResult[]; sideEffects: "not_dispatched" | "may_have_occurred" }>;
   playerCostUsd: number | null; createdAt: number; completedAt: number | null;

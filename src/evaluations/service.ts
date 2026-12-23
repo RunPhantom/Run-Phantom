@@ -2,22 +2,25 @@ import { randomUUID } from "node:crypto";
 import { NO_ANSWER_RECORDED, summarizeJudgeSpend, unavailableJudgeUsage } from "./judge-usage";
 import { decimalSum } from "./decimal";
 import { normalizeEvaluationInput, EVALUATION_VERSION, SNAPSHOT_VERSION, EVALUATION_LIMITS as L, type CaseResult, type Rule, type RuleResult, type RubricRule, type Status, type DatasetCase, type DatasetCaseDraft, type DatasetExport, type DatasetFileV2, type DatasetRevision, type Experiment, type Comparison, type GatePolicy, type JudgeConsent, type JudgeUsage, type MissingCase, type Snapshot } from "./protocol";
-import { parseDatasetCreate, parseDatasetUpdate, parseDatasetExport, parseExperimentDraft, parseReviewDraft, parseComparisonPairs, parseId, EvaluationError } from "./validation";
+import { parseDatasetCreate, parseDatasetUpdate, parseRestoreRequest, parseDatasetExport, parseExperimentDraft, parseReviewDraft, parseComparisonPairs, parseId, EvaluationError } from "./validation";
 import { sanitizeInput, sanitizeSnapshotText } from "./snapshot";
 import { evaluateRule, boundRuleResult, evaluatorVersion } from "./rules";
+import { endingUnknown, UNKNOWN_ENDING, withholdPass } from "./run-ending";
 import { EVIDENCE_RUBRIC_EVALUATOR_VERSION } from "./evaluator-versions";
 import { shedUnreadContext } from "./agent-context";
-import { isNeverAsked } from "./checks";
-import { evaluateRubric } from "./judge";
+import { evaluateRubric, isNeverAsked } from "./judge";
 import { snapshotTag } from "./candidates";
 import { loadSnapshot } from "./loader";
 import { copyCaseExtras } from "./case-extras";
 import { fitSnapshotExtras } from "./snapshot-extras";
 import { assertV1CanCarry } from "./dataset-file";
 import { hasAdditions } from "./batch-fold";
+import { isSame, restoredCases, revisionChanges } from "./revision-changes";
+import { measuredChanges, type MeasuredChanges } from "./measured-change";
 import { CHECKS_CHANGED, comparePasses, comparisonProblem, type ComparisonSide, type MeasureCase } from "./compare-new-cases";
 import { gateEvidence, type GateEvidence } from "./gate";
 import { createEvaluationReport, type EvaluationReport } from "./report";
+import { isOutdated } from "./outdated";
 import * as store from "./store";
 
 const safeText = (text: string) => sanitizeSnapshotText(text).value ?? "[UNAVAILABLE]";
@@ -167,6 +170,18 @@ export class EvaluationService {
     assertPortable(prior.datasetName, cases);
     return store.appendRevision(id, draft.expectedVersion, cases);
   }
+  /** Copies the frozen cases, so their source evidence comes back even when the source run is gone. Revisions in between stay. */
+  restoreRevision(id: string, body: unknown): DatasetRevision {
+    parseId(id); const { version, expectedVersion, caseIds } = parseRestoreRequest(body), latest = store.getRevision(id);
+    if (latest.version !== expectedVersion) throw new EvaluationError("The dataset was saved elsewhere, so nothing was restored. Look at the changes again", 409);
+    const older = store.getRevision(id, version);
+    if (caseIds?.some(caseId => !older.cases.some(item => item.id === caseId))) throw new EvaluationError(`A chosen case is not in revision ${version}`, 404);
+    const cases = restoredCases(older.cases, latest.cases, caseIds);
+    if (cases.length > L.MAX_CASES) throw new EvaluationError(`A dataset holds ${L.MAX_CASES} cases. Remove some before you bring these back`, 409);
+    if (isSame(revisionChanges(latest.cases, cases))) throw new EvaluationError("The latest revision already has these cases as they were", 409);
+    assertPortable(latest.datasetName, cases);
+    return store.appendRevision(id, expectedVersion, cases);
+  }
   importDataset(body: unknown) {
     const draft = parseDatasetExport(body);
     const name = safeText(draft.name), cases = this.freezeCases(draft.cases, [], true);
@@ -224,7 +239,7 @@ export class EvaluationService {
     if (!batch && !derivedFrom && !origin) throw new EvaluationError("A queued experiment needs its origin");
     this.assertRoom(1);
     const id = randomUUID(), kept = prepared.finishedChecks;
-    const judge = this.chooseJudge(batch?.id ?? id, prepared.results.map(({ caseId, inputMatch, case: item, snapshot }) => ({ ...item, rules: inputMatch === "match" ? item.rules.filter((rule, index) => !kept?.get(caseId)?.[index] && !isNeverAsked(rule, snapshot)) : [] })), prepared);
+    const judge = this.chooseJudge(batch?.id ?? id, prepared.results.map(({ caseId, inputMatch, case: item, snapshot }) => ({ ...item, rules: inputMatch === "match" ? item.rules.filter((rule, index) => !kept?.get(caseId)?.[index] && !isNeverAsked(rule, snapshot, item)) : [] })), prepared);
     const { experiment, job } = this.insert(id, prepared, judge);
     job.frozenCaseIds = new Set(prepared.frozenCaseIds); job.finishedChecks = kept;
     const finished = new Promise<void>(resolve => { this.queue.push({ id: experiment.id, finished: resolve }); });
@@ -291,6 +306,8 @@ export class EvaluationService {
         const kept = job.finishedChecks?.get(result.caseId)?.[i];
         if (result.inputMatch !== "match") check = pending(rule, result.inputMatch === "mismatch" ? "Candidate input does not match the frozen case input" : "Case or candidate input is unavailable");
         else if (kept) check = kept;
+        // No answer about this run could count as a pass, so nobody pays for one.
+        else if (rule.kind === "rubric" && job.frozenCaseIds?.has(result.caseId) && endingUnknown(result.snapshot)) check = pending(rule, UNKNOWN_ENDING);
         else if (rule.kind === "rubric") {
           const onSend = (usage?: JudgeUsage) => {
             const before = result.checks[i];
@@ -307,7 +324,7 @@ export class EvaluationService {
           catch { check = stopped(rule, "Model judge could not produce a usable result", result.checks[i]); }
         } else check = evaluateRule(rule, result.snapshot, job.frozenCaseIds?.has(result.caseId) ? { frozenEvidence: true } : {});
         if (!this.valid(id, job)) return;
-        result.checks[i] = boundRuleResult(check); completedChecks++; aggregate(experiment);
+        result.checks[i] = boundRuleResult(withholdPass(check, result.snapshot, job.frozenCaseIds?.has(result.caseId))); completedChecks++; aggregate(experiment);
         // A regrade can finish within a second, and writing megabytes after every check would take most of it. A paid answer is saved at once.
         if ((!job.frozenCaseIds || rule.kind === "rubric") && !store.updateExperiment(experiment, job.token, completedChecks)) return;
         // Yield between persisted checks so cancellation and other daemon requests remain responsive.
@@ -376,15 +393,21 @@ export class EvaluationService {
   private side(experiment: Experiment): ComparisonSide {
     return { id: experiment.id, passes: experiment.batch ? store.batchPasses(experiment.batch.id) : [experiment] };
   }
+  /** Two named experiments are history, and their report never changes. The approved baseline asks about the dataset as it is now. */
+  private candidate(experiment: Experiment, againstApproved: boolean): ComparisonSide {
+    return { ...this.side(experiment), ...(againstApproved && isOutdated(experiment) ? { outdated: true } : {}) };
+  }
   /** The facts that the page and the report decide from. `comparison` is null when the two cannot be compared, and the evidence says why. */
-  decision(id: string, baselineId: string | null): { evidence: GateEvidence; comparison: Comparison | null } {
+  decision(id: string, baselineId: string | null, againstApproved = false): { evidence: GateEvidence; comparison: Comparison | null; measured: MeasuredChanges | null } {
     const experiment = store.getExperiment(parseId(id)), baseline = baselineId === null ? null : store.getExperiment(parseId(baselineId));
-    const candidate = this.side(experiment), before = baseline && this.side(baseline);
-    return { evidence: gateEvidence(candidate, before, measureCase), comparison: before && comparisonProblem(before, candidate) === null ? comparePasses(before, candidate, measureCase) : null };
+    const candidate = this.candidate(experiment, againstApproved), before = baseline && this.side(baseline);
+    const compared = before && comparisonProblem(before, candidate) === null ? before : null, comparison = compared && comparePasses(compared, candidate, measureCase);
+    return { evidence: gateEvidence(candidate, before, measureCase), comparison,
+      measured: compared && comparison && measuredChanges(compared, candidate, comparison.cases.map(item => item.caseId), comparison.newCases?.length ?? 0) };
   }
   /** Cases without a run are collected last, but a reader counts positions in the dataset. */
-  report(id: string, baselineId?: string, detailed = false): EvaluationReport {
-    const report = this.createReport(id, baselineId, detailed);
+  report(id: string, baselineId?: string, detailed = false, againstApproved = false): EvaluationReport {
+    const report = this.createReport(id, baselineId, detailed, againstApproved);
     if (!report.evidence) return report;
     const { datasetId, datasetVersion } = store.getExperiment(id);
     let order: Map<string, number>;
@@ -393,12 +416,12 @@ export class EvaluationService {
     const at = (caseId: string) => order.get(caseId) ?? order.size;
     return { ...report, evidence: { ...report.evidence, cases: [...report.evidence.cases].sort((a, b) => at(a.caseId) - at(b.caseId)) } };
   }
-  private createReport(id: string, baselineId: string | undefined, detailed: boolean): EvaluationReport {
+  private createReport(id: string, baselineId: string | undefined, detailed: boolean, againstApproved: boolean): EvaluationReport {
     const experiment = store.getExperiment(parseId(id));
     if (baselineId === undefined) return createEvaluationReport(experiment, undefined, undefined, { candidate: this.side(experiment), baseline: null, measure: measureCase });
     if (baselineId === id) throw new EvaluationError("Choose two different experiments to compare", 409);
     const baseline = store.getExperiment(parseId(baselineId));
-    const evidence = { candidate: this.side(experiment), baseline: this.side(baseline), measure: measureCase };
+    const evidence = { candidate: this.candidate(experiment, againstApproved), baseline: this.side(baseline), measure: measureCase };
     if (!hasAdditions(experiment) && !hasAdditions(baseline)) {
       return createEvaluationReport(experiment, this.compareResults(baseline, experiment), detailed ? baseline : undefined, evidence);
     }
