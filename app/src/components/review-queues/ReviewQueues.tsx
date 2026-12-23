@@ -57,7 +57,7 @@ export function ReviewQueues({ initialQueueId = "", initialItemId = "", linkedRu
   const openCreate = () => { setError(""); createFocus.remember(); setCreating(true); };
   const refresh = useCallback(async () => { const values = await api.queues(); setQueues(values); }, []);
   useEffect(() => { let active = true; api.queues().then(values => { if (active) setQueues(values); }).catch(failure => { if (active) setError(errorText(failure)); }).finally(() => { if (active) setLoading(false); }); return () => { active = false; }; }, []);
-  const queue = queues.find(value => value.id === selected), [startedItemId, setStartedItem] = useState("");
+  const queue = queues.find(value => value.id === selected), [started, setStarted] = useState({ queueId: "", itemId: "" }), startedItemId = queue?.id === started.queueId ? started.itemId : "";
   const reportDirty = useCallback((count: number, inFlight: number, adding: boolean, notAdded: number) => { dirty.current = count; onRetainedChange?.({ retained: count, inFlight, adding, notAdded }); }, [onRetainedChange]);
   const selectQueue = (id: string) => { if (workspaceBusy || dirty.current) { setError("You have unsaved drafts. Save, retry or discard them before switching queues."); return; } setError(""); setSelected(id); };
   const createBlocker = workspaceBusy || dirty.current ? "Save or discard your drafts first." : !name.trim() ? "Name the queue to create it." : null;
@@ -69,7 +69,7 @@ export function ReviewQueues({ initialQueueId = "", initialItemId = "", linkedRu
       {!empty && <Button disabled={loading} onClick={openCreate}><Plus aria-hidden="true" />New queue</Button>}
     </>} />
     {error && <p role="alert" className={alertBox}>{error}</p>}
-    {linkedRunId && !queue && !loading && !error && <LinkedRunReview runId={linkedRunId} queues={queues} className={`${panel} max-w-[760px]`} headingClassName={heading} onStarted={async item => { await refresh(); setStartedItem(item.id); setSelected(item.queueId); }} />}
+    {linkedRunId && !queue && !loading && !error && <LinkedRunReview runId={linkedRunId} queues={queues} className={`${panel} max-w-[760px]`} headingClassName={heading} onStarted={async item => { await refresh(); setStarted({ queueId: item.queueId, itemId: item.id }); setSelected(item.queueId); }} />}
     {loading ? <p className="text-sm" role="status">Loading queues…</p>
       : empty ? !linkedRunId && <ReviewQueuesEmptyState onCreate={openCreate} />
         : <section className={panel} aria-labelledby="review-queue-list-title">
@@ -77,7 +77,7 @@ export function ReviewQueues({ initialQueueId = "", initialItemId = "", linkedRu
           <QueueTable queues={queues} selected={selected} disabled={workspaceBusy} onOpen={openQueue} />
           {selected && !queue && <p className="mt-3 text-sm" role="alert">This queue is unavailable or was deleted. Refresh queues to continue.</p>}
         </section>}
-    {queue && <QueueWorkspace key={queue.id} queue={queue} linkedRunId={startedItemId ? "" : linkedRunId} initialItemId={startedItemId || (queue.id === initialQueueId ? initialItemId : "")} showItem={!!startedItemId} onDirty={reportDirty} onBusy={setWorkspaceBusy} onChanged={refresh} onConfirm={setConfirmation} />}
+    {queue && <QueueWorkspace key={queue.id} queue={queue} linkedRunId={started.itemId ? "" : linkedRunId} initialItemId={startedItemId || (queue.id === initialQueueId ? initialItemId : "")} showItem={!!startedItemId} onDirty={reportDirty} onBusy={setWorkspaceBusy} onChanged={refresh} onConfirm={setConfirmation} />}
     {queue && <details className={`${panel} group`} aria-label="Review retention">
       <summary className="rp-disclosure cursor-pointer text-[13px] font-medium text-rp-ink">Storage and deletion</summary>
       <div className="mt-3 space-y-3">
@@ -251,9 +251,9 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, showItem, onDirty, 
   }).finally(() => { adding.current = false; });
   /** Chosen as soon as it exists, so that a failed addition is tried again on the same dataset. */
   const makeDataset = async () => {
-    const id = await createDatasetOnce(datasetName.trim(), unansweredDataset), available = (await evaluationsApi.datasets()).slice(0, 50);
-    setDatasets(available); setDataset(id); setNewDataset(null);
-    return available.find(value => value.id === id);
+    const name = datasetName.trim(), made: Dataset = { id: await createDatasetOnce(name, unansweredDataset), name, latestVersion: 1, caseCount: 0, createdAt: Date.now() };
+    setDatasets(prior => [made, ...prior.filter(value => value.id !== made.id)].slice(0, 50)); setDataset(made.id); setNewDataset(null);
+    return made;
   };
   const navigate = useNavigate(), verdict = passFailField(queue.schema);
   const nextDraft = () => {
@@ -373,7 +373,7 @@ function QueueWorkspace({ queue, linkedRunId, initialItemId, showItem, onDirty, 
     </Field>
     </div>
     {datasetId === NEW_DATASET && <div className="min-w-0 flex-[1_1_240px]"><Field label="Dataset name"><Input className="min-h-10" value={datasetName} maxLength={MAX_DATASET_NAME} disabled={busy} onChange={event => setNewDataset(event.target.value)} /></Field></div>}
-    <Button className="min-h-10" variant="outline" disabled={busy || !!pendingPromotion.current} onClick={() => void perform(async () => { setDatasets((await evaluationsApi.datasets()).slice(0,50)); })}>Refresh datasets</Button>
+    <Button className="min-h-10" variant="outline" disabled={busy || !!pendingPromotion.current} onClick={() => void perform(async () => { setDatasets((await evaluationsApi.datasets()).slice(0,50)); setDatasetsLoaded(true); })}>Refresh datasets</Button>
     <Button className="min-h-10" disabled={busy || !datasetId || datasetId === NEW_DATASET && !datasetName.trim() || !selection.size || state.dirtyCount > 0} onClick={() => void perform(async () => { const destination = datasetId === NEW_DATASET ? await makeDataset() : datasets.find(value => value.id === datasetId); if (!destination) throw new Error("Destination dataset is unavailable."); const request = pendingPromotion.current ?? { queueId:queue.id,datasetId:destination.id,expectedDatasetVersion:destination.latestVersion,idempotencyKey:crypto.randomUUID(),items:[...selection].map(([itemId,expectedRevision]) => ({ itemId,expectedRevision })) }; pendingPromotion.current = request; let result: PromotionReceipt; try { result = await api.promote(request); } catch (failure) { if (failure instanceof ReviewRequestError && [400,404,409,413].includes(failure.status)) pendingPromotion.current = null; throw failure; } setReceipt(result); pendingPromotion.current = null; setSelection(new Map()); setRefreshTick(tick => tick + 1); if (centerId) await loadWindow(centerId); setDatasets((await evaluationsApi.datasets()).slice(0,50)); await onChanged(); setNotice(`Added ${plural(result.caseIds.length, "case")} to dataset revision ${result.datasetVersion}.`); })}>{pendingPromotion.current ? "Retry adding to dataset" : "Add approved items to dataset"}</Button>
     </div>{pendingPromotion.current && <p className="text-xs" role="status">The request is kept. Retrying it checks whether it went through, without saving another revision.</p>}{receipt && <div className="rp-fade-rise rounded-md border border-rp-success-border bg-rp-success-soft px-4 py-3 text-[13px] text-rp-ink">
     <p>Saved revision {receipt.datasetVersion} · {plural(receipt.caseIds.length, "case")} added</p>
