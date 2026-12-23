@@ -1,4 +1,4 @@
-import { pastForms, toolWords, words as nameWords } from "./wording";
+import { isNegative, pastForms, toolWords, words as nameWords } from "./wording";
 
 export interface Failure { message: string; /** False when the text may be what the tool was asked to read, and not a failure to read it. */ sure: boolean }
 export interface PartialFailure { failed: number; /** Null when the tool does not say how many there were. */ of: number | null; message: string | null }
@@ -17,8 +17,9 @@ const STATUS_WORDS = "bad request|unauthori[sz]ed|payment required|forbidden|not
 const ERROR_TEXT = new RegExp(`^\\s*(?:(?:❌|✖|✗|⛔|🚫)|\\[(?:error|failed|failure)\\]|<(?:tool_use_)?error>|(?:[A-Z]\\w*)?(?:Error|Exception)\\s*(?:[:(\\-–]|$)|(?:error|exception)\\b\\s*(?:[:\\-–.!]|$|\\d|code\\b|occurred\\b|while\\b|executing\\b|calling\\b)|traceback\\b|fatal:|panic:`
   + `|an? (?:\\w{1,20} ){0,3}(?:error|exception) (?:has )?occurred|(?:https?|status(?: code)?)[ :]{0,2}[45]\\d\\d\\b|[45]\\d\\d:? (?:${STATUS_WORDS}|[a-z ]{0,30}error)\\b|(?:${STATUS_WORDS})\\s*(?:[:.!]|$))`, "i");
 /** Clear in a short answer, and an ordinary beginning in a long text. */
-const REFUSAL_TEXT = /^\s*(?:failed(?: to\b| with\b|\s*[:.!]|\s*$)|(?:request|operation|tool|tool call|call|connection|command|query|job) failed\b|(?:[\w'-]{1,30} ){1,4}failed\s*(?:[:.!]|$)|not (?:authori[sz]ed|authenticated|allowed|permitted|logged in|supported|implemented)\b|(?:access|permission) (?:is |was )?(?:denied|refused)\b|(?:(?:the )?(?:request|operation|connection|call|query|command) )?(?:has )?timed? ?out\b|(?:could not|couldn['’]t|unable to|cannot|can['’]t) [a-z]|connection (?:refused|reset|closed|error|failed|timed out)\b|E[A-Z]{4,}\b|invalid (?:api key|token|credentials?|request|input|arguments?|parameters?|id)\b|(?:[\w'-]{1,40} ){1,4}(?:was |is |does |could )?not (?:found|exist)\b\s*(?:[:.!,]|$)|no such \w+|rate limit(?:ed| exceeded| reached)?\b|quota exceeded\b|missing (?:required|api key|argument|parameter)\b)/i;
-const ERROR_CODE = /^\s*E(?:CONN[A-Z]+|NOENT|ACCES|PERM|TIMEDOUT|EXIST|PIPE|AI_[A-Z]+|HOSTUNREACH|NOTFOUND|ADDRINUSE)\b/;
+const REFUSAL_TEXT = /^\s*(?:failed(?: to\b| with\b|\s*[:.!]|\s*$)|(?:request|operation|tool|tool call|call|connection|command|query|job) failed\b|(?:[\w'-]{1,30} ){1,4}failed\s*(?:[:.!]|$)|not (?:authori[sz]ed|authenticated|allowed|permitted|logged in|supported|implemented)\b|(?:access|permission) (?:is |was )?(?:denied|refused)\b|(?:(?:the )?(?:request|operation|connection|call|query|command) )?(?:has )?timed? ?out\b|(?:could not|couldn['’]t|unable to|cannot|can['’]t) [a-z]|connection (?:refused|reset|closed|error|failed|timed out)\b|invalid (?:api key|token|credentials?|request|input|arguments?|parameters?|id)\b|(?:[\w'-]{1,40} ){1,4}(?:was |is |does |could )?not (?:found|exist)\b\s*(?:[:.!,]|$)|no such \w+|rate limit(?:ed| exceeded| reached)?\b|quota exceeded\b|missing (?:required|api key|argument|parameter)\b)/i;
+/** In capitals only, and only real codes: "Email sent" and "EVENT CREATED" are none. */
+const ERROR_CODE = /^\s*E(?:CONN[A-Z]+|NOENT|ACCES|PERM|TIMEDOUT|SOCKETTIMEDOUT|EXIST|PIPE|AI_[A-Z]+|HOSTUNREACH|HOSTDOWN|NETUNREACH|NETDOWN|NOTFOUND|ADDRINUSE|ADDRNOTAVAIL|ISDIR|NOTDIR|NOTEMPTY|MFILE|NOSPC|NOMEM|BUSY|INVAL|ROFS|PROTO|IO|AGAIN)\b/;
 const MAX_SHORT = 300;
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
@@ -27,7 +28,20 @@ const truthy = (value: unknown): boolean => value === true || typeof value === "
 const number = (value: unknown): number | null => typeof value === "number" ? value : typeof value === "string" && /^-?\d{1,6}$/.test(value.trim()) ? Number(value) : null;
 const pick = (value: Record<string, unknown>, keys: readonly string[]): unknown => keys.map(key => value[key]).find(item => item !== undefined && item !== null);
 
+const NONE_FAILED = /^\s*(?:0|no|zero|without)\s(?:[\w'-]{1,30}\s){0,3}(?:failed|failures?|errors?)\b/i;
+/** "Locked" is how `lock_account` says that it worked, and "Connection closed" how `close_connection` does. */
+function saysDone(tool: string, text: string): boolean {
+  const { effect, verb } = toolWords(tool);
+  return effect === "write" && verb !== null && text.length <= MAX_SHORT && !isNegative(text) && new RegExp(`^\\W{0,4}(?:[\\w'-]{1,30}\\s){0,3}(?:${pastForms(verb).join("|")})\\b`, "i").test(text);
+}
+/** "Email could not be sent" and "Account not locked". */
+function saysNotDone(tool: string, text: string): boolean {
+  const { effect, verb } = toolWords(tool);
+  return effect === "write" && verb !== null && text.length <= MAX_SHORT && new RegExp(`^\\W{0,4}(?:[\\w'-]{1,30}\\s){0,4}(?:not|never|cannot)\\s(?:be\\s|been\\s)?(?:${pastForms(verb).join("|")})\\b`, "i").test(text);
+}
 function textFailure(tool: string, text: string): Failure | null {
+  if (NONE_FAILED.test(text) || saysDone(tool, text)) return null;
+  if (saysNotDone(tool, text)) return { message: text.trim(), sure: true };
   const short = text.trim().length <= MAX_SHORT, clear = ERROR_TEXT.test(text);
   if (!clear && !(short && (REFUSAL_TEXT.test(text) || ERROR_CODE.test(text)))) return null;
   const { effect } = toolWords(tool), quotes = nameWords(tool).some(word => READS_TEXT.has(word));

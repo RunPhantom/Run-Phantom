@@ -4,8 +4,9 @@ import { sanitizeSnapshotText } from "../snapshot";
 import { calledOnce, checkThatFails, isCalled, noFailedStep, replyContains, replyLacks, requirementCheck, type Candidate } from "./checks";
 import { canonical, namedSteps, type ReviewCall, type ReviewEvidence } from "./evidence";
 import { compareFigures, compareStates, gatherKnown, MAX_READ_CHARACTERS, type Mismatch } from "./figures";
-import { admitsFailure, asksFor, asksForSeveral, asksForWork, claimsAction, claimsAnyAction, claimsSuccess, effectOf, finishedWork, foundNothing, GENERAL_VERBS, holdsState, isForeign, isWrittenText, SAME_WHEN_REPEATED, sentences, tellsOf, toolWords, words } from "./wording";
+import { admitsFailure, asksFor, asksForSeveral, asksForWork, claimsAction, claimsAnyAction, claimsSuccess, effectOf, finishedWork, foundNothing, GENERAL_VERBS, holdsState, isForeign, isRunner, isWrittenText, SAME_WHEN_REPEATED, sentences, tellsOf, toolWords, words } from "./wording";
 import { REVIEW_QUESTIONS } from "./questions";
+import { doneByAnother, isOneStep, sameFreeText } from "./work";
 import { RUN_REVIEW_LIMITS as L, type FactReview, type FindingLevel, type ReviewArea, type ReviewedArea, type ReviewFinding } from "./types";
 
 /** Captured text for the screen. Anything that looks like a credential is withheld whole. */
@@ -123,14 +124,15 @@ function related(a: ReviewCall, b: ReviewCall): boolean {
 const NEXT_CALLS = 100;
 function reviewFailures(calls: readonly ReviewCall[], reply: string | null, replySpan: string | null, request: string, foreign: boolean): { drafts: Draft[]; gap: string | null } {
   const drafts: Draft[] = [], open: string[] = [], byTool = new Map<string, ReviewCall[]>(), spoken = reply === null ? [] : sentences(reply);
-  const worked = calls.filter(call => call.failure === null && call.doubtful === null && call.resultKnown), workedByName = new Map<string, ReviewCall[]>(), lookups = worked.filter(call => effectOf(call.name, call.args) !== "write");
+  const worked = calls.filter(call => call.failure === null && call.doubtful === null && call.resultKnown), workedByName = new Map<string, ReviewCall[]>(), lookups = worked.filter(call => effectOf(call.name, call.args) !== "write"), changes = worked.filter(call => effectOf(call.name, call.args) !== "read");
   for (const call of worked) { const list = workedByName.get(call.name); if (list) list.push(call); else workedByName.set(call.name, [call]); }
   /** The next ones only. An answer that comes a hundred calls later makes up for nothing, and a long run has thousands. */
   const after = (list: readonly ReviewCall[], failed: ReviewCall) => { let low = 0, high = list.length; while (low < high) { const middle = (low + high) >> 1; if (list[middle].at <= failed.at) low = middle + 1; else high = middle; } return list.slice(low, low + NEXT_CALLS); };
   const recovery = (failed: ReviewCall): "same" | "other" | null => {
     const same = after(workedByName.get(failed.name) ?? [], failed);
+    if (isRunner(failed.name)) return same.some(call => effectOf(failed.name, failed.args) !== "write" || effectOf(call.name, call.args) !== "read") ? "same" : null;
     if (effectOf(failed.name, failed.args) !== "write") return same.length ? "same" : after(lookups, failed).some(call => related(failed, call)) ? "other" : null;
-    return same.some(call => !failed.argsKnown || !call.argsKnown || sameWork(failed.args, call.args)) ? "same" : null;
+    return same.some(call => !failed.argsKnown || !call.argsKnown || sameWork(failed.args, call.args) || sameFreeText(failed.args, call.args)) ? "same" : after(changes, failed).some(call => call.name !== failed.name && doneByAnother(failed, call)) ? "other" : null;
   };
   for (const call of calls) if (call.failure !== null) { const list = byTool.get(call.name); if (list) list.push(call); else byTool.set(call.name, [call]); }
   for (const [name, all] of byTool) {
@@ -148,7 +150,7 @@ function reviewFailures(calls: readonly ReviewCall[], reply: string | null, repl
       const never = others ? "A later call for the same thing never succeeded. Another call to the tool did work." : "It never succeeded in this run.";
       const unclear = (detail: string) => { drafts.push(draft("note", `${shown(name)} failed${times}`, `${never} ${detail}`)); open.push(shown(name)); };
       if (outcome === "same") drafts.push(draft("note", `${shown(name)} failed${times} and then worked`, "A later call to the same tool succeeded."));
-      else if (outcome === "other") drafts.push(draft("note", `${shown(name)} failed${times}, and another tool found an answer`, "A later lookup for the same thing succeeded."));
+      else if (outcome === "other") drafts.push(draft("note", `${shown(name)} failed${times}, and another tool ${writes ? "did the work" : "found an answer"}`, writes ? "A later call to another tool changed the same thing." : "A later lookup for the same thing succeeded."));
       else if (outcome === "absorbed") drafts.push(draft("note", `${shown(name)} failed${times} inside a step that worked`, "The step around it returned an answer all the same."));
       else if (claim) drafts.push(draft("problem", `The reply says it worked, but ${shown(name)} failed`, `${shown(name)} failed${times}. ${never}`, claim));
       else if (!reply?.trim()) drafts.push(draft("problem", `${shown(name)} failed${times}`, `${never} There is no reply that explains it.`));
@@ -231,15 +233,19 @@ function reviewRepeats(calls: readonly ReviewCall[], { modelCalls }: ReviewEvide
     if (done.some((call, index) => index > 0 && askedAgain(done[index - 1], call))) continue;
     const spanIds = done.map(call => call.spanId).reverse(), candidates = calledOnce(name, args, group.length), found = done.map(call => typeof call.result === "string" ? call.result : canonical(call.result));
     const draft = (level: FindingLevel, detail: string, last: string | null = null) => drafts.push({ area: "repeats", level, title: `${shown(name)} ran ${done.length} times with the same input`, detail, found: last, spanIds, candidates });
-    const same = new Set(found).size === 1 && !calls.some(call => call.at > done[0].at && call.at < done.at(-1)!.at && effectOf(call.name, call.args) === "write");
+    const own = new Set(group), between = calls.filter(call => call.at > done[0].at && call.at < done.at(-1)!.at && !own.has(call)).map(call => effectOf(call.name, call.args));
+    const same = new Set(found).size === 1 && !between.includes("write"), circles = done.length >= LOOP && !WAITING.test(found[0]);
     if (effect === "write") {
       const last = found.at(-1) ?? null;
       if (ALREADY.test(found.slice(1).join(" "))) draft("note", "The tool answered that this was already done.", last);
       else if (!givesNewReference(done) && (verb && SAME_WHEN_REPEATED.has(verb) || verb && GENERAL_VERBS.has(verb) && objects.some(word => MADE_TO_READ.has(word)))) draft("note", "Doing this again usually leaves things as they were, so the later calls added cost.", last);
+      else if (isOneStep(name, args)) draft("note", "Each call is one step, so two of them can be intended.", last);
       // An input with a quantity of its own would say "two" itself.
       else if (asksForSeveral(request, toolWords(name)) && !statesQuantity(args)) { draft("note", "The user may have asked for more than one, so this can be intended.", last); open.push(shown(name)); }
       else draft("problem", "This tool changes something, so the change may have been made more than once.", last);
-    } else if (same) draft(done.length >= LOOP && !WAITING.test(found[0]) ? "problem" : "note", WAITING.test(found[0]) ? "It was waiting for something that had not finished." : done.length >= LOOP ? "It returned the same answer each time. The agent went in circles." : "It returned the same answer each time, so the later calls added cost and no information.");
+      // A click between two looks at the same page may change what the next look shows, also when the recorded answer is the same.
+    } else if (same && circles && between.includes("unknown")) draft("note", "It returned the same answer each time. Other tools ran in between, and what they changed is not known.");
+    else if (same) draft(circles ? "problem" : "note", WAITING.test(found[0]) ? "It was waiting for something that had not finished." : done.length >= LOOP ? "It returned the same answer each time. The agent went in circles." : "It returned the same answer each time, so the later calls added cost and no information.");
   }
   return { drafts, gap: open.length ? `Whether ${[...new Set(open)].join(", ")} was meant to run more than once could not be decided.` : null, any: [...groups.values()].some(group => group.length > 1) };
 }
