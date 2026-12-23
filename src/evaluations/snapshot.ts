@@ -464,13 +464,15 @@ export function snapshotRun(run: SnapshotRun, spans: SnapshotSpan[], outputSpanI
   const requested = new Map(requests.map((request) => [request.id, request]));
   // An agent step can state the words that the model said before a tool as if they were its reply. An event, a tool as the reason for
   // the end, or a repeated text does not show that anything came after the tool, so the last model call decides.
-  const stated = source === "agentRoot" && selected && onlyInMessages(selected, "output") && selected.attrs.final_result === undefined ? selected : undefined;
+  // A long step does not show where its reply came from: its attributes are withheld, or events of it were left out.
+  const unknownOrigin = (view: SpanView) => !view.attrsAvailable || /"droppedEvents(?:Count)?":\s?[1-9]/.test(receiptOf(view.row) ?? "") && !OWN_TEXT.output.some((key) => view.attrs[key] !== undefined);
+  const stated = source === "agentRoot" && selected && (onlyInMessages(selected, "output") || unknownOrigin(selected)) && selected.attrs.final_result === undefined ? selected : undefined;
   const onlyInEvent = !!stated && stated.output !== lastGenAiReply(stated.attrs["gen_ai.output.messages"]);
   const beforeTool = !!stated && (onlyInEvent || /^(?:tool|function)/i.test(finishReasons(stated.attrs).at(-1) ?? "")
     || generations.some((view) => [view.output, ...libraryConversation(view.attrs, requested.get(view.row.id)?.events?.events ?? []).output.map(genAiTextContent)].some((text) => text?.trim() === stated.output?.trim())));
   // The stored copy of a long event is short, and a request for a tool may have stood in the rest. A reason for the end of the call tells.
   const lastCall = mainGenerations.reduce<SpanView | undefined>((last, view) => !last || (view.ended ?? Infinity) >= (last.ended ?? Infinity) ? view : last, undefined);
-  const requestUnclear = onlyInEvent && gap?.unknown === "unreadable" && !!lastCall && !finishReasons(lastCall.attrs).length;
+  const requestUnclear = onlyInEvent && onlyInMessages(stated!, "output") && gap?.unknown === "unreadable" && !!lastCall && !finishReasons(lastCall.attrs).length;
   const evidence: EndingEvidence = { agents: new Set((innerAgent ? [innerAgent] : agentRoots).map((view) => view.row.id)), // The last own model call only stands in for a reply that nobody recorded.
     reply: source === "agentRoot" || source === "selected" ? { value: selected!.output, spanId: selected!.row.id, holder: selected!.row.id, unrecorded: emptyReply && !provenEmpty || doubt === "empty" || beforeTool } : { ...replyAround(views, ancestry), spanId: null, unrecorded: true },
     answersWithTool: (id) => { const request = requested.get(id); return !!request && asksOnlyForOutput(request); },

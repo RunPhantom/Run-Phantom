@@ -195,6 +195,15 @@ describe("words before a tool that an agent step repeats are not its reply", () 
     for (const reason of ["tool_use", "end_turn"]) expect(judge(tools("forbidden"), { ...steps(reason)[0], unread: true }, call, ran)).toBe("inconclusive");
     expect(judge(tools("forbidden"), { ...first, unread: true }, call, ran, answer)).toBe("pass");
   });
+  const chat = (id: number, at: number, reply: string, more: object[] = []): Step => ({ id, parent: 1, at, end: at + 9, values: { ...CHAT, "gen_ai.input.messages": [{ role: "user", parts: [{ type: "text", content: "Where?" }] }], "gen_ai.output.messages": [{ role: "assistant", parts: [{ type: "text", content: reply }, ...more] }] } });
+  test.each<[string, (reply: string) => Step]>([
+    ["its attributes are too long to read", reply => agent({ values: { "gen_ai.input.messages": [{ role: "user", parts: [{ type: "text", content: "Where?" }] }, ...Array.from({ length: 40 }, () => ({ role: "assistant", parts: [{ type: "text", content: "More words here. ".repeat(150) }] }))], "gen_ai.output.messages": [{ role: "assistant", parts: [{ type: "text", content: reply }] }] } })],
+    ["some of its events were left out", reply => agent({ events: [...Array.from({ length: 139 }, (): [string, Values] => ["gen_ai.user.message", { content: "Where?" }]), ["gen_ai.choice", { message: reply }]] })],
+  ])("when the agent step is long and %s", (kind, long) => {
+    const ran = steps(null)[2], open = chat(2, 1, words, [{ type: "tool_call", id: "c1", name: "lookup_order", arguments: {} }]), rule = kind.includes("attributes") ? tools("forbidden") : text("notContains", "refunded");
+    expect(judge(rule, long(words), open, ran)).toBe("inconclusive");
+    expect(judge(rule, long("On its way"), open, ran, chat(4, 20, "On its way"))).toBe("pass");
+  });
   test("a long reply in events can be checked when a reason says that the model was done", () => {
     const long = "On its way. ".repeat(500), said: Step["events"] = [["gen_ai.choice", { message: { role: "assistant", content: long }, finish_reason: "end_turn" }]];
     expect(judge(text("notContains", "refunded"), agent({ events: said }), model({ events: said }))).toBe("pass");
