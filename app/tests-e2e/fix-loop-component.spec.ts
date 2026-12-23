@@ -83,7 +83,7 @@ test("a run that shows nothing wrong asks for a check first", async ({ page }) =
   const run = panel(page).getByRole("button", { name: /^Run my agent/ });
   await expect(panel(page)).toContainText("Say what a good run does.");
   await expect(run).toHaveAccessibleDescription("Add at least one check.");
-  await panel(page).getByRole("button", { name: "Add a check" }).click();
+  await panel(page).getByRole("button", { name: "Add check" }).click();
   await page.getByRole("dialog", { name: "Add a check" }).getByRole("button", { name: /^Response contains some text/ }).click();
   await expect(run).toHaveAccessibleDescription("Enter the text to look for.");
   await panel(page).getByLabel("Text", { exact: true }).fill("Shall I");
@@ -92,7 +92,7 @@ test("a run that shows nothing wrong asks for a check first", async ({ page }) =
   await expect(run).toBeDisabled();
   expect(sent.filter(item => item.path === "/fix-checks/plan").at(-1)!.body).toEqual({ source: { kind: "rules", runId: "run-1", rules: [ASKS] } });
   await panel(page).getByRole("button", { name: /^Remove check 1/ }).click();
-  await expect(panel(page).getByRole("button", { name: "Add a check" })).toBeFocused();
+  await expect(panel(page).getByRole("button", { name: "Add check" })).toBeFocused();
   expect(starts(sent)).toEqual([]);
 });
 
@@ -160,7 +160,7 @@ test("closing the panel to look at the run keeps what was written", async ({ pag
   await open(page);
   await page.getByRole("button", { name: "Check my fix" }).click();
   await panel(page).getByRole("radio", { name: /Other checks/ }).check();
-  await panel(page).getByRole("button", { name: "Add a check" }).click();
+  await panel(page).getByRole("button", { name: "Add check" }).click();
   await page.getByRole("dialog", { name: "Add a check" }).getByRole("button", { name: /^A tool is never called/ }).click();
   await panel(page).getByRole("button", { name: /^Remove check 1/ }).click();
   await page.keyboard.press("Escape");

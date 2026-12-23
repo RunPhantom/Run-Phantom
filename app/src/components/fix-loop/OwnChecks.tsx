@@ -38,7 +38,7 @@ export function OwnChecks({ runId, checks, reads, graded, onChange, onSuggested,
       result={resultOf(index)} waiting={reads[index].ok && !graded} editing={editing === check.id} showProblem={false} onEdit={open => setEditing(open ? check.id : null)}
       onChange={rule => onChange(list => list.map(item => item.id === check.id ? { ...item, rule } : item))}
       onRemove={() => { onChange(list => list.filter(item => item.id !== check.id)); requestAnimationFrame(() => adder.current?.focus()); }} />)}</ol>}
-    <Button ref={adder} type="button" variant="secondary" size="sm" disabled={full} onClick={() => { picked.current = false; setPicking(true); }} className="[@media(pointer:coarse)]:min-h-11"><Plus aria-hidden="true" />Add a check</Button>
+    <Button ref={adder} type="button" variant="secondary" size="sm" disabled={full} onClick={() => { picked.current = false; setPicking(true); }} className="[@media(pointer:coarse)]:min-h-11"><Plus aria-hidden="true" />Add check</Button>
     {full && <p className="text-xs text-rp-ink-muted">{L.MAX_RULES} of {L.MAX_RULES} used. Remove one to add another.</p>}
     {!full && offered.length > 0 && <section aria-label="Suggested checks" className="check-suggestions"><h4>Suggested</h4>
       <ul>{offered.map(item => <li key={JSON.stringify(item.rule)}><button type="button" onClick={() => add(item.rule, false)}><Plus aria-hidden="true" /><span><strong>{checkSentence(item.rule)}</strong><small>{item.why}</small></span></button></li>)}</ul></section>}
