@@ -39,6 +39,8 @@ export class LiveDaemon {
   now = Date.now();
   base = "";
   database!: Database;
+  /** Every check takes one millisecond, however slow the machine is. */
+  #elapsed = 0;
   #arrived = new Set<string>();
   #timers = new Set<{ at: number; work: () => void }>();
   #lane: EvaluationExtension | undefined;
@@ -50,7 +52,7 @@ export class LiveDaemon {
     process.env.RUNPHANTOM_DB_PATH = path.join(this.#directory, "workspace.db");
     const spy = spyOn(extensions, "createEvaluationExtensions").mockImplementation(context => {
       this.database = context.database;
-      return createEvaluationExtensions(context, [() => this.#lane = createFExtension(context, { now: () => this.now, after: (ms, work) => {
+      return createEvaluationExtensions(context, [() => this.#lane = createFExtension(context, { now: () => this.now, elapsed: () => this.#elapsed++, after: (ms, work) => {
         const timer = { at: this.now + ms, work };
         this.#timers.add(timer);
         return () => { this.#timers.delete(timer); };
