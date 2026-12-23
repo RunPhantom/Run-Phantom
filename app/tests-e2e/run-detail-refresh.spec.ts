@@ -1,4 +1,4 @@
-import type { Page, TestInfo } from "@playwright/test";
+import type { Page, Request, Route, TestInfo } from "@playwright/test";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { expect, test } from "./fixtures";
@@ -267,3 +267,132 @@ test("a missing run still settles to not-found after initial handshake refresh",
     expect(failed).toEqual([]);
   } finally { await attachObservations(page, info, failed, { missingRun: missing, realDaemonNotFound: true }); }
 });
+
+for (const failure of ["HTTP 500", "dropped connection"] as const) {
+  const fail = (route: Route) => failure === "HTTP 500"
+    ? route.fulfill({ status: 500, json: { error: "Synthetic failure" } }) : route.abort("connectionreset");
+  const reason = failure === "HTTP 500" ? "The local service answered with HTTP 500."
+    : "The connection to the local service failed before the run arrived.";
+
+  test(`a loaded run survives a failed background refresh (${failure}) and takes the next one`, async ({ page, request, runPhantom }, info) => {
+    await observeRefresh(page);
+    const original = trace(3197, "Before failed refresh answer"), updated = trace(3197, "After recovered refresh answer");
+    expect((await request.post(runPhantom.url + "/v1/traces", { data: original.body })).status()).toBe(200);
+    let failing = false, failures = 0;
+    await page.route(`**/api/runs/detail/${original.id}`, route => failing ? (failures++, fail(route)) : route.continue());
+    await page.goto(`${runPhantom.url}/runs/${original.id}`);
+    await socketAction(page, 0, "open");
+    await expect(page.getByText("Before failed refresh answer", { exact: true })).toHaveCount(1);
+    await page.waitForLoadState("networkidle");
+    failing = true;
+    const isDetail = (item: Request) => item.url().endsWith(`/detail/${original.id}`);
+    const settled = failure === "HTTP 500" ? page.waitForEvent("requestfinished", isDetail) : page.waitForEvent("requestfailed", isDetail);
+    await socketAction(page, 0, "open", { event: "spans", data: { runIds: [original.id] } });
+    await settled;
+    await page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+    expect(failures).toBeGreaterThan(0);
+    const notice = page.getByRole("status").filter({ hasText: "Could not refresh:" });
+    await expect(notice).toContainText(`${reason} This run may be out of date.`);
+    for (const width of [390, 1440]) {
+      await page.setViewportSize({ width, height: 900 });
+      await expect(notice.getByRole("button", { name: "Retry", exact: true })).toBeInViewport({ ratio: 1 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await page.screenshot({ path: info.outputPath(`refresh-notice-${width}.png`), animations: "disabled" });
+    }
+    await expect(page.getByText("Before failed refresh answer", { exact: true })).toHaveCount(1);
+    await expect(page.getByText("Trace not found", { exact: true })).toHaveCount(0);
+    expect((await request.post(runPhantom.url + "/v1/traces", { data: updated.body })).status()).toBe(200);
+    failing = false;
+    await socketAction(page, 0, "open", { event: "spans", data: { runIds: [original.id] } });
+    await expect(page.getByText("After recovered refresh answer", { exact: true })).toHaveCount(1);
+    await expect(notice).toHaveCount(0);
+  });
+
+  test(`a first load that fails (${failure}) gives the reason and Retry loads the run`, async ({ page, request, runPhantom }, info) => {
+    await observeRefresh(page);
+    const original = trace(3198, "Loaded after retry answer");
+    expect((await request.post(runPhantom.url + "/v1/traces", { data: original.body })).status()).toBe(200);
+    let failing = true;
+    await page.route(`**/api/runs/detail/${original.id}`, route => failing ? fail(route) : route.continue());
+    await page.goto(`${runPhantom.url}/runs/${original.id}`);
+    const panel = page.getByRole("alert").filter({ hasText: "The run did not load." });
+    await expect(panel).toContainText(reason);
+    await expect(page.getByText("Trace not found", { exact: true })).toHaveCount(0);
+    for (const width of [1440, 390]) {
+      await page.setViewportSize({ width, height: 900 });
+      const retry = panel.getByRole("button", { name: "Retry", exact: true });
+      await expect(retry).toBeInViewport({ ratio: 1 });
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      await page.screenshot({ path: info.outputPath(`load-error-${width}.png`), animations: "disabled" });
+    }
+    await panel.getByRole("button", { name: "Retry", exact: true }).click();
+    await expect(panel).toContainText(reason);
+    await expect(panel.getByRole("button", { name: "Retry", exact: true })).toBeVisible();
+    failing = false;
+    await panel.getByRole("button", { name: "Retry", exact: true }).click();
+    await expect(page.getByText("Loaded after retry answer", { exact: true })).toHaveCount(1);
+    await expect(panel).toHaveCount(0);
+  });
+}
+
+test("a failed first load recovers on the connection refresh, and a later 404 still means not found", async ({ page, request, runPhantom }) => {
+  await observeRefresh(page);
+  const original = trace(3199, "Loaded by connection refresh answer");
+  expect((await request.post(runPhantom.url + "/v1/traces", { data: original.body })).status()).toBe(200);
+  let mode: "fail" | "real" | "missing" = "fail";
+  await page.route(`**/api/runs/detail/${original.id}`, route => mode === "real" ? route.continue()
+    : route.fulfill({ status: mode === "fail" ? 500 : 404, json: { error: "Synthetic" } }));
+  await page.goto(`${runPhantom.url}/runs/${original.id}`);
+  await expect(page.getByText("The run did not load.", { exact: true })).toBeVisible();
+  mode = "real";
+  await socketAction(page, 0, "open");
+  await expect(page.getByText("Loaded by connection refresh answer", { exact: true })).toHaveCount(1);
+  mode = "missing";
+  await socketAction(page, 0, "open", { event: "spans", data: { runIds: [original.id] } });
+  await expect(page.getByText("Trace not found", { exact: true })).toBeVisible();
+});
+
+for (const place of ["error panel", "refresh notice"] as const) {
+  test(`keyboard Retry in the ${place} keeps focus while it runs and hands it to the run heading`, async ({ page, request, runPhantom }) => {
+    await observeRefresh(page);
+    const original = trace(3200, "Focus fixture answer");
+    expect((await request.post(runPhantom.url + "/v1/traces", { data: original.body })).status()).toBe(200);
+    let mode: "real" | "fail" | "hold" = place === "error panel" ? "fail" : "real", active = 0;
+    let release = gate(), succeed = false;
+    await page.route(`**/api/runs/detail/${original.id}`, async route => {
+      active++;
+      const held = mode === "hold";
+      if (held) await release.promise;
+      if (mode === "fail" || (held && !succeed)) await route.fulfill({ status: 500, json: { error: "Synthetic" } });
+      else await route.fulfill({ response: await route.fetch() });
+      active--;
+    });
+    await page.goto(`${runPhantom.url}/runs/${original.id}`);
+    if (place === "refresh notice") {
+      await socketAction(page, 0, "open");
+      await expect(page.getByText("Focus fixture answer", { exact: true })).toHaveCount(1);
+      await expect.poll(() => active).toBe(0);
+      mode = "fail";
+      await socketAction(page, 0, "open", { event: "spans", data: { runIds: [original.id] } });
+    }
+    const container = place === "error panel" ? page.getByRole("alert").filter({ hasText: "The run did not load." })
+      : page.getByRole("status").filter({ hasText: "Could not refresh:" });
+    const retry = container.getByRole("button", { name: "Retry", exact: true });
+    const busy = container.getByRole("button", { name: "Retrying…", exact: true });
+    await retry.focus();
+    mode = "hold";
+    await page.keyboard.press("Enter");
+    await expect(busy).toBeFocused();
+    await expect(busy).toHaveAttribute("aria-busy", "true");
+    if (place === "refresh notice") await expect(page.getByText("Focus fixture answer", { exact: true })).toHaveCount(1);
+    release.release();
+    await expect(retry).toBeFocused();
+    release = gate(); succeed = true;
+    await page.keyboard.press("Enter");
+    await expect(busy).toBeFocused();
+    release.release();
+    await expect(page.getByText("Focus fixture answer", { exact: true })).toHaveCount(1);
+    await expect(container).toHaveCount(0);
+    await expect(page.locator("[data-run-heading]")).toBeFocused();
+  });
+}
