@@ -48,6 +48,16 @@ async function ended(pid: number, ms: number): Promise<boolean> {
   return true;
 }
 
+/**
+ * Whether something answers while this agent and all it started are paused. Then the answer comes from another process, whatever port it
+ * holds and however long either of them takes to start. Windows cannot pause a process, so nothing is known there.
+ */
+export async function answersWithout(pid: number, probe: () => Promise<boolean>): Promise<boolean> {
+  if (windows) return false;
+  signalGroup(pid, "SIGSTOP");
+  try { return await probe(); } finally { signalGroup(pid, "SIGCONT"); }
+}
+
 export interface StoppedAgents { stopped: Array<{ eventName: string; pid: number }>; running: Array<{ eventName: string; pid: number }> }
 /** Stops the agents that Run Phantom started, or only the one with this name. A number that now belongs to another process is left alone. */
 export async function stopStartedAgents(stateDir: string, only?: string): Promise<StoppedAgents> {
