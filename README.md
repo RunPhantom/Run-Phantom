@@ -27,7 +27,7 @@ again after a change, and stop a release that fails it.
 Everything is stored in one SQLite file on your machine. You need no account.
 Capturing, searching and checking runs also need no API key.
 
-![A run in Run Phantom. The header says which tool failed and why. Below it, each model call and tool call has a bar on a time line, and a panel shows the error, input and output of the failed step](./screenshots/run-detail.png)
+![A run in Run Phantom. The header says which tool failed and why. Below it, each model call and tool call has a bar on a time line, and a panel shows the error, input and output of the failed step](./screenshots/run-detail.webp)
 
 <p align="center"><sub>Simulated data, as in every picture on this page.</sub></p>
 
@@ -81,7 +81,7 @@ Run your agent as usual. Each run appears in **Runs** as it happens, with its
 status, model, time, tokens, cost and errors. **Home** shows the last hour, day,
 week or month and lists the runs that need a look.
 
-![The Home page with the number of runs, the error rate, time, tokens and cost of the last day, a chart of runs per hour, and a list of errors that need a look](./screenshots/home.png)
+![The Home page with the number of runs, the error rate, time, tokens and cost of the last day, a chart of runs per hour, and a list of errors that need a look](./screenshots/home.webp)
 
 ### 2. Find what went wrong
 
@@ -98,7 +98,7 @@ good run must pass, such as "`issue_refund` is called at most once for each
 order". Every check shows at once whether it passes on this run. Cases are kept
 in a dataset. See [Evaluation checks](./docs/evaluation-checks.md).
 
-![A regression case made from a run. The left side shows the tool calls of the run, the right side shows two checks that failed on it](./screenshots/create-case.png)
+![A regression case made from a run. The left side shows the tool calls of the run, the right side shows two checks that failed on it](./screenshots/create-case.webp)
 
 ### 4. Repeat it
 
@@ -108,7 +108,7 @@ Change your agent and run the cases again. Choose what fits:
 | --- | --- |
 | Repeat one failed run after a fix | **Check my fix** on the run. See [Check a fix](./docs/fix-loop.md). |
 | Run all cases with a command | `runphantom eval exec support-agent.json -- bun agent.ts`. See [Run cases with your own command](./docs/run-your-own-command.md). |
-| Run all cases from the page | **Run and compare** on the dataset. See [Run and compare](./docs/dataset-runs.md). |
+| Grade all cases on the page | **Run and compare** on the dataset. It takes the newest captured run with the same input, or sends each case to your agent. See [Run and compare](./docs/dataset-runs.md). |
 | Test a prompt without the agent | **Run on a dataset** on a prompt. See [Test a prompt](./docs/prompt-runs.md). |
 | Repeat a talk with several turns | **Conversations**. See [Play a conversation](./docs/evaluation-conversations.md). |
 
@@ -125,7 +125,7 @@ them side by side and shows which cases got worse, which were fixed, and the
 first step that differs. **Approve as baseline** makes a good result the one
 that later results are compared with. Without one, the last full result is used.
 
-![Two experiments compared. The release gate says Blocked because of two regressions, and the first regression shows which check failed](./screenshots/compare.png)
+![Two experiments compared. The release gate says Blocked because of two regressions, and the first regression shows which check failed](./screenshots/compare.webp)
 
 ### 6. Gate a release
 
