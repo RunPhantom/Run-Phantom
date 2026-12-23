@@ -85,6 +85,7 @@ export function previewCandidates(datasetId: string, version: number, selection?
       if (isSampleRun({ id, metadata })) { result.samples++; continue; }
       try {
         const snapshot = loadSnapshot(id, undefined, budget);
+        if (ids === null && snapshot.origin === "promptRun") continue;
         if (snapshot.input === null) { result.unavailable++; continue; }
         const caseIndexes = casesByInput.get(normalizeEvaluationInput(snapshot.input));
         if (!caseIndexes) continue;

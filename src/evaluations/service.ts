@@ -178,6 +178,7 @@ export class EvaluationService {
     const results = covered.map((item) => {
       const assignment = assigned.get(item.id)!;
       const snapshot = loadSnapshot(assignment.runId, assignment.outputSpanId, undefined, assignment.expectedUpdatedAt);
+      if (snapshot.origin === "promptRun") throw new EvaluationError("A prompt run cannot stand in for a run of your agent", 409);
       if (assignment.expectedSnapshotTag !== undefined && snapshotTag(snapshot) !== assignment.expectedSnapshotTag) {
         throw new EvaluationError("Selected evidence changed. Preview the run again before starting.", 409);
       }
@@ -211,6 +212,8 @@ export class EvaluationService {
       for (let next = this.queue.shift(); next; next = this.queue.shift()) { await this.run(next.id); next.finished(); }
     } finally { this.draining = false; }
   }
+  /** For work that costs money before its experiment starts. Refuses now what `enqueue` would refuse afterwards. */
+  assertJudge(cases: DatasetCase[], choice: JudgeChoice): void { this.chooseJudge(randomUUID(), cases, choice); }
   private chooseJudge(experimentId: string, cases: DatasetCase[], { judgeConsent, reuseJudgeResults, allowModelJudges }: JudgeChoice): Judge {
     if (reuseJudgeResults && !this.hooks.reuse) throw new EvaluationError("Reusing judge results is not available yet", 400);
     if (judgeConsent) {

@@ -154,6 +154,7 @@ import { createLocalPromptRegistry } from "./prompts/registry";
 import { createPromptRouter } from "./prompts/router";
 import { comparisonBudgets, createComparisonRuntime, initializeComparisonScope, type ComparisonRuntime, type ComparisonRuntimeOptions } from "./prompts/comparison-runtime";
 import { createComparisonRouter } from "./prompts/comparison-router";
+import { ComparisonError } from "./prompts/comparison-protocol";
 import { createComparisonProviderClient } from "./prompts/providers";
 import { EvidenceError } from "./evaluations/evidence-protocol";
 import { evidenceBinaryHandler, evidenceJsonBody } from "./evaluations/evidence-router";
@@ -837,6 +838,10 @@ export async function createServer(port: number, options: { comparisons?: Compar
     broadcast(event, data);
     if (event === "spans") extensions.runsUpdated(data.runIds);
   }
+  function recordTrace(body: Record<string, unknown>): void {
+    const { updatedRunIds, spansPersisted } = persistParsedSpans(parseOtlpRequest(body));
+    broadcastTrace("spans", { runIds: updatedRunIds, count: spansPersisted });
+  }
   hookController = new CodingHookController(hookOwner.store, runId => broadcastTrace("spans", { runIds: [runId] }));
 
   const verification = createVerificationService({ broadcast, allowedSourceIps, allowedHosts });
@@ -848,8 +853,15 @@ export async function createServer(port: number, options: { comparisons?: Compar
   const evaluations = createEvaluationService();
   const evidenceDatabase = getDrizzleDb().$client;
   const executions = new ExecutionRuntime(evidenceDatabase, hookOwner.lease);
+  // Local prompts use the same key precedence as every other provider feature: environment, then Settings.
+  const promptClient = options.comparisons?.client ?? createComparisonProviderClient({ resolveCredential: provider => getEffectiveSecret(provider) });
+  const providerCeilings = comparisonBudgets(options.comparisons);
   const extensions = createEvaluationExtensions({ database: evidenceDatabase, evaluations, authority: executions,
-    spend: createSpendLedger(evidenceDatabase, { providerCeilings: comparisonBudgets(options.comparisons) }), waitForTraces: createTraceWait(() => evidenceDatabase) });
+    spend: createSpendLedger(evidenceDatabase, { providerCeilings }), waitForTraces: createTraceWait(() => evidenceDatabase),
+    prompts: { client: promptClient, ceilings: providerCeilings, recordTrace, comparison(id) {
+      if (!comparisonStore) throw new ComparisonError("unavailable");
+      return comparisonStore.get(id, comparisonStore.capture("read"));
+    } } });
   evidenceDatabase.transaction(() => {
     evidenceDatabase.query("INSERT OR IGNORE INTO evaluation_evidence_scopes(scope_key,generation,active) VALUES('local:local',1,1)").run();
     evidenceDatabase.query("INSERT INTO prompt_scope_controls(scope_key,generation) SELECT scope_key,1 FROM evaluation_evidence_scopes WHERE scope_key='local:local' ON CONFLICT(scope_key) DO NOTHING").run();
@@ -859,9 +871,7 @@ export async function createServer(port: number, options: { comparisons?: Compar
   prompts.capture("read");
   let comparisons: ComparisonRuntime | null = null;
   try {
-    // Local comparisons use the same key precedence as every other provider feature: environment, then Settings.
-    comparisons = await createComparisonRuntime(evidenceDatabase, { ...options.comparisons,
-      client: options.comparisons?.client ?? createComparisonProviderClient({ resolveCredential: provider => getEffectiveSecret(provider) }) });
+    comparisons = await createComparisonRuntime(evidenceDatabase, { ...options.comparisons, client: promptClient });
     initializeComparisonScope({ database: evidenceDatabase, scope: { kind: "local", id: "local" }, authorize: () => {} });
   } catch { await comparisons?.close(); comparisons = null; }
   const comparisonStore = comparisons?.scope({ database: evidenceDatabase, scope: { kind: "local", id: "local" }, authorize: () => {} }) ?? null;
@@ -1191,11 +1201,7 @@ export async function createServer(port: number, options: { comparisons?: Compar
   app.use("/api/playground", createPlaygroundRouter({
     resolveKey: provider => getEffectiveSecret(provider),
     keyStatus: provider => { const status = getSecretStatus(provider); return { source: status.source, envVar: status.env_var }; },
-    recordOtlp: body => {
-      const spans = parseOtlpRequest(body);
-      const { updatedRunIds, spansPersisted } = persistParsedSpans(spans);
-      broadcastTrace("spans", { runIds: updatedRunIds, count: spansPersisted });
-    },
+    recordOtlp: recordTrace,
     getSpan: (spanId, runId) => getSpanById(spanId, runId),
     getRunName: runId => {
       const run = getRunById(runId) as { display_name?: string | null; name?: string | null } | null | undefined;

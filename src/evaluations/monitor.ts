@@ -146,6 +146,7 @@ function checkRun(runId: string, cases: DatasetCase[], eligible: boolean, reques
   try { snapshot = readableSnapshot(runId); }
   catch (error) { if (error instanceof EvaluationError) return row; throw error; }
   if (!snapshot || snapshot.input === null) return row;
+  if (snapshot.origin === "promptRun") return { ...row, reason: "A prompt run never ran your agent." };
   row.sourceSpanId = snapshot.output.spanId;
   const input = normalizedInput(snapshot.input);
   const matches = cases.filter(item => item.input !== null && normalizedInput(item.input) === input);
