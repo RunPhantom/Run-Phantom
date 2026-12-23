@@ -25,7 +25,7 @@ for (const width of [1440, 390]) {
     expect(await unloadBlocked(page)).toBe(true);
     for (const leave of [() => tab(page, "Reports").click(), () => page.goBack(), () => caseEditor(page).getByRole("button", { name: "Cancel" }).click()]) {
       await leave();
-      await expect(dialog(page)).toContainText("Your unsaved case will be lost.");
+      await expect(dialog(page)).toContainText("Your unsaved changes to this case will be lost.");
       await expect(dialog(page)).toBeInViewport({ ratio: 1 });
       await expect(dialog(page).getByRole("button", { name: "Cancel" })).toBeFocused();
       await page.keyboard.press("Escape");

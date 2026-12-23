@@ -50,7 +50,7 @@ export function BaselineRunsDialog({ plan, name, exclude, earlier, onClose, onDo
       {!!matches.data?.hasMore && <p className="evaluation-meta">Only the newest {matches.data.inspected} runs were searched.</p>}
       {!!failing.length && <div role="group" aria-label="Failing runs" className="results-warning"><p role="alert">These runs fail, or a judge still has to answer: {failing.join(", ")}. As part of the baseline, the same failure later counts as known.</p>
         <label className="mt-2 flex items-start gap-2"><input type="checkbox" checked={accepted} onChange={event => setAccepted(event.target.checked)} /><span>Accept {failing.length === 1 ? "this case as a known failure" : `these ${failing.length} cases as known failures`}.</span></label></div>}
-      {!!calls && <JudgeLimit calls={calls} estimate={null} cost={cost} onCost={setCost} agreed={agreed} onAgreed={setAgreed} />}
+      {!!calls && <JudgeLimit calls={calls} targets={plan.judge.targets} estimate={null} cost={cost} onCost={setCost} agreed={agreed} onAgreed={setAgreed} />}
       {error && <p role="alert" className="text-rp-danger">{error}</p>}
     </div>
     <DialogFooter><DialogClose asChild><Button variant="secondary" disabled={busy}>Cancel</Button></DialogClose><Button loading={busy} disabled={!picked.length && !earlier.length || !!failing.length && !accepted || !!calls && !consent} onClick={() => void start()}>{picked.length ? `Use ${plural(picked.length, "run")}` : "Use no added runs"}</Button></DialogFooter>

@@ -1,7 +1,8 @@
 import { approvedFor, currentBaseline } from "./baselines";
-import { datasetHistory, fullRuns } from "./case-history";
+import { datasetHistory, fullRuns, passState } from "./case-history";
 import type { DatasetOverview } from "./experiments-protocol";
 import { decideGate, type GateResult } from "./gate";
+import type { ExperimentSummary } from "./protocol";
 import { EvaluationRefusal } from "./refusal";
 import type { EvaluationService } from "./service";
 import * as store from "./store";
@@ -9,16 +10,19 @@ import { EvaluationError } from "./validation";
 
 const TREND = 10;
 
-/** Both sides are finished and never change, so their decision never does either. */
+/** Kept until a count of one of the results behind it changes. */
 const decided = new Map<string, Pick<GateResult, "decision" | "summary" | "counts">>();
 const MAX_DECIDED = 200;
 export function forgetOverview(): void { decided.clear(); }
-function decide(service: EvaluationService, candidateId: string, baselineId: string) {
-  const key = `${candidateId} ${baselineId}`, saved = decided.get(key);
+function decide(service: EvaluationService, candidateId: string, baselineId: string, summaries: readonly ExperimentSummary[]) {
+  const state = (id: string) => { const item = summaries.find(summary => summary.id === id); return item?.batch ? passState(item.batch.id, summaries) : item && JSON.stringify([id, item.summary]); };
+  const before = state(baselineId), key = before === undefined ? null : `${state(candidateId)} ${before}`, saved = key === null ? undefined : decided.get(key);
   if (saved) return saved;
   const { decision, summary, counts } = decideGate(service.decision(candidateId, baselineId).evidence);
-  if (decided.size >= MAX_DECIDED) decided.delete(decided.keys().next().value!);
-  decided.set(key, { decision, summary, counts });
+  if (key !== null) {
+    if (decided.size >= MAX_DECIDED) decided.delete(decided.keys().next().value!);
+    decided.set(key, { decision, summary, counts });
+  }
   return { decision, summary, counts };
 }
 
@@ -30,7 +34,7 @@ export function overview(service: EvaluationService): DatasetOverview[] {
       baselineName: baseline && (names.get(baseline.experimentId) ?? null), baselineApprovedAt: baseline?.approvedAt ?? null, waitingFor: null, trend: datasetHistory(datasetId, TREND, summaries).experiments };
     if (!latest || !baseline || latest.id === baseline.experimentId) return row;
     try {
-      const { decision, summary, counts } = decide(service, latest.id, approvedFor(latest.id));
+      const { decision, summary, counts } = decide(service, latest.id, approvedFor(latest.id), summaries);
       return { ...row, gate: decision, summary, regressions: counts.regressions + counts.newFailures, inconclusive: counts.notChecked };
     } catch (cause) {
       if (!(cause instanceof EvaluationError)) throw cause;

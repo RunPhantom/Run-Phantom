@@ -322,7 +322,7 @@ async function run(flags: Flags, daemon: Daemon, signal: AbortSignal): Promise<n
   say(); say(`${dataset.name}: ${plural(dataset.cases.length, "case")}, ${plural(calls + before, "agent call")}`);
   for (const [name, digest] of digests) say(`  ${name === plan.agent ? "agent" : "baseline agent"} ${name}, ${plural(name === plan.agent ? calls : before, "call")}, policy ${digest}`);
   if (plan.runs > 1) say(`  Each case runs ${plan.runs} times, so its side effects can happen ${plan.runs} times. ${plan.needs} of ${plan.runs} must pass.`);
-  if (rubrics && plan.judges) say(`  Up to ${plan.judges.maxCalls} judge calls and ${plan.judges.maxCostUsd} USD. Responses are sent to the judge's provider.`);
+  if (rubrics && plan.judges) say(`  Up to ${plan.judges.maxCalls} judge calls and ${plan.judges.maxCostUsd} USD. The judge receives each response and what its check asks for, such as the system prompt and the tool steps.`);
   if (!flags.on.has("--allow-side-effects")) stop("Your agent may change real data during these calls. Nothing was sent. Add --allow-side-effects to accept that.");
 
   const saved = differs(preview) ? await apply(daemon, dataset, preview) : preview, datasetId = saved.datasetId!;

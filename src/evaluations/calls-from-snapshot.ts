@@ -15,6 +15,7 @@ export function callsFromSnapshot(snapshot: Snapshot, { order, args, ignore = []
   const inventory = toolInventory(snapshot);
   if (inventory.gap !== null) return refuse(inventory.gap);
   const { calls } = inventory;
+  if (calls.some(call => call.sameCallAs)) return refuse("Two steps of this run may describe one call, so its path is unclear.");
   if (!calls.length) return refuse("This run called no tools.");
   if (calls.length > L.MAX_EXPECTED_CALLS) return refuse(`This run made ${calls.length} tool calls. A tool path holds at most ${L.MAX_EXPECTED_CALLS}.`);
   if (order === "same") {

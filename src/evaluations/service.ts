@@ -97,6 +97,8 @@ export interface PreparedExperiment extends JudgeChoice {
   origin: Pick<Experiment, "batch" | "derivedFrom" | "origin">;
   /** The gate that several experiments share, so a change between them cannot split them. Without it the dataset's own gate is used. */
   gate?: GatePolicy | null;
+  /** The earliest time it may carry, for an experiment that has to come after another one. */
+  notBefore?: number;
 }
 const MAX_QUEUED = 20;
 
@@ -256,16 +258,17 @@ export class EvaluationService {
     return this.judge;
   }
   private insert(id: string, { name, revision, results, missing = [], origin, reuseJudgeResults, judgeConsent, ...prepared }: PreparedExperiment, judge: Judge): { experiment: Experiment; job: Job } {
-    fitSnapshotExtras(results, L.MAX_FROZEN_EXPERIMENT);
     const tooLarge = () => Buffer.byteLength(JSON.stringify(results.map((result) => ({ case: result.case, snapshot: result.snapshot })))) > L.MAX_FROZEN_EXPERIMENT;
+    // What no check reads goes first, or a check could lose evidence to it.
     if (tooLarge()) shedUnreadContext(results, result => result.case.rules.some(rule => evaluatorVersion(rule) === EVIDENCE_RUBRIC_EVALUATOR_VERSION));
+    fitSnapshotExtras(results, L.MAX_FROZEN_EXPERIMENT);
     if (tooLarge()) {
       throw new EvaluationError("Frozen dataset and candidate snapshots exceed the experiment limit", 413);
     }
     const gate = prepared.gate === undefined ? store.datasetSettings(revision.datasetId).gate : prepared.gate;
     const experiment: Experiment = { evaluationVersion: EVALUATION_VERSION, snapshotVersion: SNAPSHOT_VERSION, id,
       name: safeText(name), datasetId: revision.datasetId, datasetName: revision.datasetName,
-      datasetVersion: revision.version, datasetHash: revision.hash, status: "queued", verdict: null, createdAt: Date.now(), completedAt: null,
+      datasetVersion: revision.version, datasetHash: revision.hash, status: "queued", verdict: null, createdAt: Math.max(Date.now(), prepared.notBefore ?? 0), completedAt: null,
       results, summary: { total: results.length + missing.length, pass: 0, fail: 0, inconclusive: results.length + missing.length, passRate: 0 }, error: null,
       ...origin, ...(missing.length ? { partial: { missing } } : {}), ...(gate ? { gate } : {}), ...(judgeConsent ? { judgeConsent } : {}) };
     const token = randomUUID(); store.insertExperiment(experiment, token);

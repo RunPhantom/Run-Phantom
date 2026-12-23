@@ -13,6 +13,7 @@ export function toolInventory(snapshot: Snapshot, names?: readonly string[]): { 
   const unknown = (gap: string) => ({ calls: null, gap });
   if (snapshot.origin === "promptRun") return unknown("A prompt run has no tool steps to check.");
   if (!snapshot.complete) return unknown("The trace has no finished end, so later tool calls may be missing.");
+  if (snapshot.toolInventory === "shed") return unknown("Part of the tool evidence was dropped to fit a storage limit. Grade fewer cases at once.");
   if (snapshot.toolInventory !== "reconciled") return unknown("This run was saved before Run Phantom looked for missing tool steps. Run this case once more.");
   const evidence = requested.toolEvidence(snapshot);
   if (names ? names.some(name => requested.mayHaveMoreRuns(evidence, name)) : !snapshot.toolsComplete) return unknown(`${requested.doubtReason(evidence, names)}.`);
@@ -29,6 +30,7 @@ export function toolInventory(snapshot: Snapshot, names?: readonly string[]): { 
   return { calls: calls.sort((a, b) => a.startedAt - b.startedAt || a.endedAt - b.endedAt), gap: null };
 }
 
+const MAX_REPEATS = 20;
 /**
  * Two tracing libraries can write a step each for one call, but an agent can also run one request twice. So a check that
  * counts calls decides only if both readings give the same answer.
@@ -37,9 +39,13 @@ export function countedOnce<R>(evaluate: (rule: R, snapshot: Snapshot) => CheckO
   return (rule, snapshot) => {
     const outcome = evaluate(rule, snapshot), repeats = snapshot.tools.filter(tool => tool.sameCallAs !== undefined);
     if (!repeats.length || outcome.status === "inconclusive") return outcome;
-    const tools = snapshot.tools.filter(tool => tool.sameCallAs === undefined), { toolCalls } = snapshot.metrics;
-    const other = evaluate(rule, { ...snapshot, tools, metrics: { ...snapshot.metrics, toolCalls: toolCalls === null ? null : toolCalls - repeats.length } });
-    return other.status === outcome.status ? outcome : { status: "inconclusive", expected: outcome.expected, spanIds: cite([...new Set(repeats.flatMap(({ spanId, sameCallAs }) => [sameCallAs!, spanId]))].map(spanId => ({ spanId }))),
+    const { toolCalls } = snapshot.metrics, without = (count: number) => {
+      const dropped = new Set(repeats.slice(0, count).map(({ spanId }) => spanId));
+      return evaluate(rule, { ...snapshot, tools: snapshot.tools.filter(({ spanId }) => !dropped.has(spanId)), metrics: { ...snapshot.metrics, toolCalls: toolCalls === null ? null : toolCalls - count } });
+    };
+    // Any number of the repeated steps may be calls of their own.
+    const agreed = repeats.length <= MAX_REPEATS && repeats.every((_, index) => without(index + 1).status === outcome.status);
+    return agreed ? outcome : { status: "inconclusive", expected: outcome.expected, spanIds: cite([...new Set(repeats.flatMap(({ spanId, sameCallAs }) => [sameCallAs!, spanId]))].map(spanId => ({ spanId }))),
       reason: "Two steps carry the same call ID at the same time, so they may describe one call or two." };
   };
 }

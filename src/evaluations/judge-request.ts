@@ -1,5 +1,6 @@
 import { comparisonModelSettings } from "../prompts/comparison-types";
 import { evidenceLoss, toolInventory, type TimedCall } from "./checks/tool-evidence";
+import { holdsMask } from "./checks/masks";
 import { normalizeEvaluationInput, UNAVAILABLE_EVIDENCE, type AgentMessage, type JudgeInput, type RubricRule, type Snapshot } from "./protocol";
 
 const instructions = [
@@ -96,6 +97,7 @@ export const NO_SYSTEM_PROMPT = "No system prompt was captured, so the judge did
 const SIDE_STEP = "text inside another model call";
 const SIDE_NOTE = `A step of type "${SIDE_STEP}" was sent to a model by some part of the agent. It can repeat or reword what the user said, or be the agent's own text. The record does not show which, so do not count it as a message from the user. Answer "unknown" when a requirement depends on who wrote it.`;
 
+const MASK_NOTE = 'A marker such as "[REDACTED]" or "***" hides a value that was really there. It is not what the agent or a tool wrote. Answer "unknown" when a requirement depends on a hidden value.';
 /** What the agent could have called. Only a review of a whole run sends this. */
 export interface OfferedTool { name: string; description: string | null }
 const OFFERED_NOTE = "`tools` lists the tools that the agent could call, with their descriptions. A tool in this list was not necessarily called: only `steps` shows that.";
@@ -127,6 +129,7 @@ export function judgeEvidence(rule: RubricRule, snapshot: Snapshot, input: strin
     const inventory = toolInventory(snapshot);
     if (inventory.gap !== null) return gap(inventory.gap);
     calls = inventory.calls;
+    if (snapshot.tools.some(tool => tool.sameCallAs !== undefined)) return gap("Two steps carry the same call ID at the same time, so the judge could count one call twice");
     for (const { name, arguments: args, result } of calls) {
       const missing = evidenceLoss(args), noResult = rule.evidence.toolResults ? evidenceLoss(result) : null;
       if (missing) return gap(`The arguments of ${name} ${missing}`);
@@ -168,7 +171,7 @@ export function requirementsRequest(rule: RubricRule, evidence: Extract<JudgeEvi
   const system = [...OPENING, ...(evidence.systemPrompt ? ["", INSTRUCTIONS_NOTE] : []), "",
     evidenceNote(`${evidence.systemPrompt ? "`instructions`, " : ""}${evidence.offered ? "`tools`, " : ""}\`request\`, \`steps\` and \`reply\``),
     ...(evidence.offered ? ["", OFFERED_NOTE] : []),
-    ...(evidence.side ? ["", SIDE_NOTE] : []),
+    ...(evidence.side ? ["", SIDE_NOTE] : []), ...(holdsMask(evidence.record) ? ["", MASK_NOTE] : []),
     ...(rule.evidence?.toolPath ? rule.evidence.toolResults ? [] : ["", NO_TOOL_RESULTS] : ["", NO_TOOL_STEPS]), "", ...CLOSING, "",
     "Requirements:", ...requirements.map(({ text }, index) => `${wireId(index)}: ${text}`)].join("\n");
   const userData = JSON.stringify(evidence.record), schema = judgementSchema(requirements.length);

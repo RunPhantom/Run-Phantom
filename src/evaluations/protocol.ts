@@ -186,7 +186,7 @@ export interface Snapshot {
   redacted: boolean; truncated: boolean;
   agentDefinitions?: CapturedAgentDefinitions;
   /** Present when tool requests in model output were compared with executed tool spans. `toolsComplete` and the fields beside it hold the answer. Absent means that nobody looked. */
-  toolInventory?: "reconciled";
+  toolInventory?: "reconciled" | "shed";
   modelCalls?: number | null;
   reportedChecks?: { complete: boolean; items: ReportedCheck[] };
   origin?: "promptRun";
@@ -297,7 +297,8 @@ export interface RegradePlan {
     /** False when the saved run already settled the case, so that another run would be refused. */
     acceptsRun: boolean }>;
   removedCases: string[];
-  judge: { calls: number; estimatedCostUsd: number | null };
+  /** `targets` says what each provider would receive. */
+  judge: { calls: number; estimatedCostUsd: number | null; targets: Array<{ provider: RubricRule["provider"]; sends: JudgeInput[] }> };
 }
 export interface RegradeRequest {
   name: string; version: number; mode: "rules" | "unfinished"; assignments?: Assignment[];

@@ -74,26 +74,29 @@ export function fullRuns(datasetId: string, summaries: readonly ExperimentSummar
   });
 }
 
+/** Steps that arrive after the grading take a finished result back, and that always changes the counts of its pass. */
+export const passState = (batchId: string, summaries: readonly ExperimentSummary[]): string => JSON.stringify([batchId, ...summaries.filter(item => item.batch?.id === batchId).map(({ id, summary }) => [id, summary])]);
 type Verdicts = Map<string, Status>;
-/** Finished passes never change, and folding ten of them means reading them all. */
+/** Folding ten passes means reading them all, so the answer is kept until a count of one of them changes. */
 const folded = new Map<string, Verdicts>();
 const MAX_FOLDED = 200;
 export function forgetHistory(): void { folded.clear(); }
-function batchVerdicts(batchId: string): Verdicts {
-  let verdicts = folded.get(batchId);
+function batchVerdicts(batchId: string, summaries: readonly ExperimentSummary[]): Verdicts {
+  const key = passState(batchId, summaries);
+  let verdicts = folded.get(key);
   if (!verdicts) {
     const fold = foldPasses(store.batchPasses(batchId));
     verdicts = new Map(fold.cases.map(item => [item.caseId, fold.problem ? "inconclusive" : item.status]));
     if (folded.size >= MAX_FOLDED) folded.delete(folded.keys().next().value!);
-    folded.set(batchId, verdicts);
+    folded.set(key, verdicts);
   }
   return verdicts;
 }
 
-export function datasetHistory(datasetId: string, limit: number, summaries?: readonly ExperimentSummary[]): DatasetHistory {
+export function datasetHistory(datasetId: string, limit: number, summaries: readonly ExperimentSummary[] = store.listExperiments()): DatasetHistory {
   store.datasetSettings(parseId(datasetId));
   const chosen = fullRuns(datasetId, summaries).slice(0, limit), columns = chosen.map((item): Verdicts => {
-    if (item.batch) return batchVerdicts(item.batch.id);
+    if (item.batch) return batchVerdicts(item.batch.id, summaries);
     const rows = getDrizzleDb().$client.query("SELECT case_id,status FROM evaluation_case_index WHERE experiment_id=? AND status IS NOT NULL").all(item.id) as Array<{ case_id: string; status: Status }>;
     // Not indexed yet. The record itself has the same answer.
     return new Map(rows.length ? rows.map(row => [row.case_id, row.status]) : store.getExperiment(item.id).results.map(result => [result.caseId, result.status]));

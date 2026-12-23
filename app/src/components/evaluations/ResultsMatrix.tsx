@@ -37,7 +37,7 @@ export function ResultsMatrix({ rows, view, running, selected, reviews, history,
         return <tr key={caseId} data-selected={selected === caseId}>
           <th scope="row"><button id={rowId(caseId)} type="button" className="results-case" aria-expanded={selected === caseId} onClick={() => onOpen(caseId)}>
             <Outcome status={status} quiet /><span className="results-case-name">{caseName}</span></button>
-          <span className="results-reason">{pending ? "Waiting" : row.missing ? MISSING[row.missing] : row.status === "pass" ? "" : first?.reason}</span></th>
+          <span className="results-reason">{pending ? "Waiting" : row.missing ? row.detail ?? MISSING[row.missing] : row.status === "pass" ? "" : first?.reason}</span></th>
           {view === "checks" && <>{groups.map(group => { const cell = result && groupCell(result, group); return <td key={group} data-group-column>{pending ? <Outcome status={null} quiet /> : cell
             ? <button type="button" aria-label={`${caseName}, ${GROUP_LABELS[group]}: ${cellText(cell)}`} onClick={() => onOpen(caseId, group)}><Outcome status={cell.status} text={cellText(cell)} quiet={cell.status === "pass"} /></button>
             : <><span aria-hidden="true" className="text-rp-ink-subtle">–</span><span className="sr-only">No check</span></>}</td>; })}

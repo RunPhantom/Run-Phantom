@@ -34,6 +34,8 @@ export interface CaseRow {
   caseId: string; caseName: string; tags: string[] | null; status: Status;
   /** Null when the case has no run in this experiment. */
   result: CaseResult | null; missing: "newCase" | "noRun" | "notSelected" | null;
+  /** Why a run that was asked for could not be used. */
+  detail?: string;
   /** One entry per pass of a batch. Null is a pass without a usable run. */
   runs: Array<Status | null>; needed: number;
 }
@@ -47,7 +49,7 @@ export function caseRows(results: readonly CaseResult[], missing: NonNullable<Ex
     const needed = runsNeeded(item.tags, evidence.policy.mustPassTags, evidence);
     return { caseId, caseName, tags, status: runsVerdict({ ...countRuns(item.runs, passes), needed }), result, missing: reason, needed, runs: Array.from({ length: passes }, (_, index) => readRun(item.runs[index])) };
   };
-  return [...results.map(result => row(result.caseId, result.caseName, result.status, result, null)), ...missing.map(item => row(item.caseId, item.caseName, "inconclusive", null, item.reason))];
+  return [...results.map(result => row(result.caseId, result.caseName, result.status, result, null)), ...missing.map(({ caseId, caseName, reason, detail }) => ({ ...row(caseId, caseName, "inconclusive", null, reason), ...(detail ? { detail } : {}) }))];
 }
 
 const RANK: Readonly<Record<Status, number>> = { fail: 0, inconclusive: 1, pass: 2 };
@@ -98,10 +100,10 @@ export function signed(value: number | null, unit = ""): string | null {
 }
 
 /** Labels that change how far a result may be trusted. */
-export function experimentLabels({ partial, summary, derivedFrom, origin, batch }: ExperimentSummary): string[] {
+export function experimentLabels({ name, partial, summary, derivedFrom, origin, batch }: ExperimentSummary): string[] {
   const missing = partial?.missing.length ?? 0;
   return [...(missing ? [`Partial: ${summary.total - missing} of ${summary.total} cases`] : []), ...(derivedFrom ? [derivedFrom.mode === "unfinished" ? "Retried checks" : "Regraded"] : []),
-    ...(origin ? ["Prompt run"] : []), ...(batch && batch.passes > 1 ? [`Pass ${batch.pass} of ${batch.passes}`] : [])];
+    ...(origin ? ["Prompt run"] : []), ...(batch && batch.passes > 1 && !name.includes(`pass ${batch.pass} of ${batch.passes}`) ? [`Pass ${batch.pass} of ${batch.passes}`] : [])];
 }
 
 /** The command asks this address unless it is told another one. */

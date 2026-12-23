@@ -1,4 +1,4 @@
-import { useId, useRef } from "react";
+import { useEffect, useId, useRef } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Plus, X } from "lucide-react";
 import { EVIDENCE_RUBRIC_EVALUATOR_VERSION, evaluatorVersion } from "../../../../../src/evaluations/evaluator-versions";
@@ -85,10 +85,9 @@ export function RubricForm({ draft, onChange, source, expectedAnswer = "" }: { d
   };
   // An ID is made from the words, and results name requirements by it, so it goes when they change.
   const setText = (index: number, text: string) => change({ requirements: requirements.map((item, at) => at === index && item.text !== text ? { id: "", text } : item) });
-  function addRequirement() {
-    change({ requirements: [...requirements, { id: "", text: "" }] });
-    requestAnimationFrame(() => list.current?.querySelector<HTMLTextAreaElement>("li:last-child textarea")?.focus());
-  }
+  const added = useRef(false);
+  useEffect(() => { if (added.current) list.current?.querySelector<HTMLTextAreaElement>(":scope > li:last-child textarea")?.focus(); added.current = false; }, [requirements.length]);
+  function addRequirement() { added.current = true; change({ requirements: [...requirements, { id: "", text: "" }] }); }
   function removeRequirement(index: number) { change({ requirements: requirements.filter((_, at) => at !== index) }); add.current?.focus(); }
   const localModel = draft.provider === "local" ? local.data?.model : null;
   const sends = judgeInputs(rule, evaluatorVersion(rule));

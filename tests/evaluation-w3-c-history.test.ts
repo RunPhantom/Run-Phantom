@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { indexOlder } from "../src/evaluations/case-history";
 import { loadSnapshot } from "../src/evaluations/loader";
+import { withdrawResults } from "../src/evaluations/late-steps";
 import { pendingCase } from "../src/evaluations/service";
 import type { DatasetRevision } from "../src/evaluations/protocol";
 import { daemon, says, sql } from "./helpers/evaluation-w3-c-daemon";
@@ -78,4 +79,16 @@ test("the overview gives the gate of the newest full run against the approved ba
   expect(after.id).not.toBe(later.id);
   await app.extensions.beginClear(); app.service.reset(); (await import("../src/db")).clearAll(); app.extensions.finishClear();
   expect((await api("/overview")).body).toEqual([]);
+});
+
+test("steps that arrive after the grading change the overview, the history and the baseline at once", async () => {
+  run("a"); run("b"); const first = dataset([{}, {}]), read = async () => (await api("/overview")).body[0], passed = async () => (await api(`/datasets/${first.datasetId}/history`)).body.experiments.map((item: { pass: number }) => item.pass);
+  const [before] = await batch(first, ["a"]); await approve(app.service.getExperiment(before.id)); const [after] = await batch(first, ["b"]);
+  expect(await read()).toMatchObject({ latestExperimentId: after.id, gate: "passes" }); expect(await passed()).toEqual([2, 2]);
+  expect(withdrawResults(sql(), after.id, new Set([first.cases[0].id]))).toBe(true);
+  expect(await read()).toMatchObject({ gate: "blocked", inconclusive: 1 }); expect(await passed()).toEqual([1, 2]);
+  run("c"); const [later] = await batch(first, ["c"]);
+  expect(await read()).toMatchObject({ latestExperimentId: later.id, gate: "passes" });
+  withdrawResults(sql(), before.id, new Set([first.cases[1].id]));
+  expect(await read()).toMatchObject({ gate: "blocked", summary: "1 case could not be compared." });
 });

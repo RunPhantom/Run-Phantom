@@ -16,7 +16,14 @@ interface Thread {
   fork?: { shared: number };
 }
 interface Call { prompt: string; messages: TranscriptMessage[]; at: number | null }
-const same = (left: TranscriptMessage, right: TranscriptMessage) => left.role === right.role && left.key === right.key;
+/** Comparing conversations of one trace is quadratic at worst, and it runs on the thread that answers every request. */
+const MAX_COMPARISONS = 2_000_000;
+class TooManyComparisons extends Error {}
+let comparisons = 0;
+const same = (left: TranscriptMessage, right: TranscriptMessage) => {
+  if (++comparisons > MAX_COMPARISONS) throw new TooManyComparisons();
+  return left.role === right.role && left.key === right.key;
+};
 const text = (content: string) => normalizeEvaluationInput(content).trim();
 const isUserText = (entry: TranscriptMessage) => entry.role === "user" && !entry.tool;
 const lastWhere = (entries: readonly Entry[], test: (entry: Entry) => boolean): number => entries.map(test).lastIndexOf(true);
@@ -163,7 +170,12 @@ export function agentContext(generations: readonly GenerationView[], input: stri
   if (size(prompts.join("\n\n")) > MAX_SYSTEM_PROMPT_BYTES) prompts = [...new Map(prompts.map(prompt => [withoutTimes(prompt), prompt] as const).reverse()).values()].reverse();
   const promptsReadable = !calls.some(call => call.promptLost) && size(prompts.join("\n\n")) <= MAX_SYSTEM_PROMPT_BYTES && prompts.every(safe);
 
-  const conversation = calls.some(call => call.messagesLost) || calls.filter(call => call.messages.length).length > MAX_CALLS ? null : conversationOf(threadsOf(calls.map(call => ({ prompt: call.prompts.join("\n\n"), messages: call.messages, at: call.at }))), input, firstToolAt);
+  const arrange = () => {
+    comparisons = 0;
+    try { return conversationOf(threadsOf(calls.map(call => ({ prompt: call.prompts.join("\n\n"), messages: call.messages, at: call.at }))), input, firstToolAt); }
+    catch (cause) { if (cause instanceof TooManyComparisons) return null; throw cause; }
+  };
+  const conversation = calls.some(call => call.messagesLost) || calls.filter(call => call.messages.length).length > MAX_CALLS ? null : arrange();
   const crowded = conversation !== null && conversation.earlier.length + conversation.later.length > MAX_MESSAGES, readable = crowded ? null : conversation;
   const plain = ({ role, content, tool }: Entry): AgentMessage => ({ role, content, ...(tool ? { tool } : {}) });
   const earlier = readable?.earlier.map(plain) ?? [], later = readable?.later.map(entry => {

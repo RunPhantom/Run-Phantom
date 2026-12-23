@@ -222,7 +222,7 @@ test("half-typed text in a saved case asks before it is lost, and the words of a
   await open(page, 1);
   await row(page, 1).getByRole("textbox", { name: "Another tool" }).fill("issue_refund");
   await page.getByRole("link", { name: "Reports", exact: true }).click();
-  await expect(page.getByRole("alertdialog")).toContainText("unsaved case");
+  await expect(page.getByRole("alertdialog")).toContainText("unsaved changes to this case");
   await page.getByRole("alertdialog").getByRole("button", { name: "Cancel" }).click();
   await save(page).click();
   await expect(caseEditor(page).locator("footer").getByRole("alert")).toHaveText("Add the tool “issue_refund” or clear it.");

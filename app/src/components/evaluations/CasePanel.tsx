@@ -48,7 +48,7 @@ const NO_RUN = { newCase: "This case was added after the experiment ran, so it h
 
 function Details({ row, datasetId, version, children }: { row: CaseRow; datasetId: string; version: number; children?: ReactNode }) {
   const { result } = row, edit = <Link to={`${datasetPath(datasetId)}/cases/${encodeURIComponent(row.caseId)}`}>Edit checks</Link>;
-  if (!result) return <><p>{NO_RUN[row.missing ?? "noRun"]}</p><p>{edit}</p></>;
+  if (!result) return <><p>{row.detail ?? NO_RUN[row.missing ?? "noRun"]}</p><p>{edit}</p></>;
   const checks = result.checks.map((check, index) => ({ check, index })), open = checks.filter(({ check }) => check.status !== "pass").sort((a, b) => Number(b.check.status === "fail") - Number(a.check.status === "fail")), passed = checks.filter(({ check }) => check.status === "pass");
   const list = (items: typeof checks) => <ol className="space-y-3">{items.map(({ check, index }) => <CheckDetail key={index} check={check} index={index} result={result} />)}</ol>;
   const { output } = result.snapshot, answer = result.case.expectedAnswer;

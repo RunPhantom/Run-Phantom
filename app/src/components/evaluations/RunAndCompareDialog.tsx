@@ -2,7 +2,8 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "react-router-dom";
 import { Play } from "lucide-react";
-import type { BatchRequest, DatasetCase, ExecutionBatch } from "../../../../src/evaluations/protocol";
+import { EVALUATION_LIMITS, type BatchRequest, type DatasetCase, type ExecutionBatch } from "../../../../src/evaluations/protocol";
+import { judgeConsentText, judgeTargets, tooManyCalls } from "./judge-text";
 import { evaluationsApi, type DatasetRevision, type Experiment, type ExperimentSummary } from "../../api/evaluations";
 import { executionApi } from "../../api/evaluations-d";
 import { comparePath, resultPath as experimentPath } from "./run-paths";
@@ -12,6 +13,7 @@ import { Input } from "../ui/input";
 import { BatchProgress } from "./BatchProgress";
 import type { ExperimentCandidates } from "./experiment-candidates";
 import { DisabledReason, Field, Select } from "./field";
+import { sentText } from "./judge-text";
 import { StartExperiment } from "./StartExperiment";
 
 type Source = "agent" | "captured";
@@ -176,7 +178,7 @@ function AgentRun({ revision, name, chosen, capabilities, rerunOf, onStarted }: 
   // Consent covers exactly what is on the screen. Any change asks again.
   const terms = JSON.stringify([endpoint?.policyDigest, [...chosen].sort(), runs, revision.hash]), judgeTerms = JSON.stringify([terms, judgeCalls, maxCost]);
   const blocker = !cases.length ? "Choose at least one case." : withheld === cases.length ? "None of the saved inputs can be sent." : !endpoint ? "Choose an available agent." : !name.trim() ? "Name the experiment to start it."
-    : accepted !== terms ? "Accept that your agent may change real data." : judgeCalls && !costValid ? "Set a cost limit from 0 to 5 USD." : judgeCalls && judgeAccepted !== judgeTerms ? "Allow the judge to receive the responses." : null;
+    : accepted !== terms ? "Accept that your agent may change real data." : judgeCalls > EVALUATION_LIMITS.MAX_JUDGE_CALLS ? tooManyCalls(judgeCalls) : judgeCalls && !costValid ? "Set a cost limit from 0 to 5 USD." : judgeCalls && judgeAccepted !== judgeTerms ? "Allow the judge to receive the responses." : null;
 
   async function start() {
     if (busy || blocker || !endpoint) return;
@@ -212,7 +214,7 @@ function AgentRun({ revision, name, chosen, capabilities, rerunOf, onStarted }: 
       {judgeCalls > 0 && <>
         <Field label="Judge cost limit in USD" hint={`${[...new Set(judges)].join(" and ")}. ${plural(judgeCalls, "call")} at most.`}><Input inputMode="decimal" value={maxCost} onChange={event => setMaxCost(event.target.value)} /></Field>
         <label className="evaluation-consent"><input type="checkbox" checked={judgeAccepted === judgeTerms} disabled={!costValid} onChange={event => setJudgeAccepted(event.target.checked ? judgeTerms : "")} />
-          <span>Send the input, response and rubric of each run to the judge. Up to ${costValid ? cost : "…"}.</span></label>
+          <span>{judgeConsentText(judgeTargets(cases.flatMap(item => item.rules)))} Up to ${costValid ? cost : "…"}.</span></label>
       </>}
     </div>
     {error && <p role="alert" className="text-13 text-rp-danger">{error}</p>}

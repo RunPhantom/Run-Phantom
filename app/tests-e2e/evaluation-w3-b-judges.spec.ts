@@ -2,7 +2,9 @@ import { createServer, type Server } from "node:http";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import type { APIRequestContext, Page, TestInfo } from "@playwright/test";
+import { reviewRuns } from "./evaluation-fixture";
 import { expect, test, type RunPhantomHandle } from "./fixtures";
+import { withAgent } from "./local-agent-fixture";
 import type { DatasetCaseDraft, DatasetRevision, Experiment, RubricRule } from "../../src/evaluations/protocol";
 
 const PROMPT = "You are a library desk agent. Never renew a loan that another member has reserved. Always tell the member the new due date.";
@@ -64,9 +66,12 @@ async function graded(request: APIRequestContext, url: string, revision: Dataset
   await expect.poll(async () => { done = await (await request.get(`${url}/api/evaluations/experiments/${id}`)).json() as Experiment; return done.status; }).toBe("completed");
   return done;
 }
-async function openStart(page: Page, url: string, datasetId: string) {
-  await page.goto(`${url}/evaluations/datasets/${datasetId}`); await page.getByRole("button", { name: "New experiment" }).click();
-  return page.getByRole("region", { name: "Start experiment" });
+async function openStart(page: Page, url: string, datasetId: string, name?: string) {
+  await page.goto(`${url}/evaluations/datasets/${datasetId}`); await page.getByRole("button", { name: "Run and compare", exact: true }).click();
+  return reviewRuns(page, name);
+}
+async function openCase(page: Page, name: string, timeout = 5000) {
+  await page.getByRole("table").getByRole("button", { name: new RegExp(`^(?:Passed|Failed|Could not check|Waiting) ${name}$`) }).click({ timeout });
 }
 /** Tall enough to hold the whole state, because these pages scroll inside themselves. */
 async function look(page: Page, info: TestInfo, name: string) {
@@ -91,8 +96,9 @@ test("write a judge check, allow it, read the answers and try a change", async (
     for (const trace of [TRACES.good, TRACES.bad, TRACES.bare]) await ingest(request, url, trace);
     const revision = await dataset(request, url, []);
     await page.goto(`${url}/evaluations/cases/new?datasetId=${revision.datasetId}&version=latest&runId=${runId(TRACES.bare)}`);
-    const rule = page.getByRole("group", { name: "Rule 1", exact: true });
-    await rule.getByRole("combobox", { name: "Rule type" }).selectOption("rubric");
+    await page.getByRole("button", { name: "Add check", exact: true }).click();
+    await page.getByRole("dialog", { name: "Add a check" }).getByRole("button", { name: /^A model judges the response/ }).click();
+    const rule = page.getByRole("group", { name: "Check 1", exact: true });
     await expect(rule.getByRole("combobox", { name: "Judge model" }).or(rule.getByRole("textbox", { name: "Judge model" }))).toHaveValue("gpt-6-luna");
     // The warning comes before anything is saved.
     await expect(rule.getByText("This run has no system prompt. The judge will not see your agent's own rules")).toBeVisible();
@@ -117,33 +123,32 @@ test("write a judge check, allow it, read the answers and try a change", async (
     await page.keyboard.type("The reply gives the new due date.");
     await page.getByRole("textbox", { name: "Case name" }).fill("Renew a loan");
     await look(page, info, "form-filled");
-    await page.getByRole("button", { name: "Add case", exact: true }).click();
-    await page.getByRole("button", { name: "Save new revision" }).click();
+    await page.getByRole("button", { name: "Save case" }).click();
     await expect.poll(async () => (await (await request.get(`${url}/api/evaluations/datasets/${revision.datasetId}`)).json() as DatasetRevision).cases[0]?.rules[0]).toEqual({ kind: "rubric", provider: "local", model: "desk-judge", rubric: "Requirements", threshold: 1, evidence: {},
       requirements: [{ id: "the-reply-is-polite", text: "The reply is polite." }, { id: "the-reply-gives-the-new", text: "The reply gives the new due date." }] });
 
     const cases = [TRACES.good, TRACES.bad, TRACES.bare].map((trace, index) => ({ name: `Loan ${index + 1}`, sourceRunId: runId(trace), rules: [localRule(["The reply is polite.", "The reply gives the new due date."])] }));
     const full = await dataset(request, url, cases, "Three loans");
-    const start = await openStart(page, url, full.datasetId);
-    await start.getByRole("textbox", { name: "Experiment name" }).fill("Desk 1");
+    const start = await openStart(page, url, full.datasetId, "Desk 1");
     await expect(start.getByRole("region", { name: "Model judge" })).toHaveCount(0);
     for (const [index, trace] of [TRACES.good, TRACES.bad, TRACES.bare].entries()) await start.getByRole("combobox", { name: `Candidate run for Loan ${index + 1}` }).selectOption(runId(trace));
     const panel = start.getByRole("region", { name: "Model judge" });
     await expect(panel).toContainText("3 judge calls"); await expect(panel).toContainText("Not priced"); await expect(panel).toContainText("1 case without a captured system prompt: Loan 3");
-    await expect(start.getByRole("button", { name: "Start experiment" })).toBeDisabled(); expect(judge.requests).toHaveLength(0);
+    await expect(start.getByRole("button", { name: /^Grade \d+ runs?$/ })).toBeDisabled(); expect(judge.requests).toHaveLength(0);
     await panel.getByRole("checkbox", { name: "Use the local model. Not priced." }).check();
-    await start.getByRole("button", { name: "Start experiment" }).click();
-    await expect(page.getByRole("article", { name: "Loan 2: fail" })).toBeVisible({ timeout: 20_000 });
+    await start.getByRole("button", { name: /^Grade \d+ runs?$/ }).click();
+    await openCase(page, "Loan 2", 20_000);
     const failed = page.getByRole("article", { name: "Loan 2: fail" });
     await expect(failed.getByRole("list", { name: "Requirements" }).getByRole("listitem").first()).toContainText("Not met");
     await expect(failed).toContainText("The reply names no due date."); await expect(failed).toContainText("Judged by desk-judge on this machine. Not priced.");
+    await openCase(page, "Loan 3");
     await expect(page.getByRole("article", { name: "Loan 3: pass" })).toContainText("No system prompt was captured");
     await expect(page.getByTestId("judge-spend")).toHaveText("Model judge spend: 3 calls to a model on this machine, not priced.");
     expect(judge.requests).toHaveLength(3); expect(judge.requests[0].data.instructions).toBe(PROMPT); expect(judge.requests[0].system).toContain("Tool calls were left out");
     await look(page, info, "results");
 
     for (const [name, rating] of [["Loan 1", "pass"], ["Loan 2", "pass"]] as const) {
-      await page.getByRole("combobox", { name: "Review case" }).selectOption({ label: name }); await page.getByRole("combobox", { name: "Human rating" }).selectOption(rating);
+      await openCase(page, name); await page.getByRole("combobox", { name: "Human rating" }).selectOption(rating);
       await page.getByRole("button", { name: "Save human review" }).click(); await expect(page.getByText(`Human review saved for ${name}`)).toBeVisible();
     }
     await page.getByRole("link", { name: "Try a changed rubric on the reviewed cases" }).click();
@@ -182,11 +187,11 @@ test("a hosted judge names what it sends and needs a limit, by keyboard", async 
   const hosted: RubricRule = { ...localRule(["The reply gives the new due date."]), provider: "openai", model: "gpt-6-luna" };
   const revision = await dataset(request, url, [{ name: "Renew", sourceRunId: runId(TRACES.good), rules: [hosted] }, { name: "Needs tool steps", sourceRunId: runId(TRACES.unrecorded), rules: [{ ...hosted, evidence: { toolPath: true, toolResults: true } }] }]);
   await secret(request, url, "put");
-  const start = await openStart(page, url, revision.datasetId), panel = start.getByRole("region", { name: "Model judge" }), button = start.getByRole("button", { name: "Start experiment" });
+  const start = await openStart(page, url, revision.datasetId), panel = start.getByRole("region", { name: "Model judge" }), button = start.getByRole("button", { name: /^Grade \d+ runs?$/ });
   await start.getByRole("textbox", { name: "Experiment name" }).fill("Hosted");
   await start.getByRole("combobox", { name: "Candidate run for Renew" }).selectOption(runId(TRACES.good)); await start.getByRole("combobox", { name: "Candidate run for Needs tool steps" }).selectOption(runId(TRACES.unrecorded));
   await expect(panel).toContainText("Sends your agent's system prompt, the messages, the response and your requirements.");
-  await expect(panel).toContainText("could not confirm that it recorded every tool step");
+  await expect(panel).toContainText("The arguments of renew_loan were not captured");
   await expect(panel).toContainText("1 check will be inconclusive and sends nothing");
   const limit = panel.getByRole("spinbutton", { name: "Cost limit (USD)" }); expect(Number(await limit.inputValue())).toBeGreaterThan(0);
   await panel.locator("summary").click(); await look(page, info, "consent");
@@ -198,6 +203,7 @@ test("a hosted judge names what it sends and needs a limit, by keyboard", async 
   const sent = page.waitForRequest(item => item.method() === "POST" && item.url().endsWith("/api/evaluations/experiments"));
   await button.focus(); await page.keyboard.press("Enter");
   expect((await sent).postDataJSON()).toMatchObject({ judgeConsent: { maxCalls: 1, maxCostUsd: .01 }, reuseJudgeResults: true });
+  await openCase(page, "Renew", 20_000);
   await expect(page.getByRole("article", { name: "Renew: inconclusive" })).toContainText("Model judge provider key is not configured");
   await expect(page.getByRole("article", { name: "Renew: inconclusive" })).toContainText("Nothing was sent to a judge for this check.");
 });
@@ -217,9 +223,9 @@ test("without a saved key the start says that nothing will be sent", async ({ pa
 test("new words for a requirement get a new name", async ({ page, request, runPhantom }) => {
   const { url } = runPhantom; await ingest(request, url, TRACES.good);
   const revision = await dataset(request, url, [{ name: "Renew", sourceRunId: runId(TRACES.good), rules: [{ ...localRule(["Polite.", "Short."]), provider: "openai", model: "gpt-6-luna" }] }]);
-  await page.goto(`${url}/evaluations/datasets/${revision.datasetId}`); await page.getByRole("button", { name: /^Edit/ }).first().click();
-  await page.getByRole("textbox", { name: "Requirement 1" }).fill("The reply states the due date."); await page.getByRole("button", { name: "Update case draft" }).click();
-  await page.getByRole("button", { name: "Save new revision" }).click();
+  await page.goto(`${url}/evaluations/datasets/${revision.datasetId}`); await page.getByRole("link", { name: /^Renew/ }).click();
+  await page.getByRole("group", { name: "Check 1", exact: true }).getByRole("button", { expanded: false }).click();
+  await page.getByRole("textbox", { name: "Requirement 1" }).fill("The reply states the due date."); await page.getByRole("button", { name: "Save case" }).click();
   await expect.poll(async () => ((await (await request.get(`${url}/api/evaluations/datasets/${revision.datasetId}`)).json() as DatasetRevision).cases[0].rules[0] as RubricRule).requirements)
     .toEqual([{ id: "the-reply-states-the-due", text: "The reply states the due date." }, { id: "r2", text: "Short." }]);
 });
@@ -231,11 +237,30 @@ test("a cancelled check that reached the judge says that it was sent", async ({ 
     await ingest(request, url, TRACES.good); const revision = await dataset(request, url, [{ name: "Renew", sourceRunId: runId(TRACES.good), rules: [localRule(["Polite."])] }]);
     const { id } = await (await request.post(`${url}/api/evaluations/experiments`, { data: { datasetId: revision.datasetId, version: revision.version, name: "Stopped", judgeConsent: { maxCalls: 1, maxCostUsd: 0 }, assignments: [{ caseId: revision.cases[0].id, runId: runId(TRACES.good) }] } })).json() as Experiment;
     await expect.poll(() => judge.requests.length).toBe(1);
-    await page.goto(`${url}/evaluations/experiments/${id}`); const article = page.getByRole("article", { name: "Renew: inconclusive" });
+    await page.goto(`${url}/evaluations/experiments/${id}?case=${revision.cases[0].id}`); const article = page.getByRole("article", { name: "Renew: inconclusive" });
     await expect(article).toContainText("Waiting for the judge to answer."); await expect(article).not.toContainText("no usable answer");
     expect((await request.post(`${url}/api/evaluations/experiments/${id}/cancel`)).ok()).toBe(true); await page.getByRole("button", { name: "Refresh" }).click();
     await expect(article).toContainText("Sent to desk-judge on this machine, and no usable answer was recorded."); await expect(article).not.toContainText("Nothing was sent"); await look(page, info, "cancelled");
   } finally { release(); await judge.close(); }
+});
+
+test("running an agent names everything that the judge receives, and judges each run once", async ({ page, request, runPhantom }, info) => {
+  test.skip(process.platform === "win32", NEEDS_OWNER_FILE);
+  const { url } = runPhantom, judge = await localJudge(runPhantom), profile = path.join(path.dirname(runPhantom.dbPath), "profile");
+  try {
+    await ingest(request, url, TRACES.good); const revision = await dataset(request, url, [{ name: "Renew", sourceRunId: runId(TRACES.good), rules: [localRule(["The reply gives the new due date."])] }]);
+    await withAgent(profile, url, () => TRACES.good.output, async calls => {
+      await page.goto(`${url}/evaluations/datasets/${revision.datasetId}`); await page.getByRole("button", { name: "Run and compare" }).click();
+      const dialog = page.getByRole("dialog", { name: "Run and compare" });
+      await dialog.getByRole("radio", { name: /Run my agent/ }).check(); await dialog.getByRole("combobox", { name: "Runs per case" }).selectOption("3");
+      await expect(dialog).toContainText("Then 3 judge calls."); await expect(dialog).toContainText("Let the local model read your agent's system prompt, the messages, the response and your requirements of these runs.");
+      await dialog.getByRole("checkbox", { name: /My agent may change real data/ }).check(); await look(page, info, "agent-run");
+      await expect(dialog.getByRole("button", { name: /^Start/ })).toBeDisabled(); await dialog.getByRole("checkbox", { name: /Let the local model read/ }).check();
+      await dialog.getByRole("button", { name: /^Start 3 agent calls/ }).click();
+      await expect.poll(async () => (await (await request.get(`${url}/api/evaluations/experiments`)).json() as Experiment[]).map(item => [item.status, item.verdict]), { timeout: 60_000 }).toEqual(Array.from({ length: 3 }, () => ["completed", "pass"]));
+      expect(calls).toHaveLength(3); expect(judge.requests).toHaveLength(3);
+    });
+  } finally { await judge.close(); }
 });
 
 test("a model without a price cannot be allowed", async ({ page, request, runPhantom }) => {
@@ -244,7 +269,7 @@ test("a model without a price cannot be allowed", async ({ page, request, runPha
   await secret(request, url, "put");
   const start = await openStart(page, url, revision.datasetId);
   await start.getByRole("textbox", { name: "Experiment name" }).fill("Unpriced"); await start.getByRole("combobox", { name: "Candidate run for Renew" }).selectOption(runId(TRACES.good));
-  await expect(start.getByRole("alert")).toContainText("No price is known for this model, so a limit cannot be enforced. Choose another model."); await expect(start.getByRole("button", { name: "Start experiment" })).toBeDisabled();
+  await expect(start.getByRole("alert")).toContainText("No price is known for this model, so a limit cannot be enforced. Choose another model."); await expect(start.getByRole("button", { name: /^Grade \d+ runs?$/ })).toBeDisabled();
 });
 
 test("six long answers, cited steps and a reused result stay readable", async ({ page, request, runPhantom }, info) => {
@@ -256,7 +281,7 @@ test("six long answers, cited steps and a reused result stay readable", async ({
     result.status = "fail"; Object.assign(result.checks[0], { status: "fail", reason: "3 of 6 requirements met. Not met: r2, r5. Cannot tell: r3.", score: .5, reusedFrom: { experimentId: experiment.id, judgedAt: 1_780_000_000_000 },
       requirements: met.map((value, index) => ({ id: `r${index + 1}`, met: value, note: "The renewal tool returned 20 January, and the reply gave 27 January to the member instead, which is a week too late.", spanId: span })) });
     await page.route(`**/api/evaluations/experiments/${experiment.id}`, route => route.fulfill({ json: experiment }));
-    await page.goto(`${url}/evaluations/experiments/${experiment.id}`); const answers = page.getByRole("list", { name: "Requirements" });
+    await page.goto(`${url}/evaluations/experiments/${experiment.id}?case=${revision.cases[0].id}`); const answers = page.getByRole("list", { name: "Requirements" });
     await expect(answers.getByRole("listitem")).toHaveCount(6); await expect(answers.getByRole("listitem").first()).toContainText("Not met");
     await expect(answers.getByRole("link", { name: "Open cited step" }).first()).toHaveAttribute("href", `/runs/${runId(TRACES.good)}/span/${span}`);
     await expect(page.getByText("No call was made.")).toBeVisible(); await look(page, info, "results-long");

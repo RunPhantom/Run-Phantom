@@ -1,9 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { readsTools } from "./checks";
-import { evaluatorVersion } from "./evaluator-versions";
+import { EVIDENCE_RUBRIC_EVALUATOR_VERSION, evaluatorVersion } from "./evaluator-versions";
+import { scoreGap } from "./judge";
+import { judgeEvidence, judgeInputs } from "./judge-request";
 import { snapshotTag } from "./candidates";
 import { loadSnapshot } from "./loader";
-import { normalizeEvaluationInput, type Assignment, type CaseResult, type DatasetCase, type DatasetRevision, type Experiment, type MissingReason, type RegradePlan, type RegradeRequest, type Rule, type RuleResult, type Snapshot } from "./protocol";
+import { normalizeEvaluationInput, type Assignment, type CaseResult, type DatasetCase, type DatasetRevision, type Experiment, type MissingCase, type RegradePlan, type RegradeRequest, type Rule, type RuleResult, type Snapshot } from "./protocol";
 import { evaluateRule, UNPROVEN_TOOLS } from "./rules";
 import { EvaluationRefusal, listNames } from "./refusal";
 import { pendingCase, type EvaluationService, type PreparedExperiment } from "./service";
@@ -13,9 +15,6 @@ import { boundedText, EvaluationError, fields, object, parseAssignments, parseId
 type Mode = RegradeRequest["mode"];
 type PlannedCase = RegradePlan["cases"][number];
 const INPUT_CHANGED = "The input changed after this case ran, so the saved run answers another question.";
-/** What a judge check says when no answer came back. Any other unknown is an answer about the evidence and is not asked again. */
-const UNFINISHED_JUDGE = new Set(["Pending evaluation", "Model judge timed out", "Model judge was cancelled", "Model judge could not produce a usable result",
-  "Interrupted by daemon restart", "Evaluation interrupted by an internal error", "Cancelled before all checks completed"]);
 
 export function parseRegradeRequest(value: unknown): RegradeRequest {
   const body = object(value, "regrade");
@@ -63,12 +62,18 @@ function ancestors(experiment: Experiment): Experiment[] {
 }
 interface Source { requested: Experiment; passes: Experiment[]; revision: DatasetRevision; plan: RegradePlan }
 
-function finishedJudge(rule: Rule, check: RuleResult | undefined): check is RuleResult {
-  return !!check && isJudge(rule) && check.source === "llm" && check.evaluatorVersion === evaluatorVersion(rule) && !(check.status === "inconclusive" && UNFINISHED_JUDGE.has(check.reason));
+/**
+ * A judge that answered is not asked again, and neither is one that this saved evidence can never reach. Everything else
+ * that stayed open, such as a limit, a timeout or a missing key, can end differently the next time.
+ */
+function finishedJudge(rule: Rule, check: RuleResult | undefined, { snapshot, case: { input, expectedAnswer } }: CaseResult): check is RuleResult {
+  if (!check || rule.kind !== "rubric" || check.source !== "llm" || check.evaluatorVersion !== evaluatorVersion(rule)) return false;
+  if (check.status !== "inconclusive" || check.score !== null || check.requirements !== undefined) return true;
+  return (check.evaluatorVersion === EVIDENCE_RUBRIC_EVALUATOR_VERSION ? judgeEvidence(rule, snapshot, input, expectedAnswer ?? undefined).gap : scoreGap(snapshot, input)) !== null;
 }
 export function hasUnfinishedChecks({ status, error, results }: Experiment): boolean {
   return status === "cancelled" || status === "completed" && (error !== null || results.some(result => result.inputMatch === "match"
-    && result.case.rules.some((rule, index) => isJudge(rule) && !finishedJudge(rule, result.checks[index]))));
+    && result.case.rules.some((rule, index) => rule.kind === "rubric" && !finishedJudge(rule, result.checks[index], result))));
 }
 
 function readSource(id: string, version: number, mode: Mode): Source {
@@ -85,19 +90,28 @@ function readSource(id: string, version: number, mode: Mode): Source {
 
   const rank = { frozen: 0, needsRun: 1, inputChanged: 2, newCase: 3 } as const;
   let calls = 0, cost: number | null = 0;
+  const targets = new Map<string, RegradePlan["judge"]["targets"][number]>();
+  const receives = (rule: Rule) => {
+    if (rule.kind !== "rubric") return;
+    const known = targets.get(rule.provider)?.sends ?? [];
+    targets.set(rule.provider, { provider: rule.provider, sends: [...new Set([...known, ...judgeInputs(rule, evaluatorVersion(rule))])] });
+  };
   const cases = revision.cases.map((item): PlannedCase => {
     let worst: Pick<PlannedCase, "evidence" | "reason"> = { evidence: "frozen", reason: null }, rulesChanged = false;
     for (const pass of passes) {
       const saved = pass.results.find(result => result.caseId === item.id), left = pass.partial?.missing.find(missing => missing.caseId === item.id);
       const found = saved ? savedEvidence(item, saved) : left && left.reason !== "newCase" ? { evidence: "needsRun" as const, reason: "This case had no run." } : { evidence: "newCase" as const, reason: null };
       if (rank[found.evidence] > rank[worst.evidence]) worst = found;
+      // A run can still be added to this case, and its judge then receives that run.
+      if (!saved || !sameInput(item.input, saved.snapshot.input)) item.rules.forEach(receives);
       if (!saved) continue;
       rulesChanged ||= JSON.stringify(saved.case.rules) !== JSON.stringify(item.rules);
       if (!sameInput(item.input, saved.snapshot.input)) continue;
       item.rules.forEach((rule, index) => {
         const before = saved.checks[index];
-        if (!isJudge(rule) || mode === "unfinished" && finishedJudge(rule, before)) return;
+        if (rule.kind !== "rubric" || mode === "unfinished" && finishedJudge(rule, before, saved)) return;
         calls++;
+        receives(rule);
         // The same question cost this much before. Without that, no number is better than a guess.
         const known = JSON.stringify(saved.case.rules[index]) === JSON.stringify(rule) ? before?.usage?.costUsd ?? null : null;
         cost = cost === null || known === null ? null : cost + known;
@@ -115,7 +129,7 @@ function readSource(id: string, version: number, mode: Mode): Source {
   }
   const removedCases = [...before, ...[...requested.results, ...requested.partial?.missing ?? []].filter(item => !present.has(item.caseId)).map(item => item.caseName)];
   return { requested, passes, revision, plan: { experimentId: requested.id, datasetId: requested.datasetId, fromVersion: requested.datasetVersion, toVersion: version, toHash: revision.hash, cases, removedCases,
-    judge: { calls, estimatedCostUsd: calls ? cost : 0 } } };
+    judge: { calls, estimatedCostUsd: calls ? cost : 0, targets: [...targets.values()] } } };
 }
 
 export function planRegrade(id: string, version?: number, mode: Mode = "rules"): RegradePlan {
@@ -167,9 +181,8 @@ function isUnchanged({ runId, outputSpanId }: Assignment, saved: Snapshot): bool
 function findSame({ requested, revision }: Source, request: RegradeRequest): string | null {
   const gate = JSON.stringify(store.datasetSettings(requested.datasetId).gate), assigned = new Map(request.assignments?.map(item => [item.caseId, item]));
   for (const summary of store.listExperiments()) {
-    if (summary.derivedFrom?.experimentId !== requested.id || summary.derivedFrom.mode !== request.mode || summary.datasetVersion !== request.version || summary.datasetHash !== revision.hash
-      || summary.status === "cancelled" || summary.error !== null) continue;
-    if (summary.name !== request.name || JSON.stringify(summary.gate ?? null) !== gate
+    if (summary.derivedFrom?.experimentId !== requested.id || summary.derivedFrom.mode !== request.mode || summary.datasetVersion !== request.version || summary.datasetHash !== revision.hash) continue;
+    if (summary.name !== request.name || summary.status === "cancelled" || summary.error !== null || JSON.stringify(summary.gate ?? null) !== gate
       || JSON.stringify(summary.judgeConsent ?? null) !== JSON.stringify(request.judgeConsent ?? null)) return null;
     const { batch } = summary;
     if (batch) {
@@ -206,27 +219,31 @@ export function startRegrade(service: EvaluationService, id: string, body: unkno
   }
   // A new batch: the passes of the old one were judged by other checks, and their verdicts must never be counted together.
   const batch = requested.batch && { ...requested.batch, id: randomUUID() };
+  // The newest one counts, so a clock that was set back must not put this one behind an earlier regrade.
+  const notBefore = Math.max(0, ...store.listExperiments().filter(item => item.derivedFrom?.experimentId === requested.id).map(item => item.createdAt + 1));
   const prepared: Array<{ source: string; experiment: PreparedExperiment }> = [];
   for (const pass of passes) {
     const saved = new Map(pass.results.map(result => [result.caseId, result])), finishedChecks = new Map<string, Array<RuleResult | null>>();
-    const results: CaseResult[] = [], missing: Array<{ caseId: string; caseName: string; reason: MissingReason }> = [];
+    const results: CaseResult[] = [], missing: MissingCase[] = [];
     for (const item of revision.cases) {
       const before = saved.get(item.id), choice = assigned.get(item.id);
       if (choice) { results.push(assignedCase(item, choice, before)); continue; }
       if (!before) {
         // Only a case the source never knew is new. One that was left out or lost its run must stay visible as that.
-        missing.push({ caseId: item.id, caseName: item.name, reason: pass.partial?.missing.find(left => left.caseId === item.id)?.reason ?? "newCase" });
+        const left = pass.partial?.missing.find(known => known.caseId === item.id);
+        missing.push({ caseId: item.id, caseName: item.name, reason: left?.reason ?? "newCase", ...(left?.detail ? { detail: left.detail } : {}) });
         continue;
       }
       results.push(pendingCase(item, before.runId, before.snapshot));
       if (request.mode === "unfinished") finishedChecks.set(item.id, item.rules.map((rule, index) => {
         const check = before.checks[index];
-        if (!finishedJudge(rule, check)) return null;
-        const { usage: _paidBefore, ...kept } = check;
+        if (!finishedJudge(rule, check, before)) return null;
+        // What was sent and paid belongs to the experiment that asked.
+        const { usage: _paidBefore, sent: _sentBefore, ...kept } = check;
         return { ...kept, reusedFrom: check.reusedFrom ?? { experimentId: pass.id, judgedAt: pass.completedAt ?? pass.createdAt } };
       }));
     }
-    prepared.push({ source: pass.id, experiment: { name: request.name, revision, results, missing, finishedChecks, frozenCaseIds: results.filter(result => !assigned.has(result.caseId)).map(result => result.caseId),
+    prepared.push({ source: pass.id, experiment: { name: request.name, notBefore, revision, results, missing, finishedChecks, frozenCaseIds: results.filter(result => !assigned.has(result.caseId)).map(result => result.caseId),
       ...(request.judgeConsent ? { judgeConsent: request.judgeConsent } : {}), ...(request.reuseJudgeResults ? { reuseJudgeResults: true } : {}),
       origin: { derivedFrom: { experimentId: pass.id, mode: request.mode, removedCases: plan.removedCases }, ...(batch ? { batch: { ...batch, pass: pass.batch!.pass } } : {}), ...(pass.origin ? { origin: pass.origin } : {}) } } });
   }
