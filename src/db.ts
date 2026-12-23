@@ -126,11 +126,11 @@ function databaseFile(dbPath: string): string {
   return path.join(fs.realpathSync(path.dirname(dbPath)), path.basename(dbPath));
 }
 
-/** The path of the database, which exists afterwards. A daemon takes its lock on it before it opens the database. */
-export function ensureDatabaseFile(): string {
+/** The path of the database, which exists afterwards. A daemon takes its lock on it before it opens the database. Null when an uninstall holds the lock and has deleted it. */
+export function ensureDatabaseFile(): string | null {
   const file = databaseFile(resolveDbPath());
-  // An uninstall that holds the lock has deleted the database, and a new one would stay behind.
-  if (databaseInUse(file)) return file;
+  // A new database would stay behind after the uninstall.
+  if (databaseInUse(file)) return fs.existsSync(file) ? file : null;
   createPrivateDatabase(file);
   try { if (!fs.existsSync(file)) fs.closeSync(fs.openSync(file, "a")); } catch { /* SQLite reports an unusable path with a clearer error. */ }
   // A layered file system, such as a container's, copies a file when it is first opened for writing. The copy counts as another file, so it has to be there before the lock.

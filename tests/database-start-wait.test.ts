@@ -76,3 +76,13 @@ test("a daemon that starts while an uninstall holds the lock creates no database
     expect(existsSync(database)).toBe(false);
   } finally { held.release(); }
 }, TEST_TIMEOUT_MS);
+
+test("a daemon is refused as well when the uninstall ends just after it looked at the lock", async () => {
+  const daemonProcess = path.resolve(import.meta.dir, "../src/daemon-process"), server = path.resolve(import.meta.dir, "../src/server");
+  // The lock goes with the first look at the missing database that follows it.
+  const daemon = start(`const fs = (await import("node:fs")).default; const { holdDatabase } = await import(${JSON.stringify(daemonProcess)}); const { createServer } = await import(${JSON.stringify(server)});
+    let held = holdDatabase(${JSON.stringify(database)}); const exists = fs.existsSync; fs.existsSync = file => { const found = exists(file); if (held && file === ${JSON.stringify(database)}) { held.release(); held = null; } return found; };
+    createServer(0).then(() => process.exit(0), error => { console.log(error.reason ?? error.message, held === null); process.exit(3); })`);
+  expect((await new Response(daemon.stdout).text()).trim()).toBe("occupied true"); expect(await daemon.exited).toBe(3);
+  expect(existsSync(database)).toBe(false);
+}, TEST_TIMEOUT_MS);

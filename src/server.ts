@@ -4,7 +4,7 @@ import type { Request, Response, NextFunction } from "express";
 import { WebSocketServer, WebSocket } from "ws";
 import http from "http";
 import fs from "fs";
-import { databaseBeingUpdated, databaseInUse } from "./daemon-process";
+import { databaseBeingUpdated } from "./daemon-process";
 import os from "os";
 import path from "path";
 import { randomUUID } from "crypto";
@@ -775,8 +775,9 @@ export async function createServer(port: number, options: { comparisons?: Compar
     socket.once("close", () => openSockets.delete(socket));
   });
   // The lock comes before the database, so that nobody deletes or updates the database while this daemon does.
-  const databaseFile = ensureDatabaseFile(), existed = fs.existsSync(databaseFile);
-  if (!existed && databaseInUse(databaseFile)) throw new CodingHookOwnerRefusal("occupied");
+  const databaseFile = ensureDatabaseFile();
+  if (!databaseFile) throw new CodingHookOwnerRefusal("occupied");
+  const existed = fs.existsSync(databaseFile);
   const lease = await acquireCodingHookOwner(databaseFile).catch((error: unknown) => {
     if (error instanceof CodingHookOwnerRefusal && error.reason !== "occupied") {
       // An uninstall has just deleted it. Opening it would leave a new one behind.
