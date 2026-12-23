@@ -138,7 +138,7 @@ test("a failed start is reported at once and leaves the healthy daemon stoppable
 test("a failed start keeps the port file that locates a foreground daemon", async () => {
   const port = await freePort();
   const foreground = cli(["serve"], { RUNPHANTOM_PORT: String(port) });
-  await until(() => healthyPid(port));
+  await until(() => healthyPid(port)); await signed(foreground.pid);
   expect((await run(["start"], { RUNPHANTOM_PORT: String(port) })).status).toBe(0);
   expect(recorded()).toEqual([null, String(port)]);
 
@@ -396,7 +396,7 @@ test("a busy foreground daemon that left only a port file is not called stopped"
 test("stop and reset reach a foreground daemon that started after its port file, or left none", async () => {
   for (const [command, port] of [["stop", await freePort()], ["reset", await freePort()]] as const) {
     const daemon = cli(["serve"], { RUNPHANTOM_PORT: String(port) });
-    await until(() => healthyPid(port));
+    await until(() => healthyPid(port)); await signed(daemon.pid);
     if (command === "stop") {
       mkdirSync(path.dirname(state("port")), { recursive: true, mode: 0o700 });
       writeFileSync(state("port"), String(port));
@@ -411,7 +411,7 @@ test("stop and reset reach a foreground daemon that started after its port file,
 
 test("start clears a dead pid when it finds a running daemon, so stop can reach it", async () => {
   const port = await freePort(), daemon = cli(["serve"], { RUNPHANTOM_PORT: String(port) });
-  await until(() => healthyPid(port));
+  await until(() => healthyPid(port)); await signed(daemon.pid);
   await recordDead(port);
   expect((await run(["start"], { RUNPHANTOM_PORT: String(port) })).status).toBe(0);
   expect(recorded()).toEqual([null, String(port)]);
@@ -439,7 +439,7 @@ test("stop ignores another kind of service on the recorded port", async () => {
 
 test.skipIf(process.platform !== "linux")("stop looks again after stopping a login service beside a dead pid", async () => {
   const port = await freePort(), daemon = cli(["serve"], { RUNPHANTOM_PORT: String(port) });
-  await until(() => healthyPid(port));
+  await until(() => healthyPid(port)); await signed(daemon.pid);
   await recordDead(port);
   loginService(daemon.pid);
   const stopped = await run(["stop"], {});
