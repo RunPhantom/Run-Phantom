@@ -1,4 +1,4 @@
-import { canonicalJson } from "./validation";
+import { canonicalJson } from "./validation-primitives";
 import type { DatasetCase } from "./protocol";
 
 export const CHANGE_FIELDS = ["name", "input", "expectedAnswer", "tags", "rules", "source", "key"] as const;
