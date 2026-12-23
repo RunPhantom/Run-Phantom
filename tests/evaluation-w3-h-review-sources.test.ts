@@ -7,7 +7,7 @@ import type { ReviewField } from "../src/review-queues/protocol";
 const experiment = (id: string, createdAt: number, changes: Partial<ExperimentSummary> = {}) => ({ id, name: id, datasetId: "d", datasetName: "Support", datasetVersion: 1, datasetHash: "h", evaluationVersion: 1, snapshotVersion: 1, status: "completed", error: null, createdAt, ...changes }) as ExperimentSummary;
 const compared = (caseId: string, change: Comparison["cases"][number]["change"]) => ({ caseId, caseName: caseId, baseline: "pass", candidate: "fail", change, deltas: { totalTokens: null, durationMs: null, costUsd: null } }) as Comparison["cases"][number];
 const result = (caseId: string, runId: string, output: { source: string; spanId: string | null } = { source: "agentRoot", spanId: "root" }) =>
-  ({ caseId, caseName: `Case ${caseId}`, runId, checks: [{ status: "pass", reason: "fine" }, { status: "fail", reason: "issue_refund was called 2 times." }], snapshot: { output } }) as unknown as Experiment["results"][number];
+  ({ caseId, caseName: `Case ${caseId}`, runId, checks: [{ status: "pass", reason: "fine" }, { status: "fail", reason: "issue_refund was called 2 times." }], snapshot: { output }, case: { rules: [] } }) as unknown as Experiment["results"][number];
 
 const ids = (all: ExperimentSummary[]) => latestPairs(all).pairs.map(({ baseline, candidate, older }) => [baseline.id, candidate.id, older]);
 

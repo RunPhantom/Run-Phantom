@@ -68,7 +68,7 @@ export function JudgeConsentPanel({ selection, onChange }: { selection: { datase
   useEffect(() => { if (nothing) onChange({ maxCalls: 1, maxCostUsd: 0, reuse: false }); }, [nothing, onChange]);
   return <section aria-label="Model judge" className="judge-consent">
     {estimate.isLoading ? <p role="status">Working out what the judge would receive…</p>
-      : estimate.isError ? <div role="alert" className="space-y-2"><p className="text-rp-danger">The judge calls could not be worked out. {estimate.error.message}</p><Button size="sm" variant="outline" onClick={() => void estimate.refetch()}>Try again</Button></div>
+      : estimate.isError ? <div role="alert" className="space-y-2"><p className="text-rp-danger">The judge calls could not be worked out. {estimate.error.message}</p><Button type="button" size="sm" variant="outline" onClick={() => void estimate.refetch()}>Try again</Button></div>
         : data && <>
           {nothing ? <p className="font-medium">No judge call will be made</p> : <JudgePlan estimate={data} />}
           {data.notSent.length > 0 && <details open={nothing}><summary>{plural(data.notSent.length, "check")} will be inconclusive and {data.notSent.length === 1 ? "sends" : "send"} nothing</summary>

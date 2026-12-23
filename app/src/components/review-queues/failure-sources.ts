@@ -1,7 +1,8 @@
-import type { Comparison, Experiment, ExperimentSummary, RuleResult, StandingCheck, StandingTrend } from "../../../../src/evaluations/protocol";
+import type { Comparison, Experiment, ExperimentSummary, Rule, RuleResult, StandingCheck, StandingTrend } from "../../../../src/evaluations/protocol";
 import { evaluationsApi } from "../../api/evaluations";
 import { apiJsonOrNull } from "../../api/request";
 import { plural } from "../../utils/helpers";
+import { explainCheck } from "../evaluations/check-text";
 import { previousComparable } from "../evaluations/overview-model";
 
 export interface FailureCandidate { runId: string; outputSpanId?: string; title: string; reason: string }
@@ -34,9 +35,10 @@ export function latestPairs(experiments: readonly ExperimentSummary[]): { pairs:
 
 const shown = (value: unknown) => typeof value === "string" ? `"${value}"` : typeof value === "number" || typeof value === "boolean" || value === null ? String(value) : null;
 
-/** Some checks only say how they compared. Then the two values tell more, when they are short enough to read. */
-function failureReason(checks: readonly Pick<RuleResult, "status" | "reason" | "expected" | "actual">[]): string {
-  const failed = checks.find(check => check.status === "fail");
+/** Results of an earlier version only say how they compared. Then the two values tell more, when they are short enough to read. */
+function failureReason(checks: readonly Pick<RuleResult, "status" | "reason" | "expected" | "actual">[], rules: readonly Rule[] = []): string {
+  const at = checks.findIndex(check => check.status === "fail"), failed = at < 0 ? undefined : checks[at], rule = rules[at] as Rule | undefined;
+  if (failed && rule && !failed.reason.startsWith("Compared ")) return explainCheck(rule, failed);
   if (failed && !failed.reason.startsWith("Compared ")) return failed.reason;
   const expected = failed && shown(failed.expected), actual = failed && shown(failed.actual);
   return expected && actual && expected.length + actual.length <= 200 ? `Expected ${expected}, got ${actual}.` : "Passed before, fails now.";
@@ -45,11 +47,11 @@ function failureReason(checks: readonly Pick<RuleResult, "status" | "reason" | "
 /** The candidate's run of every case that got worse. A case that could not be compared is not a regression. */
 export function regressedRuns(comparison: Comparison, candidate: Pick<Experiment, "results">): FailureCandidate[] {
   const worse = new Set(comparison.cases.filter(item => item.change === "regression").map(item => item.caseId)), seen = new Set<string>();
-  return candidate.results.flatMap(({ caseId, caseName, runId, checks, snapshot }): FailureCandidate[] => {
+  return candidate.results.flatMap(({ caseId, caseName, runId, checks, snapshot, case: { rules } }): FailureCandidate[] => {
     const outputSpanId = snapshot.output.source === "selected" && snapshot.output.spanId ? snapshot.output.spanId : undefined, key = JSON.stringify([runId, outputSpanId]);
     if (!worse.has(caseId) || seen.has(key)) return [];
     seen.add(key);
-    return [{ runId, ...(outputSpanId ? { outputSpanId } : {}), title: caseName, reason: failureReason(checks) }];
+    return [{ runId, ...(outputSpanId ? { outputSpanId } : {}), title: caseName, reason: failureReason(checks, rules) }];
   });
 }
 

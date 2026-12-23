@@ -462,7 +462,7 @@ async function clickOutside(page: Page, region: Locator) {
   const box = (await region.boundingBox())!;
   const candidates = [
     page.locator(".rp-meta-metrics").getByText("duration", { exact: true }),
-    page.getByRole("heading", { level: 1 }).first(),
+    page.locator("[data-run-heading]").first(),
     page.getByText("Traces are stored on this machine", { exact: true }),
   ];
   for (const candidate of candidates) {

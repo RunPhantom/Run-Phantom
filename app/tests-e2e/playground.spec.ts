@@ -2,8 +2,6 @@ import type { Page, Route } from "@playwright/test";
 import { expect, test } from "./fixtures";
 import type { PlaygroundModelsResponse } from "../src/api/playground";
 import type { PlaygroundCallResult, PlaygroundRunRequest } from "../../src/playground/protocol";
-import type { CheckPreviewRequest, Snapshot } from "../../src/evaluations/protocol";
-import { evaluateRule } from "../../src/evaluations/rules";
 import { buildPlaygroundOtlp } from "../../src/playground/trace";
 
 const DRAFT_KEY = "runphantom:playground:draft";
@@ -134,17 +132,13 @@ test("an answer can be checked with a saved case and saved as a case", async ({ 
   const recorded = await page.request.post(`${runPhantom.url}/v1/traces`, { data: buildPlaygroundOtlp({ request, target: request.targets[0]!, comparisonId: "c", ids: { traceId, rootSpanId: "e".repeat(16), llmSpanId: "d".repeat(16) }, call: { result, startedAt: now - 1200, endedAt: now, sent: { maxOutputTokens: 100, temperature: null, reasoningEffort: null } } }) }); expect(recorded.ok()).toBe(true);
   await mockRuns(page, () => ({ body: sse([["start", { comparisonId: "c", targets: [] }], ["result", result], ["done", { comparisonId: "c" }]]) }));
   await openPlayground(page, runPhantom.url, { ...baseDraft, messages: [{ id: "a", role: "user", content: "Hi" }], targets: [{ provider: "openai", model: "gpt-5-nano" }] });
-  await page.route("**/api/evaluations/checks/preview", async route => {
-    const { runId, rules } = route.request().postDataJSON() as CheckPreviewRequest, snapshot = await (await page.request.get(`${runPhantom.url}/api/evaluations/runs/${runId}/snapshot`)).json() as Snapshot;
-    await route.fulfill({ json: { runId, updatedAt: 0, checks: rules.map(rule => evaluateRule(rule, snapshot)) } });
-  });
   await expect(page.getByRole("region", { name: "Apply checks" })).toHaveCount(0);
   await page.getByRole("button", { name: "Run", exact: true }).click(); await page.getByRole("button", { name: "Apply 2 checks", exact: true }).click();
   const checks = page.getByRole("article", { name: "Checks for GPT-5 nano" }).getByRole("listitem");
   await expect(checks.nth(0)).toContainText("Passed"); await expect(checks.nth(1)).toContainText("Could not check");
   expect((await page.locator("[data-playground-column='0']").boundingBox())!.height).toBeGreaterThan(400);
   for (const width of [1440, 390]) { await page.setViewportSize({ width, height: 844 }); expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width); }
-  await page.getByRole("link", { name: "Save the answer from GPT-5 nano as a case" }).click(); await expect(page).toHaveURL(new RegExp(`/evaluations/cases/new\\?runId=${traceId}`)); await expect(page.getByRole("region", { name: "Run to evaluate" })).toBeVisible();
+  await page.getByRole("link", { name: "Save the answer from GPT-5 nano as a case" }).click(); await expect(page).toHaveURL(new RegExp(`/evaluations/cases/new\\?runId=${traceId}`)); await expect(page.getByRole("region", { name: "From the run", exact: true })).toBeVisible();
 });
 
 test("a key from the daemon's environment is named by its variable, never shown", async ({ page, runPhantom }) => {

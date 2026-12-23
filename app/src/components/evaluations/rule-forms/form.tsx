@@ -107,7 +107,7 @@ export function ListField<T>({ label, hint, values, onChange, blank, max, childr
   return <div ref={rows} role="group" aria-label={label} className="check-wide check-values">
     {values.map((value, index) => <div key={keys[index]} className="check-value-row">
       {children(value, `${label} ${index + 1}`, changed => onChange(values.map((item, at) => at === index ? changed : item)))}
-      <Button variant="ghost" size="icon-sm" aria-label={`Remove ${label.toLowerCase()} ${index + 1}`} onClick={() => { onChange(values.filter((_, at) => at !== index)); setKeys(keys.filter((_, at) => at !== index)); }}><X aria-hidden="true" /></Button></div>)}
-    <div className="flex flex-wrap items-center gap-2">{values.length < max && <Button variant="outline" size="sm" onClick={() => { adding.current = true; onChange([...values, blank]); setKeys([...keys, next]); setNext(next + 1); }}><Plus aria-hidden="true" />Add another</Button>}<span className="rp-field-hint">{hint}</span></div>
+      <Button type="button" variant="ghost" size="icon-sm" aria-label={`Remove ${label.toLowerCase()} ${index + 1}`} onClick={() => { onChange(values.filter((_, at) => at !== index)); setKeys(keys.filter((_, at) => at !== index)); }}><X aria-hidden="true" /></Button></div>)}
+    <div className="flex flex-wrap items-center gap-2">{values.length < max && <Button type="button" variant="outline" size="sm" onClick={() => { adding.current = true; onChange([...values, blank]); setKeys([...keys, next]); setNext(next + 1); }}><Plus aria-hidden="true" />Add another</Button>}<span className="rp-field-hint">{hint}</span></div>
   </div>;
 }

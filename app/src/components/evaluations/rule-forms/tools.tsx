@@ -23,7 +23,7 @@ export function ToolsForm({ rule: given, onChange, facts }: RuleFormProps) {
       {offered.map(name => <li key={`add-${name}`}><button type="button" className="check-chip check-chip-add" onClick={() => add(name)}><Plus aria-hidden="true" /><code>{name}</code></button></li>)}</ul>
       <div className="flex gap-2"><Input aria-label="Another tool" value={other} maxLength={128} placeholder="Another tool" {...another} onChange={event => setOther(event.target.value)}
         onKeyDown={event => { if (event.key === "Enter") { event.preventDefault(); add(other); setOther(""); } }} />
-      <Button variant="outline" disabled={!other.trim()} onClick={() => { add(other); setOther(""); }}>Add tool</Button></div>
+      <Button type="button" variant="outline" disabled={!other.trim()} onClick={() => { add(other); setOther(""); }}>Add tool</Button></div>
     </div>
     <label className="check-field check-wide"><span className="rp-field-label">Condition</span>
       <Select value={rule.operation} onChange={event => set(rule.names, event.target.value as ToolsRule["operation"])}>{OPERATIONS.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></label>
