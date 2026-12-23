@@ -43,7 +43,7 @@ export function BatchProgress({ initial, resultPath, onAgain }: { initial: Execu
       <p role="status" className="text-13">{running ? progressText(data) : resultText(data)}</p>
       {running && <p className="evaluation-meta">You can close this window. The calls go on, and Run and compare shows them again.</p>}
     </div>
-    {late > 0 && <p className="evaluation-caution">New steps arrived after {plural(late, "case")} {late === 1 ? "was" : "were"} graded, so {late === 1 ? "it counts" : "they count"} as unknown. Run again with a longer wait for late steps.</p>}
+    {late > 0 && <p className="evaluation-caution">{late === 1 ? "The trace of 1 case" : `The traces of ${late} cases`} changed after grading, so {late === 1 ? "it counts" : "they count"} as unknown. Run again with a longer wait for late steps.</p>}
     {error && <p role="alert" className="text-13 text-rp-danger">Could not refresh the progress. The calls are not affected. <Button variant="link" onClick={() => void refetch()}>Try again</Button></p>}
     {stopError && <p role="alert" className="text-13 text-rp-danger">{stopError}</p>}
     <ul className="evaluation-batch-cases" aria-label="Cases" tabIndex={0}>

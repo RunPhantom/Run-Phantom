@@ -176,7 +176,7 @@ async function runBatch(daemon: Daemon, request: BatchRequest, label: string, si
 /** Read once more at the very end, because a step can arrive while the last report is written. */
 async function assertNoLateSteps(daemon: Daemon, id: string): Promise<void> {
   const late = (await daemon.read<ExecutionBatch>(`${BATCHES}/${id}`)).cases.filter(item => item.lateSteps);
-  if (late.length) stop(`New steps arrived after grading in ${plural(late.length, "case")}: ${late.map(item => item.caseName).join(", ")}. Run again with a longer --trace-wait.`);
+  if (late.length) stop(`The trace of ${plural(late.length, "case")} changed after grading: ${late.map(item => item.caseName).join(", ")}. Run again with a longer --trace-wait.`);
 }
 
 async function findBaseline(daemon: Daemon, wanted: string, revision: DatasetRevision): Promise<string> {

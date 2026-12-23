@@ -172,7 +172,7 @@ await play({
       if (count === 1) late = until(async () => calls.length, value => value === 2).then(() => sendTool(trace, "refund"));
       else await late;
     };
-    await expectCode(2, [...GO, "--runs", "2"], /New steps arrived after grading in 1 case/);
+    await expectCode(2, [...GO, "--runs", "2"], /The trace of 1 case changed after grading/);
     // Ctrl+C stops the batch in the daemon too.
     let release!: () => void;
     const held = new Promise<void>(resolve => { release = resolve; }), sent = calls.length;

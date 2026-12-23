@@ -193,6 +193,7 @@ test.describe("with a local agent", () => {
       };
       await open(page, url, revision);
       await expect(compareWith.getByRole("option")).toHaveText(["Last finished: First version", "Nothing"]);
+      await expect(dialog(page).getByRole("combobox", { name: "Cases", exact: true }).getByRole("option")).toHaveText(["All 4", "Choose cases"]);
       bad = 0;
       await go();
       await expect(progress.getByRole("status")).toContainText("3 of 4 cases passed · 1 failed", { timeout: 20_000 });
@@ -211,7 +212,7 @@ test.describe("with a local agent", () => {
       await expect(progress.getByRole("status")).toContainText("3 of 4 cases passed · 1 failed", { timeout: 20_000 });
       const last = calls.at(-1)!;
       await sendTrace(url, { input: last.userMessage, output: "I refunded it.", eventId: last.replayRunId });
-      await expect(progress).toContainText("New steps arrived after 1 case was graded", { timeout: 10_000 });
+      await expect(progress).toContainText("The trace of 1 case changed after grading", { timeout: 10_000 });
       await expect(progress.getByRole("status")).toContainText("2 of 4 cases passed · 1 failed · 1 could not be checked.");
       await capture(page, name => info.outputPath(name), "agent-late");
       const third = await follow(second);

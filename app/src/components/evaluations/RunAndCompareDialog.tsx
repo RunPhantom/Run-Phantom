@@ -30,6 +30,8 @@ function comparable(experiments: readonly ExperimentSummary[], { datasetId, vers
   return experiments.filter(item => item.datasetId === datasetId && item.datasetVersion === version && item.datasetHash === hash && item.status === "completed" && !item.error
     && !item.partial && !item.derivedFrom && !item.origin && (!item.batch || item.batch.pass === 1 && finished.get(item.batch.id) === item.batch.passes)).sort((a, b) => b.createdAt - a.createdAt).slice(0, BASELINE_OPTIONS);
 }
+/** The first pass stands for the whole batch, so its own number would mislead. */
+const titleOf = ({ name, batch }: ExperimentSummary) => batch && batch.passes > 1 ? name.replace(` · pass ${batch.pass} of ${batch.passes}`, "") : name;
 /** Looks at every pass, because a case can fail in the second run of an experiment whose first run was clean. */
 const hasUnfinished = (experiment: ExperimentSummary, experiments: readonly ExperimentSummary[]) =>
   experiments.some(item => (item.id === experiment.id || !!experiment.batch && item.batch?.id === experiment.batch.id) && item.summary.fail + item.summary.inconclusive > 0);
@@ -93,12 +95,12 @@ export function RunAndCompare({ revision, candidates, onOpen }: RunAndComparePro
     <div className="evaluation-run-options">
       <Field label="Cases"><Select value={caseChoice} onChange={event => setCaseChoice(event.target.value)}>
         <option value="all">All {revision.cases.length}</option>
-        {latest && hasUnfinished(latest, listed) && <option value="failed">Not passed in {latest.name}</option>}
+        {latest && hasUnfinished(latest, listed) && <option value="failed">Not passed in {titleOf(latest)}</option>}
         <option value="some">Choose cases</option>
       </Select></Field>
       <Field label="Compare with"><Select value={baseline} onChange={event => setChosenBaseline(event.target.value)}>
         {approved && <option value="approved">Approved baseline: {approvedName ?? `revision ${approved.version}`}</option>}
-        {options.map((item, index) => <option key={item.id} value={item.id}>{index === 0 ? `Last finished: ${item.name}` : item.name}{item.batch && item.batch.passes > 1 ? ` (${item.batch.passes} runs per case)` : ""}</option>)}
+        {options.map((item, index) => <option key={item.id} value={item.id}>{index === 0 ? `Last finished: ${titleOf(item)}` : titleOf(item)}{item.batch && item.batch.passes > 1 ? ` (${item.batch.passes} runs per case)` : ""}</option>)}
         <option value="">Nothing</option>
       </Select></Field>
     </div>
