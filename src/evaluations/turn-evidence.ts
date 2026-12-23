@@ -97,10 +97,12 @@ function wasPlayed(db: Database, ids: readonly string[]): boolean {
     || db.query(`SELECT 1 FROM (SELECT json_extract(record,'$.run.conversationId') id FROM conversation_content
       UNION ALL SELECT json_extract(t.value,'$.turnId') FROM conversation_content c,json_each(c.record,'$.run.turns') t) WHERE id IN (SELECT value FROM json_each(?)) LIMIT 1`).get(given) !== null;
 }
+/** SQLite writes the arrival, from a clock that is less exact than `Date.now()`. A trace can seem to have come before a conversation that it belongs to. */
+const CLOCK_MARGIN_MS = 1_000;
 /** Whether another trace has this event ID, on the run itself or on any step that arrived since the conversation began. */
 export function isSharedEvent(db: Database, eventId: string, runId: string, since: number): boolean {
   if (db.query("SELECT 1 FROM runs WHERE event_id=? AND id<>? LIMIT 1").get(eventId, runId) !== null) return true;
-  return (db.query("SELECT run_id id FROM run_arrivals WHERE last_at>=? AND run_id<>?").all(since, runId) as Array<{ id: string }>).some(({ id }) => idsNamedIn(db, id).has(eventId));
+  return (db.query("SELECT run_id id FROM run_arrivals WHERE last_at>=? AND run_id<>?").all(since - CLOCK_MARGIN_MS, runId) as Array<{ id: string }>).some(({ id }) => idsNamedIn(db, id).has(eventId));
 }
 
 const digests = new WeakMap<Database, Map<string, { version: string; digest: string }>>();

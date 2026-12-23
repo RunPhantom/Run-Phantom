@@ -15,6 +15,7 @@ import { ScenarioStore } from "../src/evaluations/scenario-store";
 import { _clearReplayTraces, setReplayTrace } from "../src/replay-map";
 import { createSpendLedger } from "../src/evaluations/spend";
 import { addTool, authority, capture, contains, fakeAgent, finished, noErrors, noTools, onlyTools, quickTraceWait, requestFor, rows, talk, type Behavior } from "./helpers/evaluation-w3-e";
+import { isSharedEvent } from "../src/evaluations/turn-evidence";
 import { skipDiskFlushes } from "./helpers/skip-disk-flushes";
 
 let directory: string, previous: string | undefined, db: Database, scenarios: ScenarioStore, gate: ReturnType<typeof authority>;
@@ -337,6 +338,12 @@ describe("evidence that changes after the last check", () => {
   test("the same event ID of the agent's own on two turns cannot tell their steps apart", async () => {
     const run = await setup(turn => { withOwnId(turn, "own"); return null; }).play(two);
     expect(statuses(run)).toEqual(["inconclusive", "inconclusive"]); expect(run.turns[1].reason).toContain("Use a new event ID for every turn");
+  });
+  test("a trace that arrived at the very start of a conversation is looked at, although the database reads the clock less exactly", () => {
+    const id = hidden(), started = Date.now(), arrived = (at: number) => { db.query("UPDATE run_arrivals SET last_at=? WHERE run_id=?").run(at, id); return isSharedEvent(db, "own-0", "another", started); };
+    expect([arrived(started), arrived(started - 2), arrived(started - 16)]).toEqual([true, true, true]);
+    // One from long before belongs to somebody else's work, and reading all of them would take too long.
+    expect(arrived(started - 60_000)).toBe(false);
   });
   test("the agent's own event ID is found on a single step of an earlier turn, however long ago that arrived", async () => {
     const { play } = setup(turn => {
