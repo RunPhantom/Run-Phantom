@@ -68,7 +68,11 @@ export async function send(trace: Trace, name: string, spanId: string, attribute
     attributes: Object.entries(values).map(([key, stringValue]) => ({ key, value: { stringValue } })) }] }] }] });
 }
 /** The finished root step, which carries what the agent was asked and what it answered. */
-export const sendRoot = (trace: Trace, input: string, output = "ok") => send(trace, "Agent", trace.root, { "runphantom.span.kind": "agent_root", "runphantom.input": input, "runphantom.output": output });
+export async function sendRoot(trace: Trace, input: string, output = "ok") {
+  // Without a recorded model call, no check can tell that another tool did not run.
+  await send(trace, "chat", `${trace.root.slice(1)}0`, { "gen_ai.operation.name": "chat", "gen_ai.output.messages": JSON.stringify([{ role: "assistant", parts: [{ type: "text", content: output }] }]) }, trace.root);
+  await send(trace, "Agent", trace.root, { "runphantom.span.kind": "agent_root", "runphantom.input": input, "runphantom.output": output });
+}
 export const sendTool = (trace: Trace, tool: string) => send(trace, tool, hex(16), { "ai.operationId": "ai.toolCall", "ai.toolCall.name": tool, "ai.toolCall.args": "{}", "ai.toolCall.result": "{}" }, trace.root);
 export const answer = (output: string | ((body: Dispatch, count: number) => string) = "ok"): Reply => (body, count) => sendRoot(newTrace(body), body.userMessage, typeof output === "string" ? output : output(body, count));
 
