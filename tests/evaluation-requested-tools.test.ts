@@ -387,7 +387,7 @@ describe("replies that a mask replaced", () => {
 
   test("any spelling of a mask leaves every tool in doubt", () => {
     for (const mask of ["****", "***", "••••••", "████", "xxxxxxxx", "XXXX", "REDACTED", "redacted", "<redacted>", "[Redacted]", "<REDACTED>", "[Filtered]", "[MASKED]", "[hidden]", "{{removed}}", "<content omitted>",
-      "[Scrubbed due to 'password']", "[object Object]", "*".repeat(161), "x".repeat(2000), "█".repeat(300), "**** ****", "***REDACTED***", "**REDACTED**", "[REDACTED] [REDACTED]", "[REDACTED_EMAIL]", "<REDACTED_TEXT>", "__MASKED__", "[output redacted]", "[SENSITIVE]", "(redacted)",
+      "[Scrubbed due to 'password']", "[object Object]", "*".repeat(161), "x".repeat(2000), "█".repeat(300), "**** ****", "***REDACTED***", "**REDACTED**", "[REDACTED] [REDACTED]", "[REDACTED] ".repeat(100), "[REDACTED_EMAIL]", "<REDACTED_TEXT>", "__MASKED__", "[output redacted]", "[SENSITIVE]", "(redacted)",
       "5f4dcc3b5aa765d61d8327deb882cf99", "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"]) {
       for (const [place, attributes] of Object.entries(places)) {
         const captured = snapshot(agent, model("only", attributes(mask)));
@@ -399,15 +399,26 @@ describe("replies that a mask replaced", () => {
   test("a long reply made of mask pieces is read in linear time", () => {
     for (const piece of ["*", "x", "[redacted] ", "[", "[hidden ", "<a redacted", "__redacted", "__redacted__", "[redacted]", "# ", "0123456789abcdef"]) {
       const text = piece.repeat(1_000_000 / piece.length), start = performance.now();
-      isWithheld(text); isWithheld(`${text}!`); isWithheld(text.slice(0, 512)); isWithheld(`${text.slice(0, 511)}!`);
+      isWithheld(text); isWithheld(`${text}!`); isWithheld(text.slice(0, 16_384)); isWithheld(`${text.slice(0, 16_383)}!`);
       expect([piece, performance.now() - start < 500]).toEqual([piece, true]);
     }
   });
 
   test("a short or unusual reply is still a reply", () => {
-    for (const reply of ["Done.", "OK", "Yes", "249", "Removed", "Hidden", "I removed the item.", "Your data was redacted.", "[1] The policy says so.", "Order 5f4dcc3b is on its way.", "👍", "**Done**", "* one\n* two", "xx", "x", "Filtered by date: 3 orders.", "(hidden fees apply)", "(Filtered by date: 3 orders.)", "Masked", "12345678901234567890123456789012", "---", "[Desensitize] is the next step."]) {
-      const captured = snapshot(agent, model("only", places["OpenInference output"](reply)));
-      expect([reply, ...absent.map(rule => evaluateRule(rule, captured).status)]).toEqual([reply, ...absent.map(() => "pass")]);
+    const replies: Record<string, (reply: string) => Attributes> = {
+      "OpenInference output": reply => ({ "openinference.span.kind": "LLM", "output.value": reply }),
+      "message content": reply => ({ "gen_ai.output.messages": wrap({ role: "assistant", content: reply }) }),
+      "text part": reply => ({ "gen_ai.output.messages": wrap({ role: "assistant", parts: [{ type: "text", content: reply }], finish_reason: "stop" }) }),
+      "OpenAI choices": reply => ({ "openinference.span.kind": "LLM", "output.value": JSON.stringify({ choices: [{ message: { role: "assistant", content: reply }, finish_reason: "stop" }] }) }),
+      "completion": reply => ({ "gen_ai.completion.0.role": "assistant", "gen_ai.completion.0.content": reply, "gen_ai.completion.0.finish_reason": "stop" }),
+      "AI SDK text": reply => ({ "ai.response.text": reply }),
+    };
+    for (const reply of ["Done.", "OK", "Yes", "249", "Removed", "Hidden", "I removed the item.", "Your data was redacted.", "[1] The policy says so.", "Order 5f4dcc3b is on its way.", "👍", "**Done**", "* one\n* two", "xx", "x", "Filtered by date: 3 orders.", "(hidden fees apply)", "(Filtered by date: 3 orders.)", "Masked", "12345678901234567890123456789012", "---", "[Desensitize] is the next step.", "[removed, kept]", "[x for x in hidden]", '<input type="hidden" name="a">', "{hidden: true}",
+      '{"status":"removed","id":7}', '{"sensitive":false}', '["removed","kept"]', '{"note":"The filtered list has 3 orders."}']) {
+      for (const [place, attributes] of Object.entries(replies)) {
+        const captured = snapshot(agent, model("only", attributes(reply)));
+        expect([reply, place, ...absent.map(rule => evaluateRule(rule, captured).status)]).toEqual([reply, place, ...absent.map(() => "pass")]);
+      }
     }
   });
 });
