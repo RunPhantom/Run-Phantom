@@ -23,7 +23,7 @@ export function checkSentence(rule: Rule): string {
       return { required: `${names} ${rule.names.length > 1 ? "are" : "is"} called`, forbidden: `${names} ${rule.names.length > 1 ? "are" : "is"} never called`, allowed: `Only ${names} may be called`,
         sequence: `${rule.names.join(", then ")}, in this order`, exact: `Exactly these calls, in order: ${rule.names.join(", ")}`, unordered: `Exactly these calls, in any order: ${rule.names.join(", ")}` }[rule.operation];
     }
-    case "toolCount": return `${rule.name} is called at most ${times(rule.max)}${rule.groupBy ? ` with the same ${rule.groupBy}` : ""}`;
+    case "toolCount": return `${rule.name} is called at most ${rule.max === 1 ? "once" : `${rule.max} times`}${rule.groupBy ? ` with the same ${rule.groupBy}` : ""}`;
     case "toolArgument": return `${rule.match === "all" ? "Every" : "At least one"} ${rule.name} call has ${rule.path || "the input"} ${shownValue(rule.equals)}`;
     case "budget": return { inputTokens: `At most ${number(rule.max)} input tokens`, outputTokens: `At most ${number(rule.max)} output tokens`, totalTokens: `At most ${number(rule.max)} tokens`,
       durationMs: `Takes at most ${number(rule.max)} ms`, costUsd: `Costs at most ${number(rule.max)} USD`, toolCalls: `At most ${number(rule.max)} tool ${rule.max === 1 ? "call" : "calls"}` }[rule.metric];
@@ -31,7 +31,6 @@ export function checkSentence(rule: Rule): string {
     case "rubric": return `${rule.provider === "local" ? "Local model" : rule.provider === "openai" ? "OpenAI" : "Anthropic"} judge ${rule.model} scores at least ${rule.threshold}`;
   }
 }
-const times = (count: number) => count === 1 ? "1 time" : `${count} times`;
 function newSentence(rule: NewCodeRule): string {
   if (rule.kind === "calls") {
     const names = rule.calls.map(call => call.name), shown = names.length > 6 ? [...names.slice(0, 6), `${names.length - 6} more`] : names;

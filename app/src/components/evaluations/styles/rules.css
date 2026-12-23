@@ -17,8 +17,8 @@
   .check-row-head { flex-wrap: wrap; gap: 0 8px; }
   .check-row-head > .check-row-toggle { flex-basis: calc(100% - 60px); }
   .check-row-head > .check-status { order: 3; flex-basis: 100%; padding-bottom: 4px; }
-  .check-step-link { display: block; }
-  .check-step-link + .check-step-link { margin-left: 0; }
+  .check-row .check-step-link { display: block; }
+  .check-row .check-step-link + .check-step-link { margin-left: 0; }
 }
 @container evaluations (max-width: 760px) {
   .case-pane-switch { display: block; }
@@ -144,6 +144,7 @@
 .check-shape-row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .check-shape-row > input { flex: 1 1 130px; width: auto; }
 .check-shape-row > select { flex: 0 1 140px; width: auto; }
+.check-shape-flags { display: flex; flex-wrap: wrap; gap: 0 14px; }
 .check-shape-name { flex: 1 1 100px; font-size: 13px; font-weight: 500; }
 .check-shape-children { display: grid; gap: 12px; margin-left: 6px; padding-left: 14px; border-left: 1px solid var(--rp-line); }
 .check-new-field { flex: 0 1 170px; width: auto; }
@@ -213,7 +214,9 @@
   .evidence-fields button, .evidence-tool { align-items: center; }
   .check-toggle { min-height: 44px; }
   .check-call-head { flex-wrap: wrap; }
-  .check-call-head > input { flex: 1 1 60%; }
+  .check-call-head > input { flex: 1 1 calc(100% - 70px); }
+  .check-shape-row > input { flex-basis: 100%; }
+  .check-shape-row > select { flex: 1 1 120px; }
   .case-footer { margin: 0 -16px -16px; padding: 12px 16px calc(12px + env(safe-area-inset-bottom)); }
   .case-footer-actions { width: 100%; }
   .case-footer-actions > :last-child { flex: 1; }

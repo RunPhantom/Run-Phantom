@@ -27,7 +27,7 @@ for (const [theme, width] of themes) test(`a double refund becomes a case from t
   await opener.click();
   const sheet = page.getByRole("dialog", { name: "Create regression case" });
   await expect(sheet.getByRole("textbox", { name: "Case name", exact: true })).toHaveValue("issue_refund is called more than once");
-  await expect(row(page, 1)).toContainText("issue_refund is called at most 1 time with the same orderId");
+  await expect(row(page, 1)).toContainText("issue_refund is called at most once with the same orderId");
   await expect(row(page, 1)).toContainText("issue_refund was called 2 times with the same orderId. The limit is 1.");
   await expect(sheet).toContainText("1 of 1 check fails on this run, as expected for a regression case.");
   await page.screenshot({ path: info.outputPath(`sheet-${theme}-${width}.png`) });

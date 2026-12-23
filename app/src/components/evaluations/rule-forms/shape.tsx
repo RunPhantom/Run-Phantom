@@ -59,9 +59,11 @@ function ShapeNode({ shape, label, onChange, onRename, onRemove }: { shape: Shap
       {onRename ? <Input aria-label="Field name" className="font-mono" value={name} maxLength={128} aria-invalid={taken} onChange={event => setName(event.target.value)} onBlur={() => { if (name === label) return; const ok = !!name.trim() && onRename(name); setTaken(!ok); }} />
         : <span className="check-shape-name">{label}</span>}
       <Select aria-label={`Type of ${shown}`} value={shape.type} onChange={event => onChange(newShape(event.target.value as Shape["type"], shape))}>{TYPES.map(([type, text]) => <option key={type} value={type}>{text}</option>)}</Select>
-      {onRemove && <label className="check-toggle"><input type="checkbox" checked={!shape.optional} onChange={event => flag("optional", !event.target.checked)} />Required</label>}
-      <label className="check-toggle"><input type="checkbox" checked={!!shape.nullable} onChange={event => flag("nullable", event.target.checked)} />Can be null</label>
       {onRemove && <Button variant="ghost" size="icon-sm" aria-label={`Remove field ${shown}`} onClick={onRemove}><X aria-hidden="true" /></Button>}
+      <div className="check-shape-flags">
+        {onRemove && <label className="check-toggle"><input type="checkbox" checked={!shape.optional} onChange={event => flag("optional", !event.target.checked)} />Required</label>}
+        <label className="check-toggle"><input type="checkbox" checked={!!shape.nullable} onChange={event => flag("nullable", event.target.checked)} />Can be null</label>
+      </div>
     </div>
     {taken && <p className="check-problem">Another field already has this name, or the name is empty.</p>}
     {shape.type === "object" && <div className="check-shape-children">
