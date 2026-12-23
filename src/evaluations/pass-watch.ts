@@ -116,6 +116,9 @@ export class PassWatch {
       const { runs, first } = this.db.query("SELECT count(DISTINCT s.run_id) runs,min(s.rowid) first FROM json_each(?) r JOIN spans s ON s.run_id=r.value").get(JSON.stringify(runIds)) as { runs: number; first: number | null };
       // When a checked run is gone, nothing says where to begin.
       this.#stored = (this.db.query("SELECT run_id id FROM spans WHERE rowid>=? GROUP BY run_id ORDER BY max(rowid)").all(runs === runIds.length ? first ?? 0 : 0) as Array<{ id: string }>).map(run => run.id);
+      // A live message has no step and no place among them.
+      const listed = new Set(this.#stored);
+      this.#stored.push(...(this.db.query("SELECT DISTINCT trace_id id FROM live_events").all() as Array<{ id: string }>).map(run => run.id).filter(id => !listed.has(id)));
       this.#searchStored = false;
     }
     for (const until = performance.now() + SLICE_MS; this.#stored.length && performance.now() < until; this.#stored.pop()) this.#note(this.#stored.at(-1)!, false);

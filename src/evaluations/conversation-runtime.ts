@@ -115,7 +115,7 @@ export class ConversationRuntime {
 
     this.#passes.retain(this.#store.ids());
     const controller = new AbortController(), assertCurrent = () => authority.assertCurrent(generation);
-    const done = playConversation(structuredClone(run), { db, agent, script, signal: controller.signal, waitForTraces, assertCurrent, carriers: () => this.#passes.carriersOf(id), publish: (next, evidence) => {
+    const done = playConversation(structuredClone(run), { db, agent, script, signal: controller.signal, waitForTraces, assertCurrent, carriers: () => this.#passes.carriersOf(id), usedElsewhere: names => this.#store.usedElsewhere(names, id), publish: (next, evidence) => {
         this.#passes.playing(id, next.conversationId, next.turns.map(turn => turn.turnId));
         const saved = this.#store.publish(next, token, evidence);
         if (saved && next.verdict === "pass") this.#passes.passed(id, next.conversationId, evidence);

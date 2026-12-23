@@ -267,13 +267,32 @@ describe("evidence that changes after the last check", () => {
     }), run = await play(talk([{ user: "Hi", rules: [noTools] }, { user: "More", rules: [contains("Done")] }]));
     expect(run).toMatchObject({ verdict: "inconclusive", stopReason: "evidenceMissing", turns: [{ status: "inconclusive" }, { status: "inconclusive" }] }); expect(run.turns[1].reason).toContain("steps of turn 1");
   });
+  for (const key of ["runphantom.event.id", "runphantom.replay.run_id"]) test(`a step that names a turn of another conversation by ${key} never satisfies a check`, async () => {
+    const first = await setup(() => ({})).play(one), { play } = setup(turn => {
+      const id = capture(turn, {}); addTool(id, undefined, "issue_refund");
+      db.query("UPDATE spans SET attributes=json_set(attributes,?,?) WHERE run_id=? AND span_type='TOOL_CALL'").run(`$."${key}"`, first.turns[0].turnId, id);
+      return null;
+    }), run = await play(talk([{ user: "Refund it", rules: [onlyTools("issue_refund")] }]));
+    expect(run.verdict).toBe("inconclusive"); expect(run.turns[0].reason).toContain("another conversation");
+  });
+  test("an agent may keep IDs of its own beside the ones it received", async () => {
+    const { play } = setup(turn => { const id = capture(turn, {}); db.query("UPDATE spans SET attributes=json_set(attributes,'$.\"runphantom.event.id\"',?,'$.\"session.id\"','mine') WHERE run_id=? AND parent_span_id IS NOT NULL").run(crypto.randomUUID(), id); return null; });
+    expect((await play(one)).verdict).toBe("pass");
+  });
+  test("a trace of live messages only is found after a crash, also when it was renamed since", async () => {
+    const { play } = setup(() => ({})), run = await play(one);
+    upsertRun({ id: "live", convo_id: run.conversationId, started_at: 1, last_updated_at: 1 }); upsertLiveEvent({ traceId: "live", type: "text", timestamp: 1, metadata: { convoId: run.conversationId } }); upsertRun({ id: "live", convo_id: "other", started_at: 1, last_updated_at: 1 });
+    const next = setup(() => ({})).runtime; await Bun.sleep(80); expect(next.get(run.id).verdict).toBe("inconclusive");
+  });
   test("a trace that arrives while the watch rests is still known when the result is made", async () => {
     const { runtime, start } = setup(async turn => {
       await rest(runtime); const stray = capture({ ...turn, turnId: "other", conversationId: "other" }); addTool(stray, undefined, "issue_refund");
       db.query("UPDATE spans SET attributes=json_set(attributes,'$.\"runphantom.conversation.id\"',?) WHERE run_id=? AND span_type='TOOL_CALL'").run(turn.conversationId, stray); runtime.runsUpdated([stray]);
       return {};
     }), { id } = start(one);
-    await finished(runtime, id); expect((rows(db, "SELECT json_extract(record,'$.run.verdict') verdict FROM conversation_content")[0] as { verdict: string }).verdict).toBe("inconclusive");
+    // Reading the result through the runtime would look at the trace itself.
+    while ((rows(db, "SELECT status FROM conversation_receipts") as Array<{ status: string }>).some(row => row.status === "running")) await Bun.sleep(1);
+    void id; expect((rows(db, "SELECT json_extract(record,'$.run.verdict') verdict FROM conversation_content")[0] as { verdict: string }).verdict).toBe("inconclusive");
   });
   test("the first read after a crash already finds the newest hidden trace", async () => {
     const { play } = setup(() => ({})), run = await play(one); hiddenClaim(run); expect(setup(() => ({})).runtime.get(run.id).verdict).toBe("inconclusive");

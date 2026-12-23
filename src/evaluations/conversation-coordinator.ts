@@ -19,6 +19,7 @@ export interface PlayContext {
   assertCurrent: () => void; publish: (run: ConversationRecord, evidence: readonly TurnEvidence[]) => boolean;
   /** Runs known until now that name this conversation or one of its turns in any step. */
   carriers: () => readonly string[];
+  usedElsewhere: (names: Iterable<string>) => boolean;
   turnTimeoutMs: number; traceWaitMs: number; quietMs: number;
 }
 export const newTurn = (index: number, user: string, rules: readonly Rule[]): ConversationTurn =>
@@ -147,6 +148,7 @@ export async function playConversation(run: ConversationRecord, context: PlayCon
       stop("evidenceMissing", `This trace also holds steps of turn ${mixed.map(item => item.turn.index + 1).join(" and ")}. Put the steps of each turn in a trace of their own.`);
       return;
     }
+    if (names && context.usedElsewhere([...names].filter(name => name !== turn.turnId && name !== run.conversationId))) { turn.runId = foundId!; stop("evidenceMissing", "This trace also holds steps of another conversation. Put the steps of each conversation in a trace of their own."); return; }
     if ("problem" in finding) { turn.runId = finding.runId ?? null; stop("evidenceMissing", finding.problem); return; }
     const { ok } = finding;
     if (observed.some(item => item.evidence.runId === ok.evidence.runId)) { stop("evidenceMissing", "This trace already stands for an earlier turn."); return; }

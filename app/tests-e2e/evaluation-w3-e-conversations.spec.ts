@@ -579,3 +579,28 @@ test("a newer revision keeps the cursor, Play opens once, and the wait for the p
   await page.route("**/api/evaluations/conversations/late", route => route.fulfill({ json: { ...run, id: "late", status: "completed", verdict: "inconclusive", stopReason: "evidenceMissing", turns: [{ ...lost, index: 0, turnId: "a", reason: "New steps arrived." }, { ...lost, index: 1, turnId: "b", reason: "No trace arrived for this turn." }] } }));
   await page.goto(`${runPhantom.url}/evaluations/conversations/played/late`); await expect(page.locator(".conversation-outcome")).toContainText("Stopped at turn 2, because a trace could not be checked.");
 });
+
+test("the player's form shows a missing key at once, sends the limits it shows, and a failed check is the first thing said", async ({ page, runPhantom }) => {
+  const setup = { player: { provider: "openai", model: "gpt-4.1", goal: "G" }, opening: "Hi", maxTurns: 2, maxCostUsd: 0.05, turnTimeoutMs: 45_000, traceWaitMs: 3000, everyTurnRules: [], finalRules: [{ kind: "json" }] };
+  const run = { id: "limits", kind: "played", name: "Limits", conversationId: "c", endpointName: "support-agent", scenario: null, status: "completed", verdict: "fail", repeatable: false, stopReason: "turnLimit", playerCostUsd: 0, createdAt: Date.now(), completedAt: Date.now(), setup,
+    turns: [{ index: 0, turnId: "a", user: "Hi", reply: "ok", runId: "r", status: "fail", reason: "No", rules: [{ kind: "json" }], sideEffects: "may_have_occurred", checks: [{ status: "fail", source: "code", evaluatorVersion: "code:2", score: 0, reason: "The response is not valid JSON.", spanIds: [], redacted: false, truncated: false }] }] };
+  await page.route("**/api/evaluations/conversations/limits", route => route.fulfill({ json: run }));
+  await withAgent(runPhantom.runtime.profile, runPhantom.url, () => null, async () => {
+    await page.goto(`${runPhantom.url}/evaluations/conversations/played/limits`); await expect(page.locator(".conversation-outcome")).toContainText("A check on the last turn failed. The limit of 1 turn was reached");
+    await page.goto(`${runPhantom.url}/evaluations/conversations/played?from=limits`); await expect(page.getByRole("heading", { name: "Let a model play the user" })).toBeFocused();
+    await expect(page.getByText("No OpenAI key is saved.")).toBeVisible(); await expect(page.getByRole("link", { name: "Add one in Settings" })).toHaveAttribute("target", "_blank");
+    await page.getByText("Time limits").click(); await expect(page.getByLabel("Time for each turn").locator("option:checked")).toHaveText("45 seconds"); await expect(page.getByLabel("Wait for the trace").locator("option:checked")).toHaveText("3 seconds");
+  });
+});
+
+test("the cursor is never lost to a newer revision, and Save and play works while an earlier press still reads", async ({ page, request, runPhantom }) => {
+  await withAgent(runPhantom.runtime.profile, runPhantom.url, () => correct[0], async () => {
+    const { scenarioId } = await saveConversation(request, runPhantom.url), one = `${runPhantom.url}/api/evaluations/scenarios/${scenarioId}`; await page.goto(`${runPhantom.url}/evaluations/conversations/${scenarioId}`);
+    await page.getByLabel("User says, turn 3").click(); expect((await request.put(one, { data: { expectedVersion: 1, scenario: { ...refund, turns: refund.turns.slice(0, 1) } } })).ok()).toBe(true);
+    await page.keyboard.press("ControlOrMeta+s"); await expect(page.getByLabel(/^User says/)).toHaveCount(1); await expect(page.getByRole("button", { name: "Saved", exact: true })).toBeFocused();
+    let release = () => {}, reading = () => {}; const held = new Promise<void>(resolve => { release = resolve; }), began = new Promise<void>(resolve => { reading = resolve; });
+    await page.route(one, async route => { if (route.request().method() === "GET") { reading(); await held; } await route.continue().catch(() => {}); });
+    await page.getByRole("button", { name: "Play conversation" }).click(); await began; await page.getByLabel("User says, turn 1").fill("Changed"); await page.getByRole("button", { name: "Save and play" }).click();
+    await expect(page.getByRole("dialog")).toContainText("from revision 3"); await page.keyboard.press("Escape"); release(); await page.waitForTimeout(400); await expect(page.getByRole("dialog")).toHaveCount(0); await expect(page.getByText("You changed the script.")).toHaveCount(0);
+  });
+});
