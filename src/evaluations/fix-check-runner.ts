@@ -49,6 +49,8 @@ export interface RunnerTiming { waitMs: number; quietMs: number; lateMs: number;
 /** A trace exporter may hold steps back for five seconds, so the last repeat is looked at once more after that. A model judge waits as long, because its answer is paid for once. */
 const TIMING: RunnerTiming = { waitMs: 30_000, quietMs: 2_000, lateMs: 6_000, callMs: L.CALL_MS, errorWaitMs: 5_000 };
 const DEFAULT_PORT = 5947;
+/** `gen_ai.agent.name` is not enough: a run can hold several agents, and only this attribute says which one to start again. */
+const UNNAMED_AGENT = "This run does not name its agent, so Run Phantom cannot run it again. Set the attribute runphantom.event.name on the first step of a run to the agent's name in .runphantom/agents.yaml. Then record the failure again.";
 const SETUP_HELP = "In your coding agent, open the repository of this agent and run /setup-agent-replay. Then try again.";
 
 function runCount(value: unknown): number {
@@ -251,7 +253,7 @@ export class FixCheckRunner {
       : `Run Phantom does not know how to run ${shown(original.agent)}. ${SETUP_HELP}${terminal ? " Or run your agent from your terminal." : ""}`;
     return { terminal, terminalProblem: original.terminalProblem, runId: original.result.runId, runName: original.runName, agent: shown(original.agent), agentReady: ready, checks: gradedChecks(original.result),
       judge: original.judge,
-      busy: this.#busy(), problem: original.problem ?? (ready ? null : original.agent || label !== null ? unknown : `This run does not name its agent, so Run Phantom cannot run it again.${terminal ? " You can run your agent from your terminal." : ""}`) };
+      busy: this.#busy(), problem: original.problem ?? (ready ? null : original.agent || label !== null ? unknown : `${UNNAMED_AGENT}${terminal ? " You can run your agent from your terminal." : ""}`) };
   }
 
   #busy(): FixCheckPlan["busy"] {
@@ -270,7 +272,7 @@ export class FixCheckRunner {
     if (this.#job) throw new EvaluationError(`A fix check of ${this.#busy()?.runName ?? "another run"} is running. Wait for it to finish, or stop it.`, 409);
     const original = this.#load(request.source);
     if (original.problem) throw new EvaluationError(original.problem, 409);
-    if (!original.agent) throw new EvaluationError("This run does not name its agent, so Run Phantom cannot run it again.", 409);
+    if (!original.agent) throw new EvaluationError(UNNAMED_AGENT, 409);
     const id = randomUUID();
     // A refusal must come before the agent has done anything.
     const calls = original.judge.perRun * request.runs + original.judge.original;

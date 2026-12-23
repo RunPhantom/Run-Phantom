@@ -502,6 +502,11 @@ await run({
     assert.equal(lost.agentReady, false);
     assert.match(lost.problem!, /setup-agent-replay/);
     assert.match((await check(rules(bad), 1)).problem!, /does not know how to run shop/);
+    // The name that OpenTelemetry has for an agent does not connect the run to a replay agent, so the answer says which one does.
+    const unnamed = crypto.randomUUID().replaceAll("-", "");
+    await send(unnamed, INPUT, failing, { "ai.telemetry.metadata.runphantom.eventName": "", "gen_ai.agent.name": "shop" });
+    assert.match((await plan(rules(unnamed))).problem!, /does not name its agent.*Set the attribute runphantom\.event\.name .*\.runphantom\/agents\.yaml/);
+    assert.match((await request<{ error: string }>(base, 409, ask(rules(unnamed), 1))).error, /runphantom\.event\.name/);
     for (const headers of [{ origin: "https://attacker.example" }, { "sec-fetch-site": "cross-site" }]) {
       const response = await fetch(`http://127.0.0.1:${daemon.port}${base}`, { method: "POST", headers: { "content-type": "application/json", ...headers } as Record<string, string>, body: JSON.stringify(ask(rules(bad), 1)) });
       assert.equal(response.status, 403);

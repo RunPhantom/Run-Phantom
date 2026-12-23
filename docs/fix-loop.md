@@ -10,6 +10,8 @@ Run Phantom has to know how to start your agent. [Replay setup](../skills/setup-
 runphantom replay register --cwd=/path/to/agent-project
 ```
 
+A run must also say which agent made it. Set the attribute `runphantom.event.name` on the first span of each run, with the name that the agent has in `.runphantom/agents.yaml`. The OpenTelemetry attribute `gen_ai.agent.name` is not used for this, because one run can hold several agents. A run that was recorded without the name cannot be checked this way, so record the failure again.
+
 ## Check it
 
 1. Open the failed run, or the failed case in an experiment, and choose **Check my fix**. A run that completed with only a tool error does not show the button. Save it as a case, grade the case in an experiment, and open the failed case there.
