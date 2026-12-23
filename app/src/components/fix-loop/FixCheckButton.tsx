@@ -1,8 +1,9 @@
 import { useRef, useState } from "react";
 import { FlaskConical } from "lucide-react";
 import { Button, type ButtonProps } from "../ui/button";
-import { FixCheckPanel, useFixLoopOverview } from "./FixCheckPanel";
-import { StatusMark } from "./parts";
+import { FixCheckPanel } from "./FixCheckPanel";
+import { StatusMark } from "./StatusMark";
+import { useFixLoopOverview } from "./use-overview";
 import { VERDICT_STATUS } from "./words";
 
 /**
@@ -22,6 +23,6 @@ function RunFixCheck({ runId, runFailed, variant = "secondary", size = "sm", cla
     <Button ref={button} variant={variant} size={size} className={className} onClick={() => setOpen(true)} aria-haspopup="dialog">
       {latest ? <StatusMark status={running ? "running" : VERDICT_STATUS[latest.result.verdict]} word="none" /> : <FlaskConical aria-hidden="true" />}
       {running ? "Checking the fix" : latest ? latest.result.headline : "Check my fix"}</Button>
-    <FixCheckPanel runId={runId} runFailed={runFailed} open={open} onOpenChange={setOpen} returnTo={button} onLeave={() => setOpen(false)} />
+    <FixCheckPanel runId={runId} open={open} onOpenChange={setOpen} returnTo={button} onLeave={() => setOpen(false)} />
   </>;
 }

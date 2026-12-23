@@ -33,7 +33,7 @@ export interface CodeChangeView {
   files: ChangedFile[]; count: number; unclear: number; complete: boolean;
   before: { commit: string; dirty: boolean } | null; after: { commit: string; dirty: boolean } | null;
 }
-export interface GradedCheck { rule: Rule; status: Status; reason: string; actual: unknown; expected: unknown; judge: boolean }
+export interface GradedCheck extends Pick<RuleResult, "status" | "reason" | "actual" | "expected" | "spanIds"> { rule: Rule; judge: boolean }
 /** Where checks for a run already exist. */
 export type CheckSource =
   | { kind: "experiment"; experimentId: string; experimentName: string; caseId: string; caseName: string; datasetName: string; createdAt: number }

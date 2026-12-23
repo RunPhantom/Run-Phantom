@@ -477,5 +477,5 @@ export class FixCheckRunner {
 }
 
 function gradedChecks({ case: { rules }, checks }: CaseResult): GradedCheck[] {
-  return rules.map((rule, index) => { const { status, reason, actual, expected } = checks[index]; return { rule, status, reason, actual, expected, judge: isRubric(rule) }; });
+  return rules.map((rule, index) => { const { status, reason, actual, expected, spanIds } = checks[index]; return { rule, status, reason, actual, expected, spanIds, judge: isRubric(rule) }; });
 }

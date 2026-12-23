@@ -1,7 +1,7 @@
 import { expect, test, type Page, type WebSocketRoute } from "@playwright/test";
 import type { FixCheckView } from "../../src/evaluations/fix-loop-protocol";
 import { startFixLoopHost } from "./fix-loop-host";
-import { answer, ASKS, code, judged, listed, overview, plan, states, view, type Answers, type Sent } from "./fix-loop-states";
+import { answer, ASKS, code, judged, listed, ONCE, overview, plan, snapshot, states, view, type Answers, type Sent } from "./fix-loop-states";
 
 let host: Awaited<ReturnType<typeof startFixLoopHost>>;
 test.beforeAll(async () => { host = await startFixLoopHost(); });
@@ -41,19 +41,32 @@ test("a model judge needs its own agreement, for the number of calls shown", asy
   await expect.poll(() => starts(sent)[0]?.body).toMatchObject({ allowModelJudges: true });
 });
 
-test("a run without checks asks for one first", async ({ page }) => {
-  const sent = await open(page, { overview: overview({ sources: [] }), plan: plan({ checks: [{ rule: ASKS, status: "pass", reason: "Applied contains", actual: null, expected: null, judge: false }], problem: "The original run did not fail a check, so there is no failure to compare with." }) }, { query: "?failed=1" });
+test("a run without checks starts with what went wrong in it", async ({ page }) => {
+  const sent = await open(page, { overview: overview({ sources: [] }), plan: plan({ checks: [{ rule: ONCE, status: "fail", reason: "issue_refund was called 2 times. The limit is 1.", actual: null, expected: null, spanIds: ["a", "b"], judge: false }] }) });
   await page.getByRole("button", { name: "Check my fix" }).click();
-  await expect(panel(page)).toContainText("This run has no checks yet.");
-  await panel(page).getByLabel("Rule type").selectOption("output");
-  await panel(page).getByLabel("Text condition").selectOption("contains");
+  const check = panel(page).getByRole("group", { name: "Check 1" });
+  await expect(check).toContainText("issue_refund is called at most once with the same orderId");
+  await expect(check).toContainText("issue_refund was called 2 times.");
+  await panel(page).getByRole("button", { name: /^Run my agent/ }).click();
+  await expect.poll(() => starts(sent)[0]?.body).toMatchObject({ source: { kind: "rules", runId: "run-1", rules: [ONCE] } });
+});
+
+test("a run that shows nothing wrong asks for a check first", async ({ page }) => {
+  const sent = await open(page, { overview: overview({ sources: [] }), snapshot: snapshot({ tools: [], metrics: { ...snapshot().metrics, toolCalls: 0 } }), plan: plan({ checks: [{ rule: ASKS, status: "pass", reason: "The response contains the text.", actual: null, expected: null, spanIds: [], judge: false }], problem: "The original run did not fail a check, so there is no failure to compare with." }) });
+  await page.getByRole("button", { name: "Check my fix" }).click();
   const run = panel(page).getByRole("button", { name: /^Run my agent/ });
-  await expect(run).toBeDisabled();
-  await expect(run).toHaveAccessibleDescription("Contains checks require nonempty expected text.");
-  await panel(page).getByLabel("Expected text").fill("Shall I");
+  await expect(panel(page)).toContainText("Say what a good run does.");
+  await expect(run).toHaveAccessibleDescription("Add at least one check.");
+  await panel(page).getByRole("button", { name: "Add a check" }).click();
+  await page.getByRole("dialog", { name: "Add a check" }).getByRole("button", { name: /^Response contains some text/ }).click();
+  await expect(run).toHaveAccessibleDescription("Enter the text to look for.");
+  await panel(page).getByLabel("Text", { exact: true }).fill("Shall I");
+  await expect(panel(page).getByRole("group", { name: "Check 1" })).toContainText("Response contains “Shall I”");
   await expect(run).toHaveAccessibleDescription(/did not fail a check/);
   await expect(run).toBeDisabled();
   expect(sent.filter(item => item.path === "/fix-checks/plan").at(-1)!.body).toEqual({ source: { kind: "rules", runId: "run-1", rules: [ASKS] } });
+  await panel(page).getByRole("button", { name: /^Remove check 1/ }).click();
+  await expect(panel(page).getByRole("button", { name: "Add a check" })).toBeFocused();
   expect(starts(sent)).toEqual([]);
 });
 
@@ -120,11 +133,15 @@ test("closing the panel to look at the run keeps what was written", async ({ pag
   await open(page);
   await page.getByRole("button", { name: "Check my fix" }).click();
   await panel(page).getByRole("radio", { name: /Other checks/ }).check();
-  await panel(page).getByLabel("Rule type").selectOption("output");
-  await panel(page).getByLabel("Expected text").fill("Shall I");
+  await panel(page).getByRole("button", { name: "Add a check" }).click();
+  await page.getByRole("dialog", { name: "Add a check" }).getByRole("button", { name: /^A tool is never called/ }).click();
+  await panel(page).getByRole("button", { name: /^Remove check 1/ }).click();
   await page.keyboard.press("Escape");
+  await expect(panel(page)).toHaveCount(0);
   await page.getByRole("button", { name: "Check my fix" }).click();
-  await expect(panel(page).getByLabel("Expected text")).toHaveValue("Shall I");
+  await expect(panel(page).getByRole("radio", { name: /Other checks/ })).toBeChecked();
+  await expect(panel(page).getByRole("group", { name: /^Check/ })).toHaveCount(1);
+  await expect(panel(page).getByRole("group", { name: "Check 1" })).toContainText("Which tools are called");
 });
 
 test("another run starts from the last settings, and works without a secure page", async ({ page }) => {
