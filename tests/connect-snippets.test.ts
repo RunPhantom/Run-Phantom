@@ -102,7 +102,7 @@ describe("connect commands", () => {
     const env = openTelemetryEnv("http://127.0.0.1:6540/v1/traces");
     expect(env).toContain("export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:6540/v1/traces");
     expect(env).toContain("OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf");
-    expect(exampleCommand("http://127.0.0.1:6540/v1/traces")).toContain("--provider openai --model gpt-5-nano");
+    expect(exampleCommand("http://127.0.0.1:6540/v1/traces")).toContain("--provider openai --model gpt-5.4-nano");
   });
 
   test("only known tabs are accepted from the URL", () => {
@@ -130,8 +130,8 @@ describe("snippets run as written", () => {
     expect(result.stderr).toBe("");
     expect(result.status).toBe(0);
     const [span] = lastParsed();
-    expect(span.name).toBe("chat gpt-5-nano");
-    expect(span.attributes["gen_ai.request.model"]).toBe("gpt-5-nano");
+    expect(span.name).toBe("chat gpt-5.4-nano");
+    expect(span.attributes["gen_ai.request.model"]).toBe("gpt-5.4-nano");
   });
 
   test.skipIf(!posix)("Python", async () => {
@@ -142,7 +142,7 @@ describe("snippets run as written", () => {
     expect(result.stderr).toBe("");
     expect(result.status).toBe(0);
     const [span] = lastParsed();
-    expect(span.name).toBe("chat gpt-5-nano");
+    expect(span.name).toBe("chat gpt-5.4-nano");
   });
 });
 

@@ -66,7 +66,7 @@ const DATED_SUFFIX = /-(?:\d{4}-\d{2}-\d{2}|\d{8})$/;
 
 /**
  * Maps a captured model id onto the Playground list. The id itself, a dated snapshot of a listed id
- * (gpt-5-mini-2025-08-07), or the undated alias of a listed snapshot (claude-haiku-4-5) count as the same model.
+ * (gpt-5.4-mini-2026-03-17), or the undated alias of a listed snapshot (claude-haiku-4-5) count as the same model.
  * Any other listed id the captured one extends is only a stand-in: "-latest" ids, because the alias moves to newer
  * snapshots than the listed one, and variants such as gpt-4o-mini-search-preview.
  */

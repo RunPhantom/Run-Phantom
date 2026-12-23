@@ -25,13 +25,13 @@ describe("buildRunBody", () => {
   test("builds a request the daemon accepts unchanged", () => {
     const built = buildRunBody(draft({
       system: "Be brief.", temperature: "0.3", maxOutputTokens: "256", reasoningEffort: "low", toolsEnabled: true,
-      targets: [{ provider: "openai", model: "gpt-5-nano" }, { provider: "anthropic", model: "claude-haiku-4-5-20251001" }],
+      targets: [{ provider: "openai", model: "gpt-5.4-nano" }, { provider: "anthropic", model: "claude-haiku-4-5-20251001" }],
       openedFrom: { runId: "run_1", spanId: "span_1", runName: "Triage", spanName: "chat", capturedModel: null, substitutedModel: null, warnings: [] },
     }));
     expect(built.ok).toBe(true);
     if (!built.ok) return;
     expect(built.body).toEqual({
-      targets: [{ provider: "openai", model: "gpt-5-nano" }, { provider: "anthropic", model: "claude-haiku-4-5-20251001" }],
+      targets: [{ provider: "openai", model: "gpt-5.4-nano" }, { provider: "anthropic", model: "claude-haiku-4-5-20251001" }],
       system: "Be brief.",
       messages: [{ role: "user", content: "Hello" }],
       params: { temperature: 0.3, maxOutputTokens: 256, reasoningEffort: "low" },
@@ -43,7 +43,7 @@ describe("buildRunBody", () => {
 
   test("leaves out temperature, system and tools when they are empty or off", () => {
     const built = buildRunBody(draft({ toolsEnabled: false }));
-    expect(built).toEqual({ ok: true, body: { targets: [{ provider: "openai", model: "gpt-5-nano" }], messages: [{ role: "user", content: "Hello" }], params: { maxOutputTokens: 1024 } } });
+    expect(built).toEqual({ ok: true, body: { targets: [{ provider: "openai", model: "gpt-5.4-nano" }], messages: [{ role: "user", content: "Hello" }], params: { maxOutputTokens: 1024 } } });
   });
 
   test("names the field and the fix for each invalid input", () => {
@@ -93,13 +93,14 @@ describe("drafts", () => {
     const repaired = parseStoredDraft(JSON.stringify({ version: 1, messages: [{ role: "robot" }], targets: [{ provider: "mistral", model: "x" }], reasoningEffort: "max" }))!;
     expect(repaired.messages).toHaveLength(1);
     expect(repaired.messages[0]!.role).toBe("user");
-    expect(repaired.targets).toEqual([{ provider: "openai", model: "gpt-5-nano" }]);
+    expect(repaired.targets).toEqual([{ provider: "openai", model: "gpt-5.4-nano" }]);
     expect(repaired.reasoningEffort).toBe("");
+    expect(parseStoredDraft(JSON.stringify({ ...state, reasoningEffort: "minimal" }))!.reasoningEffort).toBe("");
   });
 
   test("a span draft fills the editor and remembers where it came from", () => {
     const source: PlaygroundDraft = {
-      provider: "openai", model: "gpt-5-nano", capturedProvider: "openai", capturedModel: "gpt-4-0613", modelSubstituted: true,
+      provider: "openai", model: "gpt-5.4-nano", capturedProvider: "openai", capturedModel: "gpt-4-0613", modelSubstituted: true,
       system: "Triage tickets.", params: { temperature: 0.2, maxOutputTokens: 200 },
       messages: [
         { role: "user", content: "Weather?" },
@@ -108,17 +109,17 @@ describe("drafts", () => {
       ],
       tools: [{ name: "get_weather", parameters: { type: "object" } }],
       source: { runId: "support_triage_0613", spanId: "support_triage_0613_llm-2", runName: "Customer support triage", spanName: "ai.generateText", format: "ai-sdk" },
-      warnings: ["gpt-4-0613 is not available in the Playground, so gpt-5-nano was selected instead."],
+      warnings: ["gpt-4-0613 is not available in the Playground, so gpt-5.4-nano was selected instead."],
     };
     const state = stateFromDraft(source, defaultDraft(), { openedFrom: true });
-    expect(state).toMatchObject({ system: "Triage tickets.", temperature: "0.2", maxOutputTokens: "200", toolsEnabled: true, targets: [{ provider: "openai", model: "gpt-5-nano" }] });
-    expect(state.openedFrom).toEqual({ runId: "support_triage_0613", spanId: "support_triage_0613_llm-2", runName: "Customer support triage", spanName: "ai.generateText", capturedModel: "gpt-4-0613", substitutedModel: "gpt-5-nano", warnings: [] });
+    expect(state).toMatchObject({ system: "Triage tickets.", temperature: "0.2", maxOutputTokens: "200", toolsEnabled: true, targets: [{ provider: "openai", model: "gpt-5.4-nano" }] });
+    expect(state.openedFrom).toEqual({ runId: "support_triage_0613", spanId: "support_triage_0613_llm-2", runName: "Customer support triage", spanName: "ai.generateText", capturedModel: "gpt-4-0613", substitutedModel: "gpt-5.4-nano", warnings: [] });
     expect(stateFromDraft({ ...source, model: "gpt-4.1-mini", capturedModel: "gpt-4.1-mini-2025-04-14", modelSubstituted: false, warnings: ["Reasoning blocks from the captured call were left out."] }, defaultDraft(), { openedFrom: true }).openedFrom)
       .toMatchObject({ capturedModel: "gpt-4.1-mini-2025-04-14", substitutedModel: null, warnings: ["Reasoning blocks from the captured call were left out."] });
     const built = buildRunBody(state);
     expect(built.ok && built.body.messages).toEqual(source.messages);
     expect(built.ok && built.body.source).toEqual({ runId: "support_triage_0613", spanId: "support_triage_0613_llm-2" });
-    const reloaded = stateFromDraft(source, defaultDraft(), { openedFrom: false, targets: [{ provider: "openai", model: "gpt-5-nano" }, { provider: "anthropic", model: "claude-haiku-4-5-20251001" }] });
+    const reloaded = stateFromDraft(source, defaultDraft(), { openedFrom: false, targets: [{ provider: "openai", model: "gpt-5.4-nano" }, { provider: "anthropic", model: "claude-haiku-4-5-20251001" }] });
     expect(reloaded.openedFrom).toBeNull();
     expect(reloaded.targets).toHaveLength(2);
     expect(stateFromDraft(source, draft({ reasoningEffort: "high" }), { openedFrom: false }).reasoningEffort).toBe("");
@@ -128,7 +129,7 @@ describe("drafts", () => {
     expect(draftHasContent(defaultDraft())).toBe(false);
     expect(draftHasContent(draft())).toBe(true);
     expect(draftHasContent({ ...defaultDraft(), system: "Be brief." })).toBe(true);
-    expect(draftHasContent({ ...defaultDraft(), targets: [{ provider: "openai", model: "gpt-5-nano" }, { provider: "gemini", model: "gemini-3.8-flash" }] })).toBe(true);
+    expect(draftHasContent({ ...defaultDraft(), targets: [{ provider: "openai", model: "gpt-5.4-nano" }, { provider: "gemini", model: "gemini-3.8-flash" }] })).toBe(true);
   });
 
   test("continuing a tool round appends the calls and one result per call", () => {
@@ -194,24 +195,24 @@ describe("nextTarget", () => {
     id, label: id, configured, keySource: configured ? "store" : null, defaultModel: models[0]!,
     models: models.map(model => ({ id: model, label: model, temperature: true, maxTemperature: 2, reasoningEffort: false })),
   });
-  const openai = (configured: boolean) => provider("openai", configured, ["gpt-5-nano", "gpt-5-mini", "gpt-4.1-mini"]);
+  const openai = (configured: boolean) => provider("openai", configured, ["gpt-5.4-nano", "gpt-5.4-mini", "gpt-4.1-mini"]);
   const anthropic = (configured: boolean) => provider("anthropic", configured, ["claude-haiku-4-5-20251001", "claude-haiku-5-5"]);
   const gemini = (configured: boolean) => provider("gemini", configured, ["gemini-3.8-flash"]);
 
   test("stays on keyed models before offering a provider without a key", () => {
     const providers = [openai(true), anthropic(false), gemini(false)];
-    expect(nextTarget([{ provider: "openai", model: "gpt-5-nano" }], providers)).toEqual({ provider: "openai", model: "gpt-5-mini" });
-    expect(nextTarget([{ provider: "openai", model: "gpt-5-nano" }, { provider: "openai", model: "gpt-5-mini" }], providers)).toEqual({ provider: "openai", model: "gpt-4.1-mini" });
-    expect(nextTarget([{ provider: "openai", model: "gpt-5-nano" }, { provider: "openai", model: "gpt-5-mini" }, { provider: "openai", model: "gpt-4.1-mini" }], providers))
+    expect(nextTarget([{ provider: "openai", model: "gpt-5.4-nano" }], providers)).toEqual({ provider: "openai", model: "gpt-5.4-mini" });
+    expect(nextTarget([{ provider: "openai", model: "gpt-5.4-nano" }, { provider: "openai", model: "gpt-5.4-mini" }], providers)).toEqual({ provider: "openai", model: "gpt-4.1-mini" });
+    expect(nextTarget([{ provider: "openai", model: "gpt-5.4-nano" }, { provider: "openai", model: "gpt-5.4-mini" }, { provider: "openai", model: "gpt-4.1-mini" }], providers))
       .toEqual({ provider: "anthropic", model: "claude-haiku-4-5-20251001" });
   });
 
   test("prefers another keyed provider's default for a cross-provider compare", () => {
     const providers = [openai(true), anthropic(true), gemini(true)];
-    expect(nextTarget([{ provider: "openai", model: "gpt-5-nano" }], providers)).toEqual({ provider: "anthropic", model: "claude-haiku-4-5-20251001" });
-    expect(nextTarget([{ provider: "openai", model: "gpt-5-nano" }, { provider: "anthropic", model: "claude-haiku-4-5-20251001" }], providers)).toEqual({ provider: "gemini", model: "gemini-3.8-flash" });
+    expect(nextTarget([{ provider: "openai", model: "gpt-5.4-nano" }], providers)).toEqual({ provider: "anthropic", model: "claude-haiku-4-5-20251001" });
+    expect(nextTarget([{ provider: "openai", model: "gpt-5.4-nano" }, { provider: "anthropic", model: "claude-haiku-4-5-20251001" }], providers)).toEqual({ provider: "gemini", model: "gemini-3.8-flash" });
     expect(nextTarget([{ provider: "anthropic", model: "claude-haiku-5-5" }], [openai(false), anthropic(true), gemini(true)])).toEqual({ provider: "gemini", model: "gemini-3.8-flash" });
-    expect(nextTarget([{ provider: "openai", model: "gpt-5-nano" }], undefined)).toEqual({ provider: "openai", model: "gpt-5-nano" });
+    expect(nextTarget([{ provider: "openai", model: "gpt-5.4-nano" }], undefined)).toEqual({ provider: "openai", model: "gpt-5.4-nano" });
   });
 });
 
@@ -256,13 +257,13 @@ describe("streaming", () => {
   test("parses events split across chunks, CRLF line ends and comments", () => {
     const parser = createSseParser();
     const events = [
-      ...parser.push('event: start\ndata: {"comparisonId":"c1","targets":[{"index":0,"provider":"openai","model":"gpt-5-nano"}]}\n\n: keep-alive\n\nevent: del'),
+      ...parser.push('event: start\ndata: {"comparisonId":"c1","targets":[{"index":0,"provider":"openai","model":"gpt-5.4-nano"}]}\n\n: keep-alive\n\nevent: del'),
       ...parser.push('ta\r\ndata: {"index":0,"text":"Hel"}\r'),
       ...parser.push('\n\r\nevent: delta\ndata: {"index":0,"text":"lo"}\n\nevent: done\ndata: {"comparisonId":"c1"}'),
       ...parser.finish(),
     ].map(toStreamEvent);
     expect(events).toEqual([
-      { type: "start", comparisonId: "c1", targets: [{ index: 0, provider: "openai", model: "gpt-5-nano" }] },
+      { type: "start", comparisonId: "c1", targets: [{ index: 0, provider: "openai", model: "gpt-5.4-nano" }] },
       { type: "delta", index: 0, text: "Hel" },
       { type: "delta", index: 0, text: "lo" },
       { type: "done", comparisonId: "c1" },
