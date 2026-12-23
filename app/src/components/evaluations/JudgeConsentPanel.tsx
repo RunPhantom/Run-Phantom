@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { EVALUATION_LIMITS as L } from "../../../../src/evaluations/protocol";
 import type { JudgeConsent, JudgeEstimate, JudgeInput, RubricRule } from "../../api/evaluations-b";
@@ -16,6 +16,15 @@ export interface JudgeAllowance extends JudgeConsent { reuse: boolean }
 export const NO_PRICE = "No price is known for this model, so a limit cannot be enforced. Choose another model.";
 
 /**
+ * A permission belongs to the box on the screen. A new box is empty, so whatever the caller still holds for the same
+ * calls is taken back before the box can be seen.
+ */
+function useEmptyStart(onChange: (value: JudgeAllowance | null) => void) {
+  const clear = useRef(() => onChange(null));
+  useLayoutEffect(() => { clear.current(); }, []);
+}
+
+/**
  * A limit and a permission for one set of calls. The caller gives this a new key whenever the calls change, so that a
  * permission never carries over to something the person has not seen.
  */
@@ -23,6 +32,7 @@ export function ConsentFields({ calls, maximumCostUsd, targets, onChange, allowR
   calls: number; maximumCostUsd: number | null; targets: ReadonlyArray<{ provider: RubricRule["provider"]; model: string; sends: readonly JudgeInput[] }>;
   onChange: (value: JudgeAllowance | null) => void; allowReuse?: boolean;
 }) {
+  useEmptyStart(onChange);
   const suggested = suggestedLimit(maximumCostUsd), note = useId();
   const [text, setText] = useState(suggested === null ? "" : String(suggested)), [allowed, setAllowed] = useState(false), [reuse, setReuse] = useState(false);
   const limit = Number(text), valid = text.trim() !== "" && Number.isFinite(limit) && limit >= 0 && limit <= L.MAX_JUDGE_COST_USD;
@@ -62,6 +72,7 @@ export function MissingPrompts({ names }: { names: readonly string[] }) {
 
 /** Shows what the chosen runs would send before anything leaves this machine, and asks for permission. */
 export function JudgeConsentPanel({ selection, onChange }: { selection: { datasetId: string; version: number; assignments: Assignment[] }; onChange: (value: JudgeAllowance | null) => void }) {
+  useEmptyStart(onChange);
   const estimate = useQuery({ queryKey: ["evaluations", "judge-estimate", selection], queryFn: ({ signal }) => judgesApi.estimate(selection, signal), retry: false, gcTime: 0, staleTime: Infinity });
   const { data } = estimate, nothing = data?.calls === 0;
   // The service asks for a limit whenever a case has a judge check, also when none of them will call a model.

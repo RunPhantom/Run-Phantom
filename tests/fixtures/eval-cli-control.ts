@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import type { DatasetFileV2, DatasetRevision, ExecutionBatch, Rule } from "../../src/evaluations/protocol";
 import type { EvaluationReport } from "../../src/evaluations/report";
-import { agent, answer, api, BATCHES, calls, file, newTrace, origin, play, policy, run, sendRoot, sendTool, until, type Trace } from "./batch-daemon";
+import { agent, answer, api, BATCHES, calls, db, experiment, file, newTrace, origin, play, policy, run, sendRoot, sendTool, until, type Trace } from "./batch-daemon";
 
 const root = path.resolve(import.meta.dir, "../.."), directory = mkdtempSync(path.join(os.tmpdir(), "rp-eval-cli-")), target = path.join(directory, "refunds.json");
 // A compiled binary can be tested with the same scenarios.
@@ -121,6 +121,19 @@ await play({
     await expectCode(0, [...GO, "--baseline", saved.experimentIds[0]], /nothing got worse/);
     value.cases[0].name = "Renamed"; save(value);
     await expectCode(2, [...GO, "--apply", "--baseline", saved.experimentIds[0]], /Regrade/);
+    // Only the newest regrade of the approved baseline counts. One that stopped is found before anything is sent.
+    await api(`/api/evaluations/datasets/${id}/baselines`, 201, { version: 1, experimentId: saved.experimentIds[0] });
+    const regrade = async (name: string) => {
+      const { id: started } = await api<{ id: string }>(`/api/evaluations/experiments/${saved.experimentIds[0]}/regrade`, 202, { name, version: 2, mode: "rules" });
+      await until(() => experiment(started), item => item.status === "completed");
+      return started;
+    };
+    await regrade("First");
+    await expectCode(0, [...GO, "--baseline", "approved"], /nothing got worse/);
+    db().query("UPDATE evaluation_experiments SET summary=json_set(summary,'$.error','Interrupted by daemon restart') WHERE id=?").run(await regrade("Second"));
+    const sent = calls.length;
+    await expectCode(2, [...GO, "--baseline", "approved"], /Regrade it in the app first/);
+    assert.equal(calls.length, sent);
   },
 
   async sync() {

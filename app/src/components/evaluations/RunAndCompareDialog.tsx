@@ -38,7 +38,7 @@ function comparable(experiments: readonly ExperimentSummary[], { datasetId, vers
     && !item.partial && !item.derivedFrom && !item.origin && (!item.batch || item.batch.pass === 1 && finished.get(item.batch.id) === item.batch.passes)).sort((a, b) => b.createdAt - a.createdAt).slice(0, BASELINE_OPTIONS);
 }
 /** The first pass stands for the whole batch, so its own number would mislead. */
-const titleOf = ({ name, batch }: ExperimentSummary) => batch && batch.passes > 1 ? name.replace(` · pass ${batch.pass} of ${batch.passes}`, "") : name;
+const titleOf = ({ name, batch }: ExperimentSummary) => batch && batch.passes > 1 ? name.replace(` · run ${batch.pass} of ${batch.passes}`, "") : name;
 /** The newest result that asked about every case. A case without a usable run did not pass either, so it must stay on offer. */
 const rerunnable = (experiments: readonly ExperimentSummary[], { datasetId, version, hash }: DatasetRevision) => experiments.filter(item => item.datasetId === datasetId && item.datasetVersion === version && item.datasetHash === hash
   && item.status === "completed" && !item.error && !item.derivedFrom && !item.origin && !item.partial?.missing.some(({ reason }) => reason === "notSelected")
@@ -174,7 +174,7 @@ function AgentRun({ revision, name, chosen, capabilities, rerunOf, onStarted }: 
   const endpoint = available.find(item => item.name === endpointName), cases = revision.cases.filter(item => chosen.has(item.id));
   const withheld = cases.filter(item => item.input === null || item.sourceRedacted || item.sourceTruncated).length;
   const judges = cases.flatMap(item => item.rules.flatMap(rule => rule.kind === "rubric" ? [`${rule.provider === "openai" ? "OpenAI" : rule.provider === "anthropic" ? "Anthropic" : "A local model"}, ${rule.model}`] : []));
-  const calls = cases.length * runs, judgeCalls = judges.length * runs, cost = Number(maxCost), costValid = !!maxCost.trim() && cost >= 0 && cost <= 5;
+  const calls = cases.length * runs, judgeCalls = judges.length * runs, priced = cases.some(item => item.rules.some(rule => rule.kind === "rubric" && rule.provider !== "local")), cost = priced ? Number(maxCost) : 0, costValid = (!priced || !!maxCost.trim()) && cost >= 0 && cost <= 5;
   // Consent covers exactly what is on the screen. Any change asks again.
   const terms = JSON.stringify([endpoint?.policyDigest, [...chosen].sort(), runs, revision.hash]), judgeTerms = JSON.stringify([terms, judgeCalls, maxCost]);
   const blocker = !cases.length ? "Choose at least one case." : withheld === cases.length ? "None of the saved inputs can be sent." : !endpoint ? "Choose an available agent." : !name.trim() ? "Name the experiment to start it."
@@ -212,9 +212,9 @@ function AgentRun({ revision, name, chosen, capabilities, rerunOf, onStarted }: 
       <label className="evaluation-consent"><input type="checkbox" checked={accepted === terms} disabled={!cases.length || !endpoint} onChange={event => setAccepted(event.target.checked ? terms : "")} />
         <span>My agent may change real data during these calls{runs > 1 ? `, and repeat each change up to ${runs} times` : ""}. I accept that.</span></label>
       {judgeCalls > 0 && <>
-        <Field label="Judge cost limit in USD" hint={`${[...new Set(judges)].join(" and ")}. ${plural(judgeCalls, "call")} at most.`}><Input inputMode="decimal" value={maxCost} onChange={event => setMaxCost(event.target.value)} /></Field>
+        {priced && <Field label="Judge cost limit in USD" hint={`${[...new Set(judges)].join(" and ")}. ${plural(judgeCalls, "call")} at most.`}><Input inputMode="decimal" value={maxCost} onChange={event => setMaxCost(event.target.value)} /></Field>}
         <label className="evaluation-consent"><input type="checkbox" checked={judgeAccepted === judgeTerms} disabled={!costValid} onChange={event => setJudgeAccepted(event.target.checked ? judgeTerms : "")} />
-          <span>{judgeConsentText(judgeTargets(cases.flatMap(item => item.rules)))} Up to ${costValid ? cost : "…"}.</span></label>
+          <span>{judgeConsentText(judgeTargets(cases.flatMap(item => item.rules)))}{priced ? ` Up to $${costValid ? cost : "…"}.` : " It is not priced."}</span></label>
       </>}
     </div>
     {error && <p role="alert" className="text-13 text-rp-danger">{error}</p>}

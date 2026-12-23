@@ -5,6 +5,7 @@ import type { JudgeConsent, RubricRule } from "./protocol";
 import { PRICE_UNKNOWN, worstCaseMicrousd, type ModelCallRequest, type SpendLedger } from "./spend";
 import { EvaluationError } from "./validation-primitives";
 
+export const COST_LIMIT_REACHED = "Cost limit reached before this check";
 export type Judge = typeof evaluateRubric;
 export const toMicrousd = (usd: number): number => Math.round(usd * 1_000_000);
 
@@ -49,7 +50,7 @@ export function consentedJudge({ spend, consent, operationId, purpose, calls, ju
       try { ({ id } = spend.reserve({ purpose, operationId, target: { provider, model }, promptBytes, maxOutputTokens, operationCapMicrousd })); }
       catch (cause) {
         if (!(cause instanceof EvaluationError)) throw new EvaluationError("The cost of this call could not be recorded, so it was not sent");
-        throw cause.status === 409 ? new EvaluationError("Cost limit reached before this check") : cause;
+        throw cause.status === 409 ? new EvaluationError(COST_LIMIT_REACHED) : cause;
       }
       settle = outcome => {
         // After a close there is no database. The next start charges what is still held.

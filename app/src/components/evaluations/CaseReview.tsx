@@ -222,7 +222,7 @@ export function CaseReview({ cases, baseline, candidate, candidatePasses, select
       {left && right && left.runId === right.runId && <p className="results-warning">Both sides used the same run, so this case shows no change.</p>}
       {a.isError || b.isError ? <p role="alert">Could not load this comparison. Your experiments are safe. <Button variant="link" size="sm" onClick={() => { void a.refetch(); void b.refetch(); }}>Try again</Button></p>
         : !a.data || !b.data ? <p role="status">Loading saved evidence…</p>
-        : !right ? <p>The candidate has no run for this case.</p>
+        : !right ? <p>The candidate has no run for this case. {b.data.partial?.missing.find(item => item.caseId === selected.caseId)?.detail}</p>
         : <><Evidence left={left} right={right} names={[a.data.name, b.data.name]} plain={plain} />
           {right.status === "fail" && b.data.status === "completed" && b.data.origin !== "promptRun" && <div className="flex flex-wrap items-start gap-2">
             <FixCheckButton runId={right.runId} runFailed={false} /><CopyFixBrief experimentId={shownId} caseId={right.caseId} /></div>}

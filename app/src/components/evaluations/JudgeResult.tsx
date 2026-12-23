@@ -17,7 +17,7 @@ function Provenance({ check, rule, running }: { check: RuleResult; rule: RubricR
     {check.evaluatorVersion === "rubric:3" && check.usage.costUsd === null && <p className="text-rp-ink-muted">A request was sent. Its highest possible price counts toward your limit.</p>}
   </>;
   if (check.requirements && rule?.provider === "local") return <p className="text-rp-ink-muted">Judged by {rule.model} on this machine. Not priced.</p>;
-  if (check.sent && rule) return <p className="text-rp-ink-muted">Sent to {rule.model} on this machine, and no usable answer was recorded. Not priced.</p>;
+  if (check.sent && rule) return <p className="text-rp-ink-muted">Sent to {rule.model} on this machine, without an answer that counts. Not priced.</p>;
   if (check.evaluatorVersion === "rubric:3") return <p className="text-rp-ink-muted">Nothing was sent to a judge for this check.</p>;
   return <JudgeUsageLine usage={check.usage} />;
 }
