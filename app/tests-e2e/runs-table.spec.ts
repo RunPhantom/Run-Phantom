@@ -660,3 +660,17 @@ test("closing a toolbar menu does not open the run under the pointer", async ({ 
   await expect(small).toHaveURL(/\/runs\/[0-9a-f]{32}/);
   await phone.close();
 });
+
+test("every action of the More menu can be reached on a short phone", async ({ browser, runPhantom }) => {
+  await seedThree(runPhantom.url);
+  const phone = await browser.newContext({ viewport: { width: 375, height: 560 }, hasTouch: true, isMobile: true });
+  const page = await phone.newPage();
+  await page.goto(`${runPhantom.url}/runs/${CHEAP}`);
+  await page.getByRole("button", { name: "More actions" }).tap();
+  const menu = page.getByRole("menu", { name: "Run actions" });
+  const box = (await menu.boundingBox())!;
+  expect(box.y + box.height).toBeLessThanOrEqual(560);
+  await menu.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  await expect(menu.getByRole("menuitem", { name: "Delete run" })).toBeInViewport({ ratio: 1 });
+  await phone.close();
+});

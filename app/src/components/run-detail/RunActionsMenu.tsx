@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
 import { flushSync } from "react-dom";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -16,7 +16,7 @@ import type { Run } from "../../utils/types";
 
 export const HEADER_ACTION = cn(buttonVariants({ variant: "secondary", size: "sm" }), "gap-1.5 px-2.5 [&_svg]:size-3.5 md:h-7 [@media(pointer:coarse)]:min-w-11");
 
-const COPIED_MS = 1500;
+const COPIED_MS = 1500, MIN_MENU_PX = 160;
 
 export function MoreMenu({ runId, onAnnotate, onDownload, compact, ids, triggerRef: externalTriggerRef }: {
   runId?: string;
@@ -71,6 +71,16 @@ export function MoreMenu({ runId, onAnnotate, onDownload, compact, ids, triggerR
       document.removeEventListener("keydown", handleKey);
     };
   }, [open, triggerRef]);
+
+  // The menu is long and a phone is short. It must end on screen, and scroll there.
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    if (!open || !menu) return;
+    const fit = () => { menu.style.maxHeight = `${Math.max(MIN_MENU_PX, window.innerHeight - menu.getBoundingClientRect().top - 8)}px`; };
+    fit();
+    window.addEventListener("resize", fit);
+    return () => window.removeEventListener("resize", fit);
+  });
 
   const handleDelete = async () => {
     if (!runId || isRunDeleting(runId) || !confirm("Delete this run and all its spans?")) return;
@@ -152,7 +162,7 @@ export function MoreMenu({ runId, onAnnotate, onDownload, compact, ids, triggerR
         <OutcomeDialogContent runId={runId} returnFocus={triggerRef} />
       </Dialog>}
       {open && (
-        <div ref={menuRef} id={menuId} role="menu" aria-label="Run actions" onKeyDown={onMenuKeyDown} className="rp-pop absolute right-0 top-full z-50 mt-1 w-[272px] overflow-hidden rounded-md border border-rp-line bg-rp-surface p-1 shadow-e3">
+        <div ref={menuRef} id={menuId} role="menu" aria-label="Run actions" onKeyDown={onMenuKeyDown} className="rp-pop absolute right-0 top-full z-50 mt-1 w-[272px] overflow-y-auto overscroll-contain rounded-md border border-rp-line bg-rp-surface p-1 shadow-e3">
           {compact && <button type="button" role="menuitem" className={item} onClick={() => { closeToTrigger(); compact.onSave(); }}><Bookmark aria-hidden="true" className={cn(compact.saved && "fill-current")} />{compact.saved ? "Saved" : "Save"}</button>}
           {compact && <button type="button" role="menuitem" className={item} onClick={() => { closeToTrigger(); compact.onDebug(); }}><MessageCircle aria-hidden="true" />Debug</button>}
           {onAnnotate && <button type="button" role="menuitem" className={item} onClick={() => { close(); onAnnotate(); }}><Pencil aria-hidden="true" />Annotate</button>}
