@@ -116,9 +116,16 @@ provider. What your own agent spends is not included.
 The result shows the goal, the person and the limits. **Play again** opens the
 form with the same values, and asks for both permissions again.
 
-Results vary between runs, so they never decide a release. The player can end
-the conversation but cannot make it pass: only the checks do. A conversation
-that reaches the turn limit or the cost limit can fail, but it cannot pass.
+Results vary between runs, so they never decide a release. The player ends the
+conversation when it says that the goal is reached, or when it gives up. To say
+that the goal is reached, it must copy whole sentences of the agent that show it.
+The result quotes them. If the agent never wrote them, if the player gives up, or if
+the turn limit or the cost limit is reached, the conversation can still fail, but
+it cannot pass.
+
+The player's word is not a check, and an agent can write that something was done
+when it was not. Add a check on the last turn that proves the goal, such as a
+tool that must run.
 
 ## Limits and storage
 
