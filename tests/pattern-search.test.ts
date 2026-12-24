@@ -5,6 +5,7 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { matchPattern } from "../src/pattern-matcher";
 import { childWaitMs } from "./helpers/state-wait";
 
 const directory = mkdtempSync(path.join(realpathSync(tmpdir()), "rp-pattern-search-"));
@@ -28,7 +29,7 @@ beforeAll(async () => {
     if (Date.now() > deadline || daemon.exitCode !== null) throw new Error("the daemon did not start");
     await Bun.sleep(50);
   }
-  const spans = [span("1", "lookup", "the first call ended with an error"), span("2", "refund", "a refund was made"), span("3", "a".repeat(3_000), "b".repeat(20_000))];
+  const spans = [span("1", "lookup", "the first call ended with an error"), span("2", "refund", "a refund was made in École"), span("4", "status", 'refund {"x"}'), span("3", "a".repeat(3_000), "b".repeat(20_000))];
   const sent = await fetch(`${base}/v1/traces`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ resourceSpans: [{ scopeSpans: [{ spans }] }] }) });
   expect(sent.status).toBe(200);
 }, childWaitMs(15_000));
@@ -45,7 +46,8 @@ const get = async (route: string) => {
 const search = (pattern: string) => get(`search?${new URLSearchParams({ pattern, regex: "true", scope: "span_output" })}`);
 
 test.each([
-  ["\\berror\\b", ["1"]], ["first|something_else_entirely", ["1"]], ["refund(_that_is_missing)?", ["2"]],
+  ["\\berror\\b", ["1"]], ["first|something_else_entirely", ["1"]], ["refund(_that_is_missing)?", ["2", "4"]],
+  ["refund(?:_missing)?", ["2", "4"]], ["(?!cancelled)refund", ["2", "4"]], ['refund|{"missing"}', ["2", "4"]],
   ["\\x65rror", ["1"]], ["refunds? was", ["2"]], ["ended.*error$", ["1"]], ["nothing here", []],
 ])("%s finds the spans that it matches", async (pattern, found) => {
   const { status, body } = await search(pattern);
@@ -55,8 +57,20 @@ test.each([
 
 test("a match names its place in the text", async () => {
   const { body } = await search("REFUND");
-  expect(body).toMatchObject({ truncated: false, matches: [{ span_name: "refund", scope: "span_output", match_range: [2, 8], snippet: "a <<MATCH>>refund<<END>> was made" }] });
+  expect(body).toMatchObject({ truncated: false, matches: [{ span_name: "refund", scope: "span_output", match_range: [2, 8], snippet: "a <<MATCH>>refund<<END>> was made in École" }, { span_name: "status", match_range: [0, 6] }] });
 });
+
+test("plain text is found with its case, in any alphabet", async () => {
+  const found = async (pattern: string) => (await get(`search?${new URLSearchParams({ pattern, case_sensitive: "true", scope: "span_output" })}`)).body as { matches: { span_id: string }[] };
+  expect((await found("École")).matches.map(match => match.span_id[0])).toEqual(["2"]);
+  expect((await found("école")).matches).toEqual([]);
+});
+
+test("searches beyond the queue are refused, and the others all finish", async () => {
+  const outcomes = await Promise.allSettled(Array.from({ length: 20 }, () => matchPattern({ source: "a", flags: "g", texts: ["bab"], perText: 1, total: 1 })));
+  expect(outcomes.filter(outcome => outcome.status === "fulfilled").map(outcome => outcome.value)).toEqual(Array(18).fill([[0, 1, 2]]));
+  expect(outcomes.flatMap(outcome => outcome.status === "rejected" ? [(outcome.reason as { status: number }).status] : [])).toEqual([503, 503]);
+}, childWaitMs(15_000));
 
 test("an invalid pattern is refused", async () => {
   expect(await search("(")).toMatchObject({ status: 400, body: { error: expect.stringContaining("invalid regex") } });

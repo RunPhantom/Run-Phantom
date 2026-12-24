@@ -2021,10 +2021,11 @@ export async function createServer(port: number, options: { comparisons?: Compar
     }
     const sort = req.query.sort;
     if (typeof sort === "string") opts.sort = sort;
-    let spans;
+    let spans, total;
     try {
       if (typeof req.query.name_regex === "string" && req.query.name_regex) opts.filter.names = await matchingSpanNames(req.params.id, req.query.name_regex);
       spans = listSpansFiltered(req.params.id, opts);
+      total = countSpansFiltered(req.params.id, opts);
     } catch (err) {
       res.status(err instanceof PatternError ? err.status : 400).json({ error: (err as Error).message });
       return;
@@ -2032,7 +2033,6 @@ export async function createServer(port: number, options: { comparisons?: Compar
     // The result is capped, and the bare array gave a caller no way to tell a
     // complete run from a truncated page. Headers keep the array contract intact
     // for existing consumers while making the truncation visible.
-    const total = countSpansFiltered(req.params.id, opts);
     res.setHeader("X-Total-Count", String(total));
     res.setHeader("X-Result-Truncated", String(spans.length < total));
     res.json(spans);

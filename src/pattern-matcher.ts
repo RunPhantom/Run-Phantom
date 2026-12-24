@@ -5,6 +5,8 @@ import { IS_PACKAGED_RUNTIME } from "./version";
 export const PATTERN_MATCHER_ENTRY = "__runphantom_pattern_matcher_v1";
 const TIMEOUT_MS = 5_000;
 const MAX_ACTIVE = 2;
+/** Each one holds the texts of its run. */
+const MAX_WAITING = 16;
 
 interface PatternWork {
   source: string;
@@ -19,13 +21,13 @@ interface PatternWork {
 export type PatternMatch = [text: number, start: number, end: number];
 
 export class PatternError extends Error {
-  constructor(message: string, readonly status: 400 | 500 | 504) { super(message); }
+  constructor(message: string, readonly status: 400 | 500 | 503 | 504) { super(message); }
 }
 
 let active = 0;
 const waiting: Array<() => void> = [];
 const children = new Set<Bun.Subprocess>();
-// They would go on without the daemon otherwise.
+// They would go on without the daemon otherwise. A daemon that is killed itself cannot do this.
 process.on("exit", () => { for (const child of children) child.kill("SIGKILL"); });
 
 /**
@@ -38,6 +40,7 @@ export async function matchPattern(work: PatternWork, timeoutMs = TIMEOUT_MS): P
   try { new RegExp(work.source, work.flags); }
   catch (error) { throw new PatternError(`invalid regex: ${(error as Error).message}`, 400); }
   if (!work.texts.length) return [];
+  if (waiting.length >= MAX_WAITING) throw new PatternError("too many pattern searches are waiting. Try again shortly", 503);
   if (active < MAX_ACTIVE) active++;
   else await new Promise<void>(resolve => waiting.push(resolve));
   try { return await run(work, timeoutMs); }
@@ -50,7 +53,9 @@ export async function matchPattern(work: PatternWork, timeoutMs = TIMEOUT_MS): P
 async function run(work: PatternWork, timeoutMs: number): Promise<PatternMatch[]> {
   const command = IS_PACKAGED_RUNTIME ? [process.execPath, PATTERN_MATCHER_ENTRY]
     : [process.execPath, "--no-env-file", "--no-install", fileURLToPath(import.meta.url), PATTERN_MATCHER_ENTRY];
-  const child = Bun.spawn(command, { env: evidenceWorkerLaunchEnv(), stdin: new Blob([JSON.stringify(work)]), stdout: "pipe", stderr: "ignore", windowsHide: true });
+  let child: Bun.Subprocess<Blob, "pipe", "ignore">;
+  try { child = Bun.spawn(command, { env: evidenceWorkerLaunchEnv(), stdin: new Blob([JSON.stringify(work)]), stdout: "pipe", stderr: "ignore", windowsHide: true }); }
+  catch { throw new PatternError("the pattern could not be matched", 500); }
   let expired = false;
   children.add(child);
   const timer = setTimeout(() => { expired = true; child.kill("SIGKILL"); }, timeoutMs);

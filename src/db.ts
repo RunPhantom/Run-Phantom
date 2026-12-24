@@ -1942,10 +1942,11 @@ export interface SearchMatch {
 export function requiredLiteral(pattern: string): string {
   // These escapes are longer than two characters.
   if (/\\[ckpux0-9]/i.test(pattern)) return "";
-  const re = pattern.replace(/\\./gs, " ").replace(/\[[^\]]*\]/g, " ").replace(/.(?:[*?]|\{[^}]*\})/gs, " ");
+  const re = pattern.replace(/\\./gs, " ").replace(/\[[^\]]*\]/g, " ");
+  // Before the quantifiers go, because the `?` of `(?:` would take its bracket along.
   if (/[|(]/.test(re)) return "";
   let best = "";
-  for (const m of re.matchAll(/[A-Za-z0-9_]+/g)) {
+  for (const m of re.replace(/.(?:[*?]|\{\d+(?:,\d*)?\})/gs, " ").matchAll(/[A-Za-z0-9_]+/g)) {
     if (m[0].length > best.length) best = m[0];
   }
   return best;
@@ -2081,7 +2082,7 @@ export async function searchRunPattern(runId: string, opts: SearchRunOpts): Prom
 function* searchTexts(runId: string, opts: SearchRunOpts, literal: string, limits: { truncated: boolean }): Generator<SearchText> {
   const scopes = new Set(opts.scope ?? ["span_input", "span_output", "span_attributes", "live_event"]);
   const usePrefilter = literal.length >= 2;
-  const likePat = usePrefilter ? `%${escapeLike(literal.toLowerCase())}%` : null;
+  const likePat = usePrefilter ? `%${escapeLike(opts.case_sensitive ? literal : literal.toLowerCase())}%` : null;
 
   // Span scopes
   const spanWhere: string[] = ["run_id = ?"];
