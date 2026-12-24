@@ -52,6 +52,8 @@ import {
   listSpansFiltered,
   countSpansFiltered,
   searchRun,
+  searchRunPattern,
+  matchingSpanNames,
   tailLiveEvents,
   listSavedEvents,
   getSavedEvent,
@@ -81,6 +83,7 @@ import { HookRefusal } from "./coding-hooks/protocol";
 import { capabilityOwnerKey } from "./coding-hooks/capability";
 import { exportTrace, importTrace, InvalidTraceImportError } from "./trace-export";
 import { detectSubAgents } from "./agents";
+import { PatternError } from "./pattern-matcher";
 import { detectProvider, getProviderBaseURL, getProviderHeaders, isSupportedProvider } from "./provider-options";
 import { runReplay } from "./replay";
 import { discoverReplayAgents, loadAgentsConfig, saveAgentsConfig, extractContextFromTrace, registerReplayProjectIfPresent, setActiveDaemonPort } from "./agents-config";
@@ -1987,9 +1990,9 @@ export async function createServer(port: number, options: { comparisons?: Compar
     if (!out.run) { res.status(404).json({ error: "Not found" }); return; }
     res.json(out);
   });
-  app.get("/api/runs/:id/spans", (req, res) => {
+  app.get("/api/runs/:id/spans", async (req, res) => {
     const opts: any = { filter: {} };
-    for (const k of ["span_type", "status", "name", "name_regex", "model", "parent_span_id", "has_payload_match"]) {
+    for (const k of ["span_type", "status", "name", "model", "parent_span_id", "has_payload_match"]) {
       const v = req.query[k];
       if (typeof v === "string" && v) opts.filter[k] = v;
     }
@@ -2020,9 +2023,10 @@ export async function createServer(port: number, options: { comparisons?: Compar
     if (typeof sort === "string") opts.sort = sort;
     let spans;
     try {
+      if (typeof req.query.name_regex === "string" && req.query.name_regex) opts.filter.names = await matchingSpanNames(req.params.id, req.query.name_regex);
       spans = listSpansFiltered(req.params.id, opts);
     } catch (err) {
-      res.status(400).json({ error: (err as Error).message });
+      res.status(err instanceof PatternError ? err.status : 400).json({ error: (err as Error).message });
       return;
     }
     // The result is capped, and the bare array gave a caller no way to tell a
@@ -2033,13 +2037,12 @@ export async function createServer(port: number, options: { comparisons?: Compar
     res.setHeader("X-Result-Truncated", String(spans.length < total));
     res.json(spans);
   });
-  app.get("/api/runs/:id/search", (req, res) => {
+  app.get("/api/runs/:id/search", async (req, res) => {
     const pattern = req.query.pattern;
     if (typeof pattern !== "string" || !pattern) {
       res.status(400).json({ error: "pattern required" }); return;
     }
     const opts: any = { pattern };
-    if (req.query.regex === "true") opts.regex = true;
     if (req.query.case_sensitive === "true") opts.case_sensitive = true;
     if (typeof req.query.scope === "string" && req.query.scope) opts.scope = req.query.scope.split(",");
     if (typeof req.query.span_type === "string") opts.span_type = req.query.span_type;
@@ -2059,8 +2062,8 @@ export async function createServer(port: number, options: { comparisons?: Compar
       }
       opts.max_matches = n;
     }
-    try { res.json(searchRun(req.params.id, opts)); }
-    catch (err: any) { res.status(err instanceof SpanSearchLimitError ? err.status : 400).json({ error: err.message }); }
+    try { res.json(req.query.regex === "true" ? await searchRunPattern(req.params.id, opts) : searchRun(req.params.id, opts)); }
+    catch (err: any) { res.status(err instanceof SpanSearchLimitError || err instanceof PatternError ? err.status : 400).json({ error: err.message }); }
   });
   app.get("/api/runs/:id/events", (req, res) => {
     const opts: any = {};
