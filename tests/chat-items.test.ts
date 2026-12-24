@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { buildChatItems, outermostSubAgents, subAgentsWithin, type ChatItem } from "../app/src/components/chat-items";
-import type { Span, SubAgent } from "../app/src/utils/types";
+import type { LiveEvent, Span, SubAgent } from "../app/src/utils/types";
 
 function span(o: Partial<Span> & { id: string; start: number; end: number }): Span {
   return {
@@ -159,5 +159,31 @@ describe("live reasoning", () => {
     expect(items.map(item => item.type === "reasoning" ? `reasoning: ${item.content}` : describeItems([item])[0])).toEqual([
       "user: q", "reasoning: think first", "assistant: Searching.", "tools: search", "reasoning: think again", "assistant: Done.",
     ]);
+  });
+});
+
+describe("messages recorded on the agent span only", () => {
+  const root = span({ id: "root", span_type: "AGENT_ROOT", start: 0, end: 100, input_payload: "Where is my order?", output_payload: "It ships today." });
+  const call = span({ id: "chat", parent_span_id: "root", span_type: "LLM_GENERATION", start: 1, end: 40 });
+  const lookup = span({ id: "find_order", parent_span_id: "root", start: 40, end: 60 });
+  const items = (spans: Span[], more: Partial<Parameters<typeof buildChatItems>[0]> = {}) => describeItems(buildChatItems({ spans, liveEvents: [], subAgents: [], ...more }));
+
+  test("the question, the work and the answer are shown in order", () => {
+    expect(items([root, call, lookup])).toEqual(["user: Where is my order?", "tools: find_order", "assistant: It ships today."]);
+  });
+
+  test("a run with no other span still shows its messages", () => {
+    expect(items([root])).toEqual(["user: Where is my order?", "assistant: It ships today."]);
+    expect(items([{ ...root, span_type: "TRACE" }])).toEqual(["user: Where is my order?", "assistant: It ships today."]);
+  });
+
+  test("a reply that a model call or a stream already shows is not repeated", () => {
+    expect(items([root, { ...call, output_payload: "It ships today." }, lookup])).toEqual(["user: Where is my order?", "assistant: It ships today.", "tools: find_order"]);
+    const liveEvents = [{ id: 1, trace_id: "run", span_id: null, type: "text_delta", content: "It ships today.", timestamp: 90, metadata: null }] as unknown as LiveEvent[];
+    expect(items([root, lookup], { liveEvents })).toEqual(["user: Where is my order?", "tools: find_order", "text_delta"]);
+  });
+
+  test("the output of a failed agent is not shown as its answer", () => {
+    expect(items([{ ...root, status: "ERROR", output_payload: "Rate limit reached" }, lookup])).toEqual(["user: Where is my order?", "tools: find_order"]);
   });
 });

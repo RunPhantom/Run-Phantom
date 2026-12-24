@@ -44,6 +44,7 @@ export function subAgentsWithin(agent: SubAgent, subAgents: readonly SubAgent[])
 }
 
 const PROMPT_SPAN_TYPES = new Set(["AGENT_ROOT", "TRACE", "TOOL_CALL"]);
+const REPLY_SPAN_TYPES = new Set(["AGENT_ROOT", "TRACE"]);
 
 /**
  * Transcript items for one agent's own spans, in causal order.
@@ -171,17 +172,23 @@ export function buildChatItems({ spans, liveEvents, subAgents, fallbackInput }: 
     }
   }
 
+  const roots = spans
+    .filter(span => !hidden.has(span.id) && (!span.parent_span_id || !parentSpanIds.has(span.parent_span_id)))
+    .sort((a, b) => a.start_time_ms - b.start_time_ms);
+  // Some instrumentation records the messages on the agent span only, so the
+  // reply is that span's output when no model call or stream has one.
+  const reply = all.some(item => item.type === "llm_out") || liveEvents.some(evt => evt.type === "text_delta") ? undefined
+    : [...roots].reverse().find(span => span.output_payload && REPLY_SPAN_TYPES.has(span.span_type ?? "") && span.status !== "ERROR"
+      && !span.normalized?.capture && !agentByRoot.has(span.id));
+
   // An agent that hands work to sub-agents without a model call of its own
   // still has a task: its root span's input. Without this the first message a
   // reader saw was a sub-agent's internal prompt, or nothing at all.
-  if (all.length > 0 && !all.some(item => item.type === "user_msg")) {
-    const roots = spans
-      .filter(span => !hidden.has(span.id) && (!span.parent_span_id || !parentSpanIds.has(span.parent_span_id)))
-      .sort((a, b) => a.start_time_ms - b.start_time_ms);
+  if ((all.length > 0 || reply) && !all.some(item => item.type === "user_msg")) {
     const root = roots.find(span => span.input_payload && PROMPT_SPAN_TYPES.has(span.span_type ?? "") && !agentByRoot.has(span.id));
     const content = root?.input_payload ?? fallbackInput ?? null;
     if (content) {
-      const earliest = Math.min(...all.map(item => item.time));
+      const earliest = Math.min(...all.map(item => item.time), reply?.end_time_ms ?? Infinity);
       all.push({ type: "user_msg", content, time: Math.min(root?.start_time_ms ?? earliest, earliest), fromAgentInput: true });
     }
   }
@@ -229,6 +236,8 @@ export function buildChatItems({ spans, liveEvents, subAgents, fallbackInput }: 
       }
     }
   }
+
+  if (reply) all.push({ type: "llm_out", span: reply, time: reply.end_time_ms });
 
   // On a tie the input comes first, then the work, then the reply: a reply is
   // timed at its call's start, so a tool starting in that same millisecond was
