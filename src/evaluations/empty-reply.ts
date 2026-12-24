@@ -35,7 +35,7 @@ const DOUBTS: Readonly<Record<NonNullable<Snapshot["output"]["doubt"]>, string>>
   empty: "The step of the agent holds only an empty wrapper and no reply. Record the final reply on the span of the agent and capture the run again.",
   hashed: "A hash stands in place of the reply, so nobody can read what the agent wrote.",
 };
-const STRUCTURE = /^\s*(?:\[\s*\{|\{\s*")[^]*"(?:role|parts|content|choices|messages?|candidates|generations)"\s*:/;
+const STRUCTURE = /^\s*(?:(?:\[\s*\{|\{\s*")[^]*"(?:role|parts|content|choices|messages?|candidates|generations)"|\{\s*"(?:choices|candidates|generations)")\s*:/;
 /** Attributes whose whole value a library writes as JSON. A model can write JSON of its own, and then a missing bracket is its mistake, unless the text is a message. */
 const WRITTEN_BY_LIBRARY = /^gen_ai\.output\.messages$|^events$|(?:^|[._])(?:llm_response|response_data)$/;
 /** Whether a message or a provider reply stops before its JSON is closed. */
