@@ -156,6 +156,7 @@ describe("a model call that failed in a conversation", () => {
     const root = (output: string) => span({ id: "root", span_type: "AGENT_ROOT", start_time_ms: 990, output_payload: output });
     const replies = (spans: never[]) => shape(spans).filter(event => event.type === "llm_out");
     expect(replies([root("Error: overloaded"), call])).toEqual([]);
+    expect(replies([root("stream reset"), failed({ output_payload: "The router needs", attributes: JSON.stringify({ "otel.status.message": "stream reset" }) })])).toEqual([]);
     expect(replies([root("401 bad key"), failed({ attributes: JSON.stringify({ "otel.status.message": "401 bad key" }) })])).toEqual([]);
     expect(replies([call, span({ id: "helper", span_type: "INTERNAL", start_time_ms: 1100, output_payload: '{"docs":12}' })])).toEqual([]);
     expect(replies([root("Sorry, please try again later."), call])).toMatchObject([{ content: "Sorry, please try again later." }]);

@@ -189,6 +189,7 @@ describe("messages recorded on the agent span only", () => {
     expect(items([root, failed])).toEqual(["user: Where is my order?", "llm_stop", "assistant: It ships today."]);
     const broken = { ...failed, output_payload: "Error: overloaded" };
     expect(items([{ ...root, output_payload: "Error: overloaded" }, broken])).toEqual(["user: Where is my order?", "assistant: Error: overloaded"]);
+    expect(items([{ ...root, output_payload: "401 bad key" }, broken])).toEqual(["user: Where is my order?", "assistant: Error: overloaded"]);
     expect(items([root, broken])).toEqual(["user: Where is my order?", "assistant: Error: overloaded", "assistant: It ships today."]);
   });
 

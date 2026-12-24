@@ -179,9 +179,10 @@ export function buildChatItems({ spans, liveEvents, subAgents, fallbackInput }: 
   // span inside a run, or in a sub-agent's card, is a step and not the agent.
   const outermost = roots.filter(span => span.output_payload && !span.normalized?.capture && !agentByRoot.has(span.id)
     && (span.span_type === "AGENT_ROOT" || (span.span_type === "TRACE" && !span.parent_span_id))).at(-1);
-  const repeats = (text: string | null) => text?.trim() === outermost?.output_payload?.trim();
-  const answered = all.some(item => item.type === "llm_out" ? item.span.status !== "ERROR" || repeats(item.span.output_payload) : item.type === "llm_stop" && repeats(item.error))
-    || liveEvents.some(evt => evt.type === "text_delta");
+  const errors = all.flatMap(item => item.type === "llm_stop" ? [item.error]
+    : item.type === "llm_out" && item.span.status === "ERROR" ? [item.span.output_payload, spanErrorReason({ output_payload: null, attributes: item.span.attributes })] : []);
+  const answered = all.some(item => item.type === "llm_out" && item.span.status !== "ERROR")
+    || errors.some(text => text?.trim() === outermost?.output_payload?.trim()) || liveEvents.some(evt => evt.type === "text_delta");
   const reply = answered || outermost?.status === "ERROR" ? undefined : outermost;
 
   // An agent that hands work to sub-agents without a model call of its own
