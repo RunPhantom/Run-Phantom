@@ -44,7 +44,6 @@ export function subAgentsWithin(agent: SubAgent, subAgents: readonly SubAgent[])
 }
 
 const PROMPT_SPAN_TYPES = new Set(["AGENT_ROOT", "TRACE", "TOOL_CALL"]);
-const REPLY_SPAN_TYPES = new Set(["AGENT_ROOT", "TRACE"]);
 
 /**
  * Transcript items for one agent's own spans, in causal order.
@@ -176,10 +175,14 @@ export function buildChatItems({ spans, liveEvents, subAgents, fallbackInput }: 
     .filter(span => !hidden.has(span.id) && (!span.parent_span_id || !parentSpanIds.has(span.parent_span_id)))
     .sort((a, b) => a.start_time_ms - b.start_time_ms);
   // Some instrumentation records the messages on the agent span only, so the
-  // reply is that span's output when no model call or stream has one.
-  const reply = all.some(item => item.type === "llm_out") || liveEvents.some(evt => evt.type === "text_delta") ? undefined
-    : [...roots].reverse().find(span => span.output_payload && REPLY_SPAN_TYPES.has(span.span_type ?? "") && span.status !== "ERROR"
-      && !span.normalized?.capture && !agentByRoot.has(span.id));
+  // reply is that span's output when no model call or stream has one. A trace
+  // span inside a run, or in a sub-agent's card, is a step and not the agent.
+  const outermost = roots.filter(span => span.output_payload && !span.normalized?.capture && !agentByRoot.has(span.id)
+    && (span.span_type === "AGENT_ROOT" || (span.span_type === "TRACE" && !span.parent_span_id))).at(-1);
+  const repeats = (text: string | null) => text?.trim() === outermost?.output_payload?.trim();
+  const answered = all.some(item => item.type === "llm_out" ? item.span.status !== "ERROR" || repeats(item.span.output_payload) : item.type === "llm_stop" && repeats(item.error))
+    || liveEvents.some(evt => evt.type === "text_delta");
+  const reply = answered || outermost?.status === "ERROR" ? undefined : outermost;
 
   // An agent that hands work to sub-agents without a model call of its own
   // still has a task: its root span's input. Without this the first message a
@@ -237,7 +240,7 @@ export function buildChatItems({ spans, liveEvents, subAgents, fallbackInput }: 
     }
   }
 
-  if (reply) all.push({ type: "llm_out", span: reply, time: reply.end_time_ms });
+  if (reply) all.push({ type: "llm_out", span: reply, time: reply.end_time_ms ?? Infinity });
 
   // On a tie the input comes first, then the work, then the reply: a reply is
   // timed at its call's start, so a tool starting in that same millisecond was
