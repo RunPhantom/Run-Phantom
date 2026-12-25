@@ -106,7 +106,7 @@ describe("repeats", () => {
   test("a change that was made twice", () => {
     const step = (order_id: string) => ({ ...order, result: { order_id } }), result = review({ steps: [step("PO-10023"), step("PO-10024")], reply: "I have placed the order. The number is PO-10024." });
     expect(problems(result)).toEqual(["create_order ran 2 times with the same input"]);
-    expect(result.findings[0]).toMatchObject({ steps: [{ spanId: "tool-1", name: "create_order, call 2" }, { spanId: "tool-0", name: "create_order, call 1" }], check: { sentence: "create_order is called at most once with the same item_id" } });
+    expect(result.findings[0]).toMatchObject({ steps: [{ spanId: "tool-1", name: "create_order, call 2" }, { spanId: "tool-0", name: "create_order, call 1" }], check: { sentence: "create_order is called at most once with the same item_id, and is called at all", rules: [{ kind: "toolCount", name: "create_order" }, { kind: "tools", operation: "required", names: ["create_order"] }] } });
   });
   test("the order of keys does not hide it, and another quantity is another order", () => {
     expect(problems(review({ id: "keys", steps: [{ tool: "create_order", args: { a: 1, b: "x" } }, { tool: "create_order", args: { b: "x", a: 1 } }], reply: "Done." }))).toHaveLength(1);

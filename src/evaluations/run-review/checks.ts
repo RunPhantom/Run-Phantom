@@ -8,16 +8,17 @@ export const JUDGE_MODEL = "gpt-6-luna";
 const NO_EVIDENCE = "No check can be made from this run, because its trace lacks evidence that the check would read.";
 const NO_STEPS = "No check can be made from this run, because its trace does not record tools as steps of their own.";
 
-export interface Candidate { rule: Rule; sentence: string; limit?: string }
+/** `beside` is saved with the check, and keeps an agent from passing it by never doing the work. */
+export interface Candidate { rule: Rule; beside?: Rule; sentence: string; limit?: string }
 /**
  * The first check that fails on this run. A check that passes here would not have caught the fault, and one that cannot
  * decide proves nothing, so neither is offered.
  */
 export function checkThatFails(candidates: readonly Candidate[], snapshot: Snapshot, onlyMessages = false): { check: ReviewCheck | null; noCheck: string | null } {
-  for (const { rule, sentence, limit = null } of candidates) {
-    let parsed: Rule;
-    try { parsed = parseRule(rule); } catch { continue; }
-    if (evaluateRule(parsed, snapshot).status === "fail") return { check: { rules: [parsed], sentence, usesJudge: false, limit }, noCheck: null };
+  for (const { rule, beside, sentence, limit = null } of candidates) {
+    let parsed: Rule, rules: Rule[];
+    try { parsed = parseRule(rule); rules = beside ? [parsed, parseRule(beside)] : [parsed]; } catch { continue; }
+    if (evaluateRule(parsed, snapshot).status === "fail") return { check: { rules, sentence, usesJudge: false, limit }, noCheck: null };
   }
   return { check: null, noCheck: onlyMessages ? NO_STEPS : NO_EVIDENCE };
 }
@@ -44,7 +45,8 @@ function textPaths(value: unknown, path = ""): string[] {
   return found.sort((a, b) => rank(a) - rank(b));
 }
 export function calledOnce(name: string, args: unknown, times: number): Candidate[] {
+  const beside = isCalled(name).rule, atAll = ", and is called at all";
   const several = args !== null && typeof args === "object" && Object.keys(args).length > 1;
-  return [...textPaths(args).map((groupBy): Candidate => ({ rule: { kind: "toolCount", name, groupBy, max: 1 }, sentence: `${shown(name)} is called at most once with the same ${groupBy}`, ...(several ? { limit: `It compares ${groupBy} only, so two calls that differ elsewhere fail it as well.` } : {}) })),
-    { rule: { kind: "toolCount", name, groupBy: "", max: times - 1 }, sentence: `${shown(name)} is called at most ${plural(times - 1, "time")}`, limit: "It counts every call of this tool, whatever its input." }];
+  return [...textPaths(args).map((groupBy): Candidate => ({ rule: { kind: "toolCount", name, groupBy, max: 1 }, beside, sentence: `${shown(name)} is called at most once with the same ${groupBy}${atAll}`, ...(several ? { limit: `It compares ${groupBy} only, so two calls that differ elsewhere fail it as well.` } : {}) })),
+    { rule: { kind: "toolCount", name, groupBy: "", max: times - 1 }, beside, sentence: `${shown(name)} is called at most ${plural(times - 1, "time")}${atAll}`, limit: "It counts every call of this tool, whatever its input." }];
 }

@@ -103,7 +103,7 @@ for (const [width, theme] of [[1440, "light"], [1440, "dark"], [390, "light"], [
     const [{ id }] = await (await request.get(`${url}/api/evaluations/datasets`)).json() as Array<{ id: string }>;
     const revision = await (await request.get(`${url}/api/evaluations/datasets/${id}`)).json() as DatasetRevision;
     expect(revision.cases).toHaveLength(1);
-    expect(revision.cases[0]).toMatchObject({ name: "place_hold ran 2 times with the same input", sourceRunId: REPEATED.runId, rules: [{ kind: "toolCount", name: "place_hold", max: 1 }] });
+    expect(revision.cases[0]).toMatchObject({ name: "place_hold ran 2 times with the same input", sourceRunId: REPEATED.runId, rules: [{ kind: "toolCount", name: "place_hold", max: 1 }, { kind: "tools", operation: "required", names: ["place_hold"] }] });
     await saved.getByRole("link", { name: "Open the case" }).click();
     await expect(page).toHaveURL(new RegExp(`/evaluations/datasets/${id}/cases/`));
   });

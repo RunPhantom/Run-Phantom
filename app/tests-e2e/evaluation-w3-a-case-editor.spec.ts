@@ -29,7 +29,9 @@ for (const [theme, width] of themes) test(`a double refund becomes a case from t
   await expect(sheet.getByRole("textbox", { name: "Case name", exact: true })).toHaveValue("issue_refund is called at most once with the same orderId");
   await expect(row(page, 1)).toContainText("issue_refund is called at most once with the same orderId");
   await expect(row(page, 1)).toContainText("issue_refund was called 2 times with the same orderId. The limit is 1.");
-  await expect(sheet).toContainText("1 of 1 check failed on this run, as expected for a regression case.");
+  await expect(row(page, 2)).toContainText("Calls issue_refund without an error");
+  await expect(row(page, 2)).toContainText("Passed");
+  await expect(sheet).toContainText("1 of 2 checks failed on this run, as expected for a regression case.");
   await page.screenshot({ path: info.outputPath(`sheet-${theme}-${width}.png`) });
   expect(await sheet.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
   await sheet.getByRole("button", { name: "Save case" }).click();
@@ -40,7 +42,7 @@ for (const [theme, width] of themes) test(`a double refund becomes a case from t
   await expect(opener).toBeFocused();
   const [{ id }] = await (await request.get(`${url}/api/evaluations/datasets`)).json();
   const revision = await latest(request, url, id);
-  expect(revision.cases[1]).toMatchObject({ name: "issue_refund is called at most once with the same orderId", sourceRunId: REFUND_RUNS.twice, input: REFUND_INPUT, rules: [{ kind: "toolCount", name: "issue_refund", groupBy: "orderId", max: 1 }] });
+  expect(revision.cases[1]).toMatchObject({ name: "issue_refund is called at most once with the same orderId", sourceRunId: REFUND_RUNS.twice, input: REFUND_INPUT, rules: [{ kind: "toolCount", name: "issue_refund", groupBy: "orderId", max: 1 }, { kind: "calls", calls: [{ name: "issue_refund", succeeded: true }] }] });
   expect((await startEvaluation(request, url, revision, REFUND_RUNS.twice, "Before")).results[1].status).toBe("fail");
   expect((await startEvaluation(request, url, revision, REFUND_RUNS.good, "After")).results[1].status).toBe("pass");
   expect(errors).toEqual([]);
@@ -51,7 +53,7 @@ test("the good run's tool path names the extra refund and ignores what changes b
   await markGood(request, url, [REFUND_RUNS.good, REFUND_RUNS.second]);
   await page.goto(newCase(url, "twice"));
   await suggested(page).getByRole("button", { name: /good run’s tool path/ }).click();
-  const path = row(page, 2);
+  const path = row(page, 3);
   await expect(path).toContainText("Calls lookup_order, check_refund_policy, then issue_refund, and nothing else");
   await expect(path).toContainText("issue_refund was called 2 times. Expected 1.");
   await expect(path.getByRole("button", { name: /requestId/ })).toHaveAttribute("aria-pressed", "false");
@@ -64,11 +66,11 @@ test("the good run's tool path names the extra refund and ignores what changes b
   await path.getByRole("textbox", { name: "Arguments of call 3 as JSON" }).fill("{");
   await expect(path).toContainText("This is not valid JSON.");
   await page.getByRole("button", { name: "Save case" }).click();
-  await expect(page.getByRole("alert").filter({ hasText: "Finish check 2 or remove it." })).toBeVisible();
+  await expect(page.getByRole("alert").filter({ hasText: "Finish check 3 or remove it." })).toBeVisible();
   await path.getByRole("textbox", { name: "Arguments of call 3 as JSON" }).fill('{"orderId":"4471","amountUsd":129,"requestId":"other"}');
   await saveCase(page, "Reference", 3);
   const revision = await latest(request, url, await datasetId(page));
-  expect(revision.cases[1].rules[1]).toEqual({ kind: "calls", order: "same", extra: "forbid", calls: [{ name: "lookup_order", args: { match: "exact", value: { orderId: "4471" } } }, { name: "check_refund_policy" }, { name: "issue_refund", args: { match: "exact", value: { orderId: "4471", amountUsd: 129, requestId: "other" }, ignore: ["requestId"] } }] });
+  expect(revision.cases[1].rules[2]).toEqual({ kind: "calls", order: "same", extra: "forbid", calls: [{ name: "lookup_order", args: { match: "exact", value: { orderId: "4471" } } }, { name: "check_refund_policy" }, { name: "issue_refund", args: { match: "exact", value: { orderId: "4471", amountUsd: 129, requestId: "other" }, ignore: ["requestId"] } }] });
   expect((await startEvaluation(request, url, revision, REFUND_RUNS.second, "Good")).results[1].status).toBe("pass");
 });
 
@@ -87,18 +89,18 @@ for (const width of [1440, 390]) test(`every part of the run offers its own chec
   await run.locator(".evidence-response").evaluate(element => { const range = document.createRange(), text = element.firstChild!; range.setStart(text, 17); range.setEnd(text, 21); getSelection()!.removeAllRanges(); getSelection()!.addRange(range); });
   await run.getByRole("button", { name: "Response contains “$129”" }).click();
   await page.screenshot({ path: info.outputPath(`evidence-${width}.png`) });
-  if (width === 390) await page.getByRole("radio", { name: "Checks (6)" }).click();
-  for (const [position, text, result] of [[2, "check_refund_policy is called", "Passed"], [3, "Every issue_refund call has amountUsd 129", "Passed"], [4, "Every issue_refund call: result status is \"ok\"", "Passed"], [5, "Your own check refund-matches-ledger passes", "Failed"], [6, "Response contains “$129”", "Passed"]] as const) {
+  if (width === 390) await page.getByRole("radio", { name: "Checks (7)" }).click();
+  for (const [position, text, result] of [[2, "Calls issue_refund without an error", "Passed"], [3, "check_refund_policy is called", "Passed"], [4, "Every issue_refund call has amountUsd 129", "Passed"], [5, "Every issue_refund call: result status is \"ok\"", "Passed"], [6, "Your own check refund-matches-ledger passes", "Failed"], [7, "Response contains “$129”", "Passed"]] as const) {
     await expect(row(page, position)).toContainText(text);
     await expect(row(page, position)).toContainText(result);
   }
-  await expect(row(page, 5)).toContainText("It said “The ledger shows two refunds for order 4471”.");
-  await expect(caseEditor(page)).toContainText("2 of 6 checks failed on this run");
+  await expect(row(page, 6)).toContainText("It said “The ledger shows two refunds for order 4471”.");
+  await expect(caseEditor(page)).toContainText("2 of 7 checks failed on this run");
   await page.screenshot({ path: info.outputPath(`checks-${width}.png`) });
   await noSideways(page, width);
   await saveCase(page, "Support agent cases", 2);
   expect((await latest(request, url, await datasetId(page))).cases[0].rules).toEqual([
-    { kind: "toolCount", name: "issue_refund", groupBy: "orderId", max: 1 }, { kind: "tools", operation: "required", names: ["check_refund_policy"] }, { kind: "toolArgument", name: "issue_refund", path: "amountUsd", equals: 129, match: "all" },
+    { kind: "toolCount", name: "issue_refund", groupBy: "orderId", max: 1 }, { kind: "calls", order: "any", extra: "allow", calls: [{ name: "issue_refund", succeeded: true }] }, { kind: "tools", operation: "required", names: ["check_refund_policy"] }, { kind: "toolArgument", name: "issue_refund", path: "amountUsd", equals: 129, match: "all" },
     { kind: "value", from: { in: "toolResult", tool: "issue_refund", path: "status", calls: "every" }, test: { is: "equals", value: "ok" } }, { kind: "reported", name: "refund-matches-ledger" }, { kind: "output", operation: "contains", value: "$129" }]);
 });
 
@@ -159,6 +161,7 @@ test("a case is named after its first check until someone names it", async ({ pa
   const name = page.getByRole("textbox", { name: "Case name", exact: true });
   await expect(name).toHaveValue(/^issue_refund is called at most once/);
   await row(page, 1).getByRole("button", { name: /^Remove check/ }).click();
+  await row(page, 1).getByRole("button", { name: /^Remove check/ }).click();
   await expect(name).toHaveValue("");
   const check = await addCheck(page, "Response does not contain some text");
   await expect(check.getByRole("textbox", { name: "Text", exact: true })).toBeFocused();
@@ -207,6 +210,7 @@ test("a case that would not catch the failure says so, and missing evidence is n
   for (const kind of ["twice", "large"] as const) await captureRefund(request, url, kind);
   await page.goto(newCase(url, "twice"));
   await expect(row(page, 1)).toContainText("Failed");
+  await row(page, 1).getByRole("button", { name: /^Remove check/ }).click();
   await row(page, 1).getByRole("button", { name: /^Remove check/ }).click();
   await expect(caseEditor(page)).toContainText("Add at least one check. A case without checks cannot fail.");
   await page.getByRole("button", { name: "Save case" }).click();

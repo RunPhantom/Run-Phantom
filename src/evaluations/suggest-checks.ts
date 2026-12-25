@@ -11,15 +11,28 @@ const MAX_VALUES = 2, MAX_PAIRS = 2, MAX_PLAIN_TOOLS = 3, ALLOWANCE = 1.2, LOOP 
 const names = (calls: readonly TimedCall[]) => [...new Set(calls.map(call => call.name))];
 const uses = (calls: readonly TimedCall[], name: string) => calls.filter(call => call.name === name).length;
 
-/** Text values that identify what a call was about. IDs come first, because a repeat of the same ID is a repeat of the same work. */
-function textPaths(value: unknown, path = ""): string[] {
-  if (typeof value === "string") return path && value.trim() ? [path] : [];
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return [];
-  const found = Object.entries(value).flatMap(([key, item]) => key && !key.includes(".") ? textPaths(item, path ? `${path}.${key}` : key) : []);
-  const isId = (item: string) => /(?:^|[._])id$|Id$|ID$/.test(item);
-  return [...found.filter(isId), ...found.filter(item => !isId(item))];
+/** These name a person, who may want two things, or one request, which is new for each repeat. Neither says what the work was about. */
+const NOT_THE_WORK = /(?:user|member|customer|account|person|patient|student|teacher|employee|contact|client|tenant|org|organization|request|call|trace|session|correlation|conversation|message|idempotency)[._]?id$/i;
+/**
+ * The path of the one ID of the work, or of the only value. Null when there are several, or when it is not text, which a count for each
+ * value cannot group by.
+ */
+function pathOfTheWork(input: unknown): string | null {
+  const ids: Array<{ path: string; text: boolean }> = [], all: typeof ids = [];
+  const visit = (value: unknown, path: string): void => {
+    if (typeof value === "object" && value !== null) {
+      for (const [key, item] of Object.entries(value)) visit(item, path ? `${path}.${key}` : key);
+      return;
+    }
+    const leaf = { path, text: path !== "" && typeof value === "string" && value.trim() !== "" };
+    all.push(leaf);
+    if (/(?:^|[._])id$|Id$|ID$/.test(path) && !NOT_THE_WORK.test(path)) ids.push(leaf);
+  };
+  visit(input, "");
+  const [only, ...more] = all.length === 1 ? all : ids;
+  return only?.text && !more.length ? only.path : null;
 }
-interface Repeat { name: string; groupBy: string; times: number }
+interface Repeat { name: string; groupBy: string | null; times: number }
 function repeats(calls: readonly TimedCall[]): Repeat[] {
   const groups = new Map<string, TimedCall[]>();
   for (const call of calls) {
@@ -27,7 +40,7 @@ function repeats(calls: readonly TimedCall[]): Repeat[] {
     const key = JSON.stringify([call.name, call.arguments!.value]);
     groups.set(key, [...groups.get(key) ?? [], call]);
   }
-  return [...groups.values()].filter(group => group.length > 1).map(group => ({ name: group[0].name, times: group.length, groupBy: textPaths(group[0].arguments!.value)[0] ?? "" }));
+  return [...groups.values()].filter(group => group.length > 1).map(group => ({ name: group[0].name, times: group.length, groupBy: pathOfTheWork(group[0].arguments!.value) }));
 }
 
 /** Amounts, order numbers and other figures that the good reply states and this one does not. */
@@ -56,7 +69,8 @@ export function suggestChecks(run: Snapshot, good: Snapshot | null = null, linke
     for (const { name, groupBy, times } of repeats(calls)) {
       if (goodCalls && repeats(goodCalls).some(item => item.name === name && item.times >= times)) continue;
       covered.add(name); blamed.add(name);
-      add({ kind: "toolCount", name, groupBy, max: 1 }, true, `This run called ${shown(name)} ${plural(times, "time")} with the same input.`);
+      // Without one ID for the work, a limit for each value could forbid a call about something else, such as a second order.
+      add(groupBy === null ? { kind: "limit", measure: "sameCalls", tool: name, max: 1 } : { kind: "toolCount", name, groupBy, max: 1 }, true, `This run called ${shown(name)} ${plural(times, "time")} with the same input.`);
     }
     if (repeats(calls).some(({ times }) => times >= LOOP)) add({ kind: "limit", measure: "sameCalls", max: 2 }, false, "This finds a loop with any tool.");
     for (const name of goodCalls ? names(calls) : []) {
@@ -70,7 +84,8 @@ export function suggestChecks(run: Snapshot, good: Snapshot | null = null, linke
   const failedSteps = run.metrics.errorSpans;
   if (failedSteps) {
     const failed = run.tools.filter(tool => tool.error), list = [...new Set(failed.map(tool => tool.name))].slice(0, 3).map(shown).join(", ");
-    add({ kind: "errors", max: 0 }, true, list ? `${list} failed in this run.` : `${plural(failedSteps, "step")} failed in this run.`);
+    // A good run that needed the same second try would fail this check.
+    add({ kind: "errors", max: 0 }, !(good && (good.metrics.errorSpans ?? 0) >= failedSteps), list ? `${list} failed in this run.` : `${plural(failedSteps, "step")} failed in this run.`);
     for (const { name } of failed) blamed.add(name);
     const recovered = calls && failed.length === failedSteps && failed.every(tool => calls.some(call => call.name === tool.name && !call.error && call.startedAt > (tool.startedAt ?? Infinity)));
     if (recovered) add({ kind: "errors", max: failedSteps }, false, `${list} failed and then worked. Use this instead to allow it.`);

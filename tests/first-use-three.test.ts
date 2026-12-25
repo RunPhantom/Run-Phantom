@@ -35,6 +35,25 @@ describe("the checks that are chosen for a bad run", () => {
     expect(rules).toContainEqual({ kind: "tools", operation: "required", names: ["issue_refund"] });
     expect(passes(rules, runWith([lookup, vague]))).toBe(true);
   });
+  test.each([
+    ["a number as ID", (order: number) => ({ orderId: order, currency: "EUR" })], ["two IDs", (order: number) => ({ shopId: "s1", orderId: `${order}` })], ["the ID of a person", (order: number) => ({ customer_id: "c1", note: `${order}` })],
+    ["a text ID beside a number", (order: number) => ({ customerId: "c1", orderId: order })], ["no ID", (order: number) => ({ reason: "damaged", sku: `${order}` })], ["one value", (order: number) => ({ city: `${order}` })], ["one ID", (order: number) => ({ orderId: `${order}` })],
+  ])("one call for each of two orders is no repeat: %s", (_name, input) => {
+    const call = (order: number) => toolCall("issue_refund", input(order), { result: jsonResult({ ok: true }) }), rules = chosen(runWith([call(1), call(1), call(2)]));
+    expect(passes(rules, runWith([call(1), call(2)]))).toBe(true);
+    for (const wrong of [[call(1), call(1), call(2)], [call(2), call(2)], []]) expect(passes(rules, runWith(wrong))).toBe(false);
+  });
+  test("the ID of the work is compared, and not the one of a person or a request, which is new for each repeat", () => {
+    const call = (request: string) => refund({ arguments: { status: "available", source: "inputPayload", value: { customerId: "c1", orderId: "4471", requestId: request } } });
+    const rules = chosen(runWith([lookup, call("r1"), call("r1")]));
+    expect(rules[0]).toEqual({ kind: "toolCount", name: "issue_refund", groupBy: "orderId", max: 1 });
+    expect(passes(rules, runWith([lookup, call("r1"), call("r2")]))).toBe(false);
+  });
+  test("a good run that needed the same second try passes", () => {
+    const retried = () => failing(lookup, refund({ error: true, result: undefined }), refund()), rules = chosen(retried(), retried());
+    expect(rules).toEqual([works]);
+    expect(passes(rules, retried())).toBe(true);
+  });
   test("the check on the mistake comes first, because it names the case", () => {
     expect(chosen(runWith([lookup, refund(), refund()]))).toEqual([{ kind: "toolCount", name: "issue_refund", groupBy: "orderId", max: 1 }, works]);
   });
